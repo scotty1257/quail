@@ -1,0 +1,106 @@
+# quail — plan
+
+A local-first harness for small Ollama models with three ways to use it:
+
+| Mode | Command | What it does |
+|---|---|---|
+| Ask | `quail ask "..."` / `cat f \| quail ask "..."` | One-shot Q&A, streams the answer, exits. Pipe-friendly. |
+| Chat / assistant | `quail` (or `quail chat`) | Interactive REPL with a persona, persistent memory, and personal tools (notes, todos, time, files). |
+| Code | `quail code` | Agent loop in the current directory: reads files, proposes edits, runs commands, with your approval. |
+
+All three share one core: an Ollama client, a tool registry, an agent loop, and a SQLite store.
+
+---
+
+## 1. Design principles (small models are the constraint)
+
+Small models (2–9B) fail in specific ways. The harness should compensate rather than expect a frontier model's behaviour:
+
+1. **Few tools per mode.** Give each mode 4–8 tools at most. Small models choose badly from long tool lists.
+2. **Short, strict schemas.** Flat arguments, enums where possible, clear one-line descriptions.
+3. **Forgiving tool-call parsing.** Use Ollama's native `tools` field, but fall back to pulling JSON out of plain text when a model writes the call in prose or a code fence.
+4. **Structured output when it matters.** Use Ollama's `format` (JSON schema) for anything the harness has to parse, like memory extraction or plans.
+5. **Simple edit format.** Use SEARCH/REPLACE blocks, not unified diffs. Retry with the error message when a search block doesn't match.
+6. **Check the work.** In code mode, run the project's tests or linter after edits and feed failures back to the model.
+7. **Manage context carefully.** Set `num_ctx` explicitly per model, count tokens, and summarize older turns before the limit instead of silently dropping them.
+8. **The human approves risky actions.** File writes and shell commands need confirmation, with an allowlist for safe ones.
+
+---
+
+## 2. Tech stack (decided)
+
+- **TypeScript on Node 22.13+** (Node 26 here), bundled with **esbuild** into `dist/quail.js`.
+- **Ink 8** (React for terminals) for the UI. Finished output goes into `<Static>`, so only the live reply re-renders.
+- A custom **Markdown → ANSI** renderer built on `marked`'s lexer: syntax-highlighted code blocks, box-drawn tables, themed lists and quotes.
+- **`ollama`** (ollama-js) for streaming, tools, thinking and abort.
+- **zod 4** for tool schemas (`z.toJSONSchema`) and argument validation.
+- The built-in **`node:sqlite`** with FTS5 for sessions, memory, notes and todos. There is no native addon.
+- **smol-toml** for the config, and **vitest** for tests.
+
+Paths:
+- Config: `~/.config/quail/config.toml`, plus `persona.md`
+- Data: `~/.local/share/quail/quail.db`
+- Per project: `QUAIL.md` / `AGENTS.md` / `CLAUDE.md`
+
+## 3. Models (based on what's in `ollama list` on this 24 GB Mac)
+
+| Role | Default | Why |
+|---|---|---|
+| ask (fast) | `qwen3.5:4b` | Quick and good general knowledge. Use thinking off for speed and on with `/think`. |
+| assistant | `nemotron-3.5-bolt:e4b` or `qwen3.5:4b` | Benchmark both in Phase 5 and pick one. |
+| code (fast) | `hf.co/saidutta69/lfm2.5-2.6b-fable5-coding-agent-heretic:Q4_K_M` | Small and tuned for agent work. Check that its tool calling works. |
+| code (heavy) | `qwen3.8:27b-mlx` | Best quality, but 18 GB on a 24 GB machine. Load it on its own (`keep_alive` short, one model at a time) and keep `num_ctx` modest (8–16k). |
+| summarizer / memory extraction | the fast ask model | Cheap background calls. |
+| embeddings (later) | `nomic-embed-text` or `embeddinggemma` (pull it) | For semantic memory search in Phase 6. |
+
+Switch models with `/model <name>` in the REPL and `-m` on the CLI. Each mode has a default in the config.
+
+---
+
+## 4. Architecture
+
+```
+src/
+  cli.tsx            # argument parsing, subcommands, Ollama/model preflight, non-TTY ask
+  config.ts          # TOML config + defaults
+  llm/client.ts      # streaming chat, feature fallback (think/tools), friendly errors
+  llm/toolparse.ts   # recover tool calls written as text
+  agent/session.ts   # agent loop, approvals/auto mode, compaction, persistence
+  modes/index.ts     # per-mode tool sets + system prompts (repo map, QUAIL.md, memories)
+  tools/             # fs, edit (fuzzy match + diff + undo), shell (safety classes), web, personal
+  store/db.ts        # SQLite: sessions, memories, notes, todos (FTS5)
+  ui/                # Ink app, input box, approval dialog, markdown renderer, theme
+test/core.test.ts
+```
+
+## 5. Status
+
+**Done (v0.1):**
+- Phases 0–5: project setup, `ask`, the chat app with saved sessions, tools and the agent loop, code mode with approvals, auto mode and `/undo`, and the assistant with memory, notes and todos.
+- Web tools: `fetch_url` always works, and web search works with an Ollama, Brave or SearXNG key or URL.
+- Tested end to end in a pseudo-terminal. qwen3.5:4b, nemotron-3.5-bolt:e4b and the LFM2.5 coding model each fixed a failing test in auto mode.
+
+**Next:**
+- `quail eval`: task suites per mode that score models on pass rate and speed, to pick defaults from data.
+- Semantic memory: embeddings with cosine search, replacing FTS-only recall.
+- An end-of-session pass that suggests memories for you to approve.
+- Image input: paste a path into chat (qwen3.5 and nemotron support vision).
+- Reminders through macOS notifications, and optional voice (whisper.cpp in, `say` out).
+- MCP client support.
+- Session search, and exporting a conversation to Markdown.
+
+## 6. Testing
+
+- Unit tests: tool schema generation, tool-call parsing (including malformed and prose-wrapped JSON), SEARCH/REPLACE application, context budgeting.
+- A fake Ollama server fixture that replays scripted responses, so the agent loop can be tested deterministically.
+- A small live smoke test (opt-in, via the pty driver) that runs against the real server with `qwen3.5:4b`.
+- Evals (Phase 6) for model and prompt quality. These are separate from the tests.
+
+---
+
+## 7. Decisions
+
+1. **Interface:** terminal only for now, with a polished look.
+2. **Network:** allowed. Fetching pages needs no setup, and search is pluggable.
+3. **Autonomy:** quail asks first by default. Auto mode is optional (`shift+tab` / `--auto`), and dangerous commands still ask.
+4. **Language:** TypeScript.

@@ -1,0 +1,185 @@
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+import type { Message } from 'ollama';
+import { DATA_DIR } from '../config';
+
+// node:sqlite prints an ExperimentalWarning on some Node versions; keep the TUI clean.
+const emit = process.emitWarning;
+process.emitWarning = ((w: string | Error, ...rest: unknown[]) => {
+  const text = typeof w === 'string' ? w : w?.message;
+  if (/SQLite/i.test(text ?? '')) return;
+  return (emit as (...a: unknown[]) => void).call(process, w, ...rest);
+}) as typeof process.emitWarning;
+const { DatabaseSync } = await import('node:sqlite');
+type DB = InstanceType<typeof DatabaseSync>;
+
+let db: DB | undefined;
+
+export function getDb(path = join(DATA_DIR, 'quail.db')): DB {
+  if (db) return db;
+  if (path !== ':memory:') mkdirSync(DATA_DIR, { recursive: true });
+  db = new DatabaseSync(path);
+  db.exec(`
+    PRAGMA journal_mode = WAL;
+    CREATE TABLE IF NOT EXISTS sessions (
+      id TEXT PRIMARY KEY, mode TEXT NOT NULL, model TEXT NOT NULL, title TEXT,
+      cwd TEXT NOT NULL, created INTEGER NOT NULL, updated INTEGER NOT NULL,
+      messages TEXT NOT NULL DEFAULT '[]'
+    );
+    CREATE INDEX IF NOT EXISTS sessions_updated ON sessions(mode, updated DESC);
+    CREATE TABLE IF NOT EXISTS memories (id INTEGER PRIMARY KEY, text TEXT NOT NULL, created INTEGER NOT NULL);
+    CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts USING fts5(text, content='memories', content_rowid='id');
+    CREATE TRIGGER IF NOT EXISTS memories_ai AFTER INSERT ON memories BEGIN
+      INSERT INTO memories_fts(rowid, text) VALUES (new.id, new.text); END;
+    CREATE TRIGGER IF NOT EXISTS memories_ad AFTER DELETE ON memories BEGIN
+      INSERT INTO memories_fts(memories_fts, rowid, text) VALUES ('delete', old.id, old.text); END;
+    CREATE TABLE IF NOT EXISTS notes (id INTEGER PRIMARY KEY, text TEXT NOT NULL, created INTEGER NOT NULL);
+    CREATE VIRTUAL TABLE IF NOT EXISTS notes_fts USING fts5(text, content='notes', content_rowid='id');
+    CREATE TRIGGER IF NOT EXISTS notes_ai AFTER INSERT ON notes BEGIN
+      INSERT INTO notes_fts(rowid, text) VALUES (new.id, new.text); END;
+    CREATE TRIGGER IF NOT EXISTS notes_ad AFTER DELETE ON notes BEGIN
+      INSERT INTO notes_fts(notes_fts, rowid, text) VALUES ('delete', old.id, old.text); END;
+    CREATE TABLE IF NOT EXISTS todos (
+      id INTEGER PRIMARY KEY, text TEXT NOT NULL, due TEXT, done INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL
+    );
+  `);
+  return db;
+}
+
+/** Turn free text into a forgiving FTS5 OR-query. */
+export function ftsQuery(q: string): string {
+  const words = q.toLowerCase().match(/[\p{L}\p{N}]{2,}/gu) ?? [];
+  return words.map((w) => `"${w}"*`).join(' OR ');
+}
+
+// ── sessions ────────────────────────────────────────────────────────────────
+
+export interface SessionRow {
+  id: string;
+  mode: string;
+  model: string;
+  title: string | null;
+  cwd: string;
+  created: number;
+  updated: number;
+}
+
+export function saveSession(s: Omit<SessionRow, 'created' | 'updated'>, messages: Message[]) {
+  const now = Date.now();
+  getDb()
+    .prepare(
+      `INSERT INTO sessions (id, mode, model, title, cwd, created, updated, messages) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET model = excluded.model, title = COALESCE(excluded.title, sessions.title),
+         updated = excluded.updated, messages = excluded.messages`,
+    )
+    .run(s.id, s.mode, s.model, s.title, s.cwd, now, now, JSON.stringify(messages.map(stripImages)));
+}
+
+function stripImages(m: Message): Message {
+  const { images: _images, ...rest } = m;
+  return rest;
+}
+
+export function listSessions(mode?: string, limit = 15): SessionRow[] {
+  const sql = `SELECT id, mode, model, title, cwd, created, updated FROM sessions
+    ${mode ? 'WHERE mode = ?' : ''} ORDER BY updated DESC LIMIT ?`;
+  const args = mode ? [mode, limit] : [limit];
+  return getDb().prepare(sql).all(...args) as unknown as SessionRow[];
+}
+
+export function loadSession(idPrefix: string): (SessionRow & { messages: Message[] }) | undefined {
+  const row = getDb()
+    .prepare(`SELECT * FROM sessions WHERE id LIKE ? ORDER BY updated DESC LIMIT 1`)
+    .get(`${idPrefix}%`) as (SessionRow & { messages: string }) | undefined;
+  if (!row) return;
+  return { ...row, messages: JSON.parse(row.messages) };
+}
+
+export function latestSession(mode: string, cwd: string) {
+  const row = getDb()
+    .prepare(`SELECT id FROM sessions WHERE mode = ? AND cwd = ? ORDER BY updated DESC LIMIT 1`)
+    .get(mode, cwd) as { id: string } | undefined;
+  return row ? loadSession(row.id) : undefined;
+}
+
+// ── memories ────────────────────────────────────────────────────────────────
+
+export interface Memory {
+  id: number;
+  text: string;
+  created: number;
+}
+
+export function addMemory(text: string): number {
+  const r = getDb().prepare(`INSERT INTO memories (text, created) VALUES (?, ?)`).run(text.trim(), Date.now());
+  return Number(r.lastInsertRowid);
+}
+
+export function deleteMemory(id: number): boolean {
+  return getDb().prepare(`DELETE FROM memories WHERE id = ?`).run(id).changes > 0;
+}
+
+export function allMemories(limit = 200): Memory[] {
+  return getDb().prepare(`SELECT * FROM memories ORDER BY created DESC LIMIT ?`).all(limit) as unknown as Memory[];
+}
+
+export function searchMemories(q: string, limit = 8): Memory[] {
+  const fq = ftsQuery(q);
+  if (!fq) return [];
+  return getDb()
+    .prepare(
+      `SELECT m.* FROM memories_fts f JOIN memories m ON m.id = f.rowid WHERE memories_fts MATCH ? ORDER BY rank LIMIT ?`,
+    )
+    .all(fq, limit) as unknown as Memory[];
+}
+
+// ── notes & todos ───────────────────────────────────────────────────────────
+
+export function addNote(text: string): number {
+  return Number(getDb().prepare(`INSERT INTO notes (text, created) VALUES (?, ?)`).run(text.trim(), Date.now()).lastInsertRowid);
+}
+
+export function searchNotes(q: string, limit = 10): Memory[] {
+  const fq = ftsQuery(q);
+  if (!fq) return recentNotes(limit);
+  return getDb()
+    .prepare(`SELECT n.* FROM notes_fts f JOIN notes n ON n.id = f.rowid WHERE notes_fts MATCH ? ORDER BY rank LIMIT ?`)
+    .all(fq, limit) as unknown as Memory[];
+}
+
+export function recentNotes(limit = 10): Memory[] {
+  return getDb().prepare(`SELECT * FROM notes ORDER BY created DESC LIMIT ?`).all(limit) as unknown as Memory[];
+}
+
+export function deleteNote(id: number): boolean {
+  return getDb().prepare(`DELETE FROM notes WHERE id = ?`).run(id).changes > 0;
+}
+
+export interface Todo {
+  id: number;
+  text: string;
+  due: string | null;
+  done: number;
+  created: number;
+}
+
+export function addTodo(text: string, due?: string): number {
+  return Number(
+    getDb().prepare(`INSERT INTO todos (text, due, created) VALUES (?, ?, ?)`).run(text.trim(), due ?? null, Date.now())
+      .lastInsertRowid,
+  );
+}
+
+export function listTodos(includeDone = false): Todo[] {
+  return getDb()
+    .prepare(`SELECT * FROM todos ${includeDone ? '' : 'WHERE done = 0'} ORDER BY done, due IS NULL, due, created`)
+    .all() as unknown as Todo[];
+}
+
+export function completeTodo(id: number): boolean {
+  return getDb().prepare(`UPDATE todos SET done = 1 WHERE id = ?`).run(id).changes > 0;
+}
+
+export function deleteTodo(id: number): boolean {
+  return getDb().prepare(`DELETE FROM todos WHERE id = ?`).run(id).changes > 0;
+}

@@ -1,0 +1,160 @@
+import { execFileSync } from 'node:child_process';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { basename, join } from 'node:path';
+import type { Config, Mode } from '../config';
+import { readPersona } from '../config';
+import { Session } from '../agent/session';
+import { allMemories, listTodos } from '../store/db';
+import { editFileTool, writeFileTool } from '../tools/edit';
+import { grepTool, listDirTool, readFileTool } from '../tools/fs';
+import { memoryTool, notesTool, nowString, nowTool, todosTool } from '../tools/personal';
+import type { ToolDef } from '../tools/registry';
+import { runCommandTool } from '../tools/shell';
+import { fetchUrlTool, searchProvider, webSearchTool } from '../tools/web';
+import type { Message } from 'ollama';
+
+function webTools(c: Config): ToolDef[] {
+  return searchProvider(c) ? [webSearchTool, fetchUrlTool] : [fetchUrlTool];
+}
+
+export function toolsFor(mode: Mode, c: Config): ToolDef[] {
+  switch (mode) {
+    case 'ask':
+      return [...webTools(c)];
+    case 'chat':
+      return [nowTool, memoryTool, notesTool, todosTool, ...webTools(c)];
+    case 'code':
+      return [readFileTool, listDirTool, grepTool, editFileTool, writeFileTool, runCommandTool, ...webTools(c)];
+  }
+}
+
+// ── system prompts ──────────────────────────────────────────────────────────
+
+const webLine = (c: Config) =>
+  searchProvider(c)
+    ? 'You can search the web (web_search) and read pages (fetch_url) when you need current or specific information. Cite URLs you used.'
+    : 'You can read web pages with fetch_url when the user gives a URL or you know a specific one. Web search is not configured.';
+
+function askPrompt(s: Session): string {
+  const c = s.config;
+  return [
+    `You are ${c.assistantName}, a fast, knowledgeable assistant running locally. Answer directly and accurately.`,
+    'Lead with the answer. Be concise; expand only when the question needs depth. Use Markdown (headings sparingly, lists, fenced code with a language).',
+    'If you are unsure, say so rather than guessing.',
+    webLine(c),
+    `Current date: ${nowString()}.`,
+  ].join('\n');
+}
+
+function chatPrompt(s: Session): string {
+  const c = s.config;
+  const persona = readPersona();
+  const memories = allMemories(40);
+  const todos = listTodos().slice(0, 10);
+  const parts = [
+    `You are ${c.assistantName}, ${c.userName ? `${c.userName}'s` : 'the user\'s'} personal assistant, running privately on their own computer.`,
+    'Be warm, natural and concise — talk like a sharp, helpful friend, not a corporate bot. Ask a short clarifying question when a request is ambiguous.',
+    persona && `## Persona and preferences\n${persona}`,
+    '## Tools',
+    '- memory: when the user shares a lasting fact or preference about themselves ("I\'m vegetarian", "call me Sam", "I work at…"), save it as one short third-person sentence. Don\'t save trivia or things only relevant to this chat.',
+    '- notes / todos: manage the user\'s notes and todo list when asked.',
+    `- ${webLine(c)}`,
+    '- now: the current time (the date below is accurate at the start of the chat).',
+    memories.length ? `## What you remember about the user\n${memories.map((m) => `- ${m.text} (#${m.id})`).join('\n')}` : '',
+    todos.length ? `## Open todos\n${todos.map((t) => `- #${t.id} ${t.text}${t.due ? ` (due ${t.due})` : ''}`).join('\n')}` : '',
+    `Current date: ${nowString()}.`,
+  ];
+  return parts.filter(Boolean).join('\n\n');
+}
+
+const PROJECT_FILES = ['QUAIL.md', 'AGENTS.md', 'CLAUDE.md', '.quail/instructions.md'];
+
+function sh(cwd: string, cmd: string, args: string[]): string {
+  try {
+    return execFileSync(cmd, args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 3000 }).trim();
+  } catch {
+    return '';
+  }
+}
+
+function repoMap(cwd: string, maxEntries = 120): string {
+  let files = sh(cwd, 'git', ['ls-files', '--cached', '--others', '--exclude-standard']).split('\n').filter(Boolean);
+  if (!files.length) {
+    try {
+      files = readdirSync(cwd, { recursive: true, encoding: 'utf8' })
+        .filter((f) => !/(^|\/)(node_modules|\.git|dist|build|\.venv|__pycache__)(\/|$)/.test(f))
+        .slice(0, 2000);
+    } catch {
+      return '';
+    }
+  }
+  if (files.length <= maxEntries) return files.sort().join('\n');
+  // Too many files: show directories with counts, plus top-level files.
+  const dirs = new Map<string, number>();
+  const top: string[] = [];
+  for (const f of files) {
+    const parts = f.split('/');
+    if (parts.length === 1) top.push(f);
+    else {
+      const d = parts.slice(0, Math.min(2, parts.length - 1)).join('/') + '/';
+      dirs.set(d, (dirs.get(d) ?? 0) + 1);
+    }
+  }
+  return [...top.sort(), ...[...dirs].sort().map(([d, n]) => `${d} (${n} files)`)].slice(0, maxEntries).join('\n');
+}
+
+function codePrompt(s: Session): string {
+  const cwd = s.cwd;
+  const branch = sh(cwd, 'git', ['branch', '--show-current']);
+  const status = sh(cwd, 'git', ['status', '--short']).split('\n').slice(0, 15).join('\n');
+  const instructions = PROJECT_FILES.map((f) => join(cwd, f))
+    .filter(existsSync)
+    .map((p) => `### ${basename(p)}\n${readFileSync(p, 'utf8').slice(0, 6000)}`)
+    .join('\n\n');
+
+  return [
+    `You are ${s.config.assistantName}, an expert software engineer working in the user's project through tools. You can read, search, edit files and run commands.`,
+    `## Environment\n- Working directory: ${cwd}\n- Platform: ${process.platform}, shell: ${process.env.SHELL ?? 'sh'}\n- Date: ${nowString()}` +
+      (branch ? `\n- Git branch: ${branch}${status ? `\n- Uncommitted changes:\n${status}` : ' (clean)'}` : '\n- Not a git repository'),
+    `## How to work
+1. Understand first: use list_dir, grep and read_file to find the relevant code. Never guess file contents.
+2. Make focused changes with edit_file (old_string must be copied exactly from read_file output, without the line-number prefix). Use write_file only for new files.
+3. Verify: run the tests, type-checker or the program with run_command when possible, and fix what fails.
+4. Finish with a short summary of what you changed and anything the user should know. No long explanations unless asked.
+- Match the project's existing style. Don't add unrelated changes.
+- If a tool call fails, read the error and adjust; don't repeat the same call.
+- For questions about the code, answer from what you read; cite files as path:line.
+- You can also help with general questions, writing and explanations — not only code.
+- ${webLine(s.config)}`,
+    instructions && `## Project instructions\n${instructions}`,
+    `## Files\n${repoMap(cwd) || '(empty directory)'}`,
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+}
+
+export function createSession(o: {
+  config: Config;
+  mode: Mode;
+  cwd: string;
+  model?: string;
+  id?: string;
+  messages?: Message[];
+  title?: string | null;
+}): Session {
+  const prompt = o.mode === 'ask' ? askPrompt : o.mode === 'chat' ? chatPrompt : codePrompt;
+  // Build the code-mode prompt once per session (repo map + git calls are not free).
+  let cached: string | undefined;
+  const systemPrompt = o.mode === 'code' ? (s: Session) => (cached ??= prompt(s)) : prompt;
+  return new Session({
+    config: o.config,
+    mode: o.mode,
+    cwd: o.cwd,
+    model: o.model ?? o.config.models[o.mode],
+    tools: toolsFor(o.mode, o.config),
+    systemPrompt,
+    id: o.id,
+    messages: o.messages,
+    title: o.title,
+  });
+}

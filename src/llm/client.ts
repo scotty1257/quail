@@ -1,0 +1,183 @@
+import { Ollama, type Message, type Tool, type ToolCall } from 'ollama';
+import { extractToolCalls } from './toolparse';
+
+export type { Message, Tool, ToolCall };
+
+export interface Stats {
+  promptTokens: number;
+  evalTokens: number;
+  tokensPerSec: number;
+  seconds: number;
+}
+
+export type StreamEvent =
+  | { type: 'thinking'; text: string }
+  | { type: 'text'; text: string }
+  | { type: 'done'; message: Message; stats: Stats };
+
+export interface ChatOptions {
+  model: string;
+  messages: Message[];
+  tools?: Tool[];
+  think?: boolean;
+  numCtx: number;
+  keepAlive?: string;
+  temperature?: number;
+  format?: object;
+  signal?: AbortSignal;
+}
+
+export class OllamaUnavailable extends Error {}
+
+let client: Ollama | undefined;
+let clientHost = '';
+export function ollama(host: string): Ollama {
+  if (!client || clientHost !== host) {
+    client = new Ollama({ host });
+    clientHost = host;
+  }
+  return client;
+}
+
+/** Models that rejected a feature this process; we stop sending it. */
+const noThink = new Set<string>();
+const noTools = new Set<string>();
+
+function friendly(e: unknown, host: string): Error {
+  const msg = (e as Error)?.message ?? String(e);
+  if (/ECONNREFUSED|fetch failed|ENOTFOUND/i.test(msg) || (e as { cause?: { code?: string } })?.cause?.code === 'ECONNREFUSED')
+    return new OllamaUnavailable(`Can't reach Ollama at ${host}. Start it with \`ollama serve\` (or open the Ollama app).`);
+  if (/not found/i.test(msg) && /model/i.test(msg)) return new Error(`${msg} — try \`ollama pull <model>\` or /model.`);
+  return e instanceof Error ? e : new Error(msg);
+}
+
+export async function* chatStream(host: string, o: ChatOptions): AsyncGenerator<StreamEvent> {
+  const api = ollama(host);
+  const useThink = o.think !== undefined && !noThink.has(o.model) ? o.think : undefined;
+  const useTools = o.tools?.length && !noTools.has(o.model) ? o.tools : undefined;
+
+  let stream;
+  try {
+    stream = await api.chat({
+      model: o.model,
+      messages: o.messages,
+      tools: useTools,
+      think: useThink,
+      format: o.format,
+      stream: true,
+      keep_alive: o.keepAlive,
+      options: { num_ctx: o.numCtx, ...(o.temperature !== undefined ? { temperature: o.temperature } : {}) },
+    });
+  } catch (e) {
+    const msg = (e as Error)?.message ?? '';
+    if (useThink !== undefined && /does not support thinking/i.test(msg)) {
+      noThink.add(o.model);
+      yield* chatStream(host, o);
+      return;
+    }
+    if (useTools && /does not support tools/i.test(msg)) {
+      noTools.add(o.model);
+      yield* chatStream(host, o);
+      return;
+    }
+    throw friendly(e, host);
+  }
+
+  const onAbort = () => stream.abort();
+  o.signal?.addEventListener('abort', onAbort, { once: true });
+
+  let content = '';
+  let thinking = '';
+  const toolCalls: ToolCall[] = [];
+  const started = Date.now();
+  let stats: Stats = { promptTokens: 0, evalTokens: 0, tokensPerSec: 0, seconds: 0 };
+
+  try {
+    for await (const part of stream) {
+      const m = part.message;
+      if (m?.thinking) {
+        thinking += m.thinking;
+        yield { type: 'thinking', text: m.thinking };
+      }
+      if (m?.content) {
+        content += m.content;
+        yield { type: 'text', text: m.content };
+      }
+      if (m?.tool_calls?.length) toolCalls.push(...m.tool_calls);
+      if (part.done) {
+        const evalSec = (part.eval_duration ?? 0) / 1e9;
+        stats = {
+          promptTokens: part.prompt_eval_count ?? 0,
+          evalTokens: part.eval_count ?? 0,
+          tokensPerSec: evalSec > 0 ? (part.eval_count ?? 0) / evalSec : 0,
+          seconds: (Date.now() - started) / 1000,
+        };
+      }
+    }
+  } catch (e) {
+    if ((e as Error)?.name === 'AbortError' || o.signal?.aborted) {
+      const err = new Error('Interrupted');
+      err.name = 'AbortError';
+      throw err;
+    }
+    throw friendly(e, host);
+  } finally {
+    o.signal?.removeEventListener('abort', onAbort);
+  }
+
+  // Small models sometimes write the tool call as text instead of using the native field.
+  if (!toolCalls.length && useTools) {
+    const names = new Set(useTools.map((t) => t.function.name!));
+    const recovered = extractToolCalls(content, names);
+    if (recovered.calls.length) {
+      toolCalls.push(...recovered.calls);
+      content = recovered.rest;
+    }
+  }
+
+  const message: Message = { role: 'assistant', content };
+  if (thinking) message.thinking = thinking;
+  if (toolCalls.length) message.tool_calls = toolCalls;
+  yield { type: 'done', message, stats };
+}
+
+/** Non-streaming helper for background jobs (titles, summaries, memory extraction). */
+export async function complete(host: string, o: Omit<ChatOptions, 'tools'>): Promise<string> {
+  let out = '';
+  for await (const ev of chatStream(host, { ...o, think: false })) if (ev.type === 'done') out = ev.message.content;
+  return out.trim();
+}
+
+export interface ModelInfo {
+  name: string;
+  size: number;
+  modified: Date;
+  family?: string;
+  params?: string;
+  quant?: string;
+}
+
+export async function listModels(host: string): Promise<ModelInfo[]> {
+  try {
+    const res = await ollama(host).list();
+    return res.models.map((m) => ({
+      name: m.name,
+      size: m.size,
+      modified: new Date(m.modified_at),
+      family: m.details?.family,
+      params: m.details?.parameter_size,
+      quant: m.details?.quantization_level,
+    }));
+  } catch (e) {
+    throw friendly(e, host);
+  }
+}
+
+export async function modelCapabilities(host: string, model: string): Promise<string[]> {
+  try {
+    const res = (await ollama(host).show({ model })) as unknown as { capabilities?: string[] };
+    return res.capabilities ?? [];
+  } catch {
+    return [];
+  }
+}

@@ -1,0 +1,102 @@
+import { z } from 'zod';
+import type { Tool } from 'ollama';
+import type { Config } from '../config';
+
+/**
+ * safe    — read-only, local: always runs
+ * network — reads from the internet: runs unless config.autoApproveNetwork = false
+ * write   — changes files: asks unless auto mode
+ * exec    — runs a shell command: asks unless auto mode (dangerous commands always ask)
+ */
+export type Risk = 'safe' | 'network' | 'write' | 'exec';
+
+export interface ToolContext {
+  cwd: string;
+  config: Config;
+  signal: AbortSignal;
+}
+
+export interface ToolResult {
+  /** What the model sees. */
+  output: string;
+  /** One-line summary for the UI. */
+  summary?: string;
+  /** Optional rich detail (e.g. a colored diff) for the UI. */
+  display?: string;
+  isError?: boolean;
+}
+
+export interface ToolDef<S extends z.ZodObject = z.ZodObject> {
+  name: string;
+  description: string;
+  schema: S;
+  risk: Risk | ((args: z.infer<S>, ctx: ToolContext) => Risk);
+  /** Short human label for the call, e.g. the path or command. */
+  label?: (args: z.infer<S>) => string;
+  /** Something to show before asking for approval (a diff, the command…). */
+  preview?: (args: z.infer<S>, ctx: ToolContext) => Promise<string | undefined>;
+  /** Returns a reason when the call must be confirmed even in auto mode. */
+  alwaysAsk?: (args: z.infer<S>, ctx: ToolContext) => string | undefined;
+  run: (args: z.infer<S>, ctx: ToolContext) => Promise<ToolResult | string>;
+}
+
+export function defineTool<S extends z.ZodObject>(def: ToolDef<S>): ToolDef {
+  return def as unknown as ToolDef;
+}
+
+function clean(schema: unknown): unknown {
+  if (Array.isArray(schema)) return schema.map(clean);
+  if (!schema || typeof schema !== 'object') return schema;
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(schema)) {
+    if (k === '$schema' || k === 'additionalProperties') continue;
+    if ((k === 'minimum' || k === 'maximum') && Math.abs(v as number) >= Number.MAX_SAFE_INTEGER) continue;
+    out[k] = clean(v);
+  }
+  return out;
+}
+
+export function toOllamaTool(t: ToolDef): Tool {
+  return {
+    type: 'function',
+    function: { name: t.name, description: t.description, parameters: clean(z.toJSONSchema(t.schema)) as Tool['function']['parameters'] },
+  };
+}
+
+/**
+ * Validate arguments, coercing the usual small-model mistakes:
+ * numbers/booleans sent as strings, and nested JSON sent as a string.
+ */
+export function parseArgs(t: ToolDef, raw: unknown): { ok: true; args: Record<string, unknown> } | { ok: false; error: string } {
+  let input = raw;
+  if (typeof input === 'string') {
+    try {
+      input = JSON.parse(input);
+    } catch {
+      input = {};
+    }
+  }
+  const first = t.schema.safeParse(input ?? {});
+  if (first.success) return { ok: true, args: first.data as Record<string, unknown> };
+
+  const shape = t.schema.shape as Record<string, z.ZodType>;
+  const coerced: Record<string, unknown> = { ...(input as Record<string, unknown>) };
+  for (const [k, v] of Object.entries(coerced)) {
+    const field = shape[k];
+    if (!field || typeof v !== 'string') continue;
+    const type = (z.toJSONSchema(field) as { type?: string }).type;
+    if (type === 'number' || type === 'integer') coerced[k] = Number(v);
+    else if (type === 'boolean') coerced[k] = v === 'true';
+  }
+  const second = t.schema.safeParse(coerced);
+  if (second.success) return { ok: true, args: second.data as Record<string, unknown> };
+  const issues = second.error.issues.map((i) => `${i.path.join('.') || 'arguments'}: ${i.message}`).join('; ');
+  return { ok: false, error: `Invalid arguments for ${t.name}: ${issues}` };
+}
+
+export function truncate(s: string, max = 12000): string {
+  if (s.length <= max) return s;
+  const head = s.slice(0, Math.floor(max * 0.6));
+  const tail = s.slice(-Math.floor(max * 0.35));
+  return `${head}\n\n… [${s.length - head.length - tail.length} characters omitted] …\n\n${tail}`;
+}

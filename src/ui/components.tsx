@@ -1,0 +1,231 @@
+import { Box, Text, useInput } from 'ink';
+import { useEffect, useState } from 'react';
+import { homedir } from 'node:os';
+import type { ToolResult, Risk } from '../tools/registry';
+import { riskColor, SPINNER, theme, toolVerb } from './theme';
+
+export const tildify = (p: string) => (p.startsWith(homedir()) ? '~' + p.slice(homedir().length) : p);
+
+export function useTicker(ms = 80, active = true) {
+  const [n, setN] = useState(0);
+  useEffect(() => {
+    if (!active) return;
+    const t = setInterval(() => setN((x) => x + 1), ms);
+    return () => clearInterval(t);
+  }, [ms, active]);
+  return n;
+}
+
+// ── banner ──────────────────────────────────────────────────────────────────
+
+export function Banner({ mode, model, cwd, version, tip, width }: { mode: string; model: string; cwd: string; version: string; tip?: string; width: number }) {
+  const modeLabel = { ask: 'ask', chat: 'assistant', code: 'code' }[mode] ?? mode;
+  return (
+    <Box borderStyle="round" borderColor={theme.border} paddingX={2} paddingY={0} marginBottom={1} flexDirection="row" gap={3} width={Math.min(width, 72)}>
+      <Box flexDirection="column" flexShrink={0} width={6}>
+        <Text color={theme.accent2}>{'   ╭╮'}</Text>
+        <Text>
+          <Text color={theme.accent}>{'  ▟'}</Text>
+          <Text color={theme.cream}>{'◉'}</Text>
+          <Text color={theme.accent2}>{'▶'}</Text>
+        </Text>
+        <Text color={theme.accent}>{' ▟██▛'}</Text>
+        <Text color={theme.muted}>{'  ╹╹'}</Text>
+      </Box>
+      <Box flexDirection="column" justifyContent="center" flexShrink={1}>
+        <Text wrap="truncate-end">
+          <Text bold color={theme.cream}>
+            quail
+          </Text>
+          <Text color={theme.faint}> v{version}</Text>
+        </Text>
+        <Text>
+          <Text color={theme.accent}>{modeLabel}</Text>
+          <Text color={theme.faint}> · </Text>
+          <Text color={theme.text}>{model}</Text>
+        </Text>
+        <Text color={theme.muted} wrap="truncate-start">
+          {tildify(cwd)}
+        </Text>
+        {tip ? (
+          <Text color={theme.faint} wrap="truncate-end">
+            {tip}
+          </Text>
+        ) : null}
+      </Box>
+    </Box>
+  );
+}
+
+// ── transcript items ────────────────────────────────────────────────────────
+
+export function UserMessage({ text }: { text: string }) {
+  return (
+    <Box marginTop={1} marginBottom={1}>
+      <Text color={theme.accent}>{'› '}</Text>
+      <Box flexShrink={1}>
+        <Text color={theme.user}>{text}</Text>
+      </Box>
+    </Box>
+  );
+}
+
+export function AssistantBlock({ rendered, first }: { rendered: string; first: boolean }) {
+  return (
+    <Box flexDirection="row" marginBottom={1}>
+      <Text color={theme.accent}>{first ? '◆ ' : '  '}</Text>
+      <Box flexShrink={1} flexDirection="column">
+        <Text>{rendered}</Text>
+      </Box>
+    </Box>
+  );
+}
+
+export function ThoughtLine({ seconds, preview }: { seconds: number; preview?: string }) {
+  return (
+    <Box marginBottom={1} flexDirection="column">
+      <Text color={theme.think} italic>
+        {'✻ '}Thought for {seconds < 1 ? '<1' : seconds.toFixed(1)}s
+      </Text>
+      {preview ? (
+        <Box paddingLeft={2}>
+          <Text color={theme.faint} italic>
+            {preview}
+          </Text>
+        </Box>
+      ) : null}
+    </Box>
+  );
+}
+
+export function ToolLine({
+  name,
+  label,
+  risk,
+  result,
+  ms,
+  running,
+  frame = 0,
+}: {
+  name: string;
+  label: string;
+  risk: Risk;
+  result?: ToolResult;
+  ms?: number;
+  running?: boolean;
+  frame?: number;
+}) {
+  const color = result?.isError ? theme.err : riskColor[risk];
+  const dot = running ? SPINNER[frame % SPINNER.length] : '●';
+  const verb = toolVerb[name] ?? name;
+  return (
+    <Box flexDirection="column" marginBottom={running ? 0 : 1}>
+      <Box>
+        <Text color={color}>{dot} </Text>
+        <Text bold color={theme.cream}>
+          {verb}
+        </Text>
+        {label ? (
+          <Box flexShrink={1} marginLeft={1}>
+            <Text color={theme.muted} wrap="truncate-middle">
+              {label.replace(/\n/g, ' ⏎ ')}
+            </Text>
+          </Box>
+        ) : null}
+      </Box>
+      {result ? (
+        <Box paddingLeft={2} flexDirection="column">
+          <Text>
+            <Text color={theme.faint}>⎿ </Text>
+            <Text color={result.isError ? theme.err : theme.muted}>{result.summary ?? (result.isError ? firstLine(result.output) : 'done')}</Text>
+            {ms && ms > 500 ? <Text color={theme.faint}> · {(ms / 1000).toFixed(1)}s</Text> : null}
+          </Text>
+          {result.display ? (
+            <Box paddingLeft={2}>
+              <Text>{result.display}</Text>
+            </Box>
+          ) : null}
+        </Box>
+      ) : null}
+    </Box>
+  );
+}
+
+const firstLine = (s: string) => s.split('\n')[0].slice(0, 160);
+
+export type Tone = 'info' | 'warn' | 'error' | 'ok';
+const toneColor: Record<Tone, string> = { info: theme.muted, warn: theme.warn, error: theme.err, ok: theme.ok };
+const toneIcon: Record<Tone, string> = { info: '·', warn: '▲', error: '✗', ok: '✓' };
+
+export function Notice({ text, tone }: { text: string; tone: Tone }) {
+  return (
+    <Box marginBottom={1}>
+      <Text color={toneColor[tone]}>
+        {toneIcon[tone]} {text}
+      </Text>
+    </Box>
+  );
+}
+
+export function StatsLine({ model, tokens, tps, seconds }: { model: string; tokens: number; tps: number; seconds: number }) {
+  return (
+    <Box marginBottom={1}>
+      <Text color={theme.faint}>
+        {'  '}
+        {model} · {tokens.toLocaleString()} tokens · {tps.toFixed(0)} tok/s · {seconds.toFixed(1)}s
+      </Text>
+    </Box>
+  );
+}
+
+// ── select list ─────────────────────────────────────────────────────────────
+
+export interface SelectItem<T> {
+  label: string;
+  value: T;
+  hint?: string;
+}
+
+export function Select<T>({
+  title,
+  items,
+  onSelect,
+  onCancel,
+  initial = 0,
+}: {
+  title: string;
+  items: SelectItem<T>[];
+  onSelect: (v: T) => void;
+  onCancel: () => void;
+  initial?: number;
+}) {
+  const [i, setI] = useState(initial);
+  const visible = 12;
+  const offset = Math.max(0, Math.min(i - Math.floor(visible / 2), items.length - visible));
+  useInput((input, key) => {
+    if (key.upArrow || (key.ctrl && input === 'p')) setI((x) => (x - 1 + items.length) % items.length);
+    else if (key.downArrow || (key.ctrl && input === 'n')) setI((x) => (x + 1) % items.length);
+    else if (key.return) onSelect(items[i].value);
+    else if (key.escape) onCancel();
+    else if (/^[1-9]$/.test(input) && Number(input) <= items.length) onSelect(items[Number(input) - 1].value);
+  });
+  return (
+    <Box borderStyle="round" borderColor={theme.accent} paddingX={1} flexDirection="column">
+      <Text bold color={theme.cream}>
+        {title}
+      </Text>
+      {items.slice(offset, offset + visible).map((it, k) => {
+        const idx = offset + k;
+        const sel = idx === i;
+        return (
+          <Text key={idx}>
+            <Text color={sel ? theme.accent : theme.faint}>{sel ? '❯ ' : '  '}</Text>
+            <Text color={sel ? theme.cream : theme.text}>{it.label}</Text>
+            {it.hint ? <Text color={theme.faint}> {it.hint}</Text> : null}
+          </Text>
+        );
+      })}
+      <Text color={theme.faint}>↑↓ select · enter confirm · esc cancel</Text>
+    </Box>
+  );
+}
