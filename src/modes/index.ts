@@ -10,8 +10,15 @@ import { grepTool, listDirTool, readFileTool } from '../tools/fs';
 import { memoryTool, notesTool, nowString, nowTool, todosTool } from '../tools/personal';
 import type { ToolDef } from '../tools/registry';
 import { runCommandTool } from '../tools/shell';
+import { remindersTool } from '../apple';
 import { fetchUrlTool, searchProvider, webSearchTool } from '../tools/web';
 import type { Message } from 'ollama';
+import type { AgentEvent } from '../agent/session';
+import { Checkpoints } from '../checkpoints';
+import { codeMap } from '../codemap';
+import { groundTurn } from '../grounding';
+import { memoriesForPrompt } from '../memory';
+import type { Memory } from '../store/db';
 
 function webTools(c: Config): ToolDef[] {
   return searchProvider(c) ? [webSearchTool, fetchUrlTool] : [fetchUrlTool];
@@ -22,7 +29,7 @@ export function toolsFor(mode: Mode, c: Config): ToolDef[] {
     case 'ask':
       return [...webTools(c)];
     case 'chat':
-      return [nowTool, memoryTool, notesTool, todosTool, ...webTools(c)];
+      return [nowTool, memoryTool, notesTool, todosTool, ...(process.platform === 'darwin' ? [remindersTool] : []), ...webTools(c)];
     case 'code':
       return [readFileTool, listDirTool, grepTool, editFileTool, writeFileTool, runCommandTool, ...webTools(c)];
   }
@@ -49,7 +56,7 @@ function askPrompt(s: Session): string {
 function chatPrompt(s: Session): string {
   const c = s.config;
   const persona = readPersona();
-  const memories = allMemories(40);
+  const memories = (s.turn.memories as Memory[] | undefined) ?? allMemories(40);
   const todos = listTodos().slice(0, 10);
   const parts = [
     `You are ${c.assistantName}, ${c.userName ? `${c.userName}'s` : 'the user\'s'} personal assistant, running privately on their own computer.`,
@@ -58,6 +65,7 @@ function chatPrompt(s: Session): string {
     '## Tools',
     '- memory: when the user shares a lasting fact or preference about themselves ("I\'m vegetarian", "call me Sam", "I work at…"), save it as one short third-person sentence. Don\'t save trivia or things only relevant to this chat.',
     '- notes / todos: manage the user\'s notes and todo list when asked.',
+    process.platform === 'darwin' ? '- reminders: Apple Reminders with a notification at a time ("remind me at 5pm to…"). Use todos for plain lists, reminders when a time matters.' : '',
     `- ${webLine(c)}`,
     '- now: the current time (the date below is accurate at the start of the chat).',
     memories.length ? `## What you remember about the user\n${memories.map((m) => `- ${m.text} (#${m.id})`).join('\n')}` : '',
@@ -77,7 +85,7 @@ function sh(cwd: string, cmd: string, args: string[]): string {
   }
 }
 
-function repoMap(cwd: string, maxEntries = 120): string {
+function projectFiles(cwd: string): string[] {
   let files = sh(cwd, 'git', ['ls-files', '--cached', '--others', '--exclude-standard']).split('\n').filter(Boolean);
   if (!files.length) {
     try {
@@ -85,9 +93,13 @@ function repoMap(cwd: string, maxEntries = 120): string {
         .filter((f) => !/(^|\/)(node_modules|\.git|dist|build|\.venv|__pycache__)(\/|$)/.test(f))
         .slice(0, 2000);
     } catch {
-      return '';
+      return [];
     }
   }
+  return files;
+}
+
+function repoMap(files: string[], maxEntries = 120): string {
   if (files.length <= maxEntries) return files.sort().join('\n');
   // Too many files: show directories with counts, plus top-level files.
   const dirs = new Map<string, number>();
@@ -107,6 +119,8 @@ function codePrompt(s: Session): string {
   const cwd = s.cwd;
   const branch = sh(cwd, 'git', ['branch', '--show-current']);
   const status = sh(cwd, 'git', ['status', '--short']).split('\n').slice(0, 15).join('\n');
+  const files = projectFiles(cwd);
+  const map = codeMap(cwd, files);
   const instructions = PROJECT_FILES.map((f) => join(cwd, f))
     .filter(existsSync)
     .map((p) => `### ${basename(p)}\n${readFileSync(p, 'utf8').slice(0, 6000)}`)
@@ -117,7 +131,7 @@ function codePrompt(s: Session): string {
     `## Environment\n- Working directory: ${cwd}\n- Platform: ${process.platform}, shell: ${process.env.SHELL ?? 'sh'}\n- Date: ${nowString()}` +
       (branch ? `\n- Git branch: ${branch}${status ? `\n- Uncommitted changes:\n${status}` : ' (clean)'}` : '\n- Not a git repository'),
     `## How to work
-1. Understand first: use list_dir, grep and read_file to find the relevant code. Never guess file contents.
+1. Understand first: use the code map, grep and read_file to find the relevant code. Never guess file contents.
 2. Make focused changes with edit_file (old_string must be copied exactly from read_file output, without the line-number prefix). Use write_file only for new files.
 3. Verify: run the tests, type-checker or the program with run_command when possible, and fix what fails.
 4. Finish with a short summary of what you changed and anything the user should know. No long explanations unless asked.
@@ -127,7 +141,8 @@ function codePrompt(s: Session): string {
 - You can also help with general questions, writing and explanations — not only code.
 - ${webLine(s.config)}`,
     instructions && `## Project instructions\n${instructions}`,
-    `## Files\n${repoMap(cwd) || '(empty directory)'}`,
+    `## Files\n${repoMap(files) || '(empty directory)'}`,
+    map && `## Code map (top-level symbols; .name = method)\n${map}`,
   ]
     .filter(Boolean)
     .join('\n\n');
@@ -146,7 +161,19 @@ export function createSession(o: {
   // Build the code-mode prompt once per session (repo map + git calls are not free).
   let cached: string | undefined;
   const systemPrompt = o.mode === 'code' ? (s: Session) => (cached ??= prompt(s)) : prompt;
-  return new Session({
+  const checkpoints = o.mode === 'code' && o.config.checkpoints ? new Checkpoints(o.cwd) : undefined;
+
+  async function* beforeTurn(s: Session, input: string, signal: AbortSignal): AsyncGenerator<AgentEvent, string | undefined> {
+    if (s.mode === 'code') {
+      if (checkpoints && (await checkpoints.snapshot(input.replace(/\s+/g, ' ').slice(0, 120), s.messages.length))) yield { type: 'checkpoint' };
+      return;
+    }
+    if (s.mode === 'chat') s.turn.memories = await memoriesForPrompt(s.config, input);
+    if (s.grounding === 'off') return;
+    return yield* groundTurn(s.config, input, s.messages, s.grounding, signal);
+  }
+
+  const session = new Session({
     config: o.config,
     mode: o.mode,
     cwd: o.cwd,
@@ -156,5 +183,8 @@ export function createSession(o: {
     id: o.id,
     messages: o.messages,
     title: o.title,
+    beforeTurn,
   });
+  session.checkpoints = checkpoints;
+  return session;
 }

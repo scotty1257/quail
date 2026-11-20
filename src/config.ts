@@ -9,7 +9,7 @@ export interface Config {
   host: string;
   userName: string;
   assistantName: string;
-  models: { ask: string; chat: string; code: string; heavy: string; fast: string };
+  models: { ask: string; chat: string; code: string; heavy: string; fast: string; embed: string };
   think: Record<Mode, boolean>;
   /** Context window (num_ctx) per model; `default` applies to everything else. */
   context: Record<string, number>;
@@ -21,6 +21,18 @@ export interface Config {
   /** Network tools (web_search, fetch_url) run without asking. */
   autoApproveNetwork: boolean;
   maxSteps: number;
+  /** Hand a struggling turn to the heavy model after this many failures (0 = never). */
+  escalateAfter: number;
+  /** Ground ask/chat answers in a web search: off | auto (factual questions) | always. */
+  grounding: 'off' | 'auto' | 'always';
+  /** Snapshot the project before each code-mode turn so /rewind can restore it. */
+  checkpoints: boolean;
+  /** Run auto-approved shell commands in a macOS sandbox that only allows writes inside the project. */
+  sandbox: boolean;
+  /** Load the model in the background at startup. */
+  warmup: boolean;
+  /** City for weather in `quail today` (empty = skip weather). */
+  location: string;
   web: {
     provider: 'auto' | 'ollama' | 'brave' | 'searxng' | 'none';
     searxngUrl: string;
@@ -38,6 +50,7 @@ export const DEFAULTS: Config = {
     code: 'qwen3.5:4b',
     heavy: 'qwen3.8:27b-mlx',
     fast: 'qwen3.5:4b',
+    embed: 'embeddinggemma',
   },
   think: { ask: false, chat: false, code: true },
   context: { default: 16384, 'qwen3.8:27b-mlx': 8192 },
@@ -46,15 +59,22 @@ export const DEFAULTS: Config = {
   autoApprove: false,
   autoApproveNetwork: true,
   maxSteps: 30,
+  escalateAfter: 3,
+  grounding: 'auto',
+  checkpoints: true,
+  sandbox: true,
+  warmup: true,
+  location: '',
   web: { provider: 'auto', searxngUrl: '' },
   theme: { accent: '#f4a261', accent2: '#e76f51' },
 };
 
 const xdg = (envVar: string, fallback: string) => process.env[envVar] || join(homedir(), fallback);
 export const CONFIG_DIR = join(xdg('XDG_CONFIG_HOME', '.config'), 'quail');
-export const DATA_DIR = join(xdg('XDG_DATA_HOME', '.local/share'), 'quail');
+export const DATA_DIR = process.env.QUAIL_DATA_DIR || join(xdg('XDG_DATA_HOME', '.local/share'), 'quail');
 export const CONFIG_PATH = join(CONFIG_DIR, 'config.toml');
 export const PERSONA_PATH = join(CONFIG_DIR, 'persona.md');
+export const COMMANDS_DIR = join(CONFIG_DIR, 'commands');
 
 function isObj(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -87,13 +107,20 @@ export const CONFIG_TEMPLATE = `# quail configuration — every key is optional;
 # autoApprove = false      # start code mode in auto mode (shift+tab toggles)
 # autoApproveNetwork = true
 # maxSteps = 30
+# escalateAfter = 3        # failures before handing a turn to the heavy model (0 = never)
+# grounding = "auto"       # off | auto | always — web-search facts before answering (needs search)
+# checkpoints = true       # snapshot the project each code turn (/rewind)
+# sandbox = true           # auto-mode commands can only write inside the project
+# warmup = true            # load the model in the background at startup
+# location = ""            # city for weather in "quail today"
 
 [models]
 # ask   = "qwen3.5:4b"
 # chat  = "qwen3.5:4b"
 # code  = "qwen3.5:4b"
 # heavy = "qwen3.8:27b-mlx"   # /heavy in code or chat
-# fast  = "qwen3.5:4b"        # summaries & titles
+# fast  = "qwen3.5:4b"        # summaries, titles, grounding, shell commands
+# embed = "embeddinggemma"    # semantic memory (ollama pull embeddinggemma)
 
 [think]
 # ask = false

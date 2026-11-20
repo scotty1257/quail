@@ -14,6 +14,8 @@ export interface ToolContext {
   cwd: string;
   config: Config;
   signal: AbortSignal;
+  /** Run shell commands inside the OS sandbox (set for auto-approved commands). */
+  sandbox?: boolean;
 }
 
 export interface ToolResult {
@@ -24,6 +26,8 @@ export interface ToolResult {
   /** Optional rich detail (e.g. a colored diff) for the UI. */
   display?: string;
   isError?: boolean;
+  /** Don't show this result in the transcript. */
+  hidden?: boolean;
 }
 
 export interface ToolDef<S extends z.ZodObject = z.ZodObject> {

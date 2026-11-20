@@ -181,3 +181,33 @@ export async function modelCapabilities(host: string, model: string): Promise<st
     return [];
   }
 }
+
+/** Ask Ollama to unload a model now (frees memory before loading a big one). */
+export async function unload(host: string, model: string): Promise<void> {
+  try {
+    await ollama(host).generate({ model, prompt: '', keep_alive: 0 });
+  } catch {}
+}
+
+/** Load a model into memory without generating anything. */
+export async function warmup(host: string, model: string, keep: string): Promise<void> {
+  try {
+    await ollama(host).generate({ model, prompt: '', keep_alive: keep });
+  } catch {}
+}
+
+export async function loadedModels(host: string): Promise<string[]> {
+  try {
+    return (await ollama(host).ps()).models.map((m) => m.name);
+  } catch {
+    return [];
+  }
+}
+
+export async function embed(host: string, model: string, input: string[]): Promise<number[][] | undefined> {
+  try {
+    return (await ollama(host).embed({ model, input, truncate: true })).embeddings;
+  } catch {
+    return undefined;
+  }
+}

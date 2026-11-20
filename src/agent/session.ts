@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import type { Message } from 'ollama';
 import { keepAlive, numCtx, type Config, type Mode } from '../config';
-import { chatStream, complete, type Stats } from '../llm/client';
+import { chatStream, complete, listModels, unload, type Stats } from '../llm/client';
 import { saveSession } from '../store/db';
+import type { Checkpoints } from '../checkpoints';
 import { parseArgs, toOllamaTool, type Risk, type ToolDef, type ToolResult } from '../tools/registry';
 
 export interface ApprovalRequest {
@@ -24,6 +25,8 @@ export type AgentEvent =
   | { type: 'tool_end'; id: string; name: string; label: string; result: ToolResult; ms: number }
   | { type: 'compacting' }
   | { type: 'compacted'; before: number }
+  | { type: 'escalated'; from: string; to: string; reason: string }
+  | { type: 'checkpoint' }
   | { type: 'notice'; text: string };
 
 export interface SessionInit {
@@ -33,6 +36,8 @@ export interface SessionInit {
   model: string;
   tools: ToolDef[];
   systemPrompt: (s: Session) => string;
+  /** Runs before each turn; may yield UI events and return extra context for the user message. */
+  beforeTurn?: (s: Session, input: string, signal: AbortSignal) => AsyncGenerator<AgentEvent, string | undefined>;
   id?: string;
   messages?: Message[];
   title?: string | null;
@@ -53,7 +58,15 @@ export class Session {
   lastPromptTokens = 0;
   /** Tools the user said "always" to this session. */
   allowed = new Set<string>();
+  /** Web grounding for ask/chat. */
+  grounding: Config['grounding'];
+  /** Escalate to the heavy model when the turn keeps failing. */
+  escalateAfter: number;
+  checkpoints?: Checkpoints;
+  /** Per-turn scratch space for prompt builders (e.g. relevant memories). */
+  turn: Record<string, unknown> = {};
   private buildSystem: (s: Session) => string;
+  private beforeTurn?: SessionInit['beforeTurn'];
 
   constructor(o: SessionInit) {
     this.id = o.id ?? randomUUID();
@@ -67,6 +80,9 @@ export class Session {
     this.messages = o.messages ?? [];
     this.title = o.title ?? null;
     this.buildSystem = o.systemPrompt;
+    this.beforeTurn = o.beforeTurn;
+    this.grounding = o.mode === 'code' ? 'off' : o.config.grounding;
+    this.escalateAfter = o.config.escalateAfter;
     const first = this.messages[0];
     if (first?.role === 'system' && first.content.startsWith('[summary]')) {
       this.summary = first.content.slice(9).trim();
@@ -162,14 +178,46 @@ export class Session {
     input: string,
     opts: { signal: AbortSignal; approve: (r: ApprovalRequest) => Promise<ApprovalAnswer>; images?: string[] },
   ): AsyncGenerator<AgentEvent> {
-    const userMsg: Message = { role: 'user', content: input };
-    if (opts.images?.length) userMsg.images = opts.images;
-    this.messages.push(userMsg);
-
     const ollamaTools = this.tools.map(toOllamaTool);
     const byName = new Map(this.tools.map((t) => [t.name, t]));
     const recentCalls: string[] = [];
     let partial = '';
+    const startModel = this.model;
+    let strikes = 0;
+    let escalated = false;
+    this.turn = {};
+
+    let extra: string | undefined;
+    if (this.beforeTurn) {
+      const gen = this.beforeTurn(this, input, opts.signal);
+      for (;;) {
+        const r = await gen.next();
+        if (r.done) {
+          extra = r.value;
+          break;
+        }
+        yield r.value;
+      }
+    }
+
+    const userMsg: Message = { role: 'user', content: extra ? `${extra}\n\n${input}` : input };
+    if (opts.images?.length) userMsg.images = opts.images;
+    this.messages.push(userMsg);
+
+    /** A turn that keeps failing on a small model gets handed to the heavy one. */
+    const strike = async function* (this: Session, reason: string): AsyncGenerator<AgentEvent> {
+      strikes++;
+      if (escalated || !this.escalateAfter || strikes < this.escalateAfter) return;
+      const heavy = this.config.models.heavy;
+      if (!heavy || this.model === heavy) return;
+      const installed = await listModels(this.config.host).then((ms) => ms.some((m) => m.name === heavy), () => false);
+      if (!installed) return;
+      escalated = true;
+      const from = this.model;
+      await unload(this.config.host, from); // make room before loading the big model
+      this.model = heavy;
+      yield { type: 'escalated', from, to: heavy, reason };
+    }.bind(this);
 
     try {
       for (let step = 0; step < this.config.maxSteps; step++) {
@@ -206,7 +254,17 @@ export class Session {
         partial = '';
 
         const calls = assistant?.tool_calls ?? [];
-        if (!calls.length) return;
+        if (!calls.length) {
+          // An empty reply is a failure mode of small models: retry once on the heavy model.
+          if (!assistant?.content.trim() && !escalated) {
+            this.messages.pop();
+            strikes = Math.max(strikes, this.escalateAfter - 1);
+            const before = this.model;
+            for await (const ev of strike('gave an empty reply')) yield ev;
+            if (this.model !== before) continue;
+          }
+          return;
+        }
 
         for (const call of calls) {
           const name = call.function.name;
@@ -217,12 +275,14 @@ export class Session {
           if (!tool) {
             pushResult(`Unknown tool "${name}". Available: ${[...byName.keys()].join(', ')}.`);
             yield { type: 'tool_end', id, name, label: '', ms: 0, result: { output: 'unknown tool', isError: true, summary: 'unknown tool' } };
+            yield* strike('called a tool that does not exist');
             continue;
           }
           const parsed = parseArgs(tool, call.function.arguments);
           if (!parsed.ok) {
             pushResult(parsed.error);
             yield { type: 'tool_end', id, name, label: '', ms: 0, result: { output: parsed.error, isError: true, summary: 'bad arguments' } };
+            yield* strike('sent invalid tool arguments');
             continue;
           }
           const args = parsed.args;
@@ -233,6 +293,7 @@ export class Session {
           if (recentCalls.filter((s) => s === sig).length >= 3) {
             pushResult('You already made this exact call several times. Use the earlier results, try something different, or answer the user.');
             yield { type: 'notice', text: `Stopped a repeated ${name} call` };
+            yield* strike('kept repeating the same call');
             continue;
           }
 
@@ -254,8 +315,10 @@ export class Session {
           yield { type: 'tool_start', id, name, label };
           const started = Date.now();
           let result: ToolResult;
+          // Commands that ran without a human looking at them are sandboxed.
+          const sandbox = risk === 'exec' && !need.ask && this.config.sandbox;
           try {
-            const r = await tool.run(args as never, this.ctx(opts.signal));
+            const r = await tool.run(args as never, { ...this.ctx(opts.signal), sandbox });
             result = typeof r === 'string' ? { output: r } : r;
           } catch (e) {
             if (opts.signal.aborted) throw e;
@@ -264,18 +327,21 @@ export class Session {
           pushResult(result.output);
           yield { type: 'tool_end', id, name, label, result, ms: Date.now() - started };
           if (opts.signal.aborted) return;
+          if (result.isError) yield* strike(name === 'run_command' ? 'commands kept failing' : `${name} kept failing`);
         }
       }
       yield { type: 'notice', text: `Reached the step limit (${this.config.maxSteps}). Say "continue" to keep going.` };
     } finally {
-      // Record an interrupted reply so the model knows it was cut off (and doesn't resume it unasked).
-      if (opts.signal.aborted && this.messages.at(-1)?.role !== 'assistant') {
-        const m = this.messages.at(-1);
-        if (m?.role === 'user' || m?.role === 'tool' || partial)
-          this.messages.push({ role: 'assistant', content: `${partial.trim()}\n\n[Interrupted by the user — stop here unless asked to continue.]`.trim() });
-      }
       // Never leave an assistant tool call without a result (the next request would be malformed).
       this.repairDanglingCalls();
+      // Record an interrupted reply so the model knows it was cut off (and doesn't resume it unasked).
+      if (opts.signal.aborted && this.messages.at(-1)?.role !== 'assistant') {
+        this.messages.push({ role: 'assistant', content: `${partial.trim()}\n\n[Interrupted by the user — stop here unless asked to continue.]`.trim() });
+      }
+      if (escalated && this.config.models.heavy !== startModel) {
+        // Give the small model back for the next turn; the heavy one unloads on its short keep_alive.
+        this.model = startModel;
+      }
       this.save();
     }
   }

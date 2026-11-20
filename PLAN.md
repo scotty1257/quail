@@ -80,14 +80,28 @@ test/core.test.ts
 - Web tools: `fetch_url` always works, and web search works with an Ollama, Brave or SearXNG key or URL.
 - Tested end to end in a pseudo-terminal. qwen3.5:4b, nemotron-3.5-bolt:e4b and the LFM2.5 coding model each fixed a failing test in auto mode.
 
+**Done (v0.2):**
+- **The heavy model takes over** when a turn keeps failing: tool errors, failing commands, repeated calls or empty replies. The small model is unloaded first and comes back for the next turn.
+- **`quail eval`**: 11 tasks that are checked automatically, across code, assistant and ask, with results saved as JSON.
+- **Grounding answers in the web**: the fast model decides whether a question needs a search, then quail searches, reads the top pages and cites them. `quail setup search` walks through providers.
+- **Checkpoints**: a hidden git repo per project snapshots each turn, and `/rewind` restores files and the conversation together.
+- **The `??` shell widget** (`quail cmd`, `quail shell-init`).
+- **A code map**: regex symbol extraction for about 12 languages, added to code mode's context.
+- **Semantic memory**: `embeddinggemma` combined with keyword search. A fast-model judge spots duplicates and updates, and you approve suggested memories at the end of a chat.
+- **Images**: drag a file in, with a check that the model has vision.
+- **Custom slash commands**: `$ARGUMENTS` and `` !`shell` `` expansion, plus per-command model and think settings.
+- **Headless mode** with `-p`.
+- **Loading the model in the background** at startup.
+- **Apple Reminders as a tool**, and **`quail today`**: calendar, reminders, todos and weather.
+- **Sandboxed auto mode** using macOS `sandbox-exec`, which allows writes only in the project, temp folders and caches.
+- **Polish**: resumed sessions show proper tool labels, plus `/copy`, `/export`, `/sessions <search>`, and blocking commands that change state mid-turn.
+- **Agent-loop tests** against a fake Ollama server: escalation, approvals, interrupts and rewind.
+
 **Next:**
-- `quail eval`: task suites per mode that score models on pass rate and speed, to pick defaults from data.
-- Semantic memory: embeddings with cosine search, replacing FTS-only recall.
-- An end-of-session pass that suggests memories for you to approve.
-- Image input: paste a path into chat (qwen3.5 and nemotron support vision).
-- Reminders through macOS notifications, and optional voice (whisper.cpp in, `say` out).
+- Voice: whisper.cpp for input and `say` for output.
 - MCP client support.
-- Session search, and exporting a conversation to Markdown.
+- Pasting an image from the clipboard (not just a file path).
+- Learning from `quail eval` history which model to route each mode to.
 
 ## 6. Testing
 

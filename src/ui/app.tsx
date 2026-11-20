@@ -1,16 +1,36 @@
 import { Box, Static, Text, useApp, useInput, useWindowSize } from 'ink';
+import { execFileSync } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Message } from 'ollama';
 import type { ApprovalAnswer, ApprovalRequest, Session } from '../agent/session';
-import { CONFIG_PATH, ensureConfigFile, PERSONA_PATH } from '../config';
+import { extractImages, stripContext, toMarkdown } from '../attachments';
+import { expandCommand, loadCommands, type CustomCommand } from '../commands';
+import { CONFIG_PATH, COMMANDS_DIR, ensureConfigFile, PERSONA_PATH } from '../config';
 import { listModels, modelCapabilities } from '../llm/client';
+import { saveMemory, suggestMemories } from '../memory';
 import { createSession } from '../modes';
 import * as store from '../store/db';
 import { undoLast } from '../tools/edit';
 import { searchProvider } from '../tools/web';
 import type { Risk, ToolResult } from '../tools/registry';
 import { Approval } from './approval';
-import { AssistantBlock, Banner, Notice, Select, StatsLine, ThoughtLine, tildify, ToolLine, UserMessage, useTicker, type SelectItem, type Tone } from './components';
+import {
+  AssistantBlock,
+  Banner,
+  MemoryReview,
+  Notice,
+  Select,
+  StatsLine,
+  ThoughtLine,
+  tildify,
+  ToolLine,
+  UserMessage,
+  useTicker,
+  type SelectItem,
+  type Tone,
+} from './components';
 import { TextInput } from './input';
 import { renderMarkdown, splitStable } from './markdown';
 import { SPINNER, theme, VERBS } from './theme';
@@ -29,16 +49,21 @@ type NewItem = DistributiveOmit<Item, 'id'>;
 
 type Picker = { title: string; items: SelectItem<string>[]; onSelect: (v: string) => void };
 
-const COMMANDS: [string, string][] = [
+const BUILTIN: [string, string][] = [
   ['/help', 'show commands and shortcuts'],
   ['/model', 'switch model (no argument: pick from a list)'],
   ['/heavy', 'toggle the heavy model for hard problems'],
   ['/think', 'toggle thinking'],
   ['/auto', 'toggle auto mode (approve edits & commands)'],
+  ['/web', 'web grounding: off → auto → always'],
+  ['/rewind', 'restore files + conversation to an earlier turn'],
+  ['/undo', 'revert the last file change'],
   ['/clear', 'start a fresh conversation'],
   ['/compact', 'summarize the conversation to free context'],
   ['/resume', 'resume an earlier session'],
-  ['/undo', 'revert the last file change'],
+  ['/sessions', 'search past sessions: /sessions <words>'],
+  ['/copy', 'copy the last answer (/copy code: last code block)'],
+  ['/export', 'save this conversation as Markdown'],
   ['/memory', 'list what quail remembers (/memory forget <id>)'],
   ['/todos', 'show open todos'],
   ['/config', 'show config file locations'],
@@ -52,11 +77,31 @@ export interface AppProps {
   /** Ask mode: answer once, then exit. */
   oneShot?: boolean;
   showBanner?: boolean;
+  /** Resolves when the model has been loaded in the background. */
+  warm?: Promise<void>;
 }
 
 let nextId = 1;
 
-export function App({ session: initialSession, version, initialPrompt, oneShot, showBanner = true }: AppProps) {
+function ago(ms: number): string {
+  const s = (Date.now() - ms) / 1000;
+  if (s < 60) return 'just now';
+  if (s < 3600) return `${Math.floor(s / 60)}m ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
+  return `${Math.floor(s / 86400)}d ago`;
+}
+
+function copyToClipboard(text: string): boolean {
+  try {
+    const cmd = process.platform === 'darwin' ? ['pbcopy', []] : ['xclip', ['-selection', 'clipboard']];
+    execFileSync(cmd[0] as string, cmd[1] as string[], { input: text });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function App({ session: initialSession, version, initialPrompt, oneShot, showBanner = true, warm }: AppProps) {
   const { exit } = useApp();
   const { columns } = useWindowSize();
   const width = Math.max(40, (columns || 80) - 4);
@@ -67,39 +112,60 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
   const [busy, setBusy] = useState(false);
   const [liveText, setLiveText] = useState('');
   const [liveThinking, setLiveThinking] = useState('');
-  const [phase, setPhase] = useState<'waiting' | 'thinking' | 'streaming' | 'tool' | 'compacting'>('waiting');
+  const [phase, setPhase] = useState<'waiting' | 'thinking' | 'streaming' | 'tool' | 'compacting' | 'remembering'>('waiting');
   const [runningTool, setRunningTool] = useState<{ name: string; label: string; risk: Risk } | null>(null);
   const [approval, setApproval] = useState<{ req: ApprovalRequest; resolve: (a: ApprovalAnswer) => void } | null>(null);
   const [picker, setPicker] = useState<Picker | null>(null);
+  const [review, setReview] = useState<string[] | null>(null);
   const [inputValue, setInputValue] = useState('');
   const [exitArmed, setExitArmed] = useState(false);
+  const [modelReady, setModelReady] = useState(!warm);
   const [, force] = useState(0);
   const rerender = () => force((x) => x + 1);
   const [lastStats, setLastStats] = useState<{ tps: number } | null>(null);
   const [verb, setVerb] = useState(VERBS[0]);
   const [turnStart, setTurnStart] = useState(0);
   const history = useRef<string[]>([]);
-  const queue = useRef<string[]>([]);
+  const queue = useRef<{ text: string; display?: string }[]>([]);
   const [queued, setQueued] = useState<string[]>([]);
   const abortRef = useRef<AbortController | null>(null);
+  const exiting = useRef(false);
+  const custom = useMemo<CustomCommand[]>(() => loadCommands(session.cwd), [session.cwd]);
+  const commands = useMemo<[string, string][]>(
+    () => [...BUILTIN, ...custom.filter((c) => !BUILTIN.some(([b]) => b === c.name)).map((c) => [c.name, `${c.description} (${c.source})`] as [string, string])],
+    [custom],
+  );
 
-  const frame = useTicker(80, busy);
+  const frame = useTicker(80, busy || !modelReady);
+
+  useEffect(() => {
+    warm?.then(() => setModelReady(true));
+  }, [warm]);
 
   const push = useCallback((...xs: NewItem[]) => {
     setItems((prev) => [...prev, ...xs.map((x) => ({ ...x, id: nextId++ }) as Item)]);
   }, []);
   const notice = useCallback((text: string, tone: Tone = 'info') => push({ kind: 'notice', text, tone }), [push]);
+  const md = useCallback((text: string) => push({ kind: 'md', first: true, rendered: renderMarkdown(text, width) }), [push, width]);
 
   // Replay a resumed conversation into the transcript.
   const replay = useCallback(
-    (messages: Message[]) => {
+    (s: Session) => {
       const out: NewItem[] = [];
-      for (const m of messages) {
-        if (m.role === 'user') out.push({ kind: 'user', text: m.content });
+      const byName = new Map(s.tools.map((t) => [t.name, t]));
+      for (const m of s.messages) {
+        if (m.role === 'user') out.push({ kind: 'user', text: stripContext(m.content) });
         else if (m.role === 'assistant') {
           if (m.content.trim()) out.push({ kind: 'md', rendered: renderMarkdown(m.content, width), first: true });
-          for (const call of m.tool_calls ?? [])
-            out.push({ kind: 'tool', name: call.function.name, label: JSON.stringify(call.function.arguments).slice(0, 80), risk: 'safe', result: { output: '', summary: 'earlier' }, ms: 0 });
+          for (const call of m.tool_calls ?? []) {
+            const tool = byName.get(call.function.name);
+            let label = '';
+            try {
+              label = tool?.label?.(call.function.arguments as never) ?? '';
+            } catch {}
+            const risk = (typeof tool?.risk === 'string' ? tool.risk : 'exec') as Risk;
+            out.push({ kind: 'tool', name: call.function.name, label, risk, result: { output: '', summary: 'earlier' }, ms: 0 });
+          }
         }
       }
       push(...out);
@@ -109,7 +175,7 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
 
   useEffect(() => {
     if (session.messages.length) {
-      replay(session.messages);
+      replay(session);
       notice(`Resumed “${session.title ?? 'session'}”`, 'ok');
     }
     if (initialPrompt) void runTurn(initialPrompt);
@@ -117,15 +183,20 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
   }, []);
 
   // ── one conversation turn ─────────────────────────────────────────────────
-  async function runTurn(text: string) {
+  async function runTurn(text: string, opts: { display?: string; images?: string[]; model?: string; think?: boolean } = {}) {
     const s = sessionRef.current;
-    if (!oneShot) push({ kind: 'user', text });
+    if (!oneShot) push({ kind: 'user', text: opts.display ?? text });
     const ac = new AbortController();
     abortRef.current = ac;
     setBusy(true);
     setPhase('waiting');
     setVerb(VERBS[Math.floor(Math.random() * VERBS.length)]);
     setTurnStart(Date.now());
+
+    // Per-command overrides (custom commands can pin a model or thinking).
+    const restore = { model: s.model, think: s.think };
+    if (opts.model) s.model = opts.model;
+    if (opts.think !== undefined) s.think = opts.think;
 
     let text$ = '';
     let thinking$ = '';
@@ -135,6 +206,7 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
     let tokens = 0;
     let tps = 0;
     let modelSeconds = 0;
+    let model = s.model;
 
     const commitThought = () => {
       if (thinking$ && !thoughtCommitted) {
@@ -156,6 +228,7 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
     try {
       for await (const ev of s.run(text, {
         signal: ac.signal,
+        images: opts.images,
         approve: (req) => new Promise((resolve) => setApproval({ req, resolve })),
       })) {
         switch (ev.type) {
@@ -177,8 +250,8 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
             tokens += ev.stats.evalTokens;
             modelSeconds += ev.stats.seconds;
             tps = ev.stats.tokensPerSec;
+            model = s.model;
             setLastStats({ tps });
-            // Reset per-message state for the next model call in this turn.
             thinking$ = '';
             thoughtCommitted = false;
             firstBlock = true;
@@ -186,19 +259,27 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
             break;
           case 'tool_start': {
             const tool = s.tools.find((t) => t.name === ev.name);
-            const risk = (typeof tool?.risk === 'string' ? tool.risk : 'exec') as Risk;
+            const risk = (typeof tool?.risk === 'string' ? tool.risk : ev.name === 'web_search' || ev.name === 'fetch_url' ? 'network' : 'exec') as Risk;
             setRunningTool({ name: ev.name, label: ev.label, risk });
             setPhase('tool');
             break;
           }
           case 'tool_end': {
-            const tool = s.tools.find((t) => t.name === ev.name);
-            const risk = (typeof tool?.risk === 'string' ? tool.risk : ev.name === 'run_command' ? 'exec' : 'safe') as Risk;
-            push({ kind: 'tool', name: ev.name, label: ev.label, risk, result: ev.result, ms: ev.ms });
             setRunningTool(null);
             setPhase('waiting');
+            if (ev.result.hidden) break;
+            const tool = s.tools.find((t) => t.name === ev.name);
+            const risk = (
+              typeof tool?.risk === 'string' ? tool.risk : ev.name === 'run_command' ? 'exec' : ev.name === 'web_search' || ev.name === 'fetch_url' ? 'network' : 'safe'
+            ) as Risk;
+            push({ kind: 'tool', name: ev.name, label: ev.label, risk, result: ev.result, ms: ev.ms });
             break;
           }
+          case 'escalated':
+            notice(`The small model ${ev.reason} — handing this turn to ${ev.to}. Loading it can take a moment.`, 'warn');
+            setVerb('Calling in the big bird');
+            rerender();
+            break;
           case 'compacting':
             setPhase('compacting');
             break;
@@ -210,7 +291,7 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
             break;
         }
       }
-      if (tokens) push({ kind: 'stats', model: s.model, tokens, tps, seconds: modelSeconds });
+      if (tokens) push({ kind: 'stats', model, tokens, tps, seconds: modelSeconds });
     } catch (e) {
       commitThought();
       if (text$.trim()) commitText(true);
@@ -218,6 +299,8 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
       if (err.name === 'AbortError' || ac.signal.aborted) notice('Interrupted', 'warn');
       else notice(err.message, 'error');
     } finally {
+      if (opts.model) s.model = restore.model;
+      if (opts.think !== undefined) s.think = restore.think;
       setLiveText('');
       setLiveThinking('');
       setRunningTool(null);
@@ -227,9 +310,28 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
       if (oneShot) setTimeout(() => exit(), 0);
       else if (queue.current.length) {
         const next = queue.current.shift()!;
-        setQueued([...queue.current]);
-        setTimeout(() => void runTurn(next), 0);
+        setQueued(queue.current.map((q) => q.display ?? q.text));
+        setTimeout(() => void runTurn(next.text, { display: next.display }), 0);
       }
+    }
+  }
+
+  // ── leaving: offer to remember things from the chat ───────────────────────
+  async function requestExit() {
+    const s = sessionRef.current;
+    if (exiting.current) return exit();
+    exiting.current = true;
+    const userTurns = s.messages.filter((m) => m.role === 'user').length;
+    if (s.mode !== 'chat' || userTurns < 2) return exit();
+    setBusy(true);
+    setPhase('remembering');
+    try {
+      const facts = await suggestMemories(s.config, s.messages);
+      setBusy(false);
+      if (facts.length) setReview(facts);
+      else exit();
+    } catch {
+      exit();
     }
   }
 
@@ -238,29 +340,44 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
     const [cmd, ...rest] = line.trim().split(/\s+/);
     const arg = rest.join(' ');
     const s = sessionRef.current;
+
+    const customCmd = custom.find((c) => c.name === cmd.toLowerCase());
+    if (customCmd && !BUILTIN.some(([b]) => b === cmd)) {
+      const expanded = await expandCommand(customCmd, arg, s.cwd);
+      const run = { text: expanded, display: line, model: customCmd.model, think: customCmd.think };
+      if (busy) {
+        queue.current.push(run);
+        setQueued(queue.current.map((q) => q.display ?? q.text));
+      } else void runTurn(run.text, run);
+      return;
+    }
+
+    // These change the conversation or files under the agent's feet: only between turns.
+    if (busy && ['/rewind', '/undo', '/clear', '/resume', '/sessions', '/compact', '/model', '/heavy', '/export'].includes(cmd)) {
+      notice(`${cmd} has to wait until quail is done — press esc to interrupt first`, 'warn');
+      return;
+    }
+
     switch (cmd) {
       case '/help':
       case '/?':
-        push({
-          kind: 'md',
-          first: true,
-          rendered: renderMarkdown(
-            [
-              '**Commands**',
-              ...COMMANDS.map(([c, d]) => `- \`${c}\` — ${d}`),
-              '',
-              '**Shortcuts**',
-              '- `enter` send · `shift+enter`, `alt+enter`, `ctrl+j` or `\\` + `enter` newline',
-              '- `esc` interrupt · `ctrl+c` twice to quit · `shift+tab` toggle auto mode',
-              '- `↑`/`↓` history · `tab` complete a command',
-            ].join('\n'),
-            width,
-          ),
-        });
+        md(
+          [
+            '**Commands**',
+            ...commands.map(([c, d]) => `- \`${c}\` — ${d}`),
+            '',
+            `_Add your own: Markdown prompts in \`${tildify(COMMANDS_DIR)}/\` or \`.quail/commands/\` (use \`$ARGUMENTS\` and \`!\\\`shell\\\`\`)._`,
+            '',
+            '**Shortcuts**',
+            '- `enter` send · `shift+enter`, `alt+enter`, `ctrl+j` or `\\` + `enter` newline',
+            '- `esc` interrupt · `ctrl+c` twice to quit · `shift+tab` toggle auto mode',
+            '- `↑`/`↓` history · `tab` complete a command · drag an image in to attach it',
+          ].join('\n'),
+        );
         break;
       case '/exit':
       case '/quit':
-        exit();
+        void requestExit();
         break;
       case '/clear':
         s.clear();
@@ -274,6 +391,18 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
       case '/auto':
         toggleAuto();
         break;
+      case '/web': {
+        const order = ['off', 'auto', 'always'] as const;
+        s.grounding = (arg as (typeof order)[number]) && order.includes(arg as never) ? (arg as (typeof order)[number]) : order[(order.indexOf(s.grounding) + 1) % 3];
+        const provider = searchProvider(s.config);
+        notice(
+          `Web grounding: ${s.grounding}${s.grounding === 'auto' ? ' (searches when a question needs facts)' : s.grounding === 'always' ? ' (searches before every answer)' : ''}` +
+            (provider || s.grounding === 'off' ? '' : ' — but no search provider is configured; see /config'),
+          provider || s.grounding === 'off' ? 'ok' : 'warn',
+        );
+        rerender();
+        break;
+      }
       case '/heavy': {
         const heavy = s.config.models.heavy;
         const target = s.model === heavy ? s.config.models[s.mode] : heavy;
@@ -289,13 +418,15 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
           try {
             const all = await listModels(s.config.host);
             const caps = await Promise.all(all.map((m) => modelCapabilities(s.config.host, m.name)));
-            const models = all.filter((_, i) => !caps[i].length || caps[i].includes('completion'));
+            const models = all.map((m, i) => ({ ...m, caps: caps[i] })).filter((m) => !m.caps.length || m.caps.includes('completion'));
             setPicker({
               title: 'Choose a model',
               items: models.map((m) => ({
                 label: m.name,
                 value: m.name,
-                hint: [m.params, m.quant, `${(m.size / 1e9).toFixed(1)} GB`, m.name === s.model ? '(current)' : ''].filter(Boolean).join(' · '),
+                hint: [m.params, `${(m.size / 1e9).toFixed(1)} GB`, m.caps.includes('vision') ? 'vision' : '', m.caps.includes('tools') ? '' : 'no tools', m.name === s.model ? '(current)' : '']
+                  .filter(Boolean)
+                  .join(' · '),
               })),
               onSelect: (v) => {
                 s.model = v;
@@ -323,29 +454,85 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
         notice(p ? `Reverted last change to ${tildify(p)}` : 'Nothing to undo', p ? 'ok' : 'info');
         break;
       }
-      case '/resume': {
-        const sessions = store.listSessions(s.mode, 20).filter((x) => x.id !== s.id);
-        if (!sessions.length) return notice('No earlier sessions', 'info');
+      case '/rewind': {
+        const cps = s.checkpoints;
+        if (!cps) return notice(s.mode === 'code' ? 'Checkpoints are off (config: checkpoints = true)' : 'Rewind is for code mode', 'info');
+        if (!cps.list.length) return notice('No checkpoints yet — one is taken at the start of every turn', 'info');
+        setPicker({
+          title: 'Rewind to before…',
+          items: [...cps.list].reverse().map((cp) => ({ label: cp.label, value: cp.sha, hint: ago(cp.time) })),
+          onSelect: async (sha) => {
+            const cp = cps.list.find((c) => c.sha === sha)!;
+            try {
+              const changed = await cps.restore(cp);
+              s.messages = s.messages.slice(0, cp.messageCount);
+              s.lastPromptTokens = 0;
+              s.save();
+              console.clear();
+              setItems([{ id: nextId++, kind: 'banner' }]);
+              setTimeout(() => {
+                replay(s);
+                notice(
+                  `Rewound to before “${cp.label}” — ${changed.length ? `restored ${changed.length} file${changed.length === 1 ? '' : 's'}` : 'no file changes'}, conversation trimmed`,
+                  'ok',
+                );
+                if (changed.length) md(changed.slice(0, 15).map((c) => `- \`${c.replace(/\t/, '` `')}\``).join('\n'));
+              }, 0);
+            } catch (e) {
+              notice(`Rewind failed: ${(e as Error).message}`, 'error');
+            }
+          },
+        });
+        break;
+      }
+      case '/resume':
+      case '/sessions': {
+        const sessions = (cmd === '/sessions' && arg ? store.searchSessions(arg, 20) : store.listSessions(s.mode, 20)).filter((x) => x.id !== s.id);
+        if (!sessions.length) return notice(arg ? `No sessions mention “${arg}”` : 'No earlier sessions', 'info');
         const load = (id: string) => {
           const row = store.loadSession(id);
           if (!row) return notice('Session not found', 'error');
-          const next = createSession({ config: s.config, mode: s.mode, cwd: s.cwd, model: row.model, id: row.id, messages: row.messages, title: row.title });
+          const mode = row.mode === 'code' || row.mode === 'ask' ? row.mode : 'chat';
+          const next = createSession({ config: s.config, mode, cwd: s.cwd, model: row.model, id: row.id, messages: row.messages, title: row.title });
           next.auto = s.auto;
           sessionRef.current = next;
           console.clear();
           setItems([{ id: nextId++, kind: 'banner' }]);
           setTimeout(() => {
-            replay(next.messages);
+            replay(next);
             notice(`Resumed “${next.title ?? 'session'}”`, 'ok');
           }, 0);
         };
-        if (arg) load(arg);
+        if (cmd === '/resume' && arg) load(arg);
         else
           setPicker({
-            title: 'Resume a session',
-            items: sessions.map((x) => ({ label: x.title ?? '(untitled)', value: x.id, hint: `${ago(x.updated)} · ${tildify(x.cwd)}` })),
+            title: arg ? `Sessions mentioning “${arg}”` : 'Resume a session',
+            items: sessions.map((x) => ({ label: x.title ?? '(untitled)', value: x.id, hint: `${x.mode} · ${ago(x.updated)} · ${tildify(x.cwd)}` })),
             onSelect: load,
           });
+        break;
+      }
+      case '/copy': {
+        const last = [...s.messages].reverse().find((m) => m.role === 'assistant' && m.content.trim());
+        if (!last) return notice('Nothing to copy yet', 'info');
+        let text = last.content;
+        if (arg === 'code') {
+          const blocks = [...last.content.matchAll(/```[^\n]*\n([\s\S]*?)```/g)];
+          if (!blocks.length) return notice('The last answer has no code block', 'info');
+          text = blocks[blocks.length - 1][1].replace(/\n$/, '');
+        }
+        notice(copyToClipboard(text) ? `Copied ${arg === 'code' ? 'code block' : 'answer'} (${text.length.toLocaleString()} chars)` : 'Clipboard unavailable', 'ok');
+        break;
+      }
+      case '/export': {
+        if (!s.messages.length) return notice('Nothing to export yet', 'info');
+        const file = arg || join(s.cwd, `quail-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-')}.md`);
+        try {
+          writeFileSync(file, toMarkdown(s.title ?? 'quail conversation', s.model, s.messages));
+          notice(`Saved ${tildify(file)}`, 'ok');
+        } catch (e) {
+          notice((e as Error).message, 'error');
+        }
         break;
       }
       case '/memory':
@@ -355,39 +542,29 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
           return notice(ok ? `Forgot #${rest[1]}` : `No memory ${rest[1]}`, ok ? 'ok' : 'error');
         }
         const mems = store.allMemories(50);
-        push({
-          kind: 'md',
-          first: true,
-          rendered: renderMarkdown(
-            mems.length ? `**What I remember** _(\`/memory forget <id>\` to remove)_\n\n${mems.map((m) => `- ${m.text} \`#${m.id}\``).join('\n')}` : '_No memories yet. Tell me about yourself and I\'ll remember what matters._',
-            width,
-          ),
-        });
+        md(
+          mems.length
+            ? `**What I remember** _(\`/memory forget <id>\` to remove)_\n\n${mems.map((m) => `- ${m.text} \`#${m.id}\``).join('\n')}`
+            : "_No memories yet. Tell me about yourself and I'll remember what matters._",
+        );
         break;
       }
       case '/todos': {
         const todos = store.listTodos();
-        push({
-          kind: 'md',
-          first: true,
-          rendered: renderMarkdown(todos.length ? `**Todos**\n\n${todos.map((t) => `- [ ] ${t.text}${t.due ? ` _(due ${t.due})_` : ''} \`#${t.id}\``).join('\n')}` : '_No open todos._', width),
-        });
+        md(todos.length ? `**Todos**\n\n${todos.map((t) => `- [ ] ${t.text}${t.due ? ` _(due ${t.due})_` : ''} \`#${t.id}\``).join('\n')}` : '_No open todos._');
         break;
       }
       case '/config':
         ensureConfigFile();
-        push({
-          kind: 'md',
-          first: true,
-          rendered: renderMarkdown(
-            [
-              `- Config: \`${tildify(CONFIG_PATH)}\``,
-              `- Persona: \`${tildify(PERSONA_PATH)}\` _(free-form notes on how quail should talk to you)_`,
-              `- Web search: ${searchProvider(s.config) ?? 'not configured — set `OLLAMA_API_KEY`, `BRAVE_API_KEY`, or `web.searxngUrl`'}`,
-            ].join('\n'),
-            width,
-          ),
-        });
+        md(
+          [
+            `- Config: \`${tildify(CONFIG_PATH)}\``,
+            `- Persona: \`${tildify(PERSONA_PATH)}\` _(free-form notes on how quail should talk to you)_`,
+            `- Custom commands: \`${tildify(COMMANDS_DIR)}/*.md\` and \`.quail/commands/*.md\``,
+            `- Web search: ${searchProvider(s.config) ?? 'not configured — run `quail setup search`'}`,
+            `- Grounding: ${s.grounding} · escalation after ${s.escalateAfter || 'never'} failures → \`${s.config.models.heavy}\``,
+          ].join('\n'),
+        );
         break;
       default:
         notice(`Unknown command ${cmd} — try /help`, 'warn');
@@ -398,11 +575,27 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
     const s = sessionRef.current;
     s.auto = !s.auto;
     rerender();
-    // If a write/exec approval is waiting and it's not a "dangerous" one, auto mode answers it.
     if (s.auto && approval && !approval.req.reason) {
       approval.resolve('yes');
       setApproval(null);
     }
+  }
+
+  async function submitMessage(v: string) {
+    const s = sessionRef.current;
+    const att = extractImages(v, s.cwd);
+    if (att.images.length) {
+      const caps = await modelCapabilities(s.config.host, s.model);
+      if (!caps.includes('vision')) {
+        notice(`${s.model} can't see images — switch with /model to one marked “vision” (e.g. qwen3.5:4b)`, 'warn');
+        return;
+      }
+    }
+    const display = att.images.length ? `${att.text}  ${att.names.map((n) => `📎 ${n}`).join('  ')}` : undefined;
+    if (busy) {
+      queue.current.push({ text: att.text, display });
+      setQueued(queue.current.map((q) => q.display ?? q.text));
+    } else void runTurn(att.text, { display, images: att.images.length ? att.images : undefined });
   }
 
   const submit = (value: string) => {
@@ -410,46 +603,62 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
     const v = value.trim();
     if (!v) return;
     history.current.push(v);
-    if (v.startsWith('/')) void command(v);
-    else if (busy) {
-      queue.current.push(v);
-      setQueued([...queue.current]);
-    } else void runTurn(v);
+    if (v.startsWith('/') && !v.startsWith('//') && !/^\/[^\s]*\//.test(v.split(/\s/)[0])) void command(v);
+    else void submitMessage(v);
   };
 
   // ── global keys ───────────────────────────────────────────────────────────
-  useInput((input, key) => {
-    if (key.shift && key.tab) return toggleAuto();
-    if (key.escape && busy && !approval && !picker) {
-      abortRef.current?.abort();
-      return;
-    }
-    if (key.ctrl && input === 'c') {
-      if (busy) {
-        approval?.resolve('no');
-        setApproval(null);
+  useInput(
+    (input, key) => {
+      if (review) {
+        if (key.ctrl && input === 'c') exit();
+        return;
+      }
+      if (key.shift && key.tab) return toggleAuto();
+      if (key.escape && busy && !approval && !picker) {
         abortRef.current?.abort();
         return;
       }
-      if (picker) return setPicker(null);
-      if (exitArmed) return exit();
-      setExitArmed(true);
-      setTimeout(() => setExitArmed(false), 2000);
-    }
-  }, { isActive: !oneShot || !!process.stdin.isTTY });
+      if (key.ctrl && input === 'c') {
+        if (phase === 'remembering') return exit();
+        if (busy) {
+          approval?.resolve('no');
+          setApproval(null);
+          abortRef.current?.abort();
+          return;
+        }
+        if (picker) return setPicker(null);
+        if (exitArmed) return void requestExit();
+        setExitArmed(true);
+        setTimeout(() => setExitArmed(false), 2000);
+      }
+    },
+    { isActive: !oneShot || !!process.stdin.isTTY },
+  );
 
   // ── render ────────────────────────────────────────────────────────────────
   const elapsed = busy ? Math.floor((Date.now() - turnStart) / 1000) : 0;
   const thinkingTail = useMemo(() => {
     const lines = liveThinking.trim().split('\n').filter(Boolean);
-    return lines.slice(-3).map((l) => (l.length > width - 4 ? l.slice(0, width - 5) + '…' : l)).join('\n');
+    return lines
+      .slice(-3)
+      .map((l) => (l.length > width - 4 ? l.slice(0, width - 5) + '…' : l))
+      .join('\n');
   }, [liveThinking, width]);
   const liveRendered = useMemo(() => (liveText ? renderMarkdown(liveText, width) : ''), [liveText, width]);
-  const suggestions = inputValue.startsWith('/') && !inputValue.includes(' ') ? COMMANDS.filter(([c]) => c.startsWith(inputValue)) : [];
+  const suggestions = inputValue.startsWith('/') && !inputValue.includes(' ') ? commands.filter(([c]) => c.startsWith(inputValue.toLowerCase())) : [];
   const ctxPct = Math.round(session.contextUsage * 100);
 
   const spinnerLabel =
-    phase === 'thinking' ? 'Thinking' : phase === 'tool' ? 'Working' : phase === 'compacting' ? 'Summarizing earlier conversation' : verb;
+    phase === 'thinking'
+      ? 'Thinking'
+      : phase === 'tool'
+        ? 'Working'
+        : phase === 'compacting'
+          ? 'Summarizing earlier conversation'
+          : phase === 'remembering'
+            ? 'Looking for things worth remembering'
+            : verb;
 
   return (
     <Box flexDirection="column">
@@ -465,7 +674,7 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
                   cwd={session.cwd}
                   version={version}
                   width={columns || 80}
-                  tip={session.mode === 'code' ? 'shift+tab: auto mode · /help for commands' : '/help for commands · esc to interrupt'}
+                  tip={session.mode === 'code' ? 'shift+tab: auto mode · /rewind · /help' : '/help for commands · esc to interrupt'}
                 />
               );
             case 'user':
@@ -484,7 +693,6 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
         }}
       </Static>
 
-      {/* live region */}
       {liveThinking && phase === 'thinking' ? (
         <Box flexDirection="column" marginBottom={1}>
           <Text color={theme.think} italic>
@@ -523,13 +731,25 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
         />
       ) : null}
 
+      {review ? (
+        <MemoryReview
+          facts={review}
+          onDone={async (keep) => {
+            for (const f of keep) await saveMemory(session.config, f);
+            if (keep.length) notice(`Remembered ${keep.length} thing${keep.length === 1 ? '' : 's'}`, 'ok');
+            setReview(null);
+            setTimeout(() => exit(), 50);
+          }}
+        />
+      ) : null}
+
       {busy && !approval && phase !== 'streaming' ? (
         <Box marginBottom={1}>
           <Text color={theme.accent}>{SPINNER[frame % SPINNER.length]} </Text>
           <Text color={theme.cream}>{spinnerLabel}…</Text>
           <Text color={theme.faint}>
             {' '}
-            ({elapsed}s · esc to interrupt)
+            ({elapsed}s · {phase === 'remembering' ? 'ctrl+c to skip' : 'esc to interrupt'})
           </Text>
         </Box>
       ) : null}
@@ -541,27 +761,27 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
         </Box>
       ))}
 
-      {!oneShot ? (
+      {!oneShot && !review ? (
         <Box flexDirection="column">
           <TextInput
-            active={!approval && !picker}
+            active={!approval && !picker && phase !== 'remembering'}
             onSubmit={submit}
             onChange={setInputValue}
             history={history.current}
-            completions={COMMANDS.map(([c]) => c)}
+            completions={commands.map(([c]) => c)}
             placeholder={busy ? 'Type to queue a follow-up… (esc to interrupt)' : session.mode === 'code' ? 'Ask quail to build, fix or explain something' : 'Message quail'}
           />
           {suggestions.length ? (
             <Box flexDirection="column" paddingLeft={2}>
-              {suggestions.slice(0, 8).map(([c, d]) => (
+              {suggestions.slice(0, 10).map(([c, d]) => (
                 <Text key={c}>
-                  <Text color={theme.accent}>{c.padEnd(12)}</Text>
+                  <Text color={theme.accent}>{c.padEnd(14)}</Text>
                   <Text color={theme.faint}>{d}</Text>
                 </Text>
               ))}
             </Box>
           ) : (
-            <StatusBar session={session} ctxPct={ctxPct} tps={lastStats?.tps} exitArmed={exitArmed} />
+            <StatusBar session={session} ctxPct={ctxPct} tps={lastStats?.tps} exitArmed={exitArmed} modelReady={modelReady} frame={frame} />
           )}
         </Box>
       ) : null}
@@ -569,7 +789,21 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
   );
 }
 
-function StatusBar({ session, ctxPct, tps, exitArmed }: { session: Session; ctxPct: number; tps?: number; exitArmed: boolean }) {
+function StatusBar({
+  session,
+  ctxPct,
+  tps,
+  exitArmed,
+  modelReady,
+  frame,
+}: {
+  session: Session;
+  ctxPct: number;
+  tps?: number;
+  exitArmed: boolean;
+  modelReady: boolean;
+  frame: number;
+}) {
   if (exitArmed)
     return (
       <Box paddingX={2}>
@@ -577,24 +811,32 @@ function StatusBar({ session, ctxPct, tps, exitArmed }: { session: Session; ctxP
       </Box>
     );
   const ctxColor = ctxPct > 75 ? theme.err : ctxPct > 50 ? theme.warn : theme.faint;
+  const sep = <Text color={theme.faint}> · </Text>;
   return (
     <Box paddingX={2} justifyContent="space-between" gap={2}>
       <Box flexShrink={0}>
-      <Text>
-        {session.auto ? (
-          <Text color={theme.accent2} bold>
-            ⏵⏵ auto{' '}
-          </Text>
-        ) : session.mode === 'code' ? (
-          <Text color={theme.faint}>⏸ ask first </Text>
-        ) : null}
-        <Text color={theme.faint}>{session.auto || session.mode === 'code' ? '· ' : ''}</Text>
-        <Text color={theme.muted}>{session.model}</Text>
-        <Text color={theme.faint}> · </Text>
-        <Text color={session.think ? theme.think : theme.faint}>{session.think ? '✻ think' : 'no think'}</Text>
-        {tps ? <Text color={theme.faint}> · {tps.toFixed(0)} tok/s</Text> : null}
-        {ctxPct > 0 ? <Text color={ctxColor}> · ctx {ctxPct}%</Text> : null}
-      </Text>
+        <Text>
+          {session.auto ? (
+            <Text color={theme.accent2} bold>
+              ⏵⏵ auto
+            </Text>
+          ) : session.mode === 'code' ? (
+            <Text color={theme.faint}>⏸ ask first</Text>
+          ) : null}
+          {session.auto || session.mode === 'code' ? sep : null}
+          <Text color={theme.muted}>{session.model}</Text>
+          {!modelReady ? <Text color={theme.faint}> {SPINNER[frame % SPINNER.length]} loading</Text> : null}
+          {sep}
+          <Text color={session.think ? theme.think : theme.faint}>{session.think ? '✻ think' : 'no think'}</Text>
+          {session.mode !== 'code' && session.grounding !== 'off' && searchProvider(session.config) ? (
+            <>
+              {sep}
+              <Text color={theme.link}>⌕ web {session.grounding}</Text>
+            </>
+          ) : null}
+          {tps ? <Text color={theme.faint}> · {tps.toFixed(0)} tok/s</Text> : null}
+          {ctxPct > 0 ? <Text color={ctxColor}> · ctx {ctxPct}%</Text> : null}
+        </Text>
       </Box>
       <Box flexShrink={1}>
         <Text color={theme.faint} wrap="truncate-start">
@@ -603,12 +845,4 @@ function StatusBar({ session, ctxPct, tps, exitArmed }: { session: Session; ctxP
       </Box>
     </Box>
   );
-}
-
-function ago(ms: number): string {
-  const s = (Date.now() - ms) / 1000;
-  if (s < 60) return 'just now';
-  if (s < 3600) return `${Math.floor(s / 60)}m ago`;
-  if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
-  return `${Math.floor(s / 86400)}d ago`;
 }

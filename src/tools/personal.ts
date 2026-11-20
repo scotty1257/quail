@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import * as store from '../store/db';
 import { defineTool } from './registry';
+import { recall, saveMemory } from '../memory';
 
 const when = (ms: number) => new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
 
@@ -31,17 +32,17 @@ export const memoryTool = defineTool({
   }),
   risk: 'safe',
   label: (a) => `${a.action}${a.text ? ` "${a.text}"` : ''}${a.id ? ` #${a.id}` : ''}`,
-  async run({ action, text, id }) {
+  async run({ action, text, id }, ctx) {
     if (action === 'save') {
       if (!text) return { output: 'text is required to save.', isError: true };
-      const newId = store.addMemory(text);
+      const newId = await saveMemory(ctx.config, text);
       return { output: `Saved memory #${newId}.`, summary: 'saved' };
     }
     if (action === 'delete') {
       if (id === undefined) return { output: 'id is required to delete.', isError: true };
       return store.deleteMemory(id) ? { output: `Deleted memory #${id}.`, summary: 'deleted' } : { output: `No memory #${id}.`, isError: true };
     }
-    const hits = text ? store.searchMemories(text) : store.allMemories(20);
+    const hits = text ? await recall(ctx.config, text) : store.allMemories(20);
     return {
       output: hits.map((m) => `#${m.id} (${when(m.created)}): ${m.text}`).join('\n') || 'Nothing found.',
       summary: `${hits.length} found`,

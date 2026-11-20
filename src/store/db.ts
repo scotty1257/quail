@@ -1,5 +1,5 @@
 import { mkdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import type { Message } from 'ollama';
 import { DATA_DIR } from '../config';
 
@@ -15,9 +15,9 @@ type DB = InstanceType<typeof DatabaseSync>;
 
 let db: DB | undefined;
 
-export function getDb(path = join(DATA_DIR, 'quail.db')): DB {
+export function getDb(path = process.env.QUAIL_DB ?? join(DATA_DIR, 'quail.db')): DB {
   if (db) return db;
-  if (path !== ':memory:') mkdirSync(DATA_DIR, { recursive: true });
+  if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
   db = new DatabaseSync(path);
   db.exec(`
     PRAGMA journal_mode = WAL;
@@ -43,6 +43,9 @@ export function getDb(path = join(DATA_DIR, 'quail.db')): DB {
       id INTEGER PRIMARY KEY, text TEXT NOT NULL, due TEXT, done INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL
     );
   `);
+  // Migrations (idempotent).
+  const cols = (db.prepare(`PRAGMA table_info(memories)`).all() as { name: string }[]).map((c) => c.name);
+  if (!cols.includes('embedding')) db.exec(`ALTER TABLE memories ADD COLUMN embedding BLOB`);
   return db;
 }
 
@@ -95,6 +98,16 @@ export function loadSession(idPrefix: string): (SessionRow & { messages: Message
   return { ...row, messages: JSON.parse(row.messages) };
 }
 
+export function searchSessions(q: string, limit = 20): SessionRow[] {
+  const like = `%${q.replace(/[%_]/g, (m) => '\\' + m)}%`;
+  return getDb()
+    .prepare(
+      `SELECT id, mode, model, title, cwd, created, updated FROM sessions
+       WHERE title LIKE ? ESCAPE '\\' OR messages LIKE ? ESCAPE '\\' ORDER BY updated DESC LIMIT ?`,
+    )
+    .all(like, like, limit) as unknown as SessionRow[];
+}
+
 export function latestSession(mode: string, cwd: string) {
   const row = getDb()
     .prepare(`SELECT id FROM sessions WHERE mode = ? AND cwd = ? ORDER BY updated DESC LIMIT 1`)
@@ -113,6 +126,20 @@ export interface Memory {
 export function addMemory(text: string): number {
   const r = getDb().prepare(`INSERT INTO memories (text, created) VALUES (?, ?)`).run(text.trim(), Date.now());
   return Number(r.lastInsertRowid);
+}
+
+export function setMemoryEmbedding(id: number, vec: number[]) {
+  getDb().prepare(`UPDATE memories SET embedding = ? WHERE id = ?`).run(new Uint8Array(new Float32Array(vec).buffer), id);
+}
+
+export function memoriesWithEmbeddings(): (Memory & { embedding: Float32Array | null })[] {
+  const rows = getDb().prepare(`SELECT id, text, created, embedding FROM memories ORDER BY created DESC`).all() as unknown as (Memory & {
+    embedding: Uint8Array | null;
+  })[];
+  return rows.map((r) => ({
+    ...r,
+    embedding: r.embedding ? new Float32Array(r.embedding.buffer.slice(r.embedding.byteOffset, r.embedding.byteOffset + r.embedding.byteLength)) : null,
+  }));
 }
 
 export function deleteMemory(id: number): boolean {

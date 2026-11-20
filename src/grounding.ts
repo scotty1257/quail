@@ -1,0 +1,113 @@
+import type { Message } from 'ollama';
+import { keepAlive, type Config } from './config';
+import type { AgentEvent } from './agent/session';
+import { complete } from './llm/client';
+import { truncate } from './tools/registry';
+import { fetchReadable, search, searchProvider } from './tools/web';
+
+export interface SearchPlan {
+  search: boolean;
+  query: string;
+}
+
+/**
+ * Small models answer factual questions confidently and wrongly. Before answering, a fast
+ * model decides whether the question depends on facts worth checking, and writes a query.
+ */
+export async function planSearch(c: Config, input: string, history: Message[], mode: 'auto' | 'always', signal?: AbortSignal): Promise<SearchPlan> {
+  const recent = history
+    .filter((m) => (m.role === 'user' || m.role === 'assistant') && m.content)
+    .slice(-4)
+    .map((m) => `${m.role}: ${m.content.slice(0, 400)}`)
+    .join('\n');
+  const raw = await complete(c.host, {
+    model: c.models.fast,
+    numCtx: 4096,
+    keepAlive: keepAlive(c, c.models.fast),
+    temperature: 0,
+    signal,
+    format: {
+      type: 'object',
+      properties: { search: { type: 'boolean' }, query: { type: 'string' } },
+      required: ['search', 'query'],
+    },
+    messages: [
+      {
+        role: 'system',
+        content: `Decide whether answering the user's latest message needs a web search.
+search=true for: facts about the real world (people, places, organisations, products, history, science claims, statistics), anything recent or time-sensitive (news, prices, versions, weather, sports, releases), specific technical docs or APIs, and anything you are not certain of.
+search=false for: greetings, chit-chat, opinions, creative writing, math, general programming, rewriting or summarising text the user provided, and questions about the user themselves.
+${mode === 'always' ? 'The user wants answers grounded in the web: prefer search=true unless it is clearly chit-chat.' : ''}
+query: a concise search-engine query (resolve pronouns from the conversation). Today is ${new Date().toDateString()}.`,
+      },
+      { role: 'user', content: `${recent ? `Conversation so far:\n${recent}\n\n` : ''}Latest message: ${input}` },
+    ],
+  });
+  try {
+    const j = JSON.parse(raw) as SearchPlan;
+    return { search: !!j.search && !!j.query?.trim(), query: String(j.query ?? '').trim() };
+  } catch {
+    return { search: false, query: '' };
+  }
+}
+
+/** Search, read the top pages, and build a numbered source block for the prompt. Yields UI events. */
+export async function* groundTurn(
+  c: Config,
+  input: string,
+  history: Message[],
+  mode: 'auto' | 'always',
+  signal: AbortSignal,
+): AsyncGenerator<AgentEvent, string | undefined> {
+  if (!searchProvider(c)) return;
+  const id = 'ground';
+  yield { type: 'tool_start', id, name: 'web_search', label: 'checking whether this needs the web…' };
+  const started = Date.now();
+  let plan: SearchPlan;
+  try {
+    plan = await planSearch(c, input, history, mode, signal);
+  } catch (e) {
+    if (signal.aborted) throw e;
+    plan = { search: false, query: '' };
+  }
+  if (!plan.search) {
+    yield { type: 'tool_end', id, name: 'web_search', label: 'not needed', ms: Date.now() - started, result: { output: '', summary: 'answering from memory', hidden: true } };
+    return;
+  }
+
+  let hits;
+  try {
+    hits = await search(c, plan.query, 5, signal);
+  } catch (e) {
+    if (signal.aborted) throw e;
+    yield { type: 'tool_end', id, name: 'web_search', label: plan.query, ms: Date.now() - started, result: { output: '', isError: true, summary: (e as Error).message } };
+    return;
+  }
+  yield { type: 'tool_end', id, name: 'web_search', label: plan.query, ms: Date.now() - started, result: { output: '', summary: `${hits.length} results` } };
+  if (!hits.length) return;
+
+  // Read the top two pages in parallel; fall back to snippets.
+  const top = hits.slice(0, 2);
+  yield { type: 'tool_start', id: 'ground-fetch', name: 'fetch_url', label: top.map((h) => new URL(h.url).hostname).join(', ') };
+  const fetchStart = Date.now();
+  const pages = await Promise.all(
+    top.map((h) => fetchReadable(h.url, signal).then((p) => truncate(p.text, 3500), () => undefined)),
+  );
+  yield {
+    type: 'tool_end',
+    id: 'ground-fetch',
+    name: 'fetch_url',
+    label: top.map((h) => new URL(h.url).hostname).join(', '),
+    ms: Date.now() - fetchStart,
+    result: { output: '', summary: `read ${pages.filter(Boolean).length} pages` },
+  };
+
+  const sources = hits.map((h, i) => {
+    const body = i < 2 && pages[i] ? pages[i] : h.snippet;
+    return `[${i + 1}] ${h.title}\nURL: ${h.url}\n${body}`;
+  });
+  return `<web_results query="${plan.query}">
+${sources.join('\n\n---\n\n')}
+</web_results>
+Use these sources for facts; prefer them over your own memory when they disagree. Cite sources inline as [1], [2]. If they don't answer the question, say so.`;
+}

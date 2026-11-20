@@ -1,4 +1,7 @@
 import { spawn } from 'node:child_process';
+import { realpathSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { z } from 'zod';
 import { defineTool, truncate } from './registry';
 
@@ -25,6 +28,41 @@ export function classifyCommand(cmd: string): { safe: boolean; danger?: string }
   return { safe: SAFE.test(c) && !UNSAFE_SYNTAX.test(c) };
 }
 
+const real = (p: string) => {
+  try {
+    return realpathSync(p);
+  } catch {
+    return p;
+  }
+};
+
+/**
+ * macOS Seatbelt profile: everything is allowed except file writes outside the project,
+ * temp directories and common package-manager caches. Network stays on (installs need it).
+ */
+export function sandboxProfile(cwd: string): string {
+  const home = homedir();
+  const writable = [
+    real(cwd),
+    real(tmpdir()),
+    '/private/tmp',
+    '/private/var/folders',
+    ...['.npm', '.cache', '.pnpm-store', 'Library/Caches', 'Library/pnpm', '.bun', '.cargo/registry', '.cargo/git', 'go/pkg', '.gradle', '.m2', '.yarn', '.local/share/pnpm', '.local/share/uv', '.rustup', '.node-gyp', '.deno', '.pyenv', '.config/yarn'].map((d) =>
+      join(home, d),
+    ),
+  ];
+  const q = (p: string) => JSON.stringify(p);
+  return `(version 1)
+(allow default)
+(deny file-write*)
+(allow file-write*
+  ${writable.map((p) => `(subpath ${q(p)})`).join('\n  ')}
+  (literal "/dev/null") (literal "/dev/zero") (literal "/dev/dtracehelper")
+  (regex #"^/dev/tty") (regex #"^/dev/fd/"))`;
+}
+
+export const canSandbox = process.platform === 'darwin';
+
 export const runCommandTool = defineTool({
   name: 'run_command',
   description: 'Run a shell command in the working directory and return its output. Use for tests, builds, git, and installing deps.',
@@ -37,7 +75,10 @@ export const runCommandTool = defineTool({
   label: (a) => a.command,
   run({ command, timeout_sec = 120 }, ctx) {
     return new Promise((resolve) => {
-      const child = spawn(process.env.SHELL || '/bin/bash', ['-c', command], {
+      const shell = process.env.SHELL || '/bin/bash';
+      const sandboxed = !!ctx.sandbox && canSandbox;
+      const [bin, args] = sandboxed ? ['/usr/bin/sandbox-exec', ['-p', sandboxProfile(ctx.cwd), shell, '-c', command]] : [shell, ['-c', command]];
+      const child = spawn(bin, args, {
         cwd: ctx.cwd,
         detached: true,
         env: { ...process.env, CI: '1', FORCE_COLOR: '0', NO_COLOR: '1', PAGER: 'cat', GIT_PAGER: 'cat' },
@@ -67,13 +108,15 @@ export const runCommandTool = defineTool({
       child.on('close', (code) => {
         clearTimeout(timer);
         ctx.signal.removeEventListener('abort', onAbort);
-        const body = truncate(out.trim(), 12000) || '(no output)';
+        let body = truncate(out.trim(), 12000) || '(no output)';
+        if (sandboxed && code !== 0 && /Operation not permitted|Read-only file system/.test(out))
+          body += '\n[sandbox: auto mode only allows writes inside the project, temp and cache folders. Ask the user to run this, or turn off auto mode.]';
         const status = killedFor ? `[${killedFor}]` : `[exit ${code}]`;
         const lines = out.trim() ? out.trim().split('\n').length : 0;
         resolve({
           output: `${body}\n${status}`,
           isError: !!killedFor || code !== 0,
-          summary: `${killedFor || `exit ${code}`} · ${lines} lines`,
+          summary: `${killedFor || `exit ${code}`} · ${lines} lines${sandboxed ? ' · sandboxed' : ''}`,
           display: out.trim() ? out.trim().split('\n').slice(-8).join('\n') : undefined,
         });
       });

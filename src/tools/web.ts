@@ -15,13 +15,13 @@ export function searchProvider(c: Config): SearchProvider | undefined {
   if (p === 'searxng' || (p === 'auto' && c.web.searxngUrl)) return c.web.searxngUrl ? 'searxng' : undefined;
 }
 
-interface Hit {
+export interface Hit {
   title: string;
   url: string;
   snippet: string;
 }
 
-async function search(c: Config, query: string, n: number, signal: AbortSignal): Promise<Hit[]> {
+export async function search(c: Config, query: string, n: number, signal: AbortSignal): Promise<Hit[]> {
   const provider = searchProvider(c);
   const timeout = AbortSignal.any([signal, AbortSignal.timeout(20000)]);
   if (provider === 'ollama') {

@@ -172,7 +172,7 @@ export function StatsLine({ model, tokens, tps, seconds }: { model: string; toke
     <Box marginBottom={1}>
       <Text color={theme.faint}>
         {'  '}
-        {model} · {tokens.toLocaleString()} tokens · {tps.toFixed(0)} tok/s · {seconds.toFixed(1)}s
+        {model} · {tokens.toLocaleString()} token{tokens === 1 ? '' : 's'} · {tps.toFixed(0)} tok/s · {seconds.toFixed(1)}s
       </Text>
     </Box>
   );
@@ -226,6 +226,35 @@ export function Select<T>({
         );
       })}
       <Text color={theme.faint}>↑↓ select · enter confirm · esc cancel</Text>
+    </Box>
+  );
+}
+
+// ── memory review (end of chat) ─────────────────────────────────────────────
+
+export function MemoryReview({ facts, onDone }: { facts: string[]; onDone: (keep: string[]) => void }) {
+  const [i, setI] = useState(0);
+  const [on, setOn] = useState<boolean[]>(() => facts.map(() => true));
+  useInput((input, key) => {
+    if (key.upArrow) setI((x) => (x - 1 + facts.length) % facts.length);
+    else if (key.downArrow) setI((x) => (x + 1) % facts.length);
+    else if (input === ' ') setOn((xs) => xs.map((v, k) => (k === i ? !v : v)));
+    else if (key.return) onDone(facts.filter((_, k) => on[k]));
+    else if (key.escape) onDone([]);
+  });
+  return (
+    <Box borderStyle="round" borderColor={theme.accent} paddingX={1} flexDirection="column" marginBottom={1}>
+      <Text bold color={theme.cream}>
+        Remember these for next time?
+      </Text>
+      {facts.map((f, k) => (
+        <Text key={k}>
+          <Text color={k === i ? theme.accent : theme.faint}>{k === i ? '❯ ' : '  '}</Text>
+          <Text color={on[k] ? theme.ok : theme.faint}>{on[k] ? '◉ ' : '○ '}</Text>
+          <Text color={on[k] ? theme.text : theme.faint}>{f}</Text>
+        </Text>
+      ))}
+      <Text color={theme.faint}>space toggle · enter save selected · esc skip</Text>
     </Box>
   );
 }
