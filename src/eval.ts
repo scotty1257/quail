@@ -70,7 +70,9 @@ export const TASKS: Task[] = [
     },
     check: ({ dir }) => {
       const all = ['greet.js', 'app.js', 'app.test.js'].map((f) => readFileSync(join(dir, f), 'utf8')).join('\n');
-      return nodeTest(dir) && !/\bgreet\b/.test(all) && /\bwelcome\b/.test(all);
+      // The identifier must be gone (file names like ./greet.js and test labels may stay).
+      const identifier = /function\s+greet\b|\bgreet\s*\(|[{,]\s*greet\s*[},]/;
+      return nodeTest(dir) && !identifier.test(all) && /function\s+welcome\b/.test(all);
     },
   },
   {
