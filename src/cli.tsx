@@ -166,6 +166,11 @@ async function main() {
   if (config.warmup && interactive) {
     warm = loadedModels(config.host).then((loaded) => (loaded.includes(session.model) ? undefined : warmup(config.host, session.model, keepAlive(config, session.model))));
   }
+  // Ink writes its kitty-keyboard query (ESC[?u) from its constructor, before its own
+  // effect turns on raw mode. A fast terminal replies (ESC[?0u) while the tty is still
+  // cooked, and the kernel echoes it as "^[[?0u". Going raw first suppresses the echo;
+  // Ink still reads and consumes the reply, and restores the mode on unmount.
+  if (process.stdin.isTTY) process.stdin.setRawMode(true);
   const { waitUntilExit } = render(
     <App session={session} version={pkg.version} initialPrompt={prompt || undefined} oneShot={!interactive} showBanner={interactive} warm={warm} />,
     {
