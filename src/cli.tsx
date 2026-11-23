@@ -261,9 +261,9 @@ async function setupCommand(config: Config, what?: string) {
 
 Current provider: ${current ? `**${current}** ✓` : '_none_'}
 
-Pick one:
+With no setup, quail searches **DuckDuckGo** (no key needed). For better or more reliable results, pick one:
 
-1. **Ollama web search** (simplest) — create a key at https://ollama.com/settings/keys, then add to your shell rc:
+1. **Ollama web search** — create a key at https://ollama.com/settings/keys, then add to your shell rc:
    \`export OLLAMA_API_KEY=...\`
 2. **Brave Search API** (free tier) — https://api-dashboard.search.brave.com, then:
    \`export BRAVE_API_KEY=...\`

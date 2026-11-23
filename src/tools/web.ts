@@ -5,7 +5,7 @@ import { defineTool, truncate } from './registry';
 
 const UA = 'quail/0.1 (local assistant)';
 
-export type SearchProvider = 'ollama' | 'brave' | 'searxng';
+export type SearchProvider = 'ollama' | 'brave' | 'searxng' | 'duckduckgo';
 
 export function searchProvider(c: Config): SearchProvider | undefined {
   const p = c.web.provider;
@@ -13,6 +13,8 @@ export function searchProvider(c: Config): SearchProvider | undefined {
   if (p === 'ollama' || (p === 'auto' && process.env.OLLAMA_API_KEY)) return process.env.OLLAMA_API_KEY ? 'ollama' : undefined;
   if (p === 'brave' || (p === 'auto' && process.env.BRAVE_API_KEY)) return process.env.BRAVE_API_KEY ? 'brave' : undefined;
   if (p === 'searxng' || (p === 'auto' && c.web.searxngUrl)) return c.web.searxngUrl ? 'searxng' : undefined;
+  // No key or server configured: DuckDuckGo's lite page works without one.
+  return 'duckduckgo';
 }
 
 export interface Hit {
@@ -53,10 +55,65 @@ export async function search(c: Config, query: string, n: number, signal: AbortS
     const j = (await r.json()) as { results: { title: string; url: string; content: string }[] };
     return j.results.slice(0, n).map((x) => ({ title: x.title, url: x.url, snippet: x.content }));
   }
+  if (provider === 'duckduckgo') return duckduckgo(query, n, timeout);
   throw new Error('Web search is not configured. Set OLLAMA_API_KEY or BRAVE_API_KEY, or web.searxngUrl in the quail config.');
 }
 
 const stripTags = (s: string) => s.replace(/<[^>]+>/g, '');
+
+const decodeEntities = (s: string) =>
+  s
+    .replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16)))
+    .replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(Number(d)))
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&amp;/g, '&');
+
+const clean = (s: string) => decodeEntities(stripTags(s)).replace(/\s+/g, ' ').trim();
+
+/** DuckDuckGo redirect links (//duckduckgo.com/l/?uddg=…) point at the real URL. */
+function unwrapDdg(href: string): string {
+  const url = decodeEntities(href);
+  const m = url.match(/[?&]uddg=([^&]+)/);
+  if (m) return decodeURIComponent(m[1]);
+  return url.startsWith('//') ? `https:${url}` : url;
+}
+
+/** Parse DuckDuckGo's lite results page (no API key needed). */
+export function parseDuckDuckGoLite(html: string, n: number): Hit[] {
+  const hits: Hit[] = [];
+  const linkRe = /<a[^>]*href="([^"]+)"[^>]*class=['"]result-link['"][^>]*>([\s\S]*?)<\/a>/g;
+  const links = [...html.matchAll(linkRe)];
+  for (let i = 0; i < links.length && hits.length < n; i++) {
+    const [, href, title] = links[i];
+    // The snippet sits between this link and the next one.
+    const between = html.slice(links[i].index, links[i + 1]?.index ?? html.length);
+    const snippet = between.match(/class=['"]result-snippet['"][^>]*>([\s\S]*?)<\/td>/)?.[1] ?? '';
+    const url = unwrapDdg(href);
+    // Skip sponsored results, which go through DuckDuckGo's ad redirect.
+    if (/duckduckgo\.com\/y\.js|[?&]ad_provider=/.test(url)) continue;
+    hits.push({ title: clean(title), url, snippet: clean(snippet) });
+  }
+  return hits;
+}
+
+async function duckduckgo(query: string, n: number, signal: AbortSignal): Promise<Hit[]> {
+  const r = await fetch('https://lite.duckduckgo.com/lite/', {
+    method: 'POST',
+    headers: { 'User-Agent': 'Mozilla/5.0 (compatible; quail)', 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ q: query }).toString(),
+    signal,
+  });
+  if (!r.ok) throw new Error(`DuckDuckGo: HTTP ${r.status}`);
+  const html = await r.text();
+  const hits = parseDuckDuckGoLite(html, n);
+  if (!hits.length && /anomaly|captcha/i.test(html))
+    throw new Error('DuckDuckGo is rate-limiting this machine. Try again shortly, or run `quail setup search` to configure another provider.');
+  return hits;
+}
 
 export const webSearchTool = defineTool({
   name: 'web_search',

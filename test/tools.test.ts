@@ -1,0 +1,62 @@
+import { describe, expect, it } from 'vitest';
+import { evaluate } from '../src/tools/calc';
+import { parseDuckDuckGoLite, searchProvider } from '../src/tools/web';
+import { DEFAULTS } from '../src/config';
+
+describe('calculate', () => {
+  it.each([
+    ['1 + 2 * 3', 7],
+    ['(1 + 2) * 3', 9],
+    ['-2^2', -4],
+    ['2^3^2', 512],
+    ['2^-1', 0.5],
+    ['10 % 3', 1],
+    ['2**10', 1024],
+    ['5!', 120],
+    ['sqrt(16) + abs(-3)', 7],
+    ['round(3.14159, 2)', 3.14],
+    ['log(1000)', 3],
+    ['log(8, 2)', 3],
+    ['max(1, 7, 3)', 7],
+    ['1,250 * 2', 2500],
+    ['3 × 4 ÷ 2', 6],
+  ])('%s = %d', (expr, want) => expect(evaluate(expr)).toBeCloseTo(want, 10));
+
+  it('rejects code and junk', () => {
+    expect(() => evaluate('process.exit()')).toThrow();
+    expect(() => evaluate('2 +')).toThrow();
+    expect(() => evaluate('(1 + 2')).toThrow();
+    expect(() => evaluate('1 2')).toThrow();
+  });
+});
+
+describe('duckduckgo', () => {
+  const html = `
+    <a rel="nofollow" href="https://example.com/a" class='result-link'>Example &amp; <b>A</b></a>
+    <td class='result-snippet'>First <b>snippet</b> &#x27;quoted&#x27;</td>
+    <a rel="nofollow" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.org%2Fb%3Fx%3D1&amp;rut=abc" class='result-link'>B</a>
+    <td class='result-snippet'>Second</td>
+    <a rel="nofollow" href="https://duckduckgo.com/y.js?ad_provider=x" class='result-link'>Ad</a>
+    <td class='result-snippet'>Buy</td>`;
+
+  it('parses titles, unwrapped URLs and snippets, skipping ads', () => {
+    expect(parseDuckDuckGoLite(html, 10)).toEqual([
+      { title: 'Example & A', url: 'https://example.com/a', snippet: "First snippet 'quoted'" },
+      { title: 'B', url: 'https://example.org/b?x=1', snippet: 'Second' },
+    ]);
+    expect(parseDuckDuckGoLite(html, 1)).toHaveLength(1);
+  });
+
+  it('is the fallback provider when nothing else is configured', () => {
+    const saved = { o: process.env.OLLAMA_API_KEY, b: process.env.BRAVE_API_KEY };
+    delete process.env.OLLAMA_API_KEY;
+    delete process.env.BRAVE_API_KEY;
+    try {
+      expect(searchProvider(structuredClone(DEFAULTS))).toBe('duckduckgo');
+      expect(searchProvider({ ...structuredClone(DEFAULTS), web: { provider: 'none', searxngUrl: '' } })).toBeUndefined();
+    } finally {
+      if (saved.o) process.env.OLLAMA_API_KEY = saved.o;
+      if (saved.b) process.env.BRAVE_API_KEY = saved.b;
+    }
+  });
+});

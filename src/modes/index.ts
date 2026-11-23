@@ -12,6 +12,7 @@ import type { ToolDef } from '../tools/registry';
 import { runCommandTool } from '../tools/shell';
 import { remindersTool } from '../apple';
 import { fetchUrlTool, searchProvider, webSearchTool } from '../tools/web';
+import { calculateTool } from '../tools/calc';
 import type { Message } from 'ollama';
 import type { AgentEvent } from '../agent/session';
 import { Checkpoints } from '../checkpoints';
@@ -27,11 +28,23 @@ function webTools(c: Config): ToolDef[] {
 export function toolsFor(mode: Mode, c: Config): ToolDef[] {
   switch (mode) {
     case 'ask':
-      return [...webTools(c)];
+      return [...webTools(c), calculateTool, nowTool];
     case 'chat':
-      return [nowTool, memoryTool, notesTool, todosTool, ...(process.platform === 'darwin' ? [remindersTool] : []), ...webTools(c)];
+      return [
+        nowTool,
+        memoryTool,
+        notesTool,
+        todosTool,
+        ...(process.platform === 'darwin' ? [remindersTool] : []),
+        ...webTools(c),
+        calculateTool,
+        readFileTool,
+        listDirTool,
+        grepTool,
+        runCommandTool,
+      ];
     case 'code':
-      return [readFileTool, listDirTool, grepTool, editFileTool, writeFileTool, runCommandTool, ...webTools(c)];
+      return [readFileTool, listDirTool, grepTool, editFileTool, writeFileTool, runCommandTool, ...webTools(c), calculateTool];
   }
 }
 
@@ -39,7 +52,7 @@ export function toolsFor(mode: Mode, c: Config): ToolDef[] {
 
 const webLine = (c: Config) =>
   searchProvider(c)
-    ? 'You can search the web (web_search) and read pages (fetch_url) when you need current or specific information. Cite URLs you used.'
+    ? 'Search the web (web_search) whenever a question involves current events, prices, versions, people, places or anything you are not sure of — don\'t answer from memory when a search would be more reliable. Read the most relevant results with fetch_url before answering, and cite the URLs you used.'
     : 'You can read web pages with fetch_url when the user gives a URL or you know a specific one. Web search is not configured.';
 
 function askPrompt(s: Session): string {
@@ -49,6 +62,7 @@ function askPrompt(s: Session): string {
     'Lead with the answer. Be concise; expand only when the question needs depth. Use Markdown (headings sparingly, lists, fenced code with a language).',
     'If you are unsure, say so rather than guessing.',
     webLine(c),
+    'Use calculate for any arithmetic. You can call several tools in a row before answering.',
     `Current date: ${nowString()}.`,
   ].join('\n');
 }
@@ -67,6 +81,10 @@ function chatPrompt(s: Session): string {
     '- notes / todos: manage the user\'s notes and todo list when asked.',
     process.platform === 'darwin' ? '- reminders: Apple Reminders with a notification at a time ("remind me at 5pm to…"). Use todos for plain lists, reminders when a time matters.' : '',
     `- ${webLine(c)}`,
+    '- calculate: any arithmetic, conversions or percentages — never do math in your head.',
+    '- read_file / list_dir / grep: look at files on the user\'s computer when they ask about them (paths are relative to where quail started, ~ works).',
+    '- run_command: run a shell command when it is the best way to answer (the user approves each one).',
+    '- Chain tools freely: search, then read pages, then calculate, before you answer.',
     '- now: the current time (the date below is accurate at the start of the chat).',
     memories.length ? `## What you remember about the user\n${memories.map((m) => `- ${m.text} (#${m.id})`).join('\n')}` : '',
     todos.length ? `## Open todos\n${todos.map((t) => `- #${t.id} ${t.text}${t.due ? ` (due ${t.due})` : ''}`).join('\n')}` : '',
@@ -139,7 +157,8 @@ function codePrompt(s: Session): string {
 - If a tool call fails, read the error and adjust; don't repeat the same call.
 - For questions about the code, answer from what you read; cite files as path:line.
 - You can also help with general questions, writing and explanations — not only code.
-- ${webLine(s.config)}`,
+- ${webLine(s.config)}
+- Use calculate for arithmetic.`,
     instructions && `## Project instructions\n${instructions}`,
     `## Files\n${repoMap(files) || '(empty directory)'}`,
     map && `## Code map (top-level symbols; .name = method)\n${map}`,

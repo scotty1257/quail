@@ -34,7 +34,7 @@ export interface Config {
   /** City for weather in `quail today` (empty = skip weather). */
   location: string;
   web: {
-    provider: 'auto' | 'ollama' | 'brave' | 'searxng' | 'none';
+    provider: 'auto' | 'ollama' | 'brave' | 'searxng' | 'duckduckgo' | 'none';
     searxngUrl: string;
   };
   theme: { accent: string; accent2: string };
@@ -132,7 +132,8 @@ export const CONFIG_TEMPLATE = `# quail configuration — every key is optional;
 # "qwen3.8:27b-mlx" = 8192
 
 [web]
-# provider = "auto"   # auto | ollama (OLLAMA_API_KEY) | brave (BRAVE_API_KEY) | searxng | none
+# provider = "auto"   # auto | ollama (OLLAMA_API_KEY) | brave (BRAVE_API_KEY) | searxng | duckduckgo (no key) | none
+#                     # auto picks the first that is set up, falling back to duckduckgo
 # searxngUrl = "http://localhost:8080"
 
 [theme]
