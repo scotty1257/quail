@@ -63,27 +63,158 @@ export function sandboxProfile(cwd: string): string {
 
 export const canSandbox = process.platform === 'darwin';
 
+/** Start a shell command in its own process group (so the whole tree can be killed). */
+function spawnShell(command: string, cwd: string, sandboxed: boolean) {
+  const shell = process.env.SHELL || '/bin/bash';
+  const [bin, args] = sandboxed ? ['/usr/bin/sandbox-exec', ['-p', sandboxProfile(cwd), shell, '-c', command]] : [shell, ['-c', command]];
+  return spawn(bin, args, {
+    cwd,
+    detached: true,
+    env: { ...process.env, CI: '1', FORCE_COLOR: '0', NO_COLOR: '1', PAGER: 'cat', GIT_PAGER: 'cat' },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+}
+
+const SANDBOX_HINT = '\n[sandbox: auto mode only allows writes inside the project, temp and cache folders. Ask the user to run this, or turn off auto mode.]';
+
+// ── background jobs ─────────────────────────────────────────────────────────
+
+export interface Job {
+  id: number;
+  command: string;
+  cwd: string;
+  pid?: number;
+  out: string;
+  /** Output already returned to the model by `jobs output`. */
+  readTo: number;
+  started: number;
+  exitCode?: number | null;
+  /** The model has been told that the job ended. */
+  reported: boolean;
+  sandboxed: boolean;
+}
+
+const jobs = new Map<number, Job>();
+let nextJobId = 1;
+
+export const listJobs = () => [...jobs.values()];
+export const runningJobs = () => listJobs().filter((j) => j.exitCode === undefined);
+
+export function startJob(command: string, cwd: string, sandboxed: boolean): Job {
+  const child = spawnShell(command, cwd, sandboxed);
+  const job: Job = { id: nextJobId++, command, cwd, pid: child.pid, out: '', readTo: 0, started: Date.now(), reported: false, sandboxed };
+  const onData = (d: Buffer) => {
+    job.out += d.toString();
+    if (job.out.length > 400_000) {
+      const cut = job.out.length - 200_000;
+      job.out = job.out.slice(cut);
+      job.readTo = Math.max(0, job.readTo - cut);
+    }
+  };
+  child.stdout.on('data', onData);
+  child.stderr.on('data', onData);
+  child.on('error', (e) => {
+    job.out += `\nFailed to start: ${e.message}`;
+    job.exitCode = 127;
+  });
+  child.on('close', (code, sig) => {
+    job.exitCode = code ?? (sig ? 128 : 1);
+  });
+  jobs.set(job.id, job);
+  return job;
+}
+
+export function killJob(id: number): boolean {
+  const j = jobs.get(id);
+  if (!j || j.exitCode !== undefined || !j.pid) return false;
+  try {
+    process.kill(-j.pid, 'SIGTERM');
+  } catch {
+    return false;
+  }
+  return true;
+}
+
+export function killAllJobs() {
+  for (const j of runningJobs()) killJob(j.id);
+}
+process.once('exit', killAllJobs);
+
+/** Jobs that finished since the model last heard about them (marks them reported). */
+export function takeJobNotices(): string[] {
+  const out: string[] = [];
+  for (const j of jobs.values()) {
+    if (j.exitCode === undefined || j.reported) continue;
+    j.reported = true;
+    out.push(`Background job #${j.id} (\`${j.command}\`) exited with code ${j.exitCode}. Use jobs output ${j.id} to see its output.`);
+  }
+  return out;
+}
+
+const jobLine = (j: Job) =>
+  `#${j.id} ${j.exitCode === undefined ? 'running' : `exited ${j.exitCode}`} · ${Math.round((Date.now() - j.started) / 1000)}s · ${j.command}`;
+
+export const jobsTool = defineTool({
+  name: 'jobs',
+  description: 'Manage background commands started with run_command background=true: list them, read new output, or kill one.',
+  schema: z.object({
+    action: z.enum(['list', 'output', 'kill']).describe('list | output | kill'),
+    id: z.number().optional().describe('Job number (for output and kill)'),
+  }),
+  risk: 'safe',
+  label: (a) => `${a.action}${a.id ? ` #${a.id}` : ''}`,
+  async run({ action, id }) {
+    if (action === 'list') {
+      const all = listJobs();
+      return { output: all.length ? all.map(jobLine).join('\n') : 'No background jobs.', summary: `${runningJobs().length} running` };
+    }
+    const j = id !== undefined ? jobs.get(id) : runningJobs().at(-1);
+    if (!j) return { output: `No job ${id ?? ''}. Jobs: ${listJobs().map((x) => `#${x.id}`).join(', ') || 'none'}`, isError: true, summary: 'no such job' };
+    if (action === 'kill') {
+      const ok = killJob(j.id);
+      return { output: ok ? `Stopped job #${j.id}.` : `Job #${j.id} is not running.`, summary: ok ? 'stopped' : 'not running' };
+    }
+    const fresh = j.out.slice(j.readTo);
+    j.readTo = j.out.length;
+    if (j.exitCode !== undefined) j.reported = true;
+    let body = truncate(fresh.trim(), 12000) || '(no new output)';
+    if (j.sandboxed && /Operation not permitted|Read-only file system/.test(fresh)) body += SANDBOX_HINT;
+    return { output: `${body}\n[${jobLine(j)}]`, summary: `${fresh.trim() ? fresh.trim().split('\n').length : 0} new lines · ${j.exitCode === undefined ? 'running' : `exit ${j.exitCode}`}` };
+  },
+});
+
 export const runCommandTool = defineTool({
   name: 'run_command',
-  description: 'Run a shell command in the working directory and return its output. Use for tests, builds, git, and installing deps.',
+  description:
+    'Run a shell command in the working directory and return its output. Use for tests, builds, git, and installing deps. Set background=true for servers and watchers that keep running; then use the jobs tool to read their output.',
   schema: z.object({
     command: z.string().describe('The shell command'),
     timeout_sec: z.number().optional().describe('Timeout in seconds (default 120)'),
+    background: z.boolean().optional().describe('Keep running in the background (dev servers, watchers)'),
   }),
   risk: (a) => (classifyCommand(a.command).safe ? 'safe' : 'exec'),
   alwaysAsk: (a) => classifyCommand(a.command).danger,
-  label: (a) => a.command,
-  run({ command, timeout_sec = 120 }, ctx) {
+  label: (a) => (a.background ? `${a.command} &` : a.command),
+  async run({ command, timeout_sec = 120, background }, ctx) {
+    const sandboxed = !!ctx.sandbox && canSandbox;
+    if (background) {
+      const job = startJob(command, ctx.cwd, sandboxed);
+      // Give it a moment so the model sees startup errors or the "listening on" line.
+      const until = Date.now() + 3000;
+      while (Date.now() < until && job.exitCode === undefined && !/listening|ready|started|localhost:\d+|http:\/\//i.test(job.out)) await new Promise((r) => setTimeout(r, 100));
+      const first = job.out.trim();
+      job.readTo = job.out.length;
+      const state = job.exitCode === undefined ? 'running' : `exited with code ${job.exitCode}`;
+      if (job.exitCode !== undefined) job.reported = true;
+      return {
+        output: `Started background job #${job.id} (${state}).${first ? `\nOutput so far:\n${truncate(first, 4000)}` : ''}\nRead more with jobs action=output id=${job.id}; stop it with action=kill.`,
+        isError: job.exitCode !== undefined && job.exitCode !== 0,
+        summary: `job #${job.id} · ${state}${sandboxed ? ' · sandboxed' : ''}`,
+        display: first ? first.split('\n').slice(-6).join('\n') : undefined,
+      };
+    }
     return new Promise((resolve) => {
-      const shell = process.env.SHELL || '/bin/bash';
-      const sandboxed = !!ctx.sandbox && canSandbox;
-      const [bin, args] = sandboxed ? ['/usr/bin/sandbox-exec', ['-p', sandboxProfile(ctx.cwd), shell, '-c', command]] : [shell, ['-c', command]];
-      const child = spawn(bin, args, {
-        cwd: ctx.cwd,
-        detached: true,
-        env: { ...process.env, CI: '1', FORCE_COLOR: '0', NO_COLOR: '1', PAGER: 'cat', GIT_PAGER: 'cat' },
-        stdio: ['ignore', 'pipe', 'pipe'],
-      });
+      const child = spawnShell(command, ctx.cwd, sandboxed);
       let out = '';
       let killedFor = '';
       const onData = (d: Buffer) => {
@@ -110,7 +241,7 @@ export const runCommandTool = defineTool({
         ctx.signal.removeEventListener('abort', onAbort);
         let body = truncate(out.trim(), 12000) || '(no output)';
         if (sandboxed && code !== 0 && /Operation not permitted|Read-only file system/.test(out))
-          body += '\n[sandbox: auto mode only allows writes inside the project, temp and cache folders. Ask the user to run this, or turn off auto mode.]';
+          body += SANDBOX_HINT;
         const status = killedFor ? `[${killedFor}]` : `[exit ${code}]`;
         const lines = out.trim() ? out.trim().split('\n').length : 0;
         resolve({

@@ -1,15 +1,22 @@
 import { Box, Text, useInput, usePaste } from 'ink';
 import chalk from 'chalk';
-import { useRef, useState } from 'react';
-import { theme } from './theme';
+import { useEffect, useRef, useState } from 'react';
+import type { Completion } from './complete';
+import { riskColor, theme } from './theme';
 
 export interface InputProps {
   onSubmit: (value: string) => void;
   active: boolean;
   placeholder?: string;
   history?: string[];
-  /** Tab-completion candidates for a leading slash command. */
+  /** Tab-completion candidates for a leading slash command (used when `complete` isn't given). */
   completions?: string[];
+  /** Suggestions for the token at the cursor (slash commands, @paths). Tab accepts, ↑/↓ choose. */
+  complete?: (value: string, cursor: number) => Completion | undefined;
+  /** Called when the suggestion list appears or disappears. */
+  onSuggesting?: (on: boolean) => void;
+  /** Treat a leading "!" as a shell command (changes the prompt). */
+  shellPrefix?: boolean;
   onChange?: (value: string) => void;
   prompt?: string;
   borderColor?: string;
@@ -17,9 +24,23 @@ export interface InputProps {
 
 const isWordChar = (ch: string) => /[\p{L}\p{N}_]/u.test(ch);
 
-export function TextInput({ onSubmit, active, placeholder = '', history = [], completions = [], onChange, prompt = '›', borderColor }: InputProps) {
+export function TextInput({
+  onSubmit,
+  active,
+  placeholder = '',
+  history = [],
+  completions = [],
+  complete,
+  onSuggesting,
+  shellPrefix,
+  onChange,
+  prompt = '›',
+  borderColor,
+}: InputProps) {
   const [value, setValueRaw] = useState('');
   const [cursor, setCursor] = useState(0);
+  const [sel, setSel] = useState(0);
+  const [dismissed, setDismissed] = useState(false);
   const histIdx = useRef<number>(-1);
   const draft = useRef('');
   // Mirror state in refs so rapid key events never read a stale value.
@@ -31,7 +52,20 @@ export function TextInput({ onSubmit, active, placeholder = '', history = [], co
     cur.current = Math.max(0, Math.min(nextCursor, next.length));
     setValueRaw(next);
     setCursor(cur.current);
+    setSel(0);
+    setDismissed(false);
     onChange?.(next);
+  };
+
+  const suggestionsFor = (val: string, c: number) => (complete && !dismissed ? complete(val, c) : undefined);
+  const comp = active ? suggestionsFor(value, cursor) : undefined;
+  const suggesting = !!comp?.items.length;
+  useEffect(() => onSuggesting?.(suggesting), [suggesting]);
+
+  const accept = (c: Completion, k: number) => {
+    const item = c.items[Math.min(k, c.items.length - 1)];
+    const s = v.current;
+    set(s.slice(0, c.start) + item.value + s.slice(c.end), c.start + item.value.length);
   };
 
   const insert = (text: string) => {
@@ -52,6 +86,15 @@ export function TextInput({ onSubmit, active, placeholder = '', history = [], co
       const s = v.current;
       const c = cur.current;
 
+      const live = suggestionsFor(s, c);
+      if (live?.items.length) {
+        if (key.tab && !key.shift) return accept(live, sel);
+        if (key.upArrow) return setSel((x) => (x - 1 + live.items.length) % live.items.length);
+        if (key.downArrow) return setSel((x) => (x + 1) % live.items.length);
+        if (key.escape) return setDismissed(true);
+        // Enter on a "@" suggestion picks it; on a slash command it runs what's typed.
+        if (key.return && !key.shift && !key.meta && live.items[0].value.startsWith('@')) return accept(live, sel);
+      }
       if (key.return) {
         if (key.shift || key.meta) return insert('\n');
         if (s[c - 1] === '\\') return set(s.slice(0, c - 1) + '\n' + s.slice(c), c);
@@ -160,15 +203,36 @@ export function TextInput({ onSubmit, active, placeholder = '', history = [], co
     if (value.startsWith('/')) rendered = rendered.replace(/^(\/\S*)/, (m) => chalk.hex(theme.accent)(m));
   }
   const lines = rendered.split('\n');
+  const shell = shellPrefix && value.startsWith('!');
+  const promptColor = shell ? riskColor.exec : theme.accent;
 
   return (
-    <Box borderStyle="round" borderColor={borderColor ?? (active ? theme.accent : theme.border)} paddingX={1} flexDirection="column">
-      {lines.map((l, i) => (
-        <Box key={i}>
-          <Text color={theme.accent}>{i === 0 ? `${prompt} ` : '  '}</Text>
-          <Text>{l}</Text>
+    <Box flexDirection="column">
+      <Box borderStyle="round" borderColor={borderColor ?? (shell ? riskColor.exec : active ? theme.accent : theme.border)} paddingX={1} flexDirection="column">
+        {lines.map((l, i) => (
+          <Box key={i}>
+            <Text color={promptColor}>{i === 0 ? `${prompt} ` : '  '}</Text>
+            <Text>{l}</Text>
+          </Box>
+        ))}
+      </Box>
+      {shell ? (
+        <Box paddingLeft={2}>
+          <Text color={theme.faint}>shell mode: runs the command and adds its output to the conversation</Text>
         </Box>
-      ))}
+      ) : null}
+      {comp?.items.length ? (
+        <Box flexDirection="column" paddingLeft={2}>
+          {comp.items.map((it, k) => (
+            <Text key={it.label} wrap="truncate-end">
+              <Text color={k === sel ? theme.accent : theme.faint}>{k === sel ? '❯ ' : '  '}</Text>
+              <Text color={k === sel ? theme.cream : theme.accent}>{it.hint ? it.label.padEnd(14) : it.label}</Text>
+              {it.hint ? <Text color={theme.faint}>{it.hint}</Text> : null}
+            </Text>
+          ))}
+          <Text color={theme.faint}>{'  '}tab to complete · ↑↓ to choose · esc to hide</Text>
+        </Box>
+      ) : null}
     </Box>
   );
 }

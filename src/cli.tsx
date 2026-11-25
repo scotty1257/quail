@@ -5,7 +5,9 @@ import pkg from '../package.json';
 import { CONFIG_PATH, ensureConfigFile, loadConfig, type Config, type Mode } from './config';
 import { keepAlive } from './config';
 import { listModels, loadedModels, OllamaUnavailable, warmup } from './llm/client';
-import type { Session } from './agent/session';
+import type { AgentEvent, Session } from './agent/session';
+import { createWorktree, finishWorktree, type Worktree } from './worktree';
+import { killAllJobs } from './tools/shell';
 import { runEval, saveResults, summarize } from './eval';
 import { backfillEmbeddings } from './memory';
 import { shellInit, suggestCommand } from './shellcmd';
@@ -30,6 +32,7 @@ ${chalk.bold('Usage')}
   quail models                   list local models and quail's defaults
   quail memory [list|add|rm]     manage long-term memory
   quail config                   create/show the config file
+  quail trust                    trust this project's .quail/settings.toml (hooks, checks, allow rules)
   quail setup search             set up web search for grounding
   quail shell-init [zsh|bash]    print the "?? <request>" shell widget (add to your rc file)
 
@@ -39,6 +42,11 @@ ${chalk.bold('Options')}
   -r, --resume <id>              resume a session by id
   -p, --print <prompt>           run one turn headless and print the answer (scripts, cron, hooks)
       --auto                     code mode: approve edits & commands automatically
+      --plan                     code mode: start in plan mode (read-only, then approve a plan)
+  -w, --worktree[=name]          code mode: work in an isolated git worktree on branch quail/<name>
+      --allow <rule>             add a permission rule, e.g. "run_command(npm test*)" (repeatable)
+      --deny <rule>              add a deny rule (repeatable)
+      --output-format <fmt>      with -p: text (default) | json | stream-json
       --think / --no-think       toggle model thinking
   -h, --help                     show this help
   -v, --version                  show version
@@ -73,9 +81,23 @@ async function checkModel(config: Config, model: string) {
 }
 
 async function main() {
+  // --worktree takes an optional value (--worktree=name), which parseArgs can't express.
+  let worktreeName: string | undefined;
+  const argv = process.argv.slice(2).map((a) => {
+    const m = a.match(/^--worktree=(.+)$/);
+    if (!m) return a;
+    worktreeName = m[1];
+    return '--worktree';
+  });
   const { values, positionals } = parseArgs({
+    args: argv,
     allowPositionals: true,
     options: {
+      plan: { type: 'boolean' },
+      worktree: { type: 'boolean', short: 'w' },
+      allow: { type: 'string', multiple: true },
+      deny: { type: 'string', multiple: true },
+      'output-format': { type: 'string' },
       model: { type: 'string', short: 'm' },
       continue: { type: 'boolean', short: 'c' },
       resume: { type: 'string', short: 'r' },
@@ -103,7 +125,7 @@ async function main() {
   setAccent(config.theme.accent, config.theme.accent2);
 
   const sub = positionals[0];
-  const cwd = process.cwd();
+  let cwd = process.cwd();
 
   switch (sub) {
     case 'models':
@@ -124,6 +146,12 @@ async function main() {
       return evalCommand(config, values.models, values.suite);
     case 'setup':
       return setupCommand(config, positionals[1]);
+    case 'trust': {
+      const { trustProject, projectSettingsPath } = await import('./settings');
+      if (!trustProject(cwd)) fail(`No ${projectSettingsPath(cwd)} here`);
+      console.log(`Trusted ${projectSettingsPath(cwd)} — its hooks, checks and allow rules now apply (until the file changes).`);
+      return;
+    }
   }
 
   const today = sub === 'today';
@@ -137,6 +165,20 @@ async function main() {
     if (!prompt) fail('Nothing to ask. Usage: quail ask "your question"');
   }
 
+  const format = values['output-format'] ?? 'text';
+  if (!['text', 'json', 'stream-json'].includes(format)) fail(`Unknown --output-format ${format} (text | json | stream-json)`);
+  if ((values.worktree || values.plan) && mode !== 'code') fail(`--${values.worktree ? 'worktree' : 'plan'} is for code mode: quail code ${values.worktree ? '--worktree' : '--plan'}`);
+  let worktree: Worktree | undefined;
+  if (values.worktree) {
+    try {
+      worktree = createWorktree(cwd, worktreeName);
+    } catch (e) {
+      fail((e as Error).message);
+    }
+    cwd = worktree.cwd;
+    process.chdir(cwd);
+  }
+
   // Build or resume the session.
   let resumed: ReturnType<typeof store.loadSession>;
   if (values.resume) resumed = store.loadSession(values.resume) ?? fail(`No session matching ${values.resume}`);
@@ -145,10 +187,27 @@ async function main() {
   const model = values.model ?? resumed?.model ?? config.models[mode];
   await checkModel(config, model);
 
-  const session = createSession({ config, mode, cwd, model, id: resumed?.id, messages: resumed?.messages, title: resumed?.title });
+  const session = createSession({
+    config,
+    mode,
+    cwd,
+    model,
+    id: resumed?.id,
+    messages: resumed?.messages,
+    title: resumed?.title,
+    rules: { allow: values.allow ?? [], deny: values.deny ?? [] },
+  });
   if (values.think) session.think = true;
   if (values['no-think']) session.think = false;
   if (values.auto) session.auto = true;
+  if (values.plan) session.planMode = true;
+  if (worktree) session.worktree = { path: worktree.path, branch: worktree.branch };
+  const leaveWorktree = () => {
+    killAllJobs();
+    if (!worktree) return;
+    const r = finishWorktree(worktree);
+    process.stderr.write(chalk.hex(theme.faint)(`  ${r.message}\n`));
+  };
   if (today) {
     session.grounding = 'off';
     prompt = await briefingPrompt(config);
@@ -157,7 +216,12 @@ async function main() {
   // Headless: -p, or ask mode writing to a pipe.
   if (values.print !== undefined || (mode === 'ask' && !process.stdout.isTTY)) {
     if (!prompt) fail('Nothing to do: pass a prompt to -p');
-    return headless(session, prompt);
+    if (session.settings.untrusted) process.stderr.write(chalk.hex(theme.warn)(`quail: ${session.settings.untrusted}\n`));
+    try {
+      return await headless(session, prompt, format as OutputFormat);
+    } finally {
+      leaveWorktree();
+    }
   }
 
   void backfillEmbeddings(config).catch(() => {});
@@ -181,41 +245,128 @@ async function main() {
   await waitUntilExit();
   session.save();
   if (interactive && session.messages.length)
-    process.stdout.write(chalk.hex(theme.faint)(`\n  resume with: quail${mode === 'chat' ? '' : ` ${mode}`} -r ${session.id.slice(0, 8)}\n\n`));
+    process.stdout.write(chalk.hex(theme.faint)(`\n  resume with: quail${mode === 'chat' ? '' : ` ${mode}`} -r ${session.id.slice(0, 8)}${worktree ? ` (from ${worktree.cwd})` : ''}\n`));
+  leaveWorktree();
+  process.stdout.write('\n');
 }
 
-/** Run one turn without the UI. The answer goes to stdout; tool activity goes to stderr. */
-async function headless(session: Session, prompt: string) {
+type OutputFormat = 'text' | 'json' | 'stream-json';
+
+/** A JSON-friendly view of an agent event for --output-format stream-json. */
+function eventJson(ev: AgentEvent): Record<string, unknown> | undefined {
+  switch (ev.type) {
+    case 'text':
+    case 'thinking':
+      return { type: ev.type, text: ev.text };
+    case 'assistant':
+      return {
+        type: 'assistant',
+        content: ev.message.content,
+        tool_calls: ev.message.tool_calls?.map((c) => ({ name: c.function.name, arguments: c.function.arguments })),
+        usage: { prompt_tokens: ev.stats.promptTokens, output_tokens: ev.stats.evalTokens, tokens_per_sec: ev.stats.tokensPerSec, seconds: ev.stats.seconds },
+      };
+    case 'tool_start':
+      return { type: 'tool_start', id: ev.id, name: ev.name, label: ev.label };
+    case 'tool_end':
+      return { type: 'tool_end', id: ev.id, name: ev.name, label: ev.label, is_error: !!ev.result.isError, summary: ev.result.summary, output: ev.result.output, ms: ev.ms };
+    case 'tool_progress':
+      return { type: 'tool_progress', id: ev.id, text: ev.text };
+    case 'plan':
+      return { type: 'plan', steps: ev.steps };
+    case 'mode':
+      return { type: 'mode', plan_mode: ev.planMode, auto: ev.auto };
+    case 'escalated':
+      return { type: 'escalated', from: ev.from, to: ev.to, reason: ev.reason };
+    case 'compacted':
+      return { type: 'compacted', before_tokens: ev.before };
+    case 'notice':
+      return { type: 'notice', text: ev.text };
+    default:
+      return undefined;
+  }
+}
+
+/**
+ * Run one turn without the UI.
+ * text: the answer goes to stdout, tool activity to stderr.
+ * json: one object at the end (result, session, usage, tool calls).
+ * stream-json: one JSON event per line as it happens, then a final {"type":"result"} line.
+ */
+async function headless(session: Session, prompt: string, format: OutputFormat = 'text') {
   const ac = new AbortController();
   process.on('SIGINT', () => ac.abort());
-  const err = (s: string) => process.stderr.isTTY && process.stderr.write(chalk.hex(theme.faint)(s));
+  const err = (s: string) => format === 'text' && process.stderr.isTTY && process.stderr.write(chalk.hex(theme.faint)(s));
+  const emit = (o: Record<string, unknown>) => process.stdout.write(JSON.stringify(o) + '\n');
+  const started = Date.now();
   let failed = false;
   let lastText = '';
+  let final = '';
+  let promptTokens = 0;
+  let outputTokens = 0;
+  const tools: Record<string, unknown>[] = [];
+  const skipped: string[] = [];
+  let error: string | undefined;
+  if (format === 'stream-json') emit({ type: 'start', session_id: session.id, model: session.model, mode: session.mode, cwd: session.cwd, plan_mode: session.planMode, auto: session.auto });
   try {
     for await (const ev of session.run(prompt, {
       signal: ac.signal,
       // Headless can't ask: auto mode approves (except dangerous calls); otherwise only safe tools run.
-      approve: async (r) => (session.auto && !r.reason ? 'yes' : 'no'),
+      // A plan from --plan is printed, not approved.
+      approve: async (r) => (r.tool.name === 'exit_plan' ? 'no' : session.auto && !r.reason ? 'yes' : 'no'),
     })) {
+      if (format === 'stream-json') {
+        const j = eventJson(ev);
+        if (j) emit(j);
+      }
       if (ev.type === 'text') {
-        process.stdout.write(ev.text);
+        if (format === 'text') process.stdout.write(ev.text);
         lastText += ev.text;
       } else if (ev.type === 'assistant') {
-        if (lastText && !lastText.endsWith('\n')) process.stdout.write('\n');
+        if (format === 'text' && lastText && !lastText.endsWith('\n')) process.stdout.write('\n');
+        if (ev.message.content.trim()) final = ev.message.content.trim();
+        promptTokens += ev.stats.promptTokens;
+        outputTokens += ev.stats.evalTokens;
         lastText = '';
       } else if (ev.type === 'tool_end' && !ev.result.hidden) {
+        tools.push({ name: ev.name, label: ev.label, is_error: !!ev.result.isError, summary: ev.result.summary, ms: ev.ms });
+        if (ev.name === 'exit_plan') {
+          final = String(ev.result.display ?? final);
+          continue;
+        }
         err(`● ${ev.name} ${ev.label} → ${ev.result.summary ?? (ev.result.isError ? 'error' : 'done')}\n`);
         if (ev.result.summary === 'declined') {
           failed = true;
-          process.stderr.write(`quail: skipped ${ev.name} ${ev.label} — headless runs only change files or run commands with --auto\n`);
+          skipped.push(`${ev.name} ${ev.label}`);
+          if (format === 'text') process.stderr.write(`quail: skipped ${ev.name} ${ev.label} — headless runs only change files or run commands with --auto\n`);
         }
       } else if (ev.type === 'escalated') err(`▲ handing off to ${ev.to}: ${ev.reason}\n`);
       else if (ev.type === 'notice') err(`▲ ${ev.text}\n`);
     }
   } catch (e) {
-    fail((e as Error).message);
+    error = (e as Error).message;
+    if (format === 'text') fail(error);
   }
-  if (failed) process.exitCode = 2;
+  // In plan mode the plan is the result.
+  const planCall = session.messages.flatMap((m) => m.tool_calls ?? []).reverse().find((c) => c.function.name === 'exit_plan');
+  if (session.planMode && planCall) final = String((planCall.function.arguments as { plan?: string }).plan ?? final);
+  if (format === 'text' && session.planMode && planCall) process.stdout.write(`${final}\n`);
+  const result = {
+    type: 'result',
+    result: final,
+    is_error: !!error || failed,
+    error,
+    skipped: skipped.length ? skipped : undefined,
+    session_id: session.id,
+    model: session.model,
+    plan: session.plan.length ? session.plan : undefined,
+    tool_calls: format === 'json' ? tools : undefined,
+    usage: { prompt_tokens: promptTokens, output_tokens: outputTokens },
+    duration_ms: Date.now() - started,
+  };
+  if (format === 'json') process.stdout.write(JSON.stringify(result, null, 2) + '\n');
+  else if (format === 'stream-json') emit(result);
+  if (error) process.exitCode = 1;
+  else if (failed) process.exitCode = 2;
 }
 
 async function cmdCommand(config: Config, request: string, raw: boolean, cwd: string) {

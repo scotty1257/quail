@@ -97,6 +97,21 @@ test/core.test.ts
 - **Polish**: resumed sessions show proper tool labels, plus `/copy`, `/export`, `/sessions <search>`, and blocking commands that change state mid-turn.
 - **Agent-loop tests** against a fake Ollama server: escalation, approvals, interrupts and rewind.
 
+**Done (v0.3):**
+- **Subagents**: a `task` tool with the built-in `explore` (read-only) and `general` agents, plus custom agents from `.quail/agents/*.md`. Each runs in a fresh context, and the parent sees only the report.
+- **Plan mode**: read-only, with an approval dialog (approve with auto mode, approve with ask first, or send back with changes). A plan written as plain text is accepted too, since small models often skip the tool call.
+- **The plan tool**: the plan is shown to the model on every step without being saved into the conversation, and its progress appears in the UI.
+- **Background commands**: `run_command background=true`, the `jobs` tool, `/jobs`, and a note to the model when a job exits.
+- **Permission rules**: allow, ask and deny globs, compound commands checked part by part, approvals saved per project, and `--allow`/`--deny` on the command line.
+- **Hooks**: PreToolUse, PostToolUse, UserPromptSubmit and Stop, using Claude Code's exit-code conventions.
+- **Automatic checks**: `afterEdit` and `verify`, with up to `maxRounds` fix rounds.
+- **Project settings**: `.quail/settings.toml`, which needs trust (by content hash) before its hooks, checks or allow rules run.
+- **Input**: fuzzy `@path` completion and attachment, `!cmd` shell mode, and a selectable suggestion list.
+- **`--worktree`**: isolated branches under `.quail/worktrees/`, removed automatically on exit if nothing changed.
+- **Fresh git status** with each turn, so the system prompt stays the same and can be cached.
+- **A richer status line**, plus a custom `statusLine` command.
+- **`--output-format json|stream-json`** for scripts.
+
 **Next:**
 - Voice: whisper.cpp for input and `say` for output.
 - MCP client support.

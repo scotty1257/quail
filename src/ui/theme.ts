@@ -52,6 +52,12 @@ export const toolVerb: Record<string, string> = {
   notes: 'Notes',
   todos: 'Todos',
   now: 'Clock',
+  plan: 'Plan',
+  exit_plan: 'Plan',
+  task: 'Agent',
+  jobs: 'Jobs',
+  check: 'Check',
+  calculate: 'Calculate',
 };
 
 export const SPINNER = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];

@@ -1,5 +1,5 @@
-import { existsSync, readFileSync, statSync } from 'node:fs';
-import { basename } from 'node:path';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { basename, relative } from 'node:path';
 import type { Message } from 'ollama';
 import { resolvePath } from './tools/fs';
 
@@ -43,7 +43,64 @@ export function toMarkdown(title: string, model: string, messages: Message[]): s
   return lines.join('\n');
 }
 
-/** Remove injected web context from a stored user message, for display. */
+/**
+ * `@path` mentions: attach the file (or a directory listing) to the message.
+ * The text keeps the mention; the contents go in an <attached_files> block at the end.
+ */
+export function expandMentions(text: string, cwd: string): { text: string; files: string[] } {
+  const files: string[] = [];
+  const blocks: string[] = [];
+  let budget = 60_000;
+  for (const m of text.matchAll(/(^|\s)@((?:[^\s\\]|\\ )+)/g)) {
+    const raw = m[2].replace(/\\ /g, ' ').replace(/[,.;:!?)]+$/, '');
+    if (IMAGE_RE.test(raw)) continue; // images are attached separately
+    const p = resolvePath(cwd, raw);
+    let info;
+    try {
+      info = statSync(p);
+    } catch {
+      continue;
+    }
+    const rel = relative(cwd, p) || '.';
+    if (files.includes(rel)) continue;
+    if (info.isDirectory()) {
+      const entries = readdirSync(p, { withFileTypes: true })
+        .filter((e) => !['node_modules', '.git'].includes(e.name))
+        .slice(0, 200)
+        .map((e) => `${e.name}${e.isDirectory() ? '/' : ''}`);
+      blocks.push(`<directory path="${rel}">\n${entries.join('\n')}\n</directory>`);
+    } else {
+      if (info.size > 2_000_000) continue;
+      let body = readFileSync(p, 'utf8');
+      if (body.includes('\u0000')) continue;
+      const cap = Math.min(30_000, budget);
+      if (cap <= 0) break;
+      if (body.length > cap) body = `${body.slice(0, cap)}\n… [truncated; read_file ${rel} with offset for the rest]`;
+      budget -= body.length;
+      blocks.push(`<file path="${rel}">\n${body}\n</file>`);
+    }
+    files.push(rel);
+  }
+  if (!blocks.length) return { text, files };
+  return { text: `${text}\n\n<attached_files>\n${blocks.join('\n')}\n</attached_files>`, files };
+}
+
+/** What the user ran with `!cmd`, as context for the next turn. */
+export function shellContext(command: string, output: string, code: number | null): string {
+  return `<user_shell command=${JSON.stringify(command)} exit="${code}">\n${output.slice(-12000)}\n</user_shell>`;
+}
+
+/** Remove injected context (web results, git status, hooks, attachments) from a stored user message, for display. */
 export function stripContext(content: string): string {
-  return content.replace(/^<web_results[\s\S]*?<\/web_results>\n[^\n]*\n\n/, '');
+  const shell = content.match(/^<user_shell command=("(?:[^"\\]|\\.)*")/);
+  if (shell) {
+    try {
+      return `! ${JSON.parse(shell[1])}`;
+    } catch {}
+  }
+  return content
+    .replace(/^<web_results[\s\S]*?<\/web_results>\n[^\n]*\n\n/, '')
+    .replace(/^<git_status>[\s\S]*?<\/git_status>\n\n/, '')
+    .replace(/^<hook_context>[\s\S]*?<\/hook_context>\n\n/, '')
+    .replace(/\n\n<attached_files>[\s\S]*<\/attached_files>$/, '');
 }

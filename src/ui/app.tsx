@@ -1,11 +1,16 @@
 import { Box, Static, Text, useApp, useInput, useWindowSize } from 'ink';
 import { execFileSync } from 'node:child_process';
-import { writeFileSync } from 'node:fs';
+import { readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Message } from 'ollama';
 import type { ApprovalAnswer, ApprovalRequest, Session } from '../agent/session';
-import { extractImages, stripContext, toMarkdown } from '../attachments';
+import { expandMentions, extractImages, shellContext, stripContext, toMarkdown } from '../attachments';
+import { loadAgents } from '../agents';
+import { planProgress, renderPlan } from '../tools/plan';
+import { killJob, listJobs, runningJobs } from '../tools/shell';
+import { runShell, trustProject } from '../settings';
+import { complete, withDirs } from './complete';
 import { expandCommand, loadCommands, type CustomCommand } from '../commands';
 import { CONFIG_PATH, COMMANDS_DIR, ensureConfigFile, PERSONA_PATH } from '../config';
 import { listModels, modelCapabilities } from '../llm/client';
@@ -33,7 +38,7 @@ import {
 } from './components';
 import { TextInput } from './input';
 import { renderMarkdown, splitStable } from './markdown';
-import { SPINNER, theme, VERBS } from './theme';
+import { riskColor, SPINNER, theme, VERBS } from './theme';
 
 type Item =
   | { id: number; kind: 'banner' }
@@ -55,6 +60,11 @@ const BUILTIN: [string, string][] = [
   ['/heavy', 'toggle the heavy model for hard problems'],
   ['/think', 'toggle thinking'],
   ['/auto', 'toggle auto mode (approve edits & commands)'],
+  ['/plan', 'toggle plan mode (read-only, then approve a plan); /plan show | clear'],
+  ['/agents', 'list subagents (add your own in .quail/agents/)'],
+  ['/jobs', 'background commands: /jobs, /jobs kill <n>, /jobs <n> (output)'],
+  ['/permissions', 'show permission rules, hooks and checks'],
+  ['/trust', "trust this project's .quail/settings.toml (hooks, checks, allow rules)"],
   ['/web', 'web grounding: off → auto → always'],
   ['/rewind', 'restore files + conversation to an earlier turn'],
   ['/undo', 'revert the last file change'],
@@ -91,6 +101,32 @@ function ago(ms: number): string {
   return `${Math.floor(s / 86400)}d ago`;
 }
 
+/** Paths offered for @mentions: git's file list, or a shallow walk outside a repository. */
+function mentionPaths(cwd: string): string[] {
+  try {
+    const out = execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard'], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 3000, maxBuffer: 50_000_000 });
+    const files = out.split('\n').filter(Boolean);
+    if (files.length) return withDirs(files.slice(0, 20000));
+  } catch {}
+  const out: string[] = [];
+  const walk = (dir: string, prefix: string, depth: number) => {
+    let entries;
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const e of entries) {
+      if (out.length > 3000 || e.name.startsWith('.') || e.name === 'node_modules') continue;
+      const rel = prefix + e.name;
+      out.push(e.isDirectory() ? rel + '/' : rel);
+      if (e.isDirectory() && depth > 1) walk(join(dir, e.name), rel + '/', depth - 1);
+    }
+  };
+  walk(cwd, '', 2);
+  return out;
+}
+
 function copyToClipboard(text: string): boolean {
   try {
     const cmd = process.platform === 'darwin' ? ['pbcopy', []] : ['xclip', ['-selection', 'clipboard']];
@@ -117,7 +153,10 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
   const [approval, setApproval] = useState<{ req: ApprovalRequest; resolve: (a: ApprovalAnswer) => void } | null>(null);
   const [picker, setPicker] = useState<Picker | null>(null);
   const [review, setReview] = useState<string[] | null>(null);
-  const [inputValue, setInputValue] = useState('');
+  const [, setInputValue] = useState('');
+  const [suggesting, setSuggesting] = useState(false);
+  const [statusText, setStatusText] = useState('');
+  const pathsRef = useRef<string[] | null>(null);
   const [exitArmed, setExitArmed] = useState(false);
   const [modelReady, setModelReady] = useState(!warm);
   const [, force] = useState(0);
@@ -137,10 +176,31 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
   );
 
   const frame = useTicker(80, busy || !modelReady);
+  // Refresh the status line now and then (background jobs finish on their own).
+  useTicker(2000, !busy && !oneShot);
 
   useEffect(() => {
     warm?.then(() => setModelReady(true));
   }, [warm]);
+
+  // Custom status line: a shell command from the config, given the session as JSON.
+  const refreshStatus = useCallback(() => {
+    const s = sessionRef.current;
+    if (!s.config.statusLine) return;
+    const input = JSON.stringify({
+      session_id: s.id,
+      mode: s.mode,
+      model: s.model,
+      cwd: s.cwd,
+      auto: s.auto,
+      plan_mode: s.planMode,
+      context_used: s.contextUsage,
+      git_branch: s.gitBranch,
+      worktree: s.worktree?.branch,
+      jobs_running: runningJobs().length,
+    });
+    void runShell(s.config.statusLine, { cwd: s.cwd, input, timeoutSec: 5 }).then((r) => setStatusText(r.code === 0 ? (r.stdout.trim().split('\n')[0] ?? '') : ''));
+  }, []);
 
   const push = useCallback((...xs: NewItem[]) => {
     setItems((prev) => [...prev, ...xs.map((x) => ({ ...x, id: nextId++ }) as Item)]);
@@ -178,6 +238,9 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
       replay(session);
       notice(`Resumed “${session.title ?? 'session'}”`, 'ok');
     }
+    if (session.settings.untrusted && !oneShot) notice(session.settings.untrusted, 'warn');
+    if (session.worktree) notice(`Working in worktree ${session.worktree.branch} (${tildify(session.worktree.path)})`, 'info');
+    refreshStatus();
     if (initialPrompt) void runTurn(initialPrompt);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -257,6 +320,16 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
             firstBlock = true;
             setPhase('waiting');
             break;
+          case 'tool_progress':
+            setRunningTool((r) => (r ? { ...r, label: ev.text } : r));
+            break;
+          case 'plan':
+            rerender();
+            break;
+          case 'mode':
+            notice(`Plan approved — ${ev.auto ? 'auto mode on, implementing' : 'implementing (edits ask first)'}`, 'ok');
+            rerender();
+            break;
           case 'tool_start': {
             const tool = s.tools.find((t) => t.name === ev.name);
             const risk = (typeof tool?.risk === 'string' ? tool.risk : ev.name === 'web_search' || ev.name === 'fetch_url' ? 'network' : 'exec') as Risk;
@@ -307,6 +380,7 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
       setApproval(null);
       setBusy(false);
       abortRef.current = null;
+      refreshStatus();
       if (oneShot) setTimeout(() => exit(), 0);
       else if (queue.current.length) {
         const next = queue.current.shift()!;
@@ -370,8 +444,9 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
             '',
             '**Shortcuts**',
             '- `enter` send · `shift+enter`, `alt+enter`, `ctrl+j` or `\\` + `enter` newline',
-            '- `esc` interrupt · `ctrl+c` twice to quit · `shift+tab` toggle auto mode',
-            '- `↑`/`↓` history · `tab` complete a command · drag an image in to attach it',
+            '- `esc` interrupt · `ctrl+c` twice to quit · `shift+tab` cycle ask first → auto → plan mode',
+            '- `↑`/`↓` history · `tab` complete a command or `@path` · drag an image in to attach it',
+            '- `@path` attaches a file or folder · `!cmd` runs a shell command and adds its output to the conversation',
           ].join('\n'),
         );
         break;
@@ -391,6 +466,81 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
       case '/auto':
         toggleAuto();
         break;
+      case '/plan':
+        if (arg === 'clear') {
+          s.plan = [];
+          notice('Plan cleared', 'ok');
+          break;
+        }
+        if (arg === 'show' || (busy && !arg)) {
+          md(s.plan.length ? `**Plan**\n\n\`\`\`\n${renderPlan(s.plan)}\n\`\`\`` : '_No plan yet._');
+          break;
+        }
+        if (s.mode !== 'code') return notice('Plan mode is for code mode', 'info');
+        setPlanMode(!s.planMode);
+        break;
+      case '/agents': {
+        const agents = loadAgents(s.cwd);
+        md(
+          [
+            '**Subagents** — the model hands them jobs with the `task` tool; each works in its own context.',
+            '',
+            ...agents.map((a) => `- \`${a.name}\` _(${a.source}${a.model ? ` · ${a.model}` : ''})_ — ${a.description}  \n  tools: ${a.tools.join(', ')}`),
+            '',
+            `_Add your own: Markdown files in \`~/.config/quail/agents/\` or \`.quail/agents/\` with \`description\`, \`tools\`, \`model\` frontmatter._`,
+          ].join('\n'),
+        );
+        break;
+      }
+      case '/jobs': {
+        const [sub, n] = rest;
+        if (sub === 'kill') {
+          const id = Number(n?.replace('#', ''));
+          return notice(killJob(id) ? `Stopped job #${id}` : `Job ${n ?? ''} is not running`, 'ok');
+        }
+        const all = listJobs();
+        if (sub && /^#?\d+$/.test(sub)) {
+          const j = all.find((x) => x.id === Number(sub.replace('#', '')));
+          if (!j) return notice(`No job ${sub}`, 'error');
+          md(`**#${j.id}** \`${j.command}\` — ${j.exitCode === undefined ? 'running' : `exited ${j.exitCode}`}\n\n\`\`\`\n${j.out.trim().split('\n').slice(-40).join('\n') || '(no output)'}\n\`\`\``);
+          break;
+        }
+        md(
+          all.length
+            ? `**Background jobs** _(\`/jobs <n>\` output · \`/jobs kill <n>\`)_\n\n${all.map((j) => `- \`#${j.id}\` ${j.exitCode === undefined ? '● running' : `exited ${j.exitCode}`} · \`${j.command}\``).join('\n')}`
+            : '_No background jobs. The model starts them with `run_command background=true`._',
+        );
+        break;
+      }
+      case '/trust': {
+        if (!trustProject(s.cwd)) return notice('This project has no .quail/settings.toml', 'info');
+        s.reloadSettings();
+        notice('Trusted .quail/settings.toml — its hooks, checks and allow rules are on (until the file changes)', 'ok');
+        break;
+      }
+      case '/permissions':
+      case '/hooks': {
+        const st = s.settings;
+        const list = (xs: string[]) => (xs.length ? xs.map((x) => `\`${x}\``).join(', ') : '_none_');
+        md(
+          [
+            '**Permissions** _(deny > ask > allow; dangerous commands always ask)_',
+            `- allow: ${list(st.rules.allow)}`,
+            `- ask: ${list(st.rules.ask)}`,
+            `- deny: ${list(st.rules.deny)}`,
+            '',
+            '**Checks**',
+            `- after each edit: ${st.checks.afterEdit ? `\`${st.checks.afterEdit}\`` : '_off_'}`,
+            `- before finishing: ${st.checks.verify ? `\`${st.checks.verify}\` (up to ${st.checks.maxRounds} fix rounds)` : '_off_'}`,
+            '',
+            '**Hooks**',
+            ...(st.hooks.length ? st.hooks.map((h) => `- ${h.event}${h.match ? ` (${h.match})` : ''}: \`${h.command}\``) : ['- _none_']),
+            '',
+            `_Edit \`${tildify(CONFIG_PATH)}\` or \`.quail/settings.toml\`${st.untrusted ? ` — ${st.untrusted}` : ''}. “Always allow in this project” answers are saved for you too._`,
+          ].join('\n'),
+        );
+        break;
+      }
       case '/web': {
         const order = ['off', 'auto', 'always'] as const;
         s.grounding = (arg as (typeof order)[number]) && order.includes(arg as never) ? (arg as (typeof order)[number]) : order[(order.indexOf(s.grounding) + 1) % 3];
@@ -574,16 +724,76 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
   function toggleAuto() {
     const s = sessionRef.current;
     s.auto = !s.auto;
+    if (s.auto) s.planMode = false;
     rerender();
-    if (s.auto && approval && !approval.req.reason) {
+    if (s.auto && approval && !approval.req.reason && approval.req.tool.name !== 'exit_plan') {
       approval.resolve('yes');
       setApproval(null);
     }
   }
 
+  function setPlanMode(on: boolean) {
+    const s = sessionRef.current;
+    s.planMode = on;
+    if (on) s.auto = false;
+    notice(on ? 'Plan mode: quail investigates read-only, then asks you to approve a plan' : 'Plan mode off', 'ok');
+    rerender();
+  }
+
+  /** shift+tab: code mode cycles ask first → auto → plan; elsewhere it toggles auto. */
+  function cycleMode() {
+    const s = sessionRef.current;
+    if (s.mode !== 'code') return toggleAuto();
+    if (approval) return toggleAuto();
+    if (s.planMode) {
+      s.planMode = false;
+      return rerender();
+    }
+    if (s.auto) {
+      s.auto = false;
+      s.planMode = true;
+      return rerender();
+    }
+    toggleAuto();
+  }
+
+  /** `!cmd`: run it here, show it, and add the output to the conversation. */
+  async function runBang(cmd: string) {
+    const s = sessionRef.current;
+    if (!cmd) return;
+    push({ kind: 'user', text: `! ${cmd}` });
+    setBusy(true);
+    setPhase('tool');
+    setRunningTool({ name: 'run_command', label: cmd, risk: 'exec' });
+    const ac = new AbortController();
+    abortRef.current = ac;
+    const started = Date.now();
+    try {
+      const r = await runShell(cmd, { cwd: s.cwd, timeoutSec: 300, signal: ac.signal });
+      const out = `${r.stdout}${r.stderr ? (r.stdout ? '\n' : '') + r.stderr : ''}`.trim();
+      const lines = out ? out.split('\n').length : 0;
+      push({
+        kind: 'tool',
+        name: 'run_command',
+        label: cmd,
+        risk: 'exec',
+        ms: Date.now() - started,
+        result: { output: out, isError: r.code !== 0, summary: `${r.timedOut ? 'timed out' : `exit ${r.code}`} · ${lines} lines · added to context`, display: out ? out.split('\n').slice(-12).join('\n') : undefined },
+      });
+      s.messages.push({ role: 'user', content: shellContext(cmd, out, r.code) });
+      s.messages.push({ role: 'assistant', content: `(Noted the output of \`${cmd}\`.)` });
+      s.save();
+    } finally {
+      setRunningTool(null);
+      setBusy(false);
+      abortRef.current = null;
+    }
+  }
+
   async function submitMessage(v: string) {
     const s = sessionRef.current;
-    const att = extractImages(v, s.cwd);
+    const mentions = expandMentions(v, s.cwd);
+    const att = extractImages(mentions.text, s.cwd);
     if (att.images.length) {
       const caps = await modelCapabilities(s.config.host, s.model);
       if (!caps.includes('vision')) {
@@ -591,7 +801,8 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
         return;
       }
     }
-    const display = att.images.length ? `${att.text}  ${att.names.map((n) => `📎 ${n}`).join('  ')}` : undefined;
+    const shown = mentions.files.length || att.images.length ? stripContext(att.text) : undefined;
+    const display = shown !== undefined ? `${shown}  ${[...mentions.files.map((f) => `📄 ${f}`), ...att.names.map((n) => `📎 ${n}`)].join('  ')}` : undefined;
     if (busy) {
       queue.current.push({ text: att.text, display });
       setQueued(queue.current.map((q) => q.display ?? q.text));
@@ -603,6 +814,7 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
     const v = value.trim();
     if (!v) return;
     history.current.push(v);
+    if (v.startsWith('!') && !busy) return void runBang(v.slice(1).trim());
     if (v.startsWith('/') && !v.startsWith('//') && !/^\/[^\s]*\//.test(v.split(/\s/)[0])) void command(v);
     else void submitMessage(v);
   };
@@ -614,7 +826,7 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
         if (key.ctrl && input === 'c') exit();
         return;
       }
-      if (key.shift && key.tab) return toggleAuto();
+      if (key.shift && key.tab) return cycleMode();
       if (key.escape && busy && !approval && !picker) {
         abortRef.current?.abort();
         return;
@@ -646,7 +858,10 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
       .join('\n');
   }, [liveThinking, width]);
   const liveRendered = useMemo(() => (liveText ? renderMarkdown(liveText, width) : ''), [liveText, width]);
-  const suggestions = inputValue.startsWith('/') && !inputValue.includes(' ') ? commands.filter(([c]) => c.startsWith(inputValue.toLowerCase())) : [];
+  const completer = (value: string, cursor: number) => {
+    if (value.includes('@') && !pathsRef.current) pathsRef.current = mentionPaths(session.cwd);
+    return complete(value, cursor, commands, pathsRef.current ?? []);
+  };
   const ctxPct = Math.round(session.contextUsage * 100);
 
   const spinnerLabel =
@@ -674,7 +889,7 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
                   cwd={session.cwd}
                   version={version}
                   width={columns || 80}
-                  tip={session.mode === 'code' ? 'shift+tab: auto mode · /rewind · /help' : '/help for commands · esc to interrupt'}
+                  tip={session.mode === 'code' ? 'shift+tab: auto / plan mode · @ files · ! shell · /help' : '/help for commands · esc to interrupt'}
                 />
               );
             case 'user':
@@ -712,6 +927,7 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
         <Approval
           req={approval.req}
           autoAvailable={session.mode === 'code'}
+          width={width}
           onAnswer={(a) => {
             approval.resolve(a);
             setApproval(null);
@@ -754,6 +970,8 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
         </Box>
       ) : null}
 
+      {session.plan.length && !session.planMode && session.plan.some((p) => p.status !== 'done') && busy ? <PlanView steps={session.plan} /> : null}
+
       {queued.map((q, i) => (
         <Box key={i}>
           <Text color={theme.faint}>{'⧗ queued: '}</Text>
@@ -768,23 +986,41 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
             onSubmit={submit}
             onChange={setInputValue}
             history={history.current}
-            completions={commands.map(([c]) => c)}
-            placeholder={busy ? 'Type to queue a follow-up… (esc to interrupt)' : session.mode === 'code' ? 'Ask quail to build, fix or explain something' : 'Message quail'}
+            complete={completer}
+            onSuggesting={setSuggesting}
+            shellPrefix
+            placeholder={
+              busy
+                ? 'Type to queue a follow-up… (esc to interrupt)'
+                : session.planMode
+                  ? 'Describe the change — quail will investigate and propose a plan'
+                  : session.mode === 'code'
+                    ? 'Ask quail to build, fix or explain something (@ for files, ! for shell)'
+                    : 'Message quail (@ to attach a file, ! for shell)'
+            }
           />
-          {suggestions.length ? (
-            <Box flexDirection="column" paddingLeft={2}>
-              {suggestions.slice(0, 10).map(([c, d]) => (
-                <Text key={c}>
-                  <Text color={theme.accent}>{c.padEnd(14)}</Text>
-                  <Text color={theme.faint}>{d}</Text>
-                </Text>
-              ))}
-            </Box>
-          ) : (
-            <StatusBar session={session} ctxPct={ctxPct} tps={lastStats?.tps} exitArmed={exitArmed} modelReady={modelReady} frame={frame} />
+          {suggesting ? null : (
+            <StatusBar session={session} ctxPct={ctxPct} tps={lastStats?.tps} exitArmed={exitArmed} modelReady={modelReady} frame={frame} custom={statusText} />
           )}
         </Box>
       ) : null}
+    </Box>
+  );
+}
+
+function PlanView({ steps }: { steps: import('../tools/registry').PlanStep[] }) {
+  return (
+    <Box flexDirection="column" marginBottom={1} paddingLeft={2}>
+      {steps.map((st, i) => (
+        <Text key={i} wrap="truncate-end">
+          <Text color={st.status === 'done' ? theme.ok : st.status === 'in_progress' ? theme.accent : theme.faint}>
+            {st.status === 'done' ? '✓' : st.status === 'in_progress' ? '▸' : '○'}{' '}
+          </Text>
+          <Text color={st.status === 'done' ? theme.faint : st.status === 'in_progress' ? theme.cream : theme.muted} strikethrough={st.status === 'done'}>
+            {st.text}
+          </Text>
+        </Text>
+      ))}
     </Box>
   );
 }
@@ -796,6 +1032,7 @@ function StatusBar({
   exitArmed,
   modelReady,
   frame,
+  custom,
 }: {
   session: Session;
   ctxPct: number;
@@ -803,6 +1040,7 @@ function StatusBar({
   exitArmed: boolean;
   modelReady: boolean;
   frame: number;
+  custom?: string;
 }) {
   if (exitArmed)
     return (
@@ -812,18 +1050,31 @@ function StatusBar({
     );
   const ctxColor = ctxPct > 75 ? theme.err : ctxPct > 50 ? theme.warn : theme.faint;
   const sep = <Text color={theme.faint}> · </Text>;
+  const jobs = runningJobs().length;
+  const plan = session.plan.length ? planProgress(session.plan) : undefined;
+  const modeLabel = session.planMode ? (
+    <Text color={theme.think} bold>
+      ⏸ plan
+    </Text>
+  ) : session.auto ? (
+    <Text color={theme.accent2} bold>
+      ⏵⏵ auto
+    </Text>
+  ) : session.mode === 'code' ? (
+    <Text color={theme.faint}>⏸ ask first</Text>
+  ) : null;
   return (
     <Box paddingX={2} justifyContent="space-between" gap={2}>
       <Box flexShrink={0}>
         <Text>
-          {session.auto ? (
-            <Text color={theme.accent2} bold>
-              ⏵⏵ auto
-            </Text>
-          ) : session.mode === 'code' ? (
-            <Text color={theme.faint}>⏸ ask first</Text>
+          {modeLabel}
+          {modeLabel ? sep : null}
+          {session.gitBranch || session.worktree ? (
+            <>
+              <Text color={session.worktree ? theme.accent : theme.muted}>⎇ {session.worktree?.branch ?? session.gitBranch}</Text>
+              {sep}
+            </>
           ) : null}
-          {session.auto || session.mode === 'code' ? sep : null}
           <Text color={theme.muted}>{session.model}</Text>
           {!modelReady ? <Text color={theme.faint}> {SPINNER[frame % SPINNER.length]} loading</Text> : null}
           {sep}
@@ -834,13 +1085,16 @@ function StatusBar({
               <Text color={theme.link}>⌕ web {session.grounding}</Text>
             </>
           ) : null}
+          {plan && plan.done < plan.total ? <Text color={theme.accent}> · ▤ {plan.done}/{plan.total}</Text> : null}
+          {jobs ? <Text color={riskColor.exec}> · ⚙ {jobs} job{jobs === 1 ? '' : 's'}</Text> : null}
+          {session.settings.untrusted ? <Text color={theme.warn}> · ▲ /trust</Text> : null}
           {tps ? <Text color={theme.faint}> · {tps.toFixed(0)} tok/s</Text> : null}
           {ctxPct > 0 ? <Text color={ctxColor}> · ctx {ctxPct}%</Text> : null}
         </Text>
       </Box>
       <Box flexShrink={1}>
         <Text color={theme.faint} wrap="truncate-start">
-          {tildify(session.cwd)}
+          {custom || tildify(session.cwd)}
         </Text>
       </Box>
     </Box>

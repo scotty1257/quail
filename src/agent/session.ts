@@ -4,7 +4,10 @@ import { keepAlive, numCtx, type Config, type Mode } from '../config';
 import { chatStream, complete, listModels, unload, type Stats } from '../llm/client';
 import { saveSession } from '../store/db';
 import type { Checkpoints } from '../checkpoints';
-import { parseArgs, toOllamaTool, type Risk, type ToolDef, type ToolResult } from '../tools/registry';
+import { parseArgs, toOllamaTool, truncate, type PlanStep, type Risk, type ToolContext, type ToolDef, type ToolResult } from '../tools/registry';
+import { exitPlanTool, renderPlan, stepsFromText } from '../tools/plan';
+import { takeJobNotices } from '../tools/shell';
+import { decide, loadSettings, runCheck, runHooks, saveRule, suggestRule, type Rules, type Settings } from '../settings';
 
 export interface ApprovalRequest {
   tool: ToolDef;
@@ -14,8 +17,13 @@ export interface ApprovalRequest {
   preview?: string;
   /** Set when the call is dangerous and needs a human even in auto mode. */
   reason?: string;
+  /** A permission rule the user can save for this project ("always allow …"). */
+  rule?: string;
+  /** Set when a subagent is asking. */
+  agent?: string;
 }
-export type ApprovalAnswer = 'yes' | 'always' | 'no' | { feedback: string };
+/** 'project' saves `rule` for this project; for exit_plan, 'always' means "approve and switch to auto mode". */
+export type ApprovalAnswer = 'yes' | 'always' | 'project' | 'no' | { feedback: string };
 
 export type AgentEvent =
   | { type: 'thinking'; text: string }
@@ -27,6 +35,9 @@ export type AgentEvent =
   | { type: 'compacted'; before: number }
   | { type: 'escalated'; from: string; to: string; reason: string }
   | { type: 'checkpoint' }
+  | { type: 'tool_progress'; id: string; text: string }
+  | { type: 'plan'; steps: PlanStep[] }
+  | { type: 'mode'; planMode: boolean; auto: boolean }
   | { type: 'notice'; text: string };
 
 export interface SessionInit {
@@ -41,7 +52,15 @@ export interface SessionInit {
   id?: string;
   messages?: Message[];
   title?: string | null;
+  /** Build a subagent session (provided by modes, which knows the tools and prompts). */
+  makeAgent?: (parent: Session, agent: string) => Session | undefined;
+  /** Subagents: don't persist, don't run turn-level hooks or verify. */
+  ephemeral?: boolean;
+  /** Extra permission rules from the command line. */
+  rules?: Partial<Rules>;
 }
+
+const WRITE_TOOLS = new Set(['edit_file', 'write_file']);
 
 export class Session {
   id: string;
@@ -63,10 +82,24 @@ export class Session {
   /** Escalate to the heavy model when the turn keeps failing. */
   escalateAfter: number;
   checkpoints?: Checkpoints;
+  /** Plan mode: read-only investigation that ends with a plan for the user to approve. */
+  planMode = false;
+  /** The current task plan (plan tool / approved plan), re-shown to the model every step. */
+  plan: PlanStep[] = [];
+  /** Permission rules, hooks and checks for this project. */
+  settings: Settings;
+  ephemeral: boolean;
+  /** Git branch and the last status the model was shown (code mode sends it again when it changes). */
+  gitBranch = '';
+  lastGitStatus?: string;
+  /** Set when running in a quail worktree. */
+  worktree?: { path: string; branch: string };
   /** Per-turn scratch space for prompt builders (e.g. relevant memories). */
   turn: Record<string, unknown> = {};
   private buildSystem: (s: Session) => string;
   private beforeTurn?: SessionInit['beforeTurn'];
+  private makeAgent?: SessionInit['makeAgent'];
+  private cliRules?: Partial<Rules>;
 
   constructor(o: SessionInit) {
     this.id = o.id ?? randomUUID();
@@ -81,6 +114,10 @@ export class Session {
     this.title = o.title ?? null;
     this.buildSystem = o.systemPrompt;
     this.beforeTurn = o.beforeTurn;
+    this.makeAgent = o.makeAgent;
+    this.ephemeral = !!o.ephemeral;
+    this.cliRules = o.rules;
+    this.settings = loadSettings(o.config, o.cwd, o.rules);
     this.grounding = o.mode === 'code' ? 'off' : o.config.grounding;
     this.escalateAfter = o.config.escalateAfter;
     const first = this.messages[0];
@@ -104,8 +141,12 @@ export class Session {
     return { role: 'system', content: s };
   }
 
+  reloadSettings() {
+    this.settings = loadSettings(this.config, this.cwd, this.cliRules);
+  }
+
   save() {
-    if (!this.messages.length) return;
+    if (!this.messages.length || this.ephemeral) return;
     if (!this.title) {
       const firstUser = this.messages.find((m) => m.role === 'user')?.content ?? '';
       this.title = firstUser.replace(/\s+/g, ' ').slice(0, 70) || null;
@@ -161,16 +202,85 @@ export class Session {
     return true;
   }
 
-  private needsApproval(t: ToolDef, args: Record<string, unknown>, risk: Risk): { ask: boolean; reason?: string } {
+  private needsApproval(t: ToolDef, args: Record<string, unknown>, risk: Risk): { ask: boolean; reason?: string; deny?: string } {
+    const rule = decide(this.settings.rules, t.name, args, this.cwd);
+    if (rule === 'deny') return { ask: false, deny: 'a deny rule in your permissions' };
     const reason = t.alwaysAsk?.(args as never, this.ctx(new AbortController().signal));
     if (reason) return { ask: true, reason };
-    if (risk === 'safe') return { ask: false };
+    if (rule === 'ask') return { ask: true, reason: 'an "ask" rule in your permissions' };
+    if (risk === 'safe' || rule === 'allow') return { ask: false };
     if (risk === 'network') return { ask: !this.config.autoApproveNetwork && !this.allowed.has(t.name) };
     return { ask: !(this.auto || this.allowed.has(t.name)) };
   }
 
-  private ctx(signal: AbortSignal) {
-    return { cwd: this.cwd, config: this.config, signal };
+  private ctx(signal: AbortSignal): ToolContext {
+    return { cwd: this.cwd, config: this.config, signal, plan: this.plan, setPlan: (p) => (this.plan = p) };
+  }
+
+  /** Tools the model may call right now (plan mode hides the ones that change things). */
+  visibleTools(): ToolDef[] {
+    if (this.planMode)
+      return this.tools.filter((t) => t.name === 'exit_plan' || t.name === 'run_command' || t.name === 'task' || (typeof t.risk === 'string' && (t.risk === 'safe' || t.risk === 'network') && t.name !== 'plan'));
+    return this.tools.filter((t) => t.name !== 'exit_plan');
+  }
+
+  /** Short reminders appended to the latest message (not stored): plan mode, the plan, finished jobs. */
+  private reminder(): string {
+    const parts: string[] = [];
+    if (this.planMode)
+      parts.push(
+        'PLAN MODE (read-only): investigate with the read and search tools — don\'t change files or run commands that change anything. When you understand the task, call exit_plan with a short numbered plan. If the user only asked a question, just answer it.',
+      );
+    else if (this.plan.length && this.plan.some((p) => p.status !== 'done'))
+      parts.push(`Your plan (update it with the plan tool as you go):\n${renderPlan(this.plan)}`);
+    if (this.mode === 'code' || this.ephemeral) parts.push(...takeJobNotices());
+    return parts.length ? `<reminder>\n${parts.join('\n\n')}\n</reminder>` : '';
+  }
+
+  /** Run a subagent to completion and return its report. */
+  private async runAgent(name: string, task: string, signal: AbortSignal, progress: (t: string) => void, approve: (r: ApprovalRequest) => Promise<ApprovalAnswer>): Promise<ToolResult> {
+    const child = this.makeAgent?.(this, name);
+    if (!child) return { output: `Could not start the ${name} agent.`, isError: true };
+    const started = Date.now();
+    let calls = 0;
+    let errors = 0;
+    progress(`${name} agent starting…`);
+    for await (const ev of child.run(task, { signal, approve: (r) => approve({ ...r, agent: name }) })) {
+      if (ev.type === 'tool_start') progress(`${name} · ${ev.name} ${ev.label}`.slice(0, 160));
+      if (ev.type === 'tool_end') {
+        calls++;
+        if (ev.result.isError) errors++;
+      }
+    }
+    const report = [...child.messages].reverse().find((m) => m.role === 'assistant' && m.content.trim() && !m.content.includes('[Interrupted'))?.content.trim();
+    const secs = Math.round((Date.now() - started) / 1000);
+    return {
+      output: report ? `[${name} agent report]\n${truncate(report, 6000)}` : `The ${name} agent finished without a report (${calls} tool calls). Try a more specific task, or do it yourself.`,
+      isError: !report,
+      summary: `${calls} tool call${calls === 1 ? '' : 's'}${errors ? ` (${errors} failed)` : ''} · ${secs}s`,
+      display: report ? report.split('\n').slice(0, 6).join('\n') : undefined,
+    };
+  }
+
+  /** Show a plan for approval; on yes, leave plan mode (and maybe enter auto) with the plan's steps. */
+  private async *approvePlan(
+    plan: string,
+    approve: (r: ApprovalRequest) => Promise<ApprovalAnswer>,
+  ): AsyncGenerator<AgentEvent, { outcome: 'approved' | 'rejected' | 'feedback'; feedback?: string }> {
+    const tool = this.tools.find((t) => t.name === 'exit_plan') ?? exitPlanTool;
+    const answer = await approve({ tool, label: 'plan', args: { plan }, risk: 'safe', preview: plan });
+    if (answer === 'no') return { outcome: 'rejected' };
+    if (typeof answer === 'object') return { outcome: 'feedback', feedback: answer.feedback };
+    this.planMode = false;
+    if (answer === 'always') this.auto = true;
+    const steps = stepsFromText(plan);
+    if (steps.length) {
+      steps[0].status = 'in_progress';
+      this.plan = steps;
+      yield { type: 'plan', steps };
+    }
+    yield { type: 'mode', planMode: false, auto: this.auto };
+    return { outcome: 'approved' };
   }
 
   /** Run one user turn: model → tools → model … until the model answers without tool calls. */
@@ -178,9 +288,12 @@ export class Session {
     input: string,
     opts: { signal: AbortSignal; approve: (r: ApprovalRequest) => Promise<ApprovalAnswer>; images?: string[] },
   ): AsyncGenerator<AgentEvent> {
-    const ollamaTools = this.tools.map(toOllamaTool);
     const byName = new Map(this.tools.map((t) => [t.name, t]));
     const recentCalls: string[] = [];
+    let verifyRounds = 0;
+    let stopBlocks = 0;
+    // A finished plan belongs to the previous task.
+    if (this.plan.length && this.plan.every((p) => p.status === 'done')) this.plan = [];
     let partial = '';
     const startModel = this.model;
     let strikes = 0;
@@ -198,6 +311,16 @@ export class Session {
         }
         yield r.value;
       }
+    }
+
+    if (!this.ephemeral && this.settings.hooks.some((h) => h.event === 'UserPromptSubmit')) {
+      const h = await runHooks(this.settings.hooks, 'UserPromptSubmit', { cwd: this.cwd, sessionId: this.id, prompt: input, signal: opts.signal });
+      for (const w of h.warnings) yield { type: 'notice', text: w };
+      if (h.block) {
+        yield { type: 'notice', text: `A UserPromptSubmit hook blocked this message: ${h.block}` };
+        return;
+      }
+      if (h.context.length) extra = [extra, `<hook_context>\n${h.context.join('\n')}\n</hook_context>`].filter(Boolean).join('\n\n');
     }
 
     const userMsg: Message = { role: 'user', content: extra ? `${extra}\n\n${input}` : input };
@@ -229,9 +352,18 @@ export class Session {
 
         let assistant: Message | undefined;
         partial = '';
+        const visible = this.visibleTools();
+        const visibleNames = new Set(visible.map((t) => t.name));
+        const ollamaTools = visible.map(toOllamaTool);
+        const requestMessages = [this.system(), ...this.messages];
+        const note = this.reminder();
+        if (note) {
+          const last = requestMessages.at(-1)!;
+          requestMessages[requestMessages.length - 1] = { ...last, content: `${last.content}\n\n${note}` };
+        }
         for await (const ev of chatStream(this.config.host, {
           model: this.model,
-          messages: [this.system(), ...this.messages],
+          messages: requestMessages,
           tools: ollamaTools.length ? ollamaTools : undefined,
           think: this.think,
           numCtx: this.numCtx,
@@ -262,6 +394,57 @@ export class Session {
             const before = this.model;
             for await (const ev of strike('gave an empty reply')) yield ev;
             if (this.model !== before) continue;
+          }
+          if (this.ephemeral || opts.signal.aborted) return;
+          // Small models often write the plan as text instead of calling exit_plan: offer it for approval anyway.
+          if (this.planMode && assistant && stepsFromText(assistant.content).length >= 2) {
+            const r = yield* this.approvePlan(assistant.content, opts.approve);
+            if (r.outcome === 'rejected') return;
+            this.messages.push({
+              role: 'user',
+              content:
+                r.outcome === 'feedback'
+                  ? `[plan feedback] Change the plan: ${r.feedback}`
+                  : `[plan approved${this.auto ? ', auto mode on' : ''}] Implement the plan now, step by step, marking progress with the plan tool. Verify the result when done.`,
+            });
+            continue;
+          }
+          // Automatic check: a turn that changed files must pass `verify` before it can finish.
+          const verify = this.mode === 'code' ? this.settings.checks.verify : '';
+          if (verify && this.turn.edited && verifyRounds < this.settings.checks.maxRounds) {
+            this.turn.edited = false;
+            const id = randomUUID();
+            yield { type: 'tool_start', id, name: 'check', label: verify };
+            const started = Date.now();
+            const r = await runCheck(verify, this.cwd, opts.signal);
+            const lines = r.output ? r.output.split('\n').length : 0;
+            yield {
+              type: 'tool_end',
+              id,
+              name: 'check',
+              label: verify,
+              ms: Date.now() - started,
+              result: { output: r.output, isError: !r.ok, summary: r.ok ? `passed · ${lines} lines` : `failed (exit ${r.code})`, display: r.ok ? undefined : r.output.split('\n').slice(-8).join('\n') },
+            };
+            if (opts.signal.aborted) return;
+            if (!r.ok) {
+              verifyRounds++;
+              this.messages.push({
+                role: 'user',
+                content: `[automatic check] \`${verify}\` failed (exit ${r.code}). Fix the problems, then finish:\n\`\`\`\n${truncate(r.output, 6000)}\n\`\`\``,
+              });
+              continue;
+            }
+          }
+          if (this.settings.hooks.some((h) => h.event === 'Stop') && stopBlocks < 3) {
+            const h = await runHooks(this.settings.hooks, 'Stop', { cwd: this.cwd, sessionId: this.id, result: assistant?.content, signal: opts.signal });
+            for (const w of h.warnings) yield { type: 'notice', text: w };
+            if (h.block) {
+              stopBlocks++;
+              yield { type: 'notice', text: `Stop hook: ${h.block.split('\n')[0]}` };
+              this.messages.push({ role: 'user', content: `[Stop hook] Before finishing: ${h.block}` });
+              continue;
+            }
           }
           return;
         }
@@ -297,12 +480,61 @@ export class Session {
             continue;
           }
 
+          const refuse = (output: string, summary: string) => {
+            pushResult(output);
+            return { type: 'tool_end' as const, id, name, label, ms: 0, result: { output, isError: true, summary } };
+          };
+
+          if (name === 'exit_plan') {
+            if (!this.planMode) {
+              const out = 'The plan is already approved — go ahead and do the work.';
+              pushResult(out);
+              yield { type: 'tool_end', id, name, label, ms: 0, result: { output: out, hidden: true } };
+              continue;
+            }
+            const plan = String(args.plan ?? '');
+            const r = yield* this.approvePlan(plan, opts.approve);
+            if (r.outcome === 'rejected') {
+              yield refuse('The user rejected the plan. Wait for their instructions.', 'plan rejected');
+              return;
+            }
+            if (r.outcome === 'feedback') {
+              yield refuse(`The user wants changes to the plan: ${r.feedback}\nKeep investigating if needed, then call exit_plan again with the revised plan.`, 'changes requested');
+              continue;
+            }
+            const out = `The user approved the plan${this.auto ? ' and turned on auto mode' : ''}. Implement it now, step by step${this.plan.length ? ', marking progress with the plan tool' : ''}. Verify the result when done.`;
+            pushResult(out);
+            yield { type: 'tool_end', id, name, label: 'plan', ms: 0, result: { output: out, summary: 'approved', display: plan } };
+            continue;
+          }
+
           const risk = typeof tool.risk === 'function' ? tool.risk(args as never, this.ctx(opts.signal)) : tool.risk;
+          if (this.planMode && (!visibleNames.has(name) || risk === 'write' || risk === 'exec')) {
+            yield refuse(`Plan mode is read-only: ${name} ${label} was not run. Investigate with read-only tools, then call exit_plan with your plan.`, 'plan mode: read-only');
+            continue;
+          }
           const need = this.needsApproval(tool, args, risk);
+          if (need.deny) {
+            yield refuse(`Blocked: ${name} ${label} is not allowed by ${need.deny}. Don't retry it; find another way or ask the user.`, 'blocked by permissions');
+            continue;
+          }
+          if (this.settings.hooks.some((h) => h.event === 'PreToolUse')) {
+            const h = await runHooks(this.settings.hooks, 'PreToolUse', { cwd: this.cwd, sessionId: this.id, tool: name, args, signal: opts.signal });
+            for (const w of h.warnings) yield { type: 'notice', text: w };
+            if (h.block) {
+              yield refuse(`A hook blocked this ${name} call: ${h.block}`, 'blocked by hook');
+              continue;
+            }
+          }
           if (need.ask) {
             const preview = await tool.preview?.(args as never, this.ctx(opts.signal)).catch(() => undefined);
-            const answer = await opts.approve({ tool, label, args, risk, preview, reason: need.reason });
+            const rule = need.reason ? undefined : suggestRule(name, args, this.cwd);
+            const answer = await opts.approve({ tool, label, args, risk, preview, reason: need.reason, rule });
             if (answer === 'always') this.allowed.add(tool.name);
+            if (answer === 'project' && rule) {
+              saveRule(this.settings.key, rule);
+              this.settings.rules.allow.push(rule);
+            }
             if (answer === 'no' || typeof answer === 'object') {
               const fb = typeof answer === 'object' ? ` The user said: ${answer.feedback}` : '';
               pushResult(`The user declined this ${name} call.${fb} Do not retry it unchanged.`);
@@ -317,15 +549,59 @@ export class Session {
           let result: ToolResult;
           // Commands that ran without a human looking at them are sandboxed.
           const sandbox = risk === 'exec' && !need.ask && this.config.sandbox;
-          try {
-            const r = await tool.run(args as never, { ...this.ctx(opts.signal), sandbox });
-            result = typeof r === 'string' ? { output: r } : r;
-          } catch (e) {
-            if (opts.signal.aborted) throw e;
-            result = { output: `Error: ${(e as Error).message}`, isError: true, summary: (e as Error).message.slice(0, 80) };
+          const queue: string[] = [];
+          let wake: (() => void) | undefined;
+          let settled: { r?: ToolResult | string; e?: unknown } | undefined;
+          const ctx: ToolContext = {
+            ...this.ctx(opts.signal),
+            sandbox,
+            progress: (t) => {
+              queue.push(t);
+              wake?.();
+            },
+            spawnAgent: (agent, task, signal, progress) => this.runAgent(agent, task, signal, progress, opts.approve),
+          };
+          tool.run(args as never, ctx).then(
+            (r) => ((settled = { r }), wake?.()),
+            (e) => ((settled = { e }), wake?.()),
+          );
+          while (!settled) {
+            await new Promise<void>((res) => {
+              wake = res;
+              if (settled || queue.length) res();
+            });
+            wake = undefined;
+            while (queue.length) yield { type: 'tool_progress', id, text: queue.shift()! };
+          }
+          const done = settled as { r?: ToolResult | string; e?: unknown };
+          if ('e' in done) {
+            if (opts.signal.aborted) throw done.e;
+            const msg = (done.e as Error)?.message ?? String(done.e);
+            result = { output: `Error: ${msg}`, isError: true, summary: msg.slice(0, 80) };
+          } else result = typeof done.r === 'string' ? { output: done.r } : done.r!;
+
+          if (WRITE_TOOLS.has(name) && !result.isError) {
+            this.turn.edited = true;
+            const check = this.mode === 'code' ? this.settings.checks.afterEdit : '';
+            if (check && !opts.signal.aborted) {
+              const c = await runCheck(check, this.cwd, opts.signal, 120);
+              if (!c.ok) {
+                result = {
+                  ...result,
+                  output: `${result.output}\n\n[automatic check \`${check}\` failed after this edit — fix it]\n${truncate(c.output, 4000)}`,
+                  summary: `${result.summary ?? 'done'} · check failed`,
+                };
+              }
+            }
+          }
+          if (this.settings.hooks.some((h) => h.event === 'PostToolUse') && !opts.signal.aborted) {
+            const h = await runHooks(this.settings.hooks, 'PostToolUse', { cwd: this.cwd, sessionId: this.id, tool: name, args, result: result.output, isError: result.isError, signal: opts.signal });
+            for (const w of h.warnings) yield { type: 'notice', text: w };
+            if (h.block) result = { ...result, output: `${result.output}\n\n[hook feedback]\n${h.block}` };
           }
           pushResult(result.output);
           yield { type: 'tool_end', id, name, label, result, ms: Date.now() - started };
+          if (name === 'plan' && !result.isError) yield { type: 'plan', steps: this.plan };
           if (opts.signal.aborted) return;
           if (result.isError) yield* strike(name === 'run_command' ? 'commands kept failing' : `${name} kept failing`);
         }

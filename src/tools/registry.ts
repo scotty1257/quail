@@ -10,12 +10,24 @@ import type { Config } from '../config';
  */
 export type Risk = 'safe' | 'network' | 'write' | 'exec';
 
+export interface PlanStep {
+  text: string;
+  status: 'pending' | 'in_progress' | 'done';
+}
+
 export interface ToolContext {
   cwd: string;
   config: Config;
   signal: AbortSignal;
   /** Run shell commands inside the OS sandbox (set for auto-approved commands). */
   sandbox?: boolean;
+  /** The session's plan (the plan tool reads and updates it). */
+  plan?: PlanStep[];
+  setPlan?: (steps: PlanStep[]) => void;
+  /** Run a subagent with a fresh context; resolves to its final report. */
+  spawnAgent?: (agent: string, task: string, signal: AbortSignal, progress: (text: string) => void) => Promise<ToolResult>;
+  /** Live one-line progress for long tools (shown in place of the spinner label). */
+  progress?: (text: string) => void;
 }
 
 export interface ToolResult {

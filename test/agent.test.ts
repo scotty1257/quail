@@ -13,7 +13,7 @@ import type { AgentEvent } from '../src/agent/session';
  */
 type Reply = { content?: string; tool_calls?: { function: { name: string; arguments: Record<string, unknown> } }[]; delayMs?: number };
 let script: Reply[] = [];
-let requests: { model: string; messages: { role: string; content: string }[] }[] = [];
+let requests: { model: string; messages: { role: string; content: string }[]; tools?: { function: { name: string } }[] }[] = [];
 let server: Server;
 let host = '';
 
@@ -29,7 +29,7 @@ beforeAll(async () => {
       if (req.url === '/api/generate') return res.end(JSON.stringify({ done: true, response: '' }));
       if (req.url === '/api/embed') return res.writeHead(404).end('{"error":"model not found"}');
       if (req.url !== '/api/chat') return res.writeHead(404).end();
-      requests.push({ model: j.model, messages: j.messages });
+      requests.push({ model: j.model, messages: j.messages, tools: j.tools });
       const r = script.shift() ?? { content: 'done' };
       res.writeHead(200, { 'Content-Type': 'application/x-ndjson' });
       const words = (r.content ?? '').split(/(?<= )/);
@@ -168,5 +168,203 @@ describe('agent loop', () => {
     expect(changed.length).toBe(2);
     expect(readFileSync(join(s.cwd, 'keep.txt'), 'utf8')).toBe('v1');
     expect(() => readFileSync(join(s.cwd, 'new.txt'))).toThrow();
+  });
+});
+
+const yes = async () => 'yes' as const;
+const sig = () => new AbortController().signal;
+
+describe('plan mode', () => {
+  it('refuses edits, then switches to auto with the approved plan', async () => {
+    const s = await session('code');
+    s.planMode = true;
+    let asked: string | undefined;
+    script = [
+      call('write_file', { path: 'a.txt', content: 'a' }),
+      call('exit_plan', { plan: 'Goal: add a.txt\n1. Create a.txt\n2. Check it' }),
+      call('write_file', { path: 'a.txt', content: 'a' }),
+      { content: 'done' },
+    ];
+    const evs = await collect(s.run('add a file', { signal: sig(), approve: async (r) => ((asked = r.tool.name), 'always') }));
+    expect(evs.find((e) => e.type === 'tool_end' && e.name === 'write_file')).toMatchObject({ result: { summary: 'plan mode: read-only' } });
+    expect(asked).toBe('exit_plan'); // the later write didn't ask: auto mode
+    expect(s.planMode).toBe(false);
+    expect(s.auto).toBe(true);
+    expect(s.plan.map((p) => p.text)).toEqual(['Create a.txt', 'Check it']);
+    expect(readFileSync(join(s.cwd, 'a.txt'), 'utf8')).toBe('a');
+    // Plan mode hides write tools from the model.
+    const names = (i: number) => requests[i].tools!.map((t) => t.function.name);
+    expect(names(0)).toContain('exit_plan');
+    expect(names(0)).not.toContain('write_file');
+    expect(names(3)).toContain('write_file');
+    expect(names(3)).not.toContain('exit_plan');
+    expect(requests[0].messages.at(-1)!.content).toMatch(/PLAN MODE/);
+    expect(requests[3].messages.at(-1)!.content).toMatch(/\[>\] 1\. Create a\.txt/);
+  });
+
+  it('plan feedback keeps planning', async () => {
+    const s = await session('code');
+    s.planMode = true;
+    script = [call('exit_plan', { plan: '1. x' }), { content: 'ok, revising' }];
+    await collect(s.run('do it', { signal: sig(), approve: async () => ({ feedback: 'also do y' }) }));
+    expect(s.planMode).toBe(true);
+    expect(requests[1].messages.find((m) => m.role === 'tool')!.content).toMatch(/also do y/);
+  });
+});
+
+describe('plan mode with a text plan', () => {
+  it('offers a plan written as text for approval', async () => {
+    const s = await session('code');
+    s.planMode = true;
+    let asked = '';
+    script = [{ content: 'Plan:\n1. Edit math.js\n2. Run the tests' }, call('plan', { done: 1 }), { content: 'done' }];
+    await collect(s.run('fix it', { signal: sig(), approve: async (r) => ((asked = r.tool.name), 'yes') }));
+    expect(asked).toBe('exit_plan');
+    expect(s.planMode).toBe(false);
+    expect(s.auto).toBe(false);
+    expect(s.plan.map((p) => p.status)).toEqual(['done', 'in_progress']);
+    expect(requests[1].messages.at(-1)!.content).toMatch(/^\[plan approved\][\s\S]*<reminder>/);
+  });
+});
+
+describe('plan tool', () => {
+  it('tracks progress and reminds the model', async () => {
+    const s = await session('code');
+    script = [call('plan', { steps: ['read', 'edit', 'test'] }), call('plan', { done: 1 }), { content: 'ok' }];
+    const evs = await collect(s.run('go', { signal: sig(), approve: yes }));
+    expect(evs.filter((e) => e.type === 'plan').length).toBe(2);
+    expect(s.plan.map((p) => p.status)).toEqual(['done', 'in_progress', 'pending']);
+    expect(requests[2].messages.at(-1)!.content).toMatch(/<reminder>[\s\S]*\[x\] 1\. read/);
+    // The reminder is not stored in the conversation.
+    expect(s.messages.some((m) => m.content.includes('<reminder>'))).toBe(false);
+  });
+});
+
+describe('permissions', () => {
+  it('deny rules block, allow rules skip the prompt', async () => {
+    const s = await session('code', { permissions: { allow: ['write_file(ok/**)'], deny: ['run_command(git push*)'], ask: [] } });
+    let asked = 0;
+    script = [call('run_command', { command: 'git push origin main' }), call('write_file', { path: 'ok/a.txt', content: 'a' }), { content: 'ok' }];
+    const evs = await collect(s.run('go', { signal: sig(), approve: async () => (asked++, 'yes') }));
+    expect(evs.find((e) => e.type === 'tool_end' && e.name === 'run_command')).toMatchObject({ result: { summary: 'blocked by permissions' } });
+    expect(asked).toBe(0);
+    expect(readFileSync(join(s.cwd, 'ok/a.txt'), 'utf8')).toBe('a');
+  });
+
+  it('"always allow in this project" saves a rule', async () => {
+    const s = await session('code');
+    let rule: string | undefined;
+    let asked = 0;
+    script = [call('run_command', { command: 'npm run build' }), { content: 'ok' }];
+    await collect(s.run('build', { signal: sig(), approve: async (r) => ((rule = r.rule), asked++, 'project') }));
+    expect(rule).toBe('run_command(npm run*)');
+    const { loadSettings } = await import('../src/settings');
+    expect(loadSettings(s.config, s.cwd).rules.allow).toContain('run_command(npm run*)');
+    script = [call('run_command', { command: 'npm run lint' }), { content: 'ok' }];
+    await collect(s.run('lint', { signal: sig(), approve: async () => (asked++, 'yes') }));
+    expect(asked).toBe(1);
+  });
+});
+
+describe('checks and hooks', () => {
+  it('verify sends a failing turn back to the model', async () => {
+    const s = await session('code', { checks: { verify: 'test -f ok.txt', afterEdit: '', maxRounds: 2 } });
+    s.auto = true;
+    script = [call('write_file', { path: 'x.txt', content: 'x' }), { content: 'done' }, call('write_file', { path: 'ok.txt', content: 'k' }), { content: 'really done' }];
+    const evs = await collect(s.run('go', { signal: sig(), approve: yes }));
+    const checks = evs.filter((e) => e.type === 'tool_end' && e.name === 'check');
+    expect(checks.map((c) => (c as { result: { isError?: boolean } }).result.isError)).toEqual([true, false]);
+    expect(s.messages.some((m) => m.role === 'user' && m.content.startsWith('[automatic check]'))).toBe(true);
+    expect(s.messages.at(-1)!.content).toBe('really done');
+  });
+
+  it('afterEdit failures are appended to the edit result', async () => {
+    const s = await session('code', { checks: { verify: '', afterEdit: 'echo type error >&2; exit 1', maxRounds: 2 } });
+    s.auto = true;
+    script = [call('write_file', { path: 'x.txt', content: 'x' }), { content: 'ok' }];
+    await collect(s.run('go', { signal: sig(), approve: yes }));
+    expect(requests[1].messages.at(-1)!.content).toMatch(/automatic check[\s\S]*type error/);
+  });
+
+  it('PreToolUse exit 2 blocks the call; PostToolUse gets the file', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'quail-hook-'));
+    const log = join(dir, 'log');
+    const s = await session('code', {
+      hooks: [
+        { event: 'PreToolUse', match: 'run_command', command: 'echo "no commands today" >&2; exit 2' },
+        { event: 'PostToolUse', match: 'write_file|edit_file', command: `echo "$QUAIL_TOOL $QUAIL_FILE" >> ${log}` },
+      ],
+    });
+    s.auto = true;
+    script = [call('run_command', { command: 'ls' }), call('write_file', { path: 'h.txt', content: 'h' }), { content: 'ok' }];
+    const evs = await collect(s.run('go', { signal: sig(), approve: yes }));
+    expect(evs.find((e) => e.type === 'tool_end' && e.name === 'run_command')).toMatchObject({ result: { summary: 'blocked by hook' } });
+    expect(requests[1].messages.at(-1)!.content).toMatch(/no commands today/);
+    expect(readFileSync(log, 'utf8')).toMatch(/write_file .*h\.txt/);
+  });
+
+  it('a Stop hook can send the model back once', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'quail-stop-'));
+    const flag = join(dir, 'flag');
+    const s = await session('code', { hooks: [{ event: 'Stop', command: `test -f ${flag} || { touch ${flag}; echo "write a summary" >&2; exit 2; }` }] });
+    script = [{ content: 'done' }, { content: 'summary: done' }];
+    await collect(s.run('go', { signal: sig(), approve: yes }));
+    expect(requests.length).toBe(2);
+    expect(requests[1].messages.at(-1)!.content).toMatch(/write a summary/);
+  });
+});
+
+describe('subagents', () => {
+  it('runs a task in a fresh context and returns only the report', async () => {
+    const s = await session('code');
+    writeFileSync(join(s.cwd, 'secret.txt'), 'the answer is 42');
+    script = [
+      call('task', { task: 'find the answer', agent: 'explore' }),
+      call('read_file', { path: 'secret.txt' }),
+      { content: 'The answer is 42 (secret.txt:1).' },
+      { content: 'It is 42.' },
+    ];
+    const evs = await collect(s.run('what is the answer?', { signal: sig(), approve: yes }));
+    expect(requests[1].messages[0].content).toMatch(/code exploration agent/);
+    expect(requests[1].messages.length).toBe(2); // system + task only: no parent history
+    const end = evs.find((e) => e.type === 'tool_end' && e.name === 'task') as { result: { output: string } };
+    expect(end.result.output).toMatch(/explore agent report[\s\S]*42/);
+    expect(evs.some((e) => e.type === 'tool_progress')).toBe(true);
+    // The parent never saw the child's read_file call.
+    expect(s.messages.some((m) => m.tool_name === 'read_file')).toBe(false);
+  });
+});
+
+describe('background jobs', () => {
+  it('starts a job and reads its output later', async () => {
+    const s = await session('code');
+    s.auto = true;
+    script = [call('run_command', { command: 'echo starting; sleep 0.3; echo finished', background: true }), { content: 'started' }];
+    const evs = await collect(s.run('start it', { signal: sig(), approve: yes }));
+    const start = evs.find((e) => e.type === 'tool_end' && e.name === 'run_command') as { result: { output: string } };
+    const id = Number(start.result.output.match(/job #(\d+)/)![1]);
+    await new Promise((r) => setTimeout(r, 600));
+    script = [call('jobs', { action: 'output', id }), { content: 'ok' }];
+    await collect(s.run('check it', { signal: sig(), approve: yes }));
+    expect(requests.at(-1)!.messages.find((m) => m.role === 'tool' && m.content.includes('finished'))).toBeTruthy();
+  });
+});
+
+describe('git status per turn', () => {
+  it('is sent on the first turn and again only when it changes', async () => {
+    const { execFileSync } = await import('node:child_process');
+    const s = await session('code');
+    execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: s.cwd });
+    s.lastGitStatus = undefined;
+    script = [{ content: 'a' }, { content: 'b' }, { content: 'c' }];
+    await collect(s.run('one', { signal: sig(), approve: yes }));
+    await collect(s.run('two', { signal: sig(), approve: yes }));
+    writeFileSync(join(s.cwd, 'new.txt'), 'n');
+    await collect(s.run('three', { signal: sig(), approve: yes }));
+    const users = s.messages.filter((m) => m.role === 'user').map((m) => m.content);
+    expect(users[0]).toMatch(/^<git_status>\nbranch: main/);
+    expect(users[1]).toBe('two');
+    expect(users[2]).toMatch(/new\.txt/);
+    expect(s.system().content).not.toMatch(/uncommitted/);
   });
 });

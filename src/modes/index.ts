@@ -9,7 +9,10 @@ import { editFileTool, writeFileTool } from '../tools/edit';
 import { grepTool, listDirTool, readFileTool } from '../tools/fs';
 import { memoryTool, notesTool, nowString, nowTool, todosTool } from '../tools/personal';
 import type { ToolDef } from '../tools/registry';
-import { runCommandTool } from '../tools/shell';
+import { jobsTool, runCommandTool } from '../tools/shell';
+import { exitPlanTool, planTool } from '../tools/plan';
+import { loadAgents, taskTool, type AgentDef } from '../agents';
+import type { Rules } from '../settings';
 import { remindersTool } from '../apple';
 import { fetchUrlTool, searchProvider, webSearchTool } from '../tools/web';
 import { calculateTool } from '../tools/calc';
@@ -44,8 +47,13 @@ export function toolsFor(mode: Mode, c: Config): ToolDef[] {
         runCommandTool,
       ];
     case 'code':
-      return [readFileTool, listDirTool, grepTool, editFileTool, writeFileTool, runCommandTool, ...webTools(c), calculateTool];
+      return [readFileTool, listDirTool, grepTool, editFileTool, writeFileTool, runCommandTool, jobsTool, planTool, exitPlanTool, ...webTools(c), calculateTool];
   }
+}
+
+/** Every tool a subagent could be given, by name. */
+function toolPool(c: Config): Map<string, ToolDef> {
+  return new Map([...toolsFor('code', c), ...toolsFor('chat', c)].map((t) => [t.name, t]));
 }
 
 // ── system prompts ──────────────────────────────────────────────────────────
@@ -103,7 +111,7 @@ function sh(cwd: string, cmd: string, args: string[]): string {
   }
 }
 
-function projectFiles(cwd: string): string[] {
+export function projectFiles(cwd: string): string[] {
   let files = sh(cwd, 'git', ['ls-files', '--cached', '--others', '--exclude-standard']).split('\n').filter(Boolean);
   if (!files.length) {
     try {
@@ -133,10 +141,19 @@ function repoMap(files: string[], maxEntries = 120): string {
   return [...top.sort(), ...[...dirs].sort().map(([d, n]) => `${d} (${n} files)`)].slice(0, maxEntries).join('\n');
 }
 
-function codePrompt(s: Session): string {
+/** Branch and short status, sent with a turn whenever it changed (the system prompt stays cacheable). */
+export function gitSnapshot(cwd: string): { branch: string; text: string } | undefined {
+  const inside = sh(cwd, 'git', ['rev-parse', '--is-inside-work-tree']);
+  if (inside !== 'true') return;
+  const branch = sh(cwd, 'git', ['branch', '--show-current']) || `(detached at ${sh(cwd, 'git', ['rev-parse', '--short', 'HEAD'])})`;
+  const lines = sh(cwd, 'git', ['status', '--short']).split('\n').filter(Boolean);
+  const shown = lines.slice(0, 20).join('\n') + (lines.length > 20 ? `\n… ${lines.length - 20} more` : '');
+  return { branch, text: `branch: ${branch}\n${lines.length ? `uncommitted changes:\n${shown}` : 'working tree clean'}` };
+}
+
+export function codePrompt(s: Session): string {
   const cwd = s.cwd;
-  const branch = sh(cwd, 'git', ['branch', '--show-current']);
-  const status = sh(cwd, 'git', ['status', '--short']).split('\n').slice(0, 15).join('\n');
+  const isGit = sh(cwd, 'git', ['rev-parse', '--is-inside-work-tree']) === 'true';
   const files = projectFiles(cwd);
   const map = codeMap(cwd, files);
   const instructions = PROJECT_FILES.map((f) => join(cwd, f))
@@ -147,7 +164,8 @@ function codePrompt(s: Session): string {
   return [
     `You are ${s.config.assistantName}, an expert software engineer working in the user's project through tools. You can read, search, edit files and run commands.`,
     `## Environment\n- Working directory: ${cwd}\n- Platform: ${process.platform}, shell: ${process.env.SHELL ?? 'sh'}\n- Date: ${nowString()}` +
-      (branch ? `\n- Git branch: ${branch}${status ? `\n- Uncommitted changes:\n${status}` : ' (clean)'}` : '\n- Not a git repository'),
+      (isGit ? '\n- Git repository (the current branch and status come with the user\'s messages in <git_status>)' : '\n- Not a git repository') +
+      (s.worktree ? `\n- You are in an isolated git worktree on branch ${s.worktree.branch}; commit freely, the user merges it later.` : ''),
     `## How to work
 1. Understand first: use the code map, grep and read_file to find the relevant code. Never guess file contents.
 2. Make focused changes with edit_file (old_string must be copied exactly from read_file output, without the line-number prefix). Use write_file only for new files.
@@ -155,6 +173,9 @@ function codePrompt(s: Session): string {
 4. Finish with a short summary of what you changed and anything the user should know. No long explanations unless asked.
 - Match the project's existing style. Don't add unrelated changes.
 - If a tool call fails, read the error and adjust; don't repeat the same call.
+- For a task with 3+ steps, write a plan with the plan tool first and tick steps off as you go.
+- For broad searches ("where is X handled?") use task (agent explore): it searches in its own context and returns just the answer, keeping yours small.
+- Start dev servers and watchers with run_command background=true, then read them with jobs.
 - For questions about the code, answer from what you read; cite files as path:line.
 - You can also help with general questions, writing and explanations — not only code.
 - ${webLine(s.config)}
@@ -175,6 +196,7 @@ export function createSession(o: {
   id?: string;
   messages?: Message[];
   title?: string | null;
+  rules?: Partial<Rules>;
 }): Session {
   const prompt = o.mode === 'ask' ? askPrompt : o.mode === 'chat' ? chatPrompt : codePrompt;
   // Build the code-mode prompt once per session (repo map + git calls are not free).
@@ -185,25 +207,70 @@ export function createSession(o: {
   async function* beforeTurn(s: Session, input: string, signal: AbortSignal): AsyncGenerator<AgentEvent, string | undefined> {
     if (s.mode === 'code') {
       if (checkpoints && (await checkpoints.snapshot(input.replace(/\s+/g, ' ').slice(0, 120), s.messages.length))) yield { type: 'checkpoint' };
-      return;
+      const git = gitSnapshot(s.cwd);
+      if (!git) return;
+      s.gitBranch = git.branch;
+      if (git.text === s.lastGitStatus) return;
+      s.lastGitStatus = git.text;
+      return `<git_status>\n${git.text}\n</git_status>`;
     }
     if (s.mode === 'chat') s.turn.memories = await memoriesForPrompt(s.config, input);
     if (s.grounding === 'off') return;
     return yield* groundTurn(s.config, input, s.messages, s.grounding, signal);
   }
 
+  const agents = o.mode === 'code' ? loadAgents(o.cwd) : [];
+  const tools = toolsFor(o.mode, o.config);
+  if (agents.length) tools.splice(6, 0, taskTool(agents));
+
   const session = new Session({
     config: o.config,
     mode: o.mode,
     cwd: o.cwd,
     model: o.model ?? o.config.models[o.mode],
-    tools: toolsFor(o.mode, o.config),
+    tools,
     systemPrompt,
     id: o.id,
     messages: o.messages,
     title: o.title,
     beforeTurn,
+    rules: o.rules,
+    makeAgent: (parent, name) => {
+      const def = agents.find((a) => a.name === name);
+      return def ? createAgentSession(parent, def) : undefined;
+    },
   });
   session.checkpoints = checkpoints;
+  if (o.mode === 'code') session.gitBranch = gitSnapshot(o.cwd)?.branch ?? '';
   return session;
+}
+
+/** A subagent: fresh context, its own tool subset, same settings/approvals/sandbox as the parent. */
+export function createAgentSession(parent: Session, def: AgentDef): Session {
+  const pool = toolPool(parent.config);
+  const tools = def.tools.map((n) => pool.get(n)).filter((t): t is ToolDef => !!t && t.name !== 'task' && t.name !== 'exit_plan');
+  const files = projectFiles(parent.cwd);
+  const prompt = [
+    def.prompt,
+    `## Environment\n- Working directory: ${parent.cwd}\n- Platform: ${process.platform}\n- Date: ${nowString()}\n- Tools: ${tools.map((t) => t.name).join(', ')}`,
+    `## Files\n${repoMap(files, 80) || '(empty directory)'}`,
+  ].join('\n\n');
+  const child = new Session({
+    config: parent.config,
+    mode: 'code',
+    cwd: parent.cwd,
+    model: def.model || parent.config.models.agent || parent.model,
+    tools,
+    systemPrompt: () => prompt,
+    ephemeral: true,
+  });
+  child.settings = parent.settings;
+  child.auto = parent.auto;
+  child.allowed = parent.allowed;
+  child.planMode = false;
+  child.escalateAfter = 0; // the parent decides about escalation
+  if (def.think !== undefined) child.think = def.think;
+  // In plan mode a subagent may only read.
+  if (parent.planMode) child.tools = child.tools.filter((t) => typeof t.risk === 'string' && (t.risk === 'safe' || t.risk === 'network'));
+  return child;
 }

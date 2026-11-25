@@ -9,7 +9,8 @@ export interface Config {
   host: string;
   userName: string;
   assistantName: string;
-  models: { ask: string; chat: string; code: string; heavy: string; fast: string; embed: string };
+  /** `agent` runs subagents (empty = the session's current model, so nothing has to swap in). */
+  models: { ask: string; chat: string; code: string; heavy: string; fast: string; embed: string; agent: string };
   think: Record<Mode, boolean>;
   /** Context window (num_ctx) per model; `default` applies to everything else. */
   context: Record<string, number>;
@@ -38,6 +39,32 @@ export interface Config {
     searxngUrl: string;
   };
   theme: { accent: string; accent2: string };
+  /** Saved permission rules like "run_command(npm test*)" or "edit_file(src/**)". deny > ask > allow. */
+  permissions: { allow: string[]; deny: string[]; ask: string[] };
+  /** Shell hooks on agent events (see README). */
+  hooks: Hook[];
+  /** Automatic checks in code mode. */
+  checks: Checks;
+  /** A shell command whose first output line is shown in the status line (gets session JSON on stdin). */
+  statusLine: string;
+}
+
+export type HookEvent = 'PreToolUse' | 'PostToolUse' | 'UserPromptSubmit' | 'Stop';
+export interface Hook {
+  event: HookEvent;
+  /** Regex matched against the tool name (PreToolUse/PostToolUse). Empty = every tool. */
+  match?: string;
+  command: string;
+  /** Seconds (default 60). */
+  timeout?: number;
+}
+export interface Checks {
+  /** Fast check run after every edit (e.g. "npx tsc --noEmit"); failures are appended to the edit result. */
+  afterEdit: string;
+  /** Run before a turn that changed files may finish (e.g. "npm test"); failures go back to the model. */
+  verify: string;
+  /** How many times verify may send the model back to fix things in one turn. */
+  maxRounds: number;
 }
 
 export const DEFAULTS: Config = {
@@ -51,6 +78,7 @@ export const DEFAULTS: Config = {
     heavy: 'qwen3.8:27b-mlx',
     fast: 'qwen3.5:4b',
     embed: 'embeddinggemma',
+    agent: '',
   },
   think: { ask: false, chat: false, code: true },
   context: { default: 16384, 'qwen3.8:27b-mlx': 8192 },
@@ -67,6 +95,10 @@ export const DEFAULTS: Config = {
   location: '',
   web: { provider: 'auto', searxngUrl: '' },
   theme: { accent: '#f4a261', accent2: '#e76f51' },
+  permissions: { allow: [], deny: [], ask: [] },
+  hooks: [],
+  checks: { afterEdit: '', verify: '', maxRounds: 2 },
+  statusLine: '',
 };
 
 const xdg = (envVar: string, fallback: string) => process.env[envVar] || join(homedir(), fallback);
@@ -75,6 +107,7 @@ export const DATA_DIR = process.env.QUAIL_DATA_DIR || join(xdg('XDG_DATA_HOME', 
 export const CONFIG_PATH = join(CONFIG_DIR, 'config.toml');
 export const PERSONA_PATH = join(CONFIG_DIR, 'persona.md');
 export const COMMANDS_DIR = join(CONFIG_DIR, 'commands');
+export const AGENTS_DIR = join(CONFIG_DIR, 'agents');
 
 function isObj(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -113,6 +146,7 @@ export const CONFIG_TEMPLATE = `# quail configuration — every key is optional;
 # sandbox = true           # auto-mode commands can only write inside the project
 # warmup = true            # load the model in the background at startup
 # location = ""            # city for weather in "quail today"
+# statusLine = ""          # shell command; its first line shows in the status bar (session JSON on stdin)
 
 [models]
 # ask   = "qwen3.5:4b"
@@ -121,6 +155,7 @@ export const CONFIG_TEMPLATE = `# quail configuration — every key is optional;
 # heavy = "qwen3.8:27b-mlx"   # /heavy in code or chat
 # fast  = "qwen3.5:4b"        # summaries, titles, grounding, shell commands
 # embed = "embeddinggemma"    # semantic memory (ollama pull embeddinggemma)
+# agent = ""                  # subagents (empty = current model, avoids swapping models)
 
 [think]
 # ask = false
@@ -139,6 +174,21 @@ export const CONFIG_TEMPLATE = `# quail configuration — every key is optional;
 [theme]
 # accent = "#f4a261"
 # accent2 = "#e76f51"
+
+[permissions]                  # deny > ask > allow; also per project in .quail/settings.toml
+# allow = ["run_command(npm test*)", "edit_file(src/**)"]
+# deny  = ["run_command(git push*)", "read_file(.env*)"]
+# ask   = ["write_file"]
+
+[checks]                       # code mode; also per project in .quail/settings.toml
+# afterEdit = "npx tsc --noEmit"   # after every edit; failures are shown to the model
+# verify = "npm test"              # before finishing a turn that changed files
+# maxRounds = 2
+
+# [[hooks]]                    # PreToolUse | PostToolUse | UserPromptSubmit | Stop
+# event = "PostToolUse"
+# match = "edit_file|write_file"
+# command = "npx prettier --write \"$QUAIL_FILE\""
 `;
 
 export function ensureConfigFile(): string {

