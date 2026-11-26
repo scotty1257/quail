@@ -24,7 +24,7 @@ import { CALL_TOOL, toolSurface } from '../tools/meta';
 import { capOutput, scratchRoot } from '../tools/output';
 import { join } from 'node:path';
 import { isLooping, routeThinking, toggleBrokeCache } from './think';
-import type { Think } from '../llm/backend';
+import { BackendError, type Think } from '../llm/backend';
 import { reasoningReplay, requestCtx, routeModel } from '../config';
 import { todayString } from '../tools/personal';
 
@@ -57,7 +57,8 @@ export type AgentEvent =
   | { type: 'tool_progress'; id: string; text: string }
   | { type: 'plan'; steps: PlanStep[] }
   | { type: 'mode'; planMode: boolean; auto: boolean }
-  | { type: 'notice'; text: string }
+  /** `discard`: the step is being redone, so text streamed for it so far is not part of the answer. */
+  | { type: 'notice'; text: string; discard?: boolean }
   /** A model request is about to start: its estimated size, and how much of it the server hasn't seen yet. */
   | { type: 'request'; promptTokens: number; newTokens: number };
 
@@ -662,6 +663,8 @@ export class Session {
     let stepFailed = false;
     let noThinkOnce = false;
     let watchdogRetried = false;
+    let serverRestarted = false;
+    let serverLost: Error | undefined;
     let lastThink: Think | undefined;
     const strike = async function* (this: Session, reason: string): AsyncGenerator<AgentEvent> {
       stepFailed = true;
@@ -787,9 +790,25 @@ export class Session {
             }
           }
         } catch (e) {
-          if (!tripped || opts.signal.aborted) throw e;
+          if (!tripped || opts.signal.aborted) {
+            // The local server stopped (crash, update, someone quit the app): start it again and redo this step once.
+            const restartable = !opts.signal.aborted && !serverRestarted && e instanceof BackendError && e.kind === 'unavailable' && this.config.startOllama && !remoteModel(this.model);
+            if (!restartable) throw e;
+            serverLost = e;
+          }
         } finally {
           if (timer) clearTimeout(timer);
+        }
+        if (serverLost) {
+          const lost = serverLost;
+          serverLost = undefined;
+          serverRestarted = true;
+          yield { type: 'notice', text: 'Lost the connection to Ollama — restarting it and trying again', discard: true };
+          const { startOllama } = await import('../ollamastart');
+          if (!(await startOllama(this.config.host))) throw lost;
+          partial = '';
+          this.nextStep = 'retry';
+          continue;
         }
         if (tripped) {
           if (tripped !== 'decode_cap') this.recordTrip(step, stepThink, tripped, Date.now() - started);
@@ -802,7 +821,7 @@ export class Session {
           watchdogRetried = true;
           noThinkOnce = true;
           this.nextStep = 'retry';
-          yield { type: 'notice', text: `The model ${what} — retrying without thinking` };
+          yield { type: 'notice', text: `The model ${what} — retrying without thinking`, discard: true };
           continue;
         }
         partial = '';

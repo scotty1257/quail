@@ -500,6 +500,14 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
             notice(`Context was ${Math.round(ev.before * 100)}% full — compacted to ${Math.round(s.contextUsage * 100)}%; the task, decisions and files are pinned`, 'info');
             break;
           case 'notice':
+            if (ev.discard) {
+              // The step is redone: close off what was streamed so the retry starts its own block.
+              commitThought();
+              commitText(true);
+              thinking$ = '';
+              thoughtCommitted = false;
+              firstBlock = true;
+            }
             notice(ev.text, 'warn');
             break;
         }

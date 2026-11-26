@@ -427,7 +427,7 @@ function eventJson(ev: AgentEvent): Record<string, unknown> | undefined {
     case 'compacted':
       return { type: 'compacted', context_before: ev.before };
     case 'notice':
-      return { type: 'notice', text: ev.text };
+      return { type: 'notice', text: ev.text, ...(ev.discard ? { discard: true } : {}) };
     default:
       return undefined;
   }
@@ -464,6 +464,12 @@ async function headless(session: Session, prompt: string, format: OutputFormat =
       if (format === 'stream-json') {
         const j = eventJson(ev);
         if (j) emit(j);
+      }
+      if (ev.type === 'notice' && ev.discard) {
+        // The step is redone: end the partial text and drop it from the answer.
+        if (format === 'text' && lastText) process.stdout.write(`${lastText.endsWith('\n') ? '' : '\n'}\n`);
+        if (format === 'text' && !process.stderr.isTTY) process.stderr.write(`quail: ${ev.text}\n`);
+        lastText = '';
       }
       if (ev.type === 'text') {
         if (format === 'text') process.stdout.write(ev.text);

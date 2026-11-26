@@ -145,7 +145,7 @@ test/core.test.ts
 - [x] Checkpoint housekeeping: drop shadow repos of projects unused for 30 days; compact big ones.
 - [x] `ctrl+←`/`ctrl+→` move by word in the input.
 - [x] `ctrl+z` suspends quail to the shell; `fg` brings it back intact.
-- [ ] If Ollama dies mid-session, restart it and retry the request once.
+- [x] If Ollama dies mid-session, restart it and retry the request once.
 - [ ] `↑` in an empty input while busy takes back the last queued follow-up to edit.
 - [ ] `/copy <n>` copies the n-th code block of the last answer; `/copy list` shows them.
 - [ ] `quail doctor` reports how much disk quail uses and how to reclaim it.

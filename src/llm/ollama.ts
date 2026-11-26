@@ -35,7 +35,8 @@ export function mapOllamaError(e: unknown, host: string): Error {
   if (e instanceof BackendError) return e;
   const msg = (e as Error)?.message ?? String(e);
   const code = (e as { cause?: { code?: string } })?.cause?.code;
-  if (/ECONNREFUSED|fetch failed|ENOTFOUND|ECONNRESET/i.test(msg) || code === 'ECONNREFUSED')
+  // Refused, or the server went away mid-response (it was stopped or crashed).
+  if (/ECONNREFUSED|fetch failed|ENOTFOUND|ECONNRESET|terminated|other side closed|socket hang up/i.test(msg) || code === 'ECONNREFUSED' || code === 'UND_ERR_SOCKET')
     return new OllamaUnavailable(`Can't reach Ollama at ${host}. Start it with \`ollama serve\` (or open the Ollama app).`);
   const status = (e as { status_code?: number })?.status_code;
   if (/does not support thinking/i.test(msg)) return new BackendError(msg, 'no_think', status);
