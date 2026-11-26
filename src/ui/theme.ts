@@ -19,6 +19,31 @@ export const theme = {
   think: '#9f8fe0',
 };
 
+/** The same palette for light backgrounds: dark text and deeper accents so nothing washes out. */
+const LIGHT = {
+  accent: '#7c3aed',
+  accent2: '#c026d3',
+  cream: '#2d2440',
+  text: '#2a2438',
+  muted: '#5f5878',
+  faint: '#8a83a0',
+  border: '#c9c0dc',
+  user: '#6d28d9',
+  code: '#a21caf',
+  link: '#4f46e5',
+  ok: '#15803d',
+  warn: '#b45309',
+  err: '#be123c',
+  think: '#6d5bd0',
+};
+const LIGHT_RISK = { safe: '#4f46e5', network: '#0f766e', write: '#b45309', exec: '#a21caf' };
+
+/** Switch to the light palette (call before setAccent so configured accents still win). */
+export function applyLightPalette() {
+  Object.assign(theme, LIGHT);
+  Object.assign(riskColor, LIGHT_RISK);
+}
+
 export function setAccent(accent?: string, accent2?: string) {
   if (accent) theme.accent = accent;
   if (accent2) theme.accent2 = accent2;

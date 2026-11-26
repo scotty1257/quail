@@ -23,7 +23,7 @@ import { fitHint, modelFit } from './memfit';
 import { stripContext } from './attachments';
 import { App } from './ui/app';
 import { renderMarkdown } from './ui/markdown';
-import { setAccent, theme } from './ui/theme';
+import { setAccent, theme, applyLightPalette } from './ui/theme';
 
 const HELP = `
 ${chalk.hex(theme.accent).bold('quail')} ${chalk.hex(theme.faint)(`v${pkg.version}`)} — a terminal harness for local LLMs
@@ -369,6 +369,15 @@ async function main() {
   // cooked, and the kernel echoes it as "^[[?0u". Going raw first suppresses the echo;
   // Ink still reads and consumes the reply, and restores the mode on unmount.
   if (process.stdin.isTTY) process.stdin.setRawMode(true);
+  // A light terminal gets the light palette (asked of the terminal only when it isn't configured or in COLORFGBG).
+  if (interactive && process.stdin.isTTY && process.stdout.isTTY && config.ui.background !== 'dark') {
+    const { fromColorFgBg, queryBackground } = await import('./ui/background');
+    const bg = config.ui.background === 'light' ? 'light' : (fromColorFgBg(process.env.COLORFGBG) ?? (await queryBackground(process.stdin, process.stdout)));
+    if (bg === 'light') {
+      applyLightPalette();
+      setAccent(config.theme.accent === DEFAULTS.theme.accent ? undefined : config.theme.accent, config.theme.accent2 === DEFAULTS.theme.accent2 ? undefined : config.theme.accent2);
+    }
+  }
   const fullscreen = interactive && !values.inline && config.ui.fullscreen && !!process.stdout.isTTY;
   // Most terminals turn the mouse wheel into ↑/↓ on the alternate screen, which would scroll
   // through input history. Ask them not to (xterm "alternate scroll" mode), and instead report

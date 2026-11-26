@@ -68,7 +68,7 @@ To attach an image, drag it into the terminal, paste its path, or copy the image
 - The mouse wheel, `PgUp`/`PgDn` (a page) and `shift+↑`/`shift+↓` (3 lines) scroll the transcript. `shift+PgUp`/`ctrl+Home` jump to the top, and `shift+PgDn`, `ctrl+End` or `enter` back to the bottom. To select text with the mouse, hold `Option` (iTerm2, Terminal.app) or `Shift` (most other terminals) while dragging, or set `mouse = false` under `[ui]`.
 - `ctrl+c` twice quits.
 
-**Fullscreen:** quail fills the terminal like vim or htop, and the transcript scrolls above the input box. Text re-wraps when you resize the window. When you quit, the terminal comes back as it was. To print into your scrollback instead, run `quail --inline` or set `fullscreen = false` under `[ui]`. The colours are a purple palette; change the two accent colours under `[theme]` (`accent`, `accent2`).
+**Fullscreen:** quail fills the terminal like vim or htop, and the transcript scrolls above the input box. Text re-wraps when you resize the window. When you quit, the terminal comes back as it was. To print into your scrollback instead, run `quail --inline` or set `fullscreen = false` under `[ui]`. The colours are a purple palette; change the two accent colours under `[theme]` (`accent`, `accent2`). On a light terminal background quail switches to a darker version of the palette by itself (it asks the terminal, or reads `COLORFGBG`); set `background = "light"` or `"dark"` under `[ui]` to choose.
 
 ### Code mode and auto mode
 
