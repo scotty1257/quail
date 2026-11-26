@@ -121,7 +121,7 @@ test/core.test.ts
 - [x] `/diff`: show what changed in the working tree (or since the session started), coloured.
 - [x] `/context`: where the context goes — system prompt, tool schemas, history, pinned facts.
 - [ ] `quail doctor` / `/doctor`: Ollama reachable, models pulled, config valid, git, sandbox, terminal.
-- [ ] Config validation: unknown keys and wrong types are reported at startup with their path.
+- [x] Config validation: unknown keys and wrong types are reported at startup with their path.
 - [ ] Paste an image from the clipboard (`ctrl+v`, macOS).
 - [ ] `/say`: read replies aloud with `say` (voice output).
 - [ ] MCP client: stdio servers from `[mcp.servers]`, their tools as long-tail tools, `/mcp` to list them.

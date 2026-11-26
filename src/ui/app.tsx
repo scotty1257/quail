@@ -329,6 +329,9 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
       notice(`Resumed “${session.title ?? 'session'}”`, 'ok');
     }
     if (session.settings.untrusted && !oneShot) notice(session.settings.untrusted, 'warn');
+    const issues = session.config.configIssues ?? [];
+    if (issues.length && !oneShot)
+      notice(`config.toml: ${issues.map((i) => `${i.path} ${i.message}`).join(' · ')} (quail doctor checks it)`, 'warn');
     if (session.worktree) notice(`Working in worktree ${session.worktree.branch} (${tildify(session.worktree.path)})`, 'info');
     refreshStatus();
     if (initialPrompt) void runTurn(initialPrompt);

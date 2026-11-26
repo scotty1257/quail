@@ -153,6 +153,10 @@ async function main() {
   setAccent(config.theme.accent, config.theme.accent2);
 
   const sub = positionals[0];
+  // Config problems: the app shows them as notices; everything else prints them here.
+  const tui = (!sub || sub === 'code' || sub === 'chat') && values.print === undefined && !!process.stdout.isTTY;
+  if (config.configIssues?.length && !tui && sub !== 'doctor')
+    for (const i of config.configIssues) process.stderr.write(chalk.hex(theme.warn)(`quail: config ${i.path} ${i.message}\n`));
   let cwd = process.cwd();
   if (config.profileError && sub !== 'profile' && sub !== 'config' && sub !== 'help') fail(config.profileError);
 

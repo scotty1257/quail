@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { type ConfigIssue, validateConfig } from './configcheck';
 import { parse } from 'smol-toml';
 import { DEFAULT_PROVIDERS, setProviders, type Provider } from './llm/providers';
 import { loadProfile, profilePath } from './profile';
@@ -84,6 +85,8 @@ export interface Config {
   profile: string;
   /** Models whose context is pinned by the active profile (num_ctx is then never sent). Set by loadConfig. */
   pinned?: string[];
+  /** Problems found in config.toml (unknown keys, wrong types); reported by the CLI and `quail doctor`. */
+  configIssues?: ConfigIssue[];
   /** Set when the active profile can't be loaded (reported by the CLI). */
   profileError?: string;
   /** Model names the active profile routes elsewhere (base → pinned build). Set by loadConfig. */
@@ -184,7 +187,10 @@ export function loadConfig(): Config {
   if (!existsSync(CONFIG_PATH)) config = structuredClone(DEFAULTS);
   else
     try {
-      config = merge(structuredClone(DEFAULTS), parse(readFileSync(CONFIG_PATH, 'utf8')));
+      const raw = parse(readFileSync(CONFIG_PATH, 'utf8')) as Record<string, unknown>;
+      const issues = validateConfig(raw, DEFAULTS as unknown as Record<string, unknown>);
+      config = merge(structuredClone(DEFAULTS), raw);
+      if (issues.length) config.configIssues = issues;
     } catch (e) {
       throw new Error(`Could not parse ${CONFIG_PATH}: ${(e as Error).message}`);
     }
