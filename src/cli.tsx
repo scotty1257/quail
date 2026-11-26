@@ -91,6 +91,20 @@ async function checkModel(config: Config, model: string) {
   }
   const names = new Set(models.flatMap((m) => [m.name, m.name.replace(/:latest$/, '')]));
   if (!names.has(model) && !names.has(`${model}:latest`)) {
+    // At a terminal, offer to pull it rather than stopping.
+    if (process.stdin.isTTY && process.stderr.isTTY) {
+      const { confirm, pullModel } = await import('./ollamastart');
+      if (await confirm(`Model ${chalk.bold(model)} isn't installed. Pull it now?`)) {
+        try {
+          await pullModel(config.host, model, (line) => process.stderr.write(`\r\x1b[2K  ${chalk.hex(theme.accent)(line)}`));
+          process.stderr.write(`\r\x1b[2K  ${chalk.hex(theme.ok)('✓')} ${model} is ready\n`);
+          return;
+        } catch (e) {
+          process.stderr.write('\n');
+          fail(`Couldn't pull ${model}: ${(e as Error).message}`);
+        }
+      }
+    }
     fail(
       `Model ${chalk.bold(model)} isn't installed. Pull it with ${chalk.bold(`ollama pull ${model}`)}, or pick one with -m:\n` +
         models.map((m) => `    ${m.name}`).join('\n'),

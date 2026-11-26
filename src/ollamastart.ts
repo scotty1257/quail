@@ -50,3 +50,35 @@ export async function startOllama(host: string, o: { timeoutMs?: number; log?: (
   }
   return false;
 }
+
+/** "llama3.2:1b  ▕████████░░░░▏ 52% · 1.1/2.0 GB" for one pull progress event. */
+export function pullLine(model: string, ev: { status?: string; completed?: number; total?: number }, width = 24): string {
+  if (!ev.total || ev.completed === undefined) return `${model}  ${ev.status ?? ''}`;
+  const share = Math.max(0, Math.min(1, ev.completed / ev.total));
+  const full = Math.round(share * width);
+  const gb = (n: number) => (n / 1e9).toFixed(n >= 1e10 ? 0 : 1);
+  return `${model}  ▕${'█'.repeat(full)}${'░'.repeat(width - full)}▏ ${Math.round(share * 100)}% · ${gb(ev.completed)}/${gb(ev.total)} GB`;
+}
+
+/** Pull a model, reporting progress; resolves when it's ready. */
+export async function pullModel(host: string, model: string, onProgress: (line: string) => void): Promise<void> {
+  const { ollamaClient } = await import('./llm/ollama');
+  const stream = await ollamaClient(host).pull({ model, stream: true });
+  let last = '';
+  for await (const ev of stream) {
+    const line = pullLine(model, ev);
+    if (line !== last) onProgress((last = line));
+  }
+}
+
+/** Ask a yes/no question on the terminal (enter = yes). */
+export async function confirm(question: string): Promise<boolean> {
+  const { createInterface } = await import('node:readline/promises');
+  const rl = createInterface({ input: process.stdin, output: process.stderr });
+  try {
+    const a = (await rl.question(`${question} [Y/n] `)).trim().toLowerCase();
+    return a === '' || a === 'y' || a === 'yes';
+  } finally {
+    rl.close();
+  }
+}
