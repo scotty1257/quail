@@ -170,6 +170,7 @@ test/core.test.ts
 - [x] Waiting for an approval shows in the title ("⏸ … waiting for you") and rings/notifies once the turn has run past `notifyAfter`; the original title is now really restored on exit.
 - [x] Chat remembers facts about the people and pets in your life, also when mentioned in passing (remember-fact eval: ~59% → 10/10).
 - [x] A shell-style line in config.toml (`KEY=value`) is skipped with a warning instead of stopping quail from starting.
+- [x] Connect OpenRouter and choose a model: `quail setup openrouter` / `/connect` (key checked, saved privately), the full catalog in `/model` and `quail models openrouter`, a key check in `quail doctor`.
 - [x] README covers everything added in v0.4 (and the image/vision sentence is back where it belongs).
 - [x] Checked inline mode, idle CPU and resizing with the new viewport (all fine); row selection is a tested pure function.
 

@@ -1,3 +1,5 @@
+import { storedKey } from '../credentials';
+
 /**
  * Hosted, OpenAI-compatible providers. A model named `<provider>/<model>` (e.g.
  * `openrouter/nousresearch/hermes-4-405b` or `nous/Hermes-4-70B`) is sent to that
@@ -65,8 +67,9 @@ export function remoteModel(model: string): RemoteModel | undefined {
     kind: p.kind === 'llama-server' ? 'llama-server' : 'openai',
     id: model.slice(slash + 1),
     baseUrl: p.baseUrl.replace(/\/+$/, ''),
-    apiKey: p.apiKey || (p.apiKeyEnv ? process.env[p.apiKeyEnv] : undefined) || undefined,
-    keyHint: p.apiKeyEnv ? `export ${p.apiKeyEnv}=…` : `apiKey in [providers.${name}]`,
+    // Config, then the environment, then a key saved with `quail setup <provider>` / `/connect`.
+    apiKey: p.apiKey || (p.apiKeyEnv ? process.env[p.apiKeyEnv] : undefined) || storedKey(name) || undefined,
+    keyHint: p.apiKeyEnv ? `quail setup ${name} (or export ${p.apiKeyEnv}=…)` : `quail setup ${name}`,
     headers: p.headers ?? {},
     body: p.body ?? {},
   };

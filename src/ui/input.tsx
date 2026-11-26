@@ -22,6 +22,8 @@ export interface InputProps {
   recall?: () => string | undefined;
   /** ctrl+v: return the path of a clipboard image saved to disk, if there is one (it is typed in). */
   pasteImage?: () => string | undefined;
+  /** Show • for each character (API keys). */
+  mask?: boolean;
   /** Text the box starts with (cursor at the end). */
   initialValue?: string;
   /** Pressing esc twice clears what's typed (off while esc means "interrupt"). */
@@ -72,6 +74,7 @@ export function TextInput({
   shellPrefix,
   escClears,
   initialValue = '',
+  mask,
   recall,
   pasteImage,
   onChange,
@@ -326,6 +329,8 @@ export function TextInput({
   let rendered: string;
   if (!value) {
     rendered = active ? cursorChar(placeholder[0]) + chalk.hex(theme.faint)(placeholder.slice(1)) : chalk.hex(theme.faint)(placeholder);
+  } else if (mask) {
+    rendered = '•'.repeat(value.length) + (active ? cursorChar(undefined) : '');
   } else {
     const before = value.slice(0, cursor);
     const at = value[cursor];

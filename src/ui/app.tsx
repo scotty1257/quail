@@ -20,7 +20,7 @@ import { fitHint } from '../memfit';
 import { mcpClients, mcpReport } from '../mcp';
 import { CONFIG_PATH, COMMANDS_DIR, ensureConfigFile, PERSONA_PATH } from '../config';
 import { listModels, makeRoomFor, modelCapabilities } from '../llm/client';
-import { listProviders, remoteModel } from '../llm/providers';
+import { isRemote, listProviders, remoteModel } from '../llm/providers';
 import { saveMemory, suggestMemories } from '../memory';
 import { createSession } from '../modes';
 import * as store from '../store/db';
@@ -47,6 +47,7 @@ import {
 import { TextInput } from './input';
 import { renderDiff } from './diffview';
 import { appendHistory, loadHistory } from './history';
+import { credentialsPath, saveKey } from '../credentials';
 import { wheel, withoutMouse } from './mouse';
 import { selectRows } from './viewport';
 import { renderMarkdown, splitStable } from './markdown';
@@ -68,7 +69,8 @@ type Picker = { title: string; items: SelectItem<string>[]; onSelect: (v: string
 
 const BUILTIN: [string, string][] = [
   ['/help', 'show commands and shortcuts'],
-  ['/model', 'switch model (no argument: pick from a list)'],
+  ['/model', 'switch model (no argument: pick from a list, hosted ones included)'],
+  ['/connect', 'connect a hosted provider: /connect openrouter (paste your API key)'],
   ['/heavy', 'toggle the heavy model for hard problems'],
   ['/think', 'toggle thinking'],
   ['/auto', 'toggle auto mode (approve edits & commands)'],
@@ -184,6 +186,8 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
   const [reading, setReading] = useState(0);
   const [approval, setApproval] = useState<{ req: ApprovalRequest; resolve: (a: ApprovalAnswer) => void } | null>(null);
   const [picker, setPicker] = useState<Picker | null>(null);
+  // /connect <provider>: asking for an API key.
+  const [connect, setConnect] = useState<{ provider: string; checking?: boolean; error?: string } | null>(null);
   const [review, setReview] = useState<string[] | null>(null);
   const [, setInputValue] = useState('');
   const [suggesting, setSuggesting] = useState(false);
@@ -751,7 +755,7 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
         if (arg) {
           s.model = arg;
           const r = remoteModel(arg);
-          if (r && !r.apiKey) notice(`Model → ${arg}, but ${r.provider} has no API key yet — set it with \`${r.keyHint}\` and restart quail`, 'warn');
+          if (r && !r.apiKey) notice(`Model → ${arg}, but ${r.provider} isn't connected yet — /connect ${r.provider} to add your key`, 'warn');
           else notice(`Model → ${arg}`, 'ok');
         } else {
           try {
@@ -760,7 +764,25 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
             const all = await listModels(s.config.host).catch((e) => (providers.length ? [] : Promise.reject(e)));
             const caps = await Promise.all(all.map((m) => modelCapabilities(s.config.host, m.name)));
             const models = all.map((m, i) => ({ ...m, caps: caps[i] })).filter((m) => !m.caps.length || m.caps.includes('completion'));
-            const remote = providers.flatMap((p) => [...p.models, ...(s.model.startsWith(`${p.name}/`) && !p.models.includes(s.model) ? [s.model] : [])].map((name) => ({ name, provider: p.name })));
+            const remote = providers.flatMap((p) => [...p.models, ...(s.model.startsWith(`${p.name}/`) && !p.models.includes(s.model) ? [s.model] : [])].map((name) => ({ name, provider: p.name, hint: 'hosted' })));
+            // OpenRouter: its whole catalog (models that can call tools), once connected; otherwise a way to connect.
+            const orReady = providers.some((p) => p.name === 'openrouter');
+            let orItems: { label: string; value: string; hint: string }[] = [];
+            if (orReady) {
+              try {
+                const { openRouterModels, modelHint, sortForPicker } = await import('../llm/openrouter');
+                const catalog = sortForPicker(await openRouterModels());
+                orItems = catalog.map((m) => ({ label: `openrouter/${m.id}`, value: `openrouter/${m.id}`, hint: `${modelHint(m)}${`openrouter/${m.id}` === s.model ? ' · (current)' : ''}` }));
+                // Configured OpenRouter models that are in the catalog are listed from it, with its details.
+                const listed = new Set(orItems.map((i) => i.value));
+                for (let i = remote.length - 1; i >= 0; i--) if (listed.has(remote[i].name)) remote.splice(i, 1);
+              } catch (e) {
+                notice(`${(e as Error).message} — showing the configured OpenRouter models only`, 'warn');
+              }
+            }
+            const connectItems = listProviders()
+              .filter((p) => !p.ready && p.name === 'openrouter')
+              .map((p) => ({ label: `Connect ${p.name}…`, value: `__connect:${p.name}`, hint: 'hundreds of hosted models — paste an API key' }));
             setPicker({
               title: 'Choose a model',
               items: [
@@ -771,11 +793,14 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
                     .filter(Boolean)
                     .join(' · '),
                 })),
-                ...remote.map((m) => ({ label: m.name, value: m.name, hint: ['hosted', m.name === s.model ? '(current)' : ''].filter(Boolean).join(' · ') })),
+                ...remote.map((m) => ({ label: m.name, value: m.name, hint: [m.hint, m.name === s.model ? '(current)' : ''].filter(Boolean).join(' · ') })),
+                ...orItems,
+                ...connectItems,
               ],
               onSelect: (v) => {
+                if (v.startsWith('__connect:')) return setConnect({ provider: v.slice('__connect:'.length) });
                 s.model = v;
-                notice(`Model → ${v}`, 'ok');
+                notice(`Model → ${v}${isRemote(v) ? ' (hosted: your messages go to the provider)' : ''}`, 'ok');
               },
             });
           } catch (e) {
@@ -783,6 +808,13 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
           }
         }
         break;
+      case '/connect': {
+        const provider = arg || 'openrouter';
+        if (!listProviders().some((p) => p.name === provider)) return notice(`No provider "${provider}" — known: ${listProviders().map((p) => p.name).join(', ')}`, 'warn');
+        if (busy) return notice('/connect has to wait until quail is done', 'warn');
+        setConnect({ provider });
+        break;
+      }
       case '/perf':
         md(perfReport(s));
         break;
@@ -1159,6 +1191,7 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
         if (key.ctrl && input === 'c') exit();
         return;
       }
+      if (connect && (key.escape || (key.ctrl && input === 'c'))) return setConnect(null);
       if (key.shift && key.tab) return cycleMode();
       if (key.ctrl && input === 'o') return showLastOutput();
       if (key.ctrl && input === 'z' && process.platform !== 'win32') return void suspend();
@@ -1322,8 +1355,34 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
     </>
   );
 
+  const submitKey = async (provider: string, key: string) => {
+    if (!key.trim()) return setConnect(null);
+    setConnect({ provider, checking: true });
+    const { verifyKey } = await import('../setupprovider');
+    const v = await verifyKey(provider, key.trim());
+    if (!v.ok) return setConnect({ provider, error: `${v.detail} — try again, or esc to cancel` });
+    saveKey(provider, key.trim());
+    setConnect(null);
+    notice(`Connected ${provider}: ${v.detail}. Saved privately (${tildify(credentialsPath())}). Pick a model with /model.`, 'ok');
+  };
+  const connectBox = connect ? (
+    <Box borderStyle="round" borderColor={theme.accent} paddingX={1} flexDirection="column" marginBottom={1}>
+      <Text bold color={theme.cream}>
+        Connect {connect.provider}
+      </Text>
+      {connect.provider === 'openrouter' ? <Text color={theme.faint}>Create a key at https://openrouter.ai/settings/keys, then paste it here.</Text> : null}
+      {connect.error ? <Text color={theme.err}>{connect.error}</Text> : null}
+      {connect.checking ? (
+        <Text color={theme.muted}>Checking the key…</Text>
+      ) : (
+        <TextInput key={connect.error ?? 'first'} active mask prompt="key" placeholder="paste your API key (enter to check and save · esc to cancel)" onSubmit={(k) => void submitKey(connect.provider, k)} />
+      )}
+    </Box>
+  ) : null;
+
   const bottom = (
     <>
+      {connectBox}
       {approval ? (
         <Approval
           req={approval.req}
@@ -1384,7 +1443,7 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
       {!oneShot && !review ? (
         <Box flexDirection="column">
           <TextInput
-            active={!approval && !picker && phase !== 'remembering'}
+            active={!approval && !picker && !connect && phase !== 'remembering'}
             onSubmit={submit}
             onChange={setInputValue}
             history={history.current}
@@ -1453,6 +1512,7 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
         {renderItem}
       </Static>
       {live}
+      {connectBox}
       {approval ? (
         <Approval
           req={approval.req}
@@ -1513,7 +1573,7 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
       {!oneShot && !review ? (
         <Box flexDirection="column">
           <TextInput
-            active={!approval && !picker && phase !== 'remembering'}
+            active={!approval && !picker && !connect && phase !== 'remembering'}
             onSubmit={submit}
             onChange={setInputValue}
             history={history.current}

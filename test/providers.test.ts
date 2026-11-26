@@ -95,9 +95,10 @@ describe('chatStream with a hosted model', () => {
 
   it('explains a missing key', async () => {
     vi.stubEnv('OPENROUTER_API_KEY', '');
+    vi.stubEnv('QUAIL_CONFIG_DIR', '/nonexistent-quail-config'); // never a key saved on this machine
     const run = async () => {
       for await (const _ of chatStream('h', { model: 'openrouter/x/y', messages: [], numCtx: 1 }));
     };
-    await expect(run()).rejects.toThrow(/OPENROUTER_API_KEY/);
+    await expect(run()).rejects.toThrow(/quail setup openrouter \(or export OPENROUTER_API_KEY/);
   });
 });

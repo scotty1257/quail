@@ -302,11 +302,26 @@ Other settings worth knowing:
 
 Any model written as `<provider>/<model>` goes to that provider's OpenAI-compatible API instead of Ollama. You can use it anywhere a model goes: `[models]`, `/model`, or `-m`.
 
+**Connect OpenRouter** (hundreds of hosted models): create a key at https://openrouter.ai/settings/keys, then either
+
+- run `quail setup openrouter` and paste it, or
+- type `/connect openrouter` in quail (or pick "Connect openrouter…" in `/model`) and paste it there.
+
+The key is checked with OpenRouter before it's saved, to `~/.config/quail/credentials.json`, which only you can read.
+`export OPENROUTER_API_KEY=…` works too, and wins over a saved key. `quail setup openrouter --remove` forgets it, and
+`quail doctor` checks that the key still works and shows the credit left.
+
+**Pick a model:** once connected, `/model` lists OpenRouter's whole catalog next to your local models, with context
+size and price per million tokens. Type to filter (`claude sonnet`, `qwen coder`, `free`). Models that can call tools
+come first; the rest are marked *chat only (no tools)* and can't edit files or run commands in code mode. From the
+shell, `quail models openrouter <words>` prints the same list.
+
 ```sh
-export OPENROUTER_API_KEY=...   # https://openrouter.ai/keys
-export NOUS_API_KEY=...         # https://portal.nousresearch.com
+quail setup openrouter                       # paste your key
+quail models openrouter qwen coder           # find a model
+quail code -m openrouter/qwen/qwen3-coder    # use it
+export NOUS_API_KEY=...                      # Nous Research: https://portal.nousresearch.com
 quail -m nous/Hermes-4-70B
-quail -m openrouter/nousresearch/hermes-4-405b
 ```
 
 ```toml
@@ -319,7 +334,7 @@ baseUrl = "http://localhost:8000/v1"
 apiKey = "..."
 ```
 
-`quail models` shows each provider and whether its key is set.
+`quail models` shows each provider and whether it's connected.
 
 ## Built for small models
 

@@ -128,6 +128,18 @@ export async function runDoctor(config: Config, o: { tty?: { isTTY?: boolean; co
     if (r) add(r.apiKey ? { name: `Provider ${r.provider}`, status: 'ok', detail: `${role}: ${m}` } : { name: `Provider ${r.provider}`, status: 'fail', detail: `no API key (${role}: ${m})`, fix: r.keyHint });
   }
 
+  // OpenRouter: once a key is set (environment, config or `quail setup openrouter`), check it's accepted.
+  const or = remoteModel('openrouter/x');
+  if (or?.apiKey) {
+    const { checkOpenRouterKey } = await import('./llm/openrouter');
+    const r = await checkOpenRouterKey(or.apiKey);
+    add(
+      r.ok
+        ? { name: 'OpenRouter', status: 'ok', detail: `key accepted${r.label ? ` (${r.label})` : ''}${typeof r.remaining === 'number' ? ` · $${r.remaining.toFixed(2)} credit left` : ''}` }
+        : { name: 'OpenRouter', status: 'fail', detail: r.error, fix: 'quail setup openrouter (paste a new key)' },
+    );
+  } else add({ name: 'OpenRouter', status: 'ok', detail: 'not connected (optional) — quail setup openrouter to use hosted models' });
+
   const servers = Object.keys(config.mcp?.servers ?? {});
   if (servers.length) {
     const { mcpClients, startMcp, stopMcp } = await import('./mcp');
