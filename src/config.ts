@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { type ConfigIssue, validateConfig } from './configcheck';
+import type { McpServerConfig } from './mcp';
 import { parse } from 'smol-toml';
 import { DEFAULT_PROVIDERS, setProviders, type Provider } from './llm/providers';
 import { loadProfile, profilePath } from './profile';
@@ -64,6 +65,8 @@ export interface Config {
   ui: { fullscreen: boolean; mouse: boolean; notify: boolean; notifyAfter: number };
   /** Read answers aloud with macOS `say` (toggle with /say). voice: a `say -v` name (empty = system voice); rate: words per minute (0 = default). */
   voice: { speak: boolean; name: string; rate: number };
+  /** MCP servers (stdio): [mcp.servers.<name>] with command, args, env, enabled, trust. */
+  mcp: { servers: Record<string, McpServerConfig> };
   /** Saved permission rules like "run_command(npm test*)" or "edit_file(src/**)". deny > ask > allow. */
   permissions: { allow: string[]; deny: string[]; ask: string[] };
   /** Shell hooks on agent events (see README). */
@@ -87,6 +90,8 @@ export interface Config {
   profile: string;
   /** Models whose context is pinned by the active profile (num_ctx is then never sent). Set by loadConfig. */
   pinned?: string[];
+  /** The config file didn't parse (only set for `quail doctor`, which carries on with the defaults). */
+  configError?: string;
   /** Problems found in config.toml (unknown keys, wrong types); reported by the CLI and `quail doctor`. */
   configIssues?: ConfigIssue[];
   /** Set when the active profile can't be loaded (reported by the CLI). */
@@ -154,6 +159,7 @@ export const DEFAULTS: Config = {
   theme: { accent: '#b794f6', accent2: '#e879f9' },
   ui: { fullscreen: true, mouse: true, notify: true, notifyAfter: 20 },
   voice: { speak: false, name: '', rate: 0 },
+  mcp: { servers: {} },
   permissions: { allow: [], deny: [], ask: [] },
   hooks: [],
   checks: { afterEdit: '', verify: '', maxRounds: 3, auto: 'build', lspDiagnostics: true },
@@ -185,6 +191,27 @@ function merge<T>(base: T, over: unknown): T {
   return out as T;
 }
 
+/** Looks like a credential: an API key prefix, or a long run of key-ish characters. */
+const SECRETISH = /\b(?:sk|pk|rk|ghp|gho|github_pat|xox[abp]|AKIA|AIza|hf)[-_][A-Za-z0-9_-]{8,}|\b[A-Za-z0-9_-]{32,}\b/g;
+
+/**
+ * smol-toml's message quotes the offending line. Hide anything that looks like a key, and explain the two
+ * mistakes people actually make: shell syntax (`export KEY=value`, `KEY=value`) and unquoted strings.
+ */
+export function explainTomlError(message: string): string {
+  let out = message.replace(SECRETISH, (m) => `${m.slice(0, 4)}…(hidden)`);
+  // The quoted line the caret (^) points at.
+  const lines = message.split('\n');
+  const caret = lines.findIndex((l) => /^\s*\^\s*$/.test(l));
+  const line = caret > 0 ? lines[caret - 1] : undefined;
+  const code = line?.replace(/^\s*\d+:\s*/, '') ?? '';
+  if (/^(export\s+)?[A-Z][A-Z0-9_]*=/.test(code)) {
+    const name = code.replace(/^export\s+/, '').split('=')[0];
+    out += `\n\nThat line is shell syntax, not TOML. Environment variables don't go in this file: remove the line and put \`export ${name}=…\` in your shell profile (e.g. ~/.zshrc), or set apiKeyEnv = "${name}" on the provider.`;
+  } else if (/=\s*[^"'\[{\d\s tf-]/.test(code)) out += '\n\nText values need quotes, e.g. model = "qwen3.5:4b".';
+  return out;
+}
+
 export function loadConfig(): Config {
   let config: Config;
   if (!existsSync(CONFIG_PATH)) config = structuredClone(DEFAULTS);
@@ -195,7 +222,7 @@ export function loadConfig(): Config {
       config = merge(structuredClone(DEFAULTS), raw);
       if (issues.length) config.configIssues = issues;
     } catch (e) {
-      throw new Error(`Could not parse ${CONFIG_PATH}: ${(e as Error).message}`);
+      throw new Error(`Could not parse ${CONFIG_PATH}: ${explainTomlError((e as Error).message)}`);
     }
   if (config.profile) applyProfile(config);
   setProviders(config.providers);
@@ -307,6 +334,14 @@ export const CONFIG_TEMPLATE = `# quail configuration — every key is optional;
 # speak = false
 # name = ""            # a voice from: say -v '?'  (empty = the system voice)
 # rate = 0             # words per minute; 0 = default
+
+# MCP servers (stdio). Their tools are reachable as <server>_<tool>; they ask before running unless the
+# server marks them read-only or you set trust = true. /mcp lists them.
+# [mcp.servers.fs]
+# command = "npx"
+# args = ["-y", "@modelcontextprotocol/server-filesystem", "/Users/you/notes"]
+# env = { }
+# trust = false
 
 [permissions]                  # deny > ask > allow; also per project in .quail/settings.toml
 # allow = ["run_command(npm test*)", "edit_file(src/**)"]

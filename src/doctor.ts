@@ -36,7 +36,9 @@ export async function runDoctor(config: Config, o: { tty?: { isTTY?: boolean; co
 
   const issues = config.configIssues ?? [];
   add(
-    !existsSync(CONFIG_PATH)
+    config.configError
+      ? { name: 'Config', status: 'fail', detail: `${config.configError}\n(checked the rest with the defaults)`, fix: `Fix ${CONFIG_PATH}` }
+      : !existsSync(CONFIG_PATH)
       ? { name: 'Config', status: 'ok', detail: 'no config file — using defaults', fix: 'Run `quail config` to create one' }
       : issues.length
         ? { name: 'Config', status: 'warn', detail: issues.map((i) => `${i.path} ${i.message}`).join('; '), fix: `Edit ${CONFIG_PATH}` }
@@ -89,6 +91,20 @@ export async function runDoctor(config: Config, o: { tty?: { isTTY?: boolean; co
   for (const [role, m] of Object.entries(config.models)) {
     const r = m ? remoteModel(m) : undefined;
     if (r) add(r.apiKey ? { name: `Provider ${r.provider}`, status: 'ok', detail: `${role}: ${m}` } : { name: `Provider ${r.provider}`, status: 'fail', detail: `no API key (${role}: ${m})`, fix: r.keyHint });
+  }
+
+  const servers = Object.keys(config.mcp?.servers ?? {});
+  if (servers.length) {
+    const { mcpClients, startMcp, stopMcp } = await import('./mcp');
+    const already = mcpClients().length > 0;
+    if (!already) await startMcp(config, 8000);
+    for (const c of mcpClients())
+      add(
+        c.alive
+          ? { name: `MCP ${c.name}`, status: 'ok', detail: `${c.tools.length} tool${c.tools.length === 1 ? '' : 's'}${c.serverInfo?.name ? ` · ${c.serverInfo.name}` : ''}` }
+          : { name: `MCP ${c.name}`, status: 'warn', detail: c.error ?? 'not running', fix: `Check [mcp.servers.${c.name}] command and args` },
+      );
+    if (!already) stopMcp();
   }
 
   const git = has('git');

@@ -2,7 +2,7 @@ import { parseArgs } from 'node:util';
 import { render } from 'ink';
 import chalk from 'chalk';
 import pkg from '../package.json';
-import { CONFIG_PATH, ensureConfigFile, loadConfig, type Config, type Mode } from './config';
+import { CONFIG_PATH, DEFAULTS, ensureConfigFile, loadConfig, type Config, type Mode } from './config';
 import { keepAlive, routeModel } from './config';
 import { captureMouse } from './ui/mouse';
 import { listModels, loadedModels, OllamaUnavailable, warmup } from './llm/client';
@@ -93,6 +93,15 @@ async function checkModel(config: Config, model: string) {
   }
 }
 
+/** Start configured MCP servers before the session exists (their tools are part of the prompt prefix). */
+async function startMcpServers(config: Config, interactive: boolean) {
+  if (!Object.keys(config.mcp?.servers ?? {}).length) return;
+  const { startMcp } = await import('./mcp');
+  const { failed } = await startMcp(config);
+  // The app shows failures as notices; elsewhere they go to stderr.
+  if (!interactive) for (const f of failed) process.stderr.write(chalk.hex(theme.warn)(`quail: MCP server ${f.name}: ${f.error}\n`));
+}
+
 async function main() {
   // --worktree takes an optional value (--worktree=name), which parseArgs can't express.
   let worktreeName: string | undefined;
@@ -149,7 +158,9 @@ async function main() {
   try {
     config = loadConfig();
   } catch (e) {
-    fail((e as Error).message);
+    // doctor still runs (on the defaults) so it can show what else is wrong.
+    if (positionals[0] !== 'doctor') fail((e as Error).message);
+    config = { ...structuredClone(DEFAULTS), configError: (e as Error).message };
   }
   setAccent(config.theme.accent, config.theme.accent2);
 
@@ -224,6 +235,7 @@ async function main() {
       const { startServer, serverAddress } = await import('./server');
       const port = Number(positionals[1] ?? 4317);
       if (!Number.isInteger(port) || port < 0 || port > 65535) fail(`Not a port: ${positionals[1]}`);
+      await startMcpServers(config, false);
       const server = await startServer(config, port).catch((e: Error) => fail(e.message));
       console.log(`quail API on ${serverAddress(server)} — POST /sessions, then POST /sessions/:id/messages (SSE)`);
       return;
@@ -277,6 +289,7 @@ async function main() {
   const model = routeModel(config, values.model ?? resumed?.model ?? config.models[mode]);
   if (config.profile) await (await import('./profile-cli')).enforceProfile(config);
   await checkModel(config, model);
+  await startMcpServers(config, mode !== 'ask' && !today && values.print === undefined && !!process.stdout.isTTY);
 
   const session = createSession({
     config,

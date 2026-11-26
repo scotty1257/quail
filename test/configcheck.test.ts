@@ -29,3 +29,29 @@ describe('validateConfig', () => {
     expect(cleaned.grounding).toBeUndefined();
   });
 });
+
+import { parse } from 'smol-toml';
+import { explainTomlError } from '../src/config';
+
+const tomlError = (src: string) => {
+  try {
+    parse(src);
+  } catch (e) {
+    return (e as Error).message;
+  }
+  throw new Error('parsed');
+};
+
+describe('explainTomlError', () => {
+  it('hides keys and explains shell syntax', () => {
+    const key = 'sk-or-v1-' + 'a1b2c3d4'.repeat(8);
+    const msg = explainTomlError(tomlError(`host = "x"\nOPENROUTER_API_KEY=${key}\n`));
+    expect(msg).not.toContain(key);
+    expect(msg).toContain('(hidden)');
+    expect(msg).toContain('export OPENROUTER_API_KEY=…');
+    expect(msg).toContain('apiKeyEnv = "OPENROUTER_API_KEY"');
+  });
+  it('explains unquoted strings', () => {
+    expect(explainTomlError(tomlError('[models]\ncode = qwen3.5:4b\n'))).toContain('need quotes');
+  });
+});
