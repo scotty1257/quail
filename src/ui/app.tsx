@@ -259,7 +259,14 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
   const [verb, setVerb] = useState(VERBS[0]);
   const [turnStart, setTurnStart] = useState(0);
   const history = useRef<string[]>(oneShot ? [] : loadHistory());
-  const queue = useRef<{ text: string; display?: string }[]>([]);
+  // Follow-ups typed while busy; `typed` is what was in the input box, so ↑ can take one back to edit.
+  const queue = useRef<{ text: string; display?: string; typed?: string }[]>([]);
+  const recallQueued = () => {
+    const q = queue.current.pop();
+    if (!q) return undefined;
+    setQueued(queue.current.map((x) => x.display ?? x.text));
+    return q.typed ?? q.display ?? q.text;
+  };
   const [queued, setQueued] = useState<string[]>([]);
   const abortRef = useRef<AbortController | null>(null);
   const exiting = useRef(false);
@@ -570,7 +577,7 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
     const customCmd = custom.find((c) => c.name === cmd.toLowerCase());
     if (customCmd && !BUILTIN.some(([b]) => b === cmd)) {
       const expanded = await expandCommand(customCmd, arg, s.cwd);
-      const run = { text: expanded, display: line, model: customCmd.model, think: customCmd.think };
+      const run = { text: expanded, display: line, typed: line, model: customCmd.model, think: customCmd.think };
       if (busy) {
         queue.current.push(run);
         setQueued(queue.current.map((q) => q.display ?? q.text));
@@ -1067,7 +1074,7 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
     const chips = [...mentions.files.map((f) => `📄 ${f}`), ...att.names.map((n) => `📎 ${n}`)].join('  ');
     const display = shown !== undefined ? (chips ? `${typed ?? shown}  ${chips}` : shown) : undefined;
     if (busy) {
-      queue.current.push({ text: att.text, display });
+      queue.current.push({ text: att.text, display, typed: typed ?? v });
       setQueued(queue.current.map((q) => q.display ?? q.text));
     } else void runTurn(att.text, { display, images: att.images.length ? att.images : undefined });
   }
@@ -1331,7 +1338,8 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
       {queued.map((q, i) => (
         <Box key={i}>
           <Text color={theme.faint}>{'⧗ queued: '}</Text>
-          <Text color={theme.muted}>{q.length > width - 12 ? q.slice(0, width - 13) + '…' : q}</Text>
+          <Text color={theme.muted}>{q.length > width - 24 ? q.slice(0, width - 25) + '…' : q}</Text>
+          {i === queued.length - 1 ? <Text color={theme.faint}> · ↑ to edit</Text> : null}
         </Box>
       ))}
 
@@ -1345,6 +1353,7 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
             complete={completer}
             onSuggesting={setSuggesting}
             escClears={!busy}
+            recall={busy ? recallQueued : undefined}
             pasteImage={pasteClipboardImage}
             shellPrefix
             placeholder={
@@ -1449,7 +1458,8 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
       {queued.map((q, i) => (
         <Box key={i}>
           <Text color={theme.faint}>{'⧗ queued: '}</Text>
-          <Text color={theme.muted}>{q.length > width - 12 ? q.slice(0, width - 13) + '…' : q}</Text>
+          <Text color={theme.muted}>{q.length > width - 24 ? q.slice(0, width - 25) + '…' : q}</Text>
+          {i === queued.length - 1 ? <Text color={theme.faint}> · ↑ to edit</Text> : null}
         </Box>
       ))}
 
@@ -1463,6 +1473,7 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
             complete={completer}
             onSuggesting={setSuggesting}
             escClears={!busy}
+            recall={busy ? recallQueued : undefined}
             pasteImage={pasteClipboardImage}
             shellPrefix
             placeholder={

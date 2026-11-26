@@ -16,6 +16,8 @@ export interface InputProps {
   complete?: (value: string, cursor: number) => Completion | undefined;
   /** Called when the suggestion list appears or disappears. */
   onSuggesting?: (on: boolean) => void;
+  /** ↑ in an empty input: take back the last queued follow-up (returns its text), if any. */
+  recall?: () => string | undefined;
   /** ctrl+v: return the path of a clipboard image saved to disk, if there is one (it is typed in). */
   pasteImage?: () => string | undefined;
   /** Pressing esc twice clears what's typed (off while esc means "interrupt"). */
@@ -65,6 +67,7 @@ export function TextInput({
   onSuggesting,
   shellPrefix,
   escClears,
+  recall,
   pasteImage,
   onChange,
   prompt = '›',
@@ -217,6 +220,10 @@ export function TextInput({
         const onFirst = lines.length === 1;
         const onLast = !s.slice(c).includes('\n');
         if (up && !onFirst) return moveVertical(-1);
+        if (up && !s && recall) {
+          const back = recall();
+          if (back !== undefined) return set(back);
+        }
         if (!up && !onLast) return moveVertical(1);
         if (!history.length) return;
         if (histIdx.current === -1) draft.current = s;

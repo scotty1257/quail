@@ -146,7 +146,7 @@ test/core.test.ts
 - [x] `ctrl+←`/`ctrl+→` move by word in the input.
 - [x] `ctrl+z` suspends quail to the shell; `fg` brings it back intact.
 - [x] If Ollama dies mid-session, restart it and retry the request once.
-- [ ] `↑` in an empty input while busy takes back the last queued follow-up to edit.
+- [x] `↑` in an empty input while busy takes back the last queued follow-up to edit.
 - [ ] `/copy <n>` copies the n-th code block of the last answer; `/copy list` shows them.
 - [ ] `quail doctor` reports how much disk quail uses and how to reclaim it.
 - [ ] Faster startup: measure time to first frame and lazy-load what the first frame doesn't need.
