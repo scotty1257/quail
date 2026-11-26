@@ -1256,6 +1256,7 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
           req={approval.req}
           autoAvailable={session.mode === 'code'}
           width={width}
+          maxPreviewLines={Math.max(6, (rows || 24) - 16)}
           onAnswer={(a) => {
             approval.resolve(a);
             setApproval(null);
@@ -1373,6 +1374,7 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
           req={approval.req}
           autoAvailable={session.mode === 'code'}
           width={width}
+          maxPreviewLines={Math.max(6, (rows || 24) - 16)}
           onAnswer={(a) => {
             approval.resolve(a);
             setApproval(null);

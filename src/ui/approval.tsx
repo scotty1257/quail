@@ -1,5 +1,6 @@
 import { Box, Text, useInput } from 'ink';
 import { useState } from 'react';
+import wrapAnsi from 'wrap-ansi';
 import type { ApprovalAnswer, ApprovalRequest } from '../agent/session';
 import { TextInput } from './input';
 import { renderMarkdown } from './markdown';
@@ -19,13 +20,17 @@ export function Approval({
   onAnswer,
   autoAvailable,
   width = 80,
+  maxPreviewLines = 30,
 }: {
   req: ApprovalRequest;
   onAnswer: (a: ApprovalAnswer) => void;
   autoAvailable: boolean;
   width?: number;
+  /** Preview rows that fit on screen with the question and options; longer previews scroll (PgUp/PgDn). */
+  maxPreviewLines?: number;
 }) {
   const [sel, setSel] = useState(0);
+  const [offset, setOffset] = useState(0);
   const [feedback, setFeedback] = useState(false);
   const verb = toolVerb[req.tool.name] ?? req.tool.name;
   const isPlan = req.tool.name === 'exit_plan';
@@ -48,8 +53,19 @@ export function Approval({
     else onAnswer(a);
   };
 
+  // The preview as screen rows (wrapped to the box), and the window of it that is shown.
+  const isCmd = req.tool.name === 'run_command';
+  const previewText = isPlan ? renderMarkdown(String(req.preview ?? req.args.plan ?? ''), Math.max(30, width - 6)) : !isCmd && req.preview ? String(req.preview) : '';
+  const rows = previewText ? wrapAnsi(previewText, Math.max(20, width - 4), { hard: true, trim: false }).split('\n') : [];
+  const fit = Math.max(4, maxPreviewLines);
+  const scrolls = rows.length > fit;
+  const shownRows = scrolls ? rows.slice(offset, offset + fit - 1) : rows;
+  const scrollBy = (d: number) => setOffset((o) => Math.max(0, Math.min(o + d, rows.length - (fit - 1))));
+
   useInput(
     (input, key) => {
+      if (scrolls && (key.pageUp || key.pageDown)) return scrollBy(key.pageUp ? -(fit - 2) : fit - 2);
+      if (scrolls && key.shift && (key.upArrow || key.downArrow)) return scrollBy(key.upArrow ? -1 : 1);
       if (key.upArrow) setSel((s) => (s - 1 + options.length) % options.length);
       else if (key.downArrow) setSel((s) => (s + 1) % options.length);
       else if (key.return) choose(sel);
@@ -80,17 +96,18 @@ export function Approval({
         </Text>
         {!isCommand && !isPlan && req.label ? <Text color={theme.muted}> {req.label}</Text> : null}
       </Text>
-      {isPlan ? (
+      {isPlan || (!isCommand && req.preview) ? (
         <Box marginY={1} flexDirection="column">
-          <Text>{renderMarkdown(String(req.preview ?? req.args.plan ?? ''), Math.max(30, width - 6))}</Text>
+          <Text>{shownRows.join('\n')}</Text>
+          {scrolls ? (
+            <Text color={theme.faint}>
+              {`── lines ${offset + 1}–${Math.min(rows.length, offset + fit - 1)} of ${rows.length} · PgUp/PgDn to scroll ──`}
+            </Text>
+          ) : null}
         </Box>
       ) : isCommand ? (
         <Box marginY={1} paddingX={1}>
           <Text color={theme.cream}>$ {String(req.args.command)}</Text>
-        </Box>
-      ) : req.preview ? (
-        <Box marginY={1} flexDirection="column">
-          <Text>{req.preview}</Text>
         </Box>
       ) : (
         <Box marginY={1}>

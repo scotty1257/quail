@@ -140,7 +140,7 @@ test/core.test.ts
 - [x] macOS notification (not just the bell) when a long turn ends (`ui.notify = "system"`).
 
 **v0.4 — third batch:**
-- [ ] Approval dialog: long diffs fit the screen (the options stay visible); PgUp/PgDn scroll the preview.
+- [x] Approval dialog: long diffs fit the screen (the options stay visible); PgUp/PgDn scroll the preview.
 - [ ] Telemetry keeps 90 days (`telemetryDays`) instead of growing forever.
 - [ ] Checkpoint housekeeping: drop shadow repos of projects unused for 30 days; compact big ones.
 - [ ] `ctrl+←`/`ctrl+→` move by word in the input.
