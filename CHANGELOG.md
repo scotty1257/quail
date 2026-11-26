@@ -28,6 +28,12 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - MCP servers over streamable HTTP (`url`, `headers` with `$ENV` references).
 - "Reading 3.9k tokens of prompt" while a large uncached prompt is prefilled.
 - `ui.notifyStyle = "system"`: a macOS notification with the answer when a long turn ends.
+- Housekeeping once a day: telemetry older than `telemetryDays` (90) and checkpoints of projects untouched for `checkpointDays` (30) are removed; large checkpoint repos are packed.
+- `ctrl+z` suspends quail; `fg` resumes it as it was.
+- If Ollama stops mid-session, quail starts it again and redoes the step once.
+- `↑` in an empty input while busy takes back the last queued follow-up.
+- `/copy <n>` and `/copy list` for code blocks.
+- `quail doctor` shows how much disk quail uses and how to reclaim it.
 - Backend adapter layer (`src/llm/backend.ts`): one `Backend` interface with capability flags (`cachedTokenCount`, `tokenize`, `renderPrompt`, `thinkingBudget`, `thinkingLevels`, `templateKwargs`, `hostPromptCache`, `unifiedKv`) and per-request `RequestMetrics` (prompt, cached and evaluated tokens, prefill/decode time, load time and reloads, reasoning and draft tokens, time to first token).
 - `OllamaBackend` reads `prompt_eval_cached_count` (Ollama 0.40+) for exact cache reuse, and falls back to a timing-based estimate calibrated per model on older builds.
 - `LlamaServerBackend` for llama.cpp's server (`kind = "llama-server"` on a provider): exact `timings.cache_n`, `/tokenize`, `/apply-template`, `/props`, `chat_template_kwargs`, and `reasoning_content` replay.
@@ -74,3 +80,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - Resumed chat sessions no longer show the per-turn `<context>` block in the transcript.
 - The `!cmd` spinner timed from the previous turn instead of the command.
 - Sessions were titled from the raw first message (`<context> Current time: …`); they now use what you typed, and old titles are repaired.
+- The approval dialog drew long diffs whole, pushing the options off a fullscreen terminal; the preview now fits and scrolls (PgUp/PgDn).
+- `ctrl+←`/`ctrl+→` moved one character instead of one word.
+- A retry (watchdog or reconnect) ran the new answer straight on from the cut-off text; the partial text is now closed off first.
+- quail ran React's development build; `dist/quail.js` is now a launcher that sets `NODE_ENV=production` before loading the app (`dist/app.js`), and code highlighting loads on first use.
