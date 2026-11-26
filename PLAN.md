@@ -127,6 +127,18 @@ test/core.test.ts
 - [x] MCP client: stdio servers from `[mcp.servers]`, their tools as long-tail tools, `/mcp` to list them.
 - [x] Model routing from `quail eval` history: `quail eval --suggest` recommends a model per mode.
 
+**v0.4 — second batch:**
+- [ ] Start Ollama automatically when it isn't running (local host, `ollama` installed).
+- [ ] A missing model offers to pull it (with progress) instead of exiting.
+- [ ] Large pastes collapse to a `[pasted N lines]` chip in the input; the full text is sent.
+- [ ] `ctrl+o` shows the last tool's full output in the transcript.
+- [ ] `/rename <title>`, and `quail sessions` (list, rm, prune old ones).
+- [ ] Fullscreen: `shift+PgUp`/`shift+PgDn` jump to the top/bottom of the transcript.
+- [ ] Memory fit: `/model` and `quail doctor` flag models too big for this machine's RAM.
+- [ ] MCP over HTTP (`url =`, streamable HTTP transport).
+- [ ] "Reading the prompt" while a large uncached prompt is prefilled, with its size.
+- [ ] macOS notification (not just the bell) when a long turn ends (`ui.notify = "system"`).
+
 **Next:**
 - Voice input with whisper.cpp.
 
