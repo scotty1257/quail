@@ -46,6 +46,18 @@ describe('agent loop', () => {
     expect(s.messages.at(-1)).toMatchObject({ role: 'assistant', content: 'It says hello.' });
   });
 
+  it('says how much of each request is new to the server', async () => {
+    const s = await session('code');
+    writeFileSync(join(s.cwd, 'a.txt'), 'hello');
+    fake.script = [call('read_file', { path: 'a.txt' }), { content: 'done' }];
+    const evs = await collect(s.run('read a.txt', { signal: new AbortController().signal, approve: async () => 'yes' }));
+    const reqs = evs.filter((e): e is Extract<AgentEvent, { type: 'request' }> => e.type === 'request');
+    expect(reqs).toHaveLength(2);
+    expect(reqs[0].newTokens).toBe(reqs[0].promptTokens); // nothing seen yet
+    expect(reqs[1].promptTokens).toBeGreaterThan(reqs[0].promptTokens);
+    expect(reqs[1].newTokens).toBeLessThan(reqs[1].promptTokens / 2); // only the tool call and result are new
+  });
+
   it('does not re-send a file that is already in context, but does after it changes', async () => {
     const s = await session('code');
     writeFileSync(join(s.cwd, 'a.txt'), 'hello');

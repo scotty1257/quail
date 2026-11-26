@@ -175,6 +175,8 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
   const [runningTool, setRunningTool] = useState<{ name: string; label: string; risk: Risk; since: number; detail?: string } | null>(null);
   // Rough size of what the model has produced this turn (chars/4), and tools run: shown while busy.
   const [turnOut, setTurnOut] = useState({ tokens: 0, tools: 0 });
+  // Tokens the server must read before it can answer (set when a request starts, cleared by the first output).
+  const [reading, setReading] = useState(0);
   const [approval, setApproval] = useState<{ req: ApprovalRequest; resolve: (a: ApprovalAnswer) => void } | null>(null);
   const [picker, setPicker] = useState<Picker | null>(null);
   const [review, setReview] = useState<string[] | null>(null);
@@ -416,7 +418,12 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
         images: opts.images,
         approve: (req) => new Promise((resolve) => setApproval({ req, resolve })),
       })) {
+        if (ev.type !== 'request' && ev.type !== 'checkpoint') setReading(0);
         switch (ev.type) {
+          case 'request':
+            setReading(ev.newTokens);
+            setPhase('waiting');
+            break;
           case 'thinking':
             if (!thinking$) thinkStart = Date.now();
             thinking$ += ev.text;
@@ -508,6 +515,7 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
       if (opts.think !== undefined) s.think = restore.think;
       setLiveText('');
       setLiveThinking('');
+      setReading(0);
       setRunningTool(null);
       setApproval(null);
       setBusy(false);
@@ -1170,7 +1178,9 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
           ? 'Summarizing earlier conversation'
           : phase === 'remembering'
             ? 'Looking for things worth remembering'
-            : verb;
+            : phase === 'waiting' && reading >= 1500
+              ? `Reading ${reading >= 10_000 ? Math.round(reading / 1000) : (reading / 1000).toFixed(1)}k tokens of prompt`
+              : verb;
 
   // Fullscreen redraws the transcript every frame, so answers can re-wrap to the current width
   // (scrollback can't: what inline mode printed stays wrapped at the old width).
@@ -1275,9 +1285,11 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
 
       {busy && !approval ? (
         <Box marginBottom={1}>
-          <Text color={theme.accent}>{SPINNER[frame % SPINNER.length]} </Text>
-          <Text color={theme.cream}>{spinnerLabel}…</Text>
-          <Text color={theme.faint}> ({busyDetail})</Text>
+          <Text wrap="truncate-end">
+            <Text color={theme.accent}>{SPINNER[frame % SPINNER.length]} </Text>
+            <Text color={theme.cream}>{spinnerLabel}…</Text>
+            <Text color={theme.faint}> ({busyDetail})</Text>
+          </Text>
         </Box>
       ) : null}
 
@@ -1390,9 +1402,11 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
 
       {busy && !approval ? (
         <Box marginBottom={1}>
-          <Text color={theme.accent}>{SPINNER[frame % SPINNER.length]} </Text>
-          <Text color={theme.cream}>{spinnerLabel}…</Text>
-          <Text color={theme.faint}> ({busyDetail})</Text>
+          <Text wrap="truncate-end">
+            <Text color={theme.accent}>{SPINNER[frame % SPINNER.length]} </Text>
+            <Text color={theme.cream}>{spinnerLabel}…</Text>
+            <Text color={theme.faint}> ({busyDetail})</Text>
+          </Text>
         </Box>
       ) : null}
 

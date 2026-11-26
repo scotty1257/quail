@@ -136,7 +136,7 @@ test/core.test.ts
 - [x] Fullscreen: `shift+PgUp`/`shift+PgDn` jump to the top/bottom of the transcript.
 - [x] Memory fit: `/model` and `quail doctor` flag models too big for this machine's RAM.
 - [x] MCP over HTTP (`url =`, streamable HTTP transport).
-- [ ] "Reading the prompt" while a large uncached prompt is prefilled, with its size.
+- [x] "Reading the prompt" while a large uncached prompt is prefilled, with its size.
 - [ ] macOS notification (not just the bell) when a long turn ends (`ui.notify = "system"`).
 
 **Next:**

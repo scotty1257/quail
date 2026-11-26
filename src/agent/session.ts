@@ -57,7 +57,9 @@ export type AgentEvent =
   | { type: 'tool_progress'; id: string; text: string }
   | { type: 'plan'; steps: PlanStep[] }
   | { type: 'mode'; planMode: boolean; auto: boolean }
-  | { type: 'notice'; text: string };
+  | { type: 'notice'; text: string }
+  /** A model request is about to start: its estimated size, and how much of it the server hasn't seen yet. */
+  | { type: 'request'; promptTokens: number; newTokens: number };
 
 export interface SessionInit {
   config: Config;
@@ -725,6 +727,13 @@ export class Session {
           timer = setTimeout(() => trip('timeout'), wd.requestSec * 1000);
         };
         arm();
+        {
+          // How much the server has to read before the first token: everything after what it saw last time.
+          const prev = this.lastRequest;
+          const fresh = !prev || prev.model !== this.model || this.historyRewritten ? req.messages : req.messages.slice(prev.messages.length + 1); // +1: the system message
+          const est = (ms: unknown[]) => estimateTokens(JSON.stringify(ms), { model: this.model, headroom: 0 });
+          yield { type: 'request', promptTokens: est(req.messages) + est(req.tools ?? []), newTokens: est(fresh) + (prev ? 0 : est(req.tools ?? [])) };
+        }
         const rewrittenBefore = this.historyRewritten;
         let streamed = '';
         let checkedAt = 0;
