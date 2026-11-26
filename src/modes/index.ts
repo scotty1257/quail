@@ -276,26 +276,24 @@ export function createSession(o: {
   return session;
 }
 
-/** A subagent: fresh context, its own tool subset, same settings/approvals/sandbox as the parent. */
+/**
+ * A subagent: a fresh conversation that starts from the parent's frozen prefix — the same system prompt and tool
+ * schemas, byte for byte — so its first request reuses what the server already has cached. Its role and allowed
+ * tools travel in its first user message; tools outside that set are refused, not hidden.
+ */
 export function createAgentSession(parent: Session, def: AgentDef): Session {
-  const pool = toolPool(parent.config);
   const docs = hasApiDocs(parent.config, parent.cwd);
-  const tools = def.tools.map((n) => pool.get(n)).filter((t): t is ToolDef => !!t && t.name !== 'task' && t.name !== 'exit_plan' && (docs || t.name !== 'api_docs'));
-  const files = projectFiles(parent.cwd);
-  const prompt = [
-    def.prompt,
-    `## Environment\n- Working directory: ${parent.cwd}\n- Platform: ${process.platform}\n- Date: ${nowString()}\n- Tools: ${tools.map((t) => t.name).join(', ')}`,
-    `## Files\n${repoMap(files, 80) || '(empty directory)'}`,
-  ].join('\n\n');
+  const allowed = def.tools.filter((n) => n !== 'task' && n !== 'exit_plan' && (docs || n !== 'api_docs'));
   const child = new Session({
     config: parent.config,
     mode: 'code',
     cwd: parent.cwd,
     model: def.model || parent.config.models.agent || parent.model,
-    tools,
-    systemPrompt: () => prompt,
+    tools: parent.tools,
+    systemPrompt: () => parent.system().content,
     ephemeral: true,
   });
+  child.inheritPrefix(parent);
   child.settings = parent.settings;
   child.auto = parent.auto;
   child.allowed = parent.allowed;
@@ -303,6 +301,13 @@ export function createAgentSession(parent: Session, def: AgentDef): Session {
   child.escalateAfter = 0; // the parent decides about escalation
   if (def.think !== undefined) child.think = def.think;
   // In plan mode a subagent may only read.
-  if (parent.planMode) child.tools = child.tools.filter((t) => typeof t.risk === 'string' && (t.risk === 'safe' || t.risk === 'network'));
+  const pool = new Map(parent.tools.map((t) => [t.name, t]));
+  child.allowedTools = new Set(parent.planMode ? allowed.filter((n) => { const r = pool.get(n)?.risk; return r === 'safe' || r === 'network'; }) : allowed);
+  child.brief = [
+    `[subagent: ${def.name}] You are now working as a subagent for the main agent, in a separate conversation.`,
+    def.prompt,
+    `Tools you may use here: ${[...child.allowedTools].join(', ')}. Any other tool will be refused.`,
+    `Working directory: ${parent.cwd}`,
+  ].join('\n\n');
   return child;
 }

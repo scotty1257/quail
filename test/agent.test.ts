@@ -292,23 +292,41 @@ describe('checks and hooks', () => {
 });
 
 describe('subagents', () => {
-  it('runs a task in a fresh context and returns only the report', async () => {
+  it('starts from the parent’s cached prefix, restricts tools by refusal, and returns a structured report', async () => {
     const s = await session('code');
     writeFileSync(join(s.cwd, 'secret.txt'), 'the answer is 42');
+    fake.responder = (r) => (r.messages.at(-1)!.content.startsWith('[report]') ? { content: '{"conclusion":"The answer is 42","evidence":["secret.txt:1 says so"],"files":["secret.txt"]}' } : undefined);
     fake.script = [
       call('task', { task: 'find the answer', agent: 'explore' }),
+      call('write_file', { path: 'x.txt', content: 'no' }),
       call('read_file', { path: 'secret.txt' }),
       { content: 'The answer is 42 (secret.txt:1).' },
       { content: 'It is 42.' },
     ];
     const evs = await collect(s.run('what is the answer?', { signal: sig(), approve: yes }));
-    expect(fake.requests[1].messages[0].content).toMatch(/code exploration agent/);
-    expect(fake.requests[1].messages.length).toBe(2); // system + task only: no parent history
+    const child = fake.requests[1];
+    // Same system prompt and tools as the parent: the server's cached prefix is reused.
+    expect(child.messages[0]).toEqual(fake.requests[0].messages[0]);
+    expect(child.tools).toEqual(fake.requests[0].tools);
+    expect(child.messages.length).toBe(2); // system + brief/task only: no parent history
+    expect(child.messages[1].content).toMatch(/^\[subagent: explore\][\s\S]*code exploration agent[\s\S]*Tools you may use here: read_file[\s\S]*Task: find the answer$/);
+    // A write tool exists in the shared list but is refused for this agent.
+    expect(fake.requests[2].messages.at(-1)!.content).toMatch(/write_file isn't available to this agent/);
+    expect(() => readFileSync(join(s.cwd, 'x.txt'))).toThrow();
     const end = evs.find((e) => e.type === 'tool_end' && e.name === 'task') as { result: { output: string } };
-    expect(end.result.output).toMatch(/explore agent report[\s\S]*42/);
+    expect(end.result.output).toBe('[explore agent report]\nConclusion: The answer is 42\nEvidence:\n- secret.txt:1 says so\nFiles: secret.txt');
     expect(evs.some((e) => e.type === 'tool_progress')).toBe(true);
-    // The parent never saw the child's read_file call.
+    // The parent never saw the child's calls.
     expect(s.messages.some((m) => m.tool_name === 'read_file')).toBe(false);
+  });
+
+  it('falls back to the last answer when the report is not JSON', async () => {
+    const s = await session('code');
+    fake.responder = (r) => (r.messages.at(-1)!.content.startsWith('[report]') ? { content: 'sorry' } : undefined);
+    fake.script = [call('task', { task: 'look', agent: 'explore' }), { content: 'Found it in a.ts:3.' }, { content: 'ok' }];
+    const evs = await collect(s.run('go', { signal: sig(), approve: yes }));
+    const end = evs.find((e) => e.type === 'tool_end' && e.name === 'task') as { result: { output: string } };
+    expect(end.result.output).toBe('[explore agent report]\nFound it in a.ts:3.');
   });
 });
 

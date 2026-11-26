@@ -360,3 +360,35 @@ export async function benchHeader(config: Config, model: string, label: string, 
     settings,
   };
 }
+
+export interface ResumeProbe {
+  fixture: string;
+  parentPrompt: number;
+  child: { promptTokens: number; cachedTokens: number; prefillMs: number };
+  resume: { promptTokens: number; cachedTokens: number; evaluatedTokens: number; prefillMs: number };
+}
+
+/**
+ * What a subagent costs the parent: replay a recorded session up to its last request (the parent's warm cache),
+ * send one child request that shares only the system prompt and tools, then the parent's next request. With one
+ * server slot the child evicts the parent's history and the resume re-processes it; with two it stays warm.
+ */
+export async function resumeProbe(host: string, f: Fixture, o: ReplayOptions): Promise<ResumeProbe> {
+  const once = async (messages: Message[]) => {
+    let m: RequestMetrics | undefined;
+    for await (const ev of chatStream(host, { model: o.model, messages, tools: f.tools.length ? f.tools : undefined, think: false, numCtx: o.numCtx, keepAlive: o.keepAlive, temperature: 0, maxTokens: 1, replayThinking: o.replayThinking, signal: o.signal }))
+      if (ev.type === 'done') m = ev.stats.metrics;
+    return m!;
+  };
+  const system: Message = { role: 'system', content: f.system };
+  const parent = [system, ...f.messages];
+  const warm = await once(parent);
+  const child = await once([system, { role: 'user', content: '[subagent: explore] Find where the main entry point is defined.\n\nTask: report the file and line.' }]);
+  const resume = await once([...parent, { role: 'user', content: 'Thanks — now continue.' }]);
+  return {
+    fixture: f.id,
+    parentPrompt: warm.promptTokens,
+    child: { promptTokens: child.promptTokens, cachedTokens: child.cachedTokens, prefillMs: Math.round(child.prefillMs) },
+    resume: { promptTokens: resume.promptTokens, cachedTokens: resume.cachedTokens, evaluatedTokens: resume.evaluatedTokens, prefillMs: Math.round(resume.prefillMs) },
+  };
+}

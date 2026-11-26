@@ -175,6 +175,18 @@ export class Session {
   private prefix?: FrozenPrefix;
   private prefixDate = '';
 
+  /** A subagent may only run these (by name); everything else is refused. Undefined = no restriction. */
+  allowedTools?: Set<string>;
+  /** A subagent's role and rules, sent ahead of its task in the first user message. */
+  brief?: string;
+
+  /** Start from another session's frozen prefix (a subagent sharing its parent's cached system prompt and tools). */
+  inheritPrefix(from: Session) {
+    this.prefix = from.frozenPrefix;
+    this.surface = from.surface;
+    this.prefixDate = from.prefixDate;
+  }
+
   /** Tools the model can reach: the declared core set (incl. tool_search/call_tool) and the long tail. */
   private surface?: { core: ToolDef[]; extras: ToolDef[] };
 
@@ -516,14 +528,18 @@ export class Session {
     let calls = 0;
     let errors = 0;
     progress(`${name} agent starting…`);
-    for await (const ev of child.run(task, { signal, approve: (r) => approve({ ...r, agent: name }) })) {
+    const input = child.brief ? `${child.brief}\n\nTask: ${task}` : task;
+    for await (const ev of child.run(input, { signal, approve: (r) => approve({ ...r, agent: name }) })) {
       if (ev.type === 'tool_start') progress(`${name} · ${ev.name} ${ev.label}`.slice(0, 160));
       if (ev.type === 'tool_end') {
         calls++;
         if (ev.result.isError) errors++;
       }
     }
-    const report = [...child.messages].reverse().find((m) => m.role === 'assistant' && m.content.trim() && !m.content.includes('[Interrupted'))?.content.trim();
+    const last = [...child.messages].reverse().find((m) => m.role === 'assistant' && m.content.trim() && !m.content.includes('[Interrupted'))?.content.trim();
+    // Ask for the result in a fixed shape (a continuation of the child's conversation: its prefix is cached).
+    const structured = last && !signal.aborted ? await child.report(signal).catch(() => undefined) : undefined;
+    const report = structured ? renderReport(structured) : last;
     const secs = Math.round((Date.now() - started) / 1000);
     return {
       output: report ? `[${name} agent report]\n${truncate(report, 6000)}` : `The ${name} agent finished without a report (${calls} tool calls). Try a more specific task, or do it yourself.`,
@@ -531,6 +547,41 @@ export class Session {
       summary: `${calls} tool call${calls === 1 ? '' : 's'}${errors ? ` (${errors} failed)` : ''} · ${secs}s`,
       display: report ? report.split('\n').slice(0, 6).join('\n') : undefined,
     };
+  }
+
+  /** A subagent's result as {conclusion, evidence, files}, requested as one more (cached) turn of its conversation. */
+  async report(signal?: AbortSignal): Promise<AgentReport | undefined> {
+    const reasoning = reasoningReplay(this.config, this.model);
+    const req = buildRequest({ prefix: this.frozenPrefix, history: this.messages, reasoning });
+    req.messages.push({
+      role: 'user',
+      content: '[report] Give your result to the main agent as JSON: conclusion (the direct answer or outcome), evidence (short facts that support it, with path:line where you can), files (paths that matter). Only what you found; no process.',
+    });
+    const prev = this.nextStep;
+    this.nextStep = 'report';
+    let raw = '';
+    try {
+      for await (const ev of chatStream(this.config.host, {
+        model: this.model,
+        messages: req.messages,
+        tools: req.tools,
+        think: false,
+        format: REPORT_SCHEMA,
+        temperature: 0.2,
+        maxTokens: 1500,
+        numCtx: requestCtx(this.config, this.model),
+        keepAlive: keepAlive(this.config, this.model),
+        replayThinking: reasoning === 'preserve',
+        signal,
+      })) {
+        if (ev.type !== 'done') continue;
+        raw = ev.message.content;
+        this.recordRequest(req.messages, req.tools ?? [], ev.stats, { role: 'assistant', content: '' }, new Map(), -1, false);
+      }
+    } finally {
+      this.nextStep = prev;
+    }
+    return parseReport(raw);
   }
 
   /** Show a plan for approval; on yes, leave plan mode (and maybe enter auto) with the plan's steps. */
@@ -836,6 +887,12 @@ export class Session {
           }
           const args = parsed.args;
           const label = tool.label?.(args as never) ?? '';
+          if (this.allowedTools && !this.allowedTools.has(name)) {
+            pushResult(`${name} isn't available to this agent. Use: ${[...this.allowedTools].join(', ')}.`);
+            yield { type: 'tool_end', id, name, label, ms: 0, result: { output: 'not available to this agent', isError: true, summary: 'not available here' } };
+            stepFailed = true;
+            continue;
+          }
 
           const sig = `${name}:${JSON.stringify(args)}`;
           recentCalls.push(sig);
@@ -1092,4 +1149,35 @@ const SUMMARY_RE = /^<conversation_summary>[\s\S]*?<\/conversation_summary>\n\n/
 /** A summary of earlier turns, carried at the start of the first kept user message. */
 function withSummary(summary: string, content: string): string {
   return `<conversation_summary>\n${summary}\n</conversation_summary>\n\n${content}`;
+}
+
+export interface AgentReport {
+  conclusion: string;
+  evidence: string[];
+  files: string[];
+}
+
+const REPORT_SCHEMA = {
+  type: 'object',
+  properties: { conclusion: { type: 'string' }, evidence: { type: 'array', items: { type: 'string' } }, files: { type: 'array', items: { type: 'string' } } },
+  required: ['conclusion', 'evidence', 'files'],
+};
+
+export function parseReport(raw: string): AgentReport | undefined {
+  const t = raw.trim();
+  const a = t.indexOf('{');
+  const b = t.lastIndexOf('}');
+  if (a < 0 || b <= a) return undefined;
+  try {
+    const j = JSON.parse(t.slice(a, b + 1)) as Record<string, unknown>;
+    const list = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && !!x.trim()).slice(0, 20) : []);
+    const conclusion = typeof j.conclusion === 'string' ? j.conclusion.trim() : '';
+    return conclusion ? { conclusion, evidence: list(j.evidence), files: list(j.files) } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function renderReport(r: AgentReport): string {
+  return [`Conclusion: ${r.conclusion}`, r.evidence.length ? `Evidence:\n${r.evidence.map((e) => `- ${e}`).join('\n')}` : '', r.files.length ? `Files: ${r.files.join(', ')}` : ''].filter(Boolean).join('\n');
 }

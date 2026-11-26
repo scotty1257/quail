@@ -17,6 +17,7 @@ export const BENCH_HELP = `quail bench — measure what actually costs time in a
                                                     cache reuse and prefill, comparable across runs
   quail bench live [--tasks a,b] [--record dir]     run the live coding tasks at temperature 0
   quail bench record [--tasks a,b]                  run the live tasks and save them as fixtures (bench/fixtures)
+  quail bench resume                                what a subagent costs the parent (slot eviction)
   quail bench export <session-id>…                  turn your own sessions into private fixtures
   quail bench verify [--fixtures dir]               prefix verification: each request must extend the last
                                                     (rendered + tokenized on llama-server; by prefill on Ollama)
@@ -155,6 +156,23 @@ export async function benchCommand(config: Config, positionals: string[], a: Ben
       }
       console.log(bad ? chalk.hex(theme.err)(`\n  ${bad} request(s) re-processed part of the old prefix\n`) : chalk.hex(theme.ok)('\n  every request only evaluated its new tokens\n'));
       if (bad) process.exitCode = 1;
+      return;
+    }
+
+    case 'resume': {
+      const fx = fixtures(a.fixtures).sort((x, y) => JSON.stringify(y.messages).length - JSON.stringify(x.messages).length).slice(0, 3);
+      if (!fx.length) fail('no fixtures');
+      const { resumeProbe } = await import('./run');
+      say(dim(`subagent resume cost · ${model} · the ${fx.length} longest fixtures`));
+      const rows = [];
+      for (const f of fx) {
+        const r = await resumeProbe(config.host, f, replay);
+        rows.push(r);
+        say(
+          `${f.id.padEnd(26)} parent ${String(r.parentPrompt).padStart(6)} tok · child reused ${String(r.child.cachedTokens).padStart(6)}/${r.child.promptTokens} (${r.child.prefillMs} ms) · resume re-processed ${String(r.resume.evaluatedTokens).padStart(6)} tok (${r.resume.prefillMs} ms)`,
+        );
+      }
+      if (a.out) writeFileSync(resolve(a.out), JSON.stringify({ ...(await benchHeader(config, model, a.label ?? 'resume', settings)), resume: rows }, null, 1) + '\n');
       return;
     }
 
