@@ -19,6 +19,15 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - `/say` reads answers aloud with macOS `say` (`[voice]`).
 - MCP client: stdio servers from `[mcp.servers]`, their tools as `<server>_<tool>` in the long tail, `/mcp`.
 - `quail eval --suggest`: a model per mode from eval history.
+- quail starts `ollama serve` when the local server isn't running (`startOllama`), and offers to pull a missing model with a progress bar.
+- Large pastes collapse to a `[pasted #N · L lines]` chip; the full text is sent.
+- `ctrl+o` shows the last tool's whole output.
+- `/rename`, and `quail sessions [list | search | rm | prune]`.
+- Fullscreen: `shift+PgUp`/`ctrl+Home` and `shift+PgDn`/`ctrl+End` jump to the top and bottom.
+- `quail models`, `/model` and `quail doctor` flag models too big for this machine's RAM.
+- MCP servers over streamable HTTP (`url`, `headers` with `$ENV` references).
+- "Reading 3.9k tokens of prompt" while a large uncached prompt is prefilled.
+- `ui.notifyStyle = "system"`: a macOS notification with the answer when a long turn ends.
 - Backend adapter layer (`src/llm/backend.ts`): one `Backend` interface with capability flags (`cachedTokenCount`, `tokenize`, `renderPrompt`, `thinkingBudget`, `thinkingLevels`, `templateKwargs`, `hostPromptCache`, `unifiedKv`) and per-request `RequestMetrics` (prompt, cached and evaluated tokens, prefill/decode time, load time and reloads, reasoning and draft tokens, time to first token).
 - `OllamaBackend` reads `prompt_eval_cached_count` (Ollama 0.40+) for exact cache reuse, and falls back to a timing-based estimate calibrated per model on older builds.
 - `LlamaServerBackend` for llama.cpp's server (`kind = "llama-server"` on a provider): exact `timings.cache_n`, `/tokenize`, `/apply-template`, `/props`, `chat_template_kwargs`, and `reasoning_content` replay.
@@ -64,3 +73,4 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - A config parse error no longer prints API keys from the offending line, and explains shell-style lines (`KEY=value`); `quail doctor` still runs on a broken config.
 - Resumed chat sessions no longer show the per-turn `<context>` block in the transcript.
 - The `!cmd` spinner timed from the previous turn instead of the command.
+- Sessions were titled from the raw first message (`<context> Current time: …`); they now use what you typed, and old titles are repaired.
