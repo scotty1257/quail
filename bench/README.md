@@ -5,7 +5,8 @@ step resends the whole conversation, so the share of prompt tokens served from t
 wall-clock time far more than decode speed does. Changes are judged by **wall-clock time per task with no drop in
 task success**.
 
-- `fixtures/` — ten recorded sessions (the live tasks, run on `ornith-1.5:9b`). Forced replay sends them verbatim,
+- `fixtures/` — ten recorded single-turn sessions, plus three two-turn sessions made by chaining two of them (`multi-*`: they
+  exercise the seam at a new user turn, where some templates re-render earlier reasoning) (the live tasks, run on `ornith-1.5:9b`). Forced replay sends them verbatim,
   one generated token per request, so prefill and cache numbers compare exactly across runs, settings and backends.
   Your own sessions can be exported privately with `quail bench export <id>` (they go to
   `~/.local/share/quail/bench/fixtures`, never here).

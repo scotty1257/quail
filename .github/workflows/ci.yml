@@ -39,7 +39,8 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/cfg/quail"
           printf '[models]\ncode = "llama/qwen3"\n[providers.llama]\nkind = "llama-server"\nbaseUrl = "http://127.0.0.1:8089/v1"\n' > "$RUNNER_TEMP/cfg/quail/config.toml"
+          # drop (the default) must hold on every template. preserve is not checked here: Qwen3's template drops
+          # earlier reasoning at each new user turn, so replaying it breaks the prefix there (see docs/performance.md).
           XDG_CONFIG_HOME="$RUNNER_TEMP/cfg" node dist/quail.js bench verify --reasoning drop
-          XDG_CONFIG_HOME="$RUNNER_TEMP/cfg" node dist/quail.js bench verify --reasoning preserve
       - if: failure()
         run: tail -50 llama.log
