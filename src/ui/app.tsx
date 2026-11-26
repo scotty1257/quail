@@ -48,6 +48,7 @@ import { TextInput } from './input';
 import { renderDiff } from './diffview';
 import { appendHistory, loadHistory } from './history';
 import { wheel, withoutMouse } from './mouse';
+import { selectRows } from './viewport';
 import { renderMarkdown, splitStable } from './markdown';
 import { riskColor, SPINNER, theme, toolVerb, VERBS } from './theme';
 
@@ -1404,33 +1405,13 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
     // Only the transcript rows that can be visible: the view's height plus how far we are scrolled up (the live
     // part below them covers part of that, so this is never short). Walk back from the newest item.
     const need = scroll + Math.max(dims.current.view, rows || 24) + 1;
-    // Newest first: cached items become rows of text, not-yet-converted ones stay components (always mounted).
-    const parts: ReactNode[] = [];
-    let run: string[] = [];
-    let mountedText = 0;
-    let total = 0;
-    let filled = false;
-    const flush = () => {
-      if (run.length) parts.unshift(<Text key={`rows-${parts.length}`}>{run.join('\n')}</Text>);
-      run = [];
-    };
-    for (let k = items.length - 1; k >= 0; k--) {
-      const r = rowCache.current.get(rowKey(items[k]));
-      if (!r) {
-        flush();
-        parts.unshift(renderItem(items[k]));
-        continue;
-      }
-      total += r.length;
-      if (filled) continue;
-      const take = Math.min(r.length, need - mountedText);
-      run.unshift(...r.slice(r.length - take));
-      mountedText += take;
-      if (mountedText >= need) filled = true;
-    }
-    flush();
-    transcriptRows.current = total;
-    mountedRows.current = mountedText;
+    const sel = selectRows(
+      items.map((it) => ({ item: it, rows: rowCache.current.get(rowKey(it)) })),
+      need,
+    );
+    const parts: ReactNode[] = sel.parts.map((p, i) => (p.kind === 'rows' ? <Text key={`rows-${i}`}>{p.text}</Text> : renderItem(p.item)));
+    transcriptRows.current = sel.total;
+    mountedRows.current = sel.mounted;
     return (
       <Box flexDirection="column" height={rows} width={columns}>
         <Box ref={viewportRef} flexDirection="column" flexGrow={1} flexShrink={1} overflow="hidden" justifyContent="flex-end">
