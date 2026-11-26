@@ -10,7 +10,7 @@ import { listProviders, remoteModel } from './llm/providers';
 import type { AgentEvent, Session } from './agent/session';
 import { createWorktree, finishWorktree, type Worktree } from './worktree';
 import { killAllJobs } from './tools/shell';
-import { runEval, saveResults, summarize } from './eval';
+import { loadEvalHistory, runEval, saveResults, suggestionReport, suggestModels, summarize } from './eval';
 import { backfillEmbeddings } from './memory';
 import { shellInit, suggestCommand } from './shellcmd';
 import { briefingPrompt } from './today';
@@ -31,6 +31,7 @@ ${chalk.bold('Usage')}
   quail today                    morning briefing: calendar, reminders, todos, weather
   quail cmd <what you want>      suggest a shell command (see: quail shell-init)
   quail eval [--models a,b]      benchmark models on quail's own tasks (--suite code,assistant,ask)
+  quail eval --suggest           recommend a model per mode from past eval runs
   quail stats [--days 7]         cache reuse, prefill, reloads and tool-call failures per model
   quail profile [pin|check|use…]  pin model build, template and server settings (quail profile help)
   quail bench [run|forced|live…]  measure cache reuse, prefill and success (quail bench help)
@@ -130,6 +131,7 @@ async function main() {
       print: { type: 'string', short: 'p' },
       models: { type: 'string' },
       suite: { type: 'string' },
+      suggest: { type: 'boolean' },
       raw: { type: 'boolean' },
       out: { type: 'string' },
       label: { type: 'string' },
@@ -188,7 +190,7 @@ async function main() {
     case 'shell-init':
       return console.log(shellInit(positionals[1] ?? (process.env.SHELL?.endsWith('bash') ? 'bash' : 'zsh')));
     case 'eval':
-      return evalCommand(config, values.models, values.suite);
+      return evalCommand(config, values.models, values.suite, !!values.suggest);
     case 'setup':
       return setupCommand(config, positionals[1]);
     case 'bench': {
@@ -501,7 +503,15 @@ async function cmdCommand(config: Config, request: string, raw: boolean, cwd: st
   }
 }
 
-async function evalCommand(config: Config, modelsArg?: string, suiteArg?: string) {
+async function evalCommand(config: Config, modelsArg?: string, suiteArg?: string, suggestOnly = false) {
+  const suggest = () => {
+    const history = loadEvalHistory();
+    if (!history.length) return console.log(chalk.hex(theme.faint)('\n  No eval results yet — run quail eval first.\n'));
+    const runs = new Set(history.map((r) => r.at)).size;
+    console.log(`\n${chalk.hex(theme.accent).bold('  Suggested models')} ${chalk.hex(theme.faint)(`(from ${runs} eval run${runs === 1 ? '' : 's'})`)}\n`);
+    console.log(suggestionReport(suggestModels(history, { code: config.models.code, chat: config.models.chat, ask: config.models.ask })) + '\n');
+  };
+  if (suggestOnly) return suggest();
   let installed;
   try {
     installed = (await listModels(config.host)).map((m) => m.name);
@@ -522,7 +532,8 @@ async function evalCommand(config: Config, modelsArg?: string, suiteArg?: string
   console.log(chalk.hex(theme.faint)(`\n  ${models.length} model(s) · suites: ${suites?.join(', ') ?? 'all'} · tasks run one at a time`));
   const results = await runEval(config, models, suites, (s) => console.log(s));
   console.log('\n' + summarize(results));
-  console.log(chalk.hex(theme.faint)(`\n  saved ${saveResults(results)}\n`));
+  console.log(chalk.hex(theme.faint)(`\n  saved ${saveResults(results)}`));
+  suggest();
 }
 
 async function setupCommand(config: Config, what?: string) {

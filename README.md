@@ -248,7 +248,7 @@ terminal, and says what to do about anything that's wrong.
 - **assistant:** save a memory, add a todo, read todos back. quail checks the database.
 - **ask:** arithmetic, time math, unit conversion, code, strict JSON.
 
-It prints a pass/time table per model. Your real memories and todos are never touched.
+It prints a pass/time table per model. Your real memories and todos are never touched. Afterwards — or any time with `quail eval --suggest` — quail compares every saved run and suggests a model for code, chat and ask when one clearly beats the current choice (higher pass rate, or the same with much less time), with the lines to put in your config.
 
 ```sh
 quail eval --models qwen3.5:4b,nemotron-3.5-bolt:e4b --suite code,assistant

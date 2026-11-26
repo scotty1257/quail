@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import chalk from 'chalk';
@@ -228,4 +228,88 @@ export function saveResults(results: TaskResult[]): string {
   const file = join(dir, `${new Date().toISOString().replace(/[:.]/g, '-')}.json`);
   writeFileSync(file, JSON.stringify(results, null, 2));
   return file;
+}
+
+/** Every saved eval run, oldest first (each result tagged with when its run was saved). */
+export function loadEvalHistory(dir = join(DATA_DIR, 'evals')): (TaskResult & { at: string })[] {
+  let files: string[];
+  try {
+    files = readdirSync(dir).filter((f) => f.endsWith('.json')).sort();
+  } catch {
+    return [];
+  }
+  return files.flatMap((f) => {
+    try {
+      const rs = JSON.parse(readFileSync(join(dir, f), 'utf8')) as TaskResult[];
+      return Array.isArray(rs) ? rs.map((r) => ({ ...r, at: f.replace(/\.json$/, '') })) : [];
+    } catch {
+      return [];
+    }
+  });
+}
+
+/** Which eval suite speaks for which model role. */
+const ROLE_SUITE: Record<'code' | 'chat' | 'ask', string> = { code: 'code', chat: 'assistant', ask: 'ask' };
+
+export interface Suggestion {
+  role: 'code' | 'chat' | 'ask';
+  current: string;
+  /** Per model: pass rate and average seconds on the role's suite (latest result per task). */
+  scores: { model: string; pass: number; tasks: number; seconds: number }[];
+  /** A better model than the current one, if the evidence says so. */
+  pick?: string;
+  reason: string;
+}
+
+/**
+ * Recommend a model per role from eval history: the latest result per (model, task) counts; a model needs a full
+ * suite to be considered; the best pass rate wins, then the faster one. Only a clear improvement is suggested.
+ */
+export function suggestModels(history: TaskResult[], current: Record<'code' | 'chat' | 'ask', string>): Suggestion[] {
+  const latest = new Map<string, TaskResult>();
+  for (const r of history) latest.set(`${r.model}\u0000${r.task}`, r); // later runs overwrite earlier ones
+  const results = [...latest.values()];
+  return (Object.keys(ROLE_SUITE) as (keyof typeof ROLE_SUITE)[]).map((role) => {
+    const suite = ROLE_SUITE[role];
+    const inSuite = results.filter((r) => r.suite === suite);
+    const size = new Set(inSuite.map((r) => r.task)).size;
+    const models = [...new Set(inSuite.map((r) => r.model))];
+    const scores = models
+      .map((model) => {
+        const rs = inSuite.filter((r) => r.model === model);
+        return { model, pass: rs.filter((r) => r.pass).length / rs.length, tasks: rs.length, seconds: rs.reduce((a, r) => a + r.seconds, 0) / rs.length };
+      })
+      .sort((a, b) => b.pass - a.pass || a.seconds - b.seconds);
+    const complete = scores.filter((s) => s.tasks >= size);
+    const best = complete[0];
+    const mine = scores.find((s) => s.model === current[role]);
+    let pick: string | undefined;
+    let reason: string;
+    if (!best) reason = `no ${suite} results yet — run quail eval --suite ${suite}`;
+    else if (best.model === current[role]) reason = 'already the best tested model';
+    else if (!mine) {
+      pick = best.model;
+      reason = `${current[role]} hasn't been tested on ${suite}; ${best.model} passed ${Math.round(best.pass * 100)}%`;
+    } else if (best.pass > mine.pass || (best.pass === mine.pass && best.seconds < mine.seconds * 0.7)) {
+      pick = best.model;
+      reason =
+        best.pass > mine.pass
+          ? `passes ${Math.round(best.pass * 100)}% vs ${Math.round(mine.pass * 100)}%`
+          : `same pass rate, ${(mine.seconds / best.seconds).toFixed(1)}× faster`;
+    } else reason = 'nothing tested clearly beats it';
+    return { role, current: current[role], scores, pick, reason };
+  });
+}
+
+export function suggestionReport(sug: Suggestion[]): string {
+  const hex = (h: string) => chalk.hex(h);
+  const lines: string[] = [];
+  for (const s of sug) {
+    lines.push(`  ${hex(theme.cream).bold(s.role.padEnd(5))} ${s.pick ? `${s.current} → ${hex(theme.ok).bold(s.pick)}` : s.current}  ${hex(theme.faint)(`(${s.reason})`)}`);
+    for (const x of s.scores.slice(0, 4))
+      lines.push(hex(theme.faint)(`        ${x.model === s.current ? '•' : ' '} ${x.model.padEnd(40)} ${`${Math.round(x.pass * 100)}%`.padStart(4)}  ${x.seconds.toFixed(1)}s  (${x.tasks} tasks)`));
+  }
+  const picks = sug.filter((s) => s.pick);
+  if (picks.length) lines.push('', hex(theme.muted)('  To switch, put this in your config:'), '', '  [models]', ...picks.map((s) => `  ${s.role} = "${s.pick}"`));
+  return lines.join('\n');
 }
