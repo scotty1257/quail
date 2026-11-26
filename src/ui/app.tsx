@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Message } from 'ollama';
 import type { ApprovalAnswer, ApprovalRequest, Session } from '../agent/session';
-import { expandMentions, extractImages, shellContext, stripContext, toMarkdown } from '../attachments';
+import { expandMentions, extractImages, pasteClipboardImage, shellContext, stripContext, toMarkdown } from '../attachments';
 import { loadAgents } from '../agents';
 import { planProgress, renderPlan } from '../tools/plan';
 import { killJob, listJobs, runningJobs } from '../tools/shell';
@@ -559,7 +559,7 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
             '**Shortcuts**',
             '- `enter` send · `shift+enter`, `alt+enter`, `ctrl+j` or `\\` + `enter` newline',
             '- `esc` interrupt · `esc esc` clear the input · `ctrl+l` redraw · `ctrl+c` twice to quit · `shift+tab` cycle ask first → auto → plan mode',
-            '- `↑`/`↓` history · `ctrl+r` search history · `tab` complete a command or `@path` · drag an image in to attach it',
+            '- `↑`/`↓` history · `ctrl+r` search history · `tab` complete a command or `@path` · drag an image in or `ctrl+v` to paste one',
             '- `@path` attaches a file or folder · `!cmd` runs a shell command and adds its output to the conversation',
           ].join('\n'),
         );
@@ -1237,6 +1237,7 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
             complete={completer}
             onSuggesting={setSuggesting}
             escClears={!busy}
+            pasteImage={pasteClipboardImage}
             shellPrefix
             placeholder={
               busy
@@ -1351,6 +1352,7 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
             complete={completer}
             onSuggesting={setSuggesting}
             escClears={!busy}
+            pasteImage={pasteClipboardImage}
             shellPrefix
             placeholder={
               busy

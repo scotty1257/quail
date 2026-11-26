@@ -15,6 +15,8 @@ export interface InputProps {
   complete?: (value: string, cursor: number) => Completion | undefined;
   /** Called when the suggestion list appears or disappears. */
   onSuggesting?: (on: boolean) => void;
+  /** ctrl+v: return the path of a clipboard image saved to disk, if there is one (it is typed in). */
+  pasteImage?: () => string | undefined;
   /** Pressing esc twice clears what's typed (off while esc means "interrupt"). */
   escClears?: boolean;
   /** Treat a leading "!" as a shell command (changes the prompt). */
@@ -52,6 +54,7 @@ export function TextInput({
   onSuggesting,
   shellPrefix,
   escClears,
+  pasteImage,
   onChange,
   prompt = '›',
   borderColor,
@@ -63,6 +66,12 @@ export function TextInput({
   const histIdx = useRef<number>(-1);
   // First esc arms clearing; a second within 800 ms clears (and ↑ brings it back).
   const [escArmed, setEscArmed] = useState(false);
+  const [noImage, setNoImage] = useState(false);
+  useEffect(() => {
+    if (!noImage) return;
+    const t = setTimeout(() => setNoImage(false), 2500);
+    return () => clearTimeout(t);
+  }, [noImage]);
   const escTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(escTimer.current), []);
   // ctrl+r: searching history. `skip` steps to older matches; `before` is restored on esc.
@@ -204,6 +213,12 @@ export function TextInput({
             return deleteWordLeft();
           case 'j':
             return insert('\n');
+          case 'v': {
+            const path = pasteImage?.();
+            if (path) insert(`${s && !/\s$/.test(s.slice(0, c)) ? ' ' : ''}${path} `);
+            else setNoImage(true);
+            return;
+          }
           case 'b':
             return setCursorTo(c - 1);
           case 'f':
@@ -295,6 +310,11 @@ export function TextInput({
           </Box>
         ))}
       </Box>
+      {noImage ? (
+        <Box paddingLeft={2}>
+          <Text color={theme.faint}>no image on the clipboard (copy one, or drag a file in)</Text>
+        </Box>
+      ) : null}
       {escArmed && value ? (
         <Box paddingLeft={2}>
           <Text color={theme.faint}>esc again to clear</Text>

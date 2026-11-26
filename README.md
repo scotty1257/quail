@@ -50,7 +50,7 @@ Requires Node 22.13+ and a running Ollama.
 - `@path` attaches a file, or a folder's listing, to your message. Tab completes paths using fuzzy matching.
 - `!cmd` runs a shell command yourself and adds its output to the conversation, so you can say "fix that" next.
 
-To attach an image, drag it into the terminal or paste its path. This needs a model with vision, such as qwen3.5 or nemotron.
+To attach an image, drag it into the terminal, paste its path, or copy the image itself and press `ctrl+v` (macOS). This needs a model with vision, such as qwen3.5 or nemotron.
 
 **Keys:**
 - `enter` sends.

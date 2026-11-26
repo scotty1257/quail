@@ -122,7 +122,7 @@ test/core.test.ts
 - [x] `/context`: where the context goes — system prompt, tool schemas, history, pinned facts.
 - [x] `quail doctor` / `/doctor`: Ollama reachable, models pulled, config valid, git, sandbox, terminal.
 - [x] Config validation: unknown keys and wrong types are reported at startup with their path.
-- [ ] Paste an image from the clipboard (`ctrl+v`, macOS).
+- [x] Paste an image from the clipboard (`ctrl+v`, macOS).
 - [ ] `/say`: read replies aloud with `say` (voice output).
 - [ ] MCP client: stdio servers from `[mcp.servers]`, their tools as long-tail tools, `/mcp` to list them.
 - [ ] Model routing from `quail eval` history: `quail eval --suggest` recommends a model per mode.
