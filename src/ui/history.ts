@@ -30,7 +30,11 @@ export function loadHistory(path = HISTORY_PATH): string[] {
   return out.slice(-KEEP);
 }
 
+/** Longer entries (big pastes) stay in this session's history but aren't written to the shared file. */
+export const MAX_SAVED = 4000;
+
 export function appendHistory(entry: string, path = HISTORY_PATH) {
+  if (entry.length > MAX_SAVED) return;
   try {
     mkdirSync(dirname(path), { recursive: true });
     appendFileSync(path, JSON.stringify(entry) + '\n');

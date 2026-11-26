@@ -39,6 +39,8 @@ describe('input history file', () => {
     appendHistory('one', p);
     appendHistory('two\nlines', p);
     expect(loadHistory(p)).toEqual(['one', 'two\nlines']);
+    appendHistory('x'.repeat(5000), p); // a big paste
+    expect(loadHistory(p)).toHaveLength(2);
   });
 });
 
