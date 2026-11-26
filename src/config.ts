@@ -65,7 +65,8 @@ export interface Config {
   theme: { accent: string; accent2: string };
   /**
    * fullscreen: draw in the terminal's alternate screen with a scrollable transcript.
-   * mouse: in fullscreen, scroll the transcript with the mouse wheel (hold Option/Shift to select text).
+   * mouse: in fullscreen, also scroll the transcript with the mouse wheel (then hold Option/Shift to select text).
+   *   Off by default: the keyboard scrolls (option/shift+↑↓, PgUp/PgDn) and the mouse selects text as usual.
    * notify: show working/idle in the terminal title, and ring the bell when a turn of notifyAfter seconds or more ends.
    */
   ui: { fullscreen: boolean; mouse: boolean; notify: boolean; notifyAfter: number; notifyStyle: 'bell' | 'system' | 'both'; links: 'auto' | 'on' | 'off'; background: 'auto' | 'dark' | 'light' };
@@ -166,7 +167,7 @@ export const DEFAULTS: Config = {
   location: '',
   web: { provider: 'auto', searxngUrl: '' },
   theme: { accent: '#b794f6', accent2: '#e879f9' },
-  ui: { fullscreen: true, mouse: true, notify: true, notifyAfter: 20, notifyStyle: 'bell', links: 'auto', background: 'auto' },
+  ui: { fullscreen: true, mouse: false, notify: true, notifyAfter: 20, notifyStyle: 'bell', links: 'auto', background: 'auto' },
   voice: { speak: false, name: '', rate: 0 },
   mcp: { servers: {} },
   permissions: { allow: [], deny: [], ask: [] },
@@ -358,7 +359,7 @@ export const CONFIG_TEMPLATE = `# quail configuration — every key is optional;
 
 [ui]
 # fullscreen = true   # take over the whole terminal (alternate screen); false = inline, transcript in scrollback
-# mouse = true        # fullscreen: the wheel scrolls the transcript (hold Option/Shift to select text)
+# mouse = false       # fullscreen: the wheel scrolls the transcript too (then hold Option/Shift to select text)
 # notify = true       # working/idle in the terminal title; bell when a long turn ends
 # notifyAfter = 20    # seconds a turn must take before the bell rings
 # notifyStyle = "bell" # bell | system (macOS notification with the answer) | both

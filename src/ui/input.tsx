@@ -176,7 +176,7 @@ export function TextInput({
       const s = v.current;
       const c = cur.current;
       if (search) return;
-      if (key.shift && (key.upArrow || key.downArrow)) return; // transcript scrolling (fullscreen)
+      if ((key.shift || key.meta) && (key.upArrow || key.downArrow)) return; // transcript scrolling (fullscreen)
       if (key.ctrl && (key.home || key.end)) return; // top / bottom of the transcript
       if (key.ctrl && input === 'r') {
         if (history.length) setSearch({ query: '', skip: 0, before: s });

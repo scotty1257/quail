@@ -170,7 +170,7 @@ export async function runDoctor(config: Config, o: { tty?: { isTTY?: boolean; co
   const tty = o.tty ?? process.stdout;
   add(
     tty.isTTY
-      ? { name: 'Terminal', status: 'ok', detail: `${process.env.TERM_PROGRAM ?? process.env.TERM ?? 'unknown'} · ${tty.columns ?? '?'} columns${config.ui.fullscreen ? ` · fullscreen${config.ui.mouse ? ' + mouse wheel' : ''}` : ' · inline'}` }
+      ? { name: 'Terminal', status: 'ok', detail: `${process.env.TERM_PROGRAM ?? process.env.TERM ?? 'unknown'} · ${tty.columns ?? '?'} columns${config.ui.fullscreen ? ` · fullscreen${config.ui.mouse ? ' + mouse wheel' : ' (option+↑↓ scrolls)'}` : ' · inline'}` }
       : { name: 'Terminal', status: 'warn', detail: 'stdout is not a terminal — the interactive app needs one (scripts can use -p)' },
   );
   return out;

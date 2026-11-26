@@ -625,6 +625,7 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
             '**Shortcuts**',
             '- `enter` send · `shift+enter`, `alt+enter`, `ctrl+j` or `\\` + `enter` newline',
             '- `esc` interrupt · `esc esc` clear the input · `ctrl+o` last tool output in full · `ctrl+l` redraw · `ctrl+c` twice to quit · `shift+tab` cycle ask first → auto → plan mode',
+            '- fullscreen: `option+↑`/`↓` or `shift+↑`/`↓` scroll the transcript · `PgUp`/`PgDn` a page · `ctrl+Home`/`ctrl+End` top / bottom · `enter` back to the bottom',
             '- `↑`/`↓` history · `ctrl+r` search history · `ctrl+g` write in $EDITOR · `tab` complete a command or `@path` · drag an image in or `ctrl+v` to paste one',
             '- `@path` attaches a file or folder · `!cmd` runs a shell command and adds its output to the conversation',
           ].join('\n'),
@@ -1222,8 +1223,9 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
         if ((key.pageDown && key.shift) || (key.end && key.ctrl)) return setScroll(0);
         if (key.pageUp) return scrollBy(page);
         if (key.pageDown) return scrollBy(-page);
-        if (key.shift && key.upArrow) return scrollBy(3);
-        if (key.shift && key.downArrow) return scrollBy(-3);
+        // shift+↑/↓ or option+↑/↓: a few lines (Mac keyboards have no PgUp/PgDn without fn).
+        if ((key.shift || key.meta) && key.upArrow) return scrollBy(3);
+        if ((key.shift || key.meta) && key.downArrow) return scrollBy(-3);
         if (key.return && scroll > 0) setScroll(0);
       }
       if (key.escape && !busy) stopSpeaking();
@@ -1508,7 +1510,7 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
               <Text wrap="truncate-end">
                 <Text color={theme.accent}>{'↓ '}</Text>
                 <Text color={theme.muted}>{scroll} more line{scroll === 1 ? '' : 's'} below</Text>
-                <Text color={theme.faint}> · wheel / PgDn to scroll · shift+PgDn or enter: bottom</Text>
+                <Text color={theme.faint}> · option/shift+↓ or PgDn to scroll · enter: bottom</Text>
               </Text>
             </Box>
           ) : null}
