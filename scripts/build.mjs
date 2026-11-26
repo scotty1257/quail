@@ -1,9 +1,10 @@
 import { build } from 'esbuild';
-import { chmodSync } from 'node:fs';
+import { chmodSync, writeFileSync } from 'node:fs';
 
+// The app bundle. Dependencies stay external (node_modules).
 await build({
   entryPoints: ['src/cli.tsx'],
-  outfile: 'dist/quail.js',
+  outfile: 'dist/app.js',
   bundle: true,
   platform: 'node',
   format: 'esm',
@@ -11,7 +12,17 @@ await build({
   packages: 'external',
   jsx: 'automatic',
   sourcemap: 'linked',
-  banner: { js: '#!/usr/bin/env node' },
   logLevel: 'warning',
 });
+
+// The launcher. ESM evaluates a module's static imports before its own code, so NODE_ENV has to be set in a
+// separate module before the app (and with it React) is loaded: React's development build is several times
+// slower to render.
+writeFileSync(
+  'dist/quail.js',
+  `#!/usr/bin/env node
+process.env.NODE_ENV ??= 'production';
+await import('./app.js');
+`,
+);
 chmodSync('dist/quail.js', 0o755);

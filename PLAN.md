@@ -149,7 +149,7 @@ test/core.test.ts
 - [x] `↑` in an empty input while busy takes back the last queued follow-up to edit.
 - [x] `/copy <n>` copies the n-th code block of the last answer; `/copy list` shows them.
 - [x] `quail doctor` reports how much disk quail uses and how to reclaim it.
-- [ ] Faster startup: measure time to first frame and lazy-load what the first frame doesn't need.
+- [x] Faster startup: measure time to first frame and lazy-load what the first frame doesn't need.
 
 **Next:**
 - Voice input with whisper.cpp.

@@ -60,3 +60,14 @@ describe('codeBlocks', () => {
     ]);
   });
 });
+
+import { renderMarkdown } from '../src/ui/markdown';
+
+describe('code highlighting (loaded on first use)', () => {
+  it('still colours code blocks', () => {
+    process.env.FORCE_COLOR = '1'; // read when cli-highlight loads, which is now (first code block)
+    const out = renderMarkdown('```python\ndef f():\n    return 1\n```', 60);
+    expect(out.replace(/\x1b\[[0-9;]*m/g, '')).toContain('def f():');
+    expect(out).toMatch(/\x1b\[[0-9;]*m/);
+  });
+});

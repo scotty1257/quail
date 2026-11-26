@@ -1,9 +1,16 @@
 import chalk from 'chalk';
-import { highlight, supportsLanguage } from 'cli-highlight';
+import { createRequire } from 'node:module';
 import { marked, type Token, type Tokens } from 'marked';
 import stringWidth from 'string-width';
 import wrapAnsi from 'wrap-ansi';
 import { theme } from './theme';
+
+// cli-highlight registers every highlight.js language when it loads: only pay for that once a code block appears.
+type Highlighter = typeof import('cli-highlight');
+let highlighter: Highlighter | undefined;
+const hl = () => (highlighter ??= createRequire(import.meta.url)('cli-highlight') as Highlighter);
+const highlight: Highlighter['highlight'] = (code, opts) => hl().highlight(code, opts);
+const supportsLanguage: Highlighter['supportsLanguage'] = (lang) => hl().supportsLanguage(lang);
 
 const hex = (h: string) => chalk.hex(h);
 
