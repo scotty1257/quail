@@ -56,6 +56,8 @@ export interface ToolDef<S extends z.ZodObject = z.ZodObject> {
   /** Returns a reason when the call must be confirmed even in auto mode. */
   alwaysAsk?: (args: z.infer<S>, ctx: ToolContext) => string | undefined;
   run: (args: z.infer<S>, ctx: ToolContext) => Promise<ToolResult | string>;
+  /** "extra": not declared to the model up front; reachable through tool_search / call_tool (see tools/meta.ts). */
+  tier?: 'core' | 'extra';
 }
 
 export function defineTool<S extends z.ZodObject>(def: ToolDef<S>): ToolDef {

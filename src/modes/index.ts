@@ -28,6 +28,8 @@ import { groundTurn } from '../grounding';
 import { memoriesForPrompt } from '../memory';
 import type { Memory } from '../store/db';
 
+const extra = (t: ToolDef): ToolDef => ({ ...t, tier: 'extra' });
+
 function webTools(c: Config): ToolDef[] {
   return searchProvider(c) ? [webSearchTool, fetchUrlTool] : [fetchUrlTool];
 }
@@ -51,7 +53,8 @@ export function toolsFor(mode: Mode, c: Config): ToolDef[] {
         runCommandTool,
       ];
     case 'code':
-      return [readFileTool, listDirTool, grepTool, codeNavTool, editFileTool, writeFileTool, runCommandTool, jobsTool, planTool, exitPlanTool, ...webTools(c), calculateTool];
+      // The long tail is reached through tool_search / call_tool when tools.surface = "core".
+      return [readFileTool, listDirTool, grepTool, codeNavTool, editFileTool, writeFileTool, runCommandTool, planTool, exitPlanTool, ...[jobsTool, ...webTools(c), calculateTool].map(extra)];
   }
 }
 

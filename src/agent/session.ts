@@ -16,7 +16,8 @@ import { decide, loadSettings, runCheck, runHooks, saveRule, suggestRule, type R
 import { backendFor } from '../llm/client';
 import { fromMetrics, record, SessionPerf, setTelemetry, type StepType, type TelemetryRecord } from '../telemetry';
 import { estimateTokens, shortHash } from '../tokens';
-import { buildRequest, canonicalMessage, freezeTools, normalizeText, type FrozenPrefix } from './request';
+import { buildRequest, canonicalArguments, canonicalMessage, freezeTools, normalizeText, type FrozenPrefix } from './request';
+import { CALL_TOOL, toolSurface } from '../tools/meta';
 import { reasoningReplay, requestCtx, routeModel } from '../config';
 import { todayString } from '../tools/personal';
 
@@ -164,17 +165,39 @@ export class Session {
   private prefix?: FrozenPrefix;
   private prefixDate = '';
 
+  /** Tools the model can reach: the declared core set (incl. tool_search/call_tool) and the long tail. */
+  private surface?: { core: ToolDef[]; extras: ToolDef[] };
+
   get frozenPrefix(): FrozenPrefix {
     if (!this.prefix) {
-      this.prefix = { system: this.buildSystem(this), tools: freezeTools(this.tools.map(toOllamaTool)) };
+      const surface = toolSurface(this.tools, this.config.tools?.surface ?? 'core');
+      this.surface = surface;
+      let system = this.buildSystem(this);
+      if (surface.extras.length)
+        system += `\n\n## More tools\nThese run through call_tool (tool_search shows their parameters):\n${surface.extras.map((t) => `- ${t.name}: ${t.description.split(/(?<=\.)\s/)[0]}`).join('\n')}`;
+      this.prefix = { system, tools: freezeTools(surface.core.map(toOllamaTool)) };
       this.prefixDate = todayString();
     }
     return this.prefix;
   }
 
+  /** Every tool callable by name this session: the declared ones, the meta tools and the long tail. */
+  private callable(): Map<string, ToolDef> {
+    void this.frozenPrefix;
+    return new Map([...this.tools, ...(this.surface?.core ?? [])].map((t) => [t.name, t]));
+  }
+
+  /** Unwrap call_tool(name, arguments) into the call it stands for. */
+  private static unwrap(name: string, args: unknown): { name: string; args: unknown } {
+    if (name !== CALL_TOOL) return { name, args };
+    const a = canonicalArguments(args);
+    return { name: String(a.name ?? ''), args: a.arguments ?? {} };
+  }
+
   /** Rebuild the frozen prefix at the next request (new conversation, or tools changed before it started). */
   resetPrefix() {
     this.prefix = undefined;
+    this.surface = undefined;
   }
 
   get numCtx() {
@@ -215,6 +238,7 @@ export class Session {
     this.summary = '';
     this.lastPromptTokens = 0;
     this.prefix = undefined;
+    this.surface = undefined;
     this.id = randomUUID();
     this.title = null;
   }
@@ -286,8 +310,9 @@ export class Session {
     this.historyRewritten = false;
     let parseFailures = 0;
     for (const c of assistant.tool_calls ?? []) {
-      const t = byName.get(c.function.name);
-      if (!t || !parseArgs(t, c.function.arguments).ok) parseFailures++;
+      const u = Session.unwrap(c.function.name, c.function.arguments);
+      const t = byName.get(u.name);
+      if (!t || t.name === CALL_TOOL || !parseArgs(t, u.args).ok) parseFailures++;
     }
     const { backend } = backendFor(this.config.host, this.model);
     if (!this.templateHashes.has(this.model) && backend.templateHash) {
@@ -413,7 +438,7 @@ export class Session {
     input: string,
     opts: { signal: AbortSignal; approve: (r: ApprovalRequest) => Promise<ApprovalAnswer>; images?: string[] },
   ): AsyncGenerator<AgentEvent> {
-    const byName = new Map(this.tools.map((t) => [t.name, t]));
+    const byName = this.callable();
     const recentCalls: string[] = [];
     let verifyRounds = 0;
     let stopBlocks = 0;
@@ -507,6 +532,7 @@ export class Session {
           keepAlive: keepAlive(this.config, this.model),
           temperature: this.config.temperature[this.mode],
           replayThinking: reasoning === 'preserve',
+          extraToolNames: this.surface?.extras.map((t) => t.name),
           signal: opts.signal,
         })) {
           if (ev.type === 'done') {
@@ -606,18 +632,20 @@ export class Session {
         stepFailed = false;
         const ranTask = calls.some((c) => c.function.name === 'task');
         for (const call of calls) {
-          const name = call.function.name;
+          const unwrapped = Session.unwrap(call.function.name, call.function.arguments);
+          const name = unwrapped.name;
           const id = randomUUID();
-          const tool = byName.get(name);
-          const pushResult = (content: string) => this.messages.push({ role: 'tool', content: normalizeText(content), tool_name: name });
+          const tool = name === CALL_TOOL ? undefined : byName.get(name);
+          // The result answers the call as the model made it (call_tool stays call_tool in history).
+          const pushResult = (content: string) => this.messages.push({ role: 'tool', content: normalizeText(content), tool_name: call.function.name });
 
           if (!tool) {
-            pushResult(`Unknown tool "${name}". Available: ${[...byName.keys()].join(', ')}.`);
+            pushResult(`Unknown tool "${name}". Available: ${[...byName.keys()].filter((n) => n !== CALL_TOOL).join(', ')}.`);
             yield { type: 'tool_end', id, name, label: '', ms: 0, result: { output: 'unknown tool', isError: true, summary: 'unknown tool' } };
             yield* strike('called a tool that does not exist');
             continue;
           }
-          const parsed = parseArgs(tool, call.function.arguments);
+          const parsed = parseArgs(tool, unwrapped.args);
           if (!parsed.ok) {
             pushResult(parsed.error);
             yield { type: 'tool_end', id, name, label: '', ms: 0, result: { output: parsed.error, isError: true, summary: 'bad arguments' } };

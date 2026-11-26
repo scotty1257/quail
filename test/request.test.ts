@@ -137,3 +137,67 @@ describe('session prefix stability', () => {
     expect(fake.requests.at(-1)!.messages[0].content).toBe(sys);
   });
 });
+
+describe('tool surface', () => {
+  const fake = new FakeOllama();
+  beforeAll(async () => {
+    process.env.QUAIL_DATA_DIR ??= mkdtempSync(join(tmpdir(), 'quail-surf-'));
+    process.env.QUAIL_DB ??= join(process.env.QUAIL_DATA_DIR, 't.db');
+    await fake.start();
+  });
+  afterAll(() => fake.close());
+  beforeEach(() => fake.reset());
+
+  async function session(surface: 'core' | 'all' = 'core') {
+    const { createSession } = await import('../src/modes');
+    const cwd = mkdtempSync(join(tmpdir(), 'quail-surf-proj-'));
+    const config: Config = { ...structuredClone(DEFAULTS), host: fake.host, grounding: 'off', checkpoints: false, tools: { surface }, checks: { ...DEFAULTS.checks, auto: 'off', lspDiagnostics: false }, models: { ...DEFAULTS.models, code: 'small', fast: 'small' } };
+    return createSession({ config, mode: 'code', cwd, model: 'small' });
+  }
+  const go = async (s: Awaited<ReturnType<typeof session>>, text: string) => {
+    const evs: AgentEvent[] = [];
+    for await (const e of s.run(text, { signal: new AbortController().signal, approve: async () => 'yes' })) evs.push(e);
+    return evs;
+  };
+  const call = (name: string, args: Record<string, unknown>) => ({ tool_calls: [{ function: { name, arguments: args } }] });
+
+  it('declares the core set plus tool_search and call_tool, and lists the long tail in the system prompt', async () => {
+    const s = await session();
+    fake.script = [{ content: 'ok' }];
+    await go(s, 'hi');
+    const names = fake.requests[0].tools!.map((t) => t.function.name);
+    expect(names).toEqual(expect.arrayContaining(['read_file', 'edit_file', 'run_command', 'tool_search', 'call_tool']));
+    expect(names).not.toContain('calculate');
+    expect(names).not.toContain('jobs');
+    expect(fake.requests[0].messages[0].content).toMatch(/## More tools[\s\S]*- calculate:/);
+  });
+
+  it('tool_search returns schemas as a tool result; call_tool runs the real tool with validated arguments', async () => {
+    const s = await session();
+    fake.script = [call('tool_search', { query: 'arithmetic math' }), call('call_tool', { name: 'calculate', arguments: { expression: '6*7' } }), call('call_tool', { name: 'calculate', arguments: { nope: 1 } }), { content: '42' }];
+    const evs = await go(s, 'what is 6*7?');
+    const results = fake.requests.slice(1).map((r) => r.messages.at(-1)!.content);
+    expect(results[0]).toMatch(/"name": "calculate"[\s\S]*"parameters"/);
+    expect(results[1]).toMatch(/42/);
+    expect(results[2]).toMatch(/Invalid arguments for calculate/);
+    expect(evs.filter((e) => e.type === 'tool_end').map((e) => (e as { name: string }).name)).toEqual(['tool_search', 'calculate', 'calculate']);
+    // History keeps the call as the model made it.
+    expect(s.messages.filter((m) => m.role === 'tool').map((m) => m.tool_name)).toEqual(['tool_search', 'call_tool', 'call_tool']);
+  });
+
+  it('still accepts a long-tail tool called directly by name', async () => {
+    const s = await session();
+    fake.script = [call('calculate', { expression: '2+2' }), { content: '4' }];
+    await go(s, '2+2');
+    expect(fake.requests[1].messages.at(-1)!.content).toMatch(/4/);
+  });
+
+  it('surface = "all" declares everything', async () => {
+    const s = await session('all');
+    fake.script = [{ content: 'ok' }];
+    await go(s, 'hi');
+    const names = fake.requests[0].tools!.map((t) => t.function.name);
+    expect(names).toEqual(expect.arrayContaining(['calculate', 'jobs']));
+    expect(names).not.toContain('call_tool');
+  });
+});

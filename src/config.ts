@@ -63,6 +63,11 @@ export interface Config {
   lsp: Record<string, string>;
   /** Exact API reference retrieval (see apidocs.ts). */
   apiDocs: { paths: string[]; auto: boolean };
+  /**
+   * "core": the model is shown a fixed core tool set plus tool_search/call_tool for the long tail (fewer schemas
+   * to choose from, and the declared list never changes). "all": every tool declared up front.
+   */
+  tools: { surface: 'core' | 'all' };
   /** Guard rails for file edits. */
   edits: { maxRewriteLines: number };
   /** Active performance profile (see `quail profile`); empty = none. */
@@ -134,6 +139,7 @@ export const DEFAULTS: Config = {
   statusLine: '',
   lsp: {},
   apiDocs: { paths: [], auto: true },
+  tools: { surface: 'core' },
   edits: { maxRewriteLines: 40 },
   profile: '',
   providers: DEFAULT_PROVIDERS,
@@ -265,6 +271,9 @@ export const CONFIG_TEMPLATE = `# quail configuration — every key is optional;
 # maxRounds = 3
 # auto = "build"                   # no verify set: detect the build ("build"), build + tests ("test"), or "off"
 # lspDiagnostics = true            # check each edited file with its language server right after the edit
+
+[tools]
+# surface = "core"                 # core tools up front + tool_search/call_tool for the rest; "all" declares every tool
 
 [edits]
 # maxRewriteLines = 40             # write_file may not overwrite an existing file longer than this (0 = no limit)

@@ -40,6 +40,8 @@ export interface ChatOptions {
   /** Send each assistant message's reasoning back to the server. */
   replayThinking?: boolean;
   templateKwargs?: Record<string, unknown>;
+  /** Tools the model may name that aren't declared (the long tail): recognized when written as text. */
+  extraToolNames?: string[];
   signal?: AbortSignal;
 }
 
@@ -90,7 +92,7 @@ export async function* chatStream(host: string, o: ChatOptions): AsyncGenerator<
         continue;
       }
       const m = ev.metrics;
-      const { message, recovered } = assistantMessage(ev.content, ev.thinking, ev.toolCalls, useTools);
+      const { message, recovered } = assistantMessage(ev.content, ev.thinking, ev.toolCalls, useTools, o.extraToolNames);
       const decodeSec = m.decodeMs / 1000;
       yield {
         type: 'done',
@@ -122,11 +124,11 @@ export async function* chatStream(host: string, o: ChatOptions): AsyncGenerator<
   }
 }
 
-function assistantMessage(content: string, thinking: string, toolCalls: ToolCall[], tools?: Tool[]): { message: Message; recovered: number } {
+function assistantMessage(content: string, thinking: string, toolCalls: ToolCall[], tools?: Tool[], extra: string[] = []): { message: Message; recovered: number } {
   // Small models sometimes write the tool call as text instead of using the native field.
   let recovered = 0;
   if (!toolCalls.length && tools?.length) {
-    const names = new Set(tools.map((t) => t.function.name!));
+    const names = new Set([...tools.map((t) => t.function.name!), ...extra]);
     let found = extractToolCalls(content, names);
     if (!found.calls.length && names.has('edit_file')) found = extractEditBlocks(content);
     if (found.calls.length) {
