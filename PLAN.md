@@ -167,6 +167,7 @@ test/core.test.ts
 
 **v0.4 — sixth batch:**
 - [x] Fullscreen CPU while busy: finished items are rendered to text once and only the visible rows go to Ink; the spinner ticks at 120 ms (≈27% → ≈8% CPU while waiting on a command).
+- [x] Checked inline mode, idle CPU and resizing with the new viewport (all fine); row selection is a tested pure function.
 
 **Next:**
 - Voice input with whisper.cpp.
