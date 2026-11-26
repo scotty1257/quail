@@ -222,7 +222,8 @@ export async function profileCommand(config: Config, positionals: string[], a: P
     case 'help':
       return console.log(PROFILE_HELP);
     case 'pin':
-      return pin(config, a, positionals[1] ?? a.model ?? config.models.code.replace(/^quail\/.*$/, '') ?? fail('which model?'));
+      // With a profile active, the configured model is already the pinned tag: pin its base again.
+      return pin(config, a, positionals[1] ?? a.model ?? Object.entries(config.aliases ?? {}).find(([, v]) => v === config.models.code)?.[0] ?? config.models.code);
     case 'llama':
       return llamaProfile(a, positionals[1]);
     case 'use': {
