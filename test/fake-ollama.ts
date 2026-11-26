@@ -38,6 +38,8 @@ export class FakeOllama {
   /** Report prompt_eval_cached_count (newer Ollama) or leave it out (older builds). */
   reportCached = true;
   host = '';
+  /** Answer some requests without consuming the script (e.g. compaction requests). */
+  responder?: (req: FakeRequest) => Reply | undefined;
   /** Set by tests to observe aborted streams. */
   aborted = 0;
   private server?: Server;
@@ -59,7 +61,7 @@ export class FakeOllama {
         if (req.url === '/api/ps') return res.end(JSON.stringify({ models: [] }));
         if (req.url !== '/api/chat') return res.writeHead(404).end();
         this.requests.push(j);
-        const r = this.script.shift() ?? { content: 'done' };
+        const r = this.responder?.(j) ?? this.script.shift() ?? { content: 'done' };
         if (r.error) return res.writeHead(r.error.status, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: r.error.message }));
         res.on('close', () => {
           if (!res.writableEnded) this.aborted++;
@@ -109,6 +111,7 @@ export class FakeOllama {
     this.requests = [];
     this.lastPrompt = '';
     this.aborted = 0;
+    this.responder = undefined;
   }
 
   close() {

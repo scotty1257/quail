@@ -44,6 +44,8 @@ export interface Config {
    * the model generated; others re-process less context with "drop". `quail bench forced --reasoning` measures it.
    */
   reasoning: { replay: Record<string, 'preserve' | 'drop'> };
+  /** Compact at `trigger` of the usable context down to about `target`, at most once per `cooldownSteps` requests (unless nearly full). */
+  compaction: { trigger: number; target: number; cooldownSteps: number };
   /** Record per-request performance (cache reuse, prefill, decode) to <data>/telemetry/*.jsonl. Local only. */
   telemetry: boolean;
   /** City for weather in `quail today` (empty = skip weather). */
@@ -134,6 +136,7 @@ export const DEFAULTS: Config = {
   sandbox: true,
   warmup: true,
   telemetry: true,
+  compaction: { trigger: 0.78, target: 0.35, cooldownSteps: 4 },
   reasoning: { replay: { default: 'drop' } },
   location: '',
   web: { provider: 'auto', searxngUrl: '' },
@@ -249,6 +252,11 @@ export const CONFIG_TEMPLATE = `# quail configuration — every key is optional;
 # ask = false
 # chat = false
 # code = true
+
+[compaction]
+# trigger = 0.78           # compact when the last request filled this share of the usable context
+# target = 0.35            # … down to about this share (pinned facts + the latest turns)
+# cooldownSteps = 4        # never twice within this many requests, unless above 95%
 
 [thinking]
 # policy = "router"        # think after user messages and failures, not after successful tool calls; "fixed" = always

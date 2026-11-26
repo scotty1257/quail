@@ -353,7 +353,7 @@ function eventJson(ev: AgentEvent): Record<string, unknown> | undefined {
     case 'escalated':
       return { type: 'escalated', from: ev.from, to: ev.to, reason: ev.reason };
     case 'compacted':
-      return { type: 'compacted', before_tokens: ev.before };
+      return { type: 'compacted', context_before: ev.before };
     case 'notice':
       return { type: 'notice', text: ev.text };
     default:

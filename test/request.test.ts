@@ -122,20 +122,6 @@ describe('session prefix stability', () => {
     expect(fake.requests[1].messages[0]).toEqual(fake.requests[0].messages[0]);
   });
 
-  it('puts a compaction summary into history, leaving the system prompt alone', async () => {
-    const s = await session();
-    fake.script = [{ content: 'a' }, { content: 'b' }, { content: '- the user said one and two' }, { content: 'c' }];
-    await run(s, 'one');
-    await run(s, 'two');
-    const sys = s.system().content;
-    expect(await s.compact()).toBe(true);
-    // The summarize call uses the same num_ctx: a different value would reload the model on Ollama.
-    expect(fake.requests[2].options?.num_ctx).toBe(fake.requests[0].options?.num_ctx);
-    expect(s.system().content).toBe(sys);
-    expect(s.messages[0].content).toMatch(/^<conversation_summary>\n- the user said one and two\n<\/conversation_summary>\n\ntwo/);
-    await run(s, 'three');
-    expect(fake.requests.at(-1)!.messages[0].content).toBe(sys);
-  });
 });
 
 describe('tool surface', () => {

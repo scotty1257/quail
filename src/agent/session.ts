@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Message, Tool } from 'ollama';
 import { keepAlive, numCtx, type Config, type Mode } from '../config';
-import { chatStream, complete, listModels, makeRoomFor, type Stats } from '../llm/client';
+import { chatStream, listModels, makeRoomFor, type Stats } from '../llm/client';
 import { remoteModel } from '../llm/providers';
 import { saveSession } from '../store/db';
 import type { Checkpoints } from '../checkpoints';
@@ -16,6 +16,8 @@ import { decide, loadSettings, runCheck, runHooks, saveRule, suggestRule, type R
 import { backendFor } from '../llm/client';
 import { fromMetrics, record, SessionPerf, setTelemetry, type StepType, type TelemetryRecord } from '../telemetry';
 import { calibrateTokens, estimateTokens, shortHash } from '../tokens';
+import { calibration } from '../llm/calibration';
+import { compactionPrompt, mergePinned, parsePinned, PINNED_SCHEMA, renderPinned, type PinnedFacts } from './compaction';
 import { buildRequest, canonicalArguments, canonicalMessage, freezeTools, normalizeText, type FrozenPrefix } from './request';
 import { CALL_TOOL, toolSurface } from '../tools/meta';
 import { capOutput, scratchRoot } from '../tools/output';
@@ -212,8 +214,9 @@ export class Session {
     return numCtx(this.config, this.model);
   }
 
+  /** Share of the usable context the last request filled (0–1). */
   get contextUsage() {
-    return this.lastPromptTokens / this.numCtx;
+    return this.lastPromptTokens / this.contextBudget;
   }
 
   system(): Message {
@@ -244,6 +247,8 @@ export class Session {
     this.perf = new SessionPerf();
     this.turns = 0;
     this.summary = '';
+    this.pinned = { task: '', constraints: [], decisions: [], files: [], progress: '' };
+    this.sinceCompaction = Number.POSITIVE_INFINITY;
     this.lastPromptTokens = 0;
     this.prefix = undefined;
     this.surface = undefined;
@@ -251,43 +256,130 @@ export class Session {
     this.title = null;
   }
 
-  /** Summarize older turns into `summary` so the context window never overflows. */
-  async compact(signal?: AbortSignal): Promise<boolean> {
-    const userIdx = this.messages.map((m, i) => (m.role === 'user' ? i : -1)).filter((i) => i >= 0);
-    if (userIdx.length < 2) return false;
-    const cut = userIdx[userIdx.length - 1]; // keep the latest user turn and everything after it
-    const old = this.messages.slice(0, cut);
-    const transcript = old
-      .map((m) => {
-        if (m.role === 'tool') return `[tool ${m.tool_name} result] ${m.content.slice(0, 600)}`;
-        const calls = m.tool_calls?.map((c) => `[called ${c.function.name} ${JSON.stringify(c.function.arguments).slice(0, 200)}]`).join(' ') ?? '';
-        return `${m.role.toUpperCase()}: ${m.content.slice(0, 3000)} ${calls}`.trim();
-      })
-      .join('\n\n');
-    const summary = await complete(this.config.host, {
-      model: this.config.models.fast,
-      numCtx: requestCtx(this.config, this.config.models.fast),
-      keepAlive: keepAlive(this.config, this.config.models.fast),
-      temperature: 0.2,
-      signal,
-      messages: [
-        {
-          role: 'system',
-          content:
-            'Summarize this conversation so it can be continued later. Keep: the user\'s goals and preferences, decisions made, facts learned, files touched and their state, open tasks. Be concise; use bullet points. No preamble.',
-        },
-        { role: 'user', content: (this.summary ? `Previous summary:\n${this.summary}\n\n` : '') + transcript },
-      ],
+  /** Facts that survive every compaction verbatim: the task, constraints, decisions and files touched. */
+  pinned: PinnedFacts = { task: '', constraints: [], decisions: [], files: [], progress: '' };
+  /** Requests since the last compaction (hysteresis: it never fires again right away). */
+  private sinceCompaction = Number.POSITIVE_INFINITY;
+
+  /**
+   * Tokens of context the model can actually use: the measured effective context (`quail bench context`) or
+   * num_ctx, whichever is smaller, minus room for the reply.
+   */
+  get contextBudget(): number {
+    const ctx = this.numCtx;
+    const measured = calibration(this.model).contextBudget?.tokens;
+    const room = Math.min(this.config.watchdog?.maxTokens || 8192, Math.floor(ctx * 0.25));
+    return Math.max(1024, Math.min(measured ?? ctx, ctx) - room);
+  }
+
+  /**
+   * Hysteresis: summarize past the trigger, but never twice within the cooldown. Nearly full within the cooldown,
+   * only drop older tool output (no model call).
+   */
+  shouldCompact(): 'summarize' | 'trim' | false {
+    const c = this.config.compaction ?? { trigger: 0.78, target: 0.35, cooldownSteps: 4 };
+    const u = this.contextUsage;
+    if (u <= c.trigger) return false;
+    if (this.sinceCompaction >= c.cooldownSteps) return 'summarize';
+    return u > 0.95 ? 'trim' : false;
+  }
+
+  /** Replace tool output older than the last `keep` results with a one-line note. Returns tokens freed. */
+  trimToolOutput(keep = 1): number {
+    const toolAt = this.messages.flatMap((m, i) => (m.role === 'tool' ? [i] : []));
+    const keepSet = new Set(toolAt.slice(-keep));
+    let freed = 0;
+    this.messages = this.messages.map((m, i) => {
+      if (m.role !== 'tool' || keepSet.has(i) || m.content.startsWith('[output removed')) return m;
+      const t = estimateTokens(m.content, { model: this.model });
+      if (t < 200) return m;
+      freed += t;
+      return { ...m, content: `[output removed to free context (${m.content.split('\n').length} lines) — call ${m.tool_name ?? 'the tool'} again if you still need it]` };
     });
-    if (!summary) return false;
+    if (freed) {
+      this.historyRewritten = true;
+      this.lastPromptTokens = Math.max(0, this.lastPromptTokens - freed);
+    }
+    return freed;
+  }
+
+  /**
+   * Compact the conversation down to about `compaction.target` of the budget. The summary is requested as a
+   * continuation of the current conversation on the same model — its whole prefix is a cache hit, only the
+   * summary itself is decoded — as structured facts that are pinned and carried forward verbatim. The latest
+   * turns stay as they are; older tool output in them is dropped.
+   */
+  async compact(signal?: AbortSignal): Promise<boolean> {
+    const c = this.config.compaction ?? { trigger: 0.78, target: 0.35, cooldownSteps: 4 };
+    const userIdx = this.messages.map((m, i) => (m.role === 'user' ? i : -1)).filter((i) => i >= 0);
+    if (userIdx.length < 1 || this.messages.length < 3) return false;
+    // The cooldown starts with the attempt: a failed summary must not be retried on every step.
+    this.sinceCompaction = 0;
+    const reasoning = reasoningReplay(this.config, this.model);
+    const tokensOf = (m: Message) =>
+      estimateTokens(m.content + (reasoning === 'preserve' && m.thinking ? m.thinking : '') + (m.tool_calls ? JSON.stringify(m.tool_calls) : ''), { model: this.model });
+    // Keep whole turns from the end while they fit in the target (minus room for the summary).
+    const allowance = Math.max(512, Math.floor(this.contextBudget * c.target) - estimateTokens(this.frozenPrefix.system, { model: this.model }) - 1500);
+    let cut = userIdx[userIdx.length - 1];
+    let kept = this.messages.slice(cut).reduce((a, m) => a + tokensOf(m), 0);
+    for (let k = userIdx.length - 2; k >= 0; k--) {
+      const more = this.messages.slice(userIdx[k], cut).reduce((a, m) => a + tokensOf(m), 0);
+      if (kept + more > allowance) break;
+      kept += more;
+      cut = userIdx[k];
+    }
+
+    // The summarize request: the conversation as it stands plus one instruction — a cache hit up to that point.
+    const req = buildRequest({ prefix: this.frozenPrefix, history: this.messages, reasoning });
+    req.messages.push({ role: 'user', content: compactionPrompt(this.pinned) });
+    const prevStep = this.nextStep;
+    this.nextStep = 'compaction';
+    let raw = '';
+    try {
+      for await (const ev of chatStream(this.config.host, {
+        model: this.model,
+        messages: req.messages,
+        tools: req.tools,
+        think: false,
+        format: PINNED_SCHEMA,
+        temperature: 0.2,
+        maxTokens: 2048,
+        numCtx: requestCtx(this.config, this.model),
+        keepAlive: keepAlive(this.config, this.model),
+        replayThinking: reasoning === 'preserve',
+        signal,
+      })) {
+        if (ev.type !== 'done') continue;
+        raw = ev.message.content;
+        this.recordRequest(req.messages, req.tools ?? [], ev.stats, { role: 'assistant', content: '' }, new Map(), -1, false);
+      }
+    } finally {
+      this.nextStep = prevStep;
+    }
+    const facts = parsePinned(raw);
+    if (!facts && !raw.trim()) return false;
+    this.pinned = mergePinned(this.pinned, facts ?? { task: '', constraints: [], decisions: [], files: [], progress: raw.trim().slice(0, 2000) });
+    const summary = renderPinned(this.pinned);
     this.summary = summary;
-    // The summary goes into history, not the system prompt: the frozen prefix stays cached.
-    const kept = this.messages.slice(cut);
-    kept[0] = { ...kept[0], content: withSummary(summary, kept[0].content.replace(SUMMARY_RE, '')) };
-    this.messages = kept;
+
+    const tail = this.messages.slice(cut);
+    // Older tool output in the kept turns goes too; the last few results stay.
+    const toolAt = tail.flatMap((m, i) => (m.role === 'tool' ? [i] : []));
+    const keepTools = new Set(toolAt.slice(-3));
+    const trimmed = tail.map((m, i) =>
+      m.role === 'tool' && !keepTools.has(i) && tokensOf(m) > 300
+        ? { ...m, content: `[output removed during compaction (${m.content.split('\n').length} lines) — call ${m.tool_name ?? 'the tool'} again if you still need it]` }
+        : m,
+    );
+    trimmed[0] = { ...trimmed[0], content: withSummary(summary, trimmed[0].content.replace(SUMMARY_RE, '')) };
+    this.messages = trimmed;
+    // Still over the target (one huge turn)? Keep only the newest tool result in full.
+    if (trimmed.reduce((a, m) => a + tokensOf(m), 0) > allowance) this.trimToolOutput(1);
     this.historyRewritten = true;
     this.lastReminder = '';
-    this.lastPromptTokens = 0;
+    this.sinceCompaction = 0;
+    const systemTokens = estimateTokens(this.frozenPrefix.system + JSON.stringify(this.frozenPrefix.tools), { model: this.model });
+    this.lastPromptTokens = systemTokens + trimmed.reduce((a, m) => a + tokensOf(m), 0);
     return true;
   }
 
@@ -532,11 +624,13 @@ export class Session {
 
     try {
       for (let step = 0; step < this.config.maxSteps; step++) {
-        if (this.contextUsage > 0.75) {
+        const compaction = this.shouldCompact();
+        if (compaction === 'summarize') {
           yield { type: 'compacting' };
-          const before = this.lastPromptTokens;
+          const before = this.contextUsage;
           if (await this.compact(opts.signal)) yield { type: 'compacted', before };
-        }
+        } else if (compaction === 'trim' && this.trimToolOutput()) yield { type: 'notice', text: 'Context nearly full — dropped older tool output' };
+        this.sinceCompaction++;
 
         let assistant: Message | undefined;
         partial = '';

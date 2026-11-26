@@ -423,7 +423,7 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
             setPhase('compacting');
             break;
           case 'compacted':
-            notice(`Context was ${Math.round((ev.before / s.numCtx) * 100)}% full — summarized earlier conversation`, 'info');
+            notice(`Context was ${Math.round(ev.before * 100)}% full — compacted to ${Math.round(s.contextUsage * 100)}%; the task, decisions and files are pinned`, 'info');
             break;
           case 'notice':
             notice(ev.text, 'warn');
