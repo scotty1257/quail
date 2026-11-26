@@ -165,6 +165,9 @@ test/core.test.ts
 - [x] Edit a proposed shell command before approving it (`e` in the approval dialog).
 - [x] Readable on light terminal backgrounds: detect the background and use darker greys.
 
+**v0.4 — sixth batch:**
+- [x] Fullscreen CPU while busy: finished items are rendered to text once and only the visible rows go to Ink; the spinner ticks at 120 ms (≈27% → ≈8% CPU while waiting on a command).
+
 **Next:**
 - Voice input with whisper.cpp.
 

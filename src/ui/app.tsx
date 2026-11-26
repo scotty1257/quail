@@ -1,9 +1,9 @@
-import { Box, type DOMElement, measureElement, Static, Text, useApp, useInput, useStdout, useWindowSize } from 'ink';
+import { Box, type DOMElement, measureElement, renderToString, Static, Text, useApp, useInput, useStdout, useWindowSize } from 'ink';
 import chalk from 'chalk';
 import { execFileSync } from 'node:child_process';
 import { readdirSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Message } from 'ollama';
 import type { ApprovalAnswer, ApprovalRequest, Session } from '../agent/session';
 import { expandMentions, extractImages, isHarnessMessage, pasteClipboardImage, shellContext, stripContext, toMarkdown } from '../attachments';
@@ -112,8 +112,6 @@ export interface AppProps {
   fullscreen?: boolean;
 }
 
-/** Transcript items mounted at once in fullscreen; more are added as you scroll up. */
-const WINDOW_STEP = 80;
 
 let nextId = 1;
 
@@ -221,34 +219,27 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
   }, [stdout, oneShot, fullscreen]);
 
   // ── fullscreen viewport ───────────────────────────────────────────────────
-  // The transcript is bottom-anchored in a clipped box; `scroll` is how many rows we are above
-  // the bottom. Heights are measured after each render (refs, so measuring never re-renders).
+  // Finished transcript items are rendered to text once (cached per item and width) and only the rows that can be
+  // on screen are handed to Ink: Ink re-measures every mounted character on every frame, and the spinner ticks
+  // often. The view is bottom-anchored; `scroll` is how many rows we are above the bottom. `dims.content` is the
+  // full height (transcript rows + the live part, measured after each render).
   const [scroll, setScroll] = useState(0);
-  const [windowSize, setWindowSize] = useState(WINDOW_STEP);
   const viewportRef = useRef<DOMElement>(null);
   const contentRef = useRef<DOMElement>(null);
-  const dims = useRef({ view: 0, content: 0, window: WINDOW_STEP });
-  const itemsLen = useRef(0);
-  // shift+PgUp: once everything is mounted and measured, scroll to the very top.
-  const [toTop, setToTop] = useState(false);
+  const dims = useRef({ view: 0, content: 0 });
+  const mountedRows = useRef(0);
+  const transcriptRows = useRef(0);
   useEffect(() => {
     if (!fullscreen || !viewportRef.current || !contentRef.current) return;
     const view = measureElement(viewportRef.current).height;
-    const content = measureElement(contentRef.current).height;
+    const live = measureElement(contentRef.current).height - mountedRows.current;
+    const content = transcriptRows.current + Math.max(0, live);
     const prev = dims.current;
-    dims.current = { view, content, window: windowSize };
-    if (toTop && windowSize >= itemsLen.current) {
-      setToTop(false);
-      setScroll(Math.max(0, content - view));
-      return;
-    }
+    dims.current = { view, content };
     // Scrolled up while new output arrives: hold the view still instead of drifting with it.
-    // (Mounting older items adds rows at the top, which does not move the view.)
-    if (scroll > 0 && content > prev.content && windowSize === prev.window) setScroll((x) => x + content - prev.content);
+    if (scroll > 0 && content > prev.content && prev.content > 0) setScroll((x) => x + content - prev.content);
     const max = Math.max(0, content - view);
     if (scroll > max) setScroll(max);
-    // Near the top of what is mounted: mount older items.
-    if (scroll + view >= content - 2 && windowSize < itemsLen.current) setWindowSize((w) => w + WINDOW_STEP);
   });
   const scrollBy = (d: number) => setScroll((x) => Math.max(0, Math.min(x + d, Math.max(0, dims.current.content - dims.current.view))));
   useEffect(() => {
@@ -281,7 +272,7 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
     [custom],
   );
 
-  const frame = useTicker(80, busy || !modelReady);
+  const frame = useTicker(120, busy || !modelReady); // each tick redraws the frame: ~8 fps is smooth enough
 
   // Terminal title shows whether quail is working, so a backgrounded tab tells you when it's done.
   const titled = !oneShot && !!stdout.isTTY && session.config.ui.notify;
@@ -1170,11 +1161,7 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
       }
       if (fullscreen && !picker && !approval) {
         const page = Math.max(1, dims.current.view - 2);
-        // Top: mount the whole transcript, then scroll past the end (the layout effect clamps it).
-        if ((key.pageUp && key.shift) || (key.home && key.ctrl)) {
-          setWindowSize(Math.max(itemsLen.current, WINDOW_STEP));
-          return setToTop(true);
-        }
+        if ((key.pageUp && key.shift) || (key.home && key.ctrl)) return setScroll(Math.max(0, dims.current.content - dims.current.view));
         if ((key.pageDown && key.shift) || (key.end && key.ctrl)) return setScroll(0);
         if (key.pageUp) return scrollBy(page);
         if (key.pageDown) return scrollBy(-page);
@@ -1285,7 +1272,23 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
         return <StatsLine key={it.id} model={it.model} tokens={it.tokens} tps={it.tps} seconds={it.seconds} cached={it.cached} prefill={it.prefill} wall={it.wall} />;
     }
   };
-  itemsLen.current = items.length;
+  // Fullscreen: each finished item as rows of text, cached by item and width. renderToString can't run while Ink
+  // is rendering (they share the layout engine), so new items are converted just after, and until then they're
+  // shown as ordinary components.
+  const rowCache = useRef(new Map<string, string[]>());
+  const rowKey = (it: Item) => `${it.id}:${columns}:${it.kind === 'banner' ? session.model : ''}`;
+  const [, setRowsReady] = useState(0);
+  useEffect(() => {
+    if (!fullscreen) return;
+    const missing = items.filter((it) => !rowCache.current.has(rowKey(it)));
+    if (!missing.length) return;
+    const t = setImmediate(() => {
+      if (rowCache.current.size > 5000) rowCache.current.clear();
+      for (const it of missing) rowCache.current.set(rowKey(it), renderToString(renderItem(it), { columns: columns || 80 }).split('\n'));
+      setRowsReady((v) => v + 1);
+    });
+    return () => clearImmediate(t);
+  });
 
   const live = (
     <>
@@ -1398,12 +1401,41 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
   );
 
   if (fullscreen) {
-    const shown = items.length > windowSize ? items.slice(-windowSize) : items;
+    // Only the transcript rows that can be visible: the view's height plus how far we are scrolled up (the live
+    // part below them covers part of that, so this is never short). Walk back from the newest item.
+    const need = scroll + Math.max(dims.current.view, rows || 24) + 1;
+    // Newest first: cached items become rows of text, not-yet-converted ones stay components (always mounted).
+    const parts: ReactNode[] = [];
+    let run: string[] = [];
+    let mountedText = 0;
+    let total = 0;
+    let filled = false;
+    const flush = () => {
+      if (run.length) parts.unshift(<Text key={`rows-${parts.length}`}>{run.join('\n')}</Text>);
+      run = [];
+    };
+    for (let k = items.length - 1; k >= 0; k--) {
+      const r = rowCache.current.get(rowKey(items[k]));
+      if (!r) {
+        flush();
+        parts.unshift(renderItem(items[k]));
+        continue;
+      }
+      total += r.length;
+      if (filled) continue;
+      const take = Math.min(r.length, need - mountedText);
+      run.unshift(...r.slice(r.length - take));
+      mountedText += take;
+      if (mountedText >= need) filled = true;
+    }
+    flush();
+    transcriptRows.current = total;
+    mountedRows.current = mountedText;
     return (
       <Box flexDirection="column" height={rows} width={columns}>
         <Box ref={viewportRef} flexDirection="column" flexGrow={1} flexShrink={1} overflow="hidden" justifyContent="flex-end">
-          <Box ref={contentRef} flexDirection="column" flexGrow={1} flexShrink={0} marginBottom={-scroll}>
-            {shown.map(renderItem)}
+          <Box ref={contentRef} flexDirection="column" flexShrink={0} marginBottom={-scroll}>
+            {parts}
             {live}
           </Box>
         </Box>
