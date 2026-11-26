@@ -34,7 +34,7 @@ Requires Node 22.13+ and a running Ollama.
 | `quail code --worktree[=name]` | Work in an isolated git worktree on branch `quail/<name>` |
 | `quail code --plan` | Start in plan mode: investigate read-only, then approve a plan |
 | `quail trust` | Trust this project's `.quail/settings.toml` (hooks, checks, allow rules) |
-| `quail eval` | Benchmark your models on quail's own tasks |
+| `quail eval` | Benchmark your models on quail's own tasks; `--suggest` recommends a model per mode from past runs |
 | `quail bench …` | Measure cache reuse, prefill and task success (see [Fast on local hardware](#fast-on-local-hardware)) |
 | `quail profile …` | Pin a model's build, template and server settings; refuse to run when they drift |
 | `quail stats` | Cache reuse, prefill, reloads and tool-call failures per model, from local telemetry |
@@ -43,16 +43,23 @@ Requires Node 22.13+ and a running Ollama.
 | `quail models` | List models and which role each one plays |
 | `quail memory [list\|add\|rm]` | Manage what quail remembers |
 | `quail config` | Create the config file and print its path |
+| `quail doctor` | Check Ollama, your models, the config, MCP servers, git, the sandbox, the terminal and disk use |
+| `quail sessions [list\|search\|rm\|prune]` | List, find, delete or prune saved sessions |
 
-**In the app:** `/help`, `/model`, `/heavy`, `/think`, `/auto`, `/plan`, `/agents`, `/jobs`, `/permissions`, `/trust`, `/web`, `/rewind`, `/undo`, `/clear`, `/compact`, `/perf`, `/resume`, `/sessions <search>`, `/copy [code]`, `/export`, `/memory`, `/todos`, `/config`, plus your own commands.
+**In the app:** `/help`, `/model`, `/heavy`, `/think`, `/auto`, `/plan`, `/agents`, `/jobs`, `/permissions`, `/trust`, `/web`, `/retry`, `/rewind`, `/undo`, `/diff [turn|git]`, `/clear`, `/compact`, `/context`, `/perf`, `/resume`, `/sessions <search>`, `/rename <title>`, `/copy [code|<n>|list]`, `/export`, `/memory`, `/todos`, `/say`, `/mcp`, `/doctor`, `/config`, plus your own commands.
+
+- `/retry` undoes the last turn (files included) and sends your message again.
+- `/diff` shows what changed this session, `/diff turn` since the last turn began, `/diff git` against `HEAD`.
+- `/context` shows what fills the context: system prompt, tool schemas, your messages, replies and tool results, and the largest items.
 
 **In the input box:**
 - `@path` attaches a file, or a folder's listing, to your message. Tab completes paths using fuzzy matching.
 - `!cmd` runs a shell command yourself and adds its output to the conversation, so you can say "fix that" next.
+- A long paste shows as `[pasted #1 · 120 lines]`; the full text is what gets sent.
 
-To attach an image, drag it into the terminal, paste its path, or copy the image itself and press `ctrl+v` (macOS).
+To attach an image, drag it into the terminal, paste its path, or copy the image itself and press `ctrl+v` (macOS). This needs a model with vision, such as qwen3.5 or nemotron.
 
-`/say` reads answers aloud with macOS `say` (code blocks are skipped; `esc` or `/say stop` silences it). Set `speak = true`, a voice `name` and a `rate` under `[voice]` to keep it on. This needs a model with vision, such as qwen3.5 or nemotron.
+`/say` reads answers aloud with macOS `say` (code blocks are skipped; `esc` or `/say stop` silences it). Set `speak = true`, a voice `name` and a `rate` under `[voice]` to keep it on.
 
 **Keys:**
 - `enter` sends.
@@ -72,7 +79,7 @@ To attach an image, drag it into the terminal, paste its path, or copy the image
 
 ### Code mode and auto mode
 
-Code mode can read, search, edit and write files and run commands. Reading is always allowed. Edits and commands show a diff or the command first and wait for your OK. You can approve each one, approve that tool for the rest of the session, or decline and tell quail what to do instead.
+Code mode can read, search, edit and write files and run commands. Reading is always allowed. Edits and commands show a diff or the command first and wait for your OK. You can approve each one, approve that tool for the rest of the session, edit a command before it runs (`e`), or decline and tell quail what to do instead. A long diff scrolls inside the dialog (`PgUp`/`PgDn`).
 
 **Auto mode** (`shift+tab`, `/auto` or `--auto`) approves edits and commands automatically. Some things still ask first, even in auto mode:
 - `rm -rf`
@@ -84,7 +91,7 @@ Code mode can read, search, edit and write files and run commands. Reading is al
 
 In auto mode, commands quail approves on its own run in a **macOS sandbox** (`sandbox-exec`). They can write only inside the project, temp folders and package caches. Network access stays on so installs work.
 
-**Checkpoints.** quail snapshots the project before every code turn into a private git repo. Your own `.git` is never touched. `/rewind` restores the files *and* the conversation to before any turn, and deletes files created since then. `/undo` reverts just the last edit.
+**Checkpoints.** quail snapshots the project before every code turn into a private git repo. Your own `.git` is never touched. `/rewind` restores the files *and* the conversation to before any turn, and deletes files created since then. `/undo` reverts just the last edit, `/retry` rewinds the last turn and runs it again, and `/diff` shows what changed.
 
 **The heavy model takes over.** If the small model keeps failing within one turn (tool errors, failing commands, repeated calls, empty replies), quail unloads it, hands the turn to `models.heavy`, then switches back for the next turn. Set how many failures it takes with `escalateAfter`. Use `/heavy` to switch manually.
 
@@ -276,6 +283,20 @@ code = true
 [context]
 default = 131072
 ```
+
+Mistakes are caught when quail starts: an unknown key gets a "did you mean", and a value of the wrong type is ignored in favour of the default. `quail doctor` lists them too.
+
+Other settings worth knowing:
+
+| Setting | Default | |
+|---|---|---|
+| `startOllama` | `true` | Start `ollama serve` when the local server isn't running (also if it stops mid-session) |
+| `ui.notify`, `ui.notifyAfter` | `true`, `20` | Working/idle in the terminal title; the bell after a turn of 20 s or more |
+| `ui.notifyStyle` | `"bell"` | `"system"` for a macOS notification with the start of the answer, or `"both"` |
+| `ui.links` | `"auto"` | Clickable file paths in terminals that support them (`"on"`, `"off"`) |
+| `ui.background` | `"auto"` | `"light"` / `"dark"` to choose the palette yourself |
+| `telemetryDays` | `90` | Days of local telemetry to keep (0 = forever) |
+| `checkpointDays` | `30` | Checkpoints of projects untouched this long are deleted (0 = never) |
 
 ### Hosted models (OpenRouter, Nous Research)
 
