@@ -18,6 +18,8 @@ export const BENCH_HELP = `quail bench — measure what actually costs time in a
   quail bench live [--tasks a,b] [--record dir]     run the live coding tasks at temperature 0
   quail bench record [--tasks a,b]                  run the live tasks and save them as fixtures (bench/fixtures)
   quail bench export <session-id>…                  turn your own sessions into private fixtures
+  quail bench verify [--fixtures dir]               prefix verification: each request must extend the last
+                                                    (rendered + tokenized on llama-server; by prefill on Ollama)
   quail bench compare <a.json> <b.json>             deltas, judged by wall-clock time per task
   quail bench show <file.json>
 
@@ -118,6 +120,42 @@ export async function benchCommand(config: Config, positionals: string[], a: Ben
       say(dim(`live · ${ts.length} tasks · think ${settings.think}`));
       const { results } = await runLive(config, ts, { model, log: say });
       return finish({ ...header, forced, live: { tasks: results, totals: liveTotals(results) } }, a.out);
+    }
+
+    case 'verify': {
+      const fx = fixtures(a.fixtures);
+      if (!fx.length) fail('no fixtures to verify');
+      const { backendFor } = await import('../llm/client');
+      const { backend, id } = backendFor(config.host, model);
+      if (backend.caps.renderPrompt) {
+        const { verifyFixture } = await import('./verify');
+        say(dim(`prefix verification on ${backend.name} · ${model} · reasoning ${settings.reasoning}`));
+        let bad = 0;
+        for (const f of fx) {
+          const reports = await verifyFixture(backend, f, { model: id, replayThinking, think: config.think.code });
+          const misses = reports.filter((r) => !r.ok);
+          bad += misses.length;
+          say(`${misses.length ? chalk.hex(theme.err)('✗') : chalk.hex(theme.ok)('✔')} ${f.id.padEnd(26)} ${reports.length} seams${reports.some((r) => r.exempt) ? ' (compaction exempt)' : ''}`);
+          for (const m of misses)
+            say(
+              dim(`    messages ${m.from}→${m.to}: diverged at char ${m.divergence!.at}/${m.prevChars}${m.prevTokens !== undefined ? `, token ${m.commonTokens}/${m.prevTokens}` : ''}\n      …${JSON.stringify(m.divergence!.before)}\n      was ${JSON.stringify(m.divergence!.was)}\n      now ${JSON.stringify(m.divergence!.now)}`),
+            );
+        }
+        console.log(bad ? chalk.hex(theme.err)(`\n  ${bad} seam(s) where history re-rendered differently\n`) : chalk.hex(theme.ok)('\n  every request extends the previous one\n'));
+        if (bad) process.exitCode = 1;
+        return;
+      }
+      // No prompt rendering (Ollama): detect misses by what the server had to re-process.
+      say(dim(`${backend.name} can't render prompts: checking by prefill on forced replay (detects a miss, not where)`));
+      const forced = await runForced(config.host, fx, { ...replay, log: undefined });
+      let bad = 0;
+      for (const r of forced.fixtures) {
+        bad += r.prefixMisses.length;
+        say(`${r.prefixMisses.length ? chalk.hex(theme.err)('✗') : chalk.hex(theme.ok)('✔')} ${r.fixture.padEnd(26)} ${r.turns.length} requests${r.prefixMisses.length ? ` · re-processed old prefix at messages ${r.prefixMisses.join(', ')}` : ''}`);
+      }
+      console.log(bad ? chalk.hex(theme.err)(`\n  ${bad} request(s) re-processed part of the old prefix\n`) : chalk.hex(theme.ok)('\n  every request only evaluated its new tokens\n'));
+      if (bad) process.exitCode = 1;
+      return;
     }
 
     case 'export': {

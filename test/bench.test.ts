@@ -96,3 +96,37 @@ describe('live mode', () => {
     expect(formatCompare(res, { ...res, label: 'b' })).toMatch(/live success/);
   });
 });
+
+describe('prefix verification (rendering backends)', () => {
+  it('passes when every request extends the last, and pinpoints a template that re-renders history', async () => {
+    const { verifyFixture } = await import('../src/bench/verify');
+    const { FakeOpenAI } = await import('./fake-openai');
+    const { LlamaServerBackend } = await import('../src/llm/llamaserver');
+    const f = await new FakeOpenAI('llama').start();
+    try {
+      const b = new LlamaServerBackend({ provider: 'l', kind: 'llama-server', id: 'm', baseUrl: `${f.base}/v1`, apiKey: undefined, keyHint: '', headers: {}, body: {} });
+      const good = await verifyFixture(b, fixture, { model: 'm', replayThinking: true });
+      expect(good).toHaveLength(2);
+      expect(good.every((r) => r.ok)).toBe(true);
+      expect(good[0].commonTokens).toBeGreaterThan(0);
+
+      // A Qwen3-style template: reasoning is rendered only after the last user message.
+      const qwen3 = {
+        ...b,
+        name: 'qwen3-like',
+        caps: b.caps,
+        chat: b.chat.bind(b),
+        renderPrompt: (req: Parameters<NonNullable<typeof b.renderPrompt>>[0]) => {
+          const lastUser = req.messages.map((m) => m.role).lastIndexOf('user');
+          return b.renderPrompt({ ...req, messages: req.messages.map((m, i) => (i < lastUser ? { ...m, thinking: undefined } : m)) });
+        },
+      };
+      const bad = await verifyFixture(qwen3, fixture, { model: 'm', replayThinking: true });
+      const miss = bad.find((r) => !r.ok)!;
+      expect(miss).toMatchObject({ from: 3, to: 5 });
+      expect(miss.divergence!.was).toMatch(/^<think>I should read it/);
+    } finally {
+      f.close();
+    }
+  });
+});

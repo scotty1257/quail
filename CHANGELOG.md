@@ -13,6 +13,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - `/perf`: cache reuse, prefill and decode for the session, plus how much prefill time the cache saved. The status line shows session cache reuse (⚡ 96%) and each turn's stats line shows its cached share and prefill time.
 - Headless `--output-format json` usage now includes `cached_tokens` and `prefill_ms`.
 - `quail bench`: a replay suite for performance work. `forced` replays recorded sessions verbatim (one generated token per request) so cache reuse and prefill compare exactly across runs, settings and backends; `live` runs ten real coding tasks at temperature 0 against scratch projects and checks them mechanically; `run` does both; `record` saves live runs as fixtures (`bench/fixtures/`); `export` turns your own sessions into private fixtures; `compare` shows deltas judged by wall-clock time per task.
+- `quail bench verify`: prefix verification. On servers that render prompts (llama-server) every pair of consecutive requests in each fixture is rendered and tokenized, and request N must be a prefix of request N+1 except at the generation seam; a divergence is shown with the text on both sides. On Ollama it checks that each forced-replay request evaluated only its new tokens.
 - `reasoning.replay` config (per model, `preserve` | `drop`): whether earlier reasoning is sent back with assistant messages.
 - A backend contract test suite that every adapter passes (streaming, tool calls, thinking, cancellation, error mapping, metrics).
 
