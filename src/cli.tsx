@@ -294,6 +294,7 @@ async function main() {
   }
 
   void backfillEmbeddings(config).catch(() => {});
+  void import('./tools/output').then((m) => m.sweepScratch()).catch(() => {});
   const interactive = mode !== 'ask' && !today;
   let warm: Promise<void> | undefined;
   if (config.warmup && interactive) {

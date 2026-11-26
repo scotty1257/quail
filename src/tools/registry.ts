@@ -56,6 +56,10 @@ export interface ToolDef<S extends z.ZodObject = z.ZodObject> {
   /** Returns a reason when the call must be confirmed even in auto mode. */
   alwaysAsk?: (args: z.infer<S>, ctx: ToolContext) => string | undefined;
   run: (args: z.infer<S>, ctx: ToolContext) => Promise<ToolResult | string>;
+  /** Token cap for this tool's output (default: tools.maxOutputTokens). */
+  maxOutputTokens?: number;
+  /** How the model can see output that was cut, e.g. "read_file again with offset/limit". */
+  outputHint?: string;
   /** "extra": not declared to the model up front; reachable through tool_search / call_tool (see tools/meta.ts). */
   tier?: 'core' | 'extra';
 }

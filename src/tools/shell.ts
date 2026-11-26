@@ -239,7 +239,8 @@ export const runCommandTool = defineTool({
       child.on('close', (code) => {
         clearTimeout(timer);
         ctx.signal.removeEventListener('abort', onAbort);
-        let body = truncate(out.trim(), 12000) || '(no output)';
+        // No truncation here: the session caps every tool result and keeps the full output in a scratch file.
+        let body = out.trim() || '(no output)';
         if (sandboxed && code !== 0 && /Operation not permitted|Read-only file system/.test(out))
           body += SANDBOX_HINT;
         const status = killedFor ? `[${killedFor}]` : `[exit ${code}]`;

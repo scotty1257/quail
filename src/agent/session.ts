@@ -18,6 +18,8 @@ import { fromMetrics, record, SessionPerf, setTelemetry, type StepType, type Tel
 import { calibrateTokens, estimateTokens, shortHash } from '../tokens';
 import { buildRequest, canonicalArguments, canonicalMessage, freezeTools, normalizeText, type FrozenPrefix } from './request';
 import { CALL_TOOL, toolSurface } from '../tools/meta';
+import { capOutput, scratchRoot } from '../tools/output';
+import { join } from 'node:path';
 import { isLooping, routeThinking, toggleBrokeCache } from './think';
 import type { Think } from '../llm/backend';
 import { reasoningReplay, requestCtx, routeModel } from '../config';
@@ -881,6 +883,15 @@ export class Session {
             for (const w of h.warnings) yield { type: 'notice', text: w };
             if (h.block) result = { ...result, output: `${result.output}\n\n[hook feedback]\n${h.block}` };
           }
+          // Every tool result has a token cap; the full output goes to a scratch file the model can read.
+          const capped = capOutput(result.output, {
+            tool: name,
+            maxTokens: tool.maxOutputTokens ?? this.config.tools?.maxOutputTokens ?? 4000,
+            model: this.model,
+            scratchDir: join(scratchRoot(), this.id),
+            hint: tool.outputHint,
+          });
+          if (capped.capped) result = { ...result, output: capped.text, summary: `${result.summary ?? 'done'} · long output saved` };
           pushResult(result.output);
           yield { type: 'tool_end', id, name, label, result, ms: Date.now() - started };
           if (name === 'plan' && !result.isError) yield { type: 'plan', steps: this.plan };

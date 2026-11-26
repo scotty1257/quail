@@ -151,7 +151,7 @@ describe('tool surface', () => {
   async function session(surface: 'core' | 'all' = 'core') {
     const { createSession } = await import('../src/modes');
     const cwd = mkdtempSync(join(tmpdir(), 'quail-surf-proj-'));
-    const config: Config = { ...structuredClone(DEFAULTS), host: fake.host, grounding: 'off', checkpoints: false, tools: { surface }, checks: { ...DEFAULTS.checks, auto: 'off', lspDiagnostics: false }, models: { ...DEFAULTS.models, code: 'small', fast: 'small' } };
+    const config: Config = { ...structuredClone(DEFAULTS), host: fake.host, grounding: 'off', checkpoints: false, tools: { surface, maxOutputTokens: 4000 }, checks: { ...DEFAULTS.checks, auto: 'off', lspDiagnostics: false }, models: { ...DEFAULTS.models, code: 'small', fast: 'small' } };
     return createSession({ config, mode: 'code', cwd, model: 'small' });
   }
   const go = async (s: Awaited<ReturnType<typeof session>>, text: string) => {

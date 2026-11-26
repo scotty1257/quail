@@ -39,6 +39,7 @@ export const readFileTool = defineTool({
     limit: z.number().optional().describe('Max lines to read (default 400)'),
   }),
   risk: 'safe',
+  outputHint: 'call read_file again with offset and limit for the omitted lines (line numbers are in the output).',
   label: (a) => rel(a.path),
   async run({ path, offset = 1, limit = 400 }, ctx) {
     const abs = resolvePath(ctx.cwd, path);
@@ -119,6 +120,7 @@ export const grepTool = defineTool({
     path: z.string().optional().describe('File or directory to search (default ".")'),
     glob: z.string().optional().describe('Only files matching this glob, e.g. "*.ts"'),
   }),
+  outputHint: 'narrow the pattern, or restrict it with path or glob — or read the saved file.',
   risk: 'safe',
   label: (a) => `"${a.pattern}"${a.path ? ` in ${rel(a.path)}` : ''}`,
   async run({ pattern, path = '.', glob }, ctx) {

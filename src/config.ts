@@ -71,7 +71,7 @@ export interface Config {
    * "core": the model is shown a fixed core tool set plus tool_search/call_tool for the long tail (fewer schemas
    * to choose from, and the declared list never changes). "all": every tool declared up front.
    */
-  tools: { surface: 'core' | 'all' };
+  tools: { surface: 'core' | 'all'; maxOutputTokens: number };
   /** Guard rails for file edits. */
   edits: { maxRewriteLines: number };
   /** Active performance profile (see `quail profile`); empty = none. */
@@ -145,7 +145,7 @@ export const DEFAULTS: Config = {
   statusLine: '',
   lsp: {},
   apiDocs: { paths: [], auto: true },
-  tools: { surface: 'core' },
+  tools: { surface: 'core', maxOutputTokens: 4000 },
   edits: { maxRewriteLines: 40 },
   profile: '',
   providers: DEFAULT_PROVIDERS,
@@ -287,6 +287,7 @@ export const CONFIG_TEMPLATE = `# quail configuration — every key is optional;
 
 [tools]
 # surface = "core"                 # core tools up front + tool_search/call_tool for the rest; "all" declares every tool
+# maxOutputTokens = 4000           # per tool result; longer output is cut head+tail and saved to a scratch file
 
 [edits]
 # maxRewriteLines = 40             # write_file may not overwrite an existing file longer than this (0 = no limit)
