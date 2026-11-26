@@ -356,6 +356,7 @@ async function main() {
 
   void backfillEmbeddings(config).catch(() => {});
   void import('./tools/output').then((m) => m.sweepScratch()).catch(() => {});
+  void import('./housekeeping').then((m) => m.housekeeping({ telemetryDays: config.telemetryDays, checkpointDays: config.checkpointDays })).catch(() => {});
   const interactive = mode !== 'ask' && !today;
   let warm: Promise<void> | undefined;
   if (config.warmup && interactive) {

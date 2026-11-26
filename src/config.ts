@@ -52,6 +52,10 @@ export interface Config {
   compaction: { trigger: number; target: number; cooldownSteps: number };
   /** Record per-request performance (cache reuse, prefill, decode) to <data>/telemetry/*.jsonl. Local only. */
   telemetry: boolean;
+  /** Days of telemetry to keep (0 = forever). */
+  telemetryDays: number;
+  /** Checkpoints of projects not touched for this many days are deleted (0 = never). */
+  checkpointDays: number;
   /** City for weather in `quail today` (empty = skip weather). */
   location: string;
   web: {
@@ -155,6 +159,8 @@ export const DEFAULTS: Config = {
   startOllama: true,
   warmup: true,
   telemetry: true,
+  telemetryDays: 90,
+  checkpointDays: 30,
   compaction: { trigger: 0.78, target: 0.35, cooldownSteps: 4 },
   reasoning: { replay: { default: 'drop' } },
   location: '',
@@ -281,11 +287,13 @@ export const CONFIG_TEMPLATE = `# quail configuration — every key is optional;
 # escalateAfter = 3        # failures before handing a turn to the heavy model (0 = never)
 # grounding = "auto"       # off | auto (the model searches when it needs to) | always (search before every answer)
 # checkpoints = true       # snapshot the project each code turn (/rewind)
+# checkpointDays = 30      # delete checkpoints of projects untouched this long (0 = never)
 # sandbox = true           # auto-mode commands can only write inside the project
 # startOllama = true       # start "ollama serve" when the local server is not running
 # warmup = true            # load the model in the background at startup
 # profile = ""            # performance profile pinning model build, template, num_ctx, KV cache (quail profile)
 # telemetry = true         # per-request cache/prefill/decode stats in ~/.local/share/quail/telemetry (local only; /perf)
+# telemetryDays = 90       # days of telemetry to keep (0 = forever)
 # location = ""            # city for weather in "quail today"
 # statusLine = ""          # shell command; its first line shows in the status bar (session JSON on stdin)
 

@@ -141,8 +141,8 @@ test/core.test.ts
 
 **v0.4 — third batch:**
 - [x] Approval dialog: long diffs fit the screen (the options stay visible); PgUp/PgDn scroll the preview.
-- [ ] Telemetry keeps 90 days (`telemetryDays`) instead of growing forever.
-- [ ] Checkpoint housekeeping: drop shadow repos of projects unused for 30 days; compact big ones.
+- [x] Telemetry keeps 90 days (`telemetryDays`) instead of growing forever.
+- [x] Checkpoint housekeeping: drop shadow repos of projects unused for 30 days; compact big ones.
 - [ ] `ctrl+←`/`ctrl+→` move by word in the input.
 - [ ] `ctrl+z` suspends quail to the shell; `fg` brings it back intact.
 - [ ] If Ollama dies mid-session, restart it and retry the request once.
