@@ -4,6 +4,7 @@ import { CONFIG_PATH, DATA_DIR, type Config } from './config';
 import { listModels } from './llm/client';
 import { remoteModel } from './llm/providers';
 import { searchProvider } from './tools/web';
+import { gb, memoryBudget, modelFit } from './memfit';
 
 export type CheckStatus = 'ok' | 'warn' | 'fail';
 export interface Check {
@@ -58,10 +59,12 @@ export async function runDoctor(config: Config, o: { tty?: { isTTY?: boolean; co
   // The model server and the models each role uses.
   const local = Object.entries(config.models).filter(([, m]) => m && !remoteModel(m));
   let installed: Set<string> | undefined;
+  const sizes = new Map<string, number>();
   const started = Date.now();
   try {
     const models = await Promise.race([listModels(config.host), new Promise<never>((_, rej) => setTimeout(() => rej(new Error('no answer in 5 s')), 5000))]);
     installed = new Set(models.flatMap((m) => [m.name, m.name.replace(/:latest$/, '')]));
+    for (const m of models) sizes.set(m.name, m.size), sizes.set(m.name.replace(/:latest$/, ''), m.size);
     let version = '';
     try {
       const r = await fetch(`${config.host.replace(/\/$/, '')}/api/version`, { signal: AbortSignal.timeout(3000) });
@@ -76,9 +79,13 @@ export async function runDoctor(config: Config, o: { tty?: { isTTY?: boolean; co
     for (const [role, m] of local) byModel.set(m, [...(byModel.get(m) ?? []), role]);
     for (const [m, roles] of byModel) {
       const ok = installed.has(m) || installed.has(`${m}:latest`) || installed.has(m.replace(/:latest$/, ''));
+      const size = sizes.get(m) ?? sizes.get(`${m}:latest`);
+      const fit = size ? modelFit(size) : 'ok';
       add(
-        ok
-          ? { name: `Model ${m}`, status: 'ok', detail: roles.join(', ') }
+        ok && fit === 'too-big'
+          ? { name: `Model ${m}`, status: 'warn', detail: `${roles.join(', ')} · ${gb(size!)} is more than this Mac can give the GPU (~${gb(memoryBudget())})`, fix: `Use a smaller model for ${roles.join(', ')}, or expect it to fail to load or swap` }
+          : ok
+          ? { name: `Model ${m}`, status: 'ok', detail: `${roles.join(', ')}${size ? ` · ${gb(size)}${fit === 'tight' ? ' (tight fit)' : ''}` : ''}` }
           : {
               name: `Model ${m}`,
               status: roles.some((r) => r !== 'embed' && r !== 'heavy') ? 'fail' : 'warn',

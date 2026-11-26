@@ -134,7 +134,7 @@ test/core.test.ts
 - [x] `ctrl+o` shows the last tool's full output in the transcript.
 - [x] `/rename <title>`, and `quail sessions` (list, rm, prune old ones).
 - [x] Fullscreen: `shift+PgUp`/`shift+PgDn` jump to the top/bottom of the transcript.
-- [ ] Memory fit: `/model` and `quail doctor` flag models too big for this machine's RAM.
+- [x] Memory fit: `/model` and `quail doctor` flag models too big for this machine's RAM.
 - [ ] MCP over HTTP (`url =`, streamable HTTP transport).
 - [ ] "Reading the prompt" while a large uncached prompt is prefilled, with its size.
 - [ ] macOS notification (not just the bell) when a long turn ends (`ui.notify = "system"`).

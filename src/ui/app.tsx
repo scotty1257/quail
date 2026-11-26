@@ -16,6 +16,7 @@ import { expandCommand, loadCommands, type CustomCommand } from '../commands';
 import { contextReport, perfReport } from '../perf';
 import { doctorMarkdown, runDoctor } from '../doctor';
 import { speak, speakable, stopSpeaking } from '../voice';
+import { fitHint } from '../memfit';
 import { mcpClients, mcpReport } from '../mcp';
 import { CONFIG_PATH, COMMANDS_DIR, ensureConfigFile, PERSONA_PATH } from '../config';
 import { listModels, makeRoomFor, modelCapabilities } from '../llm/client';
@@ -723,7 +724,7 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
                 ...models.map((m) => ({
                   label: m.name,
                   value: m.name,
-                  hint: [m.params, `${(m.size / 1e9).toFixed(1)} GB`, m.caps.includes('vision') ? 'vision' : '', m.caps.includes('tools') ? '' : 'no tools', m.name === s.model ? '(current)' : '']
+                  hint: [m.params, `${(m.size / 1e9).toFixed(1)} GB`, fitHint(m.size), m.caps.includes('vision') ? 'vision' : '', m.caps.includes('tools') ? '' : 'no tools', m.name === s.model ? '(current)' : '']
                     .filter(Boolean)
                     .join(' · '),
                 })),

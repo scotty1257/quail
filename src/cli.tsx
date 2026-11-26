@@ -18,6 +18,7 @@ import { searchProvider } from './tools/web';
 import { createSession } from './modes';
 import * as store from './store/db';
 import { tildify } from './ui/components';
+import { fitHint, modelFit } from './memfit';
 import { stripContext } from './attachments';
 import { App } from './ui/app';
 import { renderMarkdown } from './ui/markdown';
@@ -639,7 +640,7 @@ async function modelsCommand(config: Config) {
     console.log(
       `  ${chalk.hex(r ? theme.accent : theme.text)(m.name.padEnd(w))}  ${chalk.hex(theme.muted)(`${(m.size / 1e9).toFixed(1).padStart(5)} GB`)}  ${chalk.hex(theme.faint)(
         [m.params, m.quant].filter(Boolean).join(' · ').padEnd(16),
-      )}${r ? chalk.hex(theme.accent2)(r.join(', ')) : ''}`,
+      )}${r ? chalk.hex(theme.accent2)(r.join(', ')) : ''}${fitHint(m.size) ? chalk.hex(modelFit(m.size) === 'too-big' ? theme.warn : theme.faint)(`  ${fitHint(m.size)}`) : ''}`,
     );
   }
   for (const p of listProviders()) {
