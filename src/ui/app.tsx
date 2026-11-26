@@ -15,6 +15,7 @@ import { expandCommand, loadCommands, type CustomCommand } from '../commands';
 import { contextReport, perfReport } from '../perf';
 import { doctorMarkdown, runDoctor } from '../doctor';
 import { speak, speakable, stopSpeaking } from '../voice';
+import { mcpClients, mcpReport } from '../mcp';
 import { CONFIG_PATH, COMMANDS_DIR, ensureConfigFile, PERSONA_PATH } from '../config';
 import { listModels, makeRoomFor, modelCapabilities } from '../llm/client';
 import { listProviders, remoteModel } from '../llm/providers';
@@ -69,6 +70,7 @@ const BUILTIN: [string, string][] = [
   ['/auto', 'toggle auto mode (approve edits & commands)'],
   ['/plan', 'toggle plan mode (read-only, then approve a plan); /plan show | clear'],
   ['/agents', 'list subagents (add your own in .quail/agents/)'],
+  ['/mcp', 'MCP servers and their tools'],
   ['/jobs', 'background commands: /jobs, /jobs kill <n>, /jobs <n> (output)'],
   ['/permissions', 'show permission rules, hooks and checks'],
   ['/trust', "trust this project's .quail/settings.toml (hooks, checks, allow rules)"],
@@ -333,6 +335,7 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
       notice(`Resumed “${session.title ?? 'session'}”`, 'ok');
     }
     if (session.settings.untrusted && !oneShot) notice(session.settings.untrusted, 'warn');
+    for (const c of mcpClients()) if (!c.alive) notice(`MCP server ${c.name} didn't start: ${c.error ?? 'unknown error'} (/mcp)`, 'warn');
     const issues = session.config.configIssues ?? [];
     if (issues.length && !oneShot)
       notice(`config.toml: ${issues.map((i) => `${i.path} ${i.message}`).join(' · ')} (quail doctor checks it)`, 'warn');
@@ -729,6 +732,9 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
         break;
       case '/perf':
         md(perfReport(s));
+        break;
+      case '/mcp':
+        md(mcpReport());
         break;
       case '/doctor':
         md(doctorMarkdown(await runDoctor(s.config, { tty: stdout })));

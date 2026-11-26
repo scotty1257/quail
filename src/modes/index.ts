@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { mcpTools } from '../mcp';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import type { Config, Mode } from '../config';
@@ -40,6 +41,7 @@ export function toolsFor(mode: Mode, c: Config): ToolDef[] {
       return [...webTools(c), calculateTool, nowTool];
     case 'chat':
       return [
+        ...mcpTools(),
         nowTool,
         memoryTool,
         notesTool,
@@ -54,7 +56,7 @@ export function toolsFor(mode: Mode, c: Config): ToolDef[] {
       ];
     case 'code':
       // The long tail is reached through tool_search / call_tool when tools.surface = "core".
-      return [readFileTool, listDirTool, grepTool, codeNavTool, editFileTool, writeFileTool, runCommandTool, planTool, exitPlanTool, ...[jobsTool, ...webTools(c), calculateTool].map(extra)];
+      return [readFileTool, listDirTool, grepTool, codeNavTool, editFileTool, writeFileTool, runCommandTool, planTool, exitPlanTool, ...[jobsTool, ...webTools(c), calculateTool].map(extra), ...mcpTools()];
   }
 }
 

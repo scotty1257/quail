@@ -11,6 +11,7 @@ const MAPS: Record<string, 'number' | 'string' | 'object' | 'any'> = {
   lsp: 'string',
   providers: 'object',
   aliases: 'string',
+  'mcp.servers': 'object',
 };
 
 const ENUMS: Record<string, string[]> = {
