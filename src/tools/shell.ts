@@ -217,9 +217,20 @@ export const runCommandTool = defineTool({
       const child = spawnShell(command, ctx.cwd, sandboxed);
       let out = '';
       let killedFor = '';
+      let lastProgress = 0;
       const onData = (d: Buffer) => {
         out += d.toString();
         if (out.length > 2_000_000) out = out.slice(-1_000_000);
+        // Show the latest output line while it runs (at most a few times a second).
+        const now = Date.now();
+        if (ctx.progress && now - lastProgress > 200) {
+          // eslint-disable-next-line no-control-regex
+          const line = out.slice(-2000).replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '').split(/[\r\n]+/).map((l) => l.trim()).filter(Boolean).at(-1);
+          if (line) {
+            lastProgress = now;
+            ctx.progress(line.slice(0, 200));
+          }
+        }
       };
       child.stdout.on('data', onData);
       child.stderr.on('data', onData);

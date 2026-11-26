@@ -59,7 +59,7 @@ To attach an image, drag it into the terminal or paste its path. This needs a mo
 - `shift+tab` cycles through ask first → auto → plan mode (code mode).
 - `tab` completes slash commands and `@paths`. `↑`/`↓` choose from the list.
 - `↑`/`↓` scroll through history.
-- `PgUp`/`PgDn` (a page) and `shift+↑`/`shift+↓` (3 lines) scroll the transcript. `enter` jumps back to the bottom.
+- The mouse wheel, `PgUp`/`PgDn` (a page) and `shift+↑`/`shift+↓` (3 lines) scroll the transcript. `enter` jumps back to the bottom. To select text with the mouse, hold `Option` (iTerm2, Terminal.app) or `Shift` (most other terminals) while dragging, or set `mouse = false` under `[ui]`.
 - `ctrl+c` twice quits.
 
 **Fullscreen:** quail fills the terminal like vim or htop, and the transcript scrolls above the input box. Text re-wraps when you resize the window. When you quit, the terminal comes back as it was. To print into your scrollback instead, run `quail --inline` or set `fullscreen = false` under `[ui]`. The colours are a purple palette; change the two accent colours under `[theme]` (`accent`, `accent2`).

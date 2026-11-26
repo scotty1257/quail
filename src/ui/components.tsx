@@ -106,6 +106,8 @@ export function ToolLine({
   ms,
   running,
   frame = 0,
+  since,
+  detail,
 }: {
   name: string;
   label: string;
@@ -114,10 +116,15 @@ export function ToolLine({
   ms?: number;
   running?: boolean;
   frame?: number;
+  /** When a running tool started: its elapsed time shows after a couple of seconds. */
+  since?: number;
+  /** Live progress from a running tool (a command's latest output line, a subagent's step). */
+  detail?: string;
 }) {
   const color = result?.isError ? theme.err : riskColor[risk];
   const dot = running ? SPINNER[frame % SPINNER.length] : '●';
   const verb = toolVerb[name] ?? name;
+  const secs = running && since ? Math.floor((Date.now() - since) / 1000) : 0;
   return (
     <Box flexDirection="column" marginBottom={running ? 0 : 1}>
       <Box>
@@ -132,7 +139,19 @@ export function ToolLine({
             </Text>
           </Box>
         ) : null}
+        {secs >= 2 ? (
+          <Box flexShrink={0} marginLeft={1}>
+            <Text color={theme.faint}>{secs}s</Text>
+          </Box>
+        ) : null}
       </Box>
+      {running && detail ? (
+        <Box paddingLeft={2}>
+          <Text color={theme.faint} wrap="truncate-end">
+            ⎿ {detail.replace(/\s+/g, ' ')}
+          </Text>
+        </Box>
+      ) : null}
       {result ? (
         <Box paddingLeft={2} flexDirection="column">
           <Text>

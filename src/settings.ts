@@ -237,7 +237,7 @@ export interface ShellResult {
 
 export function runShell(
   command: string,
-  o: { cwd: string; input?: string; env?: Record<string, string>; timeoutSec?: number; signal?: AbortSignal; sandbox?: boolean },
+  o: { cwd: string; input?: string; env?: Record<string, string>; timeoutSec?: number; signal?: AbortSignal; sandbox?: boolean; onOutput?: (chunk: string) => void },
 ): Promise<ShellResult> {
   return new Promise((resolve) => {
     const shell = process.env.SHELL || '/bin/bash';
@@ -251,8 +251,14 @@ export function runShell(
     let stdout = '';
     let stderr = '';
     let timedOut = false;
-    child.stdout.on('data', (d: Buffer) => (stdout = (stdout + d.toString()).slice(-400_000)));
-    child.stderr.on('data', (d: Buffer) => (stderr = (stderr + d.toString()).slice(-400_000)));
+    child.stdout.on('data', (d: Buffer) => {
+      stdout = (stdout + d.toString()).slice(-400_000);
+      o.onOutput?.(d.toString());
+    });
+    child.stderr.on('data', (d: Buffer) => {
+      stderr = (stderr + d.toString()).slice(-400_000);
+      o.onOutput?.(d.toString());
+    });
     const kill = () => {
       try {
         process.kill(-child.pid!, 'SIGTERM');

@@ -4,6 +4,7 @@ import chalk from 'chalk';
 import pkg from '../package.json';
 import { CONFIG_PATH, ensureConfigFile, loadConfig, type Config, type Mode } from './config';
 import { keepAlive, routeModel } from './config';
+import { captureMouse } from './ui/mouse';
 import { listModels, loadedModels, OllamaUnavailable, warmup } from './llm/client';
 import { listProviders, remoteModel } from './llm/providers';
 import type { AgentEvent, Session } from './agent/session';
@@ -315,8 +316,18 @@ async function main() {
   if (process.stdin.isTTY) process.stdin.setRawMode(true);
   const fullscreen = interactive && !values.inline && config.ui.fullscreen && !!process.stdout.isTTY;
   // Most terminals turn the mouse wheel into ↑/↓ on the alternate screen, which would scroll
-  // through input history. Ask them not to (xterm "alternate scroll" mode); PgUp/PgDn scroll.
-  if (fullscreen) process.stdout.write('\x1b[?1007l');
+  // through input history. Ask them not to (xterm "alternate scroll" mode), and instead report
+  // the wheel as SGR mouse events (1000 + 1006) so it scrolls the transcript. Selecting text then
+  // takes Option (iTerm2, Terminal.app) or Shift (most others) while dragging.
+  if (fullscreen) {
+    process.stdout.write('\x1b[?1007l');
+    if (config.ui.mouse) {
+      captureMouse(process.stdin);
+      process.stdout.write('\x1b[?1000h\x1b[?1006h');
+      const off = () => process.stdout.write('\x1b[?1006l\x1b[?1000l');
+      process.once('exit', off);
+    }
+  }
   const { waitUntilExit } = render(
     <App session={session} version={pkg.version} initialPrompt={prompt || undefined} oneShot={!interactive} showBanner={interactive} warm={warm} fullscreen={fullscreen} />,
     {

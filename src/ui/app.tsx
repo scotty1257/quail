@@ -39,6 +39,7 @@ import {
   type Tone,
 } from './components';
 import { TextInput } from './input';
+import { wheel } from './mouse';
 import { renderMarkdown, splitStable } from './markdown';
 import { riskColor, SPINNER, theme, VERBS } from './theme';
 
@@ -157,7 +158,9 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
   const [liveText, setLiveText] = useState('');
   const [liveThinking, setLiveThinking] = useState('');
   const [phase, setPhase] = useState<'waiting' | 'thinking' | 'streaming' | 'tool' | 'compacting' | 'remembering'>('waiting');
-  const [runningTool, setRunningTool] = useState<{ name: string; label: string; risk: Risk } | null>(null);
+  const [runningTool, setRunningTool] = useState<{ name: string; label: string; risk: Risk; since: number; detail?: string } | null>(null);
+  // Rough size of what the model has produced this turn (chars/4), and tools run: shown while busy.
+  const [turnOut, setTurnOut] = useState({ tokens: 0, tools: 0 });
   const [approval, setApproval] = useState<{ req: ApprovalRequest; resolve: (a: ApprovalAnswer) => void } | null>(null);
   const [picker, setPicker] = useState<Picker | null>(null);
   const [review, setReview] = useState<string[] | null>(null);
@@ -218,6 +221,12 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
     if (scroll + view >= content - 2 && windowSize < itemsLen.current) setWindowSize((w) => w + WINDOW_STEP);
   });
   const scrollBy = (d: number) => setScroll((x) => Math.max(0, Math.min(x + d, Math.max(0, dims.current.content - dims.current.view))));
+  useEffect(() => {
+    if (!fullscreen) return;
+    const onWheel = (d: number) => scrollBy(d);
+    wheel.on('scroll', onWheel);
+    return () => void wheel.off('scroll', onWheel);
+  }, [fullscreen]);
   const [modelReady, setModelReady] = useState(!warm);
   const [, force] = useState(0);
   const rerender = () => force((x) => x + 1);
@@ -318,6 +327,13 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
     setPhase('waiting');
     setVerb(VERBS[Math.floor(Math.random() * VERBS.length)]);
     setTurnStart(Date.now());
+    setTurnOut({ tokens: 0, tools: 0 });
+    let outChars = 0;
+    const grew = (n: number) => {
+      outChars += n;
+      const t = Math.round(outChars / 4);
+      setTurnOut((o) => (o.tokens === t ? o : { ...o, tokens: t }));
+    };
 
     // Per-command overrides (custom commands can pin a model or thinking).
     const restore = { model: s.model, think: s.think };
@@ -364,12 +380,14 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
           case 'thinking':
             if (!thinking$) thinkStart = Date.now();
             thinking$ += ev.text;
+            grew(ev.text.length);
             setPhase('thinking');
             setLiveThinking(thinking$);
             break;
           case 'text':
             commitThought();
             text$ += ev.text;
+            grew(ev.text.length);
             setPhase('streaming');
             commitText(false);
             break;
@@ -390,7 +408,7 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
             setPhase('waiting');
             break;
           case 'tool_progress':
-            setRunningTool((r) => (r ? { ...r, label: ev.text } : r));
+            setRunningTool((r) => (r ? { ...r, detail: ev.text } : r));
             break;
           case 'plan':
             rerender();
@@ -402,12 +420,13 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
           case 'tool_start': {
             const tool = s.tools.find((t) => t.name === ev.name);
             const risk = (typeof tool?.risk === 'string' ? tool.risk : ev.name === 'web_search' || ev.name === 'fetch_url' ? 'network' : 'exec') as Risk;
-            setRunningTool({ name: ev.name, label: ev.label, risk });
+            setRunningTool({ name: ev.name, label: ev.label, risk, since: Date.now() });
             setPhase('tool');
             break;
           }
           case 'tool_end': {
             setRunningTool(null);
+            setTurnOut((o) => ({ ...o, tools: o.tools + 1 }));
             setPhase('waiting');
             if (ev.result.hidden) break;
             const tool = s.tools.find((t) => t.name === ev.name);
@@ -845,12 +864,25 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
     push({ kind: 'user', text: `! ${cmd}` });
     setBusy(true);
     setPhase('tool');
-    setRunningTool({ name: 'run_command', label: cmd, risk: 'exec' });
+    const started = Date.now();
+    setTurnStart(started);
+    setTurnOut({ tokens: 0, tools: 0 });
+    setRunningTool({ name: 'run_command', label: cmd, risk: 'exec', since: started });
     const ac = new AbortController();
     abortRef.current = ac;
-    const started = Date.now();
+    let tail = '';
+    let shown = 0;
+    const onOutput = (chunk: string) => {
+      tail = (tail + chunk).slice(-2000);
+      if (Date.now() - shown < 200) return;
+      // eslint-disable-next-line no-control-regex
+      const line = tail.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '').split(/[\r\n]+/).map((l) => l.trim()).filter(Boolean).at(-1);
+      if (!line) return;
+      shown = Date.now();
+      setRunningTool((t) => (t ? { ...t, detail: line.slice(0, 200) } : t));
+    };
     try {
-      const r = await runShell(cmd, { cwd: s.cwd, timeoutSec: 300, signal: ac.signal });
+      const r = await runShell(cmd, { cwd: s.cwd, timeoutSec: 300, signal: ac.signal, onOutput });
       const out = `${r.stdout}${r.stderr ? (r.stdout ? '\n' : '') + r.stderr : ''}`.trim();
       const lines = out ? out.split('\n').length : 0;
       push({
@@ -940,6 +972,15 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
 
   // ── render ────────────────────────────────────────────────────────────────
   const elapsed = busy ? Math.floor((Date.now() - turnStart) / 1000) : 0;
+  const clock = (s: number) => (s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, '0')}s`);
+  const busyDetail = [
+    clock(elapsed),
+    turnOut.tokens ? `↓ ${turnOut.tokens >= 1000 ? `${(turnOut.tokens / 1000).toFixed(1)}k` : turnOut.tokens} tokens` : '',
+    turnOut.tools ? `${turnOut.tools} tool${turnOut.tools === 1 ? '' : 's'}` : '',
+    phase === 'remembering' ? 'ctrl+c to skip' : 'esc to interrupt',
+  ]
+    .filter(Boolean)
+    .join(' · ');
   const thinkingTail = useMemo(() => {
     const lines = liveThinking.trim().split('\n').filter(Boolean);
     return lines
@@ -959,6 +1000,8 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
       ? 'Thinking'
       : phase === 'tool'
         ? 'Working'
+        : phase === 'streaming'
+          ? 'Writing'
         : phase === 'compacting'
           ? 'Summarizing earlier conversation'
           : phase === 'remembering'
@@ -1023,7 +1066,7 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
         </Box>
       ) : null}
       {liveRendered ? <AssistantBlock rendered={liveRendered} first={!items.length || items[items.length - 1].kind !== 'md'} /> : null}
-      {runningTool ? <ToolLine name={runningTool.name} label={runningTool.label} risk={runningTool.risk} running frame={frame} /> : null}
+      {runningTool ? <ToolLine name={runningTool.name} label={runningTool.label} risk={runningTool.risk} running frame={frame} since={runningTool.since} detail={runningTool.detail} /> : null}
 
     </>
   );
@@ -1066,14 +1109,11 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
         />
       ) : null}
 
-      {busy && !approval && phase !== 'streaming' ? (
+      {busy && !approval ? (
         <Box marginBottom={1}>
           <Text color={theme.accent}>{SPINNER[frame % SPINNER.length]} </Text>
           <Text color={theme.cream}>{spinnerLabel}…</Text>
-          <Text color={theme.faint}>
-            {' '}
-            ({elapsed}s · {phase === 'remembering' ? 'ctrl+c to skip' : 'esc to interrupt'})
-          </Text>
+          <Text color={theme.faint}> ({busyDetail})</Text>
         </Box>
       ) : null}
 
@@ -1127,9 +1167,11 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
         <Box flexDirection="column" flexShrink={0}>
           {scroll > 0 ? (
             <Box paddingX={2} justifyContent="center">
-              <Text color={theme.accent}>{'↓ '}</Text>
-              <Text color={theme.muted}>{scroll} more line{scroll === 1 ? '' : 's'} below</Text>
-              <Text color={theme.faint}> · PgDn / shift+↓ to scroll · enter jumps back</Text>
+              <Text wrap="truncate-end">
+                <Text color={theme.accent}>{'↓ '}</Text>
+                <Text color={theme.muted}>{scroll} more line{scroll === 1 ? '' : 's'} below</Text>
+                <Text color={theme.faint}> · wheel / PgDn to scroll · enter jumps back</Text>
+              </Text>
             </Box>
           ) : null}
           {bottom}
@@ -1180,14 +1222,11 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
         />
       ) : null}
 
-      {busy && !approval && phase !== 'streaming' ? (
+      {busy && !approval ? (
         <Box marginBottom={1}>
           <Text color={theme.accent}>{SPINNER[frame % SPINNER.length]} </Text>
           <Text color={theme.cream}>{spinnerLabel}…</Text>
-          <Text color={theme.faint}>
-            {' '}
-            ({elapsed}s · {phase === 'remembering' ? 'ctrl+c to skip' : 'esc to interrupt'})
-          </Text>
+          <Text color={theme.faint}> ({busyDetail})</Text>
         </Box>
       ) : null}
 
