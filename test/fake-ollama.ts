@@ -1,0 +1,118 @@
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+
+/**
+ * A fake Ollama server: each /api/chat request pops the next scripted reply and streams it as NDJSON.
+ * It simulates a KV prefix cache (the longest common prefix with the previous prompt is "cached"),
+ * so tests can check cache metrics end to end.
+ */
+export type Reply = {
+  content?: string;
+  thinking?: string;
+  tool_calls?: { function: { name: string; arguments: Record<string, unknown> } }[];
+  delayMs?: number;
+  /** Stream nothing until the client gives up (watchdog tests). */
+  hang?: boolean;
+  doneReason?: string;
+  /** Respond with this HTTP error instead. */
+  error?: { status: number; message: string };
+};
+
+export interface FakeRequest {
+  model: string;
+  messages: { role: string; content: string; thinking?: string; tool_calls?: unknown[]; tool_name?: string }[];
+  tools?: { function: { name: string } }[];
+  think?: boolean | string;
+  options?: Record<string, unknown>;
+  format?: unknown;
+  keep_alive?: string;
+}
+
+/** A stand-in for the chat template: what the server would tokenize. */
+export const renderFake = (r: Pick<FakeRequest, 'messages' | 'tools'>) =>
+  JSON.stringify(r.tools ?? []) + r.messages.map((m) => `<${m.role}>${m.thinking ? `<think>${m.thinking}</think>` : ''}${m.content}${m.tool_calls ? JSON.stringify(m.tool_calls) : ''}`).join('');
+
+export class FakeOllama {
+  script: Reply[] = [];
+  requests: FakeRequest[] = [];
+  /** Report prompt_eval_cached_count (newer Ollama) or leave it out (older builds). */
+  reportCached = true;
+  host = '';
+  /** Set by tests to observe aborted streams. */
+  aborted = 0;
+  private server?: Server;
+  private lastPrompt = '';
+
+  async start() {
+    this.server = createServer((req, res) => {
+      let body = '';
+      req.on('data', (c) => (body += c));
+      req.on('end', async () => {
+        const j = body ? JSON.parse(body) : {};
+        if (req.url === '/api/tags')
+          return res.end(
+            JSON.stringify({ models: [{ name: 'small', size: 1, modified_at: new Date().toISOString(), details: {} }, { name: 'big', size: 2, modified_at: new Date().toISOString(), details: {} }] }),
+          );
+        if (req.url === '/api/generate') return res.end(JSON.stringify({ done: true, response: '' }));
+        if (req.url === '/api/embed') return res.writeHead(404).end('{"error":"model not found"}');
+        if (req.url === '/api/show') return res.end(JSON.stringify({ template: `template for ${j.model}`, capabilities: ['completion', 'tools', 'thinking'], parameters: 'num_ctx 8192', details: {} }));
+        if (req.url === '/api/ps') return res.end(JSON.stringify({ models: [] }));
+        if (req.url !== '/api/chat') return res.writeHead(404).end();
+        this.requests.push(j);
+        const r = this.script.shift() ?? { content: 'done' };
+        if (r.error) return res.writeHead(r.error.status, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: r.error.message }));
+        res.on('close', () => {
+          if (!res.writableEnded) this.aborted++;
+        });
+        res.writeHead(200, { 'Content-Type': 'application/x-ndjson' });
+        if (r.hang) return; // never answers; the client must cancel
+        const prompt = renderFake(j);
+        let common = 0;
+        while (common < prompt.length && common < this.lastPrompt.length && prompt[common] === this.lastPrompt[common]) common++;
+        this.lastPrompt = prompt;
+        const send = async (field: 'thinking' | 'content', text: string) => {
+          for (const w of text.split(/(?<= )/)) {
+            if (!w) continue;
+            if (r.delayMs) await new Promise((ok) => setTimeout(ok, r.delayMs));
+            if (res.destroyed) return false;
+            res.write(JSON.stringify({ model: j.model, message: { role: 'assistant', content: field === 'content' ? w : '', ...(field === 'thinking' ? { thinking: w } : {}) }, done: false }) + '\n');
+          }
+          return true;
+        };
+        if (r.thinking && !(await send('thinking', r.thinking))) return;
+        if (!(await send('content', r.content ?? ''))) return;
+        const promptTokens = Math.ceil(prompt.length / 4);
+        const cached = Math.floor(common / 4);
+        res.end(
+          JSON.stringify({
+            model: j.model,
+            message: { role: 'assistant', content: '', tool_calls: r.tool_calls },
+            done: true,
+            done_reason: r.doneReason ?? 'stop',
+            prompt_eval_count: promptTokens,
+            ...(this.reportCached ? { prompt_eval_cached_count: cached } : {}),
+            prompt_eval_duration: Math.max(1, promptTokens - cached) * 1e6, // 1 ms per evaluated token
+            eval_count: 10,
+            eval_duration: 1e8,
+            load_duration: 1e6,
+          }) + '\n',
+        );
+      });
+    });
+    await new Promise<void>((ok) => this.server!.listen(0, '127.0.0.1', ok));
+    this.host = `http://127.0.0.1:${(this.server!.address() as AddressInfo).port}`;
+    return this;
+  }
+
+  reset() {
+    this.script = [];
+    this.requests = [];
+    this.lastPrompt = '';
+    this.aborted = 0;
+  }
+
+  close() {
+    this.server?.closeAllConnections?.();
+    this.server?.close();
+  }
+}

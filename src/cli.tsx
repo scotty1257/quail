@@ -30,6 +30,7 @@ ${chalk.bold('Usage')}
   quail today                    morning briefing: calendar, reminders, todos, weather
   quail cmd <what you want>      suggest a shell command (see: quail shell-init)
   quail eval [--models a,b]      benchmark models on quail's own tasks (--suite code,assistant,ask)
+  quail serve [port]             local HTTP API over the agent (127.0.0.1, default port 4317)
   quail models                   list local models and quail's defaults
   quail memory [list|add|rm]     manage long-term memory
   quail config                   create/show the config file
@@ -154,6 +155,14 @@ async function main() {
       return evalCommand(config, values.models, values.suite);
     case 'setup':
       return setupCommand(config, positionals[1]);
+    case 'serve': {
+      const { startServer, serverAddress } = await import('./server');
+      const port = Number(positionals[1] ?? 4317);
+      if (!Number.isInteger(port) || port < 0 || port > 65535) fail(`Not a port: ${positionals[1]}`);
+      const server = await startServer(config, port).catch((e: Error) => fail(e.message));
+      console.log(`quail API on ${serverAddress(server)} — POST /sessions, then POST /sessions/:id/messages (SSE)`);
+      return;
+    }
     case 'trust': {
       const { trustProject, projectSettingsPath } = await import('./settings');
       if (!trustProject(cwd)) fail(`No ${projectSettingsPath(cwd)} here`);
