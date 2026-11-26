@@ -15,7 +15,7 @@ import { resolvePath } from '../tools/fs';
 import { decide, loadSettings, runCheck, runHooks, saveRule, suggestRule, type Rules, type Settings } from '../settings';
 import { backendFor } from '../llm/client';
 import { fromMetrics, record, SessionPerf, setTelemetry, type StepType, type TelemetryRecord } from '../telemetry';
-import { estimateTokens, shortHash } from '../tokens';
+import { calibrateTokens, estimateTokens, shortHash } from '../tokens';
 import { buildRequest, canonicalArguments, canonicalMessage, freezeTools, normalizeText, type FrozenPrefix } from './request';
 import { CALL_TOOL, toolSurface } from '../tools/meta';
 import { isLooping, routeThinking, toggleBrokeCache } from './think';
@@ -335,7 +335,7 @@ export class Session {
       mode: this.mode,
       templateHash: this.templateHashes.get(this.model),
       requestHash: shortHash(system + toolsJson + ser.join('\n')),
-      ownPromptTokens: estimateTokens(system + toolsJson + ser.join('')),
+      ownPromptTokens: estimateTokens(system + toolsJson + ser.join(''), { model: this.model, headroom: 0 }),
       think: think ?? this.think,
       ...(watchdog ? { watchdog } : {}),
       parseFailures,
@@ -344,6 +344,11 @@ export class Session {
     });
     this.perf.add(r);
     record(r);
+    // Every real count teaches the estimator this model's characters per token.
+    if (stats.metrics.promptTokens) {
+      const chars = toolsJson.length + msgs.reduce((a, m) => a + m.content.length + (m.thinking?.length ?? 0) + (m.tool_calls ? JSON.stringify(m.tool_calls).length : 0), 0);
+      calibrateTokens(this.model, chars, stats.metrics.promptTokens);
+    }
   }
 
   /** A request the watchdog cancelled: no server metrics, but it cost wall-clock time. */

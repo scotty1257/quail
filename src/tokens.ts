@@ -1,8 +1,86 @@
 import { createHash } from 'node:crypto';
+import type { Backend } from './llm/backend';
+import { blend, calibration, updateCalibration, type ContentKind } from './llm/calibration';
 
-/** Quick token estimate for text when no tokenizer is at hand (refined per model by calibration). */
-export function estimateTokens(text: string, charsPerToken = 3.6): number {
-  return Math.ceil(text.length / charsPerToken);
-}
+/**
+ * Token accounting. Exact where the server can tokenize (llama-server /tokenize, cached by content hash);
+ * otherwise characters-per-token by content kind, scaled per model by what the server reported for real
+ * requests, with headroom so budgets err on the safe side.
+ */
 
 export const shortHash = (s: string, n = 16) => createHash('sha256').update(s).digest('hex').slice(0, n);
+
+/** Typical characters per token for BPE tokenizers of current open models. */
+const DEFAULT_CPT: Record<ContentKind, number> = { code: 3.3, json: 2.9, prose: 4.1 };
+/** What a mixed agent prompt (instructions + schemas + code) averages before calibration. */
+const DEFAULT_MIXED = 3.6;
+
+export function classify(text: string): ContentKind {
+  const t = text.trimStart();
+  if ((t.startsWith('{') || t.startsWith('[')) && /[}\]]\s*$/.test(text)) return 'json';
+  const sample = text.slice(0, 4000);
+  const symbols = (sample.match(/[{}()[\];=<>]/g) ?? []).length;
+  return symbols / Math.max(1, sample.length) > 0.03 ? 'code' : 'prose';
+}
+
+/** Characters per token for `kind` on `model` (calibrated when quail has seen that model's real counts). */
+export function charsPerToken(kind: ContentKind, model?: string): number {
+  const mixed = model ? calibration(model).charsPerToken?.prose?.ratio : undefined;
+  return DEFAULT_CPT[kind] * (mixed ? mixed / DEFAULT_MIXED : 1);
+}
+
+/** Estimate without a tokenizer. `headroom` inflates it (default 15%) so budgets aren't overrun. */
+export function estimateTokens(text: string, o: number | { model?: string; kind?: ContentKind; headroom?: number } = {}): number {
+  if (typeof o === 'number') return Math.ceil(text.length / o);
+  const cpt = charsPerToken(o.kind ?? classify(text), o.model);
+  return Math.ceil((text.length / cpt) * (1 + (o.headroom ?? 0.15)));
+}
+
+/**
+ * Learn a model's characters per token from a real request: `chars` of serialized prompt the server counted as
+ * `tokens`. Stored as the "prose" slot of the model's calibration, used as the mixed-content anchor.
+ */
+export function calibrateTokens(model: string, chars: number, tokens: number) {
+  if (tokens < 200 || chars < 500) return;
+  const ratio = chars / tokens;
+  if (ratio < 1.5 || ratio > 8) return; // a cached or truncated count, not a real one
+  updateCalibration(model, (c) => {
+    const prev = c.charsPerToken?.prose;
+    const n = prev?.samples ?? 0;
+    return { ...c, charsPerToken: { ...c.charsPerToken, prose: { ratio: blend(prev?.ratio, n, ratio), samples: n + 1 } } };
+  });
+}
+
+/** Counts tokens exactly when the backend can, estimating otherwise. Results are cached by content hash. */
+export class TokenCounter {
+  private cache = new Map<string, number>();
+  constructor(
+    private backend?: Backend,
+    private model?: string,
+  ) {}
+
+  get exact(): boolean {
+    return !!this.backend?.caps.tokenize && !!this.backend.tokenize;
+  }
+
+  async count(text: string): Promise<number> {
+    if (!text) return 0;
+    if (!this.exact) return estimateTokens(text, { model: this.model });
+    const key = shortHash(text, 24);
+    const hit = this.cache.get(key);
+    if (hit !== undefined) return hit;
+    try {
+      const n = (await this.backend!.tokenize!(text, this.model ?? '')).length;
+      if (this.cache.size > 2000) this.cache.delete(this.cache.keys().next().value!);
+      this.cache.set(key, n);
+      return n;
+    } catch {
+      return estimateTokens(text, { model: this.model });
+    }
+  }
+
+  /** Synchronous best guess (estimate, or the cached exact count). */
+  countSync(text: string): number {
+    return this.cache.get(shortHash(text, 24)) ?? estimateTokens(text, { model: this.model });
+  }
+}
