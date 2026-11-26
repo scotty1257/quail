@@ -91,6 +91,13 @@ export class Checkpoints {
     return stdout.trim().split('\n').filter(Boolean);
   }
 
+  /** The patch from a checkpoint to the current work tree (new files included). */
+  async diffSince(cp: Checkpoint): Promise<string> {
+    await this.git(['add', '-A', '--ignore-errors', '.']);
+    const { stdout } = await this.git(['diff', '--cached', '--no-color', '--no-ext-diff', '--find-renames', cp.sha]);
+    return stdout;
+  }
+
   /** Restore the work tree to a checkpoint, including deleting files created since. */
   async restore(cp: Checkpoint): Promise<string[]> {
     const changed = await this.changedSince(cp);

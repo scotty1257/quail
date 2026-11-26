@@ -39,6 +39,7 @@ import {
   type Tone,
 } from './components';
 import { TextInput } from './input';
+import { renderDiff } from './diffview';
 import { appendHistory, loadHistory } from './history';
 import { wheel } from './mouse';
 import { renderMarkdown, splitStable } from './markdown';
@@ -73,6 +74,7 @@ const BUILTIN: [string, string][] = [
   ['/retry', 'run your last message again (undoing that turn first)'],
   ['/rewind', 'restore files + conversation to an earlier turn'],
   ['/undo', 'revert the last file change'],
+  ['/diff', 'what changed this session (/diff turn: last turn · /diff git: vs. HEAD)'],
   ['/clear', 'start a fresh conversation'],
   ['/compact', 'summarize the conversation to free context'],
   ['/perf', 'cache reuse, prefill and decode for this session'],
@@ -720,6 +722,30 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
       case '/undo': {
         const p = await undoLast();
         notice(p ? `Reverted last change to ${tildify(p)}` : 'Nothing to undo', p ? 'ok' : 'info');
+        break;
+      }
+      case '/diff': {
+        const cps = s.checkpoints;
+        const which = arg === 'turn' || arg === 'git' ? arg : 'session';
+        const cp = which === 'turn' ? cps?.list.at(-1) : cps?.list[0];
+        let patch: string;
+        let what: string;
+        try {
+          if (which !== 'git' && cps && cp) {
+            patch = await cps.diffSince(cp);
+            what = which === 'turn' ? `since the start of “${cp.label}”` : 'this session';
+          } else {
+            const r = await runShell('git diff --no-color --no-ext-diff --find-renames HEAD', { cwd: s.cwd, timeoutSec: 20 });
+            if (r.code !== 0) return notice(which === 'git' ? 'Not a git repository (or no commits yet)' : 'Nothing to compare against: no checkpoints yet and this is not a git repository', 'info');
+            patch = r.stdout;
+            what = 'in the working tree (vs. HEAD; new untracked files are not shown)';
+          }
+        } catch (e) {
+          return notice(`Couldn't get the diff: ${(e as Error).message}`, 'error');
+        }
+        if (!patch.trim()) return notice(`No changes ${what}`, 'info');
+        notice(`Changes ${what}`, 'info');
+        push({ kind: 'md', first: true, rendered: renderDiff(patch) });
         break;
       }
       case '/retry': {
