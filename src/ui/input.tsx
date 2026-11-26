@@ -15,6 +15,8 @@ export interface InputProps {
   complete?: (value: string, cursor: number) => Completion | undefined;
   /** Called when the suggestion list appears or disappears. */
   onSuggesting?: (on: boolean) => void;
+  /** Pressing esc twice clears what's typed (off while esc means "interrupt"). */
+  escClears?: boolean;
   /** Treat a leading "!" as a shell command (changes the prompt). */
   shellPrefix?: boolean;
   onChange?: (value: string) => void;
@@ -49,6 +51,7 @@ export function TextInput({
   complete,
   onSuggesting,
   shellPrefix,
+  escClears,
   onChange,
   prompt = '›',
   borderColor,
@@ -58,6 +61,10 @@ export function TextInput({
   const [sel, setSel] = useState(0);
   const [dismissed, setDismissed] = useState(false);
   const histIdx = useRef<number>(-1);
+  // First esc arms clearing; a second within 800 ms clears (and ↑ brings it back).
+  const [escArmed, setEscArmed] = useState(false);
+  const escTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(escTimer.current), []);
   // ctrl+r: searching history. `skip` steps to older matches; `before` is restored on esc.
   const [search, setSearch] = useState<{ query: string; skip: number; before: string } | null>(null);
   const found = search ? historyMatch(history, search.query, search.skip) : undefined;
@@ -209,6 +216,18 @@ export function TextInput({
         if (input === 'f') return setCursorTo(wordRight(s, c));
         return;
       }
+      if (key.escape && escClears && s) {
+        clearTimeout(escTimer.current);
+        if (escArmed) {
+          setEscArmed(false);
+          if (history.at(-1) !== s) history.push(s); // ↑ recovers it
+          histIdx.current = -1;
+          return set('', 0);
+        }
+        setEscArmed(true);
+        escTimer.current = setTimeout(() => setEscArmed(false), 800);
+        return;
+      }
       if (key.escape || key.pageUp || key.pageDown) return;
       if (input) insert(input.replace(/\r\n?/g, '\n'));
     },
@@ -276,6 +295,11 @@ export function TextInput({
           </Box>
         ))}
       </Box>
+      {escArmed && value ? (
+        <Box paddingLeft={2}>
+          <Text color={theme.faint}>esc again to clear</Text>
+        </Box>
+      ) : null}
       {search ? (
         <Box paddingLeft={2}>
           <Text wrap="truncate-end">

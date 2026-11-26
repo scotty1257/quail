@@ -174,7 +174,8 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
   // When the terminal width changes, the terminal re-wraps the frame Ink last drew, so Ink's
   // line-count erase misses rows and leaves duplicate copies of the input box behind. Once the
   // resize settles, wipe the screen and remount <Static> so the whole transcript redraws cleanly.
-  const stdout = useStdout().stdout as NodeJS.WriteStream;
+  const { stdout: rawStdout, write: writeAbove } = useStdout();
+  const stdout = rawStdout as NodeJS.WriteStream;
   const [staticKey, setStaticKey] = useState(0);
   useEffect(() => {
     if (oneShot || !stdout.isTTY) return;
@@ -548,7 +549,7 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
             '',
             '**Shortcuts**',
             '- `enter` send · `shift+enter`, `alt+enter`, `ctrl+j` or `\\` + `enter` newline',
-            '- `esc` interrupt · `ctrl+c` twice to quit · `shift+tab` cycle ask first → auto → plan mode',
+            '- `esc` interrupt · `esc esc` clear the input · `ctrl+l` redraw · `ctrl+c` twice to quit · `shift+tab` cycle ask first → auto → plan mode',
             '- `↑`/`↓` history · `ctrl+r` search history · `tab` complete a command or `@path` · drag an image in to attach it',
             '- `@path` attaches a file or folder · `!cmd` runs a shell command and adds its output to the conversation',
           ].join('\n'),
@@ -960,6 +961,15 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
         return;
       }
       if (key.shift && key.tab) return cycleMode();
+      if (key.ctrl && input === 'l') {
+        // Redraw: fullscreen repaints its frame; inline wipes the screen and reprints the transcript.
+        if (fullscreen) writeAbove('\x1b[2J\x1b[H');
+        else {
+          stdout.write('\x1b[2J\x1b[3J\x1b[H');
+          setStaticKey((k) => k + 1);
+        }
+        return;
+      }
       if (fullscreen && !picker && !approval) {
         const page = Math.max(1, dims.current.view - 2);
         if (key.pageUp) return scrollBy(page);
@@ -1154,6 +1164,7 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
             history={history.current}
             complete={completer}
             onSuggesting={setSuggesting}
+            escClears={!busy}
             shellPrefix
             placeholder={
               busy
@@ -1267,6 +1278,7 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
             history={history.current}
             complete={completer}
             onSuggesting={setSuggesting}
+            escClears={!busy}
             shellPrefix
             placeholder={
               busy
