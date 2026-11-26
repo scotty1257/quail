@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import chalk from 'chalk';
-import { DATA_DIR, keepAlive, numCtx, reasoningReplay, type Config } from '../config';
+import { DATA_DIR, keepAlive, numCtx, reasoningReplay, requestCtx, type Config } from '../config';
 import { theme } from '../ui/theme';
 import { loadFixtures, repoBenchDir, saveFixture, userFixturesDir, type Fixture } from './fixture';
 import { formatCompare, formatResult } from './report';
@@ -17,6 +17,8 @@ export const BENCH_HELP = `quail bench — measure what actually costs time in a
                                                     cache reuse and prefill, comparable across runs
   quail bench live [--tasks a,b] [--record dir]     run the live coding tasks at temperature 0
   quail bench record [--tasks a,b]                  run the live tasks and save them as fixtures (bench/fixtures)
+  quail bench context [--depths 8k,16k,32k,64k]   effective context: plant facts, ask late; sets the
+                                                    budget compaction runs on
   quail bench resume                                what a subagent costs the parent (slot eviction)
   quail bench export <session-id>…                  turn your own sessions into private fixtures
   quail bench verify [--fixtures dir]               prefix verification: each request must extend the last
@@ -36,6 +38,7 @@ export interface BenchArgs {
   reasoning?: string;
   tasks?: string;
   record?: string;
+  depths?: string;
 }
 
 const dim = (s: string) => chalk.hex(theme.faint)(s);
@@ -156,6 +159,34 @@ export async function benchCommand(config: Config, positionals: string[], a: Ben
       }
       console.log(bad ? chalk.hex(theme.err)(`\n  ${bad} request(s) re-processed part of the old prefix\n`) : chalk.hex(theme.ok)('\n  every request only evaluated its new tokens\n'));
       if (bad) process.exitCode = 1;
+      return;
+    }
+
+    case 'context': {
+      const { fillerCorpus, probeDepth, saveBudget, effectiveBudget } = await import('./context');
+      const ctx = numCtx(config, model);
+      const depths = (a.depths ?? '8k,16k,32k,64k')
+        .split(',')
+        .map((d) => Math.round(parseFloat(d) * (/k$/i.test(d.trim()) ? 1024 : 1)))
+        .filter((d) => d > 0);
+      const usable = depths.filter((d) => d <= ctx - 1024);
+      if (usable.length < depths.length) say(dim(`skipping depths beyond num_ctx ${ctx}: ${depths.filter((d) => !usable.includes(d)).join(', ')}`));
+      say(dim(`effective context · ${model} · facts planted early, asked at the end (incl. one two-hop)`));
+      const corpus = fillerCorpus();
+      const results = [];
+      for (const d of usable) {
+        const r = await probeDepth(config, model, d, corpus, requestCtx(config, model));
+        results.push(r);
+        const ok = r.correct >= r.total - (r.total >= 4 ? 1 : 0);
+        say(`${ok ? chalk.hex(theme.ok)('✔') : chalk.hex(theme.err)('✗')} ${String(Math.round(d / 1024)).padStart(4)}k  ${r.correct}/${r.total} correct  ${dim(`${r.promptTokens.toLocaleString()} tokens · prefill ${(r.prefillMs / 1000).toFixed(1)}s`)}`);
+      }
+      const budget = saveBudget(model, results, config.profile || undefined);
+      console.log(
+        budget
+          ? `\n  effective context: ${chalk.bold(budget.toLocaleString())} tokens ${dim('(saved; compaction now budgets against it)')}\n`
+          : `\n  ${chalk.hex(theme.warn)('no depth held')} — the model loses facts even at ${Math.round((usable[0] ?? 0) / 1024)}k; keep num_ctx small\n`,
+      );
+      if (a.out) writeFileSync(resolve(a.out), JSON.stringify({ ...(await benchHeader(config, model, a.label ?? 'context', settings)), context: { results, budget: effectiveBudget(results) } }, null, 1) + '\n');
       return;
     }
 

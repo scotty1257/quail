@@ -134,6 +134,7 @@ async function main() {
       'no-draft': { type: 'boolean' },
       url: { type: 'string' },
       days: { type: 'string' },
+      depths: { type: 'string' },
       help: { type: 'boolean', short: 'h' },
       version: { type: 'boolean', short: 'v' },
     },
@@ -182,6 +183,7 @@ async function main() {
         reasoning: values.reasoning,
         tasks: values.tasks,
         record: values.record,
+        depths: values.depths,
       });
     }
     case 'stats': {
