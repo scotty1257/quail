@@ -156,7 +156,7 @@ test/core.test.ts
 - [x] Mouse reports split across two reads are reassembled instead of leaking into the input.
 - [x] Input history skips huge entries (big pastes) instead of filling `history.jsonl`.
 - [x] The terminal title names the project (`quail · repo`), so several quail tabs can be told apart.
-- [ ] Review every change in this round for leaks and edge cases; fix what turns up.
+- [x] Review every change in this round for leaks and edge cases; fix what turns up.
 
 **Next:**
 - Voice input with whisper.cpp.

@@ -92,3 +92,23 @@ describe('MCP over streamable HTTP', () => {
     server.close();
   });
 });
+
+describe('MCP over HTTP: failures', () => {
+  it('fails fast when an SSE reply ends without an answer, and names unset header variables', async () => {
+    let mode = 'sse';
+    const server = createServer(async (req, res) => {
+      let body = '';
+      for await (const c of req) body += c;
+      if (mode === 'sse') return res.writeHead(200, { 'content-type': 'text/event-stream' }).end('event: message\ndata: {"jsonrpc":"2.0","method":"notifications/message","params":{}}\n\n');
+      res.writeHead(401).end();
+    });
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`;
+    const t0 = Date.now();
+    await expect(new McpClient('a', { url }).start(5000)).rejects.toThrow(/closed the reply stream/);
+    expect(Date.now() - t0).toBeLessThan(2000);
+    mode = '401';
+    await expect(new McpClient('b', { url, headers: { Authorization: 'Bearer $QUAIL_NEVER_SET_TOKEN' } }).start(5000)).rejects.toThrow(/\$QUAIL_NEVER_SET_TOKEN not set/);
+    server.close();
+  });
+});

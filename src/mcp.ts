@@ -140,6 +140,11 @@ export class McpClient {
     else this.child?.stdin.write(JSON.stringify(body) + '\n');
   }
 
+  /** Environment variables named in `headers` that aren't set (reported with an auth failure). */
+  private missingEnv(): string[] {
+    return [...new Set(Object.values(this.cfg.headers ?? {}).flatMap((v) => [...v.matchAll(/\$([A-Z_][A-Z0-9_]*)/g)].map((m) => m[1])))].filter((n) => !process.env[n]);
+  }
+
   private httpHeaders(): Record<string, string> {
     const extra = Object.fromEntries(Object.entries(this.cfg.headers ?? {}).map(([k, v]) => [k, v.replace(/\$([A-Z_][A-Z0-9_]*)/g, (_, n: string) => process.env[n] ?? '')]));
     return {
@@ -169,26 +174,35 @@ export class McpClient {
     const sid = res.headers.get('mcp-session-id');
     if (sid) this.sessionId = sid;
     if (res.status === 202 || res.status === 204) return;
-    if (!res.ok) return fail(`HTTP ${res.status}${res.status === 401 || res.status === 403 ? ' (check headers / token)' : ''}: ${(await res.text().catch(() => '')).slice(0, 200)}`);
+    if (!res.ok) {
+      const missing = this.missingEnv();
+      const auth = res.status === 401 || res.status === 403 ? (missing.length ? ` (${missing.map((n) => `$${n}`).join(', ')} not set)` : ' (check headers / token)') : '';
+      return fail(`HTTP ${res.status}${auth}: ${(await res.text().catch(() => '')).slice(0, 200)}`);
+    }
     const type = res.headers.get('content-type') ?? '';
     if (type.includes('text/event-stream') && res.body) {
       const decoder = new TextDecoder();
       let buf = '';
-      for await (const chunk of res.body as unknown as AsyncIterable<Uint8Array>) {
-        buf += decoder.decode(chunk, { stream: true });
-        let end: number;
-        while ((end = buf.search(/\r?\n\r?\n/)) >= 0) {
-          const event = buf.slice(0, end);
-          buf = buf.slice(end).replace(/^\r?\n\r?\n/, '');
-          const data = event
-            .split(/\r?\n/)
-            .filter((l) => l.startsWith('data:'))
-            .map((l) => l.slice(5).replace(/^ /, ''))
-            .join('\n');
-          if (data) this.handleText(data);
+      try {
+        for await (const chunk of res.body as unknown as AsyncIterable<Uint8Array>) {
+          buf += decoder.decode(chunk, { stream: true });
+          let end: number;
+          while ((end = buf.search(/\r?\n\r?\n/)) >= 0) {
+            const event = buf.slice(0, end);
+            buf = buf.slice(end).replace(/^\r?\n\r?\n/, '');
+            const data = event
+              .split(/\r?\n/)
+              .filter((l) => l.startsWith('data:'))
+              .map((l) => l.slice(5).replace(/^ /, ''))
+              .join('\n');
+            if (data) this.handleText(data);
+          }
         }
+      } catch (e) {
+        return fail(`the reply stream broke: ${(e as Error).message}`);
       }
-      return;
+      // A stream that closed without our answer would otherwise wait out the whole timeout.
+      return fail('the server closed the reply stream without answering');
     }
     this.handleText(await res.text());
   }
