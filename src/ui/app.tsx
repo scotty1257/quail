@@ -277,7 +277,10 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
         if (m.role === 'user') out.push({ kind: 'user', text: stripContext(m.content) });
         else if (m.role === 'assistant') {
           if (m.content.trim()) out.push({ kind: 'md', rendered: renderMarkdown(m.content, width), first: true, source: m.content, width });
-          for (const call of m.tool_calls ?? []) {
+          for (const raw of m.tool_calls ?? []) {
+            // call_tool(name, arguments) stands for the tool it runs.
+            const a = raw.function.arguments as { name?: unknown; arguments?: unknown };
+            const call = raw.function.name === 'call_tool' && typeof a?.name === 'string' ? { function: { name: a.name, arguments: (a.arguments ?? {}) as Record<string, unknown> } } : raw;
             const tool = byName.get(call.function.name);
             let label = '';
             try {

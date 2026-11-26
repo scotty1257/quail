@@ -1,5 +1,7 @@
 import type { TelemetryRecord } from './telemetry';
 import type { Session } from './agent/session';
+import { renderPinned } from './agent/compaction';
+import { calibration } from './llm/calibration';
 
 const secs = (ms: number) => (ms >= 10_000 ? `${(ms / 1000).toFixed(0)}s` : `${(ms / 1000).toFixed(1)}s`);
 const pct = (x: number) => `${Math.round(x * 100)}%`;
@@ -16,11 +18,14 @@ export function perfReport(s: Session): string {
     ['Decode', `${p.decodeTokens.toLocaleString()} tokens · ${secs(p.decodeMs)} · ${tps.toFixed(0)} tok/s${p.reasoningTokens ? ` · ${p.reasoningTokens.toLocaleString()} reasoning` : ''}`],
     ['Model time', secs(p.wallMs)],
   ];
+  const measured = calibration(s.model).contextBudget;
+  rows.push(['Context', `${pct(s.contextUsage)} of ${s.contextBudget.toLocaleString()} usable tokens${measured ? ' (measured effective context)' : ` (num_ctx ${s.numCtx.toLocaleString()} — run quail bench context to measure)`}`]);
   if (p.reloads) rows.push(['Model reloads', `${p.reloads} — each one starts with a cold cache`]);
   if (p.prefixBreaks) rows.push(['Prefix breaks', `${p.prefixBreaks} — a request that didn't extend the previous one`]);
   if (p.watchdogTrips) rows.push(['Watchdog', `${p.watchdogTrips} request${p.watchdogTrips === 1 ? '' : 's'} cut off`]);
   if (p.parseFailures || p.recoveredCalls) rows.push(['Tool-call parsing', `${p.parseFailures} failed · ${p.recoveredCalls} recovered from text`]);
-  return ['**Performance this session**', '', '| | |', '|---|---|', ...rows.map(([k, v]) => `| ${k} | ${v} |`)].join('\n');
+  const pinned = renderPinned(s.pinned);
+  return ['**Performance this session**', '', '| | |', '|---|---|', ...rows.map(([k, v]) => `| ${k} | ${v} |`), ...(pinned ? ['', '**Pinned through compaction**', '', pinned] : [])].join('\n');
 }
 
 

@@ -71,6 +71,9 @@ export interface LiveTaskResult {
   prefixBreaks: number;
   watchdogTrips: number;
   parseFailures: number;
+  /** Speculative decoding: tokens drafted and accepted (when the server reports them). */
+  draftProposed: number;
+  draftAccepted: number;
   error?: string;
 }
 
@@ -84,7 +87,7 @@ export interface BenchResult {
   templateHash?: string;
   settings: Record<string, unknown>;
   forced?: { fixtures: FixtureResult[]; totals: Totals };
-  live?: { tasks: LiveTaskResult[]; totals: Totals & { pass: number; total: number; reasoningTokens: number; decodeMs: number; parseFailures: number; watchdogTrips: number; prefixBreaks: number } };
+  live?: { tasks: LiveTaskResult[]; totals: Totals & { pass: number; total: number; reasoningTokens: number; decodeMs: number; decodeTokens?: number; parseFailures: number; watchdogTrips: number; prefixBreaks: number; draftProposed?: number; draftAccepted?: number } };
 }
 
 export interface ReplayOptions {
@@ -285,6 +288,8 @@ export async function runLive(config: Config, tasks: Task[], o: LiveOptions): Pr
       prefixBreaks: records.filter((x) => x.prefixBreak !== undefined).length,
       watchdogTrips: records.filter((x) => x.watchdog).length,
       parseFailures: sum('parseFailures'),
+      draftProposed: sum('draftProposed'),
+      draftAccepted: sum('draftAccepted'),
       ...(error ? { error } : {}),
     };
     results.push(r);
@@ -338,6 +343,9 @@ export function liveTotals(results: LiveTaskResult[]): NonNullable<BenchResult['
     parseFailures: sum('parseFailures'),
     watchdogTrips: sum('watchdogTrips'),
     prefixBreaks: sum('prefixBreaks'),
+    decodeTokens: sum('decodeTokens'),
+    draftProposed: sum('draftProposed'),
+    draftAccepted: sum('draftAccepted'),
   };
 }
 

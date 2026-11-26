@@ -161,9 +161,6 @@ export function codePrompt(s: Session): string {
 
   return [
     `You are ${s.config.assistantName}, an expert software engineer working in the user's project through tools. You can read, search, edit files and run commands.`,
-    `## Environment\n- Working directory: ${cwd}\n- Platform: ${process.platform}, shell: ${process.env.SHELL ?? 'sh'}\n- Date: ${todayString()}` +
-      (isGit ? '\n- Git repository (the current branch and status come with the user\'s messages in <git_status>)' : '\n- Not a git repository') +
-      (s.worktree ? `\n- You are in an isolated git worktree on branch ${s.worktree.branch}; commit freely, the user merges it later.` : ''),
     `## How to work
 1. Understand first: use the repo map, code_nav, grep and read_file to find the relevant code. Never guess file contents.
    - code_nav gives exact answers from the language server: definition (where something is defined, with its code), references (every caller), hover (the real type/signature), diagnostics (compiler errors in a file), outline (a file's symbols). Prefer it to grep for code symbols.${docs ? `
@@ -180,6 +177,11 @@ export function codePrompt(s: Session): string {
 - You can also help with general questions, writing and explanations — not only code.
 - ${webLine(s.config)}
 - Use calculate for arithmetic.`,
+    // Everything above is the same for every project and session; what follows is this project's. Servers can
+    // then reuse the shared part of the prompt across sessions.
+    `## Environment\n- Working directory: ${cwd}\n- Platform: ${process.platform}, shell: ${process.env.SHELL ?? 'sh'}\n- Date: ${todayString()}` +
+      (isGit ? '\n- Git repository (the current branch and status come with the user\'s messages in <git_status>)' : '\n- Not a git repository') +
+      (s.worktree ? `\n- You are in an isolated git worktree on branch ${s.worktree.branch}; commit freely, the user merges it later.` : ''),
     instructions && `## Project instructions\n${instructions}`,
     `## Files\n${repoMap(files) || '(empty directory)'}`,
     map && `## Repo map (definitions with their signatures, most-used files first; line: signature)\n${map}`,

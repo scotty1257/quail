@@ -19,7 +19,9 @@ export function formatResult(r: BenchResult): string {
     const t = r.live.totals;
     lines.push(
       `  ${hex(theme.cream)('live')}    ${t.pass}/${t.total} passed · ${secs(t.wallMs)} total (${secs(t.wallMs / Math.max(1, t.total))}/task) · ${reuseColor(t.reuse)(pct(t.reuse))} cached · prefill ${pct(t.prefillShare)} of wall`,
-      dim(`          ${t.requests} requests · ${t.reasoningTokens.toLocaleString()} reasoning tokens · reloads ${t.reloads} · prefix breaks ${t.prefixBreaks} · parse failures ${t.parseFailures} · watchdog ${t.watchdogTrips}`),
+      dim(
+        `          ${t.requests} requests · ${t.reasoningTokens.toLocaleString()} reasoning tokens · decode ${t.decodeMs && t.decodeTokens ? `${((t.decodeTokens / t.decodeMs) * 1000).toFixed(0)} tok/s` : '–'} · reloads ${t.reloads} · prefix breaks ${t.prefixBreaks} · parse failures ${t.parseFailures} · watchdog ${t.watchdogTrips}${t.draftProposed ? ` · drafts ${pct((t.draftAccepted ?? 0) / t.draftProposed)} accepted` : ''}`,
+      ),
     );
   }
   return lines.join('\n');
@@ -54,6 +56,9 @@ export function formatCompare(a: BenchResult, b: BenchResult): string {
     rows.push(['live wall / task', secs(x.wallMs / x.total), secs(y.wallMs / y.total), delta(x.wallMs / x.total, y.wallMs / y.total, true, (v) => secs(v))]);
     rows.push(['live cached', pct(x.reuse), pct(y.reuse), delta(x.reuse * 100, y.reuse * 100, false, (v) => `${v.toFixed(0)}pt`)]);
     rows.push(['reasoning tokens', x.reasoningTokens.toLocaleString(), y.reasoningTokens.toLocaleString(), delta(x.reasoningTokens, y.reasoningTokens)]);
+    const tps = (t: typeof x) => (t.decodeMs && t.decodeTokens ? (t.decodeTokens / t.decodeMs) * 1000 : NaN);
+    if (Number.isFinite(tps(x)) && Number.isFinite(tps(y))) rows.push(['decode tok/s', tps(x).toFixed(0), tps(y).toFixed(0), delta(tps(x), tps(y), false)]);
+    if (x.draftProposed || y.draftProposed) rows.push(['draft acceptance', x.draftProposed ? pct((x.draftAccepted ?? 0) / x.draftProposed) : '–', y.draftProposed ? pct((y.draftAccepted ?? 0) / y.draftProposed) : '–', '']);
   }
   const w = [Math.max(...rows.map((r) => r[0].length), 6), Math.max(...rows.map((r) => r[1].length), a.label.length), Math.max(...rows.map((r) => r[2].length), b.label.length)];
   const head = `  ${''.padEnd(w[0])}  ${a.label.padStart(w[1])}  ${b.label.padStart(w[2])}  change`;
