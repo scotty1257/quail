@@ -73,3 +73,19 @@ describe('code highlighting (loaded on first use)', () => {
     expect(out).toMatch(/\x1b\[[0-9;]*m/);
   });
 });
+
+import { filterItems } from '../src/ui/components';
+
+describe('filterItems', () => {
+  const items = [
+    { label: 'ornith-1.5:9b', value: 1, hint: '6.6 GB' },
+    { label: 'qwen3.5:4b', value: 2, hint: '4.0 GB vision' },
+    { label: 'qwen3.8:27b-mlx', value: 3, hint: 'too big for 24 GB RAM' },
+  ];
+  it('matches every word in label or hint, any case', () => {
+    expect(filterItems(items, '').map((i) => i.value)).toEqual([1, 2, 3]);
+    expect(filterItems(items, 'QWEN').map((i) => i.value)).toEqual([2, 3]);
+    expect(filterItems(items, 'qwen vision').map((i) => i.value)).toEqual([2]);
+    expect(filterItems(items, 'nothing')).toEqual([]);
+  });
+});

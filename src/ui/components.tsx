@@ -237,6 +237,16 @@ export interface SelectItem<T> {
   hint?: string;
 }
 
+/** Items whose label or hint contains every word of `filter` (any case), in their original order. */
+export function filterItems<T>(items: SelectItem<T>[], filter: string): SelectItem<T>[] {
+  const words = filter.toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return items;
+  return items.filter((it) => {
+    const hay = `${it.label} ${it.hint ?? ''}`.toLowerCase();
+    return words.every((w) => hay.includes(w));
+  });
+}
+
 export function Select<T>({
   title,
   items,
@@ -251,23 +261,48 @@ export function Select<T>({
   initial?: number;
 }) {
   const [i, setI] = useState(initial);
+  // Typing narrows the list. Digits pick an item by number until you start typing a filter.
+  const [filter, setFilter] = useState('');
+  const shown = filterItems(items, filter);
   const visible = 12;
-  const offset = Math.max(0, Math.min(i - Math.floor(visible / 2), items.length - visible));
+  const cur = Math.min(i, Math.max(0, shown.length - 1));
+  const offset = Math.max(0, Math.min(cur - Math.floor(visible / 2), shown.length - visible));
   useInput((input, key) => {
-    if (key.upArrow || (key.ctrl && input === 'p')) setI((x) => (x - 1 + items.length) % items.length);
-    else if (key.downArrow || (key.ctrl && input === 'n')) setI((x) => (x + 1) % items.length);
-    else if (key.return) onSelect(items[i].value);
-    else if (key.escape) onCancel();
-    else if (/^[1-9]$/.test(input) && Number(input) <= items.length) onSelect(items[Number(input) - 1].value);
+    const n = shown.length;
+    if (key.upArrow || (key.ctrl && input === 'p')) setI(n ? (cur - 1 + n) % n : 0);
+    else if (key.downArrow || (key.ctrl && input === 'n')) setI(n ? (cur + 1) % n : 0);
+    else if (key.return) {
+      if (n) onSelect(shown[cur].value);
+    } else if (key.escape) {
+      if (filter) {
+        setFilter('');
+        setI(0);
+      } else onCancel();
+    } else if (key.backspace || key.delete) {
+      setFilter((f) => f.slice(0, -1));
+      setI(0);
+    } else if (!filter && /^[1-9]$/.test(input) && Number(input) <= n) onSelect(shown[Number(input) - 1].value);
+    else if (input && !key.ctrl && !key.meta && !key.tab && /^[\p{L}\p{N}\p{P}\p{S} ]+$/u.test(input)) {
+      setFilter((f) => f + input);
+      setI(0);
+    }
   });
   return (
     <Box borderStyle="round" borderColor={theme.accent} paddingX={1} flexDirection="column">
       <Text bold color={theme.cream}>
         {title}
       </Text>
-      {items.slice(offset, offset + visible).map((it, k) => {
+      {filter ? (
+        <Text>
+          <Text color={theme.accent}>filter: </Text>
+          <Text color={theme.cream}>{filter}</Text>
+          <Text color={theme.faint}>{`  ${shown.length} of ${items.length}`}</Text>
+        </Text>
+      ) : null}
+      {!shown.length ? <Text color={theme.faint}>  nothing matches</Text> : null}
+      {shown.slice(offset, offset + visible).map((it, k) => {
         const idx = offset + k;
-        const sel = idx === i;
+        const sel = idx === cur;
         return (
           <Text key={idx}>
             <Text color={sel ? theme.accent : theme.faint}>{sel ? '❯ ' : '  '}</Text>
@@ -276,7 +311,7 @@ export function Select<T>({
           </Text>
         );
       })}
-      <Text color={theme.faint}>↑↓ select · enter confirm · esc cancel</Text>
+      <Text color={theme.faint}>{filter ? '↑↓ select · enter confirm · esc clear filter' : '↑↓ select · type to filter · enter confirm · esc cancel'}</Text>
     </Box>
   );
 }
