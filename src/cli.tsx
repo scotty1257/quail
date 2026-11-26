@@ -4,7 +4,7 @@ import chalk from 'chalk';
 import pkg from '../package.json';
 import { CONFIG_PATH, DEFAULTS, ensureConfigFile, loadConfig, type Config, type Mode } from './config';
 import { keepAlive, routeModel } from './config';
-import { captureMouse } from './ui/mouse';
+import { captureMouse, setMouseReporting } from './ui/mouse';
 import { listModels, loadedModels, OllamaUnavailable, warmup } from './llm/client';
 import { listProviders, remoteModel } from './llm/providers';
 import type { AgentEvent, Session } from './agent/session';
@@ -376,9 +376,8 @@ async function main() {
     process.stdout.write('\x1b[?1007l');
     if (config.ui.mouse) {
       captureMouse(process.stdin);
-      process.stdout.write('\x1b[?1000h\x1b[?1006h');
-      const off = () => process.stdout.write('\x1b[?1006l\x1b[?1000l');
-      process.once('exit', off);
+      setMouseReporting(true);
+      process.once('exit', () => setMouseReporting(false));
     }
   }
   const { waitUntilExit } = render(

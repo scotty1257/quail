@@ -1,4 +1,6 @@
-import { Box, Text, useInput, usePaste } from 'ink';
+import { Box, Text, useApp, useInput, usePaste } from 'ink';
+import { editInEditor } from './editor';
+import { withoutMouse } from './mouse';
 import chalk from 'chalk';
 import { useEffect, useRef, useState } from 'react';
 import type { Completion } from './complete';
@@ -73,6 +75,7 @@ export function TextInput({
   prompt = '›',
   borderColor,
 }: InputProps) {
+  const { suspendTerminal } = useApp();
   const [value, setValueRaw] = useState('');
   const [cursor, setCursor] = useState(0);
   const [sel, setSel] = useState(0);
@@ -245,6 +248,15 @@ export function TextInput({
             return deleteWordLeft();
           case 'j':
             return insert('\n');
+          case 'g': {
+            // Write the message in $EDITOR; paste chips are expanded so the editor shows the real text.
+            const draft = expandPastes(s, pastes.current);
+            void suspendTerminal(async () => {
+              const edited = await withoutMouse(() => editInEditor(draft));
+              if (edited !== undefined) set(edited);
+            });
+            return;
+          }
           case 'v': {
             const path = pasteImage?.();
             if (path) insert(`${s && !/\s$/.test(s.slice(0, c)) ? ' ' : ''}${path} `);

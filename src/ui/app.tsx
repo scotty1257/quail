@@ -47,7 +47,7 @@ import {
 import { TextInput } from './input';
 import { renderDiff } from './diffview';
 import { appendHistory, loadHistory } from './history';
-import { wheel } from './mouse';
+import { wheel, withoutMouse } from './mouse';
 import { renderMarkdown, splitStable } from './markdown';
 import { riskColor, SPINNER, theme, toolVerb, VERBS } from './theme';
 
@@ -617,7 +617,7 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
             '**Shortcuts**',
             '- `enter` send · `shift+enter`, `alt+enter`, `ctrl+j` or `\\` + `enter` newline',
             '- `esc` interrupt · `esc esc` clear the input · `ctrl+o` last tool output in full · `ctrl+l` redraw · `ctrl+c` twice to quit · `shift+tab` cycle ask first → auto → plan mode',
-            '- `↑`/`↓` history · `ctrl+r` search history · `tab` complete a command or `@path` · drag an image in or `ctrl+v` to paste one',
+            '- `↑`/`↓` history · `ctrl+r` search history · `ctrl+g` write in $EDITOR · `tab` complete a command or `@path` · drag an image in or `ctrl+v` to paste one',
             '- `@path` attaches a file or folder · `!cmd` runs a shell command and adds its output to the conversation',
           ].join('\n'),
         );
@@ -1119,16 +1119,15 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
 
   /** ctrl+z: hand the terminal back to the shell and stop, like any terminal program; `fg` resumes. */
   async function suspend() {
-    const mouse = fullscreen && session.config.ui.mouse;
-    await suspendTerminal(async () => {
-      if (mouse) stdout.write('\x1b[?1006l\x1b[?1000l');
-      stdout.write('\nquail is suspended — type fg to come back\n');
-      await new Promise<void>((resume) => {
-        process.once('SIGCONT', () => resume());
-        process.kill(process.pid, 'SIGTSTP');
-      });
-      if (mouse) stdout.write('\x1b[?1000h\x1b[?1006h');
-    });
+    await suspendTerminal(() =>
+      withoutMouse(async () => {
+        stdout.write('\nquail is suspended — type fg to come back\n');
+        await new Promise<void>((resume) => {
+          process.once('SIGCONT', () => resume());
+          process.kill(process.pid, 'SIGTSTP');
+        });
+      }),
+    );
     // Inline mode reprints the transcript; fullscreen was redrawn by Ink.
     if (!fullscreen) {
       stdout.write('\x1b[2J\x1b[H'); // clear the screen, not the scrollback

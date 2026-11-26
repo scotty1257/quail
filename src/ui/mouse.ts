@@ -61,3 +61,22 @@ export function captureMouse(stdin: NodeJS.ReadStream) {
     return typeof chunk === 'string' ? rest : Buffer.from(rest);
   }) as typeof stdin.read;
 }
+
+let reporting = false;
+
+/** Turn wheel reporting on or off (SGR 1000 + 1006). Remembers the state so a pause can restore it. */
+export function setMouseReporting(on: boolean, out: NodeJS.WriteStream = process.stdout) {
+  out.write(on ? '\x1b[?1000h\x1b[?1006h' : '\x1b[?1006l\x1b[?1000l');
+  reporting = on;
+}
+
+/** Run `fn` with wheel reporting off (an editor or the shell has the terminal), then restore it. */
+export async function withoutMouse<T>(fn: () => T | Promise<T>, out: NodeJS.WriteStream = process.stdout): Promise<T> {
+  const was = reporting;
+  if (was) setMouseReporting(false, out);
+  try {
+    return await fn();
+  } finally {
+    if (was) setMouseReporting(true, out);
+  }
+}

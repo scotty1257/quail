@@ -159,7 +159,7 @@ test/core.test.ts
 - [x] Review every change in this round for leaks and edge cases; fix what turns up.
 
 **v0.4 — fifth batch:**
-- [ ] `ctrl+g` writes the message in `$EDITOR` (for long prompts), then puts it back in the input.
+- [x] `ctrl+g` writes the message in `$EDITOR` (for long prompts), then puts it back in the input.
 - [ ] Type to filter the pickers (`/model`, `/resume`, `/rewind`).
 - [ ] File paths in tool lines and diffs are clickable (OSC 8 hyperlinks) where the terminal supports it.
 - [ ] Edit a proposed shell command before approving it (`e` in the approval dialog).
