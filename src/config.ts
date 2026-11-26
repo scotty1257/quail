@@ -221,13 +221,31 @@ export function explainTomlError(message: string): string {
   return out;
 }
 
+/**
+ * Parse config text. Shell-style lines (`KEY=value`, `export KEY=value` — usually an API key pasted into the wrong
+ * file) are skipped with a warning instead of stopping quail; any other syntax error still throws.
+ */
+export function parseConfigText(text: string): { raw: Record<string, unknown>; skipped: ConfigIssue[] } {
+  const skipped: ConfigIssue[] = [];
+  const lines = text.split('\n').map((line, i) => {
+    const m = /^\s*(?:export\s+)?([A-Z][A-Z0-9_]*)=/.exec(line);
+    if (!m) return line;
+    skipped.push({
+      path: `line ${i + 1}`,
+      message: `\`${m[1]}=…\` is shell syntax, not TOML — skipped. Put \`export ${m[1]}=…\` in your shell profile (e.g. ~/.zshrc) and remove the line.`,
+    });
+    return '';
+  });
+  return { raw: parse(lines.join('\n')) as Record<string, unknown>, skipped };
+}
+
 export function loadConfig(): Config {
   let config: Config;
   if (!existsSync(CONFIG_PATH)) config = structuredClone(DEFAULTS);
   else
     try {
-      const raw = parse(readFileSync(CONFIG_PATH, 'utf8')) as Record<string, unknown>;
-      const issues = validateConfig(raw, DEFAULTS as unknown as Record<string, unknown>);
+      const { raw, skipped } = parseConfigText(readFileSync(CONFIG_PATH, 'utf8'));
+      const issues = [...skipped, ...validateConfig(raw, DEFAULTS as unknown as Record<string, unknown>)];
       config = merge(structuredClone(DEFAULTS), raw);
       if (issues.length) config.configIssues = issues;
     } catch (e) {

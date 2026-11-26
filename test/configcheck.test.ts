@@ -55,3 +55,19 @@ describe('explainTomlError', () => {
     expect(explainTomlError(tomlError('[models]\ncode = qwen3.5:4b\n'))).toContain('need quotes');
   });
 });
+
+import { parseConfigText } from '../src/config';
+
+describe('parseConfigText', () => {
+  it('skips shell-style lines with a warning that never shows the value', () => {
+    const key = 'sk-or-v1-' + 'a1b2c3d4'.repeat(8);
+    const { raw, skipped } = parseConfigText(`host = "http://x"\nOPENROUTER_API_KEY=${key}\nexport OTHER_KEY="y"\n[models]\ncode = "m"\n`);
+    expect(raw).toEqual({ host: 'http://x', models: { code: 'm' } });
+    expect(skipped.map((s) => s.path)).toEqual(['line 2', 'line 3']);
+    expect(JSON.stringify(skipped)).not.toContain(key);
+    expect(skipped[0].message).toContain('export OPENROUTER_API_KEY=…');
+  });
+  it('still rejects other syntax errors', () => {
+    expect(() => parseConfigText('[models]\ncode = qwen3.5:4b\n')).toThrow();
+  });
+});

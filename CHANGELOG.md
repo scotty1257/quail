@@ -83,6 +83,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - Background calls (memory extraction, grounding, shell suggestions, compaction) sent their own num_ctx (4096/8192/16384). When they used the same model as the conversation — the default with one local model — Ollama reloaded the model at the new size and threw away the conversation's KV cache. Every request now sends one consistent num_ctx per model.
 - `keep_alive = "-1"` (keep loaded forever) is sent as a number, which Ollama accepts.
 - `quail serve`: the local HTTP API is rebuilt on `node:http` (it imported Express, which was never a dependency, and did not type-check). Turns stream as server-sent events; tool calls that need approval are declined unless the session was created with `auto: true`.
+- A shell-style line in `config.toml` (`KEY=value`, often an API key pasted into the wrong file) no longer stops quail from starting: it is skipped with a warning (value hidden) saying where it belongs.
 - A config parse error no longer prints API keys from the offending line, and explains shell-style lines (`KEY=value`); `quail doctor` still runs on a broken config.
 - Resumed chat sessions no longer show the per-turn `<context>` block in the transcript.
 - The `!cmd` spinner timed from the previous turn instead of the command.
