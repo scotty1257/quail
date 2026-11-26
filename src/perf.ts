@@ -1,3 +1,4 @@
+import type { TelemetryRecord } from './telemetry';
 import type { Session } from './agent/session';
 
 const secs = (ms: number) => (ms >= 10_000 ? `${(ms / 1000).toFixed(0)}s` : `${(ms / 1000).toFixed(1)}s`);
@@ -20,4 +21,74 @@ export function perfReport(s: Session): string {
   if (p.watchdogTrips) rows.push(['Watchdog', `${p.watchdogTrips} request${p.watchdogTrips === 1 ? '' : 's'} cut off`]);
   if (p.parseFailures || p.recoveredCalls) rows.push(['Tool-call parsing', `${p.parseFailures} failed · ${p.recoveredCalls} recovered from text`]);
   return ['**Performance this session**', '', '| | |', '|---|---|', ...rows.map(([k, v]) => `| ${k} | ${v} |`)].join('\n');
+}
+
+
+export interface ModelStats {
+  model: string;
+  backend: string;
+  requests: number;
+  sessions: number;
+  reuse: number;
+  /** Reuse on steps that continue after tool results (the number prefix stability is about). */
+  toolReuse: number;
+  prefillMs: number;
+  decodeMs: number;
+  wallMs: number;
+  decodeTps: number;
+  reasoningShare: number;
+  reloads: number;
+  prefixBreaks: number;
+  watchdogTrips: number;
+  /** Tool calls that failed to parse, per reply with tool calls (approximately: per request). */
+  parseFailureRate: number;
+  recoveredCalls: number;
+}
+
+/** Aggregate telemetry by model (quail stats). */
+export function statsByModel(records: TelemetryRecord[]): ModelStats[] {
+  const groups = new Map<string, TelemetryRecord[]>();
+  for (const r of records) groups.set(r.model, [...(groups.get(r.model) ?? []), r]);
+  return [...groups.entries()]
+    .map(([model, rs]) => {
+      const sum = (f: (r: TelemetryRecord) => number, xs = rs) => xs.reduce((a, r) => a + f(r), 0);
+      const tool = rs.filter((r) => r.stepType === 'tool');
+      const prompt = sum((r) => r.promptTokens);
+      const decodeMs = sum((r) => r.decodeMs);
+      const decodeTokens = sum((r) => r.decodeTokens);
+      return {
+        model,
+        backend: rs.at(-1)!.backend,
+        requests: rs.length,
+        sessions: new Set(rs.map((r) => r.session)).size,
+        reuse: prompt ? sum((r) => r.cachedTokens) / prompt : 0,
+        toolReuse: sum((r) => r.promptTokens, tool) ? sum((r) => r.cachedTokens, tool) / sum((r) => r.promptTokens, tool) : 0,
+        prefillMs: sum((r) => r.prefillMs),
+        decodeMs,
+        wallMs: sum((r) => r.wallMs),
+        decodeTps: decodeMs ? (decodeTokens / decodeMs) * 1000 : 0,
+        reasoningShare: decodeTokens ? sum((r) => r.reasoningTokens) / decodeTokens : 0,
+        reloads: rs.filter((r) => r.reloaded).length,
+        prefixBreaks: rs.filter((r) => r.prefixBreak !== undefined).length,
+        watchdogTrips: rs.filter((r) => r.watchdog).length,
+        parseFailureRate: rs.length ? sum((r) => r.parseFailures) / rs.length : 0,
+        recoveredCalls: sum((r) => r.recoveredCalls),
+      };
+    })
+    .sort((a, b) => b.requests - a.requests);
+}
+
+export function statsReport(stats: ModelStats[], days: number): string {
+  if (!stats.length) return `_No telemetry in the last ${days} day${days === 1 ? '' : 's'}. It is recorded as you use quail (telemetry = true)._`;
+  const rows = stats.map(
+    (s) =>
+      `| ${s.model} | ${s.requests} (${s.sessions} sessions) | **${pct(s.reuse)}** · tool steps ${pct(s.toolReuse)} | ${secs(s.prefillMs)} / ${secs(s.wallMs)} | ${s.decodeTps.toFixed(0)} tok/s · ${pct(s.reasoningShare)} reasoning | ${s.reloads} / ${s.prefixBreaks} / ${s.watchdogTrips} | ${(s.parseFailureRate * 100).toFixed(1)}% · ${s.recoveredCalls} recovered |`,
+  );
+  return [
+    `**Last ${days} day${days === 1 ? '' : 's'} of requests**`,
+    '',
+    '| model | requests | from cache | prefill / model time | decode | reloads / prefix breaks / watchdog | tool-call parse failures |',
+    '|---|---|---|---|---|---|---|',
+    ...rows,
+  ].join('\n');
 }

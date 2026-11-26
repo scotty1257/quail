@@ -110,8 +110,19 @@ export function parseArgs(t: ToolDef, raw: unknown): { ok: true; args: Record<st
   }
   const second = t.schema.safeParse(coerced);
   if (second.success) return { ok: true, args: second.data as Record<string, unknown> };
-  const issues = second.error.issues.map((i) => `${i.path.join('.') || 'arguments'}: ${i.message}`).join('; ');
-  return { ok: false, error: `Invalid arguments for ${t.name}: ${issues}` };
+  const issues = second.error.issues.map((i) => `- ${i.path.join('.') || 'arguments'}: ${i.message}`).join('\n');
+  return { ok: false, error: `Invalid arguments for ${t.name} — nothing was run.\n${issues}\nExpected: ${signature(t)}\nCall it again with corrected arguments.` };
+}
+
+/** One-line parameter summary from a tool's schema: name(path: string, offset?: integer, …). */
+export function signature(t: ToolDef): string {
+  const js = z.toJSONSchema(t.schema) as { properties?: Record<string, { type?: string | string[]; enum?: unknown[]; anyOf?: { type?: string }[] }>; required?: string[] };
+  const req = new Set(js.required ?? []);
+  const params = Object.entries(js.properties ?? {}).map(([k, v]) => {
+    const type = v.enum ? v.enum.map((e) => JSON.stringify(e)).join('|') : Array.isArray(v.type) ? v.type.join('|') : (v.type ?? v.anyOf?.map((a) => a.type).filter(Boolean).join('|') ?? 'any');
+    return `${k}${req.has(k) ? '' : '?'}: ${type}`;
+  });
+  return `${t.name}(${params.join(', ')})`;
 }
 
 export function truncate(s: string, max = 12000): string {

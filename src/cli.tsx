@@ -30,6 +30,7 @@ ${chalk.bold('Usage')}
   quail today                    morning briefing: calendar, reminders, todos, weather
   quail cmd <what you want>      suggest a shell command (see: quail shell-init)
   quail eval [--models a,b]      benchmark models on quail's own tasks (--suite code,assistant,ask)
+  quail stats [--days 7]         cache reuse, prefill, reloads and tool-call failures per model
   quail profile [pin|check|use…]  pin model build, template and server settings (quail profile help)
   quail bench [run|forced|live…]  measure cache reuse, prefill and success (quail bench help)
   quail serve [port]             local HTTP API over the agent (127.0.0.1, default port 4317)
@@ -132,6 +133,7 @@ async function main() {
       'keep-alive': { type: 'string' },
       'no-draft': { type: 'boolean' },
       url: { type: 'string' },
+      days: { type: 'string' },
       help: { type: 'boolean', short: 'h' },
       version: { type: 'boolean', short: 'v' },
     },
@@ -181,6 +183,14 @@ async function main() {
         tasks: values.tasks,
         record: values.record,
       });
+    }
+    case 'stats': {
+      const { readTelemetry } = await import('./telemetry');
+      const { statsByModel, statsReport } = await import('./perf');
+      const days = Number(values.days ?? 7) || 7;
+      const md = statsReport(statsByModel(readTelemetry({ days })), days);
+      console.log('\n' + renderMarkdown(md, Math.min(process.stdout.columns || 100, 160)));
+      return;
     }
     case 'profile': {
       const { profileCommand } = await import('./profile-cli');

@@ -114,3 +114,33 @@ describe('SessionPerf', () => {
     expect(p.lastReuse).toBeCloseTo(1000 / 1100);
   });
 });
+
+describe('tool-call validation', () => {
+  it('returns a short structured error with the expected signature', async () => {
+    const { parseArgs, signature } = await import('../src/tools/registry');
+    const { editFileTool } = await import('../src/tools/edit');
+    const r = parseArgs(editFileTool, { old_string: 1 });
+    expect(r.ok).toBe(false);
+    const err = (r as { error: string }).error;
+    expect(err).toMatch(/^Invalid arguments for edit_file — nothing was run\.\n- /);
+    expect(err).toMatch(/Expected: edit_file\(path: string/);
+    expect(signature(editFileTool)).toMatch(/^edit_file\(path: string/);
+  });
+});
+
+describe('statsByModel', () => {
+  it('aggregates reuse, failures and trips per model', async () => {
+    const { statsByModel, statsReport } = await import('../src/perf');
+    const base = { v: 1, ts: '', turn: 1, step: 0, backend: 'ollama', requestHash: '', ownPromptTokens: 0, cachedEstimated: false, decodeMs: 100, reasoningTokens: 5, loadMs: 0, reloaded: false, wallMs: 1000, ttftMs: 10, recoveredCalls: 0, evaluatedTokens: 0, reuse: 0, prefillMs: 50, decodeTokens: 10 } as const;
+    const rs = [
+      { ...base, session: 'a', model: 'm', stepType: 'user', promptTokens: 1000, cachedTokens: 0, parseFailures: 1 },
+      { ...base, session: 'a', model: 'm', stepType: 'tool', promptTokens: 1100, cachedTokens: 1000, parseFailures: 0, watchdog: 'loop' },
+      { ...base, session: 'b', model: 'n', stepType: 'user', promptTokens: 10, cachedTokens: 0, parseFailures: 0, reloaded: true },
+    ] as TelemetryRecord[];
+    const [m, n] = statsByModel(rs);
+    expect(m).toMatchObject({ model: 'm', requests: 2, sessions: 1, watchdogTrips: 1, parseFailureRate: 0.5 });
+    expect(m.toolReuse).toBeCloseTo(1000 / 1100);
+    expect(n.reloads).toBe(1);
+    expect(statsReport([m, n], 7)).toMatch(/\| m \| 2 \(1 sessions\)/);
+  });
+});
