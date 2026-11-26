@@ -4,6 +4,8 @@
  * provider; every other model name goes to Ollama as before.
  */
 export interface Provider {
+  /** "openai" (default): any OpenAI-compatible API. "llama-server": llama.cpp's server, with exact cache counters. */
+  kind?: 'openai' | 'llama-server';
   /** OpenAI-compatible base URL, up to and including /v1. */
   baseUrl: string;
   /** The key itself. Prefer `apiKeyEnv` so the key stays out of the config file. */
@@ -41,6 +43,7 @@ export function setProviders(p: Record<string, Provider>) {
 
 export interface RemoteModel {
   provider: string;
+  kind: 'openai' | 'llama-server';
   /** The id the provider's API expects (without the `<provider>/` prefix). */
   id: string;
   baseUrl: string;
@@ -59,6 +62,7 @@ export function remoteModel(model: string): RemoteModel | undefined {
   if (!p?.baseUrl) return undefined;
   return {
     provider: name,
+    kind: p.kind === 'llama-server' ? 'llama-server' : 'openai',
     id: model.slice(slash + 1),
     baseUrl: p.baseUrl.replace(/\/+$/, ''),
     apiKey: p.apiKey || (p.apiKeyEnv ? process.env[p.apiKeyEnv] : undefined) || undefined,
@@ -76,6 +80,6 @@ export function listProviders(): { name: string; ready: boolean; keyHint: string
     .filter(([, p]) => p?.baseUrl)
     .map(([name, p]) => {
       const r = remoteModel(`${name}/x`)!;
-      return { name, ready: !!r.apiKey, keyHint: r.keyHint, models: (p.models ?? []).map((m) => `${name}/${m}`) };
+      return { name, ready: !!r.apiKey || r.kind === 'llama-server', keyHint: r.keyHint, models: (p.models ?? []).map((m) => `${name}/${m}`) };
     });
 }

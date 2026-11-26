@@ -1,0 +1,196 @@
+import { createHash } from 'node:crypto';
+import { Ollama, type ToolCall } from 'ollama';
+import { abortError, BackendError, isAbort, NO_CAPS, reasoningShare, RELOAD_MS, type Backend, type BackendEvent, type Capabilities, type ChatRequest } from './backend';
+import { calibration, recordColdPrefill } from './calibration';
+
+/** Fields newer Ollama builds add to the final chunk (not in the client's types yet). */
+interface DoneChunk {
+  done: boolean;
+  done_reason?: string;
+  prompt_eval_count?: number;
+  prompt_eval_cached_count?: number;
+  prompt_eval_duration?: number;
+  eval_count?: number;
+  eval_duration?: number;
+  load_duration?: number;
+  /** Speculative decoding (MTP / draft) counters, when the build reports them. */
+  draft_count?: number;
+  draft_accepted_count?: number;
+}
+
+export class OllamaUnavailable extends BackendError {
+  constructor(message: string) {
+    super(message, 'unavailable');
+  }
+}
+
+const clients = new Map<string, Ollama>();
+export function ollamaClient(host: string): Ollama {
+  let c = clients.get(host);
+  if (!c) clients.set(host, (c = new Ollama({ host })));
+  return c;
+}
+
+export function mapOllamaError(e: unknown, host: string): Error {
+  if (e instanceof BackendError) return e;
+  const msg = (e as Error)?.message ?? String(e);
+  const code = (e as { cause?: { code?: string } })?.cause?.code;
+  if (/ECONNREFUSED|fetch failed|ENOTFOUND|ECONNRESET/i.test(msg) || code === 'ECONNREFUSED')
+    return new OllamaUnavailable(`Can't reach Ollama at ${host}. Start it with \`ollama serve\` (or open the Ollama app).`);
+  const status = (e as { status_code?: number })?.status_code;
+  if (/does not support thinking/i.test(msg)) return new BackendError(msg, 'no_think', status);
+  if (/does not support tools/i.test(msg)) return new BackendError(msg, 'no_tools', status);
+  if (/not found/i.test(msg) && /model/i.test(msg)) return new BackendError(`${msg} — try \`ollama pull <model>\` or /model.`, 'model_not_found', status);
+  return new BackendError(msg, status && status < 500 ? 'bad_request' : 'server', status);
+}
+
+/**
+ * Ollama's native /api/chat. Newer builds (0.40+) report prompt_eval_cached_count; older ones don't, and quail
+ * then infers reuse from prefill time against this model's measured cold prefill rate.
+ */
+export class OllamaBackend implements Backend {
+  readonly name = 'ollama';
+  readonly caps: Capabilities;
+  private templates = new Map<string, Promise<string | undefined>>();
+
+  constructor(
+    readonly host: string,
+    /** Whether this server reports prompt_eval_cached_count; learned from the first reply. */
+    private reportsCached?: boolean,
+  ) {
+    this.caps = { ...NO_CAPS, thinkingLevels: true, cachedTokenCount: reportsCached ?? true };
+  }
+
+  async *chat(req: ChatRequest): AsyncGenerator<BackendEvent> {
+    // A client per request whose fetch carries our signal: aborting then also cancels a request that hasn't
+    // received its response headers yet (a model still loading), not only a stream in progress.
+    const signal = req.signal;
+    const api = signal
+      ? new Ollama({ host: this.host, fetch: (input, init) => fetch(input, { ...init, signal: init?.signal ? AbortSignal.any([init.signal, signal]) : signal }) })
+      : ollamaClient(this.host);
+    const started = Date.now();
+    if (req.signal?.aborted) throw abortError();
+    const options: Record<string, unknown> = {};
+    if (req.numCtx !== undefined) options.num_ctx = req.numCtx;
+    if (req.temperature !== undefined) options.temperature = req.temperature;
+    if (req.maxTokens !== undefined) options.num_predict = req.maxTokens;
+    const messages = req.replayThinking ? req.messages : req.messages.map(({ thinking: _t, ...m }) => m);
+
+    let stream;
+    try {
+      stream = await api.chat({
+        model: req.model,
+        messages,
+        tools: req.tools,
+        think: req.think,
+        format: req.format,
+        stream: true,
+        keep_alive: req.keepAlive,
+        options,
+      });
+    } catch (e) {
+      if (isAbort(e, req.signal)) throw abortError();
+      throw mapOllamaError(e, this.host);
+    }
+
+    const onAbort = () => stream.abort();
+    if (req.signal?.aborted) onAbort();
+    req.signal?.addEventListener('abort', onAbort, { once: true });
+
+    let content = '';
+    let thinking = '';
+    const toolCalls: ToolCall[] = [];
+    let ttft = 0;
+    let done: DoneChunk | undefined;
+    try {
+      for await (const part of stream) {
+        const m = part.message;
+        if (!ttft && (m?.thinking || m?.content || m?.tool_calls?.length)) ttft = Date.now() - started;
+        if (m?.thinking) {
+          thinking += m.thinking;
+          yield { type: 'thinking', text: m.thinking };
+        }
+        if (m?.content) {
+          content += m.content;
+          yield { type: 'text', text: m.content };
+        }
+        if (m?.tool_calls?.length) toolCalls.push(...m.tool_calls);
+        if (part.done) done = part as unknown as DoneChunk;
+      }
+    } catch (e) {
+      if (isAbort(e, req.signal)) throw abortError();
+      throw mapOllamaError(e, this.host);
+    } finally {
+      req.signal?.removeEventListener('abort', onAbort);
+    }
+    if (req.signal?.aborted) throw abortError();
+
+    const d = done ?? ({ done: true } as DoneChunk);
+    const promptTokens = d.prompt_eval_count ?? 0;
+    const prefillMs = (d.prompt_eval_duration ?? 0) / 1e6;
+    const loadMs = (d.load_duration ?? 0) / 1e6;
+    const decodeTokens = d.eval_count ?? 0;
+    let cachedTokens: number;
+    let cachedEstimated = false;
+    if (typeof d.prompt_eval_cached_count === 'number') {
+      this.reportsCached = true;
+      this.caps.cachedTokenCount = true;
+      cachedTokens = d.prompt_eval_cached_count;
+      if (cachedTokens === 0) recordColdPrefill(req.model, promptTokens, prefillMs);
+    } else {
+      this.caps.cachedTokenCount = false;
+      cachedEstimated = true;
+      cachedTokens = estimateCached(req.model, promptTokens, prefillMs, loadMs);
+    }
+    yield {
+      type: 'done',
+      content,
+      thinking,
+      toolCalls,
+      metrics: {
+        backend: this.name,
+        promptTokens,
+        cachedTokens,
+        cachedEstimated,
+        evaluatedTokens: Math.max(0, promptTokens - cachedTokens),
+        prefillMs,
+        decodeTokens,
+        decodeMs: (d.eval_duration ?? 0) / 1e6,
+        reasoningTokens: reasoningShare(decodeTokens, thinking, content, toolCalls),
+        ...(d.draft_count !== undefined ? { draftProposed: d.draft_count, draftAccepted: d.draft_accepted_count ?? 0 } : {}),
+        loadMs,
+        reloaded: loadMs > RELOAD_MS,
+        wallMs: Date.now() - started,
+        ttftMs: ttft || Date.now() - started,
+        doneReason: d.done_reason,
+      },
+    };
+  }
+
+  templateHash(model: string): Promise<string | undefined> {
+    let p = this.templates.get(model);
+    if (!p) {
+      p = ollamaClient(this.host)
+        .show({ model })
+        .then((r) => (r.template ? createHash('sha256').update(r.template).digest('hex').slice(0, 12) : undefined))
+        .catch(() => undefined);
+      this.templates.set(model, p);
+    }
+    return p;
+  }
+}
+
+/**
+ * Without a reported count: tokens the server evaluated ≈ prefill time × this model's cold prefill rate, and the
+ * rest of the prompt was cached. A just-loaded model has an empty cache, which also calibrates the rate.
+ */
+export function estimateCached(model: string, promptTokens: number, prefillMs: number, loadMs: number): number {
+  if (loadMs > RELOAD_MS) {
+    recordColdPrefill(model, promptTokens, prefillMs);
+    return 0;
+  }
+  const rate = calibration(model).coldPrefill?.tokPerMs;
+  if (!rate) return 0; // unknown: assume nothing was reused rather than overstate it
+  const evaluated = Math.min(promptTokens, Math.round(prefillMs * rate));
+  return Math.max(0, promptTokens - evaluated);
+}

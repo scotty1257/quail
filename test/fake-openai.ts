@@ -1,0 +1,104 @@
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import type { Reply } from './fake-ollama';
+
+/**
+ * A fake OpenAI-compatible server. flavor 'llama' behaves like llama-server: reasoning_content deltas, a final
+ * `timings` object with cache_n/prompt_n, and /tokenize, /apply-template, /props. flavor 'openai' behaves like a
+ * hosted API: <think> tags inline and usage.prompt_tokens_details.cached_tokens.
+ */
+export class FakeOpenAI {
+  script: Reply[] = [];
+  requests: Record<string, unknown>[] = [];
+  aborted = 0;
+  base = '';
+  private server?: Server;
+  private lastPrompt = '';
+
+  constructor(readonly flavor: 'llama' | 'openai') {}
+
+  /** The "template": deterministic text for a request (what /apply-template returns). */
+  static render(body: { messages: { role: string; content: unknown; reasoning_content?: string; tool_calls?: unknown }[]; tools?: unknown }): string {
+    const msgs = body.messages
+      .map((m) => `<|${m.role}|>${m.reasoning_content ? `<think>${m.reasoning_content}</think>` : ''}${typeof m.content === 'string' ? m.content : JSON.stringify(m.content ?? '')}${m.tool_calls ? JSON.stringify(m.tool_calls) : ''}<|end|>`)
+      .join('');
+    return `${body.tools ? `<tools>${JSON.stringify(body.tools)}</tools>` : ''}${msgs}<|assistant|>`;
+  }
+
+  async start() {
+    this.server = createServer((req, res) => {
+      let raw = '';
+      req.on('data', (c) => (raw += c));
+      req.on('end', async () => {
+        const body = raw ? JSON.parse(raw) : {};
+        const json = (status: number, j: unknown) => res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(j));
+        if (this.flavor === 'llama') {
+          if (req.url === '/tokenize') return json(200, { tokens: [...String(body.content)].map((c) => c.charCodeAt(0)) });
+          if (req.url === '/apply-template') return json(200, { prompt: FakeOpenAI.render(body) });
+          if (req.url === '/props') return json(200, { default_generation_settings: { n_ctx: 8192 }, chat_template: '{{ messages }}', build_info: 'b9999-fake', total_slots: 1 });
+        }
+        if (req.url !== '/v1/chat/completions') return json(404, { error: { message: 'not found' } });
+        this.requests.push(body);
+        const r = this.script.shift() ?? { content: 'done' };
+        if (r.error) return json(r.error.status, { error: { message: r.error.message } });
+        res.on('close', () => {
+          if (!res.writableEnded) this.aborted++;
+        });
+        res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+        if (r.hang) return;
+        const send = (j: object) => res.write(`data: ${JSON.stringify(j)}\n\n`);
+        const words = (text: string) => text.split(/(?<= )/).filter(Boolean);
+        const pause = () => (r.delayMs ? new Promise((ok) => setTimeout(ok, r.delayMs)) : undefined);
+        if (r.thinking) {
+          // llama-server splits reasoning out; hosted open models usually stream it inline in <think> tags.
+          const parts = this.flavor === 'llama' ? words(r.thinking) : ['<thi', 'nk>', ...words(r.thinking), '</th', 'ink>'];
+          for (const w of parts) {
+            await pause();
+            if (res.destroyed) return;
+            send({ choices: [{ delta: this.flavor === 'llama' ? { reasoning_content: w } : { content: w } }] });
+          }
+        }
+        for (const w of words(r.content ?? '')) {
+          await pause();
+          if (res.destroyed) return;
+          send({ choices: [{ delta: { content: w } }] });
+        }
+        for (const [i, tc] of (r.tool_calls ?? []).entries()) {
+          const args = JSON.stringify(tc.function.arguments);
+          const cut = Math.floor(args.length / 2);
+          send({ choices: [{ delta: { tool_calls: [{ index: i, id: `c${i}`, function: { name: tc.function.name, arguments: args.slice(0, cut) } }] } }] });
+          send({ choices: [{ delta: { tool_calls: [{ index: i, function: { arguments: args.slice(cut) } }] } }] });
+        }
+        const prompt = FakeOpenAI.render(body);
+        let common = 0;
+        while (common < prompt.length && common < this.lastPrompt.length && prompt[common] === this.lastPrompt[common]) common++;
+        this.lastPrompt = prompt;
+        const promptTokens = Math.ceil(prompt.length / 4);
+        const cached = Math.floor(common / 4);
+        if (this.flavor === 'llama')
+          send({
+            choices: [{ delta: {}, finish_reason: r.doneReason ?? (r.tool_calls ? 'tool_calls' : 'stop') }],
+            timings: { cache_n: cached, prompt_n: promptTokens - cached, prompt_ms: promptTokens - cached, predicted_n: 10, predicted_ms: 100 },
+          });
+        else send({ choices: [{ delta: {}, finish_reason: r.doneReason ?? 'stop' }] });
+        send({ choices: [], usage: { prompt_tokens: promptTokens, completion_tokens: 10, ...(this.flavor === 'openai' ? { prompt_tokens_details: { cached_tokens: cached } } : {}) } });
+        res.end('data: [DONE]\n\n');
+      });
+    });
+    await new Promise<void>((ok) => this.server!.listen(0, '127.0.0.1', ok));
+    this.base = `http://127.0.0.1:${(this.server!.address() as AddressInfo).port}`;
+    return this;
+  }
+
+  reset() {
+    this.script = [];
+    this.requests = [];
+    this.aborted = 0;
+    this.lastPrompt = '';
+  }
+
+  close() {
+    this.server?.closeAllConnections?.();
+    this.server?.close();
+  }
+}

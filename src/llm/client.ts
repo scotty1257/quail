@@ -1,15 +1,24 @@
-import { Ollama, type Message, type Tool, type ToolCall } from 'ollama';
+import type { Message, Tool, ToolCall } from 'ollama';
 import { extractEditBlocks, extractToolCalls } from './toolparse';
-import { remoteChat, remoteEmbed, RemoteError } from './openai';
+import { remoteEmbed } from './openai';
 import { remoteModel, type RemoteModel } from './providers';
+import { BackendError, isAbort, abortError, type Backend, type RequestMetrics, type Think } from './backend';
+import { mapOllamaError, OllamaBackend, ollamaClient, OllamaUnavailable } from './ollama';
+import { OpenAIBackend } from './openai';
+import { LlamaServerBackend } from './llamaserver';
 
-export type { Message, Tool, ToolCall };
+export type { Message, Tool, ToolCall, RequestMetrics, Think };
+export { OllamaUnavailable, BackendError };
 
 export interface Stats {
   promptTokens: number;
   evalTokens: number;
   tokensPerSec: number;
   seconds: number;
+  /** Everything the server told us about this request (cache reuse, prefill, decode, load). */
+  metrics: RequestMetrics;
+  /** Tool calls that had to be recovered from the reply text (the model didn't use the native field). */
+  recoveredCalls: number;
 }
 
 export type StreamEvent =
@@ -21,167 +30,115 @@ export interface ChatOptions {
   model: string;
   messages: Message[];
   tools?: Tool[];
-  think?: boolean;
-  numCtx: number;
+  think?: Think;
+  /** Omit to let the server (or a pinned Modelfile) decide; a changed value reloads the model on Ollama. */
+  numCtx?: number;
   keepAlive?: string;
   temperature?: number;
   format?: object;
+  maxTokens?: number;
+  /** Send each assistant message's reasoning back to the server. */
+  replayThinking?: boolean;
+  templateKwargs?: Record<string, unknown>;
   signal?: AbortSignal;
 }
 
-export class OllamaUnavailable extends Error {}
+/** @deprecated use ollamaClient; kept for callers outside the backend layer. */
+export const ollama = ollamaClient;
 
-let client: Ollama | undefined;
-let clientHost = '';
-export function ollama(host: string): Ollama {
-  if (!client || clientHost !== host) {
-    client = new Ollama({ host });
-    clientHost = host;
+const backends = new Map<string, Backend>();
+
+/** The backend that serves `model`, and the id it knows the model by. */
+export function backendFor(host: string, model: string): { backend: Backend; id: string; remote?: RemoteModel } {
+  const remote = remoteModel(model);
+  const key = remote ? `${remote.kind}:${remote.provider}:${remote.baseUrl}` : `ollama:${host}`;
+  let backend = backends.get(key);
+  if (!backend) {
+    backend = remote ? (remote.kind === 'llama-server' ? new LlamaServerBackend(remote) : new OpenAIBackend(remote)) : new OllamaBackend(host);
+    backends.set(key, backend);
   }
-  return client;
+  return { backend, id: remote ? remote.id : model, remote };
 }
 
 /** Models that rejected a feature this process; we stop sending it. */
 const noThink = new Set<string>();
 const noTools = new Set<string>();
 
-function friendly(e: unknown, host: string): Error {
-  const msg = (e as Error)?.message ?? String(e);
-  if (/ECONNREFUSED|fetch failed|ENOTFOUND/i.test(msg) || (e as { cause?: { code?: string } })?.cause?.code === 'ECONNREFUSED')
-    return new OllamaUnavailable(`Can't reach Ollama at ${host}. Start it with \`ollama serve\` (or open the Ollama app).`);
-  if (/not found/i.test(msg) && /model/i.test(msg)) return new Error(`${msg} — try \`ollama pull <model>\` or /model.`);
-  return e instanceof Error ? e : new Error(msg);
-}
-
 export async function* chatStream(host: string, o: ChatOptions): AsyncGenerator<StreamEvent> {
-  const remote = remoteModel(o.model);
-  if (remote) return yield* chatRemote(remote, o);
-  const api = ollama(host);
+  const { backend, id } = backendFor(host, o.model);
   const useThink = o.think !== undefined && !noThink.has(o.model) ? o.think : undefined;
   const useTools = o.tools?.length && !noTools.has(o.model) ? o.tools : undefined;
-
-  let stream;
+  let emitted = false;
   try {
-    stream = await api.chat({
-      model: o.model,
+    for await (const ev of backend.chat({
+      model: id,
       messages: o.messages,
       tools: useTools,
       think: useThink,
+      numCtx: o.numCtx,
+      keepAlive: o.keepAlive,
+      temperature: o.temperature,
       format: o.format,
-      stream: true,
-      keep_alive: o.keepAlive,
-      options: { num_ctx: o.numCtx, ...(o.temperature !== undefined ? { temperature: o.temperature } : {}) },
-    });
-  } catch (e) {
-    const msg = (e as Error)?.message ?? '';
-    if (useThink !== undefined && /does not support thinking/i.test(msg)) {
-      noThink.add(o.model);
-      yield* chatStream(host, o);
-      return;
-    }
-    if (useTools && /does not support tools/i.test(msg)) {
-      noTools.add(o.model);
-      yield* chatStream(host, o);
-      return;
-    }
-    throw friendly(e, host);
-  }
-
-  const onAbort = () => stream.abort();
-  o.signal?.addEventListener('abort', onAbort, { once: true });
-
-  let content = '';
-  let thinking = '';
-  const toolCalls: ToolCall[] = [];
-  const started = Date.now();
-  let stats: Stats = { promptTokens: 0, evalTokens: 0, tokensPerSec: 0, seconds: 0 };
-
-  try {
-    for await (const part of stream) {
-      const m = part.message;
-      if (m?.thinking) {
-        thinking += m.thinking;
-        yield { type: 'thinking', text: m.thinking };
+      maxTokens: o.maxTokens,
+      replayThinking: o.replayThinking,
+      templateKwargs: o.templateKwargs,
+      signal: o.signal,
+    })) {
+      if (ev.type !== 'done') {
+        emitted = true;
+        yield ev;
+        continue;
       }
-      if (m?.content) {
-        content += m.content;
-        yield { type: 'text', text: m.content };
-      }
-      if (m?.tool_calls?.length) toolCalls.push(...m.tool_calls);
-      if (part.done) {
-        const evalSec = (part.eval_duration ?? 0) / 1e9;
-        stats = {
-          promptTokens: part.prompt_eval_count ?? 0,
-          evalTokens: part.eval_count ?? 0,
-          tokensPerSec: evalSec > 0 ? (part.eval_count ?? 0) / evalSec : 0,
-          seconds: (Date.now() - started) / 1000,
-        };
-      }
+      const m = ev.metrics;
+      const { message, recovered } = assistantMessage(ev.content, ev.thinking, ev.toolCalls, useTools);
+      const decodeSec = m.decodeMs / 1000;
+      yield {
+        type: 'done',
+        message,
+        stats: {
+          promptTokens: m.promptTokens,
+          evalTokens: m.decodeTokens,
+          tokensPerSec: decodeSec > 0 ? m.decodeTokens / decodeSec : 0,
+          seconds: m.wallMs / 1000,
+          metrics: m,
+          recoveredCalls: recovered,
+        },
+      };
     }
   } catch (e) {
-    if ((e as Error)?.name === 'AbortError' || o.signal?.aborted) {
-      const err = new Error('Interrupted');
-      err.name = 'AbortError';
-      throw err;
+    if (isAbort(e, o.signal)) throw abortError();
+    // Retry without a feature the model rejected — only if nothing was streamed yet.
+    if (!emitted && e instanceof BackendError) {
+      if (e.kind === 'no_think' && useThink !== undefined) {
+        noThink.add(o.model);
+        return yield* chatStream(host, o);
+      }
+      if (e.kind === 'no_tools' && useTools) {
+        noTools.add(o.model);
+        return yield* chatStream(host, o);
+      }
     }
-    throw friendly(e, host);
-  } finally {
-    o.signal?.removeEventListener('abort', onAbort);
+    throw e;
   }
-
-  yield { type: 'done', message: assistantMessage(content, thinking, toolCalls, useTools), stats };
 }
 
-function assistantMessage(content: string, thinking: string, toolCalls: ToolCall[], tools?: Tool[]): Message {
+function assistantMessage(content: string, thinking: string, toolCalls: ToolCall[], tools?: Tool[]): { message: Message; recovered: number } {
   // Small models sometimes write the tool call as text instead of using the native field.
+  let recovered = 0;
   if (!toolCalls.length && tools?.length) {
     const names = new Set(tools.map((t) => t.function.name!));
-    let recovered = extractToolCalls(content, names);
-    if (!recovered.calls.length && names.has('edit_file')) recovered = extractEditBlocks(content);
-    if (recovered.calls.length) {
-      toolCalls = recovered.calls;
-      content = recovered.rest;
+    let found = extractToolCalls(content, names);
+    if (!found.calls.length && names.has('edit_file')) found = extractEditBlocks(content);
+    if (found.calls.length) {
+      toolCalls = found.calls;
+      content = found.rest;
+      recovered = found.calls.length;
     }
   }
   const message: Message = { role: 'assistant', content };
   if (thinking) message.thinking = thinking;
   if (toolCalls.length) message.tool_calls = toolCalls;
-  return message;
-}
-
-/** A hosted model (OpenRouter, Nous Portal, …) through its OpenAI-compatible API. */
-async function* chatRemote(r: RemoteModel, o: ChatOptions): AsyncGenerator<StreamEvent> {
-  const useTools = o.tools?.length && !noTools.has(o.model) ? o.tools : undefined;
-  const started = Date.now();
-  try {
-    for await (const ev of remoteChat(r, { messages: o.messages, tools: useTools, think: o.think, temperature: o.temperature, format: o.format, signal: o.signal })) {
-      if (ev.type !== 'done') {
-        yield ev;
-        continue;
-      }
-      const genSec = ev.firstTokenAt ? (Date.now() - ev.firstTokenAt) / 1000 : 0;
-      const stats: Stats = {
-        promptTokens: ev.promptTokens,
-        evalTokens: ev.evalTokens,
-        tokensPerSec: genSec > 0 ? ev.evalTokens / genSec : 0,
-        seconds: (Date.now() - started) / 1000,
-      };
-      yield { type: 'done', message: assistantMessage(ev.content, ev.thinking, ev.toolCalls, useTools), stats };
-    }
-  } catch (e) {
-    if ((e as Error)?.name === 'AbortError' || o.signal?.aborted) {
-      const err = new Error('Interrupted');
-      err.name = 'AbortError';
-      throw err;
-    }
-    // OpenRouter: "No endpoints found that support tool use" — retry without tools, like Ollama's "does not support tools".
-    if (useTools && e instanceof RemoteError && e.status >= 400 && e.status < 500 && /tool/i.test(e.message)) {
-      noTools.add(o.model);
-      return yield* chatRemote(r, o);
-    }
-    if (/fetch failed|ENOTFOUND|ECONNREFUSED/i.test((e as Error)?.message ?? '')) throw new Error(`Can't reach ${r.provider} at ${r.baseUrl}.`);
-    throw e;
-  }
+  return { message, recovered };
 }
 
 /** Non-streaming helper for background jobs (titles, summaries, memory extraction). */
@@ -202,7 +159,7 @@ export interface ModelInfo {
 
 export async function listModels(host: string): Promise<ModelInfo[]> {
   try {
-    const res = await ollama(host).list();
+    const res = await ollamaClient(host).list();
     return res.models.map((m) => ({
       name: m.name,
       size: m.size,
@@ -212,14 +169,14 @@ export async function listModels(host: string): Promise<ModelInfo[]> {
       quant: m.details?.quantization_level,
     }));
   } catch (e) {
-    throw friendly(e, host);
+    throw mapOllamaError(e, host);
   }
 }
 
 export async function modelCapabilities(host: string, model: string): Promise<string[]> {
   if (remoteModel(model)) return ['completion', 'tools', 'vision']; // unknown up front; the provider rejects what it can't do
   try {
-    const res = (await ollama(host).show({ model })) as unknown as { capabilities?: string[] };
+    const res = (await ollamaClient(host).show({ model })) as unknown as { capabilities?: string[] };
     return res.capabilities ?? [];
   } catch {
     return [];
@@ -230,7 +187,7 @@ export async function modelCapabilities(host: string, model: string): Promise<st
 export async function unload(host: string, model: string): Promise<void> {
   if (remoteModel(model)) return;
   try {
-    await ollama(host).generate({ model, prompt: '', keep_alive: 0 });
+    await ollamaClient(host).generate({ model, prompt: '', keep_alive: 0 });
   } catch {}
 }
 
@@ -238,13 +195,13 @@ export async function unload(host: string, model: string): Promise<void> {
 export async function warmup(host: string, model: string, keep: string): Promise<void> {
   if (remoteModel(model)) return;
   try {
-    await ollama(host).generate({ model, prompt: '', keep_alive: keep });
+    await ollamaClient(host).generate({ model, prompt: '', keep_alive: keep });
   } catch {}
 }
 
 export async function loadedModels(host: string): Promise<string[]> {
   try {
-    return (await ollama(host).ps()).models.map((m) => m.name);
+    return (await ollamaClient(host).ps()).models.map((m) => m.name);
   } catch {
     return [];
   }
@@ -261,7 +218,7 @@ export async function embed(host: string, model: string, input: string[]): Promi
   const remote = remoteModel(model);
   if (remote) return remoteEmbed(remote, input);
   try {
-    return (await ollama(host).embed({ model, input, truncate: true })).embeddings;
+    return (await ollamaClient(host).embed({ model, input, truncate: true })).embeddings;
   } catch {
     return undefined;
   }

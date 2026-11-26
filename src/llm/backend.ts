@@ -1,0 +1,148 @@
+import type { Message, Tool, ToolCall } from 'ollama';
+
+/**
+ * The seam between quail and a model server. Everything above this file talks to a `Backend` and checks its
+ * capability flags — never its name — so a new server type is one adapter plus the contract tests in
+ * test/backend-contract.test.ts.
+ */
+
+/** Thinking control: on/off, or a named level for models that define levels (gpt-oss style). */
+export type Think = boolean | 'low' | 'medium' | 'high';
+
+export interface Capabilities {
+  /** The server reports how many prompt tokens came from its KV cache (otherwise quail estimates from timing). */
+  cachedTokenCount: boolean;
+  /** Exact tokenization through the server. */
+  tokenize: boolean;
+  /** The server can render a request through the chat template (prefix verification). */
+  renderPrompt: boolean;
+  /** A server-side cap on reasoning tokens. */
+  thinkingBudget: boolean;
+  /** `think` accepts levels as well as booleans. */
+  thinkingLevels: boolean;
+  /** Per-request chat-template kwargs (e.g. preserve_thinking). */
+  templateKwargs: boolean;
+  /** Prompt cache that spills to host RAM (llama-server --cache-ram). */
+  hostPromptCache: boolean;
+  /** Parallel slots share one KV pool (llama-server --kv-unified). */
+  unifiedKv: boolean;
+}
+
+export const NO_CAPS: Capabilities = {
+  cachedTokenCount: false,
+  tokenize: false,
+  renderPrompt: false,
+  thinkingBudget: false,
+  thinkingLevels: false,
+  templateKwargs: false,
+  hostPromptCache: false,
+  unifiedKv: false,
+};
+
+export interface ChatRequest {
+  /** The model id as this backend knows it. */
+  model: string;
+  messages: Message[];
+  tools?: Tool[];
+  think?: Think;
+  /** Only sent when set. A pinned profile leaves it to the server: a different value reloads the model. */
+  numCtx?: number;
+  keepAlive?: string;
+  temperature?: number;
+  /** JSON schema the reply must follow. */
+  format?: object;
+  /** Decode cap (num_predict / max_tokens). */
+  maxTokens?: number;
+  /** Chat-template kwargs, for backends with `templateKwargs`. */
+  templateKwargs?: Record<string, unknown>;
+  /** Replay `thinking` on assistant messages to the server (the template decides what to render). */
+  replayThinking?: boolean;
+  signal?: AbortSignal;
+}
+
+/** What one request cost. Every field is per request; aggregate in telemetry. */
+export interface RequestMetrics {
+  backend: string;
+  /** All prompt tokens of the request (server count, or quail's estimate when the server has none). */
+  promptTokens: number;
+  /** Prompt tokens reused from the server's KV cache. */
+  cachedTokens: number;
+  /** cachedTokens is inferred from prefill time rather than reported by the server. */
+  cachedEstimated: boolean;
+  /** Prompt tokens the server had to evaluate (promptTokens − cachedTokens). */
+  evaluatedTokens: number;
+  prefillMs: number;
+  decodeTokens: number;
+  decodeMs: number;
+  /** Decode tokens spent on reasoning (estimated by character share when the server doesn't split them). */
+  reasoningTokens: number;
+  draftAccepted?: number;
+  draftProposed?: number;
+  /** Time the server spent loading the model for this request. */
+  loadMs: number;
+  /** The model was (re)loaded for this request: its cache started cold. */
+  reloaded: boolean;
+  /** Wall-clock time of the whole request, as seen by quail. */
+  wallMs: number;
+  /** Time to the first streamed token. */
+  ttftMs: number;
+  /** 'stop' | 'length' | … as reported by the server. */
+  doneReason?: string;
+}
+
+export type BackendEvent =
+  | { type: 'thinking'; text: string }
+  | { type: 'text'; text: string }
+  | { type: 'done'; content: string; thinking: string; toolCalls: ToolCall[]; metrics: RequestMetrics };
+
+export type BackendErrorKind =
+  | 'unavailable' // can't connect
+  | 'model_not_found'
+  | 'no_think' // the model doesn't support thinking
+  | 'no_tools' // the model doesn't support tools
+  | 'auth'
+  | 'bad_request'
+  | 'server';
+
+export class BackendError extends Error {
+  constructor(
+    message: string,
+    readonly kind: BackendErrorKind,
+    readonly status?: number,
+  ) {
+    super(message);
+    this.name = 'BackendError';
+  }
+}
+
+/** The error every backend throws when its signal aborts the request. */
+export function abortError(): Error {
+  const err = new Error('Interrupted');
+  err.name = 'AbortError';
+  return err;
+}
+
+export const isAbort = (e: unknown, signal?: AbortSignal) => (e as Error)?.name === 'AbortError' || !!signal?.aborted;
+
+export interface Backend {
+  /** For telemetry only. Behaviour must depend on `caps`, not on this. */
+  readonly name: string;
+  readonly caps: Capabilities;
+  chat(req: ChatRequest): AsyncGenerator<BackendEvent>;
+  /** Token ids for `text` (backends with `caps.tokenize`). */
+  tokenize?(text: string, model: string): Promise<number[]>;
+  /** The exact prompt string the server would build for `req` (backends with `caps.renderPrompt`). */
+  renderPrompt?(req: ChatRequest): Promise<string>;
+  /** A short hash of the chat template the server uses for `model`, for telemetry. */
+  templateHash?(model: string): Promise<string | undefined>;
+}
+
+/** Split decode tokens between reasoning and the visible reply by character share (servers that don't split them). */
+export function reasoningShare(decodeTokens: number, thinking: string, content: string, toolCalls: ToolCall[]): number {
+  if (!thinking) return 0;
+  const rest = content.length + (toolCalls.length ? JSON.stringify(toolCalls).length : 0);
+  return Math.round((decodeTokens * thinking.length) / Math.max(1, thinking.length + rest));
+}
+
+/** Loads under this many ms are just the server touching an already-loaded model. */
+export const RELOAD_MS = 500;
