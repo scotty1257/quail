@@ -34,7 +34,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - `↑` in an empty input while busy takes back the last queued follow-up.
 - `/copy <n>` and `/copy list` for code blocks.
 - `quail doctor` shows how much disk quail uses and how to reclaim it.
-- The terminal title names the project (`quail · repo`) and is restored on exit.
+- The terminal title names the project (`quail · repo`), shows when quail is waiting for your approval, and is restored on exit. A long turn that stops to ask rings the bell (or notifies).
 - `ctrl+g` writes the message in `$EDITOR`.
 - Pickers (`/model`, `/resume`, `/rewind`) filter as you type.
 - Clickable file paths (OSC 8) in tool lines and `/diff` (`ui.links`).

@@ -277,18 +277,29 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
 
   // Terminal title shows whether quail is working, so a backgrounded tab tells you when it's done.
   const titled = !oneShot && !!stdout.isTTY && session.config.ui.notify;
-  useEffect(() => {
-    if (!titled) return;
-    // Name the project so several quail tabs can be told apart; strip control characters from the path.
-    const project = basename(session.cwd).replace(/[\x00-\x1f\x7f]/g, '');
-    stdout.write(`\x1b]0;${busy ? '◐ ' : ''}quail · ${project}${busy ? ' — working' : ''}\x07`);
-  }, [busy, titled, stdout, session.cwd]);
-  // Save the terminal's own title first and put it back on exit (xterm title stack; ignored where unsupported).
+  // Save the terminal's own title before setting ours, and put it back on exit (xterm title stack; ignored
+  // where unsupported). This effect must come first: effects run in order.
   useEffect(() => {
     if (!titled) return;
     stdout.write('\x1b[22;0t');
     return () => void stdout.write('\x1b[23;0t');
   }, [titled, stdout]);
+  const waiting = !!approval;
+  useEffect(() => {
+    if (!titled) return;
+    // Name the project so several quail tabs can be told apart; strip control characters from the path.
+    const project = basename(session.cwd).replace(/[\x00-\x1f\x7f]/g, '');
+    const state = waiting ? ['⏸ ', ' — waiting for you'] : busy ? ['◐ ', ' — working'] : ['', ''];
+    stdout.write(`\x1b]0;${state[0]}quail · ${project}${state[1]}\x07`);
+  }, [busy, waiting, titled, stdout, session.cwd]);
+  // A turn that has been running a while stops to ask: you have probably switched away, so say so.
+  useEffect(() => {
+    if (!approval || !titled || !turnStart) return;
+    if ((Date.now() - turnStart) / 1000 < session.config.ui.notifyAfter) return;
+    const style = session.config.ui.notifyStyle;
+    if (style !== 'system') stdout.write('\x07');
+    if (style !== 'bell') notify('quail needs your OK', `${tildify(session.cwd)}`, `${toolVerb[approval.req.tool.name] ?? approval.req.tool.name} ${approval.req.label}`.trim());
+  }, [approval]);
   /** After a long turn, ring the bell (terminals badge the tab or bounce the dock). */
   const finished = (wallSeconds: number, answer: string) => {
     if (!titled || wallSeconds < session.config.ui.notifyAfter) return;
