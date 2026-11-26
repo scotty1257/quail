@@ -139,6 +139,18 @@ test/core.test.ts
 - [x] "Reading the prompt" while a large uncached prompt is prefilled, with its size.
 - [x] macOS notification (not just the bell) when a long turn ends (`ui.notify = "system"`).
 
+**v0.4 — third batch:**
+- [ ] Approval dialog: long diffs fit the screen (the options stay visible); PgUp/PgDn scroll the preview.
+- [ ] Telemetry keeps 90 days (`telemetryDays`) instead of growing forever.
+- [ ] Checkpoint housekeeping: drop shadow repos of projects unused for 30 days; compact big ones.
+- [ ] `ctrl+←`/`ctrl+→` move by word in the input.
+- [ ] `ctrl+z` suspends quail to the shell; `fg` brings it back intact.
+- [ ] If Ollama dies mid-session, restart it and retry the request once.
+- [ ] `↑` in an empty input while busy takes back the last queued follow-up to edit.
+- [ ] `/copy <n>` copies the n-th code block of the last answer; `/copy list` shows them.
+- [ ] `quail doctor` reports how much disk quail uses and how to reclaim it.
+- [ ] Faster startup: measure time to first frame and lazy-load what the first frame doesn't need.
+
 **Next:**
 - Voice input with whisper.cpp.
 
