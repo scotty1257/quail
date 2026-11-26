@@ -1,0 +1,45 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+
+  # Prefix verification against a real chat template: every recorded request must extend the previous one when
+  # rendered and tokenized by llama-server (Phase 1.5). A small model is enough; it's the template that matters.
+  prefix-verification:
+    runs-on: macos-latest
+    needs: test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci && npm run build
+      - run: brew install llama.cpp
+      - name: Start llama-server (Qwen3-0.6B)
+        run: |
+          llama-server -hf ggml-org/Qwen3-0.6B-GGUF -c 16384 --jinja --port 8089 --no-webui > llama.log 2>&1 &
+          curl -s --retry 90 --retry-connrefused --retry-delay 2 --retry-all-errors -o /dev/null http://127.0.0.1:8089/health
+      - name: quail bench verify
+        run: |
+          mkdir -p "$RUNNER_TEMP/cfg/quail"
+          printf '[models]\ncode = "llama/qwen3"\n[providers.llama]\nkind = "llama-server"\nbaseUrl = "http://127.0.0.1:8089/v1"\n' > "$RUNNER_TEMP/cfg/quail/config.toml"
+          XDG_CONFIG_HOME="$RUNNER_TEMP/cfg" node dist/quail.js bench verify --reasoning drop
+          XDG_CONFIG_HOME="$RUNNER_TEMP/cfg" node dist/quail.js bench verify --reasoning preserve
+      - if: failure()
+        run: tail -50 llama.log
