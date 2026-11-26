@@ -38,6 +38,7 @@ ${chalk.bold('Usage')}
   quail models                   list local models and quail's defaults
   quail memory [list|add|rm]     manage long-term memory
   quail config                   create/show the config file
+  quail doctor                   check Ollama, models, config, git, sandbox and terminal
   quail trust                    trust this project's .quail/settings.toml (hooks, checks, allow rules)
   quail setup search             set up web search for grounding
   quail shell-init [zsh|bash]    print the "?? <request>" shell widget (add to your rc file)
@@ -158,7 +159,7 @@ async function main() {
   if (config.configIssues?.length && !tui && sub !== 'doctor')
     for (const i of config.configIssues) process.stderr.write(chalk.hex(theme.warn)(`quail: config ${i.path} ${i.message}\n`));
   let cwd = process.cwd();
-  if (config.profileError && sub !== 'profile' && sub !== 'config' && sub !== 'help') fail(config.profileError);
+  if (config.profileError && sub !== 'profile' && sub !== 'config' && sub !== 'help' && sub !== 'doctor') fail(config.profileError);
 
   switch (sub) {
     case 'models':
@@ -225,6 +226,14 @@ async function main() {
       if (!Number.isInteger(port) || port < 0 || port > 65535) fail(`Not a port: ${positionals[1]}`);
       const server = await startServer(config, port).catch((e: Error) => fail(e.message));
       console.log(`quail API on ${serverAddress(server)} — POST /sessions, then POST /sessions/:id/messages (SSE)`);
+      return;
+    }
+    case 'doctor': {
+      const { runDoctor, doctorReport } = await import('./doctor');
+      const checks = await runDoctor(config);
+      const color = { ok: theme.ok, warn: theme.warn, fail: theme.err } as const;
+      console.log(`\n${doctorReport(checks, (s, t) => chalk.hex(color[s])(t))}\n`);
+      if (checks.some((c) => c.status === 'fail')) process.exitCode = 1;
       return;
     }
     case 'trust': {

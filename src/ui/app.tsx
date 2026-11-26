@@ -13,6 +13,7 @@ import { runShell, trustProject } from '../settings';
 import { complete, withDirs } from './complete';
 import { expandCommand, loadCommands, type CustomCommand } from '../commands';
 import { contextReport, perfReport } from '../perf';
+import { doctorMarkdown, runDoctor } from '../doctor';
 import { CONFIG_PATH, COMMANDS_DIR, ensureConfigFile, PERSONA_PATH } from '../config';
 import { listModels, makeRoomFor, modelCapabilities } from '../llm/client';
 import { listProviders, remoteModel } from '../llm/providers';
@@ -86,6 +87,7 @@ const BUILTIN: [string, string][] = [
   ['/memory', 'list what quail remembers (/memory forget <id>)'],
   ['/todos', 'show open todos'],
   ['/config', 'show config file locations'],
+  ['/doctor', 'check Ollama, models, config, git, sandbox and terminal'],
   ['/exit', 'quit'],
 ];
 
@@ -711,6 +713,9 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
         break;
       case '/perf':
         md(perfReport(s));
+        break;
+      case '/doctor':
+        md(doctorMarkdown(await runDoctor(s.config, { tty: stdout })));
         break;
       case '/context':
         md(
