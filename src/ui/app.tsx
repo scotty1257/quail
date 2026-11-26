@@ -50,7 +50,7 @@ type Item =
   | { id: number; kind: 'thought'; seconds: number }
   | { id: number; kind: 'tool'; name: string; label: string; risk: Risk; result: ToolResult; ms: number }
   | { id: number; kind: 'notice'; text: string; tone: Tone }
-  | { id: number; kind: 'stats'; model: string; tokens: number; tps: number; seconds: number; cached?: number; prefill?: number };
+  | { id: number; kind: 'stats'; model: string; tokens: number; tps: number; seconds: number; cached?: number; prefill?: number; wall?: number };
 
 type DistributiveOmit<T, K extends keyof T> = T extends unknown ? Omit<T, K> : never;
 type NewItem = DistributiveOmit<Item, 'id'>;
@@ -245,6 +245,18 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
   );
 
   const frame = useTicker(80, busy || !modelReady);
+
+  // Terminal title shows whether quail is working, so a backgrounded tab tells you when it's done.
+  const titled = !oneShot && !!stdout.isTTY && session.config.ui.notify;
+  useEffect(() => {
+    if (!titled) return;
+    stdout.write(`\x1b]0;${busy ? '◐ quail — working' : 'quail'}\x07`);
+  }, [busy, titled, stdout]);
+  useEffect(() => () => void (titled && stdout.write('\x1b]0;\x07')), [titled, stdout]);
+  /** After a long turn, ring the bell (terminals badge the tab or bounce the dock). */
+  const finished = (wallSeconds: number) => {
+    if (titled && wallSeconds >= session.config.ui.notifyAfter) stdout.write('\x07');
+  };
   // Refresh the status line now and then (background jobs finish on their own).
   useTicker(2000, !busy && !oneShot);
 
@@ -326,7 +338,8 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
     setBusy(true);
     setPhase('waiting');
     setVerb(VERBS[Math.floor(Math.random() * VERBS.length)]);
-    setTurnStart(Date.now());
+    const turnStarted = Date.now();
+    setTurnStart(turnStarted);
     setTurnOut({ tokens: 0, tools: 0 });
     let outChars = 0;
     const grew = (n: number) => {
@@ -452,7 +465,9 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
             break;
         }
       }
-      if (tokens) push({ kind: 'stats', model, tokens, tps, seconds: modelSeconds, cached: promptTok ? cachedTok / promptTok : undefined, prefill: prefillMs / 1000 });
+      const wall = (Date.now() - turnStarted) / 1000;
+      if (tokens) push({ kind: 'stats', model, tokens, tps, seconds: modelSeconds, cached: promptTok ? cachedTok / promptTok : undefined, prefill: prefillMs / 1000, wall });
+      finished(wall);
     } catch (e) {
       commitThought();
       if (text$.trim()) commitText(true);
@@ -1046,7 +1061,7 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
       case 'notice':
         return <Notice key={it.id} text={it.text} tone={it.tone} />;
       case 'stats':
-        return <StatsLine key={it.id} model={it.model} tokens={it.tokens} tps={it.tps} seconds={it.seconds} cached={it.cached} prefill={it.prefill} />;
+        return <StatsLine key={it.id} model={it.model} tokens={it.tokens} tps={it.tps} seconds={it.seconds} cached={it.cached} prefill={it.prefill} wall={it.wall} />;
     }
   };
   itemsLen.current = items.length;

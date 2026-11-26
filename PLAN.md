@@ -112,11 +112,23 @@ test/core.test.ts
 - **A richer status line**, plus a custom `statusLine` command.
 - **`--output-format json|stream-json`** for scripts.
 
+**v0.4 — working list** (each item: implement, test, commit to main, tick here):
+- [x] Mouse-wheel scrolling in fullscreen and live progress (tokens, tools, per-tool time, command output).
+- [x] Turn total time in the stats line, and a bell + terminal title when a long turn finishes (`ui.notify`).
+- [ ] `ctrl+r` reverse search through input history.
+- [ ] `esc esc` clears the input when idle; `ctrl+l` redraws the screen.
+- [ ] `/retry`: drop the last exchange and run the same message again.
+- [ ] `/diff`: show what changed in the working tree (or since the session started), coloured.
+- [ ] `/context`: where the context goes — system prompt, tool schemas, history, pinned facts.
+- [ ] `quail doctor` / `/doctor`: Ollama reachable, models pulled, config valid, git, sandbox, terminal.
+- [ ] Config validation: unknown keys and wrong types are reported at startup with their path.
+- [ ] Paste an image from the clipboard (`ctrl+v`, macOS).
+- [ ] `/say`: read replies aloud with `say` (voice output).
+- [ ] MCP client: stdio servers from `[mcp.servers]`, their tools as long-tail tools, `/mcp` to list them.
+- [ ] Model routing from `quail eval` history: `quail eval --suggest` recommends a model per mode.
+
 **Next:**
-- Voice: whisper.cpp for input and `say` for output.
-- MCP client support.
-- Pasting an image from the clipboard (not just a file path).
-- Learning from `quail eval` history which model to route each mode to.
+- Voice input with whisper.cpp.
 
 ## 6. Testing
 

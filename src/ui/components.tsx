@@ -186,7 +186,31 @@ export function Notice({ text, tone }: { text: string; tone: Tone }) {
   );
 }
 
-export function StatsLine({ model, tokens, tps, seconds, cached, prefill }: { model: string; tokens: number; tps: number; seconds: number; cached?: number; prefill?: number }) {
+/** 75 → "1m 15s"; 9.4 → "9.4s". */
+export function duration(s: number): string {
+  if (s < 60) return `${s.toFixed(1)}s`;
+  const m = Math.floor(s / 60);
+  return m < 60 ? `${m}m ${String(Math.round(s % 60)).padStart(2, '0')}s` : `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`;
+}
+
+export function StatsLine({
+  model,
+  tokens,
+  tps,
+  seconds,
+  cached,
+  prefill,
+  wall,
+}: {
+  model: string;
+  tokens: number;
+  tps: number;
+  seconds: number;
+  cached?: number;
+  prefill?: number;
+  /** Whole turn, tools and approvals included: shown when it differs from model time. */
+  wall?: number;
+}) {
   return (
     <Box marginBottom={1}>
       <Text color={theme.faint}>
@@ -199,6 +223,7 @@ export function StatsLine({ model, tokens, tps, seconds, cached, prefill }: { mo
             {prefill !== undefined && prefill >= 0.05 ? ` · prefill ${prefill.toFixed(1)}s` : ''}
           </>
         ) : null}
+        {wall !== undefined && wall - seconds >= 1 ? ` · ${duration(wall)} total` : ''}
       </Text>
     </Box>
   );
