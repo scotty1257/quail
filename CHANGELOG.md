@@ -34,6 +34,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - `↑` in an empty input while busy takes back the last queued follow-up.
 - `/copy <n>` and `/copy list` for code blocks.
 - `quail doctor` shows how much disk quail uses and how to reclaim it.
+- The terminal title names the project (`quail · repo`) and is restored on exit.
 - Backend adapter layer (`src/llm/backend.ts`): one `Backend` interface with capability flags (`cachedTokenCount`, `tokenize`, `renderPrompt`, `thinkingBudget`, `thinkingLevels`, `templateKwargs`, `hostPromptCache`, `unifiedKv`) and per-request `RequestMetrics` (prompt, cached and evaluated tokens, prefill/decode time, load time and reloads, reasoning and draft tokens, time to first token).
 - `OllamaBackend` reads `prompt_eval_cached_count` (Ollama 0.40+) for exact cache reuse, and falls back to a timing-based estimate calibrated per model on older builds.
 - `LlamaServerBackend` for llama.cpp's server (`kind = "llama-server"` on a provider): exact `timings.cache_n`, `/tokenize`, `/apply-template`, `/props`, `chat_template_kwargs`, and `reasoning_content` replay.
@@ -83,4 +84,9 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - The approval dialog drew long diffs whole, pushing the options off a fullscreen terminal; the preview now fits and scrolls (PgUp/PgDn).
 - `ctrl+←`/`ctrl+→` moved one character instead of one word.
 - A retry (watchdog or reconnect) ran the new answer straight on from the cut-off text; the partial text is now closed off first.
+- Messages quail sends in the user role (plan approval, failed checks, stop hooks) were taken for yours by `/retry`, resumed transcripts, `/export`, titles and `/context`.
+- `/retry` dropped `@file` attachments.
+- Inline mode: `ctrl+l` and resuming after `ctrl+z` erased the terminal's whole scrollback.
+- A wheel report split across two reads lost its tick; big pastes no longer go into `history.jsonl`.
+- MCP over HTTP: a reply stream that closes without the answer fails at once instead of after the timeout; a 401 names unset header variables.
 - quail ran React's development build; `dist/quail.js` is now a launcher that sets `NODE_ENV=production` before loading the app (`dist/app.js`), and code highlighting loads on first use.
