@@ -59,6 +59,7 @@ To attach an image, drag it into the terminal, paste its path, or copy the image
 - `shift+enter`, `alt+enter`, `ctrl+j` or a trailing `\` adds a new line.
 - `esc` interrupts a reply. When quail is idle, `esc esc` clears the input (`↑` brings it back).
 - `ctrl+l` redraws the screen.
+- `ctrl+o` shows the last tool's whole output (the transcript keeps only a summary).
 - `shift+tab` cycles through ask first → auto → plan mode (code mode).
 - `tab` completes slash commands and `@paths`. `↑`/`↓` choose from the list.
 - `↑`/`↓` scroll through history, and `ctrl+r` searches it (`ctrl+r` again for older matches, `enter` to use, `esc` to cancel). History is kept across sessions.

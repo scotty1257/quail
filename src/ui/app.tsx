@@ -1,4 +1,5 @@
 import { Box, type DOMElement, measureElement, Static, Text, useApp, useInput, useStdout, useWindowSize } from 'ink';
+import chalk from 'chalk';
 import { execFileSync } from 'node:child_process';
 import { readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -46,7 +47,7 @@ import { renderDiff } from './diffview';
 import { appendHistory, loadHistory } from './history';
 import { wheel } from './mouse';
 import { renderMarkdown, splitStable } from './markdown';
-import { riskColor, SPINNER, theme, VERBS } from './theme';
+import { riskColor, SPINNER, theme, toolVerb, VERBS } from './theme';
 
 type Item =
   | { id: number; kind: 'banner' }
@@ -566,7 +567,7 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
             '',
             '**Shortcuts**',
             '- `enter` send · `shift+enter`, `alt+enter`, `ctrl+j` or `\\` + `enter` newline',
-            '- `esc` interrupt · `esc esc` clear the input · `ctrl+l` redraw · `ctrl+c` twice to quit · `shift+tab` cycle ask first → auto → plan mode',
+            '- `esc` interrupt · `esc esc` clear the input · `ctrl+o` last tool output in full · `ctrl+l` redraw · `ctrl+c` twice to quit · `shift+tab` cycle ask first → auto → plan mode',
             '- `↑`/`↓` history · `ctrl+r` search history · `tab` complete a command or `@path` · drag an image in or `ctrl+v` to paste one',
             '- `@path` attaches a file or folder · `!cmd` runs a shell command and adds its output to the conversation',
           ].join('\n'),
@@ -1048,6 +1049,20 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
     else void submitMessage(v, typed?.trim());
   };
 
+  /** ctrl+o: the last tool's whole output (the transcript shows only a summary). */
+  function showLastOutput() {
+    const last = [...items].reverse().find((it): it is Extract<Item, { kind: 'tool' }> => it.kind === 'tool');
+    if (!last) return notice('No tool output yet', 'info');
+    const out = last.result.output.replace(/\s+$/, '');
+    if (!out) return notice(last.result.summary === 'earlier' ? 'Output from before this session was resumed is not kept' : 'That tool printed nothing', 'info');
+    const lines = out.split('\n');
+    const max = 400;
+    const body = lines.slice(0, max).map((l) => chalk.hex(theme.muted)(l));
+    if (lines.length > max) body.push(chalk.hex(theme.faint)(`… ${lines.length - max} more lines`));
+    const head = chalk.hex(theme.accent).bold(`▍ ${toolVerb[last.name] ?? last.name}${last.label ? ` ${last.label.split('\n')[0].slice(0, 80)}` : ''}`) + chalk.hex(theme.faint)(` · ${lines.length} line${lines.length === 1 ? '' : 's'}`);
+    push({ kind: 'md', first: true, rendered: [head, ...body].join('\n') });
+  }
+
   // ── global keys ───────────────────────────────────────────────────────────
   useInput(
     (input, key) => {
@@ -1056,6 +1071,7 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
         return;
       }
       if (key.shift && key.tab) return cycleMode();
+      if (key.ctrl && input === 'o') return showLastOutput();
       if (key.ctrl && input === 'l') {
         // Redraw: fullscreen repaints its frame; inline wipes the screen and reprints the transcript.
         if (fullscreen) writeAbove('\x1b[2J\x1b[H');
