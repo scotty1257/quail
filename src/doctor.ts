@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
-import { accessSync, constants, existsSync, mkdirSync } from 'node:fs';
+import { accessSync, constants, existsSync, lstatSync, mkdirSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
 import { CONFIG_PATH, DATA_DIR, type Config } from './config';
 import { listModels } from './llm/client';
 import { remoteModel } from './llm/providers';
@@ -14,6 +15,25 @@ export interface Check {
   /** What to do about a warning or failure. */
   fix?: string;
 }
+
+/** Bytes under a path (files only; symlinks not followed). */
+export function diskUsage(path: string): number {
+  let total = 0;
+  const walk = (p: string) => {
+    let st;
+    try {
+      st = lstatSync(p);
+    } catch {
+      return;
+    }
+    if (st.isDirectory()) for (const f of readdirSync(p)) walk(join(p, f));
+    else if (st.isFile()) total += st.size;
+  };
+  walk(path);
+  return total;
+}
+
+const mb = (n: number) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : `${Math.max(0.1, n / 1e6).toFixed(1)} MB`);
 
 function has(cmd: string, args: string[] = ['--version']): string | undefined {
   try {
@@ -51,7 +71,15 @@ export async function runDoctor(config: Config, o: { tty?: { isTTY?: boolean; co
   try {
     mkdirSync(DATA_DIR, { recursive: true });
     accessSync(DATA_DIR, constants.W_OK);
-    add({ name: 'Data directory', status: 'ok', detail: DATA_DIR });
+    const parts = ['checkpoints', 'telemetry', 'quail.db', 'quail.db-wal', 'pastes', 'apidocs-cache'].map((f) => [f, diskUsage(join(DATA_DIR, f))] as const);
+    const total = diskUsage(DATA_DIR);
+    const big = parts.filter(([, n]) => n >= 1e6).sort((a, b) => b[1] - a[1]);
+    add({
+      name: 'Data directory',
+      status: total > 2e9 ? 'warn' : 'ok',
+      detail: `${DATA_DIR} · ${mb(total)}${big.length ? ` (${big.map(([f, n]) => `${f} ${mb(n)}`).join(', ')})` : ''}`,
+      fix: 'quail sessions prune <days> removes old sessions; lower checkpointDays / telemetryDays to keep less',
+    });
   } catch (e) {
     add({ name: 'Data directory', status: 'fail', detail: `${DATA_DIR} is not writable: ${(e as Error).message}` });
   }

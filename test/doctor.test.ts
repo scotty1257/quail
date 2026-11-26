@@ -16,3 +16,19 @@ describe('doctor', () => {
     expect(text).toMatch(/\d+ problems?/);
   });
 });
+
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { diskUsage } from '../src/doctor';
+
+describe('diskUsage', () => {
+  it('adds up files under a directory', () => {
+    const d = mkdtempSync(join(tmpdir(), 'qdu-'));
+    mkdirSync(join(d, 'a'));
+    writeFileSync(join(d, 'a', 'x'), 'x'.repeat(1000));
+    writeFileSync(join(d, 'y'), 'y'.repeat(24));
+    expect(diskUsage(d)).toBe(1024);
+    expect(diskUsage(join(d, 'missing'))).toBe(0);
+  });
+});
