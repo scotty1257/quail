@@ -29,6 +29,8 @@ export interface VerifyOptions {
   model: string;
   replayThinking: boolean;
   think?: boolean;
+  /** Toggle thinking per request like the router does (on after user messages, off after tool results). */
+  routeThink?: boolean;
   /** Characters at the end of request N that may differ (the generation prompt). */
   seamChars?: number;
   /** Tokens at the end of request N that may differ after re-tokenization. */
@@ -45,7 +47,8 @@ export async function verifyFixture(backend: Backend, f: Fixture, o: VerifyOptio
   if (!backend.renderPrompt) throw new Error(`${backend.name} can't render prompts`);
   const render = (at: number) => {
     const messages: Message[] = [{ role: 'system', content: f.system }, ...f.messages.slice(0, at)];
-    return backend.renderPrompt!({ model: o.model, messages, tools: f.tools.length ? f.tools : undefined, replayThinking: o.replayThinking, think: o.think });
+    const think = o.routeThink ? o.think !== false && messages.at(-1)?.role !== 'tool' : o.think;
+    return backend.renderPrompt!({ model: o.model, messages, tools: f.tools.length ? f.tools : undefined, replayThinking: o.replayThinking, think });
   };
   const points = requestPoints(f);
   const reports: SeamReport[] = [];

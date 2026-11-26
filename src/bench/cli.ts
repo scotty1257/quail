@@ -129,10 +129,10 @@ export async function benchCommand(config: Config, positionals: string[], a: Ben
       const { backend, id } = backendFor(config.host, model);
       if (backend.caps.renderPrompt) {
         const { verifyFixture } = await import('./verify');
-        say(dim(`prefix verification on ${backend.name} · ${model} · reasoning ${settings.reasoning}`));
+        say(dim(`prefix verification on ${backend.name} · ${model} · reasoning ${settings.reasoning} · thinking ${(config.thinking?.policy ?? 'router') === 'router' ? 'toggled per step (router)' : 'fixed'}`));
         let bad = 0;
         for (const f of fx) {
-          const reports = await verifyFixture(backend, f, { model: id, replayThinking, think: config.think.code });
+          const reports = await verifyFixture(backend, f, { model: id, replayThinking, think: config.think.code, routeThink: (config.thinking?.policy ?? 'router') === 'router' });
           const misses = reports.filter((r) => !r.ok);
           bad += misses.length;
           say(`${misses.length ? chalk.hex(theme.err)('✗') : chalk.hex(theme.ok)('✔')} ${f.id.padEnd(26)} ${reports.length} seams${reports.some((r) => r.exempt) ? ' (compaction exempt)' : ''}`);

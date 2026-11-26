@@ -14,6 +14,10 @@ export interface Config {
   /** `agent` runs subagents (empty = the session's current model, so nothing has to swap in). */
   models: { ask: string; chat: string; code: string; heavy: string; fast: string; embed: string; agent: string };
   think: Record<Mode, boolean>;
+  /** "router": think on the first step after a user message and after failures, not when carrying on after a successful tool call. "fixed": always as `think` says. */
+  thinking: { policy: 'router' | 'fixed' };
+  /** Per-request limits: wall-clock seconds and a decode cap (0 = none). A runaway request is retried once without thinking. */
+  watchdog: { requestSec: number; maxTokens: number };
   /** Context window (num_ctx) per model; `default` applies to everything else. */
   context: Record<string, number>;
   /** keep_alive per model; `default` applies to everything else. */
@@ -116,6 +120,8 @@ export const DEFAULTS: Config = {
     agent: '',
   },
   think: { ask: false, chat: false, code: true },
+  thinking: { policy: 'router' },
+  watchdog: { requestSec: 300, maxTokens: 8192 },
   context: { default: 131072, 'qwen3.8:27b-mlx': 8192 },
   keepAlive: { default: '30m', 'qwen3.8:27b-mlx': '3m' },
   temperature: { ask: 0.6, chat: 0.7, code: 0.2 },
@@ -243,6 +249,13 @@ export const CONFIG_TEMPLATE = `# quail configuration — every key is optional;
 # ask = false
 # chat = false
 # code = true
+
+[thinking]
+# policy = "router"        # think after user messages and failures, not after successful tool calls; "fixed" = always
+
+[watchdog]
+# requestSec = 300         # cancel a request after this long, retry once without thinking (0 = off)
+# maxTokens = 8192         # decode cap per request (0 = off)
 
 [context]                      # num_ctx per model
 # default = 131072

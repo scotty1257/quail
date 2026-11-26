@@ -18,6 +18,8 @@ import { fromMetrics, record, SessionPerf, setTelemetry, type StepType, type Tel
 import { estimateTokens, shortHash } from '../tokens';
 import { buildRequest, canonicalArguments, canonicalMessage, freezeTools, normalizeText, type FrozenPrefix } from './request';
 import { CALL_TOOL, toolSurface } from '../tools/meta';
+import { isLooping, routeThinking, toggleBrokeCache } from './think';
+import type { Think } from '../llm/backend';
 import { reasoningReplay, requestCtx, routeModel } from '../config';
 import { todayString } from '../tools/personal';
 
@@ -73,6 +75,8 @@ export interface SessionInit {
 }
 
 const WRITE_TOOLS = new Set(['edit_file', 'write_file']);
+/** Models whose template re-renders history when thinking is toggled: the router leaves them alone. */
+const toggleUnsafe = new Set<string>();
 
 export class Session {
   id: string;
@@ -118,6 +122,8 @@ export class Session {
   private lastRequest?: { system: string; tools: string; messages: string[]; model: string };
   /** History was rewritten on purpose (compaction, rewind): the next request may legitimately diverge. */
   private historyRewritten = false;
+  /** Prompt tokens of the previous request (to tell whether a think toggle broke the cache). */
+  private lastRequestPrompt = 0;
   private templateHashes = new Map<string, string | undefined>();
   private lastReminder = '';
   private lastReminderAt = 0;
@@ -290,7 +296,7 @@ export class Session {
   }
 
   /** One telemetry record per request: cache reuse, timings, parse failures, and where the prefix broke (if it did). */
-  private recordRequest(msgs: Message[], tools: Tool[], stats: Stats, assistant: Message, byName: Map<string, ToolDef>, step: number) {
+  private recordRequest(msgs: Message[], tools: Tool[], stats: Stats, assistant: Message, byName: Map<string, ToolDef>, step: number, think?: Think, watchdog?: TelemetryRecord['watchdog']) {
     const system = JSON.stringify(msgs[0]);
     const toolsJson = JSON.stringify(tools);
     const ser = msgs.slice(1).map((m) => JSON.stringify(m));
@@ -330,11 +336,27 @@ export class Session {
       templateHash: this.templateHashes.get(this.model),
       requestHash: shortHash(system + toolsJson + ser.join('\n')),
       ownPromptTokens: estimateTokens(system + toolsJson + ser.join('')),
-      think: this.think,
+      think: think ?? this.think,
+      ...(watchdog ? { watchdog } : {}),
       parseFailures,
       recoveredCalls: stats.recoveredCalls,
       ...(prefixBreak !== undefined ? { prefixBreak } : {}),
     });
+    this.perf.add(r);
+    record(r);
+  }
+
+  /** A request the watchdog cancelled: no server metrics, but it cost wall-clock time. */
+  private recordTrip(step: number, think: Think | undefined, watchdog: NonNullable<TelemetryRecord['watchdog']>, wallMs: number) {
+    const { backend } = backendFor(this.config.host, this.model);
+    const r: TelemetryRecord = {
+      ...fromMetrics(
+        { backend: backend.name, promptTokens: 0, cachedTokens: 0, cachedEstimated: false, evaluatedTokens: 0, prefillMs: 0, decodeTokens: 0, decodeMs: 0, reasoningTokens: 0, loadMs: 0, reloaded: false, wallMs, ttftMs: 0 },
+        { session: this.id, turn: this.turns, step, stepType: this.nextStep, model: this.model, mode: this.mode, requestHash: '', ownPromptTokens: 0, think, parseFailures: 0, recoveredCalls: 0 },
+      ),
+      watchdog,
+    };
+    this.historyRewritten = true; // the cancelled request never became part of the server's cache
     this.perf.add(r);
     record(r);
   }
@@ -482,6 +504,9 @@ export class Session {
 
     /** A turn that keeps failing on a small model gets handed to the heavy one. */
     let stepFailed = false;
+    let noThinkOnce = false;
+    let watchdogRetried = false;
+    let lastThink: Think | undefined;
     const strike = async function* (this: Session, reason: string): AsyncGenerator<AgentEvent> {
       stepFailed = true;
       strikes++;
@@ -523,32 +548,88 @@ export class Session {
         this.lastReminder = note;
         const reasoning = reasoningReplay(this.config, this.model);
         const req = buildRequest({ prefix: this.frozenPrefix, history: this.messages, reasoning });
-        for await (const ev of chatStream(this.config.host, {
-          model: this.model,
-          messages: req.messages,
-          tools: req.tools,
-          think: this.think,
-          numCtx: requestCtx(this.config, this.model),
-          keepAlive: keepAlive(this.config, this.model),
-          temperature: this.config.temperature[this.mode],
-          replayThinking: reasoning === 'preserve',
-          extraToolNames: this.surface?.extras.map((t) => t.name),
-          signal: opts.signal,
-        })) {
-          if (ev.type === 'done') {
-            assistant = ev.message;
-            this.recordRequest(req.messages, req.tools ?? [], ev.stats, ev.message, byName, step);
-            // evalTokens includes thinking; it stays in the context only when reasoning is replayed.
-            const { thinking } = ev.message;
-            const thinkTokens = thinking && reasoning === 'drop' ? ev.stats.metrics.reasoningTokens || Math.round(thinking.length / 4) : 0;
-            this.lastPromptTokens = ev.stats.promptTokens + Math.max(0, ev.stats.evalTokens - thinkTokens);
-            // Stored byte-exact, reasoning included; buildRequest decides what is sent back.
-            this.messages.push(canonicalMessage(ev.message, 'preserve'));
-            yield { type: 'assistant', message: ev.message, stats: ev.stats };
-          } else {
-            if (ev.type === 'text') partial += ev.text;
-            yield ev;
+        const stepThink = noThinkOnce
+          ? false
+          : routeThinking({ enabled: this.think, step: this.nextStep, policy: this.config.thinking?.policy ?? 'router', toggleUnsafe: toggleUnsafe.has(this.model) });
+        noThinkOnce = false;
+        // Watchdog: a wall-clock limit, a decode cap and a loop detector. A runaway request is cancelled and retried
+        // once without thinking — on Ollama this is the only hard limit on reasoning.
+        const wd = this.config.watchdog ?? { requestSec: 300, maxTokens: 8192 };
+        const watchdog = new AbortController();
+        let tripped: TelemetryRecord['watchdog'];
+        const trip = (why: NonNullable<TelemetryRecord['watchdog']>) => {
+          tripped ??= why;
+          watchdog.abort();
+        };
+        const timer = wd.requestSec > 0 ? setTimeout(() => trip('timeout'), wd.requestSec * 1000) : undefined;
+        let streamed = '';
+        let checkedAt = 0;
+        const started = Date.now();
+        try {
+          for await (const ev of chatStream(this.config.host, {
+            model: this.model,
+            messages: req.messages,
+            tools: req.tools,
+            think: stepThink,
+            numCtx: requestCtx(this.config, this.model),
+            keepAlive: keepAlive(this.config, this.model),
+            temperature: this.config.temperature[this.mode],
+            maxTokens: wd.maxTokens > 0 ? wd.maxTokens : undefined,
+            replayThinking: reasoning === 'preserve',
+            extraToolNames: this.surface?.extras.map((t) => t.name),
+            signal: AbortSignal.any([opts.signal, watchdog.signal]),
+          })) {
+            if (ev.type === 'done') {
+              const m = ev.message;
+              // Out of tokens while still thinking: nothing usable came back.
+              if (ev.stats.metrics.doneReason === 'length' && !m.tool_calls?.length && !m.content.trim()) {
+                tripped = 'decode_cap';
+                this.recordRequest(req.messages, req.tools ?? [], ev.stats, m, byName, step, stepThink, tripped);
+                break;
+              }
+              assistant = m;
+              this.recordRequest(req.messages, req.tools ?? [], ev.stats, m, byName, step, stepThink);
+              if (stepThink !== lastThink && lastThink !== undefined && this.lastRequestPrompt && toggleBrokeCache({ evaluated: ev.stats.metrics.evaluatedTokens, promptTokens: ev.stats.metrics.promptTokens, prevPromptTokens: this.lastRequestPrompt }) && !ev.stats.metrics.reloaded) {
+                toggleUnsafe.add(this.model);
+                yield { type: 'notice', text: `${this.model} re-reads the conversation when thinking is switched per step — keeping it fixed for this model` };
+              }
+              lastThink = stepThink;
+              this.lastRequestPrompt = ev.stats.metrics.promptTokens;
+              // evalTokens includes thinking; it stays in the context only when reasoning is replayed.
+              const { thinking } = m;
+              const thinkTokens = thinking && reasoning === 'drop' ? ev.stats.metrics.reasoningTokens || Math.round(thinking.length / 4) : 0;
+              this.lastPromptTokens = ev.stats.promptTokens + Math.max(0, ev.stats.evalTokens - thinkTokens);
+              // Stored byte-exact, reasoning included; buildRequest decides what is sent back.
+              this.messages.push(canonicalMessage(m, 'preserve'));
+              yield { type: 'assistant', message: m, stats: ev.stats };
+            } else {
+              if (ev.type === 'text') partial += ev.text;
+              streamed += ev.text;
+              if (streamed.length - checkedAt > 400) {
+                checkedAt = streamed.length;
+                if (isLooping(streamed)) trip('loop');
+              }
+              yield ev;
+            }
           }
+        } catch (e) {
+          if (!tripped || opts.signal.aborted) throw e;
+        } finally {
+          if (timer) clearTimeout(timer);
+        }
+        if (tripped) {
+          if (tripped !== 'decode_cap') this.recordTrip(step, stepThink, tripped, Date.now() - started);
+          partial = '';
+          const what = tripped === 'timeout' ? `took longer than ${wd.requestSec}s` : tripped === 'loop' ? 'started repeating itself' : `hit the ${wd.maxTokens}-token limit while thinking`;
+          if (watchdogRetried) {
+            yield { type: 'notice', text: `The model ${what} again — stopped. Try rephrasing, /heavy, or raise watchdog limits in the config.` };
+            return;
+          }
+          watchdogRetried = true;
+          noThinkOnce = true;
+          this.nextStep = 'retry';
+          yield { type: 'notice', text: `The model ${what} — retrying without thinking` };
+          continue;
         }
         partial = '';
 
