@@ -1,0 +1,165 @@
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import chalk from 'chalk';
+import { DATA_DIR, keepAlive, numCtx, reasoningReplay, type Config } from '../config';
+import { theme } from '../ui/theme';
+import { loadFixtures, repoBenchDir, saveFixture, userFixturesDir, type Fixture } from './fixture';
+import { formatCompare, formatResult } from './report';
+import { benchHeader, liveTotals, runForced, runLive, sessionFixture, type BenchResult } from './run';
+import { LIVE_TASKS } from './tasks';
+
+export const BENCH_HELP = `quail bench — measure what actually costs time in an agent loop
+
+  quail bench run [-m model] [--out file]           forced replay of the fixtures + the live tasks
+  quail bench forced [--fixtures dir] [--reasoning preserve|drop]
+                                                    replay recorded sessions verbatim (1 token each):
+                                                    cache reuse and prefill, comparable across runs
+  quail bench live [--tasks a,b] [--record dir]     run the live coding tasks at temperature 0
+  quail bench record [--tasks a,b]                  run the live tasks and save them as fixtures (bench/fixtures)
+  quail bench export <session-id>…                  turn your own sessions into private fixtures
+  quail bench compare <a.json> <b.json>             deltas, judged by wall-clock time per task
+  quail bench show <file.json>
+
+  --label name     name this run in the result file
+  --fixtures dir   default: bench/fixtures plus your exported ones
+  Results go to ~/.local/share/quail/bench/results/ unless --out is given.`;
+
+export interface BenchArgs {
+  model?: string;
+  out?: string;
+  label?: string;
+  fixtures?: string;
+  reasoning?: string;
+  tasks?: string;
+  record?: string;
+}
+
+const dim = (s: string) => chalk.hex(theme.faint)(s);
+const say = (s: string) => console.log(`  ${s}`);
+
+function fail(msg: string): never {
+  console.error(chalk.hex(theme.err)(`quail bench: ${msg}`));
+  process.exit(1);
+}
+
+function resultsPath(label: string) {
+  const dir = join(process.env.QUAIL_DATA_DIR || DATA_DIR, 'bench', 'results');
+  mkdirSync(dir, { recursive: true });
+  return join(dir, `${new Date().toISOString().replace(/[:.]/g, '-')}-${label.replace(/[^\w.-]+/g, '_')}.json`);
+}
+
+function fixtures(dir?: string): Fixture[] {
+  if (dir) return loadFixtures(resolve(dir));
+  return [...loadFixtures(join(repoBenchDir(), 'fixtures')), ...loadFixtures(userFixturesDir())];
+}
+
+function tasks(arg?: string) {
+  if (!arg) return LIVE_TASKS;
+  const want = arg.split(',').map((s) => s.trim());
+  const unknown = want.filter((w) => !LIVE_TASKS.some((t) => t.id === w));
+  if (unknown.length) fail(`unknown task(s): ${unknown.join(', ')} — have: ${LIVE_TASKS.map((t) => t.id).join(', ')}`);
+  return LIVE_TASKS.filter((t) => want.includes(t.id));
+}
+
+function isolateDb() {
+  // Live tasks never touch your real memories, todos or sessions.
+  process.env.QUAIL_DB = join(mkdtempSync(join(tmpdir(), 'quail-benchdb-')), 'bench.db');
+}
+
+export async function benchCommand(config: Config, positionals: string[], a: BenchArgs) {
+  const sub = positionals[0] ?? 'help';
+  const model = a.model ?? config.models.code;
+  if (a.reasoning && a.reasoning !== 'preserve' && a.reasoning !== 'drop') fail('--reasoning is preserve or drop');
+  const replayThinking = (a.reasoning ?? reasoningReplay(config, model)) === 'preserve';
+  const settings = {
+    reasoning: replayThinking ? 'preserve' : 'drop',
+    think: config.think.code,
+    numCtx: numCtx(config, model),
+    keepAlive: keepAlive(config, model),
+  };
+  const replay = { model, replayThinking, numCtx: numCtx(config, model), keepAlive: keepAlive(config, model), log: say };
+
+  switch (sub) {
+    case 'help':
+    case '--help':
+      return console.log(BENCH_HELP);
+
+    case 'forced': {
+      const fx = fixtures(a.fixtures);
+      if (!fx.length) fail('no fixtures — record some with `quail bench record`, or export a session with `quail bench export <id>`');
+      say(dim(`forced replay · ${fx.length} fixtures · ${model} · reasoning ${settings.reasoning}`));
+      const result: BenchResult = { ...(await benchHeader(config, model, a.label ?? 'forced', settings)), forced: await runForced(config.host, fx, replay) };
+      return finish(result, a.out);
+    }
+
+    case 'live':
+    case 'record': {
+      isolateDb();
+      const ts = tasks(a.tasks);
+      const record = sub === 'record' ? (a.record ?? join(repoBenchDir(), 'fixtures')) : a.record;
+      say(dim(`live · ${ts.length} tasks · ${model} · think ${settings.think}${record ? ` · recording to ${record}` : ''}`));
+      const { results, fixtures: recorded } = await runLive(config, ts, { model, log: say, recordDir: record });
+      if (record) for (const f of recorded) saveFixture(record, f);
+      const result: BenchResult = { ...(await benchHeader(config, model, a.label ?? sub, settings)), live: { tasks: results, totals: liveTotals(results) } };
+      return finish(result, a.out);
+    }
+
+    case 'run': {
+      const fx = fixtures(a.fixtures);
+      const header = await benchHeader(config, model, a.label ?? 'run', settings);
+      let forced: BenchResult['forced'];
+      if (fx.length) {
+        say(dim(`forced replay · ${fx.length} fixtures · reasoning ${settings.reasoning}`));
+        forced = await runForced(config.host, fx, replay);
+      } else say(dim('no fixtures yet: skipping forced replay (quail bench record)'));
+      isolateDb();
+      const ts = tasks(a.tasks);
+      say(dim(`live · ${ts.length} tasks · think ${settings.think}`));
+      const { results } = await runLive(config, ts, { model, log: say });
+      return finish({ ...header, forced, live: { tasks: results, totals: liveTotals(results) } }, a.out);
+    }
+
+    case 'export': {
+      const ids = positionals.slice(1);
+      if (!ids.length) fail('usage: quail bench export <session-id>…');
+      const store = await import('../store/db');
+      const { createSession } = await import('../modes');
+      for (const id of ids) {
+        const row = store.loadSession(id);
+        if (!row) fail(`no session matching ${id}`);
+        const mode = (row.mode === 'ask' || row.mode === 'chat' ? row.mode : 'code') as Fixture['mode'];
+        const cwd = row.cwd && existsSync(row.cwd) ? row.cwd : process.cwd();
+        const s = createSession({ config, mode, cwd, model: row.model, id: row.id, messages: row.messages });
+        const f = sessionFixture(s, `session-${row.id.slice(0, 8)}`, `session:${row.id}`);
+        say(`${chalk.hex(theme.ok)('✔')} ${row.title ?? row.id} → ${saveFixture(userFixturesDir(), f)}`);
+      }
+      return;
+    }
+
+    case 'compare': {
+      const [x, y] = positionals.slice(1);
+      if (!x || !y) fail('usage: quail bench compare <a.json> <b.json>');
+      const load = (f: string) => JSON.parse(readFileSync(f, 'utf8')) as BenchResult;
+      console.log('\n' + formatCompare(load(x), load(y)) + '\n');
+      return;
+    }
+
+    case 'show': {
+      if (!positionals[1]) fail('usage: quail bench show <file.json>');
+      console.log('\n' + formatResult(JSON.parse(readFileSync(positionals[1], 'utf8')) as BenchResult) + '\n');
+      return;
+    }
+
+    default:
+      fail(`unknown subcommand "${sub}"\n\n${BENCH_HELP}`);
+  }
+}
+
+function finish(result: BenchResult, out?: string) {
+  const file = out ? resolve(out) : resultsPath(result.label);
+  mkdirSync(join(file, '..'), { recursive: true });
+  writeFileSync(file, JSON.stringify(result, null, 1) + '\n');
+  console.log('\n' + formatResult(result));
+  console.log(dim(`\n  saved ${file}\n`));
+}

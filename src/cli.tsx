@@ -30,6 +30,7 @@ ${chalk.bold('Usage')}
   quail today                    morning briefing: calendar, reminders, todos, weather
   quail cmd <what you want>      suggest a shell command (see: quail shell-init)
   quail eval [--models a,b]      benchmark models on quail's own tasks (--suite code,assistant,ask)
+  quail bench [run|forced|live…]  measure cache reuse, prefill and success (quail bench help)
   quail serve [port]             local HTTP API over the agent (127.0.0.1, default port 4317)
   quail models                   list local models and quail's defaults
   quail memory [list|add|rm]     manage long-term memory
@@ -117,6 +118,12 @@ async function main() {
       models: { type: 'string' },
       suite: { type: 'string' },
       raw: { type: 'boolean' },
+      out: { type: 'string' },
+      label: { type: 'string' },
+      fixtures: { type: 'string' },
+      reasoning: { type: 'string' },
+      tasks: { type: 'string' },
+      record: { type: 'string' },
       help: { type: 'boolean', short: 'h' },
       version: { type: 'boolean', short: 'v' },
     },
@@ -155,6 +162,18 @@ async function main() {
       return evalCommand(config, values.models, values.suite);
     case 'setup':
       return setupCommand(config, positionals[1]);
+    case 'bench': {
+      const { benchCommand } = await import('./bench/cli');
+      return benchCommand(config, positionals.slice(1), {
+        model: values.model,
+        out: values.out,
+        label: values.label,
+        fixtures: values.fixtures,
+        reasoning: values.reasoning,
+        tasks: values.tasks,
+        record: values.record,
+      });
+    }
     case 'serve': {
       const { startServer, serverAddress } = await import('./server');
       const port = Number(positionals[1] ?? 4317);

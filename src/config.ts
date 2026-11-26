@@ -33,6 +33,12 @@ export interface Config {
   sandbox: boolean;
   /** Load the model in the background at startup. */
   warmup: boolean;
+  /**
+   * Send the model's earlier reasoning back with its messages ("preserve") or not ("drop"), per model.
+   * Templates that render every past <think> block (Qwen3.5+/ornith) need "preserve" for the cache to match what
+   * the model generated; others re-process less context with "drop". `quail bench forced --reasoning` measures it.
+   */
+  reasoning: { replay: Record<string, 'preserve' | 'drop'> };
   /** Record per-request performance (cache reuse, prefill, decode) to <data>/telemetry/*.jsonl. Local only. */
   telemetry: boolean;
   /** City for weather in `quail today` (empty = skip weather). */
@@ -110,6 +116,7 @@ export const DEFAULTS: Config = {
   sandbox: true,
   warmup: true,
   telemetry: true,
+  reasoning: { replay: { default: 'drop' } },
   location: '',
   web: { provider: 'auto', searxngUrl: '' },
   theme: { accent: '#b794f6', accent2: '#e879f9' },
@@ -157,6 +164,7 @@ export function loadConfig(): Config {
 }
 
 export const numCtx = (c: Config, model: string) => c.context[model] ?? c.context.default ?? 131072;
+export const reasoningReplay = (c: Config, model: string): 'preserve' | 'drop' => c.reasoning?.replay?.[model] ?? c.reasoning?.replay?.default ?? 'drop';
 export const keepAlive = (c: Config, model: string) => c.keepAlive[model] ?? c.keepAlive.default ?? '30m';
 
 export const CONFIG_TEMPLATE = `# quail configuration — every key is optional; defaults shown.

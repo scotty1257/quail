@@ -13,7 +13,7 @@ import { theme } from './ui/theme';
  * fix and change code with tools, use the assistant's tools correctly, and answer accurately.
  * Every task is checked mechanically (tests pass, DB rows exist, regex matches).
  */
-interface Task {
+export interface Task {
   id: string;
   suite: 'code' | 'assistant' | 'ask';
   prompt: string;
@@ -22,7 +22,7 @@ interface Task {
   check: (o: { answer: string; dir: string }) => boolean;
 }
 
-const nodeTest = (dir: string) => {
+export const nodeTest = (dir: string) => {
   try {
     execFileSync('node', ['--test'], { cwd: dir, stdio: 'ignore', timeout: 30000 });
     return true;
@@ -31,7 +31,7 @@ const nodeTest = (dir: string) => {
   }
 };
 
-const PKG = '{"type":"module","scripts":{"test":"node --test"}}\n';
+export const PKG = '{"type":"module","scripts":{"test":"node --test"}}\n';
 
 export const TASKS: Task[] = [
   {
