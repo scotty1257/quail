@@ -68,7 +68,7 @@ export interface Config {
    * mouse: in fullscreen, scroll the transcript with the mouse wheel (hold Option/Shift to select text).
    * notify: show working/idle in the terminal title, and ring the bell when a turn of notifyAfter seconds or more ends.
    */
-  ui: { fullscreen: boolean; mouse: boolean; notify: boolean; notifyAfter: number; notifyStyle: 'bell' | 'system' | 'both' };
+  ui: { fullscreen: boolean; mouse: boolean; notify: boolean; notifyAfter: number; notifyStyle: 'bell' | 'system' | 'both'; links: 'auto' | 'on' | 'off' };
   /** Read answers aloud with macOS `say` (toggle with /say). voice: a `say -v` name (empty = system voice); rate: words per minute (0 = default). */
   voice: { speak: boolean; name: string; rate: number };
   /** MCP servers (stdio): [mcp.servers.<name>] with command, args, env, enabled, trust. */
@@ -166,7 +166,7 @@ export const DEFAULTS: Config = {
   location: '',
   web: { provider: 'auto', searxngUrl: '' },
   theme: { accent: '#b794f6', accent2: '#e879f9' },
-  ui: { fullscreen: true, mouse: true, notify: true, notifyAfter: 20, notifyStyle: 'bell' },
+  ui: { fullscreen: true, mouse: true, notify: true, notifyAfter: 20, notifyStyle: 'bell', links: 'auto' },
   voice: { speak: false, name: '', rate: 0 },
   mcp: { servers: {} },
   permissions: { allow: [], deny: [], ask: [] },
@@ -342,6 +342,7 @@ export const CONFIG_TEMPLATE = `# quail configuration — every key is optional;
 # notify = true       # working/idle in the terminal title; bell when a long turn ends
 # notifyAfter = 20    # seconds a turn must take before the bell rings
 # notifyStyle = "bell" # bell | system (macOS notification with the answer) | both
+# links = "auto"       # clickable file paths: auto (known terminals) | on | off
 
 [voice]                        # macOS: read answers aloud (/say toggles it)
 # speak = false

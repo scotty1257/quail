@@ -5,6 +5,7 @@ import pkg from '../package.json';
 import { CONFIG_PATH, DEFAULTS, ensureConfigFile, loadConfig, type Config, type Mode } from './config';
 import { keepAlive, routeModel } from './config';
 import { captureMouse, setMouseReporting } from './ui/mouse';
+import { setLinks } from './ui/links';
 import { listModels, loadedModels, OllamaUnavailable, warmup } from './llm/client';
 import { listProviders, remoteModel } from './llm/providers';
 import type { AgentEvent, Session } from './agent/session';
@@ -187,6 +188,7 @@ async function main() {
     config = { ...structuredClone(DEFAULTS), configError: (e as Error).message };
   }
   setAccent(config.theme.accent, config.theme.accent2);
+  setLinks(config.ui.links);
 
   const sub = positionals[0];
   // Config problems: the app shows them as notices; everything else prints them here.

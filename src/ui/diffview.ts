@@ -1,4 +1,5 @@
 import chalk from 'chalk';
+import { fileLink } from './links';
 import { theme } from './theme';
 
 export interface DiffSummary {
@@ -25,7 +26,7 @@ export function summarizeDiff(patch: string): DiffSummary {
 }
 
 /** A patch coloured for the terminal: a per-file summary, then hunks, cut at `maxLines`. */
-export function renderDiff(patch: string, maxLines = 400): string {
+export function renderDiff(patch: string, maxLines = 400, cwd?: string): string {
   const sum = summarizeDiff(patch);
   if (!sum.files.length) return chalk.hex(theme.muted)('No changes.');
   const green = chalk.hex(theme.ok);
@@ -33,7 +34,7 @@ export function renderDiff(patch: string, maxLines = 400): string {
   const faint = chalk.hex(theme.faint);
   const out: string[] = [
     chalk.bold.hex(theme.cream)(`${sum.files.length} file${sum.files.length === 1 ? '' : 's'} changed `) + green(`+${sum.added}`) + ' ' + red(`−${sum.removed}`),
-    ...sum.files.map((f) => `  ${f.path} ${green(`+${f.added}`)} ${red(`−${f.removed}`)}`),
+    ...sum.files.map((f) => `  ${fileLink(f.path, f.path, cwd)} ${green(`+${f.added}`)} ${red(`−${f.removed}`)}`),
     '',
   ];
   const body = patch.split('\n');
@@ -44,7 +45,7 @@ export function renderDiff(patch: string, maxLines = 400): string {
     if (/^(index |similarity |rename |new file mode|deleted file mode|old mode|new mode|\+\+\+ |--- )/.test(line)) continue;
     let styled: string;
     const head = /^diff --git a\/(.*) b\/(.*)$/.exec(line);
-    if (head) styled = (shown ? '\n' : '') + chalk.bold.hex(theme.accent)(`▍ ${head[2]}`);
+    if (head) styled = (shown ? '\n' : '') + chalk.bold.hex(theme.accent)(`▍ ${fileLink(head[2], head[2], cwd)}`);
     else if (line.startsWith('@@')) styled = faint(line.replace(/^(@@[^@]*@@)(.*)$/, '$1') + chalk.hex(theme.muted)(line.replace(/^@@[^@]*@@/, '')));
     else if (line.startsWith('+')) styled = green(line);
     else if (line.startsWith('-')) styled = red(line);

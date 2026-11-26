@@ -1,4 +1,5 @@
 import { Box, Text, useInput } from 'ink';
+import { fileLink } from './links';
 import { useEffect, useState } from 'react';
 import { homedir } from 'node:os';
 import type { ToolResult, Risk } from '../tools/registry';
@@ -98,6 +99,14 @@ export function ThoughtLine({ seconds, preview }: { seconds: number; preview?: s
   );
 }
 
+/** Tools whose label starts with the file they touch: make that path clickable. */
+const PATH_TOOLS = new Set(['read_file', 'edit_file', 'write_file']);
+function linkLabel(tool: string, label: string): string {
+  if (!PATH_TOOLS.has(tool)) return label;
+  const m = /^(\S+)(.*)$/s.exec(label);
+  return m ? fileLink(m[1], m[1]) + m[2] : label;
+}
+
 export function ToolLine({
   name,
   label,
@@ -135,7 +144,7 @@ export function ToolLine({
         {label ? (
           <Box flexShrink={1} marginLeft={1}>
             <Text color={theme.muted} wrap="truncate-middle">
-              {label.replace(/\n/g, ' ⏎ ')}
+              {linkLabel(name, label.replace(/\n/g, ' ⏎ '))}
             </Text>
           </Box>
         ) : null}

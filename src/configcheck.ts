@@ -21,6 +21,7 @@ const ENUMS: Record<string, string[]> = {
   'checks.auto': ['off', 'build', 'test'],
   'tools.surface': ['core', 'all'],
   'ui.notifyStyle': ['bell', 'system', 'both'],
+  'ui.links': ['auto', 'on', 'off'],
   'reasoning.replay.*': ['preserve', 'drop'],
   'hooks.event': ['PreToolUse', 'PostToolUse', 'UserPromptSubmit', 'Stop'],
 };

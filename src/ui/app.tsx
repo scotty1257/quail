@@ -841,7 +841,7 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
         }
         if (!patch.trim()) return notice(`No changes ${what}`, 'info');
         notice(`Changes ${what}`, 'info');
-        push({ kind: 'md', first: true, rendered: renderDiff(patch) });
+        push({ kind: 'md', first: true, rendered: renderDiff(patch, 400, s.cwd) });
         break;
       }
       case '/retry': {
