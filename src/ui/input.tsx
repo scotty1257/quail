@@ -206,8 +206,9 @@ export function TextInput({
         if (chip) return set(s.slice(0, chip.index) + s.slice(c), chip.index);
         return set(s.slice(0, c - 1) + s.slice(c), c - 1);
       }
-      if (key.leftArrow) return key.meta ? setCursorTo(wordLeft(s, c)) : setCursorTo(c - 1);
-      if (key.rightArrow) return key.meta ? setCursorTo(wordRight(s, c)) : setCursorTo(c + 1);
+      // alt/option or ctrl with an arrow: a word at a time.
+      if (key.leftArrow) return key.meta || key.ctrl ? setCursorTo(wordLeft(s, c)) : setCursorTo(c - 1);
+      if (key.rightArrow) return key.meta || key.ctrl ? setCursorTo(wordRight(s, c)) : setCursorTo(c + 1);
       if (key.home) return setCursorTo(lineStart(s, c));
       if (key.end) return setCursorTo(lineEnd(s, c));
       if (key.upArrow || key.downArrow) {
