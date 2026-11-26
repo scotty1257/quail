@@ -85,7 +85,7 @@ export class OllamaBackend implements Backend {
         think: req.think,
         format: req.format,
         stream: true,
-        keep_alive: req.keepAlive,
+        keep_alive: req.keepAlive !== undefined && /^-?\d+$/.test(req.keepAlive.trim()) ? Number(req.keepAlive) : req.keepAlive,
         options,
       });
     } catch (e) {

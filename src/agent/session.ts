@@ -17,7 +17,7 @@ import { backendFor } from '../llm/client';
 import { fromMetrics, record, SessionPerf, setTelemetry, type StepType, type TelemetryRecord } from '../telemetry';
 import { estimateTokens, shortHash } from '../tokens';
 import { buildRequest, canonicalMessage, freezeTools, normalizeText, type FrozenPrefix } from './request';
-import { reasoningReplay } from '../config';
+import { reasoningReplay, requestCtx, routeModel } from '../config';
 import { todayString } from '../tools/personal';
 
 export interface ApprovalRequest {
@@ -132,7 +132,7 @@ export class Session {
     this.config = o.config;
     this.mode = o.mode;
     this.cwd = o.cwd;
-    this.model = o.model;
+    this.model = routeModel(o.config, o.model);
     this.think = o.config.think[o.mode];
     this.auto = o.mode === 'code' && o.config.autoApprove;
     this.tools = o.tools;
@@ -234,7 +234,7 @@ export class Session {
       .join('\n\n');
     const summary = await complete(this.config.host, {
       model: this.config.models.fast,
-      numCtx: Math.max(8192, this.numCtx),
+      numCtx: requestCtx(this.config, this.config.models.fast),
       keepAlive: keepAlive(this.config, this.config.models.fast),
       temperature: 0.2,
       signal,
@@ -424,6 +424,7 @@ export class Session {
     let strikes = 0;
     let escalated = false;
     this.turn = {};
+    this.model = routeModel(this.config, this.model); // /model may have picked a name the profile routes
     this.turns++;
     this.nextStep = 'user';
 
@@ -502,7 +503,7 @@ export class Session {
           messages: req.messages,
           tools: req.tools,
           think: this.think,
-          numCtx: this.numCtx,
+          numCtx: requestCtx(this.config, this.model),
           keepAlive: keepAlive(this.config, this.model),
           temperature: this.config.temperature[this.mode],
           replayThinking: reasoning === 'preserve',

@@ -3,7 +3,7 @@ import { render } from 'ink';
 import chalk from 'chalk';
 import pkg from '../package.json';
 import { CONFIG_PATH, ensureConfigFile, loadConfig, type Config, type Mode } from './config';
-import { keepAlive } from './config';
+import { keepAlive, routeModel } from './config';
 import { listModels, loadedModels, OllamaUnavailable, warmup } from './llm/client';
 import { listProviders, remoteModel } from './llm/providers';
 import type { AgentEvent, Session } from './agent/session';
@@ -30,6 +30,7 @@ ${chalk.bold('Usage')}
   quail today                    morning briefing: calendar, reminders, todos, weather
   quail cmd <what you want>      suggest a shell command (see: quail shell-init)
   quail eval [--models a,b]      benchmark models on quail's own tasks (--suite code,assistant,ask)
+  quail profile [pin|check|use…]  pin model build, template and server settings (quail profile help)
   quail bench [run|forced|live…]  measure cache reuse, prefill and success (quail bench help)
   quail serve [port]             local HTTP API over the agent (127.0.0.1, default port 4317)
   quail models                   list local models and quail's defaults
@@ -124,6 +125,13 @@ async function main() {
       reasoning: { type: 'string' },
       tasks: { type: 'string' },
       record: { type: 'string' },
+      ctx: { type: 'string' },
+      id: { type: 'string' },
+      kv: { type: 'string' },
+      parallel: { type: 'string' },
+      'keep-alive': { type: 'string' },
+      'no-draft': { type: 'boolean' },
+      url: { type: 'string' },
       help: { type: 'boolean', short: 'h' },
       version: { type: 'boolean', short: 'v' },
     },
@@ -174,6 +182,20 @@ async function main() {
         record: values.record,
       });
     }
+    case 'profile': {
+      const { profileCommand } = await import('./profile-cli');
+      return profileCommand(config, positionals.slice(1), {
+        model: values.model,
+        ctx: values.ctx,
+        id: values.id,
+        kv: values.kv,
+        parallel: values.parallel,
+        keepAlive: values['keep-alive'],
+        reasoning: values.reasoning,
+        noDraft: values['no-draft'],
+        url: values.url,
+      });
+    }
     case 'serve': {
       const { startServer, serverAddress } = await import('./server');
       const port = Number(positionals[1] ?? 4317);
@@ -220,7 +242,8 @@ async function main() {
   if (values.resume) resumed = store.loadSession(values.resume) ?? fail(`No session matching ${values.resume}`);
   else if (values.continue) resumed = store.latestSession(mode, cwd);
 
-  const model = values.model ?? resumed?.model ?? config.models[mode];
+  const model = routeModel(config, values.model ?? resumed?.model ?? config.models[mode]);
+  if (config.profile) await (await import('./profile-cli')).enforceProfile(config);
   await checkModel(config, model);
 
   const session = createSession({

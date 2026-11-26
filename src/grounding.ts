@@ -1,5 +1,5 @@
 import type { Message } from 'ollama';
-import { keepAlive, type Config } from './config';
+import { keepAlive, type Config, requestCtx } from './config';
 import type { AgentEvent } from './agent/session';
 import { complete } from './llm/client';
 import { truncate } from './tools/registry';
@@ -22,7 +22,7 @@ export async function planSearch(c: Config, input: string, history: Message[], m
     .join('\n');
   const raw = await complete(c.host, {
     model: c.models.fast,
-    numCtx: 4096,
+    numCtx: requestCtx(c, c.models.fast),
     keepAlive: keepAlive(c, c.models.fast),
     temperature: 0,
     signal,

@@ -3,6 +3,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { parse } from 'smol-toml';
 import { DEFAULT_PROVIDERS, setProviders, type Provider } from './llm/providers';
+import { loadProfile, profilePath } from './profile';
 
 export type Mode = 'ask' | 'chat' | 'code';
 
@@ -64,6 +65,12 @@ export interface Config {
   apiDocs: { paths: string[]; auto: boolean };
   /** Guard rails for file edits. */
   edits: { maxRewriteLines: number };
+  /** Active performance profile (see `quail profile`); empty = none. */
+  profile: string;
+  /** Models whose context is pinned by the active profile (num_ctx is then never sent). Set by loadConfig. */
+  pinned?: string[];
+  /** Model names the active profile routes elsewhere (base → pinned build). Set by loadConfig. */
+  aliases?: Record<string, string>;
   /** Hosted OpenAI-compatible APIs. Use a model as `<provider>/<model>`, e.g. "openrouter/nousresearch/hermes-4-405b". */
   providers: Record<string, Provider>;
 }
@@ -128,6 +135,7 @@ export const DEFAULTS: Config = {
   lsp: {},
   apiDocs: { paths: [], auto: true },
   edits: { maxRewriteLines: 40 },
+  profile: '',
   providers: DEFAULT_PROVIDERS,
 };
 
@@ -159,10 +167,41 @@ export function loadConfig(): Config {
     } catch (e) {
       throw new Error(`Could not parse ${CONFIG_PATH}: ${(e as Error).message}`);
     }
+  if (config.profile) applyProfile(config);
   setProviders(config.providers);
   return config;
 }
 
+/**
+ * Route the profile's base model to its pinned build and take context, keep-alive and reasoning replay from the
+ * profile. Startup validation (cli) then checks the running server matches it.
+ */
+export function applyProfile(config: Config) {
+  const p = loadProfile(config.profile);
+  if (!p) throw new Error(`Profile "${config.profile}" not found (${profilePath(config.profile)}). List them with \`quail profile list\`, or remove profile = "${config.profile}" from ${CONFIG_PATH}.`);
+  const target = p.backend === 'ollama' ? p.model : `${p.provider}/${p.model}`;
+  const base = p.backend === 'ollama' ? p.base : (p.base ?? p.model);
+  for (const k of Object.keys(config.models) as (keyof Config['models'])[]) if (config.models[k] === base) config.models[k] = target;
+  config.aliases = { ...config.aliases, [base]: target };
+  config.context = { ...config.context, [target]: p.backend === 'ollama' ? p.numCtx : p.nCtx };
+  if (p.keepAlive) config.keepAlive = { ...config.keepAlive, [target]: p.keepAlive };
+  if (p.reasoning) config.reasoning = { replay: { ...config.reasoning.replay, [target]: p.reasoning } };
+  if (p.backend === 'ollama') {
+    if (p.host) config.host = p.host;
+    config.pinned = [...(config.pinned ?? []), target];
+  } else {
+    config.providers = { ...config.providers, [p.provider]: { ...(config.providers[p.provider] ?? {}), kind: 'llama-server', baseUrl: p.url } };
+  }
+}
+
+/**
+ * num_ctx to send with a request for `model`. Always the same value for a given model — on Ollama a different
+ * num_ctx reloads the model and throws away its KV cache — and nothing at all when an active profile pins it in
+ * the model's Modelfile.
+ */
+export const requestCtx = (c: Config, model: string): number | undefined => (c.pinned?.includes(model) ? undefined : numCtx(c, model));
+/** The model a request should really go to (an active profile routes its base model to the pinned build). */
+export const routeModel = (c: Config, model: string) => c.aliases?.[model] ?? model;
 export const numCtx = (c: Config, model: string) => c.context[model] ?? c.context.default ?? 131072;
 export const reasoningReplay = (c: Config, model: string): 'preserve' | 'drop' => c.reasoning?.replay?.[model] ?? c.reasoning?.replay?.default ?? 'drop';
 export const keepAlive = (c: Config, model: string) => c.keepAlive[model] ?? c.keepAlive.default ?? '30m';
@@ -180,6 +219,7 @@ export const CONFIG_TEMPLATE = `# quail configuration — every key is optional;
 # checkpoints = true       # snapshot the project each code turn (/rewind)
 # sandbox = true           # auto-mode commands can only write inside the project
 # warmup = true            # load the model in the background at startup
+# profile = ""            # performance profile pinning model build, template, num_ctx, KV cache (quail profile)
 # telemetry = true         # per-request cache/prefill/decode stats in ~/.local/share/quail/telemetry (local only; /perf)
 # location = ""            # city for weather in "quail today"
 # statusLine = ""          # shell command; its first line shows in the status bar (session JSON on stdin)

@@ -1,5 +1,5 @@
 import type { Message } from 'ollama';
-import { keepAlive, type Config } from './config';
+import { keepAlive, type Config, requestCtx } from './config';
 import { complete, embed } from './llm/client';
 import * as store from './store/db';
 
@@ -60,7 +60,7 @@ export async function findDuplicate(
 
   const raw = await complete(c.host, {
     model: c.models.fast,
-    numCtx: 4096,
+    numCtx: requestCtx(c, c.models.fast),
     keepAlive: keepAlive(c, c.models.fast),
     temperature: 0,
     format: {
@@ -159,7 +159,7 @@ export async function suggestMemories(c: Config, messages: Message[]): Promise<s
   const known = store.allMemories(200).map((m) => `- ${m.text}`).join('\n') || '(none)';
   const raw = await complete(c.host, {
     model: c.models.fast,
-    numCtx: 16384,
+    numCtx: requestCtx(c, c.models.fast),
     keepAlive: keepAlive(c, c.models.fast),
     temperature: 0.1,
     format: {

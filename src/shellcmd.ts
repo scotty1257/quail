@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { readdirSync } from 'node:fs';
 import { basename } from 'node:path';
-import { keepAlive, type Config } from './config';
+import { keepAlive, type Config, requestCtx } from './config';
 import { complete } from './llm/client';
 
 /** Turn a natural-language request into one shell command (for the `??` shell widget). */
@@ -17,7 +17,7 @@ export async function suggestCommand(c: Config, request: string, cwd: string): P
   const shell = basename(process.env.SHELL ?? 'sh');
   const raw = await complete(c.host, {
     model: c.models.fast,
-    numCtx: 4096,
+    numCtx: requestCtx(c, c.models.fast),
     keepAlive: keepAlive(c, c.models.fast),
     temperature: 0,
     format: {
