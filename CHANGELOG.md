@@ -94,4 +94,5 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - Inline mode: `ctrl+l` and resuming after `ctrl+z` erased the terminal's whole scrollback.
 - A wheel report split across two reads lost its tick; big pastes no longer go into `history.jsonl`.
 - MCP over HTTP: a reply stream that closes without the answer fails at once instead of after the timeout; a 401 names unset header variables.
+- Fullscreen used ~27% CPU just waiting on a command, because every spinner tick re-measured the whole mounted transcript; finished items are now pre-rendered and only visible rows are drawn (~8%).
 - quail ran React's development build; `dist/quail.js` is now a launcher that sets `NODE_ENV=production` before loading the app (`dist/app.js`), and code highlighting loads on first use.
