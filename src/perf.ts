@@ -3,6 +3,7 @@ import type { Session } from './agent/session';
 import { renderPinned } from './agent/compaction';
 import { calibration } from './llm/calibration';
 import { estimateTokens } from './tokens';
+import { isHarnessMessage } from './attachments';
 
 const secs = (ms: number) => (ms >= 10_000 ? `${(ms / 1000).toFixed(0)}s` : `${(ms / 1000).toFixed(1)}s`);
 const pct = (x: number) => `${Math.round(x * 100)}%`;
@@ -128,7 +129,7 @@ export function contextReport(c: ContextInput, strip: (content: string) => strin
   c.messages.forEach((m, i) => {
     images += m.images?.length ?? 0;
     if (m.role === 'user') {
-      const typed = strip(m.content);
+      const typed = isHarnessMessage(m.content) ? '' : strip(m.content);
       const all = est(m.content);
       const t = Math.min(all, est(typed));
       const summary = /^<conversation_summary>/.test(m.content) ? est(m.content.match(/^<conversation_summary>[\s\S]*?<\/conversation_summary>/)?.[0] ?? '') : 0;

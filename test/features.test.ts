@@ -94,3 +94,21 @@ describe('stripContext leading blocks', () => {
     expect(stripContext('<git_status>\nM a\n</git_status>\n\n<api_reference>\ndocs\n</api_reference>\n\nfix it')).toBe('fix it');
   });
 });
+
+import { isHarnessMessage } from '../src/attachments';
+
+describe('isHarnessMessage', () => {
+  it('tells quail-added messages from typed ones', () => {
+    expect(isHarnessMessage('[plan approved, auto mode on] Implement the plan now')).toBe(true);
+    expect(isHarnessMessage('[automatic check] `npm test` failed')).toBe(true);
+    expect(isHarnessMessage('[Stop hook] Before finishing: x')).toBe(true);
+    expect(isHarnessMessage('[1, 2, 3] — sort this')).toBe(false);
+    expect(isHarnessMessage('fix the parser')).toBe(false);
+  });
+  it('keeps them out of exports as your words', () => {
+    const md = toMarkdown('t', 'm', [{ role: 'user', content: 'fix it' }, { role: 'user', content: '[automatic check] `npm test` failed (exit 1).\nlog' }]);
+    expect(md).toContain('## You\n\nfix it');
+    expect(md).toContain('> ⚙ [automatic check] `npm test` failed (exit 1).');
+    expect(md.match(/## You/g)).toHaveLength(1);
+  });
+});

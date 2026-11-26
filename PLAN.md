@@ -152,7 +152,7 @@ test/core.test.ts
 - [x] Faster startup: measure time to first frame and lazy-load what the first frame doesn't need.
 
 **v0.4 — fourth batch (hardening):**
-- [ ] Messages quail adds as the user (plan approval, automatic checks, stop hooks) are no longer taken for yours by `/retry`, resumed transcripts, titles or `/context`.
+- [x] Messages quail adds as the user (plan approval, automatic checks, stop hooks) are no longer taken for yours by `/retry`, resumed transcripts, titles or `/context`.
 - [ ] Mouse reports split across two reads are reassembled instead of leaking into the input.
 - [ ] Input history skips huge entries (big pastes) instead of filling `history.jsonl`.
 - [ ] The terminal title names the project (`quail · repo`), so several quail tabs can be told apart.

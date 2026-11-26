@@ -66,7 +66,8 @@ export function pasteClipboardImage(dir = join(DATA_DIR, 'pastes')): string | un
 export function toMarkdown(title: string, model: string, messages: Message[]): string {
   const lines = [`# ${title}`, '', `_${new Date().toLocaleString()} · ${model}_`, ''];
   for (const m of messages) {
-    if (m.role === 'user') lines.push('## You', '', stripContext(m.content), '');
+    if (m.role === 'user' && isHarnessMessage(m.content)) lines.push(`> ⚙ ${m.content.split('\n')[0]}`, '');
+    else if (m.role === 'user') lines.push('## You', '', stripContext(m.content), '');
     else if (m.role === 'assistant') {
       if (m.content.trim()) lines.push('## quail', '', m.content, '');
       for (const c of m.tool_calls ?? []) lines.push(`> 🔧 \`${c.function.name}\` ${JSON.stringify(c.function.arguments)}`, '');
@@ -123,6 +124,14 @@ export function shellContext(command: string, output: string, code: number | nul
 }
 
 /** Remove injected context (web results, git status, hooks, attachments) from a stored user message, for display. */
+/**
+ * Messages quail sends in the user's role to steer the model — plan approval or feedback, a failed automatic check,
+ * a stop hook — rather than something you typed.
+ */
+export function isHarnessMessage(content: string): boolean {
+  return /^\[(plan feedback|plan approved[^\]]*|automatic check|Stop hook)\]/.test(content);
+}
+
 export function stripContext(content: string): string {
   const shell = content.match(/^<user_shell command=("(?:[^"\\]|\\.)*")/);
   if (shell) {

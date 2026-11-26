@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Message } from 'ollama';
 import type { ApprovalAnswer, ApprovalRequest, Session } from '../agent/session';
-import { expandMentions, extractImages, pasteClipboardImage, shellContext, stripContext, toMarkdown } from '../attachments';
+import { expandMentions, extractImages, isHarnessMessage, pasteClipboardImage, shellContext, stripContext, toMarkdown } from '../attachments';
 import { loadAgents } from '../agents';
 import { planProgress, renderPlan } from '../tools/plan';
 import { killJob, listJobs, runningJobs } from '../tools/shell';
@@ -335,7 +335,8 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
       const out: NewItem[] = [];
       const byName = new Map(s.tools.map((t) => [t.name, t]));
       for (const m of s.messages) {
-        if (m.role === 'user') out.push({ kind: 'user', text: stripContext(m.content) });
+        if (m.role === 'user' && isHarnessMessage(m.content)) out.push({ kind: 'notice', text: m.content.split('\n')[0].slice(0, 160), tone: 'info' });
+        else if (m.role === 'user') out.push({ kind: 'user', text: stripContext(m.content) });
         else if (m.role === 'assistant') {
           if (m.content.trim()) out.push({ kind: 'md', rendered: renderMarkdown(m.content, width), first: true, source: m.content, width });
           for (const raw of m.tool_calls ?? []) {
@@ -838,7 +839,7 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
       }
       case '/retry': {
         // The last message you typed (not a !shell run), and the turn it started.
-        const at = s.messages.findLastIndex((m) => m.role === 'user' && !m.content.startsWith('<user_shell'));
+        const at = s.messages.findLastIndex((m) => m.role === 'user' && !m.content.startsWith('<user_shell') && !isHarnessMessage(m.content));
         if (at < 0) return notice('Nothing to retry yet', 'info');
         const last = s.messages[at];
         const text = stripContext(last.content);

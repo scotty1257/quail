@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { stripContext } from '../attachments';
+import { isHarnessMessage, stripContext } from '../attachments';
 import type { Message, Tool } from 'ollama';
 import { keepAlive, numCtx, type Config, type Mode } from '../config';
 import { chatStream, listModels, makeRoomFor, type Stats } from '../llm/client';
@@ -247,7 +247,7 @@ export class Session {
     if (!this.messages.length || this.ephemeral) return;
     if (!this.title) {
       // What you typed, without the context quail added to it.
-      const firstUser = stripContext(this.messages.find((m) => m.role === 'user')?.content ?? '');
+      const firstUser = stripContext(this.messages.find((m) => m.role === 'user' && !isHarnessMessage(m.content))?.content ?? '');
       this.title = firstUser.replace(/\s+/g, ' ').trim().slice(0, 70) || null;
     }
     try {
