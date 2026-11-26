@@ -2,7 +2,7 @@ import { Box, type DOMElement, measureElement, Static, Text, useApp, useInput, u
 import chalk from 'chalk';
 import { execFileSync } from 'node:child_process';
 import { readdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Message } from 'ollama';
 import type { ApprovalAnswer, ApprovalRequest, Session } from '../agent/session';
@@ -287,8 +287,10 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
   const titled = !oneShot && !!stdout.isTTY && session.config.ui.notify;
   useEffect(() => {
     if (!titled) return;
-    stdout.write(`\x1b]0;${busy ? '◐ quail — working' : 'quail'}\x07`);
-  }, [busy, titled, stdout]);
+    // Name the project so several quail tabs can be told apart; strip control characters from the path.
+    const project = basename(session.cwd).replace(/[\x00-\x1f\x7f]/g, '');
+    stdout.write(`\x1b]0;${busy ? '◐ ' : ''}quail · ${project}${busy ? ' — working' : ''}\x07`);
+  }, [busy, titled, stdout, session.cwd]);
   useEffect(() => () => void (titled && stdout.write('\x1b]0;\x07')), [titled, stdout]);
   /** After a long turn, ring the bell (terminals badge the tab or bounce the dock). */
   const finished = (wallSeconds: number, answer: string) => {
