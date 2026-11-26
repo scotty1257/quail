@@ -162,7 +162,7 @@ function copyToClipboard(text: string): boolean {
 }
 
 export function App({ session: initialSession, version, initialPrompt, oneShot, showBanner = true, warm, fullscreen = false }: AppProps) {
-  const { exit } = useApp();
+  const { exit, suspendTerminal } = useApp();
   const { columns, rows } = useWindowSize();
   const width = Math.max(40, (columns || 80) - 4);
   const sessionRef = useRef(initialSession);
@@ -1078,6 +1078,25 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
     else void submitMessage(v, typed?.trim());
   };
 
+  /** ctrl+z: hand the terminal back to the shell and stop, like any terminal program; `fg` resumes. */
+  async function suspend() {
+    const mouse = fullscreen && session.config.ui.mouse;
+    await suspendTerminal(async () => {
+      if (mouse) stdout.write('\x1b[?1006l\x1b[?1000l');
+      stdout.write('\nquail is suspended — type fg to come back\n');
+      await new Promise<void>((resume) => {
+        process.once('SIGCONT', () => resume());
+        process.kill(process.pid, 'SIGTSTP');
+      });
+      if (mouse) stdout.write('\x1b[?1000h\x1b[?1006h');
+    });
+    // Inline mode reprints the transcript; fullscreen was redrawn by Ink.
+    if (!fullscreen) {
+      stdout.write('\x1b[2J\x1b[3J\x1b[H');
+      setStaticKey((k) => k + 1);
+    }
+  }
+
   /** ctrl+o: the last tool's whole output (the transcript shows only a summary). */
   function showLastOutput() {
     const last = [...items].reverse().find((it): it is Extract<Item, { kind: 'tool' }> => it.kind === 'tool');
@@ -1101,6 +1120,7 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
       }
       if (key.shift && key.tab) return cycleMode();
       if (key.ctrl && input === 'o') return showLastOutput();
+      if (key.ctrl && input === 'z' && process.platform !== 'win32') return void suspend();
       if (key.ctrl && input === 'l') {
         // Redraw: fullscreen repaints its frame; inline wipes the screen and reprints the transcript.
         if (fullscreen) writeAbove('\x1b[2J\x1b[H');
