@@ -217,6 +217,30 @@ Review this diff for bugs and risky changes. Focus: $ARGUMENTS
 auto}`, then `POST /sessions/:id/messages` with `{input}` streams the turn as server-sent events. Tool calls that would
 need approval are declined unless the session was created with `auto: true`.
 
+### MCP servers
+
+quail can use tools from [MCP](https://modelcontextprotocol.io) servers that run over stdio. Add them to the config:
+
+```toml
+[mcp.servers.notes]
+command = "npx"
+args = ["-y", "@modelcontextprotocol/server-filesystem", "/Users/you/notes"]
+# env = { TOKEN_VAR = "…" }   # extra environment for the server
+# trust = true                # run its tools without asking
+# enabled = false             # keep it here but don't start it
+```
+
+The servers start with quail and each tool appears as `<server>_<tool>` (`notes_read_file`). In code mode they sit in
+the long tail with the other extra tools, so they don't crowd the prompt; the model finds them with `tool_search`.
+Tools the server marks read-only run straight away; the rest ask first unless the server has `trust = true`. `/mcp`
+lists the servers and their tools, and `quail doctor` checks that each one starts.
+
+### Health check: `quail doctor`
+
+`quail doctor` (or `/doctor`) checks Node, the config file (unknown keys, wrong types, values out of range), the
+Ollama server, every model your roles use, hosted providers' keys, MCP servers, git, the sandbox, web search and the
+terminal, and says what to do about anything that's wrong.
+
 ### Choosing models: `quail eval`
 
 `quail eval` runs 11 tasks that are checked automatically:

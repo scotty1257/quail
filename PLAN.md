@@ -124,7 +124,7 @@ test/core.test.ts
 - [x] Config validation: unknown keys and wrong types are reported at startup with their path.
 - [x] Paste an image from the clipboard (`ctrl+v`, macOS).
 - [x] `/say`: read replies aloud with `say` (voice output).
-- [ ] MCP client: stdio servers from `[mcp.servers]`, their tools as long-tail tools, `/mcp` to list them.
+- [x] MCP client: stdio servers from `[mcp.servers]`, their tools as long-tail tools, `/mcp` to list them.
 - [ ] Model routing from `quail eval` history: `quail eval --suggest` recommends a model per mode.
 
 **Next:**
