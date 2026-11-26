@@ -41,3 +41,12 @@ describe('input history file', () => {
     expect(loadHistory(p)).toEqual(['one', 'two\nlines']);
   });
 });
+
+import { expandPastes } from '../src/ui/input';
+
+describe('paste chips', () => {
+  it('expands chips back to the pasted text', () => {
+    const pastes = new Map([[1, 'line a\nline b'], [2, 'x']]);
+    expect(expandPastes('look: [pasted #1 · 2 lines] and [pasted #2 · 1 line] [pasted #9 · 3 lines]', pastes)).toBe('look: line a\nline b and x [pasted #9 · 3 lines]');
+  });
+});

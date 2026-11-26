@@ -130,7 +130,7 @@ test/core.test.ts
 **v0.4 — second batch:**
 - [x] Start Ollama automatically when it isn't running (local host, `ollama` installed).
 - [x] A missing model offers to pull it (with progress) instead of exiting.
-- [ ] Large pastes collapse to a `[pasted N lines]` chip in the input; the full text is sent.
+- [x] Large pastes collapse to a `[pasted N lines]` chip in the input; the full text is sent.
 - [ ] `ctrl+o` shows the last tool's full output in the transcript.
 - [ ] `/rename <title>`, and `quail sessions` (list, rm, prune old ones).
 - [ ] Fullscreen: `shift+PgUp`/`shift+PgDn` jump to the top/bottom of the transcript.

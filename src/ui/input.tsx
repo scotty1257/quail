@@ -5,7 +5,8 @@ import type { Completion } from './complete';
 import { riskColor, theme } from './theme';
 
 export interface InputProps {
-  onSubmit: (value: string) => void;
+  /** `typed` is what the box showed (paste chips unexpanded), when it differs from `value`. */
+  onSubmit: (value: string, typed?: string) => void;
   active: boolean;
   placeholder?: string;
   history?: string[];
@@ -27,6 +28,16 @@ export interface InputProps {
 }
 
 const isWordChar = (ch: string) => /[\p{L}\p{N}_]/u.test(ch);
+
+/** A paste this big shows as a chip in the input; the full text is sent. */
+const PASTE_LINES = 8;
+const PASTE_CHARS = 800;
+export const PASTE_CHIP = /\[pasted #(\d+) · \d+ lines?\]/g;
+
+/** Put pasted text back where its chips are. */
+export function expandPastes(text: string, pastes: Map<number, string>): string {
+  return text.replace(PASTE_CHIP, (m, id: string) => pastes.get(Number(id)) ?? m);
+}
 
 /**
  * Reverse history search: the `skip`-th newest distinct entry containing `query` (any case).
@@ -109,9 +120,16 @@ export function TextInput({
     set(s.slice(0, c) + text + s.slice(c), c + text.length);
   };
 
+  const pastes = useRef(new Map<number, string>());
+  const pasteId = useRef(0);
   usePaste(
-    (text) => {
-      insert(text.replace(/\r\n?/g, '\n'));
+    (raw) => {
+      const text = raw.replace(/\r\n?/g, '\n');
+      const lines = text.split('\n').length;
+      if (lines < PASTE_LINES && text.length < PASTE_CHARS) return insert(text);
+      const id = ++pasteId.current;
+      pastes.current.set(id, text);
+      insert(`[pasted #${id} · ${lines} line${lines === 1 ? '' : 's'}]`);
     },
     { isActive: active && !search },
   );
@@ -167,7 +185,9 @@ export function TextInput({
         if (!s.trim()) return;
         histIdx.current = -1;
         set('', 0);
-        onSubmit(s);
+        const full = expandPastes(s, pastes.current);
+        pastes.current.clear();
+        onSubmit(full, full === s ? undefined : s);
         return;
       }
       if (key.tab && !key.shift) {
@@ -180,6 +200,9 @@ export function TextInput({
       if (key.backspace || key.delete) {
         if (key.meta || (key.ctrl && input === 'w')) return deleteWordLeft();
         if (c === 0) return;
+        // Backspace right after a paste chip removes the whole chip.
+        const chip = /\[pasted #\d+ · \d+ lines?\]$/.exec(s.slice(0, c));
+        if (chip) return set(s.slice(0, chip.index) + s.slice(c), chip.index);
         return set(s.slice(0, c - 1) + s.slice(c), c - 1);
       }
       if (key.leftArrow) return key.meta ? setCursorTo(wordLeft(s, c)) : setCursorTo(c - 1);
@@ -285,6 +308,7 @@ export function TextInput({
     const after = value.slice(cursor + (at && at !== '\n' ? 1 : 0));
     rendered = active ? before + cursorChar(at) + after : value;
     if (value.startsWith('/')) rendered = rendered.replace(/^(\/\S*)/, (m) => chalk.hex(theme.accent)(m));
+    rendered = rendered.replace(PASTE_CHIP, (m) => chalk.hex(theme.accent2)(m));
   }
   if (search) {
     const q = search.query;

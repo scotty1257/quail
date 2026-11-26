@@ -1014,7 +1014,7 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
     }
   }
 
-  async function submitMessage(v: string) {
+  async function submitMessage(v: string, typed?: string) {
     const s = sessionRef.current;
     const mentions = expandMentions(v, s.cwd);
     const att = extractImages(mentions.text, s.cwd);
@@ -1025,15 +1025,16 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
         return;
       }
     }
-    const shown = mentions.files.length || att.images.length ? stripContext(att.text) : undefined;
-    const display = shown !== undefined ? `${shown}  ${[...mentions.files.map((f) => `📄 ${f}`), ...att.names.map((n) => `📎 ${n}`)].join('  ')}` : undefined;
+    const shown = mentions.files.length || att.images.length ? stripContext(att.text) : typed;
+    const chips = [...mentions.files.map((f) => `📄 ${f}`), ...att.names.map((n) => `📎 ${n}`)].join('  ');
+    const display = shown !== undefined ? (chips ? `${typed ?? shown}  ${chips}` : shown) : undefined;
     if (busy) {
       queue.current.push({ text: att.text, display });
       setQueued(queue.current.map((q) => q.display ?? q.text));
     } else void runTurn(att.text, { display, images: att.images.length ? att.images : undefined });
   }
 
-  const submit = (value: string) => {
+  const submit = (value: string, typed?: string) => {
     setExitArmed(false);
     setScroll(0);
     const v = value.trim();
@@ -1044,7 +1045,7 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
     }
     if (v.startsWith('!') && !busy) return void runBang(v.slice(1).trim());
     if (v.startsWith('/') && !v.startsWith('//') && !/^\/[^\s]*\//.test(v.split(/\s/)[0])) void command(v);
-    else void submitMessage(v);
+    else void submitMessage(v, typed?.trim());
   };
 
   // ── global keys ───────────────────────────────────────────────────────────
