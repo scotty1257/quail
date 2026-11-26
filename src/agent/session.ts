@@ -713,7 +713,15 @@ export class Session {
           tripped ??= why;
           watchdog.abort();
         };
-        const timer = wd.requestSec > 0 ? setTimeout(() => trip('timeout'), wd.requestSec * 1000) : undefined;
+        // A stall timer: it restarts with every streamed token, so a long but healthy generation is never cut off.
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const arm = () => {
+          if (wd.requestSec <= 0) return;
+          if (timer) clearTimeout(timer);
+          timer = setTimeout(() => trip('timeout'), wd.requestSec * 1000);
+        };
+        arm();
+        const rewrittenBefore = this.historyRewritten;
         let streamed = '';
         let checkedAt = 0;
         const started = Date.now();
@@ -741,7 +749,7 @@ export class Session {
               }
               assistant = m;
               this.recordRequest(req.messages, req.tools ?? [], ev.stats, m, byName, step, stepThink);
-              if (stepThink !== lastThink && lastThink !== undefined && this.lastRequestPrompt && toggleBrokeCache({ evaluated: ev.stats.metrics.evaluatedTokens, promptTokens: ev.stats.metrics.promptTokens, prevPromptTokens: this.lastRequestPrompt }) && !ev.stats.metrics.reloaded) {
+              if (stepThink !== lastThink && lastThink !== undefined && !rewrittenBefore && this.lastRequestPrompt && toggleBrokeCache({ evaluated: ev.stats.metrics.evaluatedTokens, promptTokens: ev.stats.metrics.promptTokens, prevPromptTokens: this.lastRequestPrompt }) && !ev.stats.metrics.reloaded) {
                 toggleUnsafe.add(this.model);
                 yield { type: 'notice', text: `${this.model} re-reads the conversation when thinking is switched per step — keeping it fixed for this model` };
               }
@@ -757,6 +765,7 @@ export class Session {
             } else {
               if (ev.type === 'text') partial += ev.text;
               streamed += ev.text;
+              arm();
               if (streamed.length - checkedAt > 400) {
                 checkedAt = streamed.length;
                 if (isLooping(streamed)) trip('loop');
@@ -772,7 +781,7 @@ export class Session {
         if (tripped) {
           if (tripped !== 'decode_cap') this.recordTrip(step, stepThink, tripped, Date.now() - started);
           partial = '';
-          const what = tripped === 'timeout' ? `took longer than ${wd.requestSec}s` : tripped === 'loop' ? 'started repeating itself' : `hit the ${wd.maxTokens}-token limit while thinking`;
+          const what = tripped === 'timeout' ? `stalled for ${wd.requestSec}s` : tripped === 'loop' ? 'started repeating itself' : `hit the ${wd.maxTokens}-token limit while thinking`;
           if (watchdogRetried) {
             yield { type: 'notice', text: `The model ${what} again — stopped. Try rephrasing, /heavy, or raise watchdog limits in the config.` };
             return;

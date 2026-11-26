@@ -110,8 +110,9 @@ describe('applyProfile', () => {
     expect(c.keepAlive['quail/m:32k']).toBe('-1');
   });
 
-  it('explains a missing profile', () => {
+  it('explains a missing profile without making the config unloadable', () => {
     const c: Config = { ...structuredClone(DEFAULTS), profile: 'nope' };
-    expect(() => applyProfile(c)).toThrow(/quail profile list/);
+    expect(() => applyProfile(c)).not.toThrow();
+    expect(c.profileError).toMatch(/quail profile list/);
   });
 });

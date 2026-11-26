@@ -16,7 +16,7 @@ export interface Config {
   think: Record<Mode, boolean>;
   /** "router": think on the first step after a user message and after failures, not when carrying on after a successful tool call. "fixed": always as `think` says. */
   thinking: { policy: 'router' | 'fixed' };
-  /** Per-request limits: wall-clock seconds and a decode cap (0 = none). A runaway request is retried once without thinking. */
+  /** Per-request limits: seconds without a new token (a stall), and a decode cap (0 = none). A runaway request is retried once without thinking. */
   watchdog: { requestSec: number; maxTokens: number };
   /** Context window (num_ctx) per model; `default` applies to everything else. */
   context: Record<string, number>;
@@ -80,6 +80,8 @@ export interface Config {
   profile: string;
   /** Models whose context is pinned by the active profile (num_ctx is then never sent). Set by loadConfig. */
   pinned?: string[];
+  /** Set when the active profile can't be loaded (reported by the CLI). */
+  profileError?: string;
   /** Model names the active profile routes elsewhere (base → pinned build). Set by loadConfig. */
   aliases?: Record<string, string>;
   /** Hosted OpenAI-compatible APIs. Use a model as `<provider>/<model>`, e.g. "openrouter/nousresearch/hermes-4-405b". */
@@ -193,7 +195,11 @@ export function loadConfig(): Config {
  */
 export function applyProfile(config: Config) {
   const p = loadProfile(config.profile);
-  if (!p) throw new Error(`Profile "${config.profile}" not found (${profilePath(config.profile)}). List them with \`quail profile list\`, or remove profile = "${config.profile}" from ${CONFIG_PATH}.`);
+  if (!p) {
+    // Not fatal here: `quail profile use none` must still be able to load the config to fix it.
+    config.profileError = `Profile "${config.profile}" not found (${profilePath(config.profile)}). List them with \`quail profile list\`, or remove profile = "${config.profile}" from ${CONFIG_PATH}.`;
+    return;
+  }
   const target = p.backend === 'ollama' ? p.model : `${p.provider}/${p.model}`;
   const base = p.backend === 'ollama' ? p.base : (p.base ?? p.model);
   for (const k of Object.keys(config.models) as (keyof Config['models'])[]) if (config.models[k] === base) config.models[k] = target;
@@ -262,7 +268,7 @@ export const CONFIG_TEMPLATE = `# quail configuration — every key is optional;
 # policy = "router"        # think after user messages and failures, not after successful tool calls; "fixed" = always
 
 [watchdog]
-# requestSec = 300         # cancel a request after this long, retry once without thinking (0 = off)
+# requestSec = 300         # cancel a request that streams nothing for this long, retry once without thinking (0 = off)
 # maxTokens = 8192         # decode cap per request (0 = off)
 
 [context]                      # num_ctx per model

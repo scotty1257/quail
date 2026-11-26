@@ -35,11 +35,12 @@ export function routeThinking(o: { enabled: Think | undefined; step: StepType; p
  */
 export function toggleBrokeCache(o: { evaluated: number; promptTokens: number; prevPromptTokens: number }): boolean {
   const added = Math.max(0, o.promptTokens - o.prevPromptTokens);
-  return o.evaluated > Math.max(512, added * 2 + 256);
+  // Hybrid models restore from a checkpoint up to ~512 tokens back on every step; that is not a broken cache.
+  return o.evaluated > Math.max(2048, added * 3 + 1024);
 }
 
 /** Runaway generation: the same chunk of text keeps coming back. */
-export function isLooping(text: string, window = 4000, probe = 160, repeats = 4): boolean {
+export function isLooping(text: string, window = 5000, probe = 200, repeats = 5): boolean {
   if (text.length < probe * repeats) return false;
   const tail = text.slice(-probe);
   const hay = text.slice(-window);

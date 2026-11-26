@@ -153,6 +153,7 @@ async function main() {
 
   const sub = positionals[0];
   let cwd = process.cwd();
+  if (config.profileError && sub !== 'profile' && sub !== 'config' && sub !== 'help') fail(config.profileError);
 
   switch (sub) {
     case 'models':

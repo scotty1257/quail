@@ -26,12 +26,13 @@ describe('routeThinking', () => {
 describe('detectors', () => {
   it('spots a loop and ignores ordinary text', () => {
     const chunk = 'I need to check the file again to be sure about the exact contents of the function. ';
-    expect(isLooping(chunk.repeat(12))).toBe(true);
+    expect(isLooping(chunk.repeat(14))).toBe(true);
     expect(isLooping(Array.from({ length: 200 }, (_, i) => `step ${i} looks at line ${i * 7}.`).join(' '))).toBe(false);
   });
   it('flags a think toggle that re-processed old context', () => {
     expect(toggleBrokeCache({ evaluated: 9000, promptTokens: 10_100, prevPromptTokens: 10_000 })).toBe(true);
     expect(toggleBrokeCache({ evaluated: 300, promptTokens: 10_100, prevPromptTokens: 10_000 })).toBe(false);
+    expect(toggleBrokeCache({ evaluated: 612, promptTokens: 10_100, prevPromptTokens: 10_000 })).toBe(false); // hybrid checkpoint re-read
   });
 });
 
@@ -86,13 +87,21 @@ describe('router and watchdog in the loop', () => {
     expect(fake.requests.map((r) => r.think)).toEqual([true, true]);
   });
 
+  it('does not time out a request that keeps streaming', async () => {
+    const s = await session({ watchdog: { requestSec: 0.3, maxTokens: 0 } });
+    fake.script = [{ content: 'a b c d e f g h i j k l m n o p q r s t', delayMs: 40 }]; // ~0.8 s, steady
+    const evs = await go(s, 'go');
+    expect(evs.some((e) => e.type === 'notice')).toBe(false);
+    expect(s.messages.at(-1)!.content).toMatch(/^a b c/);
+  });
+
   it('sends the decode cap and cancels a request that hangs, then retries without thinking', async () => {
     const s = await session({ watchdog: { requestSec: 0.3, maxTokens: 2048 } });
     fake.script = [{ hang: true }, { content: 'recovered' }];
     const evs = await go(s, 'go');
     expect(fake.requests[0].options?.num_predict).toBe(2048);
     expect(fake.requests.map((r) => r.think)).toEqual([true, false]);
-    expect(evs.some((e) => e.type === 'notice' && /longer than 0.3s — retrying without thinking/.test(e.text))).toBe(true);
+    expect(evs.some((e) => e.type === 'notice' && /stalled for 0.3s — retrying without thinking/.test(e.text))).toBe(true);
     expect(s.messages.at(-1)).toMatchObject({ role: 'assistant', content: 'recovered' });
     expect(records[0]).toMatchObject({ watchdog: 'timeout', stepType: 'user' });
     expect(records[1].stepType).toBe('retry');
@@ -110,7 +119,7 @@ describe('router and watchdog in the loop', () => {
 
   it('cuts off a looping reply, and gives up after a second runaway', async () => {
     const s = await session();
-    const loop = 'Let me reconsider the approach and check the same file once more to be certain of it. '.repeat(40);
+    const loop = 'Let me reconsider the approach and check the same file once more to be certain of it, again and again and again. '.repeat(50);
     fake.script = [{ thinking: loop }, { content: loop }];
     const evs = await go(s, 'go');
     const notices = evs.filter((e) => e.type === 'notice').map((e) => (e as { text: string }).text);
