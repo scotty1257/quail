@@ -24,6 +24,22 @@ export interface InputProps {
 
 const isWordChar = (ch: string) => /[\p{L}\p{N}_]/u.test(ch);
 
+/**
+ * Reverse history search: the `skip`-th newest distinct entry containing `query` (any case).
+ * An empty query matches everything.
+ */
+export function historyMatch(history: string[], query: string, skip = 0): string | undefined {
+  const q = query.toLowerCase();
+  const seen = new Set<string>();
+  for (let i = history.length - 1; i >= 0; i--) {
+    const h = history[i];
+    if (seen.has(h) || !h.toLowerCase().includes(q)) continue;
+    seen.add(h);
+    if (skip-- === 0) return h;
+  }
+  return undefined;
+}
+
 export function TextInput({
   onSubmit,
   active,
@@ -42,6 +58,9 @@ export function TextInput({
   const [sel, setSel] = useState(0);
   const [dismissed, setDismissed] = useState(false);
   const histIdx = useRef<number>(-1);
+  // ctrl+r: searching history. `skip` steps to older matches; `before` is restored on esc.
+  const [search, setSearch] = useState<{ query: string; skip: number; before: string } | null>(null);
+  const found = search ? historyMatch(history, search.query, search.skip) : undefined;
   const draft = useRef('');
   // Mirror state in refs so rapid key events never read a stale value.
   const v = useRef('');
@@ -78,14 +97,44 @@ export function TextInput({
     (text) => {
       insert(text.replace(/\r\n?/g, '\n'));
     },
-    { isActive: active },
+    { isActive: active && !search },
+  );
+
+  // History search mode takes the keys until it is accepted or cancelled.
+  useInput(
+    (input, key) => {
+      if (!search) return;
+      if (key.ctrl && input === 'r') {
+        if (historyMatch(history, search.query, search.skip + 1) !== undefined) setSearch({ ...search, skip: search.skip + 1 });
+        return;
+      }
+      if (key.ctrl && input === 's') return setSearch({ ...search, skip: Math.max(0, search.skip - 1) });
+      if (key.escape || (key.ctrl && input === 'g')) {
+        setSearch(null);
+        return set(search.before);
+      }
+      if (key.return || key.tab || key.rightArrow || key.leftArrow || key.upArrow || key.downArrow) {
+        setSearch(null);
+        histIdx.current = -1;
+        return set(found ?? search.before);
+      }
+      if (key.backspace || key.delete) return setSearch({ ...search, query: search.query.slice(0, -1), skip: 0 });
+      if (key.ctrl || key.meta) return;
+      if (input) setSearch({ ...search, query: search.query + input.replace(/\s+/g, ' '), skip: 0 });
+    },
+    { isActive: active && !!search },
   );
 
   useInput(
     (input, key) => {
       const s = v.current;
       const c = cur.current;
+      if (search) return;
       if (key.shift && (key.upArrow || key.downArrow)) return; // transcript scrolling (fullscreen)
+      if (key.ctrl && input === 'r') {
+        if (history.length) setSearch({ query: '', skip: 0, before: s });
+        return;
+      }
 
       const live = suggestionsFor(s, c);
       if (live?.items.length) {
@@ -203,6 +252,16 @@ export function TextInput({
     rendered = active ? before + cursorChar(at) + after : value;
     if (value.startsWith('/')) rendered = rendered.replace(/^(\/\S*)/, (m) => chalk.hex(theme.accent)(m));
   }
+  if (search) {
+    const q = search.query;
+    const m = found ?? '';
+    const at = q ? m.toLowerCase().indexOf(q.toLowerCase()) : -1;
+    rendered = !m
+      ? chalk.hex(theme.faint)(q ? 'no match' : '')
+      : at < 0
+        ? m
+        : m.slice(0, at) + chalk.bold.hex(theme.accent)(m.slice(at, at + q.length)) + m.slice(at + q.length);
+  }
   const lines = rendered.split('\n');
   const shell = shellPrefix && value.startsWith('!');
   const promptColor = shell ? riskColor.exec : theme.accent;
@@ -217,6 +276,16 @@ export function TextInput({
           </Box>
         ))}
       </Box>
+      {search ? (
+        <Box paddingLeft={2}>
+          <Text wrap="truncate-end">
+            <Text color={theme.accent}>search history: </Text>
+            <Text color={theme.cream}>{search.query}</Text>
+            <Text inverse> </Text>
+            <Text color={theme.faint}>{'  '}ctrl+r older · enter to use · esc to cancel</Text>
+          </Text>
+        </Box>
+      ) : null}
       {shell ? (
         <Box paddingLeft={2}>
           <Text color={theme.faint}>shell mode: runs the command and adds its output to the conversation</Text>

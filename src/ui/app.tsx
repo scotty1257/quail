@@ -39,6 +39,7 @@ import {
   type Tone,
 } from './components';
 import { TextInput } from './input';
+import { appendHistory, loadHistory } from './history';
 import { wheel } from './mouse';
 import { renderMarkdown, splitStable } from './markdown';
 import { riskColor, SPINNER, theme, VERBS } from './theme';
@@ -233,7 +234,7 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
   const [lastStats, setLastStats] = useState<{ tps: number } | null>(null);
   const [verb, setVerb] = useState(VERBS[0]);
   const [turnStart, setTurnStart] = useState(0);
-  const history = useRef<string[]>([]);
+  const history = useRef<string[]>(oneShot ? [] : loadHistory());
   const queue = useRef<{ text: string; display?: string }[]>([]);
   const [queued, setQueued] = useState<string[]>([]);
   const abortRef = useRef<AbortController | null>(null);
@@ -548,7 +549,7 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
             '**Shortcuts**',
             '- `enter` send · `shift+enter`, `alt+enter`, `ctrl+j` or `\\` + `enter` newline',
             '- `esc` interrupt · `ctrl+c` twice to quit · `shift+tab` cycle ask first → auto → plan mode',
-            '- `↑`/`↓` history · `tab` complete a command or `@path` · drag an image in to attach it',
+            '- `↑`/`↓` history · `ctrl+r` search history · `tab` complete a command or `@path` · drag an image in to attach it',
             '- `@path` attaches a file or folder · `!cmd` runs a shell command and adds its output to the conversation',
           ].join('\n'),
         );
@@ -942,7 +943,10 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
     setScroll(0);
     const v = value.trim();
     if (!v) return;
-    history.current.push(v);
+    if (history.current.at(-1) !== v) {
+      history.current.push(v);
+      if (!oneShot) appendHistory(v);
+    }
     if (v.startsWith('!') && !busy) return void runBang(v.slice(1).trim());
     if (v.startsWith('/') && !v.startsWith('//') && !/^\/[^\s]*\//.test(v.split(/\s/)[0])) void command(v);
     else void submitMessage(v);

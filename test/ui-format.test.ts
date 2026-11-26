@@ -8,3 +8,36 @@ describe('duration', () => {
     expect(duration(3725)).toBe('1h 02m');
   });
 });
+
+import { historyMatch } from '../src/ui/input';
+
+describe('historyMatch', () => {
+  const h = ['npm test', 'git status', 'fix the parser', 'npm test', 'npm run build'];
+  it('finds the newest match, case-insensitively', () => {
+    expect(historyMatch(h, 'NPM')).toBe('npm run build');
+    expect(historyMatch(h, 'pars')).toBe('fix the parser');
+  });
+  it('steps to older distinct matches', () => {
+    expect(historyMatch(h, 'npm', 1)).toBe('npm test');
+    expect(historyMatch(h, 'npm', 2)).toBeUndefined();
+  });
+  it('empty query walks the whole history', () => {
+    expect(historyMatch(h, '', 0)).toBe('npm run build');
+    expect(historyMatch(h, '', 3)).toBe('git status');
+  });
+});
+
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { appendHistory, loadHistory } from '../src/ui/history';
+
+describe('input history file', () => {
+  it('round-trips entries, including multi-line ones', () => {
+    const p = join(mkdtempSync(join(tmpdir(), 'qh-')), 'h.jsonl');
+    expect(loadHistory(p)).toEqual([]);
+    appendHistory('one', p);
+    appendHistory('two\nlines', p);
+    expect(loadHistory(p)).toEqual(['one', 'two\nlines']);
+  });
+});

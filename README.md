@@ -58,7 +58,7 @@ To attach an image, drag it into the terminal or paste its path. This needs a mo
 - `esc` interrupts a reply.
 - `shift+tab` cycles through ask first → auto → plan mode (code mode).
 - `tab` completes slash commands and `@paths`. `↑`/`↓` choose from the list.
-- `↑`/`↓` scroll through history.
+- `↑`/`↓` scroll through history, and `ctrl+r` searches it (`ctrl+r` again for older matches, `enter` to use, `esc` to cancel). History is kept across sessions.
 - The mouse wheel, `PgUp`/`PgDn` (a page) and `shift+↑`/`shift+↓` (3 lines) scroll the transcript. `enter` jumps back to the bottom. To select text with the mouse, hold `Option` (iTerm2, Terminal.app) or `Shift` (most other terminals) while dragging, or set `mouse = false` under `[ui]`.
 - `ctrl+c` twice quits.
 
