@@ -4,13 +4,18 @@ import type { Config } from './config';
 import { defineTool, type Risk, type ToolDef, type ToolResult } from './tools/registry';
 
 /**
- * A minimal MCP client (stdio transport, JSON-RPC 2.0, one JSON message per line): initialize, tools/list and
- * tools/call. Servers come from [mcp.servers] in the config; their tools join the long tail (tool_search /
+ * A minimal MCP client: initialize, tools/list and tools/call over stdio (JSON-RPC 2.0, one JSON message per
+ * line) or streamable HTTP (POST per message; JSON or SSE replies; Mcp-Session-Id). Servers come from [mcp.servers] in the config; their tools join the long tail (tool_search /
  * call_tool in code mode), named <server>_<tool>.
  */
 
 export interface McpServerConfig {
-  command: string;
+  /** stdio: the program to run. */
+  command?: string;
+  /** Streamable HTTP: the server's MCP endpoint (instead of command). */
+  url?: string;
+  /** Extra HTTP headers, e.g. { Authorization = "Bearer …" }. Values like "$NAME" are read from the environment. */
+  headers?: Record<string, string>;
   args?: string[];
   env?: Record<string, string>;
   cwd?: string;
@@ -50,12 +55,35 @@ export class McpClient {
     private cfg: McpServerConfig,
   ) {}
 
+  private sessionId?: string;
+  private initialized = false;
+
   get alive() {
-    return !!this.child && this.child.exitCode === null && !this.error;
+    if (this.error) return false;
+    return this.cfg.url ? this.initialized : !!this.child && this.child.exitCode === null;
   }
 
   async start(timeoutMs = 10_000): Promise<void> {
-    const child = spawn(this.cfg.command, this.cfg.args ?? [], {
+    if (!this.cfg.url) this.spawnServer();
+    const init = (await this.request(
+      'initialize',
+      { protocolVersion: PROTOCOL, capabilities: {}, clientInfo: { name: 'quail', version: '0.4' } },
+      timeoutMs,
+    )) as { serverInfo?: { name?: string; version?: string } };
+    this.serverInfo = init.serverInfo;
+    this.initialized = true;
+    this.notify('notifications/initialized');
+    this.tools = [];
+    let cursor: string | undefined;
+    do {
+      const page = (await this.request('tools/list', cursor ? { cursor } : {}, timeoutMs)) as { tools?: McpTool[]; nextCursor?: string };
+      this.tools.push(...(page.tools ?? []));
+      cursor = page.nextCursor;
+    } while (cursor && this.tools.length < 500);
+  }
+
+  private spawnServer() {
+    const child = spawn(this.cfg.command!, this.cfg.args ?? [], {
       cwd: this.cfg.cwd,
       env: { ...process.env, ...this.cfg.env },
       stdio: ['pipe', 'pipe', 'pipe'],
@@ -75,21 +103,6 @@ export class McpClient {
     };
     child.on('error', (e) => failAll(`could not start \`${this.cfg.command}\`: ${e.message}`));
     child.on('exit', (code) => failAll(`exited${code !== null ? ` with code ${code}` : ''}${this.stderr.trim() ? `: ${this.stderr.trim().split('\n').at(-1)}` : ''}`));
-
-    const init = (await this.request(
-      'initialize',
-      { protocolVersion: PROTOCOL, capabilities: {}, clientInfo: { name: 'quail', version: '0.4' } },
-      timeoutMs,
-    )) as { serverInfo?: { name?: string; version?: string } };
-    this.serverInfo = init.serverInfo;
-    this.notify('notifications/initialized');
-    this.tools = [];
-    let cursor: string | undefined;
-    do {
-      const page = (await this.request('tools/list', cursor ? { cursor } : {}, timeoutMs)) as { tools?: McpTool[]; nextCursor?: string };
-      this.tools.push(...(page.tools ?? []));
-      cursor = page.nextCursor;
-    } while (cursor && this.tools.length < 500);
   }
 
   async callTool(name: string, args: Record<string, unknown>, signal?: AbortSignal, timeoutMs = 120_000): Promise<ToolResult> {
@@ -114,6 +127,7 @@ export class McpClient {
   stop() {
     for (const [, p] of this.pending) clearTimeout(p.timer);
     this.pending.clear();
+    if (this.cfg.url && this.sessionId) void fetch(this.cfg.url, { method: 'DELETE', headers: this.httpHeaders() }).catch(() => {});
     try {
       this.child?.stdin.end();
       this.child?.kill();
@@ -121,7 +135,73 @@ export class McpClient {
   }
 
   private send(msg: object) {
-    this.child?.stdin.write(JSON.stringify({ jsonrpc: '2.0', ...msg }) + '\n');
+    const body = { jsonrpc: '2.0', ...msg } as { jsonrpc: string; id?: number; method?: string };
+    if (this.cfg.url) void this.post(body);
+    else this.child?.stdin.write(JSON.stringify(body) + '\n');
+  }
+
+  private httpHeaders(): Record<string, string> {
+    const extra = Object.fromEntries(Object.entries(this.cfg.headers ?? {}).map(([k, v]) => [k, v.replace(/\$([A-Z_][A-Z0-9_]*)/g, (_, n: string) => process.env[n] ?? '')]));
+    return {
+      'content-type': 'application/json',
+      accept: 'application/json, text/event-stream',
+      ...(this.sessionId ? { 'mcp-session-id': this.sessionId } : {}),
+      ...(this.initialized ? { 'mcp-protocol-version': PROTOCOL } : {}),
+      ...extra,
+    };
+  }
+
+  /** Streamable HTTP: one POST per message; the reply is empty (202), JSON, or an SSE stream of messages. */
+  private async post(body: { id?: number; method?: string }) {
+    const fail = (why: string) => {
+      const p = typeof body.id === 'number' ? this.pending.get(body.id) : undefined;
+      if (!p) return;
+      clearTimeout(p.timer);
+      this.pending.delete(body.id!);
+      p.reject(new Error(why));
+    };
+    let res: Response;
+    try {
+      res = await fetch(this.cfg.url!, { method: 'POST', headers: this.httpHeaders(), body: JSON.stringify(body) });
+    } catch (e) {
+      return fail(`can't reach ${this.cfg.url}: ${(e as Error).message}`);
+    }
+    const sid = res.headers.get('mcp-session-id');
+    if (sid) this.sessionId = sid;
+    if (res.status === 202 || res.status === 204) return;
+    if (!res.ok) return fail(`HTTP ${res.status}${res.status === 401 || res.status === 403 ? ' (check headers / token)' : ''}: ${(await res.text().catch(() => '')).slice(0, 200)}`);
+    const type = res.headers.get('content-type') ?? '';
+    if (type.includes('text/event-stream') && res.body) {
+      const decoder = new TextDecoder();
+      let buf = '';
+      for await (const chunk of res.body as unknown as AsyncIterable<Uint8Array>) {
+        buf += decoder.decode(chunk, { stream: true });
+        let end: number;
+        while ((end = buf.search(/\r?\n\r?\n/)) >= 0) {
+          const event = buf.slice(0, end);
+          buf = buf.slice(end).replace(/^\r?\n\r?\n/, '');
+          const data = event
+            .split(/\r?\n/)
+            .filter((l) => l.startsWith('data:'))
+            .map((l) => l.slice(5).replace(/^ /, ''))
+            .join('\n');
+          if (data) this.handleText(data);
+        }
+      }
+      return;
+    }
+    this.handleText(await res.text());
+  }
+
+  /** One JSON-RPC message (or a batch) from the server. */
+  private handleText(text: string) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      return; // servers sometimes log to stdout
+    }
+    for (const m of Array.isArray(parsed) ? parsed : [parsed]) this.handleMessage(m as Parameters<McpClient['handleMessage']>[0]);
   }
 
   private notify(method: string, params?: object) {
@@ -158,26 +238,24 @@ export class McpClient {
     while ((nl = this.buf.indexOf('\n')) >= 0) {
       const line = this.buf.slice(0, nl).trim();
       this.buf = this.buf.slice(nl + 1);
-      if (!line) continue;
-      let msg: { id?: number | string; method?: string; result?: unknown; error?: { message?: string; code?: number } };
-      try {
-        msg = JSON.parse(line);
-      } catch {
-        continue; // servers sometimes log to stdout
-      }
-      if (msg.method !== undefined) {
-        // A request from the server: answer pings, decline the rest.
-        if (msg.id !== undefined)
-          this.send(msg.method === 'ping' ? { id: msg.id, result: {} } : { id: msg.id, error: { code: -32601, message: `quail does not support ${msg.method}` } });
-        continue;
-      }
-      const p = typeof msg.id === 'number' ? this.pending.get(msg.id) : undefined;
-      if (!p) continue;
-      clearTimeout(p.timer);
-      this.pending.delete(msg.id as number);
-      if (msg.error) p.reject(new Error(msg.error.message ?? `error ${msg.error.code}`));
-      else p.resolve(msg.result);
+      if (line) this.handleText(line);
     }
+  }
+
+  private handleMessage(msg: { id?: number | string; method?: string; result?: unknown; error?: { message?: string; code?: number } }) {
+    if (!msg || typeof msg !== 'object') return;
+    if (msg.method !== undefined) {
+      // A request from the server: answer pings, decline the rest.
+      if (msg.id !== undefined)
+        this.send(msg.method === 'ping' ? { id: msg.id, result: {} } : { id: msg.id, error: { code: -32601, message: `quail does not support ${msg.method}` } });
+      return;
+    }
+    const p = typeof msg.id === 'number' ? this.pending.get(msg.id) : undefined;
+    if (!p) return;
+    clearTimeout(p.timer);
+    this.pending.delete(msg.id as number);
+    if (msg.error) p.reject(new Error(msg.error.message ?? `error ${msg.error.code}`));
+    else p.resolve(msg.result);
   }
 }
 
@@ -234,7 +312,7 @@ export function mcpClients(): McpClient[] {
  * reported, not fatal. Call before the first session is created: tools are part of the cached prompt prefix.
  */
 export async function startMcp(config: Config, timeoutMs = 10_000): Promise<{ started: string[]; failed: { name: string; error: string }[] }> {
-  const servers = Object.entries(config.mcp?.servers ?? {}).filter(([, s]) => s && s.enabled !== false && s.command);
+  const servers = Object.entries(config.mcp?.servers ?? {}).filter(([, s]) => s && s.enabled !== false && (s.command || s.url));
   const failed: { name: string; error: string }[] = [];
   await Promise.all(
     servers.map(async ([name, cfg]) => {
@@ -263,7 +341,7 @@ export function stopMcp() {
 /** Markdown for /mcp. */
 export function mcpReport(): string {
   const all = mcpClients();
-  if (!all.length) return '_No MCP servers. Add them under `[mcp.servers.<name>]` in the config (`command`, `args`, `env`)._';
+  if (!all.length) return '_No MCP servers. Add them under `[mcp.servers.<name>]` in the config (`command`, `args`, `env`, or `url` and `headers`)._';
   const lines = ['**MCP servers**', ''];
   for (const c of all) {
     lines.push(

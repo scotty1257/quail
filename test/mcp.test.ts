@@ -48,3 +48,47 @@ describe('MCP client', () => {
     expect(mcpReport()).toMatch(/✗ \*\*bad\*\*/);
   });
 });
+
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+
+describe('MCP over streamable HTTP', () => {
+  it('initializes with a session id, lists tools from JSON and calls them over SSE', async () => {
+    const seen: { method?: string; session?: string; auth?: string }[] = [];
+    const server = createServer(async (req, res) => {
+      if (req.method === 'DELETE') return res.writeHead(204).end();
+      let body = '';
+      for await (const c of req) body += c;
+      const msg = JSON.parse(body);
+      seen.push({ method: msg.method, session: req.headers['mcp-session-id'] as string, auth: req.headers.authorization });
+      if (req.headers.authorization !== 'Bearer t0k') return res.writeHead(401).end('no');
+      if (msg.id === undefined) return res.writeHead(202).end();
+      const reply = (result: unknown) => JSON.stringify({ jsonrpc: '2.0', id: msg.id, result });
+      if (msg.method === 'initialize') return res.writeHead(200, { 'content-type': 'application/json', 'mcp-session-id': 's-1' }).end(reply({ serverInfo: { name: 'httpfake' } }));
+      if (msg.method === 'tools/list') return res.writeHead(200, { 'content-type': 'application/json' }).end(reply({ tools: [{ name: 'add', inputSchema: { type: 'object', properties: { a: { type: 'number' }, b: { type: 'number' } } } }] }));
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      res.write(`event: message\ndata: {"jsonrpc":"2.0","method":"notifications/progress","params":{}}\n\n`);
+      res.end(`event: message\ndata: ${reply({ content: [{ type: 'text', text: String(msg.params.arguments.a + msg.params.arguments.b) }] })}\n\n`);
+    });
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    process.env.MCP_TEST_TOKEN = 't0k';
+    const c = new McpClient('web', { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`, headers: { Authorization: 'Bearer $MCP_TEST_TOKEN' } });
+    await c.start(5000);
+    expect(c.alive).toBe(true);
+    expect(c.serverInfo?.name).toBe('httpfake');
+    const [add] = mcpToolDefs(c);
+    expect(await add.run({ a: 2, b: 3 }, ctx as never)).toMatchObject({ output: '5' });
+    expect(seen.find((s) => s.method === 'tools/call')?.session).toBe('s-1');
+    expect(seen.every((s) => s.auth === 'Bearer t0k')).toBe(true);
+    c.stop();
+    server.close();
+  });
+
+  it('reports HTTP errors', async () => {
+    const server = createServer((_req, res) => res.writeHead(401).end('nope'));
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    const c = new McpClient('web', { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp` });
+    await expect(c.start(5000)).rejects.toThrow(/HTTP 401 \(check headers/);
+    server.close();
+  });
+});

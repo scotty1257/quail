@@ -346,6 +346,9 @@ export const CONFIG_TEMPLATE = `# quail configuration — every key is optional;
 # args = ["-y", "@modelcontextprotocol/server-filesystem", "/Users/you/notes"]
 # env = { }
 # trust = false
+# [mcp.servers.remote]         # or a streamable-HTTP server
+# url = "https://example.com/mcp"
+# headers = { Authorization = "Bearer $REMOTE_MCP_TOKEN" }   # $NAME is read from the environment
 
 [permissions]                  # deny > ask > allow; also per project in .quail/settings.toml
 # allow = ["run_command(npm test*)", "edit_file(src/**)"]

@@ -220,7 +220,7 @@ need approval are declined unless the session was created with `auto: true`.
 
 ### MCP servers
 
-quail can use tools from [MCP](https://modelcontextprotocol.io) servers that run over stdio. Add them to the config:
+quail can use tools from [MCP](https://modelcontextprotocol.io) servers, local (stdio) or remote (streamable HTTP). Add them to the config:
 
 ```toml
 [mcp.servers.notes]
@@ -229,6 +229,10 @@ args = ["-y", "@modelcontextprotocol/server-filesystem", "/Users/you/notes"]
 # env = { TOKEN_VAR = "…" }   # extra environment for the server
 # trust = true                # run its tools without asking
 # enabled = false             # keep it here but don't start it
+
+[mcp.servers.remote]          # a server over streamable HTTP
+url = "https://example.com/mcp"
+headers = { Authorization = "Bearer $REMOTE_MCP_TOKEN" }   # $NAME comes from the environment
 ```
 
 The servers start with quail and each tool appears as `<server>_<tool>` (`notes_read_file`). In code mode they sit in
