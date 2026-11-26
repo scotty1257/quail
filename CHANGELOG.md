@@ -8,6 +8,9 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - Backend adapter layer (`src/llm/backend.ts`): one `Backend` interface with capability flags (`cachedTokenCount`, `tokenize`, `renderPrompt`, `thinkingBudget`, `thinkingLevels`, `templateKwargs`, `hostPromptCache`, `unifiedKv`) and per-request `RequestMetrics` (prompt, cached and evaluated tokens, prefill/decode time, load time and reloads, reasoning and draft tokens, time to first token).
 - `OllamaBackend` reads `prompt_eval_cached_count` (Ollama 0.40+) for exact cache reuse, and falls back to a timing-based estimate calibrated per model on older builds.
 - `LlamaServerBackend` for llama.cpp's server (`kind = "llama-server"` on a provider): exact `timings.cache_n`, `/tokenize`, `/apply-template`, `/props`, `chat_template_kwargs`, and `reasoning_content` replay.
+- Per-request telemetry (`src/telemetry.ts`): one JSONL record per model call in `~/.local/share/quail/telemetry/` with step type, cache reuse, prefill/decode timings, reloads, parse failures, recovered tool calls, template and request hashes, and the exact message index where a request stopped extending the previous one (`prefixBreak`). Local only; `telemetry = false` or `QUAIL_TELEMETRY=0` turns it off.
+- `/perf`: cache reuse, prefill and decode for the session, plus how much prefill time the cache saved. The status line shows session cache reuse (⚡ 96%) and each turn's stats line shows its cached share and prefill time.
+- Headless `--output-format json` usage now includes `cached_tokens` and `prefill_ms`.
 - A backend contract test suite that every adapter passes (streaming, tool calls, thinking, cancellation, error mapping, metrics).
 
 ### Changed

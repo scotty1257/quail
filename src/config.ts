@@ -33,6 +33,8 @@ export interface Config {
   sandbox: boolean;
   /** Load the model in the background at startup. */
   warmup: boolean;
+  /** Record per-request performance (cache reuse, prefill, decode) to <data>/telemetry/*.jsonl. Local only. */
+  telemetry: boolean;
   /** City for weather in `quail today` (empty = skip weather). */
   location: string;
   web: {
@@ -107,6 +109,7 @@ export const DEFAULTS: Config = {
   checkpoints: true,
   sandbox: true,
   warmup: true,
+  telemetry: true,
   location: '',
   web: { provider: 'auto', searxngUrl: '' },
   theme: { accent: '#b794f6', accent2: '#e879f9' },
@@ -169,6 +172,7 @@ export const CONFIG_TEMPLATE = `# quail configuration — every key is optional;
 # checkpoints = true       # snapshot the project each code turn (/rewind)
 # sandbox = true           # auto-mode commands can only write inside the project
 # warmup = true            # load the model in the background at startup
+# telemetry = true         # per-request cache/prefill/decode stats in ~/.local/share/quail/telemetry (local only; /perf)
 # location = ""            # city for weather in "quail today"
 # statusLine = ""          # shell command; its first line shows in the status bar (session JSON on stdin)
 

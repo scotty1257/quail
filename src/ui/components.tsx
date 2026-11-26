@@ -167,12 +167,19 @@ export function Notice({ text, tone }: { text: string; tone: Tone }) {
   );
 }
 
-export function StatsLine({ model, tokens, tps, seconds }: { model: string; tokens: number; tps: number; seconds: number }) {
+export function StatsLine({ model, tokens, tps, seconds, cached, prefill }: { model: string; tokens: number; tps: number; seconds: number; cached?: number; prefill?: number }) {
   return (
     <Box marginBottom={1}>
       <Text color={theme.faint}>
         {'  '}
         {model} · {tokens.toLocaleString()} token{tokens === 1 ? '' : 's'} · {tps.toFixed(0)} tok/s · {seconds.toFixed(1)}s
+        {cached !== undefined ? (
+          <>
+            {' · '}
+            <Text color={cached >= 0.8 ? theme.ok : cached >= 0.5 ? theme.warn : theme.err}>⚡{Math.round(cached * 100)}% cached</Text>
+            {prefill !== undefined && prefill >= 0.05 ? ` · prefill ${prefill.toFixed(1)}s` : ''}
+          </>
+        ) : null}
       </Text>
     </Box>
   );

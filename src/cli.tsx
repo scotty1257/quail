@@ -285,7 +285,7 @@ function eventJson(ev: AgentEvent): Record<string, unknown> | undefined {
         type: 'assistant',
         content: ev.message.content,
         tool_calls: ev.message.tool_calls?.map((c) => ({ name: c.function.name, arguments: c.function.arguments })),
-        usage: { prompt_tokens: ev.stats.promptTokens, output_tokens: ev.stats.evalTokens, tokens_per_sec: ev.stats.tokensPerSec, seconds: ev.stats.seconds },
+        usage: { prompt_tokens: ev.stats.promptTokens, cached_tokens: ev.stats.metrics.cachedTokens, prefill_ms: Math.round(ev.stats.metrics.prefillMs), output_tokens: ev.stats.evalTokens, tokens_per_sec: ev.stats.tokensPerSec, seconds: ev.stats.seconds },
       };
     case 'tool_start':
       return { type: 'tool_start', id: ev.id, name: ev.name, label: ev.label };

@@ -12,6 +12,7 @@ import { killJob, listJobs, runningJobs } from '../tools/shell';
 import { runShell, trustProject } from '../settings';
 import { complete, withDirs } from './complete';
 import { expandCommand, loadCommands, type CustomCommand } from '../commands';
+import { perfReport } from '../perf';
 import { CONFIG_PATH, COMMANDS_DIR, ensureConfigFile, PERSONA_PATH } from '../config';
 import { listModels, makeRoomFor, modelCapabilities } from '../llm/client';
 import { listProviders, remoteModel } from '../llm/providers';
@@ -48,7 +49,7 @@ type Item =
   | { id: number; kind: 'thought'; seconds: number }
   | { id: number; kind: 'tool'; name: string; label: string; risk: Risk; result: ToolResult; ms: number }
   | { id: number; kind: 'notice'; text: string; tone: Tone }
-  | { id: number; kind: 'stats'; model: string; tokens: number; tps: number; seconds: number };
+  | { id: number; kind: 'stats'; model: string; tokens: number; tps: number; seconds: number; cached?: number; prefill?: number };
 
 type DistributiveOmit<T, K extends keyof T> = T extends unknown ? Omit<T, K> : never;
 type NewItem = DistributiveOmit<Item, 'id'>;
@@ -71,6 +72,7 @@ const BUILTIN: [string, string][] = [
   ['/undo', 'revert the last file change'],
   ['/clear', 'start a fresh conversation'],
   ['/compact', 'summarize the conversation to free context'],
+  ['/perf', 'cache reuse, prefill and decode for this session'],
   ['/resume', 'resume an earlier session'],
   ['/sessions', 'search past sessions: /sessions <words>'],
   ['/copy', 'copy the last answer (/copy code: last code block)'],
@@ -327,6 +329,9 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
     let tokens = 0;
     let tps = 0;
     let modelSeconds = 0;
+    let promptTok = 0;
+    let cachedTok = 0;
+    let prefillMs = 0;
     let model = s.model;
 
     const commitThought = () => {
@@ -370,6 +375,9 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
             commitText(true);
             tokens += ev.stats.evalTokens;
             modelSeconds += ev.stats.seconds;
+            promptTok += ev.stats.metrics.promptTokens;
+            cachedTok += ev.stats.metrics.cachedTokens;
+            prefillMs += ev.stats.metrics.prefillMs;
             tps = ev.stats.tokensPerSec;
             model = s.model;
             setLastStats({ tps });
@@ -422,7 +430,7 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
             break;
         }
       }
-      if (tokens) push({ kind: 'stats', model, tokens, tps, seconds: modelSeconds });
+      if (tokens) push({ kind: 'stats', model, tokens, tps, seconds: modelSeconds, cached: promptTok ? cachedTok / promptTok : undefined, prefill: prefillMs / 1000 });
     } catch (e) {
       commitThought();
       if (text$.trim()) commitText(true);
@@ -655,6 +663,9 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
           }
         }
         break;
+      case '/perf':
+        md(perfReport(s));
+        break;
       case '/compact':
         setBusy(true);
         setPhase('compacting');
@@ -682,7 +693,7 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
             const cp = cps.list.find((c) => c.sha === sha)!;
             try {
               const changed = await cps.restore(cp);
-              s.messages = s.messages.slice(0, cp.messageCount);
+              s.truncate(cp.messageCount);
               s.lastPromptTokens = 0;
               s.save();
               console.clear();
@@ -989,7 +1000,7 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
       case 'notice':
         return <Notice key={it.id} text={it.text} tone={it.tone} />;
       case 'stats':
-        return <StatsLine key={it.id} model={it.model} tokens={it.tokens} tps={it.tps} seconds={it.seconds} />;
+        return <StatsLine key={it.id} model={it.model} tokens={it.tokens} tps={it.tps} seconds={it.seconds} cached={it.cached} prefill={it.prefill} />;
     }
   };
   itemsLen.current = items.length;
@@ -1232,6 +1243,8 @@ function PlanView({ steps }: { steps: import('../tools/registry').PlanStep[] }) 
   );
 }
 
+const reuseColor = (r: number) => (r >= 0.8 ? theme.ok : r >= 0.5 ? theme.warn : theme.err);
+
 function StatusBar({
   session,
   ctxPct,
@@ -1296,6 +1309,7 @@ function StatusBar({
           {jobs ? <Text color={riskColor.exec}> · ⚙ {jobs} job{jobs === 1 ? '' : 's'}</Text> : null}
           {session.settings.untrusted ? <Text color={theme.warn}> · ▲ /trust</Text> : null}
           {tps ? <Text color={theme.faint}> · {tps.toFixed(0)} tok/s</Text> : null}
+          {session.perf.requests > 1 ? <Text color={reuseColor(session.perf.reuse)}> · ⚡{Math.round(session.perf.reuse * 100)}%</Text> : null}
           {ctxPct > 0 ? <Text color={ctxColor}> · ctx {ctxPct}%</Text> : null}
         </Text>
       </Box>

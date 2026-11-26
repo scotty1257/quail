@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { Message } from 'ollama';
+import type { Message, Tool } from 'ollama';
 import { keepAlive, numCtx, type Config, type Mode } from '../config';
 import { chatStream, complete, listModels, makeRoomFor, type Stats } from '../llm/client';
 import { remoteModel } from '../llm/providers';
@@ -13,6 +13,9 @@ import { apiIndex, missingMemberHints } from '../apidocs';
 import { formatDiagnostics, lspFor } from '../lsp';
 import { resolvePath } from '../tools/fs';
 import { decide, loadSettings, runCheck, runHooks, saveRule, suggestRule, type Rules, type Settings } from '../settings';
+import { backendFor } from '../llm/client';
+import { fromMetrics, record, SessionPerf, setTelemetry, type StepType, type TelemetryRecord } from '../telemetry';
+import { estimateTokens, shortHash } from '../tokens';
 
 export interface ApprovalRequest {
   tool: ToolDef;
@@ -101,6 +104,17 @@ export class Session {
   worktree?: { path: string; branch: string };
   /** Per-turn scratch space for prompt builders (e.g. relevant memories). */
   turn: Record<string, unknown> = {};
+  /** Cache reuse, prefill and decode totals for this session (/perf, status line). */
+  perf = new SessionPerf();
+  /** User turns run in this session. */
+  turns = 0;
+  /** What the next request is for (see StepType). */
+  nextStep: StepType = 'user';
+  /** The previous request, to find where a new one stops extending it. */
+  private lastRequest?: { system: string; tools: string; messages: string[]; model: string };
+  /** History was rewritten on purpose (compaction, rewind): the next request may legitimately diverge. */
+  private historyRewritten = false;
+  private templateHashes = new Map<string, string | undefined>();
   private lastReminder = '';
   private lastReminderAt = 0;
   /** Auto-detected check commands the user allowed (true) or declined (false) this session. */
@@ -129,6 +143,7 @@ export class Session {
     this.settings = loadSettings(o.config, o.cwd, o.rules);
     this.grounding = o.mode === 'code' ? 'off' : o.config.grounding;
     this.escalateAfter = o.config.escalateAfter;
+    setTelemetry(o.config.telemetry !== false);
     const first = this.messages[0];
     if (first?.role === 'system' && first.content.startsWith('[summary]')) {
       this.summary = first.content.slice(9).trim();
@@ -171,6 +186,9 @@ export class Session {
   clear() {
     this.lastReminder = '';
     this.messages = [];
+    this.historyRewritten = true;
+    this.perf = new SessionPerf();
+    this.turns = 0;
     this.summary = '';
     this.lastPromptTokens = 0;
     this.id = randomUUID();
@@ -208,9 +226,65 @@ export class Session {
     if (!summary) return false;
     this.summary = summary;
     this.messages = this.messages.slice(cut);
+    this.historyRewritten = true;
     this.lastReminder = '';
     this.lastPromptTokens = 0;
     return true;
+  }
+
+  /** Drop history after `count` messages (rewind). The next request legitimately diverges from the last one. */
+  truncate(count: number) {
+    this.messages = this.messages.slice(0, count);
+    this.historyRewritten = true;
+  }
+
+  /** One telemetry record per request: cache reuse, timings, parse failures, and where the prefix broke (if it did). */
+  private recordRequest(msgs: Message[], tools: Tool[], stats: Stats, assistant: Message, byName: Map<string, ToolDef>, step: number) {
+    const system = JSON.stringify(msgs[0]);
+    const toolsJson = JSON.stringify(tools);
+    const ser = msgs.slice(1).map((m) => JSON.stringify(m));
+    let prefixBreak: TelemetryRecord['prefixBreak'];
+    const prev = this.lastRequest;
+    if (prev && !this.historyRewritten && prev.model === this.model) {
+      if (prev.tools !== toolsJson) prefixBreak = 'tools';
+      else if (prev.system !== system) prefixBreak = 'system';
+      else
+        for (let i = 0; i < prev.messages.length; i++)
+          if (ser[i] !== prev.messages[i]) {
+            prefixBreak = i + 1; // index in the request, counting the system message
+            break;
+          }
+    }
+    this.lastRequest = { system, tools: toolsJson, messages: ser, model: this.model };
+    this.historyRewritten = false;
+    let parseFailures = 0;
+    for (const c of assistant.tool_calls ?? []) {
+      const t = byName.get(c.function.name);
+      if (!t || !parseArgs(t, c.function.arguments).ok) parseFailures++;
+    }
+    const { backend } = backendFor(this.config.host, this.model);
+    if (!this.templateHashes.has(this.model) && backend.templateHash) {
+      const model = this.model;
+      this.templateHashes.set(model, undefined);
+      void backend.templateHash(backendFor(this.config.host, model).id).then((h) => this.templateHashes.set(model, h));
+    }
+    const r = fromMetrics(stats.metrics, {
+      session: this.id,
+      turn: this.turns,
+      step,
+      stepType: this.ephemeral && this.nextStep !== 'report' ? 'subagent' : this.nextStep,
+      model: this.model,
+      mode: this.mode,
+      templateHash: this.templateHashes.get(this.model),
+      requestHash: shortHash(system + toolsJson + ser.join('\n')),
+      ownPromptTokens: estimateTokens(system + toolsJson + ser.join('')),
+      think: this.think,
+      parseFailures,
+      recoveredCalls: stats.recoveredCalls,
+      ...(prefixBreak !== undefined ? { prefixBreak } : {}),
+    });
+    this.perf.add(r);
+    record(r);
   }
 
   private needsApproval(t: ToolDef, args: Record<string, unknown>, risk: Risk): { ask: boolean; reason?: string; deny?: string } {
@@ -318,6 +392,8 @@ export class Session {
     let strikes = 0;
     let escalated = false;
     this.turn = {};
+    this.turns++;
+    this.nextStep = 'user';
 
     let extra: string | undefined;
     if (this.beforeTurn) {
@@ -347,7 +423,9 @@ export class Session {
     this.messages.push(userMsg);
 
     /** A turn that keeps failing on a small model gets handed to the heavy one. */
+    let stepFailed = false;
     const strike = async function* (this: Session, reason: string): AsyncGenerator<AgentEvent> {
+      stepFailed = true;
       strikes++;
       if (escalated || !this.escalateAfter || strikes < this.escalateAfter) return;
       const heavy = this.config.models.heavy;
@@ -399,6 +477,7 @@ export class Session {
         })) {
           if (ev.type === 'done') {
             assistant = ev.message;
+            this.recordRequest(requestMessages, ollamaTools, ev.stats, ev.message, byName, step);
             // evalTokens includes thinking, which is not replayed: count only what stays in the context.
             const { thinking } = ev.message;
             const thinkTokens = thinking ? Math.round(thinking.length / 4) : 0;
@@ -422,7 +501,10 @@ export class Session {
             strikes = Math.max(strikes, this.escalateAfter - 1);
             const before = this.model;
             for await (const ev of strike('gave an empty reply')) yield ev;
-            if (this.model !== before) continue;
+            if (this.model !== before) {
+              this.nextStep = 'retry';
+              continue;
+            }
           }
           if (this.ephemeral || opts.signal.aborted) return;
           // Small models often write the plan as text instead of calling exit_plan: offer it for approval anyway.
@@ -436,6 +518,7 @@ export class Session {
                   ? `[plan feedback] Change the plan: ${r.feedback}`
                   : `[plan approved${this.auto ? ', auto mode on' : ''}] Implement the plan now, step by step, marking progress with the plan tool. Verify the result when done.`,
             });
+            this.nextStep = 'user';
             continue;
           }
           // Automatic check: a turn that changed files must pass `verify` before it can finish.
@@ -469,6 +552,7 @@ export class Session {
                 role: 'user',
                 content: `[automatic check] \`${verify}\` failed (exit ${r.code}). Fix the problems, then finish:\n\`\`\`\n${condenseOutput(r.output, 6000)}\n\`\`\`${hints ? `\n\n<api_reference>\n${hints}\n</api_reference>` : ''}`,
               });
+              this.nextStep = 'check';
               continue;
             }
           }
@@ -479,12 +563,15 @@ export class Session {
               stopBlocks++;
               yield { type: 'notice', text: `Stop hook: ${h.block.split('\n')[0]}` };
               this.messages.push({ role: 'user', content: `[Stop hook] Before finishing: ${h.block}` });
+              this.nextStep = 'user';
               continue;
             }
           }
           return;
         }
 
+        stepFailed = false;
+        const ranTask = calls.some((c) => c.function.name === 'task');
         for (const call of calls) {
           const name = call.function.name;
           const id = randomUUID();
@@ -517,6 +604,7 @@ export class Session {
           }
 
           const refuse = (output: string, summary: string) => {
+            stepFailed = true;
             pushResult(output);
             return { type: 'tool_end' as const, id, name, label, ms: 0, result: { output, isError: true, summary } };
           };
@@ -573,6 +661,7 @@ export class Session {
             }
             if (answer === 'no' || typeof answer === 'object') {
               const fb = typeof answer === 'object' ? ` The user said: ${answer.feedback}` : '';
+              stepFailed = true;
               pushResult(`The user declined this ${name} call.${fb} Do not retry it unchanged.`);
               yield { type: 'tool_end', id, name, label, ms: 0, result: { output: 'declined', isError: true, summary: 'declined' } };
               if (answer === 'no') return; // hand control back to the user
@@ -651,6 +740,7 @@ export class Session {
           if (opts.signal.aborted) return;
           if (result.isError) yield* strike(name === 'run_command' ? 'commands kept failing' : `${name} kept failing`);
         }
+        this.nextStep = stepFailed ? 'tool_error' : ranTask ? 'resume' : 'tool';
       }
       yield { type: 'notice', text: `Reached the step limit (${this.config.maxSteps}). Say "continue" to keep going.` };
     } finally {
