@@ -5,6 +5,20 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 ## [Unreleased]
 
 ### Added
+- Mouse-wheel scrolling in fullscreen (`ui.mouse`; hold Option/Shift to select text). Ink drops mouse reports, so they are taken out of stdin first.
+- Live progress: the spinner shows elapsed time, tokens so far and tools run, and stays up while writing; a running tool shows its elapsed time and latest output line (`run_command`, `!cmd`, subagents).
+- The stats line shows the whole turn's time; the terminal title shows working/idle, and the bell rings after a long turn (`ui.notify`, `ui.notifyAfter`).
+- `ctrl+r` searches input history, which is now kept across sessions (`history.jsonl`).
+- `esc esc` clears the input when idle (`↑` brings it back); `ctrl+l` redraws.
+- `/retry` runs your last message again after undoing that turn (files restored from its checkpoint).
+- `/diff` (this session), `/diff turn` and `/diff git`: coloured changes with a per-file summary.
+- `/context`: where the context goes, by kind, with the largest items.
+- `quail doctor` / `/doctor`: Node, config, profile, data directory, Ollama, models, providers, MCP servers, git, sandbox, web search and terminal, with fixes.
+- Config validation: unknown keys (with suggestions), wrong types (the default applies), enums, ranges, hooks.
+- `ctrl+v` pastes an image from the clipboard (macOS).
+- `/say` reads answers aloud with macOS `say` (`[voice]`).
+- MCP client: stdio servers from `[mcp.servers]`, their tools as `<server>_<tool>` in the long tail, `/mcp`.
+- `quail eval --suggest`: a model per mode from eval history.
 - Backend adapter layer (`src/llm/backend.ts`): one `Backend` interface with capability flags (`cachedTokenCount`, `tokenize`, `renderPrompt`, `thinkingBudget`, `thinkingLevels`, `templateKwargs`, `hostPromptCache`, `unifiedKv`) and per-request `RequestMetrics` (prompt, cached and evaluated tokens, prefill/decode time, load time and reloads, reasoning and draft tokens, time to first token).
 - `OllamaBackend` reads `prompt_eval_cached_count` (Ollama 0.40+) for exact cache reuse, and falls back to a timing-based estimate calibrated per model on older builds.
 - `LlamaServerBackend` for llama.cpp's server (`kind = "llama-server"` on a provider): exact `timings.cache_n`, `/tokenize`, `/apply-template`, `/props`, `chat_template_kwargs`, and `reasoning_content` replay.
@@ -47,3 +61,8 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - Background calls (memory extraction, grounding, shell suggestions, compaction) sent their own num_ctx (4096/8192/16384). When they used the same model as the conversation — the default with one local model — Ollama reloaded the model at the new size and threw away the conversation's KV cache. Every request now sends one consistent num_ctx per model.
 - `keep_alive = "-1"` (keep loaded forever) is sent as a number, which Ollama accepts.
 - `quail serve`: the local HTTP API is rebuilt on `node:http` (it imported Express, which was never a dependency, and did not type-check). Turns stream as server-sent events; tool calls that need approval are declined unless the session was created with `auto: true`.
+
+### Fixed
+- A config parse error no longer prints API keys from the offending line, and explains shell-style lines (`KEY=value`); `quail doctor` still runs on a broken config.
+- Resumed chat sessions no longer show the per-turn `<context>` block in the transcript.
+- The `!cmd` spinner timed from the previous turn instead of the command.
