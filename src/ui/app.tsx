@@ -12,7 +12,7 @@ import { killJob, listJobs, runningJobs } from '../tools/shell';
 import { runShell, trustProject } from '../settings';
 import { complete, withDirs } from './complete';
 import { expandCommand, loadCommands, type CustomCommand } from '../commands';
-import { perfReport } from '../perf';
+import { contextReport, perfReport } from '../perf';
 import { CONFIG_PATH, COMMANDS_DIR, ensureConfigFile, PERSONA_PATH } from '../config';
 import { listModels, makeRoomFor, modelCapabilities } from '../llm/client';
 import { listProviders, remoteModel } from '../llm/providers';
@@ -78,6 +78,7 @@ const BUILTIN: [string, string][] = [
   ['/clear', 'start a fresh conversation'],
   ['/compact', 'summarize the conversation to free context'],
   ['/perf', 'cache reuse, prefill and decode for this session'],
+  ['/context', 'where the context goes: prompt, tools, messages, results'],
   ['/resume', 'resume an earlier session'],
   ['/sessions', 'search past sessions: /sessions <words>'],
   ['/copy', 'copy the last answer (/copy code: last code block)'],
@@ -707,6 +708,14 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
         break;
       case '/perf':
         md(perfReport(s));
+        break;
+      case '/context':
+        md(
+          contextReport(
+            { system: s.frozenPrefix.system, tools: s.frozenPrefix.tools, messages: s.messages, model: s.model, budget: s.contextBudget, lastPromptTokens: s.lastPromptTokens },
+            stripContext,
+          ),
+        );
         break;
       case '/compact':
         setBusy(true);

@@ -2,6 +2,7 @@ import type { TelemetryRecord } from './telemetry';
 import type { Session } from './agent/session';
 import { renderPinned } from './agent/compaction';
 import { calibration } from './llm/calibration';
+import { estimateTokens } from './tokens';
 
 const secs = (ms: number) => (ms >= 10_000 ? `${(ms / 1000).toFixed(0)}s` : `${(ms / 1000).toFixed(1)}s`);
 const pct = (x: number) => `${Math.round(x * 100)}%`;
@@ -100,4 +101,78 @@ export function statsReport(stats: ModelStats[], days: number, color: { head: (s
       ].join('\n'),
     )
     .join('\n\n');
+}
+
+export interface ContextInput {
+  system: string;
+  tools: unknown[];
+  messages: { role: string; content: string; tool_calls?: unknown[]; tool_name?: string; images?: unknown[] }[];
+  model: string;
+  budget: number;
+  /** What the server reported for the last request (0 = no request yet). */
+  lastPromptTokens: number;
+}
+
+const kTok = (n: number) => (n >= 10_000 ? `${Math.round(n / 1000)}k` : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n));
+const bar = (share: number, width = 16) => {
+  const full = Math.round(Math.max(0, Math.min(1, share)) * width);
+  return '█'.repeat(full) + '░'.repeat(width - full);
+};
+
+/** Where the context goes (/context): fixed prefix, then the conversation by kind, then the biggest items. */
+export function contextReport(c: ContextInput, strip: (content: string) => string): string {
+  const est = (text: string) => (text ? estimateTokens(text, { model: c.model, headroom: 0 }) : 0);
+  const parts = { system: est(c.system), tools: est(JSON.stringify(c.tools)), typed: 0, added: 0, summary: 0, replies: 0, calls: 0, results: 0 };
+  let images = 0;
+  const big: { what: string; tokens: number }[] = [];
+  c.messages.forEach((m, i) => {
+    images += m.images?.length ?? 0;
+    if (m.role === 'user') {
+      const typed = strip(m.content);
+      const all = est(m.content);
+      const t = Math.min(all, est(typed));
+      const summary = /^<conversation_summary>/.test(m.content) ? est(m.content.match(/^<conversation_summary>[\s\S]*?<\/conversation_summary>/)?.[0] ?? '') : 0;
+      parts.typed += t;
+      parts.summary += summary;
+      parts.added += Math.max(0, all - t - summary);
+      big.push({ what: `#${i} your message${all - t > 50 ? ' + context' : ''}`, tokens: all });
+    } else if (m.role === 'assistant') {
+      const r = est(m.content);
+      const k = m.tool_calls?.length ? est(JSON.stringify(m.tool_calls)) : 0;
+      parts.replies += r;
+      parts.calls += k;
+      big.push({ what: `#${i} reply`, tokens: r + k });
+    } else if (m.role === 'tool') {
+      const t = est(m.content);
+      parts.results += t;
+      const first = m.content.split('\n')[0].slice(0, 50);
+      big.push({ what: `#${i} ${m.tool_name ?? 'tool'} result${first ? ` — ${first}` : ''}`, tokens: t });
+    }
+  });
+  const total = Object.values(parts).reduce((a, b) => a + b, 0);
+  const rows: [string, number][] = [
+    ['System prompt', parts.system],
+    ['Tool schemas', parts.tools],
+    ['Earlier conversation (summary)', parts.summary],
+    ['Your messages', parts.typed],
+    ['Added context (time, git, memory…)', parts.added],
+    ['Replies', parts.replies],
+    ['Tool calls', parts.calls],
+    ['Tool results', parts.results],
+  ];
+  const used = c.lastPromptTokens || total;
+  const lines = [
+    `**Context** — about ${kTok(used)} of ${kTok(c.budget)} usable tokens (${Math.round((used / c.budget) * 100)}%)${c.lastPromptTokens ? '' : ' · estimated, no request yet'}`,
+    '',
+    `\`${bar(used / c.budget, 30)}\``,
+    '',
+    '| | tokens | share |',
+    '|---|--:|---|',
+    ...rows.filter(([, n]) => n > 0).map(([k, n]) => `| ${k} | ${kTok(n)} | \`${bar(total ? n / total : 0)}\` ${total ? Math.round((n / total) * 100) : 0}% |`),
+  ];
+  if (images) lines.push('', `_Plus ${images} image${images === 1 ? '' : 's'} (not counted above)._`);
+  const top = big.filter((b) => b.tokens >= 200).sort((a, b) => b.tokens - a.tokens).slice(0, 5);
+  if (top.length) lines.push('', '**Largest items**', '', ...top.map((b) => `- ${kTok(b.tokens)} · ${b.what.replace(/\|/g, '\\|')}`));
+  lines.push('', '_`/compact` summarizes older turns to free space._');
+  return lines.join('\n');
 }
