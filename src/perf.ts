@@ -83,17 +83,18 @@ export function statsByModel(records: TelemetryRecord[]): ModelStats[] {
     .sort((a, b) => b.requests - a.requests);
 }
 
-export function statsReport(stats: ModelStats[], days: number): string {
-  if (!stats.length) return `_No telemetry in the last ${days} day${days === 1 ? '' : 's'}. It is recorded as you use quail (telemetry = true)._`;
-  const rows = stats.map(
-    (s) =>
-      `| ${s.model} | ${s.requests} (${s.sessions} sessions) | **${pct(s.reuse)}** · tool steps ${pct(s.toolReuse)} | ${secs(s.prefillMs)} / ${secs(s.wallMs)} | ${s.decodeTps.toFixed(0)} tok/s · ${pct(s.reasoningShare)} reasoning | ${s.reloads} / ${s.prefixBreaks} / ${s.watchdogTrips} | ${(s.parseFailureRate * 100).toFixed(1)}% · ${s.recoveredCalls} recovered |`,
-  );
-  return [
-    `**Last ${days} day${days === 1 ? '' : 's'} of requests**`,
-    '',
-    '| model | requests | from cache | prefill / model time | decode | reloads / prefix breaks / watchdog | tool-call parse failures |',
-    '|---|---|---|---|---|---|---|',
-    ...rows,
-  ].join('\n');
+/** Plain-text report, one compact block per model (quail stats). `color` styles the parts. */
+export function statsReport(stats: ModelStats[], days: number, color: { head: (s: string) => string; dim: (s: string) => string; reuse: (r: number) => (s: string) => string } = { head: (x) => x, dim: (x) => x, reuse: () => (x) => x }): string {
+  if (!stats.length) return `No telemetry in the last ${days} day${days === 1 ? '' : 's'}. It is recorded as you use quail (telemetry = true).`;
+  const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
+  return stats
+    .map((s) =>
+      [
+        `${color.head(s.model)} ${color.dim(`· ${s.backend} · ${plural(s.requests, 'request')} in ${plural(s.sessions, 'session')}`)}`,
+        `  ${color.dim('cache ')}  ${color.reuse(s.reuse)(`${pct(s.reuse)} of prompt tokens`)} ${color.dim(`(after tool calls ${pct(s.toolReuse)})`)}`,
+        `  ${color.dim('time  ')}  prefill ${secs(s.prefillMs)} of ${secs(s.wallMs)} model time · decode ${s.decodeTps.toFixed(0)} tok/s, ${pct(s.reasoningShare)} reasoning`,
+        `  ${color.dim('health')}  ${plural(s.reloads, 'reload')} · ${plural(s.prefixBreaks, 'prefix break')} · ${plural(s.watchdogTrips, 'watchdog trip')} · ${(s.parseFailureRate * 100).toFixed(1)}% tool-call parse failures${s.recoveredCalls ? `, ${s.recoveredCalls} recovered from text` : ''}`,
+      ].join('\n'),
+    )
+    .join('\n\n');
 }

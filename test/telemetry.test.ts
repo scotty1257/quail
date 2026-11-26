@@ -141,6 +141,6 @@ describe('statsByModel', () => {
     expect(m).toMatchObject({ model: 'm', requests: 2, sessions: 1, watchdogTrips: 1, parseFailureRate: 0.5 });
     expect(m.toolReuse).toBeCloseTo(1000 / 1100);
     expect(n.reloads).toBe(1);
-    expect(statsReport([m, n], 7)).toMatch(/\| m \| 2 \(1 sessions\)/);
+    expect(statsReport([m, n], 7)).toMatch(/^m · ollama · 2 requests in 1 session\n  cache   48% of prompt tokens \(after tool calls 91%\)/);
   });
 });

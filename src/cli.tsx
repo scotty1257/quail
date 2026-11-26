@@ -191,8 +191,13 @@ async function main() {
       const { readTelemetry } = await import('./telemetry');
       const { statsByModel, statsReport } = await import('./perf');
       const days = Number(values.days ?? 7) || 7;
-      const md = statsReport(statsByModel(readTelemetry({ days })), days);
-      console.log('\n' + renderMarkdown(md, Math.min(process.stdout.columns || 100, 160)));
+      const hex = (h: string) => chalk.hex(h);
+      const text = statsReport(statsByModel(readTelemetry({ days })), days, {
+        head: (x) => hex(theme.accent).bold(x),
+        dim: (x) => hex(theme.faint)(x),
+        reuse: (r) => (x) => hex(r >= 0.8 ? theme.ok : r >= 0.5 ? theme.warn : theme.err)(x),
+      });
+      console.log(`\n${hex(theme.cream).bold(`  Last ${days} day${days === 1 ? '' : 's'}`)}\n\n${text.replace(/^/gm, '  ')}\n`);
       return;
     }
     case 'profile': {
