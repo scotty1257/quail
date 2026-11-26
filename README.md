@@ -35,12 +35,16 @@ Requires Node 22.13+ and a running Ollama.
 | `quail code --plan` | Start in plan mode: investigate read-only, then approve a plan |
 | `quail trust` | Trust this project's `.quail/settings.toml` (hooks, checks, allow rules) |
 | `quail eval` | Benchmark your models on quail's own tasks |
+| `quail bench …` | Measure cache reuse, prefill and task success (see [Fast on local hardware](#fast-on-local-hardware)) |
+| `quail profile …` | Pin a model's build, template and server settings; refuse to run when they drift |
+| `quail stats` | Cache reuse, prefill, reloads and tool-call failures per model, from local telemetry |
+| `quail serve [port]` | Local HTTP API over the agent (server-sent events) |
 | `quail -c` / `quail code -c` | Continue the last session in this directory |
 | `quail models` | List models and which role each one plays |
 | `quail memory [list\|add\|rm]` | Manage what quail remembers |
 | `quail config` | Create the config file and print its path |
 
-**In the app:** `/help`, `/model`, `/heavy`, `/think`, `/auto`, `/plan`, `/agents`, `/jobs`, `/permissions`, `/trust`, `/web`, `/rewind`, `/undo`, `/clear`, `/compact`, `/resume`, `/sessions <search>`, `/copy [code]`, `/export`, `/memory`, `/todos`, `/config`, plus your own commands.
+**In the app:** `/help`, `/model`, `/heavy`, `/think`, `/auto`, `/plan`, `/agents`, `/jobs`, `/permissions`, `/trust`, `/web`, `/rewind`, `/undo`, `/clear`, `/compact`, `/perf`, `/resume`, `/sessions <search>`, `/copy [code]`, `/export`, `/memory`, `/todos`, `/config`, plus your own commands.
 
 **In the input box:**
 - `@path` attaches a file, or a folder's listing, to your message. Tab completes paths using fuzzy matching.
@@ -204,6 +208,12 @@ Review this diff for bugs and risky changes. Focus: $ARGUMENTS
 
 `/review error handling` runs it. `$ARGUMENTS` is replaced with what you type after the command, and each `` !`cmd` `` is replaced with the command's output.
 
+### Local API: `quail serve`
+
+`quail serve [port]` starts an HTTP API on 127.0.0.1 (default port 4317): `POST /sessions` with `{mode, cwd, model,
+auto}`, then `POST /sessions/:id/messages` with `{input}` streams the turn as server-sent events. Tool calls that would
+need approval are declined unless the session was created with `auto: true`.
+
 ### Choosing models: `quail eval`
 
 `quail eval` runs 11 tasks that are checked automatically:
@@ -294,9 +304,66 @@ Feedback from the compiler and tests improves a small model more than anything e
 - **The repo map** is built with tree-sitter (the Aider approach). It holds every definition with its signature, and files that the rest of the code uses most come first, within a fixed budget. Languages: TS/JS, Python, Go, Rust, C#, Java, C/C++, Ruby, PHP and Bash.
 - **Exact API reference (`api_docs`)**: point `[apiDocs] paths` at .NET XML doc files (the SolidWorks interop `*.xml` files next to the DLLs, for example), `.json`/`.jsonl` dumps or markdown notes. You can also drop them in `.quail/apidocs/`. Docs for API names in your message are added to it automatically. When the compiler says a type has no such member, the closest real members are added to the error. Fine-tune a model for style; look up the facts.
 
-### Cache-friendly prompts
+### Fast on local hardware
 
-The system prompt and tool list are built once per session and never change afterwards. They contain no clock, memories, todos or git status; those ride along with each message instead. Reminders are written into the history once, rather than re-attached each turn. Each request therefore extends the previous one byte for byte, so Ollama, llama.cpp and vLLM can reuse the cached prefix instead of re-reading it. For llama.cpp's server, set `body = { cache_prompt = true }` on its `[providers.<name>]` entry.
+In an agent loop every tool step resends the whole conversation, so on a local GPU most of the wall-clock time goes
+to re-reading the prompt (prefill), not to writing the answer. quail is built so the server can reuse its KV cache:
+
+- **One request assembler.** The system prompt and tool list are frozen at the session's first request; history is
+  append-only and serialized canonically (tool-call arguments keep the order the model wrote them in, because the chat
+  template renders them that way). Clock, git status, plan and job notices ride on the newest message. Each request
+  extends the previous one byte for byte — including across plan mode, compaction summaries and subagents.
+- **Same `num_ctx` everywhere.** On Ollama a different `num_ctx` reloads the model and empties its cache; every call
+  for a model (including memory, grounding and compaction) sends the same value, or none with a pinned profile.
+- **Compaction that keeps the cache.** It triggers at 78% of the *usable* context and compacts to ~35%, at most once
+  per few requests. The summary is a continuation of the conversation on the same model (a cache hit), and comes back
+  as pinned facts — task, constraints, decisions, files, progress — kept verbatim.
+- **Subagents share the parent's prefix,** so their first request is mostly cached; results come back structured.
+- **Thinking where it helps.** The router thinks after your message and after failures, not when carrying on after a
+  successful read. A watchdog (time limit, decode cap, loop detector) cancels runaway requests and retries once
+  without thinking.
+- **Bounded tool output.** Each tool result has a token cap; the rest is saved to a scratch file the model can read.
+
+The status line shows how much of the session came from the cache (⚡ 96%), each turn's stats line shows its cached
+share and prefill time, and `/perf` breaks it down. Everything is also logged locally, one JSON line per request
+(`~/.local/share/quail/telemetry/`, `telemetry = false` to turn off); `quail stats` summarizes it per model.
+
+#### Measure: `quail bench`
+
+```sh
+quail bench run -m ornith-1.5:9b          # forced replay of recorded sessions + 10 live coding tasks
+quail bench verify                        # every request must extend the previous one (rendered on llama-server)
+quail bench context                       # how deep the model still finds facts → the compaction budget
+quail bench resume                        # what a subagent costs the parent (slot eviction)
+quail bench compare bench/baseline.json ~/.local/share/quail/bench/results/<new>.json
+```
+
+Forced replay sends recorded sessions verbatim with one generated token per request, so cache and prefill numbers
+compare exactly across settings and servers. Live mode runs real tasks at temperature 0 and checks them. Changes are
+judged by wall-clock time per task with no drop in success. Measurements and the decisions taken from them are in
+[docs/performance.md](docs/performance.md).
+
+#### Pin it: `quail profile`
+
+```sh
+quail profile pin ornith-1.5:9b --ctx 131072     # a pinned tag + profile: digest, template, num_ctx, KV, slots
+quail profile use ornith-1-5-9b-128k
+quail profile check                              # compare with the running server (loads the model)
+```
+
+With an active profile quail never sends `num_ctx` (it lives in the pinned Modelfile) and refuses to start when the
+server has drifted — a different context size, template or model build silently throws the cache away. `quail
+profile llama` profiles a running llama.cpp server, and `quail profile serve` launches one from a profile.
+
+#### llama.cpp's server
+
+```toml
+[providers.llama]
+kind = "llama-server"            # exact cache counters, /tokenize, /apply-template, template kwargs
+baseUrl = "http://127.0.0.1:8080/v1"
+[models]
+code = "llama/ornith"
+```
 
 ### Edits, not rewrites
 
