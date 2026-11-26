@@ -42,6 +42,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - Edit a shell command before approving it (`e` in the approval dialog); the model is told what actually ran.
 - A light palette, picked automatically on light terminal backgrounds (`ui.background`).
 - Connect OpenRouter from quail: `quail setup openrouter` or `/connect openrouter` takes a key (masked), checks it with OpenRouter and saves it privately (`credentials.json`, mode 600). `/model` then lists OpenRouter's whole catalog with context and price, tool-capable models first, filterable; `quail models openrouter <words>` lists it in the shell; `quail doctor` checks the key and credit.
+- `/model save` makes the current model the default for this mode, editing only that line of `config.toml` (comments kept).
 - Backend adapter layer (`src/llm/backend.ts`): one `Backend` interface with capability flags (`cachedTokenCount`, `tokenize`, `renderPrompt`, `thinkingBudget`, `thinkingLevels`, `templateKwargs`, `hostPromptCache`, `unifiedKv`) and per-request `RequestMetrics` (prompt, cached and evaluated tokens, prefill/decode time, load time and reloads, reasoning and draft tokens, time to first token).
 - `OllamaBackend` reads `prompt_eval_cached_count` (Ollama 0.40+) for exact cache reuse, and falls back to a timing-based estimate calibrated per model on older builds.
 - `LlamaServerBackend` for llama.cpp's server (`kind = "llama-server"` on a provider): exact `timings.cache_n`, `/tokenize`, `/apply-template`, `/props`, `chat_template_kwargs`, and `reasoning_content` replay.

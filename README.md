@@ -314,7 +314,8 @@ The key is checked with OpenRouter before it's saved, to `~/.config/quail/creden
 **Pick a model:** once connected, `/model` lists OpenRouter's whole catalog next to your local models, with context
 size and price per million tokens. Type to filter (`claude sonnet`, `qwen coder`, `free`). Models that can call tools
 come first; the rest are marked *chat only (no tools)* and can't edit files or run commands in code mode. From the
-shell, `quail models openrouter <words>` prints the same list.
+shell, `quail models openrouter <words>` prints the same list. `/model save` makes the model you're using the
+default for the current mode (it edits just that line of `config.toml`).
 
 ```sh
 quail setup openrouter                       # paste your key

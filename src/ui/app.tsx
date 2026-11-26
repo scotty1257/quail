@@ -48,6 +48,7 @@ import { TextInput } from './input';
 import { renderDiff } from './diffview';
 import { appendHistory, loadHistory } from './history';
 import { credentialsPath, saveKey } from '../credentials';
+import { saveModelChoice } from '../configedit';
 import { wheel, withoutMouse } from './mouse';
 import { selectRows } from './viewport';
 import { renderMarkdown, splitStable } from './markdown';
@@ -69,7 +70,7 @@ type Picker = { title: string; items: SelectItem<string>[]; onSelect: (v: string
 
 const BUILTIN: [string, string][] = [
   ['/help', 'show commands and shortcuts'],
-  ['/model', 'switch model (no argument: pick from a list, hosted ones included)'],
+  ['/model', 'switch model (no argument: pick from a list, hosted ones included); /model save makes it the default'],
   ['/connect', 'connect a hosted provider: /connect openrouter (paste your API key)'],
   ['/heavy', 'toggle the heavy model for hard problems'],
   ['/think', 'toggle thinking'],
@@ -752,6 +753,17 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
         break;
       }
       case '/model':
+        if (arg === 'save') {
+          // Make the current model this mode's default, editing only that line of config.toml.
+          try {
+            saveModelChoice(CONFIG_PATH, s.mode, s.model);
+            s.config.models[s.mode] = s.model;
+            notice(`Saved: ${s.mode} mode now starts with ${s.model} (${tildify(CONFIG_PATH)}, [models] ${s.mode})`, 'ok');
+          } catch (e) {
+            notice(`Couldn't save to ${tildify(CONFIG_PATH)}: ${(e as Error).message}`, 'error');
+          }
+          break;
+        }
         if (arg) {
           s.model = arg;
           const r = remoteModel(arg);
@@ -800,7 +812,7 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
               onSelect: (v) => {
                 if (v.startsWith('__connect:')) return setConnect({ provider: v.slice('__connect:'.length) });
                 s.model = v;
-                notice(`Model → ${v}${isRemote(v) ? ' (hosted: your messages go to the provider)' : ''}`, 'ok');
+                notice(`Model → ${v}${isRemote(v) ? ' (hosted: your messages go to the provider)' : ''} · /model save keeps it for ${s.mode} mode`, 'ok');
               },
             });
           } catch (e) {
