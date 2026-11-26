@@ -144,3 +144,17 @@ describe('statsByModel', () => {
     expect(statsReport([m, n], 7)).toMatch(/^m · ollama · 2 requests in 1 session\n  cache   48% of prompt tokens \(after tool calls 91%\)/);
   });
 });
+
+describe('full re-read detection', () => {
+  it('flags a request that re-read a prompt that had only grown', async () => {
+    const s = await session();
+    fake.script = [{ content: 'one' }, { content: 'two' }];
+    await go(s, `first ${'context '.repeat(1000)}`);
+    // Simulate an evicted slot: the server forgets everything.
+    (fake as unknown as { lastPrompt: string }).lastPrompt = '';
+    await go(s, 'second');
+    expect(records[1].prefixBreak).toBeUndefined();
+    expect(records[1].fullReprocess).toBe(true);
+    expect(s.perf.fullReprocesses).toBe(1);
+  });
+});

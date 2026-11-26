@@ -123,7 +123,7 @@ export class Session {
   /** What the next request is for (see StepType). */
   nextStep: StepType = 'user';
   /** The previous request, to find where a new one stops extending it. */
-  private lastRequest?: { system: string; tools: string; messages: string[]; model: string };
+  private lastRequest?: { system: string; tools: string; messages: string[]; model: string; promptTokens: number };
   /** History was rewritten on purpose (compaction, rewind): the next request may legitimately diverge. */
   private historyRewritten = false;
   /** Prompt tokens of the previous request (to tell whether a think toggle broke the cache). */
@@ -418,7 +418,8 @@ export class Session {
             break;
           }
     }
-    this.lastRequest = { system, tools: toolsJson, messages: ser, model: this.model };
+    const fullReprocess = !!prev && !this.historyRewritten && prev.model === this.model && prefixBreak === undefined && !stats.metrics.reloaded && prev.promptTokens > 1024 && stats.metrics.cachedTokens < prev.promptTokens * 0.5;
+    this.lastRequest = { system, tools: toolsJson, messages: ser, model: this.model, promptTokens: stats.metrics.promptTokens };
     this.historyRewritten = false;
     let parseFailures = 0;
     for (const c of assistant.tool_calls ?? []) {
@@ -447,6 +448,7 @@ export class Session {
       parseFailures,
       recoveredCalls: stats.recoveredCalls,
       ...(prefixBreak !== undefined ? { prefixBreak } : {}),
+      ...(fullReprocess ? { fullReprocess } : {}),
     });
     this.perf.add(r);
     record(r);

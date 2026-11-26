@@ -22,6 +22,7 @@ export function perfReport(s: Session): string {
   rows.push(['Context', `${pct(s.contextUsage)} of ${s.contextBudget.toLocaleString()} usable tokens${measured ? ' (measured effective context)' : ` (num_ctx ${s.numCtx.toLocaleString()} — run quail bench context to measure)`}`]);
   if (p.reloads) rows.push(['Model reloads', `${p.reloads} — each one starts with a cold cache`]);
   if (p.prefixBreaks) rows.push(['Prefix breaks', `${p.prefixBreaks} — a request that didn't extend the previous one`]);
+  if (p.fullReprocesses) rows.push(['Full re-reads', `${p.fullReprocesses} — the server re-processed a prompt that had only grown (slot eviction, expired keep-alive, or no checkpoint)`]);
   if (p.watchdogTrips) rows.push(['Watchdog', `${p.watchdogTrips} request${p.watchdogTrips === 1 ? '' : 's'} cut off`]);
   if (p.parseFailures || p.recoveredCalls) rows.push(['Tool-call parsing', `${p.parseFailures} failed · ${p.recoveredCalls} recovered from text`]);
   const pinned = renderPinned(s.pinned);
@@ -44,6 +45,7 @@ export interface ModelStats {
   reasoningShare: number;
   reloads: number;
   prefixBreaks: number;
+  fullReprocesses: number;
   watchdogTrips: number;
   /** Tool calls that failed to parse, per reply with tool calls (approximately: per request). */
   parseFailureRate: number;
@@ -75,6 +77,7 @@ export function statsByModel(records: TelemetryRecord[]): ModelStats[] {
         reasoningShare: decodeTokens ? sum((r) => r.reasoningTokens) / decodeTokens : 0,
         reloads: rs.filter((r) => r.reloaded).length,
         prefixBreaks: rs.filter((r) => r.prefixBreak !== undefined).length,
+        fullReprocesses: rs.filter((r) => r.fullReprocess).length,
         watchdogTrips: rs.filter((r) => r.watchdog).length,
         parseFailureRate: rs.length ? sum((r) => r.parseFailures) / rs.length : 0,
         recoveredCalls: sum((r) => r.recoveredCalls),
@@ -93,7 +96,7 @@ export function statsReport(stats: ModelStats[], days: number, color: { head: (s
         `${color.head(s.model)} ${color.dim(`· ${s.backend} · ${plural(s.requests, 'request')} in ${plural(s.sessions, 'session')}`)}`,
         `  ${color.dim('cache ')}  ${color.reuse(s.reuse)(`${pct(s.reuse)} of prompt tokens`)} ${color.dim(`(after tool calls ${pct(s.toolReuse)})`)}`,
         `  ${color.dim('time  ')}  prefill ${secs(s.prefillMs)} of ${secs(s.wallMs)} model time · decode ${s.decodeTps.toFixed(0)} tok/s, ${pct(s.reasoningShare)} reasoning`,
-        `  ${color.dim('health')}  ${plural(s.reloads, 'reload')} · ${plural(s.prefixBreaks, 'prefix break')} · ${plural(s.watchdogTrips, 'watchdog trip')} · ${(s.parseFailureRate * 100).toFixed(1)}% tool-call parse failures${s.recoveredCalls ? `, ${s.recoveredCalls} recovered from text` : ''}`,
+        `  ${color.dim('health')}  ${plural(s.reloads, 'reload')} · ${plural(s.prefixBreaks, 'prefix break')} · ${plural(s.fullReprocesses, 'full re-read')} · ${plural(s.watchdogTrips, 'watchdog trip')} · ${(s.parseFailureRate * 100).toFixed(1)}% tool-call parse failures${s.recoveredCalls ? `, ${s.recoveredCalls} recovered from text` : ''}`,
       ].join('\n'),
     )
     .join('\n\n');

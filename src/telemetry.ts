@@ -68,6 +68,12 @@ export interface TelemetryRecord {
   recoveredCalls: number;
   /** Where this request stopped extending the previous one: 'tools', 'system', or the first changed message index. */
   prefixBreak?: 'tools' | 'system' | number;
+  /**
+   * The server re-read most of a prompt that only grew since the last request (less than half of the previous
+   * prompt came from cache, with no deliberate rewrite): slot eviction, an expired keep-alive, or a hybrid model
+   * without a checkpoint near the divergence. The cache-side twin of llama-server's "forcing full prompt re-processing".
+   */
+  fullReprocess?: boolean;
 }
 
 export function telemetryDir(): string {
@@ -140,6 +146,7 @@ export class SessionPerf {
   wallMs = 0;
   reloads = 0;
   prefixBreaks = 0;
+  fullReprocesses = 0;
   watchdogTrips = 0;
   parseFailures = 0;
   recoveredCalls = 0;
@@ -160,6 +167,7 @@ export class SessionPerf {
     this.wallMs += r.wallMs;
     if (r.reloaded) this.reloads++;
     if (r.prefixBreak !== undefined) this.prefixBreaks++;
+    if (r.fullReprocess) this.fullReprocesses++;
     if (r.watchdog) this.watchdogTrips++;
     this.parseFailures += r.parseFailures;
     this.recoveredCalls += r.recoveredCalls;
