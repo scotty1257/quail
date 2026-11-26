@@ -14,3 +14,17 @@ describe('takeMouse', () => {
     expect(takeMouse('ab\x1b[<65;2;2Mc\x1b[A')).toEqual({ rest: 'abc\x1b[A', delta: -3 });
   });
 });
+
+import { mouseFilter } from '../src/ui/mouse';
+
+describe('mouseFilter', () => {
+  it('finishes a report split across reads', () => {
+    const f = mouseFilter();
+    expect(f('ab\x1b[<64;1')).toEqual({ rest: 'ab', delta: 0, holding: true });
+    expect(f('0;')).toEqual({ rest: '', delta: 0, holding: true }); // still incomplete: keep holding
+    expect(f('5Mcd')).toEqual({ rest: 'cd', delta: 3, holding: false });
+  });
+  it('never holds a lone esc', () => {
+    expect(mouseFilter()('\x1b')).toEqual({ rest: '\x1b', delta: 0, holding: false });
+  });
+});

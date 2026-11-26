@@ -153,7 +153,7 @@ test/core.test.ts
 
 **v0.4 — fourth batch (hardening):**
 - [x] Messages quail adds as the user (plan approval, automatic checks, stop hooks) are no longer taken for yours by `/retry`, resumed transcripts, titles or `/context`.
-- [ ] Mouse reports split across two reads are reassembled instead of leaking into the input.
+- [x] Mouse reports split across two reads are reassembled instead of leaking into the input.
 - [ ] Input history skips huge entries (big pastes) instead of filling `history.jsonl`.
 - [ ] The terminal title names the project (`quail · repo`), so several quail tabs can be told apart.
 - [ ] Review every change in this round for leaks and edge cases; fix what turns up.

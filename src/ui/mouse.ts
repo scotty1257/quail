@@ -26,6 +26,23 @@ export function takeMouse(text: string): { rest: string; delta: number } {
   return { rest, delta };
 }
 
+/**
+ * takeMouse across reads: a report cut off at the end of one chunk ("ESC[<64;1") is held back and finished with
+ * the next. Only an unambiguous mouse prefix (ESC [ <) is held, so a lone ESC (the esc key) is never delayed.
+ */
+export function mouseFilter() {
+  let held = '';
+  return (chunk: string): { rest: string; delta: number; holding: boolean } => {
+    const text = held + chunk;
+    held = '';
+    // eslint-disable-next-line no-control-regex
+    const cut = /\x1b\[<[\d;]*$/.exec(text);
+    const body = cut ? text.slice(0, cut.index) : text;
+    if (cut) held = cut[0];
+    return { ...takeMouse(body), holding: !!held };
+  };
+}
+
 let installed = false;
 
 /** Wrap stdin.read so mouse reports become `wheel` events. Call once, before Ink renders. */
@@ -33,10 +50,13 @@ export function captureMouse(stdin: NodeJS.ReadStream) {
   if (installed) return;
   installed = true;
   const read = stdin.read.bind(stdin);
+  const filter = mouseFilter();
+  let holding = false;
   stdin.read = ((size?: number) => {
     const chunk = read(size) as Buffer | string | null;
-    if (chunk === null || !chunk.includes('\x1b[<')) return chunk;
-    const { rest, delta } = takeMouse(chunk.toString());
+    if (chunk === null || (!holding && !chunk.includes('\x1b[<'))) return chunk;
+    const { rest, delta, holding: still } = filter(chunk.toString());
+    holding = still;
     if (delta) wheel.emit('scroll', delta);
     return typeof chunk === 'string' ? rest : Buffer.from(rest);
   }) as typeof stdin.read;
