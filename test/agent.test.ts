@@ -165,12 +165,11 @@ describe('plan mode', () => {
     expect(s.auto).toBe(true);
     expect(s.plan.map((p) => p.text)).toEqual(['Create a.txt', 'Check it']);
     expect(readFileSync(join(s.cwd, 'a.txt'), 'utf8')).toBe('a');
-    // Plan mode hides write tools from the model.
+    // Plan mode refuses writes but never changes the tool list: it is part of the cached prefix.
     const names = (i: number) => fake.requests[i].tools!.map((t) => t.function.name);
     expect(names(0)).toContain('exit_plan');
-    expect(names(0)).not.toContain('write_file');
-    expect(names(3)).toContain('write_file');
-    expect(names(3)).not.toContain('exit_plan');
+    expect(names(0)).toContain('write_file');
+    expect(names(3)).toEqual(names(0));
     expect(fake.requests[0].messages.at(-1)!.content).toMatch(/PLAN MODE/);
     expect(fake.requests[3].messages.map((m) => m.content).join('\n')).toMatch(/\[>\] 1\. Create a\.txt/);
   });

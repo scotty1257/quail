@@ -16,6 +16,9 @@ import { decide, loadSettings, runCheck, runHooks, saveRule, suggestRule, type R
 import { backendFor } from '../llm/client';
 import { fromMetrics, record, SessionPerf, setTelemetry, type StepType, type TelemetryRecord } from '../telemetry';
 import { estimateTokens, shortHash } from '../tokens';
+import { buildRequest, canonicalMessage, freezeTools, normalizeText, type FrozenPrefix } from './request';
+import { reasoningReplay } from '../config';
+import { todayString } from '../tools/personal';
 
 export interface ApprovalRequest {
   tool: ToolDef;
@@ -144,11 +147,34 @@ export class Session {
     this.grounding = o.mode === 'code' ? 'off' : o.config.grounding;
     this.escalateAfter = o.config.escalateAfter;
     setTelemetry(o.config.telemetry !== false);
+    // Sessions saved before summaries moved into history kept them as a leading system message.
     const first = this.messages[0];
     if (first?.role === 'system' && first.content.startsWith('[summary]')) {
       this.summary = first.content.slice(9).trim();
       this.messages.shift();
+      const u = this.messages.findIndex((m) => m.role === 'user');
+      if (u >= 0) this.messages[u] = { ...this.messages[u], content: withSummary(this.summary, this.messages[u].content) };
     }
+  }
+
+  /**
+   * The system prompt and tool schemas, frozen at the session's first request so every later request starts with
+   * the same bytes. Plan mode and permissions restrict tools by refusing calls, never by changing this list.
+   */
+  private prefix?: FrozenPrefix;
+  private prefixDate = '';
+
+  get frozenPrefix(): FrozenPrefix {
+    if (!this.prefix) {
+      this.prefix = { system: this.buildSystem(this), tools: freezeTools(this.tools.map(toOllamaTool)) };
+      this.prefixDate = todayString();
+    }
+    return this.prefix;
+  }
+
+  /** Rebuild the frozen prefix at the next request (new conversation, or tools changed before it started). */
+  resetPrefix() {
+    this.prefix = undefined;
   }
 
   get numCtx() {
@@ -160,9 +186,7 @@ export class Session {
   }
 
   system(): Message {
-    let s = this.buildSystem(this);
-    if (this.summary) s += `\n\n## Earlier in this conversation (summary)\n${this.summary}`;
-    return { role: 'system', content: s };
+    return { role: 'system', content: this.frozenPrefix.system };
   }
 
   reloadSettings() {
@@ -175,9 +199,8 @@ export class Session {
       const firstUser = this.messages.find((m) => m.role === 'user')?.content ?? '';
       this.title = firstUser.replace(/\s+/g, ' ').slice(0, 70) || null;
     }
-    const persisted = this.summary ? [{ role: 'system', content: `[summary] ${this.summary}` }, ...this.messages] : this.messages;
     try {
-      saveSession({ id: this.id, mode: this.mode, model: this.model, title: this.title, cwd: this.cwd }, persisted);
+      saveSession({ id: this.id, mode: this.mode, model: this.model, title: this.title, cwd: this.cwd }, this.messages);
     } catch {
       // Persistence is best-effort; never break the conversation over it.
     }
@@ -191,6 +214,7 @@ export class Session {
     this.turns = 0;
     this.summary = '';
     this.lastPromptTokens = 0;
+    this.prefix = undefined;
     this.id = randomUUID();
     this.title = null;
   }
@@ -225,7 +249,10 @@ export class Session {
     });
     if (!summary) return false;
     this.summary = summary;
-    this.messages = this.messages.slice(cut);
+    // The summary goes into history, not the system prompt: the frozen prefix stays cached.
+    const kept = this.messages.slice(cut);
+    kept[0] = { ...kept[0], content: withSummary(summary, kept[0].content.replace(SUMMARY_RE, '')) };
+    this.messages = kept;
     this.historyRewritten = true;
     this.lastReminder = '';
     this.lastPromptTokens = 0;
@@ -306,7 +333,10 @@ export class Session {
       plan: this.plan,
       setPlan: (p) => (this.plan = p),
       // Reminders may be appended to a stored tool result, hence startsWith.
-      inContext: (tool, output) => this.messages.some((m) => m.role === 'tool' && m.tool_name === tool && m.content.startsWith(output)),
+      inContext: (tool, output) => {
+        const text = normalizeText(output);
+        return this.messages.some((m) => m.role === 'tool' && m.tool_name === tool && m.content.startsWith(text));
+      },
     };
   }
 
@@ -327,6 +357,8 @@ export class Session {
     else if (this.plan.length && this.plan.some((p) => p.status !== 'done'))
       parts.push(`Your plan (update it with the plan tool as you go):\n${renderPlan(this.plan)}`);
     if (this.mode === 'code' || this.ephemeral) parts.push(...takeJobNotices());
+    // The date in the frozen system prompt went stale (a session running past midnight).
+    if (this.prefix && this.prefixDate && todayString() !== this.prefixDate) parts.push(`Today is now ${todayString()}.`);
     return parts.length ? `<reminder>\n${parts.join('\n\n')}\n</reminder>` : '';
   }
 
@@ -450,9 +482,8 @@ export class Session {
 
         let assistant: Message | undefined;
         partial = '';
-        const visible = this.visibleTools();
-        const visibleNames = new Set(visible.map((t) => t.name));
-        const ollamaTools = visible.map(toOllamaTool);
+        // Plan mode narrows what may run, not what the model is shown: the tool list is part of the cached prefix.
+        const visibleNames = new Set(this.visibleTools().map((t) => t.name));
         // Reminders are written into the history (once, when they change) rather than patched onto a copy of the
         // last message: every earlier byte of the request then stays identical turn to turn, so llama.cpp / vLLM /
         // Ollama can reuse their cached prefix instead of re-reading the whole conversation.
@@ -464,27 +495,28 @@ export class Session {
           this.lastReminderAt = this.messages.length;
         }
         this.lastReminder = note;
-        const requestMessages = [this.system(), ...this.messages];
+        const reasoning = reasoningReplay(this.config, this.model);
+        const req = buildRequest({ prefix: this.frozenPrefix, history: this.messages, reasoning });
         for await (const ev of chatStream(this.config.host, {
           model: this.model,
-          messages: requestMessages,
-          tools: ollamaTools.length ? ollamaTools : undefined,
+          messages: req.messages,
+          tools: req.tools,
           think: this.think,
           numCtx: this.numCtx,
           keepAlive: keepAlive(this.config, this.model),
           temperature: this.config.temperature[this.mode],
+          replayThinking: reasoning === 'preserve',
           signal: opts.signal,
         })) {
           if (ev.type === 'done') {
             assistant = ev.message;
-            this.recordRequest(requestMessages, ollamaTools, ev.stats, ev.message, byName, step);
-            // evalTokens includes thinking, which is not replayed: count only what stays in the context.
+            this.recordRequest(req.messages, req.tools ?? [], ev.stats, ev.message, byName, step);
+            // evalTokens includes thinking; it stays in the context only when reasoning is replayed.
             const { thinking } = ev.message;
-            const thinkTokens = thinking ? Math.round(thinking.length / 4) : 0;
+            const thinkTokens = thinking && reasoning === 'drop' ? ev.stats.metrics.reasoningTokens || Math.round(thinking.length / 4) : 0;
             this.lastPromptTokens = ev.stats.promptTokens + Math.max(0, ev.stats.evalTokens - thinkTokens);
-            // Thinking is shown live but not replayed into the context.
-            const { thinking: _t, ...stored } = ev.message;
-            this.messages.push(stored);
+            // Stored byte-exact, reasoning included; buildRequest decides what is sent back.
+            this.messages.push(canonicalMessage(ev.message, 'preserve'));
             yield { type: 'assistant', message: ev.message, stats: ev.stats };
           } else {
             if (ev.type === 'text') partial += ev.text;
@@ -576,7 +608,7 @@ export class Session {
           const name = call.function.name;
           const id = randomUUID();
           const tool = byName.get(name);
-          const pushResult = (content: string) => this.messages.push({ role: 'tool', content, tool_name: name });
+          const pushResult = (content: string) => this.messages.push({ role: 'tool', content: normalizeText(content), tool_name: name });
 
           if (!tool) {
             pushResult(`Unknown tool "${name}". Available: ${[...byName.keys()].join(', ')}.`);
@@ -834,4 +866,10 @@ export class Session {
       if (m.role === 'user') return;
     }
   }
+}
+
+const SUMMARY_RE = /^<conversation_summary>[\s\S]*?<\/conversation_summary>\n\n/;
+/** A summary of earlier turns, carried at the start of the first kept user message. */
+function withSummary(summary: string, content: string): string {
+  return `<conversation_summary>\n${summary}\n</conversation_summary>\n\n${content}`;
 }

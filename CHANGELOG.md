@@ -16,6 +16,12 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - A backend contract test suite that every adapter passes (streaming, tool calls, thinking, cancellation, error mapping, metrics).
 
 ### Changed
+- Requests are assembled by one pure function, `buildRequest` (`src/agent/request.ts`), from a prefix frozen at the session's first request (system prompt + tool schemas) and an append-only, canonically serialized history. Every request now extends the previous one byte for byte, so the server's KV cache is reused instead of re-reading the conversation.
+- Plan mode no longer swaps the tool list (which forced a full re-read of the conversation on every switch); it refuses writes and commands instead.
+- Compaction summaries live at the start of the history instead of in the system prompt, so the system prompt stays cached across compactions (older saved sessions are converted on load).
+- Tool results are normalized before they enter history (LF line endings, no terminal escapes or control characters).
+- Assistant messages are stored with their reasoning; `reasoning.replay` decides whether it is sent back. Tool-call arguments are kept as objects in the order the model wrote them — the chat template renders them in that order, so sorting them would break the cached prefix.
+- A session that runs past midnight gets the new date as a reminder instead of a changed system prompt.
 - Cancelling now also stops an Ollama request that is still waiting for the model to load.
 
 ### Fixed

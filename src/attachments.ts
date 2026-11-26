@@ -99,6 +99,8 @@ export function stripContext(content: string): string {
     } catch {}
   }
   return content
+    .replace(/^<conversation_summary>[\s\S]*?<\/conversation_summary>\n\n/, '')
+    .replace(/\n\n<reminder>[\s\S]*<\/reminder>$/, '')
     .replace(/^<web_results[\s\S]*?<\/web_results>\n[^\n]*\n\n/, '')
     .replace(/^<git_status>[\s\S]*?<\/git_status>\n\n/, '')
     .replace(/^<hook_context>[\s\S]*?<\/hook_context>\n\n/, '')
