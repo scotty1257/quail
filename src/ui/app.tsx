@@ -90,7 +90,7 @@ const BUILTIN: [string, string][] = [
   ['/resume', 'resume an earlier session'],
   ['/sessions', 'search past sessions: /sessions <words>'],
   ['/rename', 'name this session: /rename <title>'],
-  ['/copy', 'copy the last answer (/copy code: last code block)'],
+  ['/copy', 'copy the last answer (/copy code · /copy <n> · /copy list)'],
   ['/export', 'save this conversation as Markdown'],
   ['/memory', 'list what quail remembers (/memory forget <id>)'],
   ['/todos', 'show open todos'],
@@ -149,6 +149,11 @@ function mentionPaths(cwd: string): string[] {
   };
   walk(cwd, '', 2);
   return out;
+}
+
+/** Fenced code blocks in a Markdown answer, in order. */
+export function codeBlocks(md: string): { lang: string; code: string }[] {
+  return [...md.matchAll(/```([^\n`]*)\n([\s\S]*?)```/g)].map((m) => ({ lang: m[1].trim(), code: m[2].replace(/\n$/, '') }));
 }
 
 function copyToClipboard(text: string): boolean {
@@ -922,12 +927,21 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
         const last = [...s.messages].reverse().find((m) => m.role === 'assistant' && m.content.trim());
         if (!last) return notice('Nothing to copy yet', 'info');
         let text = last.content;
-        if (arg === 'code') {
-          const blocks = [...last.content.matchAll(/```[^\n]*\n([\s\S]*?)```/g)];
-          if (!blocks.length) return notice('The last answer has no code block', 'info');
-          text = blocks[blocks.length - 1][1].replace(/\n$/, '');
+        let what = 'answer';
+        const blocks = codeBlocks(last.content);
+        if (arg === 'list') {
+          if (!blocks.length) return notice('The last answer has no code blocks', 'info');
+          md(['**Code blocks in the last answer** — `/copy <n>` copies one', '', ...blocks.map((b, i) => `${i + 1}. \`${b.lang || 'text'}\` · ${b.code.split('\n').length} line${b.code.split('\n').length === 1 ? '' : 's'} — \`${b.code.split('\n')[0].slice(0, 60).replace(/`/g, "'")}\``)].join('\n'));
+          break;
         }
-        notice(copyToClipboard(text) ? `Copied ${arg === 'code' ? 'code block' : 'answer'} (${text.length.toLocaleString()} chars)` : 'Clipboard unavailable', 'ok');
+        if (arg === 'code' || /^\d+$/.test(arg)) {
+          if (!blocks.length) return notice('The last answer has no code block', 'info');
+          const n = arg === 'code' ? blocks.length : Number(arg);
+          if (n < 1 || n > blocks.length) return notice(`The last answer has ${blocks.length} code block${blocks.length === 1 ? '' : 's'} — /copy list shows them`, 'info');
+          text = blocks[n - 1].code;
+          what = `code block ${n} of ${blocks.length}`;
+        }
+        notice(copyToClipboard(text) ? `Copied ${what} (${text.length.toLocaleString()} chars)` : 'Clipboard unavailable', 'ok');
         break;
       }
       case '/export': {

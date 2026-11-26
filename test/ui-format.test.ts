@@ -50,3 +50,13 @@ describe('paste chips', () => {
     expect(expandPastes('look: [pasted #1 · 2 lines] and [pasted #2 · 1 line] [pasted #9 · 3 lines]', pastes)).toBe('look: line a\nline b and x [pasted #9 · 3 lines]');
   });
 });
+
+describe('codeBlocks', () => {
+  it('finds fenced blocks with their language', async () => {
+    const { codeBlocks } = await import('../src/ui/app');
+    expect(codeBlocks('a\n```ts\nconst x = 1;\n```\nb\n```\nplain\n```')).toEqual([
+      { lang: 'ts', code: 'const x = 1;' },
+      { lang: '', code: 'plain' },
+    ]);
+  });
+});
