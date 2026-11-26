@@ -415,7 +415,7 @@ export const CONFIG_TEMPLATE = `# quail configuration — every key is optional;
 # [providers.openrouter]           # https://openrouter.ai/keys
 # baseUrl = "https://openrouter.ai/api/v1"
 # apiKeyEnv = "OPENROUTER_API_KEY"
-# models = ["nousresearch/hermes-4-405b", "nousresearch/hermes-4-70b"]   # shown in /model
+# models = ["nousresearch/hermes-4-405b"]   # shown in /model
 # [providers.nous]                 # Nous Portal — https://portal.nousresearch.com
 # baseUrl = "https://inference-api.nousresearch.com/v1"
 # apiKeyEnv = "NOUS_API_KEY"

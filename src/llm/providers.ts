@@ -26,7 +26,7 @@ export const DEFAULT_PROVIDERS: Record<string, Provider> = {
   openrouter: {
     baseUrl: 'https://openrouter.ai/api/v1',
     apiKeyEnv: 'OPENROUTER_API_KEY',
-    models: ['nousresearch/hermes-4-405b', 'nousresearch/hermes-4-70b'],
+    models: ['nousresearch/hermes-4-405b'],
     headers: { 'X-Title': 'quail' },
   },
   nous: {
