@@ -291,7 +291,12 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
     const project = basename(session.cwd).replace(/[\x00-\x1f\x7f]/g, '');
     stdout.write(`\x1b]0;${busy ? '◐ ' : ''}quail · ${project}${busy ? ' — working' : ''}\x07`);
   }, [busy, titled, stdout, session.cwd]);
-  useEffect(() => () => void (titled && stdout.write('\x1b]0;\x07')), [titled, stdout]);
+  // Save the terminal's own title first and put it back on exit (xterm title stack; ignored where unsupported).
+  useEffect(() => {
+    if (!titled) return;
+    stdout.write('\x1b[22;0t');
+    return () => void stdout.write('\x1b[23;0t');
+  }, [titled, stdout]);
   /** After a long turn, ring the bell (terminals badge the tab or bounce the dock). */
   const finished = (wallSeconds: number, answer: string) => {
     if (!titled || wallSeconds < session.config.ui.notifyAfter) return;
@@ -863,7 +868,9 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
         setTimeout(() => {
           replay(s);
           notice(`Retrying${changed.length ? ` — restored ${changed.length} file${changed.length === 1 ? '' : 's'} first` : ''}`, 'info');
-          void runTurn(text, { images: images?.length ? images : undefined });
+          // Through the normal path, so @file mentions are attached again; pasted images ride along as they were.
+          if (images?.length) void runTurn(text, { images });
+          else void submitMessage(text);
         }, 0);
         break;
       }
@@ -1124,7 +1131,7 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
     });
     // Inline mode reprints the transcript; fullscreen was redrawn by Ink.
     if (!fullscreen) {
-      stdout.write('\x1b[2J\x1b[3J\x1b[H');
+      stdout.write('\x1b[2J\x1b[H'); // clear the screen, not the scrollback
       setStaticKey((k) => k + 1);
     }
   }
@@ -1157,7 +1164,7 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
         // Redraw: fullscreen repaints its frame; inline wipes the screen and reprints the transcript.
         if (fullscreen) writeAbove('\x1b[2J\x1b[H');
         else {
-          stdout.write('\x1b[2J\x1b[3J\x1b[H');
+          stdout.write('\x1b[2J\x1b[H'); // like a shell's ctrl+l: the screen, not the scrollback
           setStaticKey((k) => k + 1);
         }
         return;
