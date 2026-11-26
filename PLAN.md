@@ -123,7 +123,7 @@ test/core.test.ts
 - [x] `quail doctor` / `/doctor`: Ollama reachable, models pulled, config valid, git, sandbox, terminal.
 - [x] Config validation: unknown keys and wrong types are reported at startup with their path.
 - [x] Paste an image from the clipboard (`ctrl+v`, macOS).
-- [ ] `/say`: read replies aloud with `say` (voice output).
+- [x] `/say`: read replies aloud with `say` (voice output).
 - [ ] MCP client: stdio servers from `[mcp.servers]`, their tools as long-tail tools, `/mcp` to list them.
 - [ ] Model routing from `quail eval` history: `quail eval --suggest` recommends a model per mode.
 

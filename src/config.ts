@@ -62,6 +62,8 @@ export interface Config {
    * notify: show working/idle in the terminal title, and ring the bell when a turn of notifyAfter seconds or more ends.
    */
   ui: { fullscreen: boolean; mouse: boolean; notify: boolean; notifyAfter: number };
+  /** Read answers aloud with macOS `say` (toggle with /say). voice: a `say -v` name (empty = system voice); rate: words per minute (0 = default). */
+  voice: { speak: boolean; name: string; rate: number };
   /** Saved permission rules like "run_command(npm test*)" or "edit_file(src/**)". deny > ask > allow. */
   permissions: { allow: string[]; deny: string[]; ask: string[] };
   /** Shell hooks on agent events (see README). */
@@ -151,6 +153,7 @@ export const DEFAULTS: Config = {
   web: { provider: 'auto', searxngUrl: '' },
   theme: { accent: '#b794f6', accent2: '#e879f9' },
   ui: { fullscreen: true, mouse: true, notify: true, notifyAfter: 20 },
+  voice: { speak: false, name: '', rate: 0 },
   permissions: { allow: [], deny: [], ask: [] },
   hooks: [],
   checks: { afterEdit: '', verify: '', maxRounds: 3, auto: 'build', lspDiagnostics: true },
@@ -299,6 +302,11 @@ export const CONFIG_TEMPLATE = `# quail configuration — every key is optional;
 # mouse = true        # fullscreen: the wheel scrolls the transcript (hold Option/Shift to select text)
 # notify = true       # working/idle in the terminal title; bell when a long turn ends
 # notifyAfter = 20    # seconds a turn must take before the bell rings
+
+[voice]                        # macOS: read answers aloud (/say toggles it)
+# speak = false
+# name = ""            # a voice from: say -v '?'  (empty = the system voice)
+# rate = 0             # words per minute; 0 = default
 
 [permissions]                  # deny > ask > allow; also per project in .quail/settings.toml
 # allow = ["run_command(npm test*)", "edit_file(src/**)"]

@@ -14,6 +14,7 @@ import { complete, withDirs } from './complete';
 import { expandCommand, loadCommands, type CustomCommand } from '../commands';
 import { contextReport, perfReport } from '../perf';
 import { doctorMarkdown, runDoctor } from '../doctor';
+import { speak, speakable, stopSpeaking } from '../voice';
 import { CONFIG_PATH, COMMANDS_DIR, ensureConfigFile, PERSONA_PATH } from '../config';
 import { listModels, makeRoomFor, modelCapabilities } from '../llm/client';
 import { listProviders, remoteModel } from '../llm/providers';
@@ -72,6 +73,7 @@ const BUILTIN: [string, string][] = [
   ['/permissions', 'show permission rules, hooks and checks'],
   ['/trust', "trust this project's .quail/settings.toml (hooks, checks, allow rules)"],
   ['/web', 'web grounding: off → auto → always'],
+  ['/say', 'read answers aloud (macOS say): /say, /say stop'],
   ['/retry', 'run your last message again (undoing that turn first)'],
   ['/rewind', 'restore files + conversation to an earlier turn'],
   ['/undo', 'revert the last file change'],
@@ -365,6 +367,7 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
     if (opts.think !== undefined) s.think = opts.think;
 
     let text$ = '';
+    let spoken = ''; // this turn's last answer, for /say
     let thinking$ = '';
     let thinkStart = 0;
     let thoughtCommitted = false;
@@ -416,6 +419,7 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
             commitText(false);
             break;
           case 'assistant':
+            if (ev.message.content.trim()) spoken = ev.message.content;
             commitThought();
             commitText(true);
             tokens += ev.stats.evalTokens;
@@ -476,6 +480,7 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
             break;
         }
       }
+      if (s.config.voice.speak && spoken) speak(speakable(spoken), { voice: s.config.voice.name, rate: s.config.voice.rate });
       const wall = (Date.now() - turnStarted) / 1000;
       if (tokens) push({ kind: 'stats', model, tokens, tps, seconds: modelSeconds, cached: promptTok ? cachedTok / promptTok : undefined, prefill: prefillMs / 1000, wall });
       finished(wall);
@@ -573,6 +578,17 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
         console.clear();
         setItems([{ id: nextId++, kind: 'banner' }]);
         break;
+      case '/say': {
+        if (arg === 'stop') {
+          stopSpeaking();
+          break;
+        }
+        if (process.platform !== 'darwin') return notice('/say uses macOS `say`, which is not available here', 'warn');
+        s.config.voice.speak = !s.config.voice.speak;
+        if (!s.config.voice.speak) stopSpeaking();
+        notice(s.config.voice.speak ? `Reading answers aloud${s.config.voice.name ? ` (${s.config.voice.name})` : ''} — /say stop silences one, /say turns it off` : 'Stopped reading answers aloud', 'ok');
+        break;
+      }
       case '/think':
         s.think = !s.think;
         notice(`Thinking ${s.think ? 'on' : 'off'}`, 'ok');
@@ -1050,6 +1066,7 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
         if (key.shift && key.downArrow) return scrollBy(-3);
         if (key.return && scroll > 0) setScroll(0);
       }
+      if (key.escape && !busy) stopSpeaking();
       if (key.escape && busy && !approval && !picker) {
         abortRef.current?.abort();
         return;
