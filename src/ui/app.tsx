@@ -220,12 +220,19 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
   const contentRef = useRef<DOMElement>(null);
   const dims = useRef({ view: 0, content: 0, window: WINDOW_STEP });
   const itemsLen = useRef(0);
+  // shift+PgUp: once everything is mounted and measured, scroll to the very top.
+  const [toTop, setToTop] = useState(false);
   useEffect(() => {
     if (!fullscreen || !viewportRef.current || !contentRef.current) return;
     const view = measureElement(viewportRef.current).height;
     const content = measureElement(contentRef.current).height;
     const prev = dims.current;
     dims.current = { view, content, window: windowSize };
+    if (toTop && windowSize >= itemsLen.current) {
+      setToTop(false);
+      setScroll(Math.max(0, content - view));
+      return;
+    }
     // Scrolled up while new output arrives: hold the view still instead of drifting with it.
     // (Mounting older items adds rows at the top, which does not move the view.)
     if (scroll > 0 && content > prev.content && windowSize === prev.window) setScroll((x) => x + content - prev.content);
@@ -1092,6 +1099,12 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
       }
       if (fullscreen && !picker && !approval) {
         const page = Math.max(1, dims.current.view - 2);
+        // Top: mount the whole transcript, then scroll past the end (the layout effect clamps it).
+        if ((key.pageUp && key.shift) || (key.home && key.ctrl)) {
+          setWindowSize(Math.max(itemsLen.current, WINDOW_STEP));
+          return setToTop(true);
+        }
+        if ((key.pageDown && key.shift) || (key.end && key.ctrl)) return setScroll(0);
         if (key.pageUp) return scrollBy(page);
         if (key.pageDown) return scrollBy(-page);
         if (key.shift && key.upArrow) return scrollBy(3);
@@ -1322,7 +1335,7 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
               <Text wrap="truncate-end">
                 <Text color={theme.accent}>{'↓ '}</Text>
                 <Text color={theme.muted}>{scroll} more line{scroll === 1 ? '' : 's'} below</Text>
-                <Text color={theme.faint}> · wheel / PgDn to scroll · enter jumps back</Text>
+                <Text color={theme.faint}> · wheel / PgDn to scroll · shift+PgDn or enter: bottom</Text>
               </Text>
             </Box>
           ) : null}

@@ -133,7 +133,7 @@ test/core.test.ts
 - [x] Large pastes collapse to a `[pasted N lines]` chip in the input; the full text is sent.
 - [x] `ctrl+o` shows the last tool's full output in the transcript.
 - [x] `/rename <title>`, and `quail sessions` (list, rm, prune old ones).
-- [ ] Fullscreen: `shift+PgUp`/`shift+PgDn` jump to the top/bottom of the transcript.
+- [x] Fullscreen: `shift+PgUp`/`shift+PgDn` jump to the top/bottom of the transcript.
 - [ ] Memory fit: `/model` and `quail doctor` flag models too big for this machine's RAM.
 - [ ] MCP over HTTP (`url =`, streamable HTTP transport).
 - [ ] "Reading the prompt" while a large uncached prompt is prefilled, with its size.
