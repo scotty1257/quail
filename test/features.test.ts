@@ -86,3 +86,11 @@ describe('sandbox profile', () => {
     expect(p).toMatch(/\(subpath "\/private\/tmp\/project"\)|\(subpath "\/tmp\/project"\)/);
   });
 });
+
+describe('stripContext leading blocks', () => {
+  it('removes the chat <context> block and blocks in any order', () => {
+    expect(stripContext('<context>\nCurrent time: now\n- memory\n</context>\n\nname a fruit')).toBe('name a fruit');
+    expect(stripContext('<context>\nt\n</context>\n\n<web_results query="q">\nr\n</web_results>\nUse these sources.\n\nwhat is x')).toBe('what is x');
+    expect(stripContext('<git_status>\nM a\n</git_status>\n\n<api_reference>\ndocs\n</api_reference>\n\nfix it')).toBe('fix it');
+  });
+});

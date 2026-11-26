@@ -117,7 +117,7 @@ test/core.test.ts
 - [x] Turn total time in the stats line, and a bell + terminal title when a long turn finishes (`ui.notify`).
 - [x] `ctrl+r` reverse search through input history (kept across sessions in `history.jsonl`).
 - [x] `esc esc` clears the input when idle; `ctrl+l` redraws the screen.
-- [ ] `/retry`: drop the last exchange and run the same message again.
+- [x] `/retry`: drop the last exchange and run the same message again.
 - [ ] `/diff`: show what changed in the working tree (or since the session started), coloured.
 - [ ] `/context`: where the context goes — system prompt, tool schemas, history, pinned facts.
 - [ ] `quail doctor` / `/doctor`: Ollama reachable, models pulled, config valid, git, sandbox, terminal.

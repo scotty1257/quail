@@ -70,6 +70,7 @@ const BUILTIN: [string, string][] = [
   ['/permissions', 'show permission rules, hooks and checks'],
   ['/trust', "trust this project's .quail/settings.toml (hooks, checks, allow rules)"],
   ['/web', 'web grounding: off → auto → always'],
+  ['/retry', 'run your last message again (undoing that turn first)'],
   ['/rewind', 'restore files + conversation to an earlier turn'],
   ['/undo', 'revert the last file change'],
   ['/clear', 'start a fresh conversation'],
@@ -532,7 +533,7 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
     }
 
     // These change the conversation or files under the agent's feet: only between turns.
-    if (busy && ['/rewind', '/undo', '/clear', '/resume', '/sessions', '/compact', '/model', '/heavy', '/export'].includes(cmd)) {
+    if (busy && ['/retry', '/rewind', '/undo', '/clear', '/resume', '/sessions', '/compact', '/model', '/heavy', '/export'].includes(cmd)) {
       notice(`${cmd} has to wait until quail is done — press esc to interrupt first`, 'warn');
       return;
     }
@@ -719,6 +720,34 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
       case '/undo': {
         const p = await undoLast();
         notice(p ? `Reverted last change to ${tildify(p)}` : 'Nothing to undo', p ? 'ok' : 'info');
+        break;
+      }
+      case '/retry': {
+        // The last message you typed (not a !shell run), and the turn it started.
+        const at = s.messages.findLastIndex((m) => m.role === 'user' && !m.content.startsWith('<user_shell'));
+        if (at < 0) return notice('Nothing to retry yet', 'info');
+        const last = s.messages[at];
+        const text = stripContext(last.content);
+        const images = (last as { images?: string[] }).images;
+        const cp = s.checkpoints?.list.findLast((c) => c.messageCount === at);
+        let changed: string[] = [];
+        if (cp) {
+          try {
+            changed = await s.checkpoints!.restore(cp);
+          } catch (e) {
+            return notice(`Retry failed: couldn't restore files — ${(e as Error).message}`, 'error');
+          }
+        }
+        s.truncate(at);
+        s.lastPromptTokens = 0;
+        s.save();
+        console.clear();
+        setItems([{ id: nextId++, kind: 'banner' }]);
+        setTimeout(() => {
+          replay(s);
+          notice(`Retrying${changed.length ? ` — restored ${changed.length} file${changed.length === 1 ? '' : 's'} first` : ''}`, 'info');
+          void runTurn(text, { images: images?.length ? images : undefined });
+        }, 0);
         break;
       }
       case '/rewind': {
