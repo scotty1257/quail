@@ -230,9 +230,11 @@ export function parseConfigText(text: string): { raw: Record<string, unknown>; s
   const lines = text.split('\n').map((line, i) => {
     const m = /^\s*(?:export\s+)?([A-Z][A-Z0-9_]*)=/.exec(line);
     if (!m) return line;
+    // A key a built-in provider already reads from the environment: exporting it is all that's needed.
+    const provider = Object.entries(DEFAULT_PROVIDERS).find(([, p]) => p.apiKeyEnv === m[1])?.[0];
     skipped.push({
       path: `line ${i + 1}`,
-      message: `\`${m[1]}=…\` is shell syntax, not TOML — skipped. Put \`export ${m[1]}=…\` in your shell profile (e.g. ~/.zshrc) and remove the line.`,
+      message: `\`${m[1]}=…\` is shell syntax, not TOML — skipped. Put \`export ${m[1]}=…\` in your shell profile (e.g. ~/.zshrc) and remove the line${provider ? `; the ${provider} provider reads it from there` : ''}.`,
     });
     return '';
   });

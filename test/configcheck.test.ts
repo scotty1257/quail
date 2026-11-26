@@ -66,6 +66,8 @@ describe('parseConfigText', () => {
     expect(skipped.map((s) => s.path)).toEqual(['line 2', 'line 3']);
     expect(JSON.stringify(skipped)).not.toContain(key);
     expect(skipped[0].message).toContain('export OPENROUTER_API_KEY=…');
+    expect(skipped[0].message).toContain('the openrouter provider reads it from there');
+    expect(skipped[1].message).not.toContain('provider reads');
   });
   it('still rejects other syntax errors', () => {
     expect(() => parseConfigText('[models]\ncode = qwen3.5:4b\n')).toThrow();
