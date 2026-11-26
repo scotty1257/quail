@@ -83,7 +83,11 @@ async function checkModel(config: Config, model: string) {
   try {
     models = await listModels(config.host);
   } catch (e) {
-    fail(e instanceof OllamaUnavailable ? e.message : `Ollama error: ${(e as Error).message}`);
+    // Not running: start it, as you would have (local servers only; config startOllama = false turns this off).
+    const { startOllama } = await import('./ollamastart');
+    const log = (s: string) => process.stderr.write(chalk.hex(theme.faint)(`  ${s}\n`));
+    if (e instanceof OllamaUnavailable && config.startOllama && (await startOllama(config.host, { log }))) models = await listModels(config.host);
+    else fail(e instanceof OllamaUnavailable ? e.message : `Ollama error: ${(e as Error).message}`);
   }
   const names = new Set(models.flatMap((m) => [m.name, m.name.replace(/:latest$/, '')]));
   if (!names.has(model) && !names.has(`${model}:latest`)) {

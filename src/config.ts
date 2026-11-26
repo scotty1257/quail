@@ -36,6 +36,8 @@ export interface Config {
   grounding: 'off' | 'auto' | 'always';
   /** Snapshot the project before each code-mode turn so /rewind can restore it. */
   checkpoints: boolean;
+  /** Start `ollama serve` when the (local) server isn't running. */
+  startOllama: boolean;
   /** Run auto-approved shell commands in a macOS sandbox that only allows writes inside the project. */
   sandbox: boolean;
   /** Load the model in the background at startup. */
@@ -150,6 +152,7 @@ export const DEFAULTS: Config = {
   grounding: 'auto',
   checkpoints: true,
   sandbox: true,
+  startOllama: true,
   warmup: true,
   telemetry: true,
   compaction: { trigger: 0.78, target: 0.35, cooldownSteps: 4 },
@@ -279,6 +282,7 @@ export const CONFIG_TEMPLATE = `# quail configuration — every key is optional;
 # grounding = "auto"       # off | auto (the model searches when it needs to) | always (search before every answer)
 # checkpoints = true       # snapshot the project each code turn (/rewind)
 # sandbox = true           # auto-mode commands can only write inside the project
+# startOllama = true       # start "ollama serve" when the local server is not running
 # warmup = true            # load the model in the background at startup
 # profile = ""            # performance profile pinning model build, template, num_ctx, KV cache (quail profile)
 # telemetry = true         # per-request cache/prefill/decode stats in ~/.local/share/quail/telemetry (local only; /perf)

@@ -128,7 +128,7 @@ test/core.test.ts
 - [x] Model routing from `quail eval` history: `quail eval --suggest` recommends a model per mode.
 
 **v0.4 — second batch:**
-- [ ] Start Ollama automatically when it isn't running (local host, `ollama` installed).
+- [x] Start Ollama automatically when it isn't running (local host, `ollama` installed).
 - [ ] A missing model offers to pull it (with progress) instead of exiting.
 - [ ] Large pastes collapse to a `[pasted N lines]` chip in the input; the full text is sent.
 - [ ] `ctrl+o` shows the last tool's full output in the transcript.
