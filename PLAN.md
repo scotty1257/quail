@@ -162,7 +162,7 @@ test/core.test.ts
 - [x] `ctrl+g` writes the message in `$EDITOR` (for long prompts), then puts it back in the input.
 - [x] Type to filter the pickers (`/model`, `/resume`, `/rewind`).
 - [x] File paths in tool lines and diffs are clickable (OSC 8 hyperlinks) where the terminal supports it.
-- [ ] Edit a proposed shell command before approving it (`e` in the approval dialog).
+- [x] Edit a proposed shell command before approving it (`e` in the approval dialog).
 - [ ] Readable on light terminal backgrounds: detect the background and use darker greys.
 
 **Next:**

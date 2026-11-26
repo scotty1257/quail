@@ -42,7 +42,8 @@ export interface ApprovalRequest {
   agent?: string;
 }
 /** 'project' saves `rule` for this project; for exit_plan, 'always' means "approve and switch to auto mode". */
-export type ApprovalAnswer = 'yes' | 'always' | 'project' | 'no' | { feedback: string };
+/** `edit`: run it, but with these arguments changed (the user edited the command before approving). */
+export type ApprovalAnswer = 'yes' | 'always' | 'project' | 'no' | { feedback: string } | { edit: Record<string, unknown> };
 
 export type AgentEvent =
   | { type: 'thinking'; text: string }
@@ -599,7 +600,7 @@ export class Session {
     const tool = this.tools.find((t) => t.name === 'exit_plan') ?? exitPlanTool;
     const answer = await approve({ tool, label: 'plan', args: { plan }, risk: 'safe', preview: plan });
     if (answer === 'no') return { outcome: 'rejected' };
-    if (typeof answer === 'object') return { outcome: 'feedback', feedback: answer.feedback };
+    if (typeof answer === 'object') return { outcome: 'feedback', feedback: 'feedback' in answer ? answer.feedback : '' };
     this.planMode = false;
     if (answer === 'always') this.auto = true;
     const steps = stepsFromText(plan);
@@ -926,8 +927,9 @@ export class Session {
             yield* strike('sent invalid tool arguments');
             continue;
           }
-          const args = parsed.args;
-          const label = tool.label?.(args as never) ?? '';
+          let args = parsed.args;
+          let label = tool.label?.(args as never) ?? '';
+          let editedNote = '';
           if (this.allowedTools && !this.allowedTools.has(name)) {
             pushResult(`${name} isn't available to this agent. Use: ${[...this.allowedTools].join(', ')}.`);
             yield { type: 'tool_end', id, name, label, ms: 0, result: { output: 'not available to this agent', isError: true, summary: 'not available here' } };
@@ -1000,8 +1002,16 @@ export class Session {
               saveRule(this.settings.key, rule);
               this.settings.rules.allow.push(rule);
             }
-            if (answer === 'no' || typeof answer === 'object') {
-              const fb = typeof answer === 'object' ? ` The user said: ${answer.feedback}` : '';
+            if (typeof answer === 'object' && 'edit' in answer) {
+              // The user changed the call before approving it: run theirs, and tell the model what actually ran.
+              const edited = parseArgs(tool, { ...args, ...answer.edit });
+              if (edited.ok) {
+                args = edited.args;
+                label = tool.label?.(args as never) ?? label;
+                editedNote = `[The user edited this call before running it: ${JSON.stringify(answer.edit)}]\n`;
+              }
+            } else if (answer === 'no' || typeof answer === 'object') {
+              const fb = typeof answer === 'object' && 'feedback' in answer ? ` The user said: ${answer.feedback}` : '';
               stepFailed = true;
               pushResult(`The user declined this ${name} call.${fb} Do not retry it unchanged.`);
               yield { type: 'tool_end', id, name, label, ms: 0, result: { output: 'declined', isError: true, summary: 'declined' } };
@@ -1084,7 +1094,7 @@ export class Session {
             hint: tool.outputHint,
           });
           if (capped.capped) result = { ...result, output: capped.text, summary: `${result.summary ?? 'done'} · long output saved` };
-          pushResult(result.output);
+          pushResult(editedNote + result.output);
           yield { type: 'tool_end', id, name, label, result, ms: Date.now() - started };
           if (name === 'plan' && !result.isError) yield { type: 'plan', steps: this.plan };
           if (opts.signal.aborted) return;

@@ -87,6 +87,18 @@ describe('agent loop', () => {
     expect(readFileSync(join(s.cwd, 'x.txt'), 'utf8')).toBe('x');
   });
 
+  it('runs the command as the user edited it, and tells the model', async () => {
+    const s = await session('code', { sandbox: false });
+    fake.script = [call('run_command', { command: 'node -e "console.log(1+1)"' }), { content: 'ok' }];
+    const evs = await collect(s.run('run it', { signal: new AbortController().signal, approve: async () => ({ edit: { command: 'echo edited' } }) }));
+    const end = evs.find((e): e is Extract<AgentEvent, { type: 'tool_end' }> => e.type === 'tool_end');
+    expect(end?.label).toBe('echo edited');
+    expect(end?.result.output).toContain('edited');
+    const result = s.messages.find((m) => m.role === 'tool');
+    expect(result?.content).toContain('[The user edited this call before running it: {"command":"echo edited"}]');
+    expect(result?.content).not.toContain('\n2');
+  });
+
   it('always asks for dangerous commands, even in auto mode', async () => {
     const s = await session('code');
     s.auto = true;

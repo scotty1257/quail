@@ -22,6 +22,8 @@ export interface InputProps {
   recall?: () => string | undefined;
   /** ctrl+v: return the path of a clipboard image saved to disk, if there is one (it is typed in). */
   pasteImage?: () => string | undefined;
+  /** Text the box starts with (cursor at the end). */
+  initialValue?: string;
   /** Pressing esc twice clears what's typed (off while esc means "interrupt"). */
   escClears?: boolean;
   /** Treat a leading "!" as a shell command (changes the prompt). */
@@ -69,6 +71,7 @@ export function TextInput({
   onSuggesting,
   shellPrefix,
   escClears,
+  initialValue = '',
   recall,
   pasteImage,
   onChange,
@@ -76,8 +79,8 @@ export function TextInput({
   borderColor,
 }: InputProps) {
   const { suspendTerminal } = useApp();
-  const [value, setValueRaw] = useState('');
-  const [cursor, setCursor] = useState(0);
+  const [value, setValueRaw] = useState(initialValue);
+  const [cursor, setCursor] = useState(initialValue.length);
   const [sel, setSel] = useState(0);
   const [dismissed, setDismissed] = useState(false);
   const histIdx = useRef<number>(-1);
@@ -96,8 +99,8 @@ export function TextInput({
   const found = search ? historyMatch(history, search.query, search.skip) : undefined;
   const draft = useRef('');
   // Mirror state in refs so rapid key events never read a stale value.
-  const v = useRef('');
-  const cur = useRef(0);
+  const v = useRef(initialValue);
+  const cur = useRef(initialValue.length);
 
   const set = (next: string, nextCursor = next.length) => {
     v.current = next;

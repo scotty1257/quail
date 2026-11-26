@@ -32,9 +32,12 @@ export function Approval({
   const [sel, setSel] = useState(0);
   const [offset, setOffset] = useState(0);
   const [feedback, setFeedback] = useState(false);
+  // run_command: change the command before running it.
+  const [editing, setEditing] = useState(false);
+  const canEdit = req.tool.name === 'run_command' && typeof req.args.command === 'string';
   const verb = toolVerb[req.tool.name] ?? req.tool.name;
   const isPlan = req.tool.name === 'exit_plan';
-  const options: { label: string; answer: ApprovalAnswer | 'feedback' }[] = isPlan
+  const options: { label: string; answer: ApprovalAnswer | 'feedback' | 'edit' }[] = isPlan
     ? [
         { label: 'Yes, and auto-approve edits', answer: 'always' },
         { label: 'Yes, but ask before each edit and command', answer: 'yes' },
@@ -42,6 +45,7 @@ export function Approval({
       ]
     : [
         { label: 'Yes', answer: 'yes' },
+        ...(canEdit ? [{ label: 'Edit the command first', answer: 'edit' as const }] : []),
         ...(req.reason ? [] : [{ label: `Yes, and don't ask again for ${verb.toLowerCase()} this session`, answer: 'always' as const }]),
         ...(req.rule && !req.reason ? [{ label: `Yes, and always allow ${req.rule} in this project`, answer: 'project' as const }] : []),
         { label: 'No, tell quail what to do instead', answer: 'feedback' },
@@ -50,6 +54,7 @@ export function Approval({
   const choose = (k: number) => {
     const a = options[k].answer;
     if (a === 'feedback') setFeedback(true);
+    else if (a === 'edit') setEditing(true);
     else onAnswer(a);
   };
 
@@ -72,16 +77,20 @@ export function Approval({
       else if (key.escape) onAnswer('no');
       else if (/^[1-9]$/.test(input) && Number(input) <= options.length) choose(Number(input) - 1);
       else if (input === 'y') onAnswer('yes');
+      else if (input === 'e' && canEdit) setEditing(true);
       else if (input === 'n') onAnswer('no');
     },
-    { isActive: !feedback },
+    { isActive: !feedback && !editing },
   );
 
   useInput(
     (_input, key) => {
-      if (key.escape) setFeedback(false);
+      if (key.escape) {
+        setFeedback(false);
+        setEditing(false);
+      }
     },
-    { isActive: feedback },
+    { isActive: feedback || editing },
   );
 
   const color = riskColor[req.risk];
@@ -119,7 +128,17 @@ export function Approval({
           <Text color={theme.warn}>▲ Needs your OK even in auto mode: {req.reason}</Text>
         </Box>
       ) : null}
-      {feedback ? (
+      {editing ? (
+        <Box flexDirection="column">
+          <Text color={theme.muted}>Edit the command, then enter to run it (esc to go back)</Text>
+          <TextInput
+            active
+            initialValue={String(req.args.command)}
+            prompt="$"
+            onSubmit={(t) => (t.trim() === String(req.args.command).trim() ? onAnswer('yes') : onAnswer({ edit: { command: t.trim() } }))}
+          />
+        </Box>
+      ) : feedback ? (
         <Box flexDirection="column">
           <Text color={theme.muted}>{isPlan ? 'What should change in the plan?' : 'What should quail do instead?'} (esc to go back)</Text>
           <TextInput active onSubmit={(t) => onAnswer({ feedback: t })} placeholder={isPlan ? 'e.g. keep the old API working too' : 'e.g. use pnpm instead'} />
