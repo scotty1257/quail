@@ -98,6 +98,44 @@ export function loadSession(idPrefix: string): (SessionRow & { messages: Message
   return { ...row, messages: JSON.parse(row.messages) };
 }
 
+/**
+ * Sessions saved before titles were cleaned were named after the raw first message (<context>, <git_status>,
+ * <user_shell …>). Recompute those titles from the messages with `clean`; returns how many were fixed.
+ */
+export function repairTitles(clean: (content: string) => string): number {
+  const rows = getDb().prepare(`SELECT id, messages FROM sessions WHERE title LIKE '<%'`).all() as { id: string; messages: string }[];
+  const update = getDb().prepare(`UPDATE sessions SET title = ? WHERE id = ?`);
+  for (const r of rows) {
+    let first = '';
+    try {
+      first = (JSON.parse(r.messages) as Message[]).find((m) => m.role === 'user')?.content ?? '';
+    } catch {}
+    update.run(clean(first).replace(/\s+/g, ' ').trim().slice(0, 70) || null, r.id);
+  }
+  return rows.length;
+}
+
+export function renameSession(id: string, title: string): boolean {
+  return getDb().prepare(`UPDATE sessions SET title = ? WHERE id = ?`).run(title, id).changes > 0;
+}
+
+/** Delete sessions whose id starts with any of `prefixes` (an exact-ish match: at least 4 characters). */
+export function deleteSessions(prefixes: string[]): number {
+  let n = 0;
+  for (const p of prefixes) if (p.length >= 4) n += Number(getDb().prepare(`DELETE FROM sessions WHERE id LIKE ?`).run(`${p}%`).changes);
+  return n;
+}
+
+/** Delete sessions not touched for `days` days; returns how many. */
+export function pruneSessions(days: number): number {
+  return Number(getDb().prepare(`DELETE FROM sessions WHERE updated < ?`).run(Date.now() - days * 86_400_000).changes);
+}
+
+/** How many sessions there are, and the database size in bytes. */
+export function sessionStats(): { count: number } {
+  return getDb().prepare(`SELECT COUNT(*) AS count FROM sessions`).get() as { count: number };
+}
+
 export function searchSessions(q: string, limit = 20): SessionRow[] {
   const like = `%${q.replace(/[%_]/g, (m) => '\\' + m)}%`;
   return getDb()

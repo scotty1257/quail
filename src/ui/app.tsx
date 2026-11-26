@@ -87,6 +87,7 @@ const BUILTIN: [string, string][] = [
   ['/context', 'where the context goes: prompt, tools, messages, results'],
   ['/resume', 'resume an earlier session'],
   ['/sessions', 'search past sessions: /sessions <words>'],
+  ['/rename', 'name this session: /rename <title>'],
   ['/copy', 'copy the last answer (/copy code: last code block)'],
   ['/export', 'save this conversation as Markdown'],
   ['/memory', 'list what quail remembers (/memory forget <id>)'],
@@ -737,6 +738,13 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
       case '/mcp':
         md(mcpReport());
         break;
+      case '/rename': {
+        if (!arg) return notice(`This session is “${s.title ?? 'untitled'}” — /rename <title> to change it`, 'info');
+        s.title = arg.slice(0, 120);
+        if (s.messages.length) store.renameSession(s.id, s.title);
+        notice(`Renamed to “${s.title}”`, 'ok');
+        break;
+      }
       case '/doctor':
         md(doctorMarkdown(await runDoctor(s.config, { tty: stdout })));
         break;
@@ -849,6 +857,7 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
       }
       case '/resume':
       case '/sessions': {
+        store.repairTitles(stripContext);
         const sessions = (cmd === '/sessions' && arg ? store.searchSessions(arg, 20) : store.listSessions(s.mode, 20)).filter((x) => x.id !== s.id);
         if (!sessions.length) return notice(arg ? `No sessions mention “${arg}”` : 'No earlier sessions', 'info');
         const load = (id: string) => {

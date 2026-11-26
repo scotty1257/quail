@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { stripContext } from '../attachments';
 import type { Message, Tool } from 'ollama';
 import { keepAlive, numCtx, type Config, type Mode } from '../config';
 import { chatStream, listModels, makeRoomFor, type Stats } from '../llm/client';
@@ -242,8 +243,9 @@ export class Session {
   save() {
     if (!this.messages.length || this.ephemeral) return;
     if (!this.title) {
-      const firstUser = this.messages.find((m) => m.role === 'user')?.content ?? '';
-      this.title = firstUser.replace(/\s+/g, ' ').slice(0, 70) || null;
+      // What you typed, without the context quail added to it.
+      const firstUser = stripContext(this.messages.find((m) => m.role === 'user')?.content ?? '');
+      this.title = firstUser.replace(/\s+/g, ' ').trim().slice(0, 70) || null;
     }
     try {
       saveSession({ id: this.id, mode: this.mode, model: this.model, title: this.title, cwd: this.cwd }, this.messages);
