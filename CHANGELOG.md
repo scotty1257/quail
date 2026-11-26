@@ -35,6 +35,11 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - `/copy <n>` and `/copy list` for code blocks.
 - `quail doctor` shows how much disk quail uses and how to reclaim it.
 - The terminal title names the project (`quail · repo`) and is restored on exit.
+- `ctrl+g` writes the message in `$EDITOR`.
+- Pickers (`/model`, `/resume`, `/rewind`) filter as you type.
+- Clickable file paths (OSC 8) in tool lines and `/diff` (`ui.links`).
+- Edit a shell command before approving it (`e` in the approval dialog); the model is told what actually ran.
+- A light palette, picked automatically on light terminal backgrounds (`ui.background`).
 - Backend adapter layer (`src/llm/backend.ts`): one `Backend` interface with capability flags (`cachedTokenCount`, `tokenize`, `renderPrompt`, `thinkingBudget`, `thinkingLevels`, `templateKwargs`, `hostPromptCache`, `unifiedKv`) and per-request `RequestMetrics` (prompt, cached and evaluated tokens, prefill/decode time, load time and reloads, reasoning and draft tokens, time to first token).
 - `OllamaBackend` reads `prompt_eval_cached_count` (Ollama 0.40+) for exact cache reuse, and falls back to a timing-based estimate calibrated per model on older builds.
 - `LlamaServerBackend` for llama.cpp's server (`kind = "llama-server"` on a provider): exact `timings.cache_n`, `/tokenize`, `/apply-template`, `/props`, `chat_template_kwargs`, and `reasoning_content` replay.
