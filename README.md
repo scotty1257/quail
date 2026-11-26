@@ -55,7 +55,10 @@ To attach an image, drag it into the terminal or paste its path. This needs a mo
 - `shift+tab` cycles through ask first → auto → plan mode (code mode).
 - `tab` completes slash commands and `@paths`. `↑`/`↓` choose from the list.
 - `↑`/`↓` scroll through history.
+- `PgUp`/`PgDn` (a page) and `shift+↑`/`shift+↓` (3 lines) scroll the transcript. `enter` jumps back to the bottom.
 - `ctrl+c` twice quits.
+
+**Fullscreen:** quail fills the terminal like vim or htop, and the transcript scrolls above the input box. Text re-wraps when you resize the window. When you quit, the terminal comes back as it was. To print into your scrollback instead, run `quail --inline` or set `fullscreen = false` under `[ui]`. The colours are a purple palette; change the two accent colours under `[theme]` (`accent`, `accent2`).
 
 ### Code mode and auto mode
 
@@ -173,7 +176,10 @@ quail saves lasting facts you tell it ("I prefer metric units") to long-term mem
 - `BRAVE_API_KEY`
 - a SearXNG instance set as `web.searxngUrl` in the config
 
-Once search works, **grounding** checks facts before answering. In ask and chat, the fast model decides whether a question depends on real-world facts. If it does, quail searches, reads the top pages, and the answer cites them as [1], [2]. Small models make up facts confidently, and this is the fix. `/web` cycles through `off`, `auto` and `always`.
+Once search works, the model uses `web_search` and `fetch_url` itself when a question needs real-world facts, and cites what it read. `/web` cycles through three settings:
+- `auto` (the default): the model decides when to search.
+- `always`: before each answer, quail searches and reads the top pages, and the answer cites them as [1], [2]. Use this if your small model makes up facts instead of searching.
+- `off`: no web search.
 
 ### Shell: `??`
 
@@ -224,8 +230,31 @@ heavy = "qwen3.8:27b-mlx"
 [think]
 code = true
 [context]
-default = 16384
+default = 131072
 ```
+
+### Hosted models (OpenRouter, Nous Research)
+
+Any model written as `<provider>/<model>` goes to that provider's OpenAI-compatible API instead of Ollama. You can use it anywhere a model goes: `[models]`, `/model`, or `-m`.
+
+```sh
+export OPENROUTER_API_KEY=...   # https://openrouter.ai/keys
+export NOUS_API_KEY=...         # https://portal.nousresearch.com
+quail -m nous/Hermes-4-70B
+quail -m openrouter/nousresearch/hermes-4-405b
+```
+
+```toml
+[models]
+heavy = "openrouter/nousresearch/hermes-4-405b"   # escalate to a hosted model, no local GPU needed
+[providers.openrouter]
+models = ["nousresearch/hermes-4-405b", "qwen/qwen3-coder"]   # listed in /model
+[providers.myserver]          # any other OpenAI-compatible endpoint
+baseUrl = "http://localhost:8000/v1"
+apiKey = "..."
+```
+
+`quail models` shows each provider and whether its key is set.
 
 ## Built for small models
 
@@ -238,6 +267,45 @@ default = 16384
 - When a turn keeps failing, the 27B model takes over for that turn.
 - Grounding answers in the web keeps factual answers honest.
 - The context window (`num_ctx`) and how long a model stays loaded (`keep_alive`) are set per model. For example, the 27B model unloads quickly so it doesn't keep 18 GB of memory tied up.
+
+### Compiler and test feedback
+
+Feedback from the compiler and tests improves a small model more than anything else, so quail closes the loop without any setup:
+
+- **After every edit**, the file's language server checks it. Errors come back with the edit result, so the model fixes them on its next step. For C#, a resident server such as `csharp-ls` gives Roslyn diagnostics in well under a second, with no msbuild run.
+- **Before a turn that changed files can finish**, quail runs the project's build. It detects the build command: `tsc --noEmit`, `cargo check`, `go build`/`go vet`, `dotnet build`, `pyright`/`mypy` or `cmake --build`. If the build fails, the condensed errors go back to the model, for up to `maxRounds` tries. Set `checks.auto = "test"` to run the tests as well. Your own `checks.verify` command always takes priority.
+- **Detected commands run code from the project**, so they ask once, the same as `run_command`. In auto mode they run inside the sandbox.
+
+### Code intelligence
+
+- **`code_nav`** asks the language server for a symbol's definition (with its code), references, hover type, implementations, diagnostics or a file outline. The model gives a name and a file; quail works out the position. Servers are found automatically, and set per extension under `[lsp]`:
+
+  | Language | Servers |
+  | --- | --- |
+  | TypeScript | TypeScript 7's own `tsc --lsp`, typescript-language-server, vtsls |
+  | Python | basedpyright, pyright, pylsp |
+  | Go | gopls |
+  | Rust | rust-analyzer |
+  | C# | csharp-ls, roslyn-language-server, OmniSharp |
+  | C/C++ | clangd |
+  | Others | jdtls, ruby-lsp, intelephense, lua-language-server, zls |
+
+  Without a server, `code_nav` falls back to the repo map and plain-text search, and says so.
+- **The repo map** is built with tree-sitter (the Aider approach). It holds every definition with its signature, and files that the rest of the code uses most come first, within a fixed budget. Languages: TS/JS, Python, Go, Rust, C#, Java, C/C++, Ruby, PHP and Bash.
+- **Exact API reference (`api_docs`)**: point `[apiDocs] paths` at .NET XML doc files (the SolidWorks interop `*.xml` files next to the DLLs, for example), `.json`/`.jsonl` dumps or markdown notes. You can also drop them in `.quail/apidocs/`. Docs for API names in your message are added to it automatically. When the compiler says a type has no such member, the closest real members are added to the error. Fine-tune a model for style; look up the facts.
+
+### Cache-friendly prompts
+
+The system prompt and tool list are built once per session and never change afterwards. They contain no clock, memories, todos or git status; those ride along with each message instead. Reminders are written into the history once, rather than re-attached each turn. Each request therefore extends the previous one byte for byte, so Ollama, llama.cpp and vLLM can reuse the cached prefix instead of re-reading it. For llama.cpp's server, set `body = { cache_prompt = true }` on its `[providers.<name>]` entry.
+
+### Edits, not rewrites
+
+- `edit_file` replaces exact text and accepts several edits per call. They are applied all together or not at all.
+- When `old_string` doesn't match, the error shows the closest lines in the file, with line numbers, so the model can copy them exactly.
+- A successful edit echoes the changed lines, so the next edit doesn't need another read.
+- Placeholders such as `// ... existing code ...` are rejected.
+- `write_file` won't overwrite an existing file longer than `edits.maxRewriteLines` (40 by default).
+- Aider-style `<<<<<<< SEARCH / ======= / >>>>>>> REPLACE` blocks written as text are applied as edits.
 
 ## Develop
 

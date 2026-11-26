@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { parse } from 'smol-toml';
+import { DEFAULT_PROVIDERS, setProviders, type Provider } from './llm/providers';
 
 export type Mode = 'ask' | 'chat' | 'code';
 
@@ -39,6 +40,8 @@ export interface Config {
     searxngUrl: string;
   };
   theme: { accent: string; accent2: string };
+  /** fullscreen: draw in the terminal's alternate screen with a scrollable transcript. */
+  ui: { fullscreen: boolean };
   /** Saved permission rules like "run_command(npm test*)" or "edit_file(src/**)". deny > ask > allow. */
   permissions: { allow: string[]; deny: string[]; ask: string[] };
   /** Shell hooks on agent events (see README). */
@@ -47,6 +50,14 @@ export interface Config {
   checks: Checks;
   /** A shell command whose first output line is shown in the status line (gets session JSON on stdin). */
   statusLine: string;
+  /** Language servers: extension or server id → command line ("off" disables). Unset = auto-detect. */
+  lsp: Record<string, string>;
+  /** Exact API reference retrieval (see apidocs.ts). */
+  apiDocs: { paths: string[]; auto: boolean };
+  /** Guard rails for file edits. */
+  edits: { maxRewriteLines: number };
+  /** Hosted OpenAI-compatible APIs. Use a model as `<provider>/<model>`, e.g. "openrouter/nousresearch/hermes-4-405b". */
+  providers: Record<string, Provider>;
 }
 
 export type HookEvent = 'PreToolUse' | 'PostToolUse' | 'UserPromptSubmit' | 'Stop';
@@ -65,6 +76,10 @@ export interface Checks {
   verify: string;
   /** How many times verify may send the model back to fix things in one turn. */
   maxRounds: number;
+  /** When verify is empty: detect the project's build ("build"), build + tests ("test"), or nothing ("off"). */
+  auto: 'off' | 'build' | 'test';
+  /** After each edit, check the edited file with its language server (instant compiler errors). */
+  lspDiagnostics: boolean;
 }
 
 export const DEFAULTS: Config = {
@@ -81,7 +96,7 @@ export const DEFAULTS: Config = {
     agent: '',
   },
   think: { ask: false, chat: false, code: true },
-  context: { default: 16384, 'qwen3.8:27b-mlx': 8192 },
+  context: { default: 131072, 'qwen3.8:27b-mlx': 8192 },
   keepAlive: { default: '30m', 'qwen3.8:27b-mlx': '3m' },
   temperature: { ask: 0.6, chat: 0.7, code: 0.2 },
   autoApprove: false,
@@ -94,11 +109,16 @@ export const DEFAULTS: Config = {
   warmup: true,
   location: '',
   web: { provider: 'auto', searxngUrl: '' },
-  theme: { accent: '#f4a261', accent2: '#e76f51' },
+  theme: { accent: '#b794f6', accent2: '#e879f9' },
+  ui: { fullscreen: true },
   permissions: { allow: [], deny: [], ask: [] },
   hooks: [],
-  checks: { afterEdit: '', verify: '', maxRounds: 2 },
+  checks: { afterEdit: '', verify: '', maxRounds: 3, auto: 'build', lspDiagnostics: true },
   statusLine: '',
+  lsp: {},
+  apiDocs: { paths: [], auto: true },
+  edits: { maxRewriteLines: 40 },
+  providers: DEFAULT_PROVIDERS,
 };
 
 const xdg = (envVar: string, fallback: string) => process.env[envVar] || join(homedir(), fallback);
@@ -121,15 +141,19 @@ function merge<T>(base: T, over: unknown): T {
 }
 
 export function loadConfig(): Config {
-  if (!existsSync(CONFIG_PATH)) return structuredClone(DEFAULTS);
-  try {
-    return merge(structuredClone(DEFAULTS), parse(readFileSync(CONFIG_PATH, 'utf8')));
-  } catch (e) {
-    throw new Error(`Could not parse ${CONFIG_PATH}: ${(e as Error).message}`);
-  }
+  let config: Config;
+  if (!existsSync(CONFIG_PATH)) config = structuredClone(DEFAULTS);
+  else
+    try {
+      config = merge(structuredClone(DEFAULTS), parse(readFileSync(CONFIG_PATH, 'utf8')));
+    } catch (e) {
+      throw new Error(`Could not parse ${CONFIG_PATH}: ${(e as Error).message}`);
+    }
+  setProviders(config.providers);
+  return config;
 }
 
-export const numCtx = (c: Config, model: string) => c.context[model] ?? c.context.default ?? 16384;
+export const numCtx = (c: Config, model: string) => c.context[model] ?? c.context.default ?? 131072;
 export const keepAlive = (c: Config, model: string) => c.keepAlive[model] ?? c.keepAlive.default ?? '30m';
 
 export const CONFIG_TEMPLATE = `# quail configuration — every key is optional; defaults shown.
@@ -141,7 +165,7 @@ export const CONFIG_TEMPLATE = `# quail configuration — every key is optional;
 # autoApproveNetwork = true
 # maxSteps = 30
 # escalateAfter = 3        # failures before handing a turn to the heavy model (0 = never)
-# grounding = "auto"       # off | auto | always — web-search facts before answering (needs search)
+# grounding = "auto"       # off | auto (the model searches when it needs to) | always (search before every answer)
 # checkpoints = true       # snapshot the project each code turn (/rewind)
 # sandbox = true           # auto-mode commands can only write inside the project
 # warmup = true            # load the model in the background at startup
@@ -163,7 +187,7 @@ export const CONFIG_TEMPLATE = `# quail configuration — every key is optional;
 # code = true
 
 [context]                      # num_ctx per model
-# default = 16384
+# default = 131072
 # "qwen3.8:27b-mlx" = 8192
 
 [web]
@@ -172,8 +196,11 @@ export const CONFIG_TEMPLATE = `# quail configuration — every key is optional;
 # searxngUrl = "http://localhost:8080"
 
 [theme]
-# accent = "#f4a261"
-# accent2 = "#e76f51"
+# accent = "#b794f6"
+# accent2 = "#e879f9"
+
+[ui]
+# fullscreen = true   # take over the whole terminal (alternate screen); false = inline, transcript in scrollback
 
 [permissions]                  # deny > ask > allow; also per project in .quail/settings.toml
 # allow = ["run_command(npm test*)", "edit_file(src/**)"]
@@ -183,7 +210,38 @@ export const CONFIG_TEMPLATE = `# quail configuration — every key is optional;
 [checks]                       # code mode; also per project in .quail/settings.toml
 # afterEdit = "npx tsc --noEmit"   # after every edit; failures are shown to the model
 # verify = "npm test"              # before finishing a turn that changed files
-# maxRounds = 2
+# maxRounds = 3
+# auto = "build"                   # no verify set: detect the build ("build"), build + tests ("test"), or "off"
+# lspDiagnostics = true            # check each edited file with its language server right after the edit
+
+[edits]
+# maxRewriteLines = 40             # write_file may not overwrite an existing file longer than this (0 = no limit)
+
+[lsp]                              # language servers are auto-detected; override per extension or server id
+# cs = "csharp-ls"                 # C#: Roslyn diagnostics from a resident server (dotnet tool install -g csharp-ls)
+# ts = "typescript-language-server --stdio"
+# py = "off"
+
+[apiDocs]                          # exact API reference for libraries the model can't know (api_docs tool)
+# paths = ["C:/Program Files/SOLIDWORKS Corp/SOLIDWORKS/api/redist"]   # .NET XML doc files, .json/.jsonl, .md
+# auto = true                      # inject docs for API names mentioned in your message or in compiler errors
+
+# Hosted models: set a model to "<provider>/<model>" anywhere above (or /model, -m).
+# Keys come from the environment by default: OPENROUTER_API_KEY, NOUS_API_KEY.
+# [providers.openrouter]           # https://openrouter.ai/keys
+# baseUrl = "https://openrouter.ai/api/v1"
+# apiKeyEnv = "OPENROUTER_API_KEY"
+# models = ["nousresearch/hermes-4-405b", "nousresearch/hermes-4-70b"]   # shown in /model
+# [providers.nous]                 # Nous Portal — https://portal.nousresearch.com
+# baseUrl = "https://inference-api.nousresearch.com/v1"
+# apiKeyEnv = "NOUS_API_KEY"
+# models = ["Hermes-4-405B", "Hermes-4-70B"]
+# [providers.local]                # any other OpenAI-compatible server: llama.cpp, vLLM, LM Studio…
+# baseUrl = "http://localhost:8080/v1"
+# apiKey = "none"
+# body = { cache_prompt = true }   # extra request fields (llama.cpp: reuse the cached prompt prefix)
+# [context]                        # set the real window so ctx % and compaction are right
+# "openrouter/nousresearch/hermes-4-405b" = 131072
 
 # [[hooks]]                    # PreToolUse | PostToolUse | UserPromptSubmit | Stop
 # event = "PostToolUse"

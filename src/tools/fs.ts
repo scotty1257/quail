@@ -54,7 +54,14 @@ export const readFileTool = defineTool({
     const width = String(start + slice.length).length;
     const body = slice.map((l, i) => `${String(start + i).padStart(width)}│${l}`).join('\n');
     const more = start - 1 + slice.length < lines.length ? `\n… ${lines.length - (start - 1 + slice.length)} more lines (use offset)` : '';
-    return { output: truncate(body + more, 30000), summary: `${slice.length} lines` };
+    const output = truncate(body + more, 30000);
+    // Small models re-read the same files over and over; don't pay for the same content twice.
+    if (ctx.inContext?.('read_file', output))
+      return {
+        output: `${path} (lines ${start}-${start + slice.length - 1}) is unchanged since you last read it — that output is already above in this conversation. Use it; don't read this file again unless you edit it.`,
+        summary: 'already read',
+      };
+    return { output, summary: `${slice.length} lines` };
   },
 });
 

@@ -1,3 +1,4 @@
+import { createRequire } from 'node:module';
 import { createServer, type Server } from 'node:http';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -85,6 +86,20 @@ describe('agent loop', () => {
     expect(requests[1].messages.at(-1)).toMatchObject({ role: 'tool' });
     expect(requests[1].messages.at(-1)!.content).toContain('hello');
     expect(s.messages.at(-1)).toMatchObject({ role: 'assistant', content: 'It says hello.' });
+  });
+
+  it('does not re-send a file that is already in context, but does after it changes', async () => {
+    const s = await session('code');
+    writeFileSync(join(s.cwd, 'a.txt'), 'hello');
+    const ends = (evs: AgentEvent[]) => evs.flatMap((e) => (e.type === 'tool_end' && e.name === 'read_file' ? [e.result.output] : []));
+    script = [call('read_file', { path: 'a.txt' }), call('read_file', { path: 'a.txt' }), { content: 'ok' }];
+    let out = ends(await collect(s.run('read a.txt twice', { signal: new AbortController().signal, approve: async () => 'yes' })));
+    expect(out[0]).toContain('hello');
+    expect(out[1]).toContain('already above');
+    writeFileSync(join(s.cwd, 'a.txt'), 'changed');
+    script = [call('read_file', { path: 'a.txt' }), { content: 'ok' }];
+    out = ends(await collect(s.run('read it again', { signal: new AbortController().signal, approve: async () => 'yes' })));
+    expect(out[0]).toContain('changed');
   });
 
   it('asks before writing unless auto mode, and honours "no"', async () => {
@@ -199,7 +214,7 @@ describe('plan mode', () => {
     expect(names(3)).toContain('write_file');
     expect(names(3)).not.toContain('exit_plan');
     expect(requests[0].messages.at(-1)!.content).toMatch(/PLAN MODE/);
-    expect(requests[3].messages.at(-1)!.content).toMatch(/\[>\] 1\. Create a\.txt/);
+    expect(requests[3].messages.map((m) => m.content).join('\n')).toMatch(/\[>\] 1\. Create a\.txt/);
   });
 
   it('plan feedback keeps planning', async () => {
@@ -235,8 +250,13 @@ describe('plan tool', () => {
     expect(evs.filter((e) => e.type === 'plan').length).toBe(2);
     expect(s.plan.map((p) => p.status)).toEqual(['done', 'in_progress', 'pending']);
     expect(requests[2].messages.at(-1)!.content).toMatch(/<reminder>[\s\S]*\[x\] 1\. read/);
-    // The reminder is not stored in the conversation.
-    expect(s.messages.some((m) => m.content.includes('<reminder>'))).toBe(false);
+    // Reminders are written into the history once, so every request extends the previous one byte for byte
+    // (model servers can reuse their cached prefix).
+    for (let i = 1; i < requests.length; i++) {
+      const prev = requests[i - 1].messages.map((m) => JSON.stringify(m));
+      const cur = requests[i].messages.map((m) => JSON.stringify(m));
+      expect(cur.slice(0, prev.length)).toEqual(prev);
+    }
   });
 });
 
@@ -268,7 +288,7 @@ describe('permissions', () => {
 
 describe('checks and hooks', () => {
   it('verify sends a failing turn back to the model', async () => {
-    const s = await session('code', { checks: { verify: 'test -f ok.txt', afterEdit: '', maxRounds: 2 } });
+    const s = await session('code', { checks: { verify: 'test -f ok.txt', afterEdit: '', maxRounds: 2, auto: 'off', lspDiagnostics: false } });
     s.auto = true;
     script = [call('write_file', { path: 'x.txt', content: 'x' }), { content: 'done' }, call('write_file', { path: 'ok.txt', content: 'k' }), { content: 'really done' }];
     const evs = await collect(s.run('go', { signal: sig(), approve: yes }));
@@ -279,7 +299,7 @@ describe('checks and hooks', () => {
   });
 
   it('afterEdit failures are appended to the edit result', async () => {
-    const s = await session('code', { checks: { verify: '', afterEdit: 'echo type error >&2; exit 1', maxRounds: 2 } });
+    const s = await session('code', { checks: { verify: '', afterEdit: 'echo type error >&2; exit 1', maxRounds: 2, auto: 'off', lspDiagnostics: false } });
     s.auto = true;
     script = [call('write_file', { path: 'x.txt', content: 'x' }), { content: 'ok' }];
     await collect(s.run('go', { signal: sig(), approve: yes }));
@@ -366,5 +386,88 @@ describe('git status per turn', () => {
     expect(users[1]).toBe('two');
     expect(users[2]).toMatch(/new\.txt/);
     expect(s.system().content).not.toMatch(/uncommitted/);
+  });
+});
+
+const require = createRequire(import.meta.url);
+const SW_XML = `<?xml version="1.0"?><doc><members>
+<member name="T:SolidWorks.Interop.sldworks.IModelDoc2"><summary>A SOLIDWORKS document.</summary></member>
+<member name="M:SolidWorks.Interop.sldworks.IModelDoc2.SaveAs3(System.String,System.Int32,System.Int32)"><summary>Saves the document under a new name.</summary><param name="NewName">Full path</param><param name="SaveAsVersion">swSaveAsVersion_e</param><param name="Options">swSaveAsOptions_e</param><returns>0 on success</returns><remarks>Use <see cref="M:SolidWorks.Interop.sldworks.IModelDocExtension.SaveAs3"/> for more options.</remarks></member>
+<member name="M:SolidWorks.Interop.sldworks.IModelDoc2.EditRebuild3"><summary>Rebuilds only features that need it.</summary></member>
+</members></doc>`;
+
+/** A temp TypeScript project that uses quail's own TypeScript 7 (tsc + its native language server). */
+function tsProject(dir: string) {
+  const { mkdirSync, symlinkSync } = require('node:fs') as typeof import('node:fs');
+  mkdirSync(join(dir, 'node_modules/.bin'), { recursive: true });
+  symlinkSync(join(process.cwd(), 'node_modules/typescript'), join(dir, 'node_modules/typescript'));
+  symlinkSync(join(process.cwd(), 'node_modules/.bin/tsc'), join(dir, 'node_modules/.bin/tsc'));
+  writeFileSync(join(dir, 'tsconfig.json'), '{"compilerOptions":{"strict":true,"noEmit":true,"target":"es2022","module":"esnext"},"include":["*.ts"]}');
+}
+
+describe('small-model quality features', () => {
+  it('keeps the system prompt byte-stable and sends per-turn facts with the message', async () => {
+    const s = await session('chat');
+    script = [{ content: 'hi' }, { content: 'hi again' }];
+    await collect(s.run('hello', { signal: sig(), approve: yes }));
+    await new Promise((r) => setTimeout(r, 1100));
+    await collect(s.run('again', { signal: sig(), approve: yes }));
+    expect(requests[0].messages[0].content).toBe(requests[1].messages[0].content);
+    expect(requests[0].messages[0].content).not.toMatch(/\d{1,2}:\d{2}/); // no clock in the system prompt
+    expect(requests[1].messages.at(-1)!.content).toMatch(/^<context>\nCurrent time:/);
+  });
+
+  it('reports compiler errors right after an edit and runs the detected build before finishing', async () => {
+    const s = await session('code');
+    tsProject(s.cwd);
+    writeFileSync(join(s.cwd, 'math.ts'), 'export function add(a: number, b: number): number {\n  return a + b;\n}\n');
+    s.auto = true;
+    script = [
+      call('edit_file', { path: 'math.ts', old_string: 'return a + b;', new_string: 'return `${a}${b}`;' }),
+      { content: 'done' },
+      call('edit_file', { path: 'math.ts', old_string: 'return `${a}${b}`;', new_string: 'return a + b;' }),
+      { content: 'fixed' },
+    ];
+    const evs = await collect(s.run('change add', { signal: sig(), approve: yes }));
+    // 1. the edit result carries the language server's error
+    expect(requests[1].messages.at(-1)!.content).toMatch(/compiler errors in math\.ts[\s\S]*math\.ts:2:\d+: error[\s\S]*not assignable to type 'number'/);
+    // 2. the detected build (tsc) failed the first "done" and passed after the fix
+    const checks = evs.filter((e) => e.type === 'tool_end' && e.name === 'check') as { label: string; result: { isError?: boolean } }[];
+    expect(checks[0].label).toMatch(/tsc --noEmit/);
+    expect(checks.map((c) => !!c.result.isError)).toEqual([true, false]);
+    expect(s.messages.at(-1)!.content).toBe('fixed');
+  }, 60000);
+
+  it('asks before running a detected build when not in auto mode', async () => {
+    const s = await session('code');
+    tsProject(s.cwd);
+    writeFileSync(join(s.cwd, 'a.ts'), 'export const a = 1;\n');
+    const asked: string[] = [];
+    script = [call('edit_file', { path: 'a.ts', old_string: '= 1', new_string: '= 2' }), { content: 'done' }];
+    await collect(s.run('bump', { signal: sig(), approve: async (r) => (asked.push(r.label), 'yes') }));
+    expect(asked).toEqual(['a.ts', expect.stringMatching(/tsc --noEmit/)]);
+  }, 60000);
+
+  it('injects exact API docs for names in the message and offers api_docs', async () => {
+    const s = await session('code', { checks: { ...DEFAULTS.checks, auto: 'off' } });
+    const { mkdirSync } = await import('node:fs');
+    mkdirSync(join(s.cwd, '.quail/apidocs'), { recursive: true });
+    writeFileSync(join(s.cwd, '.quail/apidocs/sldworks.xml'), SW_XML);
+    const { createSession } = await import('../src/modes');
+    const s2 = createSession({ config: s.config, mode: 'code', cwd: s.cwd, model: 'small' });
+    script = [{ content: 'ok' }];
+    await collect(s2.run('save the part with IModelDoc2.SaveAs3', { signal: sig(), approve: yes }));
+    const user = requests[0].messages.at(-1)!.content;
+    expect(user).toMatch(/<api_reference>[\s\S]*IModelDoc2\.SaveAs3\(string NewName, int SaveAsVersion, int Options\)[\s\S]*Returns: 0 on success/);
+    expect(requests[0].tools!.map((t) => t.function.name)).toContain('api_docs');
+  });
+
+  it('turns SEARCH/REPLACE blocks written as text into edits', async () => {
+    const s = await session('code', { checks: { ...DEFAULTS.checks, auto: 'off', lspDiagnostics: false } });
+    s.auto = true;
+    writeFileSync(join(s.cwd, 'greet.py'), 'def greet():\n    return "hi"\n');
+    script = [{ content: 'greet.py\n```python\n<<<<<<< SEARCH\n    return "hi"\n=======\n    return "hello"\n>>>>>>> REPLACE\n```' }, { content: 'done' }];
+    await collect(s.run('say hello', { signal: sig(), approve: yes }));
+    expect(readFileSync(join(s.cwd, 'greet.py'), 'utf8')).toBe('def greet():\n    return "hello"\n');
   });
 });

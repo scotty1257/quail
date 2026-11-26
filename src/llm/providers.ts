@@ -1,0 +1,81 @@
+/**
+ * Hosted, OpenAI-compatible providers. A model named `<provider>/<model>` (e.g.
+ * `openrouter/nousresearch/hermes-4-405b` or `nous/Hermes-4-70B`) is sent to that
+ * provider; every other model name goes to Ollama as before.
+ */
+export interface Provider {
+  /** OpenAI-compatible base URL, up to and including /v1. */
+  baseUrl: string;
+  /** The key itself. Prefer `apiKeyEnv` so the key stays out of the config file. */
+  apiKey?: string;
+  /** Environment variable that holds the key. */
+  apiKeyEnv?: string;
+  /** Models offered in the /model picker (any other id can still be typed: /model openrouter/<id>). */
+  models?: string[];
+  /** Extra request headers. */
+  headers?: Record<string, string>;
+  /** Extra fields merged into every request body, e.g. { cache_prompt = true } for llama.cpp's server. */
+  body?: Record<string, unknown>;
+}
+
+export const DEFAULT_PROVIDERS: Record<string, Provider> = {
+  openrouter: {
+    baseUrl: 'https://openrouter.ai/api/v1',
+    apiKeyEnv: 'OPENROUTER_API_KEY',
+    models: ['nousresearch/hermes-4-405b', 'nousresearch/hermes-4-70b'],
+    headers: { 'X-Title': 'quail' },
+  },
+  nous: {
+    baseUrl: 'https://inference-api.nousresearch.com/v1',
+    apiKeyEnv: 'NOUS_API_KEY',
+    models: ['Hermes-4-405B', 'Hermes-4-70B'],
+  },
+};
+
+let providers: Record<string, Provider> = DEFAULT_PROVIDERS;
+
+/** Called by loadConfig with the merged [providers] table. */
+export function setProviders(p: Record<string, Provider>) {
+  providers = p;
+}
+
+export interface RemoteModel {
+  provider: string;
+  /** The id the provider's API expects (without the `<provider>/` prefix). */
+  id: string;
+  baseUrl: string;
+  apiKey: string | undefined;
+  keyHint: string;
+  headers: Record<string, string>;
+  body: Record<string, unknown>;
+}
+
+/** Resolve `openrouter/x/y` → provider `openrouter`, id `x/y`. Undefined for Ollama models. */
+export function remoteModel(model: string): RemoteModel | undefined {
+  const slash = model.indexOf('/');
+  if (slash <= 0) return undefined;
+  const name = model.slice(0, slash);
+  const p = providers[name];
+  if (!p?.baseUrl) return undefined;
+  return {
+    provider: name,
+    id: model.slice(slash + 1),
+    baseUrl: p.baseUrl.replace(/\/+$/, ''),
+    apiKey: p.apiKey || (p.apiKeyEnv ? process.env[p.apiKeyEnv] : undefined) || undefined,
+    keyHint: p.apiKeyEnv ? `export ${p.apiKeyEnv}=…` : `apiKey in [providers.${name}]`,
+    headers: p.headers ?? {},
+    body: p.body ?? {},
+  };
+}
+
+export const isRemote = (model: string) => remoteModel(model) !== undefined;
+
+/** Every configured provider, whether its key is set, and its picker models (prefixed). */
+export function listProviders(): { name: string; ready: boolean; keyHint: string; models: string[] }[] {
+  return Object.entries(providers)
+    .filter(([, p]) => p?.baseUrl)
+    .map(([name, p]) => {
+      const r = remoteModel(`${name}/x`)!;
+      return { name, ready: !!r.apiKey, keyHint: r.keyHint, models: (p.models ?? []).map((m) => `${name}/${m}`) };
+    });
+}

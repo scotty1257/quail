@@ -1,0 +1,224 @@
+import { readFile } from 'node:fs/promises';
+import { z } from 'zod';
+import { apiIndex, formatEntry } from '../apidocs';
+import { formatDiagnostics, lspFor, uriToRel, type LspClient, type Location, type Position } from '../lsp';
+import { projectFiles } from '../project';
+import { prepareRepoIndex, tagFile } from '../repomap';
+import { defineTool, truncate, type ToolContext } from './registry';
+import { rel, resolvePath } from './fs';
+
+
+async function readLines(abs: string): Promise<string[] | undefined> {
+  try {
+    return (await readFile(abs, 'utf8')).split('\n');
+  } catch {
+    return undefined;
+  }
+}
+
+/** Find where `symbol` appears in a file (near `line` when given). Small models are bad at columns, so we work them out. */
+export function locate(lines: string[], symbol: string, line?: number): Position | undefined {
+  const name = symbol.replace(/\(.*$/, '').split(/[.:#]/).filter(Boolean).pop() ?? symbol;
+  const re = new RegExp(`(?<![\\w$])${name.replace(/[$]/g, '\\$')}(?![\\w$])`);
+  const order: number[] = [];
+  if (line && line > 0) for (const d of [0, -1, 1, -2, 2, -3, 3]) order.push(line - 1 + d);
+  for (let i = 0; i < lines.length; i++) order.push(i);
+  // Prefer a line that also contains the qualifier (Type.member) when one was given.
+  const qualifier = symbol.includes('.') ? symbol.split('.').slice(-2)[0] : undefined;
+  if (qualifier && !line) {
+    const q = lines.findIndex((l) => re.test(l) && l.includes(qualifier));
+    if (q >= 0) order.unshift(q);
+  }
+  for (const i of order) {
+    const l = lines[i];
+    if (l === undefined) continue;
+    const m = re.exec(l);
+    if (m) return { line: i, character: m.index };
+  }
+  return undefined;
+}
+
+async function snippet(cwd: string, loc: Location, context = 0): Promise<string> {
+  const path = uriToRel(loc.uri, cwd);
+  const lines = await readLines(resolvePath(cwd, path));
+  const at = loc.range.start.line;
+  if (!lines) return `${path}:${at + 1}`;
+  if (!context) return `${path}:${at + 1}: ${lines[at]?.trim().slice(0, 200) ?? ''}`;
+  const end = Math.min(lines.length, at + context);
+  return `${path}:${at + 1}\n${lines
+    .slice(at, end)
+    .map((l, i) => `${String(at + i + 1).padStart(5)}  ${l}`)
+    .join('\n')}`;
+}
+
+function toLocations(r: unknown): Location[] {
+  if (!r) return [];
+  const arr = Array.isArray(r) ? r : [r];
+  return arr
+    .map((x: { uri?: string; range?: Location['range']; targetUri?: string; targetSelectionRange?: Location['range']; targetRange?: Location['range'] }) =>
+      x.targetUri ? { uri: x.targetUri, range: (x.targetSelectionRange ?? x.targetRange)! } : { uri: x.uri!, range: x.range! },
+    )
+    .filter((l) => l.uri && l.range);
+}
+
+function hoverText(r: unknown): string {
+  const c = (r as { contents?: unknown })?.contents;
+  const one = (x: unknown): string => (typeof x === 'string' ? x : ((x as { value?: string })?.value ?? ''));
+  return (Array.isArray(c) ? c.map(one).join('\n\n') : one(c)).trim();
+}
+
+/** Language servers return empty results while still indexing; retry a few times for young servers. */
+async function withWarmup<T>(client: LspClient, fn: () => Promise<T>, empty: (t: T) => boolean): Promise<T> {
+  let r = await fn();
+  for (let i = 0; i < 4 && empty(r) && Date.now() - client.started < 30000; i++) {
+    await new Promise((res) => setTimeout(res, 1500));
+    r = await fn();
+  }
+  return r;
+}
+
+async function fallbackDefinition(ctx: ToolContext, symbol: string): Promise<string | undefined> {
+  const idx = await prepareRepoIndex(ctx.cwd, () => projectFiles(ctx.cwd));
+  const name = symbol.replace(/\(.*$/, '').split(/[.:#]/).filter(Boolean).pop() ?? symbol;
+  const hits = idx?.defs.get(name);
+  if (!hits?.length) return undefined;
+  return hits.slice(0, 10).map((h) => `${h.file}:${h.line}: ${h.signature}`).join('\n');
+}
+
+
+async function grepReferences(ctx: ToolContext, symbol: string): Promise<string> {
+  const name = symbol.replace(/\(.*$/, '').split(/[.:#]/).filter(Boolean).pop() ?? symbol;
+  const re = new RegExp(`(?<![\\w$])${name.replace(/[$]/g, '\\$')}(?![\\w$])`);
+  const out: string[] = [];
+  for (const f of projectFiles(ctx.cwd)) {
+    const lines = await readLines(resolvePath(ctx.cwd, f));
+    if (!lines || lines.length > 20000) continue;
+    lines.forEach((l, i) => {
+      if (out.length < 60 && re.test(l)) out.push(`${f}:${i + 1}: ${l.trim().slice(0, 200)}`);
+    });
+    if (out.length >= 60) break;
+  }
+  return out.join('\n');
+}
+
+export const codeNavTool = defineTool({
+  name: 'code_nav',
+  description:
+    'Exact code navigation through the language server: where a symbol is defined, every place it is used, its type/signature (hover), compiler diagnostics for a file, or a file\'s outline. More precise than grep. Give the symbol name and the file where you saw it (and the line if you know it).',
+  schema: z.object({
+    action: z.enum(['definition', 'references', 'hover', 'implementations', 'diagnostics', 'outline']),
+    symbol: z.string().optional().describe('Identifier, e.g. "parseArgs" or "Session.run" (not needed for diagnostics/outline)'),
+    path: z.string().optional().describe('File where the symbol appears (required for diagnostics/outline)'),
+    line: z.number().int().optional().describe('1-based line where the symbol appears, if known'),
+  }),
+  risk: 'safe',
+  label: (a) => `${a.action} ${a.symbol ?? ''}${a.path ? ` in ${rel(a.path)}` : ''}`.trim(),
+  async run(a, ctx) {
+    const overrides = ctx.config.lsp ?? {};
+
+    if (a.action === 'outline') {
+      if (!a.path) return { output: 'outline needs a path.', isError: true };
+      const abs = resolvePath(ctx.cwd, a.path);
+      const text = await readFile(abs, 'utf8').catch(() => undefined);
+      if (text === undefined) return { output: `File not found: ${a.path}`, isError: true };
+      const tags = await tagFile(abs, text);
+      if (!tags?.defs.length) return { output: `No definitions found in ${a.path}.` };
+      return { output: tags.defs.map((d) => `${'  '.repeat(d.depth)}${d.line}: ${d.signature}`).join('\n'), summary: `${tags.defs.length} symbols` };
+    }
+
+    if (a.action === 'diagnostics') {
+      if (!a.path) return { output: 'diagnostics needs a path.', isError: true };
+      const abs = resolvePath(ctx.cwd, a.path);
+      try {
+        const client = await lspFor(ctx.cwd, abs, overrides);
+        const d = await client.diagnostics(abs, 15000);
+        const text = formatDiagnostics(rel(a.path), d, 2, 40);
+        const errors = d.filter((x) => (x.severity ?? 1) === 1).length;
+        return { output: text || `No errors or warnings in ${a.path}.`, summary: errors ? `${errors} error${errors === 1 ? '' : 's'}` : 'clean' };
+      } catch (e) {
+        return { output: `${(e as Error).message}. Run the project's build/type-check with run_command instead.`, isError: true, summary: 'no language server' };
+      }
+    }
+
+    if (!a.symbol) return { output: `${a.action} needs a symbol.`, isError: true };
+
+    // Find a file and position for the symbol.
+    let path = a.path;
+    let line = a.line;
+    if (!path) {
+      const idx = await prepareRepoIndex(ctx.cwd, () => projectFiles(ctx.cwd));
+      const name = a.symbol.replace(/\(.*$/, '').split(/[.:#]/).filter(Boolean).pop()!;
+      const hit = idx?.defs.get(name)?.[0];
+      if (!hit) return { output: `Couldn't find where ${a.symbol} is defined. Pass the path of a file that uses it.`, isError: true };
+      path = hit.file;
+      line = hit.line;
+    }
+    const abs = resolvePath(ctx.cwd, path);
+    const lines = await readLines(abs);
+    if (!lines) return { output: `File not found: ${path}`, isError: true };
+    const pos = locate(lines, a.symbol, line);
+    if (!pos) return { output: `"${a.symbol}" doesn't appear in ${path}${line ? ` near line ${line}` : ''}.`, isError: true };
+
+    let client: LspClient;
+    try {
+      client = await lspFor(ctx.cwd, abs, overrides);
+    } catch (e) {
+      // No language server: answer from the repo map / text search, and say so.
+      const note = `[no language server: ${(e as Error).message}; showing approximate results]`;
+      if (a.action === 'references') {
+        const r = await grepReferences(ctx, a.symbol);
+        return { output: `${note}\n${r || 'No matches.'}`, summary: 'text matches' };
+      }
+      const d = await fallbackDefinition(ctx, a.symbol);
+      return { output: `${note}\n${d ?? 'Not found in the repo map.'}`, summary: d ? 'repo map' : 'not found', isError: !d };
+    }
+
+    const uri = client.sync(abs);
+    const params = { textDocument: { uri }, position: pos };
+    try {
+      if (a.action === 'hover') {
+        const r = await withWarmup(client, () => client.request('textDocument/hover', params), (x) => !hoverText(x));
+        const text = hoverText(r);
+        return { output: text ? truncate(text, 4000) : `No type information for ${a.symbol}.`, summary: text ? text.split('\n').find((l) => l.trim() && !l.startsWith('```'))?.slice(0, 80) : 'nothing' };
+      }
+      const method = { definition: 'textDocument/definition', references: 'textDocument/references', implementations: 'textDocument/implementation' }[a.action];
+      const req = a.action === 'references' ? { ...params, context: { includeDeclaration: false } } : params;
+      const locs = toLocations(await withWarmup(client, () => client.request(method, req), (x) => !toLocations(x).length));
+      if (!locs.length) return { output: `No ${a.action} found for ${a.symbol}.`, summary: 'none' };
+      const shown = await Promise.all(locs.slice(0, 60).map((l) => snippet(ctx.cwd, l, a.action === 'definition' ? 8 : 0)));
+      const more = locs.length > 60 ? `\n… ${locs.length - 60} more` : '';
+      return { output: shown.join(a.action === 'definition' ? '\n\n' : '\n') + more, summary: `${locs.length} location${locs.length === 1 ? '' : 's'}` };
+    } catch (e) {
+      return { output: `Language server error: ${(e as Error).message}`, isError: true };
+    }
+  },
+});
+
+export const apiDocsTool = defineTool({
+  name: 'api_docs',
+  description:
+    'Look up exact signatures and documentation for the project\'s library APIs (e.g. SolidWorks interop). Use it before calling any library method you are not certain about — never guess a signature. Query with "Type.Member", a member name, a type name (lists its members), or keywords.',
+  schema: z.object({
+    query: z.string().describe('e.g. "IModelDoc2.SaveAs3", "SaveAs3", "IFeatureManager", or "insert sketch fillet"'),
+    limit: z.number().int().optional().describe('Max results (default 5)'),
+  }),
+  risk: 'safe',
+  label: (a) => a.query,
+  async run(a, ctx) {
+    const idx = apiIndex(ctx.config, ctx.cwd);
+    if (!idx) return { output: 'No API docs are configured ([apiDocs] paths, or files in .quail/apidocs/).', isError: true };
+    const q = a.query.trim();
+    if (idx.hasType(q) && !q.includes('.')) {
+      const members = idx.members(q);
+      const type = idx.exact(q).find((e) => e.kind === 'type');
+      const list = members
+        .slice(0, 120)
+        .map((e) => `- ${e.signature}${e.summary ? ` — ${e.summary.split('\n')[0].slice(0, 100)}` : ''}`)
+        .join('\n');
+      return { output: `${type ? `${formatEntry(type)}\n\n` : ''}Members of ${q} (${members.length}):\n${list}${members.length > 120 ? `\n… ${members.length - 120} more — query a specific member` : ''}`, summary: `${members.length} members` };
+    }
+    const hits = idx.search(q, Math.min(a.limit ?? 5, 15));
+    if (!hits.length) return { output: `Nothing in the API docs matches "${q}". Try a type name or different keywords.`, summary: 'no match' };
+    return { output: truncate(hits.map((e) => formatEntry(e)).join('\n\n'), 10000), summary: `${hits.length} result${hits.length === 1 ? '' : 's'}` };
+  },
+});

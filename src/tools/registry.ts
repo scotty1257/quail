@@ -28,6 +28,8 @@ export interface ToolContext {
   spawnAgent?: (agent: string, task: string, signal: AbortSignal, progress: (text: string) => void) => Promise<ToolResult>;
   /** Live one-line progress for long tools (shown in place of the spinner label). */
   progress?: (text: string) => void;
+  /** True when this exact tool output is still in the conversation (lets read_file skip re-sending a file). */
+  inContext?: (tool: string, output: string) => boolean;
 }
 
 export interface ToolResult {

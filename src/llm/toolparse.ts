@@ -81,3 +81,29 @@ function* jsonObjects(s: string): Generator<{ start: number; end: number; json: 
     }
   }
 }
+
+/**
+ * Recover Aider-style edit blocks a model wrote as text instead of calling edit_file:
+ *
+ *   src/a.ts
+ *   <<<<<<< SEARCH
+ *   old
+ *   =======
+ *   new
+ *   >>>>>>> REPLACE
+ */
+export function extractEditBlocks(text: string): { calls: ToolCall[]; rest: string } {
+  const re = /^[ \t]*<{5,9} ?SEARCH[^\n]*\n([\s\S]*?)^[ \t]*={5,9}[ \t]*\n([\s\S]*?)^[ \t]*>{5,9} ?REPLACE[^\n]*$/gm;
+  const calls: ToolCall[] = [];
+  let rest = text;
+  for (let m = re.exec(text); m; m = re.exec(text)) {
+    const before = text.slice(0, m.index).split('\n').reverse();
+    const pathLine = before.find((l) => l.trim() && !/^\s*```/.test(l))?.trim();
+    const path = pathLine?.replace(/^[#*`>\s-]+|[*`:\s]+$/g, '').replace(/^(?:file|path):\s*/i, '');
+    if (!path || /\s/.test(path) || !/[./]/.test(path)) continue;
+    calls.push({ function: { name: 'edit_file', arguments: { path, old_string: m[1], new_string: m[2] } } });
+    rest = rest.replace(m[0], '');
+  }
+  if (calls.length) rest = rest.replace(/```[\w-]*\s*```/g, '').trim();
+  return { calls, rest };
+}

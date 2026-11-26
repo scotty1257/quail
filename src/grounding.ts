@@ -61,8 +61,7 @@ export async function* groundTurn(
 ): AsyncGenerator<AgentEvent, string | undefined> {
   if (!searchProvider(c)) return;
   const id = 'ground';
-  yield { type: 'tool_start', id, name: 'web_search', label: 'checking whether this needs the web…' };
-  const started = Date.now();
+  // Deciding whether to search is quiet; only an actual search shows up in the transcript.
   let plan: SearchPlan;
   try {
     plan = await planSearch(c, input, history, mode, signal);
@@ -70,10 +69,9 @@ export async function* groundTurn(
     if (signal.aborted) throw e;
     plan = { search: false, query: '' };
   }
-  if (!plan.search) {
-    yield { type: 'tool_end', id, name: 'web_search', label: 'not needed', ms: Date.now() - started, result: { output: '', summary: 'answering from memory', hidden: true } };
-    return;
-  }
+  if (!plan.search) return;
+  yield { type: 'tool_start', id, name: 'web_search', label: plan.query };
+  const started = Date.now();
 
   let hits;
   try {

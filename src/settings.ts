@@ -5,6 +5,7 @@ import { dirname, join, relative } from 'node:path';
 import { parse } from 'smol-toml';
 import { DATA_DIR, type Checks, type Config, type Hook, type HookEvent } from './config';
 import { resolvePath } from './tools/fs';
+import { canSandbox, sandboxProfile } from './tools/shell';
 
 /**
  * Effective per-project settings: the user's config plus the project's `.quail/settings.toml`,
@@ -236,10 +237,12 @@ export interface ShellResult {
 
 export function runShell(
   command: string,
-  o: { cwd: string; input?: string; env?: Record<string, string>; timeoutSec?: number; signal?: AbortSignal },
+  o: { cwd: string; input?: string; env?: Record<string, string>; timeoutSec?: number; signal?: AbortSignal; sandbox?: boolean },
 ): Promise<ShellResult> {
   return new Promise((resolve) => {
-    const child = spawn(process.env.SHELL || '/bin/bash', ['-c', command], {
+    const shell = process.env.SHELL || '/bin/bash';
+    const [bin, args] = o.sandbox && canSandbox ? ['/usr/bin/sandbox-exec', ['-p', sandboxProfile(o.cwd), shell, '-c', command]] : [shell, ['-c', command]];
+    const child = spawn(bin, args, {
       cwd: o.cwd,
       detached: true,
       env: { ...process.env, CI: '1', NO_COLOR: '1', FORCE_COLOR: '0', PAGER: 'cat', ...o.env },
@@ -323,8 +326,8 @@ export async function runHooks(
 }
 
 /** Run a check command; returns undefined when it passes. */
-export async function runCheck(command: string, cwd: string, signal?: AbortSignal, timeoutSec = 300): Promise<{ ok: boolean; output: string; code: number }> {
-  const r = await runShell(command, { cwd, signal, timeoutSec });
+export async function runCheck(command: string, cwd: string, signal?: AbortSignal, timeoutSec = 300, sandbox = false): Promise<{ ok: boolean; output: string; code: number }> {
+  const r = await runShell(command, { cwd, signal, timeoutSec, sandbox });
   const output = `${r.stdout}${r.stderr ? `\n${r.stderr}` : ''}`.trim();
   return { ok: r.code === 0, output: r.timedOut ? `${output}\n[timed out after ${timeoutSec}s]` : output, code: r.code };
 }

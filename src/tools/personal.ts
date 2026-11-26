@@ -5,6 +5,11 @@ import { recall, saveMemory } from '../memory';
 
 const when = (ms: number) => new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
 
+/** The date alone: stable for a whole day, so it can sit in a cacheable system prompt. */
+export function todayString(): string {
+  return new Date().toLocaleDateString(undefined, { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
+}
+
 export function nowString(): string {
   const d = new Date();
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;

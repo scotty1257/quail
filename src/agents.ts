@@ -30,7 +30,7 @@ export interface AgentDef {
   source: 'builtin' | 'user' | 'project';
 }
 
-export const READ_ONLY_TOOLS = ['read_file', 'list_dir', 'grep', 'web_search', 'fetch_url', 'calculate'];
+export const READ_ONLY_TOOLS = ['read_file', 'list_dir', 'grep', 'code_nav', 'api_docs', 'web_search', 'fetch_url', 'calculate'];
 
 export const BUILTIN_AGENTS: AgentDef[] = [
   {

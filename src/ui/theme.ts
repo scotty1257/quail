@@ -1,22 +1,22 @@
 import chalk from 'chalk';
 import type { Risk } from '../tools/registry';
 
-/** A warm, earthy palette — quail feathers: sand, rust, cream and slate. */
+/** Twilight purple: lavender and orchid accents on violet-tinted greys. */
 export const theme = {
-  accent: '#f4a261',
-  accent2: '#e76f51',
-  cream: '#f1e3c8',
-  text: '#e8e2d6',
-  muted: '#8b8478',
-  faint: '#5c574f',
-  border: '#4a453e',
-  user: '#9ec5d8',
-  code: '#e9c46a',
-  link: '#7fb8d4',
-  ok: '#8fbf7f',
-  warn: '#e9c46a',
-  err: '#e76f51',
-  think: '#a59cc4',
+  accent: '#b794f6',
+  accent2: '#e879f9',
+  cream: '#ede7ff',
+  text: '#e4dff0',
+  muted: '#9088a8',
+  faint: '#615a78',
+  border: '#4c4366',
+  user: '#c4b5fd',
+  code: '#f0abfc',
+  link: '#a5b4fc',
+  ok: '#8bd5a8',
+  warn: '#f5c26b',
+  err: '#fb7185',
+  think: '#9f8fe0',
 };
 
 export function setAccent(accent?: string, accent2?: string) {
@@ -33,10 +33,10 @@ export const c = {
 };
 
 export const riskColor: Record<Risk, string> = {
-  safe: '#7fb8d4',
-  network: '#88c0b0',
-  write: '#e9c46a',
-  exec: '#d08bb0',
+  safe: '#a5b4fc',
+  network: '#7dd3c0',
+  write: '#f5c26b',
+  exec: '#f0abfc',
 };
 
 export const toolVerb: Record<string, string> = {

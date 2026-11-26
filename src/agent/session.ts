@@ -1,12 +1,17 @@
 import { randomUUID } from 'node:crypto';
 import type { Message } from 'ollama';
 import { keepAlive, numCtx, type Config, type Mode } from '../config';
-import { chatStream, complete, listModels, unload, type Stats } from '../llm/client';
+import { chatStream, complete, listModels, makeRoomFor, type Stats } from '../llm/client';
+import { remoteModel } from '../llm/providers';
 import { saveSession } from '../store/db';
 import type { Checkpoints } from '../checkpoints';
 import { parseArgs, toOllamaTool, truncate, type PlanStep, type Risk, type ToolContext, type ToolDef, type ToolResult } from '../tools/registry';
 import { exitPlanTool, renderPlan, stepsFromText } from '../tools/plan';
-import { takeJobNotices } from '../tools/shell';
+import { runCommandTool, takeJobNotices } from '../tools/shell';
+import { autoVerify, condenseOutput } from '../checks';
+import { apiIndex, missingMemberHints } from '../apidocs';
+import { formatDiagnostics, lspFor } from '../lsp';
+import { resolvePath } from '../tools/fs';
 import { decide, loadSettings, runCheck, runHooks, saveRule, suggestRule, type Rules, type Settings } from '../settings';
 
 export interface ApprovalRequest {
@@ -96,6 +101,10 @@ export class Session {
   worktree?: { path: string; branch: string };
   /** Per-turn scratch space for prompt builders (e.g. relevant memories). */
   turn: Record<string, unknown> = {};
+  private lastReminder = '';
+  private lastReminderAt = 0;
+  /** Auto-detected check commands the user allowed (true) or declined (false) this session. */
+  private autoCheckOk = new Map<string, boolean>();
   private buildSystem: (s: Session) => string;
   private beforeTurn?: SessionInit['beforeTurn'];
   private makeAgent?: SessionInit['makeAgent'];
@@ -160,6 +169,7 @@ export class Session {
   }
 
   clear() {
+    this.lastReminder = '';
     this.messages = [];
     this.summary = '';
     this.lastPromptTokens = 0;
@@ -198,6 +208,7 @@ export class Session {
     if (!summary) return false;
     this.summary = summary;
     this.messages = this.messages.slice(cut);
+    this.lastReminder = '';
     this.lastPromptTokens = 0;
     return true;
   }
@@ -214,7 +225,15 @@ export class Session {
   }
 
   private ctx(signal: AbortSignal): ToolContext {
-    return { cwd: this.cwd, config: this.config, signal, plan: this.plan, setPlan: (p) => (this.plan = p) };
+    return {
+      cwd: this.cwd,
+      config: this.config,
+      signal,
+      plan: this.plan,
+      setPlan: (p) => (this.plan = p),
+      // Reminders may be appended to a stored tool result, hence startsWith.
+      inContext: (tool, output) => this.messages.some((m) => m.role === 'tool' && m.tool_name === tool && m.content.startsWith(output)),
+    };
   }
 
   /** Tools the model may call right now (plan mode hides the ones that change things). */
@@ -333,11 +352,12 @@ export class Session {
       if (escalated || !this.escalateAfter || strikes < this.escalateAfter) return;
       const heavy = this.config.models.heavy;
       if (!heavy || this.model === heavy) return;
-      const installed = await listModels(this.config.host).then((ms) => ms.some((m) => m.name === heavy), () => false);
+      const remote = remoteModel(heavy);
+      const installed = remote ? !!remote.apiKey : await listModels(this.config.host).then((ms) => ms.some((m) => m.name === heavy), () => false);
       if (!installed) return;
       escalated = true;
       const from = this.model;
-      await unload(this.config.host, from); // make room before loading the big model
+      await makeRoomFor(this.config.host, heavy); // free the GPU before loading the big model
       this.model = heavy;
       yield { type: 'escalated', from, to: heavy, reason };
     }.bind(this);
@@ -355,12 +375,18 @@ export class Session {
         const visible = this.visibleTools();
         const visibleNames = new Set(visible.map((t) => t.name));
         const ollamaTools = visible.map(toOllamaTool);
-        const requestMessages = [this.system(), ...this.messages];
+        // Reminders are written into the history (once, when they change) rather than patched onto a copy of the
+        // last message: every earlier byte of the request then stays identical turn to turn, so llama.cpp / vLLM /
+        // Ollama can reuse their cached prefix instead of re-reading the whole conversation.
         const note = this.reminder();
-        if (note) {
-          const last = requestMessages.at(-1)!;
-          requestMessages[requestMessages.length - 1] = { ...last, content: `${last.content}\n\n${note}` };
+        // An unchanged reminder is repeated only once it has drifted well back in the context.
+        if (note && (note !== this.lastReminder || this.messages.length - this.lastReminderAt > 6) && this.messages.length) {
+          const last = this.messages[this.messages.length - 1];
+          this.messages[this.messages.length - 1] = { ...last, content: `${last.content}\n\n${note}` };
+          this.lastReminderAt = this.messages.length;
         }
+        this.lastReminder = note;
+        const requestMessages = [this.system(), ...this.messages];
         for await (const ev of chatStream(this.config.host, {
           model: this.model,
           messages: requestMessages,
@@ -373,7 +399,10 @@ export class Session {
         })) {
           if (ev.type === 'done') {
             assistant = ev.message;
-            this.lastPromptTokens = ev.stats.promptTokens + ev.stats.evalTokens;
+            // evalTokens includes thinking, which is not replayed: count only what stays in the context.
+            const { thinking } = ev.message;
+            const thinkTokens = thinking ? Math.round(thinking.length / 4) : 0;
+            this.lastPromptTokens = ev.stats.promptTokens + Math.max(0, ev.stats.evalTokens - thinkTokens);
             // Thinking is shown live but not replayed into the context.
             const { thinking: _t, ...stored } = ev.message;
             this.messages.push(stored);
@@ -410,13 +439,19 @@ export class Session {
             continue;
           }
           // Automatic check: a turn that changed files must pass `verify` before it can finish.
-          const verify = this.mode === 'code' ? this.settings.checks.verify : '';
+          let verify = this.mode === 'code' ? this.settings.checks.verify : '';
+          let detected = false;
+          if (!verify && this.mode === 'code' && this.turn.edited && !this.ephemeral) {
+            verify = autoVerify(this.cwd, this.settings.checks.auto ?? 'build');
+            detected = !!verify;
+            if (detected && !(await this.allowAutoCheck(verify, opts.approve))) verify = '';
+          }
           if (verify && this.turn.edited && verifyRounds < this.settings.checks.maxRounds) {
             this.turn.edited = false;
             const id = randomUUID();
             yield { type: 'tool_start', id, name: 'check', label: verify };
             const started = Date.now();
-            const r = await runCheck(verify, this.cwd, opts.signal);
+            const r = await runCheck(verify, this.cwd, opts.signal, 300, detected && this.config.sandbox && !this.autoCheckAsked.has(verify));
             const lines = r.output ? r.output.split('\n').length : 0;
             yield {
               type: 'tool_end',
@@ -429,9 +464,10 @@ export class Session {
             if (opts.signal.aborted) return;
             if (!r.ok) {
               verifyRounds++;
+              const hints = this.apiHints(r.output);
               this.messages.push({
                 role: 'user',
-                content: `[automatic check] \`${verify}\` failed (exit ${r.code}). Fix the problems, then finish:\n\`\`\`\n${truncate(r.output, 6000)}\n\`\`\``,
+                content: `[automatic check] \`${verify}\` failed (exit ${r.code}). Fix the problems, then finish:\n\`\`\`\n${condenseOutput(r.output, 6000)}\n\`\`\`${hints ? `\n\n<api_reference>\n${hints}\n</api_reference>` : ''}`,
               });
               continue;
             }
@@ -586,10 +622,20 @@ export class Session {
             if (check && !opts.signal.aborted) {
               const c = await runCheck(check, this.cwd, opts.signal, 120);
               if (!c.ok) {
+                const hints = this.apiHints(c.output);
                 result = {
                   ...result,
-                  output: `${result.output}\n\n[automatic check \`${check}\` failed after this edit — fix it]\n${truncate(c.output, 4000)}`,
+                  output: `${result.output}\n\n[automatic check \`${check}\` failed after this edit — fix it]\n${condenseOutput(c.output, 4000)}${hints ? `\n\n<api_reference>\n${hints}\n</api_reference>` : ''}`,
                   summary: `${result.summary ?? 'done'} · check failed`,
+                };
+              }
+            } else if (this.mode === 'code' && this.settings.checks.lspDiagnostics !== false && typeof args.path === 'string' && !opts.signal.aborted) {
+              const diag = await this.editDiagnostics(args.path);
+              if (diag) {
+                result = {
+                  ...result,
+                  output: `${result.output}\n\n[compiler errors in ${args.path} after this edit — fix them]\n${diag.text}`,
+                  summary: `${result.summary ?? 'done'} · ${diag.errors} error${diag.errors === 1 ? '' : 's'}`,
                 };
               }
             }
@@ -620,6 +666,70 @@ export class Session {
       }
       this.save();
     }
+  }
+
+  /** Errors the language server reports for a file right after an edit (undefined when clean or unavailable). */
+  private async editDiagnostics(path: string): Promise<{ text: string; errors: number } | undefined> {
+    const abs = resolvePath(this.cwd, path);
+    try {
+      // A cold server (first edit) gets a few seconds to start; it keeps starting in the background either way.
+      const client = await Promise.race([lspFor(this.cwd, abs, this.config.lsp), new Promise<undefined>((r) => setTimeout(r, 8000))]);
+      if (!client) return;
+      const diags = await client.diagnostics(abs, 6000);
+      const errors = diags.filter((d) => (d.severity ?? 1) === 1);
+      if (!errors.length) return;
+      const text = formatDiagnostics(path, errors, 1, 20);
+      const hints = this.apiHints(text);
+      return { text: hints ? `${text}\n\n<api_reference>\n${hints}\n</api_reference>` : text, errors: errors.length };
+    } catch {
+      return;
+    }
+  }
+
+  /** For "X has no member Y" errors on documented library types, the real members. */
+  private apiHints(errors: string): string {
+    if (this.config.apiDocs?.auto === false) return '';
+    try {
+      const idx = apiIndex(this.config, this.cwd);
+      return idx ? missingMemberHints(idx, errors) : '';
+    } catch {
+      return '';
+    }
+  }
+
+  private autoCheckAsked = new Set<string>();
+
+  /** Detected build/test commands run project code, so they go through the same approval as run_command. */
+  private async allowAutoCheck(command: string, approve: (r: ApprovalRequest) => Promise<ApprovalAnswer>): Promise<boolean> {
+    const known = this.autoCheckOk.get(command);
+    if (known !== undefined) return known;
+    const args = { command };
+    const need = this.needsApproval(runCommandTool, args, 'exec');
+    if (need.deny) {
+      this.autoCheckOk.set(command, false);
+      return false;
+    }
+    if (!need.ask) {
+      this.autoCheckOk.set(command, true);
+      return true;
+    }
+    const rule = suggestRule('run_command', args, this.cwd);
+    const answer = await approve({
+      tool: runCommandTool,
+      label: command,
+      args,
+      risk: 'exec',
+      reason: 'quail found this project\'s build command and wants to run it after edits, so compiler errors go straight back to the model (set checks.auto = "off" to stop)',
+      rule,
+    });
+    const ok = answer === 'yes' || answer === 'always' || answer === 'project';
+    if (answer === 'project' && rule) {
+      saveRule(this.settings.key, rule);
+      this.settings.rules.allow.push(rule);
+    }
+    if (ok) this.autoCheckAsked.add(command);
+    this.autoCheckOk.set(command, ok);
+    return ok;
   }
 
   private repairDanglingCalls() {

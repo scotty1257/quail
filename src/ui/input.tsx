@@ -85,6 +85,7 @@ export function TextInput({
     (input, key) => {
       const s = v.current;
       const c = cur.current;
+      if (key.shift && (key.upArrow || key.downArrow)) return; // transcript scrolling (fullscreen)
 
       const live = suggestionsFor(s, c);
       if (live?.items.length) {

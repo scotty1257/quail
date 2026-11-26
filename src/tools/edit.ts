@@ -104,6 +104,69 @@ export function applyEdit(text: string, oldStr: string, newStr: string, replaceA
   return { ok: true, result: lines.join('\n'), fuzzy: true, count: 1 };
 }
 
+// ── guard rails for small models ────────────────────────────────────────────
+
+const words = (l: string) => new Set(l.trim().split(/[^\w$]+/).filter(Boolean));
+function lineSimilarity(a: string, b: string): number {
+  if (a.trim() === b.trim()) return 1;
+  const wa = words(a);
+  const wb = words(b);
+  if (!wa.size && !wb.size) return 1;
+  let common = 0;
+  for (const w of wa) if (wb.has(w)) common++;
+  return (2 * common) / (wa.size + wb.size || 1);
+}
+
+/** The part of the file that looks most like `oldStr`, with line numbers — so a failed edit can be fixed without re-reading. */
+export function closestRegion(text: string, oldStr: string): string | undefined {
+  const lines = text.split('\n');
+  const want = oldStr.replace(/\n$/, '').split('\n');
+  if (!want.length || lines.length > 50000) return;
+  let best = -1;
+  let bestScore = 0;
+  for (let i = 0; i + want.length <= lines.length || (i === 0 && lines.length < want.length); i++) {
+    let score = 0;
+    for (let j = 0; j < want.length && i + j < lines.length; j++) score += lineSimilarity(lines[i + j], want[j]);
+    score /= want.length;
+    if (score > bestScore) {
+      bestScore = score;
+      best = i;
+    }
+  }
+  if (best < 0 || bestScore < 0.4) return;
+  const from = Math.max(0, best - 1);
+  const to = Math.min(lines.length, best + want.length + 1);
+  return lines
+    .slice(from, to)
+    .map((l, k) => `${String(from + k + 1).padStart(5)}  ${l}`)
+    .join('\n');
+}
+
+const PLACEHOLDER =
+  /^\s*(?:\/\/|#|\/\*|<!--|--|;|')\s*(?:\.{3}|…).*?(?:existing|rest|unchanged|same|previous|remain|other|omitted|original|code|here)|^\s*(?:\/\/|#|\/\*)\s*(?:rest of|existing|unchanged|remaining|keep).*(?:code|implementation|methods?|file|as before|unchanged)|^\s*(?:\.{3}|…)\s*$/i;
+
+/** A "// ... existing code ..." line the model wrote instead of the real code (and that wasn't there before). */
+export function lazyPlaceholder(newText: string, oldText = ''): string | undefined {
+  const before = new Set(oldText.split('\n').map((l) => l.trim()));
+  return newText.split('\n').find((l) => PLACEHOLDER.test(l) && !before.has(l.trim()))?.trim();
+}
+
+/** Show the edited region with line numbers, so the next edit can be made without another read. */
+function echoRegion(result: string, newStr: string): string {
+  if (!newStr.trim()) return '';
+  const at = result.indexOf(newStr);
+  const lines = newStr.replace(/\n$/, '').split('\n');
+  if (at < 0 || lines.length > 15) return '';
+  const start = result.slice(0, at).split('\n').length - 1;
+  const all = result.split('\n');
+  const from = Math.max(0, start - 1);
+  const to = Math.min(all.length, start + lines.length + 1);
+  return `\nLines ${from + 1}-${to} now read:\n${all
+    .slice(from, to)
+    .map((l, k) => `${String(from + k + 1).padStart(5)}  ${l}`)
+    .join('\n')}`;
+}
+
 const outsideCheck = (path: string, ctx: ToolContext) => {
   const abs = resolvePath(ctx.cwd, path);
   return isInside(ctx.cwd, abs) ? undefined : `writes outside the project (${displayPath(ctx.cwd, abs)})`;
@@ -111,36 +174,69 @@ const outsideCheck = (path: string, ctx: ToolContext) => {
 
 // ── tools ───────────────────────────────────────────────────────────────────
 
+const editSchema = z.object({ old_string: z.string(), new_string: z.string(), replace_all: z.boolean().optional() });
+
+/** Apply one edit, or several in order (all or nothing). */
+function applyAll(
+  text: string,
+  a: { old_string?: string; new_string?: string; replace_all?: boolean; edits?: z.infer<typeof editSchema>[] },
+): { ok: true; result: string; fuzzy: boolean; count: number; lastNew: string } | { ok: false; error: string } {
+  const edits = a.edits?.length ? a.edits : a.old_string !== undefined ? [{ old_string: a.old_string, new_string: a.new_string ?? '', replace_all: a.replace_all }] : [];
+  if (!edits.length) return { ok: false, error: 'Give old_string and new_string (or edits: [{old_string, new_string}, …]).' };
+  let cur = text;
+  let fuzzy = false;
+  let count = 0;
+  for (const [i, e] of edits.entries()) {
+    const lazy = lazyPlaceholder(e.new_string, e.old_string);
+    if (lazy)
+      return {
+        ok: false,
+        error: `new_string contains a placeholder ("${lazy}") instead of real code. Never elide code: replace only the exact lines you are changing, and write them out in full.`,
+      };
+    const m = applyEdit(cur, e.old_string, e.new_string, e.replace_all);
+    if (!m.ok) {
+      const near = m.error.startsWith('old_string not found') ? closestRegion(cur, e.old_string) : undefined;
+      const which = edits.length > 1 ? `Edit ${i + 1} of ${edits.length}: ` : '';
+      return { ok: false, error: `${which}${m.error}${near ? `\nThe closest text in the file is:\n${near}\nCopy old_string exactly from these lines (without the line numbers).` : ''}${edits.length > 1 ? '\nNo edits were applied.' : ''}` };
+    }
+    cur = m.result;
+    fuzzy ||= m.fuzzy;
+    count += m.count;
+  }
+  return { ok: true, result: cur, fuzzy, count, lastNew: edits.at(-1)!.new_string };
+}
+
 export const editFileTool = defineTool({
   name: 'edit_file',
   description:
-    'Edit a file by replacing old_string with new_string. old_string must match the file exactly once (copy it from read_file without line numbers). Read the file first.',
+    'Change an existing file by replacing exact text: old_string must match the file exactly once (copy it from read_file without the line numbers, with enough surrounding lines to be unique). Replace only what changes — never retype the whole file. For several changes to one file, pass edits: [{old_string, new_string}, …] (applied in order, all or nothing).',
   schema: z.object({
     path: z.string().describe('File path'),
-    old_string: z.string().describe('Exact existing text to replace'),
-    new_string: z.string().describe('Replacement text'),
+    old_string: z.string().optional().describe('Exact existing text to replace'),
+    new_string: z.string().optional().describe('Replacement text'),
     replace_all: z.boolean().optional().describe('Replace every occurrence'),
+    edits: z.array(editSchema).optional().describe('Several replacements in one file, applied in order'),
   }),
   risk: 'write',
-  label: (a) => rel(a.path),
+  label: (a) => rel(a.path) + (a.edits?.length ? ` (${a.edits.length} edits)` : ''),
   alwaysAsk: (a, ctx) => outsideCheck(a.path, ctx),
   async preview(a, ctx) {
     const abs = resolvePath(ctx.cwd, a.path);
     const before = await readMaybe(abs);
     if (before === null) return;
-    const m = applyEdit(before, a.old_string, a.new_string, a.replace_all);
+    const m = applyAll(before, a);
     return m.ok ? renderDiff(a.path, before, m.result).text : undefined;
   },
   async run(a, ctx) {
     const abs = resolvePath(ctx.cwd, a.path);
     const before = await readMaybe(abs);
     if (before === null) return { output: `File not found: ${a.path}. Use write_file to create it.`, isError: true, summary: 'not found' };
-    const m = applyEdit(before, a.old_string, a.new_string, a.replace_all);
-    if (!m.ok) return { output: m.error, isError: true, summary: 'no match' };
+    const m = applyAll(before, a);
+    if (!m.ok) return { output: m.error, isError: true, summary: /placeholder/.test(m.error) ? 'placeholder rejected' : 'no match' };
     await commit(abs, before, m.result);
     const d = renderDiff(a.path, before, m.result);
     return {
-      output: `Edited ${a.path}${m.fuzzy ? ' (matched ignoring whitespace)' : ''}${m.count > 1 ? ` — ${m.count} replacements` : ''}.`,
+      output: `Edited ${a.path}${m.fuzzy ? ' (matched ignoring whitespace)' : ''}${m.count > 1 ? ` — ${m.count} replacements` : ''}.${echoRegion(m.result, m.lastNew)}`,
       summary: `${chalk.green(`+${d.added}`)} ${chalk.red(`-${d.removed}`)}`,
       display: d.text,
     };
@@ -149,7 +245,7 @@ export const editFileTool = defineTool({
 
 export const writeFileTool = defineTool({
   name: 'write_file',
-  description: 'Create a new file or completely overwrite one. Prefer edit_file for changes to existing files.',
+  description: 'Create a new file (or replace a very small one). To change an existing file use edit_file — rewriting whole files corrupts them.',
   schema: z.object({
     path: z.string().describe('File path'),
     content: z.string().describe('Full file content'),
@@ -164,6 +260,18 @@ export const writeFileTool = defineTool({
   async run(a, ctx) {
     const abs = resolvePath(ctx.cwd, a.path);
     const before = await readMaybe(abs);
+    const limit = ctx.config.edits?.maxRewriteLines ?? 40;
+    if (before !== null && limit > 0) {
+      const lines = before.split('\n').length;
+      if (lines > limit)
+        return {
+          output: `${a.path} already exists (${lines} lines). Don't rewrite existing files — use edit_file with old_string/new_string (or edits: [...]) to change just the parts that need changing.`,
+          isError: true,
+          summary: 'rewrite refused — use edit_file',
+        };
+    }
+    const lazy = lazyPlaceholder(a.content, before ?? '');
+    if (lazy) return { output: `content contains a placeholder ("${lazy}") instead of real code. Write the complete content.`, isError: true, summary: 'placeholder rejected' };
     await commit(abs, before, a.content);
     const d = renderDiff(a.path, before ?? '', a.content, 40);
     const lines = a.content.split('\n').length;

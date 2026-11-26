@@ -7,7 +7,10 @@ import { Session } from '../agent/session';
 import { allMemories, listTodos } from '../store/db';
 import { editFileTool, writeFileTool } from '../tools/edit';
 import { grepTool, listDirTool, readFileTool } from '../tools/fs';
-import { memoryTool, notesTool, nowString, nowTool, todosTool } from '../tools/personal';
+import { memoryTool, notesTool, nowString, nowTool, todayString, todosTool } from '../tools/personal';
+import { apiDocsTool, codeNavTool } from '../tools/code';
+import { apiIndex, hasApiDocs, relatedDocs } from '../apidocs';
+import { prepareRepoIndex, repoIndexSettled, repoMapText } from '../repomap';
 import type { ToolDef } from '../tools/registry';
 import { jobsTool, runCommandTool } from '../tools/shell';
 import { exitPlanTool, planTool } from '../tools/plan';
@@ -19,7 +22,8 @@ import { calculateTool } from '../tools/calc';
 import type { Message } from 'ollama';
 import type { AgentEvent } from '../agent/session';
 import { Checkpoints } from '../checkpoints';
-import { codeMap } from '../codemap';
+import { projectFiles, sh } from '../project';
+export { projectFiles };
 import { groundTurn } from '../grounding';
 import { memoriesForPrompt } from '../memory';
 import type { Memory } from '../store/db';
@@ -47,13 +51,13 @@ export function toolsFor(mode: Mode, c: Config): ToolDef[] {
         runCommandTool,
       ];
     case 'code':
-      return [readFileTool, listDirTool, grepTool, editFileTool, writeFileTool, runCommandTool, jobsTool, planTool, exitPlanTool, ...webTools(c), calculateTool];
+      return [readFileTool, listDirTool, grepTool, codeNavTool, editFileTool, writeFileTool, runCommandTool, jobsTool, planTool, exitPlanTool, ...webTools(c), calculateTool];
   }
 }
 
 /** Every tool a subagent could be given, by name. */
 function toolPool(c: Config): Map<string, ToolDef> {
-  return new Map([...toolsFor('code', c), ...toolsFor('chat', c)].map((t) => [t.name, t]));
+  return new Map([...toolsFor('code', c), apiDocsTool, ...toolsFor('chat', c)].map((t) => [t.name, t]));
 }
 
 // ── system prompts ──────────────────────────────────────────────────────────
@@ -71,15 +75,13 @@ function askPrompt(s: Session): string {
     'If you are unsure, say so rather than guessing.',
     webLine(c),
     'Use calculate for any arithmetic. You can call several tools in a row before answering.',
-    `Current date: ${nowString()}.`,
+    `Today is ${todayString()}. The exact time comes with each message in <context>.`,
   ].join('\n');
 }
 
 function chatPrompt(s: Session): string {
   const c = s.config;
   const persona = readPersona();
-  const memories = (s.turn.memories as Memory[] | undefined) ?? allMemories(40);
-  const todos = listTodos().slice(0, 10);
   const parts = [
     `You are ${c.assistantName}, ${c.userName ? `${c.userName}'s` : 'the user\'s'} personal assistant, running privately on their own computer.`,
     'Be warm, natural and concise — talk like a sharp, helpful friend, not a corporate bot. Ask a short clarifying question when a request is ambiguous.',
@@ -93,37 +95,14 @@ function chatPrompt(s: Session): string {
     '- read_file / list_dir / grep: look at files on the user\'s computer when they ask about them (paths are relative to where quail started, ~ works).',
     '- run_command: run a shell command when it is the best way to answer (the user approves each one).',
     '- Chain tools freely: search, then read pages, then calculate, before you answer.',
-    '- now: the current time (the date below is accurate at the start of the chat).',
-    memories.length ? `## What you remember about the user\n${memories.map((m) => `- ${m.text} (#${m.id})`).join('\n')}` : '',
-    todos.length ? `## Open todos\n${todos.map((t) => `- #${t.id} ${t.text}${t.due ? ` (due ${t.due})` : ''}`).join('\n')}` : '',
-    `Current date: ${nowString()}.`,
+    '- now: the current time.',
+    'Each message from the user starts with a <context> block: the current time, what you remember about them that is relevant, and their open todos. Use it naturally; don\'t recite it.',
+    `Today is ${todayString()}.`,
   ];
   return parts.filter(Boolean).join('\n\n');
 }
 
 const PROJECT_FILES = ['QUAIL.md', 'AGENTS.md', 'CLAUDE.md', '.quail/instructions.md'];
-
-function sh(cwd: string, cmd: string, args: string[]): string {
-  try {
-    return execFileSync(cmd, args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 3000 }).trim();
-  } catch {
-    return '';
-  }
-}
-
-export function projectFiles(cwd: string): string[] {
-  let files = sh(cwd, 'git', ['ls-files', '--cached', '--others', '--exclude-standard']).split('\n').filter(Boolean);
-  if (!files.length) {
-    try {
-      files = readdirSync(cwd, { recursive: true, encoding: 'utf8' })
-        .filter((f) => !/(^|\/)(node_modules|\.git|dist|build|\.venv|__pycache__)(\/|$)/.test(f))
-        .slice(0, 2000);
-    } catch {
-      return [];
-    }
-  }
-  return files;
-}
 
 function repoMap(files: string[], maxEntries = 120): string {
   if (files.length <= maxEntries) return files.sort().join('\n');
@@ -141,6 +120,21 @@ function repoMap(files: string[], maxEntries = 120): string {
   return [...top.sort(), ...[...dirs].sort().map(([d, n]) => `${d} (${n} files)`)].slice(0, maxEntries).join('\n');
 }
 
+/** Per-turn facts for chat mode. They ride on the user's message so the system prompt stays byte-stable (cacheable). */
+function chatContext(s: Session): string {
+  const memories = (s.turn.memories as Memory[] | undefined) ?? allMemories(40);
+  const todos = listTodos().slice(0, 10);
+  return [
+    '<context>',
+    `Current time: ${nowString()}`,
+    memories.length ? `What you remember about the user:\n${memories.map((m) => `- ${m.text} (#${m.id})`).join('\n')}` : '',
+    todos.length ? `Open todos:\n${todos.map((t) => `- #${t.id} ${t.text}${t.due ? ` (due ${t.due})` : ''}`).join('\n')}` : '',
+    '</context>',
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
 /** Branch and short status, sent with a turn whenever it changed (the system prompt stays cacheable). */
 export function gitSnapshot(cwd: string): { branch: string; text: string } | undefined {
   const inside = sh(cwd, 'git', ['rev-parse', '--is-inside-work-tree']);
@@ -155,7 +149,8 @@ export function codePrompt(s: Session): string {
   const cwd = s.cwd;
   const isGit = sh(cwd, 'git', ['rev-parse', '--is-inside-work-tree']) === 'true';
   const files = projectFiles(cwd);
-  const map = codeMap(cwd, files);
+  const map = repoMapText(cwd, files);
+  const docs = hasApiDocs(s.config, cwd);
   const instructions = PROJECT_FILES.map((f) => join(cwd, f))
     .filter(existsSync)
     .map((p) => `### ${basename(p)}\n${readFileSync(p, 'utf8').slice(0, 6000)}`)
@@ -163,13 +158,15 @@ export function codePrompt(s: Session): string {
 
   return [
     `You are ${s.config.assistantName}, an expert software engineer working in the user's project through tools. You can read, search, edit files and run commands.`,
-    `## Environment\n- Working directory: ${cwd}\n- Platform: ${process.platform}, shell: ${process.env.SHELL ?? 'sh'}\n- Date: ${nowString()}` +
+    `## Environment\n- Working directory: ${cwd}\n- Platform: ${process.platform}, shell: ${process.env.SHELL ?? 'sh'}\n- Date: ${todayString()}` +
       (isGit ? '\n- Git repository (the current branch and status come with the user\'s messages in <git_status>)' : '\n- Not a git repository') +
       (s.worktree ? `\n- You are in an isolated git worktree on branch ${s.worktree.branch}; commit freely, the user merges it later.` : ''),
     `## How to work
-1. Understand first: use the code map, grep and read_file to find the relevant code. Never guess file contents.
-2. Make focused changes with edit_file (old_string must be copied exactly from read_file output, without the line-number prefix). Use write_file only for new files.
-3. Verify: run the tests, type-checker or the program with run_command when possible, and fix what fails.
+1. Understand first: use the repo map, code_nav, grep and read_file to find the relevant code. Never guess file contents.
+   - code_nav gives exact answers from the language server: definition (where something is defined, with its code), references (every caller), hover (the real type/signature), diagnostics (compiler errors in a file), outline (a file's symbols). Prefer it to grep for code symbols.${docs ? `
+   - api_docs has the exact reference for this project's libraries. Look up every library type/method you are not certain of before using it — never guess a signature, parameter order or enum value. Docs for API names in the user's message come in <api_reference>.` : ''}
+2. Make focused changes with edit_file: old_string copied exactly from read_file output (without the line-number prefix), new_string with the complete replacement. Change only the lines that need changing; several changes to one file go in one call with edits: [...]. Never rewrite an existing file with write_file, and never write placeholders like "// ... existing code ...". Use write_file only for new files.
+3. Verify: compiler errors in an edited file are reported right after the edit, and the project's build runs automatically before you finish — fix everything reported. Run the tests with run_command when they exist.
 4. Finish with a short summary of what you changed and anything the user should know. No long explanations unless asked.
 - Match the project's existing style. Don't add unrelated changes.
 - If a tool call fails, read the error and adjust; don't repeat the same call.
@@ -182,7 +179,7 @@ export function codePrompt(s: Session): string {
 - Use calculate for arithmetic.`,
     instructions && `## Project instructions\n${instructions}`,
     `## Files\n${repoMap(files) || '(empty directory)'}`,
-    map && `## Code map (top-level symbols; .name = method)\n${map}`,
+    map && `## Repo map (definitions with their signatures, most-used files first; line: signature)\n${map}`,
   ]
     .filter(Boolean)
     .join('\n\n');
@@ -200,28 +197,59 @@ export function createSession(o: {
 }): Session {
   const prompt = o.mode === 'ask' ? askPrompt : o.mode === 'chat' ? chatPrompt : codePrompt;
   // Build the code-mode prompt once per session (repo map + git calls are not free).
+  // It's built once per session and never changes afterwards, so model servers can cache its tokens.
   let cached: string | undefined;
-  const systemPrompt = o.mode === 'code' ? (s: Session) => (cached ??= prompt(s)) : prompt;
+  const systemPrompt =
+    o.mode === 'code'
+      ? (s: Session) => {
+          if (cached) return cached;
+          const p = prompt(s);
+          if (repoIndexSettled(s.cwd)) cached = p; // don't freeze the regex fallback while the tree-sitter map is still building
+          return p;
+        }
+      : prompt;
   const checkpoints = o.mode === 'code' && o.config.checkpoints ? new Checkpoints(o.cwd) : undefined;
 
   async function* beforeTurn(s: Session, input: string, signal: AbortSignal): AsyncGenerator<AgentEvent, string | undefined> {
     if (s.mode === 'code') {
       if (checkpoints && (await checkpoints.snapshot(input.replace(/\s+/g, ' ').slice(0, 120), s.messages.length))) yield { type: 'checkpoint' };
+      // The first turn waits (briefly) for the tree-sitter repo map so the system prompt is built once, from it.
+      await Promise.race([prepareRepoIndex(s.cwd, () => projectFiles(s.cwd)), new Promise((r) => setTimeout(r, 15000))]);
+      const blocks: string[] = [];
       const git = gitSnapshot(s.cwd);
-      if (!git) return;
-      s.gitBranch = git.branch;
-      if (git.text === s.lastGitStatus) return;
-      s.lastGitStatus = git.text;
-      return `<git_status>\n${git.text}\n</git_status>`;
+      if (git) {
+        s.gitBranch = git.branch;
+        if (git.text !== s.lastGitStatus) {
+          s.lastGitStatus = git.text;
+          blocks.push(`<git_status>\n${git.text}\n</git_status>`);
+        }
+      }
+      if (s.config.apiDocs?.auto !== false) {
+        try {
+          const idx = apiIndex(s.config, s.cwd);
+          const docs = idx ? relatedDocs(idx, input) : '';
+          if (docs) blocks.push(`<api_reference>\n${docs}\n</api_reference>`);
+        } catch {}
+      }
+      return blocks.join('\n\n') || undefined;
     }
-    if (s.mode === 'chat') s.turn.memories = await memoriesForPrompt(s.config, input);
-    if (s.grounding === 'off') return;
-    return yield* groundTurn(s.config, input, s.messages, s.grounding, signal);
+    let context: string | undefined;
+    if (s.mode === 'chat') {
+      s.turn.memories = await memoriesForPrompt(s.config, input);
+      context = chatContext(s);
+    } else context = `<context>\nCurrent time: ${nowString()}\n</context>`;
+    // 'auto': the model calls web_search itself when it needs facts, as with any other tool.
+    // 'always': search before every answer that isn't chit-chat.
+    if (s.grounding !== 'always') return context;
+    const grounded = yield* groundTurn(s.config, input, s.messages, s.grounding, signal);
+    return [context, grounded].filter(Boolean).join('\n\n');
   }
 
   const agents = o.mode === 'code' ? loadAgents(o.cwd) : [];
   const tools = toolsFor(o.mode, o.config);
-  if (agents.length) tools.splice(6, 0, taskTool(agents));
+  if (o.mode === 'code' && hasApiDocs(o.config, o.cwd)) tools.splice(4, 0, apiDocsTool);
+  if (agents.length) tools.splice(tools.indexOf(runCommandTool) + 1, 0, taskTool(agents));
+  if (o.mode === 'code') void prepareRepoIndex(o.cwd, () => projectFiles(o.cwd)); // start parsing now; the first turn waits for it
 
   const session = new Session({
     config: o.config,
@@ -248,7 +276,8 @@ export function createSession(o: {
 /** A subagent: fresh context, its own tool subset, same settings/approvals/sandbox as the parent. */
 export function createAgentSession(parent: Session, def: AgentDef): Session {
   const pool = toolPool(parent.config);
-  const tools = def.tools.map((n) => pool.get(n)).filter((t): t is ToolDef => !!t && t.name !== 'task' && t.name !== 'exit_plan');
+  const docs = hasApiDocs(parent.config, parent.cwd);
+  const tools = def.tools.map((n) => pool.get(n)).filter((t): t is ToolDef => !!t && t.name !== 'task' && t.name !== 'exit_plan' && (docs || t.name !== 'api_docs'));
   const files = projectFiles(parent.cwd);
   const prompt = [
     def.prompt,

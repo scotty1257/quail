@@ -1,4 +1,4 @@
-import { Box, Static, Text, useApp, useInput, useWindowSize } from 'ink';
+import { Box, type DOMElement, measureElement, Static, Text, useApp, useInput, useStdout, useWindowSize } from 'ink';
 import { execFileSync } from 'node:child_process';
 import { readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -13,7 +13,8 @@ import { runShell, trustProject } from '../settings';
 import { complete, withDirs } from './complete';
 import { expandCommand, loadCommands, type CustomCommand } from '../commands';
 import { CONFIG_PATH, COMMANDS_DIR, ensureConfigFile, PERSONA_PATH } from '../config';
-import { listModels, modelCapabilities } from '../llm/client';
+import { listModels, makeRoomFor, modelCapabilities } from '../llm/client';
+import { listProviders, remoteModel } from '../llm/providers';
 import { saveMemory, suggestMemories } from '../memory';
 import { createSession } from '../modes';
 import * as store from '../store/db';
@@ -43,7 +44,7 @@ import { riskColor, SPINNER, theme, VERBS } from './theme';
 type Item =
   | { id: number; kind: 'banner' }
   | { id: number; kind: 'user'; text: string }
-  | { id: number; kind: 'md'; rendered: string; first: boolean }
+  | { id: number; kind: 'md'; rendered: string; first: boolean; source?: string; width?: number }
   | { id: number; kind: 'thought'; seconds: number }
   | { id: number; kind: 'tool'; name: string; label: string; risk: Risk; result: ToolResult; ms: number }
   | { id: number; kind: 'notice'; text: string; tone: Tone }
@@ -89,7 +90,12 @@ export interface AppProps {
   showBanner?: boolean;
   /** Resolves when the model has been loaded in the background. */
   warm?: Promise<void>;
+  /** Fill the terminal (alternate screen) with a scrollable transcript instead of printing into scrollback. */
+  fullscreen?: boolean;
 }
+
+/** Transcript items mounted at once in fullscreen; more are added as you scroll up. */
+const WINDOW_STEP = 80;
 
 let nextId = 1;
 
@@ -137,9 +143,9 @@ function copyToClipboard(text: string): boolean {
   }
 }
 
-export function App({ session: initialSession, version, initialPrompt, oneShot, showBanner = true, warm }: AppProps) {
+export function App({ session: initialSession, version, initialPrompt, oneShot, showBanner = true, warm, fullscreen = false }: AppProps) {
   const { exit } = useApp();
-  const { columns } = useWindowSize();
+  const { columns, rows } = useWindowSize();
   const width = Math.max(40, (columns || 80) - 4);
   const sessionRef = useRef(initialSession);
   const session = sessionRef.current;
@@ -158,6 +164,58 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
   const [statusText, setStatusText] = useState('');
   const pathsRef = useRef<string[] | null>(null);
   const [exitArmed, setExitArmed] = useState(false);
+
+  // When the terminal width changes, the terminal re-wraps the frame Ink last drew, so Ink's
+  // line-count erase misses rows and leaves duplicate copies of the input box behind. Once the
+  // resize settles, wipe the screen and remount <Static> so the whole transcript redraws cleanly.
+  const stdout = useStdout().stdout as NodeJS.WriteStream;
+  const [staticKey, setStaticKey] = useState(0);
+  useEffect(() => {
+    if (oneShot || !stdout.isTTY) return;
+    let lastCols = stdout.columns;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const onResize = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        if (stdout.columns === lastCols) return;
+        lastCols = stdout.columns;
+        // On the alternate screen Ink redraws the whole frame itself; only re-anchor the view.
+        if (fullscreen) return setScroll(0);
+        stdout.write('\x1b[2J\x1b[3J\x1b[H');
+        setStaticKey((k) => k + 1);
+      }, 80);
+    };
+    stdout.on('resize', onResize);
+    return () => {
+      clearTimeout(timer);
+      stdout.off('resize', onResize);
+    };
+  }, [stdout, oneShot, fullscreen]);
+
+  // ── fullscreen viewport ───────────────────────────────────────────────────
+  // The transcript is bottom-anchored in a clipped box; `scroll` is how many rows we are above
+  // the bottom. Heights are measured after each render (refs, so measuring never re-renders).
+  const [scroll, setScroll] = useState(0);
+  const [windowSize, setWindowSize] = useState(WINDOW_STEP);
+  const viewportRef = useRef<DOMElement>(null);
+  const contentRef = useRef<DOMElement>(null);
+  const dims = useRef({ view: 0, content: 0, window: WINDOW_STEP });
+  const itemsLen = useRef(0);
+  useEffect(() => {
+    if (!fullscreen || !viewportRef.current || !contentRef.current) return;
+    const view = measureElement(viewportRef.current).height;
+    const content = measureElement(contentRef.current).height;
+    const prev = dims.current;
+    dims.current = { view, content, window: windowSize };
+    // Scrolled up while new output arrives: hold the view still instead of drifting with it.
+    // (Mounting older items adds rows at the top, which does not move the view.)
+    if (scroll > 0 && content > prev.content && windowSize === prev.window) setScroll((x) => x + content - prev.content);
+    const max = Math.max(0, content - view);
+    if (scroll > max) setScroll(max);
+    // Near the top of what is mounted: mount older items.
+    if (scroll + view >= content - 2 && windowSize < itemsLen.current) setWindowSize((w) => w + WINDOW_STEP);
+  });
+  const scrollBy = (d: number) => setScroll((x) => Math.max(0, Math.min(x + d, Math.max(0, dims.current.content - dims.current.view))));
   const [modelReady, setModelReady] = useState(!warm);
   const [, force] = useState(0);
   const rerender = () => force((x) => x + 1);
@@ -206,7 +264,7 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
     setItems((prev) => [...prev, ...xs.map((x) => ({ ...x, id: nextId++ }) as Item)]);
   }, []);
   const notice = useCallback((text: string, tone: Tone = 'info') => push({ kind: 'notice', text, tone }), [push]);
-  const md = useCallback((text: string) => push({ kind: 'md', first: true, rendered: renderMarkdown(text, width) }), [push, width]);
+  const md = useCallback((text: string) => push({ kind: 'md', first: true, rendered: renderMarkdown(text, width), source: text, width }), [push, width]);
 
   // Replay a resumed conversation into the transcript.
   const replay = useCallback(
@@ -216,7 +274,7 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
       for (const m of s.messages) {
         if (m.role === 'user') out.push({ kind: 'user', text: stripContext(m.content) });
         else if (m.role === 'assistant') {
-          if (m.content.trim()) out.push({ kind: 'md', rendered: renderMarkdown(m.content, width), first: true });
+          if (m.content.trim()) out.push({ kind: 'md', rendered: renderMarkdown(m.content, width), first: true, source: m.content, width });
           for (const call of m.tool_calls ?? []) {
             const tool = byName.get(call.function.name);
             let label = '';
@@ -281,7 +339,7 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
     const commitText = (all: boolean) => {
       const [stable, rest] = all ? [text$.trim(), ''] : splitStable(text$);
       if (stable) {
-        push({ kind: 'md', rendered: renderMarkdown(stable, width), first: firstBlock });
+        push({ kind: 'md', rendered: renderMarkdown(stable, width), first: firstBlock, source: stable, width });
         firstBlock = false;
         text$ = rest;
       } else if (all) text$ = '';
@@ -546,7 +604,7 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
         s.grounding = (arg as (typeof order)[number]) && order.includes(arg as never) ? (arg as (typeof order)[number]) : order[(order.indexOf(s.grounding) + 1) % 3];
         const provider = searchProvider(s.config);
         notice(
-          `Web grounding: ${s.grounding}${s.grounding === 'auto' ? ' (searches when a question needs facts)' : s.grounding === 'always' ? ' (searches before every answer)' : ''}` +
+          `Web grounding: ${s.grounding}${s.grounding === 'auto' ? ' (the model searches when it needs to)' : s.grounding === 'always' ? ' (searches before every answer)' : ' (no web search)'}` +
             (provider || s.grounding === 'off' ? '' : ' — but no search provider is configured; see /config'),
           provider || s.grounding === 'off' ? 'ok' : 'warn',
         );
@@ -556,6 +614,7 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
       case '/heavy': {
         const heavy = s.config.models.heavy;
         const target = s.model === heavy ? s.config.models[s.mode] : heavy;
+        if (target === heavy) await makeRoomFor(s.config.host, heavy); // the big model needs the GPU to itself
         s.model = target;
         notice(`Model → ${target}${target === heavy ? ' (heavy — first reply loads it, may take a moment)' : ''}`, 'ok');
         break;
@@ -563,21 +622,29 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
       case '/model':
         if (arg) {
           s.model = arg;
-          notice(`Model → ${arg}`, 'ok');
+          const r = remoteModel(arg);
+          if (r && !r.apiKey) notice(`Model → ${arg}, but ${r.provider} has no API key yet — set it with \`${r.keyHint}\` and restart quail`, 'warn');
+          else notice(`Model → ${arg}`, 'ok');
         } else {
           try {
-            const all = await listModels(s.config.host);
+            const providers = listProviders().filter((p) => p.ready);
+            // With a hosted provider set up, a stopped Ollama shouldn't block the picker.
+            const all = await listModels(s.config.host).catch((e) => (providers.length ? [] : Promise.reject(e)));
             const caps = await Promise.all(all.map((m) => modelCapabilities(s.config.host, m.name)));
             const models = all.map((m, i) => ({ ...m, caps: caps[i] })).filter((m) => !m.caps.length || m.caps.includes('completion'));
+            const remote = providers.flatMap((p) => [...p.models, ...(s.model.startsWith(`${p.name}/`) && !p.models.includes(s.model) ? [s.model] : [])].map((name) => ({ name, provider: p.name })));
             setPicker({
               title: 'Choose a model',
-              items: models.map((m) => ({
-                label: m.name,
-                value: m.name,
-                hint: [m.params, `${(m.size / 1e9).toFixed(1)} GB`, m.caps.includes('vision') ? 'vision' : '', m.caps.includes('tools') ? '' : 'no tools', m.name === s.model ? '(current)' : '']
-                  .filter(Boolean)
-                  .join(' · '),
-              })),
+              items: [
+                ...models.map((m) => ({
+                  label: m.name,
+                  value: m.name,
+                  hint: [m.params, `${(m.size / 1e9).toFixed(1)} GB`, m.caps.includes('vision') ? 'vision' : '', m.caps.includes('tools') ? '' : 'no tools', m.name === s.model ? '(current)' : '']
+                    .filter(Boolean)
+                    .join(' · '),
+                })),
+                ...remote.map((m) => ({ label: m.name, value: m.name, hint: ['hosted', m.name === s.model ? '(current)' : ''].filter(Boolean).join(' · ') })),
+              ],
               onSelect: (v) => {
                 s.model = v;
                 notice(`Model → ${v}`, 'ok');
@@ -811,6 +878,7 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
 
   const submit = (value: string) => {
     setExitArmed(false);
+    setScroll(0);
     const v = value.trim();
     if (!v) return;
     history.current.push(v);
@@ -827,6 +895,14 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
         return;
       }
       if (key.shift && key.tab) return cycleMode();
+      if (fullscreen && !picker && !approval) {
+        const page = Math.max(1, dims.current.view - 2);
+        if (key.pageUp) return scrollBy(page);
+        if (key.pageDown) return scrollBy(-page);
+        if (key.shift && key.upArrow) return scrollBy(3);
+        if (key.shift && key.downArrow) return scrollBy(-3);
+        if (key.return && scroll > 0) setScroll(0);
+      }
       if (key.escape && busy && !approval && !picker) {
         abortRef.current?.abort();
         return;
@@ -875,39 +951,51 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
             ? 'Looking for things worth remembering'
             : verb;
 
-  return (
-    <Box flexDirection="column">
-      <Static items={items}>
-        {(it) => {
-          switch (it.kind) {
-            case 'banner':
-              return (
-                <Banner
-                  key={it.id}
-                  mode={session.mode}
-                  model={session.model}
-                  cwd={session.cwd}
-                  version={version}
-                  width={columns || 80}
-                  tip={session.mode === 'code' ? 'shift+tab: auto / plan mode · @ files · ! shell · /help' : '/help for commands · esc to interrupt'}
-                />
-              );
-            case 'user':
-              return <UserMessage key={it.id} text={it.text} />;
-            case 'md':
-              return <AssistantBlock key={it.id} rendered={it.rendered} first={it.first} />;
-            case 'thought':
-              return <ThoughtLine key={it.id} seconds={it.seconds} />;
-            case 'tool':
-              return <ToolLine key={it.id} name={it.name} label={it.label} risk={it.risk} result={it.result} ms={it.ms} />;
-            case 'notice':
-              return <Notice key={it.id} text={it.text} tone={it.tone} />;
-            case 'stats':
-              return <StatsLine key={it.id} model={it.model} tokens={it.tokens} tps={it.tps} seconds={it.seconds} />;
-          }
-        }}
-      </Static>
+  // Fullscreen redraws the transcript every frame, so answers can re-wrap to the current width
+  // (scrollback can't: what inline mode printed stays wrapped at the old width).
+  const wraps = useRef(new Map<number, string>());
+  const rewrapped = (it: Extract<Item, { kind: 'md' }>) => {
+    if (!fullscreen || !it.source || it.width === width) return it.rendered;
+    const key = it.id * 1000 + width;
+    let r = wraps.current.get(key);
+    if (r === undefined) {
+      if (wraps.current.size > 2000) wraps.current.clear();
+      wraps.current.set(key, (r = renderMarkdown(it.source, width)));
+    }
+    return r;
+  };
+  const renderItem = (it: Item) => {
+    switch (it.kind) {
+      case 'banner':
+        return (
+          <Banner
+            key={it.id}
+            mode={session.mode}
+            model={session.model}
+            cwd={session.cwd}
+            version={version}
+            width={columns || 80}
+            tip={session.mode === 'code' ? 'shift+tab: auto / plan mode · @ files · ! shell · /help' : '/help for commands · esc to interrupt'}
+          />
+        );
+      case 'user':
+        return <UserMessage key={it.id} text={it.text} />;
+      case 'md':
+        return <AssistantBlock key={it.id} rendered={rewrapped(it)} first={it.first} />;
+      case 'thought':
+        return <ThoughtLine key={it.id} seconds={it.seconds} />;
+      case 'tool':
+        return <ToolLine key={it.id} name={it.name} label={it.label} risk={it.risk} result={it.result} ms={it.ms} />;
+      case 'notice':
+        return <Notice key={it.id} text={it.text} tone={it.tone} />;
+      case 'stats':
+        return <StatsLine key={it.id} model={it.model} tokens={it.tokens} tps={it.tps} seconds={it.seconds} />;
+    }
+  };
+  itemsLen.current = items.length;
 
+  const live = (
+    <>
       {liveThinking && phase === 'thinking' ? (
         <Box flexDirection="column" marginBottom={1}>
           <Text color={theme.think} italic>
@@ -923,6 +1011,125 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
       {liveRendered ? <AssistantBlock rendered={liveRendered} first={!items.length || items[items.length - 1].kind !== 'md'} /> : null}
       {runningTool ? <ToolLine name={runningTool.name} label={runningTool.label} risk={runningTool.risk} running frame={frame} /> : null}
 
+    </>
+  );
+
+  const bottom = (
+    <>
+      {approval ? (
+        <Approval
+          req={approval.req}
+          autoAvailable={session.mode === 'code'}
+          width={width}
+          onAnswer={(a) => {
+            approval.resolve(a);
+            setApproval(null);
+          }}
+        />
+      ) : null}
+
+      {picker ? (
+        <Select
+          title={picker.title}
+          items={picker.items}
+          onCancel={() => setPicker(null)}
+          onSelect={(v) => {
+            setPicker(null);
+            picker.onSelect(v);
+          }}
+        />
+      ) : null}
+
+      {review ? (
+        <MemoryReview
+          facts={review}
+          onDone={async (keep) => {
+            for (const f of keep) await saveMemory(session.config, f);
+            if (keep.length) notice(`Remembered ${keep.length} thing${keep.length === 1 ? '' : 's'}`, 'ok');
+            setReview(null);
+            setTimeout(() => exit(), 50);
+          }}
+        />
+      ) : null}
+
+      {busy && !approval && phase !== 'streaming' ? (
+        <Box marginBottom={1}>
+          <Text color={theme.accent}>{SPINNER[frame % SPINNER.length]} </Text>
+          <Text color={theme.cream}>{spinnerLabel}…</Text>
+          <Text color={theme.faint}>
+            {' '}
+            ({elapsed}s · {phase === 'remembering' ? 'ctrl+c to skip' : 'esc to interrupt'})
+          </Text>
+        </Box>
+      ) : null}
+
+      {session.plan.length && !session.planMode && session.plan.some((p) => p.status !== 'done') && busy ? <PlanView steps={session.plan} /> : null}
+
+      {queued.map((q, i) => (
+        <Box key={i}>
+          <Text color={theme.faint}>{'⧗ queued: '}</Text>
+          <Text color={theme.muted}>{q.length > width - 12 ? q.slice(0, width - 13) + '…' : q}</Text>
+        </Box>
+      ))}
+
+      {!oneShot && !review ? (
+        <Box flexDirection="column">
+          <TextInput
+            active={!approval && !picker && phase !== 'remembering'}
+            onSubmit={submit}
+            onChange={setInputValue}
+            history={history.current}
+            complete={completer}
+            onSuggesting={setSuggesting}
+            shellPrefix
+            placeholder={
+              busy
+                ? 'Type to queue a follow-up… (esc to interrupt)'
+                : session.planMode
+                  ? 'Describe the change — quail will investigate and propose a plan'
+                  : session.mode === 'code'
+                    ? 'Ask quail to build, fix or explain something (@ for files, ! for shell)'
+                    : 'Message quail (@ to attach a file, ! for shell)'
+            }
+          />
+          {suggesting ? null : (
+            <StatusBar session={session} ctxPct={ctxPct} tps={lastStats?.tps} exitArmed={exitArmed} modelReady={modelReady} frame={frame} custom={statusText} />
+          )}
+        </Box>
+      ) : null}
+    </>
+  );
+
+  if (fullscreen) {
+    const shown = items.length > windowSize ? items.slice(-windowSize) : items;
+    return (
+      <Box flexDirection="column" height={rows} width={columns}>
+        <Box ref={viewportRef} flexDirection="column" flexGrow={1} flexShrink={1} overflow="hidden" justifyContent="flex-end">
+          <Box ref={contentRef} flexDirection="column" flexGrow={1} flexShrink={0} marginBottom={-scroll}>
+            {shown.map(renderItem)}
+            {live}
+          </Box>
+        </Box>
+        <Box flexDirection="column" flexShrink={0}>
+          {scroll > 0 ? (
+            <Box paddingX={2} justifyContent="center">
+              <Text color={theme.accent}>{'↓ '}</Text>
+              <Text color={theme.muted}>{scroll} more line{scroll === 1 ? '' : 's'} below</Text>
+              <Text color={theme.faint}> · PgDn / shift+↓ to scroll · enter jumps back</Text>
+            </Box>
+          ) : null}
+          {bottom}
+        </Box>
+      </Box>
+    );
+  }
+
+  return (
+    <Box flexDirection="column">
+      <Static key={staticKey} items={items}>
+        {renderItem}
+      </Static>
+      {live}
       {approval ? (
         <Approval
           req={approval.req}

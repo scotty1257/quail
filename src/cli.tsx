@@ -5,6 +5,7 @@ import pkg from '../package.json';
 import { CONFIG_PATH, ensureConfigFile, loadConfig, type Config, type Mode } from './config';
 import { keepAlive } from './config';
 import { listModels, loadedModels, OllamaUnavailable, warmup } from './llm/client';
+import { listProviders, remoteModel } from './llm/providers';
 import type { AgentEvent, Session } from './agent/session';
 import { createWorktree, finishWorktree, type Worktree } from './worktree';
 import { killAllJobs } from './tools/shell';
@@ -48,6 +49,7 @@ ${chalk.bold('Options')}
       --deny <rule>              add a deny rule (repeatable)
       --output-format <fmt>      with -p: text (default) | json | stream-json
       --think / --no-think       toggle model thinking
+      --inline                   draw below the prompt (transcript stays in scrollback) instead of fullscreen
   -h, --help                     show this help
   -v, --version                  show version
 `;
@@ -65,6 +67,11 @@ async function readStdin(): Promise<string> {
 }
 
 async function checkModel(config: Config, model: string) {
+  const remote = remoteModel(model);
+  if (remote) {
+    if (!remote.apiKey) fail(`No API key for ${remote.provider}. Set it with ${chalk.bold(remote.keyHint)}`);
+    return;
+  }
   let models;
   try {
     models = await listModels(config.host);
@@ -104,6 +111,7 @@ async function main() {
       auto: { type: 'boolean' },
       think: { type: 'boolean' },
       'no-think': { type: 'boolean' },
+      inline: { type: 'boolean' },
       print: { type: 'string', short: 'p' },
       models: { type: 'string' },
       suite: { type: 'string' },
@@ -235,10 +243,15 @@ async function main() {
   // cooked, and the kernel echoes it as "^[[?0u". Going raw first suppresses the echo;
   // Ink still reads and consumes the reply, and restores the mode on unmount.
   if (process.stdin.isTTY) process.stdin.setRawMode(true);
+  const fullscreen = interactive && !values.inline && config.ui.fullscreen && !!process.stdout.isTTY;
+  // Most terminals turn the mouse wheel into ↑/↓ on the alternate screen, which would scroll
+  // through input history. Ask them not to (xterm "alternate scroll" mode); PgUp/PgDn scroll.
+  if (fullscreen) process.stdout.write('\x1b[?1007l');
   const { waitUntilExit } = render(
-    <App session={session} version={pkg.version} initialPrompt={prompt || undefined} oneShot={!interactive} showBanner={interactive} warm={warm} />,
+    <App session={session} version={pkg.version} initialPrompt={prompt || undefined} oneShot={!interactive} showBanner={interactive} warm={warm} fullscreen={fullscreen} />,
     {
       exitOnCtrlC: false,
+      alternateScreen: fullscreen,
       kittyKeyboard: { mode: 'auto', flags: ['disambiguateEscapeCodes'] },
     },
   );
@@ -391,7 +404,7 @@ async function evalCommand(config: Config, modelsArg?: string, suiteArg?: string
   const models = modelsArg
     ? modelsArg.split(',').map((m) => m.trim()).filter(Boolean)
     : [...new Set([config.models.ask, config.models.chat, config.models.code])];
-  const missing = models.filter((m) => !installed.includes(m));
+  const missing = models.filter((m) => !installed.includes(m) && !remoteModel(m));
   if (missing.length) fail(`Not installed: ${missing.join(', ')}`);
   // Isolated database: evals never touch your real memories or todos.
   const { mkdtempSync } = await import('node:fs');
@@ -455,7 +468,16 @@ async function modelsCommand(config: Config) {
       )}${r ? chalk.hex(theme.accent2)(r.join(', ')) : ''}`,
     );
   }
-  const missing = [...roles.keys()].filter((n) => !models.some((m) => m.name === n));
+  for (const p of listProviders()) {
+    const status = p.ready ? chalk.hex(theme.ok)('✓ key set') : chalk.hex(theme.faint)(`no key — ${p.keyHint}`);
+    console.log(`\n  ${chalk.hex(theme.cream).bold(p.name)}  ${status}`);
+    const used = [...roles.keys()].filter((n) => n.startsWith(`${p.name}/`) && !p.models.includes(n));
+    for (const m of [...p.models, ...used]) {
+      const r = roles.get(m);
+      console.log(`    ${chalk.hex(r ? theme.accent : p.ready ? theme.text : theme.faint)(m)}${r ? '  ' + chalk.hex(theme.accent2)(r.join(', ')) : ''}`);
+    }
+  }
+  const missing = [...roles.keys()].filter((n) => n && !remoteModel(n) && !models.some((m) => m.name === n));
   if (missing.length) console.log(chalk.hex(theme.warn)(`\n  ▲ configured but not installed: ${missing.join(', ')}`));
   console.log(chalk.hex(theme.faint)(`\n  change defaults in ${CONFIG_PATH}\n`));
 }

@@ -1,5 +1,7 @@
 import { Ollama, type Message, type Tool, type ToolCall } from 'ollama';
-import { extractToolCalls } from './toolparse';
+import { extractEditBlocks, extractToolCalls } from './toolparse';
+import { remoteChat, remoteEmbed, RemoteError } from './openai';
+import { remoteModel, type RemoteModel } from './providers';
 
 export type { Message, Tool, ToolCall };
 
@@ -52,6 +54,8 @@ function friendly(e: unknown, host: string): Error {
 }
 
 export async function* chatStream(host: string, o: ChatOptions): AsyncGenerator<StreamEvent> {
+  const remote = remoteModel(o.model);
+  if (remote) return yield* chatRemote(remote, o);
   const api = ollama(host);
   const useThink = o.think !== undefined && !noThink.has(o.model) ? o.think : undefined;
   const useTools = o.tools?.length && !noTools.has(o.model) ? o.tools : undefined;
@@ -125,20 +129,59 @@ export async function* chatStream(host: string, o: ChatOptions): AsyncGenerator<
     o.signal?.removeEventListener('abort', onAbort);
   }
 
+  yield { type: 'done', message: assistantMessage(content, thinking, toolCalls, useTools), stats };
+}
+
+function assistantMessage(content: string, thinking: string, toolCalls: ToolCall[], tools?: Tool[]): Message {
   // Small models sometimes write the tool call as text instead of using the native field.
-  if (!toolCalls.length && useTools) {
-    const names = new Set(useTools.map((t) => t.function.name!));
-    const recovered = extractToolCalls(content, names);
+  if (!toolCalls.length && tools?.length) {
+    const names = new Set(tools.map((t) => t.function.name!));
+    let recovered = extractToolCalls(content, names);
+    if (!recovered.calls.length && names.has('edit_file')) recovered = extractEditBlocks(content);
     if (recovered.calls.length) {
-      toolCalls.push(...recovered.calls);
+      toolCalls = recovered.calls;
       content = recovered.rest;
     }
   }
-
   const message: Message = { role: 'assistant', content };
   if (thinking) message.thinking = thinking;
   if (toolCalls.length) message.tool_calls = toolCalls;
-  yield { type: 'done', message, stats };
+  return message;
+}
+
+/** A hosted model (OpenRouter, Nous Portal, …) through its OpenAI-compatible API. */
+async function* chatRemote(r: RemoteModel, o: ChatOptions): AsyncGenerator<StreamEvent> {
+  const useTools = o.tools?.length && !noTools.has(o.model) ? o.tools : undefined;
+  const started = Date.now();
+  try {
+    for await (const ev of remoteChat(r, { messages: o.messages, tools: useTools, think: o.think, temperature: o.temperature, format: o.format, signal: o.signal })) {
+      if (ev.type !== 'done') {
+        yield ev;
+        continue;
+      }
+      const genSec = ev.firstTokenAt ? (Date.now() - ev.firstTokenAt) / 1000 : 0;
+      const stats: Stats = {
+        promptTokens: ev.promptTokens,
+        evalTokens: ev.evalTokens,
+        tokensPerSec: genSec > 0 ? ev.evalTokens / genSec : 0,
+        seconds: (Date.now() - started) / 1000,
+      };
+      yield { type: 'done', message: assistantMessage(ev.content, ev.thinking, ev.toolCalls, useTools), stats };
+    }
+  } catch (e) {
+    if ((e as Error)?.name === 'AbortError' || o.signal?.aborted) {
+      const err = new Error('Interrupted');
+      err.name = 'AbortError';
+      throw err;
+    }
+    // OpenRouter: "No endpoints found that support tool use" — retry without tools, like Ollama's "does not support tools".
+    if (useTools && e instanceof RemoteError && e.status >= 400 && e.status < 500 && /tool/i.test(e.message)) {
+      noTools.add(o.model);
+      return yield* chatRemote(r, o);
+    }
+    if (/fetch failed|ENOTFOUND|ECONNREFUSED/i.test((e as Error)?.message ?? '')) throw new Error(`Can't reach ${r.provider} at ${r.baseUrl}.`);
+    throw e;
+  }
 }
 
 /** Non-streaming helper for background jobs (titles, summaries, memory extraction). */
@@ -174,6 +217,7 @@ export async function listModels(host: string): Promise<ModelInfo[]> {
 }
 
 export async function modelCapabilities(host: string, model: string): Promise<string[]> {
+  if (remoteModel(model)) return ['completion', 'tools', 'vision']; // unknown up front; the provider rejects what it can't do
   try {
     const res = (await ollama(host).show({ model })) as unknown as { capabilities?: string[] };
     return res.capabilities ?? [];
@@ -184,6 +228,7 @@ export async function modelCapabilities(host: string, model: string): Promise<st
 
 /** Ask Ollama to unload a model now (frees memory before loading a big one). */
 export async function unload(host: string, model: string): Promise<void> {
+  if (remoteModel(model)) return;
   try {
     await ollama(host).generate({ model, prompt: '', keep_alive: 0 });
   } catch {}
@@ -191,6 +236,7 @@ export async function unload(host: string, model: string): Promise<void> {
 
 /** Load a model into memory without generating anything. */
 export async function warmup(host: string, model: string, keep: string): Promise<void> {
+  if (remoteModel(model)) return;
   try {
     await ollama(host).generate({ model, prompt: '', keep_alive: keep });
   } catch {}
@@ -204,7 +250,16 @@ export async function loadedModels(host: string): Promise<string[]> {
   }
 }
 
+/** Unload every loaded model except `keep`, so a big model has the GPU memory to itself. */
+export async function makeRoomFor(host: string, keep: string): Promise<void> {
+  if (remoteModel(keep)) return; // hosted models don't need local GPU memory
+  const loaded = await loadedModels(host);
+  await Promise.all(loaded.filter((m) => m !== keep).map((m) => unload(host, m)));
+}
+
 export async function embed(host: string, model: string, input: string[]): Promise<number[][] | undefined> {
+  const remote = remoteModel(model);
+  if (remote) return remoteEmbed(remote, input);
   try {
     return (await ollama(host).embed({ model, input, truncate: true })).embeddings;
   } catch {
