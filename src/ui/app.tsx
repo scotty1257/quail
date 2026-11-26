@@ -15,7 +15,7 @@ import { complete, withDirs } from './complete';
 import { expandCommand, loadCommands, type CustomCommand } from '../commands';
 import { contextReport, perfReport } from '../perf';
 import { doctorMarkdown, runDoctor } from '../doctor';
-import { speak, speakable, stopSpeaking } from '../voice';
+import { notify, speak, speakable, stopSpeaking } from '../voice';
 import { fitHint } from '../memfit';
 import { mcpClients, mcpReport } from '../mcp';
 import { CONFIG_PATH, COMMANDS_DIR, ensureConfigFile, PERSONA_PATH } from '../config';
@@ -31,6 +31,7 @@ import { Approval } from './approval';
 import {
   AssistantBlock,
   Banner,
+  duration,
   MemoryReview,
   Notice,
   Select,
@@ -278,8 +279,11 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
   }, [busy, titled, stdout]);
   useEffect(() => () => void (titled && stdout.write('\x1b]0;\x07')), [titled, stdout]);
   /** After a long turn, ring the bell (terminals badge the tab or bounce the dock). */
-  const finished = (wallSeconds: number) => {
-    if (titled && wallSeconds >= session.config.ui.notifyAfter) stdout.write('\x07');
+  const finished = (wallSeconds: number, answer: string) => {
+    if (!titled || wallSeconds < session.config.ui.notifyAfter) return;
+    const style = session.config.ui.notifyStyle;
+    if (style !== 'system') stdout.write('\x07');
+    if (style !== 'bell') notify('quail', `Done in ${duration(wallSeconds)} · ${tildify(session.cwd)}`, speakable(answer, 200));
   };
   // Refresh the status line now and then (background jobs finish on their own).
   useTicker(2000, !busy && !oneShot);
@@ -503,7 +507,7 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
       if (s.config.voice.speak && spoken) speak(speakable(spoken), { voice: s.config.voice.name, rate: s.config.voice.rate });
       const wall = (Date.now() - turnStarted) / 1000;
       if (tokens) push({ kind: 'stats', model, tokens, tps, seconds: modelSeconds, cached: promptTok ? cachedTok / promptTok : undefined, prefill: prefillMs / 1000, wall });
-      finished(wall);
+      finished(wall, spoken);
     } catch (e) {
       commitThought();
       if (text$.trim()) commitText(true);

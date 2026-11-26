@@ -53,3 +53,22 @@ export function speak(text: string, o: { voice?: string; rate?: number } = {}): 
     return false;
   }
 }
+
+/** AppleScript string literal. */
+const asString = (s: string) => `"${s.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+
+/** The osascript arguments for a Notification Center banner. */
+export function notificationScript(title: string, subtitle: string, body: string): string[] {
+  const oneLine = (s: string, n: number) => s.replace(/\s+/g, ' ').trim().slice(0, n);
+  return ['-e', `display notification ${asString(oneLine(body, 200) || 'Done')} with title ${asString(oneLine(title, 60))} subtitle ${asString(oneLine(subtitle, 80))}`];
+}
+
+/** Show a macOS notification (no-op elsewhere). */
+export function notify(title: string, subtitle: string, body: string) {
+  if (process.platform !== 'darwin') return;
+  try {
+    const child = spawn('osascript', notificationScript(title, subtitle, body), { stdio: 'ignore', detached: true });
+    child.on('error', () => {});
+    child.unref();
+  } catch {}
+}

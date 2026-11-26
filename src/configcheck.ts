@@ -20,6 +20,7 @@ const ENUMS: Record<string, string[]> = {
   'web.provider': ['auto', 'ollama', 'brave', 'searxng', 'duckduckgo', 'none'],
   'checks.auto': ['off', 'build', 'test'],
   'tools.surface': ['core', 'all'],
+  'ui.notifyStyle': ['bell', 'system', 'both'],
   'reasoning.replay.*': ['preserve', 'drop'],
   'hooks.event': ['PreToolUse', 'PostToolUse', 'UserPromptSubmit', 'Stop'],
 };

@@ -19,3 +19,12 @@ describe('speakable', () => {
     expect(t).toMatch(/here\. … The rest is on screen\.$/);
   });
 });
+
+import { notificationScript } from '../src/voice';
+
+describe('notificationScript', () => {
+  it('quotes safely for AppleScript and keeps it to one line', () => {
+    const [, script] = notificationScript('quail', 'Done in 45s', 'He said "hi"\nback\\slash');
+    expect(script).toBe('display notification "He said \\"hi\\" back\\\\slash" with title "quail" subtitle "Done in 45s"');
+  });
+});
