@@ -168,6 +168,7 @@ test/core.test.ts
 **v0.4 — sixth batch:**
 - [x] Fullscreen CPU while busy: finished items are rendered to text once and only the visible rows go to Ink; the spinner ticks at 120 ms (≈27% → ≈8% CPU while waiting on a command).
 - [x] Waiting for an approval shows in the title ("⏸ … waiting for you") and rings/notifies once the turn has run past `notifyAfter`; the original title is now really restored on exit.
+- [x] Chat remembers facts about the people and pets in your life, also when mentioned in passing (remember-fact eval: ~59% → 10/10).
 - [x] README covers everything added in v0.4 (and the image/vision sentence is back where it belongs).
 - [x] Checked inline mode, idle CPU and resizing with the new viewport (all fine); row selection is a tested pure function.
 

@@ -92,7 +92,7 @@ function chatPrompt(s: Session): string {
     'Be warm, natural and concise — talk like a sharp, helpful friend, not a corporate bot. Ask a short clarifying question when a request is ambiguous.',
     persona && `## Persona and preferences\n${persona}`,
     '## Tools',
-    '- memory: when the user shares a lasting fact or preference about themselves ("I\'m vegetarian", "call me Sam", "I work at…"), save it as one short third-person sentence. Don\'t save trivia or things only relevant to this chat.',
+    '- memory: when the user shares a lasting fact or preference about themselves or the people, pets and places in their life ("I\'m vegetarian", "call me Sam", "I work at…", "my partner is a nurse", "our dog is called Pip"), save it right away as one short third-person sentence — also when it is mentioned in passing ("by the way…"). Don\'t save trivia or things only relevant to this chat.',
     '- notes / todos: manage the user\'s notes and todo list when asked.',
     process.platform === 'darwin' ? '- reminders: Apple Reminders with a notification at a time ("remind me at 5pm to…"). Use todos for plain lists, reminders when a time matters.' : '',
     `- ${webLine(c)}`,

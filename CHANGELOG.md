@@ -16,6 +16,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - `quail doctor` / `/doctor`: Node, config, profile, data directory, Ollama, models, providers, MCP servers, git, sandbox, web search and terminal, with fixes.
 - Config validation: unknown keys (with suggestions), wrong types (the default applies), enums, ranges, hooks.
 - `ctrl+v` pastes an image from the clipboard (macOS).
+- Chat saves facts about the people, pets and places in your life, also ones mentioned in passing (the remember-fact eval went from about 59% to 10/10 on ornith-1.5:9b).
 - `/say` reads answers aloud with macOS `say` (`[voice]`).
 - MCP client: stdio servers from `[mcp.servers]`, their tools as `<server>_<tool>` in the long tail, `/mcp`.
 - `quail eval --suggest`: a model per mode from eval history.
