@@ -37,7 +37,7 @@ const LANGS: Lang[] = [
     patterns: [
       /^\s*(?:public|private|protected|internal|open|final|abstract|static|sealed|data|\s)*(?:class|interface|enum|struct|record|object|protocol)\s+(\w+)/,
       /^\s{2,4}(?:public|private|protected|internal|override|static|final|async|\s)*(?:func|fun|def)\s+(\w+)/,
-      /^\s{2,4}(?:public|private|protected|internal|static|final|override|async|virtual|\s)+[\w<>\[\],?]+\s+(\w+)\s*\(/,
+      /^\s{2,4}(?:public|private|protected|internal|static|final|override|async|virtual|\s)+[\w<>[\],?]+\s+(\w+)\s*\(/,
     ],
   },
   { exts: ['.rb'], patterns: [/^\s*(?:class|module)\s+([\w:]+)/, /^\s*def\s+(?:self\.)?(\w+[?!=]?)/] },

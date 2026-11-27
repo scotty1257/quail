@@ -122,7 +122,9 @@ export async function backfillEmbeddings(c: Config) {
     missing.map((m) => m.text),
   );
   embedOk = !!vecs;
-  vecs?.forEach((v, i) => store.setMemoryEmbedding(missing[i].id, v));
+  vecs?.forEach((v, i) => {
+    store.setMemoryEmbedding(missing[i].id, v);
+  });
 }
 
 /**

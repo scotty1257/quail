@@ -6,8 +6,7 @@ import { nodeTest, PKG, TASKS, type Task } from '../eval';
  * Live replay tasks: small but real multi-step coding jobs (read, edit across files, run tests, fix). Each one is
  * checked mechanically. They double as the source of the shipped forced-replay fixtures.
  */
-const t = (name: string, body: string) =>
-  `import { test } from 'node:test';\nimport assert from 'node:assert/strict';\n${body}`;
+const t = (body: string) => `import { test } from 'node:test';\nimport assert from 'node:assert/strict';\n${body}`;
 
 const read = (dir: string, f: string) => (existsSync(join(dir, f)) ? readFileSync(join(dir, f), 'utf8') : '');
 
@@ -25,7 +24,6 @@ export const LIVE_TASKS: Task[] = [
       'service.js':
         "import { fetchUser } from './db.js';\n\nexport async function userNames(ids) {\n  const names = [];\n  for (const id of ids) {\n    const u = fetchUser(id);\n    names.push(u.name);\n  }\n  return names;\n}\n",
       'service.test.js': t(
-        '',
         "import { userNames } from './service.js';\ntest('names', async () => assert.deepEqual(await userNames([1, 2]), ['user1', 'user2']));\n",
       ),
     },
@@ -41,7 +39,6 @@ export const LIVE_TASKS: Task[] = [
       'cli.js':
         "export function parseArgs(argv) {\n  const out = { name: 'world', count: 1, rest: [] };\n  for (let i = 0; i < argv.length; i++) {\n    const a = argv[i];\n    if (a === '--name') out.name = argv[++i];\n    else if (a === '--count') out.count = Number(argv[++i]);\n    else out.rest.push(a);\n  }\n  return out;\n}\n",
       'cli.test.js': t(
-        '',
         "import { parseArgs } from './cli.js';\ntest('defaults', () => assert.deepEqual(parseArgs([]), { name: 'world', count: 1, rest: [], verbose: false }));\ntest('flags', () => assert.deepEqual(parseArgs(['--name', 'a', '-v', 'x', '--count', '3']), { name: 'a', count: 3, rest: ['x'], verbose: true }));\ntest('long', () => assert.equal(parseArgs(['--verbose']).verbose, true));\n",
       ),
     },
@@ -55,7 +52,6 @@ export const LIVE_TASKS: Task[] = [
       'package.json': PKG,
       'lru.js': 'export class LRUCache {\n  constructor(capacity) {\n    // TODO\n  }\n}\n',
       'lru.test.js': t(
-        '',
         "import { LRUCache } from './lru.js';\ntest('get/set', () => { const c = new LRUCache(2); c.set('a', 1); assert.equal(c.get('a'), 1); assert.equal(c.get('b'), undefined); });\ntest('evicts least recently used', () => { const c = new LRUCache(2); c.set('a', 1); c.set('b', 2); c.get('a'); c.set('c', 3); assert.equal(c.get('b'), undefined); assert.equal(c.get('a'), 1); assert.equal(c.get('c'), 3); });\ntest('size', () => { const c = new LRUCache(1); c.set('a', 1); c.set('a', 2); assert.equal(c.size, 1); assert.equal(c.get('a'), 2); });\n",
       ),
     },
@@ -73,7 +69,6 @@ export const LIVE_TASKS: Task[] = [
       'invite.js':
         "export function invite(from, to) {\n  const ok = typeof to === 'string' && /^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$/.test(to);\n  if (!ok) return { sent: false };\n  return { sent: true, from, to };\n}\n",
       'app.test.js': t(
-        '',
         "import { signup } from './signup.js';\nimport { invite } from './invite.js';\ntest('signup', () => { assert.equal(signup('a@b.co').status, 'pending'); assert.throws(() => signup('nope')); });\ntest('invite', () => { assert.equal(invite('x', 'a@b.co').sent, true); assert.equal(invite('x', 'bad').sent, false); });\n",
       ),
     },
@@ -97,7 +92,6 @@ export const LIVE_TASKS: Task[] = [
       'config.js':
         "import { readFileSync } from 'node:fs';\n\nexport const DEFAULTS = { port: 8080, host: 'localhost', debug: false };\n\nexport function loadConfig(path) {\n  return JSON.parse(readFileSync(path, 'utf8'));\n}\n",
       'config.test.js': t(
-        '',
         "import { writeFileSync, mkdtempSync } from 'node:fs';\nimport { tmpdir } from 'node:os';\nimport { join } from 'node:path';\nimport { loadConfig, DEFAULTS } from './config.js';\nconst dir = mkdtempSync(join(tmpdir(), 'cfg-'));\ntest('missing file', () => assert.deepEqual(loadConfig(join(dir, 'nope.json')), DEFAULTS));\ntest('partial file', () => { const f = join(dir, 'c.json'); writeFileSync(f, '{\"port\": 9000}'); assert.deepEqual(loadConfig(f), { ...DEFAULTS, port: 9000 }); });\n",
       ),
     },
@@ -133,7 +127,6 @@ export const LIVE_TASKS: Task[] = [
         'export class TodoStore {\n  constructor() {\n    this.items = [];\n    this.next = 1;\n  }\n  add(text) {\n    const item = { id: this.next++, text, done: false };\n    this.items.push(item);\n    return item;\n  }\n  list() {\n    return [...this.items];\n  }\n}\n',
       'format.js': "export function format(items) {\n  return items.map((i) => `- ${i.text}`).join('\\n');\n}\n",
       'todo.test.js': t(
-        '',
         "import { TodoStore } from './store.js';\nimport { format } from './format.js';\ntest('complete', () => { const s = new TodoStore(); const a = s.add('a'); s.add('b'); assert.equal(s.complete(a.id), true); assert.equal(s.complete(99), false); assert.equal(format(s.list()), '[x] a\\n[ ] b'); });\n",
       ),
     },

@@ -1,5 +1,4 @@
-import { execFileSync } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import type { Message } from 'ollama';
 import type { AgentEvent } from '../agent/session';
@@ -74,11 +73,6 @@ export function toolsFor(mode: Mode, c: Config): ToolDef[] {
         ...mcpTools(),
       ];
   }
-}
-
-/** Every tool a subagent could be given, by name. */
-function toolPool(c: Config): Map<string, ToolDef> {
-  return new Map([...toolsFor('code', c), apiDocsTool, ...toolsFor('chat', c)].map((t) => [t.name, t]));
 }
 
 // ── system prompts ──────────────────────────────────────────────────────────

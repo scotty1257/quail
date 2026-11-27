@@ -14,7 +14,6 @@ import {
   useStdout,
   useWindowSize,
 } from 'ink';
-import type { Message } from 'ollama';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ApprovalAnswer, ApprovalRequest, Session } from '../agent/session';
 import { loadAgents } from '../agents';

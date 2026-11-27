@@ -3,7 +3,7 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import type { AgentEvent } from '../src/agent/session';
+import type { AgentEvent, ApprovalAnswer, ApprovalRequest } from '../src/agent/session';
 import { type Config, DEFAULTS } from '../src/config';
 import { FakeOllama } from './fake-ollama';
 
@@ -42,6 +42,14 @@ async function collect(gen: AsyncGenerator<AgentEvent>) {
 const call = (name: string, args: Record<string, unknown>) => ({
   tool_calls: [{ function: { name, arguments: args } }],
 });
+
+/** An approve callback that always gives `answer`, first passing the request to `seen` (to count or record it). */
+function answering(answer: ApprovalAnswer, seen: (r: ApprovalRequest) => void) {
+  return async (r: ApprovalRequest) => {
+    seen(r);
+    return answer;
+  };
+}
 
 describe('agent loop', () => {
   it('runs tools and feeds results back', async () => {
@@ -94,13 +102,13 @@ describe('agent loop', () => {
     const s = await session('code');
     let asked = 0;
     fake.script = [call('write_file', { path: 'x.txt', content: 'x' })];
-    await collect(s.run('make x', { signal: new AbortController().signal, approve: async () => (asked++, 'no') }));
+    await collect(s.run('make x', { signal: new AbortController().signal, approve: answering('no', () => asked++) }));
     expect(asked).toBe(1);
     expect(() => readFileSync(join(s.cwd, 'x.txt'))).toThrow();
 
     s.auto = true;
     fake.script = [call('write_file', { path: 'x.txt', content: 'x' }), { content: 'ok' }];
-    await collect(s.run('make x', { signal: new AbortController().signal, approve: async () => (asked++, 'yes') }));
+    await collect(s.run('make x', { signal: new AbortController().signal, approve: answering('yes', () => asked++) }));
     expect(asked).toBe(1); // auto mode didn't ask
     expect(readFileSync(join(s.cwd, 'x.txt'), 'utf8')).toBe('x');
   });
@@ -128,7 +136,10 @@ describe('agent loop', () => {
     let reason = '';
     fake.script = [call('run_command', { command: 'rm -rf build' }), { content: 'ok' }];
     await collect(
-      s.run('clean', { signal: new AbortController().signal, approve: async (r) => ((reason = r.reason ?? ''), 'no') }),
+      s.run('clean', {
+        signal: new AbortController().signal,
+        approve: answering('no', (r) => (reason = r.reason ?? '')),
+      }),
     );
     expect(reason).toMatch(/delete/);
   });
@@ -224,7 +235,7 @@ describe('plan mode', () => {
       { content: 'done' },
     ];
     const evs = await collect(
-      s.run('add a file', { signal: sig(), approve: async (r) => ((asked = r.tool.name), 'always') }),
+      s.run('add a file', { signal: sig(), approve: answering('always', (r) => (asked = r.tool.name)) }),
     );
     expect(evs.find((e) => e.type === 'tool_end' && e.name === 'write_file')).toMatchObject({
       result: { summary: 'plan mode: read-only' },
@@ -263,7 +274,7 @@ describe('plan mode with a text plan', () => {
       call('plan', { done: 1 }),
       { content: 'done' },
     ];
-    await collect(s.run('fix it', { signal: sig(), approve: async (r) => ((asked = r.tool.name), 'yes') }));
+    await collect(s.run('fix it', { signal: sig(), approve: answering('yes', (r) => (asked = r.tool.name)) }));
     expect(asked).toBe('exit_plan');
     expect(s.planMode).toBe(false);
     expect(s.auto).toBe(false);
@@ -301,7 +312,7 @@ describe('permissions', () => {
       call('write_file', { path: 'ok/a.txt', content: 'a' }),
       { content: 'ok' },
     ];
-    const evs = await collect(s.run('go', { signal: sig(), approve: async () => (asked++, 'yes') }));
+    const evs = await collect(s.run('go', { signal: sig(), approve: answering('yes', () => asked++) }));
     expect(evs.find((e) => e.type === 'tool_end' && e.name === 'run_command')).toMatchObject({
       result: { summary: 'blocked by permissions' },
     });
@@ -314,12 +325,16 @@ describe('permissions', () => {
     let rule: string | undefined;
     let asked = 0;
     fake.script = [call('run_command', { command: 'npm run build' }), { content: 'ok' }];
-    await collect(s.run('build', { signal: sig(), approve: async (r) => ((rule = r.rule), asked++, 'project') }));
+    const approve = answering('project', (r) => {
+      rule = r.rule;
+      asked++;
+    });
+    await collect(s.run('build', { signal: sig(), approve }));
     expect(rule).toBe('run_command(npm run*)');
     const { loadSettings } = await import('../src/settings');
     expect(loadSettings(s.config, s.cwd).rules.allow).toContain('run_command(npm run*)');
     fake.script = [call('run_command', { command: 'npm run lint' }), { content: 'ok' }];
-    await collect(s.run('lint', { signal: sig(), approve: async () => (asked++, 'yes') }));
+    await collect(s.run('lint', { signal: sig(), approve: answering('yes', () => asked++) }));
     expect(asked).toBe(1);
   });
 });
@@ -547,7 +562,7 @@ describe('small-model quality features', () => {
     writeFileSync(join(s.cwd, 'a.ts'), 'export const a = 1;\n');
     const asked: string[] = [];
     fake.script = [call('edit_file', { path: 'a.ts', old_string: '= 1', new_string: '= 2' }), { content: 'done' }];
-    await collect(s.run('bump', { signal: sig(), approve: async (r) => (asked.push(r.label), 'yes') }));
+    await collect(s.run('bump', { signal: sig(), approve: answering('yes', (r) => asked.push(r.label)) }));
     expect(asked).toEqual(['a.ts', expect.stringMatching(/tsc --noEmit/)]);
   }, 60000);
 

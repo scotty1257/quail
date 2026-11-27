@@ -1333,8 +1333,14 @@ export class Session {
             spawnAgent: (agent, task, signal, progress) => this.runAgent(agent, task, signal, progress, opts.approve),
           };
           tool.run(args as never, ctx).then(
-            (r) => ((settled = { r }), wake?.()),
-            (e) => ((settled = { e }), wake?.()),
+            (r) => {
+              settled = { r };
+              wake?.();
+            },
+            (e) => {
+              settled = { e };
+              wake?.();
+            },
           );
           while (!settled) {
             await new Promise<void>((res) => {

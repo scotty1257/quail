@@ -235,7 +235,7 @@ export function explainTomlError(message: string): string {
   if (/^(export\s+)?[A-Z][A-Z0-9_]*=/.test(code)) {
     const name = code.replace(/^export\s+/, '').split('=')[0];
     out += `\n\nThat line is shell syntax, not TOML. Environment variables don't go in this file: remove the line and put \`export ${name}=…\` in your shell profile (e.g. ~/.zshrc), or set apiKeyEnv = "${name}" on the provider.`;
-  } else if (/=\s*[^"'\[{\d\s tf-]/.test(code)) out += '\n\nText values need quotes, e.g. model = "qwen3.5:4b".';
+  } else if (/=\s*[^"'[{\d\s tf-]/.test(code)) out += '\n\nText values need quotes, e.g. model = "qwen3.5:4b".';
   return out;
 }
 
@@ -453,7 +453,7 @@ export const CONFIG_TEMPLATE = `# quail configuration — every key is optional;
 # [[hooks]]                    # PreToolUse | PostToolUse | UserPromptSubmit | Stop
 # event = "PostToolUse"
 # match = "edit_file|write_file"
-# command = "npx prettier --write \"$QUAIL_FILE\""
+# command = "npx prettier --write "$QUAIL_FILE""
 `;
 
 export function ensureConfigFile(): string {

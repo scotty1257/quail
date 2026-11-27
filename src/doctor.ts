@@ -127,7 +127,10 @@ export async function runDoctor(
       new Promise<never>((_, rej) => setTimeout(() => rej(new Error('no answer in 5 s')), 5000)),
     ]);
     installed = new Set(models.flatMap((m) => [m.name, m.name.replace(/:latest$/, '')]));
-    for (const m of models) sizes.set(m.name, m.size), sizes.set(m.name.replace(/:latest$/, ''), m.size);
+    for (const m of models) {
+      sizes.set(m.name, m.size);
+      sizes.set(m.name.replace(/:latest$/, ''), m.size);
+    }
     let version = '';
     try {
       const r = await fetch(`${config.host.replace(/\/$/, '')}/api/version`, { signal: AbortSignal.timeout(3000) });

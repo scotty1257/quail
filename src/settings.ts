@@ -156,7 +156,10 @@ function globToRegex(glob: string, paths: boolean): RegExp {
       if (glob[i + 1] === '*') {
         re += '.*';
         i++;
-        if (glob[i + 1] === '/') i++, (re += '(?:/)?');
+        if (glob[i + 1] === '/') {
+          i++;
+          re += '(?:/)?';
+        }
       } else re += paths ? '[^/]*' : '.*';
     } else if (ch === '?') re += paths ? '[^/]' : '.';
     else re += ch.replace(/[.+^${}()|[\]\\]/g, '\\$&');
@@ -212,7 +215,7 @@ export function suggestRule(tool: string, args: Record<string, unknown>, cwd: st
   const subject = ruleSubject(tool, args, cwd);
   if (tool === 'run_command') {
     const parts = subject ? commandParts(subject) : undefined;
-    if (!parts || parts.length !== 1) return undefined;
+    if (parts?.length !== 1) return undefined;
     const words = parts[0].split(/\s+/);
     const keep = words.slice(0, words[1] && !/^[-./~]/.test(words[1]) && !words[1].includes('/') ? 2 : 1);
     return `run_command(${keep.join(' ')}*)`;
@@ -281,7 +284,11 @@ export function runShell(
         process.kill(-child.pid!, 'SIGTERM');
       } catch {}
     };
-    const timer = setTimeout(() => ((timedOut = true), kill()), (o.timeoutSec ?? 60) * 1000);
+    const ms = (o.timeoutSec ?? 60) * 1000;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      kill();
+    }, ms);
     o.signal?.addEventListener('abort', kill, { once: true });
     child.on('error', (e) => {
       clearTimeout(timer);

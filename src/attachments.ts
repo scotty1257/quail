@@ -26,7 +26,7 @@ export function extractImages(text: string, cwd: string): { text: string; images
       names.push(basename(p));
       out = out.replace(m[0], `[image: ${basename(p)}]`);
     } catch {
-      continue;
+      // Unreadable: leave the path in the text as typed.
     }
   }
   return { text: out, images, names };

@@ -24,7 +24,7 @@ const ENTITIES: Record<string, string> = {
   '&#39;': "'",
   '&nbsp;': ' ',
 };
-const unescape = (s: string) => s.replace(/&(amp|lt|gt|quot|#39|nbsp);/g, (m) => ENTITIES[m] ?? m);
+const decodeEntities = (s: string) => s.replace(/&(amp|lt|gt|quot|#39|nbsp);/g, (m) => ENTITIES[m] ?? m);
 
 function inline(tokens: Token[] | undefined, base: (s: string) => string = (s) => s): string {
   if (!tokens) return '';
@@ -32,9 +32,9 @@ function inline(tokens: Token[] | undefined, base: (s: string) => string = (s) =
     .map((t) => {
       switch (t.type) {
         case 'text':
-          return 'tokens' in t && t.tokens ? inline(t.tokens, base) : base(unescape(t.text));
+          return 'tokens' in t && t.tokens ? inline(t.tokens, base) : base(decodeEntities(t.text));
         case 'escape':
-          return base(unescape(t.text));
+          return base(decodeEntities(t.text));
         case 'strong':
           return chalk.bold(inline(t.tokens, (s) => hex(theme.cream)(s)));
         case 'em':
@@ -42,7 +42,7 @@ function inline(tokens: Token[] | undefined, base: (s: string) => string = (s) =
         case 'del':
           return chalk.strikethrough(inline(t.tokens, base));
         case 'codespan':
-          return hex(theme.code)(unescape(t.text));
+          return hex(theme.code)(decodeEntities(t.text));
         case 'link': {
           const label = inline(t.tokens, (s) => hex(theme.link).underline(s));
           return t.text === t.href || t.href.startsWith('mailto:')

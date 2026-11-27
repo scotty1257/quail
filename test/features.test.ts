@@ -22,7 +22,7 @@ describe('codemap', () => {
   it('respects the budget', () => {
     const dir = mkdtempSync(join(tmpdir(), 'cm-'));
     const files = Array.from({ length: 50 }, (_, i) => `f${i}.ts`);
-    files.forEach((f) => writeFileSync(join(dir, f), 'export function aVeryLongFunctionNameForBudgetTesting() {}\n'));
+    for (const f of files) writeFileSync(join(dir, f), 'export function aVeryLongFunctionNameForBudgetTesting() {}\n');
     const map = codeMap(dir, files, 500);
     expect(map.length).toBeLessThan(600);
     expect(map).toMatch(/more files not shown/);

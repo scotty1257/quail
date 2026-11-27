@@ -74,8 +74,8 @@ export class OllamaBackend implements Backend {
 
   constructor(
     readonly host: string,
-    /** Whether this server reports prompt_eval_cached_count; learned from the first reply. */
-    private reportsCached?: boolean,
+    /** Whether the server reports prompt_eval_cached_count, if known; assumed until a reply shows otherwise. */
+    reportsCached?: boolean,
   ) {
     this.caps = { ...NO_CAPS, thinkingLevels: true, cachedTokenCount: reportsCached ?? true };
   }
@@ -157,7 +157,6 @@ export class OllamaBackend implements Backend {
     let cachedTokens: number;
     let cachedEstimated = false;
     if (typeof d.prompt_eval_cached_count === 'number') {
-      this.reportsCached = true;
       this.caps.cachedTokenCount = true;
       cachedTokens = d.prompt_eval_cached_count;
       if (cachedTokens === 0) recordColdPrefill(req.model, promptTokens, prefillMs);

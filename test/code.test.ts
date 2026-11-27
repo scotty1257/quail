@@ -152,7 +152,7 @@ describe('edits for small models', () => {
     );
     expect(readFileSync(join(d, 'a.ts'), 'utf8')).toBe('const a = 10;\nconst b = 2;\nconst c = 30;\n');
     expect((ok as { output: string }).output).toMatch(
-      /2 replacements[\s\S]*Lines 2-4 now read:\n    2  const b = 2;\n    3  const c = 30;/,
+      /2 replacements[\s\S]*Lines 2-4 now read:\n {4}2 {2}const b = 2;\n {4}3 {2}const c = 30;/,
     );
 
     const bad = (await editFileTool.run(

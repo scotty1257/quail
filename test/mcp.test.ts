@@ -80,18 +80,16 @@ describe('MCP over streamable HTTP', () => {
           .writeHead(200, { 'content-type': 'application/json', 'mcp-session-id': 's-1' })
           .end(reply({ serverInfo: { name: 'httpfake' } }));
       if (msg.method === 'tools/list')
-        return res
-          .writeHead(200, { 'content-type': 'application/json' })
-          .end(
-            reply({
-              tools: [
-                {
-                  name: 'add',
-                  inputSchema: { type: 'object', properties: { a: { type: 'number' }, b: { type: 'number' } } },
-                },
-              ],
-            }),
-          );
+        return res.writeHead(200, { 'content-type': 'application/json' }).end(
+          reply({
+            tools: [
+              {
+                name: 'add',
+                inputSchema: { type: 'object', properties: { a: { type: 'number' }, b: { type: 'number' } } },
+              },
+            ],
+          }),
+        );
       res.writeHead(200, { 'content-type': 'text/event-stream' });
       res.write(`event: message\ndata: {"jsonrpc":"2.0","method":"notifications/progress","params":{}}\n\n`);
       res.end(
@@ -128,8 +126,7 @@ describe('MCP over HTTP: failures', () => {
   it('fails fast when an SSE reply ends without an answer, and names unset header variables', async () => {
     let mode = 'sse';
     const server = createServer(async (req, res) => {
-      let body = '';
-      for await (const c of req) body += c;
+      for await (const _ of req); // read the whole request before replying
       if (mode === 'sse')
         return res
           .writeHead(200, { 'content-type': 'text/event-stream' })

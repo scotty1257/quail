@@ -174,11 +174,8 @@ async function grepFallback(pattern: string, target: string, cwd: string) {
       for (const e of await readdir(p)) if (!IGNORED.has(e)) await walk(join(p, e));
     } else if (s.size < 2_000_000) {
       const text = await readFile(p, 'utf8').catch(() => '');
-      text
-        .split('\n')
-        .forEach(
-          (l, i) => re.test(l) && hits.length < 200 && hits.push(`${relative(cwd, p)}:${i + 1}:${l.slice(0, 300)}`),
-        );
+      for (const [i, l] of text.split('\n').entries())
+        if (re.test(l) && hits.length < 200) hits.push(`${relative(cwd, p)}:${i + 1}:${l.slice(0, 300)}`);
     }
   }
   await walk(target);

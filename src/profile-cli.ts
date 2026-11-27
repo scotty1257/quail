@@ -327,7 +327,7 @@ export async function profileCommand(config: Config, positionals: string[], a: P
     }
     case 'diff': {
       const p = loadProfile(positionals[1] ?? config.profile);
-      if (!p || p.backend !== 'ollama') fail('diff needs an Ollama profile');
+      if (p?.backend !== 'ollama') fail('diff needs an Ollama profile');
       const api = ollamaClient(p.host ?? config.host);
       const [pinned, upstream] = await Promise.all([api.show({ model: p.model }), api.show({ model: p.base })]);
       if (pinned.template === upstream.template)
@@ -343,7 +343,7 @@ export async function profileCommand(config: Config, positionals: string[], a: P
     }
     case 'serve': {
       const p = loadProfile(positionals[1] ?? config.profile);
-      if (!p || p.backend !== 'llama-server') fail('serve needs a llama-server profile');
+      if (p?.backend !== 'llama-server') fail('serve needs a llama-server profile');
       const port = new URL(p.url).port || '8080';
       const args = [
         ...p.args,

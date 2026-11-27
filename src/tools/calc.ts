@@ -46,8 +46,13 @@ export function evaluate(expr: string): number {
   const fail = (msg: string): never => {
     throw new Error(`${msg} at position ${i + 1} in "${expr}"`);
   };
+  /** Whether s comes next, after any whitespace. */
+  const ahead = (s: string) => {
+    peek();
+    return src.startsWith(s, i);
+  };
   const eat = (s: string) => {
-    if (src.startsWith(s, (peek(), i))) {
+    if (ahead(s)) {
       i += s.length;
       return true;
     }
@@ -65,7 +70,7 @@ export function evaluate(expr: string): number {
   function term(): number {
     let v = unary();
     for (;;) {
-      if (src.startsWith('**', (peek(), i))) return v;
+      if (ahead('**')) return v;
       if (eat('*')) v *= unary();
       else if (eat('/')) v /= unary();
       else if (eat('%')) v %= unary();

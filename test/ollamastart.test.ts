@@ -22,7 +22,7 @@ describe('pull', () => {
     );
   });
   it('streams progress from the server', async () => {
-    const server = createServer((req, res) => {
+    const server = createServer((_req, res) => {
       res.setHeader('content-type', 'application/x-ndjson');
       for (const ev of [
         { status: 'pulling manifest' },

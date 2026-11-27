@@ -120,12 +120,18 @@ export function bannerRows(o: BannerInfo): string[] {
       }
   if (withSprite) {
     const feathers = look.light ? FEATHERS_LIGHT : FEATHERS_DARK;
-    SPRITE.forEach((row, y) => [...row].forEach((ch, x) => ch !== '.' && (px[2 + y][PAD + x] = feathers[ch])));
+    SPRITE.forEach((row, y) => {
+      [...row].forEach((ch, x) => {
+        if (ch !== '.') px[2 + y][PAD + x] = feathers[ch];
+      });
+    });
   }
   const sky = twilight();
-  WORDMARK.forEach((row, y) =>
-    [...row].forEach((ch, x) => ch === '#' && (px[2 + y][textCol + x] = colorAt(sky, x / (WORDMARK_W - 1)))),
-  );
+  WORDMARK.forEach((row, y) => {
+    [...row].forEach((ch, x) => {
+      if (ch === '#') px[2 + y][textCol + x] = colorAt(sky, x / (WORDMARK_W - 1));
+    });
+  });
 
   // ── pixels → half-block cells ──
   const cells: Cell[][] = Array.from({ length: ROWS }, (_, r) =>

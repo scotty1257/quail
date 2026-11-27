@@ -29,7 +29,7 @@ export function parseWhen(s: string): Date | undefined {
   const m = s.trim().match(/^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{1,2}):(\d{2}))?/);
   if (!m) return;
   const d = new Date(+m[1], +m[2] - 1, +m[3], m[4] ? +m[4] : 9, m[5] ? +m[5] : 0);
-  return isNaN(d.getTime()) ? undefined : d;
+  return Number.isNaN(d.getTime()) ? undefined : d;
 }
 
 export async function addReminder(title: string, when?: Date, list?: string): Promise<string> {

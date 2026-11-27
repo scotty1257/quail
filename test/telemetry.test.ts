@@ -226,7 +226,7 @@ describe('statsByModel', () => {
     expect(m.toolReuse).toBeCloseTo(1000 / 1100);
     expect(n.reloads).toBe(1);
     expect(statsReport([m, n], 7)).toMatch(
-      /^m · ollama · 2 requests in 1 session\n  cache   48% of prompt tokens \(after tool calls 91%\)/,
+      /^m · ollama · 2 requests in 1 session\n {2}cache {3}48% of prompt tokens \(after tool calls 91%\)/,
     );
   });
 });
