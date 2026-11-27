@@ -31,11 +31,14 @@ import { Approval } from './approval';
 import {
   AssistantBlock,
   Banner,
+  BusyLine,
   duration,
+  meter,
   MemoryReview,
   Notice,
   Select,
   StatsLine,
+  ThinkingLive,
   ThoughtLine,
   tildify,
   ToolLine,
@@ -51,14 +54,15 @@ import { credentialsPath, saveKey } from '../credentials';
 import { saveModelChoice } from '../configedit';
 import { wheel, withoutMouse } from './mouse';
 import { selectRows } from './viewport';
-import { renderMarkdown, splitStable } from './markdown';
+import { detab, renderMarkdown, splitStable } from './markdown';
 import { riskColor, SPINNER, theme, toolVerb, VERBS } from './theme';
+import { flow, pulse } from './gradient';
 
 type Item =
   | { id: number; kind: 'banner' }
   | { id: number; kind: 'user'; text: string }
   | { id: number; kind: 'md'; rendered: string; first: boolean; source?: string; width?: number }
-  | { id: number; kind: 'thought'; seconds: number }
+  | { id: number; kind: 'thought'; seconds: number; text?: string }
   | { id: number; kind: 'tool'; name: string; label: string; risk: Risk; result: ToolResult; ms: number }
   | { id: number; kind: 'notice'; text: string; tone: Tone }
   | { id: number; kind: 'stats'; model: string; tokens: number; tps: number; seconds: number; cached?: number; prefill?: number; wall?: number };
@@ -74,6 +78,7 @@ const BUILTIN: [string, string][] = [
   ['/connect', 'connect a hosted provider: /connect openrouter (paste your API key)'],
   ['/heavy', 'toggle the heavy model for hard problems'],
   ['/think', 'toggle thinking'],
+  ['/output', 'the last tool\'s whole output'],
   ['/auto', 'toggle auto mode (approve edits & commands)'],
   ['/plan', 'toggle plan mode (read-only, then approve a plan); /plan show | clear'],
   ['/agents', 'list subagents (add your own in .quail/agents/)'],
@@ -230,6 +235,8 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
   // often. The view is bottom-anchored; `scroll` is how many rows we are above the bottom. `dims.content` is the
   // full height (transcript rows + the live part, measured after each render).
   const [scroll, setScroll] = useState(0);
+  // ctrl+o: show code blocks, thinking and tool output in full instead of folded.
+  const [expanded, setExpanded] = useState(false);
   const viewportRef = useRef<DOMElement>(null);
   const contentRef = useRef<DOMElement>(null);
   const dims = useRef({ view: 0, content: 0 });
@@ -430,14 +437,14 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
     const commitThought = () => {
       if (thinking$ && !thoughtCommitted) {
         thoughtCommitted = true;
-        push({ kind: 'thought', seconds: (Date.now() - thinkStart) / 1000 });
+        push({ kind: 'thought', seconds: (Date.now() - thinkStart) / 1000, text: thinking$ });
         setLiveThinking('');
       }
     };
     const commitText = (all: boolean) => {
       const [stable, rest] = all ? [text$.trim(), ''] : splitStable(text$);
       if (stable) {
-        push({ kind: 'md', rendered: renderMarkdown(stable, width), first: firstBlock, source: stable, width });
+        push({ kind: 'md', rendered: renderMarkdown(stable, width, { collapse: true }), first: firstBlock, source: stable, width });
         firstBlock = false;
         text$ = rest;
       } else if (all) text$ = '';
@@ -624,7 +631,7 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
             '',
             '**Shortcuts**',
             '- `enter` send · `shift+enter`, `alt+enter`, `ctrl+j` or `\\` + `enter` newline',
-            '- `esc` interrupt · `esc esc` clear the input · `ctrl+o` last tool output in full · `ctrl+l` redraw · `ctrl+c` twice to quit · `shift+tab` cycle ask first → auto → plan mode',
+            '- `esc` interrupt · `esc esc` clear the input · `ctrl+o` expand / fold code, thinking and tool output · `/output` last tool output in full · `ctrl+l` redraw · `ctrl+c` twice to quit · `shift+tab` cycle ask first → auto → plan mode',
             '- fullscreen: `option+↑`/`↓` or `shift+↑`/`↓` scroll the transcript · `PgUp`/`PgDn` a page · `ctrl+Home`/`ctrl+End` top / bottom · `enter` back to the bottom',
             '- `↑`/`↓` history · `ctrl+r` search history · `ctrl+g` write in $EDITOR · `tab` complete a command or `@path` · drag an image in or `ctrl+v` to paste one',
             '- `@path` attaches a file or folder · `!cmd` runs a shell command and adds its output to the conversation',
@@ -651,6 +658,9 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
         notice(s.config.voice.speak ? `Reading answers aloud${s.config.voice.name ? ` (${s.config.voice.name})` : ''} — /say stop silences one, /say turns it off` : 'Stopped reading answers aloud', 'ok');
         break;
       }
+      case '/output':
+        showLastOutput();
+        break;
       case '/think':
         s.think = !s.think;
         notice(`Thinking ${s.think ? 'on' : 'off'}`, 'ok');
@@ -1183,7 +1193,17 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
     }
   }
 
-  /** ctrl+o: the last tool's whole output (the transcript shows only a summary). */
+  function toggleExpanded() {
+    setExpanded((x) => !x);
+    setScroll(0);
+    // Inline mode printed the transcript into scrollback: wipe the screen and reprint it folded / unfolded.
+    if (!fullscreen) {
+      stdout.write('\x1b[2J\x1b[3J\x1b[H');
+      setStaticKey((k) => k + 1);
+    }
+  }
+
+  /** /output: the last tool's whole output (the transcript shows only a summary). */
   function showLastOutput() {
     const last = [...items].reverse().find((it): it is Extract<Item, { kind: 'tool' }> => it.kind === 'tool');
     if (!last) return notice('No tool output yet', 'info');
@@ -1191,7 +1211,7 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
     if (!out) return notice(last.result.summary === 'earlier' ? 'Output from before this session was resumed is not kept' : 'That tool printed nothing', 'info');
     const lines = out.split('\n');
     const max = 400;
-    const body = lines.slice(0, max).map((l) => chalk.hex(theme.muted)(l));
+    const body = lines.slice(0, max).map((l) => chalk.hex(theme.muted)(detab(l)));
     if (lines.length > max) body.push(chalk.hex(theme.faint)(`… ${lines.length - max} more lines`));
     const head = chalk.hex(theme.accent).bold(`▍ ${toolVerb[last.name] ?? last.name}${last.label ? ` ${last.label.split('\n')[0].slice(0, 80)}` : ''}`) + chalk.hex(theme.faint)(` · ${lines.length} line${lines.length === 1 ? '' : 's'}`);
     push({ kind: 'md', first: true, rendered: [head, ...body].join('\n') });
@@ -1206,7 +1226,7 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
       }
       if (connect && (key.escape || (key.ctrl && input === 'c'))) return setConnect(null);
       if (key.shift && key.tab) return cycleMode();
-      if (key.ctrl && input === 'o') return showLastOutput();
+      if (key.ctrl && input === 'o') return toggleExpanded();
       if (key.ctrl && input === 'z' && process.platform !== 'win32') return void suspend();
       if (key.ctrl && input === 'l') {
         // Redraw: fullscreen repaints its frame; inline wipes the screen and reprints the transcript.
@@ -1265,10 +1285,11 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
     const lines = liveThinking.trim().split('\n').filter(Boolean);
     return lines
       .slice(-3)
+      .map((l) => detab(l))
       .map((l) => (l.length > width - 4 ? l.slice(0, width - 5) + '…' : l))
       .join('\n');
   }, [liveThinking, width]);
-  const liveRendered = useMemo(() => (liveText ? renderMarkdown(liveText, width) : ''), [liveText, width]);
+  const liveRendered = useMemo(() => (liveText ? renderMarkdown(liveText, width, { collapse: !expanded, tail: true }) : ''), [liveText, width, expanded]);
   const completer = (value: string, cursor: number) => {
     if (value.includes('@') && !pathsRef.current) pathsRef.current = mentionPaths(session.cwd);
     return complete(value, cursor, commands, pathsRef.current ?? []);
@@ -1292,14 +1313,15 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
 
   // Fullscreen redraws the transcript every frame, so answers can re-wrap to the current width
   // (scrollback can't: what inline mode printed stays wrapped at the old width).
-  const wraps = useRef(new Map<number, string>());
+  // Answers are re-rendered from their source when the width or the fold state (ctrl+o) changes.
+  const wraps = useRef(new Map<string, string>());
   const rewrapped = (it: Extract<Item, { kind: 'md' }>) => {
-    if (!fullscreen || !it.source || it.width === width) return it.rendered;
-    const key = it.id * 1000 + width;
+    if (!it.source) return it.rendered;
+    const key = `${it.id}:${width}:${expanded ? 1 : 0}`;
     let r = wraps.current.get(key);
     if (r === undefined) {
       if (wraps.current.size > 2000) wraps.current.clear();
-      wraps.current.set(key, (r = renderMarkdown(it.source, width)));
+      wraps.current.set(key, (r = renderMarkdown(it.source, width, { collapse: !expanded })));
     }
     return r;
   };
@@ -1314,7 +1336,7 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
             cwd={session.cwd}
             version={version}
             width={columns || 80}
-            tip={session.mode === 'code' ? 'shift+tab: auto / plan mode · @ files · ! shell · /help' : '/help for commands · esc to interrupt'}
+            tip={session.mode === 'code' ? 'shift+tab modes · @ files · ! shell · /help' : '/help for commands · esc to interrupt'}
           />
         );
       case 'user':
@@ -1322,9 +1344,9 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
       case 'md':
         return <AssistantBlock key={it.id} rendered={rewrapped(it)} first={it.first} />;
       case 'thought':
-        return <ThoughtLine key={it.id} seconds={it.seconds} />;
+        return <ThoughtLine key={it.id} seconds={it.seconds} text={it.text} expanded={expanded} />;
       case 'tool':
-        return <ToolLine key={it.id} name={it.name} label={it.label} risk={it.risk} result={it.result} ms={it.ms} />;
+        return <ToolLine key={it.id} name={it.name} label={it.label} risk={it.risk} result={it.result} ms={it.ms} expanded={expanded} />;
       case 'notice':
         return <Notice key={it.id} text={it.text} tone={it.tone} />;
       case 'stats':
@@ -1335,7 +1357,7 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
   // is rendering (they share the layout engine), so new items are converted just after, and until then they're
   // shown as ordinary components.
   const rowCache = useRef(new Map<string, string[]>());
-  const rowKey = (it: Item) => `${it.id}:${columns}:${it.kind === 'banner' ? session.model : ''}`;
+  const rowKey = (it: Item) => `${it.id}:${columns}:${expanded ? 1 : 0}:${it.kind === 'banner' ? session.model : ''}`;
   const [, setRowsReady] = useState(0);
   useEffect(() => {
     if (!fullscreen) return;
@@ -1351,18 +1373,7 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
 
   const live = (
     <>
-      {liveThinking && phase === 'thinking' ? (
-        <Box flexDirection="column" marginBottom={1}>
-          <Text color={theme.think} italic>
-            ✻ Thinking…
-          </Text>
-          <Box paddingLeft={2}>
-            <Text color={theme.faint} italic>
-              {thinkingTail}
-            </Text>
-          </Box>
-        </Box>
-      ) : null}
+      {liveThinking && phase === 'thinking' ? <ThinkingLive frame={frame} tail={thinkingTail} /> : null}
       {liveRendered ? <AssistantBlock rendered={liveRendered} first={!items.length || items[items.length - 1].kind !== 'md'} /> : null}
       {runningTool ? <ToolLine name={runningTool.name} label={runningTool.label} risk={runningTool.risk} running frame={frame} since={runningTool.since} detail={runningTool.detail} /> : null}
 
@@ -1380,7 +1391,7 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
     notice(`Connected ${provider}: ${v.detail}. Saved privately (${tildify(credentialsPath())}). Pick a model with /model.`, 'ok');
   };
   const connectBox = connect ? (
-    <Box borderStyle="round" borderColor={theme.accent} paddingX={1} flexDirection="column" marginBottom={1}>
+    <Box backgroundColor={theme.panel} paddingX={1} paddingY={1} flexDirection="column" marginBottom={1} borderStyle="bold" borderTop={false} borderRight={false} borderBottom={false} borderLeftColor={theme.accent}>
       <Text bold color={theme.cream}>
         Connect {connect.provider}
       </Text>
@@ -1434,15 +1445,7 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
         />
       ) : null}
 
-      {busy && !approval ? (
-        <Box marginBottom={1}>
-          <Text wrap="truncate-end">
-            <Text color={theme.accent}>{SPINNER[frame % SPINNER.length]} </Text>
-            <Text color={theme.cream}>{spinnerLabel}…</Text>
-            <Text color={theme.faint}> ({busyDetail})</Text>
-          </Text>
-        </Box>
-      ) : null}
+      {busy && !approval ? <BusyLine frame={frame} label={spinnerLabel} detail={busyDetail} /> : null}
 
       {session.plan.length && !session.planMode && session.plan.some((p) => p.status !== 'done') && busy ? <PlanView steps={session.plan} /> : null}
 
@@ -1467,6 +1470,7 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
             recall={busy ? recallQueued : undefined}
             pasteImage={pasteClipboardImage}
             shellPrefix
+            borderColor={busy ? pulse(frame) : undefined}
             placeholder={
               busy
                 ? 'Type to queue a follow-up… (esc to interrupt)'
@@ -1564,15 +1568,7 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
         />
       ) : null}
 
-      {busy && !approval ? (
-        <Box marginBottom={1}>
-          <Text wrap="truncate-end">
-            <Text color={theme.accent}>{SPINNER[frame % SPINNER.length]} </Text>
-            <Text color={theme.cream}>{spinnerLabel}…</Text>
-            <Text color={theme.faint}> ({busyDetail})</Text>
-          </Text>
-        </Box>
-      ) : null}
+      {busy && !approval ? <BusyLine frame={frame} label={spinnerLabel} detail={busyDetail} /> : null}
 
       {session.plan.length && !session.planMode && session.plan.some((p) => p.status !== 'done') && busy ? <PlanView steps={session.plan} /> : null}
 
@@ -1597,6 +1593,7 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
             recall={busy ? recallQueued : undefined}
             pasteImage={pasteClipboardImage}
             shellPrefix
+            borderColor={busy ? pulse(frame) : undefined}
             placeholder={
               busy
                 ? 'Type to queue a follow-up… (esc to interrupt)'
@@ -1652,9 +1649,10 @@ function StatusBar({
   frame: number;
   custom?: string;
 }) {
+  // A blank line between the input and the bar keeps the two filled backgrounds apart.
   if (exitArmed)
     return (
-      <Box paddingX={2}>
+      <Box paddingX={2} marginTop={1}>
         <Text color={theme.warn}>Press ctrl+c again to quit</Text>
       </Box>
     );
@@ -1663,30 +1661,32 @@ function StatusBar({
   const jobs = runningJobs().length;
   const plan = session.plan.length ? planProgress(session.plan) : undefined;
   const modeLabel = session.planMode ? (
-    <Text color={theme.think} bold>
-      ⏸ plan
+    <Text backgroundColor={theme.think} color={theme.onAccent} bold>
+      {' ⏸ plan '}
     </Text>
   ) : session.auto ? (
-    <Text color={theme.accent2} bold>
-      ⏵⏵ auto
+    <Text backgroundColor={theme.accent2} color={theme.onAccent} bold>
+      {' ⏵⏵ auto '}
     </Text>
   ) : session.mode === 'code' ? (
-    <Text color={theme.faint}>⏸ ask first</Text>
+    <Text backgroundColor={theme.panel} color={theme.muted}>
+      {' ⏸ ask first '}
+    </Text>
   ) : null;
   return (
-    <Box paddingX={2} justifyContent="space-between" gap={2}>
+    <Box paddingX={2} justifyContent="space-between" gap={2} backgroundColor={theme.bar} marginTop={1}>
       <Box flexShrink={0}>
         <Text>
           {modeLabel}
           {modeLabel ? sep : null}
           {session.gitBranch || session.worktree ? (
             <>
-              <Text color={session.worktree ? theme.accent : theme.muted}>⎇ {session.worktree?.branch ?? session.gitBranch}</Text>
+              <Text color={session.worktree ? theme.accent : theme.peach}>⎇ {session.worktree?.branch ?? session.gitBranch}</Text>
               {sep}
             </>
           ) : null}
-          <Text color={theme.muted}>{session.model}</Text>
-          {!modelReady ? <Text color={theme.faint}> {SPINNER[frame % SPINNER.length]} loading</Text> : null}
+          <Text color={theme.sky}>{session.model}</Text>
+          {!modelReady ? <Text color={theme.faint}> {flow(SPINNER[frame % SPINNER.length], frame)} loading</Text> : null}
           {sep}
           <Text color={session.think ? theme.think : theme.faint}>{session.think ? '✻ think' : 'no think'}</Text>
           {session.mode !== 'code' && session.grounding !== 'off' && searchProvider(session.config) ? (
@@ -1700,7 +1700,14 @@ function StatusBar({
           {session.settings.untrusted ? <Text color={theme.warn}> · ▲ /trust</Text> : null}
           {tps ? <Text color={theme.faint}> · {tps.toFixed(0)} tok/s</Text> : null}
           {session.perf.requests > 1 ? <Text color={reuseColor(session.perf.reuse)}> · ⚡{Math.round(session.perf.reuse * 100)}%</Text> : null}
-          {ctxPct > 0 ? <Text color={ctxColor}> · ctx {ctxPct}%</Text> : null}
+          {ctxPct > 0 ? (
+            <>
+              {sep}
+              <Text color={theme.faint}>ctx </Text>
+              <Text>{meter(ctxPct)}</Text>
+              <Text color={ctxColor}> {ctxPct}%</Text>
+            </>
+          ) : null}
         </Text>
       </Box>
       <Box flexShrink={1}>

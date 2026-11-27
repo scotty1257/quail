@@ -63,7 +63,7 @@ describe('codeBlocks', () => {
   });
 });
 
-import { renderMarkdown } from '../src/ui/markdown';
+import { detab, renderMarkdown } from '../src/ui/markdown';
 
 describe('code highlighting (loaded on first use)', () => {
   it('still colours code blocks', () => {
@@ -87,5 +87,119 @@ describe('filterItems', () => {
     expect(filterItems(items, 'QWEN').map((i) => i.value)).toEqual([2, 3]);
     expect(filterItems(items, 'qwen vision').map((i) => i.value)).toEqual([2]);
     expect(filterItems(items, 'nothing')).toEqual([]);
+  });
+});
+
+describe('code blocks in the transcript', () => {
+  const strip = (s: string) => s.replace(/\x1b\[[0-9;]*m/g, '');
+  const code = (n: number) => '```js\n' + Array.from({ length: n }, (_, i) => `const a${i} = ${i};`).join('\n') + '\n```';
+
+  it('expands tabs: Ink measures a tab as zero columns, the terminal does not', () => {
+    expect(detab('\tx\t')).toBe('    x    ');
+    expect(strip(renderMarkdown('```go\nfunc f() {\n\treturn\n}\n```', 60))).not.toContain('\t');
+  });
+
+  it('folds long code blocks to their first lines until expanded', () => {
+    const folded = strip(renderMarkdown(code(40), 60, { collapse: true }));
+    expect(folded).toContain('34 more lines');
+    expect(folded).toContain('const a0');
+    expect(folded).not.toContain('const a20');
+    const full = strip(renderMarkdown(code(40), 60));
+    expect(full).toContain('const a39');
+  });
+
+  it('shows the tail of a code block that is still being written', () => {
+    const live = strip(renderMarkdown('```js\n' + Array.from({ length: 40 }, (_, i) => `const a${i} = ${i};`).join('\n'), 60, { collapse: true, tail: true }));
+    expect(live).toContain('const a39');
+    expect(live).not.toContain('const a0 ');
+    expect(live).toContain('lines above');
+  });
+
+  it('wraps long code lines inside the panel instead of overflowing the width', () => {
+    const out = strip(renderMarkdown('```\n' + 'x'.repeat(200) + '\n```', 60));
+    for (const l of out.split('\n')) expect(l.length).toBeLessThanOrEqual(60);
+  });
+});
+
+import chalk from 'chalk';
+import { stripVTControlCharacters } from 'node:util';
+import stringWidth from 'string-width';
+import { colorAt, flow, gradient, mix } from '../src/ui/gradient';
+import { meter } from '../src/ui/components';
+import { bannerRows } from '../src/ui/quail';
+
+describe('gradients', () => {
+  it('mixes colours', () => {
+    expect(mix('#000000', '#ffffff', 0)).toBe('#000000');
+    expect(mix('#000000', '#ffffff', 1)).toBe('#ffffff');
+    expect(mix('#000000', '#ff8000', 0.5)).toBe('#804000');
+  });
+  it('walks the stops, wrapping when cyclic', () => {
+    const stops = ['#000000', '#ffffff', '#ff0000'];
+    expect(colorAt(stops, 0)).toBe('#000000');
+    expect(colorAt(stops, 0.5)).toBe('#ffffff');
+    expect(colorAt(stops, 1)).toBe('#ff0000');
+    expect(colorAt(stops, 2)).toBe('#ff0000'); // clamped
+    expect(colorAt(stops, 1, true)).toBe('#000000'); // one full turn
+    expect(colorAt(stops, -1 / 3, true)).toBe('#ff0000');
+  });
+  it('keeps the text intact', () => {
+    expect(stripVTControlCharacters(gradient('quail rocks'))).toBe('quail rocks');
+    expect(stripVTControlCharacters(flow('Pecking…', 7))).toBe('Pecking…');
+  });
+});
+
+describe('context meter', () => {
+  const plain = (p: number) => stripVTControlCharacters(meter(p));
+  it('fills a segment per fifth, at least one once anything is used', () => {
+    expect(plain(0)).toBe('▱▱▱▱▱');
+    expect(plain(3)).toBe('▰▱▱▱▱');
+    expect(plain(62)).toBe('▰▰▰▱▱');
+    expect(plain(100)).toBe('▰▰▰▰▰');
+    expect(plain(140)).toBe('▰▰▰▰▰');
+  });
+});
+
+describe('header card', () => {
+  const info = { version: '0.3.0', mode: 'code', model: 'ornith-1.5:9b', cwd: '~/repos/quail', tip: 'shift+tab modes · @ files · ! shell · /help' };
+  const level = chalk.level;
+  const rows = (width: number) => {
+    chalk.level = 3;
+    try {
+      return bannerRows({ ...info, width }).map((r) => stripVTControlCharacters(r));
+    } finally {
+      chalk.level = level;
+    }
+  };
+  it('fills exactly its width, so it never wraps', () => {
+    for (const w of [72, 60, 46, 30]) {
+      const r = rows(w);
+      expect(r).toHaveLength(10);
+      for (const row of r) expect(stringWidth(row)).toBe(w);
+    }
+  });
+  it('draws the quail when there is room, and the details either way', () => {
+    const wide = rows(72).join('\n');
+    expect(wide).toContain('v0.3.0');
+    expect(wide).toContain('code · ornith-1.5:9b');
+    expect(wide).toContain('~/repos/quail');
+    expect(rows(72)[1].slice(0, 26)).toMatch(/[▀▄]/); // the topknot
+    expect(rows(46)[1].slice(0, 20)).not.toMatch(/[▀▄]/); // too narrow: wordmark only
+  });
+  it('trims long paths from the start and long models at the end', () => {
+    chalk.level = 3;
+    try {
+      const r = bannerRows({ ...info, width: 60, cwd: '~/' + 'deep/'.repeat(20) + 'project', model: 'a-very-long-model-name:with-a-tag-that-goes-on-and-on' }).map((x) => stripVTControlCharacters(x));
+      expect(r[7]).toMatch(/…[a-z/]*\/project\s*$/);
+      expect(r[6]).toMatch(/…/);
+      for (const row of r) expect(stringWidth(row)).toBe(60);
+    } finally {
+      chalk.level = level;
+    }
+  });
+  it('falls back to plain lines when very narrow', () => {
+    const r = bannerRows({ ...info, width: 24 }).map((x) => stripVTControlCharacters(x));
+    expect(r[0]).toContain('quail');
+    for (const row of r) expect(stringWidth(row)).toBeLessThanOrEqual(24);
   });
 });

@@ -355,7 +355,17 @@ export function TextInput({
 
   return (
     <Box flexDirection="column">
-      <Box borderStyle="round" borderColor={borderColor ?? (shell ? riskColor.exec : active ? theme.accent : theme.border)} paddingX={1} flexDirection="column">
+      <Box
+        backgroundColor={theme.panel}
+        paddingX={1}
+        paddingY={1}
+        flexDirection="column"
+        borderStyle="bold"
+        borderTop={false}
+        borderRight={false}
+        borderBottom={false}
+        borderLeftColor={borderColor ?? (shell ? riskColor.exec : active ? theme.accent : theme.border)}
+      >
         {lines.map((l, i) => (
           <Box key={i}>
             <Text color={promptColor}>{i === 0 ? `${prompt} ` : '  '}</Text>

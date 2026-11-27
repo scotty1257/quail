@@ -1,9 +1,13 @@
+import chalk from 'chalk';
 import { Box, Text, useInput } from 'ink';
 import { fileLink } from './links';
-import { useEffect, useState } from 'react';
+import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import { homedir } from 'node:os';
 import type { ToolResult, Risk } from '../tools/registry';
 import { riskColor, SPINNER, theme, toolVerb } from './theme';
+import { detab } from './markdown';
+import { colorAt, flow, shimmer } from './gradient';
+import { bannerRows } from './quail';
 
 export const tildify = (p: string) => (p.startsWith(homedir()) ? '~' + p.slice(homedir().length) : p);
 
@@ -19,55 +23,51 @@ export function useTicker(ms = 80, active = true) {
 
 // ── banner ──────────────────────────────────────────────────────────────────
 
+/** The header: a floating gradient card with the quail and the wordmark (see quail.ts). */
 export function Banner({ mode, model, cwd, version, tip, width }: { mode: string; model: string; cwd: string; version: string; tip?: string; width: number }) {
   const modeLabel = { ask: 'ask', chat: 'assistant', code: 'code' }[mode] ?? mode;
+  // Two columns of margin each side so the card floats clear of the edges.
+  const rows = useMemo(() => bannerRows({ mode: modeLabel, model, cwd: tildify(cwd), version, tip, width: Math.min(width - 4, 72) }), [modeLabel, model, cwd, version, tip, width]);
   return (
-    <Box borderStyle="round" borderColor={theme.border} paddingX={2} paddingY={0} marginBottom={1} flexDirection="row" gap={3} width={Math.min(width, 72)}>
-      <Box flexDirection="column" flexShrink={0} width={6}>
-        <Text color={theme.accent2}>{'   ╭╮'}</Text>
-        <Text>
-          <Text color={theme.accent}>{'  ▟'}</Text>
-          <Text color={theme.cream}>{'◉'}</Text>
-          <Text color={theme.accent2}>{'▶'}</Text>
+    <Box flexDirection="column" marginLeft={2} marginTop={1} marginBottom={1}>
+      {rows.map((row, i) => (
+        <Text key={i} wrap="truncate-end">
+          {row}
         </Text>
-        <Text color={theme.accent}>{' ▟██▛'}</Text>
-        <Text color={theme.muted}>{'  ╹╹'}</Text>
-      </Box>
-      <Box flexDirection="column" justifyContent="center" flexShrink={1}>
-        <Text wrap="truncate-end">
-          <Text bold color={theme.cream}>
-            quail
-          </Text>
-          <Text color={theme.faint}> v{version}</Text>
-        </Text>
-        <Text>
-          <Text color={theme.accent}>{modeLabel}</Text>
-          <Text color={theme.faint}> · </Text>
-          <Text color={theme.text}>{model}</Text>
-        </Text>
-        <Text color={theme.muted} wrap="truncate-start">
-          {tildify(cwd)}
-        </Text>
-        {tip ? (
-          <Text color={theme.faint} wrap="truncate-end">
-            {tip}
-          </Text>
-        ) : null}
-      </Box>
+      ))}
     </Box>
   );
 }
 
 // ── transcript items ────────────────────────────────────────────────────────
 
+/** A filled panel with an accent bar down its left edge (opencode style) in place of a ruled box. */
+export function Panel({ bar, bg = theme.panel, children, paddingY = 0, marginBottom = 0, marginTop = 0 }: { bar?: string; bg?: string; children: ReactNode; paddingY?: number; marginBottom?: number; marginTop?: number }) {
+  return (
+    <Box
+      flexDirection="column"
+      backgroundColor={bg}
+      paddingX={1}
+      paddingY={paddingY}
+      marginBottom={marginBottom}
+      marginTop={marginTop}
+      borderStyle={bar ? 'bold' : undefined}
+      borderTop={false}
+      borderRight={false}
+      borderBottom={false}
+      borderLeft={!!bar}
+      borderLeftColor={bar}
+    >
+      {children}
+    </Box>
+  );
+}
+
 export function UserMessage({ text }: { text: string }) {
   return (
-    <Box marginTop={1} marginBottom={1}>
-      <Text color={theme.accent}>{'› '}</Text>
-      <Box flexShrink={1}>
-        <Text color={theme.user}>{text}</Text>
-      </Box>
-    </Box>
+    <Panel bar={theme.accent2} paddingY={1} marginTop={1} marginBottom={1}>
+      <Text color={theme.user}>{detab(text)}</Text>
+    </Panel>
   );
 }
 
@@ -82,19 +82,54 @@ export function AssistantBlock({ rendered, first }: { rendered: string; first: b
   );
 }
 
-export function ThoughtLine({ seconds, preview }: { seconds: number; preview?: string }) {
+export function ThoughtLine({ seconds, text, expanded }: { seconds: number; text?: string; expanded?: boolean }) {
+  const body = text?.trim();
   return (
     <Box marginBottom={1} flexDirection="column">
-      <Text color={theme.think} italic>
-        {'✻ '}Thought for {seconds < 1 ? '<1' : seconds.toFixed(1)}s
+      <Text>
+        <Text color={theme.think} italic>
+          {'✻ '}Thought for {seconds < 1 ? '<1' : seconds.toFixed(1)}s
+        </Text>
+        {body && !expanded ? <Text color={theme.faint}> · ctrl+o to expand</Text> : null}
       </Text>
-      {preview ? (
-        <Box paddingLeft={2}>
-          <Text color={theme.faint} italic>
-            {preview}
+      {body && expanded ? (
+        <Panel bg={theme.panel2}>
+          <Text color={theme.muted} italic>
+            {detab(body)}
           </Text>
-        </Box>
+        </Panel>
       ) : null}
+    </Box>
+  );
+}
+
+/** What quail is doing right now: a spinner and label in a flowing gradient, then the turn's details. */
+export function BusyLine({ frame, label, detail }: { frame: number; label: string; detail: string }) {
+  return (
+    <Box marginBottom={1}>
+      <Text wrap="truncate-end">
+        {flow(SPINNER[frame % SPINNER.length], frame)} <Text bold>{flow(`${label}…`, frame)}</Text>
+        <Text color={theme.faint}> ({detail})</Text>
+      </Text>
+    </Box>
+  );
+}
+
+const TWINKLE = ['·', '✢', '✳', '✶', '✻', '✽', '✻', '✶', '✳', '✢'];
+
+/** Live thinking: a twinkling star, a shimmering label and the last few lines of the thought. */
+export function ThinkingLive({ frame, tail }: { frame: number; tail: string }) {
+  return (
+    <Box flexDirection="column" marginBottom={1}>
+      <Text italic>
+        <Text color={theme.accent2}>{TWINKLE[frame % TWINKLE.length]} </Text>
+        {shimmer('Thinking…', frame, theme.think, theme.cream)}
+      </Text>
+      <Box paddingLeft={2}>
+        <Text color={theme.faint} italic>
+          {tail}
+        </Text>
+      </Box>
     </Box>
   );
 }
@@ -117,6 +152,7 @@ export function ToolLine({
   frame = 0,
   since,
   detail,
+  expanded,
 }: {
   name: string;
   label: string;
@@ -129,9 +165,11 @@ export function ToolLine({
   since?: number;
   /** Live progress from a running tool (a command's latest output line, a subagent's step). */
   detail?: string;
+  /** Show a tool's whole display (a diff, a file) instead of its first lines. */
+  expanded?: boolean;
 }) {
   const color = result?.isError ? theme.err : riskColor[risk];
-  const dot = running ? SPINNER[frame % SPINNER.length] : '●';
+  const dot = running ? flow(SPINNER[frame % SPINNER.length], frame) : '●';
   const verb = toolVerb[name] ?? name;
   const secs = running && since ? Math.floor((Date.now() - since) / 1000) : 0;
   return (
@@ -139,12 +177,12 @@ export function ToolLine({
       <Box>
         <Text color={color}>{dot} </Text>
         <Text bold color={theme.cream}>
-          {verb}
+          {running ? shimmer(verb, frame, theme.cream, color) : verb}
         </Text>
         {label ? (
           <Box flexShrink={1} marginLeft={1}>
             <Text color={theme.muted} wrap="truncate-middle">
-              {linkLabel(name, label.replace(/\n/g, ' ⏎ '))}
+              {linkLabel(name, detab(label).replace(/\n/g, ' ⏎ '))}
             </Text>
           </Box>
         ) : null}
@@ -165,16 +203,27 @@ export function ToolLine({
         <Box paddingLeft={2} flexDirection="column">
           <Text>
             <Text color={theme.faint}>⎿ </Text>
-            <Text color={result.isError ? theme.err : theme.muted}>{result.summary ?? (result.isError ? firstLine(result.output) : 'done')}</Text>
+            <Text color={result.isError ? theme.err : theme.muted}>{detab(result.summary ?? (result.isError ? firstLine(result.output) : 'done'))}</Text>
             {ms && ms > 500 ? <Text color={theme.faint}> · {(ms / 1000).toFixed(1)}s</Text> : null}
           </Text>
-          {result.display ? (
-            <Box paddingLeft={2}>
-              <Text>{result.display}</Text>
-            </Box>
-          ) : null}
+          {result.display ? <ToolDisplay text={result.display} expanded={expanded} /> : null}
         </Box>
       ) : null}
+    </Box>
+  );
+}
+
+/** Tool output (a diff, a written file) folds to its first lines; ctrl+o expands it. */
+export const DISPLAY_FOLD = 10;
+function ToolDisplay({ text, expanded }: { text: string; expanded?: boolean }) {
+  const lines = detab(text).split('\n');
+  const fold = !expanded && lines.length > DISPLAY_FOLD + 2;
+  return (
+    <Box marginTop={0}>
+      <Panel bg={theme.panel2}>
+        <Text>{(fold ? lines.slice(0, DISPLAY_FOLD) : lines).join('\n')}</Text>
+        {fold ? <Text color={theme.faint}>… {lines.length - DISPLAY_FOLD} more lines · ctrl+o to expand</Text> : null}
+      </Panel>
     </Box>
   );
 }
@@ -189,7 +238,7 @@ export function Notice({ text, tone }: { text: string; tone: Tone }) {
   return (
     <Box marginBottom={1}>
       <Text color={toneColor[tone]}>
-        {toneIcon[tone]} {text}
+        {toneIcon[tone]} {detab(text)}
       </Text>
     </Box>
   );
@@ -236,6 +285,14 @@ export function StatsLine({
       </Text>
     </Box>
   );
+}
+
+/** How full the context is, as five segments shading from green to red: ▰▰▱▱▱. */
+export function meter(pct: number, n = 5): string {
+  const on = Math.max(pct > 0 ? 1 : 0, Math.min(n, Math.round((pct / 100) * n)));
+  let out = '';
+  for (let i = 0; i < n; i++) out += i < on ? chalk.hex(colorAt([theme.ok, theme.warn, theme.err], i / (n - 1)))('▰') : chalk.hex(theme.border)('▱');
+  return out;
 }
 
 // ── select list ─────────────────────────────────────────────────────────────
@@ -297,7 +354,7 @@ export function Select<T>({
     }
   });
   return (
-    <Box borderStyle="round" borderColor={theme.accent} paddingX={1} flexDirection="column">
+    <Panel bar={theme.accent} paddingY={1}>
       <Text bold color={theme.cream}>
         {title}
       </Text>
@@ -321,7 +378,7 @@ export function Select<T>({
         );
       })}
       <Text color={theme.faint}>{filter ? '↑↓ select · enter confirm · esc clear filter' : '↑↓ select · type to filter · enter confirm · esc cancel'}</Text>
-    </Box>
+    </Panel>
   );
 }
 
@@ -338,7 +395,7 @@ export function MemoryReview({ facts, onDone }: { facts: string[]; onDone: (keep
     else if (key.escape) onDone([]);
   });
   return (
-    <Box borderStyle="round" borderColor={theme.accent} paddingX={1} flexDirection="column" marginBottom={1}>
+    <Panel bar={theme.accent} paddingY={1} marginBottom={1}>
       <Text bold color={theme.cream}>
         Remember these for next time?
       </Text>
@@ -350,6 +407,6 @@ export function MemoryReview({ facts, onDone }: { facts: string[]; onDone: (keep
         </Text>
       ))}
       <Text color={theme.faint}>space toggle · enter save selected · esc skip</Text>
-    </Box>
+    </Panel>
   );
 }
