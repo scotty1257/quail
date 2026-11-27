@@ -633,7 +633,9 @@ With no setup, quail searches **DuckDuckGo** (no key needed). For better or more
    \`export OLLAMA_API_KEY=...\`
 2. **Brave Search API** (free tier) — https://api-dashboard.search.brave.com, then:
    \`export BRAVE_API_KEY=...\`
-3. **SearXNG** (self-hosted, fully private, no key) — needs Docker:
+3. **Firecrawl** — create a key at https://www.firecrawl.dev/app/api-keys, then:
+   \`export FIRECRAWL_API_KEY=...\` (and \`provider = "firecrawl"\` under \`[web]\` to prefer it)
+4. **SearXNG** (self-hosted, fully private, no key) — needs Docker:
    \`docker run -d --name searxng -p 8080:8080 -e SEARXNG_SETTINGS_PATH=/etc/searxng/settings.yml searxng/searxng\`
    enable the JSON format (\`search.formats: [html, json]\` in settings.yml), then in \`${CONFIG_PATH}\`:
    \`[web]\` \`searxngUrl = "http://localhost:8080"\`

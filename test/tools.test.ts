@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { evaluate } from '../src/tools/calc';
 import { parseDuckDuckGoLite, searchProvider } from '../src/tools/web';
 import { DEFAULTS } from '../src/config';
@@ -48,15 +48,13 @@ describe('duckduckgo', () => {
   });
 
   it('is the fallback provider when nothing else is configured', () => {
-    const saved = { o: process.env.OLLAMA_API_KEY, b: process.env.BRAVE_API_KEY };
-    delete process.env.OLLAMA_API_KEY;
-    delete process.env.BRAVE_API_KEY;
+    // Every search key the provider chain reads, so a key in the developer's shell can't leak in.
+    for (const key of ['OLLAMA_API_KEY', 'BRAVE_API_KEY', 'FIRECRAWL_API_KEY']) vi.stubEnv(key, undefined);
     try {
       expect(searchProvider(structuredClone(DEFAULTS))).toBe('duckduckgo');
       expect(searchProvider({ ...structuredClone(DEFAULTS), web: { provider: 'none', searxngUrl: '' } })).toBeUndefined();
     } finally {
-      if (saved.o) process.env.OLLAMA_API_KEY = saved.o;
-      if (saved.b) process.env.BRAVE_API_KEY = saved.b;
+      vi.unstubAllEnvs();
     }
   });
 });

@@ -5,13 +5,14 @@ import { defineTool, truncate } from './registry';
 
 const UA = 'quail/0.1 (local assistant)';
 
-export type SearchProvider = 'ollama' | 'brave' | 'searxng' | 'duckduckgo';
+export type SearchProvider = 'ollama' | 'brave' | 'firecrawl' | 'searxng' | 'duckduckgo';
 
 export function searchProvider(c: Config): SearchProvider | undefined {
   const p = c.web.provider;
   if (p === 'none') return;
   if (p === 'ollama' || (p === 'auto' && process.env.OLLAMA_API_KEY)) return process.env.OLLAMA_API_KEY ? 'ollama' : undefined;
   if (p === 'brave' || (p === 'auto' && process.env.BRAVE_API_KEY)) return process.env.BRAVE_API_KEY ? 'brave' : undefined;
+  if (p === 'firecrawl' || (p === 'auto' && process.env.FIRECRAWL_API_KEY)) return process.env.FIRECRAWL_API_KEY ? 'firecrawl' : undefined;
   if (p === 'searxng' || (p === 'auto' && c.web.searxngUrl)) return c.web.searxngUrl ? 'searxng' : undefined;
   // No key or server configured: DuckDuckGo's lite page works without one.
   return 'duckduckgo';
@@ -46,6 +47,16 @@ export async function search(c: Config, query: string, n: number, signal: AbortS
     const j = (await r.json()) as { web?: { results: { title: string; url: string; description: string }[] } };
     return (j.web?.results ?? []).map((x) => ({ title: x.title, url: x.url, snippet: stripTags(x.description) }));
   }
+  if (provider === 'firecrawl') {
+    const r = await fetch('https://api.firecrawl.dev/v2/search', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${process.env.FIRECRAWL_API_KEY}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query, limit: n }),
+      signal: timeout,
+    });
+    if (!r.ok) throw new Error(`Firecrawl search: HTTP ${r.status}${r.status === 401 ? ' (check FIRECRAWL_API_KEY)' : r.status === 402 ? ' (out of credits)' : ''}`);
+    return firecrawlHits(await r.json());
+  }
   if (provider === 'searxng') {
     const r = await fetch(`${c.web.searxngUrl.replace(/\/$/, '')}/search?format=json&q=${encodeURIComponent(query)}`, {
       headers: { 'User-Agent': UA },
@@ -56,7 +67,15 @@ export async function search(c: Config, query: string, n: number, signal: AbortS
     return j.results.slice(0, n).map((x) => ({ title: x.title, url: x.url, snippet: x.content }));
   }
   if (provider === 'duckduckgo') return duckduckgo(query, n, timeout);
-  throw new Error('Web search is not configured. Set OLLAMA_API_KEY or BRAVE_API_KEY, or web.searxngUrl in the quail config.');
+  throw new Error('Web search is not configured. Set OLLAMA_API_KEY, BRAVE_API_KEY or FIRECRAWL_API_KEY, or web.searxngUrl in the quail config.');
+}
+
+type FirecrawlResult = { title?: string; url?: string; description?: string; markdown?: string };
+/** Firecrawl's v2 search answers `data: { web: [...] }`; v1 answered `data: [...]`. */
+export function firecrawlHits(j: unknown): Hit[] {
+  const data = (j as { data?: FirecrawlResult[] | { web?: FirecrawlResult[] } }).data;
+  const rows = Array.isArray(data) ? data : (data?.web ?? []);
+  return rows.filter((x) => x.url).map((x) => ({ title: x.title ?? x.url!, url: x.url!, snippet: x.description ?? x.markdown?.slice(0, 300) ?? '' }));
 }
 
 const stripTags = (s: string) => s.replace(/<[^>]+>/g, '');
