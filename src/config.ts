@@ -453,7 +453,7 @@ export const CONFIG_TEMPLATE = `# quail configuration — every key is optional;
 # [[hooks]]                    # PreToolUse | PostToolUse | UserPromptSubmit | Stop
 # event = "PostToolUse"
 # match = "edit_file|write_file"
-# command = "npx prettier --write "$QUAIL_FILE""
+# command = "npx prettier --write \\"$QUAIL_FILE\\""
 `;
 
 export function ensureConfigFile(): string {
