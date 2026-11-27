@@ -2,13 +2,14 @@ import { totalmem } from 'node:os';
 
 /**
  * Will a model's weights fit in memory? On Apple Silicon the GPU may use only part of the unified memory (about
- * 60–75%), and the KV cache and runtime need room on top of the weights, so a model is "too big" when its file
- * plus ~15% exceeds 60% of RAM, and "tight" past 80% of that.
+ * 66–75%; macOS's default Metal limit is about two thirds of RAM on smaller Macs), and the KV cache and runtime
+ * need room on top of the weights, so a model is "too big" when its file plus ~15% exceeds two thirds of RAM, and
+ * "tight" past 80% of that. On a 24 GB Mac gpt-oss:20b (13.8 GB) runs fully on the GPU; an 18 GB 27B does not.
  */
 export type Fit = 'ok' | 'tight' | 'too-big';
 
 export function memoryBudget(ram = totalmem()): number {
-  return ram * 0.6;
+  return (ram * 2) / 3;
 }
 
 export function modelFit(sizeBytes: number, ram = totalmem()): Fit {
