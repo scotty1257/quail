@@ -1,8 +1,12 @@
 {
   "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
-  "vcs": { "enabled": true, "clientKind": "git", "useIgnoreFile": true },
+  "vcs": {
+    "enabled": true,
+    "clientKind": "git",
+    "useIgnoreFile": true
+  },
   "files": {
-    "includes": ["src/**", "test/**", "scripts/**", "*.json", "!bench", "!package-lock.json"]
+    "includes": ["src/**", "test/**", "scripts/**", "*.json", "!!.claude", "!!bench", "!package-lock.json"]
   },
   "formatter": {
     "enabled": true,
@@ -19,7 +23,13 @@
       "arrowParentheses": "always"
     }
   },
-  "assist": { "actions": { "source": { "organizeImports": "on" } } },
+  "assist": {
+    "actions": {
+      "source": {
+        "organizeImports": "on"
+      }
+    }
+  },
   "linter": {
     "enabled": true,
     "rules": {
@@ -43,7 +53,13 @@
   "overrides": [
     {
       "includes": ["src/**"],
-      "linter": { "rules": { "suspicious": { "noFocusedTests": "off" } } }
+      "linter": {
+        "rules": {
+          "suspicious": {
+            "noFocusedTests": "off"
+          }
+        }
+      }
     }
   ]
 }
