@@ -23,8 +23,9 @@ quail is built **lead-led and subagent-produced**:
 
 - The **lead** (the main session) owns PLAN.md, CHANGELOG.md and README.md, splits work into small items, dispatches
   them, reviews the results, cherry-picks them onto `main` and runs `npm run check` there before moving on.
-- An **implementer** subagent takes one item in an isolated worktree. It links the main checkout's `node_modules`
-  into the worktree (`ln -s <main checkout>/node_modules node_modules`), writes the failing test first, makes it
+- An **implementer** subagent takes one item in an isolated worktree. Worktrees can start from a stale commit, so it
+  first runs `git merge --ff-only main` and links the main checkout's `node_modules` into the worktree
+  (`ln -s <main checkout>/node_modules node_modules`). Then it writes the failing test first, makes it
   pass, runs `npm run check`, and commits on its worktree branch. It reports the branch, the commit, the tests it
   added and a proposed CHANGELOG line, and leaves the shared docs (CHANGELOG.md, README.md, PLAN.md) to the lead.
 - A **reviewer** subagent reads an implementer's diff against the item and this file before it reaches `main`.

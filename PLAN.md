@@ -59,19 +59,8 @@ Switch models with `/model <name>` in the REPL and `-m` on the CLI. Each mode ha
 
 ## 4. Architecture
 
-```
-src/
-  cli.tsx            # argument parsing, subcommands, Ollama/model preflight, non-TTY ask
-  config.ts          # TOML config + defaults
-  llm/client.ts      # streaming chat, feature fallback (think/tools), friendly errors
-  llm/toolparse.ts   # recover tool calls written as text
-  agent/session.ts   # agent loop, approvals/auto mode, compaction, persistence
-  modes/index.ts     # per-mode tool sets + system prompts (repo map, QUAIL.md, memories)
-  tools/             # fs, edit (fuzzy match + diff + undo), shell (safety classes), web, personal
-  store/db.ts        # SQLite: sessions, memories, notes, todos (FTS5)
-  ui/                # Ink app, input box, approval dialog, markdown renderer, theme
-test/core.test.ts
-```
+docs/architecture.md has the layer map, the dependency rules and the recipes for adding a tool, config key, slash
+command, backend or subcommand. The directory CLAUDE.md files hold the rules local to each part of the code.
 
 ## 5. Status
 
@@ -173,6 +162,55 @@ test/core.test.ts
 - [x] Connect OpenRouter and choose a model: `quail setup openrouter` / `/connect` (key checked, saved privately), the full catalog in `/model` and `quail models openrouter`, a key check in `quail doctor`.
 - [x] README covers everything added in v0.4 (and the image/vision sentence is back where it belongs).
 - [x] Checked inline mode, idle CPU and resizing with the new viewport (all fine); row selection is a tested pure function.
+
+**v0.5 — engineering programme.** Run lead-led and subagent-produced (CLAUDE.md, "Engineering workflow"). Each
+phase finishes before the next starts, apart from items marked parallel. IDs refer to the audit findings of
+2026-11-27: SEC (tools and permissions), AGENT (agent loop and backends), UI (terminal UI and CLI), MISC (store,
+config and the remaining modules), and the architecture report's steps (A, S, C).
+
+*Phase 0 — foundations (done):*
+- [x] Uncommitted work committed as logical commits: Firecrawl, location tools, planner/worker subagents, memory fit, the new look.
+- [x] Biome for formatting and lint (120 columns), `npm run check` / `npm run fix`, `biome ci` in CI, `.git-blame-ignore-revs`.
+- [x] Every recommended lint finding fixed, except the hook-dependency warnings (all four reviewed: intentional).
+- [x] CLAUDE.md: the definition of done, the workflow and the gotchas.
+- [x] vitest and Biome see only this checkout (agent worktrees had added 2,192 duplicate tests).
+- [x] The hooks example in the generated config.toml is valid TOML; a test parses every example.
+
+*Phase 1 — security (wave 1 running in parallel):*
+- [ ] SEC-1/2/3: one shell-line analyser for `classifyCommand` and the permission rules. Today a newline, `&`, `env`, `rg --pre`, `find -fprint` or `git diff --output` makes a command "safe" or slips past deny rules.
+- [ ] SEC-4: `quail serve` needs a bearer token, checks Host and Origin, needs JSON, gets auto mode only with `--auto`, and keeps cwd inside the launch directory.
+- [ ] SEC-6: writes that go through a symlink out of the project, and writes to `.git/`, `.quail/`, `.envrc` or `.husky/`, always ask; reading secret files (`~/.ssh`, `~/.aws`, credentials.json, …) always asks.
+- [ ] SEC-9: `/undo` refuses to overwrite later edits; edits refuse binary and non-UTF-8 files, keep a BOM and write atomically.
+- [ ] SEC-7/8/11 + UI-6: project slash commands' `` !`cmd` `` needs trust; trust is keyed by project and hash; LSP binaries from the repo need trust; bash `??` no longer runs the command at once; custom-command `$` handling and argument expansion.
+- [ ] SEC-5: `fetch_url` asks for local and private addresses and refuses redirects or DNS answers that lead into them.
+- [ ] Wave 2: SEC-13 (SIGKILL after SIGTERM), SEC-10 (no PATH directories writable in the sandbox; refuse $HOME as the project), SEC-12 (path rules on the real path, `~`, all read tools), SEC-8 rest (hooks and checks sandboxed in auto mode), SEC-14 (deleting memories, notes or todos asks), SEC-15 (data files 0600, directories 0700).
+
+*Phase 2 — correctness:*
+- [ ] AGENT-1/5/9/10/12/13 (agent loop; wave 1): the repeat guard resets after a successful write, strikes count consecutive failures, the prefix is frozen after the repo map, there are no false thinking-toggle detections, compaction and reports have a watchdog, and checkpoints work when commits are signed.
+- [ ] AGENT-2/3/4/7/8/11 (backends; wave 1): a stale key after `/connect`, warmup at the wrong num_ctx, "tool" in a 4xx disabling tools, truncated streams accepted as complete, timeouts reported as "can't reach Ollama", and tool-call wrappers in text.
+- [ ] AGENT-6: a progress event for tool-call deltas, so the watchdog never cuts off a long healthy call.
+- [ ] Test isolation: no test touches the real ~/.config/quail or ~/.local/share/quail (paths are read at import time, before the tests set QUAIL_DATA_DIR).
+- [ ] UI wave A (terminal state and safety): UI-1 (an explicit shutdown, cleanup on signals), UI-2 (`/exit` aborts the running turn), UI-3 (the approval dialog ignores type-ahead and ctrl/meta keys), UI-4 (`/resume` keeps `--allow`/`--deny`, plan mode and think), UI-10 (no leaked worktrees), UI-11 (non-TTY paths).
+- [ ] UI wave B (input and transcript): UI-5 (slash arguments keep their whitespace), UI-7 (the queue drains after `/compact` and `!cmd` and keeps model, think and images), UI-8 (editing by grapheme; forward Delete), UI-9 (tabs in pastes), UI-13 (the banner after `/clear`), UI-14 (`/diff` with `---` lines and quoted paths), UI-15 (`tildify`, `duration`, width-aware truncation).
+- [ ] UI-12: render only the rows the viewport needs; memoise completion; highlight only the tail of a live code block.
+- [ ] MISC findings from the store, config and remaining-modules audit.
+
+*Phase 3 — architecture and readability (behaviour-preserving, one step per commit, `npm run check` after each):*
+- [ ] C1: `src/paths.ts` (directories as functions). This breaks the config → providers → credentials cycle and removes every import-time `DATA_DIR` read.
+- [ ] A shared sandboxed spawn (`src/sandbox.ts`), so settings.ts no longer imports tools/shell.ts.
+- [ ] Shared helpers in `src/util/` (format, text, json, hash), one `USER_AGENT`, one `completeFast`.
+- [ ] session.ts S1–S10: events.ts, report.ts, `continuation()`, `TurnState`, `Watchdog`, `RequestRecorder`, compaction, the tool-call pipeline, `finishStep()`, `AutoCheckGate`. Target ~450 lines, `run()` ~150.
+- [ ] app.tsx A1–A11: status bar, clipboard, deduplicate `bottom`, mentions, `useTranscript`, `useViewport`, `useTerminalChrome`, `TurnView`, a slash-command registry, submit/keys, connect box. Target ~500 lines.
+- [ ] cli.tsx C0, C2–C5: a headless test, headless.ts, `src/cli/*` commands, typed args with an "unknown command" error, interactive.tsx.
+- [ ] Layering: `risk` on tool events (the UI stops guessing), `src/clock.ts` for `todayString`/`nowString`, theme as a shared style module, no tool importing the agent layer.
+- [ ] The rest: location, lsp, mcp, apidocs, bench and doctor split by responsibility; dead exports removed; prompts as arrays of lines; no fallbacks that copy `DEFAULTS`; a shared `test/helpers.ts`.
+
+*Phase 4 — features (proposed; the order is the owner's call):*
+- [ ] Voice input with whisper.cpp (push-to-talk in the input box; `[voice]` config).
+- [ ] Network egress after secrets: once a turn has read a secret or an outside-the-project file, network tools ask (closes the read-then-exfiltrate path that SEC-5 leaves open by default).
+- [ ] `/undo` and `/rewind` conflicts show a diff of what would be lost, with an explicit "overwrite" choice.
+- [ ] `quail` with a mistyped subcommand says "unknown command" and suggests the nearest one, instead of starting a chat.
+- [ ] A fail-closed option for PreToolUse hooks (`failClosed = true`): a hook that crashes or times out blocks the call.
 
 **Next:**
 - Voice input with whisper.cpp.
