@@ -1,6 +1,7 @@
 import { convert } from 'html-to-text';
 import { z } from 'zod';
 import type { Config } from '../config';
+import { guardedFetch, isPrivateHost, type Net, PRIVATE_TARGET } from './netguard';
 import { defineTool, truncate } from './registry';
 
 const UA = 'quail/0.1 (local assistant)';
@@ -169,15 +170,26 @@ export const webSearchTool = defineTool({
   },
 });
 
-export async function fetchReadable(url: string, signal: AbortSignal): Promise<{ title: string; text: string }> {
-  const r = await fetch(url, {
-    headers: {
-      'User-Agent': UA,
-      Accept: 'text/html,application/xhtml+xml,text/plain,application/json;q=0.9,*/*;q=0.5',
+/**
+ * Fetch a page and reduce it to readable text. Local and private addresses are refused unless `privateApproved`
+ * (the user approved this URL; see guardedFetch), and redirects or DNS answers that lead into them are refused.
+ */
+export async function fetchReadable(
+  url: string,
+  signal: AbortSignal,
+  opts: { privateApproved?: boolean; net?: Net } = {},
+): Promise<{ title: string; text: string }> {
+  const r = await guardedFetch(
+    url,
+    {
+      headers: {
+        'User-Agent': UA,
+        Accept: 'text/html,application/xhtml+xml,text/plain,application/json;q=0.9,*/*;q=0.5',
+      },
+      signal: AbortSignal.any([signal, AbortSignal.timeout(25000)]),
     },
-    redirect: 'follow',
-    signal: AbortSignal.any([signal, AbortSignal.timeout(25000)]),
-  });
+    { privateApproved: opts.privateApproved ?? false, net: opts.net },
+  );
   if (!r.ok) throw new Error(`HTTP ${r.status} ${r.statusText}`);
   const type = r.headers.get('content-type') ?? '';
   const body = await r.text();
@@ -201,15 +213,28 @@ export async function fetchReadable(url: string, signal: AbortSignal): Promise<{
   return { title, text: text.replace(/\n{3,}/g, '\n\n').trim() };
 }
 
+/** fetch_url accepts a bare host such as `example.com/page` and reads it over https. */
+const withScheme = (url: string) => (/^https?:\/\//i.test(url) ? url : `https://${url}`);
+
+/** Why fetching this URL needs the user's OK even in auto mode, or undefined for a public URL. */
+function privateTargetReason(url: string): string | undefined {
+  try {
+    return isPrivateHost(new URL(withScheme(url)).hostname) ? PRIVATE_TARGET : undefined;
+  } catch {
+    return; // not a URL: run() fails on the same parse before touching the network
+  }
+}
+
 export const fetchUrlTool = defineTool({
   name: 'fetch_url',
   description: 'Fetch a web page and return its readable text.',
   schema: z.object({ url: z.string().describe('Full http(s) URL') }),
   risk: 'network',
   label: (a) => a.url,
+  alwaysAsk: (a) => privateTargetReason(a.url),
   async run({ url }, ctx) {
-    if (!/^https?:\/\//i.test(url)) url = `https://${url}`;
-    const { title, text } = await fetchReadable(url, ctx.signal);
+    // alwaysAsk made the user approve a local or private URL before run() is reached, so it may be fetched.
+    const { title, text } = await fetchReadable(withScheme(url), ctx.signal, { privateApproved: true });
     return {
       output: `# ${title}\n\n${truncate(text, 12000)}`,
       summary: `${title.slice(0, 60)} · ${text.length.toLocaleString()} chars`,
