@@ -3,8 +3,8 @@ import { dirname } from 'node:path';
 import chalk from 'chalk';
 import { structuredPatch } from 'diff';
 import { z } from 'zod';
-import { displayPath, isInside, rel, resolvePath } from './fs';
-import { defineTool, type ToolContext } from './registry';
+import { rel, resolvePath, writeAskReason } from './fs';
+import { defineTool } from './registry';
 
 // ── undo stack ──────────────────────────────────────────────────────────────
 
@@ -195,11 +195,6 @@ function echoRegion(result: string, newStr: string): string {
     .join('\n')}`;
 }
 
-const outsideCheck = (path: string, ctx: ToolContext) => {
-  const abs = resolvePath(ctx.cwd, path);
-  return isInside(ctx.cwd, abs) ? undefined : `writes outside the project (${displayPath(ctx.cwd, abs)})`;
-};
-
 // ── tools ───────────────────────────────────────────────────────────────────
 
 const editSchema = z.object({ old_string: z.string(), new_string: z.string(), replace_all: z.boolean().optional() });
@@ -255,7 +250,7 @@ export const editFileTool = defineTool({
   }),
   risk: 'write',
   label: (a) => rel(a.path) + (a.edits?.length ? ` (${a.edits.length} edits)` : ''),
-  alwaysAsk: (a, ctx) => outsideCheck(a.path, ctx),
+  alwaysAsk: (a, ctx) => writeAskReason(ctx.cwd, resolvePath(ctx.cwd, a.path)),
   async preview(a, ctx) {
     const abs = resolvePath(ctx.cwd, a.path);
     const before = await readMaybe(abs);
@@ -295,7 +290,7 @@ export const writeFileTool = defineTool({
   }),
   risk: 'write',
   label: (a) => rel(a.path),
-  alwaysAsk: (a, ctx) => outsideCheck(a.path, ctx),
+  alwaysAsk: (a, ctx) => writeAskReason(ctx.cwd, resolvePath(ctx.cwd, a.path)),
   async preview(a, ctx) {
     const before = (await readMaybe(resolvePath(ctx.cwd, a.path))) ?? '';
     return renderDiff(a.path, before, a.content, 40).text;
