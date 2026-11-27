@@ -9,6 +9,7 @@ import { allMemories, listTodos } from '../store/db';
 import { editFileTool, writeFileTool } from '../tools/edit';
 import { grepTool, listDirTool, readFileTool } from '../tools/fs';
 import { memoryTool, notesTool, nowString, nowTool, todayString, todosTool } from '../tools/personal';
+import { locationTools } from '../tools/location';
 import { apiDocsTool, codeNavTool } from '../tools/code';
 import { apiIndex, hasApiDocs, relatedDocs } from '../apidocs';
 import { prepareRepoIndex, repoIndexSettled, repoMapText } from '../repomap';
@@ -38,7 +39,7 @@ function webTools(c: Config): ToolDef[] {
 export function toolsFor(mode: Mode, c: Config): ToolDef[] {
   switch (mode) {
     case 'ask':
-      return [...webTools(c), calculateTool, nowTool];
+      return [...webTools(c), calculateTool, nowTool, ...locationTools];
     case 'chat':
       return [
         ...mcpTools(),
@@ -48,6 +49,7 @@ export function toolsFor(mode: Mode, c: Config): ToolDef[] {
         todosTool,
         ...(process.platform === 'darwin' ? [remindersTool] : []),
         ...webTools(c),
+        ...locationTools,
         calculateTool,
         readFileTool,
         listDirTool,
@@ -80,6 +82,7 @@ function askPrompt(s: Session): string {
     'If you are unsure, say so rather than guessing.',
     webLine(c),
     'Use calculate for any arithmetic. You can call several tools in a row before answering.',
+    'For anything about where the user is or is going (nearby places, directions, travel time, weather, local time) use location, places, route and weather — don\'t guess.',
     `Today is ${todayString()}. The exact time comes with each message in <context>.`,
   ].join('\n');
 }
@@ -96,6 +99,7 @@ function chatPrompt(s: Session): string {
     '- notes / todos: manage the user\'s notes and todo list when asked.',
     process.platform === 'darwin' ? '- reminders: Apple Reminders with a notification at a time ("remind me at 5pm to…"). Use todos for plain lists, reminders when a time matters.' : '',
     `- ${webLine(c)}`,
+    '- location, places, route, weather: anything about where the user is or is going — where they are, what\'s nearby (food, coffee, pharmacies, parks, chargers…), how far and how long to get somewhere, directions, the weather and local time. Call location first when the answer depends on where they are; say when the location is only approximate (from the IP address).',
     '- calculate: any arithmetic, conversions or percentages — never do math in your head.',
     '- read_file / list_dir / grep: look at files on the user\'s computer when they ask about them (paths are relative to where quail started, ~ works).',
     '- run_command: run a shell command when it is the best way to answer (the user approves each one).',
