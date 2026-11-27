@@ -107,13 +107,21 @@ export function loadAgents(cwd: string): AgentDef[] {
   return [...out.values()];
 }
 
-export function taskTool(agents: AgentDef[]): ToolDef {
+/**
+ * The `task` tool. When subagents run on a different (smaller) model than the main one, the description says so,
+ * so the main model hands them narrow, concrete jobs and checks what comes back instead of delegating whole features.
+ */
+export function taskTool(agents: AgentDef[], worker?: { model: string; main: string }): ToolDef {
   const names = agents.map((a) => a.name);
+  const small =
+    worker?.model && worker.model !== worker.main
+      ? ` Subagents run on ${shortModel(worker.model)}, a smaller, faster model than you: you are the planner, they are the workers. Give each one a narrow, concrete job (exact files or symbols, what to look for or change, what to report), split bigger jobs into several tasks, and check their reports before relying on them. Do the hard reasoning and the final edits yourself.`
+      : '';
   return defineTool({
     name: 'task',
     description: `Hand a self-contained job to a subagent that works in its own fresh context and reports back a summary. Use it for broad searches ("find where X is handled") and side jobs, so your own context stays small. Agents: ${agents
       .map((a) => `${a.name} — ${a.description}`)
-      .join(' | ')}`,
+      .join(' | ')}.${small}`,
     schema: z.object({
       task: z.string().describe('What the agent should do or find out. Include every detail it needs; it cannot see this conversation.'),
       agent: z.string().optional().describe(`Which agent (default explore): ${names.join(', ')}`),
@@ -127,4 +135,10 @@ export function taskTool(agents: AgentDef[]): ToolDef {
       return ctx.spawnAgent(name, task, ctx.signal, (t) => ctx.progress?.(t));
     },
   });
+}
+
+/** "hf.co/org/lfm2.5-2.6b-…:Q4_K_M" → "lfm2.5-2.6b-…": enough to recognise it. */
+export function shortModel(m: string): string {
+  const base = m.split('/').pop()!.replace(/:(latest|Q\w+)$/i, '');
+  return base.length > 32 ? base.slice(0, 31) + '…' : base;
 }

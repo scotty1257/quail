@@ -259,7 +259,7 @@ export function createSession(o: {
   const agents = o.mode === 'code' ? loadAgents(o.cwd) : [];
   const tools = toolsFor(o.mode, o.config);
   if (o.mode === 'code' && hasApiDocs(o.config, o.cwd)) tools.splice(4, 0, apiDocsTool);
-  if (agents.length) tools.splice(tools.indexOf(runCommandTool) + 1, 0, taskTool(agents));
+  if (agents.length) tools.splice(tools.indexOf(runCommandTool) + 1, 0, taskTool(agents, { model: o.config.models.agent, main: o.model ?? o.config.models[o.mode] }));
   if (o.mode === 'code') void prepareRepoIndex(o.cwd, () => projectFiles(o.cwd)); // start parsing now; the first turn waits for it
 
   const session = new Session({

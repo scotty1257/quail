@@ -7,6 +7,7 @@ import { remoteModel } from '../llm/providers';
 import { saveSession } from '../store/db';
 import type { Checkpoints } from '../checkpoints';
 import { parseArgs, toOllamaTool, truncate, type PlanStep, type Risk, type ToolContext, type ToolDef, type ToolResult } from '../tools/registry';
+import { shortModel } from '../agents';
 import { exitPlanTool, renderPlan, stepsFromText } from '../tools/plan';
 import { runCommandTool, takeJobNotices } from '../tools/shell';
 import { autoVerify, condenseOutput } from '../checks';
@@ -535,10 +536,11 @@ export class Session {
     const started = Date.now();
     let calls = 0;
     let errors = 0;
-    progress(`${name} agent starting…`);
+    const who = child.model !== this.model ? `${name} (${shortModel(child.model)})` : name;
+    progress(`${who} agent starting…`);
     const input = child.brief ? `${child.brief}\n\nTask: ${task}` : task;
     for await (const ev of child.run(input, { signal, approve: (r) => approve({ ...r, agent: name }) })) {
-      if (ev.type === 'tool_start') progress(`${name} · ${ev.name} ${ev.label}`.slice(0, 160));
+      if (ev.type === 'tool_start') progress(`${who} · ${ev.name} ${ev.label}`.slice(0, 160));
       if (ev.type === 'tool_end') {
         calls++;
         if (ev.result.isError) errors++;
@@ -552,7 +554,7 @@ export class Session {
     return {
       output: report ? `[${name} agent report]\n${truncate(report, 6000)}` : `The ${name} agent finished without a report (${calls} tool calls). Try a more specific task, or do it yourself.`,
       isError: !report,
-      summary: `${calls} tool call${calls === 1 ? '' : 's'}${errors ? ` (${errors} failed)` : ''} · ${secs}s`,
+      summary: `${child.model !== this.model ? `${shortModel(child.model)} · ` : ''}${calls} tool call${calls === 1 ? '' : 's'}${errors ? ` (${errors} failed)` : ''} · ${secs}s`,
       display: report ? report.split('\n').slice(0, 6).join('\n') : undefined,
     };
   }
