@@ -1099,8 +1099,14 @@ export function App({
         }
         break;
       case '/undo': {
-        const p = await undoLast();
-        notice(p ? `Reverted last change to ${tildify(p)}` : 'Nothing to undo', p ? 'ok' : 'info');
+        try {
+          const r = await undoLast();
+          if (!r) notice('Nothing to undo', 'info');
+          else if (r.ok) notice(`Reverted last change to ${tildify(r.path)}`, 'ok');
+          else notice(`Didn't undo ${tildify(r.path)}: ${r.reason}`, 'warn');
+        } catch (e) {
+          notice(`Undo failed: ${(e as Error).message}`, 'error');
+        }
         break;
       }
       case '/diff': {

@@ -1,35 +1,130 @@
-import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
-import { dirname } from 'node:path';
+import { randomBytes } from 'node:crypto';
+import { constants } from 'node:fs';
+import { access, chmod, mkdir, open, readFile, rename, stat, unlink } from 'node:fs/promises';
+import { basename, dirname, join } from 'node:path';
 import chalk from 'chalk';
 import { structuredPatch } from 'diff';
 import { z } from 'zod';
-import { rel, resolvePath, writeAskReason } from './fs';
+import { realTarget, rel, resolvePath, writeAskReason } from './fs';
 import { defineTool } from './registry';
 
-// ── undo stack ──────────────────────────────────────────────────────────────
+// ── reading and writing files ───────────────────────────────────────────────
 
-const undoStack: { path: string; before: string | null }[] = [];
+const BOM = Buffer.from([0xef, 0xbb, 0xbf]);
+const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
-export async function undoLast(): Promise<string | undefined> {
-  const last = undoStack.pop();
-  if (!last) return;
-  if (last.before === null) await unlink(last.path).catch(() => {});
-  else await writeFile(last.path, last.before);
-  return last.path;
-}
+/** A file as the edit tools see it: its text (without a BOM, which goes back on write) and the exact bytes. */
+type Loaded =
+  | { state: 'missing' }
+  | { state: 'text'; text: string; bom: boolean; bytes: Buffer }
+  | { state: 'unusable'; error: string; summary: string };
 
-async function readMaybe(p: string): Promise<string | null> {
+/**
+ * Read `abs` for editing. Binary and non-UTF-8 files come back unusable: decoding them as UTF-8 and writing the text
+ * back would replace every byte it can't decode (a Latin-1 "é", say) with U+FFFD and corrupt the file.
+ */
+async function load(abs: string, path: string): Promise<Loaded> {
+  let bytes: Buffer;
   try {
-    return await readFile(p, 'utf8');
+    bytes = await readFile(abs);
+  } catch (e) {
+    const err = e as NodeJS.ErrnoException;
+    if (err.code === 'ENOENT') return { state: 'missing' };
+    if (err.code === 'EISDIR')
+      return { state: 'unusable', error: `${path} is a directory.`, summary: 'is a directory' };
+    return { state: 'unusable', error: `Couldn't read ${path}: ${err.message}`, summary: 'unreadable' };
+  }
+  if (bytes.includes(0))
+    return {
+      state: 'unusable',
+      error: `${path} contains NUL bytes, so it looks like a binary file, and changing it as text would corrupt it. Leave it alone, or ask the user.`,
+      summary: 'binary file',
+    };
+  const bom = bytes.subarray(0, 3).equals(BOM);
+  try {
+    return { state: 'text', text: utf8.decode(bom ? bytes.subarray(3) : bytes), bom, bytes };
   } catch {
-    return null;
+    return {
+      state: 'unusable',
+      error: `${path} isn't valid UTF-8 (it may be Latin-1 or another encoding), and changing it as text would corrupt it. Leave it alone, or ask the user to convert it to UTF-8.`,
+      summary: 'not UTF-8',
+    };
   }
 }
 
-async function commit(abs: string, before: string | null, after: string) {
-  await mkdir(dirname(abs), { recursive: true });
-  await writeFile(abs, after);
-  undoStack.push({ path: abs, before });
+const encode = (text: string, bom: boolean) =>
+  Buffer.from(bom && !text.startsWith('\uFEFF') ? `\uFEFF${text}` : text, 'utf8');
+
+/** The path the edit tools read and write: the symlink-free one that writeAskReason checked. */
+const targetPath = (cwd: string, path: string) => {
+  const abs = resolvePath(cwd, path);
+  return realTarget(abs) ?? abs;
+};
+
+/**
+ * Replace `abs` with `data` so that a crash leaves either the old file or the new one, never a truncated one: write a
+ * temp file in the same folder, flush it, and rename it over. Keeps the file's permissions.
+ */
+async function writeAtomic(abs: string, data: Buffer): Promise<void> {
+  const dir = dirname(abs);
+  await mkdir(dir, { recursive: true });
+  const mode = (await stat(abs).catch(() => undefined))?.mode;
+  // Renaming over a read-only file would succeed where writing to it fails: keep read-only meaning read-only.
+  if (mode !== undefined) await access(abs, constants.W_OK);
+  const tmp = join(dir, `.${basename(abs)}.${randomBytes(4).toString('hex')}.quail-tmp`);
+  try {
+    const fh = await open(tmp, 'wx', mode === undefined ? 0o666 : mode & 0o777);
+    try {
+      await fh.writeFile(data);
+      await fh.sync();
+    } finally {
+      await fh.close();
+    }
+    if (mode !== undefined) await chmod(tmp, mode & 0o777); // open's mode is filtered by the umask
+    await rename(tmp, abs);
+  } catch (e) {
+    await unlink(tmp).catch(() => {});
+    throw e;
+  }
+}
+
+// ── undo stack ──────────────────────────────────────────────────────────────
+
+/** One change quail made: the bytes before it (null when it created the file) and the bytes it wrote. */
+const undoStack: { path: string; before: Buffer | null; after: Buffer }[] = [];
+
+export type UndoResult = { ok: true; path: string } | { ok: false; path: string; reason: string };
+
+/**
+ * Revert the last change quail made to a file. When the file has changed since (saved from the user's editor, or
+ * restored by /rewind), undoing would throw those changes away, so it refuses and leaves the file as it is. The
+ * refused change is dropped, so the next /undo goes on to the one before it.
+ */
+export async function undoLast(): Promise<UndoResult | undefined> {
+  const last = undoStack.pop();
+  if (!last) return;
+  const now = await readFile(last.path).catch(() => null);
+  const alreadyUndone = last.before === null ? now === null : now?.equals(last.before);
+  if (!alreadyUndone && !now?.equals(last.after)) {
+    const did = last.before === null ? 'created' : 'edited';
+    const more = undoStack.length ? ' /undo again reverts the change before it.' : '';
+    return {
+      ok: false,
+      path: last.path,
+      reason:
+        now === null
+          ? `it was deleted after quail ${did} it, so nothing was restored.${more}`
+          : `it changed after quail ${did} it (saved from your editor?), and undoing would throw those changes away. It was left as it is.${more}`,
+    };
+  }
+  if (last.before === null) await unlink(last.path).catch(() => {});
+  else await writeAtomic(last.path, last.before);
+  return { ok: true, path: last.path };
+}
+
+async function commit(abs: string, before: Buffer | null, after: Buffer) {
+  await writeAtomic(abs, after);
+  undoStack.push({ path: abs, before, after });
 }
 
 // ── diff rendering ──────────────────────────────────────────────────────────
@@ -252,17 +347,18 @@ export const editFileTool = defineTool({
   label: (a) => rel(a.path) + (a.edits?.length ? ` (${a.edits.length} edits)` : ''),
   alwaysAsk: (a, ctx) => writeAskReason(ctx.cwd, resolvePath(ctx.cwd, a.path)),
   async preview(a, ctx) {
-    const abs = resolvePath(ctx.cwd, a.path);
-    const before = await readMaybe(abs);
-    if (before === null) return;
-    const m = applyAll(before, a);
-    return m.ok ? renderDiff(a.path, before, m.result).text : undefined;
+    const file = await load(targetPath(ctx.cwd, a.path), a.path);
+    if (file.state !== 'text') return;
+    const m = applyAll(file.text, a);
+    return m.ok ? renderDiff(a.path, file.text, m.result).text : undefined;
   },
   async run(a, ctx) {
-    const abs = resolvePath(ctx.cwd, a.path);
-    const before = await readMaybe(abs);
-    if (before === null)
+    const abs = targetPath(ctx.cwd, a.path);
+    const file = await load(abs, a.path);
+    if (file.state === 'missing')
       return { output: `File not found: ${a.path}. Use write_file to create it.`, isError: true, summary: 'not found' };
+    if (file.state === 'unusable') return { output: file.error, isError: true, summary: file.summary };
+    const before = file.text;
     const m = applyAll(before, a);
     if (!m.ok)
       return {
@@ -270,7 +366,7 @@ export const editFileTool = defineTool({
         isError: true,
         summary: /placeholder/.test(m.error) ? 'placeholder rejected' : 'no match',
       };
-    await commit(abs, before, m.result);
+    await commit(abs, file.bytes, encode(m.result, file.bom));
     const d = renderDiff(a.path, before, m.result);
     return {
       output: `Edited ${a.path}${m.fuzzy ? ' (matched ignoring whitespace)' : ''}${m.count > 1 ? ` — ${m.count} replacements` : ''}.${echoRegion(m.result, m.lastNew)}`,
@@ -292,12 +388,15 @@ export const writeFileTool = defineTool({
   label: (a) => rel(a.path),
   alwaysAsk: (a, ctx) => writeAskReason(ctx.cwd, resolvePath(ctx.cwd, a.path)),
   async preview(a, ctx) {
-    const before = (await readMaybe(resolvePath(ctx.cwd, a.path))) ?? '';
-    return renderDiff(a.path, before, a.content, 40).text;
+    const file = await load(targetPath(ctx.cwd, a.path), a.path);
+    if (file.state === 'unusable') return;
+    return renderDiff(a.path, file.state === 'text' ? file.text : '', a.content, 40).text;
   },
   async run(a, ctx) {
-    const abs = resolvePath(ctx.cwd, a.path);
-    const before = await readMaybe(abs);
+    const abs = targetPath(ctx.cwd, a.path);
+    const file = await load(abs, a.path);
+    if (file.state === 'unusable') return { output: file.error, isError: true, summary: file.summary };
+    const before = file.state === 'text' ? file.text : null;
     const limit = ctx.config.edits?.maxRewriteLines ?? 40;
     if (before !== null && limit > 0) {
       const lines = before.split('\n').length;
@@ -315,7 +414,8 @@ export const writeFileTool = defineTool({
         isError: true,
         summary: 'placeholder rejected',
       };
-    await commit(abs, before, a.content);
+    if (file.state === 'text') await commit(abs, file.bytes, encode(a.content, file.bom));
+    else await commit(abs, null, encode(a.content, false));
     const d = renderDiff(a.path, before ?? '', a.content, 40);
     const lines = a.content.split('\n').length;
     return {

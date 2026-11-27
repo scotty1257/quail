@@ -1,9 +1,20 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULTS } from '../src/config';
-import { editFileTool, writeFileTool } from '../src/tools/edit';
+import { editFileTool, undoLast, writeFileTool } from '../src/tools/edit';
 import { grepTool, listDirTool, readFileTool, secretPathReason } from '../src/tools/fs';
 
 // Temp dirs live under /var/folders on macOS, itself a symlink to /private/var: every test here also checks that
@@ -160,4 +171,121 @@ describe('grep', () => {
     await run(grepTool, { pattern: 'watch', glob: `--pre=${script}` }, proj);
     expect(existsSync(sentinel)).toBe(false);
   }, 3000);
+});
+
+describe('/undo', () => {
+  it('refuses to undo over changes made after the edit, and leaves the file alone', async () => {
+    const proj = dir('proj');
+    const file = join(proj, 'a.txt');
+    writeFileSync(file, 'one\n');
+    await run(editFileTool, { path: 'a.txt', old_string: 'one', new_string: 'two' }, proj);
+    writeFileSync(file, 'three\n'); // saved in the user's editor
+    const r = await undoLast();
+    expect(r).toMatchObject({ ok: false });
+    expect(r && !r.ok && r.reason).toMatch(/changed/);
+    expect(r?.path).toMatch(/a\.txt$/);
+    expect(readFileSync(file, 'utf8')).toBe('three\n');
+  });
+
+  it('refuses to delete a file quail created when it has been edited since', async () => {
+    const proj = dir('proj');
+    const file = join(proj, 'new.txt');
+    await run(writeFileTool, { path: 'new.txt', content: 'hi\n' }, proj);
+    writeFileSync(file, 'hi, and my notes\n');
+    const r = await undoLast();
+    expect(r).toMatchObject({ ok: false });
+    expect(readFileSync(file, 'utf8')).toBe('hi, and my notes\n');
+  });
+
+  it('reverts the last edit, and deletes a created file, when nothing changed since', async () => {
+    const proj = dir('proj');
+    const file = join(proj, 'a.txt');
+    writeFileSync(file, 'one\n');
+    await run(editFileTool, { path: 'a.txt', old_string: 'one', new_string: 'two' }, proj);
+    expect(await undoLast()).toMatchObject({ ok: true });
+    expect(readFileSync(file, 'utf8')).toBe('one\n');
+
+    await run(writeFileTool, { path: 'b.txt', content: 'new\n' }, proj);
+    expect(await undoLast()).toMatchObject({ ok: true });
+    expect(existsSync(join(proj, 'b.txt'))).toBe(false);
+  });
+});
+
+describe('text encodings', () => {
+  const BOM = Buffer.from([0xef, 0xbb, 0xbf]);
+
+  it('refuses to edit or overwrite a Latin-1 file instead of mangling it', async () => {
+    const proj = dir('proj');
+    const file = join(proj, 'menu.txt');
+    const bytes = Buffer.from('café = 1\n', 'latin1');
+    writeFileSync(file, bytes);
+    const edit = await run(editFileTool, { path: 'menu.txt', old_string: '= 1', new_string: '= 2' }, proj);
+    expect(edit.isError).toBe(true);
+    expect(edit.output).toMatch(/UTF-8/);
+    const write = await run(writeFileTool, { path: 'menu.txt', content: 'café = 2\n' }, proj);
+    expect(write.isError).toBe(true);
+    expect(readFileSync(file).equals(bytes)).toBe(true);
+  });
+
+  it('refuses to edit a file with NUL bytes', async () => {
+    const proj = dir('proj');
+    const bytes = Buffer.from('abc\u0000def\n', 'utf8');
+    writeFileSync(join(proj, 'blob.bin'), bytes);
+    const r = await run(editFileTool, { path: 'blob.bin', old_string: 'abc', new_string: 'xyz' }, proj);
+    expect(r.isError).toBe(true);
+    expect(r.output).toMatch(/binary/);
+    expect(readFileSync(join(proj, 'blob.bin')).equals(bytes)).toBe(true);
+  });
+
+  it('keeps a UTF-8 byte order mark through edits, rewrites and undo', async () => {
+    const proj = dir('proj');
+    const file = join(proj, 'a.cs');
+    const original = Buffer.concat([BOM, Buffer.from('int a = 1;\n')]);
+    writeFileSync(file, original);
+
+    await run(editFileTool, { path: 'a.cs', old_string: 'int a = 1;', new_string: 'int a = 2;' }, proj);
+    expect(readFileSync(file).equals(Buffer.concat([BOM, Buffer.from('int a = 2;\n')]))).toBe(true);
+
+    await run(writeFileTool, { path: 'a.cs', content: 'int b = 3;\n' }, proj);
+    expect(readFileSync(file).equals(Buffer.concat([BOM, Buffer.from('int b = 3;\n')]))).toBe(true);
+
+    await undoLast();
+    await undoLast();
+    expect(readFileSync(file).equals(original)).toBe(true);
+  });
+});
+
+describe('atomic writes', () => {
+  it('writes through an in-project symlink to its target and keeps the link', async () => {
+    const proj = dir('proj');
+    writeFileSync(join(proj, 'real.md'), 'one\n');
+    symlinkSync('real.md', join(proj, 'alias.md'));
+    const r = await run(editFileTool, { path: 'alias.md', old_string: 'one', new_string: 'two' }, proj);
+    expect(r.isError).toBeFalsy();
+    expect(lstatSync(join(proj, 'alias.md')).isSymbolicLink()).toBe(true);
+    expect(readFileSync(join(proj, 'real.md'), 'utf8')).toBe('two\n');
+  });
+
+  it("doesn't replace a read-only file", async () => {
+    const proj = dir('proj');
+    const file = join(proj, 'locked.txt');
+    writeFileSync(file, 'one\n');
+    chmodSync(file, 0o444);
+    await expect(run(editFileTool, { path: 'locked.txt', old_string: 'one', new_string: 'two' }, proj)).rejects.toThrow(
+      /EACCES|permission/,
+    );
+    expect(readFileSync(file, 'utf8')).toBe('one\n');
+    expect(readdirSync(proj)).toEqual(['locked.txt']);
+  });
+
+  it('keeps the file mode and leaves no temp files behind', async () => {
+    const proj = dir('proj');
+    const script = join(proj, 'run.sh');
+    writeFileSync(script, '#!/bin/sh\necho one\n');
+    chmodSync(script, 0o755);
+    await run(editFileTool, { path: 'run.sh', old_string: 'echo one', new_string: 'echo two' }, proj);
+    expect(statSync(script).mode & 0o777).toBe(0o755);
+    expect(readFileSync(script, 'utf8')).toBe('#!/bin/sh\necho two\n');
+    expect(readdirSync(proj)).toEqual(['run.sh']);
+  });
 });
