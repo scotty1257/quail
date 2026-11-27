@@ -101,7 +101,7 @@ export type BackendErrorKind =
   | 'no_think' // the model doesn't support thinking
   | 'no_tools' // the model doesn't support tools
   | 'auth'
-  | 'bad_request'
+  | 'bad_request' // includes a prompt longer than the model's context window
   | 'server';
 
 export class BackendError extends Error {

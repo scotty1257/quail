@@ -6,11 +6,13 @@ import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { type Config, DEFAULTS, requestCtx } from '../src/config';
 import { saveKey } from '../src/credentials';
+import type { BackendError } from '../src/llm/backend';
 import { resetCalibrationCache } from '../src/llm/calibration';
 import { chatStream, type StreamEvent, warmup } from '../src/llm/client';
-import { DEFAULT_PROVIDERS, setProviders } from '../src/llm/providers';
+import { OpenAIBackend } from '../src/llm/openai';
+import { DEFAULT_PROVIDERS, type RemoteModel, setProviders } from '../src/llm/providers';
 
-/** Regression tests for the backend fixes AGENT-2/3. Every server here is a local stub on port 0. */
+/** Regression tests for the backend fixes AGENT-2/3/4. Every server here is a local stub on port 0. */
 
 type Handler = (body: Record<string, unknown>, req: IncomingMessage, res: ServerResponse) => void;
 
@@ -44,6 +46,28 @@ function sseReply(res: ServerResponse, text: string) {
 
 const jsonError = (res: ServerResponse, status: number, message: string) =>
   res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: { message } }));
+
+const remote = (base: string): RemoteModel => ({
+  provider: 'stub',
+  kind: 'openai',
+  id: 'm',
+  baseUrl: `${base}/v1`,
+  apiKey: 'k',
+  keyHint: 'quail setup stub',
+  headers: {},
+  body: {},
+});
+
+const tools = [
+  {
+    type: 'function',
+    function: {
+      name: 'read_file',
+      description: 'read',
+      parameters: { type: 'object', properties: { path: { type: 'string' } } },
+    },
+  },
+];
 
 /** Run a generator to the end, keeping every event it yielded before it finished or threw. */
 async function drain<T>(gen: AsyncGenerator<T>): Promise<{ events: T[]; error?: unknown }> {
@@ -145,5 +169,51 @@ describe('AGENT-3: warmup', () => {
     const { warm, chat } = await warmThenChat(config);
     expect(chat?.num_ctx).toBeUndefined();
     expect(warm?.num_ctx).toBeUndefined();
+  });
+});
+
+describe('AGENT-4: a 4xx that mentions tools', () => {
+  const OVERFLOW =
+    "This endpoint's maximum context length is 32768 tokens. However, you requested about 40000 tokens (30000 of text input, 6000 of tool input, 4000 in the output). Please reduce the length of either one.";
+
+  const kindFor = async (status: number, message: string) => {
+    const s = await stub((_b, _req, res) => jsonError(res, status, message));
+    const { error } = await drain(
+      new OpenAIBackend(remote(s.base)).chat({ model: 'm', messages: [{ role: 'user', content: 'x' }], tools }),
+    );
+    return (error as BackendError).kind;
+  };
+
+  it('is not "no tools" when it is a context overflow or a rate limit', async () => {
+    expect(await kindFor(400, OVERFLOW)).toBe('bad_request');
+    expect(await kindFor(429, 'Rate limit exceeded for requests with tools, retry in 10s')).not.toBe('no_tools');
+    expect(await kindFor(400, 'Thinking is not available: maximum context length exceeded')).not.toBe('no_think');
+  });
+
+  it('is "no tools" for the phrasings servers use when a model cannot call tools', async () => {
+    expect(await kindFor(404, 'No endpoints found that support tool use. To learn more about provider routing…')).toBe(
+      'no_tools',
+    );
+    expect(await kindFor(400, 'registry.ollama.ai/library/m does not support tools')).toBe('no_tools');
+    expect(
+      await kindFor(400, '"auto" tool choice requires --enable-auto-tool-choice and --tool-call-parser to be set'),
+    ).toBe('no_tools');
+    expect(await kindFor(400, 'tools param requires --jinja flag')).toBe('no_tools');
+  });
+
+  it('does not stop sending tools to the model after a context overflow', async () => {
+    let n = 0;
+    const s = await stub((_b, _req, res) => (n++ === 0 ? jsonError(res, 400, OVERFLOW) : sseReply(res, 'ok')));
+    setProviders({ ...DEFAULT_PROVIDERS, ctx: { baseUrl: `${s.base}/v1`, apiKey: 'k' } });
+    const ask = () =>
+      drain(chatStream('http://unused', { model: 'ctx/overflow', messages: [{ role: 'user', content: 'x' }], tools }));
+    expect((await ask()).error).toMatchObject({
+      kind: 'bad_request',
+      status: 400,
+      message: expect.stringMatching(/longer than this model's context window\. Run \/compact/),
+    });
+    await ask();
+    expect(s.requests).toHaveLength(2);
+    expect(s.requests[1].tools).toEqual(tools);
   });
 });

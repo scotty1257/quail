@@ -161,6 +161,22 @@ export class ThinkSplitter {
   }
 }
 
+/**
+ * How servers say a model can't call tools: OpenRouter "No endpoints found that support tool use", Ollama and most
+ * others "does not support tools", vLLM `"auto" tool choice requires --enable-auto-tool-choice`, llama-server
+ * without --jinja "tools param requires --jinja flag" (older builds: "Cannot use tools with stream").
+ */
+const NO_TOOLS =
+  /no endpoints found.*tool|does(?: not|n't) support (?:tool|function)|tools? (?:use |calling )?(?:is|are) not supported|tool choice requires|tools? param requires|cannot use tools/i;
+
+/**
+ * A 4xx about the request's size or rate. It can mention tools ("6000 of tool input") or reasoning, but it is never
+ * evidence that the model lacks the feature, and a no_tools or no_think verdict lasts for the whole process.
+ */
+const NOT_A_FEATURE = /context|too long|maximum.*length|token limit|rate.?limit|quota/i;
+/** OpenAI, vLLM and OpenRouter "maximum context length is N tokens", llama-server "exceeds the available context size". */
+const CONTEXT_OVERFLOW = /context (?:length|window|size)|maximum context|prompt is too long/i;
+
 async function fail(res: Response, r: RemoteModel): Promise<never> {
   const body = await res.text().catch(() => '');
   let msg = body;
@@ -171,15 +187,15 @@ async function fail(res: Response, r: RemoteModel): Promise<never> {
     const str = (v: unknown) => (typeof v === 'string' && v ? v : undefined);
     msg = str(j.error) ?? str((j.error as { message?: unknown })?.message) ?? str(j.message) ?? str(j.detail) ?? body;
   } catch {}
-  if (res.status === 401 || res.status === 403)
-    msg = `${msg || 'unauthorized'} — check your ${r.provider} key (${r.keyHint})`;
-  const err = new RemoteError(`${r.provider} ${res.status}: ${msg.slice(0, 400)}`, res.status);
-  // OpenRouter: "No endpoints found that support tool use"
-  if (res.status >= 400 && res.status < 500 && /tool/i.test(msg))
-    throw new BackendError(err.message, 'no_tools', res.status);
-  if (res.status >= 400 && res.status < 500 && /think|reasoning/i.test(msg) && !/context/i.test(msg))
-    throw new BackendError(err.message, 'no_think', res.status);
-  throw err;
+  const s = res.status;
+  if (s === 401 || s === 403) msg = `${msg || 'unauthorized'} — check your ${r.provider} key (${r.keyHint})`;
+  let text = `${r.provider} ${s}: ${msg.slice(0, 400)}`;
+  const feature = s >= 400 && s < 500 && ![401, 403, 413, 429].includes(s) && !NOT_A_FEATURE.test(msg);
+  if (feature && NO_TOOLS.test(msg)) throw new BackendError(text, 'no_tools', s);
+  if (feature && /think|reasoning/i.test(msg)) throw new BackendError(text, 'no_think', s);
+  if (s >= 400 && s < 500 && CONTEXT_OVERFLOW.test(msg))
+    text += ` — the conversation is longer than this model's context window. Run /compact, or set the model's real window under [context] in config.toml so quail compacts in time.`;
+  throw new RemoteError(text, s);
 }
 
 /** llama-server's per-request counters (final chunk). */
