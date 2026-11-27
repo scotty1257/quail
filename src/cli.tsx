@@ -1,29 +1,37 @@
 import { parseArgs } from 'node:util';
-import { render } from 'ink';
 import chalk from 'chalk';
+import { render } from 'ink';
 import pkg from '../package.json';
-import { CONFIG_PATH, DEFAULTS, ensureConfigFile, loadConfig, type Config, type Mode } from './config';
-import { keepAlive, routeModel } from './config';
-import { captureMouse, setMouseReporting } from './ui/mouse';
-import { setLinks } from './ui/links';
+import type { AgentEvent, Session } from './agent/session';
+import { stripContext } from './attachments';
+import {
+  CONFIG_PATH,
+  type Config,
+  DEFAULTS,
+  ensureConfigFile,
+  keepAlive,
+  loadConfig,
+  type Mode,
+  routeModel,
+} from './config';
+import { loadEvalHistory, runEval, saveResults, suggestionReport, suggestModels, summarize } from './eval';
 import { listModels, loadedModels, OllamaUnavailable, warmup } from './llm/client';
 import { listProviders, remoteModel } from './llm/providers';
-import type { AgentEvent, Session } from './agent/session';
-import { createWorktree, finishWorktree, type Worktree } from './worktree';
-import { killAllJobs } from './tools/shell';
-import { loadEvalHistory, runEval, saveResults, suggestionReport, suggestModels, summarize } from './eval';
-import { backfillEmbeddings } from './memory';
-import { shellInit, suggestCommand } from './shellcmd';
-import { briefingPrompt } from './today';
-import { searchProvider } from './tools/web';
-import { createSession } from './modes';
-import * as store from './store/db';
-import { tildify } from './ui/components';
 import { fitHint, modelFit } from './memfit';
-import { stripContext } from './attachments';
+import { backfillEmbeddings } from './memory';
+import { createSession } from './modes';
+import { shellInit, suggestCommand } from './shellcmd';
+import * as store from './store/db';
+import { briefingPrompt } from './today';
+import { killAllJobs } from './tools/shell';
+import { searchProvider } from './tools/web';
 import { App } from './ui/app';
+import { tildify } from './ui/components';
+import { setLinks } from './ui/links';
 import { renderMarkdown } from './ui/markdown';
-import { setAccent, theme, applyLightPalette } from './ui/theme';
+import { captureMouse, setMouseReporting } from './ui/mouse';
+import { applyLightPalette, setAccent, theme } from './ui/theme';
+import { createWorktree, finishWorktree, type Worktree } from './worktree';
 
 const HELP = `
 ${chalk.hex(theme.accent).bold('quail')} ${chalk.hex(theme.faint)(`v${pkg.version}`)} — a terminal harness for local LLMs
@@ -93,7 +101,8 @@ async function checkModel(config: Config, model: string) {
     // Not running: start it, as you would have (local servers only; config startOllama = false turns this off).
     const { startOllama } = await import('./ollamastart');
     const log = (s: string) => process.stderr.write(chalk.hex(theme.faint)(`  ${s}\n`));
-    if (e instanceof OllamaUnavailable && config.startOllama && (await startOllama(config.host, { log }))) models = await listModels(config.host);
+    if (e instanceof OllamaUnavailable && config.startOllama && (await startOllama(config.host, { log })))
+      models = await listModels(config.host);
     else fail(e instanceof OllamaUnavailable ? e.message : `Ollama error: ${(e as Error).message}`);
   }
   const names = new Set(models.flatMap((m) => [m.name, m.name.replace(/:latest$/, '')]));
@@ -103,7 +112,9 @@ async function checkModel(config: Config, model: string) {
       const { confirm, pullModel } = await import('./ollamastart');
       if (await confirm(`Model ${chalk.bold(model)} isn't installed. Pull it now?`)) {
         try {
-          await pullModel(config.host, model, (line) => process.stderr.write(`\r\x1b[2K  ${chalk.hex(theme.accent)(line)}`));
+          await pullModel(config.host, model, (line) =>
+            process.stderr.write(`\r\x1b[2K  ${chalk.hex(theme.accent)(line)}`),
+          );
           process.stderr.write(`\r\x1b[2K  ${chalk.hex(theme.ok)('✓')} ${model} is ready\n`);
           return;
         } catch (e) {
@@ -125,7 +136,8 @@ async function startMcpServers(config: Config, interactive: boolean) {
   const { startMcp } = await import('./mcp');
   const { failed } = await startMcp(config);
   // The app shows failures as notices; elsewhere they go to stderr.
-  if (!interactive) for (const f of failed) process.stderr.write(chalk.hex(theme.warn)(`quail: MCP server ${f.name}: ${f.error}\n`));
+  if (!interactive)
+    for (const f of failed) process.stderr.write(chalk.hex(theme.warn)(`quail: MCP server ${f.name}: ${f.error}\n`));
 }
 
 async function main() {
@@ -198,13 +210,16 @@ async function main() {
   // Config problems: the app shows them as notices; everything else prints them here.
   const tui = (!sub || sub === 'code' || sub === 'chat') && values.print === undefined && !!process.stdout.isTTY;
   if (config.configIssues?.length && !tui && sub !== 'doctor')
-    for (const i of config.configIssues) process.stderr.write(chalk.hex(theme.warn)(`quail: config ${i.path} ${i.message}\n`));
+    for (const i of config.configIssues)
+      process.stderr.write(chalk.hex(theme.warn)(`quail: config ${i.path} ${i.message}\n`));
   let cwd = process.cwd();
-  if (config.profileError && sub !== 'profile' && sub !== 'config' && sub !== 'help' && sub !== 'doctor') fail(config.profileError);
+  if (config.profileError && sub !== 'profile' && sub !== 'config' && sub !== 'help' && sub !== 'doctor')
+    fail(config.profileError);
 
   switch (sub) {
     case 'models':
-      if (positionals[1] === 'openrouter') return openRouterModelsCommand(config, positionals.slice(2).join(' '), !!values.refresh);
+      if (positionals[1] === 'openrouter')
+        return openRouterModelsCommand(config, positionals.slice(2).join(' '), !!values.refresh);
       return modelsCommand(config);
     case 'memory':
     case 'memories':
@@ -245,7 +260,9 @@ async function main() {
         dim: (x) => hex(theme.faint)(x),
         reuse: (r) => (x) => hex(r >= 0.8 ? theme.ok : r >= 0.5 ? theme.warn : theme.err)(x),
       });
-      console.log(`\n${hex(theme.cream).bold(`  Last ${days} day${days === 1 ? '' : 's'}`)}\n\n${text.replace(/^/gm, '  ')}\n`);
+      console.log(
+        `\n${hex(theme.cream).bold(`  Last ${days} day${days === 1 ? '' : 's'}`)}\n\n${text.replace(/^/gm, '  ')}\n`,
+      );
       return;
     }
     case 'profile': {
@@ -284,7 +301,9 @@ async function main() {
     case 'trust': {
       const { trustProject, projectSettingsPath } = await import('./settings');
       if (!trustProject(cwd)) fail(`No ${projectSettingsPath(cwd)} here`);
-      console.log(`Trusted ${projectSettingsPath(cwd)} — its hooks, checks and allow rules now apply (until the file changes).`);
+      console.log(
+        `Trusted ${projectSettingsPath(cwd)} — its hooks, checks and allow rules now apply (until the file changes).`,
+      );
       return;
     }
   }
@@ -301,8 +320,12 @@ async function main() {
   }
 
   const format = values['output-format'] ?? 'text';
-  if (!['text', 'json', 'stream-json'].includes(format)) fail(`Unknown --output-format ${format} (text | json | stream-json)`);
-  if ((values.worktree || values.plan) && mode !== 'code') fail(`--${values.worktree ? 'worktree' : 'plan'} is for code mode: quail code ${values.worktree ? '--worktree' : '--plan'}`);
+  if (!['text', 'json', 'stream-json'].includes(format))
+    fail(`Unknown --output-format ${format} (text | json | stream-json)`);
+  if ((values.worktree || values.plan) && mode !== 'code')
+    fail(
+      `--${values.worktree ? 'worktree' : 'plan'} is for code mode: quail code ${values.worktree ? '--worktree' : '--plan'}`,
+    );
   let worktree: Worktree | undefined;
   if (values.worktree) {
     try {
@@ -353,7 +376,8 @@ async function main() {
   // Headless: -p, or ask mode writing to a pipe.
   if (values.print !== undefined || (mode === 'ask' && !process.stdout.isTTY)) {
     if (!prompt) fail('Nothing to do: pass a prompt to -p');
-    if (session.settings.untrusted) process.stderr.write(chalk.hex(theme.warn)(`quail: ${session.settings.untrusted}\n`));
+    if (session.settings.untrusted)
+      process.stderr.write(chalk.hex(theme.warn)(`quail: ${session.settings.untrusted}\n`));
     try {
       return await headless(session, prompt, format as OutputFormat);
     } finally {
@@ -363,11 +387,15 @@ async function main() {
 
   void backfillEmbeddings(config).catch(() => {});
   void import('./tools/output').then((m) => m.sweepScratch()).catch(() => {});
-  void import('./housekeeping').then((m) => m.housekeeping({ telemetryDays: config.telemetryDays, checkpointDays: config.checkpointDays })).catch(() => {});
+  void import('./housekeeping')
+    .then((m) => m.housekeeping({ telemetryDays: config.telemetryDays, checkpointDays: config.checkpointDays }))
+    .catch(() => {});
   const interactive = mode !== 'ask' && !today;
   let warm: Promise<void> | undefined;
   if (config.warmup && interactive) {
-    warm = loadedModels(config.host).then((loaded) => (loaded.includes(session.model) ? undefined : warmup(config.host, session.model, keepAlive(config, session.model))));
+    warm = loadedModels(config.host).then((loaded) =>
+      loaded.includes(session.model) ? undefined : warmup(config.host, session.model, keepAlive(config, session.model)),
+    );
   }
   // Ink writes its kitty-keyboard query (ESC[?u) from its constructor, before its own
   // effect turns on raw mode. A fast terminal replies (ESC[?0u) while the tty is still
@@ -377,10 +405,16 @@ async function main() {
   // A light terminal gets the light palette (asked of the terminal only when it isn't configured or in COLORFGBG).
   if (interactive && process.stdin.isTTY && process.stdout.isTTY && config.ui.background !== 'dark') {
     const { fromColorFgBg, queryBackground } = await import('./ui/background');
-    const bg = config.ui.background === 'light' ? 'light' : (fromColorFgBg(process.env.COLORFGBG) ?? (await queryBackground(process.stdin, process.stdout)));
+    const bg =
+      config.ui.background === 'light'
+        ? 'light'
+        : (fromColorFgBg(process.env.COLORFGBG) ?? (await queryBackground(process.stdin, process.stdout)));
     if (bg === 'light') {
       applyLightPalette();
-      setAccent(config.theme.accent === DEFAULTS.theme.accent ? undefined : config.theme.accent, config.theme.accent2 === DEFAULTS.theme.accent2 ? undefined : config.theme.accent2);
+      setAccent(
+        config.theme.accent === DEFAULTS.theme.accent ? undefined : config.theme.accent,
+        config.theme.accent2 === DEFAULTS.theme.accent2 ? undefined : config.theme.accent2,
+      );
     }
   }
   const fullscreen = interactive && !values.inline && config.ui.fullscreen && !!process.stdout.isTTY;
@@ -397,7 +431,15 @@ async function main() {
     }
   }
   const { waitUntilExit } = render(
-    <App session={session} version={pkg.version} initialPrompt={prompt || undefined} oneShot={!interactive} showBanner={interactive} warm={warm} fullscreen={fullscreen} />,
+    <App
+      session={session}
+      version={pkg.version}
+      initialPrompt={prompt || undefined}
+      oneShot={!interactive}
+      showBanner={interactive}
+      warm={warm}
+      fullscreen={fullscreen}
+    />,
     {
       exitOnCtrlC: false,
       alternateScreen: fullscreen,
@@ -407,7 +449,11 @@ async function main() {
   await waitUntilExit();
   session.save();
   if (interactive && session.messages.length)
-    process.stdout.write(chalk.hex(theme.faint)(`\n  resume with: quail${mode === 'chat' ? '' : ` ${mode}`} -r ${session.id.slice(0, 8)}${worktree ? ` (from ${worktree.cwd})` : ''}\n`));
+    process.stdout.write(
+      chalk.hex(theme.faint)(
+        `\n  resume with: quail${mode === 'chat' ? '' : ` ${mode}`} -r ${session.id.slice(0, 8)}${worktree ? ` (from ${worktree.cwd})` : ''}\n`,
+      ),
+    );
   leaveWorktree();
   process.stdout.write('\n');
 }
@@ -425,12 +471,28 @@ function eventJson(ev: AgentEvent): Record<string, unknown> | undefined {
         type: 'assistant',
         content: ev.message.content,
         tool_calls: ev.message.tool_calls?.map((c) => ({ name: c.function.name, arguments: c.function.arguments })),
-        usage: { prompt_tokens: ev.stats.promptTokens, cached_tokens: ev.stats.metrics.cachedTokens, prefill_ms: Math.round(ev.stats.metrics.prefillMs), output_tokens: ev.stats.evalTokens, tokens_per_sec: ev.stats.tokensPerSec, seconds: ev.stats.seconds },
+        usage: {
+          prompt_tokens: ev.stats.promptTokens,
+          cached_tokens: ev.stats.metrics.cachedTokens,
+          prefill_ms: Math.round(ev.stats.metrics.prefillMs),
+          output_tokens: ev.stats.evalTokens,
+          tokens_per_sec: ev.stats.tokensPerSec,
+          seconds: ev.stats.seconds,
+        },
       };
     case 'tool_start':
       return { type: 'tool_start', id: ev.id, name: ev.name, label: ev.label };
     case 'tool_end':
-      return { type: 'tool_end', id: ev.id, name: ev.name, label: ev.label, is_error: !!ev.result.isError, summary: ev.result.summary, output: ev.result.output, ms: ev.ms };
+      return {
+        type: 'tool_end',
+        id: ev.id,
+        name: ev.name,
+        label: ev.label,
+        is_error: !!ev.result.isError,
+        summary: ev.result.summary,
+        output: ev.result.output,
+        ms: ev.ms,
+      };
     case 'tool_progress':
       return { type: 'tool_progress', id: ev.id, text: ev.text };
     case 'plan':
@@ -457,7 +519,8 @@ function eventJson(ev: AgentEvent): Record<string, unknown> | undefined {
 async function headless(session: Session, prompt: string, format: OutputFormat = 'text') {
   const ac = new AbortController();
   process.on('SIGINT', () => ac.abort());
-  const err = (s: string) => format === 'text' && process.stderr.isTTY && process.stderr.write(chalk.hex(theme.faint)(s));
+  const err = (s: string) =>
+    format === 'text' && process.stderr.isTTY && process.stderr.write(chalk.hex(theme.faint)(s));
   const emit = (o: Record<string, unknown>) => process.stdout.write(JSON.stringify(o) + '\n');
   const started = Date.now();
   let failed = false;
@@ -468,7 +531,16 @@ async function headless(session: Session, prompt: string, format: OutputFormat =
   const tools: Record<string, unknown>[] = [];
   const skipped: string[] = [];
   let error: string | undefined;
-  if (format === 'stream-json') emit({ type: 'start', session_id: session.id, model: session.model, mode: session.mode, cwd: session.cwd, plan_mode: session.planMode, auto: session.auto });
+  if (format === 'stream-json')
+    emit({
+      type: 'start',
+      session_id: session.id,
+      model: session.model,
+      mode: session.mode,
+      cwd: session.cwd,
+      plan_mode: session.planMode,
+      auto: session.auto,
+    });
   try {
     for await (const ev of session.run(prompt, {
       signal: ac.signal,
@@ -496,7 +568,13 @@ async function headless(session: Session, prompt: string, format: OutputFormat =
         outputTokens += ev.stats.evalTokens;
         lastText = '';
       } else if (ev.type === 'tool_end' && !ev.result.hidden) {
-        tools.push({ name: ev.name, label: ev.label, is_error: !!ev.result.isError, summary: ev.result.summary, ms: ev.ms });
+        tools.push({
+          name: ev.name,
+          label: ev.label,
+          is_error: !!ev.result.isError,
+          summary: ev.result.summary,
+          ms: ev.ms,
+        });
         if (ev.name === 'exit_plan') {
           final = String(ev.result.display ?? final);
           continue;
@@ -505,7 +583,10 @@ async function headless(session: Session, prompt: string, format: OutputFormat =
         if (ev.result.summary === 'declined') {
           failed = true;
           skipped.push(`${ev.name} ${ev.label}`);
-          if (format === 'text') process.stderr.write(`quail: skipped ${ev.name} ${ev.label} — headless runs only change files or run commands with --auto\n`);
+          if (format === 'text')
+            process.stderr.write(
+              `quail: skipped ${ev.name} ${ev.label} — headless runs only change files or run commands with --auto\n`,
+            );
         }
       } else if (ev.type === 'escalated') err(`▲ handing off to ${ev.to}: ${ev.reason}\n`);
       else if (ev.type === 'notice') err(`▲ ${ev.text}\n`);
@@ -515,7 +596,10 @@ async function headless(session: Session, prompt: string, format: OutputFormat =
     if (format === 'text') fail(error);
   }
   // In plan mode the plan is the result.
-  const planCall = session.messages.flatMap((m) => m.tool_calls ?? []).reverse().find((c) => c.function.name === 'exit_plan');
+  const planCall = session.messages
+    .flatMap((m) => m.tool_calls ?? [])
+    .reverse()
+    .find((c) => c.function.name === 'exit_plan');
   if (session.planMode && planCall) final = String((planCall.function.arguments as { plan?: string }).plan ?? final);
   if (format === 'text' && session.planMode && planCall) process.stdout.write(`${final}\n`);
   const result = {
@@ -559,22 +643,34 @@ function sessionsCommand(args: string[]) {
   store.repairTitles(stripContext);
   if (action === 'list' || /^\d+$/.test(action)) {
     const n = Number(/^\d+$/.test(action) ? action : (rest[0] ?? 20)) || 20;
-    const rows = rest.length && !/^\d+$/.test(rest[0]) ? store.searchSessions(rest.join(' '), n) : store.listSessions(undefined, n);
+    const rows =
+      rest.length && !/^\d+$/.test(rest[0])
+        ? store.searchSessions(rest.join(' '), n)
+        : store.listSessions(undefined, n);
     if (!rows.length) return console.log(dim('  No sessions yet.'));
     const { count } = store.sessionStats();
     for (const r of rows)
-      console.log(`  ${chalk.hex(theme.accent)(r.id.slice(0, 8))}  ${r.mode.padEnd(4)}  ${(r.title ?? 'untitled').slice(0, 60).padEnd(60)}  ${dim(`${ago(r.updated)} · ${tildify(r.cwd)}`)}`);
-    console.log(dim(`\n  ${rows.length} of ${count} · resume with quail -r <id> · quail sessions rm <id> · quail sessions prune <days>`));
+      console.log(
+        `  ${chalk.hex(theme.accent)(r.id.slice(0, 8))}  ${r.mode.padEnd(4)}  ${(r.title ?? 'untitled').slice(0, 60).padEnd(60)}  ${dim(`${ago(r.updated)} · ${tildify(r.cwd)}`)}`,
+      );
+    console.log(
+      dim(
+        `\n  ${rows.length} of ${count} · resume with quail -r <id> · quail sessions rm <id> · quail sessions prune <days>`,
+      ),
+    );
     return;
   }
   if (action === 'rm' || action === 'delete') {
     if (!rest.length) fail('Usage: quail sessions rm <id> [<id>…] (the first 8 characters are enough)');
     const n = store.deleteSessions(rest);
-    return console.log(n ? `Deleted ${n} session${n === 1 ? '' : 's'}.` : 'No session matched (ids need at least 4 characters).');
+    return console.log(
+      n ? `Deleted ${n} session${n === 1 ? '' : 's'}.` : 'No session matched (ids need at least 4 characters).',
+    );
   }
   if (action === 'prune') {
     const days = Number(rest[0]);
-    if (!Number.isFinite(days) || days < 1) fail('Usage: quail sessions prune <days> — deletes sessions not used for that many days');
+    if (!Number.isFinite(days) || days < 1)
+      fail('Usage: quail sessions prune <days> — deletes sessions not used for that many days');
     const n = store.pruneSessions(days);
     return console.log(`Deleted ${n} session${n === 1 ? '' : 's'} older than ${days} day${days === 1 ? '' : 's'}.`);
   }
@@ -585,10 +681,17 @@ function sessionsCommand(args: string[]) {
 async function evalCommand(config: Config, modelsArg?: string, suiteArg?: string, suggestOnly = false) {
   const suggest = () => {
     const history = loadEvalHistory();
-    if (!history.length) return console.log(chalk.hex(theme.faint)('\n  No eval results yet — run quail eval first.\n'));
+    if (!history.length)
+      return console.log(chalk.hex(theme.faint)('\n  No eval results yet — run quail eval first.\n'));
     const runs = new Set(history.map((r) => r.at)).size;
-    console.log(`\n${chalk.hex(theme.accent).bold('  Suggested models')} ${chalk.hex(theme.faint)(`(from ${runs} eval run${runs === 1 ? '' : 's'})`)}\n`);
-    console.log(suggestionReport(suggestModels(history, { code: config.models.code, chat: config.models.chat, ask: config.models.ask })) + '\n');
+    console.log(
+      `\n${chalk.hex(theme.accent).bold('  Suggested models')} ${chalk.hex(theme.faint)(`(from ${runs} eval run${runs === 1 ? '' : 's'})`)}\n`,
+    );
+    console.log(
+      suggestionReport(
+        suggestModels(history, { code: config.models.code, chat: config.models.chat, ask: config.models.ask }),
+      ) + '\n',
+    );
   };
   if (suggestOnly) return suggest();
   let installed;
@@ -598,7 +701,10 @@ async function evalCommand(config: Config, modelsArg?: string, suiteArg?: string
     fail((e as Error).message);
   }
   const models = modelsArg
-    ? modelsArg.split(',').map((m) => m.trim()).filter(Boolean)
+    ? modelsArg
+        .split(',')
+        .map((m) => m.trim())
+        .filter(Boolean)
     : [...new Set([config.models.ask, config.models.chat, config.models.code])];
   const missing = models.filter((m) => !installed.includes(m) && !remoteModel(m));
   if (missing.length) fail(`Not installed: ${missing.join(', ')}`);
@@ -608,7 +714,11 @@ async function evalCommand(config: Config, modelsArg?: string, suiteArg?: string
   const { join } = await import('node:path');
   process.env.QUAIL_DB = join(mkdtempSync(join(tmpdir(), 'quail-evaldb-')), 'eval.db');
   const suites = suiteArg?.split(',').map((s) => s.trim());
-  console.log(chalk.hex(theme.faint)(`\n  ${models.length} model(s) · suites: ${suites?.join(', ') ?? 'all'} · tasks run one at a time`));
+  console.log(
+    chalk.hex(theme.faint)(
+      `\n  ${models.length} model(s) · suites: ${suites?.join(', ') ?? 'all'} · tasks run one at a time`,
+    ),
+  );
   const results = await runEval(config, models, suites, (s) => console.log(s));
   console.log('\n' + summarize(results));
   console.log(chalk.hex(theme.faint)(`\n  saved ${saveResults(results)}`));
@@ -662,15 +772,24 @@ async function openRouterModelsCommand(config: Config, search: string, refresh: 
   const r = remoteModel('openrouter/x');
   const roles = new Map<string, string[]>();
   for (const [role, name] of Object.entries(config.models)) roles.set(name, [...(roles.get(name) ?? []), role]);
-  console.log(`\n  ${chalk.hex(theme.cream).bold('OpenRouter')}  ${r?.apiKey ? chalk.hex(theme.ok)('✓ connected') : chalk.hex(theme.warn)('not connected — quail setup openrouter')}  ${chalk.hex(theme.faint)(`${hits.length} of ${all.length} models${search ? ` matching “${search}”` : ''} · ${all.filter((m) => m.tools).length} can call tools (needed for code mode)`)}\n`);
+  console.log(
+    `\n  ${chalk.hex(theme.cream).bold('OpenRouter')}  ${r?.apiKey ? chalk.hex(theme.ok)('✓ connected') : chalk.hex(theme.warn)('not connected — quail setup openrouter')}  ${chalk.hex(theme.faint)(`${hits.length} of ${all.length} models${search ? ` matching “${search}”` : ''} · ${all.filter((m) => m.tools).length} can call tools (needed for code mode)`)}\n`,
+  );
   const w = Math.min(60, Math.max(20, ...hits.slice(0, 200).map((m) => m.id.length + 11)));
   for (const m of hits.slice(0, 200)) {
     const name = `openrouter/${m.id}`;
     const role = roles.get(name);
-    console.log(`  ${chalk.hex(role ? theme.accent : theme.text)(name.padEnd(w))}  ${chalk.hex(theme.faint)(modelHint(m))}${role ? '  ' + chalk.hex(theme.accent2)(role.join(', ')) : ''}`);
+    console.log(
+      `  ${chalk.hex(role ? theme.accent : theme.text)(name.padEnd(w))}  ${chalk.hex(theme.faint)(modelHint(m))}${role ? '  ' + chalk.hex(theme.accent2)(role.join(', ')) : ''}`,
+    );
   }
-  if (hits.length > 200) console.log(chalk.hex(theme.faint)(`\n  … ${hits.length - 200} more — narrow it: quail models openrouter <words>`));
-  console.log(chalk.hex(theme.faint)(`\n  Use one: /model in quail (type to filter), -m openrouter/<id>, or [models] code = "openrouter/<id>" in the config.\n`));
+  if (hits.length > 200)
+    console.log(chalk.hex(theme.faint)(`\n  … ${hits.length - 200} more — narrow it: quail models openrouter <words>`));
+  console.log(
+    chalk.hex(theme.faint)(
+      `\n  Use one: /model in quail (type to filter), -m openrouter/<id>, or [models] code = "openrouter/<id>" in the config.\n`,
+    ),
+  );
 }
 
 async function modelsCommand(config: Config) {
@@ -687,7 +806,9 @@ async function modelsCommand(config: Config) {
   for (const m of models.sort((a, b) => a.name.localeCompare(b.name))) {
     const r = roles.get(m.name);
     console.log(
-      `  ${chalk.hex(r ? theme.accent : theme.text)(m.name.padEnd(w))}  ${chalk.hex(theme.muted)(`${(m.size / 1e9).toFixed(1).padStart(5)} GB`)}  ${chalk.hex(theme.faint)(
+      `  ${chalk.hex(r ? theme.accent : theme.text)(m.name.padEnd(w))}  ${chalk.hex(theme.muted)(`${(m.size / 1e9).toFixed(1).padStart(5)} GB`)}  ${chalk.hex(
+        theme.faint,
+      )(
         [m.params, m.quant].filter(Boolean).join(' · ').padEnd(16),
       )}${r ? chalk.hex(theme.accent2)(r.join(', ')) : ''}${fitHint(m.size) ? chalk.hex(modelFit(m.size) === 'too-big' ? theme.warn : theme.faint)(`  ${fitHint(m.size)}`) : ''}`,
     );
@@ -698,7 +819,9 @@ async function modelsCommand(config: Config) {
     const used = [...roles.keys()].filter((n) => n.startsWith(`${p.name}/`) && !p.models.includes(n));
     for (const m of [...p.models, ...used]) {
       const r = roles.get(m);
-      console.log(`    ${chalk.hex(r ? theme.accent : p.ready ? theme.text : theme.faint)(m)}${r ? '  ' + chalk.hex(theme.accent2)(r.join(', ')) : ''}`);
+      console.log(
+        `    ${chalk.hex(r ? theme.accent : p.ready ? theme.text : theme.faint)(m)}${r ? '  ' + chalk.hex(theme.accent2)(r.join(', ')) : ''}`,
+      );
     }
   }
   const missing = [...roles.keys()].filter((n) => n && !remoteModel(n) && !models.some((m) => m.name === n));

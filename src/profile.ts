@@ -1,8 +1,8 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { homedir } from 'node:os';
+import { join } from 'node:path';
 
 /**
  * A profile pins everything about one model on one machine that decides whether its KV cache survives: the exact
@@ -145,7 +145,9 @@ export function ollamaServerProcess(): { env: Record<string, string>; runnerArgs
     }
     let runnerArgs: string[] | undefined;
     try {
-      const runner = execFileSync('pgrep', ['-fl', 'ollama.*(llama-server|runner)'], { encoding: 'utf8' }).trim().split('\n')[0];
+      const runner = execFileSync('pgrep', ['-fl', 'ollama.*(llama-server|runner)'], { encoding: 'utf8' })
+        .trim()
+        .split('\n')[0];
       if (runner) runnerArgs = runner.split(/\s+/).slice(1);
     } catch {}
     return pids.length ? { env, runnerArgs } : undefined;
@@ -191,27 +193,59 @@ export async function checkProfile(p: Profile, host: string, o: { deep?: boolean
 async function checkOllama(p: OllamaProfile, host: string, o: { deep?: boolean }): Promise<Check[]> {
   const checks: Check[] = [];
   const version = await ollamaVersion(host);
-  if (!version) return [{ name: 'Ollama reachable', ok: false, expected: host, fix: 'start Ollama (`ollama serve` or the app)' }];
+  if (!version)
+    return [{ name: 'Ollama reachable', ok: false, expected: host, fix: 'start Ollama (`ollama serve` or the app)' }];
   checks.push({
     name: 'Ollama version',
     ok: version === p.ollamaVersion ? true : 'warn',
     expected: p.ollamaVersion,
     actual: version,
-    fix: version === p.ollamaVersion ? undefined : 'runtime changed: re-run `quail bench run` and `quail profile pin` to re-baseline',
+    fix:
+      version === p.ollamaVersion
+        ? undefined
+        : 'runtime changed: re-run `quail bench run` and `quail profile pin` to re-baseline',
   });
 
   const tags = await getJson<{ models: { name: string; digest: string }[] }>(`${host}/api/tags`);
   const tag = tags?.models.find((m) => m.name === p.model || m.name === `${p.model}:latest`);
-  checks.push({ name: 'pinned model present', ok: !!tag, expected: p.model, actual: tag ? tag.name : 'missing', fix: tag ? undefined : `quail profile pin ${p.base} --ctx ${p.numCtx} --id ${p.id}` });
-  if (tag) checks.push({ name: 'model digest', ok: tag.digest === p.digest, expected: p.digest.slice(0, 12), actual: tag.digest.slice(0, 12), fix: tag.digest === p.digest ? undefined : `the tag was re-created; re-pin with quail profile pin ${p.base} --id ${p.id}` });
+  checks.push({
+    name: 'pinned model present',
+    ok: !!tag,
+    expected: p.model,
+    actual: tag ? tag.name : 'missing',
+    fix: tag ? undefined : `quail profile pin ${p.base} --ctx ${p.numCtx} --id ${p.id}`,
+  });
+  if (tag)
+    checks.push({
+      name: 'model digest',
+      ok: tag.digest === p.digest,
+      expected: p.digest.slice(0, 12),
+      actual: tag.digest.slice(0, 12),
+      fix:
+        tag.digest === p.digest
+          ? undefined
+          : `the tag was re-created; re-pin with quail profile pin ${p.base} --id ${p.id}`,
+    });
 
   const show = tag ? await getJson<ShowResponse>(`${host}/api/show`, { model: p.model }) : undefined;
   if (show) {
     const th = show.template ? hash12(show.template) : '';
-    checks.push({ name: 'chat template', ok: th === p.templateHash, expected: p.templateHash, actual: th || 'none', fix: th === p.templateHash ? undefined : 'the template changed: diff it (quail profile diff) and re-pin' });
+    checks.push({
+      name: 'chat template',
+      ok: th === p.templateHash,
+      expected: p.templateHash,
+      actual: th || 'none',
+      fix: th === p.templateHash ? undefined : 'the template changed: diff it (quail profile diff) and re-pin',
+    });
     const params = modelfileParameters(show.modelfile ?? '');
     const ctx = params.num_ctx?.[0];
-    checks.push({ name: 'num_ctx in Modelfile', ok: ctx === String(p.numCtx), expected: String(p.numCtx), actual: ctx ?? 'unset', fix: ctx === String(p.numCtx) ? undefined : `quail profile pin ${p.base} --ctx ${p.numCtx} --id ${p.id}` });
+    checks.push({
+      name: 'num_ctx in Modelfile',
+      ok: ctx === String(p.numCtx),
+      expected: String(p.numCtx),
+      actual: ctx ?? 'unset',
+      fix: ctx === String(p.numCtx) ? undefined : `quail profile pin ${p.base} --ctx ${p.numCtx} --id ${p.id}`,
+    });
     for (const [k, v] of Object.entries(p.draft ?? {})) {
       const actual = params[k]?.[0];
       checks.push({ name: `speculative ${k}`, ok: actual === v, expected: v, actual: actual ?? 'unset' });
@@ -224,61 +258,141 @@ async function checkOllama(p: OllamaProfile, host: string, o: { deep?: boolean }
     const have = proc?.env[k];
     checks.push(
       proc
-        ? { name: k, ok: have === want, expected: want, actual: have ?? 'unset', fix: have === want ? undefined : envFix(k, want) }
+        ? {
+            name: k,
+            ok: have === want,
+            expected: want,
+            actual: have ?? 'unset',
+            fix: have === want ? undefined : envFix(k, want),
+          }
         : { name: k, ok: 'skip', expected: want, actual: "can't read the server's environment" },
     );
   }
 
   if (o.deep || tag) {
-    if (o.deep) await getJson(`${host}/api/generate`, { model: p.model, prompt: '', stream: false, keep_alive: keepAliveValue(p.keepAlive) });
-    const ps = await getJson<{ models: { name: string; size: number; size_vram: number; context_length?: number }[] }>(`${host}/api/ps`);
+    if (o.deep)
+      await getJson(`${host}/api/generate`, {
+        model: p.model,
+        prompt: '',
+        stream: false,
+        keep_alive: keepAliveValue(p.keepAlive),
+      });
+    const ps = await getJson<{ models: { name: string; size: number; size_vram: number; context_length?: number }[] }>(
+      `${host}/api/ps`,
+    );
     // The pinned tag shares its weights with the base model, so Ollama may list the runner under either name.
-    const loaded = ps?.models.find((m) => m.name === p.model || m.name === `${p.model}:latest`) ?? ps?.models.find((m) => m.name === p.base);
+    const loaded =
+      ps?.models.find((m) => m.name === p.model || m.name === `${p.model}:latest`) ??
+      ps?.models.find((m) => m.name === p.base);
     if (loaded) {
       if (loaded.context_length !== undefined)
-        checks.push({ name: 'loaded context', ok: loaded.context_length === p.numCtx, expected: String(p.numCtx), actual: String(loaded.context_length), fix: 'another client loaded it with a different num_ctx; unload it (ollama stop) and retry' });
+        checks.push({
+          name: 'loaded context',
+          ok: loaded.context_length === p.numCtx,
+          expected: String(p.numCtx),
+          actual: String(loaded.context_length),
+          fix: 'another client loaded it with a different num_ctx; unload it (ollama stop) and retry',
+        });
       const gpu = loaded.size ? loaded.size_vram / loaded.size : 1;
-      checks.push({ name: 'on GPU', ok: gpu >= 0.999 ? true : 'warn', expected: '100%', actual: `${Math.round(gpu * 100)}%`, fix: gpu >= 0.999 ? undefined : 'part of the model runs on the CPU: lower num_ctx or use a smaller KV cache type' });
+      checks.push({
+        name: 'on GPU',
+        ok: gpu >= 0.999 ? true : 'warn',
+        expected: '100%',
+        actual: `${Math.round(gpu * 100)}%`,
+        fix:
+          gpu >= 0.999 ? undefined : 'part of the model runs on the CPU: lower num_ctx or use a smaller KV cache type',
+      });
       const args = proc?.runnerArgs;
       if (args) {
         const kv = flagValue(args, '-ctk', '--cache-type-k') ?? 'f16';
         const want = p.env.OLLAMA_KV_CACHE_TYPE;
-        if (want) checks.push({ name: 'runner KV cache type', ok: kv === want, expected: want, actual: kv, fix: kv === want ? undefined : envFix('OLLAMA_KV_CACHE_TYPE', want) });
+        if (want)
+          checks.push({
+            name: 'runner KV cache type',
+            ok: kv === want,
+            expected: want,
+            actual: kv,
+            fix: kv === want ? undefined : envFix('OLLAMA_KV_CACHE_TYPE', want),
+          });
         const np = flagValue(args, '-np', '--parallel');
-        if (p.env.OLLAMA_NUM_PARALLEL && np) checks.push({ name: 'runner slots', ok: np === p.env.OLLAMA_NUM_PARALLEL, expected: p.env.OLLAMA_NUM_PARALLEL, actual: np });
+        if (p.env.OLLAMA_NUM_PARALLEL && np)
+          checks.push({
+            name: 'runner slots',
+            ok: np === p.env.OLLAMA_NUM_PARALLEL,
+            expected: p.env.OLLAMA_NUM_PARALLEL,
+            actual: np,
+          });
       }
-    } else if (o.deep) checks.push({ name: 'model loads', ok: false, expected: p.model, fix: 'check `ollama ps` and the server log' });
+    } else if (o.deep)
+      checks.push({ name: 'model loads', ok: false, expected: p.model, fix: 'check `ollama ps` and the server log' });
   }
   return checks;
 }
 
 function envFix(k: string, v: string) {
-  return process.platform === 'darwin' ? `launchctl setenv ${k} ${v}, then restart the Ollama app` : `set ${k}=${v} for the Ollama service and restart it`;
+  return process.platform === 'darwin'
+    ? `launchctl setenv ${k} ${v}, then restart the Ollama app`
+    : `set ${k}=${v} for the Ollama service and restart it`;
 }
 
 async function checkLlamaServer(p: LlamaServerProfile): Promise<Check[]> {
   const root = p.url.replace(/\/v1\/?$/, '');
-  const props = await getJson<{ default_generation_settings?: { n_ctx?: number }; n_ctx?: number; chat_template?: string; build_info?: string }>(`${root}/props`);
-  if (!props) return [{ name: 'llama-server reachable', ok: false, expected: root, fix: `quail profile serve ${p.id}` }];
+  const props = await getJson<{
+    default_generation_settings?: { n_ctx?: number };
+    n_ctx?: number;
+    chat_template?: string;
+    build_info?: string;
+  }>(`${root}/props`);
+  if (!props)
+    return [{ name: 'llama-server reachable', ok: false, expected: root, fix: `quail profile serve ${p.id}` }];
   const checks: Check[] = [];
   const nCtx = props.default_generation_settings?.n_ctx ?? props.n_ctx;
-  checks.push({ name: 'n_ctx', ok: nCtx === p.nCtx, expected: String(p.nCtx), actual: String(nCtx), fix: nCtx === p.nCtx ? undefined : `restart with -c ${p.nCtx}` });
+  checks.push({
+    name: 'n_ctx',
+    ok: nCtx === p.nCtx,
+    expected: String(p.nCtx),
+    actual: String(nCtx),
+    fix: nCtx === p.nCtx ? undefined : `restart with -c ${p.nCtx}`,
+  });
   if (p.templateHash) {
     const th = props.chat_template ? hash12(props.chat_template) : '';
-    checks.push({ name: 'chat template', ok: th === p.templateHash, expected: p.templateHash, actual: th || 'none', fix: th === p.templateHash ? undefined : `restart with --chat-template-file ${p.templateFile ?? '<file>'}` });
+    checks.push({
+      name: 'chat template',
+      ok: th === p.templateHash,
+      expected: p.templateHash,
+      actual: th || 'none',
+      fix: th === p.templateHash ? undefined : `restart with --chat-template-file ${p.templateFile ?? '<file>'}`,
+    });
   }
-  if (p.build) checks.push({ name: 'build', ok: props.build_info === p.build ? true : 'warn', expected: p.build, actual: props.build_info, fix: props.build_info === p.build ? undefined : 'runtime changed: re-run quail bench' });
+  if (p.build)
+    checks.push({
+      name: 'build',
+      ok: props.build_info === p.build ? true : 'warn',
+      expected: p.build,
+      actual: props.build_info,
+      fix: props.build_info === p.build ? undefined : 'runtime changed: re-run quail bench',
+    });
   const help = llamaServerHelp();
   if (help) {
     const unknown = p.args.filter((a) => a.startsWith('-') && !help.includes(a.replace(/=.*$/, '')));
-    checks.push({ name: 'launch flags', ok: unknown.length === 0, expected: 'all known to this build', actual: unknown.length ? `unknown: ${unknown.join(' ')}` : 'ok', fix: unknown.length ? 'flags were renamed in this llama.cpp build; update the profile' : undefined });
+    checks.push({
+      name: 'launch flags',
+      ok: unknown.length === 0,
+      expected: 'all known to this build',
+      actual: unknown.length ? `unknown: ${unknown.join(' ')}` : 'ok',
+      fix: unknown.length ? 'flags were renamed in this llama.cpp build; update the profile' : undefined,
+    });
   }
   return checks;
 }
 
 function llamaServerHelp(): string | undefined {
   try {
-    return execFileSync('llama-server', ['--help'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 10000 });
+    return execFileSync('llama-server', ['--help'], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      timeout: 10000,
+    });
   } catch (e) {
     const out = (e as { stdout?: string }).stdout;
     return out || undefined;

@@ -1,62 +1,81 @@
-import { Box, type DOMElement, measureElement, renderToString, Static, Text, useApp, useInput, useStdout, useWindowSize } from 'ink';
-import chalk from 'chalk';
 import { execFileSync } from 'node:child_process';
 import { readdirSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import chalk from 'chalk';
+import {
+  Box,
+  type DOMElement,
+  measureElement,
+  renderToString,
+  Static,
+  Text,
+  useApp,
+  useInput,
+  useStdout,
+  useWindowSize,
+} from 'ink';
 import type { Message } from 'ollama';
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ApprovalAnswer, ApprovalRequest, Session } from '../agent/session';
-import { expandMentions, extractImages, isHarnessMessage, pasteClipboardImage, shellContext, stripContext, toMarkdown } from '../attachments';
 import { loadAgents } from '../agents';
-import { planProgress, renderPlan } from '../tools/plan';
-import { killJob, listJobs, runningJobs } from '../tools/shell';
-import { runShell, trustProject } from '../settings';
-import { complete, withDirs } from './complete';
-import { expandCommand, loadCommands, type CustomCommand } from '../commands';
-import { contextReport, perfReport } from '../perf';
+import {
+  expandMentions,
+  extractImages,
+  isHarnessMessage,
+  pasteClipboardImage,
+  shellContext,
+  stripContext,
+  toMarkdown,
+} from '../attachments';
+import { type CustomCommand, expandCommand, loadCommands } from '../commands';
+import { COMMANDS_DIR, CONFIG_PATH, ensureConfigFile, PERSONA_PATH } from '../config';
+import { saveModelChoice } from '../configedit';
+import { credentialsPath, saveKey } from '../credentials';
 import { doctorMarkdown, runDoctor } from '../doctor';
-import { notify, speak, speakable, stopSpeaking } from '../voice';
-import { fitHint } from '../memfit';
-import { mcpClients, mcpReport } from '../mcp';
-import { CONFIG_PATH, COMMANDS_DIR, ensureConfigFile, PERSONA_PATH } from '../config';
 import { listModels, makeRoomFor, modelCapabilities } from '../llm/client';
 import { isRemote, listProviders, remoteModel } from '../llm/providers';
+import { mcpClients, mcpReport } from '../mcp';
+import { fitHint } from '../memfit';
 import { saveMemory, suggestMemories } from '../memory';
 import { createSession } from '../modes';
+import { contextReport, perfReport } from '../perf';
+import { runShell, trustProject } from '../settings';
 import * as store from '../store/db';
 import { undoLast } from '../tools/edit';
-import { searchProvider } from '../tools/web';
+import { planProgress, renderPlan } from '../tools/plan';
 import type { Risk, ToolResult } from '../tools/registry';
+import { killJob, listJobs, runningJobs } from '../tools/shell';
+import { searchProvider } from '../tools/web';
+import { notify, speak, speakable, stopSpeaking } from '../voice';
 import { Approval } from './approval';
+import { complete, withDirs } from './complete';
 import {
   AssistantBlock,
   Banner,
   BusyLine,
   duration,
-  meter,
   MemoryReview,
+  meter,
   Notice,
   Select,
+  type SelectItem,
   StatsLine,
   ThinkingLive,
   ThoughtLine,
-  tildify,
+  type Tone,
   ToolLine,
+  tildify,
   UserMessage,
   useTicker,
-  type SelectItem,
-  type Tone,
 } from './components';
-import { TextInput } from './input';
 import { renderDiff } from './diffview';
-import { appendHistory, loadHistory } from './history';
-import { credentialsPath, saveKey } from '../credentials';
-import { saveModelChoice } from '../configedit';
-import { wheel, withoutMouse } from './mouse';
-import { selectRows } from './viewport';
-import { detab, renderMarkdown, splitStable } from './markdown';
-import { riskColor, SPINNER, theme, toolVerb, VERBS } from './theme';
 import { flow, pulse } from './gradient';
+import { appendHistory, loadHistory } from './history';
+import { TextInput } from './input';
+import { detab, renderMarkdown, splitStable } from './markdown';
+import { wheel, withoutMouse } from './mouse';
+import { riskColor, SPINNER, theme, toolVerb, VERBS } from './theme';
+import { selectRows } from './viewport';
 
 type Item =
   | { id: number; kind: 'banner' }
@@ -65,7 +84,17 @@ type Item =
   | { id: number; kind: 'thought'; seconds: number; text?: string }
   | { id: number; kind: 'tool'; name: string; label: string; risk: Risk; result: ToolResult; ms: number }
   | { id: number; kind: 'notice'; text: string; tone: Tone }
-  | { id: number; kind: 'stats'; model: string; tokens: number; tps: number; seconds: number; cached?: number; prefill?: number; wall?: number };
+  | {
+      id: number;
+      kind: 'stats';
+      model: string;
+      tokens: number;
+      tps: number;
+      seconds: number;
+      cached?: number;
+      prefill?: number;
+      wall?: number;
+    };
 
 type DistributiveOmit<T, K extends keyof T> = T extends unknown ? Omit<T, K> : never;
 type NewItem = DistributiveOmit<Item, 'id'>;
@@ -78,7 +107,7 @@ const BUILTIN: [string, string][] = [
   ['/connect', 'connect a hosted provider: /connect openrouter (paste your API key)'],
   ['/heavy', 'toggle the heavy model for hard problems'],
   ['/think', 'toggle thinking'],
-  ['/output', 'the last tool\'s whole output'],
+  ['/output', "the last tool's whole output"],
   ['/auto', 'toggle auto mode (approve edits & commands)'],
   ['/plan', 'toggle plan mode (read-only, then approve a plan); /plan show | clear'],
   ['/agents', 'list subagents (add your own in .quail/agents/)'],
@@ -121,7 +150,6 @@ export interface AppProps {
   fullscreen?: boolean;
 }
 
-
 let nextId = 1;
 
 function ago(ms: number): string {
@@ -135,7 +163,13 @@ function ago(ms: number): string {
 /** Paths offered for @mentions: git's file list, or a shallow walk outside a repository. */
 function mentionPaths(cwd: string): string[] {
   try {
-    const out = execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard'], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 3000, maxBuffer: 50_000_000 });
+    const out = execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard'], {
+      cwd,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+      timeout: 3000,
+      maxBuffer: 50_000_000,
+    });
     const files = out.split('\n').filter(Boolean);
     if (files.length) return withDirs(files.slice(0, 20000));
   } catch {}
@@ -160,7 +194,10 @@ function mentionPaths(cwd: string): string[] {
 
 /** Fenced code blocks in a Markdown answer, in order. */
 export function codeBlocks(md: string): { lang: string; code: string }[] {
-  return [...md.matchAll(/```([^\n`]*)\n([\s\S]*?)```/g)].map((m) => ({ lang: m[1].trim(), code: m[2].replace(/\n$/, '') }));
+  return [...md.matchAll(/```([^\n`]*)\n([\s\S]*?)```/g)].map((m) => ({
+    lang: m[1].trim(),
+    code: m[2].replace(/\n$/, ''),
+  }));
 }
 
 function copyToClipboard(text: string): boolean {
@@ -173,7 +210,15 @@ function copyToClipboard(text: string): boolean {
   }
 }
 
-export function App({ session: initialSession, version, initialPrompt, oneShot, showBanner = true, warm, fullscreen = false }: AppProps) {
+export function App({
+  session: initialSession,
+  version,
+  initialPrompt,
+  oneShot,
+  showBanner = true,
+  warm,
+  fullscreen = false,
+}: AppProps) {
   const { exit, suspendTerminal } = useApp();
   const { columns, rows } = useWindowSize();
   const width = Math.max(40, (columns || 80) - 4);
@@ -184,8 +229,16 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
   const [busy, setBusy] = useState(false);
   const [liveText, setLiveText] = useState('');
   const [liveThinking, setLiveThinking] = useState('');
-  const [phase, setPhase] = useState<'waiting' | 'thinking' | 'streaming' | 'tool' | 'compacting' | 'remembering'>('waiting');
-  const [runningTool, setRunningTool] = useState<{ name: string; label: string; risk: Risk; since: number; detail?: string } | null>(null);
+  const [phase, setPhase] = useState<'waiting' | 'thinking' | 'streaming' | 'tool' | 'compacting' | 'remembering'>(
+    'waiting',
+  );
+  const [runningTool, setRunningTool] = useState<{
+    name: string;
+    label: string;
+    risk: Risk;
+    since: number;
+    detail?: string;
+  } | null>(null);
   // Rough size of what the model has produced this turn (chars/4), and tools run: shown while busy.
   const [turnOut, setTurnOut] = useState({ tokens: 0, tools: 0 });
   // Tokens the server must read before it can answer (set when a request starts, cleared by the first output).
@@ -254,7 +307,8 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
     const max = Math.max(0, content - view);
     if (scroll > max) setScroll(max);
   });
-  const scrollBy = (d: number) => setScroll((x) => Math.max(0, Math.min(x + d, Math.max(0, dims.current.content - dims.current.view))));
+  const scrollBy = (d: number) =>
+    setScroll((x) => Math.max(0, Math.min(x + d, Math.max(0, dims.current.content - dims.current.view))));
   useEffect(() => {
     if (!fullscreen) return;
     const onWheel = (d: number) => scrollBy(d);
@@ -281,7 +335,12 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
   const exiting = useRef(false);
   const custom = useMemo<CustomCommand[]>(() => loadCommands(session.cwd), [session.cwd]);
   const commands = useMemo<[string, string][]>(
-    () => [...BUILTIN, ...custom.filter((c) => !BUILTIN.some(([b]) => b === c.name)).map((c) => [c.name, `${c.description} (${c.source})`] as [string, string])],
+    () => [
+      ...BUILTIN,
+      ...custom
+        .filter((c) => !BUILTIN.some(([b]) => b === c.name))
+        .map((c) => [c.name, `${c.description} (${c.source})`] as [string, string]),
+    ],
     [custom],
   );
 
@@ -310,14 +369,20 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
     if ((Date.now() - turnStart) / 1000 < session.config.ui.notifyAfter) return;
     const style = session.config.ui.notifyStyle;
     if (style !== 'system') stdout.write('\x07');
-    if (style !== 'bell') notify('quail needs your OK', `${tildify(session.cwd)}`, `${toolVerb[approval.req.tool.name] ?? approval.req.tool.name} ${approval.req.label}`.trim());
+    if (style !== 'bell')
+      notify(
+        'quail needs your OK',
+        `${tildify(session.cwd)}`,
+        `${toolVerb[approval.req.tool.name] ?? approval.req.tool.name} ${approval.req.label}`.trim(),
+      );
   }, [approval]);
   /** After a long turn, ring the bell (terminals badge the tab or bounce the dock). */
   const finished = (wallSeconds: number, answer: string) => {
     if (!titled || wallSeconds < session.config.ui.notifyAfter) return;
     const style = session.config.ui.notifyStyle;
     if (style !== 'system') stdout.write('\x07');
-    if (style !== 'bell') notify('quail', `Done in ${duration(wallSeconds)} · ${tildify(session.cwd)}`, speakable(answer, 200));
+    if (style !== 'bell')
+      notify('quail', `Done in ${duration(wallSeconds)} · ${tildify(session.cwd)}`, speakable(answer, 200));
   };
   // Refresh the status line now and then (background jobs finish on their own).
   useTicker(2000, !busy && !oneShot);
@@ -342,14 +407,19 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
       worktree: s.worktree?.branch,
       jobs_running: runningJobs().length,
     });
-    void runShell(s.config.statusLine, { cwd: s.cwd, input, timeoutSec: 5 }).then((r) => setStatusText(r.code === 0 ? (r.stdout.trim().split('\n')[0] ?? '') : ''));
+    void runShell(s.config.statusLine, { cwd: s.cwd, input, timeoutSec: 5 }).then((r) =>
+      setStatusText(r.code === 0 ? (r.stdout.trim().split('\n')[0] ?? '') : ''),
+    );
   }, []);
 
   const push = useCallback((...xs: NewItem[]) => {
     setItems((prev) => [...prev, ...xs.map((x) => ({ ...x, id: nextId++ }) as Item)]);
   }, []);
   const notice = useCallback((text: string, tone: Tone = 'info') => push({ kind: 'notice', text, tone }), [push]);
-  const md = useCallback((text: string) => push({ kind: 'md', first: true, rendered: renderMarkdown(text, width), source: text, width }), [push, width]);
+  const md = useCallback(
+    (text: string) => push({ kind: 'md', first: true, rendered: renderMarkdown(text, width), source: text, width }),
+    [push, width],
+  );
 
   // Replay a resumed conversation into the transcript.
   const replay = useCallback(
@@ -357,21 +427,33 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
       const out: NewItem[] = [];
       const byName = new Map(s.tools.map((t) => [t.name, t]));
       for (const m of s.messages) {
-        if (m.role === 'user' && isHarnessMessage(m.content)) out.push({ kind: 'notice', text: m.content.split('\n')[0].slice(0, 160), tone: 'info' });
+        if (m.role === 'user' && isHarnessMessage(m.content))
+          out.push({ kind: 'notice', text: m.content.split('\n')[0].slice(0, 160), tone: 'info' });
         else if (m.role === 'user') out.push({ kind: 'user', text: stripContext(m.content) });
         else if (m.role === 'assistant') {
-          if (m.content.trim()) out.push({ kind: 'md', rendered: renderMarkdown(m.content, width), first: true, source: m.content, width });
+          if (m.content.trim())
+            out.push({ kind: 'md', rendered: renderMarkdown(m.content, width), first: true, source: m.content, width });
           for (const raw of m.tool_calls ?? []) {
             // call_tool(name, arguments) stands for the tool it runs.
             const a = raw.function.arguments as { name?: unknown; arguments?: unknown };
-            const call = raw.function.name === 'call_tool' && typeof a?.name === 'string' ? { function: { name: a.name, arguments: (a.arguments ?? {}) as Record<string, unknown> } } : raw;
+            const call =
+              raw.function.name === 'call_tool' && typeof a?.name === 'string'
+                ? { function: { name: a.name, arguments: (a.arguments ?? {}) as Record<string, unknown> } }
+                : raw;
             const tool = byName.get(call.function.name);
             let label = '';
             try {
               label = tool?.label?.(call.function.arguments as never) ?? '';
             } catch {}
             const risk = (typeof tool?.risk === 'string' ? tool.risk : 'exec') as Risk;
-            out.push({ kind: 'tool', name: call.function.name, label, risk, result: { output: '', summary: 'earlier' }, ms: 0 });
+            out.push({
+              kind: 'tool',
+              name: call.function.name,
+              label,
+              risk,
+              result: { output: '', summary: 'earlier' },
+              ms: 0,
+            });
           }
         }
       }
@@ -386,18 +468,26 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
       notice(`Resumed “${session.title ?? 'session'}”`, 'ok');
     }
     if (session.settings.untrusted && !oneShot) notice(session.settings.untrusted, 'warn');
-    for (const c of mcpClients()) if (!c.alive) notice(`MCP server ${c.name} didn't start: ${c.error ?? 'unknown error'} (/mcp)`, 'warn');
+    for (const c of mcpClients())
+      if (!c.alive) notice(`MCP server ${c.name} didn't start: ${c.error ?? 'unknown error'} (/mcp)`, 'warn');
     const issues = session.config.configIssues ?? [];
     if (issues.length && !oneShot)
-      notice(`config.toml: ${issues.map((i) => `${i.path} ${i.message}`).join(' · ')} (quail doctor checks it)`, 'warn');
-    if (session.worktree) notice(`Working in worktree ${session.worktree.branch} (${tildify(session.worktree.path)})`, 'info');
+      notice(
+        `config.toml: ${issues.map((i) => `${i.path} ${i.message}`).join(' · ')} (quail doctor checks it)`,
+        'warn',
+      );
+    if (session.worktree)
+      notice(`Working in worktree ${session.worktree.branch} (${tildify(session.worktree.path)})`, 'info');
     refreshStatus();
     if (initialPrompt) void runTurn(initialPrompt);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // ── one conversation turn ─────────────────────────────────────────────────
-  async function runTurn(text: string, opts: { display?: string; images?: string[]; model?: string; think?: boolean } = {}) {
+  async function runTurn(
+    text: string,
+    opts: { display?: string; images?: string[]; model?: string; think?: boolean } = {},
+  ) {
     const s = sessionRef.current;
     if (!oneShot) push({ kind: 'user', text: opts.display ?? text });
     const ac = new AbortController();
@@ -444,7 +534,13 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
     const commitText = (all: boolean) => {
       const [stable, rest] = all ? [text$.trim(), ''] : splitStable(text$);
       if (stable) {
-        push({ kind: 'md', rendered: renderMarkdown(stable, width, { collapse: true }), first: firstBlock, source: stable, width });
+        push({
+          kind: 'md',
+          rendered: renderMarkdown(stable, width, { collapse: true }),
+          first: firstBlock,
+          source: stable,
+          width,
+        });
         firstBlock = false;
         text$ = rest;
       } else if (all) text$ = '';
@@ -501,12 +597,21 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
             rerender();
             break;
           case 'mode':
-            notice(`Plan approved — ${ev.auto ? 'auto mode on, implementing' : 'implementing (edits ask first)'}`, 'ok');
+            notice(
+              `Plan approved — ${ev.auto ? 'auto mode on, implementing' : 'implementing (edits ask first)'}`,
+              'ok',
+            );
             rerender();
             break;
           case 'tool_start': {
             const tool = s.tools.find((t) => t.name === ev.name);
-            const risk = (typeof tool?.risk === 'string' ? tool.risk : ev.name === 'web_search' || ev.name === 'fetch_url' ? 'network' : 'exec') as Risk;
+            const risk = (
+              typeof tool?.risk === 'string'
+                ? tool.risk
+                : ev.name === 'web_search' || ev.name === 'fetch_url'
+                  ? 'network'
+                  : 'exec'
+            ) as Risk;
             setRunningTool({ name: ev.name, label: ev.label, risk, since: Date.now() });
             setPhase('tool');
             break;
@@ -518,13 +623,22 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
             if (ev.result.hidden) break;
             const tool = s.tools.find((t) => t.name === ev.name);
             const risk = (
-              typeof tool?.risk === 'string' ? tool.risk : ev.name === 'run_command' ? 'exec' : ev.name === 'web_search' || ev.name === 'fetch_url' ? 'network' : 'safe'
+              typeof tool?.risk === 'string'
+                ? tool.risk
+                : ev.name === 'run_command'
+                  ? 'exec'
+                  : ev.name === 'web_search' || ev.name === 'fetch_url'
+                    ? 'network'
+                    : 'safe'
             ) as Risk;
             push({ kind: 'tool', name: ev.name, label: ev.label, risk, result: ev.result, ms: ev.ms });
             break;
           }
           case 'escalated':
-            notice(`The small model ${ev.reason} — handing this turn to ${ev.to}. Loading it can take a moment.`, 'warn');
+            notice(
+              `The small model ${ev.reason} — handing this turn to ${ev.to}. Loading it can take a moment.`,
+              'warn',
+            );
             setVerb('Calling in the big bird');
             rerender();
             break;
@@ -532,7 +646,10 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
             setPhase('compacting');
             break;
           case 'compacted':
-            notice(`Context was ${Math.round(ev.before * 100)}% full — compacted to ${Math.round(s.contextUsage * 100)}%; the task, decisions and files are pinned`, 'info');
+            notice(
+              `Context was ${Math.round(ev.before * 100)}% full — compacted to ${Math.round(s.contextUsage * 100)}%; the task, decisions and files are pinned`,
+              'info',
+            );
             break;
           case 'notice':
             if (ev.discard) {
@@ -547,9 +664,20 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
             break;
         }
       }
-      if (s.config.voice.speak && spoken) speak(speakable(spoken), { voice: s.config.voice.name, rate: s.config.voice.rate });
+      if (s.config.voice.speak && spoken)
+        speak(speakable(spoken), { voice: s.config.voice.name, rate: s.config.voice.rate });
       const wall = (Date.now() - turnStarted) / 1000;
-      if (tokens) push({ kind: 'stats', model, tokens, tps, seconds: modelSeconds, cached: promptTok ? cachedTok / promptTok : undefined, prefill: prefillMs / 1000, wall });
+      if (tokens)
+        push({
+          kind: 'stats',
+          model,
+          tokens,
+          tps,
+          seconds: modelSeconds,
+          cached: promptTok ? cachedTok / promptTok : undefined,
+          prefill: prefillMs / 1000,
+          wall,
+        });
       finished(wall, spoken);
     } catch (e) {
       commitThought();
@@ -614,7 +742,21 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
     }
 
     // These change the conversation or files under the agent's feet: only between turns.
-    if (busy && ['/retry', '/rewind', '/undo', '/clear', '/resume', '/sessions', '/compact', '/model', '/heavy', '/export'].includes(cmd)) {
+    if (
+      busy &&
+      [
+        '/retry',
+        '/rewind',
+        '/undo',
+        '/clear',
+        '/resume',
+        '/sessions',
+        '/compact',
+        '/model',
+        '/heavy',
+        '/export',
+      ].includes(cmd)
+    ) {
       notice(`${cmd} has to wait until quail is done — press esc to interrupt first`, 'warn');
       return;
     }
@@ -655,7 +797,12 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
         if (process.platform !== 'darwin') return notice('/say uses macOS `say`, which is not available here', 'warn');
         s.config.voice.speak = !s.config.voice.speak;
         if (!s.config.voice.speak) stopSpeaking();
-        notice(s.config.voice.speak ? `Reading answers aloud${s.config.voice.name ? ` (${s.config.voice.name})` : ''} — /say stop silences one, /say turns it off` : 'Stopped reading answers aloud', 'ok');
+        notice(
+          s.config.voice.speak
+            ? `Reading answers aloud${s.config.voice.name ? ` (${s.config.voice.name})` : ''} — /say stop silences one, /say turns it off`
+            : 'Stopped reading answers aloud',
+          'ok',
+        );
         break;
       }
       case '/output':
@@ -687,7 +834,10 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
           [
             '**Subagents** — the model hands them jobs with the `task` tool; each works in its own context.',
             '',
-            ...agents.map((a) => `- \`${a.name}\` _(${a.source}${a.model ? ` · ${a.model}` : ''})_ — ${a.description}  \n  tools: ${a.tools.join(', ')}`),
+            ...agents.map(
+              (a) =>
+                `- \`${a.name}\` _(${a.source}${a.model ? ` · ${a.model}` : ''})_ — ${a.description}  \n  tools: ${a.tools.join(', ')}`,
+            ),
             '',
             `_Add your own: Markdown files in \`~/.config/quail/agents/\` or \`.quail/agents/\` with \`description\`, \`tools\`, \`model\` frontmatter._`,
           ].join('\n'),
@@ -704,7 +854,9 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
         if (sub && /^#?\d+$/.test(sub)) {
           const j = all.find((x) => x.id === Number(sub.replace('#', '')));
           if (!j) return notice(`No job ${sub}`, 'error');
-          md(`**#${j.id}** \`${j.command}\` — ${j.exitCode === undefined ? 'running' : `exited ${j.exitCode}`}\n\n\`\`\`\n${j.out.trim().split('\n').slice(-40).join('\n') || '(no output)'}\n\`\`\``);
+          md(
+            `**#${j.id}** \`${j.command}\` — ${j.exitCode === undefined ? 'running' : `exited ${j.exitCode}`}\n\n\`\`\`\n${j.out.trim().split('\n').slice(-40).join('\n') || '(no output)'}\n\`\`\``,
+          );
           break;
         }
         md(
@@ -717,7 +869,10 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
       case '/trust': {
         if (!trustProject(s.cwd)) return notice('This project has no .quail/settings.toml', 'info');
         s.reloadSettings();
-        notice('Trusted .quail/settings.toml — its hooks, checks and allow rules are on (until the file changes)', 'ok');
+        notice(
+          'Trusted .quail/settings.toml — its hooks, checks and allow rules are on (until the file changes)',
+          'ok',
+        );
         break;
       }
       case '/permissions':
@@ -736,7 +891,9 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
             `- before finishing: ${st.checks.verify ? `\`${st.checks.verify}\` (up to ${st.checks.maxRounds} fix rounds)` : '_off_'}`,
             '',
             '**Hooks**',
-            ...(st.hooks.length ? st.hooks.map((h) => `- ${h.event}${h.match ? ` (${h.match})` : ''}: \`${h.command}\``) : ['- _none_']),
+            ...(st.hooks.length
+              ? st.hooks.map((h) => `- ${h.event}${h.match ? ` (${h.match})` : ''}: \`${h.command}\``)
+              : ['- _none_']),
             '',
             `_Edit \`${tildify(CONFIG_PATH)}\` or \`.quail/settings.toml\`${st.untrusted ? ` — ${st.untrusted}` : ''}. “Always allow in this project” answers are saved for you too._`,
           ].join('\n'),
@@ -745,7 +902,10 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
       }
       case '/web': {
         const order = ['off', 'auto', 'always'] as const;
-        s.grounding = (arg as (typeof order)[number]) && order.includes(arg as never) ? (arg as (typeof order)[number]) : order[(order.indexOf(s.grounding) + 1) % 3];
+        s.grounding =
+          (arg as (typeof order)[number]) && order.includes(arg as never)
+            ? (arg as (typeof order)[number])
+            : order[(order.indexOf(s.grounding) + 1) % 3];
         const provider = searchProvider(s.config);
         notice(
           `Web grounding: ${s.grounding}${s.grounding === 'auto' ? ' (the model searches when it needs to)' : s.grounding === 'always' ? ' (searches before every answer)' : ' (no web search)'}` +
@@ -760,7 +920,10 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
         const target = s.model === heavy ? s.config.models[s.mode] : heavy;
         if (target === heavy) await makeRoomFor(s.config.host, heavy); // the big model needs the GPU to itself
         s.model = target;
-        notice(`Model → ${target}${target === heavy ? ' (heavy — first reply loads it, may take a moment)' : ''}`, 'ok');
+        notice(
+          `Model → ${target}${target === heavy ? ' (heavy — first reply loads it, may take a moment)' : ''}`,
+          'ok',
+        );
         break;
       }
       case '/model':
@@ -769,7 +932,10 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
           try {
             saveModelChoice(CONFIG_PATH, s.mode, s.model);
             s.config.models[s.mode] = s.model;
-            notice(`Saved: ${s.mode} mode now starts with ${s.model} (${tildify(CONFIG_PATH)}, [models] ${s.mode})`, 'ok');
+            notice(
+              `Saved: ${s.mode} mode now starts with ${s.model} (${tildify(CONFIG_PATH)}, [models] ${s.mode})`,
+              'ok',
+            );
           } catch (e) {
             notice(`Couldn't save to ${tildify(CONFIG_PATH)}: ${(e as Error).message}`, 'error');
           }
@@ -778,7 +944,11 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
         if (arg) {
           s.model = arg;
           const r = remoteModel(arg);
-          if (r && !r.apiKey) notice(`Model → ${arg}, but ${r.provider} isn't connected yet — /connect ${r.provider} to add your key`, 'warn');
+          if (r && !r.apiKey)
+            notice(
+              `Model → ${arg}, but ${r.provider} isn't connected yet — /connect ${r.provider} to add your key`,
+              'warn',
+            );
           else notice(`Model → ${arg}`, 'ok');
         } else {
           try {
@@ -786,8 +956,14 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
             // With a hosted provider set up, a stopped Ollama shouldn't block the picker.
             const all = await listModels(s.config.host).catch((e) => (providers.length ? [] : Promise.reject(e)));
             const caps = await Promise.all(all.map((m) => modelCapabilities(s.config.host, m.name)));
-            const models = all.map((m, i) => ({ ...m, caps: caps[i] })).filter((m) => !m.caps.length || m.caps.includes('completion'));
-            const remote = providers.flatMap((p) => [...p.models, ...(s.model.startsWith(`${p.name}/`) && !p.models.includes(s.model) ? [s.model] : [])].map((name) => ({ name, provider: p.name, hint: 'hosted' })));
+            const models = all
+              .map((m, i) => ({ ...m, caps: caps[i] }))
+              .filter((m) => !m.caps.length || m.caps.includes('completion'));
+            const remote = providers.flatMap((p) =>
+              [...p.models, ...(s.model.startsWith(`${p.name}/`) && !p.models.includes(s.model) ? [s.model] : [])].map(
+                (name) => ({ name, provider: p.name, hint: 'hosted' }),
+              ),
+            );
             // OpenRouter: its whole catalog (models that can call tools), once connected; otherwise a way to connect.
             const orReady = providers.some((p) => p.name === 'openrouter');
             let orItems: { label: string; value: string; hint: string }[] = [];
@@ -795,7 +971,11 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
               try {
                 const { openRouterModels, modelHint, sortForPicker } = await import('../llm/openrouter');
                 const catalog = sortForPicker(await openRouterModels());
-                orItems = catalog.map((m) => ({ label: `openrouter/${m.id}`, value: `openrouter/${m.id}`, hint: `${modelHint(m)}${`openrouter/${m.id}` === s.model ? ' · (current)' : ''}` }));
+                orItems = catalog.map((m) => ({
+                  label: `openrouter/${m.id}`,
+                  value: `openrouter/${m.id}`,
+                  hint: `${modelHint(m)}${`openrouter/${m.id}` === s.model ? ' · (current)' : ''}`,
+                }));
                 // Configured OpenRouter models that are in the catalog are listed from it, with its details.
                 const listed = new Set(orItems.map((i) => i.value));
                 for (let i = remote.length - 1; i >= 0; i--) if (listed.has(remote[i].name)) remote.splice(i, 1);
@@ -805,25 +985,43 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
             }
             const connectItems = listProviders()
               .filter((p) => !p.ready && p.name === 'openrouter')
-              .map((p) => ({ label: `Connect ${p.name}…`, value: `__connect:${p.name}`, hint: 'hundreds of hosted models — paste an API key' }));
+              .map((p) => ({
+                label: `Connect ${p.name}…`,
+                value: `__connect:${p.name}`,
+                hint: 'hundreds of hosted models — paste an API key',
+              }));
             setPicker({
               title: 'Choose a model',
               items: [
                 ...models.map((m) => ({
                   label: m.name,
                   value: m.name,
-                  hint: [m.params, `${(m.size / 1e9).toFixed(1)} GB`, fitHint(m.size), m.caps.includes('vision') ? 'vision' : '', m.caps.includes('tools') ? '' : 'no tools', m.name === s.model ? '(current)' : '']
+                  hint: [
+                    m.params,
+                    `${(m.size / 1e9).toFixed(1)} GB`,
+                    fitHint(m.size),
+                    m.caps.includes('vision') ? 'vision' : '',
+                    m.caps.includes('tools') ? '' : 'no tools',
+                    m.name === s.model ? '(current)' : '',
+                  ]
                     .filter(Boolean)
                     .join(' · '),
                 })),
-                ...remote.map((m) => ({ label: m.name, value: m.name, hint: [m.hint, m.name === s.model ? '(current)' : ''].filter(Boolean).join(' · ') })),
+                ...remote.map((m) => ({
+                  label: m.name,
+                  value: m.name,
+                  hint: [m.hint, m.name === s.model ? '(current)' : ''].filter(Boolean).join(' · '),
+                })),
                 ...orItems,
                 ...connectItems,
               ],
               onSelect: (v) => {
                 if (v.startsWith('__connect:')) return setConnect({ provider: v.slice('__connect:'.length) });
                 s.model = v;
-                notice(`Model → ${v}${isRemote(v) ? ' (hosted: your messages go to the provider)' : ''} · /model save keeps it for ${s.mode} mode`, 'ok');
+                notice(
+                  `Model → ${v}${isRemote(v) ? ' (hosted: your messages go to the provider)' : ''} · /model save keeps it for ${s.mode} mode`,
+                  'ok',
+                );
               },
             });
           } catch (e) {
@@ -833,7 +1031,13 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
         break;
       case '/connect': {
         const provider = arg || 'openrouter';
-        if (!listProviders().some((p) => p.name === provider)) return notice(`No provider "${provider}" — known: ${listProviders().map((p) => p.name).join(', ')}`, 'warn');
+        if (!listProviders().some((p) => p.name === provider))
+          return notice(
+            `No provider "${provider}" — known: ${listProviders()
+              .map((p) => p.name)
+              .join(', ')}`,
+            'warn',
+          );
         if (busy) return notice('/connect has to wait until quail is done', 'warn');
         setConnect({ provider });
         break;
@@ -857,7 +1061,14 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
       case '/context':
         md(
           contextReport(
-            { system: s.frozenPrefix.system, tools: s.frozenPrefix.tools, messages: s.messages, model: s.model, budget: s.contextBudget, lastPromptTokens: s.lastPromptTokens },
+            {
+              system: s.frozenPrefix.system,
+              tools: s.frozenPrefix.tools,
+              messages: s.messages,
+              model: s.model,
+              budget: s.contextBudget,
+              lastPromptTokens: s.lastPromptTokens,
+            },
             stripContext,
           ),
         );
@@ -889,8 +1100,17 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
             patch = await cps.diffSince(cp);
             what = which === 'turn' ? `since the start of “${cp.label}”` : 'this session';
           } else {
-            const r = await runShell('git diff --no-color --no-ext-diff --find-renames HEAD', { cwd: s.cwd, timeoutSec: 20 });
-            if (r.code !== 0) return notice(which === 'git' ? 'Not a git repository (or no commits yet)' : 'Nothing to compare against: no checkpoints yet and this is not a git repository', 'info');
+            const r = await runShell('git diff --no-color --no-ext-diff --find-renames HEAD', {
+              cwd: s.cwd,
+              timeoutSec: 20,
+            });
+            if (r.code !== 0)
+              return notice(
+                which === 'git'
+                  ? 'Not a git repository (or no commits yet)'
+                  : 'Nothing to compare against: no checkpoints yet and this is not a git repository',
+                'info',
+              );
             patch = r.stdout;
             what = 'in the working tree (vs. HEAD; new untracked files are not shown)';
           }
@@ -904,7 +1124,9 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
       }
       case '/retry': {
         // The last message you typed (not a !shell run), and the turn it started.
-        const at = s.messages.findLastIndex((m) => m.role === 'user' && !m.content.startsWith('<user_shell') && !isHarnessMessage(m.content));
+        const at = s.messages.findLastIndex(
+          (m) => m.role === 'user' && !m.content.startsWith('<user_shell') && !isHarnessMessage(m.content),
+        );
         if (at < 0) return notice('Nothing to retry yet', 'info');
         const last = s.messages[at];
         const text = stripContext(last.content);
@@ -925,7 +1147,10 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
         setItems([{ id: nextId++, kind: 'banner' }]);
         setTimeout(() => {
           replay(s);
-          notice(`Retrying${changed.length ? ` — restored ${changed.length} file${changed.length === 1 ? '' : 's'} first` : ''}`, 'info');
+          notice(
+            `Retrying${changed.length ? ` — restored ${changed.length} file${changed.length === 1 ? '' : 's'} first` : ''}`,
+            'info',
+          );
           // Through the normal path, so @file mentions are attached again; pasted images ride along as they were.
           if (images?.length) void runTurn(text, { images });
           else void submitMessage(text);
@@ -934,7 +1159,11 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
       }
       case '/rewind': {
         const cps = s.checkpoints;
-        if (!cps) return notice(s.mode === 'code' ? 'Checkpoints are off (config: checkpoints = true)' : 'Rewind is for code mode', 'info');
+        if (!cps)
+          return notice(
+            s.mode === 'code' ? 'Checkpoints are off (config: checkpoints = true)' : 'Rewind is for code mode',
+            'info',
+          );
         if (!cps.list.length) return notice('No checkpoints yet — one is taken at the start of every turn', 'info');
         setPicker({
           title: 'Rewind to before…',
@@ -954,7 +1183,13 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
                   `Rewound to before “${cp.label}” — ${changed.length ? `restored ${changed.length} file${changed.length === 1 ? '' : 's'}` : 'no file changes'}, conversation trimmed`,
                   'ok',
                 );
-                if (changed.length) md(changed.slice(0, 15).map((c) => `- \`${c.replace(/\t/, '` `')}\``).join('\n'));
+                if (changed.length)
+                  md(
+                    changed
+                      .slice(0, 15)
+                      .map((c) => `- \`${c.replace(/\t/, '` `')}\``)
+                      .join('\n'),
+                  );
               }, 0);
             } catch (e) {
               notice(`Rewind failed: ${(e as Error).message}`, 'error');
@@ -966,13 +1201,23 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
       case '/resume':
       case '/sessions': {
         store.repairTitles(stripContext);
-        const sessions = (cmd === '/sessions' && arg ? store.searchSessions(arg, 20) : store.listSessions(s.mode, 20)).filter((x) => x.id !== s.id);
+        const sessions = (
+          cmd === '/sessions' && arg ? store.searchSessions(arg, 20) : store.listSessions(s.mode, 20)
+        ).filter((x) => x.id !== s.id);
         if (!sessions.length) return notice(arg ? `No sessions mention “${arg}”` : 'No earlier sessions', 'info');
         const load = (id: string) => {
           const row = store.loadSession(id);
           if (!row) return notice('Session not found', 'error');
           const mode = row.mode === 'code' || row.mode === 'ask' ? row.mode : 'chat';
-          const next = createSession({ config: s.config, mode, cwd: s.cwd, model: row.model, id: row.id, messages: row.messages, title: row.title });
+          const next = createSession({
+            config: s.config,
+            mode,
+            cwd: s.cwd,
+            model: row.model,
+            id: row.id,
+            messages: row.messages,
+            title: row.title,
+          });
           next.auto = s.auto;
           sessionRef.current = next;
           console.clear();
@@ -986,7 +1231,11 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
         else
           setPicker({
             title: arg ? `Sessions mentioning “${arg}”` : 'Resume a session',
-            items: sessions.map((x) => ({ label: x.title ?? '(untitled)', value: x.id, hint: `${x.mode} · ${ago(x.updated)} · ${tildify(x.cwd)}` })),
+            items: sessions.map((x) => ({
+              label: x.title ?? '(untitled)',
+              value: x.id,
+              hint: `${x.mode} · ${ago(x.updated)} · ${tildify(x.cwd)}`,
+            })),
             onSelect: load,
           });
         break;
@@ -999,17 +1248,33 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
         const blocks = codeBlocks(last.content);
         if (arg === 'list') {
           if (!blocks.length) return notice('The last answer has no code blocks', 'info');
-          md(['**Code blocks in the last answer** — `/copy <n>` copies one', '', ...blocks.map((b, i) => `${i + 1}. \`${b.lang || 'text'}\` · ${b.code.split('\n').length} line${b.code.split('\n').length === 1 ? '' : 's'} — \`${b.code.split('\n')[0].slice(0, 60).replace(/`/g, "'")}\``)].join('\n'));
+          md(
+            [
+              '**Code blocks in the last answer** — `/copy <n>` copies one',
+              '',
+              ...blocks.map(
+                (b, i) =>
+                  `${i + 1}. \`${b.lang || 'text'}\` · ${b.code.split('\n').length} line${b.code.split('\n').length === 1 ? '' : 's'} — \`${b.code.split('\n')[0].slice(0, 60).replace(/`/g, "'")}\``,
+              ),
+            ].join('\n'),
+          );
           break;
         }
         if (arg === 'code' || /^\d+$/.test(arg)) {
           if (!blocks.length) return notice('The last answer has no code block', 'info');
           const n = arg === 'code' ? blocks.length : Number(arg);
-          if (n < 1 || n > blocks.length) return notice(`The last answer has ${blocks.length} code block${blocks.length === 1 ? '' : 's'} — /copy list shows them`, 'info');
+          if (n < 1 || n > blocks.length)
+            return notice(
+              `The last answer has ${blocks.length} code block${blocks.length === 1 ? '' : 's'} — /copy list shows them`,
+              'info',
+            );
           text = blocks[n - 1].code;
           what = `code block ${n} of ${blocks.length}`;
         }
-        notice(copyToClipboard(text) ? `Copied ${what} (${text.length.toLocaleString()} chars)` : 'Clipboard unavailable', 'ok');
+        notice(
+          copyToClipboard(text) ? `Copied ${what} (${text.length.toLocaleString()} chars)` : 'Clipboard unavailable',
+          'ok',
+        );
         break;
       }
       case '/export': {
@@ -1039,7 +1304,11 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
       }
       case '/todos': {
         const todos = store.listTodos();
-        md(todos.length ? `**Todos**\n\n${todos.map((t) => `- [ ] ${t.text}${t.due ? ` _(due ${t.due})_` : ''} \`#${t.id}\``).join('\n')}` : '_No open todos._');
+        md(
+          todos.length
+            ? `**Todos**\n\n${todos.map((t) => `- [ ] ${t.text}${t.due ? ` _(due ${t.due})_` : ''} \`#${t.id}\``).join('\n')}`
+            : '_No open todos._',
+        );
         break;
       }
       case '/config':
@@ -1114,7 +1383,12 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
       tail = (tail + chunk).slice(-2000);
       if (Date.now() - shown < 200) return;
       // eslint-disable-next-line no-control-regex
-      const line = tail.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '').split(/[\r\n]+/).map((l) => l.trim()).filter(Boolean).at(-1);
+      const line = tail
+        .replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '')
+        .split(/[\r\n]+/)
+        .map((l) => l.trim())
+        .filter(Boolean)
+        .at(-1);
       if (!line) return;
       shown = Date.now();
       setRunningTool((t) => (t ? { ...t, detail: line.slice(0, 200) } : t));
@@ -1129,7 +1403,12 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
         label: cmd,
         risk: 'exec',
         ms: Date.now() - started,
-        result: { output: out, isError: r.code !== 0, summary: `${r.timedOut ? 'timed out' : `exit ${r.code}`} · ${lines} lines · added to context`, display: out ? out.split('\n').slice(-12).join('\n') : undefined },
+        result: {
+          output: out,
+          isError: r.code !== 0,
+          summary: `${r.timedOut ? 'timed out' : `exit ${r.code}`} · ${lines} lines · added to context`,
+          display: out ? out.split('\n').slice(-12).join('\n') : undefined,
+        },
       });
       s.messages.push({ role: 'user', content: shellContext(cmd, out, r.code) });
       s.messages.push({ role: 'assistant', content: `(Noted the output of \`${cmd}\`.)` });
@@ -1208,12 +1487,23 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
     const last = [...items].reverse().find((it): it is Extract<Item, { kind: 'tool' }> => it.kind === 'tool');
     if (!last) return notice('No tool output yet', 'info');
     const out = last.result.output.replace(/\s+$/, '');
-    if (!out) return notice(last.result.summary === 'earlier' ? 'Output from before this session was resumed is not kept' : 'That tool printed nothing', 'info');
+    if (!out)
+      return notice(
+        last.result.summary === 'earlier'
+          ? 'Output from before this session was resumed is not kept'
+          : 'That tool printed nothing',
+        'info',
+      );
     const lines = out.split('\n');
     const max = 400;
     const body = lines.slice(0, max).map((l) => chalk.hex(theme.muted)(detab(l)));
     if (lines.length > max) body.push(chalk.hex(theme.faint)(`… ${lines.length - max} more lines`));
-    const head = chalk.hex(theme.accent).bold(`▍ ${toolVerb[last.name] ?? last.name}${last.label ? ` ${last.label.split('\n')[0].slice(0, 80)}` : ''}`) + chalk.hex(theme.faint)(` · ${lines.length} line${lines.length === 1 ? '' : 's'}`);
+    const head =
+      chalk
+        .hex(theme.accent)
+        .bold(
+          `▍ ${toolVerb[last.name] ?? last.name}${last.label ? ` ${last.label.split('\n')[0].slice(0, 80)}` : ''}`,
+        ) + chalk.hex(theme.faint)(` · ${lines.length} line${lines.length === 1 ? '' : 's'}`);
     push({ kind: 'md', first: true, rendered: [head, ...body].join('\n') });
   }
 
@@ -1239,7 +1529,8 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
       }
       if (fullscreen && !picker && !approval) {
         const page = Math.max(1, dims.current.view - 2);
-        if ((key.pageUp && key.shift) || (key.home && key.ctrl)) return setScroll(Math.max(0, dims.current.content - dims.current.view));
+        if ((key.pageUp && key.shift) || (key.home && key.ctrl))
+          return setScroll(Math.max(0, dims.current.content - dims.current.view));
         if ((key.pageDown && key.shift) || (key.end && key.ctrl)) return setScroll(0);
         if (key.pageUp) return scrollBy(page);
         if (key.pageDown) return scrollBy(-page);
@@ -1275,7 +1566,9 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
   const clock = (s: number) => (s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, '0')}s`);
   const busyDetail = [
     clock(elapsed),
-    turnOut.tokens ? `↓ ${turnOut.tokens >= 1000 ? `${(turnOut.tokens / 1000).toFixed(1)}k` : turnOut.tokens} tokens` : '',
+    turnOut.tokens
+      ? `↓ ${turnOut.tokens >= 1000 ? `${(turnOut.tokens / 1000).toFixed(1)}k` : turnOut.tokens} tokens`
+      : '',
     turnOut.tools ? `${turnOut.tools} tool${turnOut.tools === 1 ? '' : 's'}` : '',
     phase === 'remembering' ? 'ctrl+c to skip' : 'esc to interrupt',
   ]
@@ -1289,7 +1582,10 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
       .map((l) => (l.length > width - 4 ? l.slice(0, width - 5) + '…' : l))
       .join('\n');
   }, [liveThinking, width]);
-  const liveRendered = useMemo(() => (liveText ? renderMarkdown(liveText, width, { collapse: !expanded, tail: true }) : ''), [liveText, width, expanded]);
+  const liveRendered = useMemo(
+    () => (liveText ? renderMarkdown(liveText, width, { collapse: !expanded, tail: true }) : ''),
+    [liveText, width, expanded],
+  );
   const completer = (value: string, cursor: number) => {
     if (value.includes('@') && !pathsRef.current) pathsRef.current = mentionPaths(session.cwd);
     return complete(value, cursor, commands, pathsRef.current ?? []);
@@ -1303,13 +1599,13 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
         ? 'Working'
         : phase === 'streaming'
           ? 'Writing'
-        : phase === 'compacting'
-          ? 'Summarizing earlier conversation'
-          : phase === 'remembering'
-            ? 'Looking for things worth remembering'
-            : phase === 'waiting' && reading >= 1500
-              ? `Reading ${reading >= 10_000 ? Math.round(reading / 1000) : (reading / 1000).toFixed(1)}k tokens of prompt`
-              : verb;
+          : phase === 'compacting'
+            ? 'Summarizing earlier conversation'
+            : phase === 'remembering'
+              ? 'Looking for things worth remembering'
+              : phase === 'waiting' && reading >= 1500
+                ? `Reading ${reading >= 10_000 ? Math.round(reading / 1000) : (reading / 1000).toFixed(1)}k tokens of prompt`
+                : verb;
 
   // Fullscreen redraws the transcript every frame, so answers can re-wrap to the current width
   // (scrollback can't: what inline mode printed stays wrapped at the old width).
@@ -1336,7 +1632,11 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
             cwd={session.cwd}
             version={version}
             width={columns || 80}
-            tip={session.mode === 'code' ? 'shift+tab modes · @ files · ! shell · /help' : '/help for commands · esc to interrupt'}
+            tip={
+              session.mode === 'code'
+                ? 'shift+tab modes · @ files · ! shell · /help'
+                : '/help for commands · esc to interrupt'
+            }
           />
         );
       case 'user':
@@ -1346,11 +1646,32 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
       case 'thought':
         return <ThoughtLine key={it.id} seconds={it.seconds} text={it.text} expanded={expanded} />;
       case 'tool':
-        return <ToolLine key={it.id} name={it.name} label={it.label} risk={it.risk} result={it.result} ms={it.ms} expanded={expanded} />;
+        return (
+          <ToolLine
+            key={it.id}
+            name={it.name}
+            label={it.label}
+            risk={it.risk}
+            result={it.result}
+            ms={it.ms}
+            expanded={expanded}
+          />
+        );
       case 'notice':
         return <Notice key={it.id} text={it.text} tone={it.tone} />;
       case 'stats':
-        return <StatsLine key={it.id} model={it.model} tokens={it.tokens} tps={it.tps} seconds={it.seconds} cached={it.cached} prefill={it.prefill} wall={it.wall} />;
+        return (
+          <StatsLine
+            key={it.id}
+            model={it.model}
+            tokens={it.tokens}
+            tps={it.tps}
+            seconds={it.seconds}
+            cached={it.cached}
+            prefill={it.prefill}
+            wall={it.wall}
+          />
+        );
     }
   };
   // Fullscreen: each finished item as rows of text, cached by item and width. renderToString can't run while Ink
@@ -1365,7 +1686,8 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
     if (!missing.length) return;
     const t = setImmediate(() => {
       if (rowCache.current.size > 5000) rowCache.current.clear();
-      for (const it of missing) rowCache.current.set(rowKey(it), renderToString(renderItem(it), { columns: columns || 80 }).split('\n'));
+      for (const it of missing)
+        rowCache.current.set(rowKey(it), renderToString(renderItem(it), { columns: columns || 80 }).split('\n'));
       setRowsReady((v) => v + 1);
     });
     return () => clearImmediate(t);
@@ -1374,9 +1696,20 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
   const live = (
     <>
       {liveThinking && phase === 'thinking' ? <ThinkingLive frame={frame} tail={thinkingTail} /> : null}
-      {liveRendered ? <AssistantBlock rendered={liveRendered} first={!items.length || items[items.length - 1].kind !== 'md'} /> : null}
-      {runningTool ? <ToolLine name={runningTool.name} label={runningTool.label} risk={runningTool.risk} running frame={frame} since={runningTool.since} detail={runningTool.detail} /> : null}
-
+      {liveRendered ? (
+        <AssistantBlock rendered={liveRendered} first={!items.length || items[items.length - 1].kind !== 'md'} />
+      ) : null}
+      {runningTool ? (
+        <ToolLine
+          name={runningTool.name}
+          label={runningTool.label}
+          risk={runningTool.risk}
+          running
+          frame={frame}
+          since={runningTool.since}
+          detail={runningTool.detail}
+        />
+      ) : null}
     </>
   );
 
@@ -1388,19 +1721,42 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
     if (!v.ok) return setConnect({ provider, error: `${v.detail} — try again, or esc to cancel` });
     saveKey(provider, key.trim());
     setConnect(null);
-    notice(`Connected ${provider}: ${v.detail}. Saved privately (${tildify(credentialsPath())}). Pick a model with /model.`, 'ok');
+    notice(
+      `Connected ${provider}: ${v.detail}. Saved privately (${tildify(credentialsPath())}). Pick a model with /model.`,
+      'ok',
+    );
   };
   const connectBox = connect ? (
-    <Box backgroundColor={theme.panel} paddingX={1} paddingY={1} flexDirection="column" marginBottom={1} borderStyle="bold" borderTop={false} borderRight={false} borderBottom={false} borderLeftColor={theme.accent}>
+    <Box
+      backgroundColor={theme.panel}
+      paddingX={1}
+      paddingY={1}
+      flexDirection="column"
+      marginBottom={1}
+      borderStyle="bold"
+      borderTop={false}
+      borderRight={false}
+      borderBottom={false}
+      borderLeftColor={theme.accent}
+    >
       <Text bold color={theme.cream}>
         Connect {connect.provider}
       </Text>
-      {connect.provider === 'openrouter' ? <Text color={theme.faint}>Create a key at https://openrouter.ai/settings/keys, then paste it here.</Text> : null}
+      {connect.provider === 'openrouter' ? (
+        <Text color={theme.faint}>Create a key at https://openrouter.ai/settings/keys, then paste it here.</Text>
+      ) : null}
       {connect.error ? <Text color={theme.err}>{connect.error}</Text> : null}
       {connect.checking ? (
         <Text color={theme.muted}>Checking the key…</Text>
       ) : (
-        <TextInput key={connect.error ?? 'first'} active mask prompt="key" placeholder="paste your API key (enter to check and save · esc to cancel)" onSubmit={(k) => void submitKey(connect.provider, k)} />
+        <TextInput
+          key={connect.error ?? 'first'}
+          active
+          mask
+          prompt="key"
+          placeholder="paste your API key (enter to check and save · esc to cancel)"
+          onSubmit={(k) => void submitKey(connect.provider, k)}
+        />
       )}
     </Box>
   ) : null;
@@ -1447,7 +1803,9 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
 
       {busy && !approval ? <BusyLine frame={frame} label={spinnerLabel} detail={busyDetail} /> : null}
 
-      {session.plan.length && !session.planMode && session.plan.some((p) => p.status !== 'done') && busy ? <PlanView steps={session.plan} /> : null}
+      {session.plan.length && !session.planMode && session.plan.some((p) => p.status !== 'done') && busy ? (
+        <PlanView steps={session.plan} />
+      ) : null}
 
       {queued.map((q, i) => (
         <Box key={i}>
@@ -1482,7 +1840,15 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
             }
           />
           {suggesting ? null : (
-            <StatusBar session={session} ctxPct={ctxPct} tps={lastStats?.tps} exitArmed={exitArmed} modelReady={modelReady} frame={frame} custom={statusText} />
+            <StatusBar
+              session={session}
+              ctxPct={ctxPct}
+              tps={lastStats?.tps}
+              exitArmed={exitArmed}
+              modelReady={modelReady}
+              frame={frame}
+              custom={statusText}
+            />
           )}
         </Box>
       ) : null}
@@ -1497,12 +1863,21 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
       items.map((it) => ({ item: it, rows: rowCache.current.get(rowKey(it)) })),
       need,
     );
-    const parts: ReactNode[] = sel.parts.map((p, i) => (p.kind === 'rows' ? <Text key={`rows-${i}`}>{p.text}</Text> : renderItem(p.item)));
+    const parts: ReactNode[] = sel.parts.map((p, i) =>
+      p.kind === 'rows' ? <Text key={`rows-${i}`}>{p.text}</Text> : renderItem(p.item),
+    );
     transcriptRows.current = sel.total;
     mountedRows.current = sel.mounted;
     return (
       <Box flexDirection="column" height={rows} width={columns}>
-        <Box ref={viewportRef} flexDirection="column" flexGrow={1} flexShrink={1} overflow="hidden" justifyContent="flex-end">
+        <Box
+          ref={viewportRef}
+          flexDirection="column"
+          flexGrow={1}
+          flexShrink={1}
+          overflow="hidden"
+          justifyContent="flex-end"
+        >
           <Box ref={contentRef} flexDirection="column" flexShrink={0} marginBottom={-scroll}>
             {parts}
             {live}
@@ -1513,7 +1888,9 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
             <Box paddingX={2} justifyContent="center">
               <Text wrap="truncate-end">
                 <Text color={theme.accent}>{'↓ '}</Text>
-                <Text color={theme.muted}>{scroll} more line{scroll === 1 ? '' : 's'} below</Text>
+                <Text color={theme.muted}>
+                  {scroll} more line{scroll === 1 ? '' : 's'} below
+                </Text>
                 <Text color={theme.faint}> · option/shift+↓ or PgDn to scroll · enter: bottom</Text>
               </Text>
             </Box>
@@ -1570,7 +1947,9 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
 
       {busy && !approval ? <BusyLine frame={frame} label={spinnerLabel} detail={busyDetail} /> : null}
 
-      {session.plan.length && !session.planMode && session.plan.some((p) => p.status !== 'done') && busy ? <PlanView steps={session.plan} /> : null}
+      {session.plan.length && !session.planMode && session.plan.some((p) => p.status !== 'done') && busy ? (
+        <PlanView steps={session.plan} />
+      ) : null}
 
       {queued.map((q, i) => (
         <Box key={i}>
@@ -1605,7 +1984,15 @@ export function App({ session: initialSession, version, initialPrompt, oneShot, 
             }
           />
           {suggesting ? null : (
-            <StatusBar session={session} ctxPct={ctxPct} tps={lastStats?.tps} exitArmed={exitArmed} modelReady={modelReady} frame={frame} custom={statusText} />
+            <StatusBar
+              session={session}
+              ctxPct={ctxPct}
+              tps={lastStats?.tps}
+              exitArmed={exitArmed}
+              modelReady={modelReady}
+              frame={frame}
+              custom={statusText}
+            />
           )}
         </Box>
       ) : null}
@@ -1621,7 +2008,10 @@ function PlanView({ steps }: { steps: import('../tools/registry').PlanStep[] }) 
           <Text color={st.status === 'done' ? theme.ok : st.status === 'in_progress' ? theme.accent : theme.faint}>
             {st.status === 'done' ? '✓' : st.status === 'in_progress' ? '▸' : '○'}{' '}
           </Text>
-          <Text color={st.status === 'done' ? theme.faint : st.status === 'in_progress' ? theme.cream : theme.muted} strikethrough={st.status === 'done'}>
+          <Text
+            color={st.status === 'done' ? theme.faint : st.status === 'in_progress' ? theme.cream : theme.muted}
+            strikethrough={st.status === 'done'}
+          >
             {st.text}
           </Text>
         </Text>
@@ -1681,12 +2071,16 @@ function StatusBar({
           {modeLabel ? sep : null}
           {session.gitBranch || session.worktree ? (
             <>
-              <Text color={session.worktree ? theme.accent : theme.peach}>⎇ {session.worktree?.branch ?? session.gitBranch}</Text>
+              <Text color={session.worktree ? theme.accent : theme.peach}>
+                ⎇ {session.worktree?.branch ?? session.gitBranch}
+              </Text>
               {sep}
             </>
           ) : null}
           <Text color={theme.sky}>{session.model}</Text>
-          {!modelReady ? <Text color={theme.faint}> {flow(SPINNER[frame % SPINNER.length], frame)} loading</Text> : null}
+          {!modelReady ? (
+            <Text color={theme.faint}> {flow(SPINNER[frame % SPINNER.length], frame)} loading</Text>
+          ) : null}
           {sep}
           <Text color={session.think ? theme.think : theme.faint}>{session.think ? '✻ think' : 'no think'}</Text>
           {session.mode !== 'code' && session.grounding !== 'off' && searchProvider(session.config) ? (
@@ -1695,11 +2089,23 @@ function StatusBar({
               <Text color={theme.link}>⌕ web {session.grounding}</Text>
             </>
           ) : null}
-          {plan && plan.done < plan.total ? <Text color={theme.accent}> · ▤ {plan.done}/{plan.total}</Text> : null}
-          {jobs ? <Text color={riskColor.exec}> · ⚙ {jobs} job{jobs === 1 ? '' : 's'}</Text> : null}
+          {plan && plan.done < plan.total ? (
+            <Text color={theme.accent}>
+              {' '}
+              · ▤ {plan.done}/{plan.total}
+            </Text>
+          ) : null}
+          {jobs ? (
+            <Text color={riskColor.exec}>
+              {' '}
+              · ⚙ {jobs} job{jobs === 1 ? '' : 's'}
+            </Text>
+          ) : null}
           {session.settings.untrusted ? <Text color={theme.warn}> · ▲ /trust</Text> : null}
           {tps ? <Text color={theme.faint}> · {tps.toFixed(0)} tok/s</Text> : null}
-          {session.perf.requests > 1 ? <Text color={reuseColor(session.perf.reuse)}> · ⚡{Math.round(session.perf.reuse * 100)}%</Text> : null}
+          {session.perf.requests > 1 ? (
+            <Text color={reuseColor(session.perf.reuse)}> · ⚡{Math.round(session.perf.reuse * 100)}%</Text>
+          ) : null}
           {ctxPct > 0 ? (
             <>
               {sep}

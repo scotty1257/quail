@@ -33,7 +33,11 @@ const CONSTS: Record<string, number> = { pi: Math.PI, e: Math.E, tau: Math.PI * 
  * Supports + - * / % ^ (or **), parentheses, unary minus, postfix ! and the functions/constants above.
  */
 export function evaluate(expr: string): number {
-  const src = expr.replace(/×/g, '*').replace(/÷/g, '/').replace(/−/g, '-').replace(/(\d),(?=\d{3}(?!\d))/g, '$1');
+  const src = expr
+    .replace(/×/g, '*')
+    .replace(/÷/g, '/')
+    .replace(/−/g, '-')
+    .replace(/(\d),(?=\d{3}(?!\d))/g, '$1');
   let i = 0;
   const peek = () => {
     while (src[i] === ' ' || src[i] === '\t') i++;
@@ -142,7 +146,10 @@ export const calculateTool = defineTool({
   risk: 'safe',
   label: (a) => a.expression,
   async run({ expression }) {
-    const parts = expression.split(';').map((p) => p.trim()).filter(Boolean);
+    const parts = expression
+      .split(';')
+      .map((p) => p.trim())
+      .filter(Boolean);
     try {
       const results = parts.map((p) => `${p} = ${format(evaluate(p))}`);
       return { output: results.join('\n'), summary: results.length === 1 ? results[0] : `${results.length} results` };

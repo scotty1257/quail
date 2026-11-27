@@ -63,7 +63,8 @@ export function updateCalibration(model: string, f: (c: ModelCalibration) => Mod
 }
 
 /** Running mean that settles after ~20 samples and then tracks drift. */
-export const blend = (old: number | undefined, samples: number, value: number) => (old === undefined ? value : old + (value - old) / Math.min(samples + 1, 20));
+export const blend = (old: number | undefined, samples: number, value: number) =>
+  old === undefined ? value : old + (value - old) / Math.min(samples + 1, 20);
 
 /** Record a fully cold prefill (nothing cached) of `tokens` in `ms`. Short prompts are too noisy to count. */
 export function recordColdPrefill(model: string, tokens: number, ms: number) {

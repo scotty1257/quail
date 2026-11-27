@@ -1,13 +1,13 @@
+import { homedir } from 'node:os';
 import chalk from 'chalk';
 import { Box, Text, useInput } from 'ink';
-import { fileLink } from './links';
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
-import { homedir } from 'node:os';
-import type { ToolResult, Risk } from '../tools/registry';
-import { riskColor, SPINNER, theme, toolVerb } from './theme';
-import { detab } from './markdown';
+import type { Risk, ToolResult } from '../tools/registry';
 import { colorAt, flow, shimmer } from './gradient';
+import { fileLink } from './links';
+import { detab } from './markdown';
 import { bannerRows } from './quail';
+import { riskColor, SPINNER, theme, toolVerb } from './theme';
 
 export const tildify = (p: string) => (p.startsWith(homedir()) ? '~' + p.slice(homedir().length) : p);
 
@@ -24,10 +24,27 @@ export function useTicker(ms = 80, active = true) {
 // ── banner ──────────────────────────────────────────────────────────────────
 
 /** The header: a floating gradient card with the quail and the wordmark (see quail.ts). */
-export function Banner({ mode, model, cwd, version, tip, width }: { mode: string; model: string; cwd: string; version: string; tip?: string; width: number }) {
+export function Banner({
+  mode,
+  model,
+  cwd,
+  version,
+  tip,
+  width,
+}: {
+  mode: string;
+  model: string;
+  cwd: string;
+  version: string;
+  tip?: string;
+  width: number;
+}) {
   const modeLabel = { ask: 'ask', chat: 'assistant', code: 'code' }[mode] ?? mode;
   // Two columns of margin each side so the card floats clear of the edges.
-  const rows = useMemo(() => bannerRows({ mode: modeLabel, model, cwd: tildify(cwd), version, tip, width: Math.min(width - 4, 72) }), [modeLabel, model, cwd, version, tip, width]);
+  const rows = useMemo(
+    () => bannerRows({ mode: modeLabel, model, cwd: tildify(cwd), version, tip, width: Math.min(width - 4, 72) }),
+    [modeLabel, model, cwd, version, tip, width],
+  );
   return (
     <Box flexDirection="column" marginLeft={2} marginTop={1} marginBottom={1}>
       {rows.map((row, i) => (
@@ -42,7 +59,21 @@ export function Banner({ mode, model, cwd, version, tip, width }: { mode: string
 // ── transcript items ────────────────────────────────────────────────────────
 
 /** A filled panel with an accent bar down its left edge (opencode style) in place of a ruled box. */
-export function Panel({ bar, bg = theme.panel, children, paddingY = 0, marginBottom = 0, marginTop = 0 }: { bar?: string; bg?: string; children: ReactNode; paddingY?: number; marginBottom?: number; marginTop?: number }) {
+export function Panel({
+  bar,
+  bg = theme.panel,
+  children,
+  paddingY = 0,
+  marginBottom = 0,
+  marginTop = 0,
+}: {
+  bar?: string;
+  bg?: string;
+  children: ReactNode;
+  paddingY?: number;
+  marginBottom?: number;
+  marginTop?: number;
+}) {
   return (
     <Box
       flexDirection="column"
@@ -203,7 +234,9 @@ export function ToolLine({
         <Box paddingLeft={2} flexDirection="column">
           <Text>
             <Text color={theme.faint}>⎿ </Text>
-            <Text color={result.isError ? theme.err : theme.muted}>{detab(result.summary ?? (result.isError ? firstLine(result.output) : 'done'))}</Text>
+            <Text color={result.isError ? theme.err : theme.muted}>
+              {detab(result.summary ?? (result.isError ? firstLine(result.output) : 'done'))}
+            </Text>
             {ms && ms > 500 ? <Text color={theme.faint}> · {(ms / 1000).toFixed(1)}s</Text> : null}
           </Text>
           {result.display ? <ToolDisplay text={result.display} expanded={expanded} /> : null}
@@ -248,7 +281,9 @@ export function Notice({ text, tone }: { text: string; tone: Tone }) {
 export function duration(s: number): string {
   if (s < 60) return `${s.toFixed(1)}s`;
   const m = Math.floor(s / 60);
-  return m < 60 ? `${m}m ${String(Math.round(s % 60)).padStart(2, '0')}s` : `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`;
+  return m < 60
+    ? `${m}m ${String(Math.round(s % 60)).padStart(2, '0')}s`
+    : `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`;
 }
 
 export function StatsLine({
@@ -273,11 +308,14 @@ export function StatsLine({
     <Box marginBottom={1}>
       <Text color={theme.faint}>
         {'  '}
-        {model} · {tokens.toLocaleString()} token{tokens === 1 ? '' : 's'} · {tps.toFixed(0)} tok/s · {seconds.toFixed(1)}s
+        {model} · {tokens.toLocaleString()} token{tokens === 1 ? '' : 's'} · {tps.toFixed(0)} tok/s ·{' '}
+        {seconds.toFixed(1)}s
         {cached !== undefined ? (
           <>
             {' · '}
-            <Text color={cached >= 0.8 ? theme.ok : cached >= 0.5 ? theme.warn : theme.err}>⚡{Math.round(cached * 100)}% cached</Text>
+            <Text color={cached >= 0.8 ? theme.ok : cached >= 0.5 ? theme.warn : theme.err}>
+              ⚡{Math.round(cached * 100)}% cached
+            </Text>
             {prefill !== undefined && prefill >= 0.05 ? ` · prefill ${prefill.toFixed(1)}s` : ''}
           </>
         ) : null}
@@ -291,7 +329,9 @@ export function StatsLine({
 export function meter(pct: number, n = 5): string {
   const on = Math.max(pct > 0 ? 1 : 0, Math.min(n, Math.round((pct / 100) * n)));
   let out = '';
-  for (let i = 0; i < n; i++) out += i < on ? chalk.hex(colorAt([theme.ok, theme.warn, theme.err], i / (n - 1)))('▰') : chalk.hex(theme.border)('▱');
+  for (let i = 0; i < n; i++)
+    out +=
+      i < on ? chalk.hex(colorAt([theme.ok, theme.warn, theme.err], i / (n - 1)))('▰') : chalk.hex(theme.border)('▱');
   return out;
 }
 
@@ -365,7 +405,7 @@ export function Select<T>({
           <Text color={theme.faint}>{`  ${shown.length} of ${items.length}`}</Text>
         </Text>
       ) : null}
-      {!shown.length ? <Text color={theme.faint}>  nothing matches</Text> : null}
+      {!shown.length ? <Text color={theme.faint}> nothing matches</Text> : null}
       {shown.slice(offset, offset + visible).map((it, k) => {
         const idx = offset + k;
         const sel = idx === cur;
@@ -377,7 +417,11 @@ export function Select<T>({
           </Text>
         );
       })}
-      <Text color={theme.faint}>{filter ? '↑↓ select · enter confirm · esc clear filter' : '↑↓ select · type to filter · enter confirm · esc cancel'}</Text>
+      <Text color={theme.faint}>
+        {filter
+          ? '↑↓ select · enter confirm · esc clear filter'
+          : '↑↓ select · type to filter · enter confirm · esc cancel'}
+      </Text>
     </Panel>
   );
 }

@@ -64,22 +64,40 @@ export class LlamaServerBackend extends OpenAIBackend {
   private async post<T>(path: string, body: unknown, signal?: AbortSignal): Promise<T> {
     let res: Response;
     try {
-      res = await fetch(`${this.root}${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(this.remote.apiKey ? { Authorization: `Bearer ${this.remote.apiKey}` } : {}) }, body: JSON.stringify(body), signal });
+      res = await fetch(`${this.root}${path}`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(this.remote.apiKey ? { Authorization: `Bearer ${this.remote.apiKey}` } : {}),
+        },
+        body: JSON.stringify(body),
+        signal,
+      });
     } catch {
       throw new BackendError(`Can't reach llama-server at ${this.root}.`, 'unavailable');
     }
-    if (!res.ok) throw new BackendError(`llama-server ${path} ${res.status}: ${(await res.text().catch(() => '')).slice(0, 300)}`, res.status < 500 ? 'bad_request' : 'server', res.status);
+    if (!res.ok)
+      throw new BackendError(
+        `llama-server ${path} ${res.status}: ${(await res.text().catch(() => '')).slice(0, 300)}`,
+        res.status < 500 ? 'bad_request' : 'server',
+        res.status,
+      );
     return (await res.json()) as T;
   }
 
   async tokenize(text: string): Promise<number[]> {
-    const j = await this.post<{ tokens: (number | { id: number })[] }>('/tokenize', { content: text, add_special: false });
+    const j = await this.post<{ tokens: (number | { id: number })[] }>('/tokenize', {
+      content: text,
+      add_special: false,
+    });
     return j.tokens.map((t) => (typeof t === 'number' ? t : t.id));
   }
 
   /** The prompt the server builds for this request (generation prompt included). */
   async renderPrompt(req: ChatRequest): Promise<string> {
-    const body: Record<string, unknown> = { messages: toOpenAIMessages(req.messages, { reasoning: req.replayThinking }) };
+    const body: Record<string, unknown> = {
+      messages: toOpenAIMessages(req.messages, { reasoning: req.replayThinking }),
+    };
     if (req.tools?.length) body.tools = req.tools;
     const k = this.kwargs(req);
     if (k) body.chat_template_kwargs = k;

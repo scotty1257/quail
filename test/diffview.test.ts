@@ -20,7 +20,14 @@ new file mode 100644
 
 describe('diff view', () => {
   it('counts lines per file', () => {
-    expect(summarizeDiff(patch)).toEqual({ files: [{ path: 'src/a.ts', added: 2, removed: 1 }, { path: 'b.txt', added: 1, removed: 0 }], added: 3, removed: 1 });
+    expect(summarizeDiff(patch)).toEqual({
+      files: [
+        { path: 'src/a.ts', added: 2, removed: 1 },
+        { path: 'b.txt', added: 1, removed: 0 },
+      ],
+      added: 3,
+      removed: 1,
+    });
   });
   it('renders a summary and hunks without git plumbing', () => {
     const out = renderDiff(patch).replace(/\x1b\[[0-9;]*m/g, '');

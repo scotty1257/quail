@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
 
 /**
@@ -30,7 +30,8 @@ function rootFiles(cwd: string): string[] {
 /** The build/type-check command for this project, if one can be found. */
 export function detectBuild(cwd: string): string | undefined {
   const files = rootFiles(cwd);
-  if (files.includes('tsconfig.json') && existsSync(join(cwd, 'node_modules', '.bin', 'tsc'))) return 'npx --no-install tsc --noEmit -p . --pretty false';
+  if (files.includes('tsconfig.json') && existsSync(join(cwd, 'node_modules', '.bin', 'tsc')))
+    return 'npx --no-install tsc --noEmit -p . --pretty false';
   if (files.includes('Cargo.toml') && onPath('cargo')) return 'cargo check --quiet --message-format short';
   if (files.includes('go.mod') && onPath('go')) return 'go build ./... && go vet ./...';
   const sln = files.find((f) => /\.(sln|slnx)$/.test(f)) ?? files.find((f) => /\.(cs|fs|vb)proj$/.test(f));
@@ -39,7 +40,8 @@ export function detectBuild(cwd: string): string | undefined {
     if (existsSync(join(cwd, 'node_modules', '.bin', 'pyright')) || onPath('pyright')) return 'pyright';
     if (onPath('mypy') && /\[tool\.mypy\]/.test(safeRead(join(cwd, 'pyproject.toml')))) return 'mypy .';
   }
-  if (files.includes('CMakeLists.txt') && existsSync(join(cwd, 'build', 'CMakeCache.txt'))) return 'cmake --build build';
+  if (files.includes('CMakeLists.txt') && existsSync(join(cwd, 'build', 'CMakeCache.txt')))
+    return 'cmake --build build';
   return undefined;
 }
 
@@ -54,7 +56,13 @@ export function detectTest(cwd: string): string | undefined {
   if (files.includes('go.mod') && onPath('go')) return 'go test ./...';
   const sln = files.find((f) => /\.(sln|slnx)$/.test(f));
   if (sln && onPath('dotnet')) return `dotnet test "${sln}" --nologo -v q`;
-  if ((files.includes('pytest.ini') || files.includes('tests') || /\[tool\.pytest/.test(safeRead(join(cwd, 'pyproject.toml')))) && onPath('pytest')) return 'pytest -q -x';
+  if (
+    (files.includes('pytest.ini') ||
+      files.includes('tests') ||
+      /\[tool\.pytest/.test(safeRead(join(cwd, 'pyproject.toml')))) &&
+    onPath('pytest')
+  )
+    return 'pytest -q -x';
   return undefined;
 }
 
@@ -75,8 +83,10 @@ export function autoVerify(cwd: string, mode: AutoChecks): string {
   return [build, test].filter(Boolean).join(' && ');
 }
 
-const IMPORTANT = /\b(error|errors|failed|failure|fail|panic|panicked|exception|traceback|assert|expected|undefined|cannot|not found|unresolved|mismatch)\b|✗|✘|×|FAIL|ERR!|^\s*at\s|-->|^E\s/i;
-const NOISE = /^\s*$|^npm (WARN|notice)|^\s*Compiling |^\s*Checking |^\s*Downloaded |^\s*Finished |^\s*Running |^\s*Determining projects|^\s*Restored /;
+const IMPORTANT =
+  /\b(error|errors|failed|failure|fail|panic|panicked|exception|traceback|assert|expected|undefined|cannot|not found|unresolved|mismatch)\b|✗|✘|×|FAIL|ERR!|^\s*at\s|-->|^E\s/i;
+const NOISE =
+  /^\s*$|^npm (WARN|notice)|^\s*Compiling |^\s*Checking |^\s*Downloaded |^\s*Finished |^\s*Running |^\s*Determining projects|^\s*Restored /;
 
 /**
  * Keep what a model needs from long build/test output: the diagnostic lines with a little context,

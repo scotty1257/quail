@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
+import { DEFAULTS } from '../src/config';
 import { evaluate } from '../src/tools/calc';
 import { parseDuckDuckGoLite, searchProvider } from '../src/tools/web';
-import { DEFAULTS } from '../src/config';
 
 describe('calculate', () => {
   it.each([
@@ -52,7 +52,9 @@ describe('duckduckgo', () => {
     for (const key of ['OLLAMA_API_KEY', 'BRAVE_API_KEY', 'FIRECRAWL_API_KEY']) vi.stubEnv(key, undefined);
     try {
       expect(searchProvider(structuredClone(DEFAULTS))).toBe('duckduckgo');
-      expect(searchProvider({ ...structuredClone(DEFAULTS), web: { provider: 'none', searxngUrl: '' } })).toBeUndefined();
+      expect(
+        searchProvider({ ...structuredClone(DEFAULTS), web: { provider: 'none', searxngUrl: '' } }),
+      ).toBeUndefined();
     } finally {
       vi.unstubAllEnvs();
     }

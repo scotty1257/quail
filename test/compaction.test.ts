@@ -2,20 +2,32 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { DEFAULTS, type Config } from '../src/config';
-import type { AgentEvent } from '../src/agent/session';
 import { mergePinned, parsePinned, renderPinned } from '../src/agent/compaction';
+import type { AgentEvent } from '../src/agent/session';
+import { type Config, DEFAULTS } from '../src/config';
 import { onTelemetry, type TelemetryRecord } from '../src/telemetry';
 import { FakeOllama } from './fake-ollama';
 
 describe('pinned facts', () => {
   it('parses the model’s JSON, even fenced, and merges with what was pinned', () => {
-    const a = parsePinned('```json\n{"task":"add login","constraints":["use bcrypt"],"decisions":["JWT in cookies"],"files":[{"path":"auth.ts","note":"new"}],"progress":"half"}\n```')!;
+    const a = parsePinned(
+      '```json\n{"task":"add login","constraints":["use bcrypt"],"decisions":["JWT in cookies"],"files":[{"path":"auth.ts","note":"new"}],"progress":"half"}\n```',
+    )!;
     expect(a.task).toBe('add login');
-    const b = parsePinned('{"task":"","constraints":["Use bcrypt","no new deps"],"decisions":[],"files":[{"path":"auth.ts","note":"tests added"}],"progress":"done"}')!;
+    const b = parsePinned(
+      '{"task":"","constraints":["Use bcrypt","no new deps"],"decisions":[],"files":[{"path":"auth.ts","note":"tests added"}],"progress":"done"}',
+    )!;
     const m = mergePinned(a, b);
-    expect(m).toEqual({ task: 'add login', constraints: ['use bcrypt', 'no new deps'], decisions: ['JWT in cookies'], files: [{ path: 'auth.ts', note: 'tests added' }], progress: 'done' });
-    expect(renderPinned(m)).toMatch(/^Task: add login\nConstraints:\n- use bcrypt\n- no new deps\nDecisions:\n- JWT in cookies\nFiles:\n- auth.ts — tests added\nProgress: done$/);
+    expect(m).toEqual({
+      task: 'add login',
+      constraints: ['use bcrypt', 'no new deps'],
+      decisions: ['JWT in cookies'],
+      files: [{ path: 'auth.ts', note: 'tests added' }],
+      progress: 'done',
+    });
+    expect(renderPinned(m)).toMatch(
+      /^Task: add login\nConstraints:\n- use bcrypt\n- no new deps\nDecisions:\n- JWT in cookies\nFiles:\n- auth.ts — tests added\nProgress: done$/,
+    );
     expect(parsePinned('not json')).toBeUndefined();
   });
 });
@@ -39,8 +51,17 @@ describe('compaction in the loop', () => {
     records = [];
   });
 
-  const facts = (task: string, constraint: string) => ({ content: JSON.stringify({ task, constraints: [constraint], decisions: [], files: [{ path: 'big.txt', note: 'read' }], progress: 'reading' }) });
-  const isCompaction = (r: { messages: { content: string }[] }) => r.messages.at(-1)!.content.startsWith('[compaction]');
+  const facts = (task: string, constraint: string) => ({
+    content: JSON.stringify({
+      task,
+      constraints: [constraint],
+      decisions: [],
+      files: [{ path: 'big.txt', note: 'read' }],
+      progress: 'reading',
+    }),
+  });
+  const isCompaction = (r: { messages: { content: string }[] }) =>
+    r.messages.at(-1)!.content.startsWith('[compaction]');
 
   async function session() {
     const { createSession } = await import('../src/modes');
@@ -63,7 +84,8 @@ describe('compaction in the loop', () => {
   }
   const go = async (s: Awaited<ReturnType<typeof session>>, text: string) => {
     const evs: AgentEvent[] = [];
-    for await (const e of s.run(text, { signal: new AbortController().signal, approve: async () => 'yes' })) evs.push(e);
+    for await (const e of s.run(text, { signal: new AbortController().signal, approve: async () => 'yes' }))
+      evs.push(e);
     return evs;
   };
   const read = { tool_calls: [{ function: { name: 'read_file', arguments: { path: 'big.txt' } } }] };
@@ -83,14 +105,18 @@ describe('compaction in the loop', () => {
     const cmp = fake.requests[at];
     // A continuation: everything before the instruction is the previous request, byte for byte.
     const prev = fake.requests[at - 1].messages.map((m) => JSON.stringify(m));
-    expect(cmp.messages.slice(0, prev.length).map((m) => JSON.stringify(m))).toEqual(prev.slice(0, cmp.messages.length - 1).length === prev.length ? prev : prev);
+    expect(cmp.messages.slice(0, prev.length).map((m) => JSON.stringify(m))).toEqual(
+      prev.slice(0, cmp.messages.length - 1).length === prev.length ? prev : prev,
+    );
     expect(cmp.model).toBe('small');
     expect(cmp.think).toBe(false);
     expect(cmp.format).toBeTruthy();
     expect(cmp.options?.num_ctx).toBe(fake.requests[0].options?.num_ctx);
     expect(records.find((r) => r.stepType === 'compaction')).toBeTruthy();
     // Pinned facts lead the kept history; the system prompt is untouched.
-    expect(s.messages[0].content).toMatch(/^<conversation_summary>\nTask: summarize big\.txt\nConstraints:\n- keep answers short/);
+    expect(s.messages[0].content).toMatch(
+      /^<conversation_summary>\nTask: summarize big\.txt\nConstraints:\n- keep answers short/,
+    );
     expect(fake.requests.at(-1)!.messages[0].content).toBe(fake.requests[0].messages[0].content);
     // After the compaction, requests extend each other again.
     const after = records.filter((r) => r.stepType !== 'compaction').slice(-1)[0];
@@ -100,7 +126,8 @@ describe('compaction in the loop', () => {
   it('never fires twice within the cooldown, and pinned facts survive a second compaction', async () => {
     const s = await session();
     let n = 0;
-    fake.responder = (r) => (isCompaction(r) ? (n++ === 0 ? facts('first task', 'rule one') : facts('', 'rule two')) : undefined);
+    fake.responder = (r) =>
+      isCompaction(r) ? (n++ === 0 ? facts('first task', 'rule one') : facts('', 'rule two')) : undefined;
     fake.script = [read, grep('a'), read, grep('b'), read, grep('c'), read, grep('d'), read, { content: 'done' }];
     await go(s, 'go');
     const at = fake.requests.map((r, i) => (isCompaction(r) ? i : -1)).filter((i) => i >= 0);
@@ -116,7 +143,9 @@ describe('compaction in the loop', () => {
   it('drops older tool output from the kept turns, keeping the newest result', async () => {
     const s = await session();
     for (const f of ['a', 'b', 'c', 'd']) writeFileSync(join(s.cwd, `${f}.txt`), `${f} `.repeat(1500));
-    const readF = (f: string) => ({ tool_calls: [{ function: { name: 'read_file', arguments: { path: `${f}.txt` } } }] });
+    const readF = (f: string) => ({
+      tool_calls: [{ function: { name: 'read_file', arguments: { path: `${f}.txt` } } }],
+    });
     s.config.compaction = { trigger: 0.99, target: 0.3, cooldownSteps: 3 }; // no automatic compaction here
     fake.script = [readF('a'), readF('b'), readF('c'), readF('d'), { content: 'done' }];
     await go(s, 'read them all');

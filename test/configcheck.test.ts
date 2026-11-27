@@ -10,7 +10,10 @@ const check = (raw: Record<string, unknown>) => {
 describe('validateConfig', () => {
   it('accepts the defaults and a typical config', () => {
     expect(check(structuredClone(DEFAULTS) as unknown as Record<string, unknown>).issues).toEqual([]);
-    expect(check({ models: { code: 'ornith-1.5:9b' }, context: { 'ornith-1.5:9b': 32768 }, ui: { fullscreen: false } }).issues).toEqual([]);
+    expect(
+      check({ models: { code: 'ornith-1.5:9b' }, context: { 'ornith-1.5:9b': 32768 }, ui: { fullscreen: false } })
+        .issues,
+    ).toEqual([]);
   });
   it('flags unknown keys with a suggestion', () => {
     const { issues } = check({ ui: { mosue: true }, groundng: 'auto' });
@@ -24,8 +27,19 @@ describe('validateConfig', () => {
     expect(cleaned).toEqual({ ui: {}, context: {} });
   });
   it('checks enums, ranges and hooks', () => {
-    const { issues, cleaned } = check({ grounding: 'sometimes', compaction: { trigger: 5 }, hooks: [{ event: 'Before', command: 'x' }, { event: 'Stop' }], reasoning: { replay: { m: 'keep' } } });
-    expect(issues.map((i) => i.path)).toEqual(['grounding', 'compaction.trigger', 'hooks[0].event', 'hooks[1]', 'reasoning.replay.m']);
+    const { issues, cleaned } = check({
+      grounding: 'sometimes',
+      compaction: { trigger: 5 },
+      hooks: [{ event: 'Before', command: 'x' }, { event: 'Stop' }],
+      reasoning: { replay: { m: 'keep' } },
+    });
+    expect(issues.map((i) => i.path)).toEqual([
+      'grounding',
+      'compaction.trigger',
+      'hooks[0].event',
+      'hooks[1]',
+      'reasoning.replay.m',
+    ]);
     expect(cleaned.grounding).toBeUndefined();
   });
 });
@@ -61,7 +75,9 @@ import { parseConfigText } from '../src/config';
 describe('parseConfigText', () => {
   it('skips shell-style lines with a warning that never shows the value', () => {
     const key = 'sk-or-v1-' + 'a1b2c3d4'.repeat(8);
-    const { raw, skipped } = parseConfigText(`host = "http://x"\nOPENROUTER_API_KEY=${key}\nexport OTHER_KEY="y"\n[models]\ncode = "m"\n`);
+    const { raw, skipped } = parseConfigText(
+      `host = "http://x"\nOPENROUTER_API_KEY=${key}\nexport OTHER_KEY="y"\n[models]\ncode = "m"\n`,
+    );
     expect(raw).toEqual({ host: 'http://x', models: { code: 'm' } });
     expect(skipped.map((s) => s.path)).toEqual(['line 2', 'line 3']);
     expect(JSON.stringify(skipped)).not.toContain(key);

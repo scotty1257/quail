@@ -135,7 +135,8 @@ function nameOf(n: Node): string | undefined {
   if (field) {
     // C/C++ declarators nest: int *foo(int) → function_declarator → identifier
     let d: Node | null = field;
-    while (d && !/identifier|name$/.test(d.type) && d.childForFieldName('declarator')) d = d.childForFieldName('declarator');
+    while (d && !/identifier|name$/.test(d.type) && d.childForFieldName('declarator'))
+      d = d.childForFieldName('declarator');
     const t = d?.text ?? field.text;
     return t.length <= 80 ? t : undefined;
   }
@@ -147,7 +148,11 @@ function nameOf(n: Node): string | undefined {
 function signatureOf(n: Node): string {
   const body = n.childForFieldName('body') ?? n.childForFieldName('accessors');
   let text = body ? n.text.slice(0, body.startIndex - n.startIndex) : n.text.split('\n')[0];
-  text = text.replace(/\s+/g, ' ').trim().replace(/[{:=]\s*$/, '').trim();
+  text = text
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/[{:=]\s*$/, '')
+    .trim();
   return text.length > 140 ? `${text.slice(0, 137)}…` : text;
 }
 
@@ -167,7 +172,12 @@ function walk(n: Node, depth: number, out: Def[], refs: Set<string>) {
       const name = c.childForFieldName('name')?.text;
       if (name && value && /function|arrow_function/.test(value.type)) {
         const params = value.childForFieldName('parameters')?.text ?? '';
-        out.push({ name, line: c.startPosition.row + 1, depth, signature: `const ${name} = ${params.replace(/\s+/g, ' ')} =>`.slice(0, 140) });
+        out.push({
+          name,
+          line: c.startPosition.row + 1,
+          depth,
+          signature: `const ${name} = ${params.replace(/\s+/g, ' ')} =>`.slice(0, 140),
+        });
       }
     }
     if (c.childCount === 0 || /identifier$/.test(c.type)) {
@@ -175,7 +185,10 @@ function walk(n: Node, depth: number, out: Def[], refs: Set<string>) {
       continue;
     }
     // Wrappers (export statements, namespaces, decorated definitions, lexical declarations) don't add depth.
-    const wrapper = /^(export_statement|program|namespace_declaration|file_scoped_namespace_declaration|declaration_list|decorated_definition|lexical_declaration|variable_declaration|ambient_declaration|module|internal_module|class_body|interface_body|enum_body|field_declaration_list|statement_block|block|impl_item|translation_unit|namespace_definition|source_file|compilation_unit|type_declaration)$/.test(c.type);
+    const wrapper =
+      /^(export_statement|program|namespace_declaration|file_scoped_namespace_declaration|declaration_list|decorated_definition|lexical_declaration|variable_declaration|ambient_declaration|module|internal_module|class_body|interface_body|enum_body|field_declaration_list|statement_block|block|impl_item|translation_unit|namespace_definition|source_file|compilation_unit|type_declaration)$/.test(
+        c.type,
+      );
     const inBody = BODY_FIELDS.some((f) => n.childForFieldName(f)?.id === c.id);
     walk(c, wrapper || inBody ? depth : depth + 2, out, refs);
   }
@@ -207,7 +220,10 @@ export interface RepoIndex {
   map: string;
 }
 
-const isSource = (f: string) => !!GRAMMAR[extname(f).toLowerCase()] && !/(^|\/)(vendor|third_party|node_modules|dist|build|fixtures?)\//.test(f) && !/\.(min|d)\.\w+$/.test(f);
+const isSource = (f: string) =>
+  !!GRAMMAR[extname(f).toLowerCase()] &&
+  !/(^|\/)(vendor|third_party|node_modules|dist|build|fixtures?)\//.test(f) &&
+  !/\.(min|d)\.\w+$/.test(f);
 const isTest = (f: string) => /(^|\/)(test|tests|__tests__|spec)\/|[._-](test|spec)\.\w+$/.test(f);
 
 /** Parse the project and build the ranked map. */
@@ -228,12 +244,16 @@ export async function buildRepoIndex(cwd: string, files: string[], budget = 7000
   }
 
   const defs = new Map<string, { file: string; line: number; signature: string }[]>();
-  for (const [file, t] of tags) for (const d of t.defs) defs.set(d.name, [...(defs.get(d.name) ?? []), { file, line: d.line, signature: d.signature }]);
+  for (const [file, t] of tags)
+    for (const d of t.defs)
+      defs.set(d.name, [...(defs.get(d.name) ?? []), { file, line: d.line, signature: d.signature }]);
 
   // Rank: a file matters when other files use what it defines. Names defined everywhere (run, init…) carry little signal.
   const score = new Map<string, number>();
   const usedBy = new Map<string, number>();
-  for (const [file, t] of tags) for (const r of t.refs) if (defs.has(r)) usedBy.set(r, (usedBy.get(r) ?? 0) + (defs.get(r)!.some((d) => d.file === file) ? 0 : 1));
+  for (const [file, t] of tags)
+    for (const r of t.refs)
+      if (defs.has(r)) usedBy.set(r, (usedBy.get(r) ?? 0) + (defs.get(r)!.some((d) => d.file === file) ? 0 : 1));
   for (const [file, t] of tags) {
     let s = 1;
     for (const d of t.defs) {
@@ -257,7 +277,11 @@ export async function buildRepoIndex(cwd: string, files: string[], budget = 7000
     const block = `${f}\n${lines.join('\n')}`;
     if (used + block.length > budget) {
       // Out of room for signatures: still name the file and its top symbols on one line.
-      const short = `${f}: ${ds.filter((d) => d.depth === 0).slice(0, 8).map((d) => d.name).join(', ')}`;
+      const short = `${f}: ${ds
+        .filter((d) => d.depth === 0)
+        .slice(0, 8)
+        .map((d) => d.name)
+        .join(', ')}`;
       if (used + short.length > budget + 1500) {
         skipped++;
         continue;

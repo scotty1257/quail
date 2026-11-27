@@ -30,7 +30,16 @@ export interface AgentDef {
   source: 'builtin' | 'user' | 'project';
 }
 
-export const READ_ONLY_TOOLS = ['read_file', 'list_dir', 'grep', 'code_nav', 'api_docs', 'web_search', 'fetch_url', 'calculate'];
+export const READ_ONLY_TOOLS = [
+  'read_file',
+  'list_dir',
+  'grep',
+  'code_nav',
+  'api_docs',
+  'web_search',
+  'fetch_url',
+  'calculate',
+];
 
 export const BUILTIN_AGENTS: AgentDef[] = [
   {
@@ -47,7 +56,8 @@ Your final message is all the main agent will see, so make it self-contained:
   },
   {
     name: 'general',
-    description: 'Does a self-contained multi-step job (research, a focused change, running and fixing tests) and reports what it did.',
+    description:
+      'Does a self-contained multi-step job (research, a focused change, running and fixing tests) and reports what it did.',
     tools: [...READ_ONLY_TOOLS, 'edit_file', 'write_file', 'run_command', 'jobs', 'plan'],
     source: 'builtin',
     prompt: `You are a focused agent doing one self-contained job for the main agent. Use the tools to do the task completely, verify it when you can, then stop.
@@ -81,7 +91,9 @@ function parseAgent(file: string, source: AgentDef['source']): AgentDef | undefi
         .filter(Boolean)
     : READ_ONLY_TOOLS;
   return {
-    name: basename(file, '.md').toLowerCase().replace(/[^a-z0-9-_]/g, '-'),
+    name: basename(file, '.md')
+      .toLowerCase()
+      .replace(/[^a-z0-9-_]/g, '-'),
     description: meta.description || prompt.split('\n')[0].slice(0, 80),
     tools,
     model: meta.model || undefined,
@@ -123,15 +135,27 @@ export function taskTool(agents: AgentDef[], worker?: { model: string; main: str
       .map((a) => `${a.name} — ${a.description}`)
       .join(' | ')}.${small}`,
     schema: z.object({
-      task: z.string().describe('What the agent should do or find out. Include every detail it needs; it cannot see this conversation.'),
-      agent: z.string().optional().describe(`Which agent (default explore): ${names.join(', ')}`),
+      task: z
+        .string()
+        .describe(
+          'What the agent should do or find out. Include every detail it needs; it cannot see this conversation.',
+        ),
+      agent: z
+        .string()
+        .optional()
+        .describe(`Which agent (default explore): ${names.join(', ')}`),
     }),
     risk: 'safe',
     label: (a) => `${a.agent ?? 'explore'}: ${a.task.replace(/\s+/g, ' ').slice(0, 80)}`,
     async run({ task, agent = 'explore' }, ctx) {
       if (!ctx.spawnAgent) return { output: 'Subagents are not available here.', isError: true };
       const name = agent.toLowerCase();
-      if (!names.includes(name)) return { output: `Unknown agent "${agent}". Available: ${names.join(', ')}.`, isError: true, summary: 'unknown agent' };
+      if (!names.includes(name))
+        return {
+          output: `Unknown agent "${agent}". Available: ${names.join(', ')}.`,
+          isError: true,
+          summary: 'unknown agent',
+        };
       return ctx.spawnAgent(name, task, ctx.signal, (t) => ctx.progress?.(t));
     },
   });
@@ -139,6 +163,9 @@ export function taskTool(agents: AgentDef[], worker?: { model: string; main: str
 
 /** "hf.co/org/lfm2.5-2.6b-…:Q4_K_M" → "lfm2.5-2.6b-…": enough to recognise it. */
 export function shortModel(m: string): string {
-  const base = m.split('/').pop()!.replace(/:(latest|Q\w+)$/i, '');
+  const base = m
+    .split('/')
+    .pop()!
+    .replace(/:(latest|Q\w+)$/i, '');
   return base.length > 32 ? base.slice(0, 31) + '…' : base;
 }

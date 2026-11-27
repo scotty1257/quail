@@ -1,5 +1,5 @@
-import { z } from 'zod';
 import type { Tool } from 'ollama';
+import { z } from 'zod';
 import type { Config } from '../config';
 
 /**
@@ -25,7 +25,12 @@ export interface ToolContext {
   plan?: PlanStep[];
   setPlan?: (steps: PlanStep[]) => void;
   /** Run a subagent with a fresh context; resolves to its final report. */
-  spawnAgent?: (agent: string, task: string, signal: AbortSignal, progress: (text: string) => void) => Promise<ToolResult>;
+  spawnAgent?: (
+    agent: string,
+    task: string,
+    signal: AbortSignal,
+    progress: (text: string) => void,
+  ) => Promise<ToolResult>;
   /** Live one-line progress for long tools (shown in place of the spinner label). */
   progress?: (text: string) => void;
   /** True when this exact tool output is still in the conversation (lets read_file skip re-sending a file). */
@@ -83,7 +88,11 @@ function clean(schema: unknown): unknown {
 export function toOllamaTool(t: ToolDef): Tool {
   return {
     type: 'function',
-    function: { name: t.name, description: t.description, parameters: clean(z.toJSONSchema(t.schema)) as Tool['function']['parameters'] },
+    function: {
+      name: t.name,
+      description: t.description,
+      parameters: clean(z.toJSONSchema(t.schema)) as Tool['function']['parameters'],
+    },
   };
 }
 
@@ -91,7 +100,10 @@ export function toOllamaTool(t: ToolDef): Tool {
  * Validate arguments, coercing the usual small-model mistakes:
  * numbers/booleans sent as strings, and nested JSON sent as a string.
  */
-export function parseArgs(t: ToolDef, raw: unknown): { ok: true; args: Record<string, unknown> } | { ok: false; error: string } {
+export function parseArgs(
+  t: ToolDef,
+  raw: unknown,
+): { ok: true; args: Record<string, unknown> } | { ok: false; error: string } {
   let input = raw;
   if (typeof input === 'string') {
     try {
@@ -115,15 +127,30 @@ export function parseArgs(t: ToolDef, raw: unknown): { ok: true; args: Record<st
   const second = t.schema.safeParse(coerced);
   if (second.success) return { ok: true, args: second.data as Record<string, unknown> };
   const issues = second.error.issues.map((i) => `- ${i.path.join('.') || 'arguments'}: ${i.message}`).join('\n');
-  return { ok: false, error: `Invalid arguments for ${t.name} — nothing was run.\n${issues}\nExpected: ${signature(t)}\nCall it again with corrected arguments.` };
+  return {
+    ok: false,
+    error: `Invalid arguments for ${t.name} — nothing was run.\n${issues}\nExpected: ${signature(t)}\nCall it again with corrected arguments.`,
+  };
 }
 
 /** One-line parameter summary from a tool's schema: name(path: string, offset?: integer, …). */
 export function signature(t: ToolDef): string {
-  const js = z.toJSONSchema(t.schema) as { properties?: Record<string, { type?: string | string[]; enum?: unknown[]; anyOf?: { type?: string }[] }>; required?: string[] };
+  const js = z.toJSONSchema(t.schema) as {
+    properties?: Record<string, { type?: string | string[]; enum?: unknown[]; anyOf?: { type?: string }[] }>;
+    required?: string[];
+  };
   const req = new Set(js.required ?? []);
   const params = Object.entries(js.properties ?? {}).map(([k, v]) => {
-    const type = v.enum ? v.enum.map((e) => JSON.stringify(e)).join('|') : Array.isArray(v.type) ? v.type.join('|') : (v.type ?? v.anyOf?.map((a) => a.type).filter(Boolean).join('|') ?? 'any');
+    const type = v.enum
+      ? v.enum.map((e) => JSON.stringify(e)).join('|')
+      : Array.isArray(v.type)
+        ? v.type.join('|')
+        : (v.type ??
+          v.anyOf
+            ?.map((a) => a.type)
+            .filter(Boolean)
+            .join('|') ??
+          'any');
     return `${k}${req.has(k) ? '' : '?'}: ${type}`;
   });
   return `${t.name}(${params.join(', ')})`;

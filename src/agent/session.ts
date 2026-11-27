@@ -1,33 +1,63 @@
 import { randomUUID } from 'node:crypto';
-import { isHarnessMessage, stripContext } from '../attachments';
+import { join } from 'node:path';
 import type { Message, Tool } from 'ollama';
-import { keepAlive, numCtx, type Config, type Mode } from '../config';
-import { chatStream, listModels, makeRoomFor, type Stats } from '../llm/client';
-import { remoteModel } from '../llm/providers';
-import { saveSession } from '../store/db';
-import type { Checkpoints } from '../checkpoints';
-import { parseArgs, toOllamaTool, truncate, type PlanStep, type Risk, type ToolContext, type ToolDef, type ToolResult } from '../tools/registry';
 import { shortModel } from '../agents';
-import { exitPlanTool, renderPlan, stepsFromText } from '../tools/plan';
-import { runCommandTool, takeJobNotices } from '../tools/shell';
-import { autoVerify, condenseOutput } from '../checks';
 import { apiIndex, missingMemberHints } from '../apidocs';
-import { formatDiagnostics, lspFor } from '../lsp';
-import { resolvePath } from '../tools/fs';
-import { decide, loadSettings, runCheck, runHooks, saveRule, suggestRule, type Rules, type Settings } from '../settings';
-import { backendFor } from '../llm/client';
-import { fromMetrics, record, SessionPerf, setTelemetry, type StepType, type TelemetryRecord } from '../telemetry';
-import { calibrateTokens, estimateTokens, shortHash } from '../tokens';
+import { isHarnessMessage, stripContext } from '../attachments';
+import type { Checkpoints } from '../checkpoints';
+import { autoVerify, condenseOutput } from '../checks';
+import { type Config, keepAlive, type Mode, numCtx, reasoningReplay, requestCtx, routeModel } from '../config';
+import { BackendError, type Think } from '../llm/backend';
 import { calibration } from '../llm/calibration';
-import { compactionPrompt, mergePinned, parsePinned, PINNED_SCHEMA, renderPinned, type PinnedFacts } from './compaction';
-import { buildRequest, canonicalArguments, canonicalMessage, freezeTools, normalizeText, type FrozenPrefix } from './request';
+import { backendFor, chatStream, listModels, makeRoomFor, type Stats } from '../llm/client';
+import { remoteModel } from '../llm/providers';
+import { formatDiagnostics, lspFor } from '../lsp';
+import {
+  decide,
+  loadSettings,
+  type Rules,
+  runCheck,
+  runHooks,
+  type Settings,
+  saveRule,
+  suggestRule,
+} from '../settings';
+import { saveSession } from '../store/db';
+import { fromMetrics, record, SessionPerf, type StepType, setTelemetry, type TelemetryRecord } from '../telemetry';
+import { calibrateTokens, estimateTokens, shortHash } from '../tokens';
+import { resolvePath } from '../tools/fs';
 import { CALL_TOOL, toolSurface } from '../tools/meta';
 import { capOutput, scratchRoot } from '../tools/output';
-import { join } from 'node:path';
-import { isLooping, routeThinking, toggleBrokeCache } from './think';
-import { BackendError, type Think } from '../llm/backend';
-import { reasoningReplay, requestCtx, routeModel } from '../config';
 import { todayString } from '../tools/personal';
+import { exitPlanTool, renderPlan, stepsFromText } from '../tools/plan';
+import {
+  type PlanStep,
+  parseArgs,
+  type Risk,
+  type ToolContext,
+  type ToolDef,
+  type ToolResult,
+  toOllamaTool,
+  truncate,
+} from '../tools/registry';
+import { runCommandTool, takeJobNotices } from '../tools/shell';
+import {
+  compactionPrompt,
+  mergePinned,
+  PINNED_SCHEMA,
+  type PinnedFacts,
+  parsePinned,
+  renderPinned,
+} from './compaction';
+import {
+  buildRequest,
+  canonicalArguments,
+  canonicalMessage,
+  type FrozenPrefix,
+  freezeTools,
+  normalizeText,
+} from './request';
+import { isLooping, routeThinking, toggleBrokeCache } from './think';
 
 export interface ApprovalRequest {
   tool: ToolDef;
@@ -44,7 +74,13 @@ export interface ApprovalRequest {
 }
 /** 'project' saves `rule` for this project; for exit_plan, 'always' means "approve and switch to auto mode". */
 /** `edit`: run it, but with these arguments changed (the user edited the command before approving). */
-export type ApprovalAnswer = 'yes' | 'always' | 'project' | 'no' | { feedback: string } | { edit: Record<string, unknown> };
+export type ApprovalAnswer =
+  | 'yes'
+  | 'always'
+  | 'project'
+  | 'no'
+  | { feedback: string }
+  | { edit: Record<string, unknown> };
 
 export type AgentEvent =
   | { type: 'thinking'; text: string }
@@ -170,7 +206,8 @@ export class Session {
       this.summary = first.content.slice(9).trim();
       this.messages.shift();
       const u = this.messages.findIndex((m) => m.role === 'user');
-      if (u >= 0) this.messages[u] = { ...this.messages[u], content: withSummary(this.summary, this.messages[u].content) };
+      if (u >= 0)
+        this.messages[u] = { ...this.messages[u], content: withSummary(this.summary, this.messages[u].content) };
     }
   }
 
@@ -249,7 +286,9 @@ export class Session {
     if (!this.messages.length || this.ephemeral) return;
     if (!this.title) {
       // What you typed, without the context quail added to it.
-      const firstUser = stripContext(this.messages.find((m) => m.role === 'user' && !isHarnessMessage(m.content))?.content ?? '');
+      const firstUser = stripContext(
+        this.messages.find((m) => m.role === 'user' && !isHarnessMessage(m.content))?.content ?? '',
+      );
       this.title = firstUser.replace(/\s+/g, ' ').trim().slice(0, 70) || null;
     }
     try {
@@ -313,7 +352,10 @@ export class Session {
       const t = estimateTokens(m.content, { model: this.model });
       if (t < 200) return m;
       freed += t;
-      return { ...m, content: `[output removed to free context (${m.content.split('\n').length} lines) — call ${m.tool_name ?? 'the tool'} again if you still need it]` };
+      return {
+        ...m,
+        content: `[output removed to free context (${m.content.split('\n').length} lines) — call ${m.tool_name ?? 'the tool'} again if you still need it]`,
+      };
     });
     if (freed) {
       this.historyRewritten = true;
@@ -336,9 +378,19 @@ export class Session {
     this.sinceCompaction = 0;
     const reasoning = reasoningReplay(this.config, this.model);
     const tokensOf = (m: Message) =>
-      estimateTokens(m.content + (reasoning === 'preserve' && m.thinking ? m.thinking : '') + (m.tool_calls ? JSON.stringify(m.tool_calls) : ''), { model: this.model });
+      estimateTokens(
+        m.content +
+          (reasoning === 'preserve' && m.thinking ? m.thinking : '') +
+          (m.tool_calls ? JSON.stringify(m.tool_calls) : ''),
+        { model: this.model },
+      );
     // Keep whole turns from the end while they fit in the target (minus room for the summary).
-    const allowance = Math.max(512, Math.floor(this.contextBudget * c.target) - estimateTokens(this.frozenPrefix.system, { model: this.model }) - 1500);
+    const allowance = Math.max(
+      512,
+      Math.floor(this.contextBudget * c.target) -
+        estimateTokens(this.frozenPrefix.system, { model: this.model }) -
+        1500,
+    );
     let cut = userIdx[userIdx.length - 1];
     let kept = this.messages.slice(cut).reduce((a, m) => a + tokensOf(m), 0);
     for (let k = userIdx.length - 2; k >= 0; k--) {
@@ -370,14 +422,25 @@ export class Session {
       })) {
         if (ev.type !== 'done') continue;
         raw = ev.message.content;
-        this.recordRequest(req.messages, req.tools ?? [], ev.stats, { role: 'assistant', content: '' }, new Map(), -1, false);
+        this.recordRequest(
+          req.messages,
+          req.tools ?? [],
+          ev.stats,
+          { role: 'assistant', content: '' },
+          new Map(),
+          -1,
+          false,
+        );
       }
     } finally {
       this.nextStep = prevStep;
     }
     const facts = parsePinned(raw);
     if (!facts && !raw.trim()) return false;
-    this.pinned = mergePinned(this.pinned, facts ?? { task: '', constraints: [], decisions: [], files: [], progress: raw.trim().slice(0, 2000) });
+    this.pinned = mergePinned(
+      this.pinned,
+      facts ?? { task: '', constraints: [], decisions: [], files: [], progress: raw.trim().slice(0, 2000) },
+    );
     const summary = renderPinned(this.pinned);
     this.summary = summary;
 
@@ -387,7 +450,10 @@ export class Session {
     const keepTools = new Set(toolAt.slice(-3));
     const trimmed = tail.map((m, i) =>
       m.role === 'tool' && !keepTools.has(i) && tokensOf(m) > 300
-        ? { ...m, content: `[output removed during compaction (${m.content.split('\n').length} lines) — call ${m.tool_name ?? 'the tool'} again if you still need it]` }
+        ? {
+            ...m,
+            content: `[output removed during compaction (${m.content.split('\n').length} lines) — call ${m.tool_name ?? 'the tool'} again if you still need it]`,
+          }
         : m,
     );
     trimmed[0] = { ...trimmed[0], content: withSummary(summary, trimmed[0].content.replace(SUMMARY_RE, '')) };
@@ -397,7 +463,9 @@ export class Session {
     this.historyRewritten = true;
     this.lastReminder = '';
     this.sinceCompaction = 0;
-    const systemTokens = estimateTokens(this.frozenPrefix.system + JSON.stringify(this.frozenPrefix.tools), { model: this.model });
+    const systemTokens = estimateTokens(this.frozenPrefix.system + JSON.stringify(this.frozenPrefix.tools), {
+      model: this.model,
+    });
     this.lastPromptTokens = systemTokens + trimmed.reduce((a, m) => a + tokensOf(m), 0);
     return true;
   }
@@ -409,7 +477,16 @@ export class Session {
   }
 
   /** One telemetry record per request: cache reuse, timings, parse failures, and where the prefix broke (if it did). */
-  private recordRequest(msgs: Message[], tools: Tool[], stats: Stats, assistant: Message, byName: Map<string, ToolDef>, step: number, think?: Think, watchdog?: TelemetryRecord['watchdog']) {
+  private recordRequest(
+    msgs: Message[],
+    tools: Tool[],
+    stats: Stats,
+    assistant: Message,
+    byName: Map<string, ToolDef>,
+    step: number,
+    think?: Think,
+    watchdog?: TelemetryRecord['watchdog'],
+  ) {
     const system = JSON.stringify(msgs[0]);
     const toolsJson = JSON.stringify(tools);
     const ser = msgs.slice(1).map((m) => JSON.stringify(m));
@@ -425,8 +502,21 @@ export class Session {
             break;
           }
     }
-    const fullReprocess = !!prev && !this.historyRewritten && prev.model === this.model && prefixBreak === undefined && !stats.metrics.reloaded && prev.promptTokens > 1024 && stats.metrics.cachedTokens < prev.promptTokens * 0.5;
-    this.lastRequest = { system, tools: toolsJson, messages: ser, model: this.model, promptTokens: stats.metrics.promptTokens };
+    const fullReprocess =
+      !!prev &&
+      !this.historyRewritten &&
+      prev.model === this.model &&
+      prefixBreak === undefined &&
+      !stats.metrics.reloaded &&
+      prev.promptTokens > 1024 &&
+      stats.metrics.cachedTokens < prev.promptTokens * 0.5;
+    this.lastRequest = {
+      system,
+      tools: toolsJson,
+      messages: ser,
+      model: this.model,
+      promptTokens: stats.metrics.promptTokens,
+    };
     this.historyRewritten = false;
     let parseFailures = 0;
     for (const c of assistant.tool_calls ?? []) {
@@ -461,18 +551,55 @@ export class Session {
     record(r);
     // Every real count teaches the estimator this model's characters per token.
     if (stats.metrics.promptTokens) {
-      const chars = toolsJson.length + msgs.reduce((a, m) => a + m.content.length + (m.thinking?.length ?? 0) + (m.tool_calls ? JSON.stringify(m.tool_calls).length : 0), 0);
+      const chars =
+        toolsJson.length +
+        msgs.reduce(
+          (a, m) =>
+            a + m.content.length + (m.thinking?.length ?? 0) + (m.tool_calls ? JSON.stringify(m.tool_calls).length : 0),
+          0,
+        );
       calibrateTokens(this.model, chars, stats.metrics.promptTokens);
     }
   }
 
   /** A request the watchdog cancelled: no server metrics, but it cost wall-clock time. */
-  private recordTrip(step: number, think: Think | undefined, watchdog: NonNullable<TelemetryRecord['watchdog']>, wallMs: number) {
+  private recordTrip(
+    step: number,
+    think: Think | undefined,
+    watchdog: NonNullable<TelemetryRecord['watchdog']>,
+    wallMs: number,
+  ) {
     const { backend } = backendFor(this.config.host, this.model);
     const r: TelemetryRecord = {
       ...fromMetrics(
-        { backend: backend.name, promptTokens: 0, cachedTokens: 0, cachedEstimated: false, evaluatedTokens: 0, prefillMs: 0, decodeTokens: 0, decodeMs: 0, reasoningTokens: 0, loadMs: 0, reloaded: false, wallMs, ttftMs: 0 },
-        { session: this.id, turn: this.turns, step, stepType: this.nextStep, model: this.model, mode: this.mode, requestHash: '', ownPromptTokens: 0, think, parseFailures: 0, recoveredCalls: 0 },
+        {
+          backend: backend.name,
+          promptTokens: 0,
+          cachedTokens: 0,
+          cachedEstimated: false,
+          evaluatedTokens: 0,
+          prefillMs: 0,
+          decodeTokens: 0,
+          decodeMs: 0,
+          reasoningTokens: 0,
+          loadMs: 0,
+          reloaded: false,
+          wallMs,
+          ttftMs: 0,
+        },
+        {
+          session: this.id,
+          turn: this.turns,
+          step,
+          stepType: this.nextStep,
+          model: this.model,
+          mode: this.mode,
+          requestHash: '',
+          ownPromptTokens: 0,
+          think,
+          parseFailures: 0,
+          recoveredCalls: 0,
+        },
       ),
       watchdog,
     };
@@ -481,7 +608,11 @@ export class Session {
     record(r);
   }
 
-  private needsApproval(t: ToolDef, args: Record<string, unknown>, risk: Risk): { ask: boolean; reason?: string; deny?: string } {
+  private needsApproval(
+    t: ToolDef,
+    args: Record<string, unknown>,
+    risk: Risk,
+  ): { ask: boolean; reason?: string; deny?: string } {
     const rule = decide(this.settings.rules, t.name, args, this.cwd);
     if (rule === 'deny') return { ask: false, deny: 'a deny rule in your permissions' };
     const reason = t.alwaysAsk?.(args as never, this.ctx(new AbortController().signal));
@@ -510,7 +641,13 @@ export class Session {
   /** Tools the model may call right now (plan mode hides the ones that change things). */
   visibleTools(): ToolDef[] {
     if (this.planMode)
-      return this.tools.filter((t) => t.name === 'exit_plan' || t.name === 'run_command' || t.name === 'task' || (typeof t.risk === 'string' && (t.risk === 'safe' || t.risk === 'network') && t.name !== 'plan'));
+      return this.tools.filter(
+        (t) =>
+          t.name === 'exit_plan' ||
+          t.name === 'run_command' ||
+          t.name === 'task' ||
+          (typeof t.risk === 'string' && (t.risk === 'safe' || t.risk === 'network') && t.name !== 'plan'),
+      );
     return this.tools.filter((t) => t.name !== 'exit_plan');
   }
 
@@ -519,18 +656,25 @@ export class Session {
     const parts: string[] = [];
     if (this.planMode)
       parts.push(
-        'PLAN MODE (read-only): investigate with the read and search tools — don\'t change files or run commands that change anything. When you understand the task, call exit_plan with a short numbered plan. If the user only asked a question, just answer it.',
+        "PLAN MODE (read-only): investigate with the read and search tools — don't change files or run commands that change anything. When you understand the task, call exit_plan with a short numbered plan. If the user only asked a question, just answer it.",
       );
     else if (this.plan.length && this.plan.some((p) => p.status !== 'done'))
       parts.push(`Your plan (update it with the plan tool as you go):\n${renderPlan(this.plan)}`);
     if (this.mode === 'code' || this.ephemeral) parts.push(...takeJobNotices());
     // The date in the frozen system prompt went stale (a session running past midnight).
-    if (this.prefix && this.prefixDate && todayString() !== this.prefixDate) parts.push(`Today is now ${todayString()}.`);
+    if (this.prefix && this.prefixDate && todayString() !== this.prefixDate)
+      parts.push(`Today is now ${todayString()}.`);
     return parts.length ? `<reminder>\n${parts.join('\n\n')}\n</reminder>` : '';
   }
 
   /** Run a subagent to completion and return its report. */
-  private async runAgent(name: string, task: string, signal: AbortSignal, progress: (t: string) => void, approve: (r: ApprovalRequest) => Promise<ApprovalAnswer>): Promise<ToolResult> {
+  private async runAgent(
+    name: string,
+    task: string,
+    signal: AbortSignal,
+    progress: (t: string) => void,
+    approve: (r: ApprovalRequest) => Promise<ApprovalAnswer>,
+  ): Promise<ToolResult> {
     const child = this.makeAgent?.(this, name);
     if (!child) return { output: `Could not start the ${name} agent.`, isError: true };
     const started = Date.now();
@@ -546,13 +690,18 @@ export class Session {
         if (ev.result.isError) errors++;
       }
     }
-    const last = [...child.messages].reverse().find((m) => m.role === 'assistant' && m.content.trim() && !m.content.includes('[Interrupted'))?.content.trim();
+    const last = [...child.messages]
+      .reverse()
+      .find((m) => m.role === 'assistant' && m.content.trim() && !m.content.includes('[Interrupted'))
+      ?.content.trim();
     // Ask for the result in a fixed shape (a continuation of the child's conversation: its prefix is cached).
     const structured = last && !signal.aborted ? await child.report(signal).catch(() => undefined) : undefined;
     const report = structured ? renderReport(structured) : last;
     const secs = Math.round((Date.now() - started) / 1000);
     return {
-      output: report ? `[${name} agent report]\n${truncate(report, 6000)}` : `The ${name} agent finished without a report (${calls} tool calls). Try a more specific task, or do it yourself.`,
+      output: report
+        ? `[${name} agent report]\n${truncate(report, 6000)}`
+        : `The ${name} agent finished without a report (${calls} tool calls). Try a more specific task, or do it yourself.`,
       isError: !report,
       summary: `${child.model !== this.model ? `${shortModel(child.model)} · ` : ''}${calls} tool call${calls === 1 ? '' : 's'}${errors ? ` (${errors} failed)` : ''} · ${secs}s`,
       display: report ? report.split('\n').slice(0, 6).join('\n') : undefined,
@@ -565,7 +714,8 @@ export class Session {
     const req = buildRequest({ prefix: this.frozenPrefix, history: this.messages, reasoning });
     req.messages.push({
       role: 'user',
-      content: '[report] Give your result to the main agent as JSON: conclusion (the direct answer or outcome), evidence (short facts that support it, with path:line where you can), files (paths that matter). Only what you found; no process.',
+      content:
+        '[report] Give your result to the main agent as JSON: conclusion (the direct answer or outcome), evidence (short facts that support it, with path:line where you can), files (paths that matter). Only what you found; no process.',
     });
     const prev = this.nextStep;
     this.nextStep = 'report';
@@ -586,7 +736,15 @@ export class Session {
       })) {
         if (ev.type !== 'done') continue;
         raw = ev.message.content;
-        this.recordRequest(req.messages, req.tools ?? [], ev.stats, { role: 'assistant', content: '' }, new Map(), -1, false);
+        this.recordRequest(
+          req.messages,
+          req.tools ?? [],
+          ev.stats,
+          { role: 'assistant', content: '' },
+          new Map(),
+          -1,
+          false,
+        );
       }
     } finally {
       this.nextStep = prev;
@@ -602,7 +760,8 @@ export class Session {
     const tool = this.tools.find((t) => t.name === 'exit_plan') ?? exitPlanTool;
     const answer = await approve({ tool, label: 'plan', args: { plan }, risk: 'safe', preview: plan });
     if (answer === 'no') return { outcome: 'rejected' };
-    if (typeof answer === 'object') return { outcome: 'feedback', feedback: 'feedback' in answer ? answer.feedback : '' };
+    if (typeof answer === 'object')
+      return { outcome: 'feedback', feedback: 'feedback' in answer ? answer.feedback : '' };
     this.planMode = false;
     if (answer === 'always') this.auto = true;
     const steps = stepsFromText(plan);
@@ -649,13 +808,19 @@ export class Session {
     }
 
     if (!this.ephemeral && this.settings.hooks.some((h) => h.event === 'UserPromptSubmit')) {
-      const h = await runHooks(this.settings.hooks, 'UserPromptSubmit', { cwd: this.cwd, sessionId: this.id, prompt: input, signal: opts.signal });
+      const h = await runHooks(this.settings.hooks, 'UserPromptSubmit', {
+        cwd: this.cwd,
+        sessionId: this.id,
+        prompt: input,
+        signal: opts.signal,
+      });
       for (const w of h.warnings) yield { type: 'notice', text: w };
       if (h.block) {
         yield { type: 'notice', text: `A UserPromptSubmit hook blocked this message: ${h.block}` };
         return;
       }
-      if (h.context.length) extra = [extra, `<hook_context>\n${h.context.join('\n')}\n</hook_context>`].filter(Boolean).join('\n\n');
+      if (h.context.length)
+        extra = [extra, `<hook_context>\n${h.context.join('\n')}\n</hook_context>`].filter(Boolean).join('\n\n');
     }
 
     const userMsg: Message = { role: 'user', content: extra ? `${extra}\n\n${input}` : input };
@@ -676,7 +841,12 @@ export class Session {
       const heavy = this.config.models.heavy;
       if (!heavy || this.model === heavy) return;
       const remote = remoteModel(heavy);
-      const installed = remote ? !!remote.apiKey : await listModels(this.config.host).then((ms) => ms.some((m) => m.name === heavy), () => false);
+      const installed = remote
+        ? !!remote.apiKey
+        : await listModels(this.config.host).then(
+            (ms) => ms.some((m) => m.name === heavy),
+            () => false,
+          );
       if (!installed) return;
       escalated = true;
       const from = this.model;
@@ -692,7 +862,8 @@ export class Session {
           yield { type: 'compacting' };
           const before = this.contextUsage;
           if (await this.compact(opts.signal)) yield { type: 'compacted', before };
-        } else if (compaction === 'trim' && this.trimToolOutput()) yield { type: 'notice', text: 'Context nearly full — dropped older tool output' };
+        } else if (compaction === 'trim' && this.trimToolOutput())
+          yield { type: 'notice', text: 'Context nearly full — dropped older tool output' };
         this.sinceCompaction++;
 
         let assistant: Message | undefined;
@@ -704,7 +875,11 @@ export class Session {
         // Ollama can reuse their cached prefix instead of re-reading the whole conversation.
         const note = this.reminder();
         // An unchanged reminder is repeated only once it has drifted well back in the context.
-        if (note && (note !== this.lastReminder || this.messages.length - this.lastReminderAt > 6) && this.messages.length) {
+        if (
+          note &&
+          (note !== this.lastReminder || this.messages.length - this.lastReminderAt > 6) &&
+          this.messages.length
+        ) {
           const last = this.messages[this.messages.length - 1];
           this.messages[this.messages.length - 1] = { ...last, content: `${last.content}\n\n${note}` };
           this.lastReminderAt = this.messages.length;
@@ -714,7 +889,12 @@ export class Session {
         const req = buildRequest({ prefix: this.frozenPrefix, history: this.messages, reasoning });
         const stepThink = noThinkOnce
           ? false
-          : routeThinking({ enabled: this.think, step: this.nextStep, policy: this.config.thinking?.policy ?? 'router', toggleUnsafe: toggleUnsafe.has(this.model) });
+          : routeThinking({
+              enabled: this.think,
+              step: this.nextStep,
+              policy: this.config.thinking?.policy ?? 'router',
+              toggleUnsafe: toggleUnsafe.has(this.model),
+            });
         noThinkOnce = false;
         // Watchdog: a wall-clock limit, a decode cap and a loop detector. A runaway request is cancelled and retried
         // once without thinking — on Ollama this is the only hard limit on reasoning.
@@ -736,9 +916,16 @@ export class Session {
         {
           // How much the server has to read before the first token: everything after what it saw last time.
           const prev = this.lastRequest;
-          const fresh = !prev || prev.model !== this.model || this.historyRewritten ? req.messages : req.messages.slice(prev.messages.length + 1); // +1: the system message
+          const fresh =
+            !prev || prev.model !== this.model || this.historyRewritten
+              ? req.messages
+              : req.messages.slice(prev.messages.length + 1); // +1: the system message
           const est = (ms: unknown[]) => estimateTokens(JSON.stringify(ms), { model: this.model, headroom: 0 });
-          yield { type: 'request', promptTokens: est(req.messages) + est(req.tools ?? []), newTokens: est(fresh) + (prev ? 0 : est(req.tools ?? [])) };
+          yield {
+            type: 'request',
+            promptTokens: est(req.messages) + est(req.tools ?? []),
+            newTokens: est(fresh) + (prev ? 0 : est(req.tools ?? [])),
+          };
         }
         const rewrittenBefore = this.historyRewritten;
         let streamed = '';
@@ -768,15 +955,32 @@ export class Session {
               }
               assistant = m;
               this.recordRequest(req.messages, req.tools ?? [], ev.stats, m, byName, step, stepThink);
-              if (stepThink !== lastThink && lastThink !== undefined && !rewrittenBefore && this.lastRequestPrompt && toggleBrokeCache({ evaluated: ev.stats.metrics.evaluatedTokens, promptTokens: ev.stats.metrics.promptTokens, prevPromptTokens: this.lastRequestPrompt }) && !ev.stats.metrics.reloaded) {
+              if (
+                stepThink !== lastThink &&
+                lastThink !== undefined &&
+                !rewrittenBefore &&
+                this.lastRequestPrompt &&
+                toggleBrokeCache({
+                  evaluated: ev.stats.metrics.evaluatedTokens,
+                  promptTokens: ev.stats.metrics.promptTokens,
+                  prevPromptTokens: this.lastRequestPrompt,
+                }) &&
+                !ev.stats.metrics.reloaded
+              ) {
                 toggleUnsafe.add(this.model);
-                yield { type: 'notice', text: `${this.model} re-reads the conversation when thinking is switched per step — keeping it fixed for this model` };
+                yield {
+                  type: 'notice',
+                  text: `${this.model} re-reads the conversation when thinking is switched per step — keeping it fixed for this model`,
+                };
               }
               lastThink = stepThink;
               this.lastRequestPrompt = ev.stats.metrics.promptTokens;
               // evalTokens includes thinking; it stays in the context only when reasoning is replayed.
               const { thinking } = m;
-              const thinkTokens = thinking && reasoning === 'drop' ? ev.stats.metrics.reasoningTokens || Math.round(thinking.length / 4) : 0;
+              const thinkTokens =
+                thinking && reasoning === 'drop'
+                  ? ev.stats.metrics.reasoningTokens || Math.round(thinking.length / 4)
+                  : 0;
               this.lastPromptTokens = ev.stats.promptTokens + Math.max(0, ev.stats.evalTokens - thinkTokens);
               // Stored byte-exact, reasoning included; buildRequest decides what is sent back.
               this.messages.push(canonicalMessage(m, 'preserve'));
@@ -795,7 +999,13 @@ export class Session {
         } catch (e) {
           if (!tripped || opts.signal.aborted) {
             // The local server stopped (crash, update, someone quit the app): start it again and redo this step once.
-            const restartable = !opts.signal.aborted && !serverRestarted && e instanceof BackendError && e.kind === 'unavailable' && this.config.startOllama && !remoteModel(this.model);
+            const restartable =
+              !opts.signal.aborted &&
+              !serverRestarted &&
+              e instanceof BackendError &&
+              e.kind === 'unavailable' &&
+              this.config.startOllama &&
+              !remoteModel(this.model);
             if (!restartable) throw e;
             serverLost = e;
           }
@@ -806,7 +1016,11 @@ export class Session {
           const lost = serverLost;
           serverLost = undefined;
           serverRestarted = true;
-          yield { type: 'notice', text: 'Lost the connection to Ollama — restarting it and trying again', discard: true };
+          yield {
+            type: 'notice',
+            text: 'Lost the connection to Ollama — restarting it and trying again',
+            discard: true,
+          };
           const { startOllama } = await import('../ollamastart');
           if (!(await startOllama(this.config.host))) throw lost;
           partial = '';
@@ -816,9 +1030,17 @@ export class Session {
         if (tripped) {
           if (tripped !== 'decode_cap') this.recordTrip(step, stepThink, tripped, Date.now() - started);
           partial = '';
-          const what = tripped === 'timeout' ? `stalled for ${wd.requestSec}s` : tripped === 'loop' ? 'started repeating itself' : `hit the ${wd.maxTokens}-token limit while thinking`;
+          const what =
+            tripped === 'timeout'
+              ? `stalled for ${wd.requestSec}s`
+              : tripped === 'loop'
+                ? 'started repeating itself'
+                : `hit the ${wd.maxTokens}-token limit while thinking`;
           if (watchdogRetried) {
-            yield { type: 'notice', text: `The model ${what} again — stopped. Try rephrasing, /heavy, or raise watchdog limits in the config.` };
+            yield {
+              type: 'notice',
+              text: `The model ${what} again — stopped. Try rephrasing, /heavy, or raise watchdog limits in the config.`,
+            };
             return;
           }
           watchdogRetried = true;
@@ -870,7 +1092,13 @@ export class Session {
             const id = randomUUID();
             yield { type: 'tool_start', id, name: 'check', label: verify };
             const started = Date.now();
-            const r = await runCheck(verify, this.cwd, opts.signal, 300, detected && this.config.sandbox && !this.autoCheckAsked.has(verify));
+            const r = await runCheck(
+              verify,
+              this.cwd,
+              opts.signal,
+              300,
+              detected && this.config.sandbox && !this.autoCheckAsked.has(verify),
+            );
             const lines = r.output ? r.output.split('\n').length : 0;
             yield {
               type: 'tool_end',
@@ -878,7 +1106,12 @@ export class Session {
               name: 'check',
               label: verify,
               ms: Date.now() - started,
-              result: { output: r.output, isError: !r.ok, summary: r.ok ? `passed · ${lines} lines` : `failed (exit ${r.code})`, display: r.ok ? undefined : r.output.split('\n').slice(-8).join('\n') },
+              result: {
+                output: r.output,
+                isError: !r.ok,
+                summary: r.ok ? `passed · ${lines} lines` : `failed (exit ${r.code})`,
+                display: r.ok ? undefined : r.output.split('\n').slice(-8).join('\n'),
+              },
             };
             if (opts.signal.aborted) return;
             if (!r.ok) {
@@ -893,7 +1126,12 @@ export class Session {
             }
           }
           if (this.settings.hooks.some((h) => h.event === 'Stop') && stopBlocks < 3) {
-            const h = await runHooks(this.settings.hooks, 'Stop', { cwd: this.cwd, sessionId: this.id, result: assistant?.content, signal: opts.signal });
+            const h = await runHooks(this.settings.hooks, 'Stop', {
+              cwd: this.cwd,
+              sessionId: this.id,
+              result: assistant?.content,
+              signal: opts.signal,
+            });
             for (const w of h.warnings) yield { type: 'notice', text: w };
             if (h.block) {
               stopBlocks++;
@@ -914,18 +1152,35 @@ export class Session {
           const id = randomUUID();
           const tool = name === CALL_TOOL ? undefined : byName.get(name);
           // The result answers the call as the model made it (call_tool stays call_tool in history).
-          const pushResult = (content: string) => this.messages.push({ role: 'tool', content: normalizeText(content), tool_name: call.function.name });
+          const pushResult = (content: string) =>
+            this.messages.push({ role: 'tool', content: normalizeText(content), tool_name: call.function.name });
 
           if (!tool) {
-            pushResult(`Unknown tool "${name}". Available: ${[...byName.keys()].filter((n) => n !== CALL_TOOL).join(', ')}.`);
-            yield { type: 'tool_end', id, name, label: '', ms: 0, result: { output: 'unknown tool', isError: true, summary: 'unknown tool' } };
+            pushResult(
+              `Unknown tool "${name}". Available: ${[...byName.keys()].filter((n) => n !== CALL_TOOL).join(', ')}.`,
+            );
+            yield {
+              type: 'tool_end',
+              id,
+              name,
+              label: '',
+              ms: 0,
+              result: { output: 'unknown tool', isError: true, summary: 'unknown tool' },
+            };
             yield* strike('called a tool that does not exist');
             continue;
           }
           const parsed = parseArgs(tool, unwrapped.args);
           if (!parsed.ok) {
             pushResult(parsed.error);
-            yield { type: 'tool_end', id, name, label: '', ms: 0, result: { output: parsed.error, isError: true, summary: 'bad arguments' } };
+            yield {
+              type: 'tool_end',
+              id,
+              name,
+              label: '',
+              ms: 0,
+              result: { output: parsed.error, isError: true, summary: 'bad arguments' },
+            };
             yield* strike('sent invalid tool arguments');
             continue;
           }
@@ -934,7 +1189,14 @@ export class Session {
           let editedNote = '';
           if (this.allowedTools && !this.allowedTools.has(name)) {
             pushResult(`${name} isn't available to this agent. Use: ${[...this.allowedTools].join(', ')}.`);
-            yield { type: 'tool_end', id, name, label, ms: 0, result: { output: 'not available to this agent', isError: true, summary: 'not available here' } };
+            yield {
+              type: 'tool_end',
+              id,
+              name,
+              label,
+              ms: 0,
+              result: { output: 'not available to this agent', isError: true, summary: 'not available here' },
+            };
             stepFailed = true;
             continue;
           }
@@ -942,7 +1204,9 @@ export class Session {
           const sig = `${name}:${JSON.stringify(args)}`;
           recentCalls.push(sig);
           if (recentCalls.filter((s) => s === sig).length >= 3) {
-            pushResult('You already made this exact call several times. Use the earlier results, try something different, or answer the user.');
+            pushResult(
+              'You already made this exact call several times. Use the earlier results, try something different, or answer the user.',
+            );
             yield { type: 'notice', text: `Stopped a repeated ${name} call` };
             yield* strike('kept repeating the same call');
             continue;
@@ -968,27 +1232,49 @@ export class Session {
               return;
             }
             if (r.outcome === 'feedback') {
-              yield refuse(`The user wants changes to the plan: ${r.feedback}\nKeep investigating if needed, then call exit_plan again with the revised plan.`, 'changes requested');
+              yield refuse(
+                `The user wants changes to the plan: ${r.feedback}\nKeep investigating if needed, then call exit_plan again with the revised plan.`,
+                'changes requested',
+              );
               continue;
             }
             const out = `The user approved the plan${this.auto ? ' and turned on auto mode' : ''}. Implement it now, step by step${this.plan.length ? ', marking progress with the plan tool' : ''}. Verify the result when done.`;
             pushResult(out);
-            yield { type: 'tool_end', id, name, label: 'plan', ms: 0, result: { output: out, summary: 'approved', display: plan } };
+            yield {
+              type: 'tool_end',
+              id,
+              name,
+              label: 'plan',
+              ms: 0,
+              result: { output: out, summary: 'approved', display: plan },
+            };
             continue;
           }
 
           const risk = typeof tool.risk === 'function' ? tool.risk(args as never, this.ctx(opts.signal)) : tool.risk;
           if (this.planMode && (!visibleNames.has(name) || risk === 'write' || risk === 'exec')) {
-            yield refuse(`Plan mode is read-only: ${name} ${label} was not run. Investigate with read-only tools, then call exit_plan with your plan.`, 'plan mode: read-only');
+            yield refuse(
+              `Plan mode is read-only: ${name} ${label} was not run. Investigate with read-only tools, then call exit_plan with your plan.`,
+              'plan mode: read-only',
+            );
             continue;
           }
           const need = this.needsApproval(tool, args, risk);
           if (need.deny) {
-            yield refuse(`Blocked: ${name} ${label} is not allowed by ${need.deny}. Don't retry it; find another way or ask the user.`, 'blocked by permissions');
+            yield refuse(
+              `Blocked: ${name} ${label} is not allowed by ${need.deny}. Don't retry it; find another way or ask the user.`,
+              'blocked by permissions',
+            );
             continue;
           }
           if (this.settings.hooks.some((h) => h.event === 'PreToolUse')) {
-            const h = await runHooks(this.settings.hooks, 'PreToolUse', { cwd: this.cwd, sessionId: this.id, tool: name, args, signal: opts.signal });
+            const h = await runHooks(this.settings.hooks, 'PreToolUse', {
+              cwd: this.cwd,
+              sessionId: this.id,
+              tool: name,
+              args,
+              signal: opts.signal,
+            });
             for (const w of h.warnings) yield { type: 'notice', text: w };
             if (h.block) {
               yield refuse(`A hook blocked this ${name} call: ${h.block}`, 'blocked by hook');
@@ -1016,7 +1302,14 @@ export class Session {
               const fb = typeof answer === 'object' && 'feedback' in answer ? ` The user said: ${answer.feedback}` : '';
               stepFailed = true;
               pushResult(`The user declined this ${name} call.${fb} Do not retry it unchanged.`);
-              yield { type: 'tool_end', id, name, label, ms: 0, result: { output: 'declined', isError: true, summary: 'declined' } };
+              yield {
+                type: 'tool_end',
+                id,
+                name,
+                label,
+                ms: 0,
+                result: { output: 'declined', isError: true, summary: 'declined' },
+              };
               if (answer === 'no') return; // hand control back to the user
               continue;
             }
@@ -1071,7 +1364,12 @@ export class Session {
                   summary: `${result.summary ?? 'done'} · check failed`,
                 };
               }
-            } else if (this.mode === 'code' && this.settings.checks.lspDiagnostics !== false && typeof args.path === 'string' && !opts.signal.aborted) {
+            } else if (
+              this.mode === 'code' &&
+              this.settings.checks.lspDiagnostics !== false &&
+              typeof args.path === 'string' &&
+              !opts.signal.aborted
+            ) {
               const diag = await this.editDiagnostics(args.path);
               if (diag) {
                 result = {
@@ -1083,7 +1381,15 @@ export class Session {
             }
           }
           if (this.settings.hooks.some((h) => h.event === 'PostToolUse') && !opts.signal.aborted) {
-            const h = await runHooks(this.settings.hooks, 'PostToolUse', { cwd: this.cwd, sessionId: this.id, tool: name, args, result: result.output, isError: result.isError, signal: opts.signal });
+            const h = await runHooks(this.settings.hooks, 'PostToolUse', {
+              cwd: this.cwd,
+              sessionId: this.id,
+              tool: name,
+              args,
+              result: result.output,
+              isError: result.isError,
+              signal: opts.signal,
+            });
             for (const w of h.warnings) yield { type: 'notice', text: w };
             if (h.block) result = { ...result, output: `${result.output}\n\n[hook feedback]\n${h.block}` };
           }
@@ -1095,7 +1401,8 @@ export class Session {
             scratchDir: join(scratchRoot(), this.id),
             hint: tool.outputHint,
           });
-          if (capped.capped) result = { ...result, output: capped.text, summary: `${result.summary ?? 'done'} · long output saved` };
+          if (capped.capped)
+            result = { ...result, output: capped.text, summary: `${result.summary ?? 'done'} · long output saved` };
           pushResult(editedNote + result.output);
           yield { type: 'tool_end', id, name, label, result, ms: Date.now() - started };
           if (name === 'plan' && !result.isError) yield { type: 'plan', steps: this.plan };
@@ -1110,7 +1417,10 @@ export class Session {
       this.repairDanglingCalls();
       // Record an interrupted reply so the model knows it was cut off (and doesn't resume it unasked).
       if (opts.signal.aborted && this.messages.at(-1)?.role !== 'assistant') {
-        this.messages.push({ role: 'assistant', content: `${partial.trim()}\n\n[Interrupted by the user — stop here unless asked to continue.]`.trim() });
+        this.messages.push({
+          role: 'assistant',
+          content: `${partial.trim()}\n\n[Interrupted by the user — stop here unless asked to continue.]`.trim(),
+        });
       }
       if (escalated && this.config.models.heavy !== startModel) {
         // Give the small model back for the next turn; the heavy one unloads on its short keep_alive.
@@ -1125,7 +1435,10 @@ export class Session {
     const abs = resolvePath(this.cwd, path);
     try {
       // A cold server (first edit) gets a few seconds to start; it keeps starting in the background either way.
-      const client = await Promise.race([lspFor(this.cwd, abs, this.config.lsp), new Promise<undefined>((r) => setTimeout(r, 8000))]);
+      const client = await Promise.race([
+        lspFor(this.cwd, abs, this.config.lsp),
+        new Promise<undefined>((r) => setTimeout(r, 8000)),
+      ]);
       if (!client) return;
       const diags = await client.diagnostics(abs, 6000);
       const errors = diags.filter((d) => (d.severity ?? 1) === 1);
@@ -1152,7 +1465,10 @@ export class Session {
   private autoCheckAsked = new Set<string>();
 
   /** Detected build/test commands run project code, so they go through the same approval as run_command. */
-  private async allowAutoCheck(command: string, approve: (r: ApprovalRequest) => Promise<ApprovalAnswer>): Promise<boolean> {
+  private async allowAutoCheck(
+    command: string,
+    approve: (r: ApprovalRequest) => Promise<ApprovalAnswer>,
+  ): Promise<boolean> {
     const known = this.autoCheckOk.get(command);
     if (known !== undefined) return known;
     const args = { command };
@@ -1171,7 +1487,8 @@ export class Session {
       label: command,
       args,
       risk: 'exec',
-      reason: 'quail found this project\'s build command and wants to run it after edits, so compiler errors go straight back to the model (set checks.auto = "off" to stop)',
+      reason:
+        'quail found this project\'s build command and wants to run it after edits, so compiler errors go straight back to the model (set checks.auto = "off" to stop)',
       rule,
     });
     const ok = answer === 'yes' || answer === 'always' || answer === 'project';
@@ -1190,7 +1507,11 @@ export class Session {
       if (m.role === 'assistant' && m.tool_calls?.length) {
         const results = this.messages.slice(i + 1).filter((x) => x.role === 'tool').length;
         for (let k = results; k < m.tool_calls.length; k++)
-          this.messages.push({ role: 'tool', content: 'Interrupted by the user.', tool_name: m.tool_calls[k].function.name });
+          this.messages.push({
+            role: 'tool',
+            content: 'Interrupted by the user.',
+            tool_name: m.tool_calls[k].function.name,
+          });
         return;
       }
       if (m.role === 'user') return;
@@ -1212,7 +1533,11 @@ export interface AgentReport {
 
 const REPORT_SCHEMA = {
   type: 'object',
-  properties: { conclusion: { type: 'string' }, evidence: { type: 'array', items: { type: 'string' } }, files: { type: 'array', items: { type: 'string' } } },
+  properties: {
+    conclusion: { type: 'string' },
+    evidence: { type: 'array', items: { type: 'string' } },
+    files: { type: 'array', items: { type: 'string' } },
+  },
   required: ['conclusion', 'evidence', 'files'],
 };
 
@@ -1223,7 +1548,8 @@ export function parseReport(raw: string): AgentReport | undefined {
   if (a < 0 || b <= a) return undefined;
   try {
     const j = JSON.parse(t.slice(a, b + 1)) as Record<string, unknown>;
-    const list = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && !!x.trim()).slice(0, 20) : []);
+    const list = (v: unknown) =>
+      Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && !!x.trim()).slice(0, 20) : [];
     const conclusion = typeof j.conclusion === 'string' ? j.conclusion.trim() : '';
     return conclusion ? { conclusion, evidence: list(j.evidence), files: list(j.files) } : undefined;
   } catch {
@@ -1232,5 +1558,11 @@ export function parseReport(raw: string): AgentReport | undefined {
 }
 
 export function renderReport(r: AgentReport): string {
-  return [`Conclusion: ${r.conclusion}`, r.evidence.length ? `Evidence:\n${r.evidence.map((e) => `- ${e}`).join('\n')}` : '', r.files.length ? `Files: ${r.files.join(', ')}` : ''].filter(Boolean).join('\n');
+  return [
+    `Conclusion: ${r.conclusion}`,
+    r.evidence.length ? `Evidence:\n${r.evidence.map((e) => `- ${e}`).join('\n')}` : '',
+    r.files.length ? `Files: ${r.files.join(', ')}` : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
 }

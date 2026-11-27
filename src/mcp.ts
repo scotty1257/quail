@@ -76,7 +76,10 @@ export class McpClient {
     this.tools = [];
     let cursor: string | undefined;
     do {
-      const page = (await this.request('tools/list', cursor ? { cursor } : {}, timeoutMs)) as { tools?: McpTool[]; nextCursor?: string };
+      const page = (await this.request('tools/list', cursor ? { cursor } : {}, timeoutMs)) as {
+        tools?: McpTool[];
+        nextCursor?: string;
+      };
       this.tools.push(...(page.tools ?? []));
       cursor = page.nextCursor;
     } while (cursor && this.tools.length < 500);
@@ -102,13 +105,34 @@ export class McpClient {
       }
     };
     child.on('error', (e) => failAll(`could not start \`${this.cfg.command}\`: ${e.message}`));
-    child.on('exit', (code) => failAll(`exited${code !== null ? ` with code ${code}` : ''}${this.stderr.trim() ? `: ${this.stderr.trim().split('\n').at(-1)}` : ''}`));
+    child.on('exit', (code) =>
+      failAll(
+        `exited${code !== null ? ` with code ${code}` : ''}${this.stderr.trim() ? `: ${this.stderr.trim().split('\n').at(-1)}` : ''}`,
+      ),
+    );
   }
 
-  async callTool(name: string, args: Record<string, unknown>, signal?: AbortSignal, timeoutMs = 120_000): Promise<ToolResult> {
-    if (!this.alive) return { output: `MCP server "${this.name}" is not running${this.error ? ` (${this.error})` : ''}.`, isError: true, summary: 'server down' };
+  async callTool(
+    name: string,
+    args: Record<string, unknown>,
+    signal?: AbortSignal,
+    timeoutMs = 120_000,
+  ): Promise<ToolResult> {
+    if (!this.alive)
+      return {
+        output: `MCP server "${this.name}" is not running${this.error ? ` (${this.error})` : ''}.`,
+        isError: true,
+        summary: 'server down',
+      };
     const r = (await this.request('tools/call', { name, arguments: args }, timeoutMs, signal)) as {
-      content?: { type: string; text?: string; resource?: { uri?: string; text?: string }; mimeType?: string; uri?: string; name?: string }[];
+      content?: {
+        type: string;
+        text?: string;
+        resource?: { uri?: string; text?: string };
+        mimeType?: string;
+        uri?: string;
+        name?: string;
+      }[];
       structuredContent?: unknown;
       isError?: boolean;
     };
@@ -121,13 +145,18 @@ export class McpClient {
     let output = parts.join('\n').trim();
     if (!output && r.structuredContent !== undefined) output = JSON.stringify(r.structuredContent, null, 2);
     const first = output.split('\n')[0] ?? '';
-    return { output: output || '(no output)', isError: !!r.isError, summary: r.isError ? first.slice(0, 80) || 'error' : `${output.split('\n').length} lines` };
+    return {
+      output: output || '(no output)',
+      isError: !!r.isError,
+      summary: r.isError ? first.slice(0, 80) || 'error' : `${output.split('\n').length} lines`,
+    };
   }
 
   stop() {
     for (const [, p] of this.pending) clearTimeout(p.timer);
     this.pending.clear();
-    if (this.cfg.url && this.sessionId) void fetch(this.cfg.url, { method: 'DELETE', headers: this.httpHeaders() }).catch(() => {});
+    if (this.cfg.url && this.sessionId)
+      void fetch(this.cfg.url, { method: 'DELETE', headers: this.httpHeaders() }).catch(() => {});
     try {
       this.child?.stdin.end();
       this.child?.kill();
@@ -142,11 +171,20 @@ export class McpClient {
 
   /** Environment variables named in `headers` that aren't set (reported with an auth failure). */
   private missingEnv(): string[] {
-    return [...new Set(Object.values(this.cfg.headers ?? {}).flatMap((v) => [...v.matchAll(/\$([A-Z_][A-Z0-9_]*)/g)].map((m) => m[1])))].filter((n) => !process.env[n]);
+    return [
+      ...new Set(
+        Object.values(this.cfg.headers ?? {}).flatMap((v) => [...v.matchAll(/\$([A-Z_][A-Z0-9_]*)/g)].map((m) => m[1])),
+      ),
+    ].filter((n) => !process.env[n]);
   }
 
   private httpHeaders(): Record<string, string> {
-    const extra = Object.fromEntries(Object.entries(this.cfg.headers ?? {}).map(([k, v]) => [k, v.replace(/\$([A-Z_][A-Z0-9_]*)/g, (_, n: string) => process.env[n] ?? '')]));
+    const extra = Object.fromEntries(
+      Object.entries(this.cfg.headers ?? {}).map(([k, v]) => [
+        k,
+        v.replace(/\$([A-Z_][A-Z0-9_]*)/g, (_, n: string) => process.env[n] ?? ''),
+      ]),
+    );
     return {
       'content-type': 'application/json',
       accept: 'application/json, text/event-stream',
@@ -176,7 +214,12 @@ export class McpClient {
     if (res.status === 202 || res.status === 204) return;
     if (!res.ok) {
       const missing = this.missingEnv();
-      const auth = res.status === 401 || res.status === 403 ? (missing.length ? ` (${missing.map((n) => `$${n}`).join(', ')} not set)` : ' (check headers / token)') : '';
+      const auth =
+        res.status === 401 || res.status === 403
+          ? missing.length
+            ? ` (${missing.map((n) => `$${n}`).join(', ')} not set)`
+            : ' (check headers / token)'
+          : '';
       return fail(`HTTP ${res.status}${auth}: ${(await res.text().catch(() => '')).slice(0, 200)}`);
     }
     const type = res.headers.get('content-type') ?? '';
@@ -215,7 +258,8 @@ export class McpClient {
     } catch {
       return; // servers sometimes log to stdout
     }
-    for (const m of Array.isArray(parsed) ? parsed : [parsed]) this.handleMessage(m as Parameters<McpClient['handleMessage']>[0]);
+    for (const m of Array.isArray(parsed) ? parsed : [parsed])
+      this.handleMessage(m as Parameters<McpClient['handleMessage']>[0]);
   }
 
   private notify(method: string, params?: object) {
@@ -256,12 +300,21 @@ export class McpClient {
     }
   }
 
-  private handleMessage(msg: { id?: number | string; method?: string; result?: unknown; error?: { message?: string; code?: number } }) {
+  private handleMessage(msg: {
+    id?: number | string;
+    method?: string;
+    result?: unknown;
+    error?: { message?: string; code?: number };
+  }) {
     if (!msg || typeof msg !== 'object') return;
     if (msg.method !== undefined) {
       // A request from the server: answer pings, decline the rest.
       if (msg.id !== undefined)
-        this.send(msg.method === 'ping' ? { id: msg.id, result: {} } : { id: msg.id, error: { code: -32601, message: `quail does not support ${msg.method}` } });
+        this.send(
+          msg.method === 'ping'
+            ? { id: msg.id, result: {} }
+            : { id: msg.id, error: { code: -32601, message: `quail does not support ${msg.method}` } },
+        );
       return;
     }
     const p = typeof msg.id === 'number' ? this.pending.get(msg.id) : undefined;
@@ -299,7 +352,9 @@ export function mcpToolDefs(client: McpClient, trust = false): ToolDef[] {
       risk,
       tier: 'extra',
       label: (a) => {
-        const first = Object.values(a as Record<string, unknown>).find((v) => typeof v === 'string' || typeof v === 'number');
+        const first = Object.values(a as Record<string, unknown>).find(
+          (v) => typeof v === 'string' || typeof v === 'number',
+        );
         return first !== undefined ? String(first).slice(0, 80) : '';
       },
       run: (args, ctx) => client.callTool(t.name, args as Record<string, unknown>, ctx.signal),
@@ -325,8 +380,13 @@ export function mcpClients(): McpClient[] {
  * Start every enabled server in [mcp.servers] in parallel and list their tools. A server that fails to start is
  * reported, not fatal. Call before the first session is created: tools are part of the cached prompt prefix.
  */
-export async function startMcp(config: Config, timeoutMs = 10_000): Promise<{ started: string[]; failed: { name: string; error: string }[] }> {
-  const servers = Object.entries(config.mcp?.servers ?? {}).filter(([, s]) => s && s.enabled !== false && (s.command || s.url));
+export async function startMcp(
+  config: Config,
+  timeoutMs = 10_000,
+): Promise<{ started: string[]; failed: { name: string; error: string }[] }> {
+  const servers = Object.entries(config.mcp?.servers ?? {}).filter(
+    ([, s]) => s && s.enabled !== false && (s.command || s.url),
+  );
   const failed: { name: string; error: string }[] = [];
   await Promise.all(
     servers.map(async ([name, cfg]) => {
@@ -345,7 +405,12 @@ export async function startMcp(config: Config, timeoutMs = 10_000): Promise<{ st
     .filter((c) => c.alive)
     .flatMap((c) => mcpToolDefs(c, !!config.mcp.servers[c.name]?.trust));
   process.once('exit', stopMcp);
-  return { started: mcpClients().filter((c) => c.alive).map((c) => c.name), failed };
+  return {
+    started: mcpClients()
+      .filter((c) => c.alive)
+      .map((c) => c.name),
+    failed,
+  };
 }
 
 export function stopMcp() {
@@ -355,7 +420,8 @@ export function stopMcp() {
 /** Markdown for /mcp. */
 export function mcpReport(): string {
   const all = mcpClients();
-  if (!all.length) return '_No MCP servers. Add them under `[mcp.servers.<name>]` in the config (`command`, `args`, `env`, or `url` and `headers`)._';
+  if (!all.length)
+    return '_No MCP servers. Add them under `[mcp.servers.<name>]` in the config (`command`, `args`, `env`, or `url` and `headers`)._';
   const lines = ['**MCP servers**', ''];
   for (const c of all) {
     lines.push(
@@ -363,7 +429,11 @@ export function mcpReport(): string {
         ? `- ✓ **${c.name}**${c.serverInfo?.name ? ` (${c.serverInfo.name}${c.serverInfo.version ? ` ${c.serverInfo.version}` : ''})` : ''} — ${c.tools.length} tool${c.tools.length === 1 ? '' : 's'}`
         : `- ✗ **${c.name}** — ${c.error ?? 'not running'}`,
     );
-    if (c.alive) for (const t of c.tools.slice(0, 30)) lines.push(`  - \`${mcpToolName(c.name, t.name)}\`${t.annotations?.readOnlyHint ? ' (read-only)' : ''} — ${(t.description ?? '').split('\n')[0].slice(0, 90)}`);
+    if (c.alive)
+      for (const t of c.tools.slice(0, 30))
+        lines.push(
+          `  - \`${mcpToolName(c.name, t.name)}\`${t.annotations?.readOnlyHint ? ' (read-only)' : ''} — ${(t.description ?? '').split('\n')[0].slice(0, 90)}`,
+        );
   }
   return lines.join('\n');
 }

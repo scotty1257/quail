@@ -1,9 +1,9 @@
-import chalk from 'chalk';
 import { createRequire } from 'node:module';
+import { stripVTControlCharacters } from 'node:util';
+import chalk from 'chalk';
 import { marked, type Token, type Tokens } from 'marked';
 import stringWidth from 'string-width';
 import wrapAnsi from 'wrap-ansi';
-import { stripVTControlCharacters } from 'node:util';
 import { gradient } from './gradient';
 import { theme } from './theme';
 
@@ -16,7 +16,14 @@ const supportsLanguage: Highlighter['supportsLanguage'] = (lang) => hl().support
 
 const hex = (h: string) => chalk.hex(h);
 
-const ENTITIES: Record<string, string> = { '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"', '&#39;': "'", '&nbsp;': ' ' };
+const ENTITIES: Record<string, string> = {
+  '&amp;': '&',
+  '&lt;': '<',
+  '&gt;': '>',
+  '&quot;': '"',
+  '&#39;': "'",
+  '&nbsp;': ' ',
+};
 const unescape = (s: string) => s.replace(/&(amp|lt|gt|quot|#39|nbsp);/g, (m) => ENTITIES[m] ?? m);
 
 function inline(tokens: Token[] | undefined, base: (s: string) => string = (s) => s): string {
@@ -38,7 +45,9 @@ function inline(tokens: Token[] | undefined, base: (s: string) => string = (s) =
           return hex(theme.code)(unescape(t.text));
         case 'link': {
           const label = inline(t.tokens, (s) => hex(theme.link).underline(s));
-          return t.text === t.href || t.href.startsWith('mailto:') ? label : `${label}${hex(theme.faint)(` (${t.href})`)}`;
+          return t.text === t.href || t.href.startsWith('mailto:')
+            ? label
+            : `${label}${hex(theme.faint)(` (${t.href})`)}`;
         }
         case 'image':
           return hex(theme.muted)(`[image: ${t.text || t.href}]`);
@@ -92,7 +101,10 @@ function codeBlock(code: string, lang: string | undefined, width: number, o: Ren
   }
   let body: string;
   try {
-    body = language && supportsLanguage(language) ? highlight(src, { language, ignoreIllegals: true }) : hex(theme.cream)(src);
+    body =
+      language && supportsLanguage(language)
+        ? highlight(src, { language, ignoreIllegals: true })
+        : hex(theme.cream)(src);
   } catch {
     body = hex(theme.cream)(src);
   }
@@ -103,7 +115,9 @@ function codeBlock(code: string, lang: string | undefined, width: number, o: Ren
   const rows = body.split('\n').flatMap((l) => wrapAnsi(l, inner, { hard: true, trim: false }).split('\n'));
   const label = hex(theme.muted)(language ?? 'code');
   const more = hidden
-    ? hex(theme.faint)(` · ${o.tail ? `${hidden} lines above` : `${hidden} more lines`} · ${o.tail ? 'writing…' : 'ctrl+o to expand'}`)
+    ? hex(theme.faint)(
+        ` · ${o.tail ? `${hidden} lines above` : `${hidden} more lines`} · ${o.tail ? 'writing…' : 'ctrl+o to expand'}`,
+      )
     : hex(theme.faint)(total > 1 ? ` · ${total} lines` : '');
   const out = [row(label + more), ...rows.map(row)];
   return out.join('\n');
@@ -146,7 +160,9 @@ function table(t: Tokens.Table, width: number): string {
     }
     return out.join('\n');
   };
-  return [line('╭', '┬', '╮'), renderRow(head), line('├', '┼', '┤'), ...rows.map(renderRow), line('╰', '┴', '╯')].join('\n');
+  return [line('╭', '┬', '╮'), renderRow(head), line('├', '┼', '┤'), ...rows.map(renderRow), line('╰', '┴', '╯')].join(
+    '\n',
+  );
 }
 
 function list(t: Tokens.List, width: number, depth: number, o: RenderOptions = {}): string {
@@ -161,7 +177,8 @@ function list(t: Tokens.List, width: number, depth: number, o: RenderOptions = {
       const pad = ' '.repeat(stringWidth(marker) + 1);
       const parts: string[] = [];
       for (const child of item.tokens) {
-        if (child.type === 'list') parts.push(list(child as Tokens.List, width - pad.length, depth + 1, o).replace(/^/gm, pad));
+        if (child.type === 'list')
+          parts.push(list(child as Tokens.List, width - pad.length, depth + 1, o).replace(/^/gm, pad));
         else if (child.type === 'text' || child.type === 'paragraph') {
           const toks = 'tokens' in child && child.tokens ? child.tokens : [child];
           parts.push(wrap(inline(toks as Token[]), width, pad, ''));
@@ -186,10 +203,20 @@ function blocks(tokens: Token[], width: number, depth = 0, o: RenderOptions = {}
         break;
       }
       case 'paragraph':
-        out.push(wrap(inline(t.tokens, (s) => hex(theme.text)(s)), width));
+        out.push(
+          wrap(
+            inline(t.tokens, (s) => hex(theme.text)(s)),
+            width,
+          ),
+        );
         break;
       case 'text':
-        out.push(wrap(inline('tokens' in t && t.tokens ? t.tokens : [t], (s) => hex(theme.text)(s)), width));
+        out.push(
+          wrap(
+            inline('tokens' in t && t.tokens ? t.tokens : [t], (s) => hex(theme.text)(s)),
+            width,
+          ),
+        );
         break;
       case 'code':
         out.push(codeBlock(t.text, t.lang, width, o));
@@ -199,14 +226,27 @@ function blocks(tokens: Token[], width: number, depth = 0, o: RenderOptions = {}
         break;
       case 'blockquote': {
         const inner = blocks(t.tokens ?? [], width - 2, depth, o);
-        out.push(inner.split('\n').map((l) => hex(theme.accent2)('▎ ') + chalk.italic(hex(theme.muted)(l))).join('\n'));
+        out.push(
+          inner
+            .split('\n')
+            .map((l) => hex(theme.accent2)('▎ ') + chalk.italic(hex(theme.muted)(l)))
+            .join('\n'),
+        );
         break;
       }
       case 'table':
         out.push(table(t as Tokens.Table, width));
         break;
       case 'hr':
-        out.push(gradient('─'.repeat(Math.min(width, 60)), [theme.border, theme.accent, theme.accent2, theme.rose, theme.border]));
+        out.push(
+          gradient('─'.repeat(Math.min(width, 60)), [
+            theme.border,
+            theme.accent,
+            theme.accent2,
+            theme.rose,
+            theme.border,
+          ]),
+        );
         break;
       case 'html':
         out.push(hex(theme.muted)(t.text.trim()));

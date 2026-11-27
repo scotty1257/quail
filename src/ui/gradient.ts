@@ -11,7 +11,15 @@ const toRgb = (h: string): RGB => {
   const n = parseInt(h.slice(1, 7), 16);
   return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
 };
-const toHex = (c: RGB) => '#' + c.map((v) => Math.round(Math.max(0, Math.min(255, v))).toString(16).padStart(2, '0')).join('');
+const toHex = (c: RGB) =>
+  '#' +
+  c
+    .map((v) =>
+      Math.round(Math.max(0, Math.min(255, v)))
+        .toString(16)
+        .padStart(2, '0'),
+    )
+    .join('');
 
 /** The colour `t` (0–1) of the way from `a` to `b`. */
 export function mix(a: string, b: string, t: number): string {
@@ -48,7 +56,9 @@ export function gradient(text: string, stops: string[] = twilight()): string {
 export function flow(text: string, frame: number, stops: string[] = twilight(), span = 0.6): string {
   const chars = Array.from(text);
   const n = Math.max(1, chars.length);
-  return chars.map((ch, i) => (ch === ' ' ? ch : chalk.hex(colorAt(stops, (i / n) * span - frame * 0.04, true))(ch))).join('');
+  return chars
+    .map((ch, i) => (ch === ' ' ? ch : chalk.hex(colorAt(stops, (i / n) * span - frame * 0.04, true))(ch)))
+    .join('');
 }
 
 /** A bright band sweeping left to right across `base`-coloured text. */

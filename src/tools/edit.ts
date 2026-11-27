@@ -3,8 +3,8 @@ import { dirname } from 'node:path';
 import chalk from 'chalk';
 import { structuredPatch } from 'diff';
 import { z } from 'zod';
-import { defineTool, type ToolContext } from './registry';
 import { displayPath, isInside, rel, resolvePath } from './fs';
+import { defineTool, type ToolContext } from './registry';
 
 // ── undo stack ──────────────────────────────────────────────────────────────
 
@@ -34,7 +34,12 @@ async function commit(abs: string, before: string | null, after: string) {
 
 // ── diff rendering ──────────────────────────────────────────────────────────
 
-export function renderDiff(path: string, before: string, after: string, maxLines = 60): { text: string; added: number; removed: number } {
+export function renderDiff(
+  path: string,
+  before: string,
+  after: string,
+  maxLines = 60,
+): { text: string; added: number; removed: number } {
   const patch = structuredPatch(path, path, before, after, '', '', { context: 2 });
   const out: string[] = [];
   let added = 0;
@@ -75,13 +80,24 @@ export function applyEdit(text: string, oldStr: string, newStr: string, replaceA
   if (oldStr === '') return { ok: false, error: 'old_string is empty. Use write_file to create a file.' };
   const count = text.split(oldStr).length - 1;
   if (count === 1 || (count > 1 && replaceAll)) {
-    return { ok: true, result: replaceAll ? text.split(oldStr).join(newStr) : text.replace(oldStr, () => newStr), fuzzy: false, count };
+    return {
+      ok: true,
+      result: replaceAll ? text.split(oldStr).join(newStr) : text.replace(oldStr, () => newStr),
+      fuzzy: false,
+      count,
+    };
   }
   if (count > 1)
-    return { ok: false, error: `old_string appears ${count} times. Include more surrounding lines to make it unique, or set replace_all.` };
+    return {
+      ok: false,
+      error: `old_string appears ${count} times. Include more surrounding lines to make it unique, or set replace_all.`,
+    };
 
   const lines = text.split('\n');
-  const want = oldStr.replace(/\n$/, '').split('\n').map((l) => l.trim());
+  const want = oldStr
+    .replace(/\n$/, '')
+    .split('\n')
+    .map((l) => l.trim());
   const hits: number[] = [];
   for (let i = 0; i + want.length <= lines.length; i++) {
     if (want.every((w, j) => lines[i + j].trim() === w)) hits.push(i);
@@ -99,14 +115,23 @@ export function applyEdit(text: string, oldStr: string, newStr: string, replaceA
   const i = hits[0];
   const actualIndent = lines[i].match(/^\s*/)![0];
   const givenIndent = oldStr.split('\n')[0].match(/^\s*/)![0];
-  const newLines = newStr.replace(/\n$/, '').split('\n').map((l) => (l.startsWith(givenIndent) ? actualIndent + l.slice(givenIndent.length) : l));
+  const newLines = newStr
+    .replace(/\n$/, '')
+    .split('\n')
+    .map((l) => (l.startsWith(givenIndent) ? actualIndent + l.slice(givenIndent.length) : l));
   lines.splice(i, want.length, ...newLines);
   return { ok: true, result: lines.join('\n'), fuzzy: true, count: 1 };
 }
 
 // ── guard rails for small models ────────────────────────────────────────────
 
-const words = (l: string) => new Set(l.trim().split(/[^\w$]+/).filter(Boolean));
+const words = (l: string) =>
+  new Set(
+    l
+      .trim()
+      .split(/[^\w$]+/)
+      .filter(Boolean),
+  );
 function lineSimilarity(a: string, b: string): number {
   if (a.trim() === b.trim()) return 1;
   const wa = words(a);
@@ -148,7 +173,10 @@ const PLACEHOLDER =
 /** A "// ... existing code ..." line the model wrote instead of the real code (and that wasn't there before). */
 export function lazyPlaceholder(newText: string, oldText = ''): string | undefined {
   const before = new Set(oldText.split('\n').map((l) => l.trim()));
-  return newText.split('\n').find((l) => PLACEHOLDER.test(l) && !before.has(l.trim()))?.trim();
+  return newText
+    .split('\n')
+    .find((l) => PLACEHOLDER.test(l) && !before.has(l.trim()))
+    ?.trim();
 }
 
 /** Show the edited region with line numbers, so the next edit can be made without another read. */
@@ -181,8 +209,13 @@ function applyAll(
   text: string,
   a: { old_string?: string; new_string?: string; replace_all?: boolean; edits?: z.infer<typeof editSchema>[] },
 ): { ok: true; result: string; fuzzy: boolean; count: number; lastNew: string } | { ok: false; error: string } {
-  const edits = a.edits?.length ? a.edits : a.old_string !== undefined ? [{ old_string: a.old_string, new_string: a.new_string ?? '', replace_all: a.replace_all }] : [];
-  if (!edits.length) return { ok: false, error: 'Give old_string and new_string (or edits: [{old_string, new_string}, …]).' };
+  const edits = a.edits?.length
+    ? a.edits
+    : a.old_string !== undefined
+      ? [{ old_string: a.old_string, new_string: a.new_string ?? '', replace_all: a.replace_all }]
+      : [];
+  if (!edits.length)
+    return { ok: false, error: 'Give old_string and new_string (or edits: [{old_string, new_string}, …]).' };
   let cur = text;
   let fuzzy = false;
   let count = 0;
@@ -197,7 +230,10 @@ function applyAll(
     if (!m.ok) {
       const near = m.error.startsWith('old_string not found') ? closestRegion(cur, e.old_string) : undefined;
       const which = edits.length > 1 ? `Edit ${i + 1} of ${edits.length}: ` : '';
-      return { ok: false, error: `${which}${m.error}${near ? `\nThe closest text in the file is:\n${near}\nCopy old_string exactly from these lines (without the line numbers).` : ''}${edits.length > 1 ? '\nNo edits were applied.' : ''}` };
+      return {
+        ok: false,
+        error: `${which}${m.error}${near ? `\nThe closest text in the file is:\n${near}\nCopy old_string exactly from these lines (without the line numbers).` : ''}${edits.length > 1 ? '\nNo edits were applied.' : ''}`,
+      };
     }
     cur = m.result;
     fuzzy ||= m.fuzzy;
@@ -230,9 +266,15 @@ export const editFileTool = defineTool({
   async run(a, ctx) {
     const abs = resolvePath(ctx.cwd, a.path);
     const before = await readMaybe(abs);
-    if (before === null) return { output: `File not found: ${a.path}. Use write_file to create it.`, isError: true, summary: 'not found' };
+    if (before === null)
+      return { output: `File not found: ${a.path}. Use write_file to create it.`, isError: true, summary: 'not found' };
     const m = applyAll(before, a);
-    if (!m.ok) return { output: m.error, isError: true, summary: /placeholder/.test(m.error) ? 'placeholder rejected' : 'no match' };
+    if (!m.ok)
+      return {
+        output: m.error,
+        isError: true,
+        summary: /placeholder/.test(m.error) ? 'placeholder rejected' : 'no match',
+      };
     await commit(abs, before, m.result);
     const d = renderDiff(a.path, before, m.result);
     return {
@@ -245,7 +287,8 @@ export const editFileTool = defineTool({
 
 export const writeFileTool = defineTool({
   name: 'write_file',
-  description: 'Create a new file (or replace a very small one). To change an existing file use edit_file — rewriting whole files corrupts them.',
+  description:
+    'Create a new file (or replace a very small one). To change an existing file use edit_file — rewriting whole files corrupts them.',
   schema: z.object({
     path: z.string().describe('File path'),
     content: z.string().describe('Full file content'),
@@ -271,13 +314,19 @@ export const writeFileTool = defineTool({
         };
     }
     const lazy = lazyPlaceholder(a.content, before ?? '');
-    if (lazy) return { output: `content contains a placeholder ("${lazy}") instead of real code. Write the complete content.`, isError: true, summary: 'placeholder rejected' };
+    if (lazy)
+      return {
+        output: `content contains a placeholder ("${lazy}") instead of real code. Write the complete content.`,
+        isError: true,
+        summary: 'placeholder rejected',
+      };
     await commit(abs, before, a.content);
     const d = renderDiff(a.path, before ?? '', a.content, 40);
     const lines = a.content.split('\n').length;
     return {
       output: `${before === null ? 'Created' : 'Wrote'} ${a.path} (${lines} lines).`,
-      summary: before === null ? `created, ${lines} lines` : `${chalk.green(`+${d.added}`)} ${chalk.red(`-${d.removed}`)}`,
+      summary:
+        before === null ? `created, ${lines} lines` : `${chalk.green(`+${d.added}`)} ${chalk.red(`-${d.removed}`)}`,
       display: d.text,
     };
   },

@@ -2,15 +2,18 @@ import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { extractToolCalls } from '../src/llm/toolparse';
 import { applyEdit } from '../src/tools/edit';
-import { classifyCommand } from '../src/tools/shell';
 import { defineTool, parseArgs, toOllamaTool } from '../src/tools/registry';
+import { classifyCommand } from '../src/tools/shell';
 import { splitStable } from '../src/ui/markdown';
 
 const known = new Set(['read_file', 'grep']);
 
 describe('extractToolCalls', () => {
   it('recovers a <tool_call> block', () => {
-    const r = extractToolCalls('Let me look.\n<tool_call>{"name":"read_file","arguments":{"path":"a.ts"}}</tool_call>', known);
+    const r = extractToolCalls(
+      'Let me look.\n<tool_call>{"name":"read_file","arguments":{"path":"a.ts"}}</tool_call>',
+      known,
+    );
     expect(r.calls).toEqual([{ function: { name: 'read_file', arguments: { path: 'a.ts' } } }]);
     expect(r.rest).toBe('Let me look.');
   });

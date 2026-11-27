@@ -3,13 +3,13 @@ import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
+import { BUILTIN_AGENTS, loadAgents } from '../src/agents';
+import { expandMentions, shellContext, stripContext } from '../src/attachments';
 import { DEFAULTS } from '../src/config';
 import { decide, loadSettings, suggestRule, trustProject } from '../src/settings';
-import { complete, fuzzyScore } from '../src/ui/complete';
 import { planTool, stepsFromText } from '../src/tools/plan';
-import { expandMentions, shellContext, stripContext } from '../src/attachments';
+import { complete, fuzzyScore } from '../src/ui/complete';
 import { createWorktree, finishWorktree } from '../src/worktree';
-import { BUILTIN_AGENTS, loadAgents } from '../src/agents';
 
 beforeAll(() => {
   process.env.QUAIL_DATA_DIR = mkdtempSync(join(tmpdir(), 'quail-settings-'));
@@ -20,7 +20,9 @@ const rules = (allow: string[] = [], deny: string[] = [], ask: string[] = []) =>
 describe('permission rules', () => {
   const cwd = '/proj';
   it('matches tools and patterns', () => {
-    expect(decide(rules(['run_command(npm test*)']), 'run_command', { command: 'npm test -- --watch' }, cwd)).toBe('allow');
+    expect(decide(rules(['run_command(npm test*)']), 'run_command', { command: 'npm test -- --watch' }, cwd)).toBe(
+      'allow',
+    );
     expect(decide(rules(['run_command(npm test*)']), 'run_command', { command: 'npm install' }, cwd)).toBeUndefined();
     expect(decide(rules(['edit_file(src/**)']), 'edit_file', { path: 'src/a/b.ts' }, cwd)).toBe('allow');
     expect(decide(rules(['edit_file(src/*)']), 'edit_file', { path: 'src/a/b.ts' }, cwd)).toBeUndefined();
@@ -75,7 +77,11 @@ describe('project settings and trust', () => {
 });
 
 describe('completion', () => {
-  const cmds: [string, string][] = [['/help', 'help'], ['/plan', 'plan'], ['/permissions', 'perms']];
+  const cmds: [string, string][] = [
+    ['/help', 'help'],
+    ['/plan', 'plan'],
+    ['/permissions', 'perms'],
+  ];
   const paths = ['src/agent/session.ts', 'src/ui/app.tsx', 'README.md', 'src/', 'src/ui/'];
   it('completes slash commands at the start', () => {
     expect(complete('/p', 2, cmds, paths)!.items.map((i) => i.label)).toEqual(['/plan', '/permissions']);
@@ -111,11 +117,19 @@ describe('mentions and shell context', () => {
 
 describe('plans', () => {
   it('parses Markdown plans into steps', () => {
-    expect(stepsFromText('Goal: x\n\n1. **Read** the code\n2) Edit it\n- [ ] test\nnot a step').map((s) => s.text)).toEqual(['Read the code', 'Edit it', 'test']);
+    expect(
+      stepsFromText('Goal: x\n\n1. **Read** the code\n2) Edit it\n- [ ] test\nnot a step').map((s) => s.text),
+    ).toEqual(['Read the code', 'Edit it', 'test']);
   });
   it('the plan tool validates step numbers', async () => {
     let plan = [] as { text: string; status: 'pending' | 'in_progress' | 'done' }[];
-    const ctx = { cwd: '/', config: DEFAULTS, signal: new AbortController().signal, plan, setPlan: (p: typeof plan) => (plan = p) };
+    const ctx = {
+      cwd: '/',
+      config: DEFAULTS,
+      signal: new AbortController().signal,
+      plan,
+      setPlan: (p: typeof plan) => (plan = p),
+    };
     expect(((await planTool.run({ done: 1 }, ctx)) as { isError?: boolean }).isError).toBe(true);
     await planTool.run({ steps: ['a', 'b'] }, ctx);
     const r = (await planTool.run({ done: 5 }, { ...ctx, plan })) as { output: string; isError?: boolean };
@@ -129,7 +143,10 @@ describe('agents', () => {
   it('loads built-ins and project agents', () => {
     const cwd = mkdtempSync(join(tmpdir(), 'quail-a-'));
     mkdirSync(join(cwd, '.quail', 'agents'), { recursive: true });
-    writeFileSync(join(cwd, '.quail', 'agents', 'Reviewer.md'), '---\ndescription: reviews diffs\ntools: read_file, grep\nmodel: big\n---\nYou review code.');
+    writeFileSync(
+      join(cwd, '.quail', 'agents', 'Reviewer.md'),
+      '---\ndescription: reviews diffs\ntools: read_file, grep\nmodel: big\n---\nYou review code.',
+    );
     const agents = loadAgents(cwd);
     expect(agents.map((a) => a.name)).toEqual([...BUILTIN_AGENTS.map((a) => a.name), 'reviewer']);
     expect(agents.at(-1)).toMatchObject({ tools: ['read_file', 'grep'], model: 'big', source: 'project' });

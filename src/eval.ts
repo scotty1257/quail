@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import chalk from 'chalk';
-import { DATA_DIR, type Config, type Mode } from './config';
+import { type Config, DATA_DIR, type Mode } from './config';
 import { createSession } from './modes';
 import * as store from './store/db';
 import { theme } from './ui/theme';
@@ -40,15 +40,18 @@ export const TASKS: Task[] = [
     prompt: 'The tests fail. Find and fix the bug, then run the tests.',
     files: {
       'package.json': PKG,
-      'stats.js': 'export function mean(xs) {\n  let total = 0;\n  for (let i = 1; i < xs.length; i++) total += xs[i];\n  return total / xs.length;\n}\n',
-      'stats.test.js': "import { test } from 'node:test';\nimport assert from 'node:assert';\nimport { mean } from './stats.js';\ntest('mean', () => assert.strictEqual(mean([2, 4, 6]), 4));\n",
+      'stats.js':
+        'export function mean(xs) {\n  let total = 0;\n  for (let i = 1; i < xs.length; i++) total += xs[i];\n  return total / xs.length;\n}\n',
+      'stats.test.js':
+        "import { test } from 'node:test';\nimport assert from 'node:assert';\nimport { mean } from './stats.js';\ntest('mean', () => assert.strictEqual(mean([2, 4, 6]), 4));\n",
     },
     check: ({ dir }) => nodeTest(dir),
   },
   {
     id: 'add-function',
     suite: 'code',
-    prompt: 'Add and export a `median(xs)` function to stats.js (average the two middle values for even lengths; don\'t mutate the input). Make the tests pass.',
+    prompt:
+      "Add and export a `median(xs)` function to stats.js (average the two middle values for even lengths; don't mutate the input). Make the tests pass.",
     files: {
       'package.json': PKG,
       'stats.js': 'export function sum(xs) {\n  return xs.reduce((a, b) => a + b, 0);\n}\n',
@@ -60,10 +63,11 @@ export const TASKS: Task[] = [
   {
     id: 'rename-across-files',
     suite: 'code',
-    prompt: 'Rename the function `greet` to `welcome` everywhere in this project (definition, imports, calls, tests). Then run the tests.',
+    prompt:
+      'Rename the function `greet` to `welcome` everywhere in this project (definition, imports, calls, tests). Then run the tests.',
     files: {
       'package.json': PKG,
-      'greet.js': "export function greet(name) {\n  return `Hello, ${name}!`;\n}\n",
+      'greet.js': 'export function greet(name) {\n  return `Hello, ${name}!`;\n}\n',
       'app.js': "import { greet } from './greet.js';\nexport const banner = () => greet('world');\n",
       'app.test.js':
         "import { test } from 'node:test';\nimport assert from 'node:assert';\nimport { greet } from './greet.js';\nimport { banner } from './app.js';\ntest('greet', () => assert.strictEqual(greet('a'), 'Hello, a!'));\ntest('banner', () => assert.strictEqual(banner(), 'Hello, world!'));\n",
@@ -97,11 +101,17 @@ export const TASKS: Task[] = [
     },
     check: ({ answer }) => /plants/i.test(answer) && /dentist/i.test(answer),
   },
-  { id: 'arithmetic', suite: 'ask', prompt: 'What is 17 × 23? Reply with just the number.', check: ({ answer }) => /\b391\b/.test(answer) },
+  {
+    id: 'arithmetic',
+    suite: 'ask',
+    prompt: 'What is 17 × 23? Reply with just the number.',
+    check: ({ answer }) => /\b391\b/.test(answer),
+  },
   {
     id: 'time-math',
     suite: 'ask',
-    prompt: 'A train leaves at 14:35 and the trip takes 2 hours 50 minutes. What time does it arrive? Reply as HH:MM only.',
+    prompt:
+      'A train leaves at 14:35 and the trip takes 2 hours 50 minutes. What time does it arrive? Reply as HH:MM only.',
     check: ({ answer }) => /\b17:25\b/.test(answer),
   },
   {
@@ -183,7 +193,12 @@ async function runTask(config: Config, model: string, task: Task): Promise<TaskR
   return { model, task: task.id, suite: task.suite, pass, seconds: (Date.now() - started) / 1000, tokens, error };
 }
 
-export async function runEval(config: Config, models: string[], suites: string[] | undefined, log: (s: string) => void): Promise<TaskResult[]> {
+export async function runEval(
+  config: Config,
+  models: string[],
+  suites: string[] | undefined,
+  log: (s: string) => void,
+): Promise<TaskResult[]> {
   // Never touch the user's real memories/todos.
   const tasks = TASKS.filter((t) => !suites?.length || suites.includes(t.suite));
   const results: TaskResult[] = [];
@@ -194,9 +209,9 @@ export async function runEval(config: Config, models: string[], suites: string[]
       const r = await runTask(config, model, t);
       results.push(r);
       log(
-        `    ${r.pass ? hex(theme.ok)('✔') : hex(theme.err)('✗')} ${hex(theme.muted)(t.suite.padEnd(9))} ${t.id.padEnd(22)} ${hex(theme.faint)(
-          `${r.seconds.toFixed(1).padStart(5)}s`,
-        )}${r.error ? hex(theme.err)(`  ${r.error.slice(0, 60)}`) : ''}`,
+        `    ${r.pass ? hex(theme.ok)('✔') : hex(theme.err)('✗')} ${hex(theme.muted)(t.suite.padEnd(9))} ${t.id.padEnd(22)} ${hex(
+          theme.faint,
+        )(`${r.seconds.toFixed(1).padStart(5)}s`)}${r.error ? hex(theme.err)(`  ${r.error.slice(0, 60)}`) : ''}`,
       );
     }
   }
@@ -234,7 +249,9 @@ export function saveResults(results: TaskResult[]): string {
 export function loadEvalHistory(dir = join(DATA_DIR, 'evals')): (TaskResult & { at: string })[] {
   let files: string[];
   try {
-    files = readdirSync(dir).filter((f) => f.endsWith('.json')).sort();
+    files = readdirSync(dir)
+      .filter((f) => f.endsWith('.json'))
+      .sort();
   } catch {
     return [];
   }
@@ -277,7 +294,12 @@ export function suggestModels(history: TaskResult[], current: Record<'code' | 'c
     const scores = models
       .map((model) => {
         const rs = inSuite.filter((r) => r.model === model);
-        return { model, pass: rs.filter((r) => r.pass).length / rs.length, tasks: rs.length, seconds: rs.reduce((a, r) => a + r.seconds, 0) / rs.length };
+        return {
+          model,
+          pass: rs.filter((r) => r.pass).length / rs.length,
+          tasks: rs.length,
+          seconds: rs.reduce((a, r) => a + r.seconds, 0) / rs.length,
+        };
       })
       .sort((a, b) => b.pass - a.pass || a.seconds - b.seconds);
     const complete = scores.filter((s) => s.tasks >= size);
@@ -305,11 +327,24 @@ export function suggestionReport(sug: Suggestion[]): string {
   const hex = (h: string) => chalk.hex(h);
   const lines: string[] = [];
   for (const s of sug) {
-    lines.push(`  ${hex(theme.cream).bold(s.role.padEnd(5))} ${s.pick ? `${s.current} → ${hex(theme.ok).bold(s.pick)}` : s.current}  ${hex(theme.faint)(`(${s.reason})`)}`);
+    lines.push(
+      `  ${hex(theme.cream).bold(s.role.padEnd(5))} ${s.pick ? `${s.current} → ${hex(theme.ok).bold(s.pick)}` : s.current}  ${hex(theme.faint)(`(${s.reason})`)}`,
+    );
     for (const x of s.scores.slice(0, 4))
-      lines.push(hex(theme.faint)(`        ${x.model === s.current ? '•' : ' '} ${x.model.padEnd(40)} ${`${Math.round(x.pass * 100)}%`.padStart(4)}  ${x.seconds.toFixed(1)}s  (${x.tasks} tasks)`));
+      lines.push(
+        hex(theme.faint)(
+          `        ${x.model === s.current ? '•' : ' '} ${x.model.padEnd(40)} ${`${Math.round(x.pass * 100)}%`.padStart(4)}  ${x.seconds.toFixed(1)}s  (${x.tasks} tasks)`,
+        ),
+      );
   }
   const picks = sug.filter((s) => s.pick);
-  if (picks.length) lines.push('', hex(theme.muted)('  To switch, put this in your config:'), '', '  [models]', ...picks.map((s) => `  ${s.role} = "${s.pick}"`));
+  if (picks.length)
+    lines.push(
+      '',
+      hex(theme.muted)('  To switch, put this in your config:'),
+      '',
+      '  [models]',
+      ...picks.map((s) => `  ${s.role} = "${s.pick}"`),
+    );
   return lines.join('\n');
 }

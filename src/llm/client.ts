@@ -1,14 +1,13 @@
 import type { Message, Tool, ToolCall } from 'ollama';
-import { extractEditBlocks, extractToolCalls } from './toolparse';
-import { remoteEmbed } from './openai';
-import { remoteModel, type RemoteModel } from './providers';
-import { BackendError, isAbort, abortError, type Backend, type RequestMetrics, type Think } from './backend';
-import { mapOllamaError, OllamaBackend, ollamaClient, OllamaUnavailable } from './ollama';
-import { OpenAIBackend } from './openai';
+import { abortError, type Backend, BackendError, isAbort, type RequestMetrics, type Think } from './backend';
 import { LlamaServerBackend } from './llamaserver';
+import { mapOllamaError, OllamaBackend, OllamaUnavailable, ollamaClient } from './ollama';
+import { OpenAIBackend, remoteEmbed } from './openai';
+import { type RemoteModel, remoteModel } from './providers';
+import { extractEditBlocks, extractToolCalls } from './toolparse';
 
-export type { Message, Tool, ToolCall, RequestMetrics, Think };
-export { OllamaUnavailable, BackendError };
+export type { Message, RequestMetrics, Think, Tool, ToolCall };
+export { BackendError, OllamaUnavailable };
 
 export interface Stats {
   promptTokens: number;
@@ -56,7 +55,11 @@ export function backendFor(host: string, model: string): { backend: Backend; id:
   const key = remote ? `${remote.kind}:${remote.provider}:${remote.baseUrl}` : `ollama:${host}`;
   let backend = backends.get(key);
   if (!backend) {
-    backend = remote ? (remote.kind === 'llama-server' ? new LlamaServerBackend(remote) : new OpenAIBackend(remote)) : new OllamaBackend(host);
+    backend = remote
+      ? remote.kind === 'llama-server'
+        ? new LlamaServerBackend(remote)
+        : new OpenAIBackend(remote)
+      : new OllamaBackend(host);
     backends.set(key, backend);
   }
   return { backend, id: remote ? remote.id : model, remote };
@@ -92,7 +95,13 @@ export async function* chatStream(host: string, o: ChatOptions): AsyncGenerator<
         continue;
       }
       const m = ev.metrics;
-      const { message, recovered } = assistantMessage(ev.content, ev.thinking, ev.toolCalls, useTools, o.extraToolNames);
+      const { message, recovered } = assistantMessage(
+        ev.content,
+        ev.thinking,
+        ev.toolCalls,
+        useTools,
+        o.extraToolNames,
+      );
       const decodeSec = m.decodeMs / 1000;
       yield {
         type: 'done',
@@ -124,7 +133,13 @@ export async function* chatStream(host: string, o: ChatOptions): AsyncGenerator<
   }
 }
 
-function assistantMessage(content: string, thinking: string, toolCalls: ToolCall[], tools?: Tool[], extra: string[] = []): { message: Message; recovered: number } {
+function assistantMessage(
+  content: string,
+  thinking: string,
+  toolCalls: ToolCall[],
+  tools?: Tool[],
+  extra: string[] = [],
+): { message: Message; recovered: number } {
   // Small models sometimes write the tool call as text instead of using the native field.
   let recovered = 0;
   if (!toolCalls.length && tools?.length) {

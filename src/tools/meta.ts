@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { defineTool, toOllamaTool, type ToolDef } from './registry';
+import { defineTool, type ToolDef, toOllamaTool } from './registry';
 
 /**
  * The long tail of tools, reached without changing the declared tool list (which is part of the cached prefix):
@@ -25,8 +25,18 @@ export function toolSearchTool(extras: ToolDef[]): ToolDef {
     label: (a) => a.query || 'all',
     run: async ({ query }) => {
       const words = query.toLowerCase().split(/\W+/).filter(Boolean);
-      const hits = words.length ? extras.map((t) => [t, score(t, words)] as const).filter(([, s]) => s > 0).sort((a, b) => b[1] - a[1]).map(([t]) => t) : extras;
-      if (!hits.length) return { output: `No extra tool matches "${query}". Extra tools: ${extras.map((t) => t.name).join(', ')}.`, summary: 'no match' };
+      const hits = words.length
+        ? extras
+            .map((t) => [t, score(t, words)] as const)
+            .filter(([, s]) => s > 0)
+            .sort((a, b) => b[1] - a[1])
+            .map(([t]) => t)
+        : extras;
+      if (!hits.length)
+        return {
+          output: `No extra tool matches "${query}". Extra tools: ${extras.map((t) => t.name).join(', ')}.`,
+          summary: 'no match',
+        };
       const schemas = hits.map((t) => toOllamaTool(t).function);
       return {
         output: `Run these with call_tool({"name": …, "arguments": {…}}):\n${JSON.stringify(schemas, null, 1)}`,

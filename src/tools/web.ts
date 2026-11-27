@@ -10,9 +10,12 @@ export type SearchProvider = 'ollama' | 'brave' | 'firecrawl' | 'searxng' | 'duc
 export function searchProvider(c: Config): SearchProvider | undefined {
   const p = c.web.provider;
   if (p === 'none') return;
-  if (p === 'ollama' || (p === 'auto' && process.env.OLLAMA_API_KEY)) return process.env.OLLAMA_API_KEY ? 'ollama' : undefined;
-  if (p === 'brave' || (p === 'auto' && process.env.BRAVE_API_KEY)) return process.env.BRAVE_API_KEY ? 'brave' : undefined;
-  if (p === 'firecrawl' || (p === 'auto' && process.env.FIRECRAWL_API_KEY)) return process.env.FIRECRAWL_API_KEY ? 'firecrawl' : undefined;
+  if (p === 'ollama' || (p === 'auto' && process.env.OLLAMA_API_KEY))
+    return process.env.OLLAMA_API_KEY ? 'ollama' : undefined;
+  if (p === 'brave' || (p === 'auto' && process.env.BRAVE_API_KEY))
+    return process.env.BRAVE_API_KEY ? 'brave' : undefined;
+  if (p === 'firecrawl' || (p === 'auto' && process.env.FIRECRAWL_API_KEY))
+    return process.env.FIRECRAWL_API_KEY ? 'firecrawl' : undefined;
   if (p === 'searxng' || (p === 'auto' && c.web.searxngUrl)) return c.web.searxngUrl ? 'searxng' : undefined;
   // No key or server configured: DuckDuckGo's lite page works without one.
   return 'duckduckgo';
@@ -54,7 +57,10 @@ export async function search(c: Config, query: string, n: number, signal: AbortS
       body: JSON.stringify({ query, limit: n }),
       signal: timeout,
     });
-    if (!r.ok) throw new Error(`Firecrawl search: HTTP ${r.status}${r.status === 401 ? ' (check FIRECRAWL_API_KEY)' : r.status === 402 ? ' (out of credits)' : ''}`);
+    if (!r.ok)
+      throw new Error(
+        `Firecrawl search: HTTP ${r.status}${r.status === 401 ? ' (check FIRECRAWL_API_KEY)' : r.status === 402 ? ' (out of credits)' : ''}`,
+      );
     return firecrawlHits(await r.json());
   }
   if (provider === 'searxng') {
@@ -67,7 +73,9 @@ export async function search(c: Config, query: string, n: number, signal: AbortS
     return j.results.slice(0, n).map((x) => ({ title: x.title, url: x.url, snippet: x.content }));
   }
   if (provider === 'duckduckgo') return duckduckgo(query, n, timeout);
-  throw new Error('Web search is not configured. Set OLLAMA_API_KEY, BRAVE_API_KEY or FIRECRAWL_API_KEY, or web.searxngUrl in the quail config.');
+  throw new Error(
+    'Web search is not configured. Set OLLAMA_API_KEY, BRAVE_API_KEY or FIRECRAWL_API_KEY, or web.searxngUrl in the quail config.',
+  );
 }
 
 type FirecrawlResult = { title?: string; url?: string; description?: string; markdown?: string };
@@ -75,7 +83,9 @@ type FirecrawlResult = { title?: string; url?: string; description?: string; mar
 export function firecrawlHits(j: unknown): Hit[] {
   const data = (j as { data?: FirecrawlResult[] | { web?: FirecrawlResult[] } }).data;
   const rows = Array.isArray(data) ? data : (data?.web ?? []);
-  return rows.filter((x) => x.url).map((x) => ({ title: x.title ?? x.url!, url: x.url!, snippet: x.description ?? x.markdown?.slice(0, 300) ?? '' }));
+  return rows
+    .filter((x) => x.url)
+    .map((x) => ({ title: x.title ?? x.url!, url: x.url!, snippet: x.description ?? x.markdown?.slice(0, 300) ?? '' }));
 }
 
 const stripTags = (s: string) => s.replace(/<[^>]+>/g, '');
@@ -130,7 +140,9 @@ async function duckduckgo(query: string, n: number, signal: AbortSignal): Promis
   const html = await r.text();
   const hits = parseDuckDuckGoLite(html, n);
   if (!hits.length && /anomaly|captcha/i.test(html))
-    throw new Error('DuckDuckGo is rate-limiting this machine. Try again shortly, or run `quail setup search` to configure another provider.');
+    throw new Error(
+      'DuckDuckGo is rate-limiting this machine. Try again shortly, or run `quail setup search` to configure another provider.',
+    );
   return hits;
 }
 
@@ -146,14 +158,23 @@ export const webSearchTool = defineTool({
   async run({ query, max_results = 5 }, ctx) {
     const hits = await search(ctx.config, query, Math.min(max_results, 10), ctx.signal);
     if (!hits.length) return { output: 'No results.', summary: 'no results' };
-    const out = hits.map((h, i) => `${i + 1}. ${h.title}\n   ${h.url}\n   ${truncate(h.snippet.replace(/\s+/g, ' '), 400)}`).join('\n\n');
-    return { output: out, summary: `${hits.length} results`, display: hits.map((h) => `${h.title} — ${h.url}`).join('\n') };
+    const out = hits
+      .map((h, i) => `${i + 1}. ${h.title}\n   ${h.url}\n   ${truncate(h.snippet.replace(/\s+/g, ' '), 400)}`)
+      .join('\n\n');
+    return {
+      output: out,
+      summary: `${hits.length} results`,
+      display: hits.map((h) => `${h.title} — ${h.url}`).join('\n'),
+    };
   },
 });
 
 export async function fetchReadable(url: string, signal: AbortSignal): Promise<{ title: string; text: string }> {
   const r = await fetch(url, {
-    headers: { 'User-Agent': UA, Accept: 'text/html,application/xhtml+xml,text/plain,application/json;q=0.9,*/*;q=0.5' },
+    headers: {
+      'User-Agent': UA,
+      Accept: 'text/html,application/xhtml+xml,text/plain,application/json;q=0.9,*/*;q=0.5',
+    },
     redirect: 'follow',
     signal: AbortSignal.any([signal, AbortSignal.timeout(25000)]),
   });
@@ -189,6 +210,9 @@ export const fetchUrlTool = defineTool({
   async run({ url }, ctx) {
     if (!/^https?:\/\//i.test(url)) url = `https://${url}`;
     const { title, text } = await fetchReadable(url, ctx.signal);
-    return { output: `# ${title}\n\n${truncate(text, 12000)}`, summary: `${title.slice(0, 60)} · ${text.length.toLocaleString()} chars` };
+    return {
+      output: `# ${title}\n\n${truncate(text, 12000)}`,
+      summary: `${title.slice(0, 60)} · ${text.length.toLocaleString()} chars`,
+    };
   },
 });

@@ -1,8 +1,8 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Config } from '../config';
-import { chatStream } from '../llm/client';
 import { updateCalibration } from '../llm/calibration';
+import { chatStream } from '../llm/client';
 import { charsPerToken } from '../tokens';
 import { loadFixtures, quailRoot, repoBenchDir, userFixturesDir } from './fixture';
 
@@ -28,7 +28,7 @@ interface Planted {
 
 /** Deterministic pseudo-random numbers so a depth always gets the same facts. */
 function rng(seed: number) {
-  return () => ((seed = (seed * 1103515245 + 12345) % 2 ** 31) / 2 ** 31);
+  return () => (seed = (seed * 1103515245 + 12345) % 2 ** 31) / 2 ** 31;
 }
 
 function plant(depth: number): Planted {
@@ -68,7 +68,8 @@ export function fillerCorpus(): string {
     for (const e of readdirSync(dir)) {
       const p = join(dir, e);
       if (statSync(p).isDirectory()) walk(p);
-      else if (/\.(ts|tsx|md)$/.test(e)) parts.push(`// ${p.slice(quailRoot().length + 1)}\n${readFileSync(p, 'utf8')}`);
+      else if (/\.(ts|tsx|md)$/.test(e))
+        parts.push(`// ${p.slice(quailRoot().length + 1)}\n${readFileSync(p, 'utf8')}`);
     }
   };
   try {
@@ -93,9 +94,20 @@ export function buildContext(depth: number, corpus: string, model: string): { te
   return { text: body, planted };
 }
 
-const SCHEMA = { type: 'object', properties: { key: { type: 'string' }, port: { type: 'string' }, flag: { type: 'string' }, hop: { type: 'string' } }, required: ['key', 'port', 'flag', 'hop'] };
+const SCHEMA = {
+  type: 'object',
+  properties: { key: { type: 'string' }, port: { type: 'string' }, flag: { type: 'string' }, hop: { type: 'string' } },
+  required: ['key', 'port', 'flag', 'hop'],
+};
 
-export async function probeDepth(config: Config, model: string, depth: number, corpus: string, numCtx?: number, signal?: AbortSignal): Promise<DepthResult> {
+export async function probeDepth(
+  config: Config,
+  model: string,
+  depth: number,
+  corpus: string,
+  numCtx?: number,
+  signal?: AbortSignal,
+): Promise<DepthResult> {
   const { text, planted } = buildContext(depth, corpus, model);
   const question = `Using only the material above, answer as JSON with these keys:\n${planted.questions.map((q) => `- ${q.id}: ${q.q}`).join('\n')}`;
   let raw = '';
@@ -123,7 +135,10 @@ export async function probeDepth(config: Config, model: string, depth: number, c
   try {
     answers = JSON.parse(raw.slice(raw.indexOf('{'), raw.lastIndexOf('}') + 1)) as Record<string, string>;
   } catch {}
-  const norm = (s: unknown) => String(s ?? '').toLowerCase().replace(/[^a-z0-9_-]/g, '');
+  const norm = (s: unknown) =>
+    String(s ?? '')
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]/g, '');
   const correct = planted.questions.filter((q) => norm(answers[q.id]).includes(norm(q.a))).length;
   return { depth, promptTokens, correct, total: planted.questions.length, prefillMs: Math.round(prefillMs), answers };
 }
@@ -142,6 +157,14 @@ export function effectiveBudget(results: DepthResult[]): number | undefined {
 export function saveBudget(model: string, results: DepthResult[], kv?: string) {
   const tokens = effectiveBudget(results);
   if (!tokens) return undefined;
-  updateCalibration(model, (c) => ({ ...c, contextBudget: { tokens, measuredAt: new Date().toISOString(), ...(kv ? { kv } : {}), depths: Object.fromEntries(results.map((r) => [String(r.depth), r.correct / r.total])) } }));
+  updateCalibration(model, (c) => ({
+    ...c,
+    contextBudget: {
+      tokens,
+      measuredAt: new Date().toISOString(),
+      ...(kv ? { kv } : {}),
+      depths: Object.fromEntries(results.map((r) => [String(r.depth), r.correct / r.total])),
+    },
+  }));
   return tokens;
 }

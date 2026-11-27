@@ -1,9 +1,9 @@
-import type { TelemetryRecord } from './telemetry';
-import type { Session } from './agent/session';
 import { renderPinned } from './agent/compaction';
-import { calibration } from './llm/calibration';
-import { estimateTokens } from './tokens';
+import type { Session } from './agent/session';
 import { isHarnessMessage } from './attachments';
+import { calibration } from './llm/calibration';
+import type { TelemetryRecord } from './telemetry';
+import { estimateTokens } from './tokens';
 
 const secs = (ms: number) => (ms >= 10_000 ? `${(ms / 1000).toFixed(0)}s` : `${(ms / 1000).toFixed(1)}s`);
 const pct = (x: number) => `${Math.round(x * 100)}%`;
@@ -17,20 +17,37 @@ export function perfReport(s: Session): string {
     ['Requests', `${p.requests} over ${s.turns} turn${s.turns === 1 ? '' : 's'}`],
     ['Prompt tokens', `${p.promptTokens.toLocaleString()} · **${pct(p.reuse)} from cache**`],
     ['Prefill', `${secs(p.prefillMs)}${p.savedMs > 1000 ? ` · the cache saved ~${secs(p.savedMs)}` : ''}`],
-    ['Decode', `${p.decodeTokens.toLocaleString()} tokens · ${secs(p.decodeMs)} · ${tps.toFixed(0)} tok/s${p.reasoningTokens ? ` · ${p.reasoningTokens.toLocaleString()} reasoning` : ''}`],
+    [
+      'Decode',
+      `${p.decodeTokens.toLocaleString()} tokens · ${secs(p.decodeMs)} · ${tps.toFixed(0)} tok/s${p.reasoningTokens ? ` · ${p.reasoningTokens.toLocaleString()} reasoning` : ''}`,
+    ],
     ['Model time', secs(p.wallMs)],
   ];
   const measured = calibration(s.model).contextBudget;
-  rows.push(['Context', `${pct(s.contextUsage)} of ${s.contextBudget.toLocaleString()} usable tokens${measured ? ' (measured effective context)' : ` (num_ctx ${s.numCtx.toLocaleString()} — run quail bench context to measure)`}`]);
+  rows.push([
+    'Context',
+    `${pct(s.contextUsage)} of ${s.contextBudget.toLocaleString()} usable tokens${measured ? ' (measured effective context)' : ` (num_ctx ${s.numCtx.toLocaleString()} — run quail bench context to measure)`}`,
+  ]);
   if (p.reloads) rows.push(['Model reloads', `${p.reloads} — each one starts with a cold cache`]);
   if (p.prefixBreaks) rows.push(['Prefix breaks', `${p.prefixBreaks} — a request that didn't extend the previous one`]);
-  if (p.fullReprocesses) rows.push(['Full re-reads', `${p.fullReprocesses} — the server re-processed a prompt that had only grown (slot eviction, expired keep-alive, or no checkpoint)`]);
+  if (p.fullReprocesses)
+    rows.push([
+      'Full re-reads',
+      `${p.fullReprocesses} — the server re-processed a prompt that had only grown (slot eviction, expired keep-alive, or no checkpoint)`,
+    ]);
   if (p.watchdogTrips) rows.push(['Watchdog', `${p.watchdogTrips} request${p.watchdogTrips === 1 ? '' : 's'} cut off`]);
-  if (p.parseFailures || p.recoveredCalls) rows.push(['Tool-call parsing', `${p.parseFailures} failed · ${p.recoveredCalls} recovered from text`]);
+  if (p.parseFailures || p.recoveredCalls)
+    rows.push(['Tool-call parsing', `${p.parseFailures} failed · ${p.recoveredCalls} recovered from text`]);
   const pinned = renderPinned(s.pinned);
-  return ['**Performance this session**', '', '| | |', '|---|---|', ...rows.map(([k, v]) => `| ${k} | ${v} |`), ...(pinned ? ['', '**Pinned through compaction**', '', pinned] : [])].join('\n');
+  return [
+    '**Performance this session**',
+    '',
+    '| | |',
+    '|---|---|',
+    ...rows.map(([k, v]) => `| ${k} | ${v} |`),
+    ...(pinned ? ['', '**Pinned through compaction**', '', pinned] : []),
+  ].join('\n');
 }
-
 
 export interface ModelStats {
   model: string;
@@ -71,7 +88,9 @@ export function statsByModel(records: TelemetryRecord[]): ModelStats[] {
         requests: rs.length,
         sessions: new Set(rs.map((r) => r.session)).size,
         reuse: prompt ? sum((r) => r.cachedTokens) / prompt : 0,
-        toolReuse: sum((r) => r.promptTokens, tool) ? sum((r) => r.cachedTokens, tool) / sum((r) => r.promptTokens, tool) : 0,
+        toolReuse: sum((r) => r.promptTokens, tool)
+          ? sum((r) => r.cachedTokens, tool) / sum((r) => r.promptTokens, tool)
+          : 0,
         prefillMs: sum((r) => r.prefillMs),
         decodeMs,
         wallMs: sum((r) => r.wallMs),
@@ -89,8 +108,17 @@ export function statsByModel(records: TelemetryRecord[]): ModelStats[] {
 }
 
 /** Plain-text report, one compact block per model (quail stats). `color` styles the parts. */
-export function statsReport(stats: ModelStats[], days: number, color: { head: (s: string) => string; dim: (s: string) => string; reuse: (r: number) => (s: string) => string } = { head: (x) => x, dim: (x) => x, reuse: () => (x) => x }): string {
-  if (!stats.length) return `No telemetry in the last ${days} day${days === 1 ? '' : 's'}. It is recorded as you use quail (telemetry = true).`;
+export function statsReport(
+  stats: ModelStats[],
+  days: number,
+  color: { head: (s: string) => string; dim: (s: string) => string; reuse: (r: number) => (s: string) => string } = {
+    head: (x) => x,
+    dim: (x) => x,
+    reuse: () => (x) => x,
+  },
+): string {
+  if (!stats.length)
+    return `No telemetry in the last ${days} day${days === 1 ? '' : 's'}. It is recorded as you use quail (telemetry = true).`;
   const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
   return stats
     .map((s) =>
@@ -114,7 +142,8 @@ export interface ContextInput {
   lastPromptTokens: number;
 }
 
-const kTok = (n: number) => (n >= 10_000 ? `${Math.round(n / 1000)}k` : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n));
+const kTok = (n: number) =>
+  n >= 10_000 ? `${Math.round(n / 1000)}k` : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n);
 const bar = (share: number, width = 16) => {
   const full = Math.round(Math.max(0, Math.min(1, share)) * width);
   return '█'.repeat(full) + '░'.repeat(width - full);
@@ -123,7 +152,16 @@ const bar = (share: number, width = 16) => {
 /** Where the context goes (/context): fixed prefix, then the conversation by kind, then the biggest items. */
 export function contextReport(c: ContextInput, strip: (content: string) => string): string {
   const est = (text: string) => (text ? estimateTokens(text, { model: c.model, headroom: 0 }) : 0);
-  const parts = { system: est(c.system), tools: est(JSON.stringify(c.tools)), typed: 0, added: 0, summary: 0, replies: 0, calls: 0, results: 0 };
+  const parts = {
+    system: est(c.system),
+    tools: est(JSON.stringify(c.tools)),
+    typed: 0,
+    added: 0,
+    summary: 0,
+    replies: 0,
+    calls: 0,
+    results: 0,
+  };
   let images = 0;
   const big: { what: string; tokens: number }[] = [];
   c.messages.forEach((m, i) => {
@@ -132,7 +170,9 @@ export function contextReport(c: ContextInput, strip: (content: string) => strin
       const typed = isHarnessMessage(m.content) ? '' : strip(m.content);
       const all = est(m.content);
       const t = Math.min(all, est(typed));
-      const summary = /^<conversation_summary>/.test(m.content) ? est(m.content.match(/^<conversation_summary>[\s\S]*?<\/conversation_summary>/)?.[0] ?? '') : 0;
+      const summary = /^<conversation_summary>/.test(m.content)
+        ? est(m.content.match(/^<conversation_summary>[\s\S]*?<\/conversation_summary>/)?.[0] ?? '')
+        : 0;
       parts.typed += t;
       parts.summary += summary;
       parts.added += Math.max(0, all - t - summary);
@@ -169,11 +209,20 @@ export function contextReport(c: ContextInput, strip: (content: string) => strin
     '',
     '| | tokens | share |',
     '|---|--:|---|',
-    ...rows.filter(([, n]) => n > 0).map(([k, n]) => `| ${k} | ${kTok(n)} | \`${bar(total ? n / total : 0)}\` ${total ? Math.round((n / total) * 100) : 0}% |`),
+    ...rows
+      .filter(([, n]) => n > 0)
+      .map(
+        ([k, n]) =>
+          `| ${k} | ${kTok(n)} | \`${bar(total ? n / total : 0)}\` ${total ? Math.round((n / total) * 100) : 0}% |`,
+      ),
   ];
   if (images) lines.push('', `_Plus ${images} image${images === 1 ? '' : 's'} (not counted above)._`);
-  const top = big.filter((b) => b.tokens >= 200).sort((a, b) => b.tokens - a.tokens).slice(0, 5);
-  if (top.length) lines.push('', '**Largest items**', '', ...top.map((b) => `- ${kTok(b.tokens)} · ${b.what.replace(/\|/g, '\\|')}`));
+  const top = big
+    .filter((b) => b.tokens >= 200)
+    .sort((a, b) => b.tokens - a.tokens)
+    .slice(0, 5);
+  if (top.length)
+    lines.push('', '**Largest items**', '', ...top.map((b) => `- ${kTok(b.tokens)} · ${b.what.replace(/\|/g, '\\|')}`));
   lines.push('', '_`/compact` summarizes older turns to free space._');
   return lines.join('\n');
 }

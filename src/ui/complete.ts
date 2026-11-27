@@ -52,10 +52,18 @@ export function withDirs(files: string[]): string[] {
  * Completion for the token at the cursor: slash commands at the start of the input,
  * `@path` mentions anywhere.
  */
-export function complete(value: string, cursor: number, commands: [string, string][], paths: string[], limit = 8): Completion | undefined {
+export function complete(
+  value: string,
+  cursor: number,
+  commands: [string, string][],
+  paths: string[],
+  limit = 8,
+): Completion | undefined {
   const before = value.slice(0, cursor);
   if (/^\/\S*$/.test(before) && !value.slice(cursor).match(/^\S/)) {
-    const items = commands.filter(([c]) => c.startsWith(before.toLowerCase())).map(([c, d]) => ({ value: c + ' ', label: c, hint: d }));
+    const items = commands
+      .filter(([c]) => c.startsWith(before.toLowerCase()))
+      .map(([c, d]) => ({ value: c + ' ', label: c, hint: d }));
     return items.length ? { start: 0, end: cursor, items: items.slice(0, 10) } : undefined;
   }
   const m = before.match(/(?:^|\s)@((?:[^\s\\]|\\ )*)$/);
@@ -71,6 +79,9 @@ export function complete(value: string, cursor: number, commands: [string, strin
   return {
     start,
     end: cursor,
-    items: ranked.map(({ p }) => ({ value: `@${p.replace(/ /g, '\\ ')}${p.endsWith('/') ? '' : ' '}`, label: `@${p}` })),
+    items: ranked.map(({ p }) => ({
+      value: `@${p.replace(/ /g, '\\ ')}${p.endsWith('/') ? '' : ' '}`,
+      label: `@${p}`,
+    })),
   };
 }

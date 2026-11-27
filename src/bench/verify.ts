@@ -1,6 +1,6 @@
 import type { Message } from 'ollama';
 import type { Backend } from '../llm/backend';
-import { requestPoints, type Fixture } from './fixture';
+import { type Fixture, requestPoints } from './fixture';
 
 /**
  * Prefix verification on a server that can render prompts: for every pair of consecutive requests in a fixture,
@@ -48,7 +48,13 @@ export async function verifyFixture(backend: Backend, f: Fixture, o: VerifyOptio
   const render = (at: number) => {
     const messages: Message[] = [{ role: 'system', content: f.system }, ...f.messages.slice(0, at)];
     const think = o.routeThink ? o.think !== false && messages.at(-1)?.role !== 'tool' : o.think;
-    return backend.renderPrompt!({ model: o.model, messages, tools: f.tools.length ? f.tools : undefined, replayThinking: o.replayThinking, think });
+    return backend.renderPrompt!({
+      model: o.model,
+      messages,
+      tools: f.tools.length ? f.tools : undefined,
+      replayThinking: o.replayThinking,
+      think,
+    });
   };
   const points = requestPoints(f);
   const reports: SeamReport[] = [];
@@ -58,14 +64,27 @@ export async function verifyFixture(backend: Backend, f: Fixture, o: VerifyOptio
     const n = common(prev, cur);
     const seam = o.seamChars ?? 96;
     let ok = n >= prev.length - seam;
-    const r: SeamReport = { fixture: f.id, from: points[k - 1], to: points[k], ok, commonChars: n, prevChars: prev.length };
+    const r: SeamReport = {
+      fixture: f.id,
+      from: points[k - 1],
+      to: points[k],
+      ok,
+      commonChars: n,
+      prevChars: prev.length,
+    };
     if (backend.tokenize) {
       const [a, b] = await Promise.all([backend.tokenize(prev, o.model), backend.tokenize(cur, o.model)]);
       r.commonTokens = common(a, b);
       r.prevTokens = a.length;
       ok = ok && r.commonTokens >= a.length - (o.seamTokens ?? 24);
     }
-    if (!ok) r.divergence = { at: n, before: prev.slice(Math.max(0, n - 60), n), was: prev.slice(n, n + 60), now: cur.slice(n, n + 60) };
+    if (!ok)
+      r.divergence = {
+        at: n,
+        before: prev.slice(Math.max(0, n - 60), n),
+        was: prev.slice(n, n + 60),
+        now: cur.slice(n, n + 60),
+      };
     const exempt = f.compactions?.some((c) => c > points[k - 1] && c <= points[k]);
     reports.push({ ...r, ok: ok || !!exempt, ...(exempt ? { exempt: true } : {}) });
     prev = cur;

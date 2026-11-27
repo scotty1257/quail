@@ -1,9 +1,9 @@
-import { Box, Text, useApp, useInput, usePaste } from 'ink';
-import { editInEditor } from './editor';
-import { withoutMouse } from './mouse';
 import chalk from 'chalk';
+import { Box, Text, useApp, useInput, usePaste } from 'ink';
 import { useEffect, useRef, useState } from 'react';
 import type { Completion } from './complete';
+import { editInEditor } from './editor';
+import { withoutMouse } from './mouse';
 import { riskColor, theme } from './theme';
 
 export interface InputProps {
@@ -151,7 +151,8 @@ export function TextInput({
     (input, key) => {
       if (!search) return;
       if (key.ctrl && input === 'r') {
-        if (historyMatch(history, search.query, search.skip + 1) !== undefined) setSearch({ ...search, skip: search.skip + 1 });
+        if (historyMatch(history, search.query, search.skip + 1) !== undefined)
+          setSearch({ ...search, skip: search.skip + 1 });
         return;
       }
       if (key.ctrl && input === 's') return setSearch({ ...search, skip: Math.max(0, search.skip - 1) });
@@ -328,7 +329,9 @@ export function TextInput({
   const cursorChar = (ch: string | undefined) => chalk.inverse(ch && ch !== '\n' ? ch : ' ');
   let rendered: string;
   if (!value) {
-    rendered = active ? cursorChar(placeholder[0]) + chalk.hex(theme.faint)(placeholder.slice(1)) : chalk.hex(theme.faint)(placeholder);
+    rendered = active
+      ? cursorChar(placeholder[0]) + chalk.hex(theme.faint)(placeholder.slice(1))
+      : chalk.hex(theme.faint)(placeholder);
   } else if (mask) {
     rendered = '•'.repeat(value.length) + (active ? cursorChar(undefined) : '');
   } else {

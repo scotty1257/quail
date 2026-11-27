@@ -10,7 +10,11 @@ describe('contextReport', () => {
       tools: [{ name: 'read_file' }],
       messages: [
         { role: 'user', content: `<context>\nCurrent time: now\n</context>\n\nread the file` },
-        { role: 'assistant', content: '', tool_calls: [{ function: { name: 'read_file', arguments: { path: 'a.ts' } } }] },
+        {
+          role: 'assistant',
+          content: '',
+          tool_calls: [{ function: { name: 'read_file', arguments: { path: 'a.ts' } } }],
+        },
         { role: 'tool', content: `const a = 1;\n${big}`, tool_name: 'read_file' },
         { role: 'assistant', content: 'done' },
       ],

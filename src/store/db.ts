@@ -87,7 +87,9 @@ export function listSessions(mode?: string, limit = 15): SessionRow[] {
   const sql = `SELECT id, mode, model, title, cwd, created, updated FROM sessions
     ${mode ? 'WHERE mode = ?' : ''} ORDER BY updated DESC LIMIT ?`;
   const args = mode ? [mode, limit] : [limit];
-  return getDb().prepare(sql).all(...args) as unknown as SessionRow[];
+  return getDb()
+    .prepare(sql)
+    .all(...args) as unknown as SessionRow[];
 }
 
 export function loadSession(idPrefix: string): (SessionRow & { messages: Message[] }) | undefined {
@@ -103,7 +105,10 @@ export function loadSession(idPrefix: string): (SessionRow & { messages: Message
  * <user_shell …>). Recompute those titles from the messages with `clean`; returns how many were fixed.
  */
 export function repairTitles(clean: (content: string) => string): number {
-  const rows = getDb().prepare(`SELECT id, messages FROM sessions WHERE title LIKE '<%'`).all() as { id: string; messages: string }[];
+  const rows = getDb().prepare(`SELECT id, messages FROM sessions WHERE title LIKE '<%'`).all() as {
+    id: string;
+    messages: string;
+  }[];
   const update = getDb().prepare(`UPDATE sessions SET title = ? WHERE id = ?`);
   for (const r of rows) {
     let first = '';
@@ -122,13 +127,18 @@ export function renameSession(id: string, title: string): boolean {
 /** Delete sessions whose id starts with any of `prefixes` (an exact-ish match: at least 4 characters). */
 export function deleteSessions(prefixes: string[]): number {
   let n = 0;
-  for (const p of prefixes) if (p.length >= 4) n += Number(getDb().prepare(`DELETE FROM sessions WHERE id LIKE ?`).run(`${p}%`).changes);
+  for (const p of prefixes)
+    if (p.length >= 4) n += Number(getDb().prepare(`DELETE FROM sessions WHERE id LIKE ?`).run(`${p}%`).changes);
   return n;
 }
 
 /** Delete sessions not touched for `days` days; returns how many. */
 export function pruneSessions(days: number): number {
-  return Number(getDb().prepare(`DELETE FROM sessions WHERE updated < ?`).run(Date.now() - days * 86_400_000).changes);
+  return Number(
+    getDb()
+      .prepare(`DELETE FROM sessions WHERE updated < ?`)
+      .run(Date.now() - days * 86_400_000).changes,
+  );
 }
 
 /** How many sessions there are, and the database size in bytes. */
@@ -167,16 +177,24 @@ export function addMemory(text: string): number {
 }
 
 export function setMemoryEmbedding(id: number, vec: number[]) {
-  getDb().prepare(`UPDATE memories SET embedding = ? WHERE id = ?`).run(new Uint8Array(new Float32Array(vec).buffer), id);
+  getDb()
+    .prepare(`UPDATE memories SET embedding = ? WHERE id = ?`)
+    .run(new Uint8Array(new Float32Array(vec).buffer), id);
 }
 
 export function memoriesWithEmbeddings(): (Memory & { embedding: Float32Array | null })[] {
-  const rows = getDb().prepare(`SELECT id, text, created, embedding FROM memories ORDER BY created DESC`).all() as unknown as (Memory & {
+  const rows = getDb()
+    .prepare(`SELECT id, text, created, embedding FROM memories ORDER BY created DESC`)
+    .all() as unknown as (Memory & {
     embedding: Uint8Array | null;
   })[];
   return rows.map((r) => ({
     ...r,
-    embedding: r.embedding ? new Float32Array(r.embedding.buffer.slice(r.embedding.byteOffset, r.embedding.byteOffset + r.embedding.byteLength)) : null,
+    embedding: r.embedding
+      ? new Float32Array(
+          r.embedding.buffer.slice(r.embedding.byteOffset, r.embedding.byteOffset + r.embedding.byteLength),
+        )
+      : null,
   }));
 }
 
@@ -201,7 +219,9 @@ export function searchMemories(q: string, limit = 8): Memory[] {
 // ── notes & todos ───────────────────────────────────────────────────────────
 
 export function addNote(text: string): number {
-  return Number(getDb().prepare(`INSERT INTO notes (text, created) VALUES (?, ?)`).run(text.trim(), Date.now()).lastInsertRowid);
+  return Number(
+    getDb().prepare(`INSERT INTO notes (text, created) VALUES (?, ?)`).run(text.trim(), Date.now()).lastInsertRowid,
+  );
 }
 
 export function searchNotes(q: string, limit = 10): Memory[] {
@@ -230,8 +250,9 @@ export interface Todo {
 
 export function addTodo(text: string, due?: string): number {
   return Number(
-    getDb().prepare(`INSERT INTO todos (text, due, created) VALUES (?, ?, ?)`).run(text.trim(), due ?? null, Date.now())
-      .lastInsertRowid,
+    getDb()
+      .prepare(`INSERT INTO todos (text, due, created) VALUES (?, ?, ?)`)
+      .run(text.trim(), due ?? null, Date.now()).lastInsertRowid,
   );
 }
 

@@ -2,10 +2,10 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { DEFAULTS, type Config } from '../src/config';
-import { loadFixtures, requestPoints, saveFixture, type Fixture } from '../src/bench/fixture';
-import { liveTotals, replayFixture, runLive, totalsOf } from '../src/bench/run';
+import { type Fixture, loadFixtures, requestPoints, saveFixture } from '../src/bench/fixture';
 import { formatCompare, formatResult } from '../src/bench/report';
+import { liveTotals, replayFixture, runLive, totalsOf } from '../src/bench/run';
+import { type Config, DEFAULTS } from '../src/config';
 import { nodeTest, PKG } from '../src/eval';
 import { FakeOllama } from './fake-ollama';
 
@@ -24,10 +24,24 @@ const fixture: Fixture = {
   source: 'test',
   mode: 'code',
   system: 'You are a test.',
-  tools: [{ type: 'function', function: { name: 'read_file', description: 'read', parameters: { type: 'object', properties: { path: { type: 'string' } } } } }],
+  tools: [
+    {
+      type: 'function',
+      function: {
+        name: 'read_file',
+        description: 'read',
+        parameters: { type: 'object', properties: { path: { type: 'string' } } },
+      },
+    },
+  ],
   messages: [
     { role: 'user', content: 'read a' },
-    { role: 'assistant', content: '', thinking: 'I should read it', tool_calls: [{ function: { name: 'read_file', arguments: { path: 'a' } } }] },
+    {
+      role: 'assistant',
+      content: '',
+      thinking: 'I should read it',
+      tool_calls: [{ function: { name: 'read_file', arguments: { path: 'a' } } }],
+    },
     { role: 'tool', content: 'contents of a '.repeat(50), tool_name: 'read_file' },
     { role: 'assistant', content: 'It says a.' },
     { role: 'user', content: 'thanks' },
@@ -61,7 +75,18 @@ describe('forced replay', () => {
     expect(t.toolReuse).toBeGreaterThan(0.1); // the big tool result is new content
     expect(t.prefixMisses).toBe(0);
     expect(t.reuse).toBeGreaterThan(0);
-    expect(formatResult({ version: 1, label: 'x', createdAt: '', machine: { platform: '', arch: '', cpu: '', cores: 1, memGB: 1 }, backend: 'ollama', model: 'small', settings: {}, forced: { fixtures: [r], totals: t } })).toMatch(/forced/);
+    expect(
+      formatResult({
+        version: 1,
+        label: 'x',
+        createdAt: '',
+        machine: { platform: '', arch: '', cpu: '', cores: 1, memGB: 1 },
+        backend: 'ollama',
+        model: 'small',
+        settings: {},
+        forced: { fixtures: [r], totals: t },
+      }),
+    ).toMatch(/forced/);
   });
 
   it('round-trips fixtures through disk', () => {
@@ -73,26 +98,52 @@ describe('forced replay', () => {
 
 describe('live mode', () => {
   it('runs a task, checks it, and records it as a fixture with reasoning', async () => {
-    const config: Config = { ...structuredClone(DEFAULTS), host: fake.host, models: { ...DEFAULTS.models, code: 'small', fast: 'small' }, checks: { ...DEFAULTS.checks, auto: 'off' } };
+    const config: Config = {
+      ...structuredClone(DEFAULTS),
+      host: fake.host,
+      models: { ...DEFAULTS.models, code: 'small', fast: 'small' },
+      checks: { ...DEFAULTS.checks, auto: 'off' },
+    };
     fake.script = [
-      { thinking: 'write the fix ', tool_calls: [{ function: { name: 'write_file', arguments: { path: 'a.js', content: 'export const a = 1;\n' } } }] },
+      {
+        thinking: 'write the fix ',
+        tool_calls: [
+          { function: { name: 'write_file', arguments: { path: 'a.js', content: 'export const a = 1;\n' } } },
+        ],
+      },
       { content: 'Done.' },
     ];
     const task = {
       id: 't1',
       suite: 'code' as const,
       prompt: 'make a.js',
-      files: { 'package.json': PKG, 'a.test.js': "import { test } from 'node:test';\nimport assert from 'node:assert';\nimport { a } from './a.js';\ntest('a', () => assert.equal(a, 1));\n" },
+      files: {
+        'package.json': PKG,
+        'a.test.js':
+          "import { test } from 'node:test';\nimport assert from 'node:assert';\nimport { a } from './a.js';\ntest('a', () => assert.equal(a, 1));\n",
+      },
       check: ({ dir }: { dir: string }) => nodeTest(dir),
     };
-    const { results, fixtures } = await runLive({ ...config, checks: { ...config.checks, auto: 'off' } }, [task], { model: 'small', configure: (c) => ({ ...c, checks: { ...c.checks, auto: 'off' } }) });
+    const { results, fixtures } = await runLive({ ...config, checks: { ...config.checks, auto: 'off' } }, [task], {
+      model: 'small',
+      configure: (c) => ({ ...c, checks: { ...c.checks, auto: 'off' } }),
+    });
     expect(results[0]).toMatchObject({ task: 't1', pass: true, requests: 2 });
     expect(results[0].cachedTokens).toBeGreaterThan(0);
     expect(fixtures[0].messages.find((m) => m.role === 'assistant')?.thinking).toBe('write the fix ');
     expect(fixtures[0].tools.some((t) => t.function.name === 'write_file')).toBe(true);
     const totals = liveTotals(results);
     expect(totals).toMatchObject({ pass: 1, total: 1 });
-    const res = { version: 1 as const, label: 'a', createdAt: '', machine: { platform: '', arch: '', cpu: '', cores: 1, memGB: 1 }, backend: 'ollama', model: 'small', settings: {}, live: { tasks: results, totals } };
+    const res = {
+      version: 1 as const,
+      label: 'a',
+      createdAt: '',
+      machine: { platform: '', arch: '', cpu: '', cores: 1, memGB: 1 },
+      backend: 'ollama',
+      model: 'small',
+      settings: {},
+      live: { tasks: results, totals },
+    };
     expect(formatCompare(res, { ...res, label: 'b' })).toMatch(/live success/);
   });
 });
@@ -104,7 +155,16 @@ describe('prefix verification (rendering backends)', () => {
     const { LlamaServerBackend } = await import('../src/llm/llamaserver');
     const f = await new FakeOpenAI('llama').start();
     try {
-      const b = new LlamaServerBackend({ provider: 'l', kind: 'llama-server', id: 'm', baseUrl: `${f.base}/v1`, apiKey: undefined, keyHint: '', headers: {}, body: {} });
+      const b = new LlamaServerBackend({
+        provider: 'l',
+        kind: 'llama-server',
+        id: 'm',
+        baseUrl: `${f.base}/v1`,
+        apiKey: undefined,
+        keyHint: '',
+        headers: {},
+        body: {},
+      });
       const good = await verifyFixture(b, fixture, { model: 'm', replayThinking: true });
       expect(good).toHaveLength(2);
       expect(good.every((r) => r.ok)).toBe(true);
@@ -118,7 +178,10 @@ describe('prefix verification (rendering backends)', () => {
         chat: b.chat.bind(b),
         renderPrompt: (req: Parameters<NonNullable<typeof b.renderPrompt>>[0]) => {
           const lastUser = req.messages.map((m) => m.role).lastIndexOf('user');
-          return b.renderPrompt({ ...req, messages: req.messages.map((m, i) => (i < lastUser ? { ...m, thinking: undefined } : m)) });
+          return b.renderPrompt({
+            ...req,
+            messages: req.messages.map((m, i) => (i < lastUser ? { ...m, thinking: undefined } : m)),
+          });
         },
       };
       const bad = await verifyFixture(qwen3, fixture, { model: 'm', replayThinking: true });

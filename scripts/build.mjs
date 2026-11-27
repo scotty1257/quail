@@ -1,5 +1,5 @@
-import { build } from 'esbuild';
 import { chmodSync, writeFileSync } from 'node:fs';
+import { build } from 'esbuild';
 
 // The app bundle. Dependencies stay external (node_modules).
 await build({

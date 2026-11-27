@@ -1,7 +1,7 @@
 import { mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { DATA_DIR } from '../config';
 import { normalizeText } from '../agent/request';
+import { DATA_DIR } from '../config';
 import { charsPerToken, classify, estimateTokens } from '../tokens';
 
 /**
@@ -74,10 +74,17 @@ export function capOutput(raw: string, o: CapOptions): Capped {
   const bytes = Buffer.byteLength(raw);
   if (looksBinary(raw)) {
     const file = save(raw, o);
-    return { text: `[binary output: ${bytes.toLocaleString()} bytes, not shown${file ? ` — saved to ${file}` : ''}]`, capped: true, file, bytes, lines: 0 };
+    return {
+      text: `[binary output: ${bytes.toLocaleString()} bytes, not shown${file ? ` — saved to ${file}` : ''}]`,
+      capped: true,
+      file,
+      bytes,
+      lines: 0,
+    };
   }
   const text = normalizeText(raw);
-  if (!text || o.maxTokens <= 0 || estimateTokens(text, { model: o.model }) <= o.maxTokens) return { text, capped: false };
+  if (!text || o.maxTokens <= 0 || estimateTokens(text, { model: o.model }) <= o.maxTokens)
+    return { text, capped: false };
 
   const lines = text.split('\n').length;
   const cpt = charsPerToken(classify(text), o.model) / 1.15; // same headroom as the estimate
@@ -92,7 +99,11 @@ export function capOutput(raw: string, o: CapOptions): Capped {
   const omittedLines = omitted.split('\n').length - 1;
   const file = save(text, o);
   const where = file ? ` Full output (${lines.toLocaleString()} lines, ${bytes.toLocaleString()} bytes): ${file}.` : '';
-  const how = o.hint ?? (file ? `read_file ${file} with offset ${firstOmitted} to see the rest, or grep it.` : 'narrow the request to see the rest.');
+  const how =
+    o.hint ??
+    (file
+      ? `read_file ${file} with offset ${firstOmitted} to see the rest, or grep it.`
+      : 'narrow the request to see the rest.');
   const marker = `\n[… ${omittedLines ? `lines ${firstOmitted}–${firstOmitted + omittedLines - 1} (${omitted.length.toLocaleString()} characters)` : `${omitted.length.toLocaleString()} characters`} omitted.${where} To see them: ${how}]\n`;
   return { text: `${head}${head.endsWith('\n') ? '' : '\n'}${marker}${tail}`, capped: true, file, lines, bytes };
 }

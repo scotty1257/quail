@@ -19,7 +19,11 @@ export function fromOsc11(reply: string): Background | undefined {
 }
 
 /** Ask the terminal (stdin must be in raw mode). Resolves undefined if it doesn't answer within `timeoutMs`. */
-export function queryBackground(stdin: NodeJS.ReadStream, stdout: NodeJS.WriteStream, timeoutMs = 150): Promise<Background | undefined> {
+export function queryBackground(
+  stdin: NodeJS.ReadStream,
+  stdout: NodeJS.WriteStream,
+  timeoutMs = 150,
+): Promise<Background | undefined> {
   return new Promise((resolve) => {
     let buf = '';
     const done = (b: Background | undefined) => {

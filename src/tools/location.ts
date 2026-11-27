@@ -20,7 +20,11 @@ export interface Place {
 }
 
 async function getJson<T>(url: string, signal: AbortSignal, init: RequestInit = {}): Promise<T> {
-  const r = await fetch(url, { ...init, headers: { 'User-Agent': UA, Accept: 'application/json', ...(init.headers ?? {}) }, signal: AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT)]) });
+  const r = await fetch(url, {
+    ...init,
+    headers: { 'User-Agent': UA, Accept: 'application/json', ...(init.headers ?? {}) },
+    signal: AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT)]),
+  });
   if (!r.ok) throw new Error(`${new URL(url).host}: HTTP ${r.status}`);
   return (await r.json()) as T;
 }
@@ -58,7 +62,14 @@ export function haversine(a: { lat: number; lon: number }, b: { lat: number; lon
 
 // ── where things are ────────────────────────────────────────────────────────
 
-type Nominatim = { lat: string; lon: string; display_name: string; type?: string; class?: string; address?: Record<string, string> };
+type Nominatim = {
+  lat: string;
+  lon: string;
+  display_name: string;
+  type?: string;
+  class?: string;
+  address?: Record<string, string>;
+};
 
 export async function geocode(query: string, signal: AbortSignal, near?: Place): Promise<Place & { kind?: string }> {
   const params = new URLSearchParams({ q: query, format: 'jsonv2', limit: '1', addressdetails: '1' });
@@ -67,7 +78,13 @@ export async function geocode(query: string, signal: AbortSignal, near?: Place):
   const hits = await getJson<Nominatim[]>(`https://nominatim.openstreetmap.org/search?${params}`, signal);
   if (!hits.length) throw new Error(`Couldn't find "${query}" on the map. Try adding the city or country.`);
   const h = hits[0];
-  return { lat: +h.lat, lon: +h.lon, label: h.display_name, source: 'geocoded', kind: h.type && h.type !== 'yes' ? h.type : h.class };
+  return {
+    lat: +h.lat,
+    lon: +h.lon,
+    label: h.display_name,
+    source: 'geocoded',
+    kind: h.type && h.type !== 'yes' ? h.type : h.class,
+  };
 }
 
 let cached: { at: number; key: string; place: Place } | undefined;
@@ -79,9 +96,25 @@ export async function currentPlace(c: Config, signal: AbortSignal): Promise<Plac
   let place: Place;
   if (key.trim()) place = { ...(await geocode(key, signal)), label: key.trim(), source: 'config' };
   else {
-    const j = await getJson<{ success: boolean; message?: string; latitude: number; longitude: number; city?: string; region?: string; country?: string }>('https://ipwho.is/', signal);
-    if (!j.success) throw new Error(`IP location lookup failed: ${j.message ?? 'unknown error'}. Set location = "City, Country" in the quail config.`);
-    place = { lat: j.latitude, lon: j.longitude, label: [j.city, j.region, j.country].filter(Boolean).join(', '), source: 'ip' };
+    const j = await getJson<{
+      success: boolean;
+      message?: string;
+      latitude: number;
+      longitude: number;
+      city?: string;
+      region?: string;
+      country?: string;
+    }>('https://ipwho.is/', signal);
+    if (!j.success)
+      throw new Error(
+        `IP location lookup failed: ${j.message ?? 'unknown error'}. Set location = "City, Country" in the quail config.`,
+      );
+    place = {
+      lat: j.latitude,
+      lon: j.longitude,
+      label: [j.city, j.region, j.country].filter(Boolean).join(', '),
+      source: 'ip',
+    };
   }
   cached = { at: Date.now(), key, place };
   return place;
@@ -97,7 +130,11 @@ async function resolve(c: Config, query: string | undefined, signal: AbortSignal
 }
 
 const sourceNote = (p: Place) =>
-  p.source === 'ip' ? ' (approximate, from the IP address — the user can set location = "…" in the quail config for accuracy)' : p.source === 'config' ? ' (from the quail config)' : '';
+  p.source === 'ip'
+    ? ' (approximate, from the IP address — the user can set location = "…" in the quail config for accuracy)'
+    : p.source === 'config'
+      ? ' (from the quail config)'
+      : '';
 
 // ── weather & time ──────────────────────────────────────────────────────────
 
@@ -136,8 +173,24 @@ export const weatherText = (code: number) => WMO[code] ?? `code ${code}`;
 type Meteo = {
   timezone: string;
   utc_offset_seconds: number;
-  current?: { time: string; temperature_2m: number; apparent_temperature: number; weather_code: number; wind_speed_10m: number; precipitation: number; relative_humidity_2m: number };
-  daily?: { time: string[]; weather_code: number[]; temperature_2m_max: number[]; temperature_2m_min: number[]; precipitation_probability_max: number[]; sunrise: string[]; sunset: string[] };
+  current?: {
+    time: string;
+    temperature_2m: number;
+    apparent_temperature: number;
+    weather_code: number;
+    wind_speed_10m: number;
+    precipitation: number;
+    relative_humidity_2m: number;
+  };
+  daily?: {
+    time: string[];
+    weather_code: number[];
+    temperature_2m_max: number[];
+    temperature_2m_min: number[];
+    precipitation_probability_max: number[];
+    sunrise: string[];
+    sunset: string[];
+  };
 };
 
 async function meteo(p: Place, days: number, signal: AbortSignal): Promise<Meteo> {
@@ -168,7 +221,9 @@ export const locationTool = defineTool({
   name: 'location',
   description:
     'Where the user is right now (no place given), or where a named place is: its address, coordinates, timezone and the local time there. Use it before answering anything that depends on where the user is.',
-  schema: z.object({ place: z.string().optional().describe('A place, address or city; leave out for the user\'s own location') }),
+  schema: z.object({
+    place: z.string().optional().describe("A place, address or city; leave out for the user's own location"),
+  }),
   risk: 'network',
   label: (a) => a.place || 'current location',
   async run({ place }, ctx) {
@@ -190,9 +245,10 @@ export const locationTool = defineTool({
 
 export const weatherTool = defineTool({
   name: 'weather',
-  description: 'Current weather and a daily forecast (up to 7 days) for the user\'s location or a named place: conditions, temperatures, chance of rain, sunrise and sunset.',
+  description:
+    "Current weather and a daily forecast (up to 7 days) for the user's location or a named place: conditions, temperatures, chance of rain, sunrise and sunset.",
   schema: z.object({
-    place: z.string().optional().describe('Leave out for the user\'s location'),
+    place: z.string().optional().describe("Leave out for the user's location"),
     days: z.number().int().min(1).max(7).optional().describe('Days of forecast (default 3)'),
   }),
   risk: 'network',
@@ -211,12 +267,20 @@ export const weatherTool = defineTool({
     const d = m.daily;
     if (d)
       for (let i = 0; i < d.time.length; i++) {
-        const day = new Date(`${d.time[i]}T12:00:00Z`).toLocaleDateString(undefined, { timeZone: 'UTC', weekday: 'short', month: 'short', day: 'numeric' });
+        const day = new Date(`${d.time[i]}T12:00:00Z`).toLocaleDateString(undefined, {
+          timeZone: 'UTC',
+          weekday: 'short',
+          month: 'short',
+          day: 'numeric',
+        });
         lines.push(
           `${day}: ${weatherText(d.weather_code[i])}, ${Math.round(d.temperature_2m_min[i])}–${Math.round(d.temperature_2m_max[i])}${deg}, rain chance ${d.precipitation_probability_max[i] ?? 0}%, sunrise ${hhmm(d.sunrise[i])}, sunset ${hhmm(d.sunset[i])}`,
         );
       }
-    return { output: lines.join('\n'), summary: c ? `${weatherText(c.weather_code)}, ${Math.round(c.temperature_2m)}${deg}` : `${days}-day forecast` };
+    return {
+      output: lines.join('\n'),
+      summary: c ? `${weatherText(c.weather_code)}, ${Math.round(c.temperature_2m)}${deg}` : `${days}-day forecast`,
+    };
   },
 });
 
@@ -261,7 +325,34 @@ const CATEGORIES: [RegExp, string][] = [
   [/\b(train station|railway station|station|subway|metro)s?\b/, 'railway=station'],
 ];
 
-const CUISINES = ['thai', 'italian', 'pizza', 'sushi', 'japanese', 'chinese', 'indian', 'mexican', 'vietnamese', 'korean', 'french', 'greek', 'burger', 'vegan', 'vegetarian', 'ramen', 'seafood', 'steak', 'bbq', 'mediterranean', 'middle eastern', 'turkish', 'spanish', 'american', 'breakfast', 'brunch'];
+const CUISINES = [
+  'thai',
+  'italian',
+  'pizza',
+  'sushi',
+  'japanese',
+  'chinese',
+  'indian',
+  'mexican',
+  'vietnamese',
+  'korean',
+  'french',
+  'greek',
+  'burger',
+  'vegan',
+  'vegetarian',
+  'ramen',
+  'seafood',
+  'steak',
+  'bbq',
+  'mediterranean',
+  'middle eastern',
+  'turkish',
+  'spanish',
+  'american',
+  'breakfast',
+  'brunch',
+];
 
 /** What to ask Overpass for: an OSM tag (plus a cuisine) or a name match. */
 export function placeFilter(what: string): { tag?: [string, string]; cuisine?: string; name?: string } {
@@ -281,7 +372,14 @@ export function placeFilter(what: string): { tag?: [string, string]; cuisine?: s
 const quote = (s: string) => s.replace(/[\\"]/g, '\\$&');
 const reEscape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-type OsmEl = { type: string; id: number; lat?: number; lon?: number; center?: { lat: number; lon: number }; tags?: Record<string, string> };
+type OsmEl = {
+  type: string;
+  id: number;
+  lat?: number;
+  lon?: number;
+  center?: { lat: number; lon: number };
+  tags?: Record<string, string>;
+};
 
 function address(t: Record<string, string>): string {
   const street = [t['addr:housenumber'], t['addr:street']].filter(Boolean).join(' ');
@@ -300,9 +398,21 @@ export function viewbox(c: { lat: number; lon: number }, meters: number): string
 async function nominatimNearby(what: string, center: Place, r: number, signal: AbortSignal): Promise<Hit[]> {
   // "coffee" finds nothing as free text; the structured amenity search for "cafe" finds every café.
   const f = placeFilter(what);
-  const term: Record<string, string> = f.tag ? { amenity: [f.cuisine, f.tag[1].replace(/_/g, ' ')].filter(Boolean).join(' ') } : { q: what };
-  const params = new URLSearchParams({ ...term, format: 'jsonv2', limit: '40', bounded: '1', viewbox: viewbox(center, r), extratags: '1', addressdetails: '1' });
-  const rows = await getJson<(Nominatim & { name?: string; category?: string; extratags?: Record<string, string> | null })[]>(`https://nominatim.openstreetmap.org/search?${params}`, signal);
+  const term: Record<string, string> = f.tag
+    ? { amenity: [f.cuisine, f.tag[1].replace(/_/g, ' ')].filter(Boolean).join(' ') }
+    : { q: what };
+  const params = new URLSearchParams({
+    ...term,
+    format: 'jsonv2',
+    limit: '40',
+    bounded: '1',
+    viewbox: viewbox(center, r),
+    extratags: '1',
+    addressdetails: '1',
+  });
+  const rows = await getJson<
+    (Nominatim & { name?: string; category?: string; extratags?: Record<string, string> | null })[]
+  >(`https://nominatim.openstreetmap.org/search?${params}`, signal);
   return rows.map((h) => {
     const a = h.address ?? {};
     const tags: Record<string, string> = {
@@ -343,8 +453,13 @@ export const placesTool = defineTool({
     'Find places near the user or near a named place, from OpenStreetMap: e.g. "coffee", "pharmacy", "thai restaurant", "ev charging", "parks", "hotel", or a business name. Returns the closest matches with distance, address, opening hours and website. No ratings or live open/closed status.',
   schema: z.object({
     what: z.string().describe('What to look for: a kind of place or a name'),
-    near: z.string().optional().describe('A place or address to search around; leave out for the user\'s location'),
-    radius_km: z.number().min(0.1).max(50).optional().describe('Search radius in km (default: 2, widening to 8 and 25 when nothing is found)'),
+    near: z.string().optional().describe("A place or address to search around; leave out for the user's location"),
+    radius_km: z
+      .number()
+      .min(0.1)
+      .max(50)
+      .optional()
+      .describe('Search radius in km (default: 2, widening to 8 and 25 when nothing is found)'),
     limit: z.number().int().min(1).max(20).optional().describe('Max results (default 8)'),
   }),
   risk: 'network',
@@ -359,7 +474,9 @@ export const placesTool = defineTool({
     let hits: Hit[] = [];
     for (const km of radii) {
       r = Math.round(km * 1000);
-      hits = (await nominatimNearby(what, center, r, ctx.signal).catch(() => [] as Hit[])).filter((x) => x.dist <= r * 1.05);
+      hits = (await nominatimNearby(what, center, r, ctx.signal).catch(() => [] as Hit[])).filter(
+        (x) => x.dist <= r * 1.05,
+      );
       if (hits.length) break;
     }
     let unavailable = '';
@@ -368,7 +485,8 @@ export const placesTool = defineTool({
         hits = await overpassNearby(what, center, r, AbortSignal.any([ctx.signal, AbortSignal.timeout(10000)]));
       } catch (e) {
         if (ctx.signal.aborted) throw e;
-        unavailable = ' (the exhaustive OpenStreetMap search, Overpass, is not responding right now, so only the quick search ran)';
+        unavailable =
+          ' (the exhaustive OpenStreetMap search, Overpass, is not responding right now, so only the quick search ran)';
       }
     }
     const found = hits
@@ -377,10 +495,15 @@ export const placesTool = defineTool({
       .slice(0, limit);
     const where = `${center.label}${sourceNote(center)}`;
     if (!found.length)
-      return { output: `No "${what}" found within ${fmtDistance(r)} of ${where}${unavailable}. Try a different word (OpenStreetMap may also simply be missing it).`, summary: 'none found' };
+      return {
+        output: `No "${what}" found within ${fmtDistance(r)} of ${where}${unavailable}. Try a different word (OpenStreetMap may also simply be missing it).`,
+        summary: 'none found',
+      };
     const lines = found.map((x, i) => {
       const t = x.tags;
-      const kind = (t.cuisine ? `${t.cuisine.replace(/;/g, ', ').replace(/_/g, ' ')} ` : '') + (t.amenity ?? t.shop ?? t.tourism ?? t.leisure ?? t.railway ?? t.highway ?? '').replace(/_/g, ' ');
+      const kind =
+        (t.cuisine ? `${t.cuisine.replace(/;/g, ', ').replace(/_/g, ' ')} ` : '') +
+        (t.amenity ?? t.shop ?? t.tourism ?? t.leisure ?? t.railway ?? t.highway ?? '').replace(/_/g, ' ');
       const bits = [
         `${i + 1}. ${t.name ?? t.brand ?? `(unnamed ${kind.trim()})`} — ${fmtDistance(x.dist)}${kind.trim() ? ` · ${kind.trim()}` : ''}`,
         address(t) && `   address: ${address(t)}`,
@@ -391,7 +514,10 @@ export const placesTool = defineTool({
       ];
       return bits.filter(Boolean).join('\n');
     });
-    return { output: `"${what}" within ${fmtDistance(r)} of ${where} (closest first, straight-line distance):\n${lines.join('\n')}`, summary: `${found.length} found` };
+    return {
+      output: `"${what}" within ${fmtDistance(r)} of ${where} (closest first, straight-line distance):\n${lines.join('\n')}`,
+      summary: `${found.length} found`,
+    };
   },
 });
 
@@ -400,7 +526,11 @@ export const placesTool = defineTool({
 type Osrm = {
   code: string;
   message?: string;
-  routes?: { distance: number; duration: number; legs: { steps: { distance: number; name: string; maneuver: { type: string; modifier?: string } }[] }[] }[];
+  routes?: {
+    distance: number;
+    duration: number;
+    legs: { steps: { distance: number; name: string; maneuver: { type: string; modifier?: string } }[] }[];
+  }[];
 };
 
 export function stepText(s: { distance: number; name: string; maneuver: { type: string; modifier?: string } }): string {
@@ -427,7 +557,7 @@ export const routeTool = defineTool({
     'Distance, travel time and turn-by-turn directions between two places by car, bike or on foot (OpenStreetMap routing). "from" defaults to the user\'s location. Times assume normal speeds: no live traffic and no public transit.',
   schema: z.object({
     to: z.string().describe('Destination place or address'),
-    from: z.string().optional().describe('Start; leave out for the user\'s location'),
+    from: z.string().optional().describe("Start; leave out for the user's location"),
     mode: z.enum(['car', 'bike', 'foot']).optional().describe('Default car'),
     steps: z.boolean().optional().describe('Include turn-by-turn directions (default true)'),
   }),
@@ -438,7 +568,12 @@ export const routeTool = defineTool({
     const url = `https://routing.openstreetmap.de/routed-${mode}/route/v1/driving/${a.lon},${a.lat};${b.lon},${b.lat}?overview=false&steps=${steps}`;
     const j = await getJson<Osrm>(url, ctx.signal);
     const route = j.routes?.[0];
-    if (j.code !== 'Ok' || !route) return { output: `No ${mode} route found from ${a.label} to ${b.label}${j.message ? `: ${j.message}` : ''}.`, isError: true, summary: 'no route' };
+    if (j.code !== 'Ok' || !route)
+      return {
+        output: `No ${mode} route found from ${a.label} to ${b.label}${j.message ? `: ${j.message}` : ''}.`,
+        isError: true,
+        summary: 'no route',
+      };
     const lines = [
       `From: ${a.label}${sourceNote(a)}`,
       `To: ${b.label}`,
@@ -450,7 +585,10 @@ export const routeTool = defineTool({
       lines.push('Directions:', ...all.slice(0, max).map((s, i) => `${i + 1}. ${stepText(s)}`));
       if (all.length > max) lines.push(`… ${all.length - max} more steps`);
     }
-    return { output: lines.join('\n'), summary: `${fmtDistance(route.distance)} · ${fmtDuration(route.duration)} by ${mode}` };
+    return {
+      output: lines.join('\n'),
+      summary: `${fmtDistance(route.distance)} · ${fmtDuration(route.duration)} by ${mode}`,
+    };
   },
 });
 

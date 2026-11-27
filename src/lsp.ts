@@ -1,4 +1,4 @@
-import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { type ChildProcessWithoutNullStreams, spawn } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { delimiter, extname, join, relative } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -20,24 +20,67 @@ const SERVERS: ServerSpec[] = [
   {
     id: 'typescript',
     exts: ['ts', 'tsx', 'mts', 'cts', 'js', 'jsx', 'mjs', 'cjs'],
-    candidates: [['typescript-language-server', '--stdio'], ['vtsls', '--stdio']],
+    candidates: [
+      ['typescript-language-server', '--stdio'],
+      ['vtsls', '--stdio'],
+    ],
   },
-  { id: 'python', exts: ['py', 'pyi'], candidates: [['basedpyright-langserver', '--stdio'], ['pyright-langserver', '--stdio'], ['pylsp']] },
+  {
+    id: 'python',
+    exts: ['py', 'pyi'],
+    candidates: [['basedpyright-langserver', '--stdio'], ['pyright-langserver', '--stdio'], ['pylsp']],
+  },
   { id: 'go', exts: ['go'], candidates: [['gopls']] },
   { id: 'rust', exts: ['rs'], candidates: [['rust-analyzer']] },
-  { id: 'csharp', exts: ['cs', 'csx'], candidates: [['csharp-ls'], ['roslyn-language-server', '--stdio'], ['OmniSharp', '-lsp'], ['omnisharp', '-lsp']] },
+  {
+    id: 'csharp',
+    exts: ['cs', 'csx'],
+    candidates: [['csharp-ls'], ['roslyn-language-server', '--stdio'], ['OmniSharp', '-lsp'], ['omnisharp', '-lsp']],
+  },
   { id: 'cpp', exts: ['c', 'h', 'cc', 'cpp', 'hpp', 'cxx', 'hh', 'm', 'mm'], candidates: [['clangd']] },
   { id: 'java', exts: ['java'], candidates: [['jdtls']] },
   { id: 'ruby', exts: ['rb'], candidates: [['ruby-lsp'], ['solargraph', 'stdio']] },
-  { id: 'php', exts: ['php'], candidates: [['intelephense', '--stdio'], ['phpactor', 'language-server']] },
+  {
+    id: 'php',
+    exts: ['php'],
+    candidates: [
+      ['intelephense', '--stdio'],
+      ['phpactor', 'language-server'],
+    ],
+  },
   { id: 'lua', exts: ['lua'], candidates: [['lua-language-server']] },
   { id: 'zig', exts: ['zig'], candidates: [['zls']] },
 ];
 
 const LANGUAGE_ID: Record<string, string> = {
-  ts: 'typescript', mts: 'typescript', cts: 'typescript', tsx: 'typescriptreact', js: 'javascript', mjs: 'javascript', cjs: 'javascript', jsx: 'javascriptreact',
-  py: 'python', pyi: 'python', go: 'go', rs: 'rust', cs: 'csharp', csx: 'csharp', c: 'c', h: 'c', cc: 'cpp', cpp: 'cpp', hpp: 'cpp', cxx: 'cpp', hh: 'cpp',
-  m: 'objective-c', mm: 'objective-cpp', java: 'java', rb: 'ruby', php: 'php', lua: 'lua', zig: 'zig',
+  ts: 'typescript',
+  mts: 'typescript',
+  cts: 'typescript',
+  tsx: 'typescriptreact',
+  js: 'javascript',
+  mjs: 'javascript',
+  cjs: 'javascript',
+  jsx: 'javascriptreact',
+  py: 'python',
+  pyi: 'python',
+  go: 'go',
+  rs: 'rust',
+  cs: 'csharp',
+  csx: 'csharp',
+  c: 'c',
+  h: 'c',
+  cc: 'cpp',
+  cpp: 'cpp',
+  hpp: 'cpp',
+  cxx: 'cpp',
+  hh: 'cpp',
+  m: 'objective-c',
+  mm: 'objective-cpp',
+  java: 'java',
+  rb: 'ruby',
+  php: 'php',
+  lua: 'lua',
+  zig: 'zig',
 };
 
 function which(bin: string, cwd: string): string | undefined {
@@ -53,7 +96,9 @@ function which(bin: string, cwd: string): string | undefined {
 /** TypeScript 7 (the native port) ships its own language server: `tsc --lsp --stdio`. */
 function nativeTsServer(cwd: string): string[] | undefined {
   try {
-    const pkg = JSON.parse(readFileSync(join(cwd, 'node_modules', 'typescript', 'package.json'), 'utf8')) as { version: string };
+    const pkg = JSON.parse(readFileSync(join(cwd, 'node_modules', 'typescript', 'package.json'), 'utf8')) as {
+      version: string;
+    };
     const tsc = join(cwd, 'node_modules', '.bin', 'tsc');
     if (Number(pkg.version.split('.')[0]) >= 7 && existsSync(tsc)) return [tsc, '--lsp', '--stdio'];
   } catch {}
@@ -66,7 +111,11 @@ export interface ResolvedServer {
 }
 
 /** Which server handles `file`. `overrides` maps an extension or server id to a command line ("off" disables). */
-export function serverFor(file: string, cwd: string, overrides: Record<string, string> = {}): ResolvedServer | undefined {
+export function serverFor(
+  file: string,
+  cwd: string,
+  overrides: Record<string, string> = {},
+): ResolvedServer | undefined {
   const ext = extname(file).slice(1).toLowerCase();
   const spec = SERVERS.find((s) => s.exts.includes(ext));
   const override = overrides[ext] ?? (spec ? overrides[spec.id] : undefined);
@@ -134,7 +183,11 @@ export class LspClient {
     readonly server: ResolvedServer,
     readonly root: string,
   ) {
-    this.proc = spawn(server.command[0], server.command.slice(1), { cwd: root, stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env } });
+    this.proc = spawn(server.command[0], server.command.slice(1), {
+      cwd: root,
+      stdio: ['pipe', 'pipe', 'pipe'],
+      env: { ...process.env },
+    });
     this.proc.stdout.on('data', (d: Buffer) => this.onData(d));
     this.proc.stderr.on('data', (d: Buffer) => (this.stderr = (this.stderr + d.toString()).slice(-4000)));
     this.proc.on('error', (e) => this.die(e.message));
@@ -179,12 +232,20 @@ export class LspClient {
     }
   }
 
-  private onMessage(msg: { id?: number | string; method?: string; params?: unknown; result?: unknown; error?: { message: string } }) {
+  private onMessage(msg: {
+    id?: number | string;
+    method?: string;
+    params?: unknown;
+    result?: unknown;
+    error?: { message: string };
+  }) {
     if (msg.method && msg.id !== undefined) {
       // Requests from the server: answer the ones that matter, null the rest.
       let result: unknown = null;
-      if (msg.method === 'workspace/configuration') result = ((msg.params as { items?: unknown[] })?.items ?? []).map(() => null);
-      else if (msg.method === 'workspace/workspaceFolders') result = [{ uri: pathToFileURL(this.root).href, name: 'root' }];
+      if (msg.method === 'workspace/configuration')
+        result = ((msg.params as { items?: unknown[] })?.items ?? []).map(() => null);
+      else if (msg.method === 'workspace/workspaceFolders')
+        result = [{ uri: pathToFileURL(this.root).href, name: 'root' }];
       this.send({ id: msg.id, result });
       return;
     }
@@ -268,11 +329,16 @@ export class LspClient {
     if (!doc) {
       this.docs.set(uri, { version: 1, text });
       const ext = extname(path).slice(1).toLowerCase();
-      this.notify('textDocument/didOpen', { textDocument: { uri, languageId: LANGUAGE_ID[ext] ?? ext, version: 1, text } });
+      this.notify('textDocument/didOpen', {
+        textDocument: { uri, languageId: LANGUAGE_ID[ext] ?? ext, version: 1, text },
+      });
     } else if (doc.text !== text) {
       doc.version++;
       doc.text = text;
-      this.notify('textDocument/didChange', { textDocument: { uri, version: doc.version }, contentChanges: [{ text }] });
+      this.notify('textDocument/didChange', {
+        textDocument: { uri, version: doc.version },
+        contentChanges: [{ text }],
+      });
       this.notify('textDocument/didSave', { textDocument: { uri }, text });
     }
     return uri;
@@ -285,7 +351,11 @@ export class LspClient {
     const version = this.docs.get(uri)?.version;
     if (this.capabilities.diagnosticProvider) {
       try {
-        const r = await this.request<{ kind: string; items?: Diagnostic[] }>('textDocument/diagnostic', { textDocument: { uri } }, waitMs);
+        const r = await this.request<{ kind: string; items?: Diagnostic[] }>(
+          'textDocument/diagnostic',
+          { textDocument: { uri } },
+          waitMs,
+        );
         if (r?.items) return r.items;
       } catch {}
     }
@@ -350,7 +420,11 @@ const clients = new Map<string, Promise<LspClient>>();
 const failures = new Map<string, string>();
 
 process.on('exit', () => {
-  for (const c of clients.values()) void c.then((x) => x.kill(), () => {});
+  for (const c of clients.values())
+    void c.then(
+      (x) => x.kill(),
+      () => {},
+    );
 });
 
 /** The running client for `file`, starting its server if needed. Rejects with a readable reason when unavailable. */
@@ -385,14 +459,22 @@ export function lspFor(cwd: string, file: string, overrides: Record<string, stri
 }
 
 /** A started client if one is already up (never starts a server). */
-export async function runningLsp(cwd: string, file: string, overrides: Record<string, string> = {}): Promise<LspClient | undefined> {
+export async function runningLsp(
+  cwd: string,
+  file: string,
+  overrides: Record<string, string> = {},
+): Promise<LspClient | undefined> {
   const server = serverFor(file, cwd, overrides);
   const p = server && clients.get(`${cwd}\0${server.id}`);
   return p ? p.catch(() => undefined) : undefined;
 }
 
 export function shutdownAll() {
-  for (const c of clients.values()) void c.then((x) => x.shutdown(), () => {});
+  for (const c of clients.values())
+    void c.then(
+      (x) => x.shutdown(),
+      () => {},
+    );
   clients.clear();
 }
 
@@ -411,7 +493,9 @@ export function uriToRel(uri: string, cwd: string): string {
 const SEVERITY = ['', 'error', 'warning', 'info', 'hint'];
 
 export function formatDiagnostics(file: string, diags: Diagnostic[], minSeverity = 1, max = 25): string {
-  const shown = diags.filter((d) => (d.severity ?? 1) <= minSeverity).sort((a, b) => a.range.start.line - b.range.start.line);
+  const shown = diags
+    .filter((d) => (d.severity ?? 1) <= minSeverity)
+    .sort((a, b) => a.range.start.line - b.range.start.line);
   const lines = shown.slice(0, max).map((d) => {
     const code = d.code !== undefined ? ` ${d.source ? `${d.source} ` : ''}${d.code}` : d.source ? ` ${d.source}` : '';
     return `${file}:${d.range.start.line + 1}:${d.range.start.character + 1}: ${SEVERITY[d.severity ?? 1] || 'error'}${code}: ${d.message.split('\n').join(' ').slice(0, 300)}`;

@@ -30,7 +30,13 @@ export interface FakeRequest {
 
 /** A stand-in for the chat template: what the server would tokenize. */
 export const renderFake = (r: Pick<FakeRequest, 'messages' | 'tools'>) =>
-  JSON.stringify(r.tools ?? []) + r.messages.map((m) => `<${m.role}>${m.thinking ? `<think>${m.thinking}</think>` : ''}${m.content}${m.tool_calls ? JSON.stringify(m.tool_calls) : ''}`).join('');
+  JSON.stringify(r.tools ?? []) +
+  r.messages
+    .map(
+      (m) =>
+        `<${m.role}>${m.thinking ? `<think>${m.thinking}</think>` : ''}${m.content}${m.tool_calls ? JSON.stringify(m.tool_calls) : ''}`,
+    )
+    .join('');
 
 export class FakeOllama {
   script: Reply[] = [];
@@ -53,16 +59,32 @@ export class FakeOllama {
         const j = body ? JSON.parse(body) : {};
         if (req.url === '/api/tags')
           return res.end(
-            JSON.stringify({ models: [{ name: 'small', size: 1, modified_at: new Date().toISOString(), details: {} }, { name: 'big', size: 2, modified_at: new Date().toISOString(), details: {} }] }),
+            JSON.stringify({
+              models: [
+                { name: 'small', size: 1, modified_at: new Date().toISOString(), details: {} },
+                { name: 'big', size: 2, modified_at: new Date().toISOString(), details: {} },
+              ],
+            }),
           );
         if (req.url === '/api/generate') return res.end(JSON.stringify({ done: true, response: '' }));
         if (req.url === '/api/embed') return res.writeHead(404).end('{"error":"model not found"}');
-        if (req.url === '/api/show') return res.end(JSON.stringify({ template: `template for ${j.model}`, capabilities: ['completion', 'tools', 'thinking'], parameters: 'num_ctx 8192', details: {} }));
+        if (req.url === '/api/show')
+          return res.end(
+            JSON.stringify({
+              template: `template for ${j.model}`,
+              capabilities: ['completion', 'tools', 'thinking'],
+              parameters: 'num_ctx 8192',
+              details: {},
+            }),
+          );
         if (req.url === '/api/ps') return res.end(JSON.stringify({ models: [] }));
         if (req.url !== '/api/chat') return res.writeHead(404).end();
         this.requests.push(j);
         const r = this.responder?.(j) ?? this.script.shift() ?? { content: 'done' };
-        if (r.error) return res.writeHead(r.error.status, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: r.error.message }));
+        if (r.error)
+          return res
+            .writeHead(r.error.status, { 'Content-Type': 'application/json' })
+            .end(JSON.stringify({ error: r.error.message }));
         res.on('close', () => {
           if (!res.writableEnded) this.aborted++;
         });
@@ -70,14 +92,25 @@ export class FakeOllama {
         if (r.hang) return; // never answers; the client must cancel
         const prompt = renderFake(j);
         let common = 0;
-        while (common < prompt.length && common < this.lastPrompt.length && prompt[common] === this.lastPrompt[common]) common++;
+        while (common < prompt.length && common < this.lastPrompt.length && prompt[common] === this.lastPrompt[common])
+          common++;
         this.lastPrompt = prompt;
         const send = async (field: 'thinking' | 'content', text: string) => {
           for (const w of text.split(/(?<= )/)) {
             if (!w) continue;
             if (r.delayMs) await new Promise((ok) => setTimeout(ok, r.delayMs));
             if (res.destroyed) return false;
-            res.write(JSON.stringify({ model: j.model, message: { role: 'assistant', content: field === 'content' ? w : '', ...(field === 'thinking' ? { thinking: w } : {}) }, done: false }) + '\n');
+            res.write(
+              JSON.stringify({
+                model: j.model,
+                message: {
+                  role: 'assistant',
+                  content: field === 'content' ? w : '',
+                  ...(field === 'thinking' ? { thinking: w } : {}),
+                },
+                done: false,
+              }) + '\n',
+            );
           }
           return true;
         };

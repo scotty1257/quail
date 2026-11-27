@@ -21,7 +21,14 @@ export const PINNED_SCHEMA = {
     task: { type: 'string' },
     constraints: { type: 'array', items: { type: 'string' } },
     decisions: { type: 'array', items: { type: 'string' } },
-    files: { type: 'array', items: { type: 'object', properties: { path: { type: 'string' }, note: { type: 'string' } }, required: ['path', 'note'] } },
+    files: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: { path: { type: 'string' }, note: { type: 'string' } },
+        required: ['path', 'note'],
+      },
+    },
     progress: { type: 'string' },
   },
   required: ['task', 'constraints', 'decisions', 'files', 'progress'],
@@ -31,7 +38,7 @@ export function compactionPrompt(previous: PinnedFacts): string {
   const had = previous.task || previous.constraints.length || previous.decisions.length || previous.files.length;
   return [
     '[compaction] This conversation is getting long and older turns are about to be removed. Write down everything needed to continue the work, as JSON:',
-    '- task: the user\'s current goal (one or two sentences)',
+    "- task: the user's current goal (one or two sentences)",
     '- constraints: requirements and preferences the user stated',
     '- decisions: choices made so far and why (short)',
     '- files: each file that matters, with what changed or what is important about it',
@@ -43,7 +50,8 @@ export function compactionPrompt(previous: PinnedFacts): string {
     .join('\n');
 }
 
-const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && !!x.trim()).map((x) => x.trim()) : []);
+const strings = (v: unknown): string[] =>
+  Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && !!x.trim()).map((x) => x.trim()) : [];
 
 /** The model's JSON, tolerating code fences and stray text around it. */
 export function parsePinned(raw: string): PinnedFacts | undefined {
@@ -60,7 +68,13 @@ export function parsePinned(raw: string): PinnedFacts | undefined {
           return typeof o?.path === 'string' ? [{ path: o.path, note: typeof o.note === 'string' ? o.note : '' }] : [];
         })
       : [];
-    return { task: typeof j.task === 'string' ? j.task.trim() : '', constraints: strings(j.constraints), decisions: strings(j.decisions), files, progress: typeof j.progress === 'string' ? j.progress.trim() : '' };
+    return {
+      task: typeof j.task === 'string' ? j.task.trim() : '',
+      constraints: strings(j.constraints),
+      decisions: strings(j.decisions),
+      files,
+      progress: typeof j.progress === 'string' ? j.progress.trim() : '',
+    };
   } catch {
     return undefined;
   }
@@ -97,7 +111,10 @@ export function renderPinned(p: PinnedFacts): string {
     p.task && `Task: ${p.task}`,
     list('Constraints', p.constraints),
     list('Decisions', p.decisions),
-    list('Files', p.files.map((f) => (f.note ? `${f.path} — ${f.note}` : f.path))),
+    list(
+      'Files',
+      p.files.map((f) => (f.note ? `${f.path} — ${f.note}` : f.path)),
+    ),
     p.progress && `Progress: ${p.progress}`,
   ]
     .filter(Boolean)

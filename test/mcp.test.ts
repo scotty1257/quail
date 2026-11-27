@@ -39,11 +39,18 @@ describe('MCP client', () => {
   });
 
   it('starts configured servers and reports ones that fail', async () => {
-    const config = { ...structuredClone(DEFAULTS), mcp: { servers: { good: fake, bad: { command: '/nonexistent/mcp-server' }, off: { ...fake, enabled: false } } } };
+    const config = {
+      ...structuredClone(DEFAULTS),
+      mcp: { servers: { good: fake, bad: { command: '/nonexistent/mcp-server' }, off: { ...fake, enabled: false } } },
+    };
     const r = await startMcp(config, 5000);
     expect(r.started).toEqual(['good']);
     expect(r.failed.map((f) => f.name)).toEqual(['bad']);
-    expect(mcpClients().map((x) => x.name).sort()).toEqual(['bad', 'good']);
+    expect(
+      mcpClients()
+        .map((x) => x.name)
+        .sort(),
+    ).toEqual(['bad', 'good']);
     expect(mcpReport()).toMatch(/✓ \*\*good\*\* \(fake 1.0\) — 2 tools/);
     expect(mcpReport()).toMatch(/✗ \*\*bad\*\*/);
   });
@@ -60,19 +67,43 @@ describe('MCP over streamable HTTP', () => {
       let body = '';
       for await (const c of req) body += c;
       const msg = JSON.parse(body);
-      seen.push({ method: msg.method, session: req.headers['mcp-session-id'] as string, auth: req.headers.authorization });
+      seen.push({
+        method: msg.method,
+        session: req.headers['mcp-session-id'] as string,
+        auth: req.headers.authorization,
+      });
       if (req.headers.authorization !== 'Bearer t0k') return res.writeHead(401).end('no');
       if (msg.id === undefined) return res.writeHead(202).end();
       const reply = (result: unknown) => JSON.stringify({ jsonrpc: '2.0', id: msg.id, result });
-      if (msg.method === 'initialize') return res.writeHead(200, { 'content-type': 'application/json', 'mcp-session-id': 's-1' }).end(reply({ serverInfo: { name: 'httpfake' } }));
-      if (msg.method === 'tools/list') return res.writeHead(200, { 'content-type': 'application/json' }).end(reply({ tools: [{ name: 'add', inputSchema: { type: 'object', properties: { a: { type: 'number' }, b: { type: 'number' } } } }] }));
+      if (msg.method === 'initialize')
+        return res
+          .writeHead(200, { 'content-type': 'application/json', 'mcp-session-id': 's-1' })
+          .end(reply({ serverInfo: { name: 'httpfake' } }));
+      if (msg.method === 'tools/list')
+        return res
+          .writeHead(200, { 'content-type': 'application/json' })
+          .end(
+            reply({
+              tools: [
+                {
+                  name: 'add',
+                  inputSchema: { type: 'object', properties: { a: { type: 'number' }, b: { type: 'number' } } },
+                },
+              ],
+            }),
+          );
       res.writeHead(200, { 'content-type': 'text/event-stream' });
       res.write(`event: message\ndata: {"jsonrpc":"2.0","method":"notifications/progress","params":{}}\n\n`);
-      res.end(`event: message\ndata: ${reply({ content: [{ type: 'text', text: String(msg.params.arguments.a + msg.params.arguments.b) }] })}\n\n`);
+      res.end(
+        `event: message\ndata: ${reply({ content: [{ type: 'text', text: String(msg.params.arguments.a + msg.params.arguments.b) }] })}\n\n`,
+      );
     });
     await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
     process.env.MCP_TEST_TOKEN = 't0k';
-    const c = new McpClient('web', { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`, headers: { Authorization: 'Bearer $MCP_TEST_TOKEN' } });
+    const c = new McpClient('web', {
+      url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`,
+      headers: { Authorization: 'Bearer $MCP_TEST_TOKEN' },
+    });
     await c.start(5000);
     expect(c.alive).toBe(true);
     expect(c.serverInfo?.name).toBe('httpfake');
@@ -99,7 +130,10 @@ describe('MCP over HTTP: failures', () => {
     const server = createServer(async (req, res) => {
       let body = '';
       for await (const c of req) body += c;
-      if (mode === 'sse') return res.writeHead(200, { 'content-type': 'text/event-stream' }).end('event: message\ndata: {"jsonrpc":"2.0","method":"notifications/message","params":{}}\n\n');
+      if (mode === 'sse')
+        return res
+          .writeHead(200, { 'content-type': 'text/event-stream' })
+          .end('event: message\ndata: {"jsonrpc":"2.0","method":"notifications/message","params":{}}\n\n');
       res.writeHead(401).end();
     });
     await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
@@ -108,7 +142,9 @@ describe('MCP over HTTP: failures', () => {
     await expect(new McpClient('a', { url }).start(5000)).rejects.toThrow(/closed the reply stream/);
     expect(Date.now() - t0).toBeLessThan(2000);
     mode = '401';
-    await expect(new McpClient('b', { url, headers: { Authorization: 'Bearer $QUAIL_NEVER_SET_TOKEN' } }).start(5000)).rejects.toThrow(/\$QUAIL_NEVER_SET_TOKEN not set/);
+    await expect(
+      new McpClient('b', { url, headers: { Authorization: 'Bearer $QUAIL_NEVER_SET_TOKEN' } }).start(5000),
+    ).rejects.toThrow(/\$QUAIL_NEVER_SET_TOKEN not set/);
     server.close();
   });
 });

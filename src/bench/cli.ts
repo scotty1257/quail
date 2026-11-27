@@ -2,11 +2,11 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import chalk from 'chalk';
-import { DATA_DIR, keepAlive, numCtx, reasoningReplay, requestCtx, type Config } from '../config';
+import { type Config, DATA_DIR, keepAlive, numCtx, reasoningReplay, requestCtx } from '../config';
 import { theme } from '../ui/theme';
-import { loadFixtures, repoBenchDir, saveFixture, userFixturesDir, type Fixture } from './fixture';
+import { type Fixture, loadFixtures, repoBenchDir, saveFixture, userFixturesDir } from './fixture';
 import { formatCompare, formatResult } from './report';
-import { benchHeader, liveTotals, runForced, runLive, sessionFixture, type BenchResult } from './run';
+import { type BenchResult, benchHeader, liveTotals, runForced, runLive, sessionFixture } from './run';
 import { LIVE_TASKS } from './tasks';
 
 export const BENCH_HELP = `quail bench — measure what actually costs time in an agent loop
@@ -84,7 +84,13 @@ export async function benchCommand(config: Config, positionals: string[], a: Ben
     numCtx: numCtx(config, model),
     keepAlive: keepAlive(config, model),
   };
-  const replay = { model, replayThinking, numCtx: numCtx(config, model), keepAlive: keepAlive(config, model), log: say };
+  const replay = {
+    model,
+    replayThinking,
+    numCtx: numCtx(config, model),
+    keepAlive: keepAlive(config, model),
+    log: say,
+  };
 
   switch (sub) {
     case 'help':
@@ -93,9 +99,13 @@ export async function benchCommand(config: Config, positionals: string[], a: Ben
 
     case 'forced': {
       const fx = fixtures(a.fixtures);
-      if (!fx.length) fail('no fixtures — record some with `quail bench record`, or export a session with `quail bench export <id>`');
+      if (!fx.length)
+        fail('no fixtures — record some with `quail bench record`, or export a session with `quail bench export <id>`');
       say(dim(`forced replay · ${fx.length} fixtures · ${model} · reasoning ${settings.reasoning}`));
-      const result: BenchResult = { ...(await benchHeader(config, model, a.label ?? 'forced', settings)), forced: await runForced(config.host, fx, replay) };
+      const result: BenchResult = {
+        ...(await benchHeader(config, model, a.label ?? 'forced', settings)),
+        forced: await runForced(config.host, fx, replay),
+      };
       return finish(result, a.out);
     }
 
@@ -104,10 +114,17 @@ export async function benchCommand(config: Config, positionals: string[], a: Ben
       isolateDb();
       const ts = tasks(a.tasks);
       const record = sub === 'record' ? (a.record ?? join(repoBenchDir(), 'fixtures')) : a.record;
-      say(dim(`live · ${ts.length} tasks · ${model} · think ${settings.think}${record ? ` · recording to ${record}` : ''}`));
+      say(
+        dim(
+          `live · ${ts.length} tasks · ${model} · think ${settings.think}${record ? ` · recording to ${record}` : ''}`,
+        ),
+      );
       const { results, fixtures: recorded } = await runLive(config, ts, { model, log: say, recordDir: record });
       if (record) for (const f of recorded) saveFixture(record, f);
-      const result: BenchResult = { ...(await benchHeader(config, model, a.label ?? sub, settings)), live: { tasks: results, totals: liveTotals(results) } };
+      const result: BenchResult = {
+        ...(await benchHeader(config, model, a.label ?? sub, settings)),
+        live: { tasks: results, totals: liveTotals(results) },
+      };
       return finish(result, a.out);
     }
 
@@ -133,31 +150,56 @@ export async function benchCommand(config: Config, positionals: string[], a: Ben
       const { backend, id } = backendFor(config.host, model);
       if (backend.caps.renderPrompt) {
         const { verifyFixture } = await import('./verify');
-        say(dim(`prefix verification on ${backend.name} · ${model} · reasoning ${settings.reasoning} · thinking ${(config.thinking?.policy ?? 'router') === 'router' ? 'toggled per step (router)' : 'fixed'}`));
+        say(
+          dim(
+            `prefix verification on ${backend.name} · ${model} · reasoning ${settings.reasoning} · thinking ${(config.thinking?.policy ?? 'router') === 'router' ? 'toggled per step (router)' : 'fixed'}`,
+          ),
+        );
         let bad = 0;
         for (const f of fx) {
-          const reports = await verifyFixture(backend, f, { model: id, replayThinking, think: config.think.code, routeThink: (config.thinking?.policy ?? 'router') === 'router' });
+          const reports = await verifyFixture(backend, f, {
+            model: id,
+            replayThinking,
+            think: config.think.code,
+            routeThink: (config.thinking?.policy ?? 'router') === 'router',
+          });
           const misses = reports.filter((r) => !r.ok);
           bad += misses.length;
-          say(`${misses.length ? chalk.hex(theme.err)('✗') : chalk.hex(theme.ok)('✔')} ${f.id.padEnd(26)} ${reports.length} seams${reports.some((r) => r.exempt) ? ' (compaction exempt)' : ''}`);
+          say(
+            `${misses.length ? chalk.hex(theme.err)('✗') : chalk.hex(theme.ok)('✔')} ${f.id.padEnd(26)} ${reports.length} seams${reports.some((r) => r.exempt) ? ' (compaction exempt)' : ''}`,
+          );
           for (const m of misses)
             say(
-              dim(`    messages ${m.from}→${m.to}: diverged at char ${m.divergence!.at}/${m.prevChars}${m.prevTokens !== undefined ? `, token ${m.commonTokens}/${m.prevTokens}` : ''}\n      …${JSON.stringify(m.divergence!.before)}\n      was ${JSON.stringify(m.divergence!.was)}\n      now ${JSON.stringify(m.divergence!.now)}`),
+              dim(
+                `    messages ${m.from}→${m.to}: diverged at char ${m.divergence!.at}/${m.prevChars}${m.prevTokens !== undefined ? `, token ${m.commonTokens}/${m.prevTokens}` : ''}\n      …${JSON.stringify(m.divergence!.before)}\n      was ${JSON.stringify(m.divergence!.was)}\n      now ${JSON.stringify(m.divergence!.now)}`,
+              ),
             );
         }
-        console.log(bad ? chalk.hex(theme.err)(`\n  ${bad} seam(s) where history re-rendered differently\n`) : chalk.hex(theme.ok)('\n  every request extends the previous one\n'));
+        console.log(
+          bad
+            ? chalk.hex(theme.err)(`\n  ${bad} seam(s) where history re-rendered differently\n`)
+            : chalk.hex(theme.ok)('\n  every request extends the previous one\n'),
+        );
         if (bad) process.exitCode = 1;
         return;
       }
       // No prompt rendering (Ollama): detect misses by what the server had to re-process.
-      say(dim(`${backend.name} can't render prompts: checking by prefill on forced replay (detects a miss, not where)`));
+      say(
+        dim(`${backend.name} can't render prompts: checking by prefill on forced replay (detects a miss, not where)`),
+      );
       const forced = await runForced(config.host, fx, { ...replay, log: undefined });
       let bad = 0;
       for (const r of forced.fixtures) {
         bad += r.prefixMisses.length;
-        say(`${r.prefixMisses.length ? chalk.hex(theme.err)('✗') : chalk.hex(theme.ok)('✔')} ${r.fixture.padEnd(26)} ${r.turns.length} requests${r.prefixMisses.length ? ` · re-processed old prefix at messages ${r.prefixMisses.join(', ')}` : ''}`);
+        say(
+          `${r.prefixMisses.length ? chalk.hex(theme.err)('✗') : chalk.hex(theme.ok)('✔')} ${r.fixture.padEnd(26)} ${r.turns.length} requests${r.prefixMisses.length ? ` · re-processed old prefix at messages ${r.prefixMisses.join(', ')}` : ''}`,
+        );
       }
-      console.log(bad ? chalk.hex(theme.err)(`\n  ${bad} request(s) re-processed part of the old prefix\n`) : chalk.hex(theme.ok)('\n  every request only evaluated its new tokens\n'));
+      console.log(
+        bad
+          ? chalk.hex(theme.err)(`\n  ${bad} request(s) re-processed part of the old prefix\n`)
+          : chalk.hex(theme.ok)('\n  every request only evaluated its new tokens\n'),
+      );
       if (bad) process.exitCode = 1;
       return;
     }
@@ -170,7 +212,8 @@ export async function benchCommand(config: Config, positionals: string[], a: Ben
         .map((d) => Math.round(parseFloat(d) * (/k$/i.test(d.trim()) ? 1024 : 1)))
         .filter((d) => d > 0);
       const usable = depths.filter((d) => d <= ctx - 1024);
-      if (usable.length < depths.length) say(dim(`skipping depths beyond num_ctx ${ctx}: ${depths.filter((d) => !usable.includes(d)).join(', ')}`));
+      if (usable.length < depths.length)
+        say(dim(`skipping depths beyond num_ctx ${ctx}: ${depths.filter((d) => !usable.includes(d)).join(', ')}`));
       say(dim(`effective context · ${model} · facts planted early, asked at the end (incl. one two-hop)`));
       const corpus = fillerCorpus();
       const results = [];
@@ -178,7 +221,9 @@ export async function benchCommand(config: Config, positionals: string[], a: Ben
         const r = await probeDepth(config, model, d, corpus, requestCtx(config, model));
         results.push(r);
         const ok = r.correct >= r.total - (r.total >= 4 ? 1 : 0);
-        say(`${ok ? chalk.hex(theme.ok)('✔') : chalk.hex(theme.err)('✗')} ${String(Math.round(d / 1024)).padStart(4)}k  ${r.correct}/${r.total} correct  ${dim(`${r.promptTokens.toLocaleString()} tokens · prefill ${(r.prefillMs / 1000).toFixed(1)}s`)}`);
+        say(
+          `${ok ? chalk.hex(theme.ok)('✔') : chalk.hex(theme.err)('✗')} ${String(Math.round(d / 1024)).padStart(4)}k  ${r.correct}/${r.total} correct  ${dim(`${r.promptTokens.toLocaleString()} tokens · prefill ${(r.prefillMs / 1000).toFixed(1)}s`)}`,
+        );
       }
       const budget = saveBudget(model, results, config.profile || undefined);
       console.log(
@@ -186,12 +231,25 @@ export async function benchCommand(config: Config, positionals: string[], a: Ben
           ? `\n  effective context: ${chalk.bold(budget.toLocaleString())} tokens ${dim('(saved; compaction now budgets against it)')}\n`
           : `\n  ${chalk.hex(theme.warn)('no depth held')} — the model loses facts even at ${Math.round((usable[0] ?? 0) / 1024)}k; keep num_ctx small\n`,
       );
-      if (a.out) writeFileSync(resolve(a.out), JSON.stringify({ ...(await benchHeader(config, model, a.label ?? 'context', settings)), context: { results, budget: effectiveBudget(results) } }, null, 1) + '\n');
+      if (a.out)
+        writeFileSync(
+          resolve(a.out),
+          JSON.stringify(
+            {
+              ...(await benchHeader(config, model, a.label ?? 'context', settings)),
+              context: { results, budget: effectiveBudget(results) },
+            },
+            null,
+            1,
+          ) + '\n',
+        );
       return;
     }
 
     case 'resume': {
-      const fx = fixtures(a.fixtures).sort((x, y) => JSON.stringify(y.messages).length - JSON.stringify(x.messages).length).slice(0, 3);
+      const fx = fixtures(a.fixtures)
+        .sort((x, y) => JSON.stringify(y.messages).length - JSON.stringify(x.messages).length)
+        .slice(0, 3);
       if (!fx.length) fail('no fixtures');
       const { resumeProbe } = await import('./run');
       say(dim(`subagent resume cost · ${model} · the ${fx.length} longest fixtures`));
@@ -203,7 +261,15 @@ export async function benchCommand(config: Config, positionals: string[], a: Ben
           `${f.id.padEnd(26)} parent ${String(r.parentPrompt).padStart(6)} tok · child reused ${String(r.child.cachedTokens).padStart(6)}/${r.child.promptTokens} (${r.child.prefillMs} ms) · resume re-processed ${String(r.resume.evaluatedTokens).padStart(6)} tok (${r.resume.prefillMs} ms)`,
         );
       }
-      if (a.out) writeFileSync(resolve(a.out), JSON.stringify({ ...(await benchHeader(config, model, a.label ?? 'resume', settings)), resume: rows }, null, 1) + '\n');
+      if (a.out)
+        writeFileSync(
+          resolve(a.out),
+          JSON.stringify(
+            { ...(await benchHeader(config, model, a.label ?? 'resume', settings)), resume: rows },
+            null,
+            1,
+          ) + '\n',
+        );
       return;
     }
 

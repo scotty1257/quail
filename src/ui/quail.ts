@@ -123,7 +123,9 @@ export function bannerRows(o: BannerInfo): string[] {
     SPRITE.forEach((row, y) => [...row].forEach((ch, x) => ch !== '.' && (px[2 + y][PAD + x] = feathers[ch])));
   }
   const sky = twilight();
-  WORDMARK.forEach((row, y) => [...row].forEach((ch, x) => ch === '#' && (px[2 + y][textCol + x] = colorAt(sky, x / (WORDMARK_W - 1)))));
+  WORDMARK.forEach((row, y) =>
+    [...row].forEach((ch, x) => ch === '#' && (px[2 + y][textCol + x] = colorAt(sky, x / (WORDMARK_W - 1)))),
+  );
 
   // ── pixels → half-block cells ──
   const cells: Cell[][] = Array.from({ length: ROWS }, (_, r) =>
@@ -158,7 +160,8 @@ export function bannerRows(o: BannerInfo): string[] {
     x = put(6, x, ' · ', theme.faint);
     x = put(6, x, fit(o.model, W - 2 - x), theme.cream);
   }
-  if (besideMark + stringWidth(version) > W - 2 && x + 3 + stringWidth(version) <= W - 2) put(6, x, ` · ${version}`, theme.faint);
+  if (besideMark + stringWidth(version) > W - 2 && x + 3 + stringWidth(version) <= W - 2)
+    put(6, x, ` · ${version}`, theme.faint);
   put(7, textCol, fitStart(o.cwd, room), theme.muted);
   if (o.tip) put(8, textCol, fit(o.tip, room), theme.faint);
 
@@ -196,7 +199,8 @@ function plainRows(o: BannerInfo): string[] {
   const w = Math.max(10, o.width);
   return [
     chalk.bold.hex(theme.accent)('quail') + chalk.hex(theme.faint)(` v${o.version}`),
-    chalk.hex(theme.accent2)(o.mode) + (o.model ? chalk.hex(theme.faint)(' · ') + chalk.hex(theme.cream)(fit(o.model, w - o.mode.length - 3)) : ''),
+    chalk.hex(theme.accent2)(o.mode) +
+      (o.model ? chalk.hex(theme.faint)(' · ') + chalk.hex(theme.cream)(fit(o.model, w - o.mode.length - 3)) : ''),
     chalk.hex(theme.muted)(fitStart(o.cwd, w)),
   ];
 }

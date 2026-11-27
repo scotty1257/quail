@@ -4,10 +4,16 @@ import { setTomlString } from '../src/configedit';
 
 describe('setTomlString', () => {
   it('replaces an existing key and keeps comments around it', () => {
-    const text = '# my config\nhost = "x"\n\n[models]\n# the coder\ncode = "old"   # was fast\nchat = "c"\n\n[ui]\nfullscreen = true\n';
+    const text =
+      '# my config\nhost = "x"\n\n[models]\n# the coder\ncode = "old"   # was fast\nchat = "c"\n\n[ui]\nfullscreen = true\n';
     const out = setTomlString(text, 'models', 'code', 'openrouter/qwen/qwen3-coder');
-    expect(out).toBe('# my config\nhost = "x"\n\n[models]\n# the coder\ncode = "openrouter/qwen/qwen3-coder"   # was fast\nchat = "c"\n\n[ui]\nfullscreen = true\n');
-    expect(parse(out)).toMatchObject({ models: { code: 'openrouter/qwen/qwen3-coder', chat: 'c' }, ui: { fullscreen: true } });
+    expect(out).toBe(
+      '# my config\nhost = "x"\n\n[models]\n# the coder\ncode = "openrouter/qwen/qwen3-coder"   # was fast\nchat = "c"\n\n[ui]\nfullscreen = true\n',
+    );
+    expect(parse(out)).toMatchObject({
+      models: { code: 'openrouter/qwen/qwen3-coder', chat: 'c' },
+      ui: { fullscreen: true },
+    });
   });
   it('adds the key at the end of the table, before the next one', () => {
     const out = setTomlString('[models]\nchat = "c"\n\n[ui]\nmouse = true\n', 'models', 'code', 'm');

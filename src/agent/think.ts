@@ -8,7 +8,12 @@ import type { StepType } from '../telemetry';
  */
 export type ThinkPolicy = 'router' | 'fixed';
 
-export function routeThinking(o: { enabled: Think | undefined; step: StepType; policy: ThinkPolicy; toggleUnsafe: boolean }): Think | undefined {
+export function routeThinking(o: {
+  enabled: Think | undefined;
+  step: StepType;
+  policy: ThinkPolicy;
+  toggleUnsafe: boolean;
+}): Think | undefined {
   if (!o.enabled) return o.enabled;
   if (o.policy === 'fixed' || o.toggleUnsafe) return o.enabled;
   switch (o.step) {

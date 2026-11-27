@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { fmtDistance, fmtDuration, haversine, imperial, localTime, placeFilter, stepText, weatherText } from '../src/tools/location';
+import {
+  fmtDistance,
+  fmtDuration,
+  haversine,
+  imperial,
+  localTime,
+  placeFilter,
+  stepText,
+  weatherText,
+} from '../src/tools/location';
 
 describe('location tools', () => {
   it('maps everyday words to OpenStreetMap tags', () => {
@@ -7,10 +16,10 @@ describe('location tools', () => {
     expect(placeFilter('thai restaurant')).toEqual({ tag: ['amenity', 'restaurant'], cuisine: 'thai' });
     expect(placeFilter('sushi')).toEqual({ tag: ['amenity', 'restaurant'], cuisine: 'sushi' });
     expect(placeFilter('EV charging')).toMatchObject({ tag: ['amenity', 'charging_station'] });
-    expect(placeFilter('Trader Joe\'s')).toEqual({ name: 'Trader Joe\'s' });
+    expect(placeFilter("Trader Joe's")).toEqual({ name: "Trader Joe's" });
   });
 
-  it('formats distance and time in the locale\'s units', () => {
+  it("formats distance and time in the locale's units", () => {
     expect(imperial('en-US')).toBe(true);
     expect(imperial('en-GB')).toBe(false);
     expect(fmtDistance(1609.344 * 3.2, true)).toBe('3.2 mi');
@@ -28,7 +37,9 @@ describe('location tools', () => {
   it('describes weather codes, local times and route steps', () => {
     expect(weatherText(63)).toBe('rain');
     expect(localTime(9 * 3600, Date.UTC(2026, 10, 27, 0, 30))).toMatch(/Friday.*9:30/);
-    expect(stepText({ distance: 400, name: 'Main St', maneuver: { type: 'turn', modifier: 'left' } })).toMatch(/^Turn left onto Main St — /);
+    expect(stepText({ distance: 400, name: 'Main St', maneuver: { type: 'turn', modifier: 'left' } })).toMatch(
+      /^Turn left onto Main St — /,
+    );
     expect(stepText({ distance: 0, name: '', maneuver: { type: 'arrive' } })).toBe('Arrive');
   });
 });

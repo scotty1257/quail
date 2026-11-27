@@ -1,8 +1,8 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { basename, join, relative } from 'node:path';
-import { DATA_DIR } from './config';
 import type { Message } from 'ollama';
+import { DATA_DIR } from './config';
 import { resolvePath } from './tools/fs';
 
 const IMAGE_RE = /\.(png|jpe?g|gif|webp|bmp|heic)$/i;
@@ -49,7 +49,18 @@ export function pasteClipboardImage(dir = join(DATA_DIR, 'pastes')): string | un
     const file = join(dir, `paste-${stamp}.png`);
     execFileSync(
       'osascript',
-      ['-e', `set f to open for access (POSIX file "${file}") with write permission`, '-e', 'try', '-e', 'write (the clipboard as «class PNGf») to f', '-e', 'end try', '-e', 'close access f'],
+      [
+        '-e',
+        `set f to open for access (POSIX file "${file}") with write permission`,
+        '-e',
+        'try',
+        '-e',
+        'write (the clipboard as «class PNGf») to f',
+        '-e',
+        'end try',
+        '-e',
+        'close access f',
+      ],
       { stdio: 'ignore', timeout: 5000 },
     );
     if (!existsSync(file) || statSync(file).size === 0) {
@@ -70,7 +81,8 @@ export function toMarkdown(title: string, model: string, messages: Message[]): s
     else if (m.role === 'user') lines.push('## You', '', stripContext(m.content), '');
     else if (m.role === 'assistant') {
       if (m.content.trim()) lines.push('## quail', '', m.content, '');
-      for (const c of m.tool_calls ?? []) lines.push(`> 🔧 \`${c.function.name}\` ${JSON.stringify(c.function.arguments)}`, '');
+      for (const c of m.tool_calls ?? [])
+        lines.push(`> 🔧 \`${c.function.name}\` ${JSON.stringify(c.function.arguments)}`, '');
     }
   }
   return lines.join('\n');
@@ -139,7 +151,9 @@ export function stripContext(content: string): string {
       return `! ${JSON.parse(shell[1])}`;
     } catch {}
   }
-  let out = content.replace(/\n\n<reminder>[\s\S]*<\/reminder>$/, '').replace(/\n\n<attached_files>[\s\S]*<\/attached_files>$/, '');
+  let out = content
+    .replace(/\n\n<reminder>[\s\S]*<\/reminder>$/, '')
+    .replace(/\n\n<attached_files>[\s\S]*<\/attached_files>$/, '');
   // Blocks the harness puts in front of what you typed, in whatever order they were added.
   for (let prev = ''; prev !== out; ) {
     prev = out;

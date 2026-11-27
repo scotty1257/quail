@@ -1,18 +1,27 @@
 import { execFileSync } from 'node:child_process';
 import { readdirSync } from 'node:fs';
 import { basename } from 'node:path';
-import { keepAlive, type Config, requestCtx } from './config';
+import { type Config, keepAlive, requestCtx } from './config';
 import { complete } from './llm/client';
 
 /** Turn a natural-language request into one shell command (for the `??` shell widget). */
-export async function suggestCommand(c: Config, request: string, cwd: string): Promise<{ command: string; explanation: string }> {
+export async function suggestCommand(
+  c: Config,
+  request: string,
+  cwd: string,
+): Promise<{ command: string; explanation: string }> {
   let listing = '';
   try {
     listing = readdirSync(cwd).slice(0, 40).join('  ');
   } catch {}
   let git = '';
   try {
-    git = execFileSync('git', ['branch', '--show-current'], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 1500 }).trim();
+    git = execFileSync('git', ['branch', '--show-current'], {
+      cwd,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+      timeout: 1500,
+    }).trim();
   } catch {}
   const shell = basename(process.env.SHELL ?? 'sh');
   const raw = await complete(c.host, {
@@ -28,7 +37,7 @@ export async function suggestCommand(c: Config, request: string, cwd: string): P
     messages: [
       {
         role: 'system',
-        content: `You turn requests into a single ${shell} command for ${process.platform === 'darwin' ? 'macOS (BSD userland: use BSD flags for find/sed/date/stat; sed -i needs \'\')' : process.platform}.
+        content: `You turn requests into a single ${shell} command for ${process.platform === 'darwin' ? "macOS (BSD userland: use BSD flags for find/sed/date/stat; sed -i needs '')" : process.platform}.
 Rules: one line (use && or pipes if needed); prefer common, safe tools; never use sudo unless asked; no placeholders when the context gives the real value; quote paths with spaces.
 explanation: under 12 words.
 Context — cwd: ${cwd}${git ? ` (git branch ${git})` : ''}; files: ${listing || '(none)'}`,
@@ -40,7 +49,13 @@ Context — cwd: ${cwd}${git ? ` (git branch ${git})` : ''}; files: ${listing ||
     const j = JSON.parse(raw) as { command?: string; explanation?: string };
     return { command: (j.command ?? '').trim(), explanation: (j.explanation ?? '').trim() };
   } catch {
-    return { command: raw.replace(/^```\w*\n?|```$/g, '').trim().split('\n')[0], explanation: '' };
+    return {
+      command: raw
+        .replace(/^```\w*\n?|```$/g, '')
+        .trim()
+        .split('\n')[0],
+      explanation: '',
+    };
   }
 }
 

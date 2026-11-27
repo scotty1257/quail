@@ -3,13 +3,13 @@ import { arch, cpus, platform, tmpdir, totalmem } from 'node:os';
 import { join } from 'node:path';
 import type { Message } from 'ollama';
 import type { Config } from '../config';
-import { chatStream, backendFor } from '../llm/client';
+import type { Task } from '../eval';
 import type { RequestMetrics } from '../llm/backend';
+import { backendFor, chatStream } from '../llm/client';
+import * as store from '../store/db';
 import { onTelemetry, type TelemetryRecord } from '../telemetry';
 import { toOllamaTool } from '../tools/registry';
-import * as store from '../store/db';
-import type { Task } from '../eval';
-import { requestPoints, type Fixture } from './fixture';
+import { type Fixture, requestPoints } from './fixture';
 
 /** One replayed request. */
 export interface ReplayTurn {
@@ -87,7 +87,21 @@ export interface BenchResult {
   templateHash?: string;
   settings: Record<string, unknown>;
   forced?: { fixtures: FixtureResult[]; totals: Totals };
-  live?: { tasks: LiveTaskResult[]; totals: Totals & { pass: number; total: number; reasoningTokens: number; decodeMs: number; decodeTokens?: number; parseFailures: number; watchdogTrips: number; prefixBreaks: number; draftProposed?: number; draftAccepted?: number } };
+  live?: {
+    tasks: LiveTaskResult[];
+    totals: Totals & {
+      pass: number;
+      total: number;
+      reasoningTokens: number;
+      decodeMs: number;
+      decodeTokens?: number;
+      parseFailures: number;
+      watchdogTrips: number;
+      prefixBreaks: number;
+      draftProposed?: number;
+      draftAccepted?: number;
+    };
+  };
 }
 
 export interface ReplayOptions {
@@ -169,7 +183,9 @@ export async function replayFixture(host: string, f: Fixture, o: ReplayOptions):
     turns,
     wallMs: Date.now() - started,
     prefillMs: turns.reduce((a, t) => a + t.prefillMs, 0),
-    fullReprocesses: turns.filter((t, i) => i > 0 && t.kind !== 'compaction' && t.cachedTokens < 0.5 * (turns[i - 1].promptTokens || 1)).length,
+    fullReprocesses: turns.filter(
+      (t, i) => i > 0 && t.kind !== 'compaction' && t.cachedTokens < 0.5 * (turns[i - 1].promptTokens || 1),
+    ).length,
     reloads: turns.filter((t) => t.reloaded).length,
     prefixMisses: turns.filter((t, i) => i > 0 && t.kind !== 'compaction' && t.excess > tol).map((t) => t.at),
   };
@@ -195,13 +211,19 @@ export function totalsOf(results: FixtureResult[]): Totals {
   };
 }
 
-export async function runForced(host: string, fixtures: Fixture[], o: ReplayOptions): Promise<NonNullable<BenchResult['forced']>> {
+export async function runForced(
+  host: string,
+  fixtures: Fixture[],
+  o: ReplayOptions,
+): Promise<NonNullable<BenchResult['forced']>> {
   const out: FixtureResult[] = [];
   for (const f of fixtures) {
     const r = await replayFixture(host, f, o);
     out.push(r);
     const t = totalsOf([r]);
-    o.log?.(`${f.id.padEnd(24)} ${String(r.turns.length).padStart(3)} req  ${pct(t.reuse).padStart(4)} cached  prefill ${secs(r.prefillMs).padStart(6)}  wall ${secs(r.wallMs).padStart(6)}${r.prefixMisses.length ? `  ⚠ ${r.prefixMisses.length} prefix miss` : ''}`);
+    o.log?.(
+      `${f.id.padEnd(24)} ${String(r.turns.length).padStart(3)} req  ${pct(t.reuse).padStart(4)} cached  prefill ${secs(r.prefillMs).padStart(6)}  wall ${secs(r.wallMs).padStart(6)}${r.prefixMisses.length ? `  ⚠ ${r.prefixMisses.length} prefix miss` : ''}`,
+    );
   }
   return { fixtures: out, totals: totalsOf(out) };
 }
@@ -220,7 +242,11 @@ export interface LiveOptions {
 }
 
 /** Live mode: real tools against a scratch project at temperature 0. Measures success and time per task. */
-export async function runLive(config: Config, tasks: Task[], o: LiveOptions): Promise<{ results: LiveTaskResult[]; fixtures: Fixture[] }> {
+export async function runLive(
+  config: Config,
+  tasks: Task[],
+  o: LiveOptions,
+): Promise<{ results: LiveTaskResult[]; fixtures: Fixture[] }> {
   const { createSession } = await import('../modes');
   const results: LiveTaskResult[] = [];
   const fixtures: Fixture[] = [];
@@ -255,7 +281,10 @@ export async function runLive(config: Config, tasks: Task[], o: LiveOptions): Pr
     let error: string | undefined;
     let answer = '';
     try {
-      for await (const ev of s.run(task.prompt, { signal: ac.signal, approve: async (r) => (r.reason ? 'no' : 'yes') })) {
+      for await (const ev of s.run(task.prompt, {
+        signal: ac.signal,
+        approve: async (r) => (r.reason ? 'no' : 'yes'),
+      })) {
         if (ev.type === 'assistant') {
           thoughts.push(ev.message);
           if (ev.message.content.trim()) answer = ev.message.content.trim();
@@ -304,7 +333,14 @@ export async function runLive(config: Config, tasks: Task[], o: LiveOptions): Pr
 
 /** A fixture from a live session: the exact system prompt and tools it sent, and its messages with reasoning restored. */
 export function sessionFixture(
-  s: { system(): Message; visibleTools(): Parameters<typeof toOllamaTool>[0][]; messages: Message[]; mode: Fixture['mode']; model: string; compactedAt?: number[] },
+  s: {
+    system(): Message;
+    visibleTools(): Parameters<typeof toOllamaTool>[0][];
+    messages: Message[];
+    mode: Fixture['mode'];
+    model: string;
+    compactedAt?: number[];
+  },
   id: string,
   source: string,
   assistantEvents: Message[] = [],
@@ -313,12 +349,24 @@ export function sessionFixture(
   const queue = [...assistantEvents];
   const messages = s.messages.map((m) => {
     if (m.role !== 'assistant') return m;
-    const i = queue.findIndex((e) => e.content === m.content && JSON.stringify(e.tool_calls ?? []) === JSON.stringify(m.tool_calls ?? []));
+    const i = queue.findIndex(
+      (e) => e.content === m.content && JSON.stringify(e.tool_calls ?? []) === JSON.stringify(m.tool_calls ?? []),
+    );
     if (i < 0) return m;
     const [e] = queue.splice(0, i + 1).slice(-1);
     return e.thinking && !m.thinking ? { ...m, thinking: e.thinking } : m;
   });
-  return { version: 1, id, source, mode: s.mode, model: s.model, system: s.system().content, tools: s.visibleTools().map(toOllamaTool), messages, ...(s.compactedAt?.length ? { compactions: s.compactedAt } : {}) };
+  return {
+    version: 1,
+    id,
+    source,
+    mode: s.mode,
+    model: s.model,
+    system: s.system().content,
+    tools: s.visibleTools().map(toOllamaTool),
+    messages,
+    ...(s.compactedAt?.length ? { compactions: s.compactedAt } : {}),
+  };
 }
 
 export function liveTotals(results: LiveTaskResult[]): NonNullable<BenchResult['live']>['totals'] {
@@ -349,7 +397,12 @@ export function liveTotals(results: LiveTaskResult[]): NonNullable<BenchResult['
   };
 }
 
-export async function benchHeader(config: Config, model: string, label: string, settings: Record<string, unknown>): Promise<Omit<BenchResult, 'forced' | 'live'>> {
+export async function benchHeader(
+  config: Config,
+  model: string,
+  label: string,
+  settings: Record<string, unknown>,
+): Promise<Omit<BenchResult, 'forced' | 'live'>> {
   const { backend, id } = backendFor(config.host, model);
   let version = '';
   if (backend.name === 'ollama') {
@@ -384,19 +437,45 @@ export interface ResumeProbe {
 export async function resumeProbe(host: string, f: Fixture, o: ReplayOptions): Promise<ResumeProbe> {
   const once = async (messages: Message[]) => {
     let m: RequestMetrics | undefined;
-    for await (const ev of chatStream(host, { model: o.model, messages, tools: f.tools.length ? f.tools : undefined, think: false, numCtx: o.numCtx, keepAlive: o.keepAlive, temperature: 0, maxTokens: 1, replayThinking: o.replayThinking, signal: o.signal }))
+    for await (const ev of chatStream(host, {
+      model: o.model,
+      messages,
+      tools: f.tools.length ? f.tools : undefined,
+      think: false,
+      numCtx: o.numCtx,
+      keepAlive: o.keepAlive,
+      temperature: 0,
+      maxTokens: 1,
+      replayThinking: o.replayThinking,
+      signal: o.signal,
+    }))
       if (ev.type === 'done') m = ev.stats.metrics;
     return m!;
   };
   const system: Message = { role: 'system', content: f.system };
   const parent = [system, ...f.messages];
   const warm = await once(parent);
-  const child = await once([system, { role: 'user', content: '[subagent: explore] Find where the main entry point is defined.\n\nTask: report the file and line.' }]);
+  const child = await once([
+    system,
+    {
+      role: 'user',
+      content: '[subagent: explore] Find where the main entry point is defined.\n\nTask: report the file and line.',
+    },
+  ]);
   const resume = await once([...parent, { role: 'user', content: 'Thanks — now continue.' }]);
   return {
     fixture: f.id,
     parentPrompt: warm.promptTokens,
-    child: { promptTokens: child.promptTokens, cachedTokens: child.cachedTokens, prefillMs: Math.round(child.prefillMs) },
-    resume: { promptTokens: resume.promptTokens, cachedTokens: resume.cachedTokens, evaluatedTokens: resume.evaluatedTokens, prefillMs: Math.round(resume.prefillMs) },
+    child: {
+      promptTokens: child.promptTokens,
+      cachedTokens: child.cachedTokens,
+      prefillMs: Math.round(child.prefillMs),
+    },
+    resume: {
+      promptTokens: resume.promptTokens,
+      cachedTokens: resume.cachedTokens,
+      evaluatedTokens: resume.evaluatedTokens,
+      prefillMs: Math.round(resume.prefillMs),
+    },
   };
 }

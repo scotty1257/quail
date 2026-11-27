@@ -39,7 +39,8 @@ function lastUsed(repo: string): number {
 function looseObjects(repo: string): number {
   let n = 0;
   try {
-    for (const d of readdirSync(join(repo, 'objects'))) if (/^[0-9a-f]{2}$/.test(d)) n += readdirSync(join(repo, 'objects', d)).length;
+    for (const d of readdirSync(join(repo, 'objects')))
+      if (/^[0-9a-f]{2}$/.test(d)) n += readdirSync(join(repo, 'objects', d)).length;
   } catch {}
   return n;
 }
@@ -48,7 +49,11 @@ function looseObjects(repo: string): number {
  * Checkpoint shadow repos: remove those of projects not worked on for `days`, and pack the rest once they hold
  * many loose objects (snapshots are commits of whole trees; gc is off so a turn never waits on it).
  */
-export async function sweepCheckpoints(dir: string, days: number, now = Date.now()): Promise<{ removed: number; packed: number }> {
+export async function sweepCheckpoints(
+  dir: string,
+  days: number,
+  now = Date.now(),
+): Promise<{ removed: number; packed: number }> {
   let removed = 0;
   let packed = 0;
   let repos: string[];
@@ -73,7 +78,10 @@ export async function sweepCheckpoints(dir: string, days: number, now = Date.now
 }
 
 /** Run the sweeps at most once a day, in the background. */
-export async function housekeeping(o: { telemetryDays: number; checkpointDays: number }, dataDir = process.env.QUAIL_DATA_DIR || DATA_DIR) {
+export async function housekeeping(
+  o: { telemetryDays: number; checkpointDays: number },
+  dataDir = process.env.QUAIL_DATA_DIR || DATA_DIR,
+) {
   const stamp = join(dataDir, '.housekeeping');
   try {
     if (existsSync(stamp) && Date.now() - Number(readFileSync(stamp, 'utf8')) < DAY) return;

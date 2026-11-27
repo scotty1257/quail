@@ -3,7 +3,8 @@ import { speakable } from '../src/voice';
 
 describe('speakable', () => {
   it('drops code and markup, keeps the words', () => {
-    const md = '## Result\n\nRun **npm test** and see [the docs](https://x.y).\n\n```ts\nconst a = 1;\n```\n\n- first\n- `second`\n\nSee https://example.com';
+    const md =
+      '## Result\n\nRun **npm test** and see [the docs](https://x.y).\n\n```ts\nconst a = 1;\n```\n\n- first\n- `second`\n\nSee https://example.com';
     const t = speakable(md);
     expect(t).toContain('Result');
     expect(t).toContain('Run npm test and see the docs.');
@@ -25,6 +26,8 @@ import { notificationScript } from '../src/voice';
 describe('notificationScript', () => {
   it('quotes safely for AppleScript and keeps it to one line', () => {
     const [, script] = notificationScript('quail', 'Done in 45s', 'He said "hi"\nback\\slash');
-    expect(script).toBe('display notification "He said \\"hi\\" back\\\\slash" with title "quail" subtitle "Done in 45s"');
+    expect(script).toBe(
+      'display notification "He said \\"hi\\" back\\\\slash" with title "quail" subtitle "Done in 45s"',
+    );
   });
 });

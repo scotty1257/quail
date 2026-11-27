@@ -6,14 +6,18 @@ import { z } from 'zod';
 import { defineTool, truncate } from './registry';
 
 /** Read-only commands that run without asking (only when the whole command line is simple). */
-const SAFE = /^(ls|pwd|cat|head|tail|wc|echo|which|whoami|date|env|printenv|file|tree|du|df|uname|rg|grep|find|stat|git (status|diff|log|show|branch|remote -v|rev-parse|ls-files|blame)|node -v|node --version|npm (ls|-v|--version|view)|python3? --version|uv --version|ollama (list|ps|show))\b/;
+const SAFE =
+  /^(ls|pwd|cat|head|tail|wc|echo|which|whoami|date|env|printenv|file|tree|du|df|uname|rg|grep|find|stat|git (status|diff|log|show|branch|remote -v|rev-parse|ls-files|blame)|node -v|node --version|npm (ls|-v|--version|view)|python3? --version|uv --version|ollama (list|ps|show))\b/;
 const UNSAFE_SYNTAX = /[;&|`$<>]|\bfind\b.*-(exec|delete)/;
 
 /** Patterns that always need a human, even in auto mode. */
 const DANGEROUS: [RegExp, string][] = [
   [/\brm\s+(-\w*[rf]\w*\s+)+/, 'recursive/forced delete'],
   [/\bsudo\b/, 'sudo'],
-  [/\bgit\s+(push|reset\s+--hard|clean\s+-\w*f|checkout\s+--\s|branch\s+-D|rebase)/, 'destructive or outward git command'],
+  [
+    /\bgit\s+(push|reset\s+--hard|clean\s+-\w*f|checkout\s+--\s|branch\s+-D|rebase)/,
+    'destructive or outward git command',
+  ],
   [/\b(curl|wget)\b[^|]*\|\s*(ba|z)?sh\b/, 'pipes a download into a shell'],
   [/\b(mkfs|dd\s+if=|shutdown|reboot|launchctl|diskutil)\b/, 'system-level command'],
   [/\bchmod\s+-R\b|\bchown\b/, 'permission change'],
@@ -47,9 +51,27 @@ export function sandboxProfile(cwd: string): string {
     real(tmpdir()),
     '/private/tmp',
     '/private/var/folders',
-    ...['.npm', '.cache', '.pnpm-store', 'Library/Caches', 'Library/pnpm', '.bun', '.cargo/registry', '.cargo/git', 'go/pkg', '.gradle', '.m2', '.yarn', '.local/share/pnpm', '.local/share/uv', '.rustup', '.node-gyp', '.deno', '.pyenv', '.config/yarn'].map((d) =>
-      join(home, d),
-    ),
+    ...[
+      '.npm',
+      '.cache',
+      '.pnpm-store',
+      'Library/Caches',
+      'Library/pnpm',
+      '.bun',
+      '.cargo/registry',
+      '.cargo/git',
+      'go/pkg',
+      '.gradle',
+      '.m2',
+      '.yarn',
+      '.local/share/pnpm',
+      '.local/share/uv',
+      '.rustup',
+      '.node-gyp',
+      '.deno',
+      '.pyenv',
+      '.config/yarn',
+    ].map((d) => join(home, d)),
   ];
   const q = (p: string) => JSON.stringify(p);
   return `(version 1)
@@ -66,7 +88,9 @@ export const canSandbox = process.platform === 'darwin';
 /** Start a shell command in its own process group (so the whole tree can be killed). */
 function spawnShell(command: string, cwd: string, sandboxed: boolean) {
   const shell = process.env.SHELL || '/bin/bash';
-  const [bin, args] = sandboxed ? ['/usr/bin/sandbox-exec', ['-p', sandboxProfile(cwd), shell, '-c', command]] : [shell, ['-c', command]];
+  const [bin, args] = sandboxed
+    ? ['/usr/bin/sandbox-exec', ['-p', sandboxProfile(cwd), shell, '-c', command]]
+    : [shell, ['-c', command]];
   return spawn(bin, args, {
     cwd,
     detached: true,
@@ -75,7 +99,8 @@ function spawnShell(command: string, cwd: string, sandboxed: boolean) {
   });
 }
 
-const SANDBOX_HINT = '\n[sandbox: auto mode only allows writes inside the project, temp and cache folders. Ask the user to run this, or turn off auto mode.]';
+const SANDBOX_HINT =
+  '\n[sandbox: auto mode only allows writes inside the project, temp and cache folders. Ask the user to run this, or turn off auto mode.]';
 
 // ── background jobs ─────────────────────────────────────────────────────────
 
@@ -102,7 +127,17 @@ export const runningJobs = () => listJobs().filter((j) => j.exitCode === undefin
 
 export function startJob(command: string, cwd: string, sandboxed: boolean): Job {
   const child = spawnShell(command, cwd, sandboxed);
-  const job: Job = { id: nextJobId++, command, cwd, pid: child.pid, out: '', readTo: 0, started: Date.now(), reported: false, sandboxed };
+  const job: Job = {
+    id: nextJobId++,
+    command,
+    cwd,
+    pid: child.pid,
+    out: '',
+    readTo: 0,
+    started: Date.now(),
+    reported: false,
+    sandboxed,
+  };
   const onData = (d: Buffer) => {
     job.out += d.toString();
     if (job.out.length > 400_000) {
@@ -146,7 +181,9 @@ export function takeJobNotices(): string[] {
   for (const j of jobs.values()) {
     if (j.exitCode === undefined || j.reported) continue;
     j.reported = true;
-    out.push(`Background job #${j.id} (\`${j.command}\`) exited with code ${j.exitCode}. Use jobs output ${j.id} to see its output.`);
+    out.push(
+      `Background job #${j.id} (\`${j.command}\`) exited with code ${j.exitCode}. Use jobs output ${j.id} to see its output.`,
+    );
   }
   return out;
 }
@@ -156,7 +193,8 @@ const jobLine = (j: Job) =>
 
 export const jobsTool = defineTool({
   name: 'jobs',
-  description: 'Manage background commands started with run_command background=true: list them, read new output, or kill one.',
+  description:
+    'Manage background commands started with run_command background=true: list them, read new output, or kill one.',
   schema: z.object({
     action: z.enum(['list', 'output', 'kill']).describe('list | output | kill'),
     id: z.number().optional().describe('Job number (for output and kill)'),
@@ -166,20 +204,38 @@ export const jobsTool = defineTool({
   async run({ action, id }) {
     if (action === 'list') {
       const all = listJobs();
-      return { output: all.length ? all.map(jobLine).join('\n') : 'No background jobs.', summary: `${runningJobs().length} running` };
+      return {
+        output: all.length ? all.map(jobLine).join('\n') : 'No background jobs.',
+        summary: `${runningJobs().length} running`,
+      };
     }
     const j = id !== undefined ? jobs.get(id) : runningJobs().at(-1);
-    if (!j) return { output: `No job ${id ?? ''}. Jobs: ${listJobs().map((x) => `#${x.id}`).join(', ') || 'none'}`, isError: true, summary: 'no such job' };
+    if (!j)
+      return {
+        output: `No job ${id ?? ''}. Jobs: ${
+          listJobs()
+            .map((x) => `#${x.id}`)
+            .join(', ') || 'none'
+        }`,
+        isError: true,
+        summary: 'no such job',
+      };
     if (action === 'kill') {
       const ok = killJob(j.id);
-      return { output: ok ? `Stopped job #${j.id}.` : `Job #${j.id} is not running.`, summary: ok ? 'stopped' : 'not running' };
+      return {
+        output: ok ? `Stopped job #${j.id}.` : `Job #${j.id} is not running.`,
+        summary: ok ? 'stopped' : 'not running',
+      };
     }
     const fresh = j.out.slice(j.readTo);
     j.readTo = j.out.length;
     if (j.exitCode !== undefined) j.reported = true;
     let body = truncate(fresh.trim(), 12000) || '(no new output)';
     if (j.sandboxed && /Operation not permitted|Read-only file system/.test(fresh)) body += SANDBOX_HINT;
-    return { output: `${body}\n[${jobLine(j)}]`, summary: `${fresh.trim() ? fresh.trim().split('\n').length : 0} new lines · ${j.exitCode === undefined ? 'running' : `exit ${j.exitCode}`}` };
+    return {
+      output: `${body}\n[${jobLine(j)}]`,
+      summary: `${fresh.trim() ? fresh.trim().split('\n').length : 0} new lines · ${j.exitCode === undefined ? 'running' : `exit ${j.exitCode}`}`,
+    };
   },
 });
 
@@ -201,7 +257,12 @@ export const runCommandTool = defineTool({
       const job = startJob(command, ctx.cwd, sandboxed);
       // Give it a moment so the model sees startup errors or the "listening on" line.
       const until = Date.now() + 3000;
-      while (Date.now() < until && job.exitCode === undefined && !/listening|ready|started|localhost:\d+|http:\/\//i.test(job.out)) await new Promise((r) => setTimeout(r, 100));
+      while (
+        Date.now() < until &&
+        job.exitCode === undefined &&
+        !/listening|ready|started|localhost:\d+|http:\/\//i.test(job.out)
+      )
+        await new Promise((r) => setTimeout(r, 100));
       const first = job.out.trim();
       job.readTo = job.out.length;
       const state = job.exitCode === undefined ? 'running' : `exited with code ${job.exitCode}`;
@@ -225,7 +286,13 @@ export const runCommandTool = defineTool({
         const now = Date.now();
         if (ctx.progress && now - lastProgress > 200) {
           // eslint-disable-next-line no-control-regex
-          const line = out.slice(-2000).replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '').split(/[\r\n]+/).map((l) => l.trim()).filter(Boolean).at(-1);
+          const line = out
+            .slice(-2000)
+            .replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '')
+            .split(/[\r\n]+/)
+            .map((l) => l.trim())
+            .filter(Boolean)
+            .at(-1);
           if (line) {
             lastProgress = now;
             ctx.progress(line.slice(0, 200));
@@ -252,8 +319,7 @@ export const runCommandTool = defineTool({
         ctx.signal.removeEventListener('abort', onAbort);
         // No truncation here: the session caps every tool result and keeps the full output in a scratch file.
         let body = out.trim() || '(no output)';
-        if (sandboxed && code !== 0 && /Operation not permitted|Read-only file system/.test(out))
-          body += SANDBOX_HINT;
+        if (sandboxed && code !== 0 && /Operation not permitted|Read-only file system/.test(out)) body += SANDBOX_HINT;
         const status = killedFor ? `[${killedFor}]` : `[exit ${code}]`;
         const lines = out.trim() ? out.trim().split('\n').length : 0;
         resolve({

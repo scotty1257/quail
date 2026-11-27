@@ -2,16 +2,23 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { DEFAULTS, type Config } from '../src/config';
 import type { AgentEvent } from '../src/agent/session';
 import { isLooping, routeThinking, toggleBrokeCache } from '../src/agent/think';
+import { type Config, DEFAULTS } from '../src/config';
 import { onTelemetry, type TelemetryRecord } from '../src/telemetry';
 import { FakeOllama } from './fake-ollama';
 
 describe('routeThinking', () => {
-  const r = (step: Parameters<typeof routeThinking>[0]['step'], o: Partial<Parameters<typeof routeThinking>[0]> = {}) => routeThinking({ enabled: true, step, policy: 'router', toggleUnsafe: false, ...o });
+  const r = (step: Parameters<typeof routeThinking>[0]['step'], o: Partial<Parameters<typeof routeThinking>[0]> = {}) =>
+    routeThinking({ enabled: true, step, policy: 'router', toggleUnsafe: false, ...o });
   it('thinks where judgment is needed and not when carrying on', () => {
-    expect(['user', 'tool_error', 'check', 'resume', 'retry'].map((s) => r(s as never))).toEqual([true, true, true, true, true]);
+    expect(['user', 'tool_error', 'check', 'resume', 'retry'].map((s) => r(s as never))).toEqual([
+      true,
+      true,
+      true,
+      true,
+      true,
+    ]);
     expect(r('tool')).toBe(false);
     expect(r('compaction')).toBe(false);
   });
@@ -58,22 +65,37 @@ describe('router and watchdog in the loop', () => {
   async function session(patch: Partial<Config> = {}) {
     const { createSession } = await import('../src/modes');
     const cwd = mkdtempSync(join(tmpdir(), 'quail-think-proj-'));
-    const config: Config = { ...structuredClone(DEFAULTS), host: fake.host, grounding: 'off', checkpoints: false, checks: { ...DEFAULTS.checks, auto: 'off', lspDiagnostics: false }, ...patch, models: { ...DEFAULTS.models, code: 'small', fast: 'small' } };
+    const config: Config = {
+      ...structuredClone(DEFAULTS),
+      host: fake.host,
+      grounding: 'off',
+      checkpoints: false,
+      checks: { ...DEFAULTS.checks, auto: 'off', lspDiagnostics: false },
+      ...patch,
+      models: { ...DEFAULTS.models, code: 'small', fast: 'small' },
+    };
     const s = createSession({ config, mode: 'code', cwd, model: 'small' });
     s.think = true;
     return s;
   }
   const go = async (s: Awaited<ReturnType<typeof session>>, text: string) => {
     const evs: AgentEvent[] = [];
-    for await (const e of s.run(text, { signal: new AbortController().signal, approve: async () => 'yes' })) evs.push(e);
+    for await (const e of s.run(text, { signal: new AbortController().signal, approve: async () => 'yes' }))
+      evs.push(e);
     return evs;
   };
-  const call = (name: string, args: Record<string, unknown>) => ({ tool_calls: [{ function: { name, arguments: args } }] });
+  const call = (name: string, args: Record<string, unknown>) => ({
+    tool_calls: [{ function: { name, arguments: args } }],
+  });
 
   it('thinks after the user message and after a failure, not after a successful read', async () => {
     const s = await session();
     writeFileSync(join(s.cwd, 'a.txt'), 'a');
-    fake.script = [call('read_file', { path: 'a.txt' }), call('read_file', { path: 'missing.txt' }), { content: 'done' }];
+    fake.script = [
+      call('read_file', { path: 'a.txt' }),
+      call('read_file', { path: 'missing.txt' }),
+      { content: 'done' },
+    ];
     await go(s, 'go');
     expect(fake.requests.map((r) => r.think)).toEqual([true, false, true]);
     expect(records.map((r) => r.think)).toEqual([true, false, true]);
@@ -101,7 +123,9 @@ describe('router and watchdog in the loop', () => {
     const evs = await go(s, 'go');
     expect(fake.requests[0].options?.num_predict).toBe(2048);
     expect(fake.requests.map((r) => r.think)).toEqual([true, false]);
-    expect(evs.some((e) => e.type === 'notice' && /stalled for 0.3s — retrying without thinking/.test(e.text))).toBe(true);
+    expect(evs.some((e) => e.type === 'notice' && /stalled for 0.3s — retrying without thinking/.test(e.text))).toBe(
+      true,
+    );
     expect(s.messages.at(-1)).toMatchObject({ role: 'assistant', content: 'recovered' });
     expect(records[0]).toMatchObject({ watchdog: 'timeout', stepType: 'user' });
     expect(records[1].stepType).toBe('retry');
@@ -119,7 +143,10 @@ describe('router and watchdog in the loop', () => {
 
   it('cuts off a looping reply, and gives up after a second runaway', async () => {
     const s = await session();
-    const loop = 'Let me reconsider the approach and check the same file once more to be certain of it, again and again and again. '.repeat(50);
+    const loop =
+      'Let me reconsider the approach and check the same file once more to be certain of it, again and again and again. '.repeat(
+        50,
+      );
     fake.script = [{ thinking: loop }, { content: loop }];
     const evs = await go(s, 'go');
     const notices = evs.filter((e) => e.type === 'notice').map((e) => (e as { text: string }).text);

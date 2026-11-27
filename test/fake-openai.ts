@@ -18,9 +18,15 @@ export class FakeOpenAI {
   constructor(readonly flavor: 'llama' | 'openai') {}
 
   /** The "template": deterministic text for a request (what /apply-template returns). */
-  static render(body: { messages: { role: string; content: unknown; reasoning_content?: string; tool_calls?: unknown }[]; tools?: unknown }): string {
+  static render(body: {
+    messages: { role: string; content: unknown; reasoning_content?: string; tool_calls?: unknown }[];
+    tools?: unknown;
+  }): string {
     const msgs = body.messages
-      .map((m) => `<|${m.role}|>${m.reasoning_content ? `<think>${m.reasoning_content}</think>` : ''}${typeof m.content === 'string' ? m.content : JSON.stringify(m.content ?? '')}${m.tool_calls ? JSON.stringify(m.tool_calls) : ''}<|end|>`)
+      .map(
+        (m) =>
+          `<|${m.role}|>${m.reasoning_content ? `<think>${m.reasoning_content}</think>` : ''}${typeof m.content === 'string' ? m.content : JSON.stringify(m.content ?? '')}${m.tool_calls ? JSON.stringify(m.tool_calls) : ''}<|end|>`,
+      )
       .join('');
     return `${body.tools ? `<tools>${JSON.stringify(body.tools)}</tools>` : ''}${msgs}<|assistant|>`;
   }
@@ -31,11 +37,19 @@ export class FakeOpenAI {
       req.on('data', (c) => (raw += c));
       req.on('end', async () => {
         const body = raw ? JSON.parse(raw) : {};
-        const json = (status: number, j: unknown) => res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(j));
+        const json = (status: number, j: unknown) =>
+          res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(j));
         if (this.flavor === 'llama') {
-          if (req.url === '/tokenize') return json(200, { tokens: [...String(body.content)].map((c) => c.charCodeAt(0)) });
+          if (req.url === '/tokenize')
+            return json(200, { tokens: [...String(body.content)].map((c) => c.charCodeAt(0)) });
           if (req.url === '/apply-template') return json(200, { prompt: FakeOpenAI.render(body) });
-          if (req.url === '/props') return json(200, { default_generation_settings: { n_ctx: 8192 }, chat_template: '{{ messages }}', build_info: 'b9999-fake', total_slots: 1 });
+          if (req.url === '/props')
+            return json(200, {
+              default_generation_settings: { n_ctx: 8192 },
+              chat_template: '{{ messages }}',
+              build_info: 'b9999-fake',
+              total_slots: 1,
+            });
         }
         if (req.url !== '/v1/chat/completions') return json(404, { error: { message: 'not found' } });
         this.requests.push(body);
@@ -51,7 +65,8 @@ export class FakeOpenAI {
         const pause = () => (r.delayMs ? new Promise((ok) => setTimeout(ok, r.delayMs)) : undefined);
         if (r.thinking) {
           // llama-server splits reasoning out; hosted open models usually stream it inline in <think> tags.
-          const parts = this.flavor === 'llama' ? words(r.thinking) : ['<thi', 'nk>', ...words(r.thinking), '</th', 'ink>'];
+          const parts =
+            this.flavor === 'llama' ? words(r.thinking) : ['<thi', 'nk>', ...words(r.thinking), '</th', 'ink>'];
           for (const w of parts) {
             await pause();
             if (res.destroyed) return;
@@ -66,22 +81,46 @@ export class FakeOpenAI {
         for (const [i, tc] of (r.tool_calls ?? []).entries()) {
           const args = JSON.stringify(tc.function.arguments);
           const cut = Math.floor(args.length / 2);
-          send({ choices: [{ delta: { tool_calls: [{ index: i, id: `c${i}`, function: { name: tc.function.name, arguments: args.slice(0, cut) } }] } }] });
+          send({
+            choices: [
+              {
+                delta: {
+                  tool_calls: [
+                    { index: i, id: `c${i}`, function: { name: tc.function.name, arguments: args.slice(0, cut) } },
+                  ],
+                },
+              },
+            ],
+          });
           send({ choices: [{ delta: { tool_calls: [{ index: i, function: { arguments: args.slice(cut) } }] } }] });
         }
         const prompt = FakeOpenAI.render(body);
         let common = 0;
-        while (common < prompt.length && common < this.lastPrompt.length && prompt[common] === this.lastPrompt[common]) common++;
+        while (common < prompt.length && common < this.lastPrompt.length && prompt[common] === this.lastPrompt[common])
+          common++;
         this.lastPrompt = prompt;
         const promptTokens = Math.ceil(prompt.length / 4);
         const cached = Math.floor(common / 4);
         if (this.flavor === 'llama')
           send({
             choices: [{ delta: {}, finish_reason: r.doneReason ?? (r.tool_calls ? 'tool_calls' : 'stop') }],
-            timings: { cache_n: cached, prompt_n: promptTokens - cached, prompt_ms: promptTokens - cached, predicted_n: 10, predicted_ms: 100 },
+            timings: {
+              cache_n: cached,
+              prompt_n: promptTokens - cached,
+              prompt_ms: promptTokens - cached,
+              predicted_n: 10,
+              predicted_ms: 100,
+            },
           });
         else send({ choices: [{ delta: {}, finish_reason: r.doneReason ?? 'stop' }] });
-        send({ choices: [], usage: { prompt_tokens: promptTokens, completion_tokens: 10, ...(this.flavor === 'openai' ? { prompt_tokens_details: { cached_tokens: cached } } : {}) } });
+        send({
+          choices: [],
+          usage: {
+            prompt_tokens: promptTokens,
+            completion_tokens: 10,
+            ...(this.flavor === 'openai' ? { prompt_tokens_details: { cached_tokens: cached } } : {}),
+          },
+        });
         res.end('data: [DONE]\n\n');
       });
     });

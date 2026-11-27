@@ -26,7 +26,11 @@ const LANGS: Lang[] = [
   { exts: ['.go'], patterns: [/^func\s+(?:\([^)]*\)\s*)?(\w+)/, /^type\s+(\w+)/] },
   {
     exts: ['.rs'],
-    patterns: [/^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+(\w+)/, /^(?:pub\s+)?(?:struct|enum|trait|type|mod)\s+(\w+)/, /^impl(?:<[^>]*>)?\s+(?:[\w:<>]+\s+for\s+)?([\w:<>]+)/],
+    patterns: [
+      /^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+(\w+)/,
+      /^(?:pub\s+)?(?:struct|enum|trait|type|mod)\s+(\w+)/,
+      /^impl(?:<[^>]*>)?\s+(?:[\w:<>]+\s+for\s+)?([\w:<>]+)/,
+    ],
   },
   {
     exts: ['.java', '.kt', '.cs', '.swift', '.scala'],
@@ -37,10 +41,19 @@ const LANGS: Lang[] = [
     ],
   },
   { exts: ['.rb'], patterns: [/^\s*(?:class|module)\s+([\w:]+)/, /^\s*def\s+(?:self\.)?(\w+[?!=]?)/] },
-  { exts: ['.php'], patterns: [/^\s*(?:abstract\s+|final\s+)?(?:class|interface|trait)\s+(\w+)/, /^\s*(?:public|private|protected|static|\s)*function\s+(\w+)/] },
+  {
+    exts: ['.php'],
+    patterns: [
+      /^\s*(?:abstract\s+|final\s+)?(?:class|interface|trait)\s+(\w+)/,
+      /^\s*(?:public|private|protected|static|\s)*function\s+(\w+)/,
+    ],
+  },
   {
     exts: ['.c', '.h', '.cpp', '.hpp', '.cc', '.m', '.mm'],
-    patterns: [/^(?:static\s+|inline\s+|extern\s+)*[\w:*&<>\s]+?\b(\w+)\s*\([^;]*$/, /^(?:typedef\s+)?(?:struct|class|enum|union)\s+(\w+)/],
+    patterns: [
+      /^(?:static\s+|inline\s+|extern\s+)*[\w:*&<>\s]+?\b(\w+)\s*\([^;]*$/,
+      /^(?:typedef\s+)?(?:struct|class|enum|union)\s+(\w+)/,
+    ],
   },
   { exts: ['.lua'], patterns: [/^(?:local\s+)?function\s+([\w.:]+)/] },
   { exts: ['.sh', '.bash', '.zsh'], patterns: [/^(?:function\s+)?([\w-]+)\s*\(\)\s*\{/] },
@@ -49,7 +62,21 @@ const LANGS: Lang[] = [
 const byExt = new Map<string, Lang>();
 for (const l of LANGS) for (const e of l.exts) byExt.set(e, l);
 
-const SKIP_NAMES = new Set(['if', 'for', 'while', 'switch', 'catch', 'return', 'constructor', 'function', 'else', 'do', 'try', 'new', 'await']);
+const SKIP_NAMES = new Set([
+  'if',
+  'for',
+  'while',
+  'switch',
+  'catch',
+  'return',
+  'constructor',
+  'function',
+  'else',
+  'do',
+  'try',
+  'new',
+  'await',
+]);
 
 export function symbolsOf(file: string, text: string): string[] {
   const lang = byExt.get(extname(file).toLowerCase());
@@ -88,7 +115,12 @@ export function symbolsOf(file: string, text: string): string[] {
 /** Build the map for a list of files, within a character budget. Source files closest to the root first. */
 export function codeMap(cwd: string, files: string[], budget = 6000): string {
   const candidates = files
-    .filter((f) => byExt.has(extname(f).toLowerCase()) && !/(^|\/)(test|tests|__tests__|spec|vendor|fixtures?)\//.test(f) && !/\.(min|d)\.\w+$/.test(f))
+    .filter(
+      (f) =>
+        byExt.has(extname(f).toLowerCase()) &&
+        !/(^|\/)(test|tests|__tests__|spec|vendor|fixtures?)\//.test(f) &&
+        !/\.(min|d)\.\w+$/.test(f),
+    )
     .sort((a, b) => a.split('/').length - b.split('/').length || a.localeCompare(b));
   const lines: string[] = [];
   let used = 0;

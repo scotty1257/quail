@@ -1,10 +1,10 @@
-import { createRequire } from 'node:module';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { DEFAULTS, type Config } from '../src/config';
 import type { AgentEvent } from '../src/agent/session';
+import { type Config, DEFAULTS } from '../src/config';
 import { FakeOllama } from './fake-ollama';
 
 const fake = new FakeOllama();
@@ -22,7 +22,14 @@ beforeEach(() => fake.reset());
 async function session(mode: 'code' | 'chat', patch: Partial<Config> = {}) {
   const { createSession } = await import('../src/modes');
   const cwd = mkdtempSync(join(tmpdir(), 'quail-proj-'));
-  const config: Config = { ...structuredClone(DEFAULTS), host, grounding: 'off', checkpoints: false, ...patch, models: { ...DEFAULTS.models, code: 'small', chat: 'small', heavy: 'big', fast: 'small' } };
+  const config: Config = {
+    ...structuredClone(DEFAULTS),
+    host,
+    grounding: 'off',
+    checkpoints: false,
+    ...patch,
+    models: { ...DEFAULTS.models, code: 'small', chat: 'small', heavy: 'big', fast: 'small' },
+  };
   return createSession({ config, mode, cwd, model: 'small' });
 }
 
@@ -32,14 +39,18 @@ async function collect(gen: AsyncGenerator<AgentEvent>) {
   return evs;
 }
 
-const call = (name: string, args: Record<string, unknown>) => ({ tool_calls: [{ function: { name, arguments: args } }] });
+const call = (name: string, args: Record<string, unknown>) => ({
+  tool_calls: [{ function: { name, arguments: args } }],
+});
 
 describe('agent loop', () => {
   it('runs tools and feeds results back', async () => {
     const s = await session('code');
     writeFileSync(join(s.cwd, 'a.txt'), 'hello');
     fake.script = [call('read_file', { path: 'a.txt' }), { content: 'It says hello.' }];
-    const evs = await collect(s.run('what is in a.txt?', { signal: new AbortController().signal, approve: async () => 'yes' }));
+    const evs = await collect(
+      s.run('what is in a.txt?', { signal: new AbortController().signal, approve: async () => 'yes' }),
+    );
     expect(evs.some((e) => e.type === 'tool_end' && e.name === 'read_file' && !e.result.isError)).toBe(true);
     expect(fake.requests[1].messages.at(-1)).toMatchObject({ role: 'tool' });
     expect(fake.requests[1].messages.at(-1)!.content).toContain('hello');
@@ -50,7 +61,9 @@ describe('agent loop', () => {
     const s = await session('code');
     writeFileSync(join(s.cwd, 'a.txt'), 'hello');
     fake.script = [call('read_file', { path: 'a.txt' }), { content: 'done' }];
-    const evs = await collect(s.run('read a.txt', { signal: new AbortController().signal, approve: async () => 'yes' }));
+    const evs = await collect(
+      s.run('read a.txt', { signal: new AbortController().signal, approve: async () => 'yes' }),
+    );
     const reqs = evs.filter((e): e is Extract<AgentEvent, { type: 'request' }> => e.type === 'request');
     expect(reqs).toHaveLength(2);
     expect(reqs[0].newTokens).toBe(reqs[0].promptTokens); // nothing seen yet
@@ -61,14 +74,19 @@ describe('agent loop', () => {
   it('does not re-send a file that is already in context, but does after it changes', async () => {
     const s = await session('code');
     writeFileSync(join(s.cwd, 'a.txt'), 'hello');
-    const ends = (evs: AgentEvent[]) => evs.flatMap((e) => (e.type === 'tool_end' && e.name === 'read_file' ? [e.result.output] : []));
+    const ends = (evs: AgentEvent[]) =>
+      evs.flatMap((e) => (e.type === 'tool_end' && e.name === 'read_file' ? [e.result.output] : []));
     fake.script = [call('read_file', { path: 'a.txt' }), call('read_file', { path: 'a.txt' }), { content: 'ok' }];
-    let out = ends(await collect(s.run('read a.txt twice', { signal: new AbortController().signal, approve: async () => 'yes' })));
+    let out = ends(
+      await collect(s.run('read a.txt twice', { signal: new AbortController().signal, approve: async () => 'yes' })),
+    );
     expect(out[0]).toContain('hello');
     expect(out[1]).toContain('already above');
     writeFileSync(join(s.cwd, 'a.txt'), 'changed');
     fake.script = [call('read_file', { path: 'a.txt' }), { content: 'ok' }];
-    out = ends(await collect(s.run('read it again', { signal: new AbortController().signal, approve: async () => 'yes' })));
+    out = ends(
+      await collect(s.run('read it again', { signal: new AbortController().signal, approve: async () => 'yes' })),
+    );
     expect(out[0]).toContain('changed');
   });
 
@@ -90,7 +108,12 @@ describe('agent loop', () => {
   it('runs the command as the user edited it, and tells the model', async () => {
     const s = await session('code', { sandbox: false });
     fake.script = [call('run_command', { command: 'node -e "console.log(1+1)"' }), { content: 'ok' }];
-    const evs = await collect(s.run('run it', { signal: new AbortController().signal, approve: async () => ({ edit: { command: 'echo edited' } }) }));
+    const evs = await collect(
+      s.run('run it', {
+        signal: new AbortController().signal,
+        approve: async () => ({ edit: { command: 'echo edited' } }),
+      }),
+    );
     const end = evs.find((e): e is Extract<AgentEvent, { type: 'tool_end' }> => e.type === 'tool_end');
     expect(end?.label).toBe('echo edited');
     expect(end?.result.output).toContain('edited');
@@ -104,21 +127,30 @@ describe('agent loop', () => {
     s.auto = true;
     let reason = '';
     fake.script = [call('run_command', { command: 'rm -rf build' }), { content: 'ok' }];
-    await collect(s.run('clean', { signal: new AbortController().signal, approve: async (r) => ((reason = r.reason ?? ''), 'no') }));
+    await collect(
+      s.run('clean', { signal: new AbortController().signal, approve: async (r) => ((reason = r.reason ?? ''), 'no') }),
+    );
     expect(reason).toMatch(/delete/);
   });
 
   it('recovers tool calls written as text', async () => {
     const s = await session('code');
     writeFileSync(join(s.cwd, 'b.txt'), 'bee');
-    fake.script = [{ content: '<tool_call>{"name": "read_file", "arguments": {"path": "b.txt"}}</tool_call>' }, { content: 'bee!' }];
+    fake.script = [
+      { content: '<tool_call>{"name": "read_file", "arguments": {"path": "b.txt"}}</tool_call>' },
+      { content: 'bee!' },
+    ];
     const evs = await collect(s.run('read b', { signal: new AbortController().signal, approve: async () => 'yes' }));
     expect(evs.some((e) => e.type === 'tool_end' && e.name === 'read_file')).toBe(true);
   });
 
   it('escalates to the heavy model after repeated failures, then hands back', async () => {
     const s = await session('code', { escalateAfter: 2 });
-    fake.script = [call('read_file', { path: 'nope1' }), call('read_file', { path: 'nope2' }), { content: 'fixed by the big one' }];
+    fake.script = [
+      call('read_file', { path: 'nope1' }),
+      call('read_file', { path: 'nope2' }),
+      { content: 'fixed by the big one' },
+    ];
     const evs = await collect(s.run('do it', { signal: new AbortController().signal, approve: async () => 'yes' }));
     const esc = evs.find((e) => e.type === 'escalated');
     expect(esc).toMatchObject({ from: 'small', to: 'big' });
@@ -137,7 +169,12 @@ describe('agent loop', () => {
   it('stops repeated identical calls', async () => {
     const s = await session('code', { escalateAfter: 0 });
     writeFileSync(join(s.cwd, 'c.txt'), 'c');
-    fake.script = [call('read_file', { path: 'c.txt' }), call('read_file', { path: 'c.txt' }), call('read_file', { path: 'c.txt' }), { content: 'ok' }];
+    fake.script = [
+      call('read_file', { path: 'c.txt' }),
+      call('read_file', { path: 'c.txt' }),
+      call('read_file', { path: 'c.txt' }),
+      { content: 'ok' },
+    ];
     const evs = await collect(s.run('read', { signal: new AbortController().signal, approve: async () => 'yes' }));
     expect(evs.some((e) => e.type === 'notice' && /repeated/.test(e.text))).toBe(true);
   });
@@ -156,7 +193,11 @@ describe('agent loop', () => {
   it('checkpoints and rewinds the project', async () => {
     const s = await session('code', { checkpoints: true });
     writeFileSync(join(s.cwd, 'keep.txt'), 'v1');
-    fake.script = [call('write_file', { path: 'keep.txt', content: 'v2' }), call('write_file', { path: 'new.txt', content: 'n' }), { content: 'ok' }];
+    fake.script = [
+      call('write_file', { path: 'keep.txt', content: 'v2' }),
+      call('write_file', { path: 'new.txt', content: 'n' }),
+      { content: 'ok' },
+    ];
     s.auto = true;
     await collect(s.run('change things', { signal: new AbortController().signal, approve: async () => 'yes' }));
     expect(readFileSync(join(s.cwd, 'keep.txt'), 'utf8')).toBe('v2');
@@ -182,8 +223,12 @@ describe('plan mode', () => {
       call('write_file', { path: 'a.txt', content: 'a' }),
       { content: 'done' },
     ];
-    const evs = await collect(s.run('add a file', { signal: sig(), approve: async (r) => ((asked = r.tool.name), 'always') }));
-    expect(evs.find((e) => e.type === 'tool_end' && e.name === 'write_file')).toMatchObject({ result: { summary: 'plan mode: read-only' } });
+    const evs = await collect(
+      s.run('add a file', { signal: sig(), approve: async (r) => ((asked = r.tool.name), 'always') }),
+    );
+    expect(evs.find((e) => e.type === 'tool_end' && e.name === 'write_file')).toMatchObject({
+      result: { summary: 'plan mode: read-only' },
+    });
     expect(asked).toBe('exit_plan'); // the later write didn't ask: auto mode
     expect(s.planMode).toBe(false);
     expect(s.auto).toBe(true);
@@ -213,7 +258,11 @@ describe('plan mode with a text plan', () => {
     const s = await session('code');
     s.planMode = true;
     let asked = '';
-    fake.script = [{ content: 'Plan:\n1. Edit math.js\n2. Run the tests' }, call('plan', { done: 1 }), { content: 'done' }];
+    fake.script = [
+      { content: 'Plan:\n1. Edit math.js\n2. Run the tests' },
+      call('plan', { done: 1 }),
+      { content: 'done' },
+    ];
     await collect(s.run('fix it', { signal: sig(), approve: async (r) => ((asked = r.tool.name), 'yes') }));
     expect(asked).toBe('exit_plan');
     expect(s.planMode).toBe(false);
@@ -243,11 +292,19 @@ describe('plan tool', () => {
 
 describe('permissions', () => {
   it('deny rules block, allow rules skip the prompt', async () => {
-    const s = await session('code', { permissions: { allow: ['write_file(ok/**)'], deny: ['run_command(git push*)'], ask: [] } });
+    const s = await session('code', {
+      permissions: { allow: ['write_file(ok/**)'], deny: ['run_command(git push*)'], ask: [] },
+    });
     let asked = 0;
-    fake.script = [call('run_command', { command: 'git push origin main' }), call('write_file', { path: 'ok/a.txt', content: 'a' }), { content: 'ok' }];
+    fake.script = [
+      call('run_command', { command: 'git push origin main' }),
+      call('write_file', { path: 'ok/a.txt', content: 'a' }),
+      { content: 'ok' },
+    ];
     const evs = await collect(s.run('go', { signal: sig(), approve: async () => (asked++, 'yes') }));
-    expect(evs.find((e) => e.type === 'tool_end' && e.name === 'run_command')).toMatchObject({ result: { summary: 'blocked by permissions' } });
+    expect(evs.find((e) => e.type === 'tool_end' && e.name === 'run_command')).toMatchObject({
+      result: { summary: 'blocked by permissions' },
+    });
     expect(asked).toBe(0);
     expect(readFileSync(join(s.cwd, 'ok/a.txt'), 'utf8')).toBe('a');
   });
@@ -269,9 +326,16 @@ describe('permissions', () => {
 
 describe('checks and hooks', () => {
   it('verify sends a failing turn back to the model', async () => {
-    const s = await session('code', { checks: { verify: 'test -f ok.txt', afterEdit: '', maxRounds: 2, auto: 'off', lspDiagnostics: false } });
+    const s = await session('code', {
+      checks: { verify: 'test -f ok.txt', afterEdit: '', maxRounds: 2, auto: 'off', lspDiagnostics: false },
+    });
     s.auto = true;
-    fake.script = [call('write_file', { path: 'x.txt', content: 'x' }), { content: 'done' }, call('write_file', { path: 'ok.txt', content: 'k' }), { content: 'really done' }];
+    fake.script = [
+      call('write_file', { path: 'x.txt', content: 'x' }),
+      { content: 'done' },
+      call('write_file', { path: 'ok.txt', content: 'k' }),
+      { content: 'really done' },
+    ];
     const evs = await collect(s.run('go', { signal: sig(), approve: yes }));
     const checks = evs.filter((e) => e.type === 'tool_end' && e.name === 'check');
     expect(checks.map((c) => (c as { result: { isError?: boolean } }).result.isError)).toEqual([true, false]);
@@ -280,7 +344,15 @@ describe('checks and hooks', () => {
   });
 
   it('afterEdit failures are appended to the edit result', async () => {
-    const s = await session('code', { checks: { verify: '', afterEdit: 'echo type error >&2; exit 1', maxRounds: 2, auto: 'off', lspDiagnostics: false } });
+    const s = await session('code', {
+      checks: {
+        verify: '',
+        afterEdit: 'echo type error >&2; exit 1',
+        maxRounds: 2,
+        auto: 'off',
+        lspDiagnostics: false,
+      },
+    });
     s.auto = true;
     fake.script = [call('write_file', { path: 'x.txt', content: 'x' }), { content: 'ok' }];
     await collect(s.run('go', { signal: sig(), approve: yes }));
@@ -297,9 +369,15 @@ describe('checks and hooks', () => {
       ],
     });
     s.auto = true;
-    fake.script = [call('run_command', { command: 'ls' }), call('write_file', { path: 'h.txt', content: 'h' }), { content: 'ok' }];
+    fake.script = [
+      call('run_command', { command: 'ls' }),
+      call('write_file', { path: 'h.txt', content: 'h' }),
+      { content: 'ok' },
+    ];
     const evs = await collect(s.run('go', { signal: sig(), approve: yes }));
-    expect(evs.find((e) => e.type === 'tool_end' && e.name === 'run_command')).toMatchObject({ result: { summary: 'blocked by hook' } });
+    expect(evs.find((e) => e.type === 'tool_end' && e.name === 'run_command')).toMatchObject({
+      result: { summary: 'blocked by hook' },
+    });
     expect(fake.requests[1].messages.at(-1)!.content).toMatch(/no commands today/);
     expect(readFileSync(log, 'utf8')).toMatch(/write_file .*h\.txt/);
   });
@@ -307,7 +385,9 @@ describe('checks and hooks', () => {
   it('a Stop hook can send the model back once', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'quail-stop-'));
     const flag = join(dir, 'flag');
-    const s = await session('code', { hooks: [{ event: 'Stop', command: `test -f ${flag} || { touch ${flag}; echo "write a summary" >&2; exit 2; }` }] });
+    const s = await session('code', {
+      hooks: [{ event: 'Stop', command: `test -f ${flag} || { touch ${flag}; echo "write a summary" >&2; exit 2; }` }],
+    });
     fake.script = [{ content: 'done' }, { content: 'summary: done' }];
     await collect(s.run('go', { signal: sig(), approve: yes }));
     expect(fake.requests.length).toBe(2);
@@ -319,7 +399,10 @@ describe('subagents', () => {
   it('starts from the parent’s cached prefix, restricts tools by refusal, and returns a structured report', async () => {
     const s = await session('code');
     writeFileSync(join(s.cwd, 'secret.txt'), 'the answer is 42');
-    fake.responder = (r) => (r.messages.at(-1)!.content.startsWith('[report]') ? { content: '{"conclusion":"The answer is 42","evidence":["secret.txt:1 says so"],"files":["secret.txt"]}' } : undefined);
+    fake.responder = (r) =>
+      r.messages.at(-1)!.content.startsWith('[report]')
+        ? { content: '{"conclusion":"The answer is 42","evidence":["secret.txt:1 says so"],"files":["secret.txt"]}' }
+        : undefined;
     fake.script = [
       call('task', { task: 'find the answer', agent: 'explore' }),
       call('write_file', { path: 'x.txt', content: 'no' }),
@@ -333,12 +416,16 @@ describe('subagents', () => {
     expect(child.messages[0]).toEqual(fake.requests[0].messages[0]);
     expect(child.tools).toEqual(fake.requests[0].tools);
     expect(child.messages.length).toBe(2); // system + brief/task only: no parent history
-    expect(child.messages[1].content).toMatch(/^\[subagent: explore\][\s\S]*code exploration agent[\s\S]*Tools you may use here: read_file[\s\S]*Task: find the answer$/);
+    expect(child.messages[1].content).toMatch(
+      /^\[subagent: explore\][\s\S]*code exploration agent[\s\S]*Tools you may use here: read_file[\s\S]*Task: find the answer$/,
+    );
     // A write tool exists in the shared list but is refused for this agent.
     expect(fake.requests[2].messages.at(-1)!.content).toMatch(/write_file isn't available to this agent/);
     expect(() => readFileSync(join(s.cwd, 'x.txt'))).toThrow();
     const end = evs.find((e) => e.type === 'tool_end' && e.name === 'task') as { result: { output: string } };
-    expect(end.result.output).toBe('[explore agent report]\nConclusion: The answer is 42\nEvidence:\n- secret.txt:1 says so\nFiles: secret.txt');
+    expect(end.result.output).toBe(
+      '[explore agent report]\nConclusion: The answer is 42\nEvidence:\n- secret.txt:1 says so\nFiles: secret.txt',
+    );
     expect(evs.some((e) => e.type === 'tool_progress')).toBe(true);
     // The parent never saw the child's calls.
     expect(s.messages.some((m) => m.tool_name === 'read_file')).toBe(false);
@@ -347,7 +434,11 @@ describe('subagents', () => {
   it('falls back to the last answer when the report is not JSON', async () => {
     const s = await session('code');
     fake.responder = (r) => (r.messages.at(-1)!.content.startsWith('[report]') ? { content: 'sorry' } : undefined);
-    fake.script = [call('task', { task: 'look', agent: 'explore' }), { content: 'Found it in a.ts:3.' }, { content: 'ok' }];
+    fake.script = [
+      call('task', { task: 'look', agent: 'explore' }),
+      { content: 'Found it in a.ts:3.' },
+      { content: 'ok' },
+    ];
     const evs = await collect(s.run('go', { signal: sig(), approve: yes }));
     const end = evs.find((e) => e.type === 'tool_end' && e.name === 'task') as { result: { output: string } };
     expect(end.result.output).toBe('[explore agent report]\nFound it in a.ts:3.');
@@ -358,14 +449,19 @@ describe('background jobs', () => {
   it('starts a job and reads its output later', async () => {
     const s = await session('code');
     s.auto = true;
-    fake.script = [call('run_command', { command: 'echo starting; sleep 0.3; echo finished', background: true }), { content: 'started' }];
+    fake.script = [
+      call('run_command', { command: 'echo starting; sleep 0.3; echo finished', background: true }),
+      { content: 'started' },
+    ];
     const evs = await collect(s.run('start it', { signal: sig(), approve: yes }));
     const start = evs.find((e) => e.type === 'tool_end' && e.name === 'run_command') as { result: { output: string } };
     const id = Number(start.result.output.match(/job #(\d+)/)![1]);
     await new Promise((r) => setTimeout(r, 600));
     fake.script = [call('jobs', { action: 'output', id }), { content: 'ok' }];
     await collect(s.run('check it', { signal: sig(), approve: yes }));
-    expect(fake.requests.at(-1)!.messages.find((m) => m.role === 'tool' && m.content.includes('finished'))).toBeTruthy();
+    expect(
+      fake.requests.at(-1)!.messages.find((m) => m.role === 'tool' && m.content.includes('finished')),
+    ).toBeTruthy();
   });
 });
 
@@ -401,7 +497,10 @@ function tsProject(dir: string) {
   mkdirSync(join(dir, 'node_modules/.bin'), { recursive: true });
   symlinkSync(join(process.cwd(), 'node_modules/typescript'), join(dir, 'node_modules/typescript'));
   symlinkSync(join(process.cwd(), 'node_modules/.bin/tsc'), join(dir, 'node_modules/.bin/tsc'));
-  writeFileSync(join(dir, 'tsconfig.json'), '{"compilerOptions":{"strict":true,"noEmit":true,"target":"es2022","module":"esnext"},"include":["*.ts"]}');
+  writeFileSync(
+    join(dir, 'tsconfig.json'),
+    '{"compilerOptions":{"strict":true,"noEmit":true,"target":"es2022","module":"esnext"},"include":["*.ts"]}',
+  );
 }
 
 describe('small-model quality features', () => {
@@ -429,9 +528,14 @@ describe('small-model quality features', () => {
     ];
     const evs = await collect(s.run('change add', { signal: sig(), approve: yes }));
     // 1. the edit result carries the language server's error
-    expect(fake.requests[1].messages.at(-1)!.content).toMatch(/compiler errors in math\.ts[\s\S]*math\.ts:2:\d+: error[\s\S]*not assignable to type 'number'/);
+    expect(fake.requests[1].messages.at(-1)!.content).toMatch(
+      /compiler errors in math\.ts[\s\S]*math\.ts:2:\d+: error[\s\S]*not assignable to type 'number'/,
+    );
     // 2. the detected build (tsc) failed the first "done" and passed after the fix
-    const checks = evs.filter((e) => e.type === 'tool_end' && e.name === 'check') as { label: string; result: { isError?: boolean } }[];
+    const checks = evs.filter((e) => e.type === 'tool_end' && e.name === 'check') as {
+      label: string;
+      result: { isError?: boolean };
+    }[];
     expect(checks[0].label).toMatch(/tsc --noEmit/);
     expect(checks.map((c) => !!c.result.isError)).toEqual([true, false]);
     expect(s.messages.at(-1)!.content).toBe('fixed');
@@ -457,7 +561,9 @@ describe('small-model quality features', () => {
     fake.script = [{ content: 'ok' }];
     await collect(s2.run('save the part with IModelDoc2.SaveAs3', { signal: sig(), approve: yes }));
     const user = fake.requests[0].messages.at(-1)!.content;
-    expect(user).toMatch(/<api_reference>[\s\S]*IModelDoc2\.SaveAs3\(string NewName, int SaveAsVersion, int Options\)[\s\S]*Returns: 0 on success/);
+    expect(user).toMatch(
+      /<api_reference>[\s\S]*IModelDoc2\.SaveAs3\(string NewName, int SaveAsVersion, int Options\)[\s\S]*Returns: 0 on success/,
+    );
     expect(fake.requests[0].tools!.map((t) => t.function.name)).toContain('api_docs');
   });
 
@@ -465,7 +571,13 @@ describe('small-model quality features', () => {
     const s = await session('code', { checks: { ...DEFAULTS.checks, auto: 'off', lspDiagnostics: false } });
     s.auto = true;
     writeFileSync(join(s.cwd, 'greet.py'), 'def greet():\n    return "hi"\n');
-    fake.script = [{ content: 'greet.py\n```python\n<<<<<<< SEARCH\n    return "hi"\n=======\n    return "hello"\n>>>>>>> REPLACE\n```' }, { content: 'done' }];
+    fake.script = [
+      {
+        content:
+          'greet.py\n```python\n<<<<<<< SEARCH\n    return "hi"\n=======\n    return "hello"\n>>>>>>> REPLACE\n```',
+      },
+      { content: 'done' },
+    ];
     await collect(s.run('say hello', { signal: sig(), approve: yes }));
     expect(readFileSync(join(s.cwd, 'greet.py'), 'utf8')).toBe('def greet():\n    return "hello"\n');
   });

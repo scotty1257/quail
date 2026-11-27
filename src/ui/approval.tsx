@@ -46,8 +46,12 @@ export function Approval({
     : [
         { label: 'Yes', answer: 'yes' },
         ...(canEdit ? [{ label: 'Edit the command first', answer: 'edit' as const }] : []),
-        ...(req.reason ? [] : [{ label: `Yes, and don't ask again for ${verb.toLowerCase()} this session`, answer: 'always' as const }]),
-        ...(req.rule && !req.reason ? [{ label: `Yes, and always allow ${req.rule} in this project`, answer: 'project' as const }] : []),
+        ...(req.reason
+          ? []
+          : [{ label: `Yes, and don't ask again for ${verb.toLowerCase()} this session`, answer: 'always' as const }]),
+        ...(req.rule && !req.reason
+          ? [{ label: `Yes, and always allow ${req.rule} in this project`, answer: 'project' as const }]
+          : []),
         { label: 'No, tell quail what to do instead', answer: 'feedback' },
       ];
 
@@ -60,8 +64,14 @@ export function Approval({
 
   // The preview as screen rows (wrapped to the box), and the window of it that is shown.
   const isCmd = req.tool.name === 'run_command';
-  const previewText = isPlan ? renderMarkdown(String(req.preview ?? req.args.plan ?? ''), Math.max(30, width - 6)) : !isCmd && req.preview ? detab(String(req.preview)) : '';
-  const rows = previewText ? wrapAnsi(previewText, Math.max(20, width - 6), { hard: true, trim: false }).split('\n') : [];
+  const previewText = isPlan
+    ? renderMarkdown(String(req.preview ?? req.args.plan ?? ''), Math.max(30, width - 6))
+    : !isCmd && req.preview
+      ? detab(String(req.preview))
+      : '';
+  const rows = previewText
+    ? wrapAnsi(previewText, Math.max(20, width - 6), { hard: true, trim: false }).split('\n')
+    : [];
   const fit = Math.max(4, maxPreviewLines);
   const scrolls = rows.length > fit;
   const shownRows = scrolls ? rows.slice(offset, offset + fit - 1) : rows;
@@ -97,7 +107,18 @@ export function Approval({
   const isCommand = req.tool.name === 'run_command';
 
   return (
-    <Box flexDirection="column" backgroundColor={theme.panel} paddingX={1} paddingY={1} marginBottom={1} borderStyle="bold" borderTop={false} borderRight={false} borderBottom={false} borderLeftColor={color}>
+    <Box
+      flexDirection="column"
+      backgroundColor={theme.panel}
+      paddingX={1}
+      paddingY={1}
+      marginBottom={1}
+      borderStyle="bold"
+      borderTop={false}
+      borderRight={false}
+      borderBottom={false}
+      borderLeftColor={color}
+    >
       <Text>
         {req.agent ? <Text color={theme.think}>[{req.agent} agent] </Text> : null}
         <Text bold color={isPlan ? theme.accent : color}>
@@ -135,13 +156,21 @@ export function Approval({
             active
             initialValue={String(req.args.command)}
             prompt="$"
-            onSubmit={(t) => (t.trim() === String(req.args.command).trim() ? onAnswer('yes') : onAnswer({ edit: { command: t.trim() } }))}
+            onSubmit={(t) =>
+              t.trim() === String(req.args.command).trim() ? onAnswer('yes') : onAnswer({ edit: { command: t.trim() } })
+            }
           />
         </Box>
       ) : feedback ? (
         <Box flexDirection="column">
-          <Text color={theme.muted}>{isPlan ? 'What should change in the plan?' : 'What should quail do instead?'} (esc to go back)</Text>
-          <TextInput active onSubmit={(t) => onAnswer({ feedback: t })} placeholder={isPlan ? 'e.g. keep the old API working too' : 'e.g. use pnpm instead'} />
+          <Text color={theme.muted}>
+            {isPlan ? 'What should change in the plan?' : 'What should quail do instead?'} (esc to go back)
+          </Text>
+          <TextInput
+            active
+            onSubmit={(t) => onAnswer({ feedback: t })}
+            placeholder={isPlan ? 'e.g. keep the old API working too' : 'e.g. use pnpm instead'}
+          />
         </Box>
       ) : (
         <Box flexDirection="column">
@@ -154,7 +183,9 @@ export function Approval({
               </Text>
             </Text>
           ))}
-          {autoAvailable && !req.reason && !isPlan ? <Text color={theme.faint}>shift+tab to turn on auto mode</Text> : null}
+          {autoAvailable && !req.reason && !isPlan ? (
+            <Text color={theme.faint}>shift+tab to turn on auto mode</Text>
+          ) : null}
         </Box>
       )}
     </Box>

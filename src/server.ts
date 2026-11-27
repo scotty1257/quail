@@ -1,7 +1,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import type { Config, Mode } from './config';
 import type { Session } from './agent/session';
+import type { Config, Mode } from './config';
 import { createSession } from './modes';
 
 /**
@@ -47,14 +47,20 @@ export function startServer(config: Config, port = 4317, host = '127.0.0.1'): Pr
       if (req.method === 'POST' && parts.length === 1 && parts[0] === 'sessions') {
         const b = await readBody(req);
         const mode = (['ask', 'chat', 'code'].includes(String(b.mode)) ? b.mode : 'code') as Mode;
-        const s = createSession({ config, mode, cwd: typeof b.cwd === 'string' ? b.cwd : process.cwd(), model: typeof b.model === 'string' ? b.model : undefined });
+        const s = createSession({
+          config,
+          mode,
+          cwd: typeof b.cwd === 'string' ? b.cwd : process.cwd(),
+          model: typeof b.model === 'string' ? b.model : undefined,
+        });
         s.auto = b.auto === true;
         sessions.set(s.id, s);
         return json(res, 201, { id: s.id, mode: s.mode, model: s.model });
       }
       const s = parts[0] === 'sessions' && parts[1] ? sessions.get(parts[1]) : undefined;
       if (parts[0] === 'sessions' && parts[1] && !s) return json(res, 404, { error: 'no such session' });
-      if (s && req.method === 'GET' && parts.length === 2) return json(res, 200, { id: s.id, mode: s.mode, model: s.model, messages: s.messages });
+      if (s && req.method === 'GET' && parts.length === 2)
+        return json(res, 200, { id: s.id, mode: s.mode, model: s.model, messages: s.messages });
       if (s && req.method === 'DELETE' && parts.length === 2) {
         running.get(s.id)?.abort();
         sessions.delete(s.id);
@@ -67,10 +73,18 @@ export function startServer(config: Config, port = 4317, host = '127.0.0.1'): Pr
         const ac = new AbortController();
         running.set(s.id, ac);
         res.on('close', () => ac.abort()); // client went away: stop the turn
-        res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
+        res.writeHead(200, {
+          'Content-Type': 'text/event-stream',
+          'Cache-Control': 'no-cache',
+          Connection: 'keep-alive',
+        });
         const send = (ev: unknown) => res.write(`data: ${JSON.stringify(ev)}\n\n`);
         try {
-          for await (const ev of s.run(b.input, { signal: ac.signal, approve: async (r) => (s.auto && !r.reason ? 'yes' : 'no') })) send(ev);
+          for await (const ev of s.run(b.input, {
+            signal: ac.signal,
+            approve: async (r) => (s.auto && !r.reason ? 'yes' : 'no'),
+          }))
+            send(ev);
           send({ type: 'end' });
         } catch (e) {
           send({ type: 'error', text: (e as Error)?.message ?? String(e) });

@@ -1,9 +1,9 @@
 import { mkdtempSync } from 'node:fs';
+import type { Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { Server } from 'node:http';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { DEFAULTS, type Config } from '../src/config';
+import { type Config, DEFAULTS } from '../src/config';
 import { FakeOllama } from './fake-ollama';
 
 const fake = new FakeOllama();
@@ -15,7 +15,13 @@ beforeAll(async () => {
   process.env.QUAIL_DB = join(process.env.QUAIL_DATA_DIR, 't.db');
   await fake.start();
   const { startServer, serverAddress } = await import('../src/server');
-  const config: Config = { ...structuredClone(DEFAULTS), host: fake.host, grounding: 'off', checkpoints: false, models: { ...DEFAULTS.models, code: 'small', chat: 'small', fast: 'small' } };
+  const config: Config = {
+    ...structuredClone(DEFAULTS),
+    host: fake.host,
+    grounding: 'off',
+    checkpoints: false,
+    models: { ...DEFAULTS.models, code: 'small', chat: 'small', fast: 'small' },
+  };
   server = await startServer(config, 0);
   base = serverAddress(server);
 });
@@ -27,10 +33,16 @@ afterAll(() => {
 describe('quail serve', () => {
   it('creates a session and streams a turn as server-sent events', async () => {
     const cwd = mkdtempSync(join(tmpdir(), 'quail-srv-proj-'));
-    const created = await fetch(`${base}/sessions`, { method: 'POST', body: JSON.stringify({ mode: 'chat', cwd }) }).then((r) => r.json());
+    const created = await fetch(`${base}/sessions`, {
+      method: 'POST',
+      body: JSON.stringify({ mode: 'chat', cwd }),
+    }).then((r) => r.json());
     expect(created.id).toBeTruthy();
     fake.script = [{ content: 'hello from the agent' }];
-    const res = await fetch(`${base}/sessions/${created.id}/messages`, { method: 'POST', body: JSON.stringify({ input: 'hi' }) });
+    const res = await fetch(`${base}/sessions/${created.id}/messages`, {
+      method: 'POST',
+      body: JSON.stringify({ input: 'hi' }),
+    });
     expect(res.headers.get('content-type')).toMatch(/text\/event-stream/);
     const events = (await res.text())
       .split('\n\n')

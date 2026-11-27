@@ -42,7 +42,11 @@ function parse(file: string, source: CustomCommand['source']): CustomCommand | u
     }
     text = text.slice(fm[0].length);
   }
-  const name = '/' + basename(file, '.md').toLowerCase().replace(/[^a-z0-9-_]/g, '-');
+  const name =
+    '/' +
+    basename(file, '.md')
+      .toLowerCase()
+      .replace(/[^a-z0-9-_]/g, '-');
   const body = text.trim();
   if (!body) return;
   return {
@@ -72,7 +76,11 @@ export function loadCommands(cwd: string): CustomCommand[] {
 }
 
 export async function expandCommand(c: CustomCommand, args: string, cwd: string): Promise<string> {
-  let body = c.body.includes('$ARGUMENTS') ? c.body.replaceAll('$ARGUMENTS', args) : args ? `${c.body}\n\n${args}` : c.body;
+  let body = c.body.includes('$ARGUMENTS')
+    ? c.body.replaceAll('$ARGUMENTS', args)
+    : args
+      ? `${c.body}\n\n${args}`
+      : c.body;
   const { execFile } = await import('node:child_process');
   const { promisify } = await import('node:util');
   const run = promisify(execFile);
@@ -80,7 +88,11 @@ export async function expandCommand(c: CustomCommand, args: string, cwd: string)
   for (const m of matches) {
     let out: string;
     try {
-      const r = await run(process.env.SHELL || '/bin/bash', ['-c', m[1]], { cwd, timeout: 30000, maxBuffer: 5_000_000 });
+      const r = await run(process.env.SHELL || '/bin/bash', ['-c', m[1]], {
+        cwd,
+        timeout: 30000,
+        maxBuffer: 5_000_000,
+      });
       out = (r.stdout + r.stderr).trim();
     } catch (e) {
       out = `(command failed: ${(e as Error).message.split('\n')[0]})`;

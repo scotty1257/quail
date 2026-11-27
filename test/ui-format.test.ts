@@ -48,8 +48,13 @@ import { expandPastes } from '../src/ui/input';
 
 describe('paste chips', () => {
   it('expands chips back to the pasted text', () => {
-    const pastes = new Map([[1, 'line a\nline b'], [2, 'x']]);
-    expect(expandPastes('look: [pasted #1 · 2 lines] and [pasted #2 · 1 line] [pasted #9 · 3 lines]', pastes)).toBe('look: line a\nline b and x [pasted #9 · 3 lines]');
+    const pastes = new Map([
+      [1, 'line a\nline b'],
+      [2, 'x'],
+    ]);
+    expect(expandPastes('look: [pasted #1 · 2 lines] and [pasted #2 · 1 line] [pasted #9 · 3 lines]', pastes)).toBe(
+      'look: line a\nline b and x [pasted #9 · 3 lines]',
+    );
   });
 });
 
@@ -92,7 +97,8 @@ describe('filterItems', () => {
 
 describe('code blocks in the transcript', () => {
   const strip = (s: string) => s.replace(/\x1b\[[0-9;]*m/g, '');
-  const code = (n: number) => '```js\n' + Array.from({ length: n }, (_, i) => `const a${i} = ${i};`).join('\n') + '\n```';
+  const code = (n: number) =>
+    '```js\n' + Array.from({ length: n }, (_, i) => `const a${i} = ${i};`).join('\n') + '\n```';
 
   it('expands tabs: Ink measures a tab as zero columns, the terminal does not', () => {
     expect(detab('\tx\t')).toBe('    x    ');
@@ -109,7 +115,12 @@ describe('code blocks in the transcript', () => {
   });
 
   it('shows the tail of a code block that is still being written', () => {
-    const live = strip(renderMarkdown('```js\n' + Array.from({ length: 40 }, (_, i) => `const a${i} = ${i};`).join('\n'), 60, { collapse: true, tail: true }));
+    const live = strip(
+      renderMarkdown('```js\n' + Array.from({ length: 40 }, (_, i) => `const a${i} = ${i};`).join('\n'), 60, {
+        collapse: true,
+        tail: true,
+      }),
+    );
     expect(live).toContain('const a39');
     expect(live).not.toContain('const a0 ');
     expect(live).toContain('lines above');
@@ -121,11 +132,11 @@ describe('code blocks in the transcript', () => {
   });
 });
 
-import chalk from 'chalk';
 import { stripVTControlCharacters } from 'node:util';
+import chalk from 'chalk';
 import stringWidth from 'string-width';
-import { colorAt, flow, gradient, mix } from '../src/ui/gradient';
 import { meter } from '../src/ui/components';
+import { colorAt, flow, gradient, mix } from '../src/ui/gradient';
 import { bannerRows } from '../src/ui/quail';
 
 describe('gradients', () => {
@@ -161,7 +172,13 @@ describe('context meter', () => {
 });
 
 describe('header card', () => {
-  const info = { version: '0.3.0', mode: 'code', model: 'ornith-1.5:9b', cwd: '~/repos/quail', tip: 'shift+tab modes · @ files · ! shell · /help' };
+  const info = {
+    version: '0.3.0',
+    mode: 'code',
+    model: 'ornith-1.5:9b',
+    cwd: '~/repos/quail',
+    tip: 'shift+tab modes · @ files · ! shell · /help',
+  };
   const level = chalk.level;
   const rows = (width: number) => {
     chalk.level = 3;
@@ -189,7 +206,12 @@ describe('header card', () => {
   it('trims long paths from the start and long models at the end', () => {
     chalk.level = 3;
     try {
-      const r = bannerRows({ ...info, width: 60, cwd: '~/' + 'deep/'.repeat(20) + 'project', model: 'a-very-long-model-name:with-a-tag-that-goes-on-and-on' }).map((x) => stripVTControlCharacters(x));
+      const r = bannerRows({
+        ...info,
+        width: 60,
+        cwd: '~/' + 'deep/'.repeat(20) + 'project',
+        model: 'a-very-long-model-name:with-a-tag-that-goes-on-and-on',
+      }).map((x) => stripVTControlCharacters(x));
       expect(r[7]).toMatch(/…[a-z/]*\/project\s*$/);
       expect(r[6]).toMatch(/…/);
       for (const row of r) expect(stringWidth(row)).toBe(60);

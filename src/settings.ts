@@ -1,9 +1,9 @@
-import { spawn, execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { parse } from 'smol-toml';
-import { DATA_DIR, type Checks, type Config, type Hook, type HookEvent } from './config';
+import { type Checks, type Config, DATA_DIR, type Hook, type HookEvent } from './config';
 import { resolvePath } from './tools/fs';
 import { canSandbox, sandboxProfile } from './tools/shell';
 
@@ -50,7 +50,12 @@ function writeJson(p: string, v: unknown) {
 /** A stable key for the project: the main repository root, so worktrees share saved rules. */
 export function projectKey(cwd: string): string {
   try {
-    const common = execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 2000 }).trim();
+    const common = execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], {
+      cwd,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+      timeout: 2000,
+    }).trim();
     if (common) return common.endsWith('/.git') ? dirname(common) : common;
   } catch {}
   return cwd;
@@ -113,7 +118,8 @@ export function loadSettings(config: Config, cwd: string, extra: Partial<Rules> 
 
   const projChecks = (proj.checks ?? {}) as Partial<Checks>;
   const projHooks = (Array.isArray(proj.hooks) ? proj.hooks : []) as Hook[];
-  const wantsTrust = strs(perms.allow).length > 0 || projHooks.length > 0 || !!projChecks.afterEdit || !!projChecks.verify;
+  const wantsTrust =
+    strs(perms.allow).length > 0 || projHooks.length > 0 || !!projChecks.afterEdit || !!projChecks.verify;
   if (!wantsTrust) return out;
   if (!readJson<string[]>(TRUST_PATH(), []).includes(hash(text))) {
     out.untrusted = '.quail/settings.toml has hooks, checks or allow rules that only run once you trust it (/trust)';
@@ -237,11 +243,22 @@ export interface ShellResult {
 
 export function runShell(
   command: string,
-  o: { cwd: string; input?: string; env?: Record<string, string>; timeoutSec?: number; signal?: AbortSignal; sandbox?: boolean; onOutput?: (chunk: string) => void },
+  o: {
+    cwd: string;
+    input?: string;
+    env?: Record<string, string>;
+    timeoutSec?: number;
+    signal?: AbortSignal;
+    sandbox?: boolean;
+    onOutput?: (chunk: string) => void;
+  },
 ): Promise<ShellResult> {
   return new Promise((resolve) => {
     const shell = process.env.SHELL || '/bin/bash';
-    const [bin, args] = o.sandbox && canSandbox ? ['/usr/bin/sandbox-exec', ['-p', sandboxProfile(o.cwd), shell, '-c', command]] : [shell, ['-c', command]];
+    const [bin, args] =
+      o.sandbox && canSandbox
+        ? ['/usr/bin/sandbox-exec', ['-p', sandboxProfile(o.cwd), shell, '-c', command]]
+        : [shell, ['-c', command]];
     const child = spawn(bin, args, {
       cwd: o.cwd,
       detached: true,
@@ -292,7 +309,16 @@ export interface HookOutcome {
 export async function runHooks(
   hooks: Hook[],
   event: HookEvent,
-  payload: { cwd: string; sessionId: string; tool?: string; args?: Record<string, unknown>; result?: string; isError?: boolean; prompt?: string; signal?: AbortSignal },
+  payload: {
+    cwd: string;
+    sessionId: string;
+    tool?: string;
+    args?: Record<string, unknown>;
+    result?: string;
+    isError?: boolean;
+    prompt?: string;
+    signal?: AbortSignal;
+  },
 ): Promise<HookOutcome> {
   const out: HookOutcome = { context: [], warnings: [] };
   const matching = hooks.filter((h) => {
@@ -306,7 +332,11 @@ export async function runHooks(
   });
   for (const h of matching) {
     const args = payload.args ?? {};
-    const env: Record<string, string> = { QUAIL_EVENT: event, QUAIL_PROJECT_DIR: payload.cwd, QUAIL_SESSION_ID: payload.sessionId };
+    const env: Record<string, string> = {
+      QUAIL_EVENT: event,
+      QUAIL_PROJECT_DIR: payload.cwd,
+      QUAIL_SESSION_ID: payload.sessionId,
+    };
     if (payload.tool) env.QUAIL_TOOL = payload.tool;
     if (typeof args.path === 'string') env.QUAIL_FILE = resolvePath(payload.cwd, args.path);
     if (typeof args.command === 'string') env.QUAIL_COMMAND = args.command;
@@ -320,20 +350,39 @@ export async function runHooks(
       is_error: payload.isError,
       prompt: payload.prompt,
     });
-    const r = await runShell(h.command, { cwd: payload.cwd, input, env, timeoutSec: h.timeout ?? 60, signal: payload.signal });
+    const r = await runShell(h.command, {
+      cwd: payload.cwd,
+      input,
+      env,
+      timeoutSec: h.timeout ?? 60,
+      signal: payload.signal,
+    });
     if (r.code === 0) {
       if (r.stdout.trim()) out.context.push(r.stdout.trim().slice(0, 8000));
     } else if (r.code === 2) {
       out.block = (r.stderr.trim() || r.stdout.trim() || `blocked by hook: ${h.command}`).slice(0, 8000);
       break;
-    } else out.warnings.push(`hook \`${h.command}\` ${r.timedOut ? 'timed out' : `exited ${r.code}`}${r.stderr.trim() ? `: ${r.stderr.trim().split('\n')[0]}` : ''}`);
+    } else
+      out.warnings.push(
+        `hook \`${h.command}\` ${r.timedOut ? 'timed out' : `exited ${r.code}`}${r.stderr.trim() ? `: ${r.stderr.trim().split('\n')[0]}` : ''}`,
+      );
   }
   return out;
 }
 
 /** Run a check command; returns undefined when it passes. */
-export async function runCheck(command: string, cwd: string, signal?: AbortSignal, timeoutSec = 300, sandbox = false): Promise<{ ok: boolean; output: string; code: number }> {
+export async function runCheck(
+  command: string,
+  cwd: string,
+  signal?: AbortSignal,
+  timeoutSec = 300,
+  sandbox = false,
+): Promise<{ ok: boolean; output: string; code: number }> {
   const r = await runShell(command, { cwd, signal, timeoutSec, sandbox });
   const output = `${r.stdout}${r.stderr ? `\n${r.stderr}` : ''}`.trim();
-  return { ok: r.code === 0, output: r.timedOut ? `${output}\n[timed out after ${timeoutSec}s]` : output, code: r.code };
+  return {
+    ok: r.code === 0,
+    output: r.timedOut ? `${output}\n[timed out after ${timeoutSec}s]` : output,
+    code: r.code,
+  };
 }

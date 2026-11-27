@@ -24,7 +24,13 @@ export function loadHistory(path = HISTORY_PATH): string[] {
   // Trim the file now and then so it never grows without bound.
   if (out.length > KEEP * 2) {
     try {
-      writeFileSync(path, out.slice(-KEEP).map((v) => JSON.stringify(v)).join('\n') + '\n');
+      writeFileSync(
+        path,
+        out
+          .slice(-KEEP)
+          .map((v) => JSON.stringify(v))
+          .join('\n') + '\n',
+      );
     } catch {}
   }
   return out.slice(-KEEP);

@@ -1,6 +1,17 @@
 import { createHash } from 'node:crypto';
 import { Ollama, type ToolCall } from 'ollama';
-import { abortError, BackendError, isAbort, NO_CAPS, reasoningShare, RELOAD_MS, type Backend, type BackendEvent, type Capabilities, type ChatRequest } from './backend';
+import {
+  abortError,
+  type Backend,
+  BackendError,
+  type BackendEvent,
+  type Capabilities,
+  type ChatRequest,
+  isAbort,
+  NO_CAPS,
+  RELOAD_MS,
+  reasoningShare,
+} from './backend';
 import { calibration, recordColdPrefill } from './calibration';
 
 /** Fields newer Ollama builds add to the final chunk (not in the client's types yet). */
@@ -36,12 +47,19 @@ export function mapOllamaError(e: unknown, host: string): Error {
   const msg = (e as Error)?.message ?? String(e);
   const code = (e as { cause?: { code?: string } })?.cause?.code;
   // Refused, or the server went away mid-response (it was stopped or crashed).
-  if (/ECONNREFUSED|fetch failed|ENOTFOUND|ECONNRESET|terminated|other side closed|socket hang up/i.test(msg) || code === 'ECONNREFUSED' || code === 'UND_ERR_SOCKET')
-    return new OllamaUnavailable(`Can't reach Ollama at ${host}. Start it with \`ollama serve\` (or open the Ollama app).`);
+  if (
+    /ECONNREFUSED|fetch failed|ENOTFOUND|ECONNRESET|terminated|other side closed|socket hang up/i.test(msg) ||
+    code === 'ECONNREFUSED' ||
+    code === 'UND_ERR_SOCKET'
+  )
+    return new OllamaUnavailable(
+      `Can't reach Ollama at ${host}. Start it with \`ollama serve\` (or open the Ollama app).`,
+    );
   const status = (e as { status_code?: number })?.status_code;
   if (/does not support thinking/i.test(msg)) return new BackendError(msg, 'no_think', status);
   if (/does not support tools/i.test(msg)) return new BackendError(msg, 'no_tools', status);
-  if (/not found/i.test(msg) && /model/i.test(msg)) return new BackendError(`${msg} — try \`ollama pull <model>\` or /model.`, 'model_not_found', status);
+  if (/not found/i.test(msg) && /model/i.test(msg))
+    return new BackendError(`${msg} — try \`ollama pull <model>\` or /model.`, 'model_not_found', status);
   return new BackendError(msg, status && status < 500 ? 'bad_request' : 'server', status);
 }
 
@@ -67,7 +85,11 @@ export class OllamaBackend implements Backend {
     // received its response headers yet (a model still loading), not only a stream in progress.
     const signal = req.signal;
     const api = signal
-      ? new Ollama({ host: this.host, fetch: (input, init) => fetch(input, { ...init, signal: init?.signal ? AbortSignal.any([init.signal, signal]) : signal }) })
+      ? new Ollama({
+          host: this.host,
+          fetch: (input, init) =>
+            fetch(input, { ...init, signal: init?.signal ? AbortSignal.any([init.signal, signal]) : signal }),
+        })
       : ollamaClient(this.host);
     const started = Date.now();
     if (req.signal?.aborted) throw abortError();
@@ -86,7 +108,8 @@ export class OllamaBackend implements Backend {
         think: req.think,
         format: req.format,
         stream: true,
-        keep_alive: req.keepAlive !== undefined && /^-?\d+$/.test(req.keepAlive.trim()) ? Number(req.keepAlive) : req.keepAlive,
+        keep_alive:
+          req.keepAlive !== undefined && /^-?\d+$/.test(req.keepAlive.trim()) ? Number(req.keepAlive) : req.keepAlive,
         options,
       });
     } catch (e) {
@@ -158,7 +181,9 @@ export class OllamaBackend implements Backend {
         decodeTokens,
         decodeMs: (d.eval_duration ?? 0) / 1e6,
         reasoningTokens: reasoningShare(decodeTokens, thinking, content, toolCalls),
-        ...(d.draft_count !== undefined ? { draftProposed: d.draft_count, draftAccepted: d.draft_accepted_count ?? 0 } : {}),
+        ...(d.draft_count !== undefined
+          ? { draftProposed: d.draft_count, draftAccepted: d.draft_accepted_count ?? 0 }
+          : {}),
         loadMs,
         reloaded: loadMs > RELOAD_MS,
         wallMs: Date.now() - started,

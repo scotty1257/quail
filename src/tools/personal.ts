@@ -1,9 +1,10 @@
 import { z } from 'zod';
+import { recall, saveMemory } from '../memory';
 import * as store from '../store/db';
 import { defineTool } from './registry';
-import { recall, saveMemory } from '../memory';
 
-const when = (ms: number) => new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+const when = (ms: number) =>
+  new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
 
 /** The date alone: stable for a whole day, so it can sit in a cacheable system prompt. */
 export function todayString(): string {
@@ -45,7 +46,9 @@ export const memoryTool = defineTool({
     }
     if (action === 'delete') {
       if (id === undefined) return { output: 'id is required to delete.', isError: true };
-      return store.deleteMemory(id) ? { output: `Deleted memory #${id}.`, summary: 'deleted' } : { output: `No memory #${id}.`, isError: true };
+      return store.deleteMemory(id)
+        ? { output: `Deleted memory #${id}.`, summary: 'deleted' }
+        : { output: `No memory #${id}.`, isError: true };
     }
     const hits = text ? await recall(ctx.config, text) : store.allMemories(20);
     return {
@@ -57,7 +60,8 @@ export const memoryTool = defineTool({
 
 export const notesTool = defineTool({
   name: 'notes',
-  description: 'The user\'s notes. action=add saves a note, action=search finds notes (empty text lists recent ones), action=delete removes one by id.',
+  description:
+    "The user's notes. action=add saves a note, action=search finds notes (empty text lists recent ones), action=delete removes one by id.",
   schema: z.object({
     action: z.enum(['add', 'search', 'delete']),
     text: z.string().optional().describe('Note text, or search query'),
@@ -72,16 +76,22 @@ export const notesTool = defineTool({
     }
     if (action === 'delete') {
       if (id === undefined) return { output: 'id is required.', isError: true };
-      return store.deleteNote(id) ? { output: `Deleted note #${id}.`, summary: 'deleted' } : { output: `No note #${id}.`, isError: true };
+      return store.deleteNote(id)
+        ? { output: `Deleted note #${id}.`, summary: 'deleted' }
+        : { output: `No note #${id}.`, isError: true };
     }
     const hits = store.searchNotes(text ?? '');
-    return { output: hits.map((n) => `#${n.id} (${when(n.created)}): ${n.text}`).join('\n') || 'No notes.', summary: `${hits.length} notes` };
+    return {
+      output: hits.map((n) => `#${n.id} (${when(n.created)}): ${n.text}`).join('\n') || 'No notes.',
+      summary: `${hits.length} notes`,
+    };
   },
 });
 
 export const todosTool = defineTool({
   name: 'todos',
-  description: 'The user\'s todo list. action=add (text, optional due date YYYY-MM-DD), action=list, action=done (id), action=delete (id).',
+  description:
+    "The user's todo list. action=add (text, optional due date YYYY-MM-DD), action=list, action=done (id), action=delete (id).",
   schema: z.object({
     action: z.enum(['add', 'list', 'done', 'delete']),
     text: z.string().optional(),
@@ -98,7 +108,9 @@ export const todosTool = defineTool({
     if (action === 'done' || action === 'delete') {
       if (id === undefined) return { output: 'id is required.', isError: true };
       const ok = action === 'done' ? store.completeTodo(id) : store.deleteTodo(id);
-      return ok ? { output: `Todo #${id} ${action === 'done' ? 'completed' : 'deleted'}.`, summary: action } : { output: `No todo #${id}.`, isError: true };
+      return ok
+        ? { output: `Todo #${id} ${action === 'done' ? 'completed' : 'deleted'}.`, summary: action }
+        : { output: `No todo #${id}.`, isError: true };
     }
     const items = store.listTodos();
     return {

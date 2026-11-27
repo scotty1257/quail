@@ -1,5 +1,5 @@
-import type { Config } from './config';
 import { listReminders, todaysEvents } from './apple';
+import type { Config } from './config';
 import { listTodos } from './store/db';
 import { nowString } from './tools/personal';
 
@@ -24,7 +24,11 @@ async function weather(location: string): Promise<string | undefined> {
   }
 }
 
-const settle = <T>(p: Promise<T>) => p.then((v) => v, () => undefined);
+const settle = <T>(p: Promise<T>) =>
+  p.then(
+    (v) => v,
+    () => undefined,
+  );
 
 /** Gather today's context and turn it into a prompt for the assistant. */
 export async function briefingPrompt(c: Config): Promise<string> {

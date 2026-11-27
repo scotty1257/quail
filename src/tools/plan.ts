@@ -9,7 +9,11 @@ export function renderPlan(steps: PlanStep[]): string {
 
 export function planProgress(steps: PlanStep[]): { done: number; total: number; current?: number } {
   const cur = steps.findIndex((s) => s.status === 'in_progress');
-  return { done: steps.filter((s) => s.status === 'done').length, total: steps.length, current: cur >= 0 ? cur + 1 : undefined };
+  return {
+    done: steps.filter((s) => s.status === 'done').length,
+    total: steps.length,
+    current: cur >= 0 ? cur + 1 : undefined,
+  };
 }
 
 /** Pull steps out of a Markdown plan: numbered or bulleted lines (checkboxes allowed). */
@@ -35,13 +39,23 @@ export const planTool = defineTool({
     done: z.number().optional().describe('Step number you just finished'),
   }),
   risk: 'safe',
-  label: (a) => (a.steps ? `${a.steps.length} steps` : [a.done && `✓ ${a.done}`, a.start && `→ ${a.start}`].filter(Boolean).join(' ')),
+  label: (a) =>
+    a.steps
+      ? `${a.steps.length} steps`
+      : [a.done && `✓ ${a.done}`, a.start && `→ ${a.start}`].filter(Boolean).join(' '),
   async run({ steps, start, done }, ctx) {
     let plan = [...(ctx.plan ?? [])].map((s) => ({ ...s }));
-    if (steps?.length) plan = steps.map((text) => ({ text: String(text).trim(), status: 'pending' as const })).filter((s) => s.text);
-    if (!plan.length) return { output: 'There is no plan yet. Call plan with steps first.', isError: true, summary: 'no plan' };
+    if (steps?.length)
+      plan = steps.map((text) => ({ text: String(text).trim(), status: 'pending' as const })).filter((s) => s.text);
+    if (!plan.length)
+      return { output: 'There is no plan yet. Call plan with steps first.', isError: true, summary: 'no plan' };
     const bad = [done, start].find((n) => n !== undefined && (n < 1 || n > plan.length));
-    if (bad !== undefined) return { output: `There is no step ${bad}; the plan has ${plan.length} steps.`, isError: true, summary: 'no such step' };
+    if (bad !== undefined)
+      return {
+        output: `There is no step ${bad}; the plan has ${plan.length} steps.`,
+        isError: true,
+        summary: 'no such step',
+      };
     if (done) plan[done - 1].status = 'done';
     if (start) {
       for (const s of plan) if (s.status === 'in_progress') s.status = 'pending';
@@ -65,7 +79,8 @@ export const planTool = defineTool({
 /** Plan mode only: hand the finished plan to the user for approval. The session handles approval. */
 export const exitPlanTool = defineTool({
   name: 'exit_plan',
-  description: 'Plan mode only: when you have investigated enough, present your implementation plan (Markdown, numbered steps) for the user to approve. Nothing is changed until they do.',
+  description:
+    'Plan mode only: when you have investigated enough, present your implementation plan (Markdown, numbered steps) for the user to approve. Nothing is changed until they do.',
   schema: z.object({
     plan: z.string().describe('The plan as Markdown: a one-line goal, then numbered steps naming the files to change'),
   }),

@@ -7,7 +7,10 @@
  */
 export type Segment<T> = { kind: 'rows'; text: string } | { kind: 'item'; item: T };
 
-export function selectRows<T>(items: { item: T; rows?: string[] }[], need: number): { parts: Segment<T>[]; mounted: number; total: number } {
+export function selectRows<T>(
+  items: { item: T; rows?: string[] }[],
+  need: number,
+): { parts: Segment<T>[]; mounted: number; total: number } {
   const parts: Segment<T>[] = [];
   let run: string[] = [];
   let mounted = 0;

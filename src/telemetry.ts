@@ -110,7 +110,10 @@ export function record(r: TelemetryRecord) {
 }
 
 /** Build a record from a request's metrics and the session's bookkeeping. */
-export function fromMetrics(m: RequestMetrics, o: Omit<TelemetryRecord, 'v' | 'ts' | keyof RequestMetrics | 'reuse'> & { cachedEstimated?: boolean }): TelemetryRecord {
+export function fromMetrics(
+  m: RequestMetrics,
+  o: Omit<TelemetryRecord, 'v' | 'ts' | keyof RequestMetrics | 'reuse'> & { cachedEstimated?: boolean },
+): TelemetryRecord {
   return {
     v: 1,
     ts: new Date().toISOString(),
@@ -171,7 +174,8 @@ export class SessionPerf {
     if (r.watchdog) this.watchdogTrips++;
     this.parseFailures += r.parseFailures;
     this.recoveredCalls += r.recoveredCalls;
-    if (r.evaluatedTokens > 256 && r.prefillMs > 0) this.coldTokPerMs = Math.max(this.coldTokPerMs * 0.8, r.evaluatedTokens / r.prefillMs);
+    if (r.evaluatedTokens > 256 && r.prefillMs > 0)
+      this.coldTokPerMs = Math.max(this.coldTokPerMs * 0.8, r.evaluatedTokens / r.prefillMs);
     if (this.coldTokPerMs > 0) this.savedMs += r.cachedTokens / this.coldTokPerMs;
     this.lastReuse = r.promptTokens ? r.cachedTokens / r.promptTokens : undefined;
   }
@@ -185,7 +189,10 @@ export class SessionPerf {
 export function readTelemetry(o: { session?: string; days?: number } = {}): TelemetryRecord[] {
   let files: string[];
   try {
-    files = readdirSync(telemetryDir()).filter((f) => f.endsWith('.jsonl')).sort().reverse();
+    files = readdirSync(telemetryDir())
+      .filter((f) => f.endsWith('.jsonl'))
+      .sort()
+      .reverse();
   } catch {
     return [];
   }

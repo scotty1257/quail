@@ -2,8 +2,8 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { DEFAULTS, type Config } from '../src/config';
 import { buildContext, effectiveBudget, fillerCorpus, probeDepth, saveBudget } from '../src/bench/context';
+import { type Config, DEFAULTS } from '../src/config';
 import { calibration, resetCalibrationCache } from '../src/llm/calibration';
 import { FakeOllama } from './fake-ollama';
 
@@ -60,7 +60,14 @@ describe('effective context', () => {
   });
 
   it('stops at the first depth that fails, even if a deeper one passes by luck', () => {
-    const r = (depth: number, correct: number) => ({ depth, promptTokens: depth, correct, total: 4, prefillMs: 0, answers: {} });
+    const r = (depth: number, correct: number) => ({
+      depth,
+      promptTokens: depth,
+      correct,
+      total: 4,
+      prefillMs: 0,
+      answers: {},
+    });
     expect(effectiveBudget([r(8192, 4), r(16384, 2), r(32768, 4)])).toBe(8192);
     expect(effectiveBudget([r(8192, 1)])).toBeUndefined();
     expect(effectiveBudget([r(8192, 3)])).toBe(8192); // one miss of four still holds

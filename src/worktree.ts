@@ -16,7 +16,8 @@ export interface Worktree {
   root: string;
 }
 
-const git = (cwd: string, args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 30000 }).trim();
+const git = (cwd: string, args: string[]) =>
+  execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 30000 }).trim();
 
 export function defaultWorktreeName(): string {
   const d = new Date();
@@ -41,7 +42,8 @@ export function createWorktree(cwd: string, name = defaultWorktreeName()): Workt
   const exclude = join(common, 'info', 'exclude');
   mkdirSync(join(common, 'info'), { recursive: true });
   const current = existsSync(exclude) ? readFileSync(exclude, 'utf8') : '';
-  if (!current.split('\n').includes('.quail/worktrees/')) appendFileSync(exclude, `${current && !current.endsWith('\n') ? '\n' : ''}.quail/worktrees/\n`);
+  if (!current.split('\n').includes('.quail/worktrees/'))
+    appendFileSync(exclude, `${current && !current.endsWith('\n') ? '\n' : ''}.quail/worktrees/\n`);
 
   let base: string;
   try {
@@ -83,7 +85,9 @@ export function finishWorktree(w: Worktree): { removed: boolean; message: string
     } catch {}
     return { removed: true, message: `no changes — removed worktree ${w.branch}` };
   }
-  const what = [ahead ? `${ahead} commit${ahead === 1 ? '' : 's'}` : '', dirty ? 'uncommitted changes' : ''].filter(Boolean).join(' and ');
+  const what = [ahead ? `${ahead} commit${ahead === 1 ? '' : 's'}` : '', dirty ? 'uncommitted changes' : '']
+    .filter(Boolean)
+    .join(' and ');
   return {
     removed: false,
     message: `worktree kept (${what}): ${w.path}\n  ${dirty ? `commit there (git -C ${w.path} commit -am …), then ` : ''}merge with: git merge ${w.branch}\n  or discard: git worktree remove --force ${w.path} && git branch -D ${w.branch}`,

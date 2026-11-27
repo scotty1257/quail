@@ -22,8 +22,25 @@ export interface Checkpoint {
 }
 
 const EXCLUDES = [
-  'node_modules/', '.git/', 'dist/', 'build/', '.next/', 'out/', 'target/', '.venv/', 'venv/', '__pycache__/',
-  '.cache/', '.turbo/', 'coverage/', '*.log', '.DS_Store', '*.sqlite', '*.db', '*.db-wal', '*.db-shm',
+  'node_modules/',
+  '.git/',
+  'dist/',
+  'build/',
+  '.next/',
+  'out/',
+  'target/',
+  '.venv/',
+  'venv/',
+  '__pycache__/',
+  '.cache/',
+  '.turbo/',
+  'coverage/',
+  '*.log',
+  '.DS_Store',
+  '*.sqlite',
+  '*.db',
+  '*.db-wal',
+  '*.db-shm',
 ];
 
 export class Checkpoints {
@@ -41,7 +58,13 @@ export class Checkpoints {
       cwd: this.cwd,
       timeout,
       maxBuffer: 50_000_000,
-      env: { ...process.env, GIT_AUTHOR_NAME: 'quail', GIT_AUTHOR_EMAIL: 'quail@localhost', GIT_COMMITTER_NAME: 'quail', GIT_COMMITTER_EMAIL: 'quail@localhost' },
+      env: {
+        ...process.env,
+        GIT_AUTHOR_NAME: 'quail',
+        GIT_AUTHOR_EMAIL: 'quail@localhost',
+        GIT_COMMITTER_NAME: 'quail',
+        GIT_COMMITTER_EMAIL: 'quail@localhost',
+      },
     });
   }
 
@@ -102,7 +125,14 @@ export class Checkpoints {
   async restore(cp: Checkpoint): Promise<string[]> {
     const changed = await this.changedSince(cp);
     // Save the current state first so a rewind can itself be undone via the shadow repo's history.
-    await this.git(['commit', '--quiet', '--allow-empty', '--no-verify', '-m', `before rewind to ${cp.sha.slice(0, 8)}`]);
+    await this.git([
+      'commit',
+      '--quiet',
+      '--allow-empty',
+      '--no-verify',
+      '-m',
+      `before rewind to ${cp.sha.slice(0, 8)}`,
+    ]);
     await this.git(['reset', '--hard', '--quiet', cp.sha]);
     this.list = this.list.filter((c) => c.time <= cp.time);
     return changed;

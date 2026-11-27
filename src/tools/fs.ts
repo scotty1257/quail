@@ -28,7 +28,19 @@ export const isInside = (cwd: string, abs: string) => {
   return !rel.startsWith('..') && !isAbsolute(rel);
 };
 
-const IGNORED = new Set(['node_modules', '.git', 'dist', 'build', '.next', '.venv', 'venv', '__pycache__', '.cache', 'target', '.DS_Store']);
+const IGNORED = new Set([
+  'node_modules',
+  '.git',
+  'dist',
+  'build',
+  '.next',
+  '.venv',
+  'venv',
+  '__pycache__',
+  '.cache',
+  'target',
+  '.DS_Store',
+]);
 
 export const readFileTool = defineTool({
   name: 'read_file',
@@ -45,7 +57,8 @@ export const readFileTool = defineTool({
     const abs = resolvePath(ctx.cwd, path);
     const info = await stat(abs).catch(() => undefined);
     if (!info) return { output: `File not found: ${path}`, isError: true, summary: 'not found' };
-    if (info.isDirectory()) return { output: `${path} is a directory — use list_dir.`, isError: true, summary: 'is a directory' };
+    if (info.isDirectory())
+      return { output: `${path} is a directory — use list_dir.`, isError: true, summary: 'is a directory' };
     if (info.size > 5_000_000) return { output: `File too large (${info.size} bytes).`, isError: true };
     const text = await readFile(abs, 'utf8');
     if (text.includes('\u0000')) return { output: 'Binary file; not shown.', isError: true, summary: 'binary' };
@@ -54,7 +67,10 @@ export const readFileTool = defineTool({
     const slice = lines.slice(start - 1, start - 1 + limit);
     const width = String(start + slice.length).length;
     const body = slice.map((l, i) => `${String(start + i).padStart(width)}│${l}`).join('\n');
-    const more = start - 1 + slice.length < lines.length ? `\n… ${lines.length - (start - 1 + slice.length)} more lines (use offset)` : '';
+    const more =
+      start - 1 + slice.length < lines.length
+        ? `\n… ${lines.length - (start - 1 + slice.length)} more lines (use offset)`
+        : '';
     const output = truncate(body + more, 30000);
     // Small models re-read the same files over and over; don't pay for the same content twice.
     if (ctx.inContext?.('read_file', output))
@@ -68,7 +84,8 @@ export const readFileTool = defineTool({
 
 export const listDirTool = defineTool({
   name: 'list_dir',
-  description: 'List files in a directory (recursively up to depth). Optional glob pattern like "**/*.ts" to find files.',
+  description:
+    'List files in a directory (recursively up to depth). Optional glob pattern like "**/*.ts" to find files.',
   schema: z.object({
     path: z.string().optional().describe('Directory (default ".")'),
     pattern: z.string().optional().describe('Glob filter, e.g. "**/*.py"'),
@@ -81,7 +98,10 @@ export const listDirTool = defineTool({
     if (pattern) {
       const { glob } = await import('node:fs/promises');
       const out: string[] = [];
-      for await (const f of glob(pattern, { cwd: root, exclude: (n: string | { name: string }) => IGNORED.has(typeof n === 'string' ? n.split('/').pop()! : n.name) })) {
+      for await (const f of glob(pattern, {
+        cwd: root,
+        exclude: (n: string | { name: string }) => IGNORED.has(typeof n === 'string' ? n.split('/').pop()! : n.name),
+      })) {
         out.push(f);
         if (out.length >= 300) break;
       }
@@ -129,7 +149,10 @@ export const grepTool = defineTool({
     if (glob) args.unshift('--glob', glob);
     try {
       const { stdout } = await run('rg', args, { cwd: ctx.cwd, maxBuffer: 10_000_000, signal: ctx.signal });
-      const lines = stdout.trim().split('\n').map((l) => (l.startsWith(ctx.cwd) ? l.slice(ctx.cwd.length + 1) : l));
+      const lines = stdout
+        .trim()
+        .split('\n')
+        .map((l) => (l.startsWith(ctx.cwd) ? l.slice(ctx.cwd.length + 1) : l));
       return { output: truncate(lines.slice(0, 200).join('\n'), 15000), summary: `${lines.length} matches` };
     } catch (e) {
       const err = e as { code?: number | string; stderr?: string };
@@ -151,7 +174,11 @@ async function grepFallback(pattern: string, target: string, cwd: string) {
       for (const e of await readdir(p)) if (!IGNORED.has(e)) await walk(join(p, e));
     } else if (s.size < 2_000_000) {
       const text = await readFile(p, 'utf8').catch(() => '');
-      text.split('\n').forEach((l, i) => re.test(l) && hits.length < 200 && hits.push(`${relative(cwd, p)}:${i + 1}:${l.slice(0, 300)}`));
+      text
+        .split('\n')
+        .forEach(
+          (l, i) => re.test(l) && hits.length < 200 && hits.push(`${relative(cwd, p)}:${i + 1}:${l.slice(0, 300)}`),
+        );
     }
   }
   await walk(target);

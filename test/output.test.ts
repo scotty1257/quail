@@ -2,16 +2,20 @@ import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { capOutput, looksBinary } from '../src/tools/output';
 import { estimateTokens } from '../src/tokens';
+import { capOutput, looksBinary } from '../src/tools/output';
 
 const dir = () => mkdtempSync(join(tmpdir(), 'quail-cap-'));
-const lines = (n: number, w = 40) => Array.from({ length: n }, (_, i) => `line ${String(i + 1).padStart(5)} ${'x'.repeat(w)}`).join('\n');
+const lines = (n: number, w = 40) =>
+  Array.from({ length: n }, (_, i) => `line ${String(i + 1).padStart(5)} ${'x'.repeat(w)}`).join('\n');
 
 describe('capOutput', () => {
   it('leaves empty and small output alone', () => {
     expect(capOutput('', { tool: 't', maxTokens: 100, scratchDir: dir() })).toEqual({ text: '', capped: false });
-    expect(capOutput('small', { tool: 't', maxTokens: 100, scratchDir: dir() })).toEqual({ text: 'small', capped: false });
+    expect(capOutput('small', { tool: 't', maxTokens: 100, scratchDir: dir() })).toEqual({
+      text: 'small',
+      capped: false,
+    });
   });
 
   it('keeps head and tail, says what was cut and saves the whole output', () => {
@@ -20,7 +24,9 @@ describe('capOutput', () => {
     expect(r.capped).toBe(true);
     expect(r.text.startsWith('line     1 ')).toBe(true);
     expect(r.text.trimEnd().endsWith('line  3000 ' + 'x'.repeat(40))).toBe(true);
-    expect(r.text).toMatch(/\[… lines \d+–\d+ \([\d,]+ characters\) omitted\. Full output \(3,000 lines, [\d,]+ bytes\): .*001-run_command\.txt\. To see them: read_file/);
+    expect(r.text).toMatch(
+      /\[… lines \d+–\d+ \([\d,]+ characters\) omitted\. Full output \(3,000 lines, [\d,]+ bytes\): .*001-run_command\.txt\. To see them: read_file/,
+    );
     expect(readFileSync(r.file!, 'utf8')).toBe(text);
     expect(estimateTokens(r.text)).toBeLessThanOrEqual(1100);
     expect(r.lines).toBe(3000);
@@ -62,7 +68,12 @@ describe('capOutput', () => {
   });
 
   it('uses the tool’s own hint', () => {
-    const r = capOutput(lines(3000), { tool: 'read_file', maxTokens: 800, scratchDir: dir(), hint: 'call read_file again with offset and limit.' });
+    const r = capOutput(lines(3000), {
+      tool: 'read_file',
+      maxTokens: 800,
+      scratchDir: dir(),
+      hint: 'call read_file again with offset and limit.',
+    });
     expect(r.text).toMatch(/To see them: call read_file again with offset and limit\./);
   });
 });

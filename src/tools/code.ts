@@ -1,12 +1,11 @@
 import { readFile } from 'node:fs/promises';
 import { z } from 'zod';
 import { apiIndex, formatEntry } from '../apidocs';
-import { formatDiagnostics, lspFor, uriToRel, type LspClient, type Location, type Position } from '../lsp';
+import { formatDiagnostics, type Location, type LspClient, lspFor, type Position, uriToRel } from '../lsp';
 import { projectFiles } from '../project';
 import { prepareRepoIndex, tagFile } from '../repomap';
-import { defineTool, truncate, type ToolContext } from './registry';
 import { rel, resolvePath } from './fs';
-
+import { defineTool, type ToolContext, truncate } from './registry';
 
 async function readLines(abs: string): Promise<string[] | undefined> {
   try {
@@ -55,8 +54,17 @@ function toLocations(r: unknown): Location[] {
   if (!r) return [];
   const arr = Array.isArray(r) ? r : [r];
   return arr
-    .map((x: { uri?: string; range?: Location['range']; targetUri?: string; targetSelectionRange?: Location['range']; targetRange?: Location['range'] }) =>
-      x.targetUri ? { uri: x.targetUri, range: (x.targetSelectionRange ?? x.targetRange)! } : { uri: x.uri!, range: x.range! },
+    .map(
+      (x: {
+        uri?: string;
+        range?: Location['range'];
+        targetUri?: string;
+        targetSelectionRange?: Location['range'];
+        targetRange?: Location['range'];
+      }) =>
+        x.targetUri
+          ? { uri: x.targetUri, range: (x.targetSelectionRange ?? x.targetRange)! }
+          : { uri: x.uri!, range: x.range! },
     )
     .filter((l) => l.uri && l.range);
 }
@@ -82,9 +90,11 @@ async function fallbackDefinition(ctx: ToolContext, symbol: string): Promise<str
   const name = symbol.replace(/\(.*$/, '').split(/[.:#]/).filter(Boolean).pop() ?? symbol;
   const hits = idx?.defs.get(name);
   if (!hits?.length) return undefined;
-  return hits.slice(0, 10).map((h) => `${h.file}:${h.line}: ${h.signature}`).join('\n');
+  return hits
+    .slice(0, 10)
+    .map((h) => `${h.file}:${h.line}: ${h.signature}`)
+    .join('\n');
 }
-
 
 async function grepReferences(ctx: ToolContext, symbol: string): Promise<string> {
   const name = symbol.replace(/\(.*$/, '').split(/[.:#]/).filter(Boolean).pop() ?? symbol;
@@ -104,10 +114,13 @@ async function grepReferences(ctx: ToolContext, symbol: string): Promise<string>
 export const codeNavTool = defineTool({
   name: 'code_nav',
   description:
-    'Exact code navigation through the language server: where a symbol is defined, every place it is used, its type/signature (hover), compiler diagnostics for a file, or a file\'s outline. More precise than grep. Give the symbol name and the file where you saw it (and the line if you know it).',
+    "Exact code navigation through the language server: where a symbol is defined, every place it is used, its type/signature (hover), compiler diagnostics for a file, or a file's outline. More precise than grep. Give the symbol name and the file where you saw it (and the line if you know it).",
   schema: z.object({
     action: z.enum(['definition', 'references', 'hover', 'implementations', 'diagnostics', 'outline']),
-    symbol: z.string().optional().describe('Identifier, e.g. "parseArgs" or "Session.run" (not needed for diagnostics/outline)'),
+    symbol: z
+      .string()
+      .optional()
+      .describe('Identifier, e.g. "parseArgs" or "Session.run" (not needed for diagnostics/outline)'),
     path: z.string().optional().describe('File where the symbol appears (required for diagnostics/outline)'),
     line: z.number().int().optional().describe('1-based line where the symbol appears, if known'),
   }),
@@ -123,7 +136,10 @@ export const codeNavTool = defineTool({
       if (text === undefined) return { output: `File not found: ${a.path}`, isError: true };
       const tags = await tagFile(abs, text);
       if (!tags?.defs.length) return { output: `No definitions found in ${a.path}.` };
-      return { output: tags.defs.map((d) => `${'  '.repeat(d.depth)}${d.line}: ${d.signature}`).join('\n'), summary: `${tags.defs.length} symbols` };
+      return {
+        output: tags.defs.map((d) => `${'  '.repeat(d.depth)}${d.line}: ${d.signature}`).join('\n'),
+        summary: `${tags.defs.length} symbols`,
+      };
     }
 
     if (a.action === 'diagnostics') {
@@ -134,9 +150,16 @@ export const codeNavTool = defineTool({
         const d = await client.diagnostics(abs, 15000);
         const text = formatDiagnostics(rel(a.path), d, 2, 40);
         const errors = d.filter((x) => (x.severity ?? 1) === 1).length;
-        return { output: text || `No errors or warnings in ${a.path}.`, summary: errors ? `${errors} error${errors === 1 ? '' : 's'}` : 'clean' };
+        return {
+          output: text || `No errors or warnings in ${a.path}.`,
+          summary: errors ? `${errors} error${errors === 1 ? '' : 's'}` : 'clean',
+        };
       } catch (e) {
-        return { output: `${(e as Error).message}. Run the project's build/type-check with run_command instead.`, isError: true, summary: 'no language server' };
+        return {
+          output: `${(e as Error).message}. Run the project's build/type-check with run_command instead.`,
+          isError: true,
+          summary: 'no language server',
+        };
       }
     }
 
@@ -149,7 +172,11 @@ export const codeNavTool = defineTool({
       const idx = await prepareRepoIndex(ctx.cwd, () => projectFiles(ctx.cwd));
       const name = a.symbol.replace(/\(.*$/, '').split(/[.:#]/).filter(Boolean).pop()!;
       const hit = idx?.defs.get(name)?.[0];
-      if (!hit) return { output: `Couldn't find where ${a.symbol} is defined. Pass the path of a file that uses it.`, isError: true };
+      if (!hit)
+        return {
+          output: `Couldn't find where ${a.symbol} is defined. Pass the path of a file that uses it.`,
+          isError: true,
+        };
       path = hit.file;
       line = hit.line;
     }
@@ -157,7 +184,8 @@ export const codeNavTool = defineTool({
     const lines = await readLines(abs);
     if (!lines) return { output: `File not found: ${path}`, isError: true };
     const pos = locate(lines, a.symbol, line);
-    if (!pos) return { output: `"${a.symbol}" doesn't appear in ${path}${line ? ` near line ${line}` : ''}.`, isError: true };
+    if (!pos)
+      return { output: `"${a.symbol}" doesn't appear in ${path}${line ? ` near line ${line}` : ''}.`, isError: true };
 
     let client: LspClient;
     try {
@@ -170,24 +198,55 @@ export const codeNavTool = defineTool({
         return { output: `${note}\n${r || 'No matches.'}`, summary: 'text matches' };
       }
       const d = await fallbackDefinition(ctx, a.symbol);
-      return { output: `${note}\n${d ?? 'Not found in the repo map.'}`, summary: d ? 'repo map' : 'not found', isError: !d };
+      return {
+        output: `${note}\n${d ?? 'Not found in the repo map.'}`,
+        summary: d ? 'repo map' : 'not found',
+        isError: !d,
+      };
     }
 
     const uri = client.sync(abs);
     const params = { textDocument: { uri }, position: pos };
     try {
       if (a.action === 'hover') {
-        const r = await withWarmup(client, () => client.request('textDocument/hover', params), (x) => !hoverText(x));
+        const r = await withWarmup(
+          client,
+          () => client.request('textDocument/hover', params),
+          (x) => !hoverText(x),
+        );
         const text = hoverText(r);
-        return { output: text ? truncate(text, 4000) : `No type information for ${a.symbol}.`, summary: text ? text.split('\n').find((l) => l.trim() && !l.startsWith('```'))?.slice(0, 80) : 'nothing' };
+        return {
+          output: text ? truncate(text, 4000) : `No type information for ${a.symbol}.`,
+          summary: text
+            ? text
+                .split('\n')
+                .find((l) => l.trim() && !l.startsWith('```'))
+                ?.slice(0, 80)
+            : 'nothing',
+        };
       }
-      const method = { definition: 'textDocument/definition', references: 'textDocument/references', implementations: 'textDocument/implementation' }[a.action];
+      const method = {
+        definition: 'textDocument/definition',
+        references: 'textDocument/references',
+        implementations: 'textDocument/implementation',
+      }[a.action];
       const req = a.action === 'references' ? { ...params, context: { includeDeclaration: false } } : params;
-      const locs = toLocations(await withWarmup(client, () => client.request(method, req), (x) => !toLocations(x).length));
+      const locs = toLocations(
+        await withWarmup(
+          client,
+          () => client.request(method, req),
+          (x) => !toLocations(x).length,
+        ),
+      );
       if (!locs.length) return { output: `No ${a.action} found for ${a.symbol}.`, summary: 'none' };
-      const shown = await Promise.all(locs.slice(0, 60).map((l) => snippet(ctx.cwd, l, a.action === 'definition' ? 8 : 0)));
+      const shown = await Promise.all(
+        locs.slice(0, 60).map((l) => snippet(ctx.cwd, l, a.action === 'definition' ? 8 : 0)),
+      );
       const more = locs.length > 60 ? `\n… ${locs.length - 60} more` : '';
-      return { output: shown.join(a.action === 'definition' ? '\n\n' : '\n') + more, summary: `${locs.length} location${locs.length === 1 ? '' : 's'}` };
+      return {
+        output: shown.join(a.action === 'definition' ? '\n\n' : '\n') + more,
+        summary: `${locs.length} location${locs.length === 1 ? '' : 's'}`,
+      };
     } catch (e) {
       return { output: `Language server error: ${(e as Error).message}`, isError: true };
     }
@@ -206,7 +265,8 @@ export const apiDocsTool = defineTool({
   label: (a) => a.query,
   async run(a, ctx) {
     const idx = apiIndex(ctx.config, ctx.cwd);
-    if (!idx) return { output: 'No API docs are configured ([apiDocs] paths, or files in .quail/apidocs/).', isError: true };
+    if (!idx)
+      return { output: 'No API docs are configured ([apiDocs] paths, or files in .quail/apidocs/).', isError: true };
     const q = a.query.trim();
     if (idx.hasType(q) && !q.includes('.')) {
       const members = idx.members(q);
@@ -215,10 +275,20 @@ export const apiDocsTool = defineTool({
         .slice(0, 120)
         .map((e) => `- ${e.signature}${e.summary ? ` — ${e.summary.split('\n')[0].slice(0, 100)}` : ''}`)
         .join('\n');
-      return { output: `${type ? `${formatEntry(type)}\n\n` : ''}Members of ${q} (${members.length}):\n${list}${members.length > 120 ? `\n… ${members.length - 120} more — query a specific member` : ''}`, summary: `${members.length} members` };
+      return {
+        output: `${type ? `${formatEntry(type)}\n\n` : ''}Members of ${q} (${members.length}):\n${list}${members.length > 120 ? `\n… ${members.length - 120} more — query a specific member` : ''}`,
+        summary: `${members.length} members`,
+      };
     }
     const hits = idx.search(q, Math.min(a.limit ?? 5, 15));
-    if (!hits.length) return { output: `Nothing in the API docs matches "${q}". Try a type name or different keywords.`, summary: 'no match' };
-    return { output: truncate(hits.map((e) => formatEntry(e)).join('\n\n'), 10000), summary: `${hits.length} result${hits.length === 1 ? '' : 's'}` };
+    if (!hits.length)
+      return {
+        output: `Nothing in the API docs matches "${q}". Try a type name or different keywords.`,
+        summary: 'no match',
+      };
+    return {
+      output: truncate(hits.map((e) => formatEntry(e)).join('\n\n'), 10000),
+      summary: `${hits.length} result${hits.length === 1 ? '' : 's'}`,
+    };
   },
 });

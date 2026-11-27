@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, extname, isAbsolute, join, resolve } from 'node:path';
-import { CONFIG_DIR, DATA_DIR, type Config } from './config';
+import { CONFIG_DIR, type Config, DATA_DIR } from './config';
 
 /**
  * Exact API retrieval for libraries a small model can't know by heart (the SolidWorks API's
@@ -65,9 +65,21 @@ export function cleanXml(s: string): string {
 }
 
 const CS_TYPES: Record<string, string> = {
-  'System.String': 'string', 'System.Int32': 'int', 'System.Int16': 'short', 'System.Int64': 'long', 'System.Double': 'double', 'System.Single': 'float',
-  'System.Boolean': 'bool', 'System.Object': 'object', 'System.Byte': 'byte', 'System.Void': 'void', 'System.Decimal': 'decimal', 'System.Char': 'char',
-  'System.UInt32': 'uint', 'System.UInt16': 'ushort', 'System.UInt64': 'ulong',
+  'System.String': 'string',
+  'System.Int32': 'int',
+  'System.Int16': 'short',
+  'System.Int64': 'long',
+  'System.Double': 'double',
+  'System.Single': 'float',
+  'System.Boolean': 'bool',
+  'System.Object': 'object',
+  'System.Byte': 'byte',
+  'System.Void': 'void',
+  'System.Decimal': 'decimal',
+  'System.Char': 'char',
+  'System.UInt32': 'uint',
+  'System.UInt16': 'ushort',
+  'System.UInt64': 'ulong',
 };
 
 function csType(t: string): string {
@@ -152,14 +164,17 @@ export function parseJsonDocs(text: string, source: string): ApiEntry[] {
         .split('\n')
         .filter((l) => l.trim())
         .map((l) => JSON.parse(l) as Record<string, unknown>);
-  const str = (v: unknown) => (typeof v === 'string' ? v : v === undefined || v === null ? undefined : JSON.stringify(v));
+  const str = (v: unknown) =>
+    typeof v === 'string' ? v : v === undefined || v === null ? undefined : JSON.stringify(v);
   return rows
     .filter((r) => typeof r.name === 'string')
     .map((r) => {
       const key = String(r.name);
       const parts = key.split('.');
       const params = Array.isArray(r.params)
-        ? (r.params as { name: string; description?: string; type?: string }[]).map((p) => [p.name, [p.type, p.description].filter(Boolean).join(' — ')] as [string, string])
+        ? (r.params as { name: string; description?: string; type?: string }[]).map(
+            (p) => [p.name, [p.type, p.description].filter(Boolean).join(' — ')] as [string, string],
+          )
         : r.params && typeof r.params === 'object'
           ? Object.entries(r.params as Record<string, string>)
           : undefined;
@@ -172,7 +187,9 @@ export function parseJsonDocs(text: string, source: string): ApiEntry[] {
         summary: str(r.summary ?? r.description) ?? '',
         params,
         returns: str(r.returns),
-        remarks: [str(r.remarks), r.example ? `Example:\n${str(r.example)}` : undefined].filter(Boolean).join('\n\n') || undefined,
+        remarks:
+          [str(r.remarks), r.example ? `Example:\n${str(r.example)}` : undefined].filter(Boolean).join('\n\n') ||
+          undefined,
         source,
       };
     });
@@ -187,7 +204,15 @@ export function parseMarkdownDocs(md: string, source: string): ApiEntry[] {
     const body = nl < 0 ? '' : s.slice(nl + 1).trim();
     const key = heading.replace(/\(.*$/, '').trim();
     const parts = key.split('.');
-    out.push({ key, name: parts.at(-1)!, type: parts.length > 1 ? parts.at(-2) : undefined, kind: 'doc', signature: heading, summary: body.slice(0, 4000), source });
+    out.push({
+      key,
+      name: parts.at(-1)!,
+      type: parts.length > 1 ? parts.at(-2) : undefined,
+      kind: 'doc',
+      signature: heading,
+      summary: body.slice(0, 4000),
+      source,
+    });
   }
   return out;
 }
@@ -202,14 +227,19 @@ function expand(p: string, cwd: string): string {
 }
 
 export function docSources(config: Config, cwd: string): string[] {
-  const roots = [...(config.apiDocs?.paths ?? []).map((p) => expand(p, cwd)), join(cwd, '.quail', 'apidocs'), join(CONFIG_DIR, 'apidocs')];
+  const roots = [
+    ...(config.apiDocs?.paths ?? []).map((p) => expand(p, cwd)),
+    join(cwd, '.quail', 'apidocs'),
+    join(CONFIG_DIR, 'apidocs'),
+  ];
   const files: string[] = [];
   for (const r of roots) {
     try {
       const st = statSync(r);
       if (st.isFile()) files.push(r);
       else if (st.isDirectory())
-        for (const f of readdirSync(r, { recursive: true, encoding: 'utf8' })) if (DOC_EXTS.has(extname(f).toLowerCase())) files.push(join(r, f));
+        for (const f of readdirSync(r, { recursive: true, encoding: 'utf8' }))
+          if (DOC_EXTS.has(extname(f).toLowerCase())) files.push(join(r, f));
     } catch {}
   }
   return [...new Set(files)];
@@ -305,7 +335,8 @@ export class ApiIndex {
       const list = this.postings.get(w);
       if (!list) continue;
       const idf = Math.log(1 + this.entries.length / list.length);
-      for (const i of list) scores.set(i, (scores.get(i) ?? 0) + idf * (splitWords(this.entries[i].key).includes(w) ? 3 : 1));
+      for (const i of list)
+        scores.set(i, (scores.get(i) ?? 0) + idf * (splitWords(this.entries[i].key).includes(w) ? 3 : 1));
     }
     return [...scores]
       .sort((a, b) => b[1] - a[1])
@@ -414,4 +445,3 @@ export function missingMemberHints(idx: ApiIndex, errors: string, maxChars = 250
   const text = out.join('\n\n');
   return text.length > maxChars ? `${text.slice(0, maxChars)}…` : text;
 }
-

@@ -27,14 +27,21 @@ export function isLocalHost(host: string): boolean {
  * Start `ollama serve` in the background for `host` (bound to its address and port) and wait until it answers.
  * It keeps running after quail exits, as if you had started it yourself. Returns false when it can't.
  */
-export async function startOllama(host: string, o: { timeoutMs?: number; log?: (s: string) => void } = {}): Promise<boolean> {
+export async function startOllama(
+  host: string,
+  o: { timeoutMs?: number; log?: (s: string) => void } = {},
+): Promise<boolean> {
   if (!isLocalHost(host)) return false;
   const bin = findOllama();
   if (!bin) return false;
   const u = new URL(host.includes('://') ? host : `http://${host}`);
   o.log?.(`Starting Ollama (${bin} serve)…`);
   try {
-    const child = spawn(bin, ['serve'], { detached: true, stdio: 'ignore', env: { ...process.env, OLLAMA_HOST: `${u.hostname}:${u.port || 11434}` } });
+    const child = spawn(bin, ['serve'], {
+      detached: true,
+      stdio: 'ignore',
+      env: { ...process.env, OLLAMA_HOST: `${u.hostname}:${u.port || 11434}` },
+    });
     child.on('error', () => {});
     child.unref();
   } catch {
@@ -52,7 +59,11 @@ export async function startOllama(host: string, o: { timeoutMs?: number; log?: (
 }
 
 /** "llama3.2:1b  ▕████████░░░░▏ 52% · 1.1/2.0 GB" for one pull progress event. */
-export function pullLine(model: string, ev: { status?: string; completed?: number; total?: number }, width = 24): string {
+export function pullLine(
+  model: string,
+  ev: { status?: string; completed?: number; total?: number },
+  width = 24,
+): string {
   if (!ev.total || ev.completed === undefined) return `${model}  ${ev.status ?? ''}`;
   const share = Math.max(0, Math.min(1, ev.completed / ev.total));
   const full = Math.round(share * width);

@@ -4,14 +4,31 @@ import { join } from 'node:path';
 import type { Message } from 'ollama';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { buildRequest, canonicalMessage, freezeTools, normalizeText, stableStringify } from '../src/agent/request';
-import { DEFAULTS, type Config } from '../src/config';
 import type { AgentEvent } from '../src/agent/session';
+import { type Config, DEFAULTS } from '../src/config';
 import { FakeOllama } from './fake-ollama';
 
-const prefix = { system: 'sys', tools: freezeTools([{ type: 'function', function: { name: 'read_file', description: 'd', parameters: { type: 'object', properties: { path: { type: 'string' } } } } }]) };
+const prefix = {
+  system: 'sys',
+  tools: freezeTools([
+    {
+      type: 'function',
+      function: {
+        name: 'read_file',
+        description: 'd',
+        parameters: { type: 'object', properties: { path: { type: 'string' } } },
+      },
+    },
+  ]),
+};
 const history: Message[] = [
   { role: 'user', content: 'hi' },
-  { role: 'assistant', content: '', thinking: 'plan', tool_calls: [{ function: { name: 'read_file', arguments: { path: 'a', offset: 2 } } }] },
+  {
+    role: 'assistant',
+    content: '',
+    thinking: 'plan',
+    tool_calls: [{ function: { name: 'read_file', arguments: { path: 'a', offset: 2 } } }],
+  },
   { role: 'tool', content: 'x', tool_name: 'read_file' },
 ];
 
@@ -26,7 +43,9 @@ describe('buildRequest', () => {
   it('extends the previous request byte for byte as history grows', () => {
     const r1 = buildRequest({ prefix, history: history.slice(0, 1), reasoning: 'preserve' });
     const r2 = buildRequest({ prefix, history, reasoning: 'preserve' });
-    expect(r2.messages.slice(0, r1.messages.length).map((m) => JSON.stringify(m))).toEqual(r1.messages.map((m) => JSON.stringify(m)));
+    expect(r2.messages.slice(0, r1.messages.length).map((m) => JSON.stringify(m))).toEqual(
+      r1.messages.map((m) => JSON.stringify(m)),
+    );
   });
 
   it('applies the reasoning policy to assistant messages only', () => {
@@ -40,7 +59,18 @@ describe('buildRequest', () => {
 
 describe('canonical serialization', () => {
   it('round-trips an assistant tool call byte-stably, arguments in the model’s order', () => {
-    const fromServer: Message = { role: 'assistant', content: '', tool_calls: [{ function: { name: 'edit', arguments: '{"path":"a.ts","old":"x","new":"y"}' as unknown as Record<string, unknown> } }] };
+    const fromServer: Message = {
+      role: 'assistant',
+      content: '',
+      tool_calls: [
+        {
+          function: {
+            name: 'edit',
+            arguments: '{"path":"a.ts","old":"x","new":"y"}' as unknown as Record<string, unknown>,
+          },
+        },
+      ],
+    };
     const once = canonicalMessage(fromServer);
     const twice = canonicalMessage(structuredClone(once));
     expect(JSON.stringify(twice)).toBe(JSON.stringify(once));
@@ -58,7 +88,9 @@ describe('canonical serialization', () => {
   });
 
   it('stableStringify sorts keys', () => {
-    expect(stableStringify({ b: 1, a: { d: 2, c: [3, { f: 1, e: 2 }] } })).toBe('{"a":{"c":[3,{"e":2,"f":1}],"d":2},"b":1}');
+    expect(stableStringify({ b: 1, a: { d: 2, c: [3, { f: 1, e: 2 }] } })).toBe(
+      '{"a":{"c":[3,{"e":2,"f":1}],"d":2},"b":1}',
+    );
   });
 
   it('freezes tool schemas', () => {
@@ -81,23 +113,39 @@ describe('session prefix stability', () => {
   async function session(patch: Partial<Config> = {}) {
     const { createSession } = await import('../src/modes');
     const cwd = mkdtempSync(join(tmpdir(), 'quail-req-proj-'));
-    const config: Config = { ...structuredClone(DEFAULTS), host: fake.host, grounding: 'off', checkpoints: false, checks: { ...DEFAULTS.checks, auto: 'off', lspDiagnostics: false }, ...patch, models: { ...DEFAULTS.models, code: 'small', fast: 'small' } };
+    const config: Config = {
+      ...structuredClone(DEFAULTS),
+      host: fake.host,
+      grounding: 'off',
+      checkpoints: false,
+      checks: { ...DEFAULTS.checks, auto: 'off', lspDiagnostics: false },
+      ...patch,
+      models: { ...DEFAULTS.models, code: 'small', fast: 'small' },
+    };
     return createSession({ config, mode: 'code', cwd, model: 'small' });
   }
   const run = async (s: Awaited<ReturnType<typeof session>>, text: string) => {
     const evs: AgentEvent[] = [];
-    for await (const e of s.run(text, { signal: new AbortController().signal, approve: async () => 'yes' })) evs.push(e);
+    for await (const e of s.run(text, { signal: new AbortController().signal, approve: async () => 'yes' }))
+      evs.push(e);
     return evs;
   };
-  const call = (name: string, args: Record<string, unknown>) => ({ tool_calls: [{ function: { name, arguments: args } }] });
+  const call = (name: string, args: Record<string, unknown>) => ({
+    tool_calls: [{ function: { name, arguments: args } }],
+  });
 
   it('every request extends the previous one exactly, across turns, with reasoning preserved', async () => {
     const s = await session({ reasoning: { replay: { default: 'preserve' } } });
-    fake.script = [{ thinking: 'look ', ...call('list_dir', {}) }, { thinking: 'ok ', content: 'empty' }, { content: 'bye' }];
+    fake.script = [
+      { thinking: 'look ', ...call('list_dir', {}) },
+      { thinking: 'ok ', content: 'empty' },
+      { content: 'bye' },
+    ];
     await run(s, 'what is here?');
     await run(s, 'thanks');
     const render = (i: number) => fake.requests[i].messages.map((m) => JSON.stringify(m));
-    for (let i = 1; i < fake.requests.length; i++) expect(render(i).slice(0, render(i - 1).length)).toEqual(render(i - 1));
+    for (let i = 1; i < fake.requests.length; i++)
+      expect(render(i).slice(0, render(i - 1).length)).toEqual(render(i - 1));
     expect(fake.requests[1].messages[2].thinking).toBe('look ');
     expect(s.perf.prefixBreaks).toBe(0);
   });
@@ -121,7 +169,6 @@ describe('session prefix stability', () => {
     expect(fake.requests[1].tools).toEqual(fake.requests[0].tools);
     expect(fake.requests[1].messages[0]).toEqual(fake.requests[0].messages[0]);
   });
-
 });
 
 describe('tool surface', () => {
@@ -137,22 +184,35 @@ describe('tool surface', () => {
   async function session(surface: 'core' | 'all' = 'core') {
     const { createSession } = await import('../src/modes');
     const cwd = mkdtempSync(join(tmpdir(), 'quail-surf-proj-'));
-    const config: Config = { ...structuredClone(DEFAULTS), host: fake.host, grounding: 'off', checkpoints: false, tools: { surface, maxOutputTokens: 4000 }, checks: { ...DEFAULTS.checks, auto: 'off', lspDiagnostics: false }, models: { ...DEFAULTS.models, code: 'small', fast: 'small' } };
+    const config: Config = {
+      ...structuredClone(DEFAULTS),
+      host: fake.host,
+      grounding: 'off',
+      checkpoints: false,
+      tools: { surface, maxOutputTokens: 4000 },
+      checks: { ...DEFAULTS.checks, auto: 'off', lspDiagnostics: false },
+      models: { ...DEFAULTS.models, code: 'small', fast: 'small' },
+    };
     return createSession({ config, mode: 'code', cwd, model: 'small' });
   }
   const go = async (s: Awaited<ReturnType<typeof session>>, text: string) => {
     const evs: AgentEvent[] = [];
-    for await (const e of s.run(text, { signal: new AbortController().signal, approve: async () => 'yes' })) evs.push(e);
+    for await (const e of s.run(text, { signal: new AbortController().signal, approve: async () => 'yes' }))
+      evs.push(e);
     return evs;
   };
-  const call = (name: string, args: Record<string, unknown>) => ({ tool_calls: [{ function: { name, arguments: args } }] });
+  const call = (name: string, args: Record<string, unknown>) => ({
+    tool_calls: [{ function: { name, arguments: args } }],
+  });
 
   it('declares the core set plus tool_search and call_tool, and lists the long tail in the system prompt', async () => {
     const s = await session();
     fake.script = [{ content: 'ok' }];
     await go(s, 'hi');
     const names = fake.requests[0].tools!.map((t) => t.function.name);
-    expect(names).toEqual(expect.arrayContaining(['read_file', 'edit_file', 'run_command', 'tool_search', 'call_tool']));
+    expect(names).toEqual(
+      expect.arrayContaining(['read_file', 'edit_file', 'run_command', 'tool_search', 'call_tool']),
+    );
     expect(names).not.toContain('calculate');
     expect(names).not.toContain('jobs');
     expect(fake.requests[0].messages[0].content).toMatch(/## More tools[\s\S]*- calculate:/);
@@ -160,15 +220,28 @@ describe('tool surface', () => {
 
   it('tool_search returns schemas as a tool result; call_tool runs the real tool with validated arguments', async () => {
     const s = await session();
-    fake.script = [call('tool_search', { query: 'arithmetic math' }), call('call_tool', { name: 'calculate', arguments: { expression: '6*7' } }), call('call_tool', { name: 'calculate', arguments: { nope: 1 } }), { content: '42' }];
+    fake.script = [
+      call('tool_search', { query: 'arithmetic math' }),
+      call('call_tool', { name: 'calculate', arguments: { expression: '6*7' } }),
+      call('call_tool', { name: 'calculate', arguments: { nope: 1 } }),
+      { content: '42' },
+    ];
     const evs = await go(s, 'what is 6*7?');
     const results = fake.requests.slice(1).map((r) => r.messages.at(-1)!.content);
     expect(results[0]).toMatch(/"name": "calculate"[\s\S]*"parameters"/);
     expect(results[1]).toMatch(/42/);
     expect(results[2]).toMatch(/Invalid arguments for calculate/);
-    expect(evs.filter((e) => e.type === 'tool_end').map((e) => (e as { name: string }).name)).toEqual(['tool_search', 'calculate', 'calculate']);
+    expect(evs.filter((e) => e.type === 'tool_end').map((e) => (e as { name: string }).name)).toEqual([
+      'tool_search',
+      'calculate',
+      'calculate',
+    ]);
     // History keeps the call as the model made it.
-    expect(s.messages.filter((m) => m.role === 'tool').map((m) => m.tool_name)).toEqual(['tool_search', 'call_tool', 'call_tool']);
+    expect(s.messages.filter((m) => m.role === 'tool').map((m) => m.tool_name)).toEqual([
+      'tool_search',
+      'call_tool',
+      'call_tool',
+    ]);
   });
 
   it('still accepts a long-tail tool called directly by name', async () => {

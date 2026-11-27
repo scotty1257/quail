@@ -3,8 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { calibration, resetCalibrationCache } from '../src/llm/calibration';
-import { calibrateTokens, charsPerToken, classify, estimateTokens, TokenCounter } from '../src/tokens';
 import { LlamaServerBackend } from '../src/llm/llamaserver';
+import { calibrateTokens, charsPerToken, classify, estimateTokens, TokenCounter } from '../src/tokens';
 import { FakeOpenAI } from './fake-openai';
 
 beforeAll(() => {
@@ -38,7 +38,16 @@ describe('TokenCounter', () => {
   afterAll(() => f.close());
 
   it('counts exactly through /tokenize and caches by content', async () => {
-    const b = new LlamaServerBackend({ provider: 'l', kind: 'llama-server', id: 'm', baseUrl: `${f.base}/v1`, apiKey: undefined, keyHint: '', headers: {}, body: {} });
+    const b = new LlamaServerBackend({
+      provider: 'l',
+      kind: 'llama-server',
+      id: 'm',
+      baseUrl: `${f.base}/v1`,
+      apiKey: undefined,
+      keyHint: '',
+      headers: {},
+      body: {},
+    });
     const c = new TokenCounter(b, 'm');
     expect(c.exact).toBe(true);
     expect(await c.count('hello')).toBe(5); // the fake tokenizes per character

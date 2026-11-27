@@ -40,9 +40,13 @@ export async function addReminder(title: string, when?: Date, list?: string): Pr
     props.push('due date:d', 'remind me date:d');
   }
   const target = list ? `list "${esc(list)}"` : 'default list';
-  lines.push(`tell application "Reminders" to make new reminder at end of ${target} with properties {${props.join(', ')}}`);
+  lines.push(
+    `tell application "Reminders" to make new reminder at end of ${target} with properties {${props.join(', ')}}`,
+  );
   await osascript(lines.join('\n'));
-  return when ? `${title} — ${when.toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}` : title;
+  return when
+    ? `${title} — ${when.toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}`
+    : title;
 }
 
 export async function listReminders(): Promise<string[]> {

@@ -1,10 +1,10 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { type ConfigIssue, validateConfig } from './configcheck';
-import type { McpServerConfig } from './mcp';
 import { parse } from 'smol-toml';
-import { DEFAULT_PROVIDERS, setProviders, type Provider } from './llm/providers';
+import { type ConfigIssue, validateConfig } from './configcheck';
+import { DEFAULT_PROVIDERS, type Provider, setProviders } from './llm/providers';
+import type { McpServerConfig } from './mcp';
 import { loadProfile, profilePath } from './profile';
 
 export type Mode = 'ask' | 'chat' | 'code';
@@ -69,7 +69,15 @@ export interface Config {
    *   Off by default: the keyboard scrolls (option/shift+↑↓, PgUp/PgDn) and the mouse selects text as usual.
    * notify: show working/idle in the terminal title, and ring the bell when a turn of notifyAfter seconds or more ends.
    */
-  ui: { fullscreen: boolean; mouse: boolean; notify: boolean; notifyAfter: number; notifyStyle: 'bell' | 'system' | 'both'; links: 'auto' | 'on' | 'off'; background: 'auto' | 'dark' | 'light' };
+  ui: {
+    fullscreen: boolean;
+    mouse: boolean;
+    notify: boolean;
+    notifyAfter: number;
+    notifyStyle: 'bell' | 'system' | 'both';
+    links: 'auto' | 'on' | 'off';
+    background: 'auto' | 'dark' | 'light';
+  };
   /** Read answers aloud with macOS `say` (toggle with /say). voice: a `say -v` name (empty = system voice); rate: words per minute (0 = default). */
   voice: { speak: boolean; name: string; rate: number };
   /** MCP servers (stdio): [mcp.servers.<name>] with command, args, env, enabled, trust. */
@@ -167,7 +175,15 @@ export const DEFAULTS: Config = {
   location: '',
   web: { provider: 'auto', searxngUrl: '' },
   theme: { accent: '#b794f6', accent2: '#e879f9' },
-  ui: { fullscreen: true, mouse: false, notify: true, notifyAfter: 20, notifyStyle: 'bell', links: 'auto', background: 'auto' },
+  ui: {
+    fullscreen: true,
+    mouse: false,
+    notify: true,
+    notifyAfter: 20,
+    notifyStyle: 'bell',
+    links: 'auto',
+    background: 'auto',
+  },
   voice: { speak: false, name: '', rate: 0 },
   mcp: { servers: {} },
   permissions: { allow: [], deny: [], ask: [] },
@@ -202,7 +218,8 @@ function merge<T>(base: T, over: unknown): T {
 }
 
 /** Looks like a credential: an API key prefix, or a long run of key-ish characters. */
-const SECRETISH = /\b(?:sk|pk|rk|ghp|gho|github_pat|xox[abp]|AKIA|AIza|hf)[-_][A-Za-z0-9_-]{8,}|\b[A-Za-z0-9_-]{32,}\b/g;
+const SECRETISH =
+  /\b(?:sk|pk|rk|ghp|gho|github_pat|xox[abp]|AKIA|AIza|hf)[-_][A-Za-z0-9_-]{8,}|\b[A-Za-z0-9_-]{32,}\b/g;
 
 /**
  * smol-toml's message quotes the offending line. Hide anything that looks like a key, and explain the two
@@ -272,7 +289,8 @@ export function applyProfile(config: Config) {
   }
   const target = p.backend === 'ollama' ? p.model : `${p.provider}/${p.model}`;
   const base = p.backend === 'ollama' ? p.base : (p.base ?? p.model);
-  for (const k of Object.keys(config.models) as (keyof Config['models'])[]) if (config.models[k] === base) config.models[k] = target;
+  for (const k of Object.keys(config.models) as (keyof Config['models'])[])
+    if (config.models[k] === base) config.models[k] = target;
   config.aliases = { ...config.aliases, [base]: target };
   config.context = { ...config.context, [target]: p.backend === 'ollama' ? p.numCtx : p.nCtx };
   if (p.keepAlive) config.keepAlive = { ...config.keepAlive, [target]: p.keepAlive };
@@ -281,7 +299,10 @@ export function applyProfile(config: Config) {
     if (p.host) config.host = p.host;
     config.pinned = [...(config.pinned ?? []), target];
   } else {
-    config.providers = { ...config.providers, [p.provider]: { ...(config.providers[p.provider] ?? {}), kind: 'llama-server', baseUrl: p.url } };
+    config.providers = {
+      ...config.providers,
+      [p.provider]: { ...(config.providers[p.provider] ?? {}), kind: 'llama-server', baseUrl: p.url },
+    };
   }
 }
 
@@ -290,11 +311,13 @@ export function applyProfile(config: Config) {
  * num_ctx reloads the model and throws away its KV cache — and nothing at all when an active profile pins it in
  * the model's Modelfile.
  */
-export const requestCtx = (c: Config, model: string): number | undefined => (c.pinned?.includes(model) ? undefined : numCtx(c, model));
+export const requestCtx = (c: Config, model: string): number | undefined =>
+  c.pinned?.includes(model) ? undefined : numCtx(c, model);
 /** The model a request should really go to (an active profile routes its base model to the pinned build). */
 export const routeModel = (c: Config, model: string) => c.aliases?.[model] ?? model;
 export const numCtx = (c: Config, model: string) => c.context[model] ?? c.context.default ?? 131072;
-export const reasoningReplay = (c: Config, model: string): 'preserve' | 'drop' => c.reasoning?.replay?.[model] ?? c.reasoning?.replay?.default ?? 'drop';
+export const reasoningReplay = (c: Config, model: string): 'preserve' | 'drop' =>
+  c.reasoning?.replay?.[model] ?? c.reasoning?.replay?.default ?? 'drop';
 export const keepAlive = (c: Config, model: string) => c.keepAlive[model] ?? c.keepAlive.default ?? '30m';
 
 export const CONFIG_TEMPLATE = `# quail configuration — every key is optional; defaults shown.

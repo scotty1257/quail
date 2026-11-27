@@ -33,7 +33,10 @@ export function renderDiff(patch: string, maxLines = 400, cwd?: string): string 
   const red = chalk.hex(theme.err);
   const faint = chalk.hex(theme.faint);
   const out: string[] = [
-    chalk.bold.hex(theme.cream)(`${sum.files.length} file${sum.files.length === 1 ? '' : 's'} changed `) + green(`+${sum.added}`) + ' ' + red(`−${sum.removed}`),
+    chalk.bold.hex(theme.cream)(`${sum.files.length} file${sum.files.length === 1 ? '' : 's'} changed `) +
+      green(`+${sum.added}`) +
+      ' ' +
+      red(`−${sum.removed}`),
     ...sum.files.map((f) => `  ${fileLink(f.path, f.path, cwd)} ${green(`+${f.added}`)} ${red(`−${f.removed}`)}`),
     '',
   ];
@@ -42,11 +45,13 @@ export function renderDiff(patch: string, maxLines = 400, cwd?: string): string 
   for (const line of body) {
     if (shown >= maxLines) break;
     // Drop git's plumbing lines; the file header says enough.
-    if (/^(index |similarity |rename |new file mode|deleted file mode|old mode|new mode|\+\+\+ |--- )/.test(line)) continue;
+    if (/^(index |similarity |rename |new file mode|deleted file mode|old mode|new mode|\+\+\+ |--- )/.test(line))
+      continue;
     let styled: string;
     const head = /^diff --git a\/(.*) b\/(.*)$/.exec(line);
     if (head) styled = (shown ? '\n' : '') + chalk.bold.hex(theme.accent)(`▍ ${fileLink(head[2], head[2], cwd)}`);
-    else if (line.startsWith('@@')) styled = faint(line.replace(/^(@@[^@]*@@)(.*)$/, '$1') + chalk.hex(theme.muted)(line.replace(/^@@[^@]*@@/, '')));
+    else if (line.startsWith('@@'))
+      styled = faint(line.replace(/^(@@[^@]*@@)(.*)$/, '$1') + chalk.hex(theme.muted)(line.replace(/^@@[^@]*@@/, '')));
     else if (line.startsWith('+')) styled = green(line);
     else if (line.startsWith('-')) styled = red(line);
     else if (line.startsWith('\\')) styled = faint(line);
@@ -54,7 +59,10 @@ export function renderDiff(patch: string, maxLines = 400, cwd?: string): string 
     out.push(styled);
     shown++;
   }
-  const rest = body.filter((l) => !/^(index |similarity |rename |new file mode|deleted file mode|old mode|new mode|\+\+\+ |--- )/.test(l)).length - shown;
+  const rest =
+    body.filter(
+      (l) => !/^(index |similarity |rename |new file mode|deleted file mode|old mode|new mode|\+\+\+ |--- )/.test(l),
+    ).length - shown;
   if (rest > 1) out.push(faint(`… ${rest} more lines (git diff shows them all)`));
   return out.join('\n');
 }

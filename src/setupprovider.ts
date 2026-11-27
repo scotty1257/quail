@@ -62,7 +62,9 @@ export async function setupProvider(provider: string, remove: boolean): Promise<
   const err = (s: string) => chalk.hex(theme.err)(s);
   const dim = (s: string) => chalk.hex(theme.faint)(s);
   if (!known.includes(provider)) {
-    process.stderr.write(err(`No provider "${provider}". Known: ${known.join(', ')} (add more under [providers] in the config).\n`));
+    process.stderr.write(
+      err(`No provider "${provider}". Known: ${known.join(', ')} (add more under [providers] in the config).\n`),
+    );
     return 1;
   }
   if (remove) {
@@ -72,7 +74,12 @@ export async function setupProvider(provider: string, remove: boolean): Promise<
   }
   const r = remoteModel(`${provider}/x`)!;
   const saved = storedKey(provider);
-  if (r.apiKey && r.apiKey !== saved) console.log(dim(`A ${provider} key is already set in your environment or config (${maskKey(r.apiKey)}); it takes precedence over a saved one.`));
+  if (r.apiKey && r.apiKey !== saved)
+    console.log(
+      dim(
+        `A ${provider} key is already set in your environment or config (${maskKey(r.apiKey)}); it takes precedence over a saved one.`,
+      ),
+    );
   if (provider === 'openrouter') console.log(dim('Create a key at https://openrouter.ai/settings/keys'));
   let key: string;
   try {

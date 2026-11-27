@@ -2,7 +2,15 @@ import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { ApiIndex, cleanXml, missingMemberHints, parseJsonDocs, parseMarkdownDocs, parseXmlDocs, relatedDocs } from '../src/apidocs';
+import {
+  ApiIndex,
+  cleanXml,
+  missingMemberHints,
+  parseJsonDocs,
+  parseMarkdownDocs,
+  parseXmlDocs,
+  relatedDocs,
+} from '../src/apidocs';
 import { condenseOutput } from '../src/checks';
 import { DEFAULTS } from '../src/config';
 import { extractEditBlocks } from '../src/llm/toolparse';
@@ -17,13 +25,26 @@ describe('repo map (tree-sitter)', () => {
   it('extracts signatures and members across languages', async () => {
     const cs = `namespace Acme {\n  public class PartBuilder : IBuilder {\n    public int Count { get; set; }\n    public bool Build(IModelDoc2 doc, string name) { return true; }\n  }\n}`;
     const defs = (await tagFile('a.cs', cs))!.defs.map((d) => `${d.depth} ${d.line} ${d.signature}`);
-    expect(defs).toEqual(['0 2 public class PartBuilder : IBuilder', '1 3 public int Count', '1 4 public bool Build(IModelDoc2 doc, string name)']);
+    expect(defs).toEqual([
+      '0 2 public class PartBuilder : IBuilder',
+      '1 3 public int Count',
+      '1 4 public bool Build(IModelDoc2 doc, string name)',
+    ]);
 
     const ts = `export interface Opts { a: number }\nexport class S {\n  run(x: string): void {}\n}\nexport const f = (a: number) => a;\nfunction local() { const inner = () => 1; }\n`;
-    expect((await tagFile('a.ts', ts))!.defs.map((d) => d.signature)).toEqual(['interface Opts', 'class S', 'run(x: string): void', 'const f = (a: number) =>', 'function local()']);
+    expect((await tagFile('a.ts', ts))!.defs.map((d) => d.signature)).toEqual([
+      'interface Opts',
+      'class S',
+      'run(x: string): void',
+      'const f = (a: number) =>',
+      'function local()',
+    ]);
 
     const py = `class Foo(Base):\n    def bar(self, x: int) -> str:\n        def inner(): pass\n        return ''\n`;
-    expect((await tagFile('a.py', py))!.defs.map((d) => d.signature)).toEqual(['class Foo(Base)', 'def bar(self, x: int) -> str']);
+    expect((await tagFile('a.py', py))!.defs.map((d) => d.signature)).toEqual([
+      'class Foo(Base)',
+      'def bar(self, x: int) -> str',
+    ]);
 
     const go = `package m\ntype S struct { A int }\nfunc (s *S) Do(x int) error { return nil }\n`;
     expect((await tagFile('a.go', go))!.defs.map((d) => d.name)).toEqual(['S', 'Do']);
@@ -33,11 +54,17 @@ describe('repo map (tree-sitter)', () => {
     const d = dir();
     writeFileSync(join(d, 'core.ts'), 'export function parseThing(s: string) { return s; }\n');
     writeFileSync(join(d, 'leaf.ts'), 'export function leafOnly() {}\n');
-    for (const n of ['a', 'b', 'c']) writeFileSync(join(d, `${n}.ts`), `import { parseThing } from './core';\nexport function use${n}() { return parseThing('x'); }\n`);
+    for (const n of ['a', 'b', 'c'])
+      writeFileSync(
+        join(d, `${n}.ts`),
+        `import { parseThing } from './core';\nexport function use${n}() { return parseThing('x'); }\n`,
+      );
     const idx = (await buildRepoIndex(d, ['a.ts', 'b.ts', 'c.ts', 'core.ts', 'leaf.ts']))!;
     expect(idx.map.split('\n')[0]).toBe('core.ts');
     expect(idx.map.indexOf('leaf.ts')).toBeGreaterThan(idx.map.indexOf('core.ts'));
-    expect(idx.defs.get('parseThing')).toEqual([{ file: 'core.ts', line: 1, signature: 'function parseThing(s: string)' }]);
+    expect(idx.defs.get('parseThing')).toEqual([
+      { file: 'core.ts', line: 1, signature: 'function parseThing(s: string)' },
+    ]);
   });
 });
 
@@ -67,7 +94,11 @@ describe('API docs', () => {
     expect(e.signature).toBe('IFeatureManager.FeatureExtrusion3(bool Sd, ref double Depth, object Obj)');
     expect(e.summary).toBe('Creates an `extrude`.');
     expect(idx.exact('FeatureFillet3')[0].summary).toBe('Creates a fillet. See swconst.swFeatureFilletOptions_e.');
-    expect(idx.exact('IModelDoc2.Extension')[0]).toMatchObject({ kind: 'property', signature: 'property IModelDoc2.Extension', returns: 'IModelDocExtension' });
+    expect(idx.exact('IModelDoc2.Extension')[0]).toMatchObject({
+      kind: 'property',
+      signature: 'property IModelDoc2.Extension',
+      returns: 'IModelDocExtension',
+    });
     expect(idx.exact('SolidWorks.Interop.sldworks.IFeatureManager.FeatureFillet3')).toHaveLength(1);
     expect(idx.members('IFeatureManager').map((m) => m.name)).toEqual(['FeatureExtrusion3', 'FeatureFillet3']);
   });
@@ -77,17 +108,27 @@ describe('API docs', () => {
   });
 
   it('injects docs only for unambiguous names in a message', () => {
-    expect(relatedDocs(idx, 'use FeatureExtrusion3 to extrude it')).toMatch(/### IFeatureManager\.FeatureExtrusion3[\s\S]*Depth in meters/);
+    expect(relatedDocs(idx, 'use FeatureExtrusion3 to extrude it')).toMatch(
+      /### IFeatureManager\.FeatureExtrusion3[\s\S]*Depth in meters/,
+    );
     expect(relatedDocs(idx, 'just a sentence')).toBe('');
   });
 
   it('suggests the real members for "no such member" errors', () => {
-    const hint = missingMemberHints(idx, "error CS1061: 'IFeatureManager' does not contain a definition for 'FeatureExtrude3'");
-    expect(hint).toMatch(/IFeatureManager has no member "FeatureExtrude3"[\s\S]*- IFeatureManager\.FeatureExtrusion3\(/);
+    const hint = missingMemberHints(
+      idx,
+      "error CS1061: 'IFeatureManager' does not contain a definition for 'FeatureExtrude3'",
+    );
+    expect(hint).toMatch(
+      /IFeatureManager has no member "FeatureExtrude3"[\s\S]*- IFeatureManager\.FeatureExtrusion3\(/,
+    );
   });
 
   it('reads JSON lines and markdown notes too', () => {
-    const j = parseJsonDocs('{"name":"Api.Do","signature":"int Api.Do(string s)","summary":"does","params":{"s":"input"}}\n', 'x.jsonl');
+    const j = parseJsonDocs(
+      '{"name":"Api.Do","signature":"int Api.Do(string s)","summary":"does","params":{"s":"input"}}\n',
+      'x.jsonl',
+    );
     expect(j[0]).toMatchObject({ key: 'Api.Do', type: 'Api', params: [['s', 'input']] });
     const m = parseMarkdownDocs('# Notes\nintro\n## Api.Run(x)\nRuns x.\n', 'n.md');
     expect(m.map((e) => e.key)).toEqual(['Notes', 'Api.Run']);
@@ -99,11 +140,31 @@ describe('edits for small models', () => {
   it('applies several edits atomically', async () => {
     const d = dir();
     writeFileSync(join(d, 'a.ts'), 'const a = 1;\nconst b = 2;\nconst c = 3;\n');
-    const ok = await editFileTool.run({ path: 'a.ts', edits: [{ old_string: 'a = 1', new_string: 'a = 10' }, { old_string: 'c = 3', new_string: 'c = 30' }] } as never, ctx(d) as never);
+    const ok = await editFileTool.run(
+      {
+        path: 'a.ts',
+        edits: [
+          { old_string: 'a = 1', new_string: 'a = 10' },
+          { old_string: 'c = 3', new_string: 'c = 30' },
+        ],
+      } as never,
+      ctx(d) as never,
+    );
     expect(readFileSync(join(d, 'a.ts'), 'utf8')).toBe('const a = 10;\nconst b = 2;\nconst c = 30;\n');
-    expect((ok as { output: string }).output).toMatch(/2 replacements[\s\S]*Lines 2-4 now read:\n    2  const b = 2;\n    3  const c = 30;/);
+    expect((ok as { output: string }).output).toMatch(
+      /2 replacements[\s\S]*Lines 2-4 now read:\n    2  const b = 2;\n    3  const c = 30;/,
+    );
 
-    const bad = (await editFileTool.run({ path: 'a.ts', edits: [{ old_string: 'b = 2', new_string: 'b = 20' }, { old_string: 'zzz', new_string: 'y' }] } as never, ctx(d) as never)) as { output: string; isError: boolean };
+    const bad = (await editFileTool.run(
+      {
+        path: 'a.ts',
+        edits: [
+          { old_string: 'b = 2', new_string: 'b = 20' },
+          { old_string: 'zzz', new_string: 'y' },
+        ],
+      } as never,
+      ctx(d) as never,
+    )) as { output: string; isError: boolean };
     expect(bad.isError).toBe(true);
     expect(bad.output).toMatch(/Edit 2 of 2[\s\S]*No edits were applied/);
     expect(readFileSync(join(d, 'a.ts'), 'utf8')).toContain('b = 2;');
@@ -111,10 +172,15 @@ describe('edits for small models', () => {
 
   it('shows the closest text when old_string does not match', async () => {
     const text = 'function a() {\n  const total = price * qty;\n  return total;\n}\n';
-    expect(closestRegion(text, '  const total = price * quantity;\n  return total;')).toBe('    1  function a() {\n    2    const total = price * qty;\n    3    return total;\n    4  }');
+    expect(closestRegion(text, '  const total = price * quantity;\n  return total;')).toBe(
+      '    1  function a() {\n    2    const total = price * qty;\n    3    return total;\n    4  }',
+    );
     const d = dir();
     writeFileSync(join(d, 'a.js'), text);
-    const r = (await editFileTool.run({ path: 'a.js', old_string: 'const total = price * quantity;', new_string: 'x' } as never, ctx(d) as never)) as { output: string };
+    const r = (await editFileTool.run(
+      { path: 'a.js', old_string: 'const total = price * quantity;', new_string: 'x' } as never,
+      ctx(d) as never,
+    )) as { output: string };
     expect(r.output).toMatch(/closest text in the file is:\n[\s\S]*2 {4}const total = price \* qty;/);
   });
 
@@ -126,16 +192,27 @@ describe('edits for small models', () => {
 
     const d = dir();
     writeFileSync(join(d, 'big.ts'), Array.from({ length: 60 }, (_, i) => `line ${i}`).join('\n'));
-    const r = (await writeFileTool.run({ path: 'big.ts', content: 'tiny' } as never, ctx(d) as never)) as { output: string; isError: boolean };
+    const r = (await writeFileTool.run({ path: 'big.ts', content: 'tiny' } as never, ctx(d) as never)) as {
+      output: string;
+      isError: boolean;
+    };
     expect(r.isError).toBe(true);
     expect(r.output).toMatch(/use edit_file/);
-    const small = (await writeFileTool.run({ path: 'new.ts', content: 'x' } as never, ctx(d) as never)) as { isError?: boolean };
+    const small = (await writeFileTool.run({ path: 'new.ts', content: 'x' } as never, ctx(d) as never)) as {
+      isError?: boolean;
+    };
     expect(small.isError).toBeFalsy();
   });
 
   it('recovers SEARCH/REPLACE blocks', () => {
-    const r = extractEditBlocks('Here:\n\n`src/a.py`\n```python\n<<<<<<< SEARCH\nx = 1\n=======\nx = 2\n>>>>>>> REPLACE\n```\nDone.');
-    expect(r.calls).toEqual([{ function: { name: 'edit_file', arguments: { path: 'src/a.py', old_string: 'x = 1\n', new_string: 'x = 2\n' } } }]);
+    const r = extractEditBlocks(
+      'Here:\n\n`src/a.py`\n```python\n<<<<<<< SEARCH\nx = 1\n=======\nx = 2\n>>>>>>> REPLACE\n```\nDone.',
+    );
+    expect(r.calls).toEqual([
+      {
+        function: { name: 'edit_file', arguments: { path: 'src/a.py', old_string: 'x = 1\n', new_string: 'x = 2\n' } },
+      },
+    ]);
     expect(r.rest).toBe('Here:\n\n`src/a.py`\n\nDone.');
   });
 });

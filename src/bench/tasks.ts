@@ -6,7 +6,8 @@ import { nodeTest, PKG, TASKS, type Task } from '../eval';
  * Live replay tasks: small but real multi-step coding jobs (read, edit across files, run tests, fix). Each one is
  * checked mechanically. They double as the source of the shipped forced-replay fixtures.
  */
-const t = (name: string, body: string) => `import { test } from 'node:test';\nimport assert from 'node:assert/strict';\n${body}`;
+const t = (name: string, body: string) =>
+  `import { test } from 'node:test';\nimport assert from 'node:assert/strict';\n${body}`;
 
 const read = (dir: string, f: string) => (existsSync(join(dir, f)) ? readFileSync(join(dir, f), 'utf8') : '');
 
@@ -15,20 +16,26 @@ export const LIVE_TASKS: Task[] = [
   {
     id: 'fix-missing-await',
     suite: 'code',
-    prompt: 'The tests fail intermittently with a pending promise. Find the bug in the source and fix it, then run the tests.',
+    prompt:
+      'The tests fail intermittently with a pending promise. Find the bug in the source and fix it, then run the tests.',
     files: {
       'package.json': PKG,
-      'db.js': 'export async function fetchUser(id) {\n  await new Promise((r) => setTimeout(r, 5));\n  return { id, name: `user${id}` };\n}\n',
+      'db.js':
+        'export async function fetchUser(id) {\n  await new Promise((r) => setTimeout(r, 5));\n  return { id, name: `user${id}` };\n}\n',
       'service.js':
         "import { fetchUser } from './db.js';\n\nexport async function userNames(ids) {\n  const names = [];\n  for (const id of ids) {\n    const u = fetchUser(id);\n    names.push(u.name);\n  }\n  return names;\n}\n",
-      'service.test.js': t('', "import { userNames } from './service.js';\ntest('names', async () => assert.deepEqual(await userNames([1, 2]), ['user1', 'user2']));\n"),
+      'service.test.js': t(
+        '',
+        "import { userNames } from './service.js';\ntest('names', async () => assert.deepEqual(await userNames([1, 2]), ['user1', 'user2']));\n",
+      ),
     },
     check: ({ dir }) => nodeTest(dir),
   },
   {
     id: 'add-cli-flag',
     suite: 'code',
-    prompt: 'Add a `--verbose` (alias `-v`) boolean flag to parseArgs in cli.js: it sets `verbose: true` in the result and defaults to false. Keep the existing flags working and make the tests pass.',
+    prompt:
+      'Add a `--verbose` (alias `-v`) boolean flag to parseArgs in cli.js: it sets `verbose: true` in the result and defaults to false. Keep the existing flags working and make the tests pass.',
     files: {
       'package.json': PKG,
       'cli.js':
@@ -73,13 +80,18 @@ export const LIVE_TASKS: Task[] = [
     check: ({ dir }) => {
       if (!nodeTest(dir)) return false;
       const v = read(dir, 'validate.js');
-      return /export\s+(function\s+isValidEmail|const\s+isValidEmail)/.test(v) && /isValidEmail/.test(read(dir, 'signup.js')) && /isValidEmail/.test(read(dir, 'invite.js'));
+      return (
+        /export\s+(function\s+isValidEmail|const\s+isValidEmail)/.test(v) &&
+        /isValidEmail/.test(read(dir, 'signup.js')) &&
+        /isValidEmail/.test(read(dir, 'invite.js'))
+      );
     },
   },
   {
     id: 'config-defaults',
     suite: 'code',
-    prompt: 'loadConfig crashes when the config file does not exist. Make it return the defaults instead (and merge a partial file over the defaults). Make the tests pass.',
+    prompt:
+      'loadConfig crashes when the config file does not exist. Make it return the defaults instead (and merge a partial file over the defaults). Make the tests pass.',
     files: {
       'package.json': PKG,
       'config.js':
@@ -94,15 +106,20 @@ export const LIVE_TASKS: Task[] = [
   {
     id: 'write-tests',
     suite: 'code',
-    prompt: 'Write tests for slugify in slugify.test.js (node:test): at least four cases covering spaces, punctuation, repeated dashes and leading/trailing whitespace. Run them and make sure they pass without changing slugify.js.',
+    prompt:
+      'Write tests for slugify in slugify.test.js (node:test): at least four cases covering spaces, punctuation, repeated dashes and leading/trailing whitespace. Run them and make sure they pass without changing slugify.js.',
     files: {
       'package.json': PKG,
-      'slugify.js': "export function slugify(s) {\n  return s.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');\n}\n",
+      'slugify.js':
+        "export function slugify(s) {\n  return s.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');\n}\n",
     },
     check: ({ dir }) => {
       const tests = read(dir, 'slugify.test.js');
-      const original = "export function slugify(s) {\n  return s.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');\n}\n";
-      return nodeTest(dir) && (tests.match(/\b(test|it)\s*\(/g)?.length ?? 0) >= 4 && read(dir, 'slugify.js') === original;
+      const original =
+        "export function slugify(s) {\n  return s.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');\n}\n";
+      return (
+        nodeTest(dir) && (tests.match(/\b(test|it)\s*\(/g)?.length ?? 0) >= 4 && read(dir, 'slugify.js') === original
+      );
     },
   },
   {

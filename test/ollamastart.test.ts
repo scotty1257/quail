@@ -17,12 +17,19 @@ import { pullLine, pullModel } from '../src/ollamastart';
 describe('pull', () => {
   it('formats progress', () => {
     expect(pullLine('m', { status: 'pulling manifest' })).toBe('m  pulling manifest');
-    expect(pullLine('m', { status: 'pulling abc', completed: 1e9, total: 2e9 }, 10)).toBe('m  ▕█████░░░░░▏ 50% · 1.0/2.0 GB');
+    expect(pullLine('m', { status: 'pulling abc', completed: 1e9, total: 2e9 }, 10)).toBe(
+      'm  ▕█████░░░░░▏ 50% · 1.0/2.0 GB',
+    );
   });
   it('streams progress from the server', async () => {
     const server = createServer((req, res) => {
       res.setHeader('content-type', 'application/x-ndjson');
-      for (const ev of [{ status: 'pulling manifest' }, { status: 'pulling x', completed: 5, total: 10 }, { status: 'success' }]) res.write(JSON.stringify(ev) + '\n');
+      for (const ev of [
+        { status: 'pulling manifest' },
+        { status: 'pulling x', completed: 5, total: 10 },
+        { status: 'success' },
+      ])
+        res.write(JSON.stringify(ev) + '\n');
       res.end();
     });
     await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));

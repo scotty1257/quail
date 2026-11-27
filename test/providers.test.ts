@@ -13,8 +13,17 @@ describe('remoteModel', () => {
   it('routes by provider prefix and keeps the rest of the id', () => {
     vi.stubEnv('OPENROUTER_API_KEY', 'sk-or');
     const r = remoteModel('openrouter/nousresearch/hermes-4-405b')!;
-    expect(r).toMatchObject({ provider: 'openrouter', id: 'nousresearch/hermes-4-405b', baseUrl: 'https://openrouter.ai/api/v1', apiKey: 'sk-or' });
-    expect(remoteModel('nous/Hermes-4-70B')).toMatchObject({ provider: 'nous', id: 'Hermes-4-70B', baseUrl: 'https://inference-api.nousresearch.com/v1' });
+    expect(r).toMatchObject({
+      provider: 'openrouter',
+      id: 'nousresearch/hermes-4-405b',
+      baseUrl: 'https://openrouter.ai/api/v1',
+      apiKey: 'sk-or',
+    });
+    expect(remoteModel('nous/Hermes-4-70B')).toMatchObject({
+      provider: 'nous',
+      id: 'Hermes-4-70B',
+      baseUrl: 'https://inference-api.nousresearch.com/v1',
+    });
   });
   it('leaves Ollama names (including namespaced ones) alone', () => {
     expect(remoteModel('qwen3.5:4b')).toBeUndefined();
@@ -30,7 +39,11 @@ describe('toOpenAIMessages', () => {
   it('assigns tool-call ids and pairs tool results in order', () => {
     const out = toOpenAIMessages([
       { role: 'user', content: 'hi' },
-      { role: 'assistant', content: '', tool_calls: [{ function: { name: 'a', arguments: { x: 1 } } }, { function: { name: 'b', arguments: {} } }] },
+      {
+        role: 'assistant',
+        content: '',
+        tool_calls: [{ function: { name: 'a', arguments: { x: 1 } } }, { function: { name: 'b', arguments: {} } }],
+      },
       { role: 'tool', content: 'ra', tool_name: 'a' },
       { role: 'tool', content: 'rb', tool_name: 'b' },
     ]);
@@ -46,7 +59,9 @@ describe('toOpenAIMessages', () => {
     expect(out[3]).toEqual({ role: 'tool', tool_call_id: 'call_1', content: 'rb' });
   });
   it('turns images into data-URL parts', () => {
-    const out = toOpenAIMessages([{ role: 'user', content: 'look', images: ['iVBORw0KGgo='] }]) as { content: unknown[] }[];
+    const out = toOpenAIMessages([{ role: 'user', content: 'look', images: ['iVBORw0KGgo='] }]) as {
+      content: unknown[];
+    }[];
     expect(out[0].content[1]).toEqual({ type: 'image_url', image_url: { url: 'data:image/png;base64,iVBORw0KGgo=' } });
   });
 });
@@ -72,22 +87,47 @@ describe('chatStream with a hosted model', () => {
     const fetchMock = vi.fn(async () =>
       sse([
         { choices: [{ delta: { content: 'Reading ' } }] },
-        { choices: [{ delta: { content: 'it.', tool_calls: [{ index: 0, id: 'c1', function: { name: 'read_file', arguments: '{"pa' } }] } }] },
+        {
+          choices: [
+            {
+              delta: {
+                content: 'it.',
+                tool_calls: [{ index: 0, id: 'c1', function: { name: 'read_file', arguments: '{"pa' } }],
+              },
+            },
+          ],
+        },
         { choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: 'th":"a.ts"}' } }] } }] },
         { choices: [], usage: { prompt_tokens: 12, completion_tokens: 7 } },
       ]),
     );
     vi.stubGlobal('fetch', fetchMock);
     const events: StreamEvent[] = [];
-    const tools = [{ type: 'function', function: { name: 'read_file', description: '', parameters: { type: 'object', properties: {} } } }];
-    for await (const ev of chatStream('http://unused', { model: 'nous/Hermes-4-70B', messages: [{ role: 'user', content: 'go' }], tools, numCtx: 8192 })) events.push(ev);
+    const tools = [
+      {
+        type: 'function',
+        function: { name: 'read_file', description: '', parameters: { type: 'object', properties: {} } },
+      },
+    ];
+    for await (const ev of chatStream('http://unused', {
+      model: 'nous/Hermes-4-70B',
+      messages: [{ role: 'user', content: 'go' }],
+      tools,
+      numCtx: 8192,
+    }))
+      events.push(ev);
 
     const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toBe('https://inference-api.nousresearch.com/v1/chat/completions');
     expect((init.headers as Record<string, string>).Authorization).toBe('Bearer nk');
     expect(JSON.parse(init.body as string)).toMatchObject({ model: 'Hermes-4-70B', stream: true, tools });
 
-    expect(events.filter((e) => e.type === 'text').map((e) => (e as { text: string }).text).join('')).toBe('Reading it.');
+    expect(
+      events
+        .filter((e) => e.type === 'text')
+        .map((e) => (e as { text: string }).text)
+        .join(''),
+    ).toBe('Reading it.');
     const done = events.at(-1) as Extract<StreamEvent, { type: 'done' }>;
     expect(done.message.tool_calls).toEqual([{ function: { name: 'read_file', arguments: { path: 'a.ts' } } }]);
     expect(done.stats).toMatchObject({ promptTokens: 12, evalTokens: 7 });

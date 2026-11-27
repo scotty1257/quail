@@ -83,6 +83,11 @@ export function listProviders(): { name: string; ready: boolean; keyHint: string
     .filter(([, p]) => p?.baseUrl)
     .map(([name, p]) => {
       const r = remoteModel(`${name}/x`)!;
-      return { name, ready: !!r.apiKey || r.kind === 'llama-server', keyHint: r.keyHint, models: (p.models ?? []).map((m) => `${name}/${m}`) };
+      return {
+        name,
+        ready: !!r.apiKey || r.kind === 'llama-server',
+        keyHint: r.keyHint,
+        models: (p.models ?? []).map((m) => `${name}/${m}`),
+      };
     });
 }

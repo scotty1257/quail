@@ -1,5 +1,5 @@
 import type { Message } from 'ollama';
-import { keepAlive, type Config, requestCtx } from './config';
+import { type Config, keepAlive, requestCtx } from './config';
 import { complete, embed } from './llm/client';
 import * as store from './store/db';
 
@@ -65,7 +65,10 @@ export async function findDuplicate(
     temperature: 0,
     format: {
       type: 'object',
-      properties: { match: { type: 'integer' }, relation: { type: 'string', enum: ['duplicate', 'update', 'different'] } },
+      properties: {
+        match: { type: 'integer' },
+        relation: { type: 'string', enum: ['duplicate', 'update', 'different'] },
+      },
       required: ['match', 'relation'],
     },
     messages: [
@@ -80,7 +83,10 @@ export async function findDuplicate(
           'Examples: "Lives in Porto." vs NEW "Moved to Lisbon." → update. "Prefers metric units." vs NEW "Prefers imperial units." → update. ' +
           '"Has a beagle named Pepper." vs NEW "Has a dog called Pepper." → duplicate. "Has a beagle." vs NEW "Is vegetarian." → different.',
       },
-      { role: 'user', content: `EXISTING:\n${candidates.map((x, i) => `${i + 1}. ${x.m.text}`).join('\n')}\n\nNEW: ${text}` },
+      {
+        role: 'user',
+        content: `EXISTING:\n${candidates.map((x, i) => `${i + 1}. ${x.m.text}`).join('\n')}\n\nNEW: ${text}`,
+      },
     ],
   }).catch(() => '');
   try {
@@ -110,7 +116,11 @@ export async function saveMemory(c: Config, text: string): Promise<number> {
 export async function backfillEmbeddings(c: Config) {
   const missing = store.memoriesWithEmbeddings().filter((m) => !m.embedding);
   if (!missing.length || embedOk === false) return;
-  const vecs = await embed(c.host, c.models.embed, missing.map((m) => m.text));
+  const vecs = await embed(
+    c.host,
+    c.models.embed,
+    missing.map((m) => m.text),
+  );
   embedOk = !!vecs;
   vecs?.forEach((v, i) => store.setMemoryEmbedding(missing[i].id, v));
 }
@@ -156,7 +166,11 @@ export async function suggestMemories(c: Config, messages: Message[]): Promise<s
     .map((m) => `${m.role === 'user' ? 'USER' : 'ASSISTANT'}: ${m.content.slice(0, 1500)}`)
     .join('\n')
     .slice(-12000);
-  const known = store.allMemories(200).map((m) => `- ${m.text}`).join('\n') || '(none)';
+  const known =
+    store
+      .allMemories(200)
+      .map((m) => `- ${m.text}`)
+      .join('\n') || '(none)';
   const raw = await complete(c.host, {
     model: c.models.fast,
     numCtx: requestCtx(c, c.models.fast),

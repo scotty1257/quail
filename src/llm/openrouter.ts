@@ -45,7 +45,9 @@ export function parseCatalog(json: unknown): OpenRouterModel[] {
 }
 
 /** Every OpenRouter model (from the cache when it's less than a day old; a stale cache beats nothing offline). */
-export async function openRouterModels(o: { refresh?: boolean; fetchImpl?: typeof fetch } = {}): Promise<OpenRouterModel[]> {
+export async function openRouterModels(
+  o: { refresh?: boolean; fetchImpl?: typeof fetch } = {},
+): Promise<OpenRouterModel[]> {
   const path = cachePath();
   let cached: OpenRouterModel[] | undefined;
   try {
@@ -73,7 +75,10 @@ export async function checkOpenRouterKey(
   fetchImpl: typeof fetch = fetch,
 ): Promise<{ ok: true; label?: string; remaining?: number | null } | { ok: false; error: string }> {
   try {
-    const res = await fetchImpl(`${OPENROUTER_API}/key`, { headers: { Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(15_000) });
+    const res = await fetchImpl(`${OPENROUTER_API}/key`, {
+      headers: { Authorization: `Bearer ${key}` },
+      signal: AbortSignal.timeout(15_000),
+    });
     if (res.status === 401 || res.status === 403) return { ok: false, error: 'OpenRouter rejected this key' };
     if (!res.ok) return { ok: false, error: `OpenRouter answered HTTP ${res.status}` };
     const d = ((await res.json()) as { data?: { label?: string; limit_remaining?: number | null } }).data ?? {};
@@ -88,7 +93,10 @@ const price = (n: number) => (n === 0 ? 'free' : n < 0.1 ? `$${n.toFixed(3)}` : 
 /** "128k ctx · $0.20/$0.60 per M · vision" for pickers and lists. */
 export function modelHint(m: OpenRouterModel): string {
   const ctx = m.contextLength >= 1000 ? `${Math.round(m.contextLength / 1000)}k ctx` : '';
-  const cost = m.promptPrice === 0 && m.completionPrice === 0 ? 'free' : `${price(m.promptPrice)}/${price(m.completionPrice)} per M`;
+  const cost =
+    m.promptPrice === 0 && m.completionPrice === 0
+      ? 'free'
+      : `${price(m.promptPrice)}/${price(m.completionPrice)} per M`;
   return [ctx, cost, m.vision ? 'vision' : '', m.tools ? '' : 'chat only (no tools)'].filter(Boolean).join(' · ');
 }
 

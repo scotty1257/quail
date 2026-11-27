@@ -3,7 +3,12 @@ import { readdirSync } from 'node:fs';
 
 export function sh(cwd: string, cmd: string, args: string[]): string {
   try {
-    return execFileSync(cmd, args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 3000 }).trim();
+    return execFileSync(cmd, args, {
+      cwd,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+      timeout: 3000,
+    }).trim();
   } catch {
     return '';
   }
@@ -22,4 +27,3 @@ export function projectFiles(cwd: string): string[] {
   }
   return files;
 }
-

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { Backend } from './llm/backend';
-import { blend, calibration, updateCalibration, type ContentKind } from './llm/calibration';
+import { blend, type ContentKind, calibration, updateCalibration } from './llm/calibration';
 
 /**
  * Token accounting. Exact where the server can tokenize (llama-server /tokenize, cached by content hash);
@@ -30,7 +30,10 @@ export function charsPerToken(kind: ContentKind, model?: string): number {
 }
 
 /** Estimate without a tokenizer. `headroom` inflates it (default 15%) so budgets aren't overrun. */
-export function estimateTokens(text: string, o: number | { model?: string; kind?: ContentKind; headroom?: number } = {}): number {
+export function estimateTokens(
+  text: string,
+  o: number | { model?: string; kind?: ContentKind; headroom?: number } = {},
+): number {
   if (typeof o === 'number') return Math.ceil(text.length / o);
   const cpt = charsPerToken(o.kind ?? classify(text), o.model);
   return Math.ceil((text.length / cpt) * (1 + (o.headroom ?? 0.15)));
@@ -47,7 +50,10 @@ export function calibrateTokens(model: string, chars: number, tokens: number) {
   updateCalibration(model, (c) => {
     const prev = c.charsPerToken?.prose;
     const n = prev?.samples ?? 0;
-    return { ...c, charsPerToken: { ...c.charsPerToken, prose: { ratio: blend(prev?.ratio, n, ratio), samples: n + 1 } } };
+    return {
+      ...c,
+      charsPerToken: { ...c.charsPerToken, prose: { ratio: blend(prev?.ratio, n, ratio), samples: n + 1 } },
+    };
   });
 }
 

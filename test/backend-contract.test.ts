@@ -4,11 +4,11 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { Backend, BackendEvent } from '../src/llm/backend';
 import { BackendError } from '../src/llm/backend';
+import { resetCalibrationCache } from '../src/llm/calibration';
+import { LlamaServerBackend } from '../src/llm/llamaserver';
 import { OllamaBackend } from '../src/llm/ollama';
 import { OpenAIBackend } from '../src/llm/openai';
-import { LlamaServerBackend } from '../src/llm/llamaserver';
 import type { RemoteModel } from '../src/llm/providers';
-import { resetCalibrationCache } from '../src/llm/calibration';
 import { FakeOllama, type Reply } from './fake-ollama';
 import { FakeOpenAI } from './fake-openai';
 
@@ -28,7 +28,16 @@ interface Harness {
   dead(): Backend;
 }
 
-const remote = (base: string, kind: RemoteModel['kind']): RemoteModel => ({ provider: 'fake', kind, id: 'm', baseUrl: `${base}/v1`, apiKey: 'k', keyHint: '', headers: {}, body: {} });
+const remote = (base: string, kind: RemoteModel['kind']): RemoteModel => ({
+  provider: 'fake',
+  kind,
+  id: 'm',
+  baseUrl: `${base}/v1`,
+  apiKey: 'k',
+  keyHint: '',
+  headers: {},
+  body: {},
+});
 
 function ollamaHarness(): Harness {
   const f = new FakeOllama();
@@ -46,7 +55,10 @@ function ollamaHarness(): Harness {
 
 function openaiHarness(flavor: 'llama' | 'openai'): Harness {
   const f = new FakeOpenAI(flavor);
-  const make = (base: string) => (flavor === 'llama' ? new LlamaServerBackend(remote(base, 'llama-server')) : new OpenAIBackend(remote(base, 'openai')));
+  const make = (base: string) =>
+    flavor === 'llama'
+      ? new LlamaServerBackend(remote(base, 'llama-server'))
+      : new OpenAIBackend(remote(base, 'openai'));
   return {
     name: flavor === 'llama' ? 'llama-server' : 'openai',
     start: async () => void (await f.start()),
@@ -69,7 +81,18 @@ async function run(b: Backend, signal?: AbortSignal, tools = true) {
       { role: 'system', content: 'sys' },
       { role: 'user', content: 'hi' },
     ],
-    tools: tools ? [{ type: 'function', function: { name: 'read_file', description: 'read', parameters: { type: 'object', properties: { path: { type: 'string' } } } } }] : undefined,
+    tools: tools
+      ? [
+          {
+            type: 'function',
+            function: {
+              name: 'read_file',
+              description: 'read',
+              parameters: { type: 'object', properties: { path: { type: 'string' } } },
+            },
+          },
+        ]
+      : undefined,
     signal,
   }))
     events.push(ev);
@@ -91,13 +114,20 @@ for (const h of adapters) {
     it('streams text in order and ends with one done event', async () => {
       h.setScript([{ content: 'one two three' }]);
       const { events, done } = await run(h.backend());
-      expect(events.filter((e) => e.type === 'text').map((e) => (e as { text: string }).text).join('')).toBe('one two three');
+      expect(
+        events
+          .filter((e) => e.type === 'text')
+          .map((e) => (e as { text: string }).text)
+          .join(''),
+      ).toBe('one two three');
       expect(events.filter((e) => e.type === 'done')).toHaveLength(1);
       expect(done.content).toBe('one two three');
     });
 
     it('returns native tool calls with parsed arguments in the order the model wrote them', async () => {
-      h.setScript([{ tool_calls: [{ function: { name: 'read_file', arguments: { path: 'a.ts', offset: 3, b: true } } }] }]);
+      h.setScript([
+        { tool_calls: [{ function: { name: 'read_file', arguments: { path: 'a.ts', offset: 3, b: true } } }] },
+      ]);
       const { done } = await run(h.backend());
       expect(done.toolCalls).toHaveLength(1);
       expect(done.toolCalls[0].function.name).toBe('read_file');
@@ -110,7 +140,12 @@ for (const h of adapters) {
       const { events, done } = await run(h.backend());
       expect(done.thinking.trim()).toBe('let me think');
       expect(done.content).toBe('answer');
-      expect(events.filter((e) => e.type === 'text').map((e) => (e as { text: string }).text).join('')).not.toMatch(/think/);
+      expect(
+        events
+          .filter((e) => e.type === 'text')
+          .map((e) => (e as { text: string }).text)
+          .join(''),
+      ).not.toMatch(/think/);
       expect(events.some((e) => e.type === 'thinking')).toBe(true);
     });
 
@@ -193,7 +228,11 @@ describe('llama-server extras', () => {
         { role: 'user', content: 'q2' },
       ],
     }));
-    const body = f.requests.at(-1)! as { chat_template_kwargs: unknown; messages: { reasoning_content?: string }[]; cache_prompt: boolean };
+    const body = f.requests.at(-1)! as {
+      chat_template_kwargs: unknown;
+      messages: { reasoning_content?: string }[];
+      cache_prompt: boolean;
+    };
     expect(body.chat_template_kwargs).toEqual({ preserve_thinking: true, enable_thinking: false });
     expect(body.messages[1].reasoning_content).toBe('why');
     expect(body.cache_prompt).toBe(true);

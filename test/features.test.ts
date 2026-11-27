@@ -10,11 +10,14 @@ import { sandboxProfile } from '../src/tools/shell';
 
 describe('codemap', () => {
   it('extracts TypeScript symbols', () => {
-    const src = 'export function foo() {}\nexport class Bar {\n  baz(x: number): void {}\n}\nexport type Id = string;\nconst internal = 1;\n';
+    const src =
+      'export function foo() {}\nexport class Bar {\n  baz(x: number): void {}\n}\nexport type Id = string;\nconst internal = 1;\n';
     expect(symbolsOf('a.ts', src)).toEqual(['foo', 'Bar', '.baz', 'Id']);
   });
   it('extracts Python symbols and skips comments', () => {
-    expect(symbolsOf('a.py', '# def nope():\ndef run():\n    pass\nclass Thing:\n    def go(self):\n        pass\n')).toEqual(['run', 'Thing', '.go']);
+    expect(
+      symbolsOf('a.py', '# def nope():\ndef run():\n    pass\nclass Thing:\n    def go(self):\n        pass\n'),
+    ).toEqual(['run', 'Thing', '.go']);
   });
   it('respects the budget', () => {
     const dir = mkdtempSync(join(tmpdir(), 'cm-'));
@@ -38,7 +41,9 @@ describe('attachments', () => {
     expect(extractImages('see nope.png', '/tmp').images).toHaveLength(0);
   });
   it('strips injected web context', () => {
-    expect(stripContext('<web_results query="x">\nstuff\n</web_results>\nUse these sources.\n\nreal question')).toBe('real question');
+    expect(stripContext('<web_results query="x">\nstuff\n</web_results>\nUse these sources.\n\nreal question')).toBe(
+      'real question',
+    );
   });
   it('exports markdown', () => {
     const md = toMarkdown('T', 'm', [
@@ -54,7 +59,10 @@ describe('custom commands', () => {
   it('loads project commands with frontmatter and expands arguments and shell', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'cmd-'));
     mkdirSync(join(dir, '.quail', 'commands'), { recursive: true });
-    writeFileSync(join(dir, '.quail', 'commands', 'Review.md'), '---\ndescription: Review it\nthink: true\n---\nReview $ARGUMENTS\n!`echo from-shell`\n');
+    writeFileSync(
+      join(dir, '.quail', 'commands', 'Review.md'),
+      '---\ndescription: Review it\nthink: true\n---\nReview $ARGUMENTS\n!`echo from-shell`\n',
+    );
     const [c] = loadCommands(dir).filter((x) => x.source === 'project');
     expect(c).toMatchObject({ name: '/review', description: 'Review it', think: true });
     const body = await expandCommand(c, 'the diff', dir);
@@ -90,8 +98,14 @@ describe('sandbox profile', () => {
 describe('stripContext leading blocks', () => {
   it('removes the chat <context> block and blocks in any order', () => {
     expect(stripContext('<context>\nCurrent time: now\n- memory\n</context>\n\nname a fruit')).toBe('name a fruit');
-    expect(stripContext('<context>\nt\n</context>\n\n<web_results query="q">\nr\n</web_results>\nUse these sources.\n\nwhat is x')).toBe('what is x');
-    expect(stripContext('<git_status>\nM a\n</git_status>\n\n<api_reference>\ndocs\n</api_reference>\n\nfix it')).toBe('fix it');
+    expect(
+      stripContext(
+        '<context>\nt\n</context>\n\n<web_results query="q">\nr\n</web_results>\nUse these sources.\n\nwhat is x',
+      ),
+    ).toBe('what is x');
+    expect(stripContext('<git_status>\nM a\n</git_status>\n\n<api_reference>\ndocs\n</api_reference>\n\nfix it')).toBe(
+      'fix it',
+    );
   });
 });
 
@@ -106,7 +120,10 @@ describe('isHarnessMessage', () => {
     expect(isHarnessMessage('fix the parser')).toBe(false);
   });
   it('keeps them out of exports as your words', () => {
-    const md = toMarkdown('t', 'm', [{ role: 'user', content: 'fix it' }, { role: 'user', content: '[automatic check] `npm test` failed (exit 1).\nlog' }]);
+    const md = toMarkdown('t', 'm', [
+      { role: 'user', content: 'fix it' },
+      { role: 'user', content: '[automatic check] `npm test` failed (exit 1).\nlog' },
+    ]);
     expect(md).toContain('## You\n\nfix it');
     expect(md).toContain('> ⚙ [automatic check] `npm test` failed (exit 1).');
     expect(md.match(/## You/g)).toHaveLength(1);
