@@ -1,0 +1,68 @@
+# quail
+
+A terminal harness for **small local models** (2–9B, through Ollama, llama-server or OpenRouter). Small models are
+the design constraint: few tools per mode, flat schemas, forgiving tool-call parsing, and a human approving risky
+actions. A change that helps a frontier model but confuses a 4B one is the wrong change. The principles are in
+PLAN.md §1.
+
+## Definition of done
+
+A change is done when every one of these holds:
+
+1. `npm run check` is green: Biome (format and lint), `tsc`, and the full vitest suite. `npm run fix` applies
+   formatting and safe lint fixes. The only lint warnings allowed are the existing `useExhaustiveDependencies` ones.
+2. New behaviour has a test. A fixed bug has a test that failed before the fix and passes after it.
+3. User-visible changes have a line under `## [Unreleased]` in CHANGELOG.md, written for users; new features and
+   config keys are documented in README.md.
+4. It is committed on `main`: Conventional Commits with a scope (`fix(mcp): …`, `feat(ui): …`), a subject that says
+   what changed for the user, and a body that says why. No pull requests.
+
+## Engineering workflow
+
+quail is built **lead-led and subagent-produced**:
+
+- The **lead** (the main session) owns PLAN.md, CHANGELOG.md and README.md, splits work into small items, dispatches
+  them, reviews the results, cherry-picks them onto `main` and runs `npm run check` there before moving on.
+- An **implementer** subagent takes one item in an isolated worktree. It links the main checkout's `node_modules`
+  into the worktree (`ln -s <main checkout>/node_modules node_modules`), writes the failing test first, makes it
+  pass, runs `npm run check`, and commits on its worktree branch. It reports the branch, the commit, the tests it
+  added and a proposed CHANGELOG line, and leaves the shared docs (CHANGELOG.md, README.md, PLAN.md) to the lead.
+- A **reviewer** subagent reads an implementer's diff against the item and this file before it reaches `main`.
+- Items that touch disjoint files run in parallel waves; items that touch the same code run one after another.
+
+## Writing code here
+
+- **Readability first.** Biome sets the layout (120 columns, single quotes, trailing commas). Beyond that: small
+  functions with names that say what they return, early returns over nesting, and pure logic pulled out of Ink
+  components and the agent loop so a test can call it directly (see `src/ui/viewport.ts`).
+- **Comments say why.** A doc comment on each export states what it is for and anything non-obvious (a protocol
+  quirk, a measured number, the case it guards against). Leave out comments that restate the code.
+- **Long prompt text** is an array of lines joined with `'\n'`, as in `src/modes/index.ts`, so each instruction reads
+  on its own line.
+- **User-facing text** is plain English in sentence case: it says what happened and what to do next, and names the
+  setting or key to change (`check FIRECRAWL_API_KEY`).
+- **Dependencies.** Prefer Node built-ins (`node:sqlite`, `node:http`, `fetch`). A new dependency needs its reason in
+  the commit body.
+- **Security-sensitive code** (`src/tools/shell.ts`, `src/settings.ts`, `src/tools/fs.ts`, `src/tools/edit.ts`,
+  `src/server.ts`) fails closed: when a command, path or request can't be analysed, it asks the human.
+
+## Gotchas
+
+- **The cache prefix is sacred.** Every agent step resends the whole conversation, and on local hardware prefill
+  dominates wall-clock time. The system prompt and tool schemas must stay byte-identical across turns: anything that
+  changes (the time, git status, the plan) goes in the per-message `<context>` block. `src/agent/request.ts` freezes
+  the prefix and `quail bench verify` checks it; docs/performance.md has the measurements.
+- **Harness messages.** Messages quail sends in the user's role (plan feedback, automatic checks, Stop hooks) carry a
+  tag that `isHarnessMessage` in `src/attachments.ts` recognises. A new kind needs its tag there, or `/retry`, titles
+  and resumed transcripts mistake it for the user's words.
+- **Tests stay off the developer's machine.** They use the fake servers in `test/fake-ollama.ts` and
+  `test/fake-openai.ts`, temp directories, and `vi.stubEnv` for every environment variable a code path reads (a key
+  exported in the shell must not change a result).
+- **The development Mac has 24 GB.** Models over about 14 GB don't fit on the GPU; `ornith-1.5:9b` is the model for
+  live checks.
+
+## Where things are
+
+- PLAN.md: the roadmap and the current work list. Read it before starting an item.
+- docs/performance.md: cache reuse, prefill and the bench methodology. Read it before touching request building,
+  compaction or a backend.
