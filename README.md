@@ -249,9 +249,27 @@ Review this diff for bugs and risky changes. Focus: $ARGUMENTS
 
 ### Local API: `quail serve`
 
-`quail serve [port]` starts an HTTP API on 127.0.0.1 (default port 4317): `POST /sessions` with `{mode, cwd, model,
-auto}`, then `POST /sessions/:id/messages` with `{input}` streams the turn as server-sent events. Tool calls that would
-need approval are declined unless the session was created with `auto: true`.
+`quail serve [port]` starts an HTTP API on 127.0.0.1 (default port 4317) and prints a token. Start it in the directory
+you want sessions to work in: a session's `cwd` must be that directory or inside it.
+
+- `POST /sessions` with `{mode, cwd, model, auto}` creates a session and returns `{id, mode, model, auto}`.
+- `POST /sessions/:id/messages` with `{input}` streams the turn as server-sent events.
+- `GET /sessions/:id` returns the transcript; `DELETE /sessions/:id` stops and removes the session.
+
+Every request needs `Authorization: Bearer <token>`, and a request with a body needs `Content-Type: application/json`:
+
+```sh
+curl -X POST http://127.0.0.1:4317/sessions \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d '{"mode":"code"}'
+```
+
+The token is random on each start unless you set one with `QUAIL_SERVE_TOKEN` (better: other processes can't read
+it) or `--token <t>`. The server refuses requests from browsers (any `Origin` header) and any `Host` other than
+127.0.0.1, localhost or [::1], so a web page can't reach it.
+
+Tool calls that would need approval are declined, because there is nobody to ask. A session created with `auto: true`
+approves its own edits and commands within the usual permission rules and the sandbox; the server allows that only
+when started with `quail serve --auto`.
 
 ### MCP servers
 

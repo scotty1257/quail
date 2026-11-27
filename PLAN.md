@@ -178,7 +178,7 @@ config and the remaining modules), and the architecture report's steps (A, S, C)
 
 *Phase 1 — security (wave 1 running in parallel):*
 - [ ] SEC-1/2/3: one shell-line analyser for `classifyCommand` and the permission rules. Today a newline, `&`, `env`, `rg --pre`, `find -fprint` or `git diff --output` makes a command "safe" or slips past deny rules.
-- [ ] SEC-4: `quail serve` needs a bearer token, checks Host and Origin, needs JSON, gets auto mode only with `--auto`, and keeps cwd inside the launch directory.
+- [x] SEC-4: `quail serve` needs a bearer token, checks Host and Origin, needs JSON, gets auto mode only with `--auto`, and keeps cwd inside the launch directory.
 - [ ] SEC-6: writes that go through a symlink out of the project, and writes to `.git/`, `.quail/`, `.envrc` or `.husky/`, always ask; reading secret files (`~/.ssh`, `~/.aws`, credentials.json, …) always asks.
 - [ ] SEC-9: `/undo` refuses to overwrite later edits; edits refuse binary and non-UTF-8 files, keep a BOM and write atomically.
 - [ ] SEC-7/8/11 + UI-6: project slash commands' `` !`cmd` `` needs trust; trust is keyed by project and hash; LSP binaries from the repo need trust; bash `??` no longer runs the command at once; custom-command `$` handling and argument expansion.

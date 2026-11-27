@@ -105,3 +105,6 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - MCP over HTTP: a reply stream that closes without the answer fails at once instead of after the timeout; a 401 names unset header variables.
 - Fullscreen used ~27% CPU just waiting on a command, because every spinner tick re-measured the whole mounted transcript; finished items are now pre-rendered and only visible rows are drawn (~8%).
 - quail ran React's development build; `dist/quail.js` is now a launcher that sets `NODE_ENV=production` before loading the app (`dist/app.js`), and code highlighting loads on first use.
+
+### Security
+- `quail serve` requires a token: it prints a random one at startup, or uses `--token`/`QUAIL_SERVE_TOKEN`; send it as `Authorization: Bearer <token>`. It refuses browsers (any `Origin` header), DNS rebinding (a `Host` other than 127.0.0.1, localhost or [::1]) and bodies not sent as `application/json`. Sessions work only in the directory `quail serve` was started in or below it, and `auto: true` needs `quail serve --auto`. Before, any local program or web page could start a session that ran commands with nobody approving them.
