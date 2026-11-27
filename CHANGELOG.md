@@ -22,7 +22,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - `quail eval --suggest`: a model per mode from eval history.
 - quail starts `ollama serve` when the local server isn't running (`startOllama`), and offers to pull a missing model with a progress bar.
 - Large pastes collapse to a `[pasted #N · L lines]` chip; the full text is sent.
-- `ctrl+o` shows the last tool's whole output.
+- Long code blocks, thinking and tool output fold in the transcript; `ctrl+o` expands or folds them all, and `/output` shows the last tool's whole output.
 - `/rename`, and `quail sessions [list | search | rm | prune]`.
 - Fullscreen: `shift+PgUp`/`ctrl+Home` and `shift+PgDn`/`ctrl+End` jump to the top and bottom.
 - `quail models`, `/model` and `quail doctor` flag models too big for this machine's RAM.
@@ -65,8 +65,12 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - Tool surface (`tools.surface = "core"`, the default): code mode declares a fixed core tool set plus `tool_search` (returns schemas as a tool result, which stays cached) and `call_tool` (runs a long-tail tool after validating its arguments against the real schema, through the normal permission flow). The long tail — `jobs`, `web_search`, `fetch_url`, `calculate` — is listed by name in the system prompt and can still be called directly. `"all"` declares every tool up front.
 - `reasoning.replay` config (per model, `preserve` | `drop`): whether earlier reasoning is sent back with assistant messages.
 - A backend contract test suite that every adapter passes (streaming, tool calls, thinking, cancellation, error mapping, metrics).
+- Firecrawl web search (`FIRECRAWL_API_KEY`; `web.provider = "firecrawl"` to prefer it).
+- Location tools in ask and chat, all keyless: `location` (where am I, where is X, local time), `places` (what's nearby, with distance, address and hours), `route` (distance, time and directions by car, bike or on foot) and `weather` (now and up to 7 days). From `location` in the config, or an approximate IP lookup.
+- A big model directing a small one: with `models.agent` set to a smaller model, the `task` tool tells the main model to give its subagents narrow jobs and check their reports, and each subagent's line names its model.
 
 ### Changed
+- A livelier look: the header is a floating gradient card with a pixel-art California quail and a twilight-gradient wordmark; the spinner label flows through the gradient, thinking twinkles, a running tool shimmers, and the input bar pulses while quail works. The status bar sits a line below the input, with coloured mode pills and a context meter (`ctx ▰▰▱▱▱ 34%`); top-level headings and rules take the gradient.
 - The code-mode system prompt puts its static instructions first and this project's details (working directory, date, files, repo map) last, so different sessions share a longer cached prefix.
 - Resumed transcripts show the tool behind a `call_tool` call.
 - Subagents start from the parent's frozen prefix — the same system prompt and tool schemas, byte for byte — so their first request reuses the server's cache (measured on ornith-1.5:9b: 2,741 of 2,776 prompt tokens reused, ~135 ms instead of a cold prefill). Their role and allowed tools travel in the first user message, and tools outside that set are refused. The result comes back in a fixed shape (conclusion, evidence, files) via one more cached turn of the child's conversation, capped before it reaches the parent.
@@ -82,6 +86,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - Cancelling now also stops an Ollama request that is still waiting for the model to load.
 
 ### Fixed
+- Memory fit budgets two thirds of RAM (macOS's default Metal limit) instead of 60%, so a 13.8 GB model on a 24 GB Mac is no longer flagged too big.
 - Background calls (memory extraction, grounding, shell suggestions, compaction) sent their own num_ctx (4096/8192/16384). When they used the same model as the conversation — the default with one local model — Ollama reloaded the model at the new size and threw away the conversation's KV cache. Every request now sends one consistent num_ctx per model.
 - `keep_alive = "-1"` (keep loaded forever) is sent as a number, which Ollama accepts.
 - `quail serve`: the local HTTP API is rebuilt on `node:http` (it imported Express, which was never a dependency, and did not type-check). Turns stream as server-sent events; tool calls that need approval are declined unless the session was created with `auto: true`.

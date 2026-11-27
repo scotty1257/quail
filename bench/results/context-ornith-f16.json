@@ -1,0 +1,91 @@
+{
+ "version": 1,
+ "label": "context",
+ "createdAt": "2026-11-26T04:40:49.342Z",
+ "machine": {
+  "platform": "darwin",
+  "arch": "arm64",
+  "cpu": "Apple M5 Pro",
+  "cores": 18,
+  "memGB": 24
+ },
+ "backend": "ollama 0.40.16",
+ "model": "ornith-1.5:9b",
+ "templateHash": "f55f52930aa8",
+ "settings": {
+  "reasoning": "drop",
+  "think": true,
+  "numCtx": 131072,
+  "keepAlive": "30m"
+ },
+ "context": {
+  "results": [
+   {
+    "depth": 8192,
+    "promptTokens": 8563,
+    "correct": 4,
+    "total": 4,
+    "prefillMs": 7141,
+    "answers": {
+     "flag": "enable_osprey_v2",
+     "hop": "9822",
+     "key": "9929-QX",
+     "port": "4734"
+    }
+   },
+   {
+    "depth": 16384,
+    "promptTokens": 16003,
+    "correct": 4,
+    "total": 4,
+    "prefillMs": 13722,
+    "answers": {
+     "flag": "enable_heron_v3",
+     "hop": "1397",
+     "key": "2810-QX",
+     "port": "9095"
+    }
+   },
+   {
+    "depth": 32768,
+    "promptTokens": 31115,
+    "correct": 4,
+    "total": 4,
+    "prefillMs": 29602,
+    "answers": {
+     "flag": "enable_kestrel_v6",
+     "hop": "3883",
+     "key": "1627-QX",
+     "port": "9300"
+    }
+   },
+   {
+    "depth": 65536,
+    "promptTokens": 63365,
+    "correct": 4,
+    "total": 4,
+    "prefillMs": 75467,
+    "answers": {
+     "flag": "enable_osprey_v3",
+     "hop": "2002",
+     "key": "1289-QX",
+     "port": "8051"
+    }
+   },
+   {
+    "depth": 114688,
+    "promptTokens": 110462,
+    "correct": 4,
+    "total": 4,
+    "prefillMs": 171050,
+    "answers": {
+     "flag": "enable_heron_v7",
+     "hop": "1030",
+     "key": "4712-QX",
+     "port": "4497"
+    }
+   }
+  ],
+  "budget": 110462
+ }
+}

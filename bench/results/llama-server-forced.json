@@ -1,0 +1,677 @@
+{
+ "version": 1,
+ "label": "llama-server-forced",
+ "createdAt": "2026-11-26T04:19:59.501Z",
+ "machine": {
+  "platform": "darwin",
+  "arch": "arm64",
+  "cpu": "Apple M5 Pro",
+  "cores": 18,
+  "memGB": 24
+ },
+ "backend": "llama-server",
+ "model": "llama/ornith",
+ "templateHash": "f55f52930aa8",
+ "settings": {
+  "reasoning": "drop",
+  "think": true,
+  "numCtx": 32768,
+  "keepAlive": "30m"
+ },
+ "forced": {
+  "fixtures": [
+   {
+    "fixture": "live-add-cli-flag",
+    "turns": [
+     {
+      "at": 1,
+      "kind": "user",
+      "promptTokens": 2800,
+      "cachedTokens": 0,
+      "evaluatedTokens": 2800,
+      "newTokens": 2800,
+      "excess": 0,
+      "prefillMs": 2539,
+      "wallMs": 2549,
+      "reloaded": false
+     },
+     {
+      "at": 5,
+      "kind": "tool",
+      "promptTokens": 3225,
+      "cachedTokens": 2800,
+      "evaluatedTokens": 425,
+      "newTokens": 425,
+      "excess": 0,
+      "prefillMs": 429,
+      "wallMs": 436,
+      "reloaded": false
+     },
+     {
+      "at": 7,
+      "kind": "tool",
+      "promptTokens": 3584,
+      "cachedTokens": 3225,
+      "evaluatedTokens": 359,
+      "newTokens": 359,
+      "excess": 0,
+      "prefillMs": 347,
+      "wallMs": 354,
+      "reloaded": false
+     },
+     {
+      "at": 9,
+      "kind": "tool",
+      "promptTokens": 3795,
+      "cachedTokens": 3584,
+      "evaluatedTokens": 211,
+      "newTokens": 211,
+      "excess": 0,
+      "prefillMs": 248,
+      "wallMs": 258,
+      "reloaded": false
+     },
+     {
+      "at": 11,
+      "kind": "tool",
+      "promptTokens": 3964,
+      "cachedTokens": 3795,
+      "evaluatedTokens": 169,
+      "newTokens": 169,
+      "excess": 0,
+      "prefillMs": 237,
+      "wallMs": 246,
+      "reloaded": false
+     }
+    ],
+    "wallMs": 3843,
+    "prefillMs": 3800,
+    "fullReprocesses": 0,
+    "reloads": 0,
+    "prefixMisses": []
+   },
+   {
+    "fixture": "live-add-function",
+    "turns": [
+     {
+      "at": 1,
+      "kind": "user",
+      "promptTokens": 2785,
+      "cachedTokens": 0,
+      "evaluatedTokens": 2785,
+      "newTokens": 2785,
+      "excess": 0,
+      "prefillMs": 2299,
+      "wallMs": 2305,
+      "reloaded": false
+     },
+     {
+      "at": 5,
+      "kind": "tool",
+      "promptTokens": 3091,
+      "cachedTokens": 2785,
+      "evaluatedTokens": 306,
+      "newTokens": 306,
+      "excess": 0,
+      "prefillMs": 331,
+      "wallMs": 337,
+      "reloaded": false
+     },
+     {
+      "at": 7,
+      "kind": "tool",
+      "promptTokens": 3397,
+      "cachedTokens": 3091,
+      "evaluatedTokens": 306,
+      "newTokens": 306,
+      "excess": 0,
+      "prefillMs": 335,
+      "wallMs": 347,
+      "reloaded": false
+     },
+     {
+      "at": 9,
+      "kind": "tool",
+      "promptTokens": 3747,
+      "cachedTokens": 3397,
+      "evaluatedTokens": 350,
+      "newTokens": 350,
+      "excess": 0,
+      "prefillMs": 344,
+      "wallMs": 357,
+      "reloaded": false
+     },
+     {
+      "at": 11,
+      "kind": "tool",
+      "promptTokens": 3913,
+      "cachedTokens": 3747,
+      "evaluatedTokens": 166,
+      "newTokens": 166,
+      "excess": 0,
+      "prefillMs": 234,
+      "wallMs": 246,
+      "reloaded": false
+     }
+    ],
+    "wallMs": 3592,
+    "prefillMs": 3543,
+    "fullReprocesses": 0,
+    "reloads": 0,
+    "prefixMisses": []
+   },
+   {
+    "fixture": "live-config-defaults",
+    "turns": [
+     {
+      "at": 1,
+      "kind": "user",
+      "promptTokens": 2786,
+      "cachedTokens": 0,
+      "evaluatedTokens": 2786,
+      "newTokens": 2786,
+      "excess": 0,
+      "prefillMs": 2300,
+      "wallMs": 2306,
+      "reloaded": false
+     },
+     {
+      "at": 5,
+      "kind": "tool",
+      "promptTokens": 3197,
+      "cachedTokens": 2786,
+      "evaluatedTokens": 411,
+      "newTokens": 411,
+      "excess": 0,
+      "prefillMs": 421,
+      "wallMs": 426,
+      "reloaded": false
+     },
+     {
+      "at": 7,
+      "kind": "tool",
+      "promptTokens": 4078,
+      "cachedTokens": 3197,
+      "evaluatedTokens": 881,
+      "newTokens": 881,
+      "excess": 0,
+      "prefillMs": 753,
+      "wallMs": 760,
+      "reloaded": false
+     },
+     {
+      "at": 9,
+      "kind": "tool",
+      "promptTokens": 4548,
+      "cachedTokens": 4078,
+      "evaluatedTokens": 470,
+      "newTokens": 470,
+      "excess": 0,
+      "prefillMs": 517,
+      "wallMs": 524,
+      "reloaded": false
+     },
+     {
+      "at": 11,
+      "kind": "tool",
+      "promptTokens": 4703,
+      "cachedTokens": 4548,
+      "evaluatedTokens": 155,
+      "newTokens": 155,
+      "excess": 0,
+      "prefillMs": 232,
+      "wallMs": 239,
+      "reloaded": false
+     }
+    ],
+    "wallMs": 4255,
+    "prefillMs": 4223,
+    "fullReprocesses": 0,
+    "reloads": 0,
+    "prefixMisses": []
+   },
+   {
+    "fixture": "live-extract-module",
+    "turns": [
+     {
+      "at": 1,
+      "kind": "user",
+      "promptTokens": 2810,
+      "cachedTokens": 0,
+      "evaluatedTokens": 2810,
+      "newTokens": 2810,
+      "excess": 0,
+      "prefillMs": 2311,
+      "wallMs": 2328,
+      "reloaded": false
+     },
+     {
+      "at": 6,
+      "kind": "tool",
+      "promptTokens": 3264,
+      "cachedTokens": 2810,
+      "evaluatedTokens": 454,
+      "newTokens": 454,
+      "excess": 0,
+      "prefillMs": 434,
+      "wallMs": 440,
+      "reloaded": false
+     },
+     {
+      "at": 8,
+      "kind": "tool",
+      "promptTokens": 3419,
+      "cachedTokens": 3264,
+      "evaluatedTokens": 155,
+      "newTokens": 155,
+      "excess": 0,
+      "prefillMs": 233,
+      "wallMs": 239,
+      "reloaded": false
+     },
+     {
+      "at": 11,
+      "kind": "tool",
+      "promptTokens": 3960,
+      "cachedTokens": 3419,
+      "evaluatedTokens": 541,
+      "newTokens": 541,
+      "excess": 0,
+      "prefillMs": 615,
+      "wallMs": 624,
+      "reloaded": false
+     },
+     {
+      "at": 13,
+      "kind": "tool",
+      "promptTokens": 4112,
+      "cachedTokens": 3960,
+      "evaluatedTokens": 152,
+      "newTokens": 152,
+      "excess": 0,
+      "prefillMs": 235,
+      "wallMs": 243,
+      "reloaded": false
+     }
+    ],
+    "wallMs": 3874,
+    "prefillMs": 3828,
+    "fullReprocesses": 0,
+    "reloads": 0,
+    "prefixMisses": []
+   },
+   {
+    "fixture": "live-fix-missing-await",
+    "turns": [
+     {
+      "at": 1,
+      "kind": "user",
+      "promptTokens": 2800,
+      "cachedTokens": 0,
+      "evaluatedTokens": 2800,
+      "newTokens": 2800,
+      "excess": 0,
+      "prefillMs": 2303,
+      "wallMs": 2308,
+      "reloaded": false
+     },
+     {
+      "at": 6,
+      "kind": "tool",
+      "promptTokens": 3187,
+      "cachedTokens": 2800,
+      "evaluatedTokens": 387,
+      "newTokens": 387,
+      "excess": 0,
+      "prefillMs": 346,
+      "wallMs": 352,
+      "reloaded": false
+     },
+     {
+      "at": 8,
+      "kind": "tool",
+      "promptTokens": 3446,
+      "cachedTokens": 3187,
+      "evaluatedTokens": 259,
+      "newTokens": 259,
+      "excess": 0,
+      "prefillMs": 256,
+      "wallMs": 266,
+      "reloaded": false
+     },
+     {
+      "at": 10,
+      "kind": "tool",
+      "promptTokens": 3584,
+      "cachedTokens": 3446,
+      "evaluatedTokens": 138,
+      "newTokens": 138,
+      "excess": 0,
+      "prefillMs": 227,
+      "wallMs": 235,
+      "reloaded": false
+     }
+    ],
+    "wallMs": 3161,
+    "prefillMs": 3132,
+    "fullReprocesses": 0,
+    "reloads": 0,
+    "prefixMisses": []
+   },
+   {
+    "fixture": "live-fix-off-by-one",
+    "turns": [
+     {
+      "at": 1,
+      "kind": "user",
+      "promptTokens": 2770,
+      "cachedTokens": 0,
+      "evaluatedTokens": 2770,
+      "newTokens": 2770,
+      "excess": 0,
+      "prefillMs": 2295,
+      "wallMs": 2302,
+      "reloaded": false
+     },
+     {
+      "at": 5,
+      "kind": "tool",
+      "promptTokens": 3031,
+      "cachedTokens": 2770,
+      "evaluatedTokens": 261,
+      "newTokens": 261,
+      "excess": 0,
+      "prefillMs": 319,
+      "wallMs": 325,
+      "reloaded": false
+     },
+     {
+      "at": 7,
+      "kind": "tool",
+      "promptTokens": 3246,
+      "cachedTokens": 3031,
+      "evaluatedTokens": 215,
+      "newTokens": 215,
+      "excess": 0,
+      "prefillMs": 243,
+      "wallMs": 253,
+      "reloaded": false
+     },
+     {
+      "at": 9,
+      "kind": "tool",
+      "promptTokens": 3383,
+      "cachedTokens": 3246,
+      "evaluatedTokens": 137,
+      "newTokens": 137,
+      "excess": 0,
+      "prefillMs": 226,
+      "wallMs": 232,
+      "reloaded": false
+     }
+    ],
+    "wallMs": 3112,
+    "prefillMs": 3083,
+    "fullReprocesses": 0,
+    "reloads": 0,
+    "prefixMisses": []
+   },
+   {
+    "fixture": "live-implement-lru",
+    "turns": [
+     {
+      "at": 1,
+      "kind": "user",
+      "promptTokens": 2786,
+      "cachedTokens": 0,
+      "evaluatedTokens": 2786,
+      "newTokens": 2786,
+      "excess": 0,
+      "prefillMs": 2299,
+      "wallMs": 2305,
+      "reloaded": false
+     },
+     {
+      "at": 5,
+      "kind": "tool",
+      "promptTokens": 3191,
+      "cachedTokens": 2786,
+      "evaluatedTokens": 405,
+      "newTokens": 405,
+      "excess": 0,
+      "prefillMs": 419,
+      "wallMs": 425,
+      "reloaded": false
+     },
+     {
+      "at": 7,
+      "kind": "tool",
+      "promptTokens": 3448,
+      "cachedTokens": 3191,
+      "evaluatedTokens": 257,
+      "newTokens": 257,
+      "excess": 0,
+      "prefillMs": 255,
+      "wallMs": 262,
+      "reloaded": false
+     },
+     {
+      "at": 9,
+      "kind": "tool",
+      "promptTokens": 3747,
+      "cachedTokens": 3448,
+      "evaluatedTokens": 299,
+      "newTokens": 299,
+      "excess": 0,
+      "prefillMs": 332,
+      "wallMs": 340,
+      "reloaded": false
+     },
+     {
+      "at": 11,
+      "kind": "tool",
+      "promptTokens": 3917,
+      "cachedTokens": 3747,
+      "evaluatedTokens": 170,
+      "newTokens": 170,
+      "excess": 0,
+      "prefillMs": 235,
+      "wallMs": 247,
+      "reloaded": false
+     }
+    ],
+    "wallMs": 3579,
+    "prefillMs": 3540,
+    "fullReprocesses": 0,
+    "reloads": 0,
+    "prefixMisses": []
+   },
+   {
+    "fixture": "live-rename-across-files",
+    "turns": [
+     {
+      "at": 1,
+      "kind": "user",
+      "promptTokens": 2804,
+      "cachedTokens": 0,
+      "evaluatedTokens": 2804,
+      "newTokens": 2804,
+      "excess": 0,
+      "prefillMs": 2304,
+      "wallMs": 2309,
+      "reloaded": false
+     },
+     {
+      "at": 6,
+      "kind": "tool",
+      "promptTokens": 3128,
+      "cachedTokens": 2804,
+      "evaluatedTokens": 324,
+      "newTokens": 324,
+      "excess": 0,
+      "prefillMs": 334,
+      "wallMs": 340,
+      "reloaded": false
+     },
+     {
+      "at": 10,
+      "kind": "tool",
+      "promptTokens": 3661,
+      "cachedTokens": 3128,
+      "evaluatedTokens": 533,
+      "newTokens": 533,
+      "excess": 0,
+      "prefillMs": 600,
+      "wallMs": 614,
+      "reloaded": false
+     },
+     {
+      "at": 12,
+      "kind": "tool",
+      "promptTokens": 3815,
+      "cachedTokens": 3661,
+      "evaluatedTokens": 154,
+      "newTokens": 154,
+      "excess": 0,
+      "prefillMs": 230,
+      "wallMs": 238,
+      "reloaded": false
+     }
+    ],
+    "wallMs": 3501,
+    "prefillMs": 3468,
+    "fullReprocesses": 0,
+    "reloads": 0,
+    "prefixMisses": []
+   },
+   {
+    "fixture": "live-todo-feature",
+    "turns": [
+     {
+      "at": 1,
+      "kind": "user",
+      "promptTokens": 2843,
+      "cachedTokens": 0,
+      "evaluatedTokens": 2843,
+      "newTokens": 2843,
+      "excess": 0,
+      "prefillMs": 2380,
+      "wallMs": 2385,
+      "reloaded": false
+     },
+     {
+      "at": 6,
+      "kind": "tool",
+      "promptTokens": 3292,
+      "cachedTokens": 2843,
+      "evaluatedTokens": 449,
+      "newTokens": 449,
+      "excess": 0,
+      "prefillMs": 428,
+      "wallMs": 435,
+      "reloaded": false
+     },
+     {
+      "at": 9,
+      "kind": "tool",
+      "promptTokens": 3773,
+      "cachedTokens": 3292,
+      "evaluatedTokens": 481,
+      "newTokens": 481,
+      "excess": 0,
+      "prefillMs": 436,
+      "wallMs": 444,
+      "reloaded": false
+     },
+     {
+      "at": 11,
+      "kind": "tool",
+      "promptTokens": 3912,
+      "cachedTokens": 3773,
+      "evaluatedTokens": 139,
+      "newTokens": 139,
+      "excess": 0,
+      "prefillMs": 228,
+      "wallMs": 235,
+      "reloaded": false
+     }
+    ],
+    "wallMs": 3499,
+    "prefillMs": 3472,
+    "fullReprocesses": 0,
+    "reloads": 0,
+    "prefixMisses": []
+   },
+   {
+    "fixture": "live-write-tests",
+    "turns": [
+     {
+      "at": 1,
+      "kind": "user",
+      "promptTokens": 2795,
+      "cachedTokens": 0,
+      "evaluatedTokens": 2795,
+      "newTokens": 2795,
+      "excess": 0,
+      "prefillMs": 2303,
+      "wallMs": 2308,
+      "reloaded": false
+     },
+     {
+      "at": 4,
+      "kind": "tool",
+      "promptTokens": 2956,
+      "cachedTokens": 2795,
+      "evaluatedTokens": 161,
+      "newTokens": 161,
+      "excess": 0,
+      "prefillMs": 229,
+      "wallMs": 235,
+      "reloaded": false
+     },
+     {
+      "at": 6,
+      "kind": "tool",
+      "promptTokens": 3270,
+      "cachedTokens": 2956,
+      "evaluatedTokens": 314,
+      "newTokens": 314,
+      "excess": 0,
+      "prefillMs": 333,
+      "wallMs": 340,
+      "reloaded": false
+     },
+     {
+      "at": 8,
+      "kind": "tool",
+      "promptTokens": 3471,
+      "cachedTokens": 3270,
+      "evaluatedTokens": 201,
+      "newTokens": 201,
+      "excess": 0,
+      "prefillMs": 243,
+      "wallMs": 254,
+      "reloaded": false
+     }
+    ],
+    "wallMs": 3137,
+    "prefillMs": 3108,
+    "fullReprocesses": 0,
+    "reloads": 0,
+    "prefixMisses": []
+   }
+  ],
+  "totals": {
+   "wallMs": 35553,
+   "prefillMs": 35197,
+   "prefillShare": 0.989986780299834,
+   "reuse": 0.7472919952552889,
+   "toolReuse": 0.9139532103144554,
+   "userReuse": 0,
+   "reloads": 0,
+   "fullReprocesses": 0,
+   "prefixMisses": 0,
+   "requests": 45
+  }
+ }
+}

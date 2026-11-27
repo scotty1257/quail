@@ -1,0 +1,68 @@
+{
+ "version": 1,
+ "label": "resume",
+ "createdAt": "2026-11-26T04:59:11.897Z",
+ "machine": {
+  "platform": "darwin",
+  "arch": "arm64",
+  "cpu": "Apple M5 Pro",
+  "cores": 18,
+  "memGB": 24
+ },
+ "backend": "llama-server",
+ "model": "llama/ornith",
+ "templateHash": "f55f52930aa8",
+ "settings": {
+  "reasoning": "drop",
+  "think": true,
+  "numCtx": 32768,
+  "keepAlive": "30m"
+ },
+ "resume": [
+  {
+   "fixture": "multi-extract-module+config-defaults",
+   "parentPrompt": 6301,
+   "child": {
+    "promptTokens": 2792,
+    "cachedTokens": 2757,
+    "prefillMs": 282
+   },
+   "resume": {
+    "promptTokens": 6320,
+    "cachedTokens": 2757,
+    "evaluatedTokens": 3563,
+    "prefillMs": 3023
+   }
+  },
+  {
+   "fixture": "multi-implement-lru+write-tests",
+   "parentPrompt": 4942,
+   "child": {
+    "promptTokens": 2789,
+    "cachedTokens": 2754,
+    "prefillMs": 184
+   },
+   "resume": {
+    "promptTokens": 4961,
+    "cachedTokens": 2754,
+    "evaluatedTokens": 2207,
+    "prefillMs": 2242
+   }
+  },
+  {
+   "fixture": "live-config-defaults",
+   "parentPrompt": 4810,
+   "child": {
+    "promptTokens": 2777,
+    "cachedTokens": 2742,
+    "prefillMs": 149
+   },
+   "resume": {
+    "promptTokens": 4829,
+    "cachedTokens": 2742,
+    "evaluatedTokens": 2087,
+    "prefillMs": 1941
+   }
+  }
+ ]
+}

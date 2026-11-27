@@ -68,7 +68,7 @@ To attach an image, drag it into the terminal, paste its path, or copy the image
 - `ctrl+l` redraws the screen.
 - `ctrl+g` opens the message in your editor (`$VISUAL` or `$EDITOR`) for long prompts; save and quit to bring it back.
 - `ctrl+z` suspends quail to the shell like any terminal program; `fg` brings it back as it was.
-- `ctrl+o` shows the last tool's whole output (the transcript keeps only a summary).
+- Long code blocks, thinking and tool output (diffs, written files) are folded in the transcript. `ctrl+o` expands or folds them all; `/output` shows the last tool's whole output.
 - `shift+tab` cycles through ask first → auto → plan mode (code mode).
 - `tab` completes slash commands and `@paths`. `↑`/`↓` choose from the list.
 - `↑`/`↓` scroll through history, and `ctrl+r` searches it (`ctrl+r` again for older matches, `enter` to use, `esc` to cancel). History is kept across sessions.
@@ -115,6 +115,19 @@ You are a careful reviewer. …
 ```
 
 Subagents use the session's current model, so nothing has to swap in. To use a different one, set `models.agent` or `model:` in the agent file.
+
+**A big model directing a small one.** Point `models.agent` at a small, fast model and the main model plans while the small one does the legwork. The `task` tool then tells the main model that its subagents are smaller: give them narrow, concrete jobs, split big jobs into several, check what comes back. Each subagent's line in the transcript shows which model ran it. Both models have to fit in GPU memory together, or Ollama swaps them on every handoff, so give each one a context that fits:
+
+```toml
+[models]
+code  = "gpt-oss:20b"
+agent = "hf.co/saidutta69/lfm2.5-2.6b-fable5-coding-agent-heretic:Q4_K_M"
+fast  = "hf.co/saidutta69/lfm2.5-2.6b-fable5-coding-agent-heretic:Q4_K_M"   # titles, summaries, grounding
+
+[context]
+"gpt-oss:20b" = 32768
+"hf.co/saidutta69/lfm2.5-2.6b-fable5-coding-agent-heretic:Q4_K_M" = 32768
+```
 
 **Background commands.** `run_command background=true` starts dev servers and watchers without blocking the turn. The model reads their output and stops them with the `jobs` tool. You can do the same with `/jobs`, `/jobs <n>` and `/jobs kill <n>`. When a background job ends, the model is told on its next step. Jobs are stopped when quail exits.
 
@@ -197,6 +210,19 @@ Once search works, the model uses `web_search` and `fetch_url` itself when a que
 - `auto` (the default): the model decides when to search.
 - `always`: before each answer, quail searches and reads the top pages, and the answer cites them as [1], [2]. Use this if your small model makes up facts instead of searching.
 - `off`: no web search.
+
+### Location: where you are, what's nearby, how to get there
+
+In `ask` and `chat` modes quail can answer questions about where you are and where you're going, with four tools. None needs an API key:
+
+| Tool | What it answers | Data |
+| --- | --- | --- |
+| `location` | Where am I? Where is X, what time is it there, how far away is it? | OpenStreetMap (Nominatim), Open-Meteo |
+| `places` | Coffee, pharmacies, Thai food, EV chargers, parks… near you or near a place, with distance, address, hours and website | OpenStreetMap (Nominatim, Overpass as a fallback) |
+| `route` | Distance, travel time and turn-by-turn directions by car, bike or on foot | OpenStreetMap routing (OSRM) |
+| `weather` | Current conditions and up to 7 days of forecast | Open-Meteo |
+
+Your location comes from `location = "Town, State"` in the config if you set it (any address works). Otherwise quail uses an approximate, city-level location from your IP address (ipwho.is). Units follow your system locale (miles and °F for en-US). Travel times assume normal speeds: there is no live traffic or public transit, and there are no ratings.
 
 ### Shell: `??`
 

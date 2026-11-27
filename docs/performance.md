@@ -1,0 +1,123 @@
+# Performance: what was built, what was measured, what was decided
+
+This records how quail implements the "Local LLM Harness: Performance and Context Plan" (2026-11-25), the
+measurements taken on the development machine, and the decisions they led to. Every number here can be reproduced
+with `quail bench`; the raw results are in `bench/`.
+
+**Machine:** Apple-silicon Mac, 24 GB unified memory. **Runtimes:** Ollama 0.40.16, llama.cpp `llama-server`
+b12359 (Homebrew 1.0.0). **Main model:** `ornith-1.5:9b` (qwen35 architecture — a hybrid with mostly linear-attention
+layers — Q4_K_M, 262k native context).
+
+The metric that decides everything is **wall-clock time per task with no drop in task success**. The diagnostic
+behind it is the share of prompt tokens per request that the server serves from its KV cache.
+
+## Findings that changed the plan
+
+1. **Ollama reports cached tokens.** 0.40 adds `prompt_eval_cached_count` to every reply; `prompt_eval_count` is the
+   full prompt. Reuse is exact on Ollama, not estimated from timing. (The timing estimate is still there for older
+   builds, calibrated per model.)
+2. **Ollama 0.40 runs llama-server.** Its runner is `llama-server` with visible flags (`-c 131072 -np 1 --flash-attn
+   auto -b 512 -ub 512 --context-shift --keep 4`, no `-ctk` → f16 KV). So `quail profile check` can read the
+   *effective* context, slots and KV type from the runner's command line, and the two backends perform alike on this
+   machine (forced replay 34.9 s on Ollama vs 35.2 s on llama-server).
+3. **Background calls were reloading the model.** Memory extraction, grounding, shell suggestions and compaction
+   sent their own `num_ctx` (4096/8192/16384). With one model for everything — this machine's setup — every such call
+   reloaded the model at a new size and threw away the conversation's cache. Fixed: one `num_ctx` per model,
+   everywhere, or none under a pinned profile.
+4. **Tool-call arguments must keep the model's order.** The template renders `<parameter=…>` in mapping order; the
+   plan's "sorted keys" would have re-rendered every tool call differently from what the model generated. Arguments
+   are stored as objects in generation order; only quail-authored structures use sorted keys.
+5. **Hybrid models reuse a prefix only back to a checkpoint.** A diverging request (a subagent, a rewind) reuses
+   the shared prefix only if a context checkpoint lies before the divergence; each normal step re-reads up to ~512
+   tokens from the last checkpoint. Appending is the only fully cached pattern.
+6. **Templates differ on past reasoning.** `ornith`'s template renders every past `<think>` block, so both replay
+   policies keep the prefix stable. Qwen3's template drops reasoning before the last user message, so replaying it
+   breaks the prefix at every new user turn — `quail bench verify` shows the exact seam (3 of 3 two-turn fixtures on
+   Qwen3-0.6B with `--reasoning preserve`, none with `drop`).
+
+## Phase 0 — measurement
+
+| Item | Where |
+|---|---|
+| 0.1 Backend adapter + capability flags; Ollama, llama-server and OpenAI-compatible adapters; contract suite | `src/llm/backend.ts`, `ollama.ts`, `llamaserver.ts`, `openai.ts`; `test/backend-contract.test.ts` |
+| 0.2 Per-request JSONL telemetry (step type, reuse, prefill/decode/load, reloads, parse failures, template and request hashes, exact prefix-break index) | `src/telemetry.ts`; `/perf`, `quail stats` |
+| 0.3 Replay suite: forced (verbatim, 1 token per request) and live (10 checked coding tasks, temperature 0) | `src/bench/`; `quail bench` |
+| 0.4 Baseline | `bench/baseline.json` |
+
+**Baseline (before Phase 1, Ollama, reasoning dropped):** live 10/10 passed, **23.6 s/task**, 75% of prompt tokens
+from cache, prefill 15% of wall time, decode ~80%. Forced replay: tool turns 91% cached with zero prefix misses;
+first requests 0% (the working directory sat near the top of the system prompt).
+
+## Phase 1 — prefix stability
+
+| Item | Where |
+|---|---|
+| 1.1 Frozen prefix + append-only history, one pure `buildRequest` | `src/agent/request.ts`, `Session.frozenPrefix` |
+| 1.2 Canonical serialization (fixed key order, normalized tool output, args in generation order) | `canonicalMessage`, `normalizeText` |
+| 1.3 Reasoning replay policy, per model | `reasoning.replay`; `--reasoning` on bench |
+| 1.4 Pinned template | `quail profile pin` (GGUF-embedded templates are pinned by digest; Modelfile templates are copied) |
+| 1.5 Prefix verification | `quail bench verify` (rendered + tokenized on llama-server; by prefill on Ollama); CI job |
+| 1.6 Core tool surface + `tool_search` / `call_tool` | `src/tools/meta.ts`, `tools.surface` |
+
+Plan mode no longer swaps the tool list; compaction summaries no longer edit the system prompt; subagents start from
+the parent's prefix. `quail bench verify` passes on all 13 fixtures on `ornith` (llama-server) with both reasoning
+policies and with thinking toggled per step, and on Qwen3-0.6B with `drop`.
+
+**Reasoning replay on `ornith` (llama-server, live):** `preserve` 25.7 s/task, 79% cached, 4,532 reasoning tokens;
+`drop` 21.5 s/task, 75% cached, 2,605 reasoning tokens; both 10/10. Replaying reasoning made the model reason 74%
+more (it sees its own long deliberations), which cost more than the 4 points of cache it gained. **Decision: `drop`
+by default**; it is also the only policy that is safe on Qwen3-style templates.
+
+## Phase 2 — profiles and backend
+
+`quail profile` pins model build, template, `num_ctx`, keep-alive and the expected server environment, and quail
+refuses to start against a server that drifted (`QUAIL_PROFILE_CHECK=0` overrides once). The check reads the runner's
+real context, GPU split and KV type. `ornith-mac` (128k) checks clean on this machine.
+
+RESULTS_PHASE2
+
+## Phase 3 — reasoning and tool calls
+
+- **Thinking router** (`thinking.policy`): think after user messages, failures, checks and subagent results; not
+  after a successful tool call. A template that re-renders history when the flag flips is detected from the cache
+  numbers and left on fixed thinking.
+- **Watchdog:** a stall limit (300 s without a token), a decode cap (8,192) and a loop detector; a runaway is
+  cancelled and retried once without thinking.
+- **Tool-call validation:** structured errors with the tool's signature; parse failures tracked per model
+  (`quail stats`). Both baseline and current runs: 0 parse failures on `ornith`.
+
+RESULTS_PHASE3
+
+## Phase 4 — context
+
+- **4.1 Token accounting:** exact via `/tokenize` on llama-server; per-kind characters-per-token elsewhere,
+  calibrated from every request's reported prompt count, +15% headroom.
+- **4.2 Effective context (`quail bench context`):** `ornith-1.5:9b`, f16 KV, Ollama: 4/4 facts (incl. a two-hop
+  question) at 8k, 16k, 32k, 64k and 112k → budget **110,462 tokens**. Prefill cost grows faster than linearly
+  (16k: 13.7 s, 64k: 75.5 s, 112k: 171 s) — a single full re-read late in a long session costs minutes, which is what
+  the rest of this work avoids.
+- **4.3 Tool output policy:** 4,000-token cap per result, head + tail with a precise marker, full output in a
+  scratch file.
+- **4.4 Compaction:** trigger 78% of the measured budget, target 35%, cooldown 4 requests (near-full inside it only
+  trims old tool output), summary as a same-model continuation returning pinned JSON facts.
+- **4.5 Subagents:** share the parent's frozen prefix; structured report. Measured on Ollama (1 slot): the child
+  reused 2,741 of 2,776 prompt tokens (~135 ms instead of ~2.5 s); the parent's resume re-processed its history
+  after the shared prefix (1.3–2.1k tokens, 1.2–1.8 s on these short fixtures — it grows with history).
+
+## Phase 5 — speculative decoding
+
+RESULTS_PHASE5
+
+## Open questions from the plan, answered here
+
+| Question | Answer on this machine |
+|---|---|
+| llama-server: which `timings` field reports cached tokens | `cache_n` (evaluated: `prompt_n`; drafts: `draft_n`, `draft_n_accepted`) |
+| `/apply-template` renders `tools` | Yes (the tool block appears in the rendered prompt; verification depends on it) |
+| A native call to a tool absent from `tools` | Not relied on: `call_tool` works everywhere; direct calls to long-tail tools are still accepted when the parser returns them |
+| Ollama native tool calls grammar-constrained | Not observed: 0 parse failures in all runs; the harness validates regardless |
+| Closing a stream stops decoding | Yes on both (contract test: the server sees the connection close) |
+| Parent routed back to its warm slot with 2 slots | RESUME_ANSWER |
+| Per-tensor/expert offload in Ollama | Not exposed by the API; the runner's flags are fixed by Ollama |
+| llama-server loads Ollama's GGUF blobs | Yes — `ornith-1.5:9b`'s blob loads directly (the vision projector is a separate blob, not needed for text) |
+| Ollama cached-token count | Reported (`prompt_eval_cached_count`, 0.40+) |
