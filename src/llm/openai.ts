@@ -197,7 +197,15 @@ export class OpenAIBackend implements Backend {
   readonly name: string = 'openai';
   readonly caps: Capabilities = { ...NO_CAPS };
 
-  constructor(readonly remote: RemoteModel) {}
+  /**
+   * The provider's settings, key included. backendFor replaces them on every lookup, so a key saved with /connect,
+   * or rotated, applies to the next request; each request reads them once, when it starts.
+   */
+  remote: RemoteModel;
+
+  constructor(remote: RemoteModel) {
+    this.remote = remote;
+  }
 
   protected body(req: ChatRequest): Record<string, unknown> {
     const r = this.remote;

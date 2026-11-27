@@ -49,7 +49,11 @@ export const ollama = ollamaClient;
 
 const backends = new Map<string, Backend>();
 
-/** The backend that serves `model`, and the id it knows the model by. */
+/**
+ * The backend that serves `model`, and the id it knows the model by. Backends are kept per server for what they
+ * learn (llama-server's /props, Ollama's templates), but a provider's key and headers are read again on every call:
+ * a key saved with /connect, or rotated, must not wait for a restart. The key is never part of the cache key.
+ */
 export function backendFor(host: string, model: string): { backend: Backend; id: string; remote?: RemoteModel } {
   const remote = remoteModel(model);
   const key = remote ? `${remote.kind}:${remote.provider}:${remote.baseUrl}` : `ollama:${host}`;
@@ -61,7 +65,7 @@ export function backendFor(host: string, model: string): { backend: Backend; id:
         : new OpenAIBackend(remote)
       : new OllamaBackend(host);
     backends.set(key, backend);
-  }
+  } else if (remote && backend instanceof OpenAIBackend) backend.remote = remote;
   return { backend, id: remote ? remote.id : model, remote };
 }
 
