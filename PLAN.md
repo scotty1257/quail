@@ -182,7 +182,7 @@ config and the remaining modules), and the architecture report's steps (A, S, C)
 - [ ] SEC-6: writes that go through a symlink out of the project, and writes to `.git/`, `.quail/`, `.envrc` or `.husky/`, always ask; reading secret files (`~/.ssh`, `~/.aws`, credentials.json, …) always asks.
 - [ ] SEC-9: `/undo` refuses to overwrite later edits; edits refuse binary and non-UTF-8 files, keep a BOM and write atomically.
 - [ ] SEC-7/8/11 + UI-6: project slash commands' `` !`cmd` `` needs trust; trust is keyed by project and hash; LSP binaries from the repo need trust; bash `??` no longer runs the command at once; custom-command `$` handling and argument expansion.
-- [ ] SEC-5: `fetch_url` asks for local and private addresses and refuses redirects or DNS answers that lead into them.
+- [x] SEC-5: `fetch_url` asks for local and private addresses and refuses redirects or DNS answers that lead into them.
 - [ ] Wave 2: SEC-13 (SIGKILL after SIGTERM), SEC-10 (no PATH directories writable in the sandbox; refuse $HOME as the project), SEC-12 (path rules on the real path, `~`, all read tools), SEC-8 rest (hooks and checks sandboxed in auto mode), SEC-14 (deleting memories, notes or todos asks), SEC-15 (data files 0600, directories 0700).
 
 *Phase 2 — correctness:*

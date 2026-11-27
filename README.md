@@ -88,6 +88,7 @@ Code mode can read, search, edit and write files and run commands. Reading is al
 - piping `curl` into a shell
 - `kill`
 - writes outside the project
+- `fetch_url` to this machine or your local network (localhost, private and link-local addresses, `.local` names)
 
 In auto mode, commands quail approves on its own run in a **macOS sandbox** (`sandbox-exec`). They can write only inside the project, temp folders and package caches. Network access stays on so installs work.
 
@@ -205,6 +206,11 @@ quail saves lasting facts you tell it ("I prefer metric units") to long-term mem
 - `OLLAMA_API_KEY` (Ollama's web search)
 - `BRAVE_API_KEY`
 - a SearXNG instance set as `web.searxngUrl` in the config
+
+`fetch_url` asks before reaching this machine or your local network, even in auto mode and with `autoApproveNetwork`
+on: localhost, private, link-local and CGNAT addresses, single-label names, and names under `.local`, `.internal`,
+`.home.arpa` and `.test`. A public page that redirects there, or a public name that resolves there, is refused; ask
+for the local address directly to approve it. Redirects are followed for at most 5 hops.
 
 Once search works, the model uses `web_search` and `fetch_url` itself when a question needs real-world facts, and cites what it read. `/web` cycles through three settings:
 - `auto` (the default): the model decides when to search.
