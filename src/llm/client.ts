@@ -212,11 +212,20 @@ export async function unload(host: string, model: string): Promise<void> {
   } catch {}
 }
 
-/** Load a model into memory without generating anything. */
-export async function warmup(host: string, model: string, keep: string): Promise<void> {
+/**
+ * Load a model into memory without generating anything. Pass the num_ctx real requests will send
+ * (`requestCtx(config, model)`, undefined for a pinned profile): Ollama reloads a model whose num_ctx changes, so a
+ * warmup at any other value means a second load on the first turn.
+ */
+export async function warmup(host: string, model: string, keep: string, numCtx?: number): Promise<void> {
   if (remoteModel(model)) return;
   try {
-    await ollamaClient(host).generate({ model, prompt: '', keep_alive: keep });
+    await ollamaClient(host).generate({
+      model,
+      prompt: '',
+      keep_alive: keep,
+      ...(numCtx !== undefined ? { options: { num_ctx: numCtx } } : {}),
+    });
   } catch {}
 }
 

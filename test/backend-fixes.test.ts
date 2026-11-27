@@ -4,12 +4,13 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { type Config, DEFAULTS, requestCtx } from '../src/config';
 import { saveKey } from '../src/credentials';
 import { resetCalibrationCache } from '../src/llm/calibration';
-import { chatStream, type StreamEvent } from '../src/llm/client';
+import { chatStream, type StreamEvent, warmup } from '../src/llm/client';
 import { DEFAULT_PROVIDERS, setProviders } from '../src/llm/providers';
 
-/** Regression tests for the backend fixes AGENT-2. Every server here is a local stub on port 0. */
+/** Regression tests for the backend fixes AGENT-2/3. Every server here is a local stub on port 0. */
 
 type Handler = (body: Record<string, unknown>, req: IncomingMessage, res: ServerResponse) => void;
 
@@ -101,5 +102,48 @@ describe('AGENT-2: a key saved mid-session', () => {
     expect(error).toBeUndefined();
     expect(doneOf(events).message.content).toBe('ok');
     expect(s.requests.at(-1)?.authorization).toBe('Bearer sk-new');
+  });
+});
+
+describe('AGENT-3: warmup', () => {
+  async function ollamaStub() {
+    return stub((_b, req, res) => {
+      if (req.url === '/api/generate') return res.end(JSON.stringify({ done: true, response: '' }));
+      res.writeHead(200, { 'Content-Type': 'application/x-ndjson' });
+      res.end(
+        `${JSON.stringify({ message: { role: 'assistant', content: 'hi' }, done: false })}\n${JSON.stringify({
+          message: { role: 'assistant', content: '' },
+          done: true,
+          done_reason: 'stop',
+          prompt_eval_count: 1,
+          prompt_eval_cached_count: 0,
+          eval_count: 1,
+        })}\n`,
+      );
+    });
+  }
+
+  async function warmThenChat(config: Config) {
+    const s = await ollamaStub();
+    await warmup(s.base, 'm', '30m', requestCtx(config, 'm'));
+    await drain(
+      chatStream(s.base, { model: 'm', messages: [{ role: 'user', content: 'hi' }], numCtx: requestCtx(config, 'm') }),
+    );
+    const opts = (url: string) => s.requests.find((r) => r.url === url)?.options as { num_ctx?: number } | undefined;
+    return { warm: opts('/api/generate'), chat: opts('/api/chat') };
+  }
+
+  it('loads the model at the num_ctx the first chat sends, so Ollama does not reload it', async () => {
+    const config: Config = { ...DEFAULTS, context: { ...DEFAULTS.context, m: 16384 } };
+    const { warm, chat } = await warmThenChat(config);
+    expect(chat?.num_ctx).toBe(16384);
+    expect(warm?.num_ctx).toBe(16384);
+  });
+
+  it('sends no num_ctx when a pinned profile leaves it to the Modelfile', async () => {
+    const config: Config = { ...DEFAULTS, context: { ...DEFAULTS.context, m: 16384 }, pinned: ['m'] };
+    const { warm, chat } = await warmThenChat(config);
+    expect(chat?.num_ctx).toBeUndefined();
+    expect(warm?.num_ctx).toBeUndefined();
   });
 });

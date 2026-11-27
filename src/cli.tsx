@@ -12,6 +12,7 @@ import {
   keepAlive,
   loadConfig,
   type Mode,
+  requestCtx,
   routeModel,
 } from './config';
 import { loadEvalHistory, runEval, saveResults, suggestionReport, suggestModels, summarize } from './eval';
@@ -417,7 +418,9 @@ async function main() {
   let warm: Promise<void> | undefined;
   if (config.warmup && interactive) {
     warm = loadedModels(config.host).then((loaded) =>
-      loaded.includes(session.model) ? undefined : warmup(config.host, session.model, keepAlive(config, session.model)),
+      loaded.includes(session.model)
+        ? undefined
+        : warmup(config.host, session.model, keepAlive(config, session.model), requestCtx(config, session.model)),
     );
   }
   // Ink writes its kitty-keyboard query (ESC[?u) from its constructor, before its own
