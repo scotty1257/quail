@@ -9,6 +9,7 @@ import { FakeOllama } from './fake-ollama';
 const fake = new FakeOllama();
 let server: Server;
 let base = '';
+const headers = { Authorization: 'Bearer test-token', 'Content-Type': 'application/json' };
 
 beforeAll(async () => {
   process.env.QUAIL_DATA_DIR = mkdtempSync(join(tmpdir(), 'quail-srv-'));
@@ -22,7 +23,7 @@ beforeAll(async () => {
     checkpoints: false,
     models: { ...DEFAULTS.models, code: 'small', chat: 'small', fast: 'small' },
   };
-  server = await startServer(config, 0);
+  server = await startServer(config, { port: 0, token: 'test-token', root: tmpdir() });
   base = serverAddress(server);
 });
 afterAll(() => {
@@ -35,12 +36,14 @@ describe('quail serve', () => {
     const cwd = mkdtempSync(join(tmpdir(), 'quail-srv-proj-'));
     const created = await fetch(`${base}/sessions`, {
       method: 'POST',
+      headers,
       body: JSON.stringify({ mode: 'chat', cwd }),
     }).then((r) => r.json());
     expect(created.id).toBeTruthy();
     fake.script = [{ content: 'hello from the agent' }];
     const res = await fetch(`${base}/sessions/${created.id}/messages`, {
       method: 'POST',
+      headers,
       body: JSON.stringify({ input: 'hi' }),
     });
     expect(res.headers.get('content-type')).toMatch(/text\/event-stream/);
@@ -50,14 +53,18 @@ describe('quail serve', () => {
       .map((l) => JSON.parse(l.slice(6)));
     expect(events.find((e) => e.type === 'assistant')?.message.content).toBe('hello from the agent');
     expect(events.at(-1)).toEqual({ type: 'end' });
-    const state = await fetch(`${base}/sessions/${created.id}`).then((r) => r.json());
+    const state = await fetch(`${base}/sessions/${created.id}`, { headers }).then((r) => r.json());
     expect(state.messages.at(-1).content).toBe('hello from the agent');
   });
 
   it('rejects bad requests', async () => {
-    expect((await fetch(`${base}/sessions/nope/messages`, { method: 'POST', body: '{"input":"x"}' })).status).toBe(404);
-    const { id } = await fetch(`${base}/sessions`, { method: 'POST', body: '{"mode":"chat"}' }).then((r) => r.json());
-    expect((await fetch(`${base}/sessions/${id}/messages`, { method: 'POST', body: '{}' })).status).toBe(400);
-    expect((await fetch(`${base}/sessions`, { method: 'POST', body: '{nope' })).status).toBe(400);
+    expect(
+      (await fetch(`${base}/sessions/nope/messages`, { method: 'POST', headers, body: '{"input":"x"}' })).status,
+    ).toBe(404);
+    const { id } = await fetch(`${base}/sessions`, { method: 'POST', headers, body: '{"mode":"chat"}' }).then((r) =>
+      r.json(),
+    );
+    expect((await fetch(`${base}/sessions/${id}/messages`, { method: 'POST', headers, body: '{}' })).status).toBe(400);
+    expect((await fetch(`${base}/sessions`, { method: 'POST', headers, body: '{nope' })).status).toBe(400);
   });
 });

@@ -47,7 +47,7 @@ ${chalk.bold('Usage')}
   quail stats [--days 7]         cache reuse, prefill, reloads and tool-call failures per model
   quail profile [pin|check|use…]  pin model build, template and server settings (quail profile help)
   quail bench [run|forced|live…]  measure cache reuse, prefill and success (quail bench help)
-  quail serve [port]             local HTTP API over the agent (127.0.0.1, default port 4317)
+  quail serve [port]             local HTTP API over the agent (127.0.0.1, default port 4317, needs the token it prints)
   quail models                   list local models and quail's defaults
   quail models openrouter [words]  OpenRouter models: context, price, tool calling
   quail memory [list|add|rm]     manage long-term memory
@@ -64,7 +64,8 @@ ${chalk.bold('Options')}
   -c, --continue                 continue the latest session here
   -r, --resume <id>              resume a session by id
   -p, --print <prompt>           run one turn headless and print the answer (scripts, cron, hooks)
-      --auto                     code mode: approve edits & commands automatically
+      --auto                     code mode: approve edits & commands automatically; serve: allow auto: true sessions
+      --token <t>                serve: the API token (default: QUAIL_SERVE_TOKEN, else a random one)
       --plan                     code mode: start in plan mode (read-only, then approve a plan)
   -w, --worktree[=name]          code mode: work in an isolated git worktree on branch quail/<name>
       --allow <rule>             add a permission rule, e.g. "run_command(npm test*)" (repeatable)
@@ -185,6 +186,7 @@ async function main() {
       'keep-alive': { type: 'string' },
       'no-draft': { type: 'boolean' },
       url: { type: 'string' },
+      token: { type: 'string' },
       days: { type: 'string' },
       depths: { type: 'string' },
       help: { type: 'boolean', short: 'h' },
@@ -280,12 +282,31 @@ async function main() {
       });
     }
     case 'serve': {
-      const { startServer, serverAddress } = await import('./server');
+      const { startServer, serverAddress, serveToken } = await import('./server');
       const port = Number(positionals[1] ?? 4317);
       if (!Number.isInteger(port) || port < 0 || port > 65535) fail(`Not a port: ${positionals[1]}`);
+      const { token, source } = serveToken(values.token);
       await startMcpServers(config, false);
-      const server = await startServer(config, port).catch((e: Error) => fail(e.message));
-      console.log(`quail API on ${serverAddress(server)} — POST /sessions, then POST /sessions/:id/messages (SSE)`);
+      const server = await startServer(config, { port, token, allowAuto: !!values.auto, root: cwd }).catch((e: Error) =>
+        fail(e.message),
+      );
+      const dim = chalk.hex(theme.faint);
+      // A token the user chose isn't echoed: it may be reused elsewhere, and stdout often ends up in a log.
+      const shown =
+        source === 'generated' ? token : `the one from ${source === 'flag' ? '--token' : 'QUAIL_SERVE_TOKEN'}`;
+      console.log(
+        [
+          `quail API on ${serverAddress(server)} — POST /sessions, then POST /sessions/:id/messages (SSE)`,
+          `token: ${shown}`,
+          dim(
+            '  send it on every request as Authorization: Bearer <token>; set your own with --token or QUAIL_SERVE_TOKEN',
+          ),
+          `sessions work in ${tildify(cwd)} and below`,
+          values.auto
+            ? 'auto: on — sessions created with auto: true approve their own edits and commands'
+            : dim('auto: off — restart with quail serve --auto to allow auto: true sessions'),
+        ].join('\n'),
+      );
       return;
     }
     case 'sessions':
