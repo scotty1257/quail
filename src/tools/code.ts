@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { z } from 'zod';
-import { apiIndex, formatEntry } from '../apidocs';
+import { apiIndex } from '../apidocs';
+import { formatEntry } from '../apidocs/apiindex';
 import { lspFor } from '../lsp';
 import type { LspClient } from '../lsp/client';
 import { formatDiagnostics, uriToRel } from '../lsp/diagnostics';

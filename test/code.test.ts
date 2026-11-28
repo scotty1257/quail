@@ -1,15 +1,9 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import {
-  ApiIndex,
-  cleanXml,
-  missingMemberHints,
-  parseJsonDocs,
-  parseMarkdownDocs,
-  parseXmlDocs,
-  relatedDocs,
-} from '../src/apidocs';
+import { ApiIndex } from '../src/apidocs/apiindex';
+import { missingMemberHints, relatedDocs } from '../src/apidocs/lookup';
+import { cleanXml, parseJsonDocs, parseMarkdownDocs, parseXmlDocs } from '../src/apidocs/parse';
 import { condenseOutput } from '../src/checks';
 import { extractEditBlocks } from '../src/llm/toolparse';
 import { buildRepoIndex, tagFile } from '../src/repomap';
