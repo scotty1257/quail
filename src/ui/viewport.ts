@@ -74,3 +74,34 @@ export function itemsToRender<T>(items: ViewItem<T>[], reach: number): T[] {
     .parts.filter((p): p is { kind: 'item'; item: T } => p.kind === 'item')
     .map((p) => p.item);
 }
+
+/** How a key moves the fullscreen view: to the top or bottom, or by a number of rows (up is positive). */
+export type ScrollMove = { to: 'top' | 'bottom' } | { by: number };
+
+/** The modifier and navigation keys `scrollMove` looks at, as Ink reports them. */
+export interface ScrollKeys {
+  pageUp?: boolean;
+  pageDown?: boolean;
+  upArrow?: boolean;
+  downArrow?: boolean;
+  home?: boolean;
+  end?: boolean;
+  shift?: boolean;
+  meta?: boolean;
+  ctrl?: boolean;
+}
+
+/**
+ * The fullscreen scroll keys: shift+PgUp or ctrl+Home to the top, shift+PgDn or ctrl+End to the bottom, PgUp/PgDn a
+ * page, and shift or option with ↑/↓ three rows (Mac keyboards have no PgUp/PgDn without fn). Undefined for any
+ * other key, which then goes on to the input.
+ */
+export function scrollMove(key: ScrollKeys, page: number): ScrollMove | undefined {
+  if ((key.pageUp && key.shift) || (key.home && key.ctrl)) return { to: 'top' };
+  if ((key.pageDown && key.shift) || (key.end && key.ctrl)) return { to: 'bottom' };
+  if (key.pageUp) return { by: page };
+  if (key.pageDown) return { by: -page };
+  if ((key.shift || key.meta) && key.upArrow) return { by: 3 };
+  if ((key.shift || key.meta) && key.downArrow) return { by: -3 };
+  return undefined;
+}

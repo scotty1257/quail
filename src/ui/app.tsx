@@ -1,18 +1,7 @@
 import { writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import {
-  Box,
-  type DOMElement,
-  measureElement,
-  renderToString,
-  Static,
-  Text,
-  useApp,
-  useInput,
-  useStdout,
-  useWindowSize,
-} from 'ink';
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Box, Static, Text, useApp, useInput, useStdout, useWindowSize } from 'ink';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { compactNotice } from '../agent/compaction';
 import type { ApprovalAnswer, ApprovalRequest, Session } from '../agent/session';
 import { loadAgents } from '../agents';
@@ -68,11 +57,12 @@ import { exitSteps, resumeSession } from './lifecycle';
 import { detab, LiveHighlight, renderMarkdown, splitStable } from './markdown';
 import { createPathCache } from './mentionpaths';
 import { mentionCandidates, prepareMessage } from './mentions';
-import { wheel, withoutMouse } from './mouse';
+import { withoutMouse } from './mouse';
+import { ScrollHint, useViewport } from './scroll';
 import { StatusBar, useStatusLine } from './statusbar';
 import { theme, toolVerb, VERBS } from './theme';
 import { type Item, lastToolOutput, useTranscript } from './transcript';
-import { itemsToRender, selectRows, transcriptKey, type ViewItem } from './viewport';
+import { scrollMove, transcriptKey } from './viewport';
 
 type Picker = { title: string; items: SelectItem<string>[]; onSelect: (v: string) => void };
 
@@ -200,39 +190,8 @@ export function App({
     };
   }, [stdout, oneShot, fullscreen]);
 
-  // ── fullscreen viewport ───────────────────────────────────────────────────
-  // Finished transcript items are rendered to text once (cached per item and width) and only the rows that can be
-  // on screen are handed to Ink: Ink re-measures every mounted character on every frame, and the spinner ticks
-  // often. The view is bottom-anchored; `scroll` is how many rows we are above the bottom. `dims.content` is the
-  // full height (transcript rows + the live part, measured after each render).
-  const [scroll, setScroll] = useState(0);
   // ctrl+o: show code blocks, thinking and tool output in full instead of folded.
   const [expanded, setExpanded] = useState(false);
-  const viewportRef = useRef<DOMElement>(null);
-  const contentRef = useRef<DOMElement>(null);
-  const dims = useRef({ view: 0, content: 0 });
-  const mountedRows = useRef(0);
-  const transcriptRows = useRef(0);
-  useEffect(() => {
-    if (!fullscreen || !viewportRef.current || !contentRef.current) return;
-    const view = measureElement(viewportRef.current).height;
-    const live = measureElement(contentRef.current).height - mountedRows.current;
-    const content = transcriptRows.current + Math.max(0, live);
-    const prev = dims.current;
-    dims.current = { view, content };
-    // Scrolled up while new output arrives: hold the view still instead of drifting with it.
-    if (scroll > 0 && content > prev.content && prev.content > 0) setScroll((x) => x + content - prev.content);
-    const max = Math.max(0, content - view);
-    if (scroll > max) setScroll(max);
-  });
-  const scrollBy = (d: number) =>
-    setScroll((x) => Math.max(0, Math.min(x + d, Math.max(0, dims.current.content - dims.current.view))));
-  useEffect(() => {
-    if (!fullscreen) return;
-    const onWheel = (d: number) => scrollBy(d);
-    wheel.on('scroll', onWheel);
-    return () => void wheel.off('scroll', onWheel);
-  }, [fullscreen, scrollBy]);
   const [modelReady, setModelReady] = useState(!warm);
   const [, force] = useState(0);
   const rerender = () => force((x) => x + 1);
@@ -1373,15 +1332,8 @@ export function App({
         return;
       }
       if (fullscreen && !picker && !approval) {
-        const page = Math.max(1, dims.current.view - 2);
-        if ((key.pageUp && key.shift) || (key.home && key.ctrl))
-          return setScroll(Math.max(0, dims.current.content - dims.current.view));
-        if ((key.pageDown && key.shift) || (key.end && key.ctrl)) return setScroll(0);
-        if (key.pageUp) return scrollBy(page);
-        if (key.pageDown) return scrollBy(-page);
-        // shift+↑/↓ or option+↑/↓: a few lines (Mac keyboards have no PgUp/PgDn without fn).
-        if ((key.shift || key.meta) && key.upArrow) return scrollBy(3);
-        if ((key.shift || key.meta) && key.downArrow) return scrollBy(-3);
+        const m = scrollMove(key, page());
+        if (m) return move(m);
         if (key.return && scroll > 0) setScroll(0);
       }
       if (key.escape && !busy) stopSpeaking();
@@ -1525,31 +1477,13 @@ export function App({
         );
     }
   };
-  // Fullscreen: each finished item as rows of text, cached by item and width. renderToString can't run while Ink
-  // is rendering (they share the layout engine), so new items are converted just after, and until then they're
-  // shown as ordinary components. Only items within a screen of the view are converted: after a resize or ctrl+o
-  // the rest keep their last height as an estimate and are converted when the view scrolls near them.
-  const rowCache = useRef(new Map<string, string[]>());
-  const heights = useRef(new Map<number, number>());
-  const rowKey = (it: Item) => `${it.id}:${columns}:${expanded ? 1 : 0}:${it.kind === 'banner' ? session.model : ''}`;
-  const viewItems = (): ViewItem<Item>[] =>
-    items.map((it) => ({ item: it, rows: rowCache.current.get(rowKey(it)), estimate: heights.current.get(it.id) }));
-  const viewNeed = () => scroll + Math.max(dims.current.view, rows || 24) + 1;
-  const [, setRowsReady] = useState(0);
-  useEffect(() => {
-    if (!fullscreen) return;
-    const missing = itemsToRender(viewItems(), viewNeed() + Math.max(dims.current.view, rows || 24));
-    if (!missing.length) return;
-    const t = setImmediate(() => {
-      if (rowCache.current.size > 5000) rowCache.current.clear();
-      for (const it of missing) {
-        const lines = renderToString(renderItem(it), { columns: columns || 80 }).split('\n');
-        rowCache.current.set(rowKey(it), lines);
-        heights.current.set(it.id, lines.length);
-      }
-      setRowsReady((v) => v + 1);
-    });
-    return () => clearImmediate(t);
+  const { scroll, setScroll, move, page, viewportRef, contentRef, transcript } = useViewport({
+    enabled: fullscreen,
+    items,
+    rows,
+    columns,
+    keyOf: (it) => `${it.id}:${columns}:${expanded ? 1 : 0}:${it.kind === 'banner' ? session.model : ''}`,
+    render: renderItem,
   });
 
   const live = (
@@ -1719,14 +1653,6 @@ export function App({
   );
 
   if (fullscreen) {
-    // Only the transcript rows that can be visible: the view's height plus how far we are scrolled up (the live
-    // part below them covers part of that, so this is never short). Walk back from the newest item.
-    const sel = selectRows(viewItems(), viewNeed());
-    const parts: ReactNode[] = sel.parts.map((p, i) =>
-      p.kind === 'rows' ? <Text key={`rows-${i}`}>{p.text}</Text> : renderItem(p.item),
-    );
-    transcriptRows.current = sel.total;
-    mountedRows.current = sel.mounted;
     return (
       <Box flexDirection="column" height={rows} width={columns}>
         <Box
@@ -1738,22 +1664,12 @@ export function App({
           justifyContent="flex-end"
         >
           <Box ref={contentRef} flexDirection="column" flexShrink={0} marginBottom={-scroll}>
-            {parts}
+            {transcript()}
             {live}
           </Box>
         </Box>
         <Box flexDirection="column" flexShrink={0}>
-          {scroll > 0 ? (
-            <Box paddingX={2} justifyContent="center">
-              <Text wrap="truncate-end">
-                <Text color={theme.accent}>{'↓ '}</Text>
-                <Text color={theme.muted}>
-                  {scroll} more line{scroll === 1 ? '' : 's'} below
-                </Text>
-                <Text color={theme.faint}> · option/shift+↓ or PgDn to scroll · enter: bottom</Text>
-              </Text>
-            </Box>
-          ) : null}
+          <ScrollHint scroll={scroll} />
           {bottom}
         </Box>
       </Box>
