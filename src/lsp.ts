@@ -1,7 +1,8 @@
-import { type ChildProcessWithoutNullStreams, spawn } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
-import { delimiter, extname, join, relative } from 'node:path';
+import { type ChildProcessWithoutNullStreams, execFileSync, spawn } from 'node:child_process';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
+import { delimiter, extname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { isProjectTrusted } from './settings';
 
 /**
  * A small Language Server Protocol client. One server per language per project, started on first
@@ -83,14 +84,65 @@ const LANGUAGE_ID: Record<string, string> = {
   zig: 'zig',
 };
 
-function which(bin: string, cwd: string): string | undefined {
+/**
+ * Where `bin` is. A binary from the project itself (node_modules/.bin, a relative PATH entry, or any PATH entry that
+ * lands inside the project or its git checkout, symlinks followed) is used only when the user trusts the project:
+ * quail starts language servers on its own after an edit, and a cloned repo can ship any binary it likes. System and
+ * PATH binaries outside the project need no trust.
+ */
+function which(bin: string, cwd: string, trusted: () => boolean): string | undefined {
   const local = join(cwd, 'node_modules', '.bin', bin);
-  if (existsSync(local)) return local;
+  if (existsSync(local) && trusted()) return local;
   for (const dir of (process.env.PATH ?? '').split(delimiter)) {
-    const p = join(dir, bin);
-    if (dir && existsSync(p)) return p;
+    if (!dir) continue;
+    const p = resolve(cwd, dir, bin);
+    if (!existsSync(p)) continue;
+    if (!isAbsolute(dir) || insideProject(p, cwd)) {
+      if (trusted()) return p;
+      continue;
+    }
+    return p;
   }
   return undefined;
+}
+
+const roots = new Map<string, string[]>();
+
+/** The directories that count as the project for `cwd`: cwd and its git checkout's top level, real paths. */
+function projectRoots(cwd: string): string[] {
+  let r = roots.get(cwd);
+  if (r) return r;
+  r = [realPath(cwd)];
+  try {
+    const top = execFileSync('git', ['rev-parse', '--show-toplevel'], {
+      cwd,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+      timeout: 2000,
+    }).trim();
+    if (top) r.push(realPath(top));
+  } catch {}
+  roots.set(cwd, r);
+  return r;
+}
+
+function realPath(p: string): string {
+  try {
+    return realpathSync(p);
+  } catch {
+    return resolve(p);
+  }
+}
+
+/** Whether `p`, as written or after following symlinks, is inside the project. */
+function insideProject(p: string, cwd: string): boolean {
+  const under = (child: string, root: string) => {
+    const rel = relative(root, child);
+    return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
+  };
+  const candidates = [resolve(p), realPath(p)];
+  const all = [...projectRoots(cwd), resolve(cwd)];
+  return candidates.some((c) => all.some((root) => under(c, root)));
 }
 
 /** TypeScript 7 (the native port) ships its own language server: `tsc --lsp --stdio`. */
@@ -103,6 +155,13 @@ function nativeTsServer(cwd: string): string[] | undefined {
     if (Number(pkg.version.split('.')[0]) >= 7 && existsSync(tsc)) return [tsc, '--lsp', '--stdio'];
   } catch {}
   return undefined;
+}
+
+/** A server the project ships in node_modules/.bin for `spec`, whether or not it may run. */
+function projectServer(spec: ServerSpec, cwd: string): string | undefined {
+  const native = spec.id === 'typescript' ? nativeTsServer(cwd) : undefined;
+  if (native) return native[0];
+  return spec.candidates.map((c) => join(cwd, 'node_modules', '.bin', c[0])).find((p) => existsSync(p));
 }
 
 export interface ResolvedServer {
@@ -124,22 +183,29 @@ export function serverFor(
     return { id: spec?.id ?? ext, command: override.trim().split(/\s+/) };
   }
   if (!spec) return undefined;
+  let trust: boolean | undefined;
+  const trusted = () => (trust ??= isProjectTrusted(cwd)); // only asked when the project has a binary of its own
   if (spec.id === 'typescript') {
     const native = nativeTsServer(cwd);
-    if (native) return { id: spec.id, command: native };
+    if (native && trusted()) return { id: spec.id, command: native };
   }
   for (const c of spec.candidates) {
-    const bin = which(c[0], cwd);
+    const bin = which(c[0], cwd, trusted);
     if (bin) return { id: spec.id, command: [bin, ...c.slice(1)] };
   }
   return undefined;
 }
 
-export function installHint(file: string): string {
+/** Why no server handles `file`, and what to do. With `cwd`, says when the project's own server waits for /trust. */
+export function installHint(file: string, cwd?: string): string {
   const ext = extname(file).slice(1).toLowerCase();
   const spec = SERVERS.find((s) => s.exts.includes(ext));
   if (!spec) return `no language server is known for .${ext} files`;
-  return `no ${spec.id} language server found (install one of: ${spec.candidates.map((c) => c[0]).join(', ')}, or set [lsp] ${ext} = "<command>")`;
+  const hint = `no ${spec.id} language server found (install one of: ${spec.candidates.map((c) => c[0]).join(', ')}, or set [lsp] ${ext} = "<command>")`;
+  const own = cwd ? projectServer(spec, cwd) : undefined;
+  return own
+    ? `${hint}. This project has its own in node_modules/.bin (${relative(cwd!, own)}), which quail starts once you trust the project (/trust, or \`quail trust\` in a shell)`
+    : hint;
 }
 
 // ── protocol types (the parts we use) ───────────────────────────────────────
@@ -430,7 +496,7 @@ process.on('exit', () => {
 /** The running client for `file`, starting its server if needed. Rejects with a readable reason when unavailable. */
 export function lspFor(cwd: string, file: string, overrides: Record<string, string> = {}): Promise<LspClient> {
   const server = serverFor(file, cwd, overrides);
-  if (!server) return Promise.reject(new Error(installHint(file)));
+  if (!server) return Promise.reject(new Error(installHint(file, cwd)));
   const key = `${cwd}\0${server.id}`;
   const failed = failures.get(key);
   if (failed) return Promise.reject(new Error(failed));

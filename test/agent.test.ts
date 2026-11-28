@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { AgentEvent, ApprovalAnswer, ApprovalRequest } from '../src/agent/session';
 import { type Config, DEFAULTS } from '../src/config';
+import { trustProject } from '../src/settings';
 import { FakeOllama } from './fake-ollama';
 
 const fake = new FakeOllama();
@@ -516,6 +517,7 @@ function tsProject(dir: string) {
     join(dir, 'tsconfig.json'),
     '{"compilerOptions":{"strict":true,"noEmit":true,"target":"es2022","module":"esnext"},"include":["*.ts"]}',
   );
+  trustProject(dir); // the project's own tsc --lsp only starts once the project is trusted
 }
 
 describe('small-model quality features', () => {

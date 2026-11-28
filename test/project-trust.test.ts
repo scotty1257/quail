@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 // HOME and the XDG directories decide where user-level commands live (read when config.ts loads), so they point at a
@@ -21,6 +21,7 @@ const fakeHome = await vi.hoisted(async () => {
 
 import { type CustomCommand, expandCommand, loadCommands } from '../src/commands';
 import { DEFAULTS } from '../src/config';
+import { installHint, serverFor } from '../src/lsp';
 import { loadSettings, trustProject } from '../src/settings';
 import { shellInit } from '../src/shellcmd';
 
@@ -170,6 +171,89 @@ describe('trust is tied to the project', () => {
     const dir = project();
     expect(trustProject(dir)).toEqual([]);
     expect(loadSettings(structuredClone(DEFAULTS), dir).trusted).toBe(true);
+  });
+});
+
+describe('language servers from the project', () => {
+  const fakeBin = (dir: string, name: string) => {
+    mkdirSync(dir, { recursive: true });
+    const p = join(dir, name);
+    writeFileSync(p, '#!/bin/sh\nexit 0\n');
+    chmodSync(p, 0o755);
+    return p;
+  };
+
+  it('ignores node_modules/.bin until the project is trusted', () => {
+    const dir = project();
+    const local = fakeBin(join(dir, 'node_modules', '.bin'), 'typescript-language-server');
+    const pathDir = mkdtempSync(join(tmpdir(), 'quail-trust-path-'));
+    const path = process.env.PATH;
+    vi.stubEnv('PATH', pathDir);
+    try {
+      expect(serverFor('a.ts', dir)).toBeUndefined();
+      expect(installHint('a.ts', dir)).toMatch(/node_modules\/\.bin.*\/trust/);
+
+      const global = fakeBin(pathDir, 'typescript-language-server');
+      expect(serverFor('a.ts', dir)?.command[0]).toBe(global);
+
+      trustProject(dir);
+      expect(serverFor('a.ts', dir)?.command[0]).toBe(local);
+    } finally {
+      vi.stubEnv('PATH', path);
+    }
+  });
+
+  it('treats a PATH entry inside the project as the project, and one outside as the system', () => {
+    const dir = project();
+    const vendored = fakeBin(join(dir, 'vendor', 'bin'), 'gopls');
+    const system = mkdtempSync(join(tmpdir(), 'quail-trust-path-'));
+    const path = process.env.PATH;
+    try {
+      vi.stubEnv('PATH', join(dir, 'vendor', 'bin'));
+      expect(serverFor('a.go', dir)).toBeUndefined();
+      vi.stubEnv('PATH', 'vendor/bin'); // a relative entry resolves inside the project too
+      expect(serverFor('a.go', dir)).toBeUndefined();
+
+      const global = fakeBin(system, 'gopls');
+      vi.stubEnv('PATH', [join(dir, 'vendor', 'bin'), system].join(delimiter));
+      expect(serverFor('a.go', dir)?.command[0]).toBe(global);
+
+      trustProject(dir);
+      expect(serverFor('a.go', dir)?.command[0]).toBe(vendored);
+    } finally {
+      vi.stubEnv('PATH', path);
+    }
+  });
+
+  it('follows a symlink from a PATH directory into the project', () => {
+    const dir = project();
+    const real = fakeBin(join(dir, 'tools'), 'gopls');
+    const linkDir = mkdtempSync(join(tmpdir(), 'quail-trust-link-'));
+    symlinkSync(real, join(linkDir, 'gopls'));
+    const path = process.env.PATH;
+    try {
+      vi.stubEnv('PATH', linkDir);
+      expect(serverFor('a.go', dir)).toBeUndefined();
+      trustProject(dir);
+      expect(serverFor('a.go', dir)?.command[0]).toBe(join(linkDir, 'gopls'));
+    } finally {
+      vi.stubEnv('PATH', path);
+    }
+  });
+
+  it("doesn't start the project's TypeScript 7 tsc --lsp until trusted", () => {
+    const dir = project({ 'node_modules/typescript/package.json': '{"version":"7.0.2"}' });
+    const tsc = fakeBin(join(dir, 'node_modules', '.bin'), 'tsc');
+    const pathDir = mkdtempSync(join(tmpdir(), 'quail-trust-path-'));
+    const path = process.env.PATH;
+    vi.stubEnv('PATH', pathDir);
+    try {
+      expect(serverFor('a.ts', dir)).toBeUndefined();
+      trustProject(dir);
+      expect(serverFor('a.ts', dir)?.command).toEqual([tsc, '--lsp', '--stdio']);
+    } finally {
+      vi.stubEnv('PATH', path);
+    }
   });
 });
 
