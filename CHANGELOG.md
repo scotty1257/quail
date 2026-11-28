@@ -130,6 +130,9 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - quail ran React's development build; `dist/quail.js` is now a launcher that sets `NODE_ENV=production` before loading the app (`dist/app.js`), and code highlighting loads on first use.
 
 ### Security
+- Permission rules on file paths match where a path really leads, so `deny(read_file(secrets/**))` also catches `./secrets/x`, `sub/../secrets/x`, an absolute path, a symlink to `secrets` and any letter case. Absolute and `~/` patterns work.
+- Deny and ask rules for `read_file` also cover `grep`, `list_dir` and `code_nav`. A search of a folder above those files leaves them out and says how many, so their contents can't come back through a search or a reference lookup. Once you approve a search an ask rule asked about, it shows that folder.
+- In auto mode with the sandbox on, hooks and the `afterEdit` and `verify` checks run in the same macOS sandbox as commands. When the sandbox stops one, the message says so and how to turn it off (`sandbox = false`). In the home folder they run without it, and quail says so once.
 - A folder can't borrow another repository's trust with a planted `.git` file: trust applies only in the checkout you trusted and in git worktrees of that repository. Trust records and saved permission rules are readable only by you.
 - Project trust is tied to the project directory and the exact contents of its settings and command files, not a global content hash. A byte-identical file copied into another repository is no longer trusted there, and changing, adding or removing a trusted file asks again.
 - Shell expansions in project-provided slash commands run only after `/trust` or `quail trust`. Arguments are substituted in one pass and passed to shell parts as parameters, so text such as `!`cmd`` or `$()` in an argument can't become a command. `$1`…`$9`, `$$` and `\$` are now supported.
