@@ -229,11 +229,12 @@ describe('AGENT-6: a long tool call streaming in', () => {
 
   it('is not cut off by the watchdog while its arguments keep arriving', async () => {
     setProviders({ ...DEFAULT_PROVIDERS, fake: { baseUrl: `${llama.base}/v1`, apiKey: 'k' } });
-    const s = await session({ watchdog: { requestSec: 0.3, maxTokens: 0 } }, 'fake/m');
+    const s = await session({ watchdog: { requestSec: 1, maxTokens: 0 } }, 'fake/m');
     const content = 'x'.repeat(400);
-    // Eight pieces 150 ms apart: ~1 s in all, far past the 0.3 s stall limit, but never 0.3 s without a delta.
+    // Eight pieces 200 ms apart: ~1.6 s in all, well past the 1 s stall limit, but never more than 0.2 s between
+    // deltas, so a slow test machine has 0.8 s of slack per gap.
     llama.script = [
-      { tool_calls: [{ function: { name: 'write_file', arguments: { path: 'out.txt', content } } }], toolDelayMs: 150 },
+      { tool_calls: [{ function: { name: 'write_file', arguments: { path: 'out.txt', content } } }], toolDelayMs: 200 },
       { content: 'written' },
     ];
     const evs = await run(s, 'write it');
