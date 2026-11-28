@@ -1,7 +1,15 @@
-import { spawn } from 'node:child_process';
-import { homedir, tmpdir } from 'node:os';
-import { dirname, join, relative, resolve } from 'node:path';
+import { homedir } from 'node:os';
+import { join, relative, resolve } from 'node:path';
 import { z } from 'zod';
+import {
+  canSandbox,
+  sandboxRootProblem,
+  signalGroup,
+  spawnReaper,
+  spawnSandboxed,
+  stopProcessGroup,
+  takePendingKills,
+} from '../sandbox';
 import { defineTool, truncate } from './registry';
 import {
   RUNS_LATER_NAMES,
@@ -346,172 +354,15 @@ function invocations(commands: Command[]): string[][][] {
   return [...groups.values()];
 }
 
-/** Where a path really is (see realTarget), or the path itself when that can't be worked out. */
-const realish = (p: string) => realTarget(resolve(p)) ?? resolve(p);
-
-/** Folders under home that sandboxed commands may write: package-manager caches and toolchain stores. */
-const CACHE_DIRS = [
-  ...['.npm', '.cache', '.pnpm-store', 'Library/Caches', 'Library/pnpm', '.bun', '.cargo/registry', '.cargo/git'],
-  ...['go/pkg', '.gradle', '.m2', '.yarn', '.local/share/pnpm', '.local/share/uv', '.rustup', '.node-gyp', '.deno'],
-  ...['.pyenv', '.config/yarn'],
-];
-
-/** Whether `p` is inside (or is) `root`, ignoring case as the macOS disk does. */
-const inside = (root: string, p: string) => within(root.toLowerCase(), p.toLowerCase());
-
-/**
- * The PATH folders a sandboxed command must not write, by real path: every absolute PATH entry inside an area the
- * sandbox lets it write, since a program planted there would later run outside the sandbox whenever its name is
- * typed. A missing entry counts too (the command could create it). The project's own package-manager folders
- * (`node_modules/.bin`, an activated `.venv/bin` or `venv/bin`) stay writable: installs fill them, and they only run in
- * that project, from code the model can already edit. Folders that outlive the project (`~/.bun/bin`) and a plain
- * `bin/` stay protected. Relative entries are
- * skipped: they name a different folder in every directory, so no rule can cover them.
- */
-/** Package-manager bin folders inside the project that installs must be able to write (see protectedPathDirs). */
-const PROJECT_TOOL_BINS = /\/(?:node_modules\/\.bin|\.?venv\/bin)$/;
-
-export function protectedPathDirs(writable: string[], project: string): string[] {
-  const entries = (process.env.PATH ?? '').split(':').filter((entry) => entry.startsWith('/'));
-  const dirs = new Set<string>();
-  for (const dir of entries.map(realish)) {
-    if (!writable.some((area) => inside(area, dir))) continue;
-    if (inside(project, dir) && PROJECT_TOOL_BINS.test(dir)) continue;
-    dirs.add(dir);
-  }
-  return [...dirs];
-}
-
-/**
- * The folders above each protected PATH folder that the sandbox lets a command write. They are denied as literals:
- * files can still be made inside them, but they can't be renamed or replaced, which would swap in a new PATH folder.
- */
-function writableAncestors(dirs: string[], writable: string[]): string[] {
-  const found = new Set<string>();
-  for (const dir of dirs)
-    for (let up = dirname(dir); ; up = dirname(up)) {
-      if (writable.some((area) => inside(area, up))) found.add(up);
-      if (up === dirname(up)) break;
-    }
-  return [...found];
-}
-
-/**
- * macOS Seatbelt profile: everything is allowed except file writes outside the project, temp directories and common
- * package-manager caches, and writes to PATH folders inside those (protectedPathDirs). Network stays on (installs
- * need it). Seatbelt applies the last rule that matches, so the PATH denials come after the allow list.
- */
-export function sandboxProfile(cwd: string): string {
-  const project = realish(cwd);
-  const writable = [
-    project,
-    realish(tmpdir()),
-    '/private/tmp',
-    '/private/var/folders',
-    ...CACHE_DIRS.map((d) => realish(join(homedir(), d))),
-  ];
-  const q = (p: string) => JSON.stringify(p);
-  const pathDirs = protectedPathDirs(writable, project);
-  const denied = [
-    ...pathDirs.map((p) => `(subpath ${q(p)})`),
-    ...writableAncestors(pathDirs, writable).map((p) => `(literal ${q(p)})`),
-  ];
-  const denyPath = denied.length ? `\n(deny file-write*\n  ${denied.join('\n  ')})` : '';
-  return `(version 1)
-(allow default)
-(deny file-write*)
-(allow file-write*
-  ${writable.map((p) => `(subpath ${q(p)})`).join('\n  ')}
-  (literal "/dev/null") (literal "/dev/zero") (literal "/dev/dtracehelper")
-  (regex #"^/dev/tty") (regex #"^/dev/fd/"))${denyPath}`;
-}
-
-/**
- * Why a folder can't be the project for sandboxed auto mode: the sandbox lets commands write anywhere in the project,
- * so with home (or a folder holding it, `/`, or a top-level folder such as /Users) that is nearly everything. It
- * refuses the folders checkpoints refuse to snapshot, compared by real path too. Undefined for a project folder.
- */
-export function sandboxRootProblem(cwd: string): string | undefined {
-  const home = realish(homedir());
-  const forms = [resolve(cwd), realish(cwd)];
-  const tooBroad = (p: string) => p === '/' || p.split('/').length <= 2 || inside(p, home);
-  if (!forms.some(tooBroad)) return;
-  const where = forms.some((p) => p.toLowerCase() === home.toLowerCase())
-    ? 'your home folder'
-    : `${resolve(cwd)}, a folder above your projects`;
-  return `Auto mode won't run commands unasked in ${where}: the sandbox lets commands write anywhere in the project folder, so here they could change almost anything. Run quail in a project folder (cd into it first), or approve each command yourself.`;
-}
-
-export const canSandbox = process.platform === 'darwin';
-
 // ── stopping commands ───────────────────────────────────────────────────────
 
-/** How long a stopped command gets to exit after SIGTERM before its whole process group gets SIGKILL. */
-export const KILL_GRACE_MS = 2000;
-
-/** Process groups sent SIGTERM whose SIGKILL is still to come, so quail's exit can hand them to a reaper. */
-const pendingKills = new Map<number, NodeJS.Timeout>();
 /** Groups already handed to an exit reaper. */
 const reaped = new Set<number>();
 /** Process groups of foreground run_command calls still running. */
 const foregroundGroups = new Set<number>();
 
-function signalGroup(pgid: number, signal: NodeJS.Signals): boolean {
-  try {
-    process.kill(-pgid, signal);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-/**
- * Stop a command's whole process group: SIGTERM now, then SIGKILL after the grace period, so a child that traps or
- * ignores SIGTERM can't outlive the stop. The timer is unref'd, so it never keeps quail running; if quail exits first,
- * killAllJobs hands the group to a reaper. False when the group is already gone.
- */
-export function stopProcessGroup(pgid: number, graceMs = KILL_GRACE_MS): boolean {
-  if (!signalGroup(pgid, 'SIGTERM')) return false;
-  if (pendingKills.has(pgid)) return true;
-  const timer = setTimeout(() => {
-    pendingKills.delete(pgid);
-    signalGroup(pgid, 'SIGKILL');
-  }, graceMs);
-  timer.unref();
-  pendingKills.set(pgid, timer);
-  return true;
-}
-
-/**
- * A detached `sh` that outlives quail and SIGKILLs these process groups after the grace period. Spawning is
- * synchronous, so this works from an `exit` handler, where timers and promises no longer run.
- */
-function spawnReaper(pgids: number[], graceMs = KILL_GRACE_MS) {
-  const targets = pgids.map((pgid) => `-${pgid}`).join(' ');
-  try {
-    spawn('/bin/sh', ['-c', `sleep ${graceMs / 1000}; kill -s KILL -- ${targets} 2>/dev/null`], {
-      detached: true,
-      stdio: 'ignore',
-    }).unref();
-  } catch {
-    // No shell to reap with: kill now rather than leave the groups running.
-    for (const pgid of pgids) signalGroup(pgid, 'SIGKILL');
-  }
-}
-
-/** Start a shell command in its own process group (so the whole tree can be killed). */
-function spawnShell(command: string, cwd: string, sandboxed: boolean) {
-  const shell = process.env.SHELL || '/bin/bash';
-  const [bin, args] = sandboxed
-    ? ['/usr/bin/sandbox-exec', ['-p', sandboxProfile(cwd), shell, '-c', command]]
-    : [shell, ['-c', command]];
-  return spawn(bin, args, {
-    cwd,
-    detached: true,
-    env: { ...process.env, CI: '1', FORCE_COLOR: '0', NO_COLOR: '1', PAGER: 'cat', GIT_PAGER: 'cat' },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
-}
+/** The environment every run_command and background job gets: no colour, no pager, CI mode. */
+const COMMAND_ENV = { CI: '1', FORCE_COLOR: '0', NO_COLOR: '1', PAGER: 'cat', GIT_PAGER: 'cat' };
 
 const SANDBOX_HINT =
   '\n[sandbox: auto mode only allows writes inside the project, temp and cache folders. Ask the user to run this, or turn off auto mode.]';
@@ -540,7 +391,7 @@ export const listJobs = () => [...jobs.values()];
 export const runningJobs = () => listJobs().filter((j) => j.exitCode === undefined);
 
 export function startJob(command: string, cwd: string, sandboxed: boolean): Job {
-  const child = spawnShell(command, cwd, sandboxed);
+  const { child } = spawnSandboxed(command, { cwd, sandbox: sandboxed, env: COMMAND_ENV });
   const job: Job = {
     id: nextJobId++,
     command,
@@ -585,9 +436,7 @@ export function killJob(id: number): boolean {
  * exits. Calling it twice doesn't start a second reaper for the same groups.
  */
 export function killAllJobs() {
-  const groups = new Set<number>(pendingKills.keys());
-  for (const timer of pendingKills.values()) clearTimeout(timer);
-  pendingKills.clear();
+  const groups = new Set<number>(takePendingKills());
   const live = [...runningJobs().map((j) => j.pid), ...foregroundGroups];
   for (const pgid of live)
     if (pgid && !reaped.has(pgid) && signalGroup(pgid, 'SIGTERM')) {
@@ -701,9 +550,16 @@ export const runCommandTool = defineTool({
       };
     }
     return new Promise((resolve) => {
-      const child = spawnShell(command, ctx.cwd, sandboxed);
+      const run = spawnSandboxed(command, {
+        cwd: ctx.cwd,
+        sandbox: sandboxed,
+        env: COMMAND_ENV,
+        signal: ctx.signal,
+        timeoutMs: timeout_sec * 1000,
+      });
+      const { child } = run;
+      const stopLabel = { timeout: `timed out after ${timeout_sec}s`, abort: 'interrupted' };
       let out = '';
-      let killedFor = '';
       let lastProgress = 0;
       const onData = (d: Buffer) => {
         out += d.toString();
@@ -729,32 +585,22 @@ export const runCommandTool = defineTool({
       child.stderr.on('data', onData);
       const pgid = child.pid;
       if (pgid) foregroundGroups.add(pgid);
-      const kill = (why: string) => {
-        killedFor = why;
-        if (pgid) stopProcessGroup(pgid);
-      };
-      const timer = setTimeout(() => kill(`timed out after ${timeout_sec}s`), timeout_sec * 1000);
-      const onAbort = () => kill('interrupted');
-      ctx.signal.addEventListener('abort', onAbort, { once: true });
       child.on('error', (e) => {
-        clearTimeout(timer);
         if (pgid) foregroundGroups.delete(pgid);
-        ctx.signal.removeEventListener('abort', onAbort);
         resolve({ output: `Failed to start: ${e.message}`, isError: true });
       });
       child.on('close', (code) => {
-        clearTimeout(timer);
         if (pgid) foregroundGroups.delete(pgid);
-        ctx.signal.removeEventListener('abort', onAbort);
+        const stopped = run.stoppedFor ? stopLabel[run.stoppedFor] : '';
         // No truncation here: the session caps every tool result and keeps the full output in a scratch file.
         let body = out.trim() || '(no output)';
         if (sandboxed && code !== 0 && /Operation not permitted|Read-only file system/.test(out)) body += SANDBOX_HINT;
-        const status = killedFor ? `[${killedFor}]` : `[exit ${code}]`;
+        const status = stopped ? `[${stopped}]` : `[exit ${code}]`;
         const lines = out.trim() ? out.trim().split('\n').length : 0;
         resolve({
           output: `${body}\n${status}`,
-          isError: !!killedFor || code !== 0,
-          summary: `${killedFor || `exit ${code}`} · ${lines} lines${sandboxed ? ' · sandboxed' : ''}`,
+          isError: !!stopped || code !== 0,
+          summary: `${stopped || `exit ${code}`} · ${lines} lines${sandboxed ? ' · sandboxed' : ''}`,
           display: out.trim() ? out.trim().split('\n').slice(-8).join('\n') : undefined,
         });
       });

@@ -1,0 +1,245 @@
+import { type ChildProcessByStdio, spawn } from 'node:child_process';
+import { homedir, tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import type { Readable, Writable } from 'node:stream';
+import { realTarget, within } from './tools/sensitive';
+
+/**
+ * The macOS sandbox that auto mode runs shell commands in, and the one way quail spawns a shell command: run_command,
+ * background jobs, hooks and checks all go through spawnSandboxed, so they share the process-group stop and the
+ * Seatbelt profile. It lives outside src/tools so settings.ts (hooks and checks) doesn't depend on a tool.
+ */
+
+// ── the sandbox profile ─────────────────────────────────────────────────────
+
+/** Where a path really is (see realTarget), or the path itself when that can't be worked out. */
+const realish = (p: string) => realTarget(resolve(p)) ?? resolve(p);
+
+/** Folders under home that sandboxed commands may write: package-manager caches and toolchain stores. */
+const CACHE_DIRS = [
+  ...['.npm', '.cache', '.pnpm-store', 'Library/Caches', 'Library/pnpm', '.bun', '.cargo/registry', '.cargo/git'],
+  ...['go/pkg', '.gradle', '.m2', '.yarn', '.local/share/pnpm', '.local/share/uv', '.rustup', '.node-gyp', '.deno'],
+  ...['.pyenv', '.config/yarn'],
+];
+
+/** Whether `p` is inside (or is) `root`, ignoring case as the macOS disk does. */
+const inside = (root: string, p: string) => within(root.toLowerCase(), p.toLowerCase());
+
+/**
+ * The PATH folders a sandboxed command must not write, by real path: every absolute PATH entry inside an area the
+ * sandbox lets it write, since a program planted there would later run outside the sandbox whenever its name is
+ * typed. A missing entry counts too (the command could create it). The project's own package-manager folders
+ * (`node_modules/.bin`, an activated `.venv/bin` or `venv/bin`) stay writable: installs fill them, and they only run in
+ * that project, from code the model can already edit. Folders that outlive the project (`~/.bun/bin`) and a plain
+ * `bin/` stay protected. Relative entries are
+ * skipped: they name a different folder in every directory, so no rule can cover them.
+ */
+/** Package-manager bin folders inside the project that installs must be able to write (see protectedPathDirs). */
+const PROJECT_TOOL_BINS = /\/(?:node_modules\/\.bin|\.?venv\/bin)$/;
+
+export function protectedPathDirs(writable: string[], project: string): string[] {
+  const entries = (process.env.PATH ?? '').split(':').filter((entry) => entry.startsWith('/'));
+  const dirs = new Set<string>();
+  for (const dir of entries.map(realish)) {
+    if (!writable.some((area) => inside(area, dir))) continue;
+    if (inside(project, dir) && PROJECT_TOOL_BINS.test(dir)) continue;
+    dirs.add(dir);
+  }
+  return [...dirs];
+}
+
+/**
+ * The folders above each protected PATH folder that the sandbox lets a command write. They are denied as literals:
+ * files can still be made inside them, but they can't be renamed or replaced, which would swap in a new PATH folder.
+ */
+function writableAncestors(dirs: string[], writable: string[]): string[] {
+  const found = new Set<string>();
+  for (const dir of dirs)
+    for (let up = dirname(dir); ; up = dirname(up)) {
+      if (writable.some((area) => inside(area, up))) found.add(up);
+      if (up === dirname(up)) break;
+    }
+  return [...found];
+}
+
+/**
+ * macOS Seatbelt profile: everything is allowed except file writes outside the project, temp directories and common
+ * package-manager caches, and writes to PATH folders inside those (protectedPathDirs). Network stays on (installs
+ * need it). Seatbelt applies the last rule that matches, so the PATH denials come after the allow list.
+ */
+export function sandboxProfile(cwd: string): string {
+  const project = realish(cwd);
+  const writable = [
+    project,
+    realish(tmpdir()),
+    '/private/tmp',
+    '/private/var/folders',
+    ...CACHE_DIRS.map((d) => realish(join(homedir(), d))),
+  ];
+  const q = (p: string) => JSON.stringify(p);
+  const pathDirs = protectedPathDirs(writable, project);
+  const denied = [
+    ...pathDirs.map((p) => `(subpath ${q(p)})`),
+    ...writableAncestors(pathDirs, writable).map((p) => `(literal ${q(p)})`),
+  ];
+  const denyPath = denied.length ? `\n(deny file-write*\n  ${denied.join('\n  ')})` : '';
+  return `(version 1)
+(allow default)
+(deny file-write*)
+(allow file-write*
+  ${writable.map((p) => `(subpath ${q(p)})`).join('\n  ')}
+  (literal "/dev/null") (literal "/dev/zero") (literal "/dev/dtracehelper")
+  (regex #"^/dev/tty") (regex #"^/dev/fd/"))${denyPath}`;
+}
+
+/**
+ * Why a folder can't be the project for sandboxed auto mode: the sandbox lets commands write anywhere in the project,
+ * so with home (or a folder holding it, `/`, or a top-level folder such as /Users) that is nearly everything. It
+ * refuses the folders checkpoints refuse to snapshot, compared by real path too. Undefined for a project folder.
+ */
+export function sandboxRootProblem(cwd: string): string | undefined {
+  const home = realish(homedir());
+  const forms = [resolve(cwd), realish(cwd)];
+  const tooBroad = (p: string) => p === '/' || p.split('/').length <= 2 || inside(p, home);
+  if (!forms.some(tooBroad)) return;
+  const where = forms.some((p) => p.toLowerCase() === home.toLowerCase())
+    ? 'your home folder'
+    : `${resolve(cwd)}, a folder above your projects`;
+  return `Auto mode won't run commands unasked in ${where}: the sandbox lets commands write anywhere in the project folder, so here they could change almost anything. Run quail in a project folder (cd into it first), or approve each command yourself.`;
+}
+
+export const canSandbox = process.platform === 'darwin';
+
+// ── stopping commands ───────────────────────────────────────────────────────
+
+/** How long a stopped command gets to exit after SIGTERM before its whole process group gets SIGKILL. */
+export const KILL_GRACE_MS = 2000;
+
+/** Process groups sent SIGTERM whose SIGKILL is still to come, so quail's exit can hand them to a reaper. */
+const pendingKills = new Map<number, NodeJS.Timeout>();
+
+/** Send a signal to a whole process group; false when the group is already gone. */
+export function signalGroup(pgid: number, signal: NodeJS.Signals): boolean {
+  try {
+    process.kill(-pgid, signal);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Stop a command's whole process group: SIGTERM now, then SIGKILL after the grace period, so a child that traps or
+ * ignores SIGTERM can't outlive the stop. The timer is unref'd, so it never keeps quail running; if quail exits first,
+ * killAllJobs hands the group to a reaper. False when the group is already gone.
+ */
+export function stopProcessGroup(pgid: number, graceMs = KILL_GRACE_MS): boolean {
+  if (!signalGroup(pgid, 'SIGTERM')) return false;
+  if (pendingKills.has(pgid)) return true;
+  const timer = setTimeout(() => {
+    pendingKills.delete(pgid);
+    signalGroup(pgid, 'SIGKILL');
+  }, graceMs);
+  timer.unref();
+  pendingKills.set(pgid, timer);
+  return true;
+}
+
+/**
+ * A detached `sh` that outlives quail and SIGKILLs these process groups after the grace period. Spawning is
+ * synchronous, so this works from an `exit` handler, where timers and promises no longer run.
+ */
+export function spawnReaper(pgids: number[], graceMs = KILL_GRACE_MS) {
+  const targets = pgids.map((pgid) => `-${pgid}`).join(' ');
+  try {
+    spawn('/bin/sh', ['-c', `sleep ${graceMs / 1000}; kill -s KILL -- ${targets} 2>/dev/null`], {
+      detached: true,
+      stdio: 'ignore',
+    }).unref();
+  } catch {
+    // No shell to reap with: kill now rather than leave the groups running.
+    for (const pgid of pgids) signalGroup(pgid, 'SIGKILL');
+  }
+}
+
+/**
+ * Hand over every process group still waiting for its SIGKILL, cancelling their timers. killAllJobs calls it on exit,
+ * when those timers would never fire, and passes the groups to a reaper.
+ */
+export function takePendingKills(): number[] {
+  const groups = [...pendingKills.keys()];
+  for (const timer of pendingKills.values()) clearTimeout(timer);
+  pendingKills.clear();
+  return groups;
+}
+
+// ── spawning ────────────────────────────────────────────────────────────────
+
+/** Options for spawnSandboxed. */
+export interface SandboxedOptions {
+  cwd: string;
+  /** Run inside sandboxProfile(cwd); ignored where canSandbox is false. */
+  sandbox?: boolean;
+  /** Variables set over quail's own environment. */
+  env?: Record<string, string>;
+  /** Stops the command's process group when it aborts. */
+  signal?: AbortSignal;
+  /** Stops the command's process group after this long. */
+  timeoutMs?: number;
+  /** 'pipe' when the caller writes the command's stdin (hooks get a JSON payload); 'ignore' by default. */
+  stdin?: 'pipe' | 'ignore';
+}
+
+/** A started command and why quail stopped it, if it did. */
+export interface SandboxedRun {
+  child: ChildProcessByStdio<Writable | null, Readable, Readable>;
+  /** The timeout fired (it stays true even if an abort follows). */
+  readonly timedOut: boolean;
+  /** The latest reason quail stopped the command. */
+  readonly stoppedFor: 'timeout' | 'abort' | undefined;
+}
+
+/**
+ * Start `$SHELL -c command` (wrapped in sandbox-exec when sandboxed) as the leader of its own process group, so a stop
+ * reaches every process it starts. A timeout or abort stops the group with SIGTERM, then SIGKILL after the grace
+ * period (stopProcessGroup); the timer and abort listener are removed once the command ends or fails to start.
+ */
+export function spawnSandboxed(command: string, o: SandboxedOptions): SandboxedRun {
+  const shell = process.env.SHELL || '/bin/bash';
+  const [bin, args] =
+    o.sandbox && canSandbox
+      ? ['/usr/bin/sandbox-exec', ['-p', sandboxProfile(o.cwd), shell, '-c', command]]
+      : [shell, ['-c', command]];
+  const child = spawn(bin, args, {
+    cwd: o.cwd,
+    detached: true,
+    env: { ...process.env, ...o.env },
+    stdio: [o.stdin ?? 'ignore', 'pipe', 'pipe'],
+    // A stdin chosen at run time defeats spawn's overloads; stdout and stderr are always pipes.
+  }) as ChildProcessByStdio<Writable | null, Readable, Readable>;
+  let timedOut = false;
+  let stoppedFor: SandboxedRun['stoppedFor'];
+  const stop = (why: 'timeout' | 'abort') => {
+    stoppedFor = why;
+    if (why === 'timeout') timedOut = true;
+    if (child.pid) stopProcessGroup(child.pid);
+  };
+  const timer = o.timeoutMs === undefined ? undefined : setTimeout(() => stop('timeout'), o.timeoutMs);
+  const onAbort = () => stop('abort');
+  o.signal?.addEventListener('abort', onAbort, { once: true });
+  const done = () => {
+    clearTimeout(timer);
+    o.signal?.removeEventListener('abort', onAbort);
+  };
+  child.on('error', done);
+  child.on('close', done);
+  return {
+    child,
+    get timedOut() {
+      return timedOut;
+    },
+    get stoppedFor() {
+      return stoppedFor;
+    },
+  };
+}

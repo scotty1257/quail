@@ -3,7 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULTS } from '../src/config';
-import { KILL_GRACE_MS, killAllJobs, killJob, runCommandTool, startJob } from '../src/tools/shell';
+import { KILL_GRACE_MS } from '../src/sandbox';
+import { killAllJobs, killJob, runCommandTool, startJob } from '../src/tools/shell';
 
 // A command that ignores SIGTERM, as does the sleep it starts (an ignored signal stays ignored across exec). It
 // writes its process group id (the shell is the group leader, so its pid) where the test can find it.

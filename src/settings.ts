@@ -8,9 +8,9 @@ import type { Checks, Config, Hook, HookEvent } from './config';
 import { allProjectServerBinaries, realPath } from './lspfind';
 import { dataDir } from './paths';
 import { writePrivateFile } from './privatefs';
+import { canSandbox, sandboxProfile, sandboxRootProblem, stopProcessGroup } from './sandbox';
 import { realTarget, resolvePath } from './tools/fs';
 import { realRoot, within } from './tools/sensitive';
-import { canSandbox, sandboxProfile, sandboxRootProblem, stopProcessGroup } from './tools/shell';
 import { parseShellLine } from './tools/shellwords';
 
 /**

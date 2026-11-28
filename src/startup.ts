@@ -1,5 +1,5 @@
 import type { Mode } from './config';
-import { canSandbox, sandboxRootProblem } from './tools/shell';
+import { canSandbox, sandboxRootProblem } from './sandbox';
 
 /** How a run talks to the person: Ink's UI, headless (like -p), or not at all (with the reason). */
 export type FrontEnd = { kind: 'ui' } | { kind: 'headless' } | { kind: 'error'; message: string };

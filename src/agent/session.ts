@@ -12,6 +12,7 @@ import { calibration } from '../llm/calibration';
 import { backendFor, chatStream, listModels, makeRoomFor, type Stats } from '../llm/client';
 import { remoteModel } from '../llm/providers';
 import { formatDiagnostics, lspFor } from '../lsp';
+import { canSandbox, sandboxRootProblem } from '../sandbox';
 import {
   decide,
   loadSettings,
@@ -41,7 +42,7 @@ import {
   toOllamaTool,
   truncate,
 } from '../tools/registry';
-import { canSandbox, runCommandTool, sandboxRootProblem, takeJobNotices } from '../tools/shell';
+import { runCommandTool, takeJobNotices } from '../tools/shell';
 import {
   type CompactOutcome,
   compactionPrompt,

@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentEvent } from '../src/agent/session';
 import { type Config, DEFAULTS } from '../src/config';
-import { canSandbox } from '../src/tools/shell';
+import { canSandbox } from '../src/sandbox';
 import { FakeOllama } from './fake-ollama';
 
 const fake = new FakeOllama();

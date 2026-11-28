@@ -4,7 +4,8 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { approvalFor } from '../src/agent/session';
 import { DEFAULTS } from '../src/config';
-import { canSandbox, runCommandTool, sandboxProfile, sandboxRootProblem } from '../src/tools/shell';
+import { canSandbox, sandboxProfile, sandboxRootProblem } from '../src/sandbox';
+import { runCommandTool } from '../src/tools/shell';
 
 const dir = (name: string) => realpathSync(mkdtempSync(join(tmpdir(), `quail-${name}-`)));
 const ctx = (cwd: string, sandbox = false) => ({
