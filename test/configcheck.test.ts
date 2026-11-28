@@ -26,6 +26,12 @@ describe('validateConfig', () => {
     expect(issues.map((i) => i.path)).toEqual(['maxSteps', 'ui.fullscreen', 'context.m']);
     expect(cleaned).toEqual({ ui: {}, context: {} });
   });
+  it('drops an out-of-range number so the default applies, and says so', () => {
+    const { issues, cleaned } = check({ maxSteps: 0, compaction: { trigger: 5, target: 0.4 } });
+    expect(issues.map((i) => i.path)).toEqual(['maxSteps', 'compaction.trigger']);
+    expect(issues[0].message).toBe('0 is outside 1–10000; using the default (30)');
+    expect(cleaned).toEqual({ compaction: { target: 0.4 } });
+  });
   it('checks enums, ranges and hooks', () => {
     const { issues, cleaned } = check({
       grounding: 'sometimes',

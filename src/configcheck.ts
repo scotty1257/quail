@@ -121,8 +121,10 @@ export function validateConfig(raw: Record<string, unknown>, defaults: Record<st
       return;
     }
     const range = RANGES[path];
-    if (range && ((v as number) < range[0] || (v as number) > range[1]))
-      issues.push({ path, message: `${v} is outside ${range[0]}–${range[1]}` });
+    if (range && ((v as number) < range[0] || (v as number) > range[1])) {
+      issues.push({ path, message: `${v} is outside ${range[0]}–${range[1]}; using the default (${d})` });
+      delete obj[key];
+    }
   };
   const drop = (obj: Record<string, unknown>, key: string, path: string, want: string, got: unknown) => {
     issues.push({
