@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { duration } from '../src/ui/components';
 
 describe('duration', () => {
