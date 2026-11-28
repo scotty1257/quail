@@ -43,6 +43,7 @@ import {
 } from '../tools/registry';
 import { canSandbox, runCommandTool, sandboxRootProblem, takeJobNotices } from '../tools/shell';
 import {
+  type CompactOutcome,
   compactionPrompt,
   mergePinned,
   PINNED_SCHEMA,
@@ -406,12 +407,13 @@ export class Session {
    * Compact the conversation down to about `compaction.target` of the budget. The summary is requested as a
    * continuation of the current conversation on the same model — its whole prefix is a cache hit, only the
    * summary itself is decoded — as structured facts that are pinned and carried forward verbatim. The latest
-   * turns stay as they are; older tool output in them is dropped.
+   * turns stay as they are; older tool output in them is dropped. A summary that stalls or is cut off leaves the
+   * history untouched and reports 'unfinished', so a manual /compact can say so rather than "nothing to compact".
    */
-  async compact(signal?: AbortSignal): Promise<boolean> {
+  async compact(signal?: AbortSignal): Promise<CompactOutcome> {
     const c = this.config.compaction ?? { trigger: 0.78, target: 0.35, cooldownSteps: 4 };
     const userIdx = this.messages.map((m, i) => (m.role === 'user' ? i : -1)).filter((i) => i >= 0);
-    if (userIdx.length < 1 || this.messages.length < 3) return false;
+    if (userIdx.length < 1 || this.messages.length < 3) return 'nothing';
     // The cooldown starts with the attempt: a failed summary must not be retried on every step.
     this.sinceCompaction = 0;
     const reasoning = reasoningReplay(this.config, this.model);
@@ -444,9 +446,10 @@ export class Session {
       maxTokens: 2048,
       signal,
     });
-    if (raw === undefined) return false; // the server stalled; the cooldown above keeps it from retrying every step
+    // The server stalled or cut the reply off; the cooldown above keeps it from retrying every step.
+    if (raw === undefined) return 'unfinished';
     const facts = parsePinned(raw);
-    if (!facts && !raw.trim()) return false;
+    if (!facts && !raw.trim()) return 'unfinished';
     this.pinned = mergePinned(
       this.pinned,
       facts ?? { task: '', constraints: [], decisions: [], files: [], progress: raw.trim().slice(0, 2000) },
@@ -477,7 +480,7 @@ export class Session {
       model: this.model,
     });
     this.lastPromptTokens = systemTokens + trimmed.reduce((a, m) => a + tokensOf(m), 0);
-    return true;
+    return 'compacted';
   }
 
   /** Drop history after `count` messages (rewind). The next request legitimately diverges from the last one. */
@@ -915,7 +918,7 @@ export class Session {
         if (compaction === 'summarize') {
           yield { type: 'compacting' };
           const before = this.contextUsage;
-          if (await this.compact(opts.signal)) yield { type: 'compacted', before };
+          if ((await this.compact(opts.signal)) === 'compacted') yield { type: 'compacted', before };
         } else if (compaction === 'trim' && this.trimToolOutput())
           yield { type: 'notice', text: 'Context nearly full — dropped older tool output' };
         this.sinceCompaction++;

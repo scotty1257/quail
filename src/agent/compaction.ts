@@ -120,3 +120,19 @@ export function renderPinned(p: PinnedFacts): string {
     .filter(Boolean)
     .join('\n');
 }
+
+/**
+ * How a compaction ended: the history was summarized, there was too little history to summarize, or the summary
+ * request stalled or was cut off (the conversation is left as it was).
+ */
+export type CompactOutcome = 'compacted' | 'nothing' | 'unfinished';
+
+/** What a manual /compact tells the user for each outcome. */
+export function compactNotice(outcome: CompactOutcome): { text: string; tone: 'ok' | 'info' | 'warn' } {
+  if (outcome === 'compacted') return { text: 'Conversation summarized', tone: 'ok' };
+  if (outcome === 'nothing') return { text: 'Nothing to compact yet', tone: 'info' };
+  return {
+    text: "The summary didn't finish (the model stalled or stopped early), so the conversation is unchanged. Try /compact again.",
+    tone: 'warn',
+  };
+}

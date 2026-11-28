@@ -15,6 +15,7 @@ import {
   useWindowSize,
 } from 'ink';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { compactNotice } from '../agent/compaction';
 import type { ApprovalAnswer, ApprovalRequest, Session } from '../agent/session';
 import { loadAgents } from '../agents';
 import {
@@ -1117,7 +1118,8 @@ export function App({
         setBusy(true);
         setPhase('compacting');
         try {
-          notice((await s.compact()) ? 'Conversation summarized' : 'Nothing to compact yet', 'ok');
+          const { text, tone } = compactNotice(await s.compact());
+          notice(text, tone);
         } catch (e) {
           notice((e as Error).message, 'error');
         } finally {

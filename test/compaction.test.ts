@@ -150,7 +150,7 @@ describe('compaction in the loop', () => {
     fake.script = [readF('a'), readF('b'), readF('c'), readF('d'), { content: 'done' }];
     await go(s, 'read them all');
     fake.responder = (r) => (isCompaction(r) ? facts('read files', 'none') : undefined);
-    expect(await s.compact()).toBe(true);
+    expect(await s.compact()).toBe('compacted');
     const tools = s.messages.filter((m) => m.role === 'tool');
     expect(tools[0].content).toMatch(/^\[output removed/);
     expect(tools.at(-1)!.content).toMatch(/d d d/);

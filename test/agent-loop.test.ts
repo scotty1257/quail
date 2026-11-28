@@ -2,6 +2,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { compactNotice } from '../src/agent/compaction';
 import type { AgentEvent } from '../src/agent/session';
 import { type Config, DEFAULTS } from '../src/config';
 import { FakeOllama } from './fake-ollama';
@@ -226,12 +227,31 @@ describe('watchdog outside the main loop', () => {
   it('gives up on a compaction request that never answers', async () => {
     const s = await stalled();
     const before = [...s.messages];
-    expect(await Promise.race([s.compact(sig()), later(3000, 'still waiting')])).toBe(false);
+    expect(await Promise.race([s.compact(sig()), later(3000, 'still waiting')])).toBe('unfinished');
     expect(s.messages).toEqual(before);
     expect(s.perf.watchdogTrips).toBe(1);
     // Past the trigger (0.78) but below the trim level (0.95): only the cooldown keeps it from summarizing again.
     s.lastPromptTokens = Math.round(s.contextBudget * 0.9);
     expect(s.shouldCompact()).toBe(false);
+  });
+
+  it('says a summary cut off mid-reply did not finish, and leaves the conversation alone', async () => {
+    const s = await stalled();
+    const before = [...s.messages];
+    fake.script = [{ content: '{"task": "half', truncate: true }];
+    const outcome = await s.compact(sig());
+    expect(outcome).toBe('unfinished');
+    expect(s.messages).toEqual(before);
+    expect(compactNotice(outcome).text).toMatch(/didn't finish.*unchanged/);
+  });
+
+  it('says there is nothing to compact only when the conversation is too short', async () => {
+    const s = await stalled();
+    s.messages = s.messages.slice(0, 1);
+    const outcome = await s.compact(sig());
+    expect(outcome).toBe('nothing');
+    expect(compactNotice(outcome).text).toBe('Nothing to compact yet');
+    expect(compactNotice('compacted')).toEqual({ text: 'Conversation summarized', tone: 'ok' });
   });
 
   it('gives up on a subagent report that never answers', async () => {
