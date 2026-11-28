@@ -30,7 +30,11 @@ describe('any line that names a secret or a file that runs later asks', () => {
     'cp evil .husky/pre-commit',
     'cat .quail/settings.toml',
     'cat .envrc',
-    'ls hooks',
+    'git -c core.hooksPath=x commit',
+    'git config core.hooksPath x',
+    'cat $(git rev-parse --git-path hooks/pre-commit)',
+    'git rev-parse --git-path hooks',
+    'echo x > .git/hooks/pre-commit',
   ])('%j', (command) => {
     expect(asks(command)).toBeTruthy();
   });
@@ -66,6 +70,10 @@ describe('a pipe into a shell asks', () => {
     'cat script | /bin/sh',
     'cat script | sh -s',
     'cat script 2>&1 | bash',
+    'cat script | bash -v',
+    'cat script | bash -x',
+    'cat script | bash -e',
+    'cat script | sh -e -x',
   ])('%j', (command) => {
     expect(asks(command)).toBeTruthy();
   });
@@ -80,6 +88,10 @@ describe('ordinary pipelines and redirects still run unasked in auto mode', () =
     'echo $HOME > out.txt',
     'git log --oneline | head -5',
     'rg -n foo src | wc -l',
+    'npm test -- test/hooks.test.ts',
+    'cat src/hooks/useAuth.ts',
+    'python3 --version',
+    "node -e 'console.log(1)'",
   ])('%j', (command) => {
     expect(asks(command)).toBeUndefined();
   });

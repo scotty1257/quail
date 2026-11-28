@@ -160,7 +160,9 @@ const INTERPRETERS = new Set(['python', 'python3', 'node', 'perl', 'ruby']);
 /** `… | sh`, `… | bash -s`, `… | python3`: a command that runs its input as code. */
 function runsItsInput([program, ...args]: string[]): boolean {
   if (!SHELL_PROGRAMS.has(program) && !INTERPRETERS.has(program)) return false;
-  if (args.some((a) => !a.startsWith('-') || a === '-c' || a === '-e')) return false; // a script or a file
+  // A script or a file. For a shell `-e`, `-v` and `-x` are only errexit, verbose and trace: it still reads its input.
+  const scriptFlags = SHELL_PROGRAMS.has(program) ? ['-c'] : ['-c', '-e'];
+  if (args.some((a) => !a.startsWith('-') || scriptFlags.includes(a))) return false;
   const versionQuery = SHELL_PROGRAMS.has(program) ? /^--(version|help)$/ : /^(--version|--help|-[vVh])$/;
   return !(args.length === 1 && versionQuery.test(args[0]));
 }

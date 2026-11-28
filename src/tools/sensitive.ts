@@ -99,8 +99,12 @@ export const SECRET_MARKERS = [
   ...['keychains', 'credentials', 'environ', 'gcloud', '_history'],
 ];
 
-/** Text that marks a file that runs later outside the sandbox (see runsLaterReason). */
-export const RUNS_LATER_MARKERS = ['.git/', 'hooks', '.husky', '.quail', '.envrc'];
+/**
+ * Text that marks a file that runs later outside the sandbox (see runsLaterReason), lower case. `.git/` covers the
+ * hooks folder; `hookspath` (git's `core.hooksPath`) and `--git-path` (which prints where a hook lives) cover the
+ * ways to reach a hook without naming `.git/`. A bare `hooks` would catch every React `src/hooks/` folder.
+ */
+export const RUNS_LATER_MARKERS = ['.git/', 'hookspath', '--git-path', '.husky', '.quail', '.envrc'];
 
 export interface SecretLocation {
   path: string;
