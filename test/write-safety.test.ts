@@ -291,6 +291,14 @@ describe('text encodings', () => {
     await undoLast();
     expect(readFileSync(file).equals(original)).toBe(true);
   });
+
+  it('keeps both byte order marks of a file that starts with two', async () => {
+    const proj = dir('proj');
+    const file = join(proj, 'twice.txt');
+    writeFileSync(file, Buffer.concat([BOM, BOM, Buffer.from('a = 1\n')]));
+    await run(editFileTool, { path: 'twice.txt', old_string: 'a = 1', new_string: 'a = 2' }, proj);
+    expect(readFileSync(file).equals(Buffer.concat([BOM, BOM, Buffer.from('a = 2\n')]))).toBe(true);
+  });
 });
 
 describe('atomic writes', () => {

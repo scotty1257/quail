@@ -52,8 +52,14 @@ async function load(abs: string, path: string): Promise<Loaded> {
   }
 }
 
-const encode = (text: string, bom: boolean) =>
-  Buffer.from(bom && !text.startsWith('\uFEFF') ? `\uFEFF${text}` : text, 'utf8');
+/**
+ * The bytes for `text`, with the BOM the file had put back. Always added, never checked against the text: the decoder
+ * keeps a second BOM as part of the text (ignoreBOM), so a file that starts with two gets both back.
+ */
+const encode = (text: string, bom: boolean) => {
+  const body = Buffer.from(text, 'utf8');
+  return bom ? Buffer.concat([BOM, body]) : body;
+};
 
 /** The path the edit tools read and write: the symlink-free one that writeAskReason checked. */
 const targetPath = (cwd: string, path: string) => {
@@ -444,9 +450,11 @@ export const writeFileTool = defineTool({
         isError: true,
         summary: 'placeholder rejected',
       };
+    // The model doesn't see the BOM, so one it writes at the start would end up doubled.
+    const content = file.state === 'text' && file.bom ? a.content.replace(/^\uFEFF/, '') : a.content;
     const failed =
       file.state === 'text'
-        ? await commit(abs, a.path, file.bytes, encode(a.content, file.bom))
+        ? await commit(abs, a.path, file.bytes, encode(content, file.bom))
         : await commit(abs, a.path, null, encode(a.content, false));
     if (failed) return failed;
     const d = renderDiff(a.path, before ?? '', a.content, 40);
