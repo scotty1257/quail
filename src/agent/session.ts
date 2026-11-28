@@ -1073,6 +1073,7 @@ export class Session {
           continue;
         }
         partial = '';
+        cutOffRetried = false; // the step finished: a cut-off at a later step gets its own retry
 
         const calls = assistant?.tool_calls ?? [];
         if (!calls.length) {

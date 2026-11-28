@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -108,6 +108,24 @@ describe('AGENT-7: a stream that ends before the reply finished', () => {
     expect(ollama.requests).toHaveLength(2);
     expect(evs.some((e) => e.type === 'notice' && e.discard && /cut off/.test(e.text))).toBe(true);
     expect(s.messages.filter((m) => m.role === 'assistant').map((m) => m.content)).toEqual(['the whole answer']);
+  });
+
+  it('retries a cut-off at a later step of the same turn too', async () => {
+    const s = await session();
+    writeFileSync(join(s.cwd, 'a.txt'), 'a');
+    writeFileSync(join(s.cwd, 'b.txt'), 'b');
+    const read = (path: string) => ({ tool_calls: [{ function: { name: 'read_file', arguments: { path } } }] });
+    ollama.script = [
+      { content: 'half', truncate: true }, // step 1, retried
+      read('a.txt'),
+      read('b.txt'), // step 2
+      { content: 'half again', truncate: true }, // step 3, retried as well
+      { content: 'both read' },
+    ];
+    const evs = await run(s, 'read both');
+    expect(evs.filter((e) => e.type === 'notice' && /cut off/.test(e.text))).toHaveLength(2);
+    expect(ollama.requests).toHaveLength(5);
+    expect(s.messages.at(-1)).toMatchObject({ role: 'assistant', content: 'both read' });
   });
 
   it('stops after a second cut-off reply instead of retrying forever', async () => {
