@@ -38,7 +38,7 @@ import { fitHint } from '../memfit';
 import { saveMemory, suggestMemories } from '../memory';
 import { createSession } from '../modes';
 import { contextReport, perfReport } from '../perf';
-import { runShell, trustProject } from '../settings';
+import { runShell, trustedSummary, trustProject } from '../settings';
 import * as store from '../store/db';
 import { undoLast } from '../tools/edit';
 import { planProgress, renderPlan } from '../tools/plan';
@@ -113,7 +113,7 @@ const BUILTIN: [string, string][] = [
   ['/mcp', 'MCP servers and their tools'],
   ['/jobs', 'background commands: /jobs, /jobs kill <n>, /jobs <n> (output)'],
   ['/permissions', 'show permission rules, hooks and checks'],
-  ['/trust', "trust this project's .quail/settings.toml (hooks, checks, allow rules)"],
+  ['/trust', 'trust this project: .quail/settings.toml, shell in .quail/commands, its own language servers'],
   ['/web', 'web grounding: off → auto → always'],
   ['/say', 'read answers aloud (macOS say): /say, /say stop'],
   ['/retry', 'run your last message again (undoing that turn first)'],
@@ -866,12 +866,9 @@ export function App({
         break;
       }
       case '/trust': {
-        if (!trustProject(s.cwd)) return notice('This project has no .quail/settings.toml', 'info');
+        const files = trustProject(s.cwd);
         s.reloadSettings();
-        notice(
-          'Trusted .quail/settings.toml — its hooks, checks and allow rules are on (until the file changes)',
-          'ok',
-        );
+        notice(trustedSummary(files), 'ok');
         break;
       }
       case '/permissions':

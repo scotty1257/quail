@@ -56,7 +56,7 @@ ${chalk.bold('Usage')}
   quail sessions [list|rm|prune]  list, delete or prune saved sessions
   quail config                   create/show the config file
   quail doctor                   check Ollama, models, config, git, sandbox and terminal
-  quail trust                    trust this project's .quail/settings.toml (hooks, checks, allow rules)
+  quail trust                    trust this project: settings.toml, shell in .quail/commands, its language servers
   quail setup search             set up web search for grounding
   quail setup openrouter         connect OpenRouter: paste a key (checked, saved privately); --remove forgets it
   quail setup nvidia             connect NVIDIA NIM (build.nvidia.com, free quota); --remove forgets it
@@ -323,11 +323,8 @@ async function main() {
       return;
     }
     case 'trust': {
-      const { trustProject, projectSettingsPath } = await import('./settings');
-      if (!trustProject(cwd)) fail(`No ${projectSettingsPath(cwd)} here`);
-      console.log(
-        `Trusted ${projectSettingsPath(cwd)} — its hooks, checks and allow rules now apply (until the file changes).`,
-      );
+      const { trustProject, trustedSummary } = await import('./settings');
+      console.log(trustedSummary(trustProject(cwd)));
       return;
     }
   }

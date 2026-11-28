@@ -64,7 +64,7 @@ describe('project settings and trust', () => {
     expect(s.rules.allow).not.toContain('run_command(make*)');
     expect(s.checks.verify).toBe('');
     expect(s.hooks).toEqual([]);
-    expect(trustProject(cwd)).toBe(true);
+    expect(trustProject(cwd)).toEqual(['.quail/settings.toml']);
     s = loadSettings(structuredClone(DEFAULTS), cwd);
     expect(s.untrusted).toBeUndefined();
     expect(s.rules.allow).toContain('run_command(make*)');

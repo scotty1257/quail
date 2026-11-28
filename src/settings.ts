@@ -1,7 +1,7 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join, relative } from 'node:path';
+import { mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { dirname, join, relative, resolve } from 'node:path';
 import { parse } from 'smol-toml';
 import { type Checks, type Config, DATA_DIR, type Hook, type HookEvent } from './config';
 import { resolvePath } from './tools/fs';
@@ -26,8 +26,10 @@ export interface Settings {
   rules: Rules;
   hooks: Hook[];
   checks: Checks;
-  /** The project file exists and wants trust-requiring things, but isn't trusted. */
+  /** The project wants trust-requiring things (settings, command shell) that stay off until /trust: what and why. */
   untrusted?: string;
+  /** The user trusted this project directory with its settings and command files as they are now (/trust). */
+  trusted: boolean;
   projectFile?: string;
   key: string;
 }
@@ -68,13 +70,122 @@ export function projectSettingsPath(cwd: string) {
   return join(cwd, '.quail', 'settings.toml');
 }
 
-export function trustProject(cwd: string): boolean {
-  const p = projectSettingsPath(cwd);
-  if (!existsSync(p)) return false;
-  const trusted = readJson<string[]>(TRUST_PATH(), []);
-  const h = hash(readFileSync(p, 'utf8'));
-  if (!trusted.includes(h)) writeJson(TRUST_PATH(), [...trusted, h]);
-  return true;
+// ── trust ───────────────────────────────────────────────────────────────────
+
+const SETTINGS_FILE = '.quail/settings.toml';
+/** Hashes kept per project directory, so switching between a few versions (branches) doesn't ask every time. */
+const MAX_TRUSTED = 20;
+
+/** A file whose exact content /trust vouches for, by its path in the project (`.quail/settings.toml`). */
+export interface TrustFile {
+  path: string;
+  text: string;
+}
+
+function readText(p: string): string | undefined {
+  try {
+    return readFileSync(p, 'utf8');
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * What /trust covers in `cwd`, as it is on disk now: `.quail/settings.toml` and every project command file with a
+ * shell expansion (`` !`…` ``). Changing, adding or removing any of them changes the hash, so it needs /trust again.
+ */
+export function trustFiles(cwd: string): TrustFile[] {
+  const files: TrustFile[] = [];
+  const settings = readText(projectSettingsPath(cwd));
+  if (settings !== undefined) files.push({ path: SETTINGS_FILE, text: settings });
+  let names: string[] = [];
+  try {
+    names = readdirSync(join(cwd, '.quail', 'commands'))
+      .filter((f) => f.endsWith('.md'))
+      .sort();
+  } catch {}
+  for (const name of names) {
+    const text = readText(join(cwd, '.quail', 'commands', name));
+    if (text?.includes('!`')) files.push({ path: `.quail/commands/${name}`, text });
+  }
+  return files;
+}
+
+const trustHash = (files: TrustFile[]) => hash(JSON.stringify(files.map((f) => [f.path, f.text])));
+
+function realPath(p: string): string {
+  try {
+    return realpathSync(p);
+  } catch {
+    return resolve(p);
+  }
+}
+
+/**
+ * Where trust for `cwd` is recorded: the real path of the main repository root (so quail's worktrees share it) plus
+ * cwd's place inside the repository, or cwd's real path outside git. A copy of the project anywhere else, such as a
+ * fork with a byte-identical settings.toml, gets its own key and needs its own /trust.
+ */
+function trustKey(cwd: string): string {
+  try {
+    const [common, prefix = ''] = execFileSync(
+      'git',
+      ['rev-parse', '--path-format=absolute', '--git-common-dir', '--show-prefix'],
+      { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 2000 },
+    ).split('\n');
+    if (common) return resolve(realPath(common.endsWith('/.git') ? dirname(common) : common), prefix);
+  } catch {}
+  return realPath(cwd);
+}
+
+/**
+ * trusted.json: per project directory (see trustKey), the hashes of the trust files the user trusted. The first
+ * format, one global list of settings.toml hashes, isn't tied to a project, so it reads as nothing trusted.
+ */
+function readTrust(): Record<string, string[]> {
+  const raw = readJson<unknown>(TRUST_PATH(), undefined);
+  const projects = isRecord(raw) && raw.version === 2 && isRecord(raw.projects) ? raw.projects : {};
+  return Object.fromEntries(Object.entries(projects).map(([k, v]) => [k, strs(v)]));
+}
+
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+/** Whether the user trusted this project directory with exactly these files (default: as they are on disk now). */
+export function isProjectTrusted(cwd: string, files: TrustFile[] = trustFiles(cwd)): boolean {
+  return readTrust()[trustKey(cwd)]?.includes(trustHash(files)) ?? false;
+}
+
+/**
+ * Trust this project directory as it is now (/trust, `quail trust`): its settings.toml, the shell in its commands,
+ * and its own language servers. Returns the files the trust covers.
+ */
+export function trustProject(cwd: string): string[] {
+  const files = trustFiles(cwd);
+  const projects = readTrust();
+  const key = trustKey(cwd);
+  const h = trustHash(files);
+  projects[key] = [...(projects[key] ?? []).filter((x) => x !== h), h].slice(-MAX_TRUSTED);
+  writeJson(TRUST_PATH(), { version: 2, projects });
+  return files.map((f) => f.path);
+}
+
+/** What /trust and `quail trust` say they turned on. */
+export function trustedSummary(files: string[]): string {
+  if (!files.length)
+    return 'Trusted this project: quail can start its own language servers (node_modules/.bin). It has no .quail/settings.toml or project commands that run shell.';
+  return `Trusted ${files.join(', ')} as they are now: hooks, checks, allow rules and command shell are on until one of them changes, and quail can start the project's own language servers (node_modules/.bin).`;
+}
+
+/** Whether a project settings file has parts that run commands or loosen permissions. */
+function wantsTrust(proj: Record<string, unknown>): boolean {
+  const perms = (proj.permissions ?? {}) as Record<string, unknown>;
+  const checks = (proj.checks ?? {}) as Partial<Checks>;
+  return (
+    strs(perms.allow).length > 0 ||
+    (Array.isArray(proj.hooks) && proj.hooks.length > 0) ||
+    !!checks.afterEdit ||
+    !!checks.verify
+  );
 }
 
 export function savedRules(key: string): string[] {
@@ -99,15 +210,25 @@ export function loadSettings(config: Config, cwd: string, extra: Partial<Rules> 
   };
   const hooks = [...config.hooks];
   const checks = { ...config.checks };
-  const out: Settings = { rules, hooks, checks, key };
+  // Settings and commands are read once, here: what is trusted is exactly what applies.
+  const files = trustFiles(cwd);
+  const trusted = isProjectTrusted(cwd, files);
+  const out: Settings = { rules, hooks, checks, key, trusted };
+  const needsTrust: string[] = [];
+  const shell = files.filter((f) => f.path !== SETTINGS_FILE).map((f) => f.path);
+  if (shell.length) needsTrust.push(`${shell.join(', ')} ${shell.length === 1 ? 'runs' : 'run'} shell commands`);
+  const untrusted = () => {
+    if (!trusted && needsTrust.length)
+      out.untrusted = `${needsTrust.join(', and ')}: they stay off until you trust this project: /trust, or \`quail trust\` in a shell`;
+    return out;
+  };
 
+  const text = files.find((f) => f.path === SETTINGS_FILE)?.text;
+  if (text === undefined) return untrusted();
   const p = projectSettingsPath(cwd);
-  if (!existsSync(p)) return out;
   out.projectFile = p;
-  let text: string;
   let proj: Record<string, unknown>;
   try {
-    text = readFileSync(p, 'utf8');
     proj = parse(text) as Record<string, unknown>;
   } catch (e) {
     out.untrusted = `couldn't parse ${p}: ${(e as Error).message}`;
@@ -119,12 +240,10 @@ export function loadSettings(config: Config, cwd: string, extra: Partial<Rules> 
 
   const projChecks = (proj.checks ?? {}) as Partial<Checks>;
   const projHooks = (Array.isArray(proj.hooks) ? proj.hooks : []) as Hook[];
-  const wantsTrust =
-    strs(perms.allow).length > 0 || projHooks.length > 0 || !!projChecks.afterEdit || !!projChecks.verify;
-  if (!wantsTrust) return out;
-  if (!readJson<string[]>(TRUST_PATH(), []).includes(hash(text))) {
-    out.untrusted = '.quail/settings.toml has hooks, checks or allow rules that only run once you trust it (/trust)';
-    return out;
+  if (!wantsTrust(proj)) return untrusted();
+  if (!trusted) {
+    needsTrust.unshift('.quail/settings.toml has hooks, checks or allow rules');
+    return untrusted();
   }
   rules.allow.push(...strs(perms.allow));
   hooks.push(...projHooks.filter((h) => h && typeof h.command === 'string' && typeof h.event === 'string'));
