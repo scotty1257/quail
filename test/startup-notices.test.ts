@@ -1,0 +1,51 @@
+import { describe, expect, it } from 'vitest';
+import type { Session } from '../src/agent/session';
+import { startupNotices } from '../src/ui/transcript';
+
+const session = (over: Record<string, unknown> = {}) =>
+  ({
+    messages: [],
+    title: null,
+    auto: false,
+    cwd: '/tmp/p',
+    settings: {},
+    config: { sandbox: false, configIssues: [] },
+    ...over,
+  }) as unknown as Session;
+
+describe('startupNotices', () => {
+  it('says nothing for a fresh, healthy session', () => {
+    expect(startupNotices(session(), { mcp: [] })).toEqual([]);
+  });
+
+  it('lists what to know, in order', () => {
+    const s = session({
+      messages: [{ role: 'user', content: 'hi' }],
+      title: 'Fix the bug',
+      settings: { untrusted: 'Project settings are not trusted' },
+      config: { sandbox: false, configIssues: [{ path: 'ui.mouse', message: 'must be true or false' }] },
+      worktree: { branch: 'quail/x', path: '/tmp/w' },
+    });
+    const mcp = [
+      { name: 'ok', alive: true },
+      { name: 'docs', alive: false, error: 'spawn ENOENT' },
+      { name: 'quiet', alive: false },
+    ];
+    expect(startupNotices(s, { mcp })).toEqual([
+      ['Resumed “Fix the bug”', 'ok'],
+      ['Project settings are not trusted', 'warn'],
+      ["MCP server docs didn't start: spawn ENOENT (/mcp)", 'warn'],
+      ["MCP server quiet didn't start: unknown error (/mcp)", 'warn'],
+      ['config.toml: ui.mouse must be true or false (quail doctor checks it)', 'warn'],
+      ['Working in worktree quail/x (/tmp/w)', 'info'],
+    ]);
+  });
+
+  it('leaves out the setup warnings in one-shot ask mode', () => {
+    const s = session({
+      settings: { untrusted: 'untrusted' },
+      config: { sandbox: false, configIssues: [{ path: 'a', message: 'b' }] },
+    });
+    expect(startupNotices(s, { oneShot: true, mcp: [] })).toEqual([]);
+  });
+});

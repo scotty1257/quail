@@ -2,7 +2,9 @@ import chalk from 'chalk';
 import { useCallback, useState } from 'react';
 import type { Session } from '../agent/session';
 import { isHarnessMessage, stripContext } from '../attachments';
+import { autoModeWarning } from '../startup';
 import type { Risk, ToolResult } from '../tools/registry';
+import { tildify } from '../util/format';
 import type { Tone } from './components';
 import { truncateEnd } from './graphemes';
 import { detab, renderMarkdown } from './markdown';
@@ -105,6 +107,31 @@ export function lastToolOutput(items: Item[]): { rendered: string } | { notice: 
         `▍ ${toolVerb[last.name] ?? last.name}${last.label ? ` ${truncateEnd(last.label.split('\n')[0], 80)}` : ''}`,
       ) + chalk.hex(theme.faint)(` · ${lines.length} line${lines.length === 1 ? '' : 's'}`);
   return { rendered: [head, ...body].join('\n') };
+}
+
+/**
+ * The notices a session opens with: that it was resumed, an untrusted project or risky auto mode, MCP servers that
+ * didn't start, config problems, and the worktree it runs in. Ask mode (one-shot) skips the ones about the setup.
+ */
+export function startupNotices(
+  s: Session,
+  o: { oneShot?: boolean; mcp: { name: string; alive: boolean; error?: string }[] },
+): [string, Tone][] {
+  const out: [string, Tone][] = [];
+  if (s.messages.length) out.push([`Resumed “${s.title ?? 'session'}”`, 'ok']);
+  if (s.settings.untrusted && !o.oneShot) out.push([s.settings.untrusted, 'warn']);
+  const autoWarning = autoModeWarning(s);
+  if (autoWarning && !o.oneShot) out.push([autoWarning, 'warn']);
+  for (const c of o.mcp)
+    if (!c.alive) out.push([`MCP server ${c.name} didn't start: ${c.error ?? 'unknown error'} (/mcp)`, 'warn']);
+  const issues = s.config.configIssues ?? [];
+  if (issues.length && !o.oneShot)
+    out.push([
+      `config.toml: ${issues.map((i) => `${i.path} ${i.message}`).join(' · ')} (quail doctor checks it)`,
+      'warn',
+    ]);
+  if (s.worktree) out.push([`Working in worktree ${s.worktree.branch} (${tildify(s.worktree.path)})`, 'info']);
+  return out;
 }
 
 /** The transcript's items and the ways to add to it. `width` is what Markdown is wrapped to when it is pushed. */

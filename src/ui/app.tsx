@@ -6,39 +6,27 @@ import { modelCapabilities } from '../llm/client';
 import { mcpClients } from '../mcp';
 import { saveMemory, suggestMemories } from '../memory';
 import { autoModeWarning } from '../startup';
-import { tildify } from '../util/format';
 import { Approval } from './approval';
 import { useTerminalChrome } from './chrome';
 import { pasteClipboardImage } from './clipboard';
 import { complete } from './complete';
-import {
-  AssistantBlock,
-  Banner,
-  MemoryReview,
-  Notice,
-  Select,
-  StatsLine,
-  ThoughtLine,
-  ToolLine,
-  UserMessage,
-  useTicker,
-} from './components';
+import { MemoryReview, Select, useTicker } from './components';
 import { ConnectBox } from './connect';
 import { drainNext, type Followup, FollowupQueue } from './followups';
 import { pulse } from './gradient';
 import { truncateEnd } from './graphemes';
 import { loadHistory } from './history';
 import { TextInput } from './input';
+import { useItemRenderer } from './items';
 import { nextMode, usePromptKeys } from './keys';
 import { exitSteps } from './lifecycle';
-import { renderMarkdown } from './markdown';
 import { createPathCache } from './mentionpaths';
 import { mentionCandidates, prepareMessage } from './mentions';
 import { ScrollHint, useViewport } from './scroll';
 import { helpList, type Picker, runSlash, type SlashHost } from './slash';
 import { StatusBar, useStatusLine } from './statusbar';
 import { theme } from './theme';
-import { type Item, lastToolOutput, useTranscript } from './transcript';
+import { lastToolOutput, startupNotices, useTranscript } from './transcript';
 import { TurnStatus, TurnView, useTurn } from './turn';
 import { transcriptKey } from './viewport';
 
@@ -162,23 +150,8 @@ export function App({
   const [statusText, refreshStatus] = useStatusLine(sessionRef);
 
   useEffect(() => {
-    if (session.messages.length) {
-      replay(session);
-      notice(`Resumed “${session.title ?? 'session'}”`, 'ok');
-    }
-    if (session.settings.untrusted && !oneShot) notice(session.settings.untrusted, 'warn');
-    const autoWarning = autoModeWarning(session);
-    if (autoWarning && !oneShot) notice(autoWarning, 'warn');
-    for (const c of mcpClients())
-      if (!c.alive) notice(`MCP server ${c.name} didn't start: ${c.error ?? 'unknown error'} (/mcp)`, 'warn');
-    const issues = session.config.configIssues ?? [];
-    if (issues.length && !oneShot)
-      notice(
-        `config.toml: ${issues.map((i) => `${i.path} ${i.message}`).join(' · ')} (quail doctor checks it)`,
-        'warn',
-      );
-    if (session.worktree)
-      notice(`Working in worktree ${session.worktree.branch} (${tildify(session.worktree.path)})`, 'info');
+    if (session.messages.length) replay(session);
+    for (const [text, tone] of startupNotices(session, { oneShot, mcp: mcpClients() })) notice(text, tone);
     refreshStatus();
     if (initialPrompt) void runTurn(initialPrompt);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -308,73 +281,7 @@ export function App({
   );
   const ctxPct = Math.round(session.contextUsage * 100);
 
-  // Fullscreen redraws the transcript every frame, so answers can re-wrap to the current width
-  // (scrollback can't: what inline mode printed stays wrapped at the old width).
-  // Answers are re-rendered from their source when the width or the fold state (ctrl+o) changes.
-  const wraps = useRef(new Map<string, string>());
-  const rewrapped = (it: Extract<Item, { kind: 'md' }>) => {
-    if (!it.source) return it.rendered;
-    const key = `${it.id}:${width}:${expanded ? 1 : 0}`;
-    let r = wraps.current.get(key);
-    if (r === undefined) {
-      if (wraps.current.size > 2000) wraps.current.clear();
-      wraps.current.set(key, (r = renderMarkdown(it.source, width, { collapse: !expanded })));
-    }
-    return r;
-  };
-  const renderItem = (it: Item) => {
-    switch (it.kind) {
-      case 'banner':
-        return (
-          <Banner
-            key={it.id}
-            mode={session.mode}
-            model={session.model}
-            cwd={session.cwd}
-            version={version}
-            width={columns || 80}
-            tip={
-              session.mode === 'code'
-                ? 'shift+tab modes · @ files · ! shell · /help'
-                : '/help for commands · esc to interrupt'
-            }
-          />
-        );
-      case 'user':
-        return <UserMessage key={it.id} text={it.text} />;
-      case 'md':
-        return <AssistantBlock key={it.id} rendered={rewrapped(it)} first={it.first} />;
-      case 'thought':
-        return <ThoughtLine key={it.id} seconds={it.seconds} text={it.text} expanded={expanded} />;
-      case 'tool':
-        return (
-          <ToolLine
-            key={it.id}
-            name={it.name}
-            label={it.label}
-            risk={it.risk}
-            result={it.result}
-            ms={it.ms}
-            expanded={expanded}
-          />
-        );
-      case 'notice':
-        return <Notice key={it.id} text={it.text} tone={it.tone} />;
-      case 'stats':
-        return (
-          <StatsLine
-            key={it.id}
-            model={it.model}
-            tokens={it.tokens}
-            tps={it.tps}
-            seconds={it.seconds}
-            cached={it.cached}
-            prefill={it.prefill}
-            wall={it.wall}
-          />
-        );
-    }
-  };
+  const renderItem = useItemRenderer({ session, version, columns, width, expanded });
   const { scroll, setScroll, move, page, viewportRef, contentRef, transcript } = useViewport({
     enabled: fullscreen,
     items,
