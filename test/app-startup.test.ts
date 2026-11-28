@@ -1,0 +1,68 @@
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { PassThrough } from 'node:stream';
+import { render } from 'ink';
+import { createElement } from 'react';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { DEFAULTS } from '../src/config';
+import { createSession } from '../src/modes';
+import { App } from '../src/ui/app';
+
+const saved = { QUAIL_DATA_DIR: process.env.QUAIL_DATA_DIR, QUAIL_DB: process.env.QUAIL_DB };
+beforeAll(() => {
+  process.env.QUAIL_DATA_DIR = mkdtempSync(join(tmpdir(), 'quail-app-'));
+  process.env.QUAIL_DB = join(process.env.QUAIL_DATA_DIR, 't.db');
+});
+afterAll(() => {
+  for (const [k, v] of Object.entries(saved)) {
+    if (v === undefined) delete process.env[k];
+    else process.env[k] = v;
+  }
+});
+
+/** A stream Ink can draw to: not a TTY, so no title, alerts or resize handling. */
+function fakeStdout() {
+  const s = new PassThrough() as unknown as NodeJS.WriteStream & { frames: string[] };
+  s.frames = [];
+  s.columns = 100;
+  s.rows = 30;
+  const write = s.write.bind(s);
+  s.write = ((chunk: string) => {
+    s.frames.push(String(chunk));
+    return write(chunk);
+  }) as typeof s.write;
+  return s;
+}
+
+describe('App start-up', () => {
+  it('replays a resumed session and posts its notices once, not on every render', async () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'quail-app-cwd-'));
+    const config = structuredClone(DEFAULTS);
+    const session = createSession({
+      config,
+      mode: 'chat',
+      cwd,
+      title: 'Earlier chat',
+      messages: [
+        { role: 'user', content: 'hello there' },
+        { role: 'assistant', content: 'hi' },
+      ],
+    });
+    const stdout = fakeStdout();
+    const stdin = new PassThrough() as unknown as NodeJS.ReadStream;
+    const app = render(createElement(App, { session, version: 'test', oneShot: true, showBanner: false }), {
+      stdout,
+      stdin,
+      debug: true,
+      patchConsole: false,
+      exitOnCtrlC: false,
+    });
+    await new Promise((r) => setTimeout(r, 300));
+    app.unmount();
+    // In debug mode each frame Ink writes is the whole transcript so far followed by the live part.
+    const printed = stdout.frames.findLast((f) => f.includes('hello there')) ?? '';
+    expect(printed.match(/Resumed “Earlier chat”/g)).toHaveLength(1);
+    expect(printed.match(/hello there/g)).toHaveLength(1);
+  });
+});

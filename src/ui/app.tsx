@@ -149,13 +149,15 @@ export function App({
   // Custom status line: a shell command from the config, given the session as JSON.
   const [statusText, refreshStatus] = useStatusLine(sessionRef);
 
+  // Once, on mount. runTurn is a new function every render, so listing it here would replay the session, repost
+  // the notices and restart the initial prompt on every render, which renders again: a loop.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: start-up runs once, see above
   useEffect(() => {
     if (session.messages.length) replay(session);
     for (const [text, tone] of startupNotices(session, { oneShot, mcp: mcpClients() })) notice(text, tone);
     refreshStatus();
     if (initialPrompt) void runTurn(initialPrompt);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [runTurn, notice, session, refreshStatus, oneShot, replay, initialPrompt]);
+  }, []);
 
   // ── leaving: offer to remember things from the chat ───────────────────────
   async function requestExit() {
