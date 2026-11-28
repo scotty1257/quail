@@ -32,8 +32,8 @@ afterAll(async () => {
   fake.close();
 });
 
-/** Run `quail -p` against the fake Ollama with only the variables below: nothing from the developer's shell. */
-async function headless(home: string, cwd: string, prompt: string) {
+/** Run quail against the fake Ollama with only the variables below: nothing from the developer's shell. */
+async function quail(home: string, cwd: string, args: string[]) {
   const env = {
     PATH: process.env.PATH ?? '/usr/bin:/bin',
     HOME: home,
@@ -44,8 +44,17 @@ async function headless(home: string, cwd: string, prompt: string) {
     OLLAMA_HOST: fake.host,
     NODE_ENV: 'production',
   };
-  return run(process.execPath, [bundle, '-m', 'small', '-p', prompt], { cwd, env, timeout: 30_000 });
+  return run(process.execPath, [bundle, ...args], { cwd, env, timeout: 30_000 });
 }
+
+/** Run `quail -p` with the fake's small model. */
+const headless = (home: string, cwd: string, prompt: string) => quail(home, cwd, ['-m', 'small', '-p', prompt]);
+
+/** A fresh HOME and working directory. */
+const dirs = () => ({
+  home: mkdtempSync(join(tmpdir(), 'quail-headless-home-')),
+  cwd: mkdtempSync(join(tmpdir(), 'quail-headless-cwd-')),
+});
 
 describe('quail -p', () => {
   it('tightens quail files an older version left readable by others', async () => {
@@ -63,5 +72,13 @@ describe('quail -p', () => {
     expect(stdout).toContain('hello there');
     expect(lstatSync(data).mode & 0o777).toBe(0o700);
     expect(lstatSync(join(data, 'old-notes.json')).mode & 0o777).toBe(0o600);
+  }, 60_000);
+});
+
+describe('quail subcommands', () => {
+  it('dispatches a subcommand with its words: memory add, then memory list', async () => {
+    const { home, cwd } = dirs();
+    expect((await quail(home, cwd, ['memory', 'add', 'likes', 'tea'])).stdout).toMatch(/Saved #\d+/);
+    expect((await quail(home, cwd, ['memory'])).stdout).toContain('likes tea');
   }, 60_000);
 });

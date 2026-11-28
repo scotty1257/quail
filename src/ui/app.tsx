@@ -286,7 +286,7 @@ export function App({
     const onWheel = (d: number) => scrollBy(d);
     wheel.on('scroll', onWheel);
     return () => void wheel.off('scroll', onWheel);
-  }, [fullscreen]);
+  }, [fullscreen, scrollBy]);
   const [modelReady, setModelReady] = useState(!warm);
   const [, force] = useState(0);
   const rerender = () => force((x) => x + 1);
@@ -362,7 +362,15 @@ export function App({
         `${tildify(session.cwd)}`,
         `${toolVerb[approval.req.tool.name] ?? approval.req.tool.name} ${approval.req.label}`.trim(),
       );
-  }, [approval]);
+  }, [
+    approval,
+    session.config.ui.notifyStyle,
+    session.config.ui.notifyAfter,
+    titled,
+    stdout.write,
+    session.cwd,
+    turnStart,
+  ]);
   /** After a long turn, ring the bell (terminals badge the tab or bounce the dock). */
   const finished = (wallSeconds: number, answer: string) => {
     if (!titled || wallSeconds < session.config.ui.notifyAfter) return;
@@ -470,7 +478,7 @@ export function App({
     refreshStatus();
     if (initialPrompt) void runTurn(initialPrompt);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [runTurn, notice, session, refreshStatus, oneShot, replay, initialPrompt]);
 
   // ── one conversation turn ─────────────────────────────────────────────────
   async function runTurn(

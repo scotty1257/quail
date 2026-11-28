@@ -129,7 +129,7 @@ export function TextInput({
   const suggestionsFor = (val: string, c: number) => (complete && !dismissed ? complete(val, c) : undefined);
   const comp = active ? suggestionsFor(value, cursor) : undefined;
   const suggesting = !!comp?.items.length;
-  useEffect(() => onSuggesting?.(suggesting), [suggesting]);
+  useEffect(() => onSuggesting?.(suggesting), [suggesting, onSuggesting]);
 
   const accept = (c: Completion, k: number) => {
     const item = c.items[Math.min(k, c.items.length - 1)];

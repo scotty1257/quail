@@ -1,0 +1,50 @@
+import chalk from 'chalk';
+import pkg from '../../package.json';
+import { theme } from '../ui/theme';
+
+/** `quail --help`: every subcommand and flag. Keep it in step with SUBCOMMANDS in src/cli/commands.ts. */
+export const HELP = `
+${chalk.hex(theme.accent).bold('quail')} ${chalk.hex(theme.faint)(`v${pkg.version}`)} — a terminal harness for local LLMs
+
+${chalk.bold('Usage')}
+  quail [prompt]                 chat with your assistant (memory, notes, todos, web)
+  quail code [prompt]            coding agent in the current directory
+  quail ask <question>           one-shot answer; pipe input in: ${chalk.dim('git diff | quail ask "review this"')}
+  quail today                    morning briefing: calendar, reminders, todos, weather
+  quail cmd <what you want>      suggest a shell command (see: quail shell-init)
+  quail eval [--models a,b]      benchmark models on quail's own tasks (--suite code,assistant,ask)
+  quail eval --suggest           recommend a model per mode from past eval runs
+  quail stats [--days 7]         cache reuse, prefill, reloads and tool-call failures per model
+  quail profile [pin|check|use…]  pin model build, template and server settings (quail profile help)
+  quail bench [run|forced|live…]  measure cache reuse, prefill and success (quail bench help)
+  quail serve [port]             local HTTP API over the agent (127.0.0.1, default port 4317, needs the token it prints)
+  quail models                   list local models and quail's defaults
+  quail models openrouter [words]  OpenRouter models: context, price, tool calling
+  quail models nvidia [words]    NVIDIA NIM models: context, vision, tool calling
+  quail memory [list|add|rm]     manage long-term memory
+  quail sessions [list|rm|prune]  list, delete or prune saved sessions
+  quail config                   create/show the config file
+  quail doctor                   check Ollama, models, config, git, sandbox and terminal
+  quail trust                    trust this project: settings.toml, shell in .quail/commands, its language servers
+  quail setup search             set up web search for grounding
+  quail setup openrouter         connect OpenRouter: paste a key (checked, saved privately); --remove forgets it
+  quail setup nvidia             connect NVIDIA NIM (build.nvidia.com, free quota); --remove forgets it
+  quail shell-init [zsh|bash]    print the "?? <request>" shell widget (add to your rc file)
+
+${chalk.bold('Options')}
+  -m, --model <name>             use a specific model
+  -c, --continue                 continue the latest session here
+  -r, --resume <id>              resume a session by id
+  -p, --print <prompt>           run one turn headless and print the answer (scripts, cron, hooks)
+      --auto                     code mode: approve edits & commands automatically; serve: allow auto: true sessions
+      --token <t>                serve: the API token (default: QUAIL_SERVE_TOKEN, else a random one)
+      --plan                     code mode: start in plan mode (read-only, then approve a plan)
+  -w, --worktree[=name]          code mode: work in an isolated git worktree on branch quail/<name>
+      --allow <rule>             add a permission rule, e.g. "run_command(npm test*)" (repeatable)
+      --deny <rule>              add a deny rule (repeatable)
+      --output-format <fmt>      with -p: text (default) | json | stream-json
+      --think / --no-think       toggle model thinking
+      --inline                   draw below the prompt (transcript stays in scrollback) instead of fullscreen
+  -h, --help                     show this help
+  -v, --version                  show version
+`;
