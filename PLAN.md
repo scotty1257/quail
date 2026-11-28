@@ -183,7 +183,7 @@ config and the remaining modules), and the architecture report's steps (A, S, C)
 - [x] SEC-9: `/undo` refuses to overwrite later edits; edits refuse binary and non-UTF-8 files, keep a BOM and write atomically.
 - [ ] SEC-7/8/11 + UI-6: project slash commands' `` !`cmd` `` needs trust; trust is keyed by project and hash; LSP binaries from the repo need trust; bash `??` no longer runs the command at once; custom-command `$` handling and argument expansion.
 - [x] SEC-5: `fetch_url` asks for local and private addresses and refuses redirects or DNS answers that lead into them.
-- [ ] Wave 2: SEC-13 (SIGKILL after SIGTERM), SEC-10 (no PATH directories writable in the sandbox; refuse $HOME as the project), SEC-12 (path rules on the real path, `~`, all read tools), SEC-8 rest (hooks and checks sandboxed in auto mode), SEC-14 (deleting memories, notes or todos asks), SEC-15 (data files 0600, directories 0700).
+- [ ] Wave 2: SEC-13 (SIGKILL after SIGTERM), SEC-10 (no PATH directories writable in the sandbox; refuse $HOME as the project), SEC-12 (path rules on the real path, `~`, all read tools), SEC-8 rest (hooks and checks sandboxed in auto mode), ~~SEC-14 (deleting memories, notes or todos asks), SEC-15 (data files 0600, directories 0700)~~ (done). Also: headless `quail -p` runs the permission sweep too, and settings.ts writes through `writePrivateFile`.
 
 *Phase 2 — correctness:*
 - [x] AGENT-1/5/9/10/12/13 (agent loop; wave 1): the repeat guard resets after a successful write, strikes count consecutive failures, the prefix is frozen after the repo map, there are no false thinking-toggle detections, compaction and reports have a watchdog, and checkpoints work when commits are signed.
