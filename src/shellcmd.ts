@@ -59,17 +59,31 @@ Context — cwd: ${cwd}${git ? ` (git branch ${git})` : ''}; files: ${listing ||
   }
 }
 
+/**
+ * The `??` widget for `eval "$(quail shell-init <shell>)"`. Both versions only put the generated command on the
+ * line, for the user to read, edit and run: a small model's command never runs on the Enter that asked for it.
+ *
+ * bash can't accept a line from a `bind -x` function, so Enter is a macro of two keys: the first runs __quail_nl,
+ * which binds the second to accept-line for an ordinary line or to a redraw for a `??` line.
+ */
 export function shellInit(shell: string): string {
   if (shell === 'bash') {
-    return `# quail: type "?? <what you want>" and press Enter to get a command (bash 4+)
+    return `# quail: type "?? <what you want>" and press Enter — the line becomes a command you can edit and run (bash 4+).
 __quail_nl() {
   if [[ "$READLINE_LINE" == "?? "* ]]; then
     local cmd
-    cmd="$(quail cmd --raw -- "\${READLINE_LINE#?? }")" && READLINE_LINE="$cmd" && READLINE_POINT=\${#cmd}
+    cmd="$(quail cmd --raw -- "\${READLINE_LINE#?? }")"
+    if [[ -n "$cmd" ]]; then
+      READLINE_LINE="$cmd"
+      READLINE_POINT=\${#cmd}
+    fi
+    bind '"\\C-x\\C-w": redraw-current-line'
+  else
+    bind '"\\C-x\\C-w": accept-line'
   fi
 }
 bind -x '"\\C-x\\C-q": __quail_nl'
-bind '"\\C-m": "\\C-x\\C-q\\C-j"'
+bind '"\\C-m": "\\C-x\\C-q\\C-x\\C-w"'
 `;
   }
   return `# quail: type "?? <what you want>" and press Enter — the line becomes a command you can edit and run.

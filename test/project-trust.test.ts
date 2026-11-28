@@ -22,6 +22,7 @@ const fakeHome = await vi.hoisted(async () => {
 import { type CustomCommand, expandCommand, loadCommands } from '../src/commands';
 import { DEFAULTS } from '../src/config';
 import { loadSettings, trustProject } from '../src/settings';
+import { shellInit } from '../src/shellcmd';
 
 beforeEach(() => {
   // A fresh trusted.json for every test.
@@ -230,6 +231,33 @@ describe('expanding a command', () => {
     const r = await expandCommand(user('!`printf "<%s|%s>" "$1" "$2"`'), `$(touch${'${IFS}'}${pwned}) b`, dir);
     expect(existsSync(pwned)).toBe(false);
     expect(r.text).toContain(`<$(touch\${IFS}${pwned})|b>`);
+  });
+});
+
+describe('the bash ?? widget', () => {
+  const script = shellInit('bash');
+
+  it('leaves the generated command on the line instead of running it', () => {
+    const enter = script.match(/bind '"\\C-m": "([^"]+)"'/)?.[1];
+    expect(enter).toBeDefined();
+    // Enter is a macro: the widget, then a key the widget rebinds. It never ends in a fixed accept-line.
+    expect(enter).not.toMatch(/\\C-[jm]$/);
+    const nl = script.slice(script.indexOf('__quail_nl()'), script.indexOf('bind -x'));
+    const [ask, other] = nl.split(/\n\s*else\n/);
+    expect(ask).toContain('"?? "*');
+    expect(ask).not.toContain('accept-line');
+    expect(other).toContain('accept-line');
+  });
+
+  it('is valid bash', () => {
+    expect(() => execFileSync('/bin/bash', ['-n', '-c', script], { stdio: 'pipe' })).not.toThrow();
+  });
+
+  it('zsh still only fills the buffer', () => {
+    const zsh = shellInit('zsh');
+    const ask = zsh.slice(zsh.indexOf('if [[ "$BUFFER" == "?? "*'), zsh.indexOf('  else\n    zle .accept-line'));
+    expect(ask).toContain('BUFFER="$cmd"');
+    expect(ask).not.toContain('accept-line');
   });
 });
 
