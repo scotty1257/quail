@@ -1,35 +1,18 @@
-import { writeFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { Box, Static, Text, useApp, useInput, useWindowSize } from 'ink';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { compactNotice } from '../agent/compaction';
 import type { Session } from '../agent/session';
-import { loadAgents } from '../agents';
-import { isHarnessMessage, stripContext, toMarkdown } from '../attachments';
-import { type CustomCommand, expandCommand, loadCommands, parseSlash } from '../commands';
-import { ensureConfigFile } from '../config';
-import { saveModelChoice } from '../configedit';
+import { type CustomCommand, loadCommands } from '../commands';
 import { credentialsPath, saveKey } from '../credentials';
-import { doctorMarkdown, runDoctor } from '../doctor';
-import { listModels, makeRoomFor, modelCapabilities } from '../llm/client';
-import { isRemote, KEY_PAGES, listProviders, remoteModel } from '../llm/providers';
-import { mcpClients, mcpReport } from '../mcp';
-import { fitHint } from '../memfit';
+import { modelCapabilities } from '../llm/client';
+import { KEY_PAGES } from '../llm/providers';
+import { mcpClients } from '../mcp';
 import { saveMemory, suggestMemories } from '../memory';
-import { commandsDir, configPath, personaPath } from '../paths';
-import { contextReport, perfReport } from '../perf';
-import { runShell, trustedSummary, trustProject } from '../settings';
 import { autoModeWarning } from '../startup';
-import * as store from '../store/db';
-import { undoLast } from '../tools/edit';
-import { renderPlan } from '../tools/plan';
-import { killJob, listJobs } from '../tools/shell';
-import { searchProvider } from '../tools/web';
-import { ago, tildify } from '../util/format';
+import { tildify } from '../util/format';
 import { stopSpeaking } from '../voice';
 import { Approval } from './approval';
 import { useTerminalChrome } from './chrome';
-import { copyToClipboard, pasteClipboardImage, pickCopy } from './clipboard';
+import { pasteClipboardImage } from './clipboard';
 import { complete } from './complete';
 import {
   AssistantBlock,
@@ -37,67 +20,28 @@ import {
   MemoryReview,
   Notice,
   Select,
-  type SelectItem,
   StatsLine,
   ThoughtLine,
   ToolLine,
   UserMessage,
   useTicker,
 } from './components';
-import { renderDiff } from './diffview';
 import { drainNext, type Followup, FollowupQueue } from './followups';
 import { pulse } from './gradient';
-import { sessionTitle, truncateEnd } from './graphemes';
+import { truncateEnd } from './graphemes';
 import { appendHistory, loadHistory } from './history';
 import { TextInput } from './input';
-import { exitSteps, resumeSession } from './lifecycle';
+import { exitSteps } from './lifecycle';
 import { renderMarkdown } from './markdown';
 import { createPathCache } from './mentionpaths';
 import { mentionCandidates, prepareMessage } from './mentions';
 import { ScrollHint, useViewport } from './scroll';
+import { helpList, type Picker, runSlash, type SlashHost } from './slash';
 import { StatusBar, useStatusLine } from './statusbar';
 import { theme } from './theme';
 import { type Item, lastToolOutput, useTranscript } from './transcript';
 import { TurnStatus, TurnView, useTurn } from './turn';
 import { scrollMove, transcriptKey } from './viewport';
-
-type Picker = { title: string; items: SelectItem<string>[]; onSelect: (v: string) => void };
-
-const BUILTIN: [string, string][] = [
-  ['/help', 'show commands and shortcuts'],
-  ['/model', 'switch model (no argument: pick from a list, hosted ones included); /model save makes it the default'],
-  ['/connect', 'connect a hosted provider: /connect openrouter or /connect nvidia (paste your API key)'],
-  ['/heavy', 'toggle the heavy model for hard problems'],
-  ['/think', 'toggle thinking'],
-  ['/output', "the last tool's whole output"],
-  ['/auto', 'toggle auto mode (approve edits & commands)'],
-  ['/plan', 'toggle plan mode (read-only, then approve a plan); /plan show | clear'],
-  ['/agents', 'list subagents (add your own in .quail/agents/)'],
-  ['/mcp', 'MCP servers and their tools'],
-  ['/jobs', 'background commands: /jobs, /jobs kill <n>, /jobs <n> (output)'],
-  ['/permissions', 'show permission rules, hooks and checks'],
-  ['/trust', 'trust this project: .quail/settings.toml, shell in .quail/commands, its own language servers'],
-  ['/web', 'web grounding: off → auto → always'],
-  ['/say', 'read answers aloud (macOS say): /say, /say stop'],
-  ['/retry', 'run your last message again (undoing that turn first)'],
-  ['/rewind', 'restore files + conversation to an earlier turn'],
-  ['/undo', 'revert the last file change'],
-  ['/diff', 'what changed this session (/diff turn: last turn · /diff git: vs. HEAD)'],
-  ['/clear', 'start a fresh conversation'],
-  ['/compact', 'summarize the conversation to free context'],
-  ['/perf', 'cache reuse, prefill and decode for this session'],
-  ['/context', 'where the context goes: prompt, tools, messages, results'],
-  ['/resume', 'resume an earlier session'],
-  ['/sessions', 'search past sessions: /sessions <words>'],
-  ['/rename', 'name this session: /rename <title>'],
-  ['/copy', 'copy the last answer (/copy code · /copy <n> · /copy list)'],
-  ['/export', 'save this conversation as Markdown'],
-  ['/memory', 'list what quail remembers (/memory forget <id>)'],
-  ['/todos', 'show open todos'],
-  ['/config', 'show config file locations'],
-  ['/doctor', 'check Ollama, models, config, git, sandbox and terminal'],
-  ['/exit', 'quit'],
-];
 
 export interface AppProps {
   session: Session;
@@ -205,15 +149,7 @@ export function App({
   };
   const exiting = useRef(false);
   const custom = useMemo<CustomCommand[]>(() => loadCommands(session.cwd), [session.cwd]);
-  const commands = useMemo<[string, string][]>(
-    () => [
-      ...BUILTIN,
-      ...custom
-        .filter((c) => !BUILTIN.some(([b]) => b === c.name))
-        .map((c) => [c.name, `${c.description} (${c.source})`] as [string, string]),
-    ],
-    [custom],
-  );
+  const commands = useMemo(() => helpList(custom), [custom]);
 
   const frame = useTicker(120, busy || !modelReady); // each tick redraws the frame: ~8 fps is smooth enough
 
@@ -276,589 +212,34 @@ export function App({
   }
 
   // ── slash commands ────────────────────────────────────────────────────────
-  async function command(line: string) {
-    const { cmd, args } = parseSlash(line);
-    // Keyword commands compare a trimmed word; free text (custom commands, /rename) gets `args` as typed.
-    const arg = args.trim();
-    const rest = arg ? arg.split(/\s+/) : [];
-    const s = sessionRef.current;
-
-    // Read again so the command runs as it is on disk now (its trust is checked against that text).
-    const customCmd = loadCommands(s.cwd).find((c) => c.name === cmd.toLowerCase());
-    if (customCmd && !BUILTIN.some(([b]) => b === cmd)) {
-      const expanded = await expandCommand(customCmd, args, s.cwd);
-      if (expanded.notice) notice(expanded.notice, 'warn');
-      const run = { text: expanded.text, display: line, typed: line, model: customCmd.model, think: customCmd.think };
-      if (busy) enqueue(run);
-      else void runTurn(run.text, run);
-      return;
-    }
-
-    // These change the conversation or files under the agent's feet: only between turns.
-    if (
-      busy &&
-      [
-        '/retry',
-        '/rewind',
-        '/undo',
-        '/clear',
-        '/resume',
-        '/sessions',
-        '/compact',
-        '/model',
-        '/heavy',
-        '/export',
-      ].includes(cmd)
-    ) {
-      notice(`${cmd} has to wait until quail is done — press esc to interrupt first`, 'warn');
-      return;
-    }
-
-    switch (cmd) {
-      case '/help':
-      case '/?':
-        md(
-          [
-            '**Commands**',
-            ...commands.map(([c, d]) => `- \`${c}\` — ${d}`),
-            '',
-            `_Add your own: Markdown prompts in \`${tildify(commandsDir())}/\` or \`.quail/commands/\` (use \`$ARGUMENTS\` and \`!\\\`shell\\\`\`)._`,
-            '',
-            '**Shortcuts**',
-            '- `enter` send · `shift+enter`, `alt+enter`, `ctrl+j` or `\\` + `enter` newline',
-            '- `esc` interrupt · `esc esc` clear the input · `ctrl+o` expand / fold code, thinking and tool output · `/output` last tool output in full · `ctrl+l` redraw · `ctrl+c` twice to quit · `shift+tab` cycle ask first → auto → plan mode',
-            '- fullscreen: `option+↑`/`↓` or `shift+↑`/`↓` scroll the transcript · `PgUp`/`PgDn` a page · `ctrl+Home`/`ctrl+End` top / bottom · `enter` back to the bottom',
-            '- `↑`/`↓` history · `ctrl+r` search history · `ctrl+g` write in $EDITOR · `tab` complete a command or `@path` · drag an image in or `ctrl+v` to paste one',
-            '- `@path` attaches a file or folder · `!cmd` runs a shell command and adds its output to the conversation',
-          ].join('\n'),
-        );
-        break;
-      case '/exit':
-      case '/quit':
-        void requestExit();
-        break;
-      case '/clear':
-        s.clear();
-        console.clear();
-        reset();
-        break;
-      case '/say': {
-        if (arg === 'stop') {
-          stopSpeaking();
-          break;
-        }
-        if (process.platform !== 'darwin') return notice('/say uses macOS `say`, which is not available here', 'warn');
-        s.config.voice.speak = !s.config.voice.speak;
-        if (!s.config.voice.speak) stopSpeaking();
-        notice(
-          s.config.voice.speak
-            ? `Reading answers aloud${s.config.voice.name ? ` (${s.config.voice.name})` : ''} — /say stop silences one, /say turns it off`
-            : 'Stopped reading answers aloud',
-          'ok',
-        );
-        break;
-      }
-      case '/output':
-        showLastOutput();
-        break;
-      case '/think':
-        s.think = !s.think;
-        notice(`Thinking ${s.think ? 'on' : 'off'}`, 'ok');
-        break;
-      case '/auto':
-        toggleAuto();
-        break;
-      case '/plan':
-        if (arg === 'clear') {
-          s.plan = [];
-          notice('Plan cleared', 'ok');
-          break;
-        }
-        if (arg === 'show' || (busy && !arg)) {
-          md(s.plan.length ? `**Plan**\n\n\`\`\`\n${renderPlan(s.plan)}\n\`\`\`` : '_No plan yet._');
-          break;
-        }
-        if (s.mode !== 'code') return notice('Plan mode is for code mode', 'info');
-        setPlanMode(!s.planMode);
-        break;
-      case '/agents': {
-        const agents = loadAgents(s.cwd);
-        md(
-          [
-            '**Subagents** — the model hands them jobs with the `task` tool; each works in its own context.',
-            '',
-            ...agents.map(
-              (a) =>
-                `- \`${a.name}\` _(${a.source}${a.model ? ` · ${a.model}` : ''})_ — ${a.description}  \n  tools: ${a.tools.join(', ')}`,
-            ),
-            '',
-            `_Add your own: Markdown files in \`~/.config/quail/agents/\` or \`.quail/agents/\` with \`description\`, \`tools\`, \`model\` frontmatter._`,
-          ].join('\n'),
-        );
-        break;
-      }
-      case '/jobs': {
-        const [sub, n] = rest;
-        if (sub === 'kill') {
-          const id = Number(n?.replace('#', ''));
-          return notice(killJob(id) ? `Stopped job #${id}` : `Job ${n ?? ''} is not running`, 'ok');
-        }
-        const all = listJobs();
-        if (sub && /^#?\d+$/.test(sub)) {
-          const j = all.find((x) => x.id === Number(sub.replace('#', '')));
-          if (!j) return notice(`No job ${sub}`, 'error');
-          md(
-            `**#${j.id}** \`${j.command}\` — ${j.exitCode === undefined ? 'running' : `exited ${j.exitCode}`}\n\n\`\`\`\n${j.out.trim().split('\n').slice(-40).join('\n') || '(no output)'}\n\`\`\``,
-          );
-          break;
-        }
-        md(
-          all.length
-            ? `**Background jobs** _(\`/jobs <n>\` output · \`/jobs kill <n>\`)_\n\n${all.map((j) => `- \`#${j.id}\` ${j.exitCode === undefined ? '● running' : `exited ${j.exitCode}`} · \`${j.command}\``).join('\n')}`
-            : '_No background jobs. The model starts them with `run_command background=true`._',
-        );
-        break;
-      }
-      case '/trust': {
-        const files = trustProject(s.cwd);
-        s.reloadSettings();
-        notice(trustedSummary(files, s.cwd), 'ok');
-        break;
-      }
-      case '/permissions':
-      case '/hooks': {
-        const st = s.settings;
-        const list = (xs: string[]) => (xs.length ? xs.map((x) => `\`${x}\``).join(', ') : '_none_');
-        md(
-          [
-            '**Permissions** _(deny > ask > allow; dangerous commands always ask)_',
-            `- allow: ${list(st.rules.allow)}`,
-            `- ask: ${list(st.rules.ask)}`,
-            `- deny: ${list(st.rules.deny)}`,
-            '',
-            '**Checks**',
-            `- after each edit: ${st.checks.afterEdit ? `\`${st.checks.afterEdit}\`` : '_off_'}`,
-            `- before finishing: ${st.checks.verify ? `\`${st.checks.verify}\` (up to ${st.checks.maxRounds} fix rounds)` : '_off_'}`,
-            '',
-            '**Hooks**',
-            ...(st.hooks.length
-              ? st.hooks.map((h) => `- ${h.event}${h.match ? ` (${h.match})` : ''}: \`${h.command}\``)
-              : ['- _none_']),
-            '',
-            `_Edit \`${tildify(configPath())}\` or \`.quail/settings.toml\`${st.untrusted ? ` — ${st.untrusted}` : ''}. “Always allow in this project” answers are saved for you too._`,
-          ].join('\n'),
-        );
-        break;
-      }
-      case '/web': {
-        const order = ['off', 'auto', 'always'] as const;
-        s.grounding =
-          (arg as (typeof order)[number]) && order.includes(arg as never)
-            ? (arg as (typeof order)[number])
-            : order[(order.indexOf(s.grounding) + 1) % 3];
-        const provider = searchProvider(s.config);
-        notice(
-          `Web grounding: ${s.grounding}${s.grounding === 'auto' ? ' (the model searches when it needs to)' : s.grounding === 'always' ? ' (searches before every answer)' : ' (no web search)'}` +
-            (provider || s.grounding === 'off' ? '' : ' — but no search provider is configured; see /config'),
-          provider || s.grounding === 'off' ? 'ok' : 'warn',
-        );
-        rerender();
-        break;
-      }
-      case '/heavy': {
-        const heavy = s.config.models.heavy;
-        const target = s.model === heavy ? s.config.models[s.mode] : heavy;
-        if (target === heavy) await makeRoomFor(s.config.host, heavy); // the big model needs the GPU to itself
-        s.model = target;
-        notice(
-          `Model → ${target}${target === heavy ? ' (heavy — first reply loads it, may take a moment)' : ''}`,
-          'ok',
-        );
-        break;
-      }
-      case '/model':
-        if (arg === 'save') {
-          // Make the current model this mode's default, editing only that line of config.toml.
-          try {
-            saveModelChoice(configPath(), s.mode, s.model);
-            s.config.models[s.mode] = s.model;
-            notice(
-              `Saved: ${s.mode} mode now starts with ${s.model} (${tildify(configPath())}, [models] ${s.mode})`,
-              'ok',
-            );
-          } catch (e) {
-            notice(`Couldn't save to ${tildify(configPath())}: ${(e as Error).message}`, 'error');
-          }
-          break;
-        }
-        if (arg) {
-          s.model = arg;
-          const r = remoteModel(arg);
-          if (r && !r.apiKey)
-            notice(
-              `Model → ${arg}, but ${r.provider} isn't connected yet — /connect ${r.provider} to add your key`,
-              'warn',
-            );
-          else notice(`Model → ${arg}`, 'ok');
-        } else {
-          try {
-            const providers = listProviders().filter((p) => p.ready);
-            // With a hosted provider set up, a stopped Ollama shouldn't block the picker.
-            const all = await listModels(s.config.host).catch((e) => (providers.length ? [] : Promise.reject(e)));
-            const caps = await Promise.all(all.map((m) => modelCapabilities(s.config.host, m.name)));
-            const models = all
-              .map((m, i) => ({ ...m, caps: caps[i] }))
-              .filter((m) => !m.caps.length || m.caps.includes('completion'));
-            const remote = providers.flatMap((p) =>
-              [...p.models, ...(s.model.startsWith(`${p.name}/`) && !p.models.includes(s.model) ? [s.model] : [])].map(
-                (name) => ({ name, provider: p.name, hint: 'hosted' }),
-              ),
-            );
-            // OpenRouter and NVIDIA: the whole catalog once connected (tool callers first); otherwise a way to connect.
-            const catalogItems = async (
-              provider: string,
-              label: string,
-              load: () => Promise<{ id: string; hint: string }[]>,
-            ): Promise<{ label: string; value: string; hint: string }[]> => {
-              if (!providers.some((p) => p.name === provider)) return [];
-              try {
-                const items = (await load()).map((m) => ({
-                  label: `${provider}/${m.id}`,
-                  value: `${provider}/${m.id}`,
-                  hint: `${m.hint}${`${provider}/${m.id}` === s.model ? ' · (current)' : ''}`,
-                }));
-                // Configured models that are in the catalog are listed from it, with its details.
-                const listed = new Set(items.map((i) => i.value));
-                for (let i = remote.length - 1; i >= 0; i--) if (listed.has(remote[i].name)) remote.splice(i, 1);
-                return items;
-              } catch (e) {
-                notice(`${(e as Error).message} — showing the configured ${label} models only`, 'warn');
-                return [];
-              }
-            };
-            const orItems = await catalogItems('openrouter', 'OpenRouter', async () => {
-              const { openRouterModels, modelHint, sortForPicker } = await import('../llm/openrouter');
-              return sortForPicker(await openRouterModels()).map((m) => ({ id: m.id, hint: modelHint(m) }));
-            });
-            const nvItems = await catalogItems('nvidia', 'NVIDIA', async () => {
-              const { nvidiaModels, modelHint, sortForPicker } = await import('../llm/nvidia');
-              return sortForPicker(await nvidiaModels()).map((m) => ({ id: m.id, hint: modelHint(m) }));
-            });
-            const connectItems = listProviders()
-              .filter((p) => !p.ready && KEY_PAGES[p.name])
-              .map((p) => ({
-                label: `Connect ${p.name}…`,
-                value: `__connect:${p.name}`,
-                hint:
-                  p.name === 'nvidia'
-                    ? 'hosted NIM models, free quota — paste an API key'
-                    : 'hosted models — paste an API key',
-              }));
-            setPicker({
-              title: 'Choose a model',
-              items: [
-                ...models.map((m) => ({
-                  label: m.name,
-                  value: m.name,
-                  hint: [
-                    m.params,
-                    `${(m.size / 1e9).toFixed(1)} GB`,
-                    fitHint(m.size),
-                    m.caps.includes('vision') ? 'vision' : '',
-                    m.caps.includes('tools') ? '' : 'no tools',
-                    m.name === s.model ? '(current)' : '',
-                  ]
-                    .filter(Boolean)
-                    .join(' · '),
-                })),
-                ...remote.map((m) => ({
-                  label: m.name,
-                  value: m.name,
-                  hint: [m.hint, m.name === s.model ? '(current)' : ''].filter(Boolean).join(' · '),
-                })),
-                ...orItems,
-                ...nvItems,
-                ...connectItems,
-              ],
-              onSelect: (v) => {
-                if (v.startsWith('__connect:')) return setConnect({ provider: v.slice('__connect:'.length) });
-                s.model = v;
-                notice(
-                  `Model → ${v}${isRemote(v) ? ' (hosted: your messages go to the provider)' : ''} · /model save keeps it for ${s.mode} mode`,
-                  'ok',
-                );
-              },
-            });
-          } catch (e) {
-            notice((e as Error).message, 'error');
-          }
-        }
-        break;
-      case '/connect': {
-        const provider = arg || 'openrouter';
-        if (!listProviders().some((p) => p.name === provider))
-          return notice(
-            `No provider "${provider}" — known: ${listProviders()
-              .map((p) => p.name)
-              .join(', ')}`,
-            'warn',
-          );
-        if (busy) return notice('/connect has to wait until quail is done', 'warn');
-        setConnect({ provider });
-        break;
-      }
-      case '/perf':
-        md(perfReport(s));
-        break;
-      case '/mcp':
-        md(mcpReport());
-        break;
-      case '/rename': {
-        if (!arg) return notice(`This session is “${s.title ?? 'untitled'}” — /rename <title> to change it`, 'info');
-        s.title = sessionTitle(args);
-        if (s.messages.length) store.renameSession(s.id, s.title);
-        notice(`Renamed to “${s.title}”`, 'ok');
-        break;
-      }
-      case '/doctor':
-        md(doctorMarkdown(await runDoctor(s.config, { tty: stdout })));
-        break;
-      case '/context':
-        // An estimate before the first turn: reading frozenPrefix here would freeze it with the regex repo map.
-        md(contextReport(s.contextSnapshot(), stripContext));
-        break;
-      case '/compact':
-        setBusy(true);
-        setPhase('compacting');
-        try {
-          const { text, tone } = compactNotice(await s.compact());
-          notice(text, tone);
-        } catch (e) {
-          notice((e as Error).message, 'error');
-        } finally {
-          setBusy(false);
-          drainQueue();
-        }
-        break;
-      case '/undo': {
-        try {
-          const r = await undoLast();
-          if (!r) notice('Nothing to undo', 'info');
-          else if (r.ok) notice(`Reverted last change to ${tildify(r.path)}`, 'ok');
-          else notice(`Didn't undo ${tildify(r.path)}: ${r.reason}`, 'warn');
-        } catch (e) {
-          notice(`Undo failed: ${(e as Error).message}`, 'error');
-        }
-        break;
-      }
-      case '/diff': {
-        const cps = s.checkpoints;
-        const which = arg === 'turn' || arg === 'git' ? arg : 'session';
-        const cp = which === 'turn' ? cps?.list.at(-1) : cps?.list[0];
-        let patch: string;
-        let what: string;
-        try {
-          if (which !== 'git' && cps && cp) {
-            patch = await cps.diffSince(cp);
-            what = which === 'turn' ? `since the start of “${cp.label}”` : 'this session';
-          } else {
-            const r = await runShell('git diff --no-color --no-ext-diff --find-renames HEAD', {
-              cwd: s.cwd,
-              timeoutSec: 20,
-            });
-            if (r.code !== 0)
-              return notice(
-                which === 'git'
-                  ? 'Not a git repository (or no commits yet)'
-                  : 'Nothing to compare against: no checkpoints yet and this is not a git repository',
-                'info',
-              );
-            patch = r.stdout;
-            what = 'in the working tree (vs. HEAD; new untracked files are not shown)';
-          }
-        } catch (e) {
-          return notice(`Couldn't get the diff: ${(e as Error).message}`, 'error');
-        }
-        if (!patch.trim()) return notice(`No changes ${what}`, 'info');
-        notice(`Changes ${what}`, 'info');
-        push({ kind: 'md', first: true, rendered: renderDiff(patch, 400, s.cwd) });
-        break;
-      }
-      case '/retry': {
-        // The last message you typed (not a !shell run), and the turn it started.
-        const at = s.messages.findLastIndex(
-          (m) => m.role === 'user' && !m.content.startsWith('<user_shell') && !isHarnessMessage(m.content),
-        );
-        if (at < 0) return notice('Nothing to retry yet', 'info');
-        const last = s.messages[at];
-        const text = stripContext(last.content);
-        const images = (last as { images?: string[] }).images;
-        const cp = s.checkpoints?.list.findLast((c) => c.messageCount === at);
-        let changed: string[] = [];
-        if (cp) {
-          try {
-            changed = await s.checkpoints!.restore(cp);
-          } catch (e) {
-            return notice(`Retry failed: couldn't restore files — ${(e as Error).message}`, 'error');
-          }
-        }
-        s.truncate(at);
-        s.lastPromptTokens = 0;
-        s.save();
-        console.clear();
-        reset();
-        setTimeout(() => {
-          replay(s);
-          notice(
-            `Retrying${changed.length ? ` — restored ${changed.length} file${changed.length === 1 ? '' : 's'} first` : ''}`,
-            'info',
-          );
-          // Through the normal path, so @file mentions are attached again; pasted images ride along as they were.
-          if (images?.length) void runTurn(text, { images });
-          else void submitMessage(text);
-        }, 0);
-        break;
-      }
-      case '/rewind': {
-        const cps = s.checkpoints;
-        if (!cps)
-          return notice(
-            s.mode === 'code' ? 'Checkpoints are off (config: checkpoints = true)' : 'Rewind is for code mode',
-            'info',
-          );
-        if (!cps.list.length) return notice('No checkpoints yet — one is taken at the start of every turn', 'info');
-        setPicker({
-          title: 'Rewind to before…',
-          items: [...cps.list].reverse().map((cp) => ({ label: cp.label, value: cp.sha, hint: ago(cp.time) })),
-          onSelect: async (sha) => {
-            const cp = cps.list.find((c) => c.sha === sha)!;
-            try {
-              const changed = await cps.restore(cp);
-              s.truncate(cp.messageCount);
-              s.lastPromptTokens = 0;
-              s.save();
-              console.clear();
-              reset();
-              setTimeout(() => {
-                replay(s);
-                notice(
-                  `Rewound to before “${cp.label}” — ${changed.length ? `restored ${changed.length} file${changed.length === 1 ? '' : 's'}` : 'no file changes'}, conversation trimmed`,
-                  'ok',
-                );
-                if (changed.length)
-                  md(
-                    changed
-                      .slice(0, 15)
-                      .map((c) => `- \`${c.replace(/\t/, '` `')}\``)
-                      .join('\n'),
-                  );
-              }, 0);
-            } catch (e) {
-              notice(`Rewind failed: ${(e as Error).message}`, 'error');
-            }
-          },
-        });
-        break;
-      }
-      case '/resume':
-      case '/sessions': {
-        store.repairTitles(stripContext);
-        const sessions = (
-          cmd === '/sessions' && arg ? store.searchSessions(arg, 20) : store.listSessions(s.mode, 20)
-        ).filter((x) => x.id !== s.id);
-        if (!sessions.length) return notice(arg ? `No sessions mention “${arg}”` : 'No earlier sessions', 'info');
-        const load = (id: string) => {
-          const row = store.loadSession(id);
-          if (!row) return notice('Session not found', 'error');
-          const next = resumeSession(s, row);
-          sessionRef.current = next;
-          onSession?.(next);
-          console.clear();
-          reset();
-          setTimeout(() => {
-            replay(next);
-            notice(`Resumed “${next.title ?? 'session'}”`, 'ok');
-          }, 0);
-        };
-        if (cmd === '/resume' && arg) load(arg);
-        else
-          setPicker({
-            title: arg ? `Sessions mentioning “${arg}”` : 'Resume a session',
-            items: sessions.map((x) => ({
-              label: x.title ?? '(untitled)',
-              value: x.id,
-              hint: `${x.mode} · ${ago(x.updated)} · ${tildify(x.cwd)}`,
-            })),
-            onSelect: load,
-          });
-        break;
-      }
-      case '/copy': {
-        const last = [...s.messages].reverse().find((m) => m.role === 'assistant' && m.content.trim());
-        if (!last) return notice('Nothing to copy yet', 'info');
-        const pick = pickCopy(last.content, arg);
-        if (pick.kind === 'info') return notice(pick.text, 'info');
-        if (pick.kind === 'list') {
-          md(pick.md);
-          break;
-        }
-        const { text, what } = pick;
-        notice(
-          copyToClipboard(text) ? `Copied ${what} (${text.length.toLocaleString()} chars)` : 'Clipboard unavailable',
-          'ok',
-        );
-        break;
-      }
-      case '/export': {
-        if (!s.messages.length) return notice('Nothing to export yet', 'info');
-        const file = arg || join(s.cwd, `quail-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-')}.md`);
-        try {
-          writeFileSync(file, toMarkdown(s.title ?? 'quail conversation', s.model, s.messages));
-          notice(`Saved ${tildify(file)}`, 'ok');
-        } catch (e) {
-          notice((e as Error).message, 'error');
-        }
-        break;
-      }
-      case '/memory':
-      case '/memories': {
-        if (rest[0] === 'forget' && rest[1]) {
-          const ok = store.deleteMemory(Number(rest[1].replace('#', '')));
-          return notice(ok ? `Forgot #${rest[1]}` : `No memory ${rest[1]}`, ok ? 'ok' : 'error');
-        }
-        const mems = store.allMemories(50);
-        md(
-          mems.length
-            ? `**What I remember** _(\`/memory forget <id>\` to remove)_\n\n${mems.map((m) => `- ${m.text} \`#${m.id}\``).join('\n')}`
-            : "_No memories yet. Tell me about yourself and I'll remember what matters._",
-        );
-        break;
-      }
-      case '/todos': {
-        const todos = store.listTodos();
-        md(
-          todos.length
-            ? `**Todos**\n\n${todos.map((t) => `- [ ] ${t.text}${t.due ? ` _(due ${t.due})_` : ''} \`#${t.id}\``).join('\n')}`
-            : '_No open todos._',
-        );
-        break;
-      }
-      case '/config':
-        ensureConfigFile();
-        md(
-          [
-            `- Config: \`${tildify(configPath())}\``,
-            `- Persona: \`${tildify(personaPath())}\` _(free-form notes on how quail should talk to you)_`,
-            `- Custom commands: \`${tildify(commandsDir())}/*.md\` and \`.quail/commands/*.md\``,
-            `- Web search: ${searchProvider(s.config) ?? 'not configured — run `quail setup search`'}`,
-            `- Grounding: ${s.grounding} · escalation after ${s.escalateAfter || 'never'} failures → \`${s.config.models.heavy}\``,
-          ].join('\n'),
-        );
-        break;
-      default:
-        notice(`Unknown command ${cmd} — try /help`, 'warn');
-    }
-  }
+  const slashHost = (): SlashHost => ({
+    s: sessionRef.current,
+    busy,
+    commands,
+    notice,
+    md,
+    push,
+    reset,
+    replay,
+    setPicker,
+    setConnect,
+    requestExit,
+    showLastOutput,
+    toggleAuto,
+    setPlanMode,
+    rerender,
+    setBusy,
+    setPhase,
+    drainQueue,
+    enqueue,
+    runTurn,
+    submitMessage: (text) => submitMessage(text),
+    stdout,
+    switchSession: (next) => {
+      sessionRef.current = next;
+      onSession?.(next);
+    },
+  });
 
   function toggleAuto() {
     const s = sessionRef.current;
@@ -930,7 +311,7 @@ export function App({
     }
     // A command's arguments arrive as typed, trailing whitespace and all.
     if (v.startsWith('/') && !v.startsWith('//') && !/^\/[^\s]*\//.test(v.split(/\s/)[0]))
-      void command(value.trimStart());
+      void runSlash(value.trimStart(), slashHost());
     else void submitMessage(v, typed?.trim());
   };
 
