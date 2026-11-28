@@ -70,6 +70,7 @@ import {
   useTicker,
 } from './components';
 import { renderDiff } from './diffview';
+import { drainNext, type Followup, FollowupQueue } from './followups';
 import { flow, pulse } from './gradient';
 import { graphemes, truncateEnd } from './graphemes';
 import { appendHistory, loadHistory } from './history';
@@ -328,15 +329,26 @@ export function App({
   const [verb, setVerb] = useState(VERBS[0]);
   const [turnStart, setTurnStart] = useState(0);
   const history = useRef<string[]>(oneShot ? [] : loadHistory());
-  // Follow-ups typed while busy; `typed` is what was in the input box, so ↑ can take one back to edit.
-  const queue = useRef<{ text: string; display?: string; typed?: string }[]>([]);
-  const recallQueued = () => {
-    const q = queue.current.pop();
-    if (!q) return undefined;
-    setQueued(queue.current.map((x) => x.display ?? x.text));
-    return q.typed ?? q.display ?? q.text;
-  };
+  // Follow-ups typed while busy; ↑ in an empty input takes the newest back to edit.
+  const queue = useRef(new FollowupQueue());
   const [queued, setQueued] = useState<string[]>([]);
+  const enqueue = (f: Followup) => {
+    queue.current.push(f);
+    setQueued(queue.current.labels());
+  };
+  const recallQueued = () => {
+    const back = queue.current.recall();
+    setQueued(queue.current.labels());
+    return back;
+  };
+  /** Once quail is idle (after a turn, `/compact` or `!cmd`), start the next follow-up, if one is waiting. */
+  const drainQueue = () => {
+    if (!queue.current.length) return;
+    setTimeout(() => {
+      drainNext(queue.current, { turn: (text, opts) => void runTurn(text, opts), shell: (cmd) => void runBang(cmd) });
+      setQueued(queue.current.labels());
+    }, 0);
+  };
   const abortRef = useRef<AbortController | null>(null);
   const exiting = useRef(false);
   const custom = useMemo<CustomCommand[]>(() => loadCommands(session.cwd), [session.cwd]);
@@ -709,11 +721,7 @@ export function App({
       abortRef.current = null;
       refreshStatus();
       if (oneShot) setTimeout(() => exit(), 0);
-      else if (queue.current.length) {
-        const next = queue.current.shift()!;
-        setQueued(queue.current.map((q) => q.display ?? q.text));
-        setTimeout(() => void runTurn(next.text, { display: next.display }), 0);
-      }
+      else drainQueue();
     }
   }
 
@@ -756,10 +764,8 @@ export function App({
       const expanded = await expandCommand(customCmd, args, s.cwd);
       if (expanded.notice) notice(expanded.notice, 'warn');
       const run = { text: expanded.text, display: line, typed: line, model: customCmd.model, think: customCmd.think };
-      if (busy) {
-        queue.current.push(run);
-        setQueued(queue.current.map((q) => q.display ?? q.text));
-      } else void runTurn(run.text, run);
+      if (busy) enqueue(run);
+      else void runTurn(run.text, run);
       return;
     }
 
@@ -1116,6 +1122,7 @@ export function App({
           notice((e as Error).message, 'error');
         } finally {
           setBusy(false);
+          drainQueue();
         }
         break;
       case '/undo': {
@@ -1450,6 +1457,7 @@ export function App({
       setRunningTool(null);
       setBusy(false);
       abortRef.current = null;
+      drainQueue();
     }
   }
 
@@ -1467,10 +1475,9 @@ export function App({
     const shown = mentions.files.length || att.images.length ? stripContext(att.text) : typed;
     const chips = [...mentions.files.map((f) => `📄 ${f}`), ...att.names.map((n) => `📎 ${n}`)].join('  ');
     const display = shown !== undefined ? (chips ? `${typed ?? shown}  ${chips}` : shown) : undefined;
-    if (busy) {
-      queue.current.push({ text: att.text, display, typed: typed ?? v });
-      setQueued(queue.current.map((q) => q.display ?? q.text));
-    } else void runTurn(att.text, { display, images: att.images.length ? att.images : undefined });
+    const images = att.images.length ? att.images : undefined;
+    if (busy) enqueue({ text: att.text, display, typed: typed ?? v, images });
+    else void runTurn(att.text, { display, images });
   }
 
   const submit = (value: string, typed?: string) => {
@@ -1482,7 +1489,13 @@ export function App({
       history.current.push(v);
       if (!oneShot) appendHistory(v);
     }
-    if (v.startsWith('!') && !busy) return void runBang(v.slice(1).trim());
+    if (v.startsWith('!')) {
+      const cmd = v.slice(1).trim();
+      if (!busy) return void runBang(cmd);
+      // A shell command typed while busy waits its turn and still runs in the shell.
+      if (cmd) enqueue({ text: cmd, typed: typed?.trim() ?? v, shell: true });
+      return;
+    }
     // A command's arguments arrive as typed, trailing whitespace and all.
     if (v.startsWith('/') && !v.startsWith('//') && !/^\/[^\s]*\//.test(v.split(/\s/)[0]))
       void command(value.trimStart());
