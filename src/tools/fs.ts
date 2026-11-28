@@ -183,6 +183,21 @@ export function writeAskReason(cwd: string, abs: string): string | undefined {
   return runsLaterReason(relative(root, real)) ?? secretPathReason(abs, cwd);
 }
 
+/**
+ * Why a list_dir glob needs a human: it climbs out of the folder being listed (`../../.ssh/*`, `{..,src}/*`, an
+ * absolute path), so checking `path` alone says nothing about where it reads, or the folder its fixed part names is a
+ * secret one (`.ssh/*` listed from `~`).
+ */
+function patternAskReason(root: string, pattern: string, cwd: string): string | undefined {
+  const shown = displayPath(cwd, root);
+  if (pattern.includes('..') || isAbsolute(pattern) || pattern.startsWith('~'))
+    return `the pattern ${pattern} reaches outside ${shown}`;
+  // The part before the first glob character is a fixed folder; everything after stays below it.
+  const fixed = pattern.split('/').filter(Boolean);
+  const firstGlob = fixed.findIndex((p) => /[*?[\]{}()!+@]/.test(p));
+  return secretPathReason(join(root, ...(firstGlob < 0 ? fixed : fixed.slice(0, firstGlob))), cwd);
+}
+
 const IGNORED = new Set([
   'node_modules',
   '.git',
@@ -249,7 +264,10 @@ export const listDirTool = defineTool({
   }),
   risk: 'safe',
   label: (a) => [rel(a.path ?? '.'), a.pattern].filter(Boolean).join(' '),
-  alwaysAsk: (a, ctx) => secretPathReason(resolvePath(ctx.cwd, a.path ?? '.'), ctx.cwd),
+  alwaysAsk: (a, ctx) => {
+    const root = resolvePath(ctx.cwd, a.path ?? '.');
+    return secretPathReason(root, ctx.cwd) ?? (a.pattern ? patternAskReason(root, a.pattern, ctx.cwd) : undefined);
+  },
   async run({ path = '.', pattern, depth = 2 }, ctx) {
     const root = resolvePath(ctx.cwd, path);
     if (pattern) {

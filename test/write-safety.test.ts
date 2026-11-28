@@ -173,6 +173,17 @@ describe('secret files always ask to read', () => {
     expect(ask(codeNavTool, { action: 'definition', symbol: 'foo' }, proj)).toBeUndefined();
   });
 
+  it('asks when a list_dir pattern reaches out of the listed folder or into a secret one', () => {
+    const proj = dir('proj');
+    mkdirSync(join(home, '.ssh'));
+    for (const pattern of ['../../.ssh/*', '**/../../*', '{..,src}/*', '/etc/*', `${home}/.ssh/*`])
+      expect(ask(listDirTool, { pattern }, proj), pattern).toMatch(/outside|SSH/);
+    expect(ask(listDirTool, { path: '~', pattern: '.ssh/*' }, proj)).toMatch(/SSH keys/);
+    expect(ask(listDirTool, { path: '~', pattern: '.SSH/id_*' }, proj)).toMatch(/SSH keys/);
+    for (const pattern of ['**/*.ts', 'src/*.{ts,tsx}', '*.md'])
+      expect(ask(listDirTool, { pattern }, proj), pattern).toBeUndefined();
+  });
+
   it('asks to write a secret file even when the project is the home folder', () => {
     mkdirSync(join(home, '.ssh'));
     expect(ask(writeFileTool, { path: '.ssh/authorized_keys', content: 'ssh-ed25519 AAAA' }, home)).toMatch(/SSH keys/);
