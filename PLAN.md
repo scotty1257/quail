@@ -192,7 +192,6 @@ config and the remaining modules), and the architecture report's steps (A, S, C)
 - [ ] Test isolation: no test touches the real ~/.config/quail or ~/.local/share/quail (paths are read at import time, before the tests set QUAIL_DATA_DIR).
 - [ ] UI wave A (terminal state and safety): UI-1 (an explicit shutdown, cleanup on signals), UI-2 (`/exit` aborts the running turn), UI-3 (the approval dialog ignores type-ahead and ctrl/meta keys), UI-4 (`/resume` keeps `--allow`/`--deny`, plan mode and think), UI-10 (no leaked worktrees), UI-11 (non-TTY paths).
 - [ ] UI wave B (input and transcript): UI-5 (slash arguments keep their whitespace), UI-7 (the queue drains after `/compact` and `!cmd` and keeps model, think and images), UI-8 (editing by grapheme; forward Delete), UI-9 (tabs in pastes), UI-13 (the banner after `/clear`), UI-14 (`/diff` with `---` lines and quoted paths), UI-15 (`tildify`, `duration`, width-aware truncation).
-- [ ] `/undo` of a file that became read-only reports it instead of throwing.
 - [ ] Agent-loop leftovers: a manual `/compact` whose summary stalls says "Nothing to compact yet"; `/context` before the first turn freezes the prefix early (with the regex repo map).
 - [ ] UI-12: render only the rows the viewport needs; memoise completion; highlight only the tail of a live code block.
 - [ ] MISC findings from the store, config and remaining-modules audit.
