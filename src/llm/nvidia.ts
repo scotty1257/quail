@@ -1,6 +1,7 @@
-import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { readFileSync, statSync } from 'node:fs';
+import { join } from 'node:path';
 import { DATA_DIR } from '../config';
+import { writePrivateFile } from '../privatefs';
 
 /** NVIDIA NIM's hosted API (build.nvidia.com). The catalog is public; it's cached for a day. */
 export const NVIDIA_API = 'https://integrate.api.nvidia.com/v1';
@@ -52,10 +53,7 @@ export async function nvidiaModels(o: { refresh?: boolean; fetchImpl?: typeof fe
     const res = await (o.fetchImpl ?? fetch)(`${NVIDIA_API}/models`, { signal: AbortSignal.timeout(15_000) });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const models = parseCatalog(await res.json());
-    if (models.length) {
-      mkdirSync(dirname(path), { recursive: true });
-      writeFileSync(path, JSON.stringify(models));
-    }
+    if (models.length) writePrivateFile(path, JSON.stringify(models));
     return models;
   } catch (e) {
     if (cached?.length) return cached;

@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto';
-import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, extname, isAbsolute, join, resolve } from 'node:path';
 import { CONFIG_DIR, type Config, DATA_DIR } from './config';
+import { writePrivateFile } from './privatefs';
 
 /**
  * Exact API retrieval for libraries a small model can't know by heart (the SolidWorks API's
@@ -266,8 +267,7 @@ function parseFile(path: string): ApiEntry[] {
     entries = [];
   }
   try {
-    mkdirSync(cacheDir, { recursive: true });
-    writeFileSync(cachePath, JSON.stringify({ stamp, entries }));
+    writePrivateFile(cachePath, JSON.stringify({ stamp, entries }));
   } catch {}
   return entries;
 }

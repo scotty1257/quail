@@ -1,6 +1,7 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { existsSync, readFileSync, renameSync } from 'node:fs';
+import { join } from 'node:path';
 import { DATA_DIR } from '../config';
+import { writePrivateFile } from '../privatefs';
 
 /**
  * Numbers quail learns about each model on this machine and keeps between runs:
@@ -43,9 +44,8 @@ function load(): CalibrationFile {
 function save() {
   const file = path();
   try {
-    mkdirSync(dirname(file), { recursive: true });
     const tmp = `${file}.${process.pid}.tmp`;
-    writeFileSync(tmp, JSON.stringify(load(), null, 2));
+    writePrivateFile(tmp, JSON.stringify(load(), null, 2));
     renameSync(tmp, file);
   } catch {
     // Calibration is an optimisation; never fail a request over it.

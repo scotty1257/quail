@@ -1,6 +1,7 @@
-import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { DATA_DIR } from '../config';
+import { appendPrivateFile, writePrivateFile } from '../privatefs';
 
 /** Input history shared by every session: one JSON string per line (entries can span lines). */
 export const HISTORY_PATH = join(DATA_DIR, 'history.jsonl');
@@ -24,7 +25,7 @@ export function loadHistory(path = HISTORY_PATH): string[] {
   // Trim the file now and then so it never grows without bound.
   if (out.length > KEEP * 2) {
     try {
-      writeFileSync(
+      writePrivateFile(
         path,
         out
           .slice(-KEEP)
@@ -42,7 +43,6 @@ export const MAX_SAVED = 4000;
 export function appendHistory(entry: string, path = HISTORY_PATH) {
   if (entry.length > MAX_SAVED) return;
   try {
-    mkdirSync(dirname(path), { recursive: true });
-    appendFileSync(path, JSON.stringify(entry) + '\n');
+    appendPrivateFile(path, JSON.stringify(entry) + '\n');
   } catch {}
 }

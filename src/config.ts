@@ -1,10 +1,11 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { parse } from 'smol-toml';
 import { type ConfigIssue, validateConfig } from './configcheck';
 import { DEFAULT_PROVIDERS, type Provider, setProviders } from './llm/providers';
 import type { McpServerConfig } from './mcp';
+import { writePrivateFile } from './privatefs';
 import { loadProfile, profilePath } from './profile';
 
 export type Mode = 'ask' | 'chat' | 'code';
@@ -461,8 +462,7 @@ export const CONFIG_TEMPLATE = `# quail configuration — every key is optional;
 `;
 
 export function ensureConfigFile(): string {
-  mkdirSync(CONFIG_DIR, { recursive: true });
-  if (!existsSync(CONFIG_PATH)) writeFileSync(CONFIG_PATH, CONFIG_TEMPLATE);
+  if (!existsSync(CONFIG_PATH)) writePrivateFile(CONFIG_PATH, CONFIG_TEMPLATE);
   return CONFIG_PATH;
 }
 

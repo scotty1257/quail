@@ -1,7 +1,8 @@
-import { appendFileSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DATA_DIR } from './config';
 import type { RequestMetrics, Think } from './llm/backend';
+import { appendPrivateFile } from './privatefs';
 
 /**
  * One JSON line per model request, in <data>/telemetry/YYYY-MM-DD.jsonl. Local only — nothing leaves the machine.
@@ -101,9 +102,7 @@ export function record(r: TelemetryRecord) {
   }
   if (!enabled) return;
   try {
-    const dir = telemetryDir();
-    mkdirSync(dir, { recursive: true });
-    appendFileSync(join(dir, `${r.ts.slice(0, 10)}.jsonl`), JSON.stringify(r) + '\n');
+    appendPrivateFile(join(telemetryDir(), `${r.ts.slice(0, 10)}.jsonl`), JSON.stringify(r) + '\n');
   } catch {
     // Telemetry must never break a session.
   }

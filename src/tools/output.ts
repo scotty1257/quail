@@ -1,7 +1,8 @@
-import { mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { readdirSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { normalizeText } from '../agent/request';
 import { DATA_DIR } from '../config';
+import { ensurePrivateDir, writePrivateFile } from '../privatefs';
 import { charsPerToken, classify, estimateTokens } from '../tokens';
 
 /**
@@ -110,9 +111,9 @@ export function capOutput(raw: string, o: CapOptions): Capped {
 
 function save(text: string, o: CapOptions): string | undefined {
   try {
-    mkdirSync(o.scratchDir, { recursive: true });
+    ensurePrivateDir(o.scratchDir);
     const file = join(o.scratchDir, `${String(++seq).padStart(3, '0')}-${o.tool.replace(/[^\w.-]+/g, '_')}.txt`);
-    writeFileSync(file, text);
+    writePrivateFile(file, text);
     return file;
   } catch {
     return undefined;

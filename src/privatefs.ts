@@ -1,0 +1,105 @@
+import { appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
+import { dirname, join, resolve, sep } from 'node:path';
+import { CONFIG_DIR, DATA_DIR } from './config';
+
+/**
+ * quail's own files (the database, history, telemetry, checkpoints, caches, pastes, credentials, config) hold the
+ * user's conversations and keys, so only the user may read them: files are created 0600 and directories 0700.
+ * The mode is passed when a file or directory is created, so it holds whatever the umask is: a umask only removes
+ * bits, and 022 or 077 leave 0600 and 0700 as they are.
+ */
+export const PRIVATE_FILE_MODE = 0o600;
+export const PRIVATE_DIR_MODE = 0o700;
+
+/** The directories quail owns: its data directory and its config directory, read when called so tests can stub them. */
+export function quailRoots(): string[] {
+  return [process.env.QUAIL_DATA_DIR || DATA_DIR, process.env.QUAIL_CONFIG_DIR || CONFIG_DIR].map((d) => resolve(d));
+}
+
+const within = (path: string, root: string) => path === root || path.startsWith(root + sep);
+
+/**
+ * Create a directory 0700, with every missing directory between it and quail's root 0700 too. Directories above
+ * the root (~/.local/share, say) are created with the usual mode: they aren't quail's to lock down.
+ */
+export function ensurePrivateDir(dir: string): void {
+  const target = resolve(dir);
+  const root = quailRoots().find((r) => within(target, r)) ?? target;
+  mkdirSync(dirname(root), { recursive: true });
+  mkdirSync(target, { recursive: true, mode: PRIVATE_DIR_MODE });
+}
+
+/** Write a file that only the user can read, creating its directory 0700. An existing file keeps its mode. */
+export function writePrivateFile(path: string, data: string): void {
+  ensurePrivateDir(dirname(path));
+  writeFileSync(path, data, { mode: PRIVATE_FILE_MODE });
+}
+
+/** Append to a file that only the user can read, creating it 0600 and its directory 0700. */
+export function appendPrivateFile(path: string, data: string): void {
+  ensurePrivateDir(dirname(path));
+  appendFileSync(path, data, { mode: PRIVATE_FILE_MODE });
+}
+
+/** Removes the group and other bits; keeps the user's own (a hook script stays executable). */
+function tighten(path: string, isDir: boolean, mode: number): boolean {
+  if ((mode & 0o077) === 0) return false;
+  chmodSync(path, isDir ? PRIVATE_DIR_MODE : mode & 0o700);
+  return true;
+}
+
+/**
+ * Tighten one tree: directories to 0700, files to the user's bits only. Symlinks are never followed (their target
+ * may be outside quail's directories) and entries someone else owns are left alone; an entry that can't be read or
+ * changed is skipped, so a stray file never stops the rest.
+ */
+function tightenTree(path: string, uid: number | undefined): number {
+  let st: ReturnType<typeof lstatSync>;
+  try {
+    st = lstatSync(path);
+  } catch {
+    return 0;
+  }
+  if (st.isSymbolicLink() || (uid !== undefined && st.uid !== uid)) return 0;
+  let changed = 0;
+  try {
+    if (tighten(path, st.isDirectory(), st.mode & 0o7777)) changed++;
+  } catch {}
+  if (!st.isDirectory()) return changed;
+  let names: string[] = [];
+  try {
+    names = readdirSync(path);
+  } catch {}
+  for (const name of names) changed += tightenTree(join(path, name), uid);
+  return changed;
+}
+
+/** Marks the one-time sweep as done. Bump the suffix to sweep again after a change to what counts as private. */
+const SWEPT_STAMP = '.permissions-v1';
+
+/**
+ * Tighten files and directories that an older quail (or a umask of 022) left readable by others. quail's roots are
+ * checked on every start, which is cheap; the full walk of everything inside them runs once, then a stamp in the
+ * data directory skips it. Nothing outside quail's roots is touched. Returns how many entries changed.
+ */
+export function tightenPermissions(roots = quailRoots()): number {
+  const uid = process.getuid?.();
+  let changed = 0;
+  const [data] = roots;
+  const stamp = join(data, SWEPT_STAMP);
+  if (existsSync(stamp)) {
+    for (const root of roots) {
+      try {
+        const st = lstatSync(root);
+        if (!st.isSymbolicLink() && (uid === undefined || st.uid === uid) && tighten(root, true, st.mode & 0o7777))
+          changed++;
+      } catch {}
+    }
+    return changed;
+  }
+  for (const root of roots) changed += tightenTree(root, uid);
+  try {
+    if (existsSync(data)) writePrivateFile(stamp, String(Date.now()));
+  } catch {}
+  return changed;
+}

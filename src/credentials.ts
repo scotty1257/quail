@@ -1,6 +1,7 @@
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { chmodSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { CONFIG_DIR } from './config';
+import { PRIVATE_FILE_MODE, writePrivateFile } from './privatefs';
 
 /**
  * API keys saved with `quail setup <provider>` or /connect: one JSON file readable only by you (mode 600), so the
@@ -27,9 +28,8 @@ export function saveKey(provider: string, key: string | undefined, path = creden
   const all = read(path);
   if (key) all[provider] = key;
   else delete all[provider];
-  mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, JSON.stringify(all, null, 2) + '\n', { mode: 0o600 });
-  if (existsSync(path)) chmodSync(path, 0o600); // also when the file already existed with looser permissions
+  writePrivateFile(path, JSON.stringify(all, null, 2) + '\n');
+  chmodSync(path, PRIVATE_FILE_MODE); // also when the file already existed with looser permissions
 }
 
 /** "sk-or-v1-abcd…wxyz" — enough to recognise a key without showing it. */

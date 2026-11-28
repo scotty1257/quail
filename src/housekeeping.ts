@@ -1,8 +1,9 @@
 import { execFile } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
-import { DATA_DIR } from './config';
+import { CONFIG_DIR, DATA_DIR } from './config';
+import { tightenPermissions, writePrivateFile } from './privatefs';
 
 const run = promisify(execFile);
 const DAY = 86_400_000;
@@ -77,15 +78,20 @@ export async function sweepCheckpoints(
   return { removed, packed };
 }
 
-/** Run the sweeps at most once a day, in the background. */
+/**
+ * Run at startup, in the background: tighten quail's file permissions (cheap after the first run), then the sweeps
+ * at most once a day.
+ */
 export async function housekeeping(
   o: { telemetryDays: number; checkpointDays: number },
   dataDir = process.env.QUAIL_DATA_DIR || DATA_DIR,
+  configDir = process.env.QUAIL_CONFIG_DIR || CONFIG_DIR,
 ) {
+  tightenPermissions([dataDir, configDir]);
   const stamp = join(dataDir, '.housekeeping');
   try {
     if (existsSync(stamp) && Date.now() - Number(readFileSync(stamp, 'utf8')) < DAY) return;
-    writeFileSync(stamp, String(Date.now()));
+    writePrivateFile(stamp, String(Date.now()));
   } catch {
     return;
   }

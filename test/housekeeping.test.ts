@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -32,14 +32,26 @@ describe('housekeeping', () => {
     expect(existsSync(join(dir, 'new.git'))).toBe(true);
   });
 
+  it("tightens quail's data and config directories at startup", async () => {
+    const data = tmp();
+    const config = tmp();
+    chmodSync(data, 0o755);
+    chmodSync(config, 0o755);
+    writeFileSync(join(data, 'history.jsonl'), '', { mode: 0o644 });
+    await housekeeping({ telemetryDays: 0, checkpointDays: 0 }, data, config);
+    expect(statSync(data).mode & 0o777).toBe(0o700);
+    expect(statSync(config).mode & 0o777).toBe(0o700);
+    expect(statSync(join(data, 'history.jsonl')).mode & 0o777).toBe(0o600);
+  });
+
   it('runs at most once a day', async () => {
     const data = tmp();
     mkdirSync(join(data, 'telemetry'));
     writeFileSync(join(data, 'telemetry', '2020-01-01.jsonl'), '');
-    await housekeeping({ telemetryDays: 90, checkpointDays: 30 }, data);
+    await housekeeping({ telemetryDays: 90, checkpointDays: 30 }, data, tmp());
     expect(existsSync(join(data, 'telemetry', '2020-01-01.jsonl'))).toBe(false);
     writeFileSync(join(data, 'telemetry', '2020-01-01.jsonl'), '');
-    await housekeeping({ telemetryDays: 90, checkpointDays: 30 }, data);
+    await housekeeping({ telemetryDays: 90, checkpointDays: 30 }, data, tmp());
     expect(existsSync(join(data, 'telemetry', '2020-01-01.jsonl'))).toBe(true); // skipped: ran today
   });
 });

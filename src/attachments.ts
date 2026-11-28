@@ -1,8 +1,9 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { basename, join, relative } from 'node:path';
 import type { Message } from 'ollama';
 import { DATA_DIR } from './config';
+import { ensurePrivateDir } from './privatefs';
 import { resolvePath } from './tools/fs';
 
 const IMAGE_RE = /\.(png|jpe?g|gif|webp|bmp|heic)$/i;
@@ -39,7 +40,7 @@ export function extractImages(text: string, cwd: string): { text: string; images
 export function pasteClipboardImage(dir = join(DATA_DIR, 'pastes')): string | undefined {
   if (process.platform !== 'darwin') return undefined;
   try {
-    mkdirSync(dir, { recursive: true });
+    ensurePrivateDir(dir);
     // Pastes are only needed while the conversation that used them is fresh: keep a week.
     for (const f of readdirSync(dir)) {
       const p = join(dir, f);

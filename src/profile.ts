@@ -1,8 +1,9 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { writePrivateFile } from './privatefs';
 
 /**
  * A profile pins everything about one model on one machine that decides whether its KV cache survives: the exact
@@ -88,8 +89,7 @@ export function loadProfile(id: string): Profile | undefined {
 }
 
 export function saveProfile(p: Profile): string {
-  mkdirSync(profilesDir(), { recursive: true });
-  writeFileSync(profilePath(p.id), JSON.stringify(p, null, 2) + '\n');
+  writePrivateFile(profilePath(p.id), JSON.stringify(p, null, 2) + '\n');
   return profilePath(p.id);
 }
 

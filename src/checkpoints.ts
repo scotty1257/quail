@@ -1,10 +1,11 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { DATA_DIR } from './config';
+import { ensurePrivateDir, writePrivateFile } from './privatefs';
 
 const run = promisify(execFile);
 
@@ -87,13 +88,13 @@ export class Checkpoints {
     try {
       // HEAD, not the directory: a failed first attempt can leave the directory without a repository in it.
       if (!existsSync(join(this.gitDir, 'HEAD'))) {
-        mkdirSync(this.gitDir, { recursive: true });
-        await this.git(['init', '--quiet']);
+        ensurePrivateDir(this.gitDir);
+        // 0600 overrides the umask for everything git writes here: snapshots hold the project's files.
+        await this.git(['init', '--quiet', '--shared=0600']);
         await this.git(['config', 'core.autocrlf', 'false']);
         await this.git(['config', 'gc.auto', '0']);
       }
-      mkdirSync(join(this.gitDir, 'info'), { recursive: true });
-      writeFileSync(join(this.gitDir, 'info', 'exclude'), EXCLUDES.join('\n') + '\n');
+      writePrivateFile(join(this.gitDir, 'info', 'exclude'), EXCLUDES.join('\n') + '\n');
       return (this.ready = true);
     } catch (e) {
       // Not cached: the user may fix the git error the notice shows, and the next turn should then snapshot.
