@@ -27,13 +27,119 @@ export function extractToolCalls(text: string, known: Set<string>): { calls: Too
     }
   }
 
-  if (calls.length) {
-    rest = rest
-      .replace(/<\/?tool_call>/g, '')
-      .replace(/```(?:json|tool_call)?\s*```/g, '')
-      .trim();
-  }
+  if (calls.length) rest = stripWrappers(rest);
   return { calls, rest };
+}
+
+/**
+ * The text around a recovered call, without the markers that wrapped it: `<tool_call>`, Phi and Granite's
+ * `<|tool_call|>…<|/tool_call|>`, LFM's `<|tool_call_start|>…<|tool_call_end|>`, Mistral's `[TOOL_CALLS]`,
+ * `<function_call>`, and the code fence the JSON sat in (any language tag), once it is empty.
+ */
+function stripWrappers(text: string): string {
+  return text
+    .replace(/<\|?\/?tool_calls?(?:_start|_end|_begin)?\|?>/gi, '')
+    .replace(/\[\/?TOOL_CALLS\]/g, '')
+    .replace(/<\/?function_calls?>/g, '')
+    .replace(/```[\w-]*\s*```/g, '')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+/** Keys that open a tool call written as JSON (the ones `normalize` reads a name from). */
+const CALL_KEYS = new Set(['name', 'tool', 'tool_name', 'function']);
+/** Markers that only ever start a tool call. */
+const CALL_MARKERS = ['<tool_call>', '<|tool_call', '[TOOL_CALLS]', '<function_call'];
+
+type Verdict = 'call' | 'wait' | 'text';
+
+/** The index of the first non-whitespace character at or after `j` (s.length when there is none). */
+function nextNonSpace(s: string, j: number): number {
+  while (j < s.length && /\s/.test(s[j])) j++;
+  return j;
+}
+
+/** Does a JSON object at `s[i]` (a `{`) look like a tool call? 'wait' until its first key has arrived. */
+function objectVerdict(s: string, i: number): Verdict {
+  const j = nextNonSpace(s, i + 1);
+  if (j === s.length) return 'wait';
+  if (s[j] !== '"') return 'text';
+  const head = s.slice(j, j + 40);
+  const key = /^"([^"]*)"\s*:/.exec(head);
+  if (key) return CALL_KEYS.has(key[1]) ? 'call' : 'text';
+  return head.length < 40 ? 'wait' : 'text';
+}
+
+/** Could a tool call start at `s[i]`? 'wait' while too little of it has arrived to tell. Never copies the tail. */
+function verdictAt(s: string, i: number): Verdict {
+  const c = s[i];
+  if (c !== '<' && c !== '[' && c !== '{' && c !== '`') return 'text';
+  for (const m of CALL_MARKERS) {
+    if (s.startsWith(m, i)) return 'call';
+    if (s.length - i < m.length && m.startsWith(s.slice(i))) return 'wait';
+  }
+  if (c === '{') return objectVerdict(s, i);
+  if (c === '[') {
+    const j = nextNonSpace(s, i + 1);
+    if (j === s.length) return 'wait';
+    return s[j] === '{' ? objectVerdict(s, j) : 'text';
+  }
+  if (c === '`' && (i === 0 || s[i - 1] === '\n')) {
+    if (s.length - i < 3) return '```'.startsWith(s.slice(i)) ? 'wait' : 'text';
+    if (!s.startsWith('```', i)) return 'text';
+    const nl = s.indexOf('\n', i);
+    if (nl < 0) return s.length - i < 40 ? 'wait' : 'text';
+    if (!/^(?:json|tool_call|tool_code)?$/i.test(s.slice(i + 3, nl).trim())) return 'text';
+    const j = nextNonSpace(s, nl + 1);
+    if (j === s.length) return 'wait';
+    return s[j] === '{' || s[j] === '[' ? verdictAt(s, j) : 'text';
+  }
+  return 'text';
+}
+
+/**
+ * Holds back streamed reply text from the point where a tool call written as text may begin, so the wrapper and
+ * the JSON never reach the screen when the call is recovered from the reply. Text before that point streams as
+ * usual; held text is shown at the end of the reply when it turned out not to be a call. The price: a JSON code
+ * block in an ordinary answer appears when the reply ends rather than while it streams.
+ */
+export class ToolCallFilter {
+  private content = '';
+  private shown = 0;
+  private holding = false;
+
+  /** Add a streamed chunk; returns the text that can be shown now. */
+  push(chunk: string): string {
+    this.content += chunk;
+    if (this.holding) return '';
+    const s = this.content;
+    let until = s.length;
+    for (let i = this.shown; i < s.length; i++) {
+      const v = verdictAt(s, i);
+      if (v === 'text') continue;
+      until = i;
+      if (v === 'call') this.holding = true;
+      break;
+    }
+    const out = s.slice(this.shown, until);
+    this.shown = until;
+    return out;
+  }
+
+  /**
+   * The reply ended. `rest` is the reply without the recovered calls, or undefined when none was recovered.
+   * Returns what is left to show: the held text, or the part of `rest` that wasn't shown yet.
+   */
+  finish(rest?: string): string {
+    if (rest === undefined) {
+      const out = this.content.slice(this.shown);
+      this.shown = this.content.length;
+      return out;
+    }
+    // What was shown is the start of the reply, so it is the start of `rest` too, give or take whitespace.
+    const before = this.content.slice(0, this.shown).trim();
+    return rest.startsWith(before) ? rest.slice(before.length) : '';
+  }
 }
 
 function normalize(o: unknown, known: Set<string>): ToolCall | undefined {

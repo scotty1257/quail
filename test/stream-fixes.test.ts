@@ -6,9 +6,11 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import type { AgentEvent } from '../src/agent/session';
 import { type Config, DEFAULTS } from '../src/config';
 import type { Backend, BackendError, BackendEvent } from '../src/llm/backend';
+import { chatStream, type StreamEvent } from '../src/llm/client';
 import { mapOllamaError, OllamaBackend } from '../src/llm/ollama';
 import { OpenAIBackend } from '../src/llm/openai';
 import { DEFAULT_PROVIDERS, type RemoteModel, setProviders } from '../src/llm/providers';
+import { extractToolCalls, ToolCallFilter } from '../src/llm/toolparse';
 import { FakeOllama } from './fake-ollama';
 import { FakeOpenAI } from './fake-openai';
 
@@ -210,5 +212,74 @@ describe('AGENT-6: a long tool call streaming in', () => {
     expect(evs.filter((e) => e.type === 'notice').map((e) => (e as { text: string }).text)).toEqual([]);
     expect(llama.requests).toHaveLength(2);
     expect(readFileSync(join(s.cwd, 'out.txt'), 'utf8')).toBe(content);
+  });
+});
+
+describe('AGENT-11: a tool call written as text', () => {
+  const known = new Set(['read_file']);
+  const json = '{"name":"read_file","arguments":{"path":"a.ts"}}';
+  const wrapped = {
+    '<tool_call>': `<tool_call>\n${json}\n</tool_call>`,
+    '<|tool_call|>': `<|tool_call|>[${json}]<|/tool_call|>`,
+    '<|tool_call_start|>': `<|tool_call_start|>[${json}]<|tool_call_end|>`,
+    '[TOOL_CALLS]': `[TOOL_CALLS][${json}]`,
+    'a json fence': `\`\`\`json\n${json}\n\`\`\``,
+    'a tool_code fence': `\`\`\`tool_code\n${json}\n\`\`\``,
+    'a bare object': json,
+  };
+
+  it('leaves none of its wrapper in the answer text', () => {
+    for (const [what, call] of Object.entries(wrapped)) {
+      const r = extractToolCalls(`Let me look.\n${call}\nThen I will fix it.`, known);
+      expect(r.calls, what).toHaveLength(1);
+      expect(r.rest, what).toBe('Let me look.\n\nThen I will fix it.');
+    }
+  });
+
+  /** Stream `text` one character at a time; what was shown before the end, and what was shown in all. */
+  function stream(text: string, rest?: (all: string) => string | undefined) {
+    const f = new ToolCallFilter();
+    let live = '';
+    for (const ch of text) live += f.push(ch);
+    return { live, all: live + f.finish(rest?.(text)) };
+  }
+
+  it('never streams the wrapper or the JSON, even split into single characters', () => {
+    for (const [what, call] of Object.entries(wrapped)) {
+      const text = `Let me look.\n${call}`;
+      const { live, all } = stream(text, (t) => extractToolCalls(t, known).rest);
+      expect(live, what).toBe('Let me look.\n');
+      expect(all, what).toBe('Let me look.\n');
+    }
+  });
+
+  it('streams ordinary text, code blocks and JSON that is not a call', () => {
+    const answer = 'Run this:\n```bash\nls -la\n```\nand an array [1, 2] or a set {a, b}.';
+    expect(stream(answer).live).toBe(answer);
+    const config = 'The config:\n```json\n{"version": "1.0.0"}\n```\n';
+    expect(stream(config).all).toBe(config); // held while it might be a call, shown once it is not
+    expect(stream(config).live).toContain('{"version": "1.0.0"}\n'); // streamed as soon as its first key showed
+  });
+
+  it('shows text that looked like a call but was not one when the reply ends', () => {
+    const text = 'Example: {"name": "my-app"}';
+    expect(stream(text, () => undefined).all).toBe(text);
+  });
+
+  it('reaches the screen without the call through chatStream, with progress while it is held', async () => {
+    ollama.script = [{ content: `Let me look. <tool_call>${json}</tool_call>` }];
+    const tools = [{ type: 'function', function: { name: 'read_file', description: 'read', parameters: {} } }];
+    const events: StreamEvent[] = [];
+    for await (const ev of chatStream(ollama.host, {
+      model: 'small',
+      messages: [{ role: 'user', content: 'x' }],
+      tools,
+    }))
+      events.push(ev);
+    const shown = events.map((e) => (e.type === 'text' ? e.text : '')).join('');
+    expect(shown).toBe('Let me look. ');
+    expect(events.some((e) => e.type === 'progress')).toBe(true);
+    const done = events.at(-1) as Extract<StreamEvent, { type: 'done' }>;
+    expect(done.message).toMatchObject({ content: 'Let me look.', tool_calls: [{ function: { name: 'read_file' } }] });
   });
 });

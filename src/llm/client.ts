@@ -4,7 +4,7 @@ import { LlamaServerBackend } from './llamaserver';
 import { mapOllamaError, OllamaBackend, OllamaUnavailable, ollamaClient } from './ollama';
 import { OpenAIBackend, remoteEmbed } from './openai';
 import { type RemoteModel, remoteModel } from './providers';
-import { extractEditBlocks, extractToolCalls } from './toolparse';
+import { extractEditBlocks, extractToolCalls, ToolCallFilter } from './toolparse';
 
 export type { Message, RequestMetrics, Think, Tool, ToolCall };
 export { BackendError, OllamaUnavailable };
@@ -80,6 +80,8 @@ export async function* chatStream(host: string, o: ChatOptions): AsyncGenerator<
   const useThink = o.think !== undefined && !noThink.has(o.model) ? o.think : undefined;
   const useTools = o.tools?.length && !noTools.has(o.model) ? o.tools : undefined;
   let emitted = false;
+  // With tools on, a call the model writes as text is held back from the stream, so its wrapper never shows.
+  const filter = useTools ? new ToolCallFilter() : undefined;
   try {
     for await (const ev of backend.chat({
       model: id,
@@ -97,7 +99,13 @@ export async function* chatStream(host: string, o: ChatOptions): AsyncGenerator<
     })) {
       if (ev.type !== 'done') {
         emitted = true;
-        yield ev;
+        if (ev.type !== 'text' || !filter) {
+          yield ev;
+          continue;
+        }
+        const text = filter.push(ev.text);
+        // Held text still shows the model is working: the watchdog must not take it for a stall.
+        yield text ? { type: 'text', text } : { type: 'progress' };
         continue;
       }
       const m = ev.metrics;
@@ -108,6 +116,8 @@ export async function* chatStream(host: string, o: ChatOptions): AsyncGenerator<
         useTools,
         o.extraToolNames,
       );
+      const tail = filter?.finish(recovered ? message.content : undefined);
+      if (tail) yield { type: 'text', text: tail };
       const decodeSec = m.decodeMs / 1000;
       yield {
         type: 'done',
