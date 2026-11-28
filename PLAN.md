@@ -207,7 +207,12 @@ config and the remaining modules), and the architecture report's steps (A, S, C)
 - [ ] session.ts S1–S10: events.ts, report.ts, `continuation()`, `TurnState`, `Watchdog`, `RequestRecorder`, compaction, the tool-call pipeline, `finishStep()`, `AutoCheckGate`. Target ~450 lines, `run()` ~150.
 - [x] app.tsx A1–A11 (2,143 → 466 lines; slash.ts at 761 and turn.tsx at 521 could split further, e.g. the /model picker): status bar, clipboard, deduplicate `bottom`, mentions, `useTranscript`, `useViewport`, `useTerminalChrome`, `TurnView`, a slash-command registry, submit/keys, connect box. Target ~500 lines.
 - [x] cli.tsx C0 (a headless test: done, test/headless.test.ts), C2–C5: headless.ts, `src/cli/*` commands, typed args with an "unknown command" error, interactive.tsx.
-- [ ] Layering: move `resolvePath`, `realTarget`, `realRoot` and `within` below src/tools (settings.ts and sandbox.ts still import them from tools/fs and tools/sensitive; test/layering.test.ts pins today's list), `risk` on tool events (the UI stops guessing), `src/clock.ts` for `todayString`/`nowString`, theme as a shared style module, no tool importing the agent layer.
+- [ ] Layering: done except what needs src/agent (waits for the owner's session.ts work):
+  - session.ts imports `resolvePath` from `../pathutil` and `todayString` from `../clock`; then drop the re-exports in tools/fs.ts and tools/personal.ts.
+  - DEFAULTS copies in session.ts: `compaction ?? {…}` (two places), `watchdog ?? {…}`, `tools?.surface ?? 'core'`, `thinking?.policy ?? 'router'`, `tools?.maxOutputTokens ?? 4000`.
+  - `normalizeText` moves out of src/agent/request.ts (into src/util/), so tools/output.ts stops importing the agent layer.
+  - `risk` on `tool_call`/`tool_result` events, so `toolRisk` in ui/turn.tsx and the `'exec'` fallback in ui/transcript.ts stop guessing.
+  - Accepted exceptions to "nothing outside src/ui imports it": interactive.tsx, cli/setup.ts and cli/memory.ts (Markdown printing), pinned in test/layering.test.ts.
 - [ ] The rest: location, lsp, mcp, apidocs, bench and doctor split by responsibility; dead exports removed; prompts as arrays of lines; no fallbacks that copy `DEFAULTS`; a shared `test/helpers.ts`.
 
 *Phase 4 — features (proposed; the order is the owner's call):*
