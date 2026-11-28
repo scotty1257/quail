@@ -9,6 +9,7 @@ import {
   isAbort,
   NO_CAPS,
   reasoningShare,
+  truncatedError,
 } from './backend';
 import type { RemoteModel } from './providers';
 
@@ -276,6 +277,7 @@ export class OpenAIBackend implements Backend {
     } = {};
     let timings: LlamaTimings | undefined;
     let finish: string | undefined;
+    let sawDone = false;
     let ttft = 0;
     const decoder = new TextDecoder();
     let pending = '';
@@ -342,17 +344,25 @@ export class OpenAIBackend implements Backend {
           const t = line.trim();
           if (!t.startsWith('data:')) continue; // blank lines and ": keep-alive" comments
           const data = t.slice(5).trim();
-          if (data === '[DONE]') continue;
+          if (data === '[DONE]') {
+            sawDone = true;
+            continue;
+          }
           yield* handle(data);
         }
       }
     } catch (e) {
       if (isAbort(e, req.signal)) throw abortError();
-      throw e;
+      if (e instanceof BackendError) throw e;
+      if (e instanceof SyntaxError)
+        throw new BackendError(`${r.provider} sent a reply quail couldn't read: ${e.message}`, 'server');
+      throw truncatedError(r.provider, (e as Error)?.message); // the connection dropped mid-reply ("terminated")
     } finally {
       req.signal?.removeEventListener('abort', onAbort);
     }
     if (req.signal?.aborted) throw abortError();
+    // Servers end a reply with a finish_reason, [DONE] or both; a stream with neither was cut off.
+    if (!finish && !sawDone) throw truncatedError(r.provider);
     const tail = split.push('', true);
     if (tail.thinking) thinking += tail.thinking;
     if (tail.text) {

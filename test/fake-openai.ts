@@ -94,6 +94,7 @@ export class FakeOpenAI {
           });
           send({ choices: [{ delta: { tool_calls: [{ index: i, function: { arguments: args.slice(cut) } }] } }] });
         }
+        if (r.truncate) return res.end(); // no finish_reason, no usage, no [DONE]
         const prompt = FakeOpenAI.render(body);
         let common = 0;
         while (common < prompt.length && common < this.lastPrompt.length && prompt[common] === this.lastPrompt[common])

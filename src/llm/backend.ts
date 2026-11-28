@@ -102,6 +102,7 @@ export type BackendErrorKind =
   | 'no_tools' // the model doesn't support tools
   | 'auth'
   | 'bad_request' // includes a prompt longer than the model's context window
+  | 'truncated' // the stream ended before the reply finished: worth one retry
   | 'server';
 
 export class BackendError extends Error {
@@ -123,6 +124,17 @@ export function abortError(): Error {
 }
 
 export const isAbort = (e: unknown, signal?: AbortSignal) => (e as Error)?.name === 'AbortError' || !!signal?.aborted;
+
+/**
+ * The stream closed before the server's final chunk (Ollama's `done`, OpenAI's finish_reason or [DONE]): what
+ * arrived is part of a reply, and storing it as a finished answer, or running a half-streamed tool call, is wrong.
+ */
+export function truncatedError(server: string, detail?: string): BackendError {
+  return new BackendError(
+    `${server}'s stream ended before the reply finished${detail ? ` (${detail})` : ''}. Try again.`,
+    'truncated',
+  );
+}
 
 export interface Backend {
   /** For telemetry only. Behaviour must depend on `caps`, not on this. */

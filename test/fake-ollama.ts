@@ -14,6 +14,8 @@ export type Reply = {
   /** Stream nothing until the client gives up (watchdog tests). */
   hang?: boolean;
   doneReason?: string;
+  /** Stream the content, then close the response without the final chunk (a server that died mid-reply). */
+  truncate?: boolean;
   /** Respond with this HTTP error instead. */
   error?: { status: number; message: string };
 };
@@ -119,6 +121,7 @@ export class FakeOllama {
         };
         if (r.thinking && !(await send('thinking', r.thinking))) return;
         if (!(await send('content', r.content ?? ''))) return;
+        if (r.truncate) return res.end();
         const promptTokens = Math.ceil(prompt.length / 4);
         const cached = Math.floor(common / 4);
         res.end(

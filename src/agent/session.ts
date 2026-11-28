@@ -873,6 +873,8 @@ export class Session {
     let watchdogRetried = false;
     let serverRestarted = false;
     let serverLost: Error | undefined;
+    let cutOff = false;
+    let cutOffRetried = false;
     /** The think flag of this turn's previous request; undefined once a subagent has displaced its cache. */
     let lastThink: Think | undefined;
     const strike = async function* (this: Session, reason: string): AsyncGenerator<AgentEvent> {
@@ -1014,11 +1016,22 @@ export class Session {
               e.kind === 'unavailable' &&
               this.config.startOllama &&
               !remoteModel(this.model);
-            if (!restartable) throw e;
-            serverLost = e;
+            // A reply cut off mid-stream is redone once; what streamed of it is discarded.
+            if (e instanceof BackendError && e.kind === 'truncated' && !opts.signal.aborted && !cutOffRetried)
+              cutOff = true;
+            else if (!restartable) throw e;
+            else serverLost = e;
           }
         } finally {
           watch.stop();
+        }
+        if (cutOff) {
+          cutOff = false;
+          cutOffRetried = true;
+          partial = '';
+          this.nextStep = 'retry';
+          yield { type: 'notice', text: 'The reply was cut off — trying again', discard: true };
+          continue;
         }
         if (serverLost) {
           const lost = serverLost;

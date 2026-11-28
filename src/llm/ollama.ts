@@ -11,6 +11,7 @@ import {
   NO_CAPS,
   RELOAD_MS,
   reasoningShare,
+  truncatedError,
 } from './backend';
 import { calibration, recordColdPrefill } from './calibration';
 
@@ -45,6 +46,8 @@ export function ollamaClient(host: string): Ollama {
 export function mapOllamaError(e: unknown, host: string): Error {
   if (e instanceof BackendError) return e;
   const msg = (e as Error)?.message ?? String(e);
+  // ollama-js, when the response closed before its `done` chunk.
+  if (/did not receive done/i.test(msg)) return truncatedError(`Ollama at ${host}`);
   const code = (e as { cause?: { code?: string } })?.cause?.code;
   // Refused, or the server went away mid-response (it was stopped or crashed).
   if (
@@ -148,8 +151,10 @@ export class OllamaBackend implements Backend {
       req.signal?.removeEventListener('abort', onAbort);
     }
     if (req.signal?.aborted) throw abortError();
+    // ollama-js throws when the stream ends early; this guards a client that doesn't.
+    if (!done) throw truncatedError(`Ollama at ${this.host}`);
 
-    const d = done ?? ({ done: true } as DoneChunk);
+    const d = done;
     const promptTokens = d.prompt_eval_count ?? 0;
     const prefillMs = (d.prompt_eval_duration ?? 0) / 1e6;
     const loadMs = (d.load_duration ?? 0) / 1e6;
