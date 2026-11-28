@@ -1,0 +1,109 @@
+import { readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { editFileTool } from '../src/tools/edit';
+import { parseArgs, type ToolResult, toOllamaTool } from '../src/tools/registry';
+import { tempDir, toolCtx } from './helpers';
+
+const edit = async (cwd: string, args: Record<string, unknown>) => {
+  const parsed = parseArgs(editFileTool, args);
+  if (!parsed.ok) throw new Error(parsed.error);
+  return (await editFileTool.run(parsed.args as never, toolCtx(cwd) as never)) as ToolResult;
+};
+
+describe('edit_file for small models', () => {
+  it('advertises one flat change: old_string and new_string required, no edits array', () => {
+    const fn = toOllamaTool(editFileTool).function;
+    const params = fn.parameters as { properties: Record<string, unknown>; required: string[] };
+    expect(Object.keys(params.properties)).toEqual(['path', 'old_string', 'new_string', 'replace_all']);
+    expect(params.required).toEqual(['path', 'old_string', 'new_string']);
+    expect(fn.description).not.toMatch(/edits/);
+  });
+
+  it('still applies an edits array a model sends on its own', async () => {
+    const d = tempDir('edits-only');
+    writeFileSync(join(d, 'a.js'), 'const a = 1;\nconst b = 2;\n');
+    const r = await edit(d, {
+      path: 'a.js',
+      edits: [
+        { old_string: 'a = 1', new_string: 'a = 10' },
+        { old_string: 'b = 2', new_string: 'b = 20' },
+      ],
+    });
+    expect(r.isError).toBeFalsy();
+    expect(readFileSync(join(d, 'a.js'), 'utf8')).toBe('const a = 10;\nconst b = 20;\n');
+    const asText = await edit(d, {
+      path: 'a.js',
+      edits: JSON.stringify([{ old_string: 'b = 20', new_string: 'b = 2' }]),
+    });
+    expect(asText.isError).toBeFalsy();
+    expect(readFileSync(join(d, 'a.js'), 'utf8')).toBe('const a = 10;\nconst b = 2;\n');
+  });
+
+  // nemotron in the live bench: a partial edits array next to a correct pair deleted a function body.
+  it('refuses a call that sends both a top-level pair and an edits array, and changes nothing', async () => {
+    const d = tempDir('both-shapes');
+    const text = 'function total(xs) {\n  return 0;\n}\n';
+    writeFileSync(join(d, 'a.js'), text);
+    const r = await edit(d, {
+      path: 'a.js',
+      old_string: '  return 0;',
+      new_string: '  return xs.reduce((s, x) => s + x, 0);',
+      edits: [{ old_string: 'function total(xs) {\n  return 0;\n}', new_string: 'function total(xs) {' }],
+    });
+    expect(r.isError).toBe(true);
+    expect(r.output).toBe(
+      'Send one change per call: old_string and new_string. (edits was also given; nothing was changed.)',
+    );
+    expect(readFileSync(join(d, 'a.js'), 'utf8')).toBe(text);
+  });
+
+  it('asks for new_string instead of deleting the text when it is missing', async () => {
+    const d = tempDir('no-new');
+    writeFileSync(join(d, 'a.js'), 'const a = 1;\n');
+    const r = await edit(d, { path: 'a.js', old_string: 'const a = 1;' });
+    expect(r.isError).toBe(true);
+    expect(r.output).toMatch(/new_string/);
+    expect(readFileSync(join(d, 'a.js'), 'utf8')).toBe('const a = 1;\n');
+  });
+
+  it('says an edit that already took effect is already there, as a success', async () => {
+    const d = tempDir('already');
+    writeFileSync(join(d, 'a.js'), 'const x = 1;\nfunction mean(xs) {\n  return sum(xs) / xs.length;\n}\n');
+    const args = {
+      path: 'a.js',
+      old_string: 'function mean(xs) {\n  return sum(xs) / xs.length - 1;\n}',
+      new_string: 'function mean(xs) {\n  return sum(xs) / xs.length;\n}',
+    };
+    const r = await edit(d, args);
+    expect(r.isError).toBeFalsy();
+    expect(r.output).toBe("This change is already in a.js (line 2). Don't send it again; continue with the next step.");
+  });
+
+  it('recognises an applied edit when only the indentation differs', async () => {
+    const d = tempDir('already-ws');
+    writeFileSync(join(d, 'a.py'), 'def mean(xs):\n    return total(xs) / len(xs)\n');
+    const r = await edit(d, {
+      path: 'a.py',
+      old_string: '  return total(xs) / (len(xs) - 1)',
+      new_string: '  return total(xs) / len(xs)',
+    });
+    expect(r.isError).toBeFalsy();
+    expect(r.output).toMatch(/already in a\.py \(line 2\)/);
+  });
+
+  it('still reports old_string not found when new_string is not in the file either', async () => {
+    const d = tempDir('not-found');
+    writeFileSync(join(d, 'a.js'), 'const total = price * qty;\n');
+    const r = await edit(d, { path: 'a.js', old_string: 'const sum = a + b;', new_string: 'const sum = a - b;' });
+    expect(r.isError).toBe(true);
+    expect(r.output).toMatch(/old_string not found/);
+  });
+
+  it('does not call a short new_string that occurs by chance an applied edit', async () => {
+    const d = tempDir('chance');
+    writeFileSync(join(d, 'a.js'), 'const a = 2;\n');
+    const r = await edit(d, { path: 'a.js', old_string: 'b = 1', new_string: '2' });
+    expect(r.isError).toBe(true);
+  });
+});

@@ -367,19 +367,85 @@ function echoRegion(result: string, newStr: string): string {
 // ── tools ───────────────────────────────────────────────────────────────────
 
 const editSchema = z.object({ old_string: z.string(), new_string: z.string(), replace_all: z.boolean().optional() });
+type Change = z.infer<typeof editSchema>;
 
-/** Apply one edit, or several in order (all or nothing). */
-function applyAll(
-  text: string,
-  a: { old_string?: string; new_string?: string; replace_all?: boolean; edits?: z.infer<typeof editSchema>[] },
-): { ok: true; result: string; fuzzy: boolean; count: number; lastNew: string } | { ok: false; error: string } {
-  const edits = a.edits?.length
-    ? a.edits
-    : a.old_string !== undefined
-      ? [{ old_string: a.old_string, new_string: a.new_string ?? '', replace_all: a.replace_all }]
-      : [];
-  if (!edits.length)
-    return { ok: false, error: 'Give old_string and new_string (or edits: [{old_string, new_string}, …]).' };
+/** edit_file's arguments as they arrive: the advertised pair, or the unadvertised `edits` array. */
+type EditArgs = { old_string?: string; new_string?: string; replace_all?: boolean; edits?: unknown };
+
+/**
+ * A string the schema shows as required but that validation lets through when it's missing or mistyped (it comes
+ * back undefined). The model sees one flat shape, while a call that sends only an `edits` array still parses;
+ * changesIn reports a missing field in words.
+ */
+const requiredInSchema = () => z.string().catch(undefined as unknown as string);
+
+/** The text a model may already have put in: present (exactly or ignoring whitespace) once, at line N. */
+export function appliedAt(text: string, oldStr: string, newStr: string): number | undefined {
+  // A new_string without a real name in it ("2", "}") or one that old_string contains (a deletion) says nothing.
+  if (!/[A-Za-z_$][\w$]{2,}/.test(newStr)) return;
+  const squash = (s: string) => s.replace(/\s+/g, ' ').trim();
+  if (squash(oldStr).includes(squash(newStr))) return;
+  const exact = text.split(newStr).length - 1;
+  if (exact === 1) return text.slice(0, text.indexOf(newStr)).split('\n').length;
+  if (exact > 1) return;
+  const lines = text.split('\n');
+  const want = newStr
+    .replace(/^\n+|\n+$/g, '')
+    .split('\n')
+    .map((l) => l.trim());
+  const hits: number[] = [];
+  for (let i = 0; i + want.length <= lines.length; i++)
+    if (want.every((w, j) => lines[i + j].trim() === w)) hits.push(i);
+  return hits.length === 1 ? hits[0] + 1 : undefined;
+}
+
+/** `s` parsed as JSON, or undefined (small models sometimes send an array as a JSON string). */
+const parseJson = (s: string): unknown => {
+  try {
+    return JSON.parse(s);
+  } catch {
+    return undefined;
+  }
+};
+
+/**
+ * The changes a call asks for. Models in the live bench sent a partial `edits` array next to a correct top-level
+ * pair; applying either one silently is a guess, so a call with both changes nothing.
+ */
+function changesIn(a: EditArgs): { ok: true; changes: Change[] } | { ok: false; error: string } {
+  const pair = a.old_string !== undefined || a.new_string !== undefined;
+  const listed = a.edits !== undefined && !(Array.isArray(a.edits) && a.edits.length === 0);
+  if (pair && listed)
+    return {
+      ok: false,
+      error: 'Send one change per call: old_string and new_string. (edits was also given; nothing was changed.)',
+    };
+  if (listed) {
+    const edits = z.array(editSchema).safeParse(typeof a.edits === 'string' ? parseJson(a.edits) : a.edits);
+    if (edits.success) return { ok: true, changes: edits.data };
+    return { ok: false, error: 'Send one change per call: old_string and new_string.' };
+  }
+  if (a.old_string === undefined)
+    return { ok: false, error: 'Give old_string (the exact text to replace) and new_string (its replacement).' };
+  if (a.new_string === undefined)
+    return {
+      ok: false,
+      error:
+        'new_string is missing, so nothing was changed. Send the replacement text; to delete old_string, send new_string: "".',
+    };
+  return { ok: true, changes: [{ old_string: a.old_string, new_string: a.new_string, replace_all: a.replace_all }] };
+}
+
+type Applied =
+  | { ok: true; result: string; fuzzy: boolean; count: number; lastNew: string }
+  | { ok: 'already'; line: number }
+  | { ok: false; error: string };
+
+/** Apply the call's changes in order (all or nothing). */
+function applyAll(text: string, a: EditArgs): Applied {
+  const asked = changesIn(a);
+  if (!asked.ok) return asked;
+  const edits = asked.changes;
   let cur = text;
   let fuzzy = false;
   let count = 0;
@@ -392,7 +458,11 @@ function applyAll(
       };
     const m = applyEdit(cur, e.old_string, e.new_string, e.replace_all);
     if (!m.ok) {
-      const near = m.error.startsWith('old_string not found') ? closestRegion(cur, e.old_string) : undefined;
+      const missing = m.error.startsWith('old_string not found');
+      // Small models re-send an edit that already worked; "not found, copy it exactly" sends them round again.
+      const line = missing && edits.length === 1 ? appliedAt(cur, e.old_string, e.new_string) : undefined;
+      if (line !== undefined) return { ok: 'already', line };
+      const near = missing ? closestRegion(cur, e.old_string) : undefined;
       const which = edits.length > 1 ? `Edit ${i + 1} of ${edits.length}: ` : '';
       return {
         ok: false,
@@ -409,22 +479,22 @@ function applyAll(
 export const editFileTool = defineTool({
   name: 'edit_file',
   description:
-    'Change an existing file by replacing exact text: old_string must match the file exactly once (copy it from read_file without the line numbers, with enough surrounding lines to be unique). Replace only what changes — never retype the whole file. For several changes to one file, pass edits: [{old_string, new_string}, …] (applied in order, all or nothing).',
-  schema: z.object({
+    'Change an existing file: replace old_string with new_string. Copy old_string exactly from read_file, without the line numbers, with enough lines to match once. One change per call.',
+  // Loose: an `edits` array (an older shape some models still send) reaches run() without being advertised.
+  schema: z.looseObject({
     path: z.string().describe('File path'),
-    old_string: z.string().optional().describe('Exact existing text to replace'),
-    new_string: z.string().optional().describe('Replacement text'),
+    old_string: requiredInSchema().describe('Exact text to replace, copied from read_file'),
+    new_string: requiredInSchema().describe('Replacement text ("" deletes old_string)'),
     replace_all: z.boolean().optional().describe('Replace every occurrence'),
-    edits: z.array(editSchema).optional().describe('Several replacements in one file, applied in order'),
   }),
   risk: 'write',
-  label: (a) => rel(a.path) + (a.edits?.length ? ` (${a.edits.length} edits)` : ''),
+  label: (a) => rel(a.path) + (Array.isArray(a.edits) && a.edits.length ? ` (${a.edits.length} edits)` : ''),
   alwaysAsk: (a, ctx) => writeAskReason(ctx.cwd, resolvePath(ctx.cwd, a.path)),
   async preview(a, ctx) {
     const file = await load(targetPath(ctx.cwd, a.path), a.path);
     if (file.state !== 'text') return;
     const m = applyAll(file.text, a);
-    return m.ok ? renderDiff(a.path, file.text, m.result).text : undefined;
+    return m.ok === true ? renderDiff(a.path, file.text, m.result).text : undefined;
   },
   async run(a, ctx) {
     const abs = targetPath(ctx.cwd, a.path);
@@ -434,6 +504,11 @@ export const editFileTool = defineTool({
     if (file.state === 'unusable') return { output: file.error, isError: true, summary: file.summary };
     const before = file.text;
     const m = applyAll(before, a);
+    if (m.ok === 'already')
+      return {
+        output: `This change is already in ${a.path} (line ${m.line}). Don't send it again; continue with the next step.`,
+        summary: 'already applied',
+      };
     if (!m.ok)
       return {
         output: m.error,
@@ -477,7 +552,7 @@ export const writeFileTool = defineTool({
       const lines = before.split('\n').length;
       if (lines > limit)
         return {
-          output: `${a.path} already exists (${lines} lines). Don't rewrite existing files — use edit_file with old_string/new_string (or edits: [...]) to change just the parts that need changing.`,
+          output: `${a.path} already exists (${lines} lines). Don't rewrite existing files — use edit_file with old_string and new_string to change just the parts that need changing.`,
           isError: true,
           summary: 'rewrite refused — use edit_file',
         };
