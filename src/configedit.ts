@@ -1,4 +1,5 @@
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
+import { writePrivateFile } from './privatefs';
 
 /**
  * Set `key = "value"` in a TOML `[table]`, editing the text so comments and layout survive: an existing
@@ -36,8 +37,11 @@ export function setTomlString(text: string, table: string, key: string, value: s
   return lines.join('\n');
 }
 
-/** Write `[models] <role> = "<model>"` to the config file (created if missing). */
+/**
+ * Write `[models] <role> = "<model>"` to the config file. A missing file (and its directory) is created private,
+ * like every other file quail writes, and the rewrite is atomic so a crash can't leave a half-written config.
+ */
 export function saveModelChoice(path: string, role: string, model: string) {
   const text = existsSync(path) ? readFileSync(path, 'utf8') : '';
-  writeFileSync(path, setTomlString(text, 'models', role, model));
+  writePrivateFile(path, setTomlString(text, 'models', role, model));
 }

@@ -1,6 +1,9 @@
+import { mkdtempSync, readFileSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { parse } from 'smol-toml';
 import { describe, expect, it } from 'vitest';
-import { setTomlString } from '../src/configedit';
+import { saveModelChoice, setTomlString } from '../src/configedit';
 
 describe('setTomlString', () => {
   it('replaces an existing key and keeps comments around it', () => {
@@ -30,5 +33,19 @@ describe('setTomlString', () => {
   });
   it('quotes values safely', () => {
     expect(parse(setTomlString('', 'models', 'chat', 'a"b\\c'))).toEqual({ models: { chat: 'a"b\\c' } });
+  });
+});
+
+describe('saveModelChoice', () => {
+  it('creates config.toml 0600, and its directory, when neither exists', () => {
+    const umask = process.umask(0o022);
+    try {
+      const p = join(mkdtempSync(join(tmpdir(), 'quail-configedit-')), 'quail', 'config.toml');
+      saveModelChoice(p, 'code', 'ornith-1.5:9b');
+      expect(readFileSync(p, 'utf8')).toBe('[models]\ncode = "ornith-1.5:9b"\n');
+      expect(statSync(p).mode & 0o777).toBe(0o600);
+    } finally {
+      process.umask(umask);
+    }
   });
 });
