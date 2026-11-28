@@ -22,7 +22,7 @@ const fakeHome = await vi.hoisted(async () => {
 import { type CustomCommand, expandCommand, loadCommands } from '../src/commands';
 import { DEFAULTS } from '../src/config';
 import { installHint, serverFor } from '../src/lsp';
-import { loadSettings, trustProject } from '../src/settings';
+import { loadSettings, runShell, trustProject } from '../src/settings';
 import { shellInit } from '../src/shellcmd';
 
 beforeEach(() => {
@@ -356,6 +356,25 @@ describe('the bash ?? widget', () => {
     expect(ask).toContain('BUFFER="$cmd"');
     expect(ask).not.toContain('accept-line');
   });
+});
+
+describe('hooks and checks that ignore SIGTERM', () => {
+  it('are killed after the grace period when they time out', async () => {
+    const dir = project();
+    const started = Date.now();
+    const r = await runShell("trap '' TERM; sleep 30", { cwd: dir, timeoutSec: 0.3 });
+    expect(r.timedOut).toBe(true);
+    expect(Date.now() - started).toBeLessThan(8000);
+  }, 15000);
+
+  it('are killed after the grace period when stopped', async () => {
+    const dir = project();
+    const stop = new AbortController();
+    const started = Date.now();
+    setTimeout(() => stop.abort(), 300);
+    await runShell("trap '' TERM; sleep 30", { cwd: dir, signal: stop.signal });
+    expect(Date.now() - started).toBeLessThan(8000);
+  }, 15000);
 });
 
 // Keep the reads honest: nothing above touched the developer's real trusted.json.

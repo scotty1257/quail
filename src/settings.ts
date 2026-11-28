@@ -5,7 +5,7 @@ import { dirname, join, relative, resolve } from 'node:path';
 import { parse } from 'smol-toml';
 import { type Checks, type Config, DATA_DIR, type Hook, type HookEvent } from './config';
 import { resolvePath } from './tools/fs';
-import { canSandbox, sandboxProfile } from './tools/shell';
+import { canSandbox, sandboxProfile, stopProcessGroup } from './tools/shell';
 import { parseShellLine } from './tools/shellwords';
 
 /**
@@ -457,10 +457,9 @@ export function runShell(
       stderr = (stderr + d.toString()).slice(-400_000);
       o.onOutput?.(d.toString());
     });
+    // A hook or check that traps SIGTERM is SIGKILLed after the grace period, so a stop or timeout always ends it.
     const kill = () => {
-      try {
-        process.kill(-child.pid!, 'SIGTERM');
-      } catch {}
+      if (child.pid) stopProcessGroup(child.pid);
     };
     const ms = (o.timeoutSec ?? 60) * 1000;
     const timer = setTimeout(() => {
