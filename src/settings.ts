@@ -1,4 +1,4 @@
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -8,7 +8,7 @@ import type { Checks, Config, Hook, HookEvent } from './config';
 import { allProjectServerBinaries, realPath } from './lspfind';
 import { dataDir } from './paths';
 import { writePrivateFile } from './privatefs';
-import { canSandbox, sandboxProfile, sandboxRootProblem, stopProcessGroup } from './sandbox';
+import { canSandbox, sandboxRootProblem, spawnSandboxed } from './sandbox';
 import { realTarget, resolvePath } from './tools/fs';
 import { realRoot, within } from './tools/sensitive';
 import { parseShellLine } from './tools/shellwords';
@@ -656,6 +656,10 @@ export interface ShellResult {
   timedOut: boolean;
 }
 
+/**
+ * Run a hook or check command (sandboxed in auto mode) with `input` on stdin, collecting the last 400 kB of each
+ * stream. A timeout exits 124 and a spawn failure 127, as in coreutils `timeout` and the shell.
+ */
 export function runShell(
   command: string,
   o: {
@@ -669,20 +673,18 @@ export function runShell(
   },
 ): Promise<ShellResult> {
   return new Promise((resolve) => {
-    const shell = process.env.SHELL || '/bin/bash';
-    const [bin, args] =
-      o.sandbox && canSandbox
-        ? ['/usr/bin/sandbox-exec', ['-p', sandboxProfile(o.cwd), shell, '-c', command]]
-        : [shell, ['-c', command]];
-    const child = spawn(bin, args, {
+    // A hook or check that traps SIGTERM is SIGKILLed after the grace period, so a stop or timeout always ends it.
+    const run = spawnSandboxed(command, {
       cwd: o.cwd,
-      detached: true,
-      env: { ...process.env, CI: '1', NO_COLOR: '1', FORCE_COLOR: '0', PAGER: 'cat', ...o.env },
-      stdio: ['pipe', 'pipe', 'pipe'],
+      sandbox: o.sandbox,
+      env: { CI: '1', NO_COLOR: '1', FORCE_COLOR: '0', PAGER: 'cat', ...o.env },
+      signal: o.signal,
+      timeoutMs: (o.timeoutSec ?? 60) * 1000,
+      stdin: 'pipe',
     });
+    const { child } = run;
     let stdout = '';
     let stderr = '';
-    let timedOut = false;
     child.stdout.on('data', (d: Buffer) => {
       stdout = (stdout + d.toString()).slice(-400_000);
       o.onOutput?.(d.toString());
@@ -691,27 +693,12 @@ export function runShell(
       stderr = (stderr + d.toString()).slice(-400_000);
       o.onOutput?.(d.toString());
     });
-    // A hook or check that traps SIGTERM is SIGKILLed after the grace period, so a stop or timeout always ends it.
-    const kill = () => {
-      if (child.pid) stopProcessGroup(child.pid);
-    };
-    const ms = (o.timeoutSec ?? 60) * 1000;
-    const timer = setTimeout(() => {
-      timedOut = true;
-      kill();
-    }, ms);
-    o.signal?.addEventListener('abort', kill, { once: true });
-    child.on('error', (e) => {
-      clearTimeout(timer);
-      resolve({ code: 127, stdout, stderr: e.message, timedOut });
-    });
-    child.on('close', (code) => {
-      clearTimeout(timer);
-      o.signal?.removeEventListener('abort', kill);
-      resolve({ code: timedOut ? 124 : (code ?? 1), stdout, stderr, timedOut });
-    });
-    child.stdin.on('error', () => {});
-    child.stdin.end(o.input ?? '');
+    child.on('error', (e) => resolve({ code: 127, stdout, stderr: e.message, timedOut: run.timedOut }));
+    child.on('close', (code) =>
+      resolve({ code: run.timedOut ? 124 : (code ?? 1), stdout, stderr, timedOut: run.timedOut }),
+    );
+    child.stdin?.on('error', () => {});
+    child.stdin?.end(o.input ?? '');
   });
 }
 
