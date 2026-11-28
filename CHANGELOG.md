@@ -72,6 +72,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - A big model directing a small one: with `models.agent` set to a smaller model, the `task` tool tells the main model to give its subagents narrow jobs and check their reports, and each subagent's line names its model.
 
 ### Changed
+- A `!` command typed while quail is busy waits its turn and runs in the shell, instead of going to the model as a message.
 - `QUAIL_CONFIG_DIR` moves the whole config folder (config.toml, persona, commands, agents, profiles), not only saved keys.
 - Projects trusted with an earlier version need `/trust` once more; quail says so once. The trust notice and `/trust` say that hooks and checks are trusted as written, and that the scripts they call aren't checked again when they change. A project language server waiting for trust shows in the startup notice and the ▲ /trust marker instead of diagnostics stopping without a word.
 - Custom command templates expand `$1`…`$9` (the argument words, split on spaces) and `$$` or `\$` (a literal `$`). A `$5` meant as a price now comes out empty; write `$$5`.
@@ -91,6 +92,14 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - Cancelling now also stops an Ollama request that is still waiting for the model to load.
 
 ### Fixed
+- `/diff` no longer mistakes a changed line starting with `---` or `+++` for a file header, and shows file names with spaces, accents or quotes correctly.
+- Home folders shorten to `~` only for the real home folder, times read correctly at the minute and the hour (no more "60.0s"), and lines with CJK text or emoji no longer run past the edge of the terminal.
+- The prompt moves, deletes and backspaces over emoji, flags and accented letters as whole characters, and fn+delete deletes the character after the cursor. Tabs in pasted text line up on screen and are sent unchanged.
+- Slash-command arguments arrive as typed, spacing and line breaks included.
+- Messages typed while quail is busy also run after `/compact` and after a `!` command, and keep their images and a custom command's model and think setting.
+- The banner comes back after `/clear`, `/resume`, `/retry` and `/rewind`.
+- `/compact` says when the summary didn't finish and the conversation is unchanged, instead of "Nothing to compact yet".
+- `/context` before your first message no longer locks in the less detailed repo map for the session.
 - `@`-mentioning a pipe, a device such as `/dev/zero`, or a file you can't read no longer breaks or freezes the send; quail skips it and tells the model why.
 - Today's calendar events are listed in start order in 12-hour locales (9:00 AM before 10:00 AM), and reminders refuse dates and times that don't exist (Feb 30, 25:00) instead of moving them to another day.
 - A search result with a malformed link no longer fails web search or a grounded answer; that result is dropped.
