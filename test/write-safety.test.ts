@@ -13,6 +13,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { approvalFor } from '../src/agent/session';
 import { DEFAULTS } from '../src/config';
 import { codeNavTool } from '../src/tools/code';
 import { editFileTool, undoLast, writeFileTool } from '../src/tools/edit';
@@ -298,6 +299,41 @@ describe('text encodings', () => {
     writeFileSync(file, Buffer.concat([BOM, BOM, Buffer.from('a = 1\n')]));
     await run(editFileTool, { path: 'twice.txt', old_string: 'a = 1', new_string: 'a = 2' }, proj);
     expect(readFileSync(file).equals(Buffer.concat([BOM, BOM, Buffer.from('a = 2\n')]))).toBe(true);
+  });
+});
+
+describe('the approval decision', () => {
+  const decision = (
+    args: object,
+    cwd: string,
+    o: { rules?: Partial<Record<'allow' | 'deny' | 'ask', string[]>>; auto?: boolean } = {},
+  ) =>
+    approvalFor(writeFileTool, args as Record<string, unknown>, 'write', {
+      rules: { allow: [], deny: [], ask: [], ...o.rules },
+      cwd,
+      ctx: ctx(cwd) as never,
+      auto: o.auto ?? false,
+      allowed: new Set(),
+      autoApproveNetwork: false,
+    });
+
+  it('asks for a protected write even under an allow rule and in auto mode', () => {
+    const proj = dir('proj');
+    const hook = { path: '.git/hooks/pre-commit', content: '#!/bin/sh' };
+    const allowAll = { allow: ['write_file(**)', 'write_file'] };
+    expect(decision(hook, proj, { rules: allowAll, auto: true })).toMatchObject({ ask: true, reason: /git hook/ });
+    expect(decision({ path: 'src/a.ts', content: '' }, proj, { rules: allowAll })).toEqual({ ask: false });
+    expect(decision({ path: 'src/a.ts', content: '' }, proj, { auto: true })).toEqual({ ask: false });
+    expect(decision({ path: 'src/a.ts', content: '' }, proj)).toEqual({ ask: true });
+  });
+
+  it('lets a deny rule win over the protected-path question', () => {
+    const proj = dir('proj');
+    const r = decision({ path: '.git/hooks/pre-commit', content: '' }, proj, {
+      rules: { deny: ['write_file(.git/**)'] },
+    });
+    expect(r.ask).toBe(false);
+    expect(r.deny).toBeDefined();
   });
 });
 

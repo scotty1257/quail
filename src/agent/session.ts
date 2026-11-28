@@ -131,6 +131,30 @@ interface SentRequest {
   model: string;
   promptTokens: number;
 }
+/** Whether a tool call runs, asks the human first (and why), or is refused by a deny rule. */
+export type Approval = { ask: boolean; reason?: string; deny?: string };
+
+/**
+ * The approval decision for one tool call, pulled out of Session so a test can call it. The order matters: a deny rule
+ * wins over everything; then a tool's alwaysAsk (protected writes, secret reads) asks even under an allow rule and in
+ * auto mode; then ask and allow rules; then the tool's risk with auto mode and "always allow" answers.
+ */
+export function approvalFor(
+  t: ToolDef,
+  args: Record<string, unknown>,
+  risk: Risk,
+  s: { rules: Rules; cwd: string; ctx: ToolContext; auto: boolean; allowed: Set<string>; autoApproveNetwork?: boolean },
+): Approval {
+  const rule = decide(s.rules, t.name, args, s.cwd);
+  if (rule === 'deny') return { ask: false, deny: 'a deny rule in your permissions' };
+  const reason = t.alwaysAsk?.(args as never, s.ctx);
+  if (reason) return { ask: true, reason };
+  if (rule === 'ask') return { ask: true, reason: 'an "ask" rule in your permissions' };
+  if (risk === 'safe' || rule === 'allow') return { ask: false };
+  if (risk === 'network') return { ask: !s.autoApproveNetwork && !s.allowed.has(t.name) };
+  return { ask: !(s.auto || s.allowed.has(t.name)) };
+}
+
 /** Models whose template re-renders history when thinking is toggled: the router leaves them alone. */
 const toggleUnsafe = new Set<string>();
 
@@ -591,19 +615,15 @@ export class Session {
     record(r);
   }
 
-  private needsApproval(
-    t: ToolDef,
-    args: Record<string, unknown>,
-    risk: Risk,
-  ): { ask: boolean; reason?: string; deny?: string } {
-    const rule = decide(this.settings.rules, t.name, args, this.cwd);
-    if (rule === 'deny') return { ask: false, deny: 'a deny rule in your permissions' };
-    const reason = t.alwaysAsk?.(args as never, this.ctx(new AbortController().signal));
-    if (reason) return { ask: true, reason };
-    if (rule === 'ask') return { ask: true, reason: 'an "ask" rule in your permissions' };
-    if (risk === 'safe' || rule === 'allow') return { ask: false };
-    if (risk === 'network') return { ask: !this.config.autoApproveNetwork && !this.allowed.has(t.name) };
-    return { ask: !(this.auto || this.allowed.has(t.name)) };
+  private needsApproval(t: ToolDef, args: Record<string, unknown>, risk: Risk): Approval {
+    return approvalFor(t, args, risk, {
+      rules: this.settings.rules,
+      cwd: this.cwd,
+      ctx: this.ctx(new AbortController().signal),
+      auto: this.auto,
+      allowed: this.allowed,
+      autoApproveNetwork: this.config.autoApproveNetwork,
+    });
   }
 
   private ctx(signal: AbortSignal): ToolContext {
