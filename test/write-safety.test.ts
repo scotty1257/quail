@@ -375,6 +375,9 @@ describe('the approval decision', () => {
 });
 
 describe('atomic writes', () => {
+  // Root passes every permission check, so a read-only file or folder doesn't refuse it.
+  const asRoot = process.getuid?.() === 0;
+
   it('writes through an in-project symlink to its target and keeps the link', async () => {
     const proj = dir('proj');
     writeFileSync(join(proj, 'real.md'), 'one\n');
@@ -385,7 +388,7 @@ describe('atomic writes', () => {
     expect(readFileSync(join(proj, 'real.md'), 'utf8')).toBe('two\n');
   });
 
-  it("doesn't replace a read-only file, and says so in the tool result", async () => {
+  it.skipIf(asRoot)("doesn't replace a read-only file, and says so in the tool result", async () => {
     const proj = dir('proj');
     const file = join(proj, 'locked.txt');
     writeFileSync(file, 'one\n');
@@ -400,7 +403,7 @@ describe('atomic writes', () => {
     expect(readdirSync(proj)).toEqual(['locked.txt']);
   });
 
-  it('edits a writable file in a folder it cannot create files in, keeping its mode', async () => {
+  it.skipIf(asRoot)('edits a writable file in a folder it cannot create files in, keeping its mode', async () => {
     const proj = dir('proj');
     const sub = join(proj, 'sealed');
     mkdirSync(sub);
