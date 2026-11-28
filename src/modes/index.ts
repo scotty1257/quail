@@ -253,8 +253,12 @@ export function createSession(o: {
     signal: AbortSignal,
   ): AsyncGenerator<AgentEvent, string | undefined> {
     if (s.mode === 'code') {
-      if (checkpoints && (await checkpoints.snapshot(input.replace(/\s+/g, ' ').slice(0, 120), s.messages.length)))
-        yield { type: 'checkpoint' };
+      if (checkpoints) {
+        if (await checkpoints.snapshot(input.replace(/\s+/g, ' ').slice(0, 120), s.messages.length))
+          yield { type: 'checkpoint' };
+        const warning = checkpoints.takeWarning();
+        if (warning) yield { type: 'notice', text: warning };
+      }
       // The first turn waits (briefly) for the tree-sitter repo map so the system prompt is built once, from it.
       await Promise.race([
         prepareRepoIndex(s.cwd, () => projectFiles(s.cwd)),

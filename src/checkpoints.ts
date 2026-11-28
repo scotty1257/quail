@@ -43,9 +43,17 @@ const EXCLUDES = [
   '*.db-shm',
 ];
 
+/**
+ * The shadow repository still reads the user's global git config. Signing would make every snapshot commit fail
+ * when the key is locked or missing (--no-verify skips hooks, not signing), and a snapshot needs no signature.
+ */
+const UNSIGNED = ['-c', 'commit.gpgsign=false', '-c', 'tag.gpgsign=false'];
+
 export class Checkpoints {
   private gitDir: string;
   private ready: boolean | undefined;
+  private failed = false;
+  private warning?: string;
   list: Checkpoint[] = [];
 
   constructor(private cwd: string) {
@@ -54,7 +62,7 @@ export class Checkpoints {
   }
 
   private git(args: string[], timeout = 20000) {
-    return run('git', [`--git-dir=${this.gitDir}`, `--work-tree=${this.cwd}`, ...args], {
+    return run('git', [...UNSIGNED, `--git-dir=${this.gitDir}`, `--work-tree=${this.cwd}`, ...args], {
       cwd: this.cwd,
       timeout,
       maxBuffer: 50_000_000,
@@ -86,9 +94,26 @@ export class Checkpoints {
       mkdirSync(join(this.gitDir, 'info'), { recursive: true });
       writeFileSync(join(this.gitDir, 'info', 'exclude'), EXCLUDES.join('\n') + '\n');
       return (this.ready = true);
-    } catch {
+    } catch (e) {
+      this.fail(e);
       return (this.ready = false);
     }
+  }
+
+  /** Note the first failure for the user: without snapshots, /rewind and /retry have nothing to restore. */
+  private fail(e: unknown) {
+    if (this.failed) return;
+    this.failed = true;
+    const err = e as { stderr?: string; message?: string };
+    const why = (err.stderr || err.message || String(e)).trim().split('\n')[0];
+    this.warning = `Couldn't save a checkpoint, so /rewind and /retry can't restore files (git: ${why}). Fix the git error, or set checkpoints = false to stop trying.`;
+  }
+
+  /** The first snapshot failure's warning, once per session; undefined after that and while snapshots work. */
+  takeWarning(): string | undefined {
+    const w = this.warning;
+    this.warning = undefined;
+    return w;
   }
 
   /** Snapshot the work tree. Returns the checkpoint, or undefined if unavailable. */
@@ -102,7 +127,8 @@ export class Checkpoints {
       const cp = { sha: stdout.trim(), label, messageCount, time: Date.now() };
       this.list.push(cp);
       return cp;
-    } catch {
+    } catch (e) {
+      this.fail(e);
       return;
     }
   }

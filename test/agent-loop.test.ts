@@ -229,3 +229,36 @@ describe('watchdog outside the main loop', () => {
     expect(s.perf.watchdogTrips).toBe(1);
   });
 });
+
+describe('checkpoints', () => {
+  /** A global git config the shadow repository must not trip over. */
+  function gitConfig(text: string) {
+    const file = join(mkdtempSync(join(tmpdir(), 'quail-gitconfig-')), 'gitconfig');
+    writeFileSync(file, text);
+    vi.stubEnv('GIT_CONFIG_GLOBAL', file);
+    vi.stubEnv('GIT_CONFIG_NOSYSTEM', '1');
+  }
+
+  it('snapshots even when the user signs every commit', async () => {
+    gitConfig('[commit]\n\tgpgsign = true\n[tag]\n\tgpgsign = true\n[gpg]\n\tprogram = /nonexistent/gpg\n');
+    const { Checkpoints } = await import('../src/checkpoints');
+    const cwd = mkdtempSync(join(tmpdir(), 'quail-loop-proj-'));
+    writeFileSync(join(cwd, 'a.txt'), 'v1');
+    const cps = new Checkpoints(cwd);
+    const cp = await cps.snapshot('before', 0);
+    expect(cp?.sha).toMatch(/^[0-9a-f]{40}$/);
+    writeFileSync(join(cwd, 'a.txt'), 'v2');
+    await cps.restore(cp!);
+    expect(readFileSync(join(cwd, 'a.txt'), 'utf8')).toBe('v1');
+  });
+
+  it('says once when it cannot snapshot', async () => {
+    gitConfig('[[[ not a git config\n');
+    const s = await session('code', { checkpoints: true });
+    fake.script = [{ content: 'one' }, { content: 'two' }];
+    const first = await collect(s.run('one', { signal: sig(), approve: yes }));
+    const second = await collect(s.run('two', { signal: sig(), approve: yes }));
+    expect(notices(first)).toEqual([expect.stringMatching(/checkpoint[\s\S]*\/rewind/i)]);
+    expect(notices(second)).toEqual([]);
+  });
+});
