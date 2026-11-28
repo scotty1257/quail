@@ -88,7 +88,7 @@ async function writeAtomic(abs: string, data: Buffer): Promise<void> {
     fh = await open(tmp, 'wx', mode === undefined ? 0o666 : mode & 0o777);
   } catch (e) {
     if (mode === undefined || !DENIED.has((e as NodeJS.ErrnoException).code ?? '')) throw e;
-    await writeFile(abs, data); // truncates and rewrites the same inode, so its mode and owner stay
+    await writeInPlace(abs, data);
     return;
   }
   try {
@@ -106,9 +106,37 @@ async function writeAtomic(abs: string, data: Buffer): Promise<void> {
   }
 }
 
+/** The in-place write failed and so did putting the old bytes back: the file on disk may be cut short. */
+class DamagedFile extends Error {}
+
+/**
+ * Rewrite `abs` in place (the same inode, so its mode and owner stay). This can't be atomic, so when it fails partway
+ * it puts the old bytes back, keeping the promise that a failed write leaves the old file; if that fails too, it
+ * throws DamagedFile.
+ */
+async function writeInPlace(abs: string, data: Buffer): Promise<void> {
+  const old = await readFile(abs);
+  try {
+    await writeFile(abs, data);
+  } catch (e) {
+    try {
+      await writeFile(abs, old);
+    } catch {
+      throw new DamagedFile((e as Error).message);
+    }
+    throw e;
+  }
+}
+
 /** A failed write as a tool result the model can act on, rather than an exception that ends the turn. */
 function writeFailure(path: string, e: unknown) {
   const err = e as NodeJS.ErrnoException;
+  if (e instanceof DamagedFile)
+    return {
+      output: `${path} may be damaged: writing it failed partway (${err.message}) and putting the old content back failed too. Don't edit it again; tell the user to check it (git diff ${path}).`,
+      isError: true,
+      summary: 'file may be damaged',
+    };
   if (DENIED.has(err.code ?? ''))
     return {
       output: `${path} is read-only (or its folder is), so quail left it unchanged. Don't retry; tell the user, who can make it writable (chmod u+w ${path}) if it should change.`,
@@ -147,8 +175,18 @@ export async function undoLast(): Promise<UndoResult | undefined> {
           : `it changed after quail ${did} it (saved from your editor?), and undoing would throw those changes away. It was left as it is.${more}`,
     };
   }
-  if (last.before === null) await unlink(last.path).catch(() => {});
-  else await writeAtomic(last.path, last.before);
+  try {
+    if (last.before === null) await unlink(last.path).catch(() => {});
+    else await writeAtomic(last.path, last.before);
+  } catch (e) {
+    undoStack.push(last); // nothing changed (or the user should look first), so /undo can try again
+    const damaged = e instanceof DamagedFile ? ' The file may be damaged: check it before editing it again.' : '';
+    return {
+      ok: false,
+      path: last.path,
+      reason: `quail couldn't write it back (${(e as Error).message}).${damaged} /undo tries again once the file is writable.`,
+    };
+  }
   return { ok: true, path: last.path };
 }
 
