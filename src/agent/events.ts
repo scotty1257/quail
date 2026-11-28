@@ -1,0 +1,44 @@
+import type { Message } from 'ollama';
+import type { Stats } from '../llm/client';
+import type { PlanStep, Risk, ToolDef, ToolResult } from '../tools/registry';
+
+export interface ApprovalRequest {
+  tool: ToolDef;
+  label: string;
+  args: Record<string, unknown>;
+  risk: Risk;
+  preview?: string;
+  /** Set when the call is dangerous and needs a human even in auto mode. */
+  reason?: string;
+  /** A permission rule the user can save for this project ("always allow …"). */
+  rule?: string;
+  /** Set when a subagent is asking. */
+  agent?: string;
+}
+/** 'project' saves `rule` for this project; for exit_plan, 'always' means "approve and switch to auto mode". */
+/** `edit`: run it, but with these arguments changed (the user edited the command before approving). */
+export type ApprovalAnswer =
+  | 'yes'
+  | 'always'
+  | 'project'
+  | 'no'
+  | { feedback: string }
+  | { edit: Record<string, unknown> };
+
+export type AgentEvent =
+  | { type: 'thinking'; text: string }
+  | { type: 'text'; text: string }
+  | { type: 'assistant'; message: Message; stats: Stats }
+  | { type: 'tool_start'; id: string; name: string; label: string }
+  | { type: 'tool_end'; id: string; name: string; label: string; result: ToolResult; ms: number }
+  | { type: 'compacting' }
+  | { type: 'compacted'; before: number }
+  | { type: 'escalated'; from: string; to: string; reason: string }
+  | { type: 'checkpoint' }
+  | { type: 'tool_progress'; id: string; text: string }
+  | { type: 'plan'; steps: PlanStep[] }
+  | { type: 'mode'; planMode: boolean; auto: boolean }
+  /** `discard`: the step is being redone, so text streamed for it so far is not part of the answer. */
+  | { type: 'notice'; text: string; discard?: boolean }
+  /** A model request is about to start: its estimated size, and how much of it the server hasn't seen yet. */
+  | { type: 'request'; promptTokens: number; newTokens: number };

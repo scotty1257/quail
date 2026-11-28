@@ -52,7 +52,9 @@ import {
   parsePinned,
   renderPinned,
 } from './compaction';
+import type { AgentEvent, ApprovalAnswer, ApprovalRequest } from './events';
 import { RepeatedCalls } from './repeats';
+import { type AgentReport, parseReport, REPORT_SCHEMA, renderReport } from './report';
 import {
   buildRequest,
   canonicalArguments,
@@ -64,46 +66,8 @@ import {
 import { routeThinking, toggleBrokeCache } from './think';
 import { Watchdog } from './watchdog';
 
-export interface ApprovalRequest {
-  tool: ToolDef;
-  label: string;
-  args: Record<string, unknown>;
-  risk: Risk;
-  preview?: string;
-  /** Set when the call is dangerous and needs a human even in auto mode. */
-  reason?: string;
-  /** A permission rule the user can save for this project ("always allow …"). */
-  rule?: string;
-  /** Set when a subagent is asking. */
-  agent?: string;
-}
-/** 'project' saves `rule` for this project; for exit_plan, 'always' means "approve and switch to auto mode". */
-/** `edit`: run it, but with these arguments changed (the user edited the command before approving). */
-export type ApprovalAnswer =
-  | 'yes'
-  | 'always'
-  | 'project'
-  | 'no'
-  | { feedback: string }
-  | { edit: Record<string, unknown> };
-
-export type AgentEvent =
-  | { type: 'thinking'; text: string }
-  | { type: 'text'; text: string }
-  | { type: 'assistant'; message: Message; stats: Stats }
-  | { type: 'tool_start'; id: string; name: string; label: string }
-  | { type: 'tool_end'; id: string; name: string; label: string; result: ToolResult; ms: number }
-  | { type: 'compacting' }
-  | { type: 'compacted'; before: number }
-  | { type: 'escalated'; from: string; to: string; reason: string }
-  | { type: 'checkpoint' }
-  | { type: 'tool_progress'; id: string; text: string }
-  | { type: 'plan'; steps: PlanStep[] }
-  | { type: 'mode'; planMode: boolean; auto: boolean }
-  /** `discard`: the step is being redone, so text streamed for it so far is not part of the answer. */
-  | { type: 'notice'; text: string; discard?: boolean }
-  /** A model request is about to start: its estimated size, and how much of it the server hasn't seen yet. */
-  | { type: 'request'; promptTokens: number; newTokens: number };
+export type { AgentEvent, ApprovalAnswer, ApprovalRequest } from './events';
+export { type AgentReport, parseReport, renderReport } from './report';
 
 export interface SessionInit {
   config: Config;
@@ -1612,46 +1576,4 @@ const SUMMARY_RE = /^<conversation_summary>[\s\S]*?<\/conversation_summary>\n\n/
 /** A summary of earlier turns, carried at the start of the first kept user message. */
 function withSummary(summary: string, content: string): string {
   return `<conversation_summary>\n${summary}\n</conversation_summary>\n\n${content}`;
-}
-
-export interface AgentReport {
-  conclusion: string;
-  evidence: string[];
-  files: string[];
-}
-
-const REPORT_SCHEMA = {
-  type: 'object',
-  properties: {
-    conclusion: { type: 'string' },
-    evidence: { type: 'array', items: { type: 'string' } },
-    files: { type: 'array', items: { type: 'string' } },
-  },
-  required: ['conclusion', 'evidence', 'files'],
-};
-
-export function parseReport(raw: string): AgentReport | undefined {
-  const t = raw.trim();
-  const a = t.indexOf('{');
-  const b = t.lastIndexOf('}');
-  if (a < 0 || b <= a) return undefined;
-  try {
-    const j = JSON.parse(t.slice(a, b + 1)) as Record<string, unknown>;
-    const list = (v: unknown) =>
-      Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && !!x.trim()).slice(0, 20) : [];
-    const conclusion = typeof j.conclusion === 'string' ? j.conclusion.trim() : '';
-    return conclusion ? { conclusion, evidence: list(j.evidence), files: list(j.files) } : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-export function renderReport(r: AgentReport): string {
-  return [
-    `Conclusion: ${r.conclusion}`,
-    r.evidence.length ? `Evidence:\n${r.evidence.map((e) => `- ${e}`).join('\n')}` : '',
-    r.files.length ? `Files: ${r.files.join(', ')}` : '',
-  ]
-    .filter(Boolean)
-    .join('\n');
 }
