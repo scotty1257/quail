@@ -2,8 +2,9 @@ import { parseArgs } from 'node:util';
 import chalk from 'chalk';
 import { render } from 'ink';
 import pkg from '../package.json';
-import type { AgentEvent, Session } from './agent/session';
+import type { Session } from './agent/session';
 import { stripContext } from './attachments';
+import { fail } from './cli/fail';
 import {
   type Config,
   DEFAULTS,
@@ -15,6 +16,7 @@ import {
   routeModel,
 } from './config';
 import { loadEvalHistory, runEval, saveResults, suggestionReport, suggestModels, summarize } from './eval';
+import { type OutputFormat, runHeadless } from './headless';
 import { listModels, loadedModels, OllamaUnavailable, warmup } from './llm/client';
 import { listProviders, remoteModel } from './llm/providers';
 import { killAllLsp } from './lsp';
@@ -23,10 +25,9 @@ import { fitHint, modelFit } from './memfit';
 import { backfillEmbeddings } from './memory';
 import { createSession } from './modes';
 import { configPath } from './paths';
-import { tightenPermissions } from './privatefs';
 import { shellInit, suggestCommand } from './shellcmd';
-import { shutdown, signalExitCode } from './shutdown';
-import { autoModeWarning, chooseFrontEnd } from './startup';
+import { shutdown } from './shutdown';
+import { chooseFrontEnd } from './startup';
 import * as store from './store/db';
 import { briefingPrompt } from './today';
 import { killAllJobs } from './tools/shell';
@@ -84,11 +85,6 @@ ${chalk.bold('Options')}
   -h, --help                     show this help
   -v, --version                  show version
 `;
-
-function fail(msg: string): never {
-  process.stderr.write(`${chalk.hex(theme.err)('✗')} ${msg}\n`);
-  process.exit(1);
-}
 
 async function readStdin(): Promise<string> {
   if (process.stdin.isTTY) return '';
@@ -423,20 +419,7 @@ async function main() {
   }
 
   // Headless: -p, ask mode writing to a pipe, or no terminal to draw on.
-  if (headlessRun) {
-    if (!prompt) fail('Nothing to do: pass a prompt to -p');
-    // The interactive path does this in housekeeping(); after the first run it only checks quail's two folders.
-    tightenPermissions();
-    if (session.settings.untrusted)
-      process.stderr.write(chalk.hex(theme.warn)(`quail: ${session.settings.untrusted}\n`));
-    const autoWarning = autoModeWarning(session);
-    if (autoWarning) process.stderr.write(chalk.hex(theme.warn)(`quail: ${autoWarning}\n`));
-    try {
-      return await headless(session, prompt, format as OutputFormat);
-    } finally {
-      shutdown.run();
-    }
-  }
+  if (headlessRun) return runHeadless(session, prompt, format as OutputFormat);
 
   void backfillEmbeddings(config).catch(() => {});
   void import('./tools/output').then((m) => m.sweepScratch()).catch(() => {});
@@ -531,174 +514,6 @@ async function main() {
   process.stdout.write('\n');
   // Don't wait on whatever is still open (a model stream /exit cut off, a slow MCP server): everything is saved.
   process.exit();
-}
-
-type OutputFormat = 'text' | 'json' | 'stream-json';
-
-/** A JSON-friendly view of an agent event for --output-format stream-json. */
-function eventJson(ev: AgentEvent): Record<string, unknown> | undefined {
-  switch (ev.type) {
-    case 'text':
-    case 'thinking':
-      return { type: ev.type, text: ev.text };
-    case 'assistant':
-      return {
-        type: 'assistant',
-        content: ev.message.content,
-        tool_calls: ev.message.tool_calls?.map((c) => ({ name: c.function.name, arguments: c.function.arguments })),
-        usage: {
-          prompt_tokens: ev.stats.promptTokens,
-          cached_tokens: ev.stats.metrics.cachedTokens,
-          prefill_ms: Math.round(ev.stats.metrics.prefillMs),
-          output_tokens: ev.stats.evalTokens,
-          tokens_per_sec: ev.stats.tokensPerSec,
-          seconds: ev.stats.seconds,
-        },
-      };
-    case 'tool_start':
-      return { type: 'tool_start', id: ev.id, name: ev.name, label: ev.label };
-    case 'tool_end':
-      return {
-        type: 'tool_end',
-        id: ev.id,
-        name: ev.name,
-        label: ev.label,
-        is_error: !!ev.result.isError,
-        summary: ev.result.summary,
-        output: ev.result.output,
-        ms: ev.ms,
-      };
-    case 'tool_progress':
-      return { type: 'tool_progress', id: ev.id, text: ev.text };
-    case 'plan':
-      return { type: 'plan', steps: ev.steps };
-    case 'mode':
-      return { type: 'mode', plan_mode: ev.planMode, auto: ev.auto };
-    case 'escalated':
-      return { type: 'escalated', from: ev.from, to: ev.to, reason: ev.reason };
-    case 'compacted':
-      return { type: 'compacted', context_before: ev.before };
-    case 'notice':
-      return { type: 'notice', text: ev.text, ...(ev.discard ? { discard: true } : {}) };
-    default:
-      return undefined;
-  }
-}
-
-/**
- * Run one turn without the UI.
- * text: the answer goes to stdout, tool activity to stderr.
- * json: one object at the end (result, session, usage, tool calls).
- * stream-json: one JSON event per line as it happens, then a final {"type":"result"} line.
- */
-async function headless(session: Session, prompt: string, format: OutputFormat = 'text') {
-  const ac = new AbortController();
-  // The first ctrl+c stops the turn (the result still prints); a second one leaves at once.
-  process.on('SIGINT', () => {
-    if (!ac.signal.aborted) return ac.abort();
-    shutdown.run();
-    process.exit(signalExitCode('SIGINT'));
-  });
-  const err = (s: string) =>
-    format === 'text' && process.stderr.isTTY && process.stderr.write(chalk.hex(theme.faint)(s));
-  const emit = (o: Record<string, unknown>) => process.stdout.write(JSON.stringify(o) + '\n');
-  const started = Date.now();
-  let failed = false;
-  let lastText = '';
-  let final = '';
-  let promptTokens = 0;
-  let outputTokens = 0;
-  const tools: Record<string, unknown>[] = [];
-  const skipped: string[] = [];
-  let error: string | undefined;
-  if (format === 'stream-json')
-    emit({
-      type: 'start',
-      session_id: session.id,
-      model: session.model,
-      mode: session.mode,
-      cwd: session.cwd,
-      plan_mode: session.planMode,
-      auto: session.auto,
-    });
-  try {
-    for await (const ev of session.run(prompt, {
-      signal: ac.signal,
-      // Headless can't ask: auto mode approves (except dangerous calls); otherwise only safe tools run.
-      // A plan from --plan is printed, not approved.
-      approve: async (r) => (r.tool.name === 'exit_plan' ? 'no' : session.auto && !r.reason ? 'yes' : 'no'),
-    })) {
-      if (format === 'stream-json') {
-        const j = eventJson(ev);
-        if (j) emit(j);
-      }
-      if (ev.type === 'notice' && ev.discard) {
-        // The step is redone: end the partial text and drop it from the answer.
-        if (format === 'text' && lastText) process.stdout.write(`${lastText.endsWith('\n') ? '' : '\n'}\n`);
-        if (format === 'text' && !process.stderr.isTTY) process.stderr.write(`quail: ${ev.text}\n`);
-        lastText = '';
-      }
-      if (ev.type === 'text') {
-        if (format === 'text') process.stdout.write(ev.text);
-        lastText += ev.text;
-      } else if (ev.type === 'assistant') {
-        if (format === 'text' && lastText && !lastText.endsWith('\n')) process.stdout.write('\n');
-        if (ev.message.content.trim()) final = ev.message.content.trim();
-        promptTokens += ev.stats.promptTokens;
-        outputTokens += ev.stats.evalTokens;
-        lastText = '';
-      } else if (ev.type === 'tool_end' && !ev.result.hidden) {
-        tools.push({
-          name: ev.name,
-          label: ev.label,
-          is_error: !!ev.result.isError,
-          summary: ev.result.summary,
-          ms: ev.ms,
-        });
-        if (ev.name === 'exit_plan') {
-          final = String(ev.result.display ?? final);
-          continue;
-        }
-        err(`● ${ev.name} ${ev.label} → ${ev.result.summary ?? (ev.result.isError ? 'error' : 'done')}\n`);
-        if (ev.result.summary === 'declined') {
-          failed = true;
-          skipped.push(`${ev.name} ${ev.label}`);
-          if (format === 'text')
-            process.stderr.write(
-              `quail: skipped ${ev.name} ${ev.label} — headless runs only change files or run commands with --auto\n`,
-            );
-        }
-      } else if (ev.type === 'escalated') err(`▲ handing off to ${ev.to}: ${ev.reason}\n`);
-      else if (ev.type === 'notice') err(`▲ ${ev.text}\n`);
-    }
-  } catch (e) {
-    error = (e as Error).message;
-    if (format === 'text') fail(error);
-  }
-  // In plan mode the plan is the result.
-  const planCall = session.messages
-    .flatMap((m) => m.tool_calls ?? [])
-    .reverse()
-    .find((c) => c.function.name === 'exit_plan');
-  if (session.planMode && planCall) final = String((planCall.function.arguments as { plan?: string }).plan ?? final);
-  if (format === 'text' && session.planMode && planCall) process.stdout.write(`${final}\n`);
-  const result = {
-    type: 'result',
-    result: final,
-    is_error: !!error || failed,
-    error,
-    skipped: skipped.length ? skipped : undefined,
-    session_id: session.id,
-    model: session.model,
-    plan: session.plan.length ? session.plan : undefined,
-    tool_calls: format === 'json' ? tools : undefined,
-    usage: { prompt_tokens: promptTokens, output_tokens: outputTokens },
-    duration_ms: Date.now() - started,
-  };
-  if (format === 'json') process.stdout.write(JSON.stringify(result, null, 2) + '\n');
-  else if (format === 'stream-json') emit(result);
-  if (error) process.exitCode = 1;
-  else if (failed) process.exitCode = 2;
 }
 
 async function cmdCommand(config: Config, request: string, raw: boolean, cwd: string) {
