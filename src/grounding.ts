@@ -3,7 +3,7 @@ import type { AgentEvent } from './agent/session';
 import { type Config, keepAlive, requestCtx } from './config';
 import { complete } from './llm/client';
 import { truncate } from './tools/registry';
-import { fetchReadable, search, searchProvider } from './tools/web';
+import { fetchReadable, search, searchProvider, webHits } from './tools/web';
 
 export interface SearchPlan {
   search: boolean;
@@ -81,7 +81,8 @@ export async function* groundTurn(
 
   let hits;
   try {
-    hits = await search(c, plan.query, 5, signal);
+    // search() filters too; this keeps one unparseable URL from failing the turn whatever the provider returned.
+    hits = webHits(await search(c, plan.query, 5, signal));
   } catch (e) {
     if (signal.aborted) throw e;
     yield {

@@ -28,7 +28,12 @@ export interface Hit {
   snippet: string;
 }
 
+/** Search with the configured provider; only hits with a valid http(s) URL come back. */
 export async function search(c: Config, query: string, n: number, signal: AbortSignal): Promise<Hit[]> {
+  return webHits(await searchProviderHits(c, query, n, signal));
+}
+
+async function searchProviderHits(c: Config, query: string, n: number, signal: AbortSignal): Promise<Hit[]> {
   const provider = searchProvider(c);
   const timeout = AbortSignal.any([signal, AbortSignal.timeout(20000)]);
   if (provider === 'ollama') {
@@ -104,12 +109,33 @@ const decodeEntities = (s: string) =>
 
 const clean = (s: string) => decodeEntities(stripTags(s)).replace(/\s+/g, ' ').trim();
 
-/** DuckDuckGo redirect links (//duckduckgo.com/l/?uddg=…) point at the real URL. */
-function unwrapDdg(href: string): string {
+/**
+ * DuckDuckGo redirect links (//duckduckgo.com/l/?uddg=…) point at the real URL. The page is scraped, so a bad `%`
+ * sequence is possible: that link is dropped (returns undefined) rather than failing the whole search.
+ */
+function unwrapDdg(href: string): string | undefined {
   const url = decodeEntities(href);
   const m = url.match(/[?&]uddg=([^&]+)/);
-  if (m) return decodeURIComponent(m[1]);
-  return url.startsWith('//') ? `https:${url}` : url;
+  if (!m) return url.startsWith('//') ? `https:${url}` : url;
+  try {
+    return decodeURIComponent(m[1]);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Keep the hits whose URL parses as http or https. Results come from scraped pages and third-party APIs, and a
+ * caller that reads the hostname (grounding's label) or fetches the page would otherwise fail on one bad entry.
+ */
+export function webHits(hits: Hit[]): Hit[] {
+  return hits.filter((h) => {
+    try {
+      return ['http:', 'https:'].includes(new URL(h.url).protocol);
+    } catch {
+      return false;
+    }
+  });
 }
 
 /** Parse DuckDuckGo's lite results page (no API key needed). */
@@ -124,8 +150,9 @@ export function parseDuckDuckGoLite(html: string, n: number): Hit[] {
     const snippet = between.match(/class=['"]result-snippet['"][^>]*>([\s\S]*?)<\/td>/)?.[1] ?? '';
     const url = unwrapDdg(href);
     // Skip sponsored results, which go through DuckDuckGo's ad redirect.
-    if (/duckduckgo\.com\/y\.js|[?&]ad_provider=/.test(url)) continue;
-    hits.push({ title: clean(title), url, snippet: clean(snippet) });
+    if (!url || /duckduckgo\.com\/y\.js|[?&]ad_provider=/.test(url)) continue;
+    const [hit] = webHits([{ title: clean(title), url, snippet: clean(snippet) }]);
+    if (hit) hits.push(hit);
   }
   return hits;
 }
