@@ -1,11 +1,12 @@
 import { mkdtempSync } from 'node:fs';
+import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentEvent } from '../src/agent/session';
 import { type Config, DEFAULTS } from '../src/config';
 import type { Backend, BackendError, BackendEvent } from '../src/llm/backend';
-import { OllamaBackend } from '../src/llm/ollama';
+import { mapOllamaError, OllamaBackend } from '../src/llm/ollama';
 import { OpenAIBackend } from '../src/llm/openai';
 import type { RemoteModel } from '../src/llm/providers';
 import { FakeOllama } from './fake-ollama';
@@ -33,6 +34,9 @@ afterAll(() => {
 });
 beforeEach(() => {
   for (const f of [ollama, hosted, llama]) f.reset();
+});
+afterEach(() => {
+  vi.restoreAllMocks();
 });
 
 const remote = (base: string, kind: RemoteModel['kind'] = 'openai'): RemoteModel => ({
@@ -111,5 +115,73 @@ describe('AGENT-7: a stream that ends before the reply finished', () => {
     ];
     await expect(run(s, 'go')).rejects.toMatchObject({ kind: 'truncated' });
     expect(ollama.requests).toHaveLength(2);
+  });
+});
+
+/** What Node's fetch (undici) throws on a timeout: a generic message, with the reason only in `cause`. */
+const undiciError = (message: string, code: string) =>
+  Object.assign(new TypeError(message), { cause: Object.assign(new Error(code), { code }) });
+
+/** A port with nothing listening on it. */
+async function closedPort(): Promise<number> {
+  const srv = createServer();
+  await new Promise<void>((ok) => srv.listen(0, '127.0.0.1', ok));
+  const { port } = srv.address() as { port: number };
+  await new Promise((ok) => srv.close(ok));
+  return port;
+}
+
+describe('AGENT-8: a request that timed out', () => {
+  it('says it timed out on Ollama, instead of "can\'t reach Ollama"', () => {
+    const host = 'http://127.0.0.1:11434';
+    for (const e of [
+      undiciError('fetch failed', 'UND_ERR_HEADERS_TIMEOUT'),
+      undiciError('terminated', 'UND_ERR_BODY_TIMEOUT'),
+    ]) {
+      const err = mapOllamaError(e, host) as BackendError;
+      expect(err.kind).toBe('timeout');
+      expect(err.message).toMatch(/timed out: it took the request but sent nothing for 5 minutes/);
+      expect(err.message).not.toMatch(/Can't reach/);
+    }
+  });
+
+  it('names the address setting when the connection itself timed out', () => {
+    const err = mapOllamaError(undiciError('fetch failed', 'UND_ERR_CONNECT_TIMEOUT'), 'http://10.0.0.9:11434');
+    expect(err).toMatchObject({
+      kind: 'timeout',
+      message: expect.stringMatching(/^Timed out connecting to Ollama at http:\/\/10\.0\.0\.9:11434.*OLLAMA_HOST/),
+    });
+  });
+
+  it('still says "can\'t reach" for a refused connection', async () => {
+    const { error } = await drain(new OllamaBackend(`http://127.0.0.1:${await closedPort()}`));
+    expect(error).toMatchObject({ kind: 'unavailable', message: expect.stringMatching(/^Can't reach Ollama/) });
+  });
+
+  it('says it timed out on an OpenAI-compatible server, before or during the reply', async () => {
+    const b = new OpenAIBackend(remote('http://10.0.0.9:8080'));
+    vi.spyOn(globalThis, 'fetch').mockRejectedValueOnce(undiciError('fetch failed', 'UND_ERR_CONNECT_TIMEOUT'));
+    expect((await drain(b)).error).toMatchObject({
+      kind: 'timeout',
+      message: expect.stringMatching(/^Timed out connecting to fake .*baseUrl under \[providers\.fake\]/),
+    });
+
+    vi.spyOn(globalThis, 'fetch').mockRejectedValueOnce(undiciError('fetch failed', 'UND_ERR_HEADERS_TIMEOUT'));
+    expect((await drain(b)).error).toMatchObject({ kind: 'timeout', message: expect.stringMatching(/timed out/) });
+
+    // The body stalls after the first chunk: a timeout, not a reply that was cut off.
+    const body = new ReadableStream<Uint8Array>({
+      start(c) {
+        c.enqueue(new TextEncoder().encode('data: {"choices":[{"delta":{"content":"hi"}}]}\n\n'));
+        c.error(undiciError('terminated', 'UND_ERR_BODY_TIMEOUT'));
+      },
+    });
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(new Response(body, { status: 200 }));
+    expect((await drain(b)).error).toMatchObject({ kind: 'timeout' });
+  });
+
+  it('still says "can\'t reach" when an OpenAI-compatible server refuses the connection', async () => {
+    const { error } = await drain(new OpenAIBackend(remote(`http://127.0.0.1:${await closedPort()}`)));
+    expect(error).toMatchObject({ kind: 'unavailable', message: expect.stringMatching(/^Can't reach fake/) });
   });
 });

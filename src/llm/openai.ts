@@ -9,6 +9,8 @@ import {
   isAbort,
   NO_CAPS,
   reasoningShare,
+  timeoutError,
+  timeoutPhase,
   truncatedError,
 } from './backend';
 import type { RemoteModel } from './providers';
@@ -41,6 +43,9 @@ function headers(r: RemoteModel): Record<string, string> {
     ...r.headers,
   };
 }
+
+/** Where a provider's address is set, for messages about a server that never answered. */
+const addressSetting = (r: RemoteModel) => `baseUrl under [providers.${r.provider}] in config.toml`;
 
 function mime(b64: string): string {
   if (b64.startsWith('/9j/')) return 'image/jpeg';
@@ -261,6 +266,8 @@ export class OpenAIBackend implements Backend {
     } catch (e) {
       if (isAbort(e, req.signal)) throw abortError();
       if (e instanceof BackendError) throw e;
+      const timeout = timeoutPhase(e);
+      if (timeout) throw timeoutError(`${r.provider} at ${r.baseUrl}`, timeout, addressSetting(r));
       throw new BackendError(`Can't reach ${r.provider} at ${r.baseUrl}.`, 'unavailable');
     }
     if (!res.ok || !res.body) await fail(res, r);
@@ -356,6 +363,8 @@ export class OpenAIBackend implements Backend {
       if (e instanceof BackendError) throw e;
       if (e instanceof SyntaxError)
         throw new BackendError(`${r.provider} sent a reply quail couldn't read: ${e.message}`, 'server');
+      const timeout = timeoutPhase(e);
+      if (timeout) throw timeoutError(`${r.provider} at ${r.baseUrl}`, timeout, addressSetting(r));
       throw truncatedError(r.provider, (e as Error)?.message); // the connection dropped mid-reply ("terminated")
     } finally {
       req.signal?.removeEventListener('abort', onAbort);

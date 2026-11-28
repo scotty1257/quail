@@ -103,6 +103,7 @@ export type BackendErrorKind =
   | 'auth'
   | 'bad_request' // includes a prompt longer than the model's context window
   | 'truncated' // the stream ended before the reply finished: worth one retry
+  | 'timeout' // the server was reachable, or might be, but didn't answer in time
   | 'server';
 
 export class BackendError extends Error {
@@ -133,6 +134,40 @@ export function truncatedError(server: string, detail?: string): BackendError {
   return new BackendError(
     `${server}'s stream ended before the reply finished${detail ? ` (${detail})` : ''}. Try again.`,
     'truncated',
+  );
+}
+
+/** undici's error codes for the timeouts Node's fetch applies on its own; none of them can be set per request. */
+const CONNECT_TIMEOUTS = new Set(['UND_ERR_CONNECT_TIMEOUT', 'ETIMEDOUT']);
+const REPLY_TIMEOUTS = new Set(['UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT']);
+
+/**
+ * Whether `e` is a timeout, and where it struck. Node's fetch gives up after 10 s without a connection and after
+ * 300 s without response headers or between two body chunks, and reports it as "fetch failed" or "terminated" with
+ * the reason in `cause`: matched on the message alone, that reads like a server that is down.
+ */
+export function timeoutPhase(e: unknown): 'connect' | 'reply' | undefined {
+  const seen: unknown[] = [e];
+  for (let i = 0; i < seen.length && i < 8; i++) {
+    const c = seen[i] as { name?: string; code?: string; cause?: unknown; errors?: unknown[] } | undefined;
+    if (!c || typeof c !== 'object') continue;
+    if (c.code && CONNECT_TIMEOUTS.has(c.code)) return 'connect';
+    if ((c.code && REPLY_TIMEOUTS.has(c.code)) || c.name === 'TimeoutError') return 'reply';
+    seen.push(c.cause, ...(Array.isArray(c.errors) ? c.errors : [])); // AggregateError: one per address tried
+  }
+  return undefined;
+}
+
+/**
+ * A timeout, told apart from a refused connection: which side gave up, and `setting` (where the address is set) for
+ * a server that never answered the connection.
+ */
+export function timeoutError(server: string, phase: 'connect' | 'reply', setting: string): BackendError {
+  return new BackendError(
+    phase === 'connect'
+      ? `Timed out connecting to ${server}: nothing answered at that address. Check that the server is running and the address is right (${setting}).`
+      : `${server} timed out: it took the request but sent nothing for 5 minutes. A model that is loading, or reading a very long prompt, can take that long. Try again.`,
+    'timeout',
   );
 }
 

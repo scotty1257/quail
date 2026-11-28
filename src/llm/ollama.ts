@@ -11,6 +11,8 @@ import {
   NO_CAPS,
   RELOAD_MS,
   reasoningShare,
+  timeoutError,
+  timeoutPhase,
   truncatedError,
 } from './backend';
 import { calibration, recordColdPrefill } from './calibration';
@@ -48,6 +50,10 @@ export function mapOllamaError(e: unknown, host: string): Error {
   const msg = (e as Error)?.message ?? String(e);
   // ollama-js, when the response closed before its `done` chunk.
   if (/did not receive done/i.test(msg)) return truncatedError(`Ollama at ${host}`);
+  // Before the "can't reach" check: a timeout also says "fetch failed" or "terminated", and restarting a server
+  // that is busy loading a model would only make it slower.
+  const timeout = timeoutPhase(e);
+  if (timeout) return timeoutError(`Ollama at ${host}`, timeout, '`host` in config.toml, or OLLAMA_HOST');
   const code = (e as { cause?: { code?: string } })?.cause?.code;
   // Refused, or the server went away mid-response (it was stopped or crashed).
   if (
