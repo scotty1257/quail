@@ -2,9 +2,7 @@ import { Box, Static, Text, useApp, useWindowSize } from 'ink';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Session } from '../agent/session';
 import { type CustomCommand, loadCommands } from '../commands';
-import { credentialsPath, saveKey } from '../credentials';
 import { modelCapabilities } from '../llm/client';
-import { KEY_PAGES } from '../llm/providers';
 import { mcpClients } from '../mcp';
 import { saveMemory, suggestMemories } from '../memory';
 import { autoModeWarning } from '../startup';
@@ -25,6 +23,7 @@ import {
   UserMessage,
   useTicker,
 } from './components';
+import { ConnectBox } from './connect';
 import { drainNext, type Followup, FollowupQueue } from './followups';
 import { pulse } from './gradient';
 import { truncateEnd } from './graphemes';
@@ -77,7 +76,7 @@ export function App({
   const { items, push, notice, md, replay, reset } = useTranscript(showBanner, width);
   const [picker, setPicker] = useState<Picker | null>(null);
   // /connect <provider>: asking for an API key.
-  const [connect, setConnect] = useState<{ provider: string; checking?: boolean; error?: string } | null>(null);
+  const [connect, setConnect] = useState<{ provider: string } | null>(null);
   const [review, setReview] = useState<string[] | null>(null);
   const [, setInputValue] = useState('');
   const [suggesting, setSuggesting] = useState(false);
@@ -424,61 +423,17 @@ export function App({
     />
   );
 
-  const submitKey = async (provider: string, key: string) => {
-    if (!key.trim()) return setConnect(null);
-    setConnect({ provider, checking: true });
-    const { verifyKey } = await import('../setupprovider');
-    const v = await verifyKey(provider, key.trim());
-    if (!v.ok) return setConnect({ provider, error: `${v.detail} — try again, or esc to cancel` });
-    try {
-      saveKey(provider, key.trim());
-    } catch (e) {
-      return setConnect({ provider, error: `${(e as Error).message} — nothing saved; esc to cancel` });
-    }
-    setConnect(null);
-    notice(
-      `Connected ${provider}: ${v.detail}. Saved privately (${tildify(credentialsPath())}). Pick a model with /model.`,
-      'ok',
-    );
-  };
-  const connectBox = connect ? (
-    <Box
-      backgroundColor={theme.panel}
-      paddingX={1}
-      paddingY={1}
-      flexDirection="column"
-      marginBottom={1}
-      borderStyle="bold"
-      borderTop={false}
-      borderRight={false}
-      borderBottom={false}
-      borderLeftColor={theme.accent}
-    >
-      <Text bold color={theme.cream}>
-        Connect {connect.provider}
-      </Text>
-      {KEY_PAGES[connect.provider] ? (
-        <Text color={theme.faint}>Create a key at {KEY_PAGES[connect.provider]}, then paste it here.</Text>
-      ) : null}
-      {connect.error ? <Text color={theme.err}>{connect.error}</Text> : null}
-      {connect.checking ? (
-        <Text color={theme.muted}>Checking the key…</Text>
-      ) : (
-        <TextInput
-          key={connect.error ?? 'first'}
-          active
-          mask
-          prompt="key"
-          placeholder="paste your API key (enter to check and save · esc to cancel)"
-          onSubmit={(k) => void submitKey(connect.provider, k)}
-        />
-      )}
-    </Box>
-  ) : null;
-
   const bottom = (
     <>
-      {connectBox}
+      {connect ? (
+        <ConnectBox
+          provider={connect.provider}
+          onClose={(saved) => {
+            setConnect(null);
+            if (saved) notice(saved, 'ok');
+          }}
+        />
+      ) : null}
       {approval ? (
         <Approval
           req={approval.req}
