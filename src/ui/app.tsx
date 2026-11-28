@@ -17,14 +17,7 @@ import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } fro
 import { compactNotice } from '../agent/compaction';
 import type { ApprovalAnswer, ApprovalRequest, Session } from '../agent/session';
 import { loadAgents } from '../agents';
-import {
-  expandMentions,
-  extractImages,
-  isHarnessMessage,
-  shellContext,
-  stripContext,
-  toMarkdown,
-} from '../attachments';
+import { isHarnessMessage, shellContext, stripContext, toMarkdown } from '../attachments';
 import { type CustomCommand, expandCommand, loadCommands, parseSlash } from '../commands';
 import { ensureConfigFile } from '../config';
 import { saveModelChoice } from '../configedit';
@@ -76,6 +69,7 @@ import { TextInput } from './input';
 import { exitSteps, resumeSession } from './lifecycle';
 import { detab, LiveHighlight, renderMarkdown, splitStable } from './markdown';
 import { createPathCache } from './mentionpaths';
+import { mentionCandidates, prepareMessage } from './mentions';
 import { wheel, withoutMouse } from './mouse';
 import { StatusBar, useStatusLine } from './statusbar';
 import { theme, toolVerb, VERBS } from './theme';
@@ -157,9 +151,6 @@ export interface AppProps {
 }
 
 let nextId = 1;
-
-/** The path list for input with no `@` in it: one array, so it never resets the completer's ranking memo. */
-const NO_PATHS: string[] = [];
 
 export function App({
   session: initialSession,
@@ -1367,21 +1358,16 @@ export function App({
 
   async function submitMessage(v: string, typed?: string) {
     const s = sessionRef.current;
-    const mentions = expandMentions(v, s.cwd, s.settings.rules);
-    const att = extractImages(mentions.text, s.cwd);
-    if (att.images.length) {
+    const { text, display, images } = prepareMessage(v, typed, s.cwd, s.settings.rules);
+    if (images) {
       const caps = await modelCapabilities(s.config.host, s.model);
       if (!caps.includes('vision')) {
         notice(`${s.model} can't see images — switch with /model to one marked “vision” (e.g. qwen3.5:4b)`, 'warn');
         return;
       }
     }
-    const shown = mentions.files.length || att.images.length ? stripContext(att.text) : typed;
-    const chips = [...mentions.files.map((f) => `📄 ${f}`), ...att.names.map((n) => `📎 ${n}`)].join('  ');
-    const display = shown !== undefined ? (chips ? `${typed ?? shown}  ${chips}` : shown) : undefined;
-    const images = att.images.length ? att.images : undefined;
-    if (busy) enqueue({ text: att.text, display, typed: typed ?? v, images });
-    else void runTurn(att.text, { display, images });
+    if (busy) enqueue({ text, display, typed: typed ?? v, images });
+    else void runTurn(text, { display, images });
   }
 
   const submit = (value: string, typed?: string) => {
@@ -1545,7 +1531,7 @@ export function App({
   // renders between keystrokes (and spinner ticks) don't rescan or re-rank.
   const completer = useCallback(
     (value: string, cursor: number) =>
-      complete(value, cursor, commands, value.includes('@') ? mentionPaths(session.cwd) : NO_PATHS),
+      complete(value, cursor, commands, mentionCandidates(value, session.cwd, mentionPaths)),
     [commands, mentionPaths, session.cwd],
   );
   const ctxPct = Math.round(session.contextUsage * 100);
