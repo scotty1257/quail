@@ -87,6 +87,8 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - Cancelling now also stops an Ollama request that is still waiting for the model to load.
 
 ### Fixed
+- `/undo` won't overwrite edits made after the one it undoes. A failed `/undo` says why, and you can run it again.
+- Edits refuse binary and non-UTF-8 files, keep a file's byte order mark (even two), and write atomically, so a crash never leaves half a file. Editing a writable file in a folder quail can't create files in works, and a read-only file is reported to the model instead of ending the turn.
 - The repeated-call guard no longer stops the normal "run the tests, edit, run them again" loop. It stops a call repeated with nothing changed in between, or one run more than 6 times in a turn.
 - A turn goes to the heavy model only after failing steps in a row. Two unrelated failures far apart no longer hand it over.
 - In code mode, the first turn's system prompt includes the full repo map, and the prompt stays byte-identical across turns.
@@ -119,5 +121,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - quail ran React's development build; `dist/quail.js` is now a launcher that sets `NODE_ENV=production` before loading the app (`dist/app.js`), and code highlighting loads on first use.
 
 ### Security
+- Writes that go through a symlink out of the project, and writes into `.git/`, `.husky/`, `.quail/` or a `.envrc` (at any depth), always ask, even in auto mode and under an allow rule. A deny rule still wins.
+- Reading a secret file (`~/.ssh`, `~/.aws`, `credentials.json`, …) always asks, from `read_file`, `grep`, `code_nav` and `list_dir`. A `list_dir` wildcard like `.s*h/*` or `**/*` asks when it could reach a secret folder, and matches reached through a symlink that leads outside the folder are left out.
 - `quail serve` requires a token: it prints a random one at startup, or uses `--token`/`QUAIL_SERVE_TOKEN`; send it as `Authorization: Bearer <token>`. It refuses browsers (any `Origin` header), DNS rebinding (a `Host` other than 127.0.0.1, localhost or [::1]) and bodies not sent as `application/json`. Sessions work only in the directory `quail serve` was started in or below it, and `auto: true` needs `quail serve --auto`. Before, any local program or web page could start a session that ran commands with nobody approving them.
 - `fetch_url` asks before reading a local or private address (localhost, 127.x, 10.x, 192.168.x, the 169.254.169.254 cloud metadata service, `.local` names and the like), even in auto mode. A public page that redirects there, or a public-looking name that resolves there, is refused, so a prompt-injected page can no longer make quail read your local services.

@@ -179,8 +179,8 @@ config and the remaining modules), and the architecture report's steps (A, S, C)
 *Phase 1 — security (wave 1 running in parallel):*
 - [ ] SEC-1/2/3: one shell-line analyser for `classifyCommand` and the permission rules. Today a newline, `&`, `env`, `rg --pre`, `find -fprint` or `git diff --output` makes a command "safe" or slips past deny rules.
 - [x] SEC-4: `quail serve` needs a bearer token, checks Host and Origin, needs JSON, gets auto mode only with `--auto`, and keeps cwd inside the launch directory.
-- [ ] SEC-6: writes that go through a symlink out of the project, and writes to `.git/`, `.quail/`, `.envrc` or `.husky/`, always ask; reading secret files (`~/.ssh`, `~/.aws`, credentials.json, …) always asks.
-- [ ] SEC-9: `/undo` refuses to overwrite later edits; edits refuse binary and non-UTF-8 files, keep a BOM and write atomically.
+- [x] SEC-6: writes that go through a symlink out of the project, and writes to `.git/`, `.quail/`, `.envrc` or `.husky/`, always ask; reading secret files (`~/.ssh`, `~/.aws`, credentials.json, …) always asks.
+- [x] SEC-9: `/undo` refuses to overwrite later edits; edits refuse binary and non-UTF-8 files, keep a BOM and write atomically.
 - [ ] SEC-7/8/11 + UI-6: project slash commands' `` !`cmd` `` needs trust; trust is keyed by project and hash; LSP binaries from the repo need trust; bash `??` no longer runs the command at once; custom-command `$` handling and argument expansion.
 - [x] SEC-5: `fetch_url` asks for local and private addresses and refuses redirects or DNS answers that lead into them.
 - [ ] Wave 2: SEC-13 (SIGKILL after SIGTERM), SEC-10 (no PATH directories writable in the sandbox; refuse $HOME as the project), SEC-12 (path rules on the real path, `~`, all read tools), SEC-8 rest (hooks and checks sandboxed in auto mode), SEC-14 (deleting memories, notes or todos asks), SEC-15 (data files 0600, directories 0700).
@@ -192,6 +192,7 @@ config and the remaining modules), and the architecture report's steps (A, S, C)
 - [ ] Test isolation: no test touches the real ~/.config/quail or ~/.local/share/quail (paths are read at import time, before the tests set QUAIL_DATA_DIR).
 - [ ] UI wave A (terminal state and safety): UI-1 (an explicit shutdown, cleanup on signals), UI-2 (`/exit` aborts the running turn), UI-3 (the approval dialog ignores type-ahead and ctrl/meta keys), UI-4 (`/resume` keeps `--allow`/`--deny`, plan mode and think), UI-10 (no leaked worktrees), UI-11 (non-TTY paths).
 - [ ] UI wave B (input and transcript): UI-5 (slash arguments keep their whitespace), UI-7 (the queue drains after `/compact` and `!cmd` and keeps model, think and images), UI-8 (editing by grapheme; forward Delete), UI-9 (tabs in pastes), UI-13 (the banner after `/clear`), UI-14 (`/diff` with `---` lines and quoted paths), UI-15 (`tildify`, `duration`, width-aware truncation).
+- [ ] `/undo` of a file that became read-only, and SEC-6/SEC-1 sharing one secret-path list (`src/tools/sensitive.ts`).
 - [ ] Agent-loop leftovers: a manual `/compact` whose summary stalls says "Nothing to compact yet"; `/context` before the first turn freezes the prefix early (with the regex repo map).
 - [ ] UI-12: render only the rows the viewport needs; memoise completion; highlight only the tail of a live code block.
 - [ ] MISC findings from the store, config and remaining-modules audit.
