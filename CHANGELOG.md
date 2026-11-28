@@ -87,6 +87,10 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - Cancelling now also stops an Ollama request that is still waiting for the model to load.
 
 ### Fixed
+- A reply cut off mid-stream (the server crashed or the connection dropped) is retried instead of being kept as a finished answer or running a half-received tool call. A cut-off summary or subagent report no longer ends the turn.
+- A request that times out says it timed out, and whether connecting or waiting for the reply did, instead of "Can't reach Ollama". quail no longer restarts Ollama when it is only slow to load a model.
+- The watchdog no longer cancels a long tool call (such as writing a big file) on llama-server, vLLM or hosted models while its arguments are still streaming in.
+- When a model writes a tool call as text, the `<tool_call>`, `<|tool_call|>` or `[TOOL_CALLS]` wrapper and its JSON no longer appear in the answer, while streaming or afterwards. JSON in an ordinary answer (a package.json, say) still streams.
 - `/undo` won't overwrite edits made after the one it undoes. A failed `/undo` says why, and you can run it again.
 - Edits refuse binary and non-UTF-8 files, keep a file's byte order mark (even two), and write atomically, so a crash never leaves half a file. Editing a writable file in a folder quail can't create files in works, and a read-only file is reported to the model instead of ending the turn.
 - The repeated-call guard no longer stops the normal "run the tests, edit, run them again" loop. It stops a call repeated with nothing changed in between, or one run more than 6 times in a turn.
