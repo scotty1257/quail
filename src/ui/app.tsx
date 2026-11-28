@@ -1,6 +1,6 @@
 import { writeFileSync } from 'node:fs';
-import { basename, join } from 'node:path';
-import { Box, Static, Text, useApp, useInput, useStdout, useWindowSize } from 'ink';
+import { join } from 'node:path';
+import { Box, Static, Text, useApp, useInput, useWindowSize } from 'ink';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { compactNotice } from '../agent/compaction';
 import type { ApprovalAnswer, ApprovalRequest, Session } from '../agent/session';
@@ -19,7 +19,6 @@ import { saveMemory, suggestMemories } from '../memory';
 import { commandsDir, configPath, personaPath } from '../paths';
 import { contextReport, perfReport } from '../perf';
 import { runShell, trustedSummary, trustProject } from '../settings';
-import { shutdown } from '../shutdown';
 import { autoModeWarning } from '../startup';
 import * as store from '../store/db';
 import { undoLast } from '../tools/edit';
@@ -27,9 +26,10 @@ import { renderPlan } from '../tools/plan';
 import type { Risk } from '../tools/registry';
 import { killJob, listJobs } from '../tools/shell';
 import { searchProvider } from '../tools/web';
-import { ago, duration, tildify } from '../util/format';
-import { notify, speak, speakable, stopSpeaking } from '../voice';
+import { ago, tildify } from '../util/format';
+import { speak, speakable, stopSpeaking } from '../voice';
 import { Approval } from './approval';
+import { useTerminalChrome } from './chrome';
 import { copyToClipboard, pasteClipboardImage, pickCopy } from './clipboard';
 import { complete } from './complete';
 import {
@@ -57,10 +57,9 @@ import { exitSteps, resumeSession } from './lifecycle';
 import { detab, LiveHighlight, renderMarkdown, splitStable } from './markdown';
 import { createPathCache } from './mentionpaths';
 import { mentionCandidates, prepareMessage } from './mentions';
-import { withoutMouse } from './mouse';
 import { ScrollHint, useViewport } from './scroll';
 import { StatusBar, useStatusLine } from './statusbar';
-import { theme, toolVerb, VERBS } from './theme';
+import { theme, VERBS } from './theme';
 import { type Item, lastToolOutput, useTranscript } from './transcript';
 import { scrollMove, transcriptKey } from './viewport';
 
@@ -127,7 +126,7 @@ export function App({
   fullscreen = false,
   onSession,
 }: AppProps) {
-  const { exit, suspendTerminal } = useApp();
+  const { exit } = useApp();
   const { columns, rows } = useWindowSize();
   const width = Math.max(40, (columns || 80) - 4);
   const sessionRef = useRef(initialSession);
@@ -162,33 +161,17 @@ export function App({
   const mentionPaths = useMemo(() => createPathCache(), []);
   const [exitArmed, setExitArmed] = useState(false);
 
-  // When the terminal width changes, the terminal re-wraps the frame Ink last drew, so Ink's
-  // line-count erase misses rows and leaves duplicate copies of the input box behind. Once the
-  // resize settles, wipe the screen and remount <Static> so the whole transcript redraws cleanly.
-  const { stdout: rawStdout, write: writeAbove } = useStdout();
-  const stdout = rawStdout as NodeJS.WriteStream;
-  const [staticKey, setStaticKey] = useState(0);
-  useEffect(() => {
-    if (oneShot || !stdout.isTTY) return;
-    let lastCols = stdout.columns;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const onResize = () => {
-      clearTimeout(timer);
-      timer = setTimeout(() => {
-        if (stdout.columns === lastCols) return;
-        lastCols = stdout.columns;
-        // On the alternate screen Ink redraws the whole frame itself; only re-anchor the view.
-        if (fullscreen) return setScroll(0);
-        stdout.write('\x1b[2J\x1b[3J\x1b[H');
-        setStaticKey((k) => k + 1);
-      }, 80);
-    };
-    stdout.on('resize', onResize);
-    return () => {
-      clearTimeout(timer);
-      stdout.off('resize', onResize);
-    };
-  }, [stdout, oneShot, fullscreen]);
+  const [turnStart, setTurnStart] = useState(0);
+  const { stdout, staticKey, reprint, redraw, finished, suspend } = useTerminalChrome({
+    cwd: session.cwd,
+    ui: session.config.ui,
+    enabled: !oneShot,
+    fullscreen,
+    busy,
+    approval: approval?.req,
+    turnStart,
+    onResize: () => setScroll(0),
+  });
 
   // ctrl+o: show code blocks, thinking and tool output in full instead of folded.
   const [expanded, setExpanded] = useState(false);
@@ -197,7 +180,6 @@ export function App({
   const rerender = () => force((x) => x + 1);
   const [lastStats, setLastStats] = useState<{ tps: number } | null>(null);
   const [verb, setVerb] = useState(VERBS[0]);
-  const [turnStart, setTurnStart] = useState(0);
   const history = useRef<string[]>(oneShot ? [] : loadHistory());
   // Follow-ups typed while busy; ↑ in an empty input takes the newest back to edit.
   const queue = useRef(new FollowupQueue());
@@ -234,56 +216,6 @@ export function App({
 
   const frame = useTicker(120, busy || !modelReady); // each tick redraws the frame: ~8 fps is smooth enough
 
-  // Terminal title shows whether quail is working, so a backgrounded tab tells you when it's done.
-  const titled = !oneShot && !!stdout.isTTY && session.config.ui.notify;
-  // Save the terminal's own title before setting ours, and put it back on exit (xterm title stack; ignored
-  // where unsupported). This effect must come first: effects run in order.
-  useEffect(() => {
-    if (!titled) return;
-    stdout.write('\x1b[22;0t');
-    shutdown.setTerminalMode('title', true);
-    return () => {
-      stdout.write('\x1b[23;0t');
-      shutdown.setTerminalMode('title', false);
-    };
-  }, [titled, stdout]);
-  const waiting = !!approval;
-  useEffect(() => {
-    if (!titled) return;
-    // Name the project so several quail tabs can be told apart; strip control characters from the path.
-    const project = basename(session.cwd).replace(/[\x00-\x1f\x7f]/g, '');
-    const state = waiting ? ['⏸ ', ' — waiting for you'] : busy ? ['◐ ', ' — working'] : ['', ''];
-    stdout.write(`\x1b]0;${state[0]}quail · ${project}${state[1]}\x07`);
-  }, [busy, waiting, titled, stdout, session.cwd]);
-  // A turn that has been running a while stops to ask: you have probably switched away, so say so.
-  useEffect(() => {
-    if (!approval || !titled || !turnStart) return;
-    if ((Date.now() - turnStart) / 1000 < session.config.ui.notifyAfter) return;
-    const style = session.config.ui.notifyStyle;
-    if (style !== 'system') stdout.write('\x07');
-    if (style !== 'bell')
-      notify(
-        'quail needs your OK',
-        `${tildify(session.cwd)}`,
-        `${toolVerb[approval.req.tool.name] ?? approval.req.tool.name} ${approval.req.label}`.trim(),
-      );
-  }, [
-    approval,
-    session.config.ui.notifyStyle,
-    session.config.ui.notifyAfter,
-    titled,
-    stdout.write,
-    session.cwd,
-    turnStart,
-  ]);
-  /** After a long turn, ring the bell (terminals badge the tab or bounce the dock). */
-  const finished = (wallSeconds: number, answer: string) => {
-    if (!titled || wallSeconds < session.config.ui.notifyAfter) return;
-    const style = session.config.ui.notifyStyle;
-    if (style !== 'system') stdout.write('\x07');
-    if (style !== 'bell')
-      notify('quail', `Done in ${duration(wallSeconds)} · ${tildify(session.cwd)}`, speakable(answer, 200));
-  };
   // Refresh the status line now and then (background jobs finish on their own).
   useTicker(2000, !busy && !oneShot);
 
@@ -1276,32 +1208,11 @@ export function App({
     else void submitMessage(v, typed?.trim());
   };
 
-  /** ctrl+z: hand the terminal back to the shell and stop, like any terminal program; `fg` resumes. */
-  async function suspend() {
-    await suspendTerminal(() =>
-      withoutMouse(async () => {
-        stdout.write('\nquail is suspended — type fg to come back\n');
-        await new Promise<void>((resume) => {
-          process.once('SIGCONT', () => resume());
-          process.kill(process.pid, 'SIGTSTP');
-        });
-      }),
-    );
-    // Inline mode reprints the transcript; fullscreen was redrawn by Ink.
-    if (!fullscreen) {
-      stdout.write('\x1b[2J\x1b[H'); // clear the screen, not the scrollback
-      setStaticKey((k) => k + 1);
-    }
-  }
-
   function toggleExpanded() {
     setExpanded((x) => !x);
     setScroll(0);
     // Inline mode printed the transcript into scrollback: wipe the screen and reprint it folded / unfolded.
-    if (!fullscreen) {
-      stdout.write('\x1b[2J\x1b[3J\x1b[H');
-      setStaticKey((k) => k + 1);
-    }
+    if (!fullscreen) reprint(true);
   }
 
   /** /output: the last tool's whole output (the transcript shows only a summary). */
@@ -1322,15 +1233,7 @@ export function App({
       if (key.shift && key.tab) return cycleMode();
       if (key.ctrl && input === 'o') return toggleExpanded();
       if (key.ctrl && input === 'z' && process.platform !== 'win32') return void suspend();
-      if (key.ctrl && input === 'l') {
-        // Redraw: fullscreen repaints its frame; inline wipes the screen and reprints the transcript.
-        if (fullscreen) writeAbove('\x1b[2J\x1b[H');
-        else {
-          stdout.write('\x1b[2J\x1b[H'); // like a shell's ctrl+l: the screen, not the scrollback
-          setStaticKey((k) => k + 1);
-        }
-        return;
-      }
+      if (key.ctrl && input === 'l') return redraw();
       if (fullscreen && !picker && !approval) {
         const m = scrollMove(key, page());
         if (m) return move(m);

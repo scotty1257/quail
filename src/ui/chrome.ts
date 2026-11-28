@@ -1,0 +1,149 @@
+import { basename } from 'node:path';
+import { useApp, useStdout } from 'ink';
+import { useEffect, useState } from 'react';
+import type { ApprovalRequest } from '../agent/session';
+import type { Config } from '../config';
+import { shutdown } from '../shutdown';
+import { duration, tildify } from '../util/format';
+import { notify, speakable } from '../voice';
+import { withoutMouse } from './mouse';
+import { toolVerb } from './theme';
+
+/**
+ * The terminal title for a quail tab: the project's folder (control characters stripped, so a path can't inject
+ * escapes) and a marker while quail works or waits for an answer, so a backgrounded tab tells you when it's done.
+ */
+export function terminalTitle(cwd: string, state: { busy: boolean; waiting: boolean }): string {
+  const project = basename(cwd).replace(/[\x00-\x1f\x7f]/g, '');
+  const [mark, tail] = state.waiting ? ['⏸ ', ' — waiting for you'] : state.busy ? ['◐ ', ' — working'] : ['', ''];
+  return `${mark}quail · ${project}${tail}`;
+}
+
+/** Screen-clearing sequences: the visible screen (like a shell's ctrl+l), or the screen and the scrollback too. */
+const CLEAR_SCREEN = '\x1b[2J\x1b[H';
+const CLEAR_ALL = '\x1b[2J\x1b[3J\x1b[H';
+
+/**
+ * Everything quail does to the terminal around the transcript: the window title (saved on start and put back on
+ * exit, registered with the shutdown handler so a crash restores it too), the bell or system notification after a
+ * long turn or when it stops to ask, redrawing after a resize, ctrl+l and ctrl+o, and ctrl+z suspend.
+ *
+ * `staticKey` changes whenever inline mode must reprint the whole transcript (the key of Ink's <Static>). The mouse
+ * modes and the alternate screen are switched on by cli.tsx before the app mounts.
+ */
+export function useTerminalChrome({
+  cwd,
+  ui,
+  enabled,
+  fullscreen,
+  busy,
+  approval,
+  turnStart,
+  onResize,
+}: {
+  cwd: string;
+  ui: Config['ui'];
+  /** Off for one-shot ask mode, which prints its answer and leaves. */
+  enabled: boolean;
+  fullscreen: boolean;
+  busy: boolean;
+  approval?: ApprovalRequest;
+  turnStart: number;
+  /** Fullscreen only: the terminal was resized (Ink redraws the frame itself; the caller re-anchors the view). */
+  onResize: () => void;
+}) {
+  const { suspendTerminal } = useApp();
+  const { stdout: rawStdout, write: writeAbove } = useStdout();
+  const stdout = rawStdout as NodeJS.WriteStream;
+  const [staticKey, setStaticKey] = useState(0);
+
+  /** Inline mode: wipe the screen (and the scrollback, when what's printed there must change) and reprint. */
+  const reprint = (scrollback: boolean) => {
+    stdout.write(scrollback ? CLEAR_ALL : CLEAR_SCREEN);
+    setStaticKey((k) => k + 1);
+  };
+
+  // When the terminal width changes, the terminal re-wraps the frame Ink last drew, so Ink's
+  // line-count erase misses rows and leaves duplicate copies of the input box behind. Once the
+  // resize settles, wipe the screen and remount <Static> so the whole transcript redraws cleanly.
+  useEffect(() => {
+    if (!enabled || !stdout.isTTY) return;
+    let lastCols = stdout.columns;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const resized = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        if (stdout.columns === lastCols) return;
+        lastCols = stdout.columns;
+        // On the alternate screen Ink redraws the whole frame itself; only re-anchor the view.
+        if (fullscreen) return onResize();
+        reprint(true);
+      }, 80);
+    };
+    stdout.on('resize', resized);
+    return () => {
+      clearTimeout(timer);
+      stdout.off('resize', resized);
+    };
+  }, [stdout, enabled, fullscreen]);
+
+  const titled = enabled && !!stdout.isTTY && ui.notify;
+  // Save the terminal's own title before setting ours, and put it back on exit (xterm title stack; ignored
+  // where unsupported). This effect must come first: effects run in order.
+  useEffect(() => {
+    if (!titled) return;
+    stdout.write('\x1b[22;0t');
+    shutdown.setTerminalMode('title', true);
+    return () => {
+      stdout.write('\x1b[23;0t');
+      shutdown.setTerminalMode('title', false);
+    };
+  }, [titled, stdout]);
+  const waiting = !!approval;
+  useEffect(() => {
+    if (!titled) return;
+    stdout.write(`\x1b]0;${terminalTitle(cwd, { busy, waiting })}\x07`);
+  }, [busy, waiting, titled, stdout, cwd]);
+
+  /** Ring the bell and/or post a system notification, as `ui.notifyStyle` says. */
+  const alert = (title: string, subtitle: string, body: string) => {
+    if (ui.notifyStyle !== 'system') stdout.write('\x07');
+    if (ui.notifyStyle !== 'bell') notify(title, subtitle, body);
+  };
+  // A turn that has been running a while stops to ask: you have probably switched away, so say so.
+  useEffect(() => {
+    if (!approval || !titled || !turnStart) return;
+    if ((Date.now() - turnStart) / 1000 < ui.notifyAfter) return;
+    alert(
+      'quail needs your OK',
+      `${tildify(cwd)}`,
+      `${toolVerb[approval.tool.name] ?? approval.tool.name} ${approval.label}`.trim(),
+    );
+  }, [approval]);
+
+  /** After a long turn, ring the bell (terminals badge the tab or bounce the dock). */
+  const finished = (wallSeconds: number, answer: string) => {
+    if (!titled || wallSeconds < ui.notifyAfter) return;
+    alert('quail', `Done in ${duration(wallSeconds)} · ${tildify(cwd)}`, speakable(answer, 200));
+  };
+
+  /** ctrl+l: fullscreen repaints its frame; inline wipes the screen (not the scrollback) and reprints the transcript. */
+  const redraw = () => (fullscreen ? writeAbove(CLEAR_SCREEN) : reprint(false));
+
+  /** ctrl+z: hand the terminal back to the shell and stop, like any terminal program; `fg` resumes. */
+  const suspend = async () => {
+    await suspendTerminal(() =>
+      withoutMouse(async () => {
+        stdout.write('\nquail is suspended — type fg to come back\n');
+        await new Promise<void>((resume) => {
+          process.once('SIGCONT', () => resume());
+          process.kill(process.pid, 'SIGTSTP');
+        });
+      }),
+    );
+    // Inline mode reprints the transcript; fullscreen was redrawn by Ink.
+    if (!fullscreen) reprint(false);
+  };
+
+  return { stdout, staticKey, reprint, redraw, finished, suspend };
+}
