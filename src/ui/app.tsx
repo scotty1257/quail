@@ -1,6 +1,5 @@
 import { writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import chalk from 'chalk';
 import {
   Box,
   type DOMElement,
@@ -36,7 +35,7 @@ import { autoModeWarning } from '../startup';
 import * as store from '../store/db';
 import { undoLast } from '../tools/edit';
 import { renderPlan } from '../tools/plan';
-import type { Risk, ToolResult } from '../tools/registry';
+import type { Risk } from '../tools/registry';
 import { killJob, listJobs } from '../tools/shell';
 import { searchProvider } from '../tools/web';
 import { ago, duration, tildify } from '../util/format';
@@ -55,7 +54,6 @@ import {
   StatsLine,
   ThinkingLive,
   ThoughtLine,
-  type Tone,
   ToolLine,
   UserMessage,
   useTicker,
@@ -73,29 +71,8 @@ import { mentionCandidates, prepareMessage } from './mentions';
 import { wheel, withoutMouse } from './mouse';
 import { StatusBar, useStatusLine } from './statusbar';
 import { theme, toolVerb, VERBS } from './theme';
+import { type Item, lastToolOutput, useTranscript } from './transcript';
 import { itemsToRender, selectRows, transcriptKey, type ViewItem } from './viewport';
-
-type Item =
-  | { id: number; kind: 'banner' }
-  | { id: number; kind: 'user'; text: string }
-  | { id: number; kind: 'md'; rendered: string; first: boolean; source?: string; width?: number }
-  | { id: number; kind: 'thought'; seconds: number; text?: string }
-  | { id: number; kind: 'tool'; name: string; label: string; risk: Risk; result: ToolResult; ms: number }
-  | { id: number; kind: 'notice'; text: string; tone: Tone }
-  | {
-      id: number;
-      kind: 'stats';
-      model: string;
-      tokens: number;
-      tps: number;
-      seconds: number;
-      cached?: number;
-      prefill?: number;
-      wall?: number;
-    };
-
-type DistributiveOmit<T, K extends keyof T> = T extends unknown ? Omit<T, K> : never;
-type NewItem = DistributiveOmit<Item, 'id'>;
 
 type Picker = { title: string; items: SelectItem<string>[]; onSelect: (v: string) => void };
 
@@ -150,8 +127,6 @@ export interface AppProps {
   onSession?: (s: Session) => void;
 }
 
-let nextId = 1;
-
 export function App({
   session: initialSession,
   version,
@@ -168,7 +143,7 @@ export function App({
   const sessionRef = useRef(initialSession);
   const session = sessionRef.current;
 
-  const [items, setItems] = useState<Item[]>(() => (showBanner ? [{ id: nextId++, kind: 'banner' }] : []));
+  const { items, push, notice, md, replay, reset } = useTranscript(showBanner, width);
   const [busy, setBusy] = useState(false);
   const [liveText, setLiveText] = useState('');
   const [liveThinking, setLiveThinking] = useState('');
@@ -359,56 +334,6 @@ export function App({
 
   // Custom status line: a shell command from the config, given the session as JSON.
   const [statusText, refreshStatus] = useStatusLine(sessionRef);
-
-  const push = useCallback((...xs: NewItem[]) => {
-    setItems((prev) => [...prev, ...xs.map((x) => ({ ...x, id: nextId++ }) as Item)]);
-  }, []);
-  const notice = useCallback((text: string, tone: Tone = 'info') => push({ kind: 'notice', text, tone }), [push]);
-  const md = useCallback(
-    (text: string) => push({ kind: 'md', first: true, rendered: renderMarkdown(text, width), source: text, width }),
-    [push, width],
-  );
-
-  // Replay a resumed conversation into the transcript.
-  const replay = useCallback(
-    (s: Session) => {
-      const out: NewItem[] = [];
-      const byName = new Map(s.tools.map((t) => [t.name, t]));
-      for (const m of s.messages) {
-        if (m.role === 'user' && isHarnessMessage(m.content))
-          out.push({ kind: 'notice', text: truncateEnd(m.content.split('\n')[0], 160), tone: 'info' });
-        else if (m.role === 'user') out.push({ kind: 'user', text: stripContext(m.content) });
-        else if (m.role === 'assistant') {
-          if (m.content.trim())
-            out.push({ kind: 'md', rendered: renderMarkdown(m.content, width), first: true, source: m.content, width });
-          for (const raw of m.tool_calls ?? []) {
-            // call_tool(name, arguments) stands for the tool it runs.
-            const a = raw.function.arguments as { name?: unknown; arguments?: unknown };
-            const call =
-              raw.function.name === 'call_tool' && typeof a?.name === 'string'
-                ? { function: { name: a.name, arguments: (a.arguments ?? {}) as Record<string, unknown> } }
-                : raw;
-            const tool = byName.get(call.function.name);
-            let label = '';
-            try {
-              label = tool?.label?.(call.function.arguments as never) ?? '';
-            } catch {}
-            const risk = (typeof tool?.risk === 'string' ? tool.risk : 'exec') as Risk;
-            out.push({
-              kind: 'tool',
-              name: call.function.name,
-              label,
-              risk,
-              result: { output: '', summary: 'earlier' },
-              ms: 0,
-            });
-          }
-        }
-      }
-      push(...out);
-    },
-    [push, width],
-  );
 
   useEffect(() => {
     if (session.messages.length) {
@@ -741,7 +666,7 @@ export function App({
       case '/clear':
         s.clear();
         console.clear();
-        setItems([{ id: nextId++, kind: 'banner' }]);
+        reset();
         break;
       case '/say': {
         if (arg === 'stop') {
@@ -1107,7 +1032,7 @@ export function App({
         s.lastPromptTokens = 0;
         s.save();
         console.clear();
-        setItems([{ id: nextId++, kind: 'banner' }]);
+        reset();
         setTimeout(() => {
           replay(s);
           notice(
@@ -1139,7 +1064,7 @@ export function App({
               s.lastPromptTokens = 0;
               s.save();
               console.clear();
-              setItems([{ id: nextId++, kind: 'banner' }]);
+              reset();
               setTimeout(() => {
                 replay(s);
                 notice(
@@ -1175,7 +1100,7 @@ export function App({
           sessionRef.current = next;
           onSession?.(next);
           console.clear();
-          setItems([{ id: nextId++, kind: 'banner' }]);
+          reset();
           setTimeout(() => {
             replay(next);
             notice(`Resumed “${next.title ?? 'session'}”`, 'ok');
@@ -1422,27 +1347,9 @@ export function App({
 
   /** /output: the last tool's whole output (the transcript shows only a summary). */
   function showLastOutput() {
-    const last = [...items].reverse().find((it): it is Extract<Item, { kind: 'tool' }> => it.kind === 'tool');
-    if (!last) return notice('No tool output yet', 'info');
-    const out = last.result.output.replace(/\s+$/, '');
-    if (!out)
-      return notice(
-        last.result.summary === 'earlier'
-          ? 'Output from before this session was resumed is not kept'
-          : 'That tool printed nothing',
-        'info',
-      );
-    const lines = out.split('\n');
-    const max = 400;
-    const body = lines.slice(0, max).map((l) => chalk.hex(theme.muted)(detab(l)));
-    if (lines.length > max) body.push(chalk.hex(theme.faint)(`… ${lines.length - max} more lines`));
-    const head =
-      chalk
-        .hex(theme.accent)
-        .bold(
-          `▍ ${toolVerb[last.name] ?? last.name}${last.label ? ` ${truncateEnd(last.label.split('\n')[0], 80)}` : ''}`,
-        ) + chalk.hex(theme.faint)(` · ${lines.length} line${lines.length === 1 ? '' : 's'}`);
-    push({ kind: 'md', first: true, rendered: [head, ...body].join('\n') });
+    const out = lastToolOutput(items);
+    if ('notice' in out) return notice(out.notice, 'info');
+    push({ kind: 'md', first: true, rendered: out.rendered });
   }
 
   // ── global keys ───────────────────────────────────────────────────────────
