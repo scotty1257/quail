@@ -1,7 +1,6 @@
 import { spawn } from 'node:child_process';
-import { realpathSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { join, relative, resolve } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
 import { z } from 'zod';
 import { defineTool, truncate } from './registry';
 import {
@@ -347,55 +346,95 @@ function invocations(commands: Command[]): string[][][] {
   return [...groups.values()];
 }
 
-const real = (p: string) => {
-  try {
-    return realpathSync(p);
-  } catch {
-    return p;
-  }
-};
+/** Where a path really is (see realTarget), or the path itself when that can't be worked out. */
+const realish = (p: string) => realTarget(resolve(p)) ?? resolve(p);
+
+/** Folders under home that sandboxed commands may write: package-manager caches and toolchain stores. */
+const CACHE_DIRS = [
+  ...['.npm', '.cache', '.pnpm-store', 'Library/Caches', 'Library/pnpm', '.bun', '.cargo/registry', '.cargo/git'],
+  ...['go/pkg', '.gradle', '.m2', '.yarn', '.local/share/pnpm', '.local/share/uv', '.rustup', '.node-gyp', '.deno'],
+  ...['.pyenv', '.config/yarn'],
+];
+
+/** Whether `p` is inside (or is) `root`, ignoring case as the macOS disk does. */
+const inside = (root: string, p: string) => within(root.toLowerCase(), p.toLowerCase());
 
 /**
- * macOS Seatbelt profile: everything is allowed except file writes outside the project,
- * temp directories and common package-manager caches. Network stays on (installs need it).
+ * The PATH folders a sandboxed command must not write, by real path: every absolute PATH entry inside an area the
+ * sandbox lets it write, since a program planted there would later run outside the sandbox whenever its name is
+ * typed. A missing entry counts too (the command could create it). The project's `node_modules/.bin` folders stay
+ * writable: installs fill them, and they only run project scripts the model can already edit. Relative entries are
+ * skipped: they name a different folder in every directory, so no rule can cover them.
+ */
+export function protectedPathDirs(writable: string[], project: string): string[] {
+  const entries = (process.env.PATH ?? '').split(':').filter((entry) => entry.startsWith('/'));
+  const dirs = new Set<string>();
+  for (const dir of entries.map(realish)) {
+    if (!writable.some((area) => inside(area, dir))) continue;
+    if (inside(project, dir) && /\/node_modules\/\.bin$/.test(dir)) continue;
+    dirs.add(dir);
+  }
+  return [...dirs];
+}
+
+/**
+ * The folders above each protected PATH folder that the sandbox lets a command write. They are denied as literals:
+ * files can still be made inside them, but they can't be renamed or replaced, which would swap in a new PATH folder.
+ */
+function writableAncestors(dirs: string[], writable: string[]): string[] {
+  const found = new Set<string>();
+  for (const dir of dirs)
+    for (let up = dirname(dir); ; up = dirname(up)) {
+      if (writable.some((area) => inside(area, up))) found.add(up);
+      if (up === dirname(up)) break;
+    }
+  return [...found];
+}
+
+/**
+ * macOS Seatbelt profile: everything is allowed except file writes outside the project, temp directories and common
+ * package-manager caches, and writes to PATH folders inside those (protectedPathDirs). Network stays on (installs
+ * need it). Seatbelt applies the last rule that matches, so the PATH denials come after the allow list.
  */
 export function sandboxProfile(cwd: string): string {
-  const home = homedir();
+  const project = realish(cwd);
   const writable = [
-    real(cwd),
-    real(tmpdir()),
+    project,
+    realish(tmpdir()),
     '/private/tmp',
     '/private/var/folders',
-    ...[
-      '.npm',
-      '.cache',
-      '.pnpm-store',
-      'Library/Caches',
-      'Library/pnpm',
-      '.bun',
-      '.cargo/registry',
-      '.cargo/git',
-      'go/pkg',
-      '.gradle',
-      '.m2',
-      '.yarn',
-      '.local/share/pnpm',
-      '.local/share/uv',
-      '.rustup',
-      '.node-gyp',
-      '.deno',
-      '.pyenv',
-      '.config/yarn',
-    ].map((d) => join(home, d)),
+    ...CACHE_DIRS.map((d) => realish(join(homedir(), d))),
   ];
   const q = (p: string) => JSON.stringify(p);
+  const pathDirs = protectedPathDirs(writable, project);
+  const denied = [
+    ...pathDirs.map((p) => `(subpath ${q(p)})`),
+    ...writableAncestors(pathDirs, writable).map((p) => `(literal ${q(p)})`),
+  ];
+  const denyPath = denied.length ? `\n(deny file-write*\n  ${denied.join('\n  ')})` : '';
   return `(version 1)
 (allow default)
 (deny file-write*)
 (allow file-write*
   ${writable.map((p) => `(subpath ${q(p)})`).join('\n  ')}
   (literal "/dev/null") (literal "/dev/zero") (literal "/dev/dtracehelper")
-  (regex #"^/dev/tty") (regex #"^/dev/fd/"))`;
+  (regex #"^/dev/tty") (regex #"^/dev/fd/"))${denyPath}`;
+}
+
+/**
+ * Why a folder can't be the project for sandboxed auto mode: the sandbox lets commands write anywhere in the project,
+ * so with home (or a folder holding it, `/`, or a top-level folder such as /Users) that is nearly everything. It
+ * refuses the folders checkpoints refuse to snapshot, compared by real path too. Undefined for a project folder.
+ */
+export function sandboxRootProblem(cwd: string): string | undefined {
+  const home = realish(homedir());
+  const forms = [resolve(cwd), realish(cwd)];
+  const tooBroad = (p: string) => p === '/' || p.split('/').length <= 2 || inside(p, home);
+  if (!forms.some(tooBroad)) return;
+  const where = forms.some((p) => p.toLowerCase() === home.toLowerCase())
+    ? 'your home folder'
+    : `${resolve(cwd)}, a folder above your projects`;
+  return `Auto mode won't run commands unasked in ${where}: the sandbox lets commands write anywhere in the project folder, so here they could change almost anything. Run quail in a project folder (cd into it first), or approve each command yourself.`;
 }
 
 export const canSandbox = process.platform === 'darwin';
@@ -632,6 +671,9 @@ export const runCommandTool = defineTool({
   label: (a) => (a.background ? `${a.command} &` : a.command),
   async run({ command, timeout_sec = 120, background }, ctx) {
     const sandboxed = !!ctx.sandbox && canSandbox;
+    // Fails closed: approvalFor already asks in such a folder, so this only catches a caller that skipped it.
+    const rootProblem = sandboxed ? sandboxRootProblem(ctx.cwd) : undefined;
+    if (rootProblem) return { output: rootProblem, isError: true, summary: 'not run: not a project folder' };
     if (background) {
       const job = startJob(command, ctx.cwd, sandboxed);
       // Give it a moment so the model sees startup errors or the "listening on" line.

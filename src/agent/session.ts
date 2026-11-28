@@ -40,7 +40,7 @@ import {
   toOllamaTool,
   truncate,
 } from '../tools/registry';
-import { runCommandTool, takeJobNotices } from '../tools/shell';
+import { canSandbox, runCommandTool, sandboxRootProblem, takeJobNotices } from '../tools/shell';
 import {
   compactionPrompt,
   mergePinned,
@@ -152,7 +152,11 @@ export function approvalFor(
   if (rule === 'ask') return { ask: true, reason: 'an "ask" rule in your permissions' };
   if (risk === 'safe' || rule === 'allow') return { ask: false };
   if (risk === 'network') return { ask: !s.autoApproveNetwork && !s.allowed.has(t.name) };
-  return { ask: !(s.auto || s.allowed.has(t.name)) };
+  const autoRun = s.auto || s.allowed.has(t.name);
+  // An unasked command runs in the sandbox, which can't protect anything when the project is the home folder.
+  const rootProblem = autoRun && risk === 'exec' && s.ctx.config.sandbox && canSandbox && sandboxRootProblem(s.cwd);
+  if (rootProblem) return { ask: true, reason: rootProblem };
+  return { ask: !autoRun };
 }
 
 /** Models whose template re-renders history when thinking is toggled: the router leaves them alone. */
