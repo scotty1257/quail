@@ -4,7 +4,7 @@ import { apiIndex, formatEntry } from '../apidocs';
 import { formatDiagnostics, type Location, type LspClient, lspFor, type Position, uriToRel } from '../lsp';
 import { projectFiles } from '../project';
 import { prepareRepoIndex, tagFile } from '../repomap';
-import { rel, resolvePath } from './fs';
+import { rel, resolvePath, secretPathReason } from './fs';
 import { defineTool, type ToolContext, truncate } from './registry';
 
 async function readLines(abs: string): Promise<string[] | undefined> {
@@ -126,6 +126,8 @@ export const codeNavTool = defineTool({
   }),
   risk: 'safe',
   label: (a) => `${a.action} ${a.symbol ?? ''}${a.path ? ` in ${rel(a.path)}` : ''}`.trim(),
+  // outline and the symbol lookups read the file itself, so a secret one asks as read_file does.
+  alwaysAsk: (a, ctx) => (a.path ? secretPathReason(resolvePath(ctx.cwd, a.path), ctx.cwd) : undefined),
   async run(a, ctx) {
     const overrides = ctx.config.lsp ?? {};
 

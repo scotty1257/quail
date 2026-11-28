@@ -14,6 +14,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULTS } from '../src/config';
+import { codeNavTool } from '../src/tools/code';
 import { editFileTool, undoLast, writeFileTool } from '../src/tools/edit';
 import { grepTool, listDirTool, readFileTool, secretPathReason } from '../src/tools/fs';
 
@@ -161,6 +162,15 @@ describe('secret files always ask to read', () => {
     expect(ask(readFileTool, { path: 'keys/id_rsa' }, proj)).toMatch(/SSH keys/);
     expect(ask(grepTool, { pattern: 'BEGIN', path: '~', glob: '**' }, proj)).toMatch(/SSH keys/);
     expect(ask(grepTool, { pattern: 'x' }, proj)).toBeUndefined();
+  });
+
+  it('asks before code_nav reads a secret file', () => {
+    const proj = dir('proj');
+    mkdirSync(join(home, '.ssh'));
+    expect(ask(codeNavTool, { action: 'outline', path: '~/.ssh/id_rsa' }, proj)).toMatch(/SSH keys/);
+    expect(ask(codeNavTool, { action: 'diagnostics', path: join(home, '.aws', 'credentials') }, proj)).toMatch(/AWS/);
+    expect(ask(codeNavTool, { action: 'outline', path: 'src/a.ts' }, proj)).toBeUndefined();
+    expect(ask(codeNavTool, { action: 'definition', symbol: 'foo' }, proj)).toBeUndefined();
   });
 
   it('asks to write a secret file even when the project is the home folder', () => {
