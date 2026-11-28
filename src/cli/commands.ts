@@ -81,9 +81,18 @@ export function mistypedCommand(argv: readonly string[]): string | undefined {
   if (!/^[a-z][a-z-]*$/.test(word) || SUBCOMMANDS.includes(word)) return;
   let best: { name: string; distance: number } | undefined;
   for (const name of SUBCOMMANDS) {
-    const distance = editDistance(word, name);
-    const limit = Math.min(word.length, name.length) <= 4 ? 1 : 2;
-    if (distance <= limit && (!best || distance < best.distance)) best = { name, distance };
+    // Short words are often real one-word messages ("what", "node"), so for them only a swap of two neighbouring
+    // letters ("cdoe") counts; longer ones allow up to two edits.
+    const short = Math.min(word.length, name.length) <= 4;
+    const distance = short ? (isSwap(word, name) ? 1 : Number.POSITIVE_INFINITY) : editDistance(word, name);
+    if (distance <= 2 && (!best || distance < best.distance)) best = { name, distance };
   }
   return best?.name;
+}
+
+/** Whether `a` is `b` with exactly two neighbouring letters swapped. */
+function isSwap(a: string, b: string): boolean {
+  if (a.length !== b.length || a === b) return false;
+  const diff = [...a].flatMap((c, i) => (c === b[i] ? [] : [i]));
+  return diff.length === 2 && diff[1] === diff[0] + 1 && a[diff[0]] === b[diff[1]] && a[diff[1]] === b[diff[0]];
 }

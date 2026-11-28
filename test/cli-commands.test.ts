@@ -53,3 +53,13 @@ describe('mistypedCommand', () => {
     expect(mistypedCommand(['./modles'])).toBeUndefined();
   });
 });
+
+describe('mistypedCommand on short words', () => {
+  it('only takes a swap of two neighbouring letters as a typo, so one-word chats like "what" still run', async () => {
+    const { mistypedCommand } = await import('../src/cli/commands');
+    for (const word of ['what', 'cat', 'node', 'mode', 'task', 'hat'])
+      expect(mistypedCommand([word]), word).toBeUndefined();
+    expect(mistypedCommand(['cdoe'])).toBe('code');
+    expect(mistypedCommand(['sak'])).toBe('ask');
+  });
+});
