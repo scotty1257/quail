@@ -1,0 +1,129 @@
+import chalk from 'chalk';
+import { render } from 'ink';
+import pkg from '../package.json';
+import type { Session } from './agent/session';
+import { fail } from './cli/fail';
+import { type Config, DEFAULTS, keepAlive, requestCtx } from './config';
+import { loadedModels, warmup } from './llm/client';
+import { backfillEmbeddings } from './memory';
+import { shutdown } from './shutdown';
+import { App } from './ui/app';
+import { captureMouse, setMouseReporting } from './ui/mouse';
+import { applyLightPalette, setAccent, theme } from './ui/theme';
+import type { Worktree } from './worktree';
+
+/** What the Ink front end needs besides the session. */
+export interface InteractiveOptions {
+  config: Config;
+  /** Sent as the first turn when not empty. */
+  prompt: string;
+  /** A conversation (chat or code). False for ask mode and `quail today`: one answer, no banner, no resume hint. */
+  interactive: boolean;
+  /** --inline: draw below the prompt instead of on the alternate screen. */
+  inline: boolean;
+  /** The --worktree the session runs in, named in the resume hint. */
+  worktree?: Worktree;
+  /** Called when the app swaps to another session (/new, /resume), so the shutdown saves the right one. */
+  onSession: (s: Session) => void;
+}
+
+/**
+ * The interactive front end: start background housekeeping, set up the terminal (raw mode, palette, mouse), mount
+ * the app, and when it exits save the session, print how to resume it and leave. It never returns.
+ */
+export async function runInteractive(session: Session, o: InteractiveOptions): Promise<never> {
+  const { config, interactive, worktree } = o;
+  let current = session;
+  void backfillEmbeddings(config).catch(() => {});
+  void import('./tools/output').then((m) => m.sweepScratch()).catch(() => {});
+  void import('./housekeeping')
+    .then((m) => m.housekeeping({ telemetryDays: config.telemetryDays, checkpointDays: config.checkpointDays }))
+    .catch(() => {});
+  let warm: Promise<void> | undefined;
+  if (config.warmup && interactive) {
+    warm = loadedModels(config.host).then((loaded) =>
+      loaded.includes(session.model)
+        ? undefined
+        : warmup(config.host, session.model, keepAlive(config, session.model), requestCtx(config, session.model)),
+    );
+  }
+  // Ink writes its kitty-keyboard query (ESC[?u) from its constructor, before its own
+  // effect turns on raw mode. A fast terminal replies (ESC[?0u) while the tty is still
+  // cooked, and the kernel echoes it as "^[[?0u". Going raw first suppresses the echo;
+  // Ink still reads and consumes the reply, and restores the mode on unmount.
+  if (process.stdin.isTTY) process.stdin.setRawMode(true);
+  // A light terminal gets the light palette (asked of the terminal only when it isn't configured or in COLORFGBG).
+  if (interactive && process.stdin.isTTY && process.stdout.isTTY && config.ui.background !== 'dark') {
+    const { fromColorFgBg, queryBackground } = await import('./ui/background');
+    const bg =
+      config.ui.background === 'light'
+        ? 'light'
+        : (fromColorFgBg(process.env.COLORFGBG) ?? (await queryBackground(process.stdin, process.stdout)));
+    if (bg === 'light') {
+      applyLightPalette();
+      setAccent(
+        config.theme.accent === DEFAULTS.theme.accent ? undefined : config.theme.accent,
+        config.theme.accent2 === DEFAULTS.theme.accent2 ? undefined : config.theme.accent2,
+      );
+    }
+  }
+  const fullscreen = interactive && !o.inline && config.ui.fullscreen && !!process.stdout.isTTY;
+  // Most terminals turn the mouse wheel into ↑/↓ on the alternate screen, which would scroll
+  // through input history. Ask them not to (xterm "alternate scroll" mode), and instead report
+  // the wheel as SGR mouse events (1000 + 1006) so it scrolls the transcript. Selecting text then
+  // takes Option (iTerm2, Terminal.app) or Shift (most others) while dragging.
+  if (fullscreen) {
+    process.stdout.write('\x1b[?1007l');
+    if (config.ui.mouse) {
+      captureMouse(process.stdin);
+      setMouseReporting(true);
+    }
+  }
+  // Ink owns these while it is mounted and undoes them when it unmounts; the shutdown only steps in if it didn't.
+  shutdown.setTerminalMode('kitty', true);
+  shutdown.setTerminalMode('altScreen', fullscreen);
+  shutdown.setTerminalMode('cursor', true);
+  const ink = render(
+    <App
+      session={session}
+      version={pkg.version}
+      initialPrompt={o.prompt || undefined}
+      oneShot={!interactive}
+      showBanner={interactive}
+      warm={warm}
+      fullscreen={fullscreen}
+      onSession={(s) => {
+        current = s;
+        o.onSession(s);
+      }}
+    />,
+    {
+      exitOnCtrlC: false,
+      alternateScreen: fullscreen,
+      kittyKeyboard: { mode: 'auto', flags: ['disambiguateEscapeCodes'] },
+    },
+  );
+  shutdown.onUiShutdown(() => {
+    ink.unmount();
+    shutdown.setTerminalMode('kitty', false);
+    shutdown.setTerminalMode('altScreen', false);
+  });
+  try {
+    await ink.waitUntilExit();
+  } catch (e) {
+    // A crash in render: put the terminal back before saying what happened.
+    shutdown.run();
+    fail((e as Error)?.stack ?? String(e));
+  }
+  current.save();
+  if (interactive && current.messages.length)
+    process.stdout.write(
+      chalk.hex(theme.faint)(
+        `\n  resume with: quail${current.mode === 'chat' ? '' : ` ${current.mode}`} -r ${current.id.slice(0, 8)}${worktree ? ` (from ${worktree.cwd})` : ''}\n`,
+      ),
+    );
+  shutdown.run();
+  process.stdout.write('\n');
+  // Don't wait on whatever is still open (a model stream /exit cut off, a slow MCP server): everything is saved.
+  process.exit();
+}
