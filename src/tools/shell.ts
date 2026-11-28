@@ -400,6 +400,61 @@ export function sandboxProfile(cwd: string): string {
 
 export const canSandbox = process.platform === 'darwin';
 
+// ── stopping commands ───────────────────────────────────────────────────────
+
+/** How long a stopped command gets to exit after SIGTERM before its whole process group gets SIGKILL. */
+export const KILL_GRACE_MS = 2000;
+
+/** Process groups sent SIGTERM whose SIGKILL is still to come, so quail's exit can hand them to a reaper. */
+const pendingKills = new Map<number, NodeJS.Timeout>();
+/** Groups already handed to an exit reaper. */
+const reaped = new Set<number>();
+/** Process groups of foreground run_command calls still running. */
+const foregroundGroups = new Set<number>();
+
+function signalGroup(pgid: number, signal: NodeJS.Signals): boolean {
+  try {
+    process.kill(-pgid, signal);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Stop a command's whole process group: SIGTERM now, then SIGKILL after the grace period, so a child that traps or
+ * ignores SIGTERM can't outlive the stop. The timer is unref'd, so it never keeps quail running; if quail exits first,
+ * killAllJobs hands the group to a reaper. False when the group is already gone.
+ */
+export function stopProcessGroup(pgid: number, graceMs = KILL_GRACE_MS): boolean {
+  if (!signalGroup(pgid, 'SIGTERM')) return false;
+  if (pendingKills.has(pgid)) return true;
+  const timer = setTimeout(() => {
+    pendingKills.delete(pgid);
+    signalGroup(pgid, 'SIGKILL');
+  }, graceMs);
+  timer.unref();
+  pendingKills.set(pgid, timer);
+  return true;
+}
+
+/**
+ * A detached `sh` that outlives quail and SIGKILLs these process groups after the grace period. Spawning is
+ * synchronous, so this works from an `exit` handler, where timers and promises no longer run.
+ */
+function spawnReaper(pgids: number[], graceMs = KILL_GRACE_MS) {
+  const targets = pgids.map((pgid) => `-${pgid}`).join(' ');
+  try {
+    spawn('/bin/sh', ['-c', `sleep ${graceMs / 1000}; kill -s KILL -- ${targets} 2>/dev/null`], {
+      detached: true,
+      stdio: 'ignore',
+    }).unref();
+  } catch {
+    // No shell to reap with: kill now rather than leave the groups running.
+    for (const pgid of pgids) signalGroup(pgid, 'SIGKILL');
+  }
+}
+
 /** Start a shell command in its own process group (so the whole tree can be killed). */
 function spawnShell(command: string, cwd: string, sandboxed: boolean) {
   const shell = process.env.SHELL || '/bin/bash';
@@ -477,16 +532,25 @@ export function startJob(command: string, cwd: string, sandboxed: boolean): Job 
 export function killJob(id: number): boolean {
   const j = jobs.get(id);
   if (!j || j.exitCode !== undefined || !j.pid) return false;
-  try {
-    process.kill(-j.pid, 'SIGTERM');
-  } catch {
-    return false;
-  }
-  return true;
+  return stopProcessGroup(j.pid);
 }
 
+/**
+ * Stop every running job and foreground command because quail is leaving. Safe to call from an `exit` handler: the
+ * SIGKILL that follows the grace period comes from a detached reaper, since quail's own timers never fire once it
+ * exits. Calling it twice doesn't start a second reaper for the same groups.
+ */
 export function killAllJobs() {
-  for (const j of runningJobs()) killJob(j.id);
+  const groups = new Set<number>(pendingKills.keys());
+  for (const timer of pendingKills.values()) clearTimeout(timer);
+  pendingKills.clear();
+  const live = [...runningJobs().map((j) => j.pid), ...foregroundGroups];
+  for (const pgid of live)
+    if (pgid && !reaped.has(pgid) && signalGroup(pgid, 'SIGTERM')) {
+      reaped.add(pgid);
+      groups.add(pgid);
+    }
+  if (groups.size) spawnReaper([...groups]);
 }
 process.once('exit', killAllJobs);
 
@@ -616,21 +680,24 @@ export const runCommandTool = defineTool({
       };
       child.stdout.on('data', onData);
       child.stderr.on('data', onData);
+      const pgid = child.pid;
+      if (pgid) foregroundGroups.add(pgid);
       const kill = (why: string) => {
         killedFor = why;
-        try {
-          process.kill(-child.pid!, 'SIGTERM');
-        } catch {}
+        if (pgid) stopProcessGroup(pgid);
       };
       const timer = setTimeout(() => kill(`timed out after ${timeout_sec}s`), timeout_sec * 1000);
       const onAbort = () => kill('interrupted');
       ctx.signal.addEventListener('abort', onAbort, { once: true });
       child.on('error', (e) => {
         clearTimeout(timer);
+        if (pgid) foregroundGroups.delete(pgid);
+        ctx.signal.removeEventListener('abort', onAbort);
         resolve({ output: `Failed to start: ${e.message}`, isError: true });
       });
       child.on('close', (code) => {
         clearTimeout(timer);
+        if (pgid) foregroundGroups.delete(pgid);
         ctx.signal.removeEventListener('abort', onAbort);
         // No truncation here: the session caps every tool result and keeps the full output in a scratch file.
         let body = out.trim() || '(no output)';
