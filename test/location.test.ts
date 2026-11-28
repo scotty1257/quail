@@ -1,14 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import {
-  fmtDistance,
-  fmtDuration,
-  haversine,
-  imperial,
-  localTime,
-  placeFilter,
-  stepText,
-  weatherText,
-} from '../src/tools/location';
+import { placeFilter } from '../src/tools/location/places';
+import { stepText } from '../src/tools/location/route';
+import { fmtDistance, fmtDuration, haversine, imperial } from '../src/tools/location/units';
+import { localTime, weatherText } from '../src/tools/location/weather';
 
 describe('location tools', () => {
   it('maps everyday words to OpenStreetMap tags', () => {

@@ -1,0 +1,89 @@
+import type { Config } from '../../config';
+import { getJson } from './http';
+
+/** A point on the map and how quail came to know it. */
+export interface Place {
+  lat: number;
+  lon: number;
+  label: string;
+  /** How we know: the config, an IP lookup (approximate) or a geocoded name. */
+  source: 'config' | 'ip' | 'geocoded';
+}
+
+/** One row of a Nominatim search reply (the fields quail reads). */
+export type Nominatim = {
+  lat: string;
+  lon: string;
+  display_name: string;
+  type?: string;
+  class?: string;
+  address?: Record<string, string>;
+};
+
+/** The best Nominatim match for `query`, preferring ones around `near`. Throws when nothing matches. */
+export async function geocode(query: string, signal: AbortSignal, near?: Place): Promise<Place & { kind?: string }> {
+  const params = new URLSearchParams({ q: query, format: 'jsonv2', limit: '1', addressdetails: '1' });
+  // Prefer matches around the user ("Main Street" means the nearby one), without excluding the rest of the world.
+  if (near) params.set('viewbox', `${near.lon - 0.5},${near.lat + 0.5},${near.lon + 0.5},${near.lat - 0.5}`);
+  const hits = await getJson<Nominatim[]>(`https://nominatim.openstreetmap.org/search?${params}`, signal);
+  if (!hits.length) throw new Error(`Couldn't find "${query}" on the map. Try adding the city or country.`);
+  const h = hits[0];
+  return {
+    lat: +h.lat,
+    lon: +h.lon,
+    label: h.display_name,
+    source: 'geocoded',
+    kind: h.type && h.type !== 'yes' ? h.type : h.class,
+  };
+}
+
+let cached: { at: number; key: string; place: Place } | undefined;
+
+/** The user's location: the configured one, else an approximate IP lookup. Cached for 10 minutes. */
+export async function currentPlace(c: Config, signal: AbortSignal): Promise<Place> {
+  const key = c.location ?? '';
+  if (cached && cached.key === key && Date.now() - cached.at < 600_000) return cached.place;
+  let place: Place;
+  if (key.trim()) place = { ...(await geocode(key, signal)), label: key.trim(), source: 'config' };
+  else {
+    const j = await getJson<{
+      success: boolean;
+      message?: string;
+      latitude: number;
+      longitude: number;
+      city?: string;
+      region?: string;
+      country?: string;
+    }>('https://ipwho.is/', signal);
+    if (!j.success)
+      throw new Error(
+        `IP location lookup failed: ${j.message ?? 'unknown error'}. Set location = "City, Country" in the quail config.`,
+      );
+    place = {
+      lat: j.latitude,
+      lon: j.longitude,
+      label: [j.city, j.region, j.country].filter(Boolean).join(', '),
+      source: 'ip',
+    };
+  }
+  cached = { at: Date.now(), key, place };
+  return place;
+}
+
+/** What a model writes when it means the user's own location. */
+export const HERE = /^\s*(here|me|my location|current location|near me|nearby|where i am)?\s*$/i;
+
+/** A place the model named, or the user's location when it named none ("here"). */
+export async function resolvePlace(c: Config, query: string | undefined, signal: AbortSignal): Promise<Place> {
+  if (!query || HERE.test(query)) return currentPlace(c, signal);
+  const near = await currentPlace(c, signal).catch(() => undefined);
+  return geocode(query, signal, near);
+}
+
+/** How sure the location is, for the model to pass on: nothing for a geocoded name. */
+export const sourceNote = (p: Place) =>
+  p.source === 'ip'
+    ? ' (approximate, from the IP address — the user can set location = "…" in the quail config for accuracy)'
+    : p.source === 'config'
+      ? ' (from the quail config)'
+      : '';

@@ -1,0 +1,241 @@
+import { z } from 'zod';
+import { defineTool } from '../registry';
+import { type Nominatim, type Place, resolvePlace, sourceNote } from './geocode';
+import { getJson } from './http';
+import { fmtDistance, haversine } from './units';
+
+/** Everyday words → OpenStreetMap tags. Anything else is searched by name. */
+const CATEGORIES: [RegExp, string][] = [
+  [/\b(coffee|cafe|café|coffee shop)s?\b/, 'amenity=cafe'],
+  [/\b(restaurant|food|dinner|lunch|eat|eats|place to eat)s?\b/, 'amenity=restaurant'],
+  [/\b(fast food|burger|takeaway|take-out|takeout)s?\b/, 'amenity=fast_food'],
+  [/\b(bar|cocktail)s?\b/, 'amenity=bar'],
+  [/\b(pub|brewery|breweries)s?\b/, 'amenity=pub'],
+  [/\b(pharmacy|pharmacies|drugstore|chemist)s?\b/, 'amenity=pharmacy'],
+  [/\b(hospital|emergency room|er)s?\b/, 'amenity=hospital'],
+  [/\b(clinic|urgent care|doctor)s?\b/, 'amenity=clinic'],
+  [/\b(dentist)s?\b/, 'amenity=dentist'],
+  [/\b(atm|cash machine)s?\b/, 'amenity=atm'],
+  [/\b(bank)s?\b/, 'amenity=bank'],
+  [/\b(gas station|petrol|fuel|gas)s?\b/, 'amenity=fuel'],
+  [/\b(ev charg\w*|charging station|charger)s?\b/, 'amenity=charging_station'],
+  [/\b(parking|car park|garage)s?\b/, 'amenity=parking'],
+  [/\b(toilet|restroom|bathroom)s?\b/, 'amenity=toilets'],
+  [/\b(library|libraries)\b/, 'amenity=library'],
+  [/\b(post office)s?\b/, 'amenity=post_office'],
+  [/\b(police)\b/, 'amenity=police'],
+  [/\b(cinema|movie theater|movies)s?\b/, 'amenity=cinema'],
+  [/\b(school)s?\b/, 'amenity=school'],
+  [/\b(supermarket|grocery|groceries|grocery store)s?\b/, 'shop=supermarket'],
+  [/\b(convenience store|corner shop|bodega)s?\b/, 'shop=convenience'],
+  [/\b(bakery|bakeries)\b/, 'shop=bakery'],
+  [/\b(hardware store)s?\b/, 'shop=hardware'],
+  [/\b(bike shop|bicycle shop)s?\b/, 'shop=bicycle'],
+  [/\b(hotel|motel)s?\b/, 'tourism=hotel'],
+  [/\b(museum)s?\b/, 'tourism=museum'],
+  [/\b(attraction|sight|things to do|tourist)s?\b/, 'tourism=attraction'],
+  [/\b(viewpoint|lookout|view)s?\b/, 'tourism=viewpoint'],
+  [/\b(campsite|camping|campground)s?\b/, 'tourism=camp_site'],
+  [/\b(park|playground)s?\b/, 'leisure=park'],
+  [/\b(gym|fitness)s?\b/, 'leisure=fitness_centre'],
+  [/\b(trailhead|hiking|hike|trail)s?\b/, 'highway=trailhead'],
+  [/\b(bus stop|bus)s?\b/, 'highway=bus_stop'],
+  [/\b(train station|railway station|station|subway|metro)s?\b/, 'railway=station'],
+];
+
+const CUISINES = [
+  'thai',
+  'italian',
+  'pizza',
+  'sushi',
+  'japanese',
+  'chinese',
+  'indian',
+  'mexican',
+  'vietnamese',
+  'korean',
+  'french',
+  'greek',
+  'burger',
+  'vegan',
+  'vegetarian',
+  'ramen',
+  'seafood',
+  'steak',
+  'bbq',
+  'mediterranean',
+  'middle eastern',
+  'turkish',
+  'spanish',
+  'american',
+  'breakfast',
+  'brunch',
+];
+
+/** What to ask Overpass for: an OSM tag (plus a cuisine) or a name match. */
+export function placeFilter(what: string): { tag?: [string, string]; cuisine?: string; name?: string } {
+  const w = what.toLowerCase().trim();
+  const cuisine = CUISINES.find((c) => new RegExp(`\\b${c}\\b`).test(w));
+  for (const [re, tag] of CATEGORIES) {
+    if (re.test(w)) {
+      const [k, v] = tag.split('=');
+      return { tag: [k, v], cuisine };
+    }
+  }
+  // "thai" alone means Thai restaurants.
+  if (cuisine) return { tag: ['amenity', 'restaurant'], cuisine };
+  return { name: what.trim() };
+}
+
+const quote = (s: string) => s.replace(/[\\"]/g, '\\$&');
+const reEscape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+type OsmEl = {
+  type: string;
+  id: number;
+  lat?: number;
+  lon?: number;
+  center?: { lat: number; lon: number };
+  tags?: Record<string, string>;
+};
+
+function address(t: Record<string, string>): string {
+  const street = [t['addr:housenumber'], t['addr:street']].filter(Boolean).join(' ');
+  return [street, t['addr:city']].filter(Boolean).join(', ');
+}
+
+type Hit = { tags: Record<string, string>; pos: { lat: number; lon: number }; dist: number };
+
+/** A search box around a point, as Nominatim's viewbox (lon1,lat1,lon2,lat2). */
+export function viewbox(c: { lat: number; lon: number }, meters: number): string {
+  const dLat = meters / 111320;
+  const dLon = meters / (111320 * Math.max(0.1, Math.cos((c.lat * Math.PI) / 180)));
+  return `${c.lon - dLon},${c.lat + dLat},${c.lon + dLon},${c.lat - dLat}`;
+}
+
+async function nominatimNearby(what: string, center: Place, r: number, signal: AbortSignal): Promise<Hit[]> {
+  // "coffee" finds nothing as free text; the structured amenity search for "cafe" finds every café.
+  const f = placeFilter(what);
+  const term: Record<string, string> = f.tag
+    ? { amenity: [f.cuisine, f.tag[1].replace(/_/g, ' ')].filter(Boolean).join(' ') }
+    : { q: what };
+  const params = new URLSearchParams({
+    ...term,
+    format: 'jsonv2',
+    limit: '40',
+    bounded: '1',
+    viewbox: viewbox(center, r),
+    extratags: '1',
+    addressdetails: '1',
+  });
+  const rows = await getJson<
+    (Nominatim & { name?: string; category?: string; extratags?: Record<string, string> | null })[]
+  >(`https://nominatim.openstreetmap.org/search?${params}`, signal);
+  return rows.map((h) => {
+    const a = h.address ?? {};
+    const tags: Record<string, string> = {
+      ...(h.extratags ?? {}),
+      ...(h.name ? { name: h.name } : {}),
+      ...(h.category && h.type ? { [h.category]: h.type } : {}),
+      ...(a.road ? { 'addr:street': a.road } : {}),
+      ...(a.house_number ? { 'addr:housenumber': a.house_number } : {}),
+      ...((a.city ?? a.town ?? a.village) ? { 'addr:city': a.city ?? a.town ?? a.village } : {}),
+    };
+    const pos = { lat: +h.lat, lon: +h.lon };
+    return { tags, pos, dist: haversine(center, pos) };
+  });
+}
+
+async function overpassNearby(what: string, center: Place, r: number, signal: AbortSignal): Promise<Hit[]> {
+  const f = placeFilter(what);
+  const sel = f.tag
+    ? `["${quote(f.tag[0])}"="${quote(f.tag[1])}"]${f.cuisine ? `["cuisine"~"${quote(f.cuisine)}",i]` : ''}`
+    : `["name"~"${quote(reEscape(f.name!))}",i]`;
+  const query = `[out:json][timeout:20];nwr${sel}(around:${r},${center.lat},${center.lon});out center tags 200;`;
+  const j = await getJson<{ elements: OsmEl[] }>('https://overpass-api.de/api/interpreter', signal, {
+    method: 'POST',
+    body: new URLSearchParams({ data: query }),
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+  });
+  const unnamedOk = new Set(['toilets', 'parking', 'atm', 'charging_station', 'bus_stop', 'trailhead']);
+  return j.elements.flatMap((e) => {
+    const pos = e.lat !== undefined ? { lat: e.lat, lon: e.lon! } : e.center;
+    if (!pos || !e.tags || !(e.tags.name || e.tags.brand || unnamedOk.has(f.tag?.[1] ?? ''))) return [];
+    return [{ tags: e.tags, pos, dist: haversine(center, pos) }];
+  });
+}
+
+/** `places`: what is near the user or a named place, closest first. */
+export const placesTool = defineTool({
+  name: 'places',
+  description:
+    'Find places near the user or near a named place, from OpenStreetMap: e.g. "coffee", "pharmacy", "thai restaurant", "ev charging", "parks", "hotel", or a business name. Returns the closest matches with distance, address, opening hours and website. No ratings or live open/closed status.',
+  schema: z.object({
+    what: z.string().describe('What to look for: a kind of place or a name'),
+    near: z.string().optional().describe("A place or address to search around; leave out for the user's location"),
+    radius_km: z
+      .number()
+      .min(0.1)
+      .max(50)
+      .optional()
+      .describe('Search radius in km (default: 2, widening to 8 and 25 when nothing is found)'),
+    limit: z.number().int().min(1).max(20).optional().describe('Max results (default 8)'),
+  }),
+  risk: 'network',
+  label: (a) => `${a.what}${a.near ? ` near ${a.near}` : ''}`,
+  async run({ what, near, radius_km, limit = 8 }, ctx) {
+    const center = await resolvePlace(ctx.config, near, ctx.signal);
+    // Nominatim answers in well under a second and understands "pharmacy" or "thai restaurant"; Overpass is
+    // exhaustive but the public servers are often overloaded, so it is only the fallback. With no radius given,
+    // widen the search until something turns up (2 → 8 → 25 km): the nearest café may be a town away.
+    const radii = radius_km ? [radius_km] : [2, 8, 25];
+    let r = 0;
+    let hits: Hit[] = [];
+    for (const km of radii) {
+      r = Math.round(km * 1000);
+      hits = (await nominatimNearby(what, center, r, ctx.signal).catch(() => [] as Hit[])).filter(
+        (x) => x.dist <= r * 1.05,
+      );
+      if (hits.length) break;
+    }
+    let unavailable = '';
+    if (!hits.length) {
+      try {
+        hits = await overpassNearby(what, center, r, AbortSignal.any([ctx.signal, AbortSignal.timeout(10000)]));
+      } catch (e) {
+        if (ctx.signal.aborted) throw e;
+        unavailable =
+          ' (the exhaustive OpenStreetMap search, Overpass, is not responding right now, so only the quick search ran)';
+      }
+    }
+    const found = hits
+      .filter((x) => x.dist <= r * 1.05)
+      .sort((a, b) => a.dist - b.dist)
+      .slice(0, limit);
+    const where = `${center.label}${sourceNote(center)}`;
+    if (!found.length)
+      return {
+        output: `No "${what}" found within ${fmtDistance(r)} of ${where}${unavailable}. Try a different word (OpenStreetMap may also simply be missing it).`,
+        summary: 'none found',
+      };
+    const lines = found.map((x, i) => {
+      const t = x.tags;
+      const kind =
+        (t.cuisine ? `${t.cuisine.replace(/;/g, ', ').replace(/_/g, ' ')} ` : '') +
+        (t.amenity ?? t.shop ?? t.tourism ?? t.leisure ?? t.railway ?? t.highway ?? '').replace(/_/g, ' ');
+      const bits = [
+        `${i + 1}. ${t.name ?? t.brand ?? `(unnamed ${kind.trim()})`} — ${fmtDistance(x.dist)}${kind.trim() ? ` · ${kind.trim()}` : ''}`,
+        address(t) && `   address: ${address(t)}`,
+        t.opening_hours && `   hours: ${t.opening_hours}`,
+        (t.website ?? t['contact:website']) && `   website: ${t.website ?? t['contact:website']}`,
+        (t.phone ?? t['contact:phone']) && `   phone: ${t.phone ?? t['contact:phone']}`,
+        `   map: https://www.openstreetmap.org/?mlat=${x.pos.lat.toFixed(5)}&mlon=${x.pos.lon.toFixed(5)}#map=18/${x.pos.lat.toFixed(5)}/${x.pos.lon.toFixed(5)}`,
+      ];
+      return bits.filter(Boolean).join('\n');
+    });
+    return {
+      output: `"${what}" within ${fmtDistance(r)} of ${where} (closest first, straight-line distance):\n${lines.join('\n')}`,
+      summary: `${found.length} found`,
+    };
+  },
+});
