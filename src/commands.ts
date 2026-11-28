@@ -22,6 +22,16 @@ import { isProjectTrusted, trustFiles } from './settings';
  * command is used. A project command's !`cmd` only runs once the user trusts the project (/trust),
  * since a cloned repo can ship one; until then the command runs without it.
  */
+/**
+ * A typed slash command split into its name and arguments. Only the one space (or newline) after the name is
+ * dropped, so `/rename  two  spaces` and multi-line arguments reach the command as typed; arguments that are
+ * nothing but whitespace count as none.
+ */
+export function parseSlash(line: string): { cmd: string; args: string } {
+  const m = /^(\S*)(?:[ \t]|\r?\n)?([\s\S]*)$/.exec(line.trimStart()) ?? ['', '', ''];
+  return { cmd: m[1], args: m[2].trim() ? m[2] : '' };
+}
+
 export interface CustomCommand {
   name: string;
   description: string;

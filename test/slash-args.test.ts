@@ -1,0 +1,20 @@
+import { describe, expect, it } from 'vitest';
+import { parseSlash } from '../src/commands';
+
+describe('parseSlash', () => {
+  it('drops only the one space after the command name', () => {
+    expect(parseSlash('/rename  two  spaces')).toEqual({ cmd: '/rename', args: ' two  spaces' });
+    expect(parseSlash('/rename two  spaces ')).toEqual({ cmd: '/rename', args: 'two  spaces ' });
+  });
+  it('keeps multi-line arguments as typed', () => {
+    expect(parseSlash('/review focus on:\n  - parsing\n  - errors')).toEqual({
+      cmd: '/review',
+      args: 'focus on:\n  - parsing\n  - errors',
+    });
+    expect(parseSlash('/review\nline one\n\tline two')).toEqual({ cmd: '/review', args: 'line one\n\tline two' });
+  });
+  it('gives empty arguments for a bare command', () => {
+    expect(parseSlash('/help')).toEqual({ cmd: '/help', args: '' });
+    expect(parseSlash('  /help  ')).toEqual({ cmd: '/help', args: '' });
+  });
+});

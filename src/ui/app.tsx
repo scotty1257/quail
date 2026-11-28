@@ -26,7 +26,7 @@ import {
   stripContext,
   toMarkdown,
 } from '../attachments';
-import { type CustomCommand, expandCommand, loadCommands } from '../commands';
+import { type CustomCommand, expandCommand, loadCommands, parseSlash } from '../commands';
 import { ensureConfigFile } from '../config';
 import { saveModelChoice } from '../configedit';
 import { credentialsPath, saveKey } from '../credentials';
@@ -71,7 +71,7 @@ import {
 } from './components';
 import { renderDiff } from './diffview';
 import { flow, pulse } from './gradient';
-import { truncateEnd } from './graphemes';
+import { graphemes, truncateEnd } from './graphemes';
 import { appendHistory, loadHistory } from './history';
 import { TextInput } from './input';
 import { exitSteps, resumeSession } from './lifecycle';
@@ -744,14 +744,16 @@ export function App({
 
   // ── slash commands ────────────────────────────────────────────────────────
   async function command(line: string) {
-    const [cmd, ...rest] = line.trim().split(/\s+/);
-    const arg = rest.join(' ');
+    const { cmd, args } = parseSlash(line);
+    // Keyword commands compare a trimmed word; free text (custom commands, /rename) gets `args` as typed.
+    const arg = args.trim();
+    const rest = arg ? arg.split(/\s+/) : [];
     const s = sessionRef.current;
 
     // Read again so the command runs as it is on disk now (its trust is checked against that text).
     const customCmd = loadCommands(s.cwd).find((c) => c.name === cmd.toLowerCase());
     if (customCmd && !BUILTIN.some(([b]) => b === cmd)) {
-      const expanded = await expandCommand(customCmd, arg, s.cwd);
+      const expanded = await expandCommand(customCmd, args, s.cwd);
       if (expanded.notice) notice(expanded.notice, 'warn');
       const run = { text: expanded.text, display: line, typed: line, model: customCmd.model, think: customCmd.think };
       if (busy) {
@@ -1082,7 +1084,7 @@ export function App({
         break;
       case '/rename': {
         if (!arg) return notice(`This session is “${s.title ?? 'untitled'}” — /rename <title> to change it`, 'info');
-        s.title = arg.slice(0, 120);
+        s.title = graphemes(args).slice(0, 120).join('');
         if (s.messages.length) store.renameSession(s.id, s.title);
         notice(`Renamed to “${s.title}”`, 'ok');
         break;
@@ -1481,7 +1483,9 @@ export function App({
       if (!oneShot) appendHistory(v);
     }
     if (v.startsWith('!') && !busy) return void runBang(v.slice(1).trim());
-    if (v.startsWith('/') && !v.startsWith('//') && !/^\/[^\s]*\//.test(v.split(/\s/)[0])) void command(v);
+    // A command's arguments arrive as typed, trailing whitespace and all.
+    if (v.startsWith('/') && !v.startsWith('//') && !/^\/[^\s]*\//.test(v.split(/\s/)[0]))
+      void command(value.trimStart());
     else void submitMessage(v, typed?.trim());
   };
 
