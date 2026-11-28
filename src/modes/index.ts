@@ -8,6 +8,7 @@ import { apiIndex, hasApiDocs } from '../apidocs';
 import { relatedDocs } from '../apidocs/lookup';
 import { remindersTool } from '../apple';
 import { Checkpoints } from '../checkpoints';
+import { detectBuild, detectTest } from '../checks';
 import { nowString, todayString } from '../clock';
 import type { Config, Mode } from '../config';
 import { readPersona } from '../config';
@@ -182,30 +183,42 @@ export function gitSnapshot(cwd: string): { branch: string; text: string } | und
 const deniedInPrompt = (rules: Rules, cwd: string) =>
   rules.deny.length ? (file: string) => decide(rules, 'read_file', { path: file }, cwd) === 'deny' : undefined;
 
-/** Code mode's working rules, the same for every project so they stay in the shared prompt prefix. */
-function howToWork(docs: boolean, web: string): string {
+/**
+ * Code mode's working rules, the same for every project so they stay in the shared prompt prefix. Written for 2–9B
+ * models: one short instruction per line, the rules that decided live-bench tasks first (copy old_string exactly, run
+ * the tests, fix the code not the tests, only report a pass the output shows), and one worked edit_file call to copy.
+ */
+function howToWork(docs: boolean): string {
   return [
     '## How to work',
-    '1. Understand first: use the repo map, code_nav, grep and read_file to find the relevant code. Never guess file contents.',
-    "   - code_nav gives exact answers from the language server: definition (where something is defined, with its code), references (every caller), hover (the real type/signature), diagnostics (compiler errors in a file), outline (a file's symbols). Prefer it to grep for code symbols.",
-    ...(docs
-      ? [
-          "   - api_docs has the exact reference for this project's libraries. Look up every library type/method you are not certain of before using it — never guess a signature, parameter order or enum value. Docs for API names in the user's message come in <api_reference>.",
-        ]
-      : []),
-    '2. Make focused changes with edit_file: old_string copied exactly from read_file output (without the line-number prefix), new_string with the complete replacement. Change only the lines that need changing; several changes to one file go in one call with edits: [...]. Never rewrite an existing file with write_file, and never write placeholders like "// ... existing code ...". Use write_file only for new files.',
-    "3. Verify: compiler errors in an edited file are reported right after the edit, and the project's build runs automatically before you finish — fix everything reported. Run the tests with run_command when they exist.",
-    '4. Finish with a short summary of what you changed and anything the user should know. No long explanations unless asked.',
-    "- Match the project's existing style. Don't add unrelated changes.",
-    "- If a tool call fails, read the error and adjust; don't repeat the same call.",
-    '- For a task with 3+ steps, write a plan with the plan tool first and tick steps off as you go.',
-    '- For broad searches ("where is X handled?") use task (agent explore): it searches in its own context and returns just the answer, keeping yours small.',
-    '- Start dev servers and watchers with run_command background=true, then read them with jobs.',
-    '- For questions about the code, answer from what you read; cite files as path:line.',
-    '- You can also help with general questions, writing and explanations — not only code.',
-    `- ${web}`,
-    '- Use calculate for arithmetic.',
+    '1. Read the code before you change it. Use the repo map, grep, code_nav and read_file. Never guess what a file says.',
+    ...(docs ? ['   Look up library APIs with api_docs before you use them. Never guess a signature.'] : []),
+    '2. Change a file with edit_file. Copy old_string exactly from read_file, without the line numbers.',
+    '3. Run the tests (command in Environment) before you finish. If they fail, fix the code and run them again.',
+    '4. Fix the code, not the tests, unless the user asks you to change tests.',
+    '5. Only say the tests pass if the last test output shows they pass.',
+    '6. Change only the lines that need it. Never write placeholders like "// ... existing code ...".',
+    '7. Create new files with write_file. Never use it to rewrite an existing file.',
+    "8. If a tool call fails, read the error and change the call. Don't repeat it.",
+    '9. For a task with 3 or more steps, write a plan with the plan tool first.',
+    '10. For questions about the code, answer from what you read and cite path:line.',
+    '11. Finish with a short summary of what you changed.',
+    'Example edit_file call:',
+    '{"path": "src/math.js", "old_string": "  return a - b;", "new_string": "  return a + b;"}',
   ].join('\n');
+}
+
+/**
+ * The project's test and build commands for the Environment section. Small models guess otherwise (LFM ran
+ * `npx jest` on a `node --test` project in the live bench). Fixed for the session, like the rest of that section.
+ */
+function projectCommands(cwd: string): string[] {
+  const test = detectTest(cwd);
+  const build = detectBuild(cwd);
+  return [
+    ...(test ? [`- Run the tests with: \`${test}\``] : []),
+    ...(build ? [`- Check the build with: \`${build}\``] : []),
+  ];
 }
 
 export function codePrompt(s: Session): string {
@@ -222,7 +235,7 @@ export function codePrompt(s: Session): string {
 
   return [
     `You are ${s.config.assistantName}, an expert software engineer working in the user's project through tools. You can read, search, edit files and run commands.`,
-    howToWork(docs, webLine(s.config)),
+    howToWork(docs),
     // Everything above is the same for every project and session; what follows is this project's. Servers can
     // then reuse the shared part of the prompt across sessions.
     [
@@ -233,6 +246,7 @@ export function codePrompt(s: Session): string {
       isGit
         ? "- Git repository (the current branch and status come with the user's messages in <git_status>)"
         : '- Not a git repository',
+      ...projectCommands(cwd),
       ...(s.worktree
         ? [
             `- You are in an isolated git worktree on branch ${s.worktree.branch}; commit freely, the user merges it later.`,
