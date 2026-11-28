@@ -2,7 +2,7 @@ import chalk from 'chalk';
 import pkg from '../../package.json';
 import { theme } from '../ui/theme';
 
-/** `quail --help`: every subcommand and flag. Keep it in step with SUBCOMMANDS in src/cli/commands.ts. */
+/** `quail --help`: every subcommand and flag. Keep it in step with the tables in src/cli/commands.ts. */
 export const HELP = `
 ${chalk.hex(theme.accent).bold('quail')} ${chalk.hex(theme.faint)(`v${pkg.version}`)} — a terminal harness for local LLMs
 
