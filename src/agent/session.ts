@@ -1190,7 +1190,7 @@ export class Session {
             continue;
           }
 
-          if (repeats.count(name, parsed.args) >= 2) {
+          if (repeats.stuck(name, parsed.args)) {
             pushResult(
               'You already made this exact call several times. Use the earlier results, try something different, or answer the user.',
             );

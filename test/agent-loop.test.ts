@@ -97,6 +97,15 @@ describe('repeated-call guard', () => {
     expect(s.messages.filter((m) => m.role === 'tool').at(-1)?.content).toMatch(/already made this exact call/);
   });
 
+  it('stops two successful calls that alternate forever (an identical write, then the tests)', async () => {
+    const s = await project();
+    const same = call('write_file', { path: 'a.txt', content: 'v1' });
+    fake.script = [...Array.from({ length: 8 }, () => [same, test]).flat(), { content: 'done' }];
+    const evs = await collect(s.run('make the tests pass', { signal: sig(), approve: yes }));
+    expect(ends(evs, 'run_command').length).toBeLessThanOrEqual(6);
+    expect(notices(evs).some((t) => /Stopped a repeated/.test(t))).toBe(true);
+  });
+
   it('does not count calls that were refused', async () => {
     const s = await session('code');
     s.planMode = true;
@@ -220,7 +229,9 @@ describe('watchdog outside the main loop', () => {
     expect(await Promise.race([s.compact(sig()), later(3000, 'still waiting')])).toBe(false);
     expect(s.messages).toEqual(before);
     expect(s.perf.watchdogTrips).toBe(1);
-    expect(s.shouldCompact()).toBe(false); // the cooldown still applies
+    // Past the trigger (0.78) but below the trim level (0.95): only the cooldown keeps it from summarizing again.
+    s.lastPromptTokens = Math.round(s.contextBudget * 0.9);
+    expect(s.shouldCompact()).toBe(false);
   });
 
   it('gives up on a subagent report that never answers', async () => {
@@ -260,5 +271,16 @@ describe('checkpoints', () => {
     const second = await collect(s.run('two', { signal: sig(), approve: yes }));
     expect(notices(first)).toEqual([expect.stringMatching(/checkpoint[\s\S]*\/rewind/i)]);
     expect(notices(second)).toEqual([]);
+  });
+
+  it('starts snapshotting once the git problem is fixed, without a restart', async () => {
+    gitConfig('[[[ not a git config\n');
+    const { Checkpoints } = await import('../src/checkpoints');
+    const cwd = mkdtempSync(join(tmpdir(), 'quail-loop-proj-'));
+    writeFileSync(join(cwd, 'a.txt'), 'v1');
+    const cps = new Checkpoints(cwd);
+    expect(await cps.snapshot('before', 0)).toBeUndefined();
+    gitConfig('');
+    expect((await cps.snapshot('before', 1))?.sha).toMatch(/^[0-9a-f]{40}$/);
   });
 });
