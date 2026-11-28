@@ -1,9 +1,6 @@
-import { execFileSync } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync, rmSync, type Stats, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, type Stats, statSync } from 'node:fs';
 import { basename, join, relative } from 'node:path';
 import type { Message } from 'ollama';
-import { dataDir } from './paths';
-import { ensurePrivateDir } from './privatefs';
 import { decide, type Rules, readBlocked } from './settings';
 import { resolvePath } from './tools/fs';
 
@@ -32,47 +29,6 @@ export function extractImages(text: string, cwd: string): { text: string; images
     }
   }
   return { text: out, images, names };
-}
-
-/**
- * Save the image on the clipboard (macOS) as a PNG and return its path, or undefined when the clipboard holds no
- * image. The path is typed into the input, where extractImages attaches it like a dragged-in file.
- */
-export function pasteClipboardImage(dir = join(dataDir(), 'pastes')): string | undefined {
-  if (process.platform !== 'darwin') return undefined;
-  try {
-    ensurePrivateDir(dir);
-    // Pastes are only needed while the conversation that used them is fresh: keep a week.
-    for (const f of readdirSync(dir)) {
-      const p = join(dir, f);
-      if (Date.now() - statSync(p).mtimeMs > 7 * 86_400_000) rmSync(p, { force: true });
-    }
-    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-    const file = join(dir, `paste-${stamp}.png`);
-    execFileSync(
-      'osascript',
-      [
-        '-e',
-        `set f to open for access (POSIX file "${file}") with write permission`,
-        '-e',
-        'try',
-        '-e',
-        'write (the clipboard as «class PNGf») to f',
-        '-e',
-        'end try',
-        '-e',
-        'close access f',
-      ],
-      { stdio: 'ignore', timeout: 5000 },
-    );
-    if (!existsSync(file) || statSync(file).size === 0) {
-      rmSync(file, { force: true });
-      return undefined;
-    }
-    return file;
-  } catch {
-    return undefined;
-  }
 }
 
 /** Render a conversation as Markdown for /export. */

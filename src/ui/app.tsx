@@ -1,4 +1,3 @@
-import { execFileSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import chalk from 'chalk';
@@ -22,7 +21,6 @@ import {
   expandMentions,
   extractImages,
   isHarnessMessage,
-  pasteClipboardImage,
   shellContext,
   stripContext,
   toMarkdown,
@@ -51,6 +49,7 @@ import { searchProvider } from '../tools/web';
 import { ago, duration, tildify } from '../util/format';
 import { notify, speak, speakable, stopSpeaking } from '../voice';
 import { Approval } from './approval';
+import { copyToClipboard, pasteClipboardImage, pickCopy } from './clipboard';
 import { complete } from './complete';
 import {
   AssistantBlock,
@@ -161,24 +160,6 @@ let nextId = 1;
 
 /** The path list for input with no `@` in it: one array, so it never resets the completer's ranking memo. */
 const NO_PATHS: string[] = [];
-
-/** Fenced code blocks in a Markdown answer, in order. */
-export function codeBlocks(md: string): { lang: string; code: string }[] {
-  return [...md.matchAll(/```([^\n`]*)\n([\s\S]*?)```/g)].map((m) => ({
-    lang: m[1].trim(),
-    code: m[2].replace(/\n$/, ''),
-  }));
-}
-
-function copyToClipboard(text: string): boolean {
-  try {
-    const cmd = process.platform === 'darwin' ? ['pbcopy', []] : ['xclip', ['-selection', 'clipboard']];
-    execFileSync(cmd[0] as string, cmd[1] as string[], { input: text });
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 export function App({
   session: initialSession,
@@ -1225,34 +1206,13 @@ export function App({
       case '/copy': {
         const last = [...s.messages].reverse().find((m) => m.role === 'assistant' && m.content.trim());
         if (!last) return notice('Nothing to copy yet', 'info');
-        let text = last.content;
-        let what = 'answer';
-        const blocks = codeBlocks(last.content);
-        if (arg === 'list') {
-          if (!blocks.length) return notice('The last answer has no code blocks', 'info');
-          md(
-            [
-              '**Code blocks in the last answer** — `/copy <n>` copies one',
-              '',
-              ...blocks.map(
-                (b, i) =>
-                  `${i + 1}. \`${b.lang || 'text'}\` · ${b.code.split('\n').length} line${b.code.split('\n').length === 1 ? '' : 's'} — \`${b.code.split('\n')[0].slice(0, 60).replace(/`/g, "'")}\``,
-              ),
-            ].join('\n'),
-          );
+        const pick = pickCopy(last.content, arg);
+        if (pick.kind === 'info') return notice(pick.text, 'info');
+        if (pick.kind === 'list') {
+          md(pick.md);
           break;
         }
-        if (arg === 'code' || /^\d+$/.test(arg)) {
-          if (!blocks.length) return notice('The last answer has no code block', 'info');
-          const n = arg === 'code' ? blocks.length : Number(arg);
-          if (n < 1 || n > blocks.length)
-            return notice(
-              `The last answer has ${blocks.length} code block${blocks.length === 1 ? '' : 's'} — /copy list shows them`,
-              'info',
-            );
-          text = blocks[n - 1].code;
-          what = `code block ${n} of ${blocks.length}`;
-        }
+        const { text, what } = pick;
         notice(
           copyToClipboard(text) ? `Copied ${what} (${text.length.toLocaleString()} chars)` : 'Clipboard unavailable',
           'ok',

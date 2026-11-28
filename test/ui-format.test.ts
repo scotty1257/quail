@@ -60,7 +60,7 @@ describe('paste chips', () => {
 
 describe('codeBlocks', () => {
   it('finds fenced blocks with their language', async () => {
-    const { codeBlocks } = await import('../src/ui/app');
+    const { codeBlocks } = await import('../src/ui/clipboard');
     expect(codeBlocks('a\n```ts\nconst x = 1;\n```\nb\n```\nplain\n```')).toEqual([
       { lang: 'ts', code: 'const x = 1;' },
       { lang: '', code: 'plain' },
