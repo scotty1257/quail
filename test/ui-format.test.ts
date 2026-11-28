@@ -101,7 +101,10 @@ describe('code blocks in the transcript', () => {
     '```js\n' + Array.from({ length: n }, (_, i) => `const a${i} = ${i};`).join('\n') + '\n```';
 
   it('expands tabs: Ink measures a tab as zero columns, the terminal does not', () => {
-    expect(detab('\tx\t')).toBe('    x    ');
+    expect(detab('\tx\t')).toBe('    x   ');
+    // A pasted table keeps its columns: each tab runs to the next stop rather than a fixed four spaces.
+    expect(detab('a\tbb\nccc\td')).toBe('a   bb\nccc d');
+    expect(detab('\x1b[31mab\x1b[39m\tc')).toBe('\x1b[31mab\x1b[39m  c');
     expect(strip(renderMarkdown('```go\nfunc f() {\n\treturn\n}\n```', 60))).not.toContain('\t');
   });
 

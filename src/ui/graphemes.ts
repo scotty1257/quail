@@ -67,6 +67,9 @@ export function truncateStart(s: string, width: number, ellipsis = '…'): strin
   return ellipsis + out;
 }
 
+/** SGR colour codes and OSC 8 links, kept whole by `split` (the group) so they can be passed through. */
+const ANSI = /(\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\))/;
+
 /** Columns between tab stops when tabs are shown as spaces. */
 export const TAB_STOP = 4;
 
@@ -78,17 +81,24 @@ export function expandTabs(s: string, stop = TAB_STOP, startColumn = 0): string 
   if (!s.includes('\t')) return s;
   let out = '';
   let col = startColumn;
-  for (const g of graphemes(s)) {
-    if (g === '\t') {
-      const n = stop - (col % stop);
-      out += ' '.repeat(n);
-      col += n;
-    } else if (g === '\n' || g === '\r\n') {
-      out += g;
-      col = 0;
-    } else {
-      out += g;
-      col += displayWidth(g);
+  for (const part of s.split(ANSI)) {
+    // Colour codes and links take no columns.
+    if (part.startsWith('\x1b')) {
+      out += part;
+      continue;
+    }
+    for (const g of graphemes(part)) {
+      if (g === '\t') {
+        const n = stop - (col % stop);
+        out += ' '.repeat(n);
+        col += n;
+      } else if (g === '\n' || g === '\r\n') {
+        out += g;
+        col = 0;
+      } else {
+        out += g;
+        col += displayWidth(g);
+      }
     }
   }
   return out;

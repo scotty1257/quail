@@ -5,6 +5,7 @@ import { marked, type Token, type Tokens } from 'marked';
 import stringWidth from 'string-width';
 import wrapAnsi from 'wrap-ansi';
 import { gradient } from './gradient';
+import { expandTabs } from './graphemes';
 import { theme } from './theme';
 
 // cli-highlight registers every highlight.js language when it loads: only pay for that once a code block appears.
@@ -75,7 +76,7 @@ function wrap(s: string, width: number, indent = '', firstIndent = indent): stri
  * line is wider on screen than Ink thinks: the terminal wraps it into extra rows and the fullscreen view drifts off
  * the bottom. Everything shown in the transcript goes through this.
  */
-export const detab = (s: string) => (s.includes('\t') ? s.replace(/\t/g, '    ') : s);
+export const detab = (s: string) => expandTabs(s);
 
 /** Code blocks longer than this fold to their first lines until expanded (ctrl+o). */
 export const CODE_FOLD = 12;

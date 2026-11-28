@@ -3,7 +3,20 @@ import { Box, Text, useApp, useInput, usePaste } from 'ink';
 import { useEffect, useRef, useState } from 'react';
 import type { Completion } from './complete';
 import { editInEditor } from './editor';
+import { expandTabs, graphemes } from './graphemes';
 import { withoutMouse } from './mouse';
+import {
+  backspace,
+  cursorLeft,
+  cursorRight,
+  deleteForward,
+  inputDisplay,
+  lineEnd,
+  lineStart,
+  verticalMove,
+  wordLeft,
+  wordRight,
+} from './textedit';
 import { riskColor, theme } from './theme';
 
 export interface InputProps {
@@ -34,8 +47,6 @@ export interface InputProps {
   prompt?: string;
   borderColor?: string;
 }
-
-const isWordChar = (ch: string) => /[\p{L}\p{N}_]/u.test(ch);
 
 /** A paste this big shows as a chip in the input; the full text is sent. */
 const PASTE_LINES = 8;
@@ -165,7 +176,8 @@ export function TextInput({
         histIdx.current = -1;
         return set(found ?? search.before);
       }
-      if (key.backspace || key.delete) return setSearch({ ...search, query: search.query.slice(0, -1), skip: 0 });
+      if (key.backspace || key.delete)
+        return setSearch({ ...search, query: backspace(search.query, search.query.length).value, skip: 0 });
       if (key.ctrl || key.meta) return;
       if (input) setSearch({ ...search, query: search.query + input.replace(/\s+/g, ' '), skip: 0 });
     },
@@ -211,17 +223,22 @@ export function TextInput({
         }
         return;
       }
-      if (key.backspace || key.delete) {
+      if (key.backspace) {
         if (key.meta || (key.ctrl && input === 'w')) return deleteWordLeft();
         if (c === 0) return;
         // Backspace right after a paste chip removes the whole chip.
-        const chip = /\[pasted #\d+ · \d+ lines?\]$/.exec(s.slice(0, c));
-        if (chip) return set(s.slice(0, chip.index) + s.slice(c), chip.index);
-        return set(s.slice(0, c - 1) + s.slice(c), c - 1);
+        const e = backspace(s, c);
+        return set(e.value, e.cursor);
+      }
+      // Forward Delete (fn+delete, \x1b[3~): the grapheme after the cursor.
+      if (key.delete) {
+        if (c >= s.length) return;
+        const e = deleteForward(s, c);
+        return set(e.value, e.cursor);
       }
       // alt/option or ctrl with an arrow: a word at a time.
-      if (key.leftArrow) return key.meta || key.ctrl ? setCursorTo(wordLeft(s, c)) : setCursorTo(c - 1);
-      if (key.rightArrow) return key.meta || key.ctrl ? setCursorTo(wordRight(s, c)) : setCursorTo(c + 1);
+      if (key.leftArrow) return setCursorTo(key.meta || key.ctrl ? wordLeft(s, c) : cursorLeft(s, c));
+      if (key.rightArrow) return setCursorTo(key.meta || key.ctrl ? wordRight(s, c) : cursorRight(s, c));
       if (key.home) return setCursorTo(lineStart(s, c));
       if (key.end) return setCursorTo(lineEnd(s, c));
       if (key.upArrow || key.downArrow) {
@@ -229,12 +246,12 @@ export function TextInput({
         const lines = s.slice(0, c).split('\n');
         const onFirst = lines.length === 1;
         const onLast = !s.slice(c).includes('\n');
-        if (up && !onFirst) return moveVertical(-1);
+        if (up && !onFirst) return setCursorTo(verticalMove(s, c, -1) ?? c);
         if (up && !s && recall) {
           const back = recall();
           if (back !== undefined) return set(back);
         }
-        if (!up && !onLast) return moveVertical(1);
+        if (!up && !onLast) return setCursorTo(verticalMove(s, c, 1) ?? c);
         if (!history.length) return;
         if (histIdx.current === -1) draft.current = s;
         const next = up ? Math.min(histIdx.current + 1, history.length - 1) : histIdx.current - 1;
@@ -271,9 +288,9 @@ export function TextInput({
             return;
           }
           case 'b':
-            return setCursorTo(c - 1);
+            return setCursorTo(cursorLeft(s, c));
           case 'f':
-            return setCursorTo(c + 1);
+            return setCursorTo(cursorRight(s, c));
         }
         return;
       }
@@ -310,20 +327,6 @@ export function TextInput({
     const to = wordLeft(s, c);
     set(s.slice(0, to) + s.slice(c), to);
   }
-  function moveVertical(dir: -1 | 1) {
-    const s = v.current;
-    const c = cur.current;
-    const start = lineStart(s, c);
-    const col = c - start;
-    if (dir === -1) {
-      const prevEnd = start - 1;
-      const prevStart = lineStart(s, prevEnd);
-      setCursorTo(Math.min(prevStart + col, prevEnd));
-    } else {
-      const nextStart = lineEnd(s, c) + 1;
-      setCursorTo(Math.min(nextStart + col, lineEnd(s, nextStart)));
-    }
-  }
 
   // ── render ────────────────────────────────────────────────────────────────
   const cursorChar = (ch: string | undefined) => chalk.inverse(ch && ch !== '\n' ? ch : ' ');
@@ -333,12 +336,11 @@ export function TextInput({
       ? cursorChar(placeholder[0]) + chalk.hex(theme.faint)(placeholder.slice(1))
       : chalk.hex(theme.faint)(placeholder);
   } else if (mask) {
-    rendered = '•'.repeat(value.length) + (active ? cursorChar(undefined) : '');
+    rendered = '•'.repeat(graphemes(value).length) + (active ? cursorChar(undefined) : '');
   } else {
-    const before = value.slice(0, cursor);
-    const at = value[cursor];
-    const after = value.slice(cursor + (at && at !== '\n' ? 1 : 0));
-    rendered = active ? before + cursorChar(at) + after : value;
+    // Tabs show as spaces to the next tab stop; the text sent keeps them.
+    const { before, at, after } = inputDisplay(value, cursor);
+    rendered = active ? before + chalk.inverse(at) + after : expandTabs(value);
     if (value.startsWith('/')) rendered = rendered.replace(/^(\/\S*)/, (m) => chalk.hex(theme.accent)(m));
     rendered = rendered.replace(PASTE_CHIP, (m) => chalk.hex(theme.accent2)(m));
   }
@@ -415,24 +417,4 @@ export function TextInput({
       ) : null}
     </Box>
   );
-}
-
-function lineStart(s: string, c: number) {
-  return s.lastIndexOf('\n', c - 1) + 1;
-}
-function lineEnd(s: string, c: number) {
-  const i = s.indexOf('\n', c);
-  return i === -1 ? s.length : i;
-}
-function wordLeft(s: string, c: number) {
-  let i = c;
-  while (i > 0 && !isWordChar(s[i - 1])) i--;
-  while (i > 0 && isWordChar(s[i - 1])) i--;
-  return i;
-}
-function wordRight(s: string, c: number) {
-  let i = c;
-  while (i < s.length && !isWordChar(s[i])) i++;
-  while (i < s.length && isWordChar(s[i])) i++;
-  return i;
 }
