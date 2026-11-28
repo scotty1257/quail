@@ -140,23 +140,28 @@ function searchSecretReason(root: string, cwd: string): string | undefined {
   if (found) return `${displayPath(cwd, root)} contains ${found.shown}, which holds ${found.holds}`;
 }
 
-/** Why a write to `rel` (relative to the project's real path) needs a human: the file runs later, outside the sandbox. */
+/**
+ * Why a write to `rel` (relative to the project's real path) needs a human: the file runs later, outside the sandbox.
+ * Matched at any depth, since a nested clone (`vendor/lib/.git/hooks`), a workspace package's `.husky/` or a
+ * sub-folder's `.envrc` runs just the same as the root's.
+ */
 function runsLaterReason(rel: string): string | undefined {
   const shown = rel.split(sep).join('/');
   // Lower case: on a case-insensitive disk (macOS) `.GIT/hooks` is `.git/hooks`.
-  const [first, second, third] = shown.toLowerCase().split('/');
-  if (first === '.git') {
+  const parts = shown.toLowerCase().split('/');
+  const git = parts.indexOf('.git');
+  if (git >= 0) {
+    const [second, third] = parts.slice(git + 1);
     if (second === 'hooks')
       return `writes a git hook (${shown}), a program git runs outside the sandbox on your next commit, merge or checkout`;
     if (second === 'config' && third === undefined)
       return `changes git's config (${shown}), which can make git run programs (hooksPath, aliases, filters)`;
     return `changes git's own files (${shown}), which can make git run programs or break the repository`;
   }
-  if (first === '.quail')
+  if (parts.includes('.quail'))
     return `changes quail's project settings (${shown}); permissions, hooks, commands and agents there apply to later sessions`;
-  if (first === '.husky') return `changes a husky hook (${shown}), a program that runs on your next commit`;
-  if (first === '.envrc' && second === undefined)
-    return 'changes .envrc, a shell script direnv runs when you enter the project';
+  if (parts.includes('.husky')) return `changes a husky hook (${shown}), a program that runs on your next commit`;
+  if (parts.at(-1) === '.envrc') return `changes ${shown}, a shell script direnv runs when you enter that folder`;
 }
 
 /**

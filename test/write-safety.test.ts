@@ -72,6 +72,23 @@ describe('writes that always ask', () => {
       expect(ask(writeFileTool, { path, content: '' }, proj), path).toBeDefined();
   });
 
+  it('asks for protected names deeper in the project: nested clones, workspace husky hooks, any .envrc', () => {
+    const proj = dir('proj');
+    for (const [path, why] of [
+      ['vendor/lib/.git/hooks/pre-commit', /git hook/],
+      ['vendor/lib/.git/config', /git's config/],
+      ['vendor/lib/.GIT/info/attributes', /git's own files/],
+      ['packages/x/.husky/pre-commit', /husky hook/],
+      ['packages/x/.Husky/pre-push', /husky hook/],
+      ['services/api/.envrc', /direnv/],
+      ['services/api/.ENVRC', /direnv/],
+      ['packages/x/.quail/settings.toml', /quail's project settings/],
+    ] as const)
+      expect(ask(writeFileTool, { path, content: '' }, proj), path).toMatch(why);
+    for (const path of ['vendor/lib/.gitignore', 'src/.envrc.example', 'docs/.github/x.yml', 'a/.gitkeep'])
+      expect(ask(writeFileTool, { path, content: '' }, proj), path).toBeUndefined();
+  });
+
   it('asks for a protected path reached through another name for it', () => {
     const proj = dir('proj');
     mkdirSync(join(proj, '.git', 'hooks'), { recursive: true });
