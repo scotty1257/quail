@@ -87,6 +87,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - Cancelling now also stops an Ollama request that is still waiting for the model to load.
 
 ### Fixed
+- Stopping a command (ctrl+c, a timeout, `/jobs` kill or quitting quail) force-kills it after 2 seconds if it ignores the normal stop signal, so stuck commands and their children no longer keep running.
 - A reply cut off mid-stream (the server crashed or the connection dropped) is retried instead of being kept as a finished answer or running a half-received tool call. A cut-off summary or subagent report no longer ends the turn.
 - A request that times out says it timed out, and whether connecting or waiting for the reply did, instead of "Can't reach Ollama". quail no longer restarts Ollama when it is only slow to load a model.
 - The watchdog no longer cancels a long tool call (such as writing a big file) on llama-server, vLLM or hosted models while its arguments are still streaming in.
@@ -125,6 +126,8 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - quail ran React's development build; `dist/quail.js` is now a launcher that sets `NODE_ENV=production` before loading the app (`dist/app.js`), and code highlighting loads on first use.
 
 ### Security
+- In auto mode, sandboxed commands can't write to folders on your PATH (`~/.bun/bin`, `~/.pyenv/shims`, a project `bin/`), so they can't plant a program that later runs outside the sandbox. A project's `node_modules/.bin` and activated `.venv/bin` stay writable, so installs work.
+- Auto mode asks before each command when quail runs in your home folder or `/`, because the sandbox would let commands write anywhere there. Run quail in a project folder instead.
 - Deleting a memory, note or todo always asks first, even in auto mode or under an allow rule, and the question names what will be deleted.
 - quail's files (conversations, input history, telemetry, checkpoints, caches, pastes, API keys and config) are readable only by you. Files are created 0600 and folders 0700 whatever your umask, and existing ones with looser permissions are tightened the first time quail starts (only in folders that are clearly quail's).
 - Shell commands are read word by word, so a second command hidden behind a newline, `&`, `$( )`, `{ }`, `sh -c`, `sudo`, `env` or another wrapper no longer runs unasked or slips past a deny rule. Options that run code or write files (`rg --pre`, `find -exec`, `git diff --output`, `git -c`) ask too. "Always allow" offers the exact command instead of a rule like `rm*`.
