@@ -91,6 +91,10 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - Cancelling now also stops an Ollama request that is still waiting for the model to load.
 
 ### Fixed
+- An HTTP MCP server that drops the connection mid-reply no longer crashes quail, and a timed-out or interrupted MCP call closes its connection.
+- A language server that failed to start (a slow first start, say) is tried again after a minute, instead of giving no diagnostics until quail restarts.
+- `quail serve` answers 413 to a request body over 5 MB. Sessions unused for 30 minutes are dropped, and a server holds at most 32 (a new one past that gets 429).
+- Checkpoints aren't taken in folders directly under your home folder that aren't git repositories (~/Downloads, ~/Documents), and leave out archives, disk images, model weights, audio, video and any new file over 50 MB.
 - Starting quail while another quail session is writing no longer fails with "database is locked" or leaves sessions unusable; it waits up to 5 seconds.
 - `quail sessions rm` and `-r` match session ids literally, so `%` or `_` can no longer delete or resume every session.
 - Saving a memory works when `userName` contains characters like `(`, `+` or `.`.
