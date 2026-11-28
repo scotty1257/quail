@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, rmSync, type Stats, statSync } from 'node:fs';
 import { basename, join, relative } from 'node:path';
 import type { Message } from 'ollama';
 import { dataDir } from './paths';
@@ -92,6 +92,8 @@ export function toMarkdown(title: string, model: string, messages: Message[]): s
 /**
  * `@path` mentions: attach the file (or a directory listing) to the message.
  * The text keeps the mention; the contents go in an <attached_files> block at the end.
+ * Only regular files and directories are read: a device (`@/dev/zero`) never ends and a named pipe blocks until
+ * something writes to it. A mention that can't be read is skipped with a one-line note, so the send still goes through.
  */
 export function expandMentions(text: string, cwd: string): { text: string; files: string[] } {
   const files: string[] = [];
@@ -101,7 +103,7 @@ export function expandMentions(text: string, cwd: string): { text: string; files
     const raw = m[2].replace(/\\ /g, ' ').replace(/[,.;:!?)]+$/, '');
     if (IMAGE_RE.test(raw)) continue; // images are attached separately
     const p = resolvePath(cwd, raw);
-    let info;
+    let info: Stats;
     try {
       info = statSync(p);
     } catch {
@@ -109,26 +111,47 @@ export function expandMentions(text: string, cwd: string): { text: string; files
     }
     const rel = relative(cwd, p) || '.';
     if (files.includes(rel)) continue;
-    if (info.isDirectory()) {
-      const entries = readdirSync(p, { withFileTypes: true })
-        .filter((e) => !['node_modules', '.git'].includes(e.name))
-        .slice(0, 200)
-        .map((e) => `${e.name}${e.isDirectory() ? '/' : ''}`);
-      blocks.push(`<directory path="${rel}">\n${entries.join('\n')}\n</directory>`);
-    } else {
-      if (info.size > 2_000_000) continue;
-      let body = readFileSync(p, 'utf8');
-      if (body.includes('\u0000')) continue;
-      const cap = Math.min(30_000, budget);
-      if (cap <= 0) break;
-      if (body.length > cap) body = `${body.slice(0, cap)}\n… [truncated; read_file ${rel} with offset for the rest]`;
-      budget -= body.length;
-      blocks.push(`<file path="${rel}">\n${body}\n</file>`);
+    if (!info.isDirectory() && !info.isFile()) {
+      blocks.push(skippedNote(rel, 'not a regular file'));
+      continue;
     }
+    const cap = Math.min(30_000, budget);
+    if (info.isFile() && info.size > 2_000_000) continue;
+    if (info.isFile() && cap <= 0) break;
+    let block: { text: string; chars: number } | undefined;
+    try {
+      block = info.isDirectory() ? { text: directoryBlock(p, rel), chars: 0 } : fileBlock(p, rel, cap);
+    } catch (e) {
+      blocks.push(skippedNote(rel, `couldn't read it (${(e as NodeJS.ErrnoException).code ?? 'error'})`));
+      continue;
+    }
+    if (!block) continue;
+    budget -= block.chars;
+    blocks.push(block.text);
     files.push(rel);
   }
   if (!blocks.length) return { text, files };
   return { text: `${text}\n\n<attached_files>\n${blocks.join('\n')}\n</attached_files>`, files };
+}
+
+/** The note left in place of a mention that wasn't attached, so the model knows why it's missing. */
+const skippedNote = (rel: string, why: string) => `<skipped path="${rel}">${why}</skipped>`;
+
+/** A directory's first 200 entries, without node_modules and .git. */
+function directoryBlock(p: string, rel: string): string {
+  const entries = readdirSync(p, { withFileTypes: true })
+    .filter((e) => !['node_modules', '.git'].includes(e.name))
+    .slice(0, 200)
+    .map((e) => `${e.name}${e.isDirectory() ? '/' : ''}`);
+  return `<directory path="${rel}">\n${entries.join('\n')}\n</directory>`;
+}
+
+/** A text file cut to `cap` characters and the characters it used, or undefined for a binary file (a NUL byte). */
+function fileBlock(p: string, rel: string, cap: number): { text: string; chars: number } | undefined {
+  let body = readFileSync(p, 'utf8');
+  if (body.includes('\u0000')) return undefined;
+  if (body.length > cap) body = `${body.slice(0, cap)}\n… [truncated; read_file ${rel} with offset for the rest]`;
+  return { text: `<file path="${rel}">\n${body}\n</file>`, chars: body.length };
 }
 
 /** What the user ran with `!cmd`, as context for the next turn. */
