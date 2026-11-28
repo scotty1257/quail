@@ -17,6 +17,18 @@ export function nowString(): string {
   return `${d.toLocaleDateString(undefined, { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}, ${d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })} (${tz})`;
 }
 
+/**
+ * The reason a delete must be confirmed: deleting the user's own memories, notes or todos can't be undone, so it asks
+ * even in auto mode and under an allow rule. Names the item (shortened) so the human sees what goes; an unknown id
+ * still asks, naming the id.
+ */
+export function deleteReason(kind: 'memory' | 'note' | 'todo', id: number | undefined): string {
+  const text = id === undefined ? undefined : store.itemText(kind, id);
+  if (text === undefined) return `delete ${kind} #${id ?? '?'}`;
+  const short = text.length > 60 ? `${text.slice(0, 59).trimEnd()}…` : text;
+  return `delete the ${kind} "${short}"`;
+}
+
 export const nowTool = defineTool({
   name: 'now',
   description: 'Get the current local date and time.',
@@ -37,6 +49,7 @@ export const memoryTool = defineTool({
     id: z.number().optional().describe('Memory id for delete'),
   }),
   risk: 'safe',
+  alwaysAsk: (a) => (a.action === 'delete' ? deleteReason('memory', a.id) : undefined),
   label: (a) => `${a.action}${a.text ? ` "${a.text}"` : ''}${a.id ? ` #${a.id}` : ''}`,
   async run({ action, text, id }, ctx) {
     if (action === 'save') {
@@ -68,6 +81,7 @@ export const notesTool = defineTool({
     id: z.number().optional(),
   }),
   risk: 'safe',
+  alwaysAsk: (a) => (a.action === 'delete' ? deleteReason('note', a.id) : undefined),
   label: (a) => `${a.action}${a.text ? ` "${a.text.slice(0, 40)}"` : ''}`,
   async run({ action, text, id }) {
     if (action === 'add') {
@@ -99,6 +113,7 @@ export const todosTool = defineTool({
     id: z.number().optional(),
   }),
   risk: 'safe',
+  alwaysAsk: (a) => (a.action === 'delete' ? deleteReason('todo', a.id) : undefined),
   label: (a) => `${a.action}${a.text ? ` "${a.text.slice(0, 40)}"` : ''}${a.id ? ` #${a.id}` : ''}`,
   async run({ action, text, due, id }) {
     if (action === 'add') {

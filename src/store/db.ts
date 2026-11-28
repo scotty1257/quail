@@ -198,6 +198,13 @@ export function memoriesWithEmbeddings(): (Memory & { embedding: Float32Array | 
   }));
 }
 
+/** The text of one memory, note or todo, so an approval prompt can name what a delete will remove. */
+export function itemText(kind: 'memory' | 'note' | 'todo', id: number): string | undefined {
+  const table = { memory: 'memories', note: 'notes', todo: 'todos' }[kind];
+  const row = getDb().prepare(`SELECT text FROM ${table} WHERE id = ?`).get(id) as { text: string } | undefined;
+  return row?.text;
+}
+
 export function deleteMemory(id: number): boolean {
   return getDb().prepare(`DELETE FROM memories WHERE id = ?`).run(id).changes > 0;
 }
