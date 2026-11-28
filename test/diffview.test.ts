@@ -45,3 +45,53 @@ describe('diff view', () => {
     expect(renderDiff('').replace(/\x1b\[[0-9;]*m/g, '')).toBe('No changes.');
   });
 });
+
+describe('diff view edge cases', () => {
+  const strip = (s: string) => s.replace(/\x1b\[[0-9;]*m/g, '').replace(/\x1b\]8;[^\x07\x1b]*(\x07|\x1b\\)/g, '');
+  it('counts a changed line that starts with --- or +++ as content, not a header', () => {
+    const p = [
+      'diff --git a/notes.md b/notes.md',
+      'index 1..2 100644',
+      '--- a/notes.md',
+      '+++ b/notes.md',
+      '@@ -1,2 +1,2 @@',
+      '---- old rule',
+      '++++ new rule',
+      ' keep',
+      '',
+    ].join('\n');
+    expect(summarizeDiff(p).files).toEqual([{ path: 'notes.md', added: 1, removed: 1 }]);
+    const out = strip(renderDiff(p));
+    expect(out).toContain('---- old rule');
+    expect(out).toContain('++++ new rule');
+    expect(out).not.toContain('--- a/notes.md');
+  });
+  it('reads quoted paths as git prints them', () => {
+    const p = [
+      'diff --git "a/caf\\303\\251 \\"x\\".txt" "b/caf\\303\\251 \\"x\\".txt"',
+      'index 1..2 100644',
+      '--- "a/caf\\303\\251 \\"x\\".txt"',
+      '+++ "b/caf\\303\\251 \\"x\\".txt"',
+      '@@ -1 +1 @@',
+      '-a',
+      '+b',
+      '',
+    ].join('\n');
+    expect(summarizeDiff(p).files).toEqual([{ path: 'café "x".txt', added: 1, removed: 1 }]);
+    expect(strip(renderDiff(p))).toContain('▍ café "x".txt');
+  });
+  it('reads unquoted paths with spaces, even ones containing " b/"', () => {
+    const p = ['diff --git a/my b/file.txt b/my b/file.txt', '@@ -1 +1 @@', '-a', '+b', ''].join('\n');
+    expect(summarizeDiff(p).files[0].path).toBe('my b/file.txt');
+  });
+  it('names a renamed file by its new path', () => {
+    const p = [
+      'diff --git a/old name.txt b/new name.txt',
+      'similarity index 100%',
+      'rename from old name.txt',
+      'rename to new name.txt',
+      '',
+    ].join('\n');
+    expect(summarizeDiff(p).files).toEqual([{ path: 'new name.txt', added: 0, removed: 0 }]);
+  });
+});
