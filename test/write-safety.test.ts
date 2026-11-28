@@ -185,6 +185,33 @@ describe('secret files always ask to read', () => {
       expect(ask(listDirTool, { pattern }, proj), pattern).toBeUndefined();
   });
 
+  it('asks when a list_dir glob listed from a folder that holds a secret one could match it', () => {
+    const proj = dir('proj');
+    mkdirSync(join(home, '.ssh'));
+    for (const pattern of ['.s*h/*', '.ss[h]/*', '{.ssh,x}/*', '.?ssh/*', '.*/*', '**/*'])
+      expect(ask(listDirTool, { path: '~', pattern }, proj), pattern).toMatch(/SSH keys/);
+    expect(ask(listDirTool, { path: '~/notes', pattern: '**/*' }, proj)).toBeUndefined();
+  });
+
+  it("doesn't list files a glob reaches through a symlink that leads out of the folder", async () => {
+    const proj = dir('proj');
+    mkdirSync(join(home, '.ssh'));
+    writeFileSync(join(home, '.ssh', 'id_rsa'), 'PRIVATE KEY');
+    symlinkSync(join(home, '.ssh'), join(proj, 'docs'));
+    mkdirSync(join(proj, 'src'));
+    writeFileSync(join(proj, 'src', 'a.ts'), '');
+    symlinkSync('src', join(proj, 'lib')); // a link that stays inside is fine
+    expect(ask(listDirTool, { pattern: 'docs/*' }, proj)).toMatch(/SSH keys/);
+    for (const pattern of ['{docs,x}/*', 'doc[s]/*', '{docs,src,lib}/*']) {
+      const r = await run(listDirTool, { pattern }, proj);
+      expect(r.output, pattern).not.toMatch(/id_rsa/);
+    }
+    const mixed = await run(listDirTool, { pattern: '{docs,src,lib}/*' }, proj);
+    expect(mixed.output).toMatch(/src\/a\.ts/);
+    expect(mixed.output).toMatch(/lib\/a\.ts/);
+    expect(mixed.output).toMatch(/symlink/);
+  });
+
   it('asks to write a secret file even when the project is the home folder', () => {
     mkdirSync(join(home, '.ssh'));
     expect(ask(writeFileTool, { path: '.ssh/authorized_keys', content: 'ssh-ed25519 AAAA' }, home)).toMatch(/SSH keys/);

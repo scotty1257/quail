@@ -185,17 +185,19 @@ export function writeAskReason(cwd: string, abs: string): string | undefined {
 
 /**
  * Why a list_dir glob needs a human: it climbs out of the folder being listed (`../../.ssh/*`, `{..,src}/*`, an
- * absolute path), so checking `path` alone says nothing about where it reads, or the folder its fixed part names is a
- * secret one (`.ssh/*` listed from `~`).
+ * absolute path), so checking `path` alone says nothing about where it reads; or the folder its fixed part names is a
+ * secret one (`.ssh/*` listed from `~`); or that folder holds a secret one a glob could match (`.s*h/*`, `{.ssh,x}/*`
+ * or `**` from `~`), which is the check grep makes.
  */
 function patternAskReason(root: string, pattern: string, cwd: string): string | undefined {
   const shown = displayPath(cwd, root);
   if (pattern.includes('..') || isAbsolute(pattern) || pattern.startsWith('~'))
     return `the pattern ${pattern} reaches outside ${shown}`;
   // The part before the first glob character is a fixed folder; everything after stays below it.
-  const fixed = pattern.split('/').filter(Boolean);
-  const firstGlob = fixed.findIndex((p) => /[*?[\]{}()!+@]/.test(p));
-  return secretPathReason(join(root, ...(firstGlob < 0 ? fixed : fixed.slice(0, firstGlob))), cwd);
+  const parts = pattern.split('/').filter(Boolean);
+  const firstGlob = parts.findIndex((p) => /[*?[\]{}()!+@]/.test(p));
+  const base = join(root, ...(firstGlob < 0 ? parts : parts.slice(0, firstGlob)));
+  return firstGlob < 0 ? secretPathReason(base, cwd) : searchSecretReason(base, cwd);
 }
 
 const IGNORED = new Set([
@@ -273,14 +275,26 @@ export const listDirTool = defineTool({
     if (pattern) {
       const { glob } = await import('node:fs/promises');
       const out: string[] = [];
+      // Node's glob follows a symlink that a segment names literally (`{docs,x}/*`, `doc[s]/*`), so a link inside
+      // the folder can lead the listing anywhere. Matches that really live outside the folder are left out.
+      const realBase = realTarget(root);
+      let outside = 0;
       for await (const f of glob(pattern, {
         cwd: root,
         exclude: (n: string | { name: string }) => IGNORED.has(typeof n === 'string' ? n.split('/').pop()! : n.name),
       })) {
+        const real = realTarget(join(root, f));
+        if (!realBase || !real || !within(realBase, real)) {
+          outside++;
+          continue;
+        }
         out.push(f);
         if (out.length >= 300) break;
       }
-      return { output: out.sort().join('\n') || 'No matches.', summary: `${out.length} matches` };
+      const note = outside
+        ? `\n(${outside} matches left out: they lead outside ${displayPath(ctx.cwd, root)} through a symlink. List the link's target with path to see them.)`
+        : '';
+      return { output: (out.sort().join('\n') || 'No matches.') + note, summary: `${out.length} matches` };
     }
     const lines: string[] = [];
     let count = 0;
