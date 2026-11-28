@@ -55,6 +55,13 @@ export function getDb(path = dbPath()): DB {
   return db;
 }
 
+/** Close the database, which also folds the write-ahead log back into it. getDb opens it again if needed. */
+export function closeDb() {
+  const open = db;
+  db = undefined;
+  open?.close();
+}
+
 /** Turn free text into a forgiving FTS5 OR-query. */
 export function ftsQuery(q: string): string {
   const words = q.toLowerCase().match(/[\p{L}\p{N}]{2,}/gu) ?? [];

@@ -36,10 +36,11 @@ import { isRemote, KEY_PAGES, listProviders, remoteModel } from '../llm/provider
 import { mcpClients, mcpReport } from '../mcp';
 import { fitHint } from '../memfit';
 import { saveMemory, suggestMemories } from '../memory';
-import { createSession } from '../modes';
 import { commandsDir, configPath, personaPath } from '../paths';
 import { contextReport, perfReport } from '../perf';
 import { runShell, trustedSummary, trustProject } from '../settings';
+import { shutdown } from '../shutdown';
+import { autoModeWarning } from '../startup';
 import * as store from '../store/db';
 import { undoLast } from '../tools/edit';
 import { planProgress, renderPlan } from '../tools/plan';
@@ -72,6 +73,7 @@ import { renderDiff } from './diffview';
 import { flow, pulse } from './gradient';
 import { appendHistory, loadHistory } from './history';
 import { TextInput } from './input';
+import { exitSteps, resumeSession } from './lifecycle';
 import { detab, renderMarkdown, splitStable } from './markdown';
 import { wheel, withoutMouse } from './mouse';
 import { riskColor, SPINNER, theme, toolVerb, VERBS } from './theme';
@@ -148,6 +150,8 @@ export interface AppProps {
   warm?: Promise<void>;
   /** Fill the terminal (alternate screen) with a scrollable transcript instead of printing into scrollback. */
   fullscreen?: boolean;
+  /** Called when /resume switches to another session, so the caller saves that one on the way out. */
+  onSession?: (s: Session) => void;
 }
 
 let nextId = 1;
@@ -218,6 +222,7 @@ export function App({
   showBanner = true,
   warm,
   fullscreen = false,
+  onSession,
 }: AppProps) {
   const { exit, suspendTerminal } = useApp();
   const { columns, rows } = useWindowSize();
@@ -353,7 +358,11 @@ export function App({
   useEffect(() => {
     if (!titled) return;
     stdout.write('\x1b[22;0t');
-    return () => void stdout.write('\x1b[23;0t');
+    shutdown.setTerminalMode('title', true);
+    return () => {
+      stdout.write('\x1b[23;0t');
+      shutdown.setTerminalMode('title', false);
+    };
   }, [titled, stdout]);
   const waiting = !!approval;
   useEffect(() => {
@@ -468,6 +477,8 @@ export function App({
       notice(`Resumed “${session.title ?? 'session'}”`, 'ok');
     }
     if (session.settings.untrusted && !oneShot) notice(session.settings.untrusted, 'warn');
+    const autoWarning = autoModeWarning(session);
+    if (autoWarning && !oneShot) notice(autoWarning, 'warn');
     for (const c of mcpClients())
       if (!c.alive) notice(`MCP server ${c.name} didn't start: ${c.error ?? 'unknown error'} (/mcp)`, 'warn');
     const issues = session.config.configIssues ?? [];
@@ -711,7 +722,13 @@ export function App({
     if (exiting.current) return exit();
     exiting.current = true;
     const userTurns = s.messages.filter((m) => m.role === 'user').length;
-    if (s.mode !== 'chat' || userTurns < 2) return exit();
+    const steps = exitSteps({ busy, mode: s.mode, userTurns });
+    if (steps.abortTurn) {
+      approval?.resolve('no');
+      setApproval(null);
+      abortRef.current?.abort();
+    }
+    if (!steps.offerMemories) return exit();
     setBusy(true);
     setPhase('remembering');
     try {
@@ -1228,18 +1245,9 @@ export function App({
         const load = (id: string) => {
           const row = store.loadSession(id);
           if (!row) return notice('Session not found', 'error');
-          const mode = row.mode === 'code' || row.mode === 'ask' ? row.mode : 'chat';
-          const next = createSession({
-            config: s.config,
-            mode,
-            cwd: s.cwd,
-            model: row.model,
-            id: row.id,
-            messages: row.messages,
-            title: row.title,
-          });
-          next.auto = s.auto;
+          const next = resumeSession(s, row);
           sessionRef.current = next;
+          onSession?.(next);
           console.clear();
           setItems([{ id: nextId++, kind: 'banner' }]);
           setTimeout(() => {
@@ -1352,6 +1360,8 @@ export function App({
     const s = sessionRef.current;
     s.auto = !s.auto;
     if (s.auto) s.planMode = false;
+    const warning = autoModeWarning(s);
+    if (warning) notice(warning, 'warn');
     rerender();
     if (s.auto && approval && !approval.req.reason && approval.req.tool.name !== 'exit_plan') {
       approval.resolve('yes');

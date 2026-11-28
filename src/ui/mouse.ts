@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events';
+import { shutdown } from '../shutdown';
 
 /**
  * Mouse-wheel input for the fullscreen transcript.
@@ -68,6 +69,7 @@ let reporting = false;
 export function setMouseReporting(on: boolean, out: NodeJS.WriteStream = process.stdout) {
   out.write(on ? '\x1b[?1000h\x1b[?1006h' : '\x1b[?1006l\x1b[?1000l');
   reporting = on;
+  shutdown.setTerminalMode('mouse', on);
 }
 
 /** Run `fn` with wheel reporting off (an editor or the shell has the terminal), then restore it. */

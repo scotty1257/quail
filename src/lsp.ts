@@ -358,14 +358,16 @@ const normUri = (u: string) => {
 
 const clients = new Map<string, Promise<LspClient>>();
 const failures = new Map<string, string>();
+/** Every server process started, held directly: at exit there is no later tick for a promise to resolve in. */
+const spawned = new Set<LspClient>();
 
-process.on('exit', () => {
-  for (const c of clients.values())
-    void c.then(
-      (x) => x.kill(),
-      () => {},
-    );
-});
+/** Kill every language server now (synchronously), for quail's shutdown. */
+export function killAllLsp() {
+  for (const c of spawned) c.kill();
+  spawned.clear();
+  clients.clear();
+}
+process.on('exit', killAllLsp);
 
 /** The running client for `file`, starting its server if needed. Rejects with a readable reason when unavailable. */
 export function lspFor(cwd: string, file: string, overrides: Record<string, string> = {}): Promise<LspClient> {
@@ -377,6 +379,7 @@ export function lspFor(cwd: string, file: string, overrides: Record<string, stri
   let p = clients.get(key);
   if (!p) {
     const client = new LspClient(server, cwd);
+    spawned.add(client);
     p = client.initialize().then(
       () => client,
       (e: Error) => {

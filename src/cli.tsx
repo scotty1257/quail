@@ -17,11 +17,15 @@ import {
 import { loadEvalHistory, runEval, saveResults, suggestionReport, suggestModels, summarize } from './eval';
 import { listModels, loadedModels, OllamaUnavailable, warmup } from './llm/client';
 import { listProviders, remoteModel } from './llm/providers';
+import { killAllLsp } from './lsp';
+import { stopMcp } from './mcp';
 import { fitHint, modelFit } from './memfit';
 import { backfillEmbeddings } from './memory';
 import { createSession } from './modes';
 import { configPath } from './paths';
 import { shellInit, suggestCommand } from './shellcmd';
+import { shutdown, signalExitCode } from './shutdown';
+import { autoModeWarning, chooseFrontEnd } from './startup';
 import * as store from './store/db';
 import { briefingPrompt } from './today';
 import { killAllJobs } from './tools/shell';
@@ -213,7 +217,11 @@ async function main() {
 
   const sub = positionals[0];
   // Config problems: the app shows them as notices; everything else prints them here.
-  const tui = (!sub || sub === 'code' || sub === 'chat') && values.print === undefined && !!process.stdout.isTTY;
+  const tui =
+    (!sub || sub === 'code' || sub === 'chat') &&
+    values.print === undefined &&
+    !!process.stdin.isTTY &&
+    !!process.stdout.isTTY;
   if (config.configIssues?.length && !tui && sub !== 'doctor')
     for (const i of config.configIssues)
       process.stderr.write(chalk.hex(theme.warn)(`quail: config ${i.path} ${i.message}\n`));
@@ -347,6 +355,26 @@ async function main() {
     fail(
       `--${values.worktree ? 'worktree' : 'plan'} is for code mode: quail code ${values.worktree ? '--worktree' : '--plan'}`,
     );
+  // Without a terminal there is no interactive UI: run headless when there is a prompt, otherwise say to use -p.
+  const frontEnd = chooseFrontEnd({
+    mode,
+    today,
+    print: values.print !== undefined,
+    prompt,
+    stdinTTY: !!process.stdin.isTTY,
+    stdoutTTY: !!process.stdout.isTTY,
+  });
+  if (frontEnd.kind === 'error') fail(frontEnd.message);
+  const headlessRun = frontEnd.kind === 'headless';
+
+  // From here on every way out (quitting, a signal, a crash) runs the same steps once; see src/shutdown.ts.
+  // Headless runs handle SIGINT themselves: the first one stops the turn and still prints the result.
+  shutdown.install(process, headlessRun ? ['SIGTERM', 'SIGHUP'] : undefined);
+  let current: Session | undefined;
+  shutdown.onShutdown(() => current?.save());
+  shutdown.onShutdown(killAllJobs);
+  shutdown.onShutdown(stopMcp);
+  shutdown.onShutdown(killAllLsp);
   let worktree: Worktree | undefined;
   if (values.worktree) {
     try {
@@ -356,7 +384,11 @@ async function main() {
     }
     cwd = worktree.cwd;
     process.chdir(cwd);
+    // An unchanged worktree is removed however quail stops; one with changes is kept, and this says where.
+    const w = worktree;
+    shutdown.onShutdown(() => process.stderr.write(chalk.hex(theme.faint)(`  ${finishWorktree(w).message}\n`)));
   }
+  shutdown.onShutdown(store.closeDb);
 
   // Build or resume the session.
   let resumed: ReturnType<typeof store.loadSession>;
@@ -366,7 +398,7 @@ async function main() {
   const model = routeModel(config, values.model ?? resumed?.model ?? config.models[mode]);
   if (config.profile) await (await import('./profile-cli')).enforceProfile(config);
   await checkModel(config, model);
-  await startMcpServers(config, mode !== 'ask' && !today && values.print === undefined && !!process.stdout.isTTY);
+  await startMcpServers(config, !headlessRun && mode !== 'ask' && !today);
 
   const session = createSession({
     config,
@@ -383,26 +415,23 @@ async function main() {
   if (values.auto) session.auto = true;
   if (values.plan) session.planMode = true;
   if (worktree) session.worktree = { path: worktree.path, branch: worktree.branch };
-  const leaveWorktree = () => {
-    killAllJobs();
-    if (!worktree) return;
-    const r = finishWorktree(worktree);
-    process.stderr.write(chalk.hex(theme.faint)(`  ${r.message}\n`));
-  };
+  current = session;
   if (today) {
     session.grounding = 'off';
     prompt = await briefingPrompt(config);
   }
 
-  // Headless: -p, or ask mode writing to a pipe.
-  if (values.print !== undefined || (mode === 'ask' && !process.stdout.isTTY)) {
+  // Headless: -p, ask mode writing to a pipe, or no terminal to draw on.
+  if (headlessRun) {
     if (!prompt) fail('Nothing to do: pass a prompt to -p');
     if (session.settings.untrusted)
       process.stderr.write(chalk.hex(theme.warn)(`quail: ${session.settings.untrusted}\n`));
+    const autoWarning = autoModeWarning(session);
+    if (autoWarning) process.stderr.write(chalk.hex(theme.warn)(`quail: ${autoWarning}\n`));
     try {
       return await headless(session, prompt, format as OutputFormat);
     } finally {
-      leaveWorktree();
+      shutdown.run();
     }
   }
 
@@ -450,10 +479,13 @@ async function main() {
     if (config.ui.mouse) {
       captureMouse(process.stdin);
       setMouseReporting(true);
-      process.once('exit', () => setMouseReporting(false));
     }
   }
-  const { waitUntilExit } = render(
+  // Ink owns these while it is mounted and undoes them when it unmounts; the shutdown only steps in if it didn't.
+  shutdown.setTerminalMode('kitty', true);
+  shutdown.setTerminalMode('altScreen', fullscreen);
+  shutdown.setTerminalMode('cursor', true);
+  const ink = render(
     <App
       session={session}
       version={pkg.version}
@@ -462,6 +494,9 @@ async function main() {
       showBanner={interactive}
       warm={warm}
       fullscreen={fullscreen}
+      onSession={(s) => {
+        current = s;
+      }}
     />,
     {
       exitOnCtrlC: false,
@@ -469,16 +504,30 @@ async function main() {
       kittyKeyboard: { mode: 'auto', flags: ['disambiguateEscapeCodes'] },
     },
   );
-  await waitUntilExit();
-  session.save();
-  if (interactive && session.messages.length)
+  shutdown.onUiShutdown(() => {
+    ink.unmount();
+    shutdown.setTerminalMode('kitty', false);
+    shutdown.setTerminalMode('altScreen', false);
+  });
+  try {
+    await ink.waitUntilExit();
+  } catch (e) {
+    // A crash in render: put the terminal back before saying what happened.
+    shutdown.run();
+    fail((e as Error)?.stack ?? String(e));
+  }
+  const last = current ?? session;
+  last.save();
+  if (interactive && last.messages.length)
     process.stdout.write(
       chalk.hex(theme.faint)(
-        `\n  resume with: quail${mode === 'chat' ? '' : ` ${mode}`} -r ${session.id.slice(0, 8)}${worktree ? ` (from ${worktree.cwd})` : ''}\n`,
+        `\n  resume with: quail${last.mode === 'chat' ? '' : ` ${last.mode}`} -r ${last.id.slice(0, 8)}${worktree ? ` (from ${worktree.cwd})` : ''}\n`,
       ),
     );
-  leaveWorktree();
+  shutdown.run();
   process.stdout.write('\n');
+  // Don't wait on whatever is still open (a model stream /exit cut off, a slow MCP server): everything is saved.
+  process.exit();
 }
 
 type OutputFormat = 'text' | 'json' | 'stream-json';
@@ -541,7 +590,12 @@ function eventJson(ev: AgentEvent): Record<string, unknown> | undefined {
  */
 async function headless(session: Session, prompt: string, format: OutputFormat = 'text') {
   const ac = new AbortController();
-  process.on('SIGINT', () => ac.abort());
+  // The first ctrl+c stops the turn (the result still prints); a second one leaves at once.
+  process.on('SIGINT', () => {
+    if (!ac.signal.aborted) return ac.abort();
+    shutdown.run();
+    process.exit(signalExitCode('SIGINT'));
+  });
   const err = (s: string) =>
     format === 'text' && process.stderr.isTTY && process.stderr.write(chalk.hex(theme.faint)(s));
   const emit = (o: Record<string, unknown>) => process.stdout.write(JSON.stringify(o) + '\n');

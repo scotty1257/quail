@@ -215,7 +215,8 @@ export class Session {
   private buildSystem: (s: Session) => string;
   private beforeTurn?: SessionInit['beforeTurn'];
   private makeAgent?: SessionInit['makeAgent'];
-  private cliRules?: Partial<Rules>;
+  /** The --allow and --deny rules this run was started with (kept when /resume switches sessions). */
+  readonly cliRules?: Partial<Rules>;
 
   constructor(o: SessionInit) {
     this.id = o.id ?? randomUUID();
