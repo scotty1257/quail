@@ -44,9 +44,9 @@ import { shutdown } from '../shutdown';
 import { autoModeWarning } from '../startup';
 import * as store from '../store/db';
 import { undoLast } from '../tools/edit';
-import { planProgress, renderPlan } from '../tools/plan';
+import { renderPlan } from '../tools/plan';
 import type { Risk, ToolResult } from '../tools/registry';
-import { killJob, listJobs, runningJobs } from '../tools/shell';
+import { killJob, listJobs } from '../tools/shell';
 import { searchProvider } from '../tools/web';
 import { ago, duration, tildify } from '../util/format';
 import { notify, speak, speakable, stopSpeaking } from '../voice';
@@ -57,7 +57,6 @@ import {
   Banner,
   BusyLine,
   MemoryReview,
-  meter,
   Notice,
   Select,
   type SelectItem,
@@ -71,7 +70,7 @@ import {
 } from './components';
 import { renderDiff } from './diffview';
 import { drainNext, type Followup, FollowupQueue } from './followups';
-import { flow, pulse } from './gradient';
+import { pulse } from './gradient';
 import { sessionTitle, truncateEnd } from './graphemes';
 import { appendHistory, loadHistory } from './history';
 import { TextInput } from './input';
@@ -79,7 +78,8 @@ import { exitSteps, resumeSession } from './lifecycle';
 import { detab, LiveHighlight, renderMarkdown, splitStable } from './markdown';
 import { createPathCache } from './mentionpaths';
 import { wheel, withoutMouse } from './mouse';
-import { riskColor, SPINNER, theme, toolVerb, VERBS } from './theme';
+import { StatusBar, useStatusLine } from './statusbar';
+import { theme, toolVerb, VERBS } from './theme';
 import { itemsToRender, selectRows, transcriptKey, type ViewItem } from './viewport';
 
 type Item =
@@ -221,7 +221,6 @@ export function App({
   const [review, setReview] = useState<string[] | null>(null);
   const [, setInputValue] = useState('');
   const [suggesting, setSuggesting] = useState(false);
-  const [statusText, setStatusText] = useState('');
   // @mention paths per folder, re-listed at most every few seconds so new files show up.
   const mentionPaths = useMemo(() => createPathCache(), []);
   const [exitArmed, setExitArmed] = useState(false);
@@ -387,25 +386,7 @@ export function App({
   }, [warm]);
 
   // Custom status line: a shell command from the config, given the session as JSON.
-  const refreshStatus = useCallback(() => {
-    const s = sessionRef.current;
-    if (!s.config.statusLine) return;
-    const input = JSON.stringify({
-      session_id: s.id,
-      mode: s.mode,
-      model: s.model,
-      cwd: s.cwd,
-      auto: s.auto,
-      plan_mode: s.planMode,
-      context_used: s.contextUsage,
-      git_branch: s.gitBranch,
-      worktree: s.worktree?.branch,
-      jobs_running: runningJobs().length,
-    });
-    void runShell(s.config.statusLine, { cwd: s.cwd, input, timeoutSec: 5 }).then((r) =>
-      setStatusText(r.code === 0 ? (r.stdout.trim().split('\n')[0] ?? '') : ''),
-    );
-  }, []);
+  const [statusText, refreshStatus] = useStatusLine(sessionRef);
 
   const push = useCallback((...xs: NewItem[]) => {
     setItems((prev) => [...prev, ...xs.map((x) => ({ ...x, id: nextId++ }) as Item)]);
@@ -2041,111 +2022,6 @@ function PlanView({ steps }: { steps: import('../tools/registry').PlanStep[] }) 
           </Text>
         </Text>
       ))}
-    </Box>
-  );
-}
-
-const reuseColor = (r: number) => (r >= 0.8 ? theme.ok : r >= 0.5 ? theme.warn : theme.err);
-
-function StatusBar({
-  session,
-  ctxPct,
-  tps,
-  exitArmed,
-  modelReady,
-  frame,
-  custom,
-}: {
-  session: Session;
-  ctxPct: number;
-  tps?: number;
-  exitArmed: boolean;
-  modelReady: boolean;
-  frame: number;
-  custom?: string;
-}) {
-  // A blank line between the input and the bar keeps the two filled backgrounds apart.
-  if (exitArmed)
-    return (
-      <Box paddingX={2} marginTop={1}>
-        <Text color={theme.warn}>Press ctrl+c again to quit</Text>
-      </Box>
-    );
-  const ctxColor = ctxPct > 75 ? theme.err : ctxPct > 50 ? theme.warn : theme.faint;
-  const sep = <Text color={theme.faint}> · </Text>;
-  const jobs = runningJobs().length;
-  const plan = session.plan.length ? planProgress(session.plan) : undefined;
-  const modeLabel = session.planMode ? (
-    <Text backgroundColor={theme.think} color={theme.onAccent} bold>
-      {' ⏸ plan '}
-    </Text>
-  ) : session.auto ? (
-    <Text backgroundColor={theme.accent2} color={theme.onAccent} bold>
-      {' ⏵⏵ auto '}
-    </Text>
-  ) : session.mode === 'code' ? (
-    <Text backgroundColor={theme.panel} color={theme.muted}>
-      {' ⏸ ask first '}
-    </Text>
-  ) : null;
-  return (
-    <Box paddingX={2} justifyContent="space-between" gap={2} backgroundColor={theme.bar} marginTop={1}>
-      <Box flexShrink={0}>
-        <Text>
-          {modeLabel}
-          {modeLabel ? sep : null}
-          {session.gitBranch || session.worktree ? (
-            <>
-              <Text color={session.worktree ? theme.accent : theme.peach}>
-                ⎇ {session.worktree?.branch ?? session.gitBranch}
-              </Text>
-              {sep}
-            </>
-          ) : null}
-          <Text color={theme.sky}>{session.model}</Text>
-          {!modelReady ? (
-            <Text color={theme.faint}> {flow(SPINNER[frame % SPINNER.length], frame)} loading</Text>
-          ) : null}
-          {sep}
-          <Text color={session.think ? theme.think : theme.faint}>{session.think ? '✻ think' : 'no think'}</Text>
-          {session.mode !== 'code' && session.grounding !== 'off' && searchProvider(session.config) ? (
-            <>
-              {sep}
-              <Text color={theme.link}>⌕ web {session.grounding}</Text>
-            </>
-          ) : null}
-          {plan && plan.done < plan.total ? (
-            <Text color={theme.accent}>
-              {' '}
-              · ▤ {plan.done}/{plan.total}
-            </Text>
-          ) : null}
-          {jobs ? (
-            <Text color={riskColor.exec}>
-              {' '}
-              · ⚙ {jobs} job{jobs === 1 ? '' : 's'}
-            </Text>
-          ) : null}
-          {session.settings.untrusted ? <Text color={theme.warn}> · ▲ /trust</Text> : null}
-          {tps ? <Text color={theme.faint}> · {tps.toFixed(0)} tok/s</Text> : null}
-          {session.perf.requests > 1 ? (
-            <Text color={reuseColor(session.perf.reuse)}> · ⚡{Math.round(session.perf.reuse * 100)}%</Text>
-          ) : null}
-          {ctxPct > 0 ? (
-            <>
-              {sep}
-              <Text color={theme.faint}>ctx </Text>
-              <Text>{meter(ctxPct)}</Text>
-              <Text color={ctxColor}> {ctxPct}%</Text>
-            </>
-          ) : null}
-        </Text>
-      </Box>
-      <Box flexShrink={1}>
-        <Text color={theme.faint} wrap="truncate-start">
-          {custom || tildify(session.cwd)}
-        </Text>
-      </Box>
     </Box>
   );
 }
