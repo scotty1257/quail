@@ -85,7 +85,8 @@ export class Checkpoints {
     if (this.ready !== undefined) return this.ready;
     if (!this.eligible) return (this.ready = false);
     try {
-      if (!existsSync(this.gitDir)) {
+      // HEAD, not the directory: a failed first attempt can leave the directory without a repository in it.
+      if (!existsSync(join(this.gitDir, 'HEAD'))) {
         mkdirSync(this.gitDir, { recursive: true });
         await this.git(['init', '--quiet']);
         await this.git(['config', 'core.autocrlf', 'false']);
@@ -95,8 +96,9 @@ export class Checkpoints {
       writeFileSync(join(this.gitDir, 'info', 'exclude'), EXCLUDES.join('\n') + '\n');
       return (this.ready = true);
     } catch (e) {
+      // Not cached: the user may fix the git error the notice shows, and the next turn should then snapshot.
       this.fail(e);
-      return (this.ready = false);
+      return false;
     }
   }
 
