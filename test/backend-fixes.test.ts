@@ -83,9 +83,15 @@ async function drain<T>(gen: AsyncGenerator<T>): Promise<{ events: T[]; error?: 
 const doneOf = (events: StreamEvent[]) =>
   events.find((e) => e.type === 'done') as Extract<StreamEvent, { type: 'done' }>;
 
+// Set for the whole file (vi.stubEnv would be undone by the afterEach below), and put back afterwards.
+const savedDataDir = process.env.QUAIL_DATA_DIR;
 beforeAll(() => {
   process.env.QUAIL_DATA_DIR = mkdtempSync(join(tmpdir(), 'quail-backend-fixes-'));
   resetCalibrationCache();
+});
+afterAll(() => {
+  if (savedDataDir === undefined) delete process.env.QUAIL_DATA_DIR;
+  else process.env.QUAIL_DATA_DIR = savedDataDir;
 });
 
 afterEach(() => {
@@ -199,6 +205,8 @@ describe('AGENT-4: a 4xx that mentions tools', () => {
       await kindFor(400, '"auto" tool choice requires --enable-auto-tool-choice and --tool-call-parser to be set'),
     ).toBe('no_tools');
     expect(await kindFor(400, 'tools param requires --jinja flag')).toBe('no_tools');
+    expect(await kindFor(400, 'Function calling is not supported for this model')).toBe('no_tools');
+    expect(await kindFor(400, 'Tool calling not supported')).toBe('no_tools');
   });
 
   it('does not stop sending tools to the model after a context overflow', async () => {

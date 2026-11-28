@@ -167,7 +167,7 @@ export class ThinkSplitter {
  * without --jinja "tools param requires --jinja flag" (older builds: "Cannot use tools with stream").
  */
 const NO_TOOLS =
-  /no endpoints found.*tool|does(?: not|n't) support (?:tool|function)|tools? (?:use |calling )?(?:is|are) not supported|tool choice requires|tools? param requires|cannot use tools/i;
+  /no endpoints found.*tool|does(?: not|n't) support (?:tool|function)|(?:tools?|function) (?:use |calling )?(?:(?:is|are) )?not supported|tool choice requires|tools? param requires|cannot use tools/i;
 
 /**
  * A 4xx about the request's size or rate. It can mention tools ("6000 of tool input") or reasoning, but it is never
