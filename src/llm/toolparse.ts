@@ -46,12 +46,16 @@ function stripWrappers(text: string): string {
     .trim();
 }
 
-/** Keys that open a tool call written as JSON (the ones `normalize` reads a name from). */
-const CALL_KEYS = new Set(['name', 'tool', 'tool_name', 'function']);
-/** Markers that only ever start a tool call. */
-const CALL_MARKERS = ['<tool_call>', '<|tool_call', '[TOOL_CALLS]', '<function_call'];
+/**
+ * First keys that can open a tool call written as JSON: the ones `normalize` reads a name from, and the keys models
+ * put before the name (`{"type":"function","function":…}`, `{"id":…,"name":…}`, `{"arguments":…,"name":…}`).
+ */
+const CALL_KEYS = new Set(['name', 'tool', 'tool_name', 'function', 'type', 'id', 'arguments', 'parameters']);
+/** Markers that start a tool call; `<tool_call` covers `<tool_call>` and `<tool_calls>`. */
+const CALL_MARKERS = ['<tool_call', '<|tool_call', '[TOOL_CALLS]', '<function_call'];
 
-type Verdict = 'call' | 'wait' | 'text';
+/** 'maybe': a call may start here, hold it back; 'wait': too little has arrived to tell; 'text': show it. */
+type Verdict = 'maybe' | 'wait' | 'text';
 
 /** The index of the first non-whitespace character at or after `j` (s.length when there is none). */
 function nextNonSpace(s: string, j: number): number {
@@ -59,23 +63,23 @@ function nextNonSpace(s: string, j: number): number {
   return j;
 }
 
-/** Does a JSON object at `s[i]` (a `{`) look like a tool call? 'wait' until its first key has arrived. */
+/** Could a JSON object at `s[i]` (a `{`) be a tool call? 'wait' until its first key has arrived. */
 function objectVerdict(s: string, i: number): Verdict {
   const j = nextNonSpace(s, i + 1);
   if (j === s.length) return 'wait';
   if (s[j] !== '"') return 'text';
   const head = s.slice(j, j + 40);
   const key = /^"([^"]*)"\s*:/.exec(head);
-  if (key) return CALL_KEYS.has(key[1]) ? 'call' : 'text';
+  if (key) return CALL_KEYS.has(key[1]) ? 'maybe' : 'text';
   return head.length < 40 ? 'wait' : 'text';
 }
 
-/** Could a tool call start at `s[i]`? 'wait' while too little of it has arrived to tell. Never copies the tail. */
+/** Could a tool call start at `s[i]`? Never copies the tail. */
 function verdictAt(s: string, i: number): Verdict {
   const c = s[i];
   if (c !== '<' && c !== '[' && c !== '{' && c !== '`') return 'text';
   for (const m of CALL_MARKERS) {
-    if (s.startsWith(m, i)) return 'call';
+    if (s.startsWith(m, i)) return 'maybe';
     if (s.length - i < m.length && m.startsWith(s.slice(i))) return 'wait';
   }
   if (c === '{') return objectVerdict(s, i);
@@ -98,47 +102,117 @@ function verdictAt(s: string, i: number): Verdict {
 }
 
 /**
- * Holds back streamed reply text from the point where a tool call written as text may begin, so the wrapper and
- * the JSON never reach the screen when the call is recovered from the reply. Text before that point streams as
- * usual; held text is shown at the end of the reply when it turned out not to be a call. The price: a JSON code
- * block in an ordinary answer appears when the reply ends rather than while it streams.
+ * Where the JSON of a held candidate starts: the candidate itself, the first line of its fence, or what follows its
+ * marker. 'wait' until that has arrived; a number past the marker when no JSON follows it (it was only a mention).
+ */
+function jsonStart(s: string, h: number): number | 'wait' | { release: number } {
+  let end: number;
+  if (s.startsWith('[TOOL_CALLS]', h)) end = h + '[TOOL_CALLS]'.length;
+  else if (s[h] === '{' || s[h] === '[') return h;
+  else if (s[h] === '`') end = s.indexOf('\n', h) + 1;
+  else {
+    const gt = s.indexOf('>', h);
+    if (gt < 0) return s.length - h < 40 ? 'wait' : { release: h + 1 };
+    end = gt + 1;
+  }
+  const j = nextNonSpace(s, end);
+  if (j === s.length) return 'wait';
+  return s[j] === '{' || s[j] === '[' ? j : { release: end };
+}
+
+/**
+ * Holds back streamed reply text where a tool call written as text may begin, so its wrapper and JSON never reach
+ * the screen when the call is recovered from the reply. Once the held JSON is complete it is either a call to a
+ * known tool (held to the end of the reply, whose text after the call is then shown cleaned) or not, and then it
+ * is shown at once and streaming carries on. JSON that only might be a call shows when its last brace arrives.
  */
 export class ToolCallFilter {
   private content = '';
   private shown = 0;
-  private holding = false;
+  /** Where the held candidate starts, while one is held. */
+  private hold = -1;
+  /** The held candidate's JSON, scanned incrementally: where it starts, how far the scan got, and its state. */
+  private json = { start: -1, at: 0, depth: 0, inStr: false };
+  /** A call to a known tool was found: everything from `hold` on waits for the end of the reply. */
+  private call = false;
+
+  constructor(private readonly known: Set<string>) {}
 
   /** Add a streamed chunk; returns the text that can be shown now. */
   push(chunk: string): string {
     this.content += chunk;
-    if (this.holding) return '';
-    const s = this.content;
-    let until = s.length;
-    for (let i = this.shown; i < s.length; i++) {
-      const v = verdictAt(s, i);
-      if (v === 'text') continue;
-      until = i;
-      if (v === 'call') this.holding = true;
-      break;
+    let out = '';
+    while (!this.call) {
+      if (this.hold >= 0) {
+        const r = this.resolve();
+        if (r === 'wait') break;
+        out += this.release(r);
+        continue;
+      }
+      const s = this.content;
+      let i = this.shown;
+      let v: Verdict = 'text';
+      for (; i < s.length; i++) {
+        v = verdictAt(s, i);
+        if (v !== 'text') break;
+      }
+      out += this.release(i);
+      if (v !== 'maybe') break;
+      this.hold = i;
     }
-    const out = s.slice(this.shown, until);
-    this.shown = until;
     return out;
   }
 
   /**
-   * The reply ended. `rest` is the reply without the recovered calls, or undefined when none was recovered.
-   * Returns what is left to show: the held text, or the part of `rest` that wasn't shown yet.
+   * The reply ended; `recovered` says whether calls were recovered from its text. Returns what is left to show:
+   * the held text as it was, or, after a recovered call, the held part's text without the call and its wrapper.
    */
-  finish(rest?: string): string {
-    if (rest === undefined) {
-      const out = this.content.slice(this.shown);
-      this.shown = this.content.length;
-      return out;
+  finish(recovered: boolean): string {
+    const unshown = this.content.slice(this.shown);
+    this.shown = this.content.length;
+    if (!recovered) return unshown;
+    const r = extractToolCalls(unshown, this.known);
+    return r.calls.length ? r.rest : unshown;
+  }
+
+  private release(until: number): string {
+    const out = this.content.slice(this.shown, until);
+    this.shown = until;
+    this.hold = -1;
+    this.json.start = -1;
+    return out;
+  }
+
+  /** The held candidate: still open ('wait'), a call (held from now on), or not a call (show up to the index). */
+  private resolve(): number | 'wait' {
+    const s = this.content;
+    if (this.json.start < 0) {
+      const j = jsonStart(s, this.hold);
+      if (j === 'wait') return 'wait';
+      if (typeof j === 'object') return j.release;
+      this.json = { start: j, at: j, depth: 0, inStr: false };
     }
-    // What was shown is the start of the reply, so it is the start of `rest` too, give or take whitespace.
-    const before = this.content.slice(0, this.shown).trim();
-    return rest.startsWith(before) ? rest.slice(before.length) : '';
+    const end = this.scan();
+    if (end < 0) return 'wait';
+    if (!extractToolCalls(s.slice(this.json.start, end), this.known).calls.length) return end;
+    this.call = true;
+    return 'wait';
+  }
+
+  /** Continue the bracket scan of the held JSON; the index after its closing bracket, or -1 while it is open. */
+  private scan(): number {
+    const s = this.content;
+    const st = this.json;
+    for (; st.at < s.length; st.at++) {
+      const c = s[st.at];
+      if (st.inStr) {
+        if (c === '\\') st.at++;
+        else if (c === '"') st.inStr = false;
+      } else if (c === '"') st.inStr = true;
+      else if (c === '{' || c === '[') st.depth++;
+      else if ((c === '}' || c === ']') && --st.depth === 0) return ++st.at;
+    }
+    return -1;
   }
 }
 

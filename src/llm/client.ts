@@ -81,7 +81,9 @@ export async function* chatStream(host: string, o: ChatOptions): AsyncGenerator<
   const useTools = o.tools?.length && !noTools.has(o.model) ? o.tools : undefined;
   let emitted = false;
   // With tools on, a call the model writes as text is held back from the stream, so its wrapper never shows.
-  const filter = useTools ? new ToolCallFilter() : undefined;
+  const filter = useTools
+    ? new ToolCallFilter(new Set([...useTools.map((t) => t.function.name!), ...(o.extraToolNames ?? [])]))
+    : undefined;
   try {
     for await (const ev of backend.chat({
       model: id,
@@ -116,7 +118,7 @@ export async function* chatStream(host: string, o: ChatOptions): AsyncGenerator<
         useTools,
         o.extraToolNames,
       );
-      const tail = filter?.finish(recovered ? message.content : undefined);
+      const tail = filter?.finish(recovered > 0);
       if (tail) yield { type: 'text', text: tail };
       const decodeSec = m.decodeMs / 1000;
       yield {

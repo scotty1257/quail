@@ -254,6 +254,10 @@ describe('AGENT-11: a tool call written as text', () => {
     'a json fence': `\`\`\`json\n${json}\n\`\`\``,
     'a tool_code fence': `\`\`\`tool_code\n${json}\n\`\`\``,
     'a bare object': json,
+    '<tool_calls>': `<tool_calls>\n[${json}]\n</tool_calls>`,
+    'type before function': '{"type":"function","function":{"name":"read_file","arguments":{"path":"a.ts"}}}',
+    'id before name': '{"id":"call_1","name":"read_file","arguments":{"path":"a.ts"}}',
+    'arguments before name': '{"arguments":{"path":"a.ts"},"name":"read_file"}',
   };
 
   it('leaves none of its wrapper in the answer text', () => {
@@ -265,17 +269,16 @@ describe('AGENT-11: a tool call written as text', () => {
   });
 
   /** Stream `text` one character at a time; what was shown before the end, and what was shown in all. */
-  function stream(text: string, rest?: (all: string) => string | undefined) {
-    const f = new ToolCallFilter();
+  function stream(text: string) {
+    const f = new ToolCallFilter(known);
     let live = '';
     for (const ch of text) live += f.push(ch);
-    return { live, all: live + f.finish(rest?.(text)) };
+    return { live, all: live + f.finish(extractToolCalls(text, known).calls.length > 0) };
   }
 
   it('never streams the wrapper or the JSON, even split into single characters', () => {
     for (const [what, call] of Object.entries(wrapped)) {
-      const text = `Let me look.\n${call}`;
-      const { live, all } = stream(text, (t) => extractToolCalls(t, known).rest);
+      const { live, all } = stream(`Let me look.\n${call}`);
       expect(live, what).toBe('Let me look.\n');
       expect(all, what).toBe('Let me look.\n');
     }
@@ -285,13 +288,37 @@ describe('AGENT-11: a tool call written as text', () => {
     const answer = 'Run this:\n```bash\nls -la\n```\nand an array [1, 2] or a set {a, b}.';
     expect(stream(answer).live).toBe(answer);
     const config = 'The config:\n```json\n{"version": "1.0.0"}\n```\n';
-    expect(stream(config).all).toBe(config); // held while it might be a call, shown once it is not
-    expect(stream(config).live).toContain('{"version": "1.0.0"}\n'); // streamed as soon as its first key showed
+    expect(stream(config).all).toBe(config);
   });
 
-  it('shows text that looked like a call but was not one when the reply ends', () => {
-    const text = 'Example: {"name": "my-app"}';
-    expect(stream(text, () => undefined).all).toBe(text);
+  it('shows JSON that looked like a call as soon as it closes, and streams on after it', () => {
+    const pkg = 'Your package.json:\n```json\n{"name": "my-app", "version": "1.0.0"}\n```\nThen run npm install now.';
+    expect(stream(pkg).live).toBe(pkg); // all of it before the reply ends, not just up to the JSON
+    const mention = 'Wrap it in <tool_call> tags, like the docs say.';
+    expect(stream(mention).live).toBe(mention);
+  });
+
+  it('shows the text after a recovered call even when its wrapper changed the text before it', () => {
+    for (const call of [`<tool_calls>[${json}]</tool_calls>`, `<tool_call>${json}</tool_call>`]) {
+      const text = `Reading it.\n\n\n\n${call}\nThen I will fix it.`;
+      expect(stream(text).all).toBe('Reading it.\n\n\n\nThen I will fix it.');
+    }
+  });
+
+  it('streams the text after a JSON block that is not a call through chatStream, word by word', async () => {
+    ollama.script = [{ content: 'Your package.json:\n```json\n{"name": "my-app"}\n```\nThen run npm install now.' }];
+    const tools = [{ type: 'function', function: { name: 'read_file', description: 'read', parameters: {} } }];
+    const texts: string[] = [];
+    for await (const ev of chatStream(ollama.host, {
+      model: 'small',
+      messages: [{ role: 'user', content: 'x' }],
+      tools,
+    }))
+      if (ev.type === 'text') texts.push(ev.text);
+    // The fake streams a word at a time: held to the end, the words after the block would arrive as one chunk.
+    const then = texts.findIndex((t) => t.includes('Then'));
+    expect(texts[then]).not.toContain('install');
+    expect(texts.slice(then + 1).join('')).toContain('install');
   });
 
   it('reaches the screen without the call through chatStream, with progress while it is held', async () => {
