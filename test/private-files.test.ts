@@ -142,6 +142,22 @@ describe('tightening existing files', () => {
     expect(mode(join(dataDir, 'later.txt'))).toBe(0o644);
   });
 
+  it("never sweeps a root that isn't quail's own (QUAIL_DATA_DIR=~ or a project folder)", () => {
+    const home = mkdtempSync(join(tmpdir(), 'quail-home-'));
+    vi.stubEnv('HOME', home);
+    writeFileSync(join(home, 'notes.txt'), '', { mode: 0o644 });
+    const project = join(home, 'site');
+    mkdirSync(project, { mode: 0o755 });
+    chmodSync(project, 0o755);
+    writeFileSync(join(project, 'index.html'), '', { mode: 0o644 });
+    expect(fs.tightenPermissions([home, project])).toBe(0);
+    expect(fs.tightenPermissions([tmpdir(), '/'])).toBe(0);
+    expect(mode(join(home, 'notes.txt'))).toBe(0o644);
+    expect(mode(project)).toBe(0o755);
+    expect(mode(join(project, 'index.html'))).toBe(0o644);
+    vi.unstubAllEnvs();
+  });
+
   it('does nothing when the roots do not exist yet', () => {
     const root = mkdtempSync(join(tmpdir(), 'quail-tighten-'));
     expect(fs.tightenPermissions([join(root, 'data'), join(root, 'config')])).toBe(0);

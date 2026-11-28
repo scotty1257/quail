@@ -1,5 +1,6 @@
 import { appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
-import { dirname, join, resolve, sep } from 'node:path';
+import { homedir } from 'node:os';
+import { basename, dirname, join, resolve, sep } from 'node:path';
 import { CONFIG_DIR, DATA_DIR } from './config';
 
 /**
@@ -53,6 +54,19 @@ function tighten(path: string, isDir: boolean, mode: number): boolean {
  * may be outside quail's directories) and entries someone else owns are left alone; an entry that can't be read or
  * changed is skipped, so a stray file never stops the rest.
  */
+/**
+ * Whether a root is safe to sweep. QUAIL_DATA_DIR and QUAIL_CONFIG_DIR can point anywhere, and a sweep of `~` or a
+ * project folder would chmod the user's own files. So only a folder that is clearly quail's is swept: never `/`, the
+ * home folder or one of its parents, and only one whose name says quail or that holds quail's database or config.
+ */
+export function isQuailRoot(root: string): boolean {
+  const r = resolve(root);
+  const home = resolve(homedir());
+  if (r === sep || r === home || home.startsWith(r + sep)) return false;
+  if (/quail/i.test(basename(r))) return true;
+  return ['quail.db', 'config.toml', SWEPT_STAMP].some((f) => existsSync(join(r, f)));
+}
+
 function tightenTree(path: string, uid: number | undefined): number {
   let st: ReturnType<typeof lstatSync>;
   try {
@@ -89,6 +103,7 @@ export function tightenPermissions(roots = quailRoots()): number {
   const stamp = join(data, SWEPT_STAMP);
   if (existsSync(stamp)) {
     for (const root of roots) {
+      if (!isQuailRoot(root)) continue;
       try {
         const st = lstatSync(root);
         if (!st.isSymbolicLink() && (uid === undefined || st.uid === uid) && tighten(root, true, st.mode & 0o7777))
@@ -97,7 +112,7 @@ export function tightenPermissions(roots = quailRoots()): number {
     }
     return changed;
   }
-  for (const root of roots) changed += tightenTree(root, uid);
+  for (const root of roots) if (isQuailRoot(root)) changed += tightenTree(root, uid);
   try {
     if (existsSync(data)) writePrivateFile(stamp, String(Date.now()));
   } catch {}

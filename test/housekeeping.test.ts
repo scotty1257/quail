@@ -33,8 +33,9 @@ describe('housekeeping', () => {
   });
 
   it("tightens quail's data and config directories at startup", async () => {
-    const data = tmp();
-    const config = tmp();
+    // Named like the real ones: the sweep only touches folders that are clearly quail's (see isQuailRoot).
+    const data = mkdtempSync(join(tmpdir(), 'quail-data-'));
+    const config = mkdtempSync(join(tmpdir(), 'quail-config-'));
     chmodSync(data, 0o755);
     chmodSync(config, 0o755);
     writeFileSync(join(data, 'history.jsonl'), '', { mode: 0o644 });
