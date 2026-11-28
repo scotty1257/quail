@@ -3,9 +3,9 @@ import { join } from 'node:path';
 import { Box, Static, Text, useApp, useInput, useWindowSize } from 'ink';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { compactNotice } from '../agent/compaction';
-import type { ApprovalAnswer, ApprovalRequest, Session } from '../agent/session';
+import type { Session } from '../agent/session';
 import { loadAgents } from '../agents';
-import { isHarnessMessage, shellContext, stripContext, toMarkdown } from '../attachments';
+import { isHarnessMessage, stripContext, toMarkdown } from '../attachments';
 import { type CustomCommand, expandCommand, loadCommands, parseSlash } from '../commands';
 import { ensureConfigFile } from '../config';
 import { saveModelChoice } from '../configedit';
@@ -23,11 +23,10 @@ import { autoModeWarning } from '../startup';
 import * as store from '../store/db';
 import { undoLast } from '../tools/edit';
 import { renderPlan } from '../tools/plan';
-import type { Risk } from '../tools/registry';
 import { killJob, listJobs } from '../tools/shell';
 import { searchProvider } from '../tools/web';
 import { ago, tildify } from '../util/format';
-import { speak, speakable, stopSpeaking } from '../voice';
+import { stopSpeaking } from '../voice';
 import { Approval } from './approval';
 import { useTerminalChrome } from './chrome';
 import { copyToClipboard, pasteClipboardImage, pickCopy } from './clipboard';
@@ -35,13 +34,11 @@ import { complete } from './complete';
 import {
   AssistantBlock,
   Banner,
-  BusyLine,
   MemoryReview,
   Notice,
   Select,
   type SelectItem,
   StatsLine,
-  ThinkingLive,
   ThoughtLine,
   ToolLine,
   UserMessage,
@@ -54,13 +51,14 @@ import { sessionTitle, truncateEnd } from './graphemes';
 import { appendHistory, loadHistory } from './history';
 import { TextInput } from './input';
 import { exitSteps, resumeSession } from './lifecycle';
-import { detab, LiveHighlight, renderMarkdown, splitStable } from './markdown';
+import { renderMarkdown } from './markdown';
 import { createPathCache } from './mentionpaths';
 import { mentionCandidates, prepareMessage } from './mentions';
 import { ScrollHint, useViewport } from './scroll';
 import { StatusBar, useStatusLine } from './statusbar';
-import { theme, VERBS } from './theme';
+import { theme } from './theme';
 import { type Item, lastToolOutput, useTranscript } from './transcript';
+import { TurnStatus, TurnView, useTurn } from './turn';
 import { scrollMove, transcriptKey } from './viewport';
 
 type Picker = { title: string; items: SelectItem<string>[]; onSelect: (v: string) => void };
@@ -133,24 +131,6 @@ export function App({
   const session = sessionRef.current;
 
   const { items, push, notice, md, replay, reset } = useTranscript(showBanner, width);
-  const [busy, setBusy] = useState(false);
-  const [liveText, setLiveText] = useState('');
-  const [liveThinking, setLiveThinking] = useState('');
-  const [phase, setPhase] = useState<'waiting' | 'thinking' | 'streaming' | 'tool' | 'compacting' | 'remembering'>(
-    'waiting',
-  );
-  const [runningTool, setRunningTool] = useState<{
-    name: string;
-    label: string;
-    risk: Risk;
-    since: number;
-    detail?: string;
-  } | null>(null);
-  // Rough size of what the model has produced this turn (chars/4), and tools run: shown while busy.
-  const [turnOut, setTurnOut] = useState({ tokens: 0, tools: 0 });
-  // Tokens the server must read before it can answer (set when a request starts, cleared by the first output).
-  const [reading, setReading] = useState(0);
-  const [approval, setApproval] = useState<{ req: ApprovalRequest; resolve: (a: ApprovalAnswer) => void } | null>(null);
   const [picker, setPicker] = useState<Picker | null>(null);
   // /connect <provider>: asking for an API key.
   const [connect, setConnect] = useState<{ provider: string; checking?: boolean; error?: string } | null>(null);
@@ -161,7 +141,31 @@ export function App({
   const mentionPaths = useMemo(() => createPathCache(), []);
   const [exitArmed, setExitArmed] = useState(false);
 
-  const [turnStart, setTurnStart] = useState(0);
+  const {
+    busy,
+    setBusy,
+    phase,
+    setPhase,
+    approval,
+    setApproval,
+    abortRef,
+    turnStart,
+    lastStats,
+    runTurn,
+    runBang,
+    live,
+    status,
+  } = useTurn({
+    sessionRef,
+    oneShot,
+    width,
+    transcript: { push, notice },
+    rerender: () => rerender(),
+    finished: (wall, answer) => finished(wall, answer),
+    refreshStatus: () => refreshStatus(),
+    onIdle: () => drainQueue(),
+    exit,
+  });
   const { stdout, staticKey, reprint, redraw, finished, suspend } = useTerminalChrome({
     cwd: session.cwd,
     ui: session.config.ui,
@@ -178,8 +182,6 @@ export function App({
   const [modelReady, setModelReady] = useState(!warm);
   const [, force] = useState(0);
   const rerender = () => force((x) => x + 1);
-  const [lastStats, setLastStats] = useState<{ tps: number } | null>(null);
-  const [verb, setVerb] = useState(VERBS[0]);
   const history = useRef<string[]>(oneShot ? [] : loadHistory());
   // Follow-ups typed while busy; ↑ in an empty input takes the newest back to edit.
   const queue = useRef(new FollowupQueue());
@@ -201,7 +203,6 @@ export function App({
       setQueued(queue.current.labels());
     }, 0);
   };
-  const abortRef = useRef<AbortController | null>(null);
   const exiting = useRef(false);
   const custom = useMemo<CustomCommand[]>(() => loadCommands(session.cwd), [session.cwd]);
   const commands = useMemo<[string, string][]>(
@@ -248,224 +249,6 @@ export function App({
     if (initialPrompt) void runTurn(initialPrompt);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [runTurn, notice, session, refreshStatus, oneShot, replay, initialPrompt]);
-
-  // ── one conversation turn ─────────────────────────────────────────────────
-  async function runTurn(
-    text: string,
-    opts: { display?: string; images?: string[]; model?: string; think?: boolean } = {},
-  ) {
-    const s = sessionRef.current;
-    if (!oneShot) push({ kind: 'user', text: opts.display ?? text });
-    const ac = new AbortController();
-    abortRef.current = ac;
-    setBusy(true);
-    setPhase('waiting');
-    setVerb(VERBS[Math.floor(Math.random() * VERBS.length)]);
-    const turnStarted = Date.now();
-    setTurnStart(turnStarted);
-    setTurnOut({ tokens: 0, tools: 0 });
-    let outChars = 0;
-    const grew = (n: number) => {
-      outChars += n;
-      const t = Math.round(outChars / 4);
-      setTurnOut((o) => (o.tokens === t ? o : { ...o, tokens: t }));
-    };
-
-    // Per-command overrides (custom commands can pin a model or thinking).
-    const restore = { model: s.model, think: s.think };
-    if (opts.model) s.model = opts.model;
-    if (opts.think !== undefined) s.think = opts.think;
-
-    let text$ = '';
-    let spoken = ''; // this turn's last answer, for /say
-    let thinking$ = '';
-    let thinkStart = 0;
-    let thoughtCommitted = false;
-    let firstBlock = true;
-    let tokens = 0;
-    let tps = 0;
-    let modelSeconds = 0;
-    let promptTok = 0;
-    let cachedTok = 0;
-    let prefillMs = 0;
-    let model = s.model;
-
-    const commitThought = () => {
-      if (thinking$ && !thoughtCommitted) {
-        thoughtCommitted = true;
-        push({ kind: 'thought', seconds: (Date.now() - thinkStart) / 1000, text: thinking$ });
-        setLiveThinking('');
-      }
-    };
-    const commitText = (all: boolean) => {
-      const [stable, rest] = all ? [text$.trim(), ''] : splitStable(text$);
-      if (stable) {
-        push({
-          kind: 'md',
-          rendered: renderMarkdown(stable, width, { collapse: true }),
-          first: firstBlock,
-          source: stable,
-          width,
-        });
-        firstBlock = false;
-        text$ = rest;
-      } else if (all) text$ = '';
-      setLiveText(text$);
-    };
-
-    try {
-      for await (const ev of s.run(text, {
-        signal: ac.signal,
-        images: opts.images,
-        approve: (req) => new Promise((resolve) => setApproval({ req, resolve })),
-      })) {
-        if (ev.type !== 'request' && ev.type !== 'checkpoint') setReading(0);
-        switch (ev.type) {
-          case 'request':
-            setReading(ev.newTokens);
-            setPhase('waiting');
-            break;
-          case 'thinking':
-            if (!thinking$) thinkStart = Date.now();
-            thinking$ += ev.text;
-            grew(ev.text.length);
-            setPhase('thinking');
-            setLiveThinking(thinking$);
-            break;
-          case 'text':
-            commitThought();
-            text$ += ev.text;
-            grew(ev.text.length);
-            setPhase('streaming');
-            commitText(false);
-            break;
-          case 'assistant':
-            if (ev.message.content.trim()) spoken = ev.message.content;
-            commitThought();
-            commitText(true);
-            tokens += ev.stats.evalTokens;
-            modelSeconds += ev.stats.seconds;
-            promptTok += ev.stats.metrics.promptTokens;
-            cachedTok += ev.stats.metrics.cachedTokens;
-            prefillMs += ev.stats.metrics.prefillMs;
-            tps = ev.stats.tokensPerSec;
-            model = s.model;
-            setLastStats({ tps });
-            thinking$ = '';
-            thoughtCommitted = false;
-            firstBlock = true;
-            setPhase('waiting');
-            break;
-          case 'tool_progress':
-            setRunningTool((r) => (r ? { ...r, detail: ev.text } : r));
-            break;
-          case 'plan':
-            rerender();
-            break;
-          case 'mode':
-            notice(
-              `Plan approved — ${ev.auto ? 'auto mode on, implementing' : 'implementing (edits ask first)'}`,
-              'ok',
-            );
-            rerender();
-            break;
-          case 'tool_start': {
-            const tool = s.tools.find((t) => t.name === ev.name);
-            const risk = (
-              typeof tool?.risk === 'string'
-                ? tool.risk
-                : ev.name === 'web_search' || ev.name === 'fetch_url'
-                  ? 'network'
-                  : 'exec'
-            ) as Risk;
-            setRunningTool({ name: ev.name, label: ev.label, risk, since: Date.now() });
-            setPhase('tool');
-            break;
-          }
-          case 'tool_end': {
-            setRunningTool(null);
-            setTurnOut((o) => ({ ...o, tools: o.tools + 1 }));
-            setPhase('waiting');
-            if (ev.result.hidden) break;
-            const tool = s.tools.find((t) => t.name === ev.name);
-            const risk = (
-              typeof tool?.risk === 'string'
-                ? tool.risk
-                : ev.name === 'run_command'
-                  ? 'exec'
-                  : ev.name === 'web_search' || ev.name === 'fetch_url'
-                    ? 'network'
-                    : 'safe'
-            ) as Risk;
-            push({ kind: 'tool', name: ev.name, label: ev.label, risk, result: ev.result, ms: ev.ms });
-            break;
-          }
-          case 'escalated':
-            notice(
-              `The small model ${ev.reason} — handing this turn to ${ev.to}. Loading it can take a moment.`,
-              'warn',
-            );
-            setVerb('Calling in the big bird');
-            rerender();
-            break;
-          case 'compacting':
-            setPhase('compacting');
-            break;
-          case 'compacted':
-            notice(
-              `Context was ${Math.round(ev.before * 100)}% full — compacted to ${Math.round(s.contextUsage * 100)}%; the task, decisions and files are pinned`,
-              'info',
-            );
-            break;
-          case 'notice':
-            if (ev.discard) {
-              // The step is redone: close off what was streamed so the retry starts its own block.
-              commitThought();
-              commitText(true);
-              thinking$ = '';
-              thoughtCommitted = false;
-              firstBlock = true;
-            }
-            notice(ev.text, 'warn');
-            break;
-        }
-      }
-      if (s.config.voice.speak && spoken)
-        speak(speakable(spoken), { voice: s.config.voice.name, rate: s.config.voice.rate });
-      const wall = (Date.now() - turnStarted) / 1000;
-      if (tokens)
-        push({
-          kind: 'stats',
-          model,
-          tokens,
-          tps,
-          seconds: modelSeconds,
-          cached: promptTok ? cachedTok / promptTok : undefined,
-          prefill: prefillMs / 1000,
-          wall,
-        });
-      finished(wall, spoken);
-    } catch (e) {
-      commitThought();
-      if (text$.trim()) commitText(true);
-      const err = e as Error;
-      if (err.name === 'AbortError' || ac.signal.aborted) notice('Interrupted', 'warn');
-      else notice(err.message, 'error');
-    } finally {
-      if (opts.model) s.model = restore.model;
-      if (opts.think !== undefined) s.think = restore.think;
-      setLiveText('');
-      setLiveThinking('');
-      setReading(0);
-      setRunningTool(null);
-      setApproval(null);
-      setBusy(false);
-      abortRef.current = null;
-      refreshStatus();
-      if (oneShot) setTimeout(() => exit(), 0);
-      else drainQueue();
-    }
-  }
 
   // ── leaving: offer to remember things from the chat ───────────────────────
   async function requestExit() {
@@ -1115,63 +898,6 @@ export function App({
     toggleAuto();
   }
 
-  /** `!cmd`: run it here, show it, and add the output to the conversation. */
-  async function runBang(cmd: string) {
-    const s = sessionRef.current;
-    if (!cmd) return;
-    push({ kind: 'user', text: `! ${cmd}` });
-    setBusy(true);
-    setPhase('tool');
-    const started = Date.now();
-    setTurnStart(started);
-    setTurnOut({ tokens: 0, tools: 0 });
-    setRunningTool({ name: 'run_command', label: cmd, risk: 'exec', since: started });
-    const ac = new AbortController();
-    abortRef.current = ac;
-    let tail = '';
-    let shown = 0;
-    const onOutput = (chunk: string) => {
-      tail = (tail + chunk).slice(-2000);
-      if (Date.now() - shown < 200) return;
-      // eslint-disable-next-line no-control-regex
-      const line = tail
-        .replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '')
-        .split(/[\r\n]+/)
-        .map((l) => l.trim())
-        .filter(Boolean)
-        .at(-1);
-      if (!line) return;
-      shown = Date.now();
-      setRunningTool((t) => (t ? { ...t, detail: truncateEnd(line, 200) } : t));
-    };
-    try {
-      const r = await runShell(cmd, { cwd: s.cwd, timeoutSec: 300, signal: ac.signal, onOutput });
-      const out = `${r.stdout}${r.stderr ? (r.stdout ? '\n' : '') + r.stderr : ''}`.trim();
-      const lines = out ? out.split('\n').length : 0;
-      push({
-        kind: 'tool',
-        name: 'run_command',
-        label: cmd,
-        risk: 'exec',
-        ms: Date.now() - started,
-        result: {
-          output: out,
-          isError: r.code !== 0,
-          summary: `${r.timedOut ? 'timed out' : `exit ${r.code}`} · ${lines} lines · added to context`,
-          display: out ? out.split('\n').slice(-12).join('\n') : undefined,
-        },
-      });
-      s.messages.push({ role: 'user', content: shellContext(cmd, out, r.code) });
-      s.messages.push({ role: 'assistant', content: `(Noted the output of \`${cmd}\`.)` });
-      s.save();
-    } finally {
-      setRunningTool(null);
-      setBusy(false);
-      abortRef.current = null;
-      drainQueue();
-    }
-  }
-
   async function submitMessage(v: string, typed?: string) {
     const s = sessionRef.current;
     const { text, display, images } = prepareMessage(v, typed, s.cwd, s.settings.rules);
@@ -1262,33 +988,6 @@ export function App({
   );
 
   // ── render ────────────────────────────────────────────────────────────────
-  const elapsed = busy ? Math.floor((Date.now() - turnStart) / 1000) : 0;
-  const clock = (s: number) => (s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, '0')}s`);
-  const busyDetail = [
-    clock(elapsed),
-    turnOut.tokens
-      ? `↓ ${turnOut.tokens >= 1000 ? `${(turnOut.tokens / 1000).toFixed(1)}k` : turnOut.tokens} tokens`
-      : '',
-    turnOut.tools ? `${turnOut.tools} tool${turnOut.tools === 1 ? '' : 's'}` : '',
-    phase === 'remembering' ? 'ctrl+c to skip' : 'esc to interrupt',
-  ]
-    .filter(Boolean)
-    .join(' · ');
-  const thinkingTail = useMemo(() => {
-    const lines = liveThinking.trim().split('\n').filter(Boolean);
-    return lines
-      .slice(-3)
-      .map((l) => detab(l))
-      .map((l) => truncateEnd(l, width - 4))
-      .join('\n');
-  }, [liveThinking, width]);
-  // The live reply re-renders on every chunk; this keeps the code already highlighted so only new lines are.
-  const liveHighlight = useRef(new LiveHighlight());
-  const liveRendered = useMemo(
-    () =>
-      liveText ? renderMarkdown(liveText, width, { collapse: !expanded, tail: true, live: liveHighlight.current }) : '',
-    [liveText, width, expanded],
-  );
   // The file list is cached per folder for a few seconds and `complete` memoises its ranking per query, so the
   // renders between keystrokes (and spinner ticks) don't rescan or re-rank.
   const completer = useCallback(
@@ -1297,21 +996,6 @@ export function App({
     [commands, mentionPaths, session.cwd],
   );
   const ctxPct = Math.round(session.contextUsage * 100);
-
-  const spinnerLabel =
-    phase === 'thinking'
-      ? 'Thinking'
-      : phase === 'tool'
-        ? 'Working'
-        : phase === 'streaming'
-          ? 'Writing'
-          : phase === 'compacting'
-            ? 'Summarizing earlier conversation'
-            : phase === 'remembering'
-              ? 'Looking for things worth remembering'
-              : phase === 'waiting' && reading >= 1500
-                ? `Reading ${reading >= 10_000 ? Math.round(reading / 1000) : (reading / 1000).toFixed(1)}k tokens of prompt`
-                : verb;
 
   // Fullscreen redraws the transcript every frame, so answers can re-wrap to the current width
   // (scrollback can't: what inline mode printed stays wrapped at the old width).
@@ -1389,24 +1073,15 @@ export function App({
     render: renderItem,
   });
 
-  const live = (
-    <>
-      {liveThinking && phase === 'thinking' ? <ThinkingLive frame={frame} tail={thinkingTail} /> : null}
-      {liveRendered ? (
-        <AssistantBlock rendered={liveRendered} first={!items.length || items[items.length - 1].kind !== 'md'} />
-      ) : null}
-      {runningTool ? (
-        <ToolLine
-          name={runningTool.name}
-          label={runningTool.label}
-          risk={runningTool.risk}
-          running
-          frame={frame}
-          since={runningTool.since}
-          detail={runningTool.detail}
-        />
-      ) : null}
-    </>
+  const turnView = (
+    <TurnView
+      {...live}
+      phase={phase}
+      frame={frame}
+      width={width}
+      expanded={expanded}
+      first={!items.length || items[items.length - 1].kind !== 'md'}
+    />
   );
 
   const submitKey = async (provider: string, key: string) => {
@@ -1501,11 +1176,7 @@ export function App({
         />
       ) : null}
 
-      {busy && !approval ? <BusyLine frame={frame} label={spinnerLabel} detail={busyDetail} /> : null}
-
-      {session.plan.length && !session.planMode && session.plan.some((p) => p.status !== 'done') && busy ? (
-        <PlanView steps={session.plan} />
-      ) : null}
+      <TurnStatus busy={busy} waiting={!!approval} frame={frame} status={status} session={session} />
 
       {queued.map((q, i) => (
         <Box key={i}>
@@ -1568,7 +1239,7 @@ export function App({
         >
           <Box ref={contentRef} flexDirection="column" flexShrink={0} marginBottom={-scroll}>
             {transcript()}
-            {live}
+            {turnView}
           </Box>
         </Box>
         <Box flexDirection="column" flexShrink={0}>
@@ -1584,28 +1255,8 @@ export function App({
       <Static key={transcriptKey(staticKey, items)} items={items}>
         {renderItem}
       </Static>
-      {live}
+      {turnView}
       {bottom}
-    </Box>
-  );
-}
-
-function PlanView({ steps }: { steps: import('../tools/registry').PlanStep[] }) {
-  return (
-    <Box flexDirection="column" marginBottom={1} paddingLeft={2}>
-      {steps.map((st, i) => (
-        <Text key={i} wrap="truncate-end">
-          <Text color={st.status === 'done' ? theme.ok : st.status === 'in_progress' ? theme.accent : theme.faint}>
-            {st.status === 'done' ? '✓' : st.status === 'in_progress' ? '▸' : '○'}{' '}
-          </Text>
-          <Text
-            color={st.status === 'done' ? theme.faint : st.status === 'in_progress' ? theme.cream : theme.muted}
-            strikethrough={st.status === 'done'}
-          >
-            {st.text}
-          </Text>
-        </Text>
-      ))}
     </Box>
   );
 }

@@ -1,0 +1,521 @@
+import { Box, Text } from 'ink';
+import { type RefObject, useMemo, useRef, useState } from 'react';
+import type { ApprovalAnswer, ApprovalRequest, Session } from '../agent/session';
+import { shellContext } from '../attachments';
+import { runShell } from '../settings';
+import type { PlanStep, Risk } from '../tools/registry';
+import { speak, speakable } from '../voice';
+import { AssistantBlock, BusyLine, ThinkingLive, ToolLine } from './components';
+import { truncateEnd } from './graphemes';
+import { detab, LiveHighlight, renderMarkdown, splitStable } from './markdown';
+import { theme, VERBS } from './theme';
+import type { Transcript } from './transcript';
+
+/** What the running turn is doing, for the spinner's label. */
+export type Phase = 'waiting' | 'thinking' | 'streaming' | 'tool' | 'compacting' | 'remembering';
+
+/** The tool call in progress, shown as a live line with its latest output. */
+export interface RunningTool {
+  name: string;
+  label: string;
+  risk: Risk;
+  since: number;
+  detail?: string;
+}
+
+/** Per-turn overrides: what the transcript shows, pasted images, and a custom command's model or thinking. */
+export interface TurnOptions {
+  display?: string;
+  images?: string[];
+  model?: string;
+  think?: boolean;
+}
+
+/** A pending approval: the request and the answer the agent loop is waiting on. */
+export interface PendingApproval {
+  req: ApprovalRequest;
+  resolve: (a: ApprovalAnswer) => void;
+}
+
+/**
+ * A tool's risk colour for its transcript line. A tool whose risk depends on its arguments (a function) is shown as
+ * exec while it runs and as safe once done, except run_command, which stays exec; the web tools are network.
+ */
+export function toolRisk(tools: Session['tools'], name: string, finished: boolean): Risk {
+  const tool = tools.find((t) => t.name === name);
+  if (typeof tool?.risk === 'string') return tool.risk as Risk;
+  if (name === 'web_search' || name === 'fetch_url') return 'network';
+  return finished && name !== 'run_command' ? 'safe' : 'exec';
+}
+
+/** The last non-empty line of a command's output so far, without colour codes: its live progress line. */
+export function lastLine(tail: string): string | undefined {
+  return tail
+    .replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '')
+    .split(/[\r\n]+/)
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .at(-1);
+}
+
+/** The spinner's label: what the phase is, how much prompt the server is reading, or the turn's verb. */
+export function spinnerLabel(phase: Phase, reading: number, verb: string): string {
+  if (phase === 'thinking') return 'Thinking';
+  if (phase === 'tool') return 'Working';
+  if (phase === 'streaming') return 'Writing';
+  if (phase === 'compacting') return 'Summarizing earlier conversation';
+  if (phase === 'remembering') return 'Looking for things worth remembering';
+  // Reading a short prompt takes no time worth naming.
+  if (phase === 'waiting' && reading >= 1500)
+    return `Reading ${reading >= 10_000 ? Math.round(reading / 1000) : (reading / 1000).toFixed(1)}k tokens of prompt`;
+  return verb;
+}
+
+/** Elapsed seconds as `42s` or `3m 05s`. */
+export const clock = (s: number) => (s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, '0')}s`);
+
+/** The detail after the spinner: time so far, tokens produced, tools run, and how to stop. */
+export function busyDetail(elapsed: number, out: { tokens: number; tools: number }, phase: Phase): string {
+  return [
+    clock(elapsed),
+    out.tokens ? `↓ ${out.tokens >= 1000 ? `${(out.tokens / 1000).toFixed(1)}k` : out.tokens} tokens` : '',
+    out.tools ? `${out.tools} tool${out.tools === 1 ? '' : 's'}` : '',
+    phase === 'remembering' ? 'ctrl+c to skip' : 'esc to interrupt',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
+
+/** The last three lines of live thinking, each cut to the width, for the box under the spinner. */
+export function thinkingTail(thinking: string, width: number): string {
+  return thinking
+    .trim()
+    .split('\n')
+    .filter(Boolean)
+    .slice(-3)
+    .map((l) => truncateEnd(detab(l), width - 4))
+    .join('\n');
+}
+
+/**
+ * A conversation turn and a `!cmd` run, with the live state the UI shows while they go: the streaming reply and
+ * thinking, the running tool, the spinner's phase and counts, and the approval the agent is waiting on. Finished
+ * pieces go into the transcript as they complete. `onIdle` runs when quail is free again (to start a queued
+ * follow-up); `finished` rings the bell after a long turn.
+ */
+export function useTurn({
+  sessionRef,
+  oneShot,
+  width,
+  transcript,
+  rerender,
+  finished,
+  refreshStatus,
+  onIdle,
+  exit,
+}: {
+  sessionRef: RefObject<Session>;
+  oneShot?: boolean;
+  width: number;
+  transcript: Pick<Transcript, 'push' | 'notice'>;
+  rerender: () => void;
+  finished: (wallSeconds: number, answer: string) => void;
+  refreshStatus: () => void;
+  onIdle: () => void;
+  exit: () => void;
+}) {
+  const { push, notice } = transcript;
+  const [busy, setBusy] = useState(false);
+  const [liveText, setLiveText] = useState('');
+  const [liveThinking, setLiveThinking] = useState('');
+  const [phase, setPhase] = useState<Phase>('waiting');
+  const [runningTool, setRunningTool] = useState<RunningTool | null>(null);
+  // Rough size of what the model has produced this turn (chars/4), and tools run: shown while busy.
+  const [turnOut, setTurnOut] = useState({ tokens: 0, tools: 0 });
+  // Tokens the server must read before it can answer (set when a request starts, cleared by the first output).
+  const [reading, setReading] = useState(0);
+  const [approval, setApproval] = useState<PendingApproval | null>(null);
+  const [lastStats, setLastStats] = useState<{ tps: number } | null>(null);
+  const [verb, setVerb] = useState(VERBS[0]);
+  const [turnStart, setTurnStart] = useState(0);
+  const abortRef = useRef<AbortController | null>(null);
+
+  // ── one conversation turn ─────────────────────────────────────────────────
+  async function runTurn(text: string, opts: TurnOptions = {}) {
+    const s = sessionRef.current;
+    if (!oneShot) push({ kind: 'user', text: opts.display ?? text });
+    const ac = new AbortController();
+    abortRef.current = ac;
+    setBusy(true);
+    setPhase('waiting');
+    setVerb(VERBS[Math.floor(Math.random() * VERBS.length)]);
+    const turnStarted = Date.now();
+    setTurnStart(turnStarted);
+    setTurnOut({ tokens: 0, tools: 0 });
+    let outChars = 0;
+    const grew = (n: number) => {
+      outChars += n;
+      const t = Math.round(outChars / 4);
+      setTurnOut((o) => (o.tokens === t ? o : { ...o, tokens: t }));
+    };
+
+    // Per-command overrides (custom commands can pin a model or thinking).
+    const restore = { model: s.model, think: s.think };
+    if (opts.model) s.model = opts.model;
+    if (opts.think !== undefined) s.think = opts.think;
+
+    let text$ = '';
+    let spoken = ''; // this turn's last answer, for /say
+    let thinking$ = '';
+    let thinkStart = 0;
+    let thoughtCommitted = false;
+    let firstBlock = true;
+    let tokens = 0;
+    let tps = 0;
+    let modelSeconds = 0;
+    let promptTok = 0;
+    let cachedTok = 0;
+    let prefillMs = 0;
+    let model = s.model;
+
+    const commitThought = () => {
+      if (thinking$ && !thoughtCommitted) {
+        thoughtCommitted = true;
+        push({ kind: 'thought', seconds: (Date.now() - thinkStart) / 1000, text: thinking$ });
+        setLiveThinking('');
+      }
+    };
+    const commitText = (all: boolean) => {
+      const [stable, rest] = all ? [text$.trim(), ''] : splitStable(text$);
+      if (stable) {
+        push({
+          kind: 'md',
+          rendered: renderMarkdown(stable, width, { collapse: true }),
+          first: firstBlock,
+          source: stable,
+          width,
+        });
+        firstBlock = false;
+        text$ = rest;
+      } else if (all) text$ = '';
+      setLiveText(text$);
+    };
+
+    try {
+      for await (const ev of s.run(text, {
+        signal: ac.signal,
+        images: opts.images,
+        approve: (req) => new Promise((resolve) => setApproval({ req, resolve })),
+      })) {
+        if (ev.type !== 'request' && ev.type !== 'checkpoint') setReading(0);
+        switch (ev.type) {
+          case 'request':
+            setReading(ev.newTokens);
+            setPhase('waiting');
+            break;
+          case 'thinking':
+            if (!thinking$) thinkStart = Date.now();
+            thinking$ += ev.text;
+            grew(ev.text.length);
+            setPhase('thinking');
+            setLiveThinking(thinking$);
+            break;
+          case 'text':
+            commitThought();
+            text$ += ev.text;
+            grew(ev.text.length);
+            setPhase('streaming');
+            commitText(false);
+            break;
+          case 'assistant':
+            if (ev.message.content.trim()) spoken = ev.message.content;
+            commitThought();
+            commitText(true);
+            tokens += ev.stats.evalTokens;
+            modelSeconds += ev.stats.seconds;
+            promptTok += ev.stats.metrics.promptTokens;
+            cachedTok += ev.stats.metrics.cachedTokens;
+            prefillMs += ev.stats.metrics.prefillMs;
+            tps = ev.stats.tokensPerSec;
+            model = s.model;
+            setLastStats({ tps });
+            thinking$ = '';
+            thoughtCommitted = false;
+            firstBlock = true;
+            setPhase('waiting');
+            break;
+          case 'tool_progress':
+            setRunningTool((r) => (r ? { ...r, detail: ev.text } : r));
+            break;
+          case 'plan':
+            rerender();
+            break;
+          case 'mode':
+            notice(
+              `Plan approved — ${ev.auto ? 'auto mode on, implementing' : 'implementing (edits ask first)'}`,
+              'ok',
+            );
+            rerender();
+            break;
+          case 'tool_start': {
+            const risk = toolRisk(s.tools, ev.name, false);
+            setRunningTool({ name: ev.name, label: ev.label, risk, since: Date.now() });
+            setPhase('tool');
+            break;
+          }
+          case 'tool_end': {
+            setRunningTool(null);
+            setTurnOut((o) => ({ ...o, tools: o.tools + 1 }));
+            setPhase('waiting');
+            if (ev.result.hidden) break;
+            const risk = toolRisk(s.tools, ev.name, true);
+            push({ kind: 'tool', name: ev.name, label: ev.label, risk, result: ev.result, ms: ev.ms });
+            break;
+          }
+          case 'escalated':
+            notice(
+              `The small model ${ev.reason} — handing this turn to ${ev.to}. Loading it can take a moment.`,
+              'warn',
+            );
+            setVerb('Calling in the big bird');
+            rerender();
+            break;
+          case 'compacting':
+            setPhase('compacting');
+            break;
+          case 'compacted':
+            notice(
+              `Context was ${Math.round(ev.before * 100)}% full — compacted to ${Math.round(s.contextUsage * 100)}%; the task, decisions and files are pinned`,
+              'info',
+            );
+            break;
+          case 'notice':
+            if (ev.discard) {
+              // The step is redone: close off what was streamed so the retry starts its own block.
+              commitThought();
+              commitText(true);
+              thinking$ = '';
+              thoughtCommitted = false;
+              firstBlock = true;
+            }
+            notice(ev.text, 'warn');
+            break;
+        }
+      }
+      if (s.config.voice.speak && spoken)
+        speak(speakable(spoken), { voice: s.config.voice.name, rate: s.config.voice.rate });
+      const wall = (Date.now() - turnStarted) / 1000;
+      if (tokens)
+        push({
+          kind: 'stats',
+          model,
+          tokens,
+          tps,
+          seconds: modelSeconds,
+          cached: promptTok ? cachedTok / promptTok : undefined,
+          prefill: prefillMs / 1000,
+          wall,
+        });
+      finished(wall, spoken);
+    } catch (e) {
+      commitThought();
+      if (text$.trim()) commitText(true);
+      const err = e as Error;
+      if (err.name === 'AbortError' || ac.signal.aborted) notice('Interrupted', 'warn');
+      else notice(err.message, 'error');
+    } finally {
+      if (opts.model) s.model = restore.model;
+      if (opts.think !== undefined) s.think = restore.think;
+      setLiveText('');
+      setLiveThinking('');
+      setReading(0);
+      setRunningTool(null);
+      setApproval(null);
+      setBusy(false);
+      abortRef.current = null;
+      refreshStatus();
+      if (oneShot) setTimeout(() => exit(), 0);
+      else onIdle();
+    }
+  }
+
+  /** `!cmd`: run it here, show it, and add the output to the conversation. */
+  async function runBang(cmd: string) {
+    const s = sessionRef.current;
+    if (!cmd) return;
+    push({ kind: 'user', text: `! ${cmd}` });
+    setBusy(true);
+    setPhase('tool');
+    const started = Date.now();
+    setTurnStart(started);
+    setTurnOut({ tokens: 0, tools: 0 });
+    setRunningTool({ name: 'run_command', label: cmd, risk: 'exec', since: started });
+    const ac = new AbortController();
+    abortRef.current = ac;
+    let tail = '';
+    let shown = 0;
+    const onOutput = (chunk: string) => {
+      tail = (tail + chunk).slice(-2000);
+      if (Date.now() - shown < 200) return;
+      const line = lastLine(tail);
+      if (!line) return;
+      shown = Date.now();
+      setRunningTool((t) => (t ? { ...t, detail: truncateEnd(line, 200) } : t));
+    };
+    try {
+      const r = await runShell(cmd, { cwd: s.cwd, timeoutSec: 300, signal: ac.signal, onOutput });
+      const out = `${r.stdout}${r.stderr ? (r.stdout ? '\n' : '') + r.stderr : ''}`.trim();
+      const lines = out ? out.split('\n').length : 0;
+      push({
+        kind: 'tool',
+        name: 'run_command',
+        label: cmd,
+        risk: 'exec',
+        ms: Date.now() - started,
+        result: {
+          output: out,
+          isError: r.code !== 0,
+          summary: `${r.timedOut ? 'timed out' : `exit ${r.code}`} · ${lines} lines · added to context`,
+          display: out ? out.split('\n').slice(-12).join('\n') : undefined,
+        },
+      });
+      s.messages.push({ role: 'user', content: shellContext(cmd, out, r.code) });
+      s.messages.push({ role: 'assistant', content: `(Noted the output of \`${cmd}\`.)` });
+      s.save();
+    } finally {
+      setRunningTool(null);
+      setBusy(false);
+      abortRef.current = null;
+      onIdle();
+    }
+  }
+
+  return {
+    busy,
+    setBusy,
+    phase,
+    setPhase,
+    approval,
+    setApproval,
+    abortRef,
+    turnStart,
+    lastStats,
+    runTurn,
+    runBang,
+    live: { liveText, liveThinking, runningTool },
+    status: { phase, reading, verb, turnStart, turnOut },
+  };
+}
+
+/**
+ * The live end of the transcript while a turn runs: the last lines of thinking, the reply as it streams (Markdown
+ * re-rendered per chunk, with code already highlighted kept), and the tool that is running.
+ */
+export function TurnView({
+  liveText,
+  liveThinking,
+  runningTool,
+  phase,
+  frame,
+  width,
+  expanded,
+  first,
+}: {
+  liveText: string;
+  liveThinking: string;
+  runningTool: RunningTool | null;
+  phase: Phase;
+  frame: number;
+  width: number;
+  expanded: boolean;
+  /** The reply starts a new answer block (the transcript doesn't end with one). */
+  first: boolean;
+}) {
+  const tail = useMemo(() => thinkingTail(liveThinking, width), [liveThinking, width]);
+  // The live reply re-renders on every chunk; this keeps the code already highlighted so only new lines are.
+  const liveHighlight = useRef(new LiveHighlight());
+  const rendered = useMemo(
+    () =>
+      liveText ? renderMarkdown(liveText, width, { collapse: !expanded, tail: true, live: liveHighlight.current }) : '',
+    [liveText, width, expanded],
+  );
+  return (
+    <>
+      {liveThinking && phase === 'thinking' ? <ThinkingLive frame={frame} tail={tail} /> : null}
+      {rendered ? <AssistantBlock rendered={rendered} first={first} /> : null}
+      {runningTool ? (
+        <ToolLine
+          name={runningTool.name}
+          label={runningTool.label}
+          risk={runningTool.risk}
+          running
+          frame={frame}
+          since={runningTool.since}
+          detail={runningTool.detail}
+        />
+      ) : null}
+    </>
+  );
+}
+
+/** The turn's state as the spinner line shows it. */
+export interface TurnStatusState {
+  phase: Phase;
+  reading: number;
+  verb: string;
+  turnStart: number;
+  turnOut: { tokens: number; tools: number };
+}
+
+/** The spinner line while quail works (hidden while it waits for an approval), and the plan while one is open. */
+export function TurnStatus({
+  busy,
+  waiting,
+  frame,
+  status,
+  session,
+}: {
+  busy: boolean;
+  waiting: boolean;
+  frame: number;
+  status: TurnStatusState;
+  session: Session;
+}) {
+  const elapsed = busy ? Math.floor((Date.now() - status.turnStart) / 1000) : 0;
+  return (
+    <>
+      {busy && !waiting ? (
+        <BusyLine
+          frame={frame}
+          label={spinnerLabel(status.phase, status.reading, status.verb)}
+          detail={busyDetail(elapsed, status.turnOut, status.phase)}
+        />
+      ) : null}
+
+      {session.plan.length && !session.planMode && session.plan.some((p) => p.status !== 'done') && busy ? (
+        <PlanView steps={session.plan} />
+      ) : null}
+    </>
+  );
+}
+
+/** The plan's steps with a tick, an arrow on the one in progress, and a circle for the rest. */
+function PlanView({ steps }: { steps: PlanStep[] }) {
+  return (
+    <Box flexDirection="column" marginBottom={1} paddingLeft={2}>
+      {steps.map((st, i) => (
+        <Text key={i} wrap="truncate-end">
+          <Text color={st.status === 'done' ? theme.ok : st.status === 'in_progress' ? theme.accent : theme.faint}>
+            {st.status === 'done' ? '✓' : st.status === 'in_progress' ? '▸' : '○'}{' '}
+          </Text>
+          <Text
+            color={st.status === 'done' ? theme.faint : st.status === 'in_progress' ? theme.cream : theme.muted}
+            strikethrough={st.status === 'done'}
+          >
+            {st.text}
+          </Text>
+        </Text>
+      ))}
+    </Box>
+  );
+}
