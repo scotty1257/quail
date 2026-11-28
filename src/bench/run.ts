@@ -6,7 +6,6 @@ import type { Config } from '../config';
 import type { Task } from '../eval';
 import type { RequestMetrics } from '../llm/backend';
 import { backendFor, chatStream } from '../llm/client';
-import * as store from '../store/db';
 import { onTelemetry, type TelemetryRecord } from '../telemetry';
 import { toOllamaTool } from '../tools/registry';
 import { type Fixture, requestPoints } from './fixture';
@@ -248,6 +247,8 @@ export async function runLive(
   o: LiveOptions,
 ): Promise<{ results: LiveTaskResult[]; fixtures: Fixture[] }> {
   const { createSession } = await import('../modes');
+  // Loaded here, like modes: eval.ts imports the agent, which bench's replay paths don't need.
+  const { clearScratchTables } = await import('../eval');
   const results: LiveTaskResult[] = [];
   const fixtures: Fixture[] = [];
   for (const task of tasks) {
@@ -256,9 +257,7 @@ export async function runLive(
       mkdirSync(join(dir, f, '..'), { recursive: true });
       writeFileSync(join(dir, f), body);
     }
-    try {
-      store.getDb().exec('DELETE FROM memories; DELETE FROM todos; DELETE FROM notes;');
-    } catch {}
+    clearScratchTables();
     task.setup?.();
     let cfg: Config = {
       ...config,
@@ -407,7 +406,9 @@ export async function benchHeader(
   let version = '';
   if (backend.name === 'ollama') {
     try {
-      version = ((await (await fetch(`${config.host}/api/version`)).json()) as { version?: string }).version ?? '';
+      // Time-boxed: a half-open server must not hang the bench before it starts.
+      const res = await fetch(`${config.host}/api/version`, { signal: AbortSignal.timeout(5000) });
+      version = ((await res.json()) as { version?: string }).version ?? '';
     } catch {}
   }
   return {

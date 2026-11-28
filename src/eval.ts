@@ -1,11 +1,11 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve, sep } from 'node:path';
 import chalk from 'chalk';
 import type { Config, Mode } from './config';
 import { createSession } from './modes';
-import { dataDir } from './paths';
+import { dataDir, dbPath } from './paths';
 import * as store from './store/db';
 import { theme } from './ui/theme';
 
@@ -154,13 +154,40 @@ export interface TaskResult {
   error?: string;
 }
 
+/** Whether `path` is a database quail may wipe: in memory, or a file under the system temp folder. */
+function isScratchDb(path: string): boolean {
+  if (path === ':memory:') return true;
+  const file = resolve(path);
+  const roots = [resolve(tmpdir())];
+  try {
+    roots.push(realpathSync(tmpdir())); // macOS: /var/folders/… is /private/var/folders/…
+  } catch {}
+  return roots.some((r) => file.startsWith(r + sep));
+}
+
+/**
+ * Empty the memories, todos and notes tables before an eval or bench task, so one task's rows can't help the next.
+ * `quail eval` and `quail bench` point QUAIL_DB at a temp file first; if that ever didn't happen, this would wipe the
+ * user's real memories, so it throws and deletes nothing unless the database is in memory or under the temp folder.
+ */
+export function clearScratchTables(): void {
+  const refuse = (path: string) =>
+    new Error(`refusing to clear ${path}: eval and bench only clear a temporary database (set QUAIL_DB)`);
+  if (!isScratchDb(dbPath())) throw refuse(dbPath());
+  // getDb keeps the first handle it opened, which may predate QUAIL_DB: check the file it really has open.
+  const db = store.getDb();
+  const open = db.location() ?? ':memory:';
+  if (!isScratchDb(open)) throw refuse(open);
+  db.exec('DELETE FROM memories; DELETE FROM todos; DELETE FROM notes;');
+}
+
 async function runTask(config: Config, model: string, task: Task): Promise<TaskResult> {
   const dir = mkdtempSync(join(tmpdir(), 'quail-eval-'));
   for (const [f, body] of Object.entries(task.files ?? {})) {
     mkdirSync(join(dir, f, '..'), { recursive: true });
     writeFileSync(join(dir, f), body);
   }
-  store.getDb().exec('DELETE FROM memories; DELETE FROM todos; DELETE FROM notes;');
+  clearScratchTables();
   task.setup?.();
 
   const mode = suiteMode[task.suite];
