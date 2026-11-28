@@ -48,40 +48,80 @@ export function withDirs(files: string[]): string[] {
   return [...files, ...dirs];
 }
 
+/** Ranked queries kept per path list; typing and backspacing within one mention stays well under this. */
+const RANK_MEMO = 64;
+
 /**
- * Completion for the token at the cursor: slash commands at the start of the input,
- * `@path` mentions anywhere.
+ * A completer whose `@path` ranking is memoised. The input calls it on every render (each keystroke, and each
+ * spinner tick while a reply streams), and scoring 20,000 paths every time made typing lag. Rankings are cached
+ * per query for the current path list (a new array clears them), and a longer query only scores the paths a
+ * shorter one matched: whatever matches `abc` as a subsequence also matches `ab`. `score` is injectable so a test
+ * can count the work.
  */
-export function complete(
-  value: string,
-  cursor: number,
-  commands: [string, string][],
-  paths: string[],
-  limit = 8,
-): Completion | undefined {
-  const before = value.slice(0, cursor);
-  if (/^\/\S*$/.test(before) && !value.slice(cursor).match(/^\S/)) {
-    const items = commands
-      .filter(([c]) => c.startsWith(before.toLowerCase()))
-      .map(([c, d]) => ({ value: c + ' ', label: c, hint: d }));
-    return items.length ? { start: 0, end: cursor, items: items.slice(0, 10) } : undefined;
-  }
-  const m = before.match(/(?:^|\s)@((?:[^\s\\]|\\ )*)$/);
-  if (!m) return;
-  const q = m[1].replace(/\\ /g, ' ');
-  const start = cursor - m[1].length - 1;
-  const ranked = paths
-    .map((p) => ({ p, s: fuzzyScore(q, p) }))
-    .filter((x): x is { p: string; s: number } => x.s !== undefined)
-    .sort((a, b) => a.s - b.s)
-    .slice(0, limit);
-  if (!ranked.length) return;
-  return {
-    start,
-    end: cursor,
-    items: ranked.map(({ p }) => ({
-      value: `@${p.replace(/ /g, '\\ ')}${p.endsWith('/') ? '' : ' '}`,
-      label: `@${p}`,
-    })),
+export function createCompleter(score: typeof fuzzyScore = fuzzyScore) {
+  let memoPaths: string[] | undefined;
+  // Per query: the indices of the matching paths in their original order (so ties sort as before), and the
+  // ranked paths.
+  const memo = new Map<string, { matches: number[]; ranked: string[] }>();
+
+  const candidates = (q: string, paths: string[]): Iterable<number> => {
+    for (let k = q.length - 1; k >= 0; k--) {
+      const hit = memo.get(q.slice(0, k));
+      if (hit) return hit.matches;
+    }
+    return paths.keys();
+  };
+
+  const rank = (q: string, paths: string[]): string[] => {
+    if (paths !== memoPaths) {
+      memoPaths = paths;
+      memo.clear();
+    }
+    const hit = memo.get(q);
+    if (hit) return hit.ranked;
+    const scored: { i: number; s: number }[] = [];
+    for (const i of candidates(q, paths)) {
+      const s = score(q, paths[i]);
+      if (s !== undefined) scored.push({ i, s });
+    }
+    const matches = scored.map((x) => x.i);
+    const ranked = scored.sort((a, b) => a.s - b.s).map((x) => paths[x.i]);
+    if (memo.size >= RANK_MEMO) memo.clear();
+    memo.set(q, { matches, ranked });
+    return ranked;
+  };
+
+  /** Completion for the token at the cursor: slash commands at the start of the input, `@path` mentions anywhere. */
+  return function complete(
+    value: string,
+    cursor: number,
+    commands: [string, string][],
+    paths: string[],
+    limit = 8,
+  ): Completion | undefined {
+    const before = value.slice(0, cursor);
+    if (/^\/\S*$/.test(before) && !value.slice(cursor).match(/^\S/)) {
+      const items = commands
+        .filter(([c]) => c.startsWith(before.toLowerCase()))
+        .map(([c, d]) => ({ value: c + ' ', label: c, hint: d }));
+      return items.length ? { start: 0, end: cursor, items: items.slice(0, 10) } : undefined;
+    }
+    const m = before.match(/(?:^|\s)@((?:[^\s\\]|\\ )*)$/);
+    if (!m) return;
+    const q = m[1].replace(/\\ /g, ' ');
+    const start = cursor - m[1].length - 1;
+    const ranked = rank(q, paths).slice(0, limit);
+    if (!ranked.length) return;
+    return {
+      start,
+      end: cursor,
+      items: ranked.map((p) => ({
+        value: `@${p.replace(/ /g, '\\ ')}${p.endsWith('/') ? '' : ' '}`,
+        label: `@${p}`,
+      })),
+    };
   };
 }
+
+/** The shared completer (see `createCompleter`). */
+export const complete = createCompleter();

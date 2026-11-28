@@ -1,9 +1,10 @@
 // Rendering benchmarks (UI-12), not part of `npm run check`. Run with:
 //   npx esbuild test/perf/render.bench.ts --bundle --platform=node --format=esm --packages=external \
 //     --outfile=dist/render-bench.mjs && NODE_ENV=production node dist/render-bench.mjs
+// SKIP_STREAM=1 leaves out the streaming runs, which take a while before UI-12.
 import { Box, renderToString } from 'ink';
 import { createElement } from 'react';
-import { complete } from '../../src/ui/complete';
+import { createCompleter } from '../../src/ui/complete';
 import { AssistantBlock, UserMessage } from '../../src/ui/components';
 import { renderMarkdown, splitStable } from '../../src/ui/markdown';
 import { itemsToRender, selectRows } from '../../src/ui/viewport';
@@ -80,7 +81,9 @@ describe('completion keystroke, 5,000 files', () => {
   const paths = filePaths(5000);
   const typed = '@file_12_gam';
   // Each keystroke calls the completer about three times: the Input's render, its key handler, the re-render.
-  bench('type @file_12_gam, one complete() per render', () => {
+  // Divide by the 12 keystrokes for the time per keystroke.
+  bench('type @file_12_gam (12 keystrokes, 3 calls each)', () => {
+    const complete = createCompleter();
     for (let k = 1; k <= typed.length; k++) {
       const v = `see ${typed.slice(0, k)}`;
       for (let r = 0; r < 3; r++) complete(v, v.length, [], paths);
@@ -89,6 +92,7 @@ describe('completion keystroke, 5,000 files', () => {
 });
 
 describe('streaming a 1,000-line code block', () => {
+  if (process.env.SKIP_STREAM) return;
   const text = ['Here is the file:', '', '```ts', ...codeLines(1000), '```', ''].join('\n');
   const chunks: string[] = [];
   for (let i = 0; i < text.length; i += 16) chunks.push(text.slice(i, i + 16));

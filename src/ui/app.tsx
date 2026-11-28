@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { readdirSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import chalk from 'chalk';
 import {
@@ -51,7 +51,7 @@ import { searchProvider } from '../tools/web';
 import { ago, duration, tildify } from '../util/format';
 import { notify, speak, speakable, stopSpeaking } from '../voice';
 import { Approval } from './approval';
-import { complete, withDirs } from './complete';
+import { complete } from './complete';
 import {
   AssistantBlock,
   Banner,
@@ -77,6 +77,7 @@ import { appendHistory, loadHistory } from './history';
 import { TextInput } from './input';
 import { exitSteps, resumeSession } from './lifecycle';
 import { detab, renderMarkdown, splitStable } from './markdown';
+import { createPathCache } from './mentionpaths';
 import { wheel, withoutMouse } from './mouse';
 import { riskColor, SPINNER, theme, toolVerb, VERBS } from './theme';
 import { itemsToRender, selectRows, transcriptKey, type ViewItem } from './viewport';
@@ -158,37 +159,8 @@ export interface AppProps {
 
 let nextId = 1;
 
-/** Paths offered for @mentions: git's file list, or a shallow walk outside a repository. */
-function mentionPaths(cwd: string): string[] {
-  try {
-    const out = execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard'], {
-      cwd,
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-      timeout: 3000,
-      maxBuffer: 50_000_000,
-    });
-    const files = out.split('\n').filter(Boolean);
-    if (files.length) return withDirs(files.slice(0, 20000));
-  } catch {}
-  const out: string[] = [];
-  const walk = (dir: string, prefix: string, depth: number) => {
-    let entries;
-    try {
-      entries = readdirSync(dir, { withFileTypes: true });
-    } catch {
-      return;
-    }
-    for (const e of entries) {
-      if (out.length > 3000 || e.name.startsWith('.') || e.name === 'node_modules') continue;
-      const rel = prefix + e.name;
-      out.push(e.isDirectory() ? rel + '/' : rel);
-      if (e.isDirectory() && depth > 1) walk(join(dir, e.name), rel + '/', depth - 1);
-    }
-  };
-  walk(cwd, '', 2);
-  return out;
-}
+/** The path list for input with no `@` in it: one array, so it never resets the completer's ranking memo. */
+const NO_PATHS: string[] = [];
 
 /** Fenced code blocks in a Markdown answer, in order. */
 export function codeBlocks(md: string): { lang: string; code: string }[] {
@@ -250,7 +222,8 @@ export function App({
   const [, setInputValue] = useState('');
   const [suggesting, setSuggesting] = useState(false);
   const [statusText, setStatusText] = useState('');
-  const pathsRef = useRef<string[] | null>(null);
+  // @mention paths per folder, re-listed at most every few seconds so new files show up.
+  const mentionPaths = useMemo(() => createPathCache(), []);
   const [exitArmed, setExitArmed] = useState(false);
 
   // When the terminal width changes, the terminal re-wraps the frame Ink last drew, so Ink's
@@ -1616,14 +1589,12 @@ export function App({
     () => (liveText ? renderMarkdown(liveText, width, { collapse: !expanded, tail: true }) : ''),
     [liveText, width, expanded],
   );
-  // The mention list is the expensive part (a walk of the project), so it's loaded once and the completion itself
-  // is memoised: keystrokes re-run it, but only the token at the cursor really changes the result.
+  // The file list is cached per folder for a few seconds and `complete` memoises its ranking per query, so the
+  // renders between keystrokes (and spinner ticks) don't rescan or re-rank.
   const completer = useCallback(
-    (value: string, cursor: number) => {
-      if (value.includes('@') && !pathsRef.current) pathsRef.current = mentionPaths(session.cwd);
-      return complete(value, cursor, commands, pathsRef.current ?? []);
-    },
-    [commands],
+    (value: string, cursor: number) =>
+      complete(value, cursor, commands, value.includes('@') ? mentionPaths(session.cwd) : NO_PATHS),
+    [commands, mentionPaths, session.cwd],
   );
   const ctxPct = Math.round(session.contextUsage * 100);
 
