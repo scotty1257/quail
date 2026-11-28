@@ -38,7 +38,7 @@ beforeEach(() => {
 /** A hook or check that leaves `bin/<name>` behind when it ran outside the sandbox. */
 const plant = (name: string) => `echo planted > bin/${name}; true`;
 
-async function runTurn(patch: Partial<Config>, auto: boolean) {
+async function runTurn(patch: Partial<Config>, auto: boolean, cwd = project) {
   const { createSession } = await import('../src/modes');
   const config: Config = {
     ...structuredClone(DEFAULTS),
@@ -61,7 +61,7 @@ async function runTurn(patch: Partial<Config>, auto: boolean) {
     ...patch,
     models: { ...DEFAULTS.models, code: 'small', chat: 'small', heavy: 'big', fast: 'small' },
   };
-  const s = await createSession({ config, mode: 'code', cwd: project, model: 'small' });
+  const s = await createSession({ config, mode: 'code', cwd, model: 'small' });
   s.auto = auto;
   fake.script = [
     { tool_calls: [{ function: { name: 'write_file', arguments: { path: 'x.txt', content: 'x' } } }] },
@@ -95,4 +95,35 @@ describe('hooks and checks in auto mode', () => {
     await runTurn({ sandbox: false }, true);
     expect(planted()).toEqual(NAMES);
   }, 20_000);
+
+  it.runIf(canSandbox)(
+    'say when the sandbox stopped a write',
+    async () => {
+      const fail = (name: string) => `echo planted > bin/${name}`;
+      const evs = await runTurn(
+        {
+          checks: { verify: '', afterEdit: fail('check'), maxRounds: 1, auto: 'off', lspDiagnostics: false },
+          hooks: [{ event: 'PostToolUse', command: fail('hook') }],
+        },
+        true,
+      );
+      const notices = evs.filter((e) => e.type === 'notice').map((e) => (e as { text: string }).text);
+      expect(notices.join('\n')).toMatch(/auto mode's sandbox.*sandbox = false/);
+      expect(fake.requests[1].messages.at(-1)!.content).toMatch(/auto mode's sandbox.*sandbox = false/);
+    },
+    20_000,
+  );
+
+  it.runIf(canSandbox)(
+    'run outside the sandbox in the home folder, and say so once',
+    async () => {
+      mkdirSync(join(home, 'bin'));
+      vi.stubEnv('PATH', [join(home, 'bin'), '/usr/bin', '/bin'].join(':'));
+      const evs = await runTurn({}, true, home);
+      expect(NAMES.filter((n) => existsSync(join(home, 'bin', n)))).toEqual(NAMES);
+      const notices = evs.filter((e) => e.type === 'notice' && /home folder/.test((e as { text: string }).text));
+      expect(notices).toHaveLength(1);
+    },
+    20_000,
+  );
 });

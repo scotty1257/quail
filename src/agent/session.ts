@@ -1133,6 +1133,7 @@ export class Session {
               300,
               detected ? this.config.sandbox && !this.autoCheckAsked.has(verify) : this.sandboxesProjectCommands(),
             );
+            if (r.notice) yield { type: 'notice', text: r.notice };
             const lines = r.output ? r.output.split('\n').length : 0;
             yield {
               type: 'tool_end',
@@ -1402,6 +1403,7 @@ export class Session {
             const check = this.mode === 'code' ? this.settings.checks.afterEdit : '';
             if (check && !opts.signal.aborted) {
               const c = await runCheck(check, this.cwd, opts.signal, 120, this.sandboxesProjectCommands());
+              if (c.notice) yield { type: 'notice', text: c.notice };
               if (!c.ok) {
                 const hints = this.apiHints(c.output);
                 result = {

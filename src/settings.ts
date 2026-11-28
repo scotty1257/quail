@@ -9,7 +9,7 @@ import { allProjectServerBinaries, realPath } from './lspfind';
 import { writePrivateFile } from './privatefs';
 import { realTarget, resolvePath } from './tools/fs';
 import { realRoot, within } from './tools/sensitive';
-import { canSandbox, sandboxProfile, stopProcessGroup } from './tools/shell';
+import { canSandbox, sandboxProfile, sandboxRootProblem, stopProcessGroup } from './tools/shell';
 import { parseShellLine } from './tools/shellwords';
 
 /**
@@ -741,6 +741,8 @@ export async function runHooks(
   },
 ): Promise<HookOutcome> {
   const out: HookOutcome = { context: [], warnings: [] };
+  const { sandbox, notice } = sandboxIn(payload.cwd, payload.sandbox);
+  if (notice) out.warnings.push(notice);
   const matching = hooks.filter((h) => {
     if (h.event !== event) return false;
     if (!h.match || !payload.tool) return true;
@@ -776,7 +778,7 @@ export async function runHooks(
       env,
       timeoutSec: h.timeout ?? 60,
       signal: payload.signal,
-      sandbox: payload.sandbox,
+      sandbox,
     });
     if (r.code === 0) {
       if (r.stdout.trim()) out.context.push(r.stdout.trim().slice(0, 8000));
@@ -785,7 +787,7 @@ export async function runHooks(
       break;
     } else
       out.warnings.push(
-        `hook \`${h.command}\` ${r.timedOut ? 'timed out' : `exited ${r.code}`}${r.stderr.trim() ? `: ${r.stderr.trim().split('\n')[0]}` : ''}`,
+        `hook \`${h.command}\` ${r.timedOut ? 'timed out' : `exited ${r.code}`}${r.stderr.trim() ? `: ${r.stderr.trim().split('\n')[0]}` : ''}${sandboxNote(r, sandbox)}`,
       );
   }
   return out;
@@ -797,13 +799,47 @@ export async function runCheck(
   cwd: string,
   signal?: AbortSignal,
   timeoutSec = 300,
-  sandbox = false,
-): Promise<{ ok: boolean; output: string; code: number }> {
+  wantSandbox = false,
+): Promise<{ ok: boolean; output: string; code: number; notice?: string }> {
+  const { sandbox, notice } = sandboxIn(cwd, wantSandbox);
   const r = await runShell(command, { cwd, signal, timeoutSec, sandbox });
-  const output = `${r.stdout}${r.stderr ? `\n${r.stderr}` : ''}`.trim();
+  const output = `${r.stdout}${r.stderr ? `\n${r.stderr}` : ''}`.trim() + sandboxNote(r, sandbox);
   return {
     ok: r.code === 0,
     output: r.timedOut ? `${output}\n[timed out after ${timeoutSec}s]` : output,
     code: r.code,
+    notice,
+  };
+}
+
+/** What a write the sandbox refused looks like in a hook's or check's output. */
+const SANDBOX_REFUSED = /Operation not permitted|Read-only file system|sandbox/i;
+
+/** Added to a failed hook's or check's output when the sandbox may be why it failed. */
+const SANDBOX_NOTE =
+  " [sandbox: this ran in auto mode's sandbox, which only allows writes inside the project, temp and cache folders. Set sandbox = false or leave auto mode to run it outside.]";
+
+function sandboxNote(r: ShellResult, sandboxed: boolean): string {
+  return sandboxed && canSandbox && r.code !== 0 && SANDBOX_REFUSED.test(`${r.stdout}\n${r.stderr}`)
+    ? SANDBOX_NOTE
+    : '';
+}
+
+/** Folders already told that their hooks and checks run outside the sandbox (once per folder per run of quail). */
+const toldNoSandbox = new Set<string>();
+
+/**
+ * Whether a hook or check asked to run sandboxed really does. In the home folder (or `/`) the sandbox would let it
+ * write almost anywhere (sandboxRootProblem), so it runs as it did before sandboxing, and the first time says so.
+ */
+function sandboxIn(cwd: string, wanted = false): { sandbox: boolean; notice?: string } {
+  if (!wanted || !canSandbox) return { sandbox: false };
+  const problem = sandboxRootProblem(cwd);
+  if (!problem) return { sandbox: true };
+  if (toldNoSandbox.has(cwd)) return { sandbox: false };
+  toldNoSandbox.add(cwd);
+  return {
+    sandbox: false,
+    notice: `Hooks and checks run outside the sandbox here, as they did before auto mode sandboxed them. ${problem}`,
   };
 }
