@@ -206,7 +206,7 @@ config and the remaining modules), and the architecture report's steps (A, S, C)
 - [x] Shared helpers in `src/util/` (format, text, json, hash), one `USER_AGENT`, one `completeFast`.
 - [ ] session.ts S1–S10: events.ts, report.ts, `continuation()`, `TurnState`, `Watchdog`, `RequestRecorder`, compaction, the tool-call pipeline, `finishStep()`, `AutoCheckGate`. Target ~450 lines, `run()` ~150.
 - [ ] app.tsx A1–A11: status bar, clipboard, deduplicate `bottom`, mentions, `useTranscript`, `useViewport`, `useTerminalChrome`, `TurnView`, a slash-command registry, submit/keys, connect box. Target ~500 lines.
-- [ ] cli.tsx C0 (a headless test: done, test/headless.test.ts), C2–C5: headless.ts, `src/cli/*` commands, typed args with an "unknown command" error, interactive.tsx.
+- [x] cli.tsx C0 (a headless test: done, test/headless.test.ts), C2–C5: headless.ts, `src/cli/*` commands, typed args with an "unknown command" error, interactive.tsx.
 - [ ] Layering: move `resolvePath`, `realTarget`, `realRoot` and `within` below src/tools (settings.ts and sandbox.ts still import them from tools/fs and tools/sensitive; test/layering.test.ts pins today's list), `risk` on tool events (the UI stops guessing), `src/clock.ts` for `todayString`/`nowString`, theme as a shared style module, no tool importing the agent layer.
 - [ ] The rest: location, lsp, mcp, apidocs, bench and doctor split by responsibility; dead exports removed; prompts as arrays of lines; no fallbacks that copy `DEFAULTS`; a shared `test/helpers.ts`.
 
@@ -214,7 +214,7 @@ config and the remaining modules), and the architecture report's steps (A, S, C)
 - [ ] Voice input with whisper.cpp (push-to-talk in the input box; `[voice]` config).
 - [ ] Network egress after secrets: once a turn has read a secret or an outside-the-project file, network tools ask (closes the read-then-exfiltrate path that SEC-5 leaves open by default).
 - [ ] `/undo` and `/rewind` conflicts show a diff of what would be lost, with an explicit "overwrite" choice.
-- [ ] `quail` with a mistyped subcommand says "unknown command" and suggests the nearest one, instead of starting a chat.
+- [x] `quail` with a mistyped subcommand says "unknown command" and suggests the nearest one, instead of starting a chat.
 - [ ] A fail-closed option for PreToolUse hooks (`failClosed = true`): a hook that crashes or times out blocks the call.
 
 **Next:**
