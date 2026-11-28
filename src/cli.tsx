@@ -23,6 +23,7 @@ import { fitHint, modelFit } from './memfit';
 import { backfillEmbeddings } from './memory';
 import { createSession } from './modes';
 import { configPath } from './paths';
+import { tightenPermissions } from './privatefs';
 import { shellInit, suggestCommand } from './shellcmd';
 import { shutdown, signalExitCode } from './shutdown';
 import { autoModeWarning, chooseFrontEnd } from './startup';
@@ -424,6 +425,8 @@ async function main() {
   // Headless: -p, ask mode writing to a pipe, or no terminal to draw on.
   if (headlessRun) {
     if (!prompt) fail('Nothing to do: pass a prompt to -p');
+    // The interactive path does this in housekeeping(); after the first run it only checks quail's two folders.
+    tightenPermissions();
     if (session.settings.untrusted)
       process.stderr.write(chalk.hex(theme.warn)(`quail: ${session.settings.untrusted}\n`));
     const autoWarning = autoModeWarning(session);
