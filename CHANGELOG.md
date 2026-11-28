@@ -94,6 +94,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - Cancelling now also stops an Ollama request that is still waiting for the model to load.
 
 ### Fixed
+- Auto mode no longer asks before test runners such as `node --test`, `python -m pytest` or `npx jest`, or before a command that starts by `cd`-ing into a folder inside the project (`cd sub && npm test`). Small models lost coding tasks to this. It still asks when a line pipes or redirects code into an interpreter (`curl … | node`, `node < file.js`), and for any other `cd`, such as one that leaves the project.
 - `/diff` no longer mistakes a changed line starting with `---` or `+++` for a file header, and shows file names with spaces, accents or quotes correctly.
 - Home folders shorten to `~` only for the real home folder, times read correctly at the minute and the hour (no more "60.0s"), and lines with CJK text or emoji no longer run past the edge of the terminal.
 - The prompt moves, deletes and backspaces over emoji, flags and accented letters as whole characters, and fn+delete deletes the character after the cursor. Tabs in pasted text line up on screen and are sent unchanged.
