@@ -49,6 +49,7 @@ import {
   parsePinned,
   renderPinned,
 } from './compaction';
+import { RepeatedCalls } from './repeats';
 import {
   buildRequest,
   canonicalArguments,
@@ -57,7 +58,8 @@ import {
   freezeTools,
   normalizeText,
 } from './request';
-import { isLooping, routeThinking, toggleBrokeCache } from './think';
+import { routeThinking, toggleBrokeCache } from './think';
+import { Watchdog } from './watchdog';
 
 export interface ApprovalRequest {
   tool: ToolDef;
@@ -121,6 +123,14 @@ export interface SessionInit {
 }
 
 const WRITE_TOOLS = new Set(['edit_file', 'write_file']);
+/** A request as sent, to find where the next one stops extending it. */
+interface SentRequest {
+  system: string;
+  tools: string;
+  messages: string[];
+  model: string;
+  promptTokens: number;
+}
 /** Models whose template re-renders history when thinking is toggled: the router leaves them alone. */
 const toggleUnsafe = new Set<string>();
 
@@ -165,11 +175,9 @@ export class Session {
   /** What the next request is for (see StepType). */
   nextStep: StepType = 'user';
   /** The previous request, to find where a new one stops extending it. */
-  private lastRequest?: { system: string; tools: string; messages: string[]; model: string; promptTokens: number };
+  private lastRequest?: SentRequest;
   /** History was rewritten on purpose (compaction, rewind): the next request may legitimately diverge. */
   private historyRewritten = false;
-  /** Prompt tokens of the previous request (to tell whether a think toggle broke the cache). */
-  private lastRequestPrompt = 0;
   private templateHashes = new Map<string, string | undefined>();
   private lastReminder = '';
   private lastReminderAt = 0;
@@ -400,41 +408,13 @@ export class Session {
       cut = userIdx[k];
     }
 
-    // The summarize request: the conversation as it stands plus one instruction — a cache hit up to that point.
-    const req = buildRequest({ prefix: this.frozenPrefix, history: this.messages, reasoning });
-    req.messages.push({ role: 'user', content: compactionPrompt(this.pinned) });
-    const prevStep = this.nextStep;
-    this.nextStep = 'compaction';
-    let raw = '';
-    try {
-      for await (const ev of chatStream(this.config.host, {
-        model: this.model,
-        messages: req.messages,
-        tools: req.tools,
-        think: false,
-        format: PINNED_SCHEMA,
-        temperature: 0.2,
-        maxTokens: 2048,
-        numCtx: requestCtx(this.config, this.model),
-        keepAlive: keepAlive(this.config, this.model),
-        replayThinking: reasoning === 'preserve',
-        signal,
-      })) {
-        if (ev.type !== 'done') continue;
-        raw = ev.message.content;
-        this.recordRequest(
-          req.messages,
-          req.tools ?? [],
-          ev.stats,
-          { role: 'assistant', content: '' },
-          new Map(),
-          -1,
-          false,
-        );
-      }
-    } finally {
-      this.nextStep = prevStep;
-    }
+    const raw = await this.askStructured(compactionPrompt(this.pinned), {
+      step: 'compaction',
+      format: PINNED_SCHEMA,
+      maxTokens: 2048,
+      signal,
+    });
+    if (raw === undefined) return false; // the server stalled; the cooldown above keeps it from retrying every step
     const facts = parsePinned(raw);
     if (!facts && !raw.trim()) return false;
     this.pinned = mergePinned(
@@ -476,7 +456,11 @@ export class Session {
     this.historyRewritten = true;
   }
 
-  /** One telemetry record per request: cache reuse, timings, parse failures, and where the prefix broke (if it did). */
+  /**
+   * One telemetry record per request: cache reuse, timings, parse failures, and where the prefix broke (if it did).
+   * Returns the previous request when this one extended it byte for byte on the same model, i.e. when the server
+   * could have reused everything it had already read.
+   */
   private recordRequest(
     msgs: Message[],
     tools: Tool[],
@@ -486,7 +470,7 @@ export class Session {
     step: number,
     think?: Think,
     watchdog?: TelemetryRecord['watchdog'],
-  ) {
+  ): SentRequest | undefined {
     const system = JSON.stringify(msgs[0]);
     const toolsJson = JSON.stringify(tools);
     const ser = msgs.slice(1).map((m) => JSON.stringify(m));
@@ -502,11 +486,9 @@ export class Session {
             break;
           }
     }
+    const extended = prev && !this.historyRewritten && prev.model === this.model && prefixBreak === undefined;
     const fullReprocess =
-      !!prev &&
-      !this.historyRewritten &&
-      prev.model === this.model &&
-      prefixBreak === undefined &&
+      !!extended &&
       !stats.metrics.reloaded &&
       prev.promptTokens > 1024 &&
       stats.metrics.cachedTokens < prev.promptTokens * 0.5;
@@ -560,6 +542,7 @@ export class Session {
         );
       calibrateTokens(this.model, chars, stats.metrics.promptTokens);
     }
+    return extended ? prev : undefined;
   }
 
   /** A request the watchdog cancelled: no server metrics, but it cost wall-clock time. */
@@ -710,46 +693,81 @@ export class Session {
 
   /** A subagent's result as {conclusion, evidence, files}, requested as one more (cached) turn of its conversation. */
   async report(signal?: AbortSignal): Promise<AgentReport | undefined> {
+    const raw = await this.askStructured(
+      '[report] Give your result to the main agent as JSON: conclusion (the direct answer or outcome), evidence (short facts that support it, with path:line where you can), files (paths that matter). Only what you found; no process.',
+      { step: 'report', format: REPORT_SCHEMA, maxTokens: 1500, signal },
+    );
+    return raw === undefined ? undefined : parseReport(raw);
+  }
+
+  /**
+   * One more turn of this conversation, answered as JSON in `format` (a compaction summary, a subagent's report):
+   * the conversation is resent as it stands, so everything before the instruction is a cache hit. Undefined when
+   * the request never finished because the watchdog cut it off.
+   */
+  private async askStructured(
+    instruction: string,
+    o: { step: StepType; format: object; maxTokens: number; signal?: AbortSignal },
+  ): Promise<string | undefined> {
     const reasoning = reasoningReplay(this.config, this.model);
     const req = buildRequest({ prefix: this.frozenPrefix, history: this.messages, reasoning });
-    req.messages.push({
-      role: 'user',
-      content:
-        '[report] Give your result to the main agent as JSON: conclusion (the direct answer or outcome), evidence (short facts that support it, with path:line where you can), files (paths that matter). Only what you found; no process.',
-    });
-    const prev = this.nextStep;
-    this.nextStep = 'report';
-    let raw = '';
+    req.messages.push({ role: 'user', content: instruction });
+    const prevStep = this.nextStep;
+    this.nextStep = o.step;
+    const watch = new Watchdog(this.watchdogLimits.requestSec, o.signal);
+    const started = Date.now();
+    let raw: string | undefined;
     try {
       for await (const ev of chatStream(this.config.host, {
         model: this.model,
         messages: req.messages,
         tools: req.tools,
         think: false,
-        format: REPORT_SCHEMA,
+        format: o.format,
         temperature: 0.2,
-        maxTokens: 1500,
+        maxTokens: o.maxTokens,
         numCtx: requestCtx(this.config, this.model),
         keepAlive: keepAlive(this.config, this.model),
         replayThinking: reasoning === 'preserve',
-        signal,
+        signal: watch.signal,
       })) {
-        if (ev.type !== 'done') continue;
+        if (ev.type !== 'done') {
+          watch.progress(ev.text);
+          continue;
+        }
         raw = ev.message.content;
-        this.recordRequest(
-          req.messages,
-          req.tools ?? [],
-          ev.stats,
-          { role: 'assistant', content: '' },
-          new Map(),
-          -1,
-          false,
-        );
+        const reply: Message = { role: 'assistant', content: '' };
+        this.recordRequest(req.messages, req.tools ?? [], ev.stats, reply, new Map(), -1, false);
       }
+    } catch (e) {
+      if (!watch.tripped || o.signal?.aborted) throw e;
+      this.recordTrip(-1, false, watch.tripped, Date.now() - started);
     } finally {
-      this.nextStep = prev;
+      watch.stop();
+      this.nextStep = prevStep;
     }
-    return parseReport(raw);
+    return raw;
+  }
+
+  /** The stall limit and decode cap every model request runs under. */
+  private get watchdogLimits(): Config['watchdog'] {
+    return this.config.watchdog ?? { requestSec: 300, maxTokens: 8192 };
+  }
+
+  /** A request's estimated size, and how much of it the server has to read before the first token. */
+  private requestEvent(req: { messages: Message[]; tools?: Tool[] }): AgentEvent {
+    const prev = this.lastRequest;
+    // New to the server: everything after what it saw last time.
+    const fresh =
+      !prev || prev.model !== this.model || this.historyRewritten
+        ? req.messages
+        : req.messages.slice(prev.messages.length + 1); // +1: the system message
+    const est = (ms: unknown[]) => estimateTokens(JSON.stringify(ms), { model: this.model, headroom: 0 });
+    return {
+      type: 'request',
+      promptTokens: est(req.messages) + est(req.tools ?? []),
+      newTokens: est(fresh) + (prev ? 0 : est(req.tools ?? [])),
+    };
   }
 
   /** Show a plan for approval; on yes, leave plan mode (and maybe enter auto) with the plan's steps. */
@@ -779,8 +797,7 @@ export class Session {
     input: string,
     opts: { signal: AbortSignal; approve: (r: ApprovalRequest) => Promise<ApprovalAnswer>; images?: string[] },
   ): AsyncGenerator<AgentEvent> {
-    const byName = this.callable();
-    const recentCalls: string[] = [];
+    const repeats = new RepeatedCalls();
     let verifyRounds = 0;
     let stopBlocks = 0;
     // A finished plan belongs to the previous task.
@@ -826,6 +843,9 @@ export class Session {
     const userMsg: Message = { role: 'user', content: extra ? `${extra}\n\n${input}` : input };
     if (opts.images?.length) userMsg.images = opts.images;
     this.messages.push(userMsg);
+    // After beforeTurn: on the first turn this freezes the system prompt, which includes the tree-sitter repo map that
+    // code mode's beforeTurn waits for.
+    const byName = this.callable();
 
     /** A turn that keeps failing on a small model gets handed to the heavy one. */
     let stepFailed = false;
@@ -833,6 +853,7 @@ export class Session {
     let watchdogRetried = false;
     let serverRestarted = false;
     let serverLost: Error | undefined;
+    /** The think flag of this turn's previous request; undefined once a subagent has displaced its cache. */
     let lastThink: Think | undefined;
     const strike = async function* (this: Session, reason: string): AsyncGenerator<AgentEvent> {
       stepFailed = true;
@@ -896,40 +917,11 @@ export class Session {
               toggleUnsafe: toggleUnsafe.has(this.model),
             });
         noThinkOnce = false;
-        // Watchdog: a wall-clock limit, a decode cap and a loop detector. A runaway request is cancelled and retried
-        // once without thinking — on Ollama this is the only hard limit on reasoning.
-        const wd = this.config.watchdog ?? { requestSec: 300, maxTokens: 8192 };
-        const watchdog = new AbortController();
-        let tripped: TelemetryRecord['watchdog'];
-        const trip = (why: NonNullable<TelemetryRecord['watchdog']>) => {
-          tripped ??= why;
-          watchdog.abort();
-        };
-        // A stall timer: it restarts with every streamed token, so a long but healthy generation is never cut off.
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        const arm = () => {
-          if (wd.requestSec <= 0) return;
-          if (timer) clearTimeout(timer);
-          timer = setTimeout(() => trip('timeout'), wd.requestSec * 1000);
-        };
-        arm();
-        {
-          // How much the server has to read before the first token: everything after what it saw last time.
-          const prev = this.lastRequest;
-          const fresh =
-            !prev || prev.model !== this.model || this.historyRewritten
-              ? req.messages
-              : req.messages.slice(prev.messages.length + 1); // +1: the system message
-          const est = (ms: unknown[]) => estimateTokens(JSON.stringify(ms), { model: this.model, headroom: 0 });
-          yield {
-            type: 'request',
-            promptTokens: est(req.messages) + est(req.tools ?? []),
-            newTokens: est(fresh) + (prev ? 0 : est(req.tools ?? [])),
-          };
-        }
-        const rewrittenBefore = this.historyRewritten;
-        let streamed = '';
-        let checkedAt = 0;
+        yield this.requestEvent(req);
+        // Watchdog: a stall limit, a decode cap and a loop detector. A runaway request is cancelled and retried once
+        // without thinking — on Ollama this is the only hard limit on reasoning.
+        const limits = this.watchdogLimits;
+        const watch = new Watchdog(limits.requestSec, opts.signal);
         const started = Date.now();
         try {
           for await (const ev of chatStream(this.config.host, {
@@ -940,32 +932,34 @@ export class Session {
             numCtx: requestCtx(this.config, this.model),
             keepAlive: keepAlive(this.config, this.model),
             temperature: this.config.temperature[this.mode],
-            maxTokens: wd.maxTokens > 0 ? wd.maxTokens : undefined,
+            maxTokens: limits.maxTokens > 0 ? limits.maxTokens : undefined,
             replayThinking: reasoning === 'preserve',
             extraToolNames: this.surface?.extras.map((t) => t.name),
-            signal: AbortSignal.any([opts.signal, watchdog.signal]),
+            signal: watch.signal,
           })) {
             if (ev.type === 'done') {
               const m = ev.message;
               // Out of tokens while still thinking: nothing usable came back.
               if (ev.stats.metrics.doneReason === 'length' && !m.tool_calls?.length && !m.content.trim()) {
-                tripped = 'decode_cap';
-                this.recordRequest(req.messages, req.tools ?? [], ev.stats, m, byName, step, stepThink, tripped);
+                watch.tripped = 'decode_cap';
+                this.recordRequest(req.messages, req.tools ?? [], ev.stats, m, byName, step, stepThink, watch.tripped);
                 break;
               }
               assistant = m;
-              this.recordRequest(req.messages, req.tools ?? [], ev.stats, m, byName, step, stepThink);
+              const extended = this.recordRequest(req.messages, req.tools ?? [], ev.stats, m, byName, step, stepThink);
+              // Some templates render the conversation differently per think flag, so switching it per step re-reads
+              // everything. Only a request that extended the previous one on the same model, whose cache the server
+              // would otherwise have reused, can show that.
               if (
-                stepThink !== lastThink &&
+                extended &&
                 lastThink !== undefined &&
-                !rewrittenBefore &&
-                this.lastRequestPrompt &&
+                stepThink !== lastThink &&
+                !ev.stats.metrics.reloaded &&
                 toggleBrokeCache({
                   evaluated: ev.stats.metrics.evaluatedTokens,
                   promptTokens: ev.stats.metrics.promptTokens,
-                  prevPromptTokens: this.lastRequestPrompt,
-                }) &&
-                !ev.stats.metrics.reloaded
+                  prevPromptTokens: extended.promptTokens,
+                })
               ) {
                 toggleUnsafe.add(this.model);
                 yield {
@@ -974,7 +968,6 @@ export class Session {
                 };
               }
               lastThink = stepThink;
-              this.lastRequestPrompt = ev.stats.metrics.promptTokens;
               // evalTokens includes thinking; it stays in the context only when reasoning is replayed.
               const { thinking } = m;
               const thinkTokens =
@@ -987,17 +980,12 @@ export class Session {
               yield { type: 'assistant', message: m, stats: ev.stats };
             } else {
               if (ev.type === 'text') partial += ev.text;
-              streamed += ev.text;
-              arm();
-              if (streamed.length - checkedAt > 400) {
-                checkedAt = streamed.length;
-                if (isLooping(streamed)) trip('loop');
-              }
+              watch.progress(ev.text);
               yield ev;
             }
           }
         } catch (e) {
-          if (!tripped || opts.signal.aborted) {
+          if (!watch.tripped || opts.signal.aborted) {
             // The local server stopped (crash, update, someone quit the app): start it again and redo this step once.
             const restartable =
               !opts.signal.aborted &&
@@ -1010,7 +998,7 @@ export class Session {
             serverLost = e;
           }
         } finally {
-          if (timer) clearTimeout(timer);
+          watch.stop();
         }
         if (serverLost) {
           const lost = serverLost;
@@ -1027,15 +1015,16 @@ export class Session {
           this.nextStep = 'retry';
           continue;
         }
+        const { tripped } = watch;
         if (tripped) {
           if (tripped !== 'decode_cap') this.recordTrip(step, stepThink, tripped, Date.now() - started);
           partial = '';
           const what =
             tripped === 'timeout'
-              ? `stalled for ${wd.requestSec}s`
+              ? `stalled for ${limits.requestSec}s`
               : tripped === 'loop'
                 ? 'started repeating itself'
-                : `hit the ${wd.maxTokens}-token limit while thinking`;
+                : `hit the ${limits.maxTokens}-token limit while thinking`;
           if (watchdogRetried) {
             yield {
               type: 'notice',
@@ -1201,9 +1190,7 @@ export class Session {
             continue;
           }
 
-          const sig = `${name}:${JSON.stringify(args)}`;
-          recentCalls.push(sig);
-          if (recentCalls.filter((s) => s === sig).length >= 3) {
+          if (repeats.count(name, parsed.args) >= 2) {
             pushResult(
               'You already made this exact call several times. Use the earlier results, try something different, or answer the user.',
             );
@@ -1356,6 +1343,7 @@ export class Session {
             const msg = (done.e as Error)?.message ?? String(done.e);
             result = { output: `Error: ${msg}`, isError: true, summary: msg.slice(0, 80) };
           } else result = typeof done.r === 'string' ? { output: done.r } : done.r!;
+          repeats.ran(name, parsed.args, !result.isError && (risk === 'write' || risk === 'exec'));
 
           if (WRITE_TOOLS.has(name) && !result.isError) {
             this.turn.edited = true;
@@ -1415,6 +1403,10 @@ export class Session {
           if (opts.signal.aborted) return;
           if (result.isError) yield* strike(name === 'run_command' ? 'commands kept failing' : `${name} kept failing`);
         }
+        // A step whose calls all succeeded puts the turn back on track: only consecutive failing steps escalate.
+        if (!stepFailed) strikes = 0;
+        // A subagent's requests have since displaced this conversation from the server's cache.
+        if (ranTask) lastThink = undefined;
         this.nextStep = stepFailed ? 'tool_error' : ranTask ? 'resume' : 'tool';
       }
       yield { type: 'notice', text: `Reached the step limit (${this.config.maxSteps}). Say "continue" to keep going.` };

@@ -48,8 +48,11 @@ export class FakeOllama {
   responder?: (req: FakeRequest) => Reply | undefined;
   /** Set by tests to observe aborted streams. */
   aborted = 0;
+  /** Render the think flag at the top of the prompt, as templates with a reasoning line in the system prompt do. */
+  thinkInTemplate = false;
   private server?: Server;
-  private lastPrompt = '';
+  /** The previous prompt per model: each loaded model has its own KV cache, so a model switched to starts cold. */
+  private lastPrompt = new Map<string, string>();
 
   async start() {
     this.server = createServer((req, res) => {
@@ -90,11 +93,11 @@ export class FakeOllama {
         });
         res.writeHead(200, { 'Content-Type': 'application/x-ndjson' });
         if (r.hang) return; // never answers; the client must cancel
-        const prompt = renderFake(j);
+        const prompt = (this.thinkInTemplate ? `<think=${j.think}>` : '') + renderFake(j);
+        const last = this.lastPrompt.get(j.model) ?? '';
         let common = 0;
-        while (common < prompt.length && common < this.lastPrompt.length && prompt[common] === this.lastPrompt[common])
-          common++;
-        this.lastPrompt = prompt;
+        while (common < prompt.length && common < last.length && prompt[common] === last[common]) common++;
+        this.lastPrompt.set(j.model, prompt);
         const send = async (field: 'thinking' | 'content', text: string) => {
           for (const w of text.split(/(?<= )/)) {
             if (!w) continue;
@@ -139,12 +142,18 @@ export class FakeOllama {
     return this;
   }
 
+  /** Forget every cached prompt, as a server does when it evicts its slots. */
+  evict() {
+    this.lastPrompt.clear();
+  }
+
   reset() {
     this.script = [];
     this.requests = [];
-    this.lastPrompt = '';
+    this.lastPrompt.clear();
     this.aborted = 0;
     this.responder = undefined;
+    this.thinkInTemplate = false;
   }
 
   close() {

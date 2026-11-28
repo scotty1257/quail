@@ -236,8 +236,7 @@ describe('full re-read detection', () => {
     const s = await session();
     fake.script = [{ content: 'one' }, { content: 'two' }];
     await go(s, `first ${'context '.repeat(1000)}`);
-    // Simulate an evicted slot: the server forgets everything.
-    (fake as unknown as { lastPrompt: string }).lastPrompt = '';
+    fake.evict();
     await go(s, 'second');
     expect(records[1].prefixBreak).toBeUndefined();
     expect(records[1].fullReprocess).toBe(true);
