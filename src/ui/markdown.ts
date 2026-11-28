@@ -12,7 +12,14 @@ import { theme } from './theme';
 type Highlighter = typeof import('cli-highlight');
 let highlighter: Highlighter | undefined;
 const hl = () => (highlighter ??= createRequire(import.meta.url)('cli-highlight') as Highlighter);
-const highlight: Highlighter['highlight'] = (code, opts) => hl().highlight(code, opts);
+/**
+ * Highlighting is the expensive part of a live code block, so codeBlock() goes through this indirection:
+ * tests replace it to count how many lines actually got coloured.
+ */
+export const highlightSpy: { highlight: Highlighter['highlight'] } = {
+  highlight: (code, opts) => hl().highlight(code, opts),
+};
+const highlight: Highlighter['highlight'] = (code, opts) => highlightSpy.highlight(code, opts);
 const supportsLanguage: Highlighter['supportsLanguage'] = (lang) => hl().supportsLanguage(lang);
 
 const hex = (h: string) => chalk.hex(h);

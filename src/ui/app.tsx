@@ -1625,10 +1625,15 @@ export function App({
     () => (liveText ? renderMarkdown(liveText, width, { collapse: !expanded, tail: true }) : ''),
     [liveText, width, expanded],
   );
-  const completer = (value: string, cursor: number) => {
-    if (value.includes('@') && !pathsRef.current) pathsRef.current = mentionPaths(session.cwd);
-    return complete(value, cursor, commands, pathsRef.current ?? []);
-  };
+  // The mention list is the expensive part (a walk of the project), so it's loaded once and the completion itself
+  // is memoised: keystrokes re-run it, but only the token at the cursor really changes the result.
+  const completer = useCallback(
+    (value: string, cursor: number) => {
+      if (value.includes('@') && !pathsRef.current) pathsRef.current = mentionPaths(session.cwd);
+      return complete(value, cursor, commands, pathsRef.current ?? []);
+    },
+    [commands],
+  );
   const ctxPct = Math.round(session.contextUsage * 100);
 
   const spinnerLabel =

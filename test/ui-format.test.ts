@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { duration } from '../src/ui/components';
 
 describe('duration', () => {
@@ -68,6 +68,7 @@ describe('codeBlocks', () => {
   });
 });
 
+import * as markdown from '../src/ui/markdown';
 import { detab, renderMarkdown } from '../src/ui/markdown';
 
 describe('code highlighting (loaded on first use)', () => {
@@ -127,6 +128,25 @@ describe('code blocks in the transcript', () => {
     expect(live).toContain('const a39');
     expect(live).not.toContain('const a0 ');
     expect(live).toContain('lines above');
+  });
+
+  it('only highlights the visible tail of a live code block, not the whole thing', () => {
+    // Highlighting is the expensive part of a live block, so a 2000-line stream must not colour all of it.
+    // (vi.spyOn can't replace a module-local binding, so count through the exported indirection.)
+    const calls: string[] = [];
+    const real = markdown.highlightSpy.highlight;
+    markdown.highlightSpy.highlight = (code: string, opts: unknown) => {
+      calls.push(code);
+      return real(code, opts as never);
+    };
+    try {
+      const code = Array.from({ length: 2000 }, (_, i) => `const a${i} = ${i};`).join('\n');
+      renderMarkdown('```js\n' + code, 60, { collapse: true, tail: true });
+      expect(calls).toHaveLength(1);
+      expect(calls[0].split('\n')).toHaveLength(6); // CODE_PEEK, not 2000
+    } finally {
+      markdown.highlightSpy.highlight = real;
+    }
   });
 
   it('wraps long code lines inside the panel instead of overflowing the width', () => {
