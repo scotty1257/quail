@@ -138,6 +138,32 @@ describe('AGENT-7: a stream that ends before the reply finished', () => {
     expect(s.messages.at(-1)).toMatchObject({ role: 'assistant', content: 'both read' });
   });
 
+  it('does not end the turn when a compaction reply is cut off: the conversation stays as it was', async () => {
+    const s = await session({
+      context: { default: 6000 },
+      watchdog: { requestSec: 0, maxTokens: 1000 },
+      compaction: { trigger: 0.5, target: 0.3, cooldownSteps: 3 },
+    });
+    s.think = false;
+    writeFileSync(join(s.cwd, 'big.txt'), 'lorem ipsum dolor sit amet '.repeat(300));
+    const isCompaction = (r: { messages: { content: string }[] }) =>
+      r.messages.at(-1)!.content.startsWith('[compaction]');
+    ollama.responder = (r) => (isCompaction(r) ? { content: '{"task": "half', truncate: true } : undefined);
+    const tool = (name: string, args: Record<string, unknown>) => ({
+      tool_calls: [{ function: { name, arguments: args } }],
+    });
+    ollama.script = [
+      tool('read_file', { path: 'big.txt' }),
+      tool('grep', { pattern: 'lorem' }),
+      tool('grep', { pattern: 'ipsum' }),
+      { content: 'done' },
+    ];
+    const evs = await run(s, 'look at big.txt');
+    expect(ollama.requests.some(isCompaction)).toBe(true);
+    expect(evs.some((e) => e.type === 'compacted')).toBe(false);
+    expect(s.messages.at(-1)).toMatchObject({ role: 'assistant', content: 'done' });
+  });
+
   it('stops after a second cut-off reply instead of retrying forever', async () => {
     const s = await session();
     ollama.script = [

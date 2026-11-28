@@ -723,7 +723,7 @@ export class Session {
   /**
    * One more turn of this conversation, answered as JSON in `format` (a compaction summary, a subagent's report):
    * the conversation is resent as it stands, so everything before the instruction is a cache hit. Undefined when
-   * the request never finished because the watchdog cut it off.
+   * the request never finished: the watchdog cut it off, or the reply was cut off mid-stream.
    */
   private async askStructured(
     instruction: string,
@@ -760,6 +760,8 @@ export class Session {
         this.recordRequest(req.messages, req.tools ?? [], ev.stats, reply, new Map(), -1, false);
       }
     } catch (e) {
+      // A reply cut off mid-stream is no answer: like a stall, the caller carries on without it.
+      if (e instanceof BackendError && e.kind === 'truncated' && !o.signal?.aborted) return undefined;
       if (!watch.tripped || o.signal?.aborted) throw e;
       this.recordTrip(-1, false, watch.tripped, Date.now() - started);
     } finally {
