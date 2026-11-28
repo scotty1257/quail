@@ -36,15 +36,22 @@ interface Pending {
   resolve: (v: unknown) => void;
   reject: (e: Error) => void;
   timer: ReturnType<typeof setTimeout>;
+  /** HTTP only: aborts this request's POST (and its SSE reply) on timeout, interrupt or stop(). */
+  http?: AbortController;
 }
 
 const PROTOCOL = '2025-06-18';
+
+/** How long a notification's POST (which nobody waits on) or the closing DELETE may stay open. */
+const FIRE_AND_FORGET_MS = 10_000;
 
 export class McpClient {
   private child?: ChildProcessWithoutNullStreams;
   private nextId = 1;
   private pending = new Map<number, Pending>();
   private buf = '';
+  /** Every open HTTP fetch, so stop() can close them all. */
+  private inflight = new Set<AbortController>();
   private stderr = '';
   serverInfo?: { name?: string; version?: string };
   tools: McpTool[] = [];
@@ -155,8 +162,14 @@ export class McpClient {
   stop() {
     for (const [, p] of this.pending) clearTimeout(p.timer);
     this.pending.clear();
+    for (const ac of this.inflight) ac.abort();
+    this.inflight.clear();
     if (this.cfg.url && this.sessionId)
-      void fetch(this.cfg.url, { method: 'DELETE', headers: this.httpHeaders() }).catch(() => {});
+      void fetch(this.cfg.url, {
+        method: 'DELETE',
+        headers: this.httpHeaders(),
+        signal: AbortSignal.timeout(FIRE_AND_FORGET_MS),
+      }).catch(() => {});
     try {
       this.child?.stdin.end();
       this.child?.kill();
@@ -165,7 +178,7 @@ export class McpClient {
 
   private send(msg: object) {
     const body = { jsonrpc: '2.0', ...msg } as { jsonrpc: string; id?: number; method?: string };
-    if (this.cfg.url) void this.post(body);
+    if (this.cfg.url) void this.postGuarded(body);
     else this.child?.stdin.write(JSON.stringify(body) + '\n');
   }
 
@@ -194,8 +207,21 @@ export class McpClient {
     };
   }
 
-  /** Streamable HTTP: one POST per message; the reply is empty (202), JSON, or an SSE stream of messages. */
-  private async post(body: { id?: number; method?: string }) {
+  /**
+   * Run one POST with its own AbortController. A request's controller is handed to its pending entry, so the timeout
+   * and an interrupt close the connection; a notification's closes itself after FIRE_AND_FORGET_MS. Nothing escapes:
+   * send() doesn't await this, and an unhandled rejection would make Node exit quail.
+   */
+  private async postGuarded(body: { id?: number; method?: string }) {
+    const ac = new AbortController();
+    this.inflight.add(ac);
+    const p = typeof body.id === 'number' ? this.pending.get(body.id) : undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    if (p) p.http = ac;
+    else {
+      timer = setTimeout(() => ac.abort(), FIRE_AND_FORGET_MS);
+      timer.unref?.();
+    }
     const fail = (why: string) => {
       const p = typeof body.id === 'number' ? this.pending.get(body.id) : undefined;
       if (!p) return;
@@ -203,9 +229,26 @@ export class McpClient {
       this.pending.delete(body.id!);
       p.reject(new Error(why));
     };
+    try {
+      await this.post(body, ac.signal, fail);
+    } catch (e) {
+      fail(`the reply broke: ${(e as Error).message}`);
+    } finally {
+      clearTimeout(timer);
+      this.inflight.delete(ac);
+    }
+  }
+
+  /** Streamable HTTP: one POST per message; the reply is empty (202), JSON, or an SSE stream of messages. */
+  private async post(body: { id?: number; method?: string }, signal: AbortSignal, fail: (why: string) => void) {
     let res: Response;
     try {
-      res = await fetch(this.cfg.url!, { method: 'POST', headers: this.httpHeaders(), body: JSON.stringify(body) });
+      res = await fetch(this.cfg.url!, {
+        method: 'POST',
+        headers: this.httpHeaders(),
+        body: JSON.stringify(body),
+        signal,
+      });
     } catch (e) {
       return fail(`can't reach ${this.cfg.url}: ${(e as Error).message}`);
     }
@@ -247,7 +290,13 @@ export class McpClient {
       // A stream that closed without our answer would otherwise wait out the whole timeout.
       return fail('the server closed the reply stream without answering');
     }
-    this.handleText(await res.text());
+    let text: string;
+    try {
+      text = await res.text();
+    } catch (e) {
+      return fail(`the reply broke: ${(e as Error).message}`);
+    }
+    this.handleText(text);
   }
 
   /** One JSON-RPC message (or a batch) from the server. */
@@ -268,9 +317,12 @@ export class McpClient {
 
   private request(method: string, params: object, timeoutMs: number, signal?: AbortSignal): Promise<unknown> {
     if (this.error) return Promise.reject(new Error(this.error));
+    // An already-aborted signal never fires 'abort' again: without this check the request would wait out its timeout.
+    if (signal?.aborted) return Promise.reject(interrupted());
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
+        this.pending.get(id)?.http?.abort();
         this.pending.delete(id);
         reject(new Error(`${method} timed out after ${Math.round(timeoutMs / 1000)}s`));
       }, timeoutMs);
@@ -278,11 +330,13 @@ export class McpClient {
       signal?.addEventListener(
         'abort',
         () => {
-          if (!this.pending.has(id)) return;
+          const p = this.pending.get(id);
+          if (!p) return;
           clearTimeout(timer);
+          p.http?.abort();
           this.pending.delete(id);
           this.notify('notifications/cancelled', { requestId: id, reason: 'interrupted' });
-          reject(Object.assign(new Error('Interrupted'), { name: 'AbortError' }));
+          reject(interrupted());
         },
         { once: true },
       );
@@ -324,6 +378,11 @@ export class McpClient {
     if (msg.error) p.reject(new Error(msg.error.message ?? `error ${msg.error.code}`));
     else p.resolve(msg.result);
   }
+}
+
+/** The error an interrupted request rejects with; the agent loop recognises the AbortError name. */
+function interrupted(): Error {
+  return Object.assign(new Error('Interrupted'), { name: 'AbortError' });
 }
 
 /** `<server>_<tool>`, reduced to the characters tool names allow, at most 64 long. */

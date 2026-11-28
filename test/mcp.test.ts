@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import { DEFAULTS } from '../src/config';
 import { McpClient, mcpClients, mcpReport, mcpToolDefs, mcpToolName, startMcp, stopMcp } from '../src/mcp';
 import { parseArgs } from '../src/tools/registry';
@@ -56,7 +56,7 @@ describe('MCP client', () => {
   });
 });
 
-import { createServer } from 'node:http';
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 
 describe('MCP over streamable HTTP', () => {
@@ -142,6 +142,94 @@ describe('MCP over HTTP: failures', () => {
     await expect(
       new McpClient('b', { url, headers: { Authorization: 'Bearer $QUAIL_NEVER_SET_TOKEN' } }).start(5000),
     ).rejects.toThrow(/\$QUAIL_NEVER_SET_TOKEN not set/);
+    server.close();
+  });
+});
+
+describe('MCP over HTTP: broken and stuck connections', () => {
+  /** A JSON-RPC server whose tools/call reply is decided by `onCall`; initialize and tools/list answer normally. */
+  async function serverWith(onCall: (req: IncomingMessage, res: ServerResponse) => void) {
+    const calls: string[] = [];
+    const server = createServer(async (req, res) => {
+      if (req.method === 'DELETE') return res.writeHead(204).end();
+      let body = '';
+      for await (const c of req) body += c;
+      const msg = JSON.parse(body);
+      if (msg.id === undefined) return res.writeHead(202).end();
+      const reply = (result: unknown) => JSON.stringify({ jsonrpc: '2.0', id: msg.id, result });
+      if (msg.method === 'initialize')
+        return res.writeHead(200, { 'content-type': 'application/json' }).end(reply({ serverInfo: { name: 'x' } }));
+      if (msg.method === 'tools/list')
+        return res.writeHead(200, { 'content-type': 'application/json' }).end(reply({ tools: [{ name: 't' }] }));
+      calls.push(msg.method);
+      onCall(req, res);
+    });
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`;
+    return { server, url, calls };
+  }
+
+  it('fails the request, without crashing, when the server drops the connection mid-body', async () => {
+    const { server, url } = await serverWith((_req, res) => {
+      res.writeHead(200, { 'content-type': 'application/json', 'content-length': '1000' });
+      res.write('{"jsonrpc":"2.0",');
+      setTimeout(() => res.socket?.destroy(), 20);
+    });
+    const c = new McpClient('drop', { url });
+    await c.start(5000);
+    const t0 = Date.now();
+    await expect(c.callTool('t', {}, undefined, 5000)).rejects.toThrow(/reply broke/);
+    expect(Date.now() - t0).toBeLessThan(2000);
+    c.stop();
+    server.close();
+  });
+
+  it('closes the connection when a request times out, and stop() closes the rest', async () => {
+    const closed: string[] = [];
+    let n = 0;
+    const { server, url } = await serverWith((req) => {
+      const which = n++ === 0 ? 'timed-out' : 'stopped';
+      req.socket.on('close', () => closed.push(which));
+    });
+    const c = new McpClient('stuck', { url });
+    await c.start(5000);
+    await expect(c.callTool('t', {}, undefined, 200)).rejects.toThrow(/timed out/);
+    await vi.waitFor(() => expect(closed).toContain('timed-out'), { timeout: 2000 });
+    void c.callTool('t', {}, undefined, 60_000).catch(() => {});
+    await vi.waitFor(() => expect(n).toBe(2), { timeout: 2000 });
+    c.stop();
+    await vi.waitFor(() => expect(closed).toContain('stopped'), { timeout: 2000 });
+    server.closeAllConnections();
+    server.close();
+  });
+
+  it('closes the connection when the caller interrupts', async () => {
+    let closed = false;
+    const { server, url, calls } = await serverWith((req) => req.socket.on('close', () => (closed = true)));
+    const c = new McpClient('abort', { url });
+    await c.start(5000);
+    const ac = new AbortController();
+    const call = c.callTool('t', {}, ac.signal, 60_000);
+    await vi.waitFor(() => expect(calls).toHaveLength(1), { timeout: 2000 });
+    ac.abort();
+    await expect(call).rejects.toThrow(/Interrupted/);
+    await vi.waitFor(() => expect(closed).toBe(true), { timeout: 2000 });
+    c.stop();
+    server.closeAllConnections();
+    server.close();
+  });
+
+  it('rejects at once, without sending, when the signal is already aborted', async () => {
+    const { server, url, calls } = await serverWith((_req, res) => res.writeHead(200).end());
+    const c = new McpClient('pre', { url });
+    await c.start(5000);
+    const ac = new AbortController();
+    ac.abort();
+    const t0 = Date.now();
+    await expect(c.callTool('t', {}, ac.signal, 3000)).rejects.toThrow(/Interrupted/);
+    expect(Date.now() - t0).toBeLessThan(500);
+    expect(calls).toEqual([]);
+    c.stop();
     server.close();
   });
 });
