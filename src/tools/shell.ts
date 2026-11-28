@@ -1,15 +1,18 @@
 import { spawn } from 'node:child_process';
 import { realpathSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 import { z } from 'zod';
 import { defineTool, truncate } from './registry';
 import {
-  containsSecretReason,
-  runsLaterNames,
+  RUNS_LATER_NAMES,
+  realRoot,
+  realTarget,
   runsLaterReason,
+  searchSecretReason,
   secretLocations,
   secretPathReason,
+  sensitiveTextReason,
   within,
 } from './sensitive';
 import { type Command, parseShellLine, type Redirect, type ShellLine } from './shellwords';
@@ -47,6 +50,24 @@ function isOption(arg: string, option: string): boolean {
   return false;
 }
 
+/**
+ * `date` that only prints: `+FORMAT`, and options that pick the zone, the format or the moment shown (`-r 0`). A
+ * plain argument (`date 0101`) sets the clock, and so does `-s`; anything else is left to the human.
+ */
+function dateOnlyPrints(args: string[]): boolean {
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg.startsWith('+') || ['-u', '-R', '-j', '--utc', '--universal', '--rfc-email'].includes(arg)) continue;
+    if (/^(-I|--iso-8601|--rfc-3339)/.test(arg)) continue;
+    if (['-r', '-v', '-d', '--date', '--reference'].includes(arg) && args[i + 1] !== undefined) {
+      i++;
+      continue;
+    }
+    return false;
+  }
+  return true;
+}
+
 /** `git branch` options that only list. A name, `-m`, `-d` or `--edit-description` changes branches. */
 const BRANCH_LISTING = new Set([
   ...['-a', '-r', '-v', '-vv', '-l', '--list', '--all', '--remotes', '--verbose', '--show-current'],
@@ -75,16 +96,19 @@ const READ_ONLY = new Map<string, ArgCheck>([
   ...['cat', 'df', 'du', 'echo', 'grep', 'head', 'ls', 'pwd', 'stat', 'tail', 'uname', 'wc', 'which', 'whoami'].map(
     (program): [string, ArgCheck] => [program, anyArgs],
   ),
-  ['date', noneOf('-s', '--set')], // sets the clock
+  ['date', dateOnlyPrints],
   ['file', noneOf('-C', '--compile')], // writes a compiled magic file
   ['tree', noneOf('-o', '-R')], // -o writes its output to a file; -R writes 00Tree.html in every directory
-  ['rg', noneOf('--pre')], // runs a program on every file it searches
+  ['rg', noneOf('--pre', '--hostname-bin')], // both run a program: on every file, or to find the host name
   ['find', noneOf('-exec', '-execdir', '-ok', '-okdir', '-delete', '-fprint', '-fprint0', '-fprintf', '-fls')],
   ['git', ([subcommand, ...args]) => GIT_READ_ONLY.get(subcommand)?.(args) ?? false],
   ['node', oneOf('-v', '--version')],
   [
     'npm',
-    ([sub, ...args]) => sub === 'ls' || sub === 'view' || (!args.length && (sub === '-v' || sub === '--version')),
+    ([sub, ...args]) =>
+      sub === 'ls' ||
+      (sub === 'view' && noneOf('--registry', '--userconfig')(args)) || // a registry of the model's choosing
+      (!args.length && (sub === '-v' || sub === '--version')),
   ],
   ['python', oneOf('--version')],
   ['python3', oneOf('--version')],
@@ -96,8 +120,9 @@ const isReadOnly = ([program, ...args]: string[]) => READ_ONLY.get(program)?.(ar
 
 /** Patterns that always need a human, even in auto mode. */
 const DANGEROUS: [RegExp, string][] = [
-  [/\brm\s+(-\w*[rf]\w*\s+)+/, 'recursive/forced delete'],
-  [/\bsudo\b/, 'sudo'],
+  // Options may come after the files (`rm x -rf`), but not past the end of the command.
+  [/\brm\s(?:[^;&|\n]*\s)?-(?:-recursive|-force|\w*[rRf])/, 'recursive/forced delete'],
+  [/\b(sudo|doas)\b/, 'sudo'],
   [
     /\bgit\s+(push|reset\s+--hard|clean\s+-\w*f|checkout\s+--\s|branch\s+-D|rebase)/,
     'destructive or outward git command',
@@ -110,17 +135,70 @@ const DANGEROUS: [RegExp, string][] = [
   [/\bkill(all)?\b/, 'kills processes'],
 ];
 
+/** The programs DANGEROUS is about: with a variable among their words, quail can't rule a pattern out. */
+const DANGER_PROGRAMS = new Set([
+  ...['rm', 'sudo', 'doas', 'git', 'curl', 'wget', 'mkfs', 'dd', 'shutdown', 'reboot', 'launchctl', 'diskutil'],
+  ...['chmod', 'chown', 'npm', 'pnpm', 'yarn', 'kill', 'killall'],
+]);
+
+/** Why a command with a variable in it may be dangerous: the variable could be the program, or the flag. */
+function unresolvedDanger(line: ShellLine): string | undefined {
+  for (const { argv, unresolved } of line.commands) {
+    if (!unresolved) continue;
+    if (/[$`]/.test(argv[0])) return `runs a program named by a variable (${argv[0]}), so quail can't tell what runs`;
+    if (DANGER_PROGRAMS.has(argv[0]))
+      return `runs ${argv[0]} with a variable in it, so quail can't rule out a dangerous form`;
+  }
+  if (line.redirects.some((r) => r.unresolved && r.operator.includes('>')))
+    return "writes to a file named by a variable, so quail can't tell where it goes";
+}
+
+/** Programs that run whatever comes in on their input when they are given no script. */
+const SHELL_PROGRAMS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh', 'ash', 'fish', 'csh', 'tcsh']);
+const INTERPRETERS = new Set(['python', 'python3', 'node', 'perl', 'ruby']);
+
+/** `… | sh`, `… | bash -s`, `… | python3`: a command that runs its input as code. */
+function runsItsInput([program, ...args]: string[]): boolean {
+  if (!SHELL_PROGRAMS.has(program) && !INTERPRETERS.has(program)) return false;
+  if (args.some((a) => !a.startsWith('-') || a === '-c' || a === '-e')) return false; // a script or a file
+  const versionQuery = SHELL_PROGRAMS.has(program) ? /^--(version|help)$/ : /^(--version|--help|-[vVh])$/;
+  return !(args.length === 1 && versionQuery.test(args[0]));
+}
+
+/**
+ * Text on an opaque line that can hide a path or a command from the reader: substitutions, `$IFS` tricks, `~` in any
+ * form (`~user`, `~+`), `eval`, changing folder before a relative path, and here-strings. Ordinary redirects and pipes
+ * (`npm test 2>&1 | tail -20`) have none of these.
+ */
+const HIDING: [RegExp, string][] = [
+  [/\$\(|`|\$\{|\$IFS\b/, 'uses a substitution, so quail cannot see what it runs or touches'],
+  [/(^|[\s=:<>|;&(])~/, 'uses ~ in a redirection or substitution, so quail cannot see which file it touches'],
+  [/(^|[\s;&|(){}])(eval|cd|pushd|popd)(?=$|[\s;&|(){}])/, 'changes folder or builds code, so quail cannot follow it'],
+  [/\bgit\b[^;&|\n]*\s-C(\s|$)/, 'runs git in another folder, so quail cannot follow it'],
+  [/<<</, 'feeds a here-string to a command'],
+];
+
 /**
  * Whether a command may run without asking (`safe`), and why it needs a human even in auto mode (`danger`).
  * Safe means exactly one statement, on a line the reader can see through (not opaque), whose program is in
- * READ_ONLY and passes its check. The danger patterns are tried on the whole line and on every command in it,
- * nested and unwrapped ones included, so `"git" push` or `sh -c 'rm -rf x'` still count.
+ * READ_ONLY and passes its check.
+ *
+ * Danger is checked in layers, each failing closed:
+ * - the DANGEROUS patterns, on the whole line and on every command in it (nested, unwrapped and brace-expanded), and
+ *   any command among DANGER_PROGRAMS with a variable in it;
+ * - with `cwd`, the paths its words name (commandPathReason);
+ * - a textual backstop: the line names a secret or a file that runs later (sensitiveTextReason), a command runs its
+ *   input as code (`| sh`), or an opaque line has something in it that can hide a path or a command (HIDING).
  */
 export function classifyCommand(cmd: string, cwd?: string): { safe: boolean; danger?: string } {
   const line = parseShellLine(cmd);
   const danger =
     DANGEROUS.find(([pattern]) => line.texts.some((text) => pattern.test(text)))?.[1] ??
-    (cwd === undefined ? undefined : commandPathReason(line, cwd));
+    unresolvedDanger(line) ??
+    (cwd === undefined ? undefined : commandPathReason(line, cwd)) ??
+    sensitiveTextReason(cmd) ??
+    (line.commands.some((c) => runsItsInput(c.argv)) ? 'runs its input as code' : undefined) ??
+    (line.opaque ? HIDING.find(([pattern]) => pattern.test(cmd))?.[1] : undefined);
   if (danger) return { safe: false, danger };
   return { safe: !line.opaque && line.statements.length === 1 && isReadOnly(line.statements[0].argv) };
 }
@@ -160,15 +238,23 @@ function wordPaths(word: string, cwd: string): WordPath[] {
 const couldBe = (prefix: string, paths: string[]) =>
   paths.some((p) => p.toLowerCase().startsWith(prefix.toLowerCase()) || within(p.toLowerCase(), prefix.toLowerCase()));
 
-/** Programs that read every file under a folder they are given (grep only with -r). */
+/** Programs that read every file under a folder they are given (grep only when told to recurse). */
 const RECURSIVE_READERS = new Set(['rg', 'ag', 'ack', 'find', 'tar', 'zip', 'rsync', 'scp']);
 const GREPS = new Set(['grep', 'egrep', 'fgrep', 'zgrep']);
 
+/** grep's ways to recurse: `-r`, `-R`, `-rn`, `--recursive`, `-d recurse`, `-drecurse`, `--directories=recurse`. */
+function grepRecurses(args: string[]): boolean {
+  return args.some(
+    (a, i) =>
+      /^-[a-zA-Z]*[rR]/.test(a) ||
+      /^--(dereference-)?recursive$|^--directories=recurse$/.test(a) ||
+      ((a === '-d' || a === '--directories') && args[i + 1] === 'recurse'),
+  );
+}
+
 function readsRecursively([program, ...args]: string[]): boolean {
   if (RECURSIVE_READERS.has(program)) return true;
-  const recursiveFlag = (a: string) =>
-    /^-[a-zA-Z]*[rR]/.test(a) || /^--(dereference-)?recursive$|^--directories=recurse$/.test(a);
-  if (GREPS.has(program)) return args.some(recursiveFlag);
+  if (GREPS.has(program)) return grepRecurses(args);
   if (program === 'cp') return args.some((a) => /^-[a-zA-Z]*[rRa]/.test(a) || a === '--recursive' || a === '--archive');
   return false;
 }
@@ -192,16 +278,26 @@ function writesGitConfig([program, ...args]: string[]): boolean {
   );
 }
 
+/** Why writing `abs` runs later, judged on its real path relative to the project, or as it is when outside. */
+function writeRunsLaterReason(abs: string, cwd: string): string | undefined {
+  const root = realRoot(cwd);
+  for (const form of new Set([abs, realTarget(abs) ?? abs])) {
+    const reason = runsLaterReason(within(root, form) ? relative(root, form) : form);
+    if (reason) return reason;
+  }
+}
+
 /**
  * Why a command needs a human in every mode because of the paths it names: it reads a secret location
  * (`cat ~/.ssh/id_rsa`, `grep -r . ~/.ssh`, `rg key ~`), or it writes a file that runs later outside the sandbox
  * (`echo x > .git/hooks/pre-commit`, `cp x .husky/`, `git config core.hooksPath x`). Every word of every command
  * counts for secrets, nested and unwrapped ones included. For writes it is every redirection's file, and every
- * word of a command that isn't read-only, since quail can't know which of its arguments it writes.
+ * word of a command that isn't read-only, since quail can't know which of its arguments it writes. The lists and
+ * the path rules are the file tools' own, from sensitive.ts.
  */
 export function commandPathReason(line: ShellLine, cwd: string): string | undefined {
-  const secrets = secretLocations().map((l) => l.path);
-  const projectFiles = runsLaterNames.map((name) => join(resolve(cwd), name));
+  const secrets = secretLocations().flatMap((l) => [l.path, l.real]);
+  const projectFiles = RUNS_LATER_NAMES.map((name) => join(resolve(cwd), name));
   const words = [...line.commands.flatMap((c) => c.argv), ...line.redirects.map((r) => r.target)];
   for (const word of words)
     for (const { path, partial } of wordPaths(word, cwd)) {
@@ -214,7 +310,7 @@ export function commandPathReason(line: ShellLine, cwd: string): string | undefi
   for (const command of line.commands.filter(({ argv }) => readsRecursively(argv))) {
     const folders = command.argv.slice(1).flatMap((w) => wordPaths(w, cwd));
     for (const { path, partial } of [...folders, { path: resolve(cwd), partial: false }]) {
-      const reason = partial ? undefined : containsSecretReason(path);
+      const reason = partial ? undefined : searchSecretReason(path, cwd);
       if (reason) return reason;
     }
   }
@@ -223,7 +319,7 @@ export function commandPathReason(line: ShellLine, cwd: string): string | undefi
     for (const { path, partial } of wordPaths(word, cwd)) {
       const reason = partial
         ? couldBe(path, projectFiles) && `may write a file that runs later (${word})`
-        : runsLaterReason(path, cwd);
+        : writeRunsLaterReason(path, cwd);
       if (reason) return reason;
     }
   };

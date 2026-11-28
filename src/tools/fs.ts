@@ -1,12 +1,21 @@
 import { execFile } from 'node:child_process';
-import { existsSync, lstatSync, readlinkSync, realpathSync } from 'node:fs';
 import { lstat, readdir, readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { isAbsolute, join, relative, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { z } from 'zod';
-import { credentialsPath } from '../credentials';
 import { defineTool, truncate } from './registry';
+import {
+  displayPath,
+  realRoot,
+  realTarget,
+  runsLaterReason,
+  searchSecretReason,
+  secretPathReason,
+  within,
+} from './sensitive';
+
+export { displayPath, realTarget, secretPathReason };
 
 const run = promisify(execFile);
 
@@ -16,67 +25,8 @@ export function resolvePath(cwd: string, p: string): string {
   return resolve(cwd, p);
 }
 
-/** `abs` with the home folder shown as ~. */
-const tildePath = (abs: string) => {
-  const home = homedir();
-  return abs === home || abs.startsWith(home + sep) ? `~${abs.slice(home.length)}` : abs;
-};
-
-export function displayPath(cwd: string, abs: string): string {
-  const rel = relative(cwd, abs);
-  if (!rel) return '.';
-  if (!rel.startsWith('..')) return rel;
-  return tildePath(abs);
-}
-
 /** Label-friendly path relative to where quail was started. */
 export const rel = (p: string) => displayPath(process.cwd(), resolvePath(process.cwd(), p));
-
-/** True when `p` is `root` or below it, by name only. */
-const within = (root: string, p: string) => {
-  const r = relative(root, p);
-  return r !== '..' && !r.startsWith(`..${sep}`) && !isAbsolute(r);
-};
-
-/**
- * Where `abs` really is once symlinks are followed: the realpath of its deepest existing ancestor plus the part that
- * doesn't exist yet. A dangling symlink is followed to the file a write would create. Undefined when that can't be
- * worked out (a symlink loop, a folder quail can't read), which callers treat as unsafe. The native realpath also
- * gives the on-disk case on macOS, so `.GIT/hooks` comes back as `.git/hooks` when that folder exists.
- */
-export function realTarget(abs: string, hops = 0): string | undefined {
-  if (hops > 40) return; // the kernel's own symlink limit is about this
-  const rest: string[] = [];
-  let p = abs;
-  for (;;) {
-    try {
-      return join(realpathSync.native(p), ...rest);
-    } catch {}
-    let info: ReturnType<typeof lstatSync> | undefined;
-    try {
-      info = lstatSync(p);
-    } catch (e) {
-      const code = (e as NodeJS.ErrnoException).code;
-      if (code !== 'ENOENT' && code !== 'ENOTDIR') return;
-    }
-    if (info) {
-      if (!info.isSymbolicLink()) return;
-      try {
-        const link = resolve(realpathSync.native(dirname(p)), readlinkSync(p));
-        return realTarget(join(link, ...rest), hops + 1);
-      } catch {
-        return;
-      }
-    }
-    const parent = dirname(p);
-    if (parent === p) return;
-    rest.unshift(basename(p));
-    p = parent;
-  }
-}
-
-/** The project root's real path (temp dirs on macOS are under /var, a symlink to /private/var). */
-const realRoot = (cwd: string) => realTarget(resolve(cwd)) ?? resolve(cwd);
 
 /**
  * True when `abs` is inside the project after following symlinks, so a committed link like `docs -> ~/.ssh` counts as
@@ -85,83 +35,6 @@ const realRoot = (cwd: string) => realTarget(resolve(cwd)) ?? resolve(cwd);
 export function isInside(cwd: string, abs: string): boolean {
   const real = realTarget(abs);
   return real !== undefined && within(realRoot(cwd), real);
-}
-
-/** Places in the home folder that hold credentials, and what they hold. */
-const HOME_SECRETS: [path: string, holds: string][] = [
-  ['.ssh', 'your SSH keys'],
-  ['.aws', 'your AWS credentials'],
-  ['.gnupg', 'your GPG keys'],
-  ['.kube', 'your Kubernetes credentials'],
-  ['.docker/config.json', 'your Docker registry logins'],
-  ['.netrc', 'your saved logins for remote hosts'],
-  ['.npmrc', 'your npm tokens'],
-  ['.pypirc', 'your PyPI tokens'],
-];
-
-const ENV_FILE = /^\.env(\..+)?$/i;
-
-/** The secret locations, worked out when called so they follow HOME and QUAIL_CONFIG_DIR as they are now. */
-function secretLocations(): { real: string; path: string; shown: string; holds: string }[] {
-  const home = homedir();
-  const creds = credentialsPath();
-  return [
-    ...HOME_SECRETS.map(([p, holds]) => ({ path: join(home, p), shown: `~/${p}`, holds })),
-    { path: creds, shown: tildePath(creds), holds: "quail's saved API keys" },
-  ].map((l) => ({ ...l, real: (realTarget(l.path) ?? l.path).toLowerCase() }));
-}
-
-/**
- * Why reading `abs` needs a human in every mode, or undefined for an ordinary path: it is (or is inside) a well-known
- * secret location (~/.ssh, ~/.aws, quail's credentials.json, …), or a `.env` file outside the project. Compared by
- * real path and ignoring case, so a symlink or `~/.SSH` doesn't get around it. Reads HOME when called.
- */
-export function secretPathReason(abs: string, cwd = process.cwd()): string | undefined {
-  const shown = displayPath(cwd, abs);
-  const real = realTarget(abs);
-  if (real === undefined) return `quail can't tell where ${shown} leads (a symlink loop or a folder it can't read)`;
-  const key = real.toLowerCase();
-  for (const loc of secretLocations()) {
-    if (!within(loc.real, key)) continue;
-    return shown === loc.shown
-      ? `${shown} holds ${loc.holds}`
-      : `${shown} is in ${loc.shown}, which holds ${loc.holds}`;
-  }
-  if ((ENV_FILE.test(basename(real)) || ENV_FILE.test(basename(abs))) && !within(realRoot(cwd), real))
-    return `${shown} is an environment file outside the project, and those usually hold secrets`;
-}
-
-/** Like secretPathReason, and also when a secret location is inside the folder being searched. */
-function searchSecretReason(root: string, cwd: string): string | undefined {
-  const direct = secretPathReason(root, cwd);
-  if (direct) return direct;
-  const key = realTarget(root)?.toLowerCase();
-  const found = key && secretLocations().find((l) => within(key, l.real) && existsSync(l.path));
-  if (found) return `${displayPath(cwd, root)} contains ${found.shown}, which holds ${found.holds}`;
-}
-
-/**
- * Why a write to `rel` (relative to the project's real path) needs a human: the file runs later, outside the sandbox.
- * Matched at any depth, since a nested clone (`vendor/lib/.git/hooks`), a workspace package's `.husky/` or a
- * sub-folder's `.envrc` runs just the same as the root's.
- */
-function runsLaterReason(rel: string): string | undefined {
-  const shown = rel.split(sep).join('/');
-  // Lower case: on a case-insensitive disk (macOS) `.GIT/hooks` is `.git/hooks`.
-  const parts = shown.toLowerCase().split('/');
-  const git = parts.indexOf('.git');
-  if (git >= 0) {
-    const [second, third] = parts.slice(git + 1);
-    if (second === 'hooks')
-      return `writes a git hook (${shown}), a program git runs outside the sandbox on your next commit, merge or checkout`;
-    if (second === 'config' && third === undefined)
-      return `changes git's config (${shown}), which can make git run programs (hooksPath, aliases, filters)`;
-    return `changes git's own files (${shown}), which can make git run programs or break the repository`;
-  }
-  if (parts.includes('.quail'))
-    return `changes quail's project settings (${shown}); permissions, hooks, commands and agents there apply to later sessions`;
-  if (parts.includes('.husky')) return `changes a husky hook (${shown}), a program that runs on your next commit`;
-  if (parts.at(-1) === '.envrc') return `changes ${shown}, a shell script direnv runs when you enter that folder`;
 }
 
 /**

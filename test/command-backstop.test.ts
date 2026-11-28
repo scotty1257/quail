@@ -1,0 +1,175 @@
+import { describe, expect, it } from 'vitest';
+import { decide, type Rules } from '../src/settings';
+import { classifyCommand } from '../src/tools/shell';
+
+// The always-ask layer that protects auto mode: what makes run_command ask even when auto mode would run it.
+const asks = (command: string) => classifyCommand(command).danger;
+const rules = (deny: string[], ask: string[] = []): Rules => ({ allow: [], deny, ask });
+const run = (r: Rules, command: string) => decide(r, 'run_command', { command }, '/proj');
+
+describe('any line that names a secret or a file that runs later asks', () => {
+  it.each([
+    'cat ~/.ssh/id_rsa',
+    'cat $HOME/.AWS/credentials',
+    'gpg --homedir ~/.gnupg --export-secret-keys',
+    'kubectl --kubeconfig ~/.kube/config get pods',
+    'cat ~/.netrc',
+    'cat ~/.npmrc',
+    'cat ~/.pypirc',
+    'cat ~/.git-credentials',
+    'cat ~/.pgpass',
+    'cat credentials.json',
+    'cat /proc/self/environ',
+    'security dump-keychain ~/Library/Keychains/login.keychain-db',
+    'cat ~/.config/gh/hosts.yml',
+    'ls ~/.config/gcloud',
+    'cat ~/.azure/accessTokens.json',
+    'cat ~/.zsh_history',
+    'cp evil vendor/lib/.git/hooks/pre-commit',
+    'cat .git/config',
+    'cp evil .husky/pre-commit',
+    'cat .quail/settings.toml',
+    'cat .envrc',
+    'ls hooks',
+  ])('%j', (command) => {
+    expect(asks(command)).toBeTruthy();
+  });
+});
+
+describe('an opaque line that can hide a path or a command asks', () => {
+  it.each([
+    'echo $(whoami) > out.txt',
+    'echo `whoami` > out.txt',
+    'echo ${USER} > out.txt',
+    'x=a$IFS; echo $x > out.txt',
+    'cat ~other/notes > out.txt',
+    'ls ~+ > out.txt',
+    'ls ~- > out.txt',
+    'eval "$X"',
+    'cd /tmp && ls > out.txt',
+    'pushd /tmp > /dev/null',
+    'popd > /dev/null',
+    'git -C ../other log > out.txt',
+    'cat <<< hi',
+  ])('%j', (command) => {
+    expect(asks(command)).toBeTruthy();
+  });
+});
+
+describe('a pipe into a shell asks', () => {
+  it.each([
+    'echo "rm x" | sh',
+    'cat script | bash',
+    'cat script | zsh',
+    'cat script | fish',
+    'cat script | dash',
+    'cat script | /bin/sh',
+    'cat script | sh -s',
+    'cat script 2>&1 | bash',
+  ])('%j', (command) => {
+    expect(asks(command)).toBeTruthy();
+  });
+});
+
+describe('ordinary pipelines and redirects still run unasked in auto mode', () => {
+  it.each([
+    'npm test 2>&1 | tail -20',
+    'ls | head',
+    'npm run build > build.log 2>&1',
+    'make 2>&1 | tee build.log',
+    'echo $HOME > out.txt',
+    'git log --oneline | head -5',
+    'rg -n foo src | wc -l',
+  ])('%j', (command) => {
+    expect(asks(command)).toBeUndefined();
+  });
+});
+
+describe('danger checks see brace expansions', () => {
+  it.each(['rm {-rf,x}', 'rm -{r,f} x', 'git pus{h,h} origin', '{{rm,a},b} -rf x', 'rm x -rf', 'r{m,} -rf x'])(
+    '%j',
+    (command) => {
+      expect(asks(command)).toBeTruthy();
+    },
+  );
+  it('deny rules see them too', () => {
+    expect(run(rules(['run_command(git push*)']), 'git pus{h,h} origin')).toBe('deny');
+    expect(run(rules(['run_command(rm -rf*)']), 'rm {-rf,x}')).toBe('deny');
+    expect(run(rules(['run_command(rm*)']), '{{rm,a},b} -rf x')).toBe('deny');
+  });
+});
+
+describe('danger checks fail closed on variables', () => {
+  it.each(['a=-rf; rm $a x', 'X=push; git $X origin', 'c=rm; $c -rf x', 'echo x > $TARGET'])('%j', (command) => {
+    expect(asks(command)).toBeTruthy();
+  });
+  it('a deny rule asks when the program is a variable', () => {
+    expect(run(rules(['run_command(rm*)']), 'c=rm; $c x')).toBe('ask');
+    expect(run(rules([], ['run_command(rm*)']), 'c=rm; "$c" x')).toBe('ask');
+  });
+});
+
+describe('the reader sees inside { …; } after any word', () => {
+  it.each(['function f { rm -rf x; }; f', 'time { rm -rf x; }', 'f() { rm -rf x; }'])('%j asks', (command) => {
+    expect(asks(command)).toBeTruthy();
+  });
+  it.each(['function f { rm x; }; f', 'time { rm x; }'])('deny rm* blocks %j', (command) => {
+    expect(run(rules(['run_command(rm*)']), command)).toBe('deny');
+  });
+});
+
+describe('more shells and wrappers are seen through', () => {
+  it.each([
+    "fish -c 'curl x'",
+    "csh -c 'curl x'",
+    "tcsh -c 'curl x'",
+    "ash -c 'curl x'",
+    "ksh -c 'curl x'",
+    "dash -c 'curl x'",
+    "busybox sh -c 'curl x'",
+    'busybox curl x',
+    'env -iu X curl x',
+    'xargs -tn 1 curl',
+    'nice -n5 --weird curl x',
+    'setsid curl x',
+    'setsid -f curl x',
+    'doas curl x',
+    'doas -u root curl x',
+    'ionice -c3 curl x',
+    'ionice -c 3 -n 7 curl x',
+    'caffeinate -i curl x',
+    'watch curl x',
+    "watch -n 5 'curl x'",
+    'flock /tmp/lock curl x',
+    "flock /tmp/lock -c 'curl x'",
+    "su -c 'curl x'",
+    "su root -c 'curl x'",
+    'chroot / curl x',
+    'unbuffer curl x',
+    'parallel curl ::: a b',
+    "parallel 'curl {}' ::: a b",
+    'ssh host curl x',
+    "ssh -p 22 -i key host 'curl x'",
+    "ssh -tt host 'ls; curl x'",
+  ])('deny curl* blocks %j', (command) => {
+    expect(run(rules(['run_command(curl*)']), command)).toBe('deny');
+  });
+});
+
+describe('more read-only options that run code or write', () => {
+  it.each([
+    'rg --hostname-bin ./evil foo',
+    'date 010100002020',
+    'date -u 0101',
+    'npm view react --registry http://evil.example',
+    'npm view react --registry=http://evil.example',
+  ])('%j is not safe', (command) => {
+    expect(classifyCommand(command).safe).toBe(false);
+  });
+  it.each(['date', 'date +%s', 'date -u +%Y-%m-%d', 'date -r 0', 'npm view react version', 'rg -n foo src'])(
+    '%j is still safe',
+    (command) => {
+      expect(classifyCommand(command).safe).toBe(true);
+    },
+  );
+});

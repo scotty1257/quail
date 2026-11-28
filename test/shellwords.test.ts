@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseShellLine, unwrapCommand } from '../src/tools/shellwords';
+import { expandBraces, parseShellLine, unwrapCommand } from '../src/tools/shellwords';
 
 const argvs = (line: string) => parseShellLine(line).statements.map((s) => s.argv);
 const raws = (line: string) => parseShellLine(line).statements.map((s) => s.raw);
@@ -272,5 +272,36 @@ describe('parseShellLine: robustness', () => {
       expect(Array.isArray(r.statements)).toBe(true);
       expect(r.texts[0]).toBe(line.trim());
     }
+  });
+});
+
+describe('expandBraces', () => {
+  it.each([
+    ['{-rf,x}', ['-rf', 'x']],
+    ['-{r,f}', ['-r', '-f']],
+    ['pus{h,h}', ['push', 'push']],
+    ['{{rm,a},b}', ['rm', 'a', 'b']],
+    ['a{b,c}{d,e}', ['abd', 'abe', 'acd', 'ace']],
+    ['r{m,}', ['rm', 'r']],
+    ['{}', ['{}']],
+    ['{x}', ['{x}']],
+    ['{a{b,c}}', ['{ab}', '{ac}']],
+    ['plain', ['plain']],
+  ])('%j gives %j', (word, words) => {
+    expect(expandBraces(word)).toEqual(words);
+  });
+  it('gives up past the limit', () => {
+    expect(expandBraces('{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}')).toBeUndefined();
+  });
+  it('lists the expanded command for deny rules, and marks a too-big one unresolved', () => {
+    expect(commands('rm -{r,f} x')).toContain('rm -r -f x');
+    expect(parseShellLine('rm {a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}').commands[0].unresolved).toBe(true);
+  });
+});
+
+describe('wrappers with options the reader does not know', () => {
+  it('lists every later word as a possible program', () => {
+    expect(forms('env -iu X curl x')).toEqual(expect.arrayContaining(['X curl x', 'curl x']));
+    expect(forms('xargs -tn 1 curl')).toContain('curl');
   });
 });

@@ -57,6 +57,11 @@ describe('run_command: reading a secret location always asks', () => {
     'grep -rn token ~',
     'grep -R token ../..',
     'find ~ -name id_rsa',
+    'grep -d recurse token ~',
+    'grep --directories recurse token ~',
+    'grep --directories=recurse token ~',
+    'grep -drecurse token ~',
+    'grep -n -d recurse token ../..',
   ])('%j', (command) => {
     expect(reason(command)).toBeTruthy();
     expect(classifyCommand(command, project).safe).toBe(false);
@@ -128,15 +133,19 @@ describe('run_command: writing a file that runs later always asks', () => {
   });
 });
 
-describe('run_command: ordinary writes and reads of those folders do not ask', () => {
+describe('run_command: reading those folders asks too, through the textual backstop', () => {
+  it.each(['cat .git/config', 'ls .git/hooks', 'head .quail/settings.toml', 'git config --get core.hooksPath'])(
+    '%j',
+    (command) => {
+      expect(reason(command)).toBeTruthy();
+    },
+  );
+});
+
+describe('run_command: ordinary writes do not ask', () => {
   it.each([
-    'cat .git/config',
-    'ls .git/hooks',
-    'head .quail/settings.toml',
-    'grep -n hooks .git/config',
     'git status',
     'git config user.name',
-    'git config --get core.hooksPath',
     'git config --list',
     'echo x > out.txt',
     'echo x > src/.gitignore',
@@ -151,8 +160,9 @@ describe('run_command: ordinary writes and reads of those folders do not ask', (
 });
 
 describe('classifyCommand without a folder', () => {
-  it('only checks the danger patterns, as before', () => {
-    expect(classifyCommand('echo x > .git/hooks/pre-commit').danger).toBeUndefined();
+  it('cannot follow paths, so a symlink to a secret folder is only caught with one', () => {
+    expect(classifyCommand('cat keys/id_rsa').danger).toBeUndefined();
+    expect(classifyCommand('cat keys/id_rsa', project).danger).toBeTruthy();
     expect(classifyCommand('cat README.md').safe).toBe(true);
   });
 });

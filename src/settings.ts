@@ -219,12 +219,17 @@ export function decide(rules: Rules, tool: string, args: Record<string, unknown>
 /**
  * Deny and ask rules match the whole line or any command in it: nested ones (`$(…)`, `sh -c`, groups) and
  * unwrapped ones (`sudo FOO=1 /bin/rm x` is also `rm x`), so a deny rule `X*` catches X however it's hidden.
- * An allow rule has to cover every statement, and never covers a line the reader can't see through.
+ * An allow rule has to cover every statement, and never covers a line the reader can't see through. When the
+ * program is a variable, any deny or ask rule makes the line ask.
  */
 function decideCommand(rules: Rules, command: string): Decision {
   const line = parseShellLine(command);
   const matchesLine = (rule: string) => line.texts.some((text) => matchOne(rule, 'run_command', text));
   if (rules.deny.some(matchesLine)) return 'deny';
+  // `c=rm; $c x`: the program is a variable, so no deny or ask rule can be ruled out.
+  const forRunCommand = (rule: string) => ['run_command', '*'].includes(parseRule(rule)?.tool ?? '');
+  const programUnknown = line.commands.some((c) => c.unresolved && /[$`]/.test(c.argv[0]));
+  if (programUnknown && [...rules.deny, ...rules.ask].some(forRunCommand)) return 'ask';
   if (rules.ask.some(matchesLine)) return 'ask';
   const allowed = (raw: string) => rules.allow.some((rule) => matchOne(rule, 'run_command', raw));
   if (!line.opaque && line.statements.length > 0 && line.statements.every((s) => allowed(s.raw))) return 'allow';

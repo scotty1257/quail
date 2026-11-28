@@ -19,6 +19,11 @@ export interface Statement {
   argv: string[];
   /** The statement as written, trimmed. */
   raw: string;
+  /**
+   * Some word is an expansion the reader can't resolve (`$a`, `$(…)`), or a brace expansion too big to list, so
+   * the words that run may differ from `argv`. Danger checks fail closed on it.
+   */
+  unresolved?: boolean;
 }
 
 /** A command the line could run, in one of its unwrapped forms. */
@@ -32,6 +37,8 @@ export interface Redirect {
   operator: string;
   /** The file, with quotes removed. */
   target: string;
+  /** The file name holds an expansion (`> $LOG`), so it could be anything. */
+  unresolved: boolean;
 }
 
 export interface ShellLine {
@@ -103,6 +110,8 @@ interface Word {
   glob: boolean;
   /** Its first character is an unquoted glob character, so it could expand to something like `-rf`. */
   globAtStart: boolean;
+  /** It holds a `$…` or backtick expansion. */
+  expands: boolean;
   start: number;
   end: number;
 }
@@ -128,6 +137,10 @@ class Reader {
   private to = -1;
   /** The next word is the file of this redirection operator. */
   private redirectTarget: string | undefined;
+  /** The statement being read has a word with an expansion in it. */
+  private unresolved = false;
+  /** The word being read has an expansion in it. */
+  private wordExpands = false;
   private parens = 0;
 
   constructor(src: string, start: number, depth: number, found: Found, inSubstitution = false) {
@@ -189,9 +202,17 @@ class Reader {
   private addWord(w: Word) {
     if (this.redirectTarget || (isFdNumber(w) && isOneOf(this.src[w.end], '<>'))) {
       const operator = this.redirectTarget;
-      if (operator && !HERE_DOCS.has(operator)) this.found.redirects.push({ operator, target: w.text });
+      if (operator && !HERE_DOCS.has(operator))
+        this.found.redirects.push({ operator, target: w.text, unresolved: w.expands });
       this.redirectTarget = undefined;
       this.touch(w.start, w.end);
+      return;
+    }
+    // A group's brace ends what came before it wherever it stands (`time { rm x; }`, `function f { … }`), so the
+    // commands inside are read as commands. Where bash would take it as a plain word, splitting only adds commands.
+    if (!w.quoted && (w.text === '{' || w.text === '}')) {
+      this.opaque = true;
+      this.endStatement();
       return;
     }
     const commandPosition = this.argv.every((word) => ASSIGNMENT.test(word));
@@ -203,6 +224,7 @@ class Reader {
     if (w.glob && (commandPosition || w.globAtStart || w.text.startsWith('-'))) this.opaque = true;
     this.touch(w.start, w.end);
     this.argv.push(w.text);
+    if (w.expands) this.unresolved = true;
   }
 
   private touch(start: number, end: number) {
@@ -212,18 +234,29 @@ class Reader {
 
   private endStatement() {
     if (this.argv.length) {
-      const statement = { argv: this.argv, raw: this.src.slice(this.from, this.to).trim() };
+      const raw = this.src.slice(this.from, this.to).trim();
+      const statement: Statement = { argv: this.argv, raw, ...(this.unresolved && { unresolved: true }) };
       this.statements.push(statement);
       collect(statement, this.depth, this.found);
     }
     this.argv = [];
     this.from = this.to = -1;
     this.redirectTarget = undefined;
+    this.unresolved = false;
   }
 
   private readWord(): Word {
     const s = this.src;
-    const w: Word = { text: '', quoted: false, glob: false, globAtStart: false, start: this.i, end: this.i };
+    const w: Word = {
+      text: '',
+      quoted: false,
+      glob: false,
+      globAtStart: false,
+      expands: false,
+      start: this.i,
+      end: this.i,
+    };
+    this.wordExpands = false;
     while (this.i < s.length && !WORD_END.has(s[this.i])) {
       const c = s[this.i];
       if (c === '\\') this.readEscape(w);
@@ -248,6 +281,7 @@ class Reader {
       }
     }
     w.end = this.i;
+    w.expands = this.wordExpands;
     return w;
   }
 
@@ -330,6 +364,7 @@ class Reader {
     const s = this.src;
     const start = this.i;
     this.opaque = true;
+    this.wordExpands = true;
     if (s[this.i + 1] === '(') this.i = new Reader(s, this.i + 2, this.depth + 1, this.found, true).read();
     else if (s[this.i + 1] === '{') this.readBracedParameter();
     else this.i++;
@@ -359,6 +394,7 @@ class Reader {
     const s = this.src;
     const start = this.i;
     this.opaque = true;
+    this.wordExpands = true;
     let inner = '';
     this.i++;
     while (this.i < s.length && s[this.i] !== '`') {
@@ -416,22 +452,90 @@ function readScript(code: string, depth: number, found: Found) {
   new Reader(code, 0, depth, found).read();
 }
 
-/** Records a statement's command in each unwrapped form, and reads any shell code hidden in its arguments. */
+/**
+ * Records a statement's command in each unwrapped form, as written and with its braces expanded, and reads any shell
+ * code hidden in its arguments.
+ */
 function collect(statement: Statement, depth: number, found: Found) {
   if (depth > MAX_DEPTH) throw new TooDeep();
   const invocation = found.invocations++;
-  for (const argv of unwrapCommand(statement.argv)) {
-    found.commands.push({ argv, raw: statement.raw, invocation });
-    for (const code of embeddedScripts(argv)) readScript(code, depth + 1, found);
-    for (const inner of findExecCommands(argv)) collect({ argv: inner, raw: statement.raw }, depth + 1, found);
+  const expanded = expandWords(statement.argv);
+  const unresolved = statement.unresolved || expanded === undefined;
+  const variants = [statement.argv];
+  if (expanded && expanded.join('\0') !== statement.argv.join('\0')) variants.push(expanded);
+  for (const variant of variants)
+    for (const argv of unwrapCommand(variant)) {
+      found.commands.push({ argv, raw: statement.raw, invocation, ...(unresolved && { unresolved: true }) });
+      for (const code of embeddedScripts(argv)) readScript(code, depth + 1, found);
+      for (const inner of findExecCommands(argv))
+        collect({ argv: inner, raw: statement.raw, unresolved }, depth + 1, found);
+    }
+}
+
+// ── brace expansion ─────────────────────────────────────────────────────────
+
+/** More words than this from one brace expansion and the reader stops listing them (the command is unresolved). */
+const MAX_BRACE_WORDS = 256;
+
+/** Every word brace-expanded, the way bash does before it runs a command: `rm -{r,f} x` is `rm -r -f x`. */
+function expandWords(argv: string[]): string[] | undefined {
+  const out: string[] = [];
+  for (const word of argv) {
+    const words = expandBraces(word, MAX_BRACE_WORDS - out.length);
+    if (!words) return undefined;
+    out.push(...words);
   }
+  return out;
+}
+
+/**
+ * The words a brace expansion gives, nested ones included (`{{rm,a},b}` is `rm a b`), or undefined when there would
+ * be more than `limit`. A group without a comma (`{}`, `{x}`) is literal, as in bash. Ranges (`{1..3}`) are left as
+ * they are.
+ */
+export function expandBraces(word: string, limit = MAX_BRACE_WORDS): string[] | undefined {
+  const group = firstBraceGroup(word);
+  if (!group) return [word];
+  const out: string[] = [];
+  for (const alternative of group.alternatives) {
+    const words = expandBraces(
+      word.slice(0, group.start) + alternative + word.slice(group.end + 1),
+      limit - out.length,
+    );
+    if (!words || out.length + words.length > limit) return undefined;
+    out.push(...words);
+  }
+  return out;
+}
+
+/** The first `{…,…}` in a word: where it starts and ends, and its alternatives split on top-level commas. */
+function firstBraceGroup(word: string): { start: number; end: number; alternatives: string[] } | undefined {
+  for (let start = word.indexOf('{'); start >= 0; start = word.indexOf('{', start + 1)) {
+    let depth = 0;
+    const cuts = [start];
+    for (let j = start; j < word.length; j++) {
+      const c = word[j];
+      if (c === '{') depth++;
+      else if (c === ',' && depth === 1) cuts.push(j);
+      else if (c === '}' && --depth === 0) {
+        if (cuts.length === 1) break; // no comma: literal
+        cuts.push(j);
+        const alternatives = cuts.slice(1).map((cut, k) => word.slice(cuts[k] + 1, cut));
+        return { start, end: j, alternatives };
+      }
+    }
+  }
+  return undefined;
 }
 
 // ── code inside arguments ───────────────────────────────────────────────────
 
-const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh']);
+const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh', 'ash', 'fish', 'csh', 'tcsh', 'busybox']);
 
-/** Shell code a command runs from its own arguments: `sh -c CODE`, `eval WORDS…`, `trap CODE SIGNAL`, `env -S CODE`. */
+/**
+ * Shell code a command runs from its own arguments: `sh -c CODE`, `eval WORDS…`, `trap CODE SIGNAL`, `env -S CODE`,
+ * `su -c CODE`, `flock FILE -c CODE`, and the command line `watch`, `parallel` and `ssh HOST` hand to a shell.
+ */
 function embeddedScripts([program, ...args]: string[]): string[] {
   if (SHELLS.has(program)) {
     const script = shellScript(args);
@@ -440,7 +544,21 @@ function embeddedScripts([program, ...args]: string[]): string[] {
   if (program === 'eval') return [args.join(' ')];
   if (program === 'trap') return args.filter((a) => a !== '--').slice(0, 1);
   if (program === 'env') return envSplitString(args);
-  return [];
+  if (program === 'su' || program === 'flock') return commandOptionValues(args);
+  const wrapper = WRAPPERS.get(program);
+  if (!wrapper?.runsScript) return [];
+  const { rest, certain } = skipWrapper(wrapper, args);
+  return certain ? [rest.join(' ')] : suffixes(rest).map((words) => words.join(' '));
+}
+
+/** The values of `-c CODE`, `-lc CODE`, `--command CODE` and `--command=CODE`. */
+function commandOptionValues(args: string[]): string[] {
+  const values: string[] = [];
+  args.forEach((arg, i) => {
+    if (/^-[a-zA-Z]*c$/.test(arg) || arg === '--command') values.push(args[i + 1] ?? '');
+    else if (arg.startsWith('--command=')) values.push(arg.slice('--command='.length));
+  });
+  return values;
 }
 
 /** The script in `sh -c SCRIPT`: the first argument after the options, when one of them has `c` (`-c`, `-lc`). */
@@ -487,43 +605,135 @@ function findExecCommands([program, ...args]: string[]): string[][] {
 // ── wrappers ────────────────────────────────────────────────────────────────
 
 interface Wrapper {
-  /** Options that take their value as the next argument (`-u root`). */
+  /** Options that take their value as the next argument (`-u root`), or attached (`-uroot`, `--user=root`). */
   valueOptions: string[];
-  /** Arguments between the options and the command (`timeout DURATION cmd`). */
+  /** Options that take no value. Any option in neither list makes the reader list every later word as the program. */
+  flags: string[];
+  /** Arguments between the options and the command (`timeout DURATION cmd`, `ssh HOST cmd`). */
   positionals?: number;
+  /** `nice -5`: a number as an option. */
+  numericOption?: boolean;
+  /** The command is joined and run by a shell (`watch 'a; b'`, `ssh host 'a; b'`), so it is also read as a script. */
+  runsScript?: boolean;
 }
+
+const wrapper = (valueOptions: string[], flags: string[], extra: Partial<Wrapper> = {}): Wrapper => ({
+  valueOptions,
+  flags,
+  ...extra,
+});
 
 /** Commands that run the rest of their arguments as another command. */
 const WRAPPERS = new Map<string, Wrapper>([
-  ['env', { valueOptions: ['-u', '--unset', '-C', '--chdir', '-S', '--split-string', '-P', '-L', '-U'] }],
-  ['command', { valueOptions: [] }],
-  ['builtin', { valueOptions: [] }],
-  ['exec', { valueOptions: ['-a'] }],
-  ['nohup', { valueOptions: [] }],
-  ['time', { valueOptions: ['-f', '--format', '-o', '--output'] }],
-  ['nice', { valueOptions: ['-n', '--adjustment'] }],
+  [
+    'env',
+    wrapper(
+      ['-u', '--unset', '-C', '--chdir', '-S', '--split-string', '-P', '-L', '-U'],
+      ['-', '-i', '--ignore-environment', '-0', '--null', '-v', '--debug'],
+    ),
+  ],
+  ['command', wrapper([], ['-p', '-v', '-V'])],
+  ['builtin', wrapper([], [])],
+  ['exec', wrapper(['-a'], ['-c', '-l'])],
+  ['nohup', wrapper([], [])],
+  [
+    'time',
+    wrapper(
+      ['-f', '--format', '-o', '--output'],
+      ['-p', '--portability', '-v', '--verbose', '-a', '--append', '-q', '--quiet', '-l'],
+    ),
+  ],
+  ['nice', wrapper(['-n', '--adjustment'], [], { numericOption: true })],
   [
     'sudo',
-    {
-      valueOptions: [
+    wrapper(
+      [
         ...['-u', '--user', '-g', '--group', '-h', '--host', '-p', '--prompt', '-C', '--close-from', '-D', '--chdir'],
         ...['-R', '--chroot', '-T', '--command-timeout', '-U', '--other-user', '-r', '--role', '-t', '--type'],
       ],
-    },
+      [
+        ...['-A', '--askpass', '-b', '--background', '-E', '--preserve-env', '-H', '--set-home', '-i', '--login'],
+        ...['-K', '--remove-timestamp', '-k', '--reset-timestamp', '-n', '--non-interactive', '-P'],
+        ...['--preserve-groups', '-S', '--stdin', '-s', '--shell'],
+      ],
+    ),
   ],
   [
     'xargs',
-    {
-      valueOptions: [
+    wrapper(
+      [
         ...['-I', '-J', '-L', '-n', '-P', '-R', '-S', '-s', '-E', '-d', '-a'],
         ...['--max-lines', '--max-args', '--max-procs', '--max-chars', '--delimiter', '--arg-file'],
       ],
-    },
+      [
+        ...['-0', '--null', '-r', '--no-run-if-empty', '-t', '--verbose', '-p', '--interactive', '-x', '--exit'],
+        ...['-o', '--open-tty'],
+      ],
+    ),
   ],
-  ['timeout', { valueOptions: ['-s', '--signal', '-k', '--kill-after'], positionals: 1 }],
-  ['stdbuf', { valueOptions: ['-i', '--input', '-o', '--output', '-e', '--error'] }],
-  ['noglob', { valueOptions: [] }], // zsh precommand modifiers
-  ['nocorrect', { valueOptions: [] }],
+  [
+    'timeout',
+    wrapper(['-s', '--signal', '-k', '--kill-after'], ['--preserve-status', '--foreground', '-v', '--verbose'], {
+      positionals: 1,
+    }),
+  ],
+  ['stdbuf', wrapper(['-i', '--input', '-o', '--output', '-e', '--error'], [])],
+  ['noglob', wrapper([], [])], // zsh precommand modifiers
+  ['nocorrect', wrapper([], [])],
+  ['busybox', wrapper([], [])], // `busybox rm x` runs its applet rm
+  ['setsid', wrapper([], ['-c', '--ctty', '-f', '--fork', '-w', '--wait'])],
+  ['doas', wrapper(['-u', '-C'], ['-n', '-s', '-L'])],
+  [
+    'ionice',
+    wrapper(['-c', '--class', '-n', '--classdata', '-p', '--pid', '-P', '--pgid', '-u', '--uid'], ['-t', '--ignore']),
+  ],
+  ['caffeinate', wrapper(['-t', '-w'], ['-d', '-i', '-m', '-s', '-u'])],
+  [
+    'watch',
+    wrapper(
+      ['-n', '--interval', '-q', '--equexit'],
+      [
+        ...['-d', '--differences', '-t', '--no-title', '-b', '--beep', '-e', '--errexit', '-g', '--chgexit'],
+        ...['-c', '--color', '-C', '--no-color', '-x', '--exec', '-p', '--precise', '-w', '--no-wrap', '-r'],
+      ],
+      { runsScript: true },
+    ),
+  ],
+  [
+    'flock',
+    wrapper(
+      ['-w', '--timeout', '-E', '--conflict-exit-code', '-c', '--command'],
+      [
+        ...['-s', '--shared', '-x', '-e', '--exclusive', '-u', '--unlock', '-n', '--nb', '--nonblock'],
+        ...['-o', '--close', '-F', '--no-fork', '--verbose'],
+      ],
+      { positionals: 1 },
+    ),
+  ],
+  ['chroot', wrapper(['--userspec', '--groups'], ['--skip-chdir'], { positionals: 1 })],
+  ['unbuffer', wrapper([], ['-p'])],
+  [
+    'parallel',
+    wrapper(
+      ['-j', '--jobs', '-S', '--sshlogin', '-a', '--arg-file', '--joblog', '-I', '--colsep', '-d', '--delimiter'],
+      ['-k', '--keep-order', '-0', '--null', '-q', '--quote', '--dry-run', '-v', '--verbose', '--tag'],
+      { runsScript: true },
+    ),
+  ],
+  [
+    'ssh',
+    wrapper(
+      [
+        ...['-p', '-i', '-l', '-o', '-F', '-J', '-L', '-R', '-D', '-E', '-b', '-c', '-e', '-m', '-O', '-Q', '-S'],
+        ...['-W', '-w', '-B', '-I'],
+      ],
+      [
+        ...['-t', '-tt', '-T', '-A', '-a', '-C', '-f', '-g', '-G', '-k', '-K', '-M', '-N', '-n', '-q', '-s', '-v'],
+        ...['-vv', '-vvv', '-V', '-x', '-X', '-Y', '-4', '-6'],
+      ],
+      { positionals: 1, runsScript: true },
+    ),
+  ],
 ]);
 
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*\+?=/;
@@ -531,26 +741,35 @@ const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*\+?=/;
 /**
  * The forms a command takes on its way to the program that really runs: `sudo FOO=1 /bin/rm x` gives
  * `sudo FOO=1 /bin/rm x`, `FOO=1 /bin/rm x` and `rm x`. Each step strips leading `NAME=value` assignments,
- * reduces the program to its basename, and removes one wrapper with its options. Deny and ask rules are
- * matched against every form.
+ * reduces the program to its basename, and removes one wrapper with its options. When a wrapper has an option the
+ * reader doesn't know (`env -iu X curl`), it can't tell where the command starts, so every later word becomes a
+ * form of its own. Deny and ask rules are matched against every form.
  */
 export function unwrapCommand(argv: string[]): string[][] {
   const forms = [argv];
   let rest = argv;
-  // Each round removes a wrapper's name or a brace group, so the line's length bounds the rounds.
+  // Each round removes a wrapper's name, so the line's length bounds the rounds.
   for (let rounds = argv.join(' ').length + 1; rounds > 0 && rest.length; rounds--) {
     rest = programFirst(rest);
     addForm(forms, rest);
     const wrapper = WRAPPERS.get(rest[0]);
     if (!wrapper) break;
-    rest = skipWrapper(wrapper, rest.slice(1));
+    const skipped = skipWrapper(wrapper, rest.slice(1));
+    if (!skipped.certain) {
+      for (const suffix of suffixes(skipped.rest)) addForm(forms, programFirst(suffix));
+      break;
+    }
+    rest = skipped.rest;
     addForm(forms, rest);
   }
   return forms.filter((form) => form.length > 0);
 }
 
+/** `[a, b, c]` → `[a, b, c]`, `[b, c]`, `[c]`. */
+const suffixes = (words: string[]) => words.map((_, i) => words.slice(i));
+
 function addForm(forms: string[][], form: string[]) {
-  if (form.join('\0') !== forms[forms.length - 1].join('\0')) forms.push(form);
+  if (!forms.some((f) => f.join('\0') === form.join('\0'))) forms.push(form);
 }
 
 /** Drops leading assignments, expands braces in the program name and reduces it to its basename. */
@@ -558,26 +777,38 @@ function programFirst(argv: string[]): string[] {
   const start = argv.findIndex((word) => !ASSIGNMENT.test(word));
   if (start < 0) return [];
   const [program, ...args] = argv.slice(start);
-  const [first, ...extra] = expandBraces(program);
+  const [first, ...extra] = expandBraces(program) ?? [program];
   return [basename(first), ...extra, ...args];
 }
 
 /** `/bin/rm` → `rm`; zsh's `=rm` → `rm`. */
 const basename = (program: string) => program.replace(/^=/, '').split('/').at(-1) || program;
 
-/** `{rm,x}` → `rm`, `x`: brace expansion, which the shell does before it looks the program up. */
-function expandBraces(word: string): string[] {
-  const m = /^(.*?)\{([^{}]*,[^{}]*)\}(.*)$/s.exec(word);
-  return m ? m[2].split(',').map((alt) => m[1] + alt + m[3]) : [word];
-}
-
-/** The command after a wrapper's options (`-u root`, `-n5`, `--signal=KILL`, `--`) and positional arguments. */
-function skipWrapper(wrapper: Wrapper, args: string[]): string[] {
+/**
+ * The command after a wrapper's options (`-u root`, `-n5`, `--signal=KILL`, `--`) and positional arguments.
+ * `certain` is false when an option is in neither of the wrapper's lists (a cluster like `-iu`, or one quail doesn't
+ * know), and `rest` then starts at that option.
+ */
+function skipWrapper(wrapper: Wrapper, args: string[]): { rest: string[]; certain: boolean } {
   let i = 0;
   while (i < args.length && args[i].startsWith('-')) {
-    const option = args[i++];
-    if (option === '--') break;
-    if (wrapper.valueOptions.includes(option)) i++;
+    const option = args[i];
+    if (option === '--') {
+      i++;
+      break;
+    }
+    const name = option.startsWith('--') ? option.split('=')[0] : option;
+    if (wrapper.valueOptions.includes(option)) i += 2;
+    else if (
+      option.startsWith('--') &&
+      option.includes('=') &&
+      [...wrapper.valueOptions, ...wrapper.flags].includes(name)
+    )
+      i++;
+    else if (!option.startsWith('--') && wrapper.valueOptions.includes(option.slice(0, 2)))
+      i++; // `-n5`, `-oL`
+    else if (wrapper.flags.includes(option) || (wrapper.numericOption && /^-\d+$/.test(option))) i++;
+    else return { rest: args.slice(i), certain: false };
   }
-  return args.slice(i + (wrapper.positionals ?? 0));
+  return { rest: args.slice(i + (wrapper.positionals ?? 0)), certain: true };
 }

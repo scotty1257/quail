@@ -1,14 +1,74 @@
-import { realpathSync } from 'node:fs';
+import { existsSync, lstatSync, readlinkSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { credentialsPath } from '../credentials';
 
 /**
- * Paths that need a human however they are reached: secret locations (reading them asks in every mode) and files
- * that run later outside the sandbox (writing them asks, even in auto mode). The command checks in shell.ts use
- * these; they work on names and the real path of the part that exists, and compare ignoring case, because macOS
- * disks usually do.
+ * The one list of paths that need a human however they are reached, shared by the file tools (fs.ts, edit.ts) and
+ * run_command (shell.ts): secret locations, whose reads ask in every mode, and files that run later outside the
+ * sandbox, whose writes ask even in auto mode. Paths are compared by real path and ignoring case, because macOS disks
+ * usually ignore it. `SENSITIVE_MARKERS` is the same list as plain text, for the backstop that asks about any shell
+ * line naming one, however the name was built.
  */
+
+/** `abs` with the home folder shown as ~. */
+export const tildePath = (abs: string) => {
+  const home = homedir();
+  return abs === home || abs.startsWith(home + sep) ? `~${abs.slice(home.length)}` : abs;
+};
+
+export function displayPath(cwd: string, abs: string): string {
+  const rel = relative(cwd, abs);
+  if (!rel) return '.';
+  if (!rel.startsWith('..')) return rel;
+  return tildePath(abs);
+}
+
+/** True when `p` is `root` or below it, by name only. */
+export const within = (root: string, p: string) => {
+  const r = relative(root, p);
+  return r !== '..' && !r.startsWith(`..${sep}`) && !isAbsolute(r);
+};
+
+/**
+ * Where `abs` really is once symlinks are followed: the realpath of its deepest existing ancestor plus the part that
+ * doesn't exist yet. A dangling symlink is followed to the file a write would create. Undefined when that can't be
+ * worked out (a symlink loop, a folder quail can't read), which callers treat as unsafe. The native realpath also
+ * gives the on-disk case on macOS, so `.GIT/hooks` comes back as `.git/hooks` when that folder exists.
+ */
+export function realTarget(abs: string, hops = 0): string | undefined {
+  if (hops > 40) return; // the kernel's own symlink limit is about this
+  const rest: string[] = [];
+  let p = abs;
+  for (;;) {
+    try {
+      return join(realpathSync.native(p), ...rest);
+    } catch {}
+    let info: ReturnType<typeof lstatSync> | undefined;
+    try {
+      info = lstatSync(p);
+    } catch (e) {
+      const code = (e as NodeJS.ErrnoException).code;
+      if (code !== 'ENOENT' && code !== 'ENOTDIR') return;
+    }
+    if (info) {
+      if (!info.isSymbolicLink()) return;
+      try {
+        const link = resolve(realpathSync.native(dirname(p)), readlinkSync(p));
+        return realTarget(join(link, ...rest), hops + 1);
+      } catch {
+        return;
+      }
+    }
+    const parent = dirname(p);
+    if (parent === p) return;
+    rest.unshift(basename(p));
+    p = parent;
+  }
+}
+
+/** The project root's real path (temp dirs on macOS are under /var, a symlink to /private/var). */
+export const realRoot = (cwd: string) => realTarget(resolve(cwd)) ?? resolve(cwd);
 
 /** Places in the home folder that hold credentials, and what they hold. */
 const HOME_SECRETS: [path: string, holds: string][] = [
@@ -20,104 +80,111 @@ const HOME_SECRETS: [path: string, holds: string][] = [
   ['.netrc', 'your saved logins for remote hosts'],
   ['.npmrc', 'your npm tokens'],
   ['.pypirc', 'your PyPI tokens'],
+  ['.git-credentials', 'your saved git passwords'],
+  ['.pgpass', 'your PostgreSQL passwords'],
+  ['.config/gh', 'your GitHub CLI token'],
+  ['.config/gcloud', 'your Google Cloud credentials'],
+  ['.azure', 'your Azure credentials'],
+  ['Library/Keychains', 'your macOS keychains'],
 ];
 
 const ENV_FILE = /^\.env(\..+)?$/i;
 
+/**
+ * Text that marks a secret (or a file that runs later) in a shell line, compared ignoring case. The home locations
+ * above, plus names that hold secrets wherever they are: credentials files, `/proc/…/environ`, shell histories.
+ */
+export const SECRET_MARKERS = [
+  ...HOME_SECRETS.map(([path]) => path).filter((p) => p !== 'Library/Keychains'),
+  ...['keychains', 'credentials', 'environ', 'gcloud', '_history'],
+];
+
+/** Text that marks a file that runs later outside the sandbox (see runsLaterReason). */
+export const RUNS_LATER_MARKERS = ['.git/', 'hooks', '.husky', '.quail', '.envrc'];
+
 export interface SecretLocation {
-  /** Absolute, lower case. */
   path: string;
+  /** The real path, lower case. */
+  real: string;
   /** As the user would write it (`~/.ssh`). */
   shown: string;
   holds: string;
 }
 
-const tildePath = (abs: string) => {
-  const home = homedir();
-  return abs === home || abs.startsWith(home + sep) ? `~${abs.slice(home.length)}` : abs;
-};
-
 /** The secret locations, worked out when called so they follow HOME and QUAIL_CONFIG_DIR as they are now. */
 export function secretLocations(): SecretLocation[] {
   const home = homedir();
   const creds = credentialsPath();
-  const named = [
+  return [
     ...HOME_SECRETS.map(([p, holds]) => ({ path: join(home, p), shown: `~/${p}`, holds })),
     { path: creds, shown: tildePath(creds), holds: "quail's saved API keys" },
-  ];
-  // Both the name and the real path: a home folder reached through a symlink still counts.
-  return named.flatMap((l) => [...new Set([l.path, realPath(l.path)])].map((p) => ({ ...l, path: p.toLowerCase() })));
-}
-
-/** True when `p` is `root` or below it, by name only. */
-export const within = (root: string, p: string) => {
-  const r = relative(root, p);
-  return r !== '..' && !r.startsWith(`..${sep}`) && !isAbsolute(r);
-};
-
-/**
- * `abs` with the symlinks in its existing part followed, so a committed link like `docs -> ~/.ssh` is seen for what
- * it is. A path that can't be resolved comes back as it was; callers check both forms.
- */
-export function realPath(abs: string): string {
-  const rest: string[] = [];
-  let p = abs;
-  for (let i = 0; i < 256; i++) {
-    try {
-      return join(realpathSync.native(p), ...rest);
-    } catch {}
-    const parent = dirname(p);
-    if (parent === p) break;
-    rest.unshift(basename(p));
-    p = parent;
-  }
-  return abs;
-}
-
-/** Why reading (or writing) `abs` touches secrets: it is in a secret location, or is a `.env` file outside `cwd`. */
-export function secretPathReason(abs: string, cwd: string): string | undefined {
-  for (const form of new Set([abs, realPath(abs)])) {
-    const key = form.toLowerCase();
-    const found = secretLocations().find((l) => within(l.path, key));
-    if (found) return `reads ${found.shown}, which holds ${found.holds}`;
-    const inProject = [resolve(cwd), realPath(resolve(cwd))].some((root) => within(root.toLowerCase(), key));
-    if (ENV_FILE.test(basename(form)) && !inProject)
-      return `reads ${tildePath(form)}, an environment file outside the project, and those usually hold secrets`;
-  }
-}
-
-/** Why searching the folder `abs` recursively would read secrets: a secret location is inside it. */
-export function containsSecretReason(abs: string): string | undefined {
-  for (const form of new Set([abs, realPath(abs)])) {
-    const found = secretLocations().find((l) => within(form.toLowerCase(), l.path));
-    if (found) return `searches ${tildePath(form)}, which contains ${found.shown} (${found.holds})`;
-  }
+  ].map((l) => ({ ...l, real: (realTarget(l.path) ?? l.path).toLowerCase() }));
 }
 
 /**
- * Why writing `abs` needs a human even in auto mode: the file runs later, outside the sandbox. Git's own files
- * (hooks and config especially) anywhere, and in the project `.quail/` (permissions, hooks and commands for later
- * sessions), `.husky/` and `.envrc` (direnv runs any `.envrc` above the folder you enter, so that one counts anywhere).
+ * Why reading `abs` needs a human in every mode, or undefined for an ordinary path: it is (or is inside) a well-known
+ * secret location (~/.ssh, ~/.aws, quail's credentials.json, …), or a `.env` file outside the project. Compared by
+ * real path and ignoring case, so a symlink or `~/.SSH` doesn't get around it. Reads HOME when called.
  */
-export function runsLaterReason(abs: string, cwd: string): string | undefined {
-  for (const form of new Set([abs, realPath(abs)])) {
-    const parts = form.toLowerCase().split(sep);
-    const git = parts.indexOf('.git');
-    if (git >= 0) {
-      if (parts[git + 1] === 'hooks')
-        return `writes a git hook (${tildePath(form)}), a program git runs outside the sandbox on your next commit`;
-      return `changes git's own files (${tildePath(form)}), which can make git run programs`;
-    }
-    if (parts.at(-1) === '.envrc') return `changes ${tildePath(form)}, a shell script direnv runs when you enter it`;
-    for (const root of new Set([resolve(cwd), realPath(resolve(cwd))])) {
-      if (!within(root.toLowerCase(), form.toLowerCase())) continue;
-      const first = relative(root.toLowerCase(), form.toLowerCase()).split(sep)[0];
-      if (first === '.quail')
-        return `changes quail's project settings (${relative(root, form)}), which apply to later sessions`;
-      if (first === '.husky') return `changes a husky hook (${relative(root, form)}), which runs on your next commit`;
-    }
+export function secretPathReason(abs: string, cwd = process.cwd()): string | undefined {
+  const shown = displayPath(cwd, abs);
+  const real = realTarget(abs);
+  if (real === undefined) return `quail can't tell where ${shown} leads (a symlink loop or a folder it can't read)`;
+  const key = real.toLowerCase();
+  for (const loc of secretLocations()) {
+    if (!within(loc.real, key)) continue;
+    return shown === loc.shown
+      ? `${shown} holds ${loc.holds}`
+      : `${shown} is in ${loc.shown}, which holds ${loc.holds}`;
   }
+  if ((ENV_FILE.test(basename(real)) || ENV_FILE.test(basename(abs))) && !within(realRoot(cwd), real))
+    return `${shown} is an environment file outside the project, and those usually hold secrets`;
 }
 
-/** Where `runsLaterReason` looks inside a project, for matching a path that is only partly known (`.gi*`). */
-export const runsLaterNames = ['.git', '.quail', '.husky', '.envrc'];
+/** Like secretPathReason, and also when a secret location is inside the folder being searched. */
+export function searchSecretReason(root: string, cwd: string): string | undefined {
+  const direct = secretPathReason(root, cwd);
+  if (direct) return direct;
+  const key = realTarget(root)?.toLowerCase();
+  const found = key && secretLocations().find((l) => within(key, l.real) && existsSync(l.path));
+  if (found) return `${displayPath(cwd, root)} contains ${found.shown}, which holds ${found.holds}`;
+}
+
+/**
+ * Why a write to `rel` (relative to the project's real path) needs a human: the file runs later, outside the sandbox.
+ * Matched at any depth, since a nested clone (`vendor/lib/.git/hooks`), a workspace package's `.husky/` or a
+ * sub-folder's `.envrc` runs just the same as the root's.
+ */
+export function runsLaterReason(rel: string): string | undefined {
+  const shown = rel.split(sep).join('/');
+  // Lower case: on a case-insensitive disk (macOS) `.GIT/hooks` is `.git/hooks`.
+  const parts = shown.toLowerCase().split('/');
+  const git = parts.indexOf('.git');
+  if (git >= 0) {
+    const [second, third] = parts.slice(git + 1);
+    if (second === 'hooks')
+      return `writes a git hook (${shown}), a program git runs outside the sandbox on your next commit, merge or checkout`;
+    if (second === 'config' && third === undefined)
+      return `changes git's config (${shown}), which can make git run programs (hooksPath, aliases, filters)`;
+    return `changes git's own files (${shown}), which can make git run programs or break the repository`;
+  }
+  if (parts.includes('.quail'))
+    return `changes quail's project settings (${shown}); permissions, hooks, commands and agents there apply to later sessions`;
+  if (parts.includes('.husky')) return `changes a husky hook (${shown}), a program that runs on your next commit`;
+  if (parts.at(-1) === '.envrc') return `changes ${shown}, a shell script direnv runs when you enter that folder`;
+}
+
+/** The names runsLaterReason looks for inside a project, for matching a path that is only partly known (`.gi*`). */
+export const RUNS_LATER_NAMES = ['.git', '.quail', '.husky', '.envrc'];
+
+/**
+ * Why a shell line needs a human because its text names a secret or a file that runs later, however the command is
+ * built: the backstop for what the line reader can't follow (variables, `cd` then a relative path, generated names).
+ */
+export function sensitiveTextReason(text: string): string | undefined {
+  const lower = text.toLowerCase();
+  const secret = SECRET_MARKERS.find((m) => lower.includes(m.toLowerCase()));
+  if (secret) return `the command mentions ${secret}, which can hold secrets`;
+  const later = RUNS_LATER_MARKERS.find((m) => lower.includes(m));
+  if (later) return `the command mentions ${later}, where files run later outside the sandbox`;
+}
