@@ -156,6 +156,9 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - quail ran React's development build; `dist/quail.js` is now a launcher that sets `NODE_ENV=production` before loading the app (`dist/app.js`), and code highlighting loads on first use.
 
 ### Security
+- `@`-mentions follow your permission rules: a file a deny rule covers is skipped with a note, and a mentioned folder's listing leaves such files out. Ask rules count as approved, since you typed the mention.
+- `code_nav` hover doesn't show text from a definition in a file your deny or ask rules cover, and code mode's repo map and file list leave out files a deny rule covers.
+- `quail -p` tightens permissions on quail's own files too, as an interactive start already did.
 - Permission rules on file paths match where a path really leads, so `deny(read_file(secrets/**))` also catches `./secrets/x`, `sub/../secrets/x`, an absolute path, a symlink to `secrets` and any letter case. Absolute and `~/` patterns work.
 - Deny and ask rules for `read_file` also cover `grep`, `list_dir` and `code_nav`. A search of a folder above those files leaves them out and says how many, so their contents can't come back through a search or a reference lookup. Once you approve a search an ask rule asked about, it shows that folder.
 - In auto mode with the sandbox on, hooks and the `afterEdit` and `verify` checks run in the same macOS sandbox as commands. When the sandbox stops one, the message says so and how to turn it off (`sandbox = false`). In the home folder they run without it, and quail says so once.

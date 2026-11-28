@@ -184,7 +184,7 @@ config and the remaining modules), and the architecture report's steps (A, S, C)
 - [x] SEC-7/8/11 + UI-6: project slash commands' `` !`cmd` `` needs trust; trust is keyed by project and hash; LSP binaries from the repo need trust; bash `??` no longer runs the command at once; custom-command `$` handling and argument expansion.
 - [x] SEC-5: `fetch_url` asks for local and private addresses and refuses redirects or DNS answers that lead into them.
 - [x] Wave 2: SEC-13 (SIGKILL after SIGTERM), SEC-10 (no PATH directories writable in the sandbox; refuse $HOME as the project), SEC-12 (path rules on the real path, `~`, all read tools), SEC-8 rest (hooks and checks sandboxed in auto mode), SEC-14 (deleting memories, notes or todos asks), SEC-15 (data files 0600, directories 0700).
-- [ ] Phase 1 leftovers (the home-folder startup notice came with UI wave A): headless `quail -p` runs the permission sweep; `@`-mentions go through read rules; `code_nav` hover and the repo map leave out files deny rules cover.
+- [x] Phase 1 leftovers (the home-folder startup notice came with UI wave A): headless `quail -p` runs the permission sweep; `@`-mentions go through read rules; `code_nav` hover and the repo map leave out files deny rules cover.
 
 *Phase 2 — correctness:*
 - [x] AGENT-1/5/9/10/12/13 (agent loop; wave 1): the repeat guard resets after a successful write, strikes count consecutive failures, the prefix is frozen after the repo map, there are no false thinking-toggle detections, compaction and reports have a watchdog, and checkpoints work when commits are signed.
@@ -206,7 +206,7 @@ config and the remaining modules), and the architecture report's steps (A, S, C)
 - [ ] Shared helpers in `src/util/` (format, text, json, hash), one `USER_AGENT`, one `completeFast`.
 - [ ] session.ts S1–S10: events.ts, report.ts, `continuation()`, `TurnState`, `Watchdog`, `RequestRecorder`, compaction, the tool-call pipeline, `finishStep()`, `AutoCheckGate`. Target ~450 lines, `run()` ~150.
 - [ ] app.tsx A1–A11: status bar, clipboard, deduplicate `bottom`, mentions, `useTranscript`, `useViewport`, `useTerminalChrome`, `TurnView`, a slash-command registry, submit/keys, connect box. Target ~500 lines.
-- [ ] cli.tsx C0, C2–C5: a headless test, headless.ts, `src/cli/*` commands, typed args with an "unknown command" error, interactive.tsx.
+- [ ] cli.tsx C0 (a headless test: done, test/headless.test.ts), C2–C5: headless.ts, `src/cli/*` commands, typed args with an "unknown command" error, interactive.tsx.
 - [ ] Layering: `risk` on tool events (the UI stops guessing), `src/clock.ts` for `todayString`/`nowString`, theme as a shared style module, no tool importing the agent layer.
 - [ ] The rest: location, lsp, mcp, apidocs, bench and doctor split by responsibility; dead exports removed; prompts as arrays of lines; no fallbacks that copy `DEFAULTS`; a shared `test/helpers.ts`.
 
