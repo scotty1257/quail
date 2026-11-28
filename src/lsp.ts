@@ -357,7 +357,17 @@ const normUri = (u: string) => {
 // ── manager ─────────────────────────────────────────────────────────────────
 
 const clients = new Map<string, Promise<LspClient>>();
-const failures = new Map<string, string>();
+/**
+ * Why a server failed to start, and when. A failed start is remembered so every edit doesn't respawn a broken server,
+ * but only for LSP_FAILURE_TTL_MS: a cold start that timed out once (a big project, a busy machine) is tried again.
+ */
+const failures = new Map<string, { reason: string; at: number }>();
+
+/** How long a failed start is remembered before quail tries the server again. */
+export const LSP_FAILURE_TTL_MS = 60_000;
+
+/** The clock failures are timed with; tests replace `now`. */
+export const lspClock = { now: () => Date.now() };
 /** Every server process started, held directly: at exit there is no later tick for a promise to resolve in. */
 const spawned = new Set<LspClient>();
 
@@ -375,7 +385,8 @@ export function lspFor(cwd: string, file: string, overrides: Record<string, stri
   if (!server) return Promise.reject(new Error(installHint(file, cwd)));
   const key = `${cwd}\0${server.id}`;
   const failed = failures.get(key);
-  if (failed) return Promise.reject(new Error(failed));
+  if (failed && lspClock.now() - failed.at < LSP_FAILURE_TTL_MS) return Promise.reject(new Error(failed.reason));
+  failures.delete(key);
   let p = clients.get(key);
   if (!p) {
     const client = new LspClient(server, cwd);
@@ -384,7 +395,7 @@ export function lspFor(cwd: string, file: string, overrides: Record<string, stri
       () => client,
       (e: Error) => {
         const reason = `${server.id} language server (${server.command[0]}) failed to start: ${client.dead ?? e.message}${client.stderr ? `\n${client.stderr.trim().split('\n').slice(-3).join('\n')}` : ''}`;
-        failures.set(key, reason);
+        failures.set(key, { reason, at: lspClock.now() });
         clients.delete(key);
         client.kill();
         throw new Error(reason);
