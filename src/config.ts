@@ -140,7 +140,7 @@ export interface Checks {
 }
 
 export const DEFAULTS: Config = {
-  host: process.env.OLLAMA_HOST ?? 'http://127.0.0.1:11434',
+  host: 'http://127.0.0.1:11434',
   userName: '',
   assistantName: 'quail',
   models: {
@@ -251,20 +251,45 @@ export function parseConfigText(text: string): { raw: Record<string, unknown>; s
   return { raw: parse(lines.join('\n')) as Record<string, unknown>, skipped };
 }
 
+/**
+ * Turn a host in any form Ollama itself accepts into a URL quail can call. OLLAMA_HOST is often `0.0.0.0` (the
+ * address `ollama serve` listens on, not one to connect to) or `host:port` with no scheme, and a trailing `/`
+ * doubles the slash in every API path. With no scheme and no port, Ollama's own port 11434 is assumed.
+ */
+export function normalizeHost(host: string): string {
+  let h = host.trim();
+  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(h)) h = `http://${/:\d+(\/|$)/.test(h) ? h : h.replace(/^([^/]*)/, '$1:11434')}`;
+  try {
+    const u = new URL(h);
+    if (u.hostname === '0.0.0.0') u.hostname = '127.0.0.1';
+    if (u.hostname === '[::]') u.hostname = '[::1]';
+    h = u.toString();
+  } catch {}
+  return h.replace(/\/+$/, '');
+}
+
+/** The defaults, with the host taken from OLLAMA_HOST as it is now, read on every call rather than at import. */
+function defaults(): Config {
+  const config = structuredClone(DEFAULTS);
+  if (process.env.OLLAMA_HOST) config.host = process.env.OLLAMA_HOST;
+  return config;
+}
+
 export function loadConfig(): Config {
   let config: Config;
   const path = configPath();
-  if (!existsSync(path)) config = structuredClone(DEFAULTS);
+  if (!existsSync(path)) config = defaults();
   else
     try {
       const { raw, skipped } = parseConfigText(readFileSync(path, 'utf8'));
       const issues = [...skipped, ...validateConfig(raw, DEFAULTS as unknown as Record<string, unknown>)];
-      config = merge(structuredClone(DEFAULTS), raw);
+      config = merge(defaults(), raw);
       if (issues.length) config.configIssues = issues;
     } catch (e) {
       throw new Error(`Could not parse ${path}: ${explainTomlError((e as Error).message)}`);
     }
   if (config.profile) applyProfile(config);
+  config.host = normalizeHost(config.host);
   setProviders(config.providers);
   return config;
 }
