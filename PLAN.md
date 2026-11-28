@@ -203,7 +203,7 @@ config and the remaining modules), and the architecture report's steps (A, S, C)
 *Phase 3 — architecture and readability (behaviour-preserving, one step per commit, `npm run check` after each):*
 - [x] C1: `src/paths.ts` (directories as functions). This breaks the config → providers → credentials cycle and removes every import-time `DATA_DIR` read.
 - [x] A shared sandboxed spawn (`src/sandbox.ts`), so settings.ts no longer imports tools/shell.ts.
-- [ ] Shared helpers in `src/util/` (format, text, json, hash), one `USER_AGENT`, one `completeFast`.
+- [x] Shared helpers in `src/util/` (format, text, json, hash), one `USER_AGENT`, one `completeFast`.
 - [ ] session.ts S1–S10: events.ts, report.ts, `continuation()`, `TurnState`, `Watchdog`, `RequestRecorder`, compaction, the tool-call pipeline, `finishStep()`, `AutoCheckGate`. Target ~450 lines, `run()` ~150.
 - [ ] app.tsx A1–A11: status bar, clipboard, deduplicate `bottom`, mentions, `useTranscript`, `useViewport`, `useTerminalChrome`, `TurnView`, a slash-command registry, submit/keys, connect box. Target ~500 lines.
 - [ ] cli.tsx C0 (a headless test: done, test/headless.test.ts), C2–C5: headless.ts, `src/cli/*` commands, typed args with an "unknown command" error, interactive.tsx.
