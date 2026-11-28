@@ -1,4 +1,4 @@
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -8,7 +8,7 @@ import { type Config, DEFAULTS } from '../src/config';
 import type { Backend, BackendError, BackendEvent } from '../src/llm/backend';
 import { mapOllamaError, OllamaBackend } from '../src/llm/ollama';
 import { OpenAIBackend } from '../src/llm/openai';
-import type { RemoteModel } from '../src/llm/providers';
+import { DEFAULT_PROVIDERS, type RemoteModel, setProviders } from '../src/llm/providers';
 import { FakeOllama } from './fake-ollama';
 import { FakeOpenAI } from './fake-openai';
 
@@ -37,6 +37,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   vi.restoreAllMocks();
+  setProviders(DEFAULT_PROVIDERS);
 });
 
 const remote = (base: string, kind: RemoteModel['kind'] = 'openai'): RemoteModel => ({
@@ -61,7 +62,7 @@ async function drain(b: Backend): Promise<{ events: BackendEvent[]; error?: Back
   }
 }
 
-async function session(patch: Partial<Config> = {}) {
+async function session(patch: Partial<Config> = {}, model = 'small') {
   const { createSession } = await import('../src/modes');
   const cwd = mkdtempSync(join(tmpdir(), 'quail-proj-'));
   const config: Config = {
@@ -70,9 +71,9 @@ async function session(patch: Partial<Config> = {}) {
     grounding: 'off',
     checkpoints: false,
     ...patch,
-    models: { ...DEFAULTS.models, code: 'small', chat: 'small', heavy: 'big', fast: 'small' },
+    models: { ...DEFAULTS.models, code: model, chat: model, heavy: 'big', fast: model },
   };
-  return createSession({ config, mode: 'code', cwd, model: 'small' });
+  return createSession({ config, mode: 'code', cwd, model });
 }
 
 async function run(s: Awaited<ReturnType<typeof session>>, input: string) {
@@ -183,5 +184,31 @@ describe('AGENT-8: a request that timed out', () => {
   it('still says "can\'t reach" when an OpenAI-compatible server refuses the connection', async () => {
     const { error } = await drain(new OpenAIBackend(remote(`http://127.0.0.1:${await closedPort()}`)));
     expect(error).toMatchObject({ kind: 'unavailable', message: expect.stringMatching(/^Can't reach fake/) });
+  });
+});
+
+describe('AGENT-6: a long tool call streaming in', () => {
+  it('reports progress for each tool-call delta', async () => {
+    hosted.script = [
+      { tool_calls: [{ function: { name: 'read_file', arguments: { path: 'a.txt' } } }], toolDelayMs: 1 },
+    ];
+    const { events } = await drain(new OpenAIBackend(remote(hosted.base)));
+    expect(events.filter((e) => e.type === 'progress')).toHaveLength(8);
+    expect(events.at(-1)).toMatchObject({ type: 'done', toolCalls: [{ function: { arguments: { path: 'a.txt' } } }] });
+  });
+
+  it('is not cut off by the watchdog while its arguments keep arriving', async () => {
+    setProviders({ ...DEFAULT_PROVIDERS, fake: { baseUrl: `${llama.base}/v1`, apiKey: 'k' } });
+    const s = await session({ watchdog: { requestSec: 0.3, maxTokens: 0 } }, 'fake/m');
+    const content = 'x'.repeat(400);
+    // Eight pieces 150 ms apart: ~1 s in all, far past the 0.3 s stall limit, but never 0.3 s without a delta.
+    llama.script = [
+      { tool_calls: [{ function: { name: 'write_file', arguments: { path: 'out.txt', content } } }], toolDelayMs: 150 },
+      { content: 'written' },
+    ];
+    const evs = await run(s, 'write it');
+    expect(evs.filter((e) => e.type === 'notice').map((e) => (e as { text: string }).text)).toEqual([]);
+    expect(llama.requests).toHaveLength(2);
+    expect(readFileSync(join(s.cwd, 'out.txt'), 'utf8')).toBe(content);
   });
 });

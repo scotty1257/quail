@@ -27,7 +27,10 @@ export class Watchdog {
     this.arm();
   }
 
-  /** A chunk of the reply arrived: restart the stall timer, and cancel a reply that keeps repeating itself. */
+  /**
+   * A chunk of the reply arrived: restart the stall timer, and cancel a reply that keeps repeating itself. `text` is
+   * '' for a chunk with nothing to show (a tool call's arguments streaming in), which still counts as progress.
+   */
   progress(text: string) {
     this.arm();
     this.streamed += text;

@@ -93,6 +93,11 @@ export interface RequestMetrics {
 export type BackendEvent =
   | { type: 'thinking'; text: string }
   | { type: 'text'; text: string }
+  /**
+   * The server is still generating but sent nothing to show (a tool call's arguments streaming in). It exists for
+   * the turn watchdog, which would otherwise take a long, healthy call for a stalled request.
+   */
+  | { type: 'progress' }
   | { type: 'done'; content: string; thinking: string; toolCalls: ToolCall[]; metrics: RequestMetrics };
 
 export type BackendErrorKind =

@@ -752,7 +752,7 @@ export class Session {
         signal: watch.signal,
       })) {
         if (ev.type !== 'done') {
-          watch.progress(ev.text);
+          watch.progress(ev.type === 'progress' ? '' : ev.text);
           continue;
         }
         raw = ev.message.content;
@@ -1000,7 +1000,8 @@ export class Session {
               // Stored byte-exact, reasoning included; buildRequest decides what is sent back.
               this.messages.push(canonicalMessage(m, 'preserve'));
               yield { type: 'assistant', message: m, stats: ev.stats };
-            } else {
+            } else if (ev.type === 'progress') watch.progress('');
+            else {
               if (ev.type === 'text') partial += ev.text;
               watch.progress(ev.text);
               yield ev;

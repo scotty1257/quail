@@ -80,19 +80,26 @@ export class FakeOpenAI {
         }
         for (const [i, tc] of (r.tool_calls ?? []).entries()) {
           const args = JSON.stringify(tc.function.arguments);
-          const cut = Math.floor(args.length / 2);
-          send({
-            choices: [
-              {
-                delta: {
-                  tool_calls: [
-                    { index: i, id: `c${i}`, function: { name: tc.function.name, arguments: args.slice(0, cut) } },
-                  ],
+          const n = r.toolDelayMs ? 8 : 2;
+          const size = Math.ceil(args.length / n);
+          for (let k = 0; k < n; k++) {
+            if (k && r.toolDelayMs) await new Promise((ok) => setTimeout(ok, r.toolDelayMs));
+            if (res.destroyed) return;
+            const piece = args.slice(k * size, (k + 1) * size);
+            send({
+              choices: [
+                {
+                  delta: {
+                    tool_calls: [
+                      k
+                        ? { index: i, function: { arguments: piece } }
+                        : { index: i, id: `c${i}`, function: { name: tc.function.name, arguments: piece } },
+                    ],
+                  },
                 },
-              },
-            ],
-          });
-          send({ choices: [{ delta: { tool_calls: [{ index: i, function: { arguments: args.slice(cut) } }] } }] });
+              ],
+            });
+          }
         }
         if (r.truncate) return res.end(); // no finish_reason, no usage, no [DONE]
         const prompt = FakeOpenAI.render(body);

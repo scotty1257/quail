@@ -11,6 +11,8 @@ export type Reply = {
   thinking?: string;
   tool_calls?: { function: { name: string; arguments: Record<string, unknown> } }[];
   delayMs?: number;
+  /** FakeOpenAI: stream each tool call's arguments in 8 pieces, this far apart (a long call being generated). */
+  toolDelayMs?: number;
   /** Stream nothing until the client gives up (watchdog tests). */
   hang?: boolean;
   doneReason?: string;

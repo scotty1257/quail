@@ -335,6 +335,7 @@ export class OpenAIBackend implements Backend {
         if (tc.function?.name) calls[i].name += tc.function.name;
         if (tc.function?.arguments) calls[i].args += tc.function.arguments;
       }
+      if (d.tool_calls?.length) yield { type: 'progress' };
     };
 
     const reader = res.body!.getReader();
