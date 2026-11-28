@@ -72,6 +72,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - A big model directing a small one: with `models.agent` set to a smaller model, the `task` tool tells the main model to give its subagents narrow jobs and check their reports, and each subagent's line names its model.
 
 ### Changed
+- Faster on long sessions: after a resize or ctrl+o, the fullscreen view lays out only the transcript near what you're looking at (a 2,000-line transcript went from about 105 ms to 12 ms a frame). A long code block streams smoothly even when shown in full, `@` file suggestions keep up with fast typing, and files created during the session appear within about 10 seconds.
 - A `!` command typed while quail is busy waits its turn and runs in the shell, instead of going to the model as a message.
 - `QUAIL_CONFIG_DIR` moves the whole config folder (config.toml, persona, commands, agents, profiles), not only saved keys.
 - Projects trusted with an earlier version need `/trust` once more; quail says so once. The trust notice and `/trust` say that hooks and checks are trusted as written, and that the scripts they call aren't checked again when they change. A project language server waiting for trust shows in the startup notice and the ▲ /trust marker instead of diagnostics stopping without a word.
