@@ -247,8 +247,12 @@ export function docSources(config: Config, cwd: string): string[] {
   return [...new Set(files)];
 }
 
+/** Doc files above this are skipped: reading one would stall the turn and hold the whole file in memory. */
+const MAX_DOC_BYTES = 50 * 1024 * 1024;
+
 function parseFile(path: string): ApiEntry[] {
   const st = statSync(path);
+  if (!st.isFile() || st.size > MAX_DOC_BYTES) return [];
   const cacheDir = join(dataDir(), 'apidocs-cache');
   const cachePath = join(cacheDir, `${createHash('sha1').update(path).digest('hex')}.json`);
   const stamp = `${st.size}:${st.mtimeMs}`;
@@ -290,7 +294,12 @@ export class ApiIndex {
 
   constructor(entries: ApiEntry[]) {
     this.entries = entries;
-    const push = (m: Map<string, ApiEntry[]>, k: string, e: ApiEntry) => m.set(k, [...(m.get(k) ?? []), e]);
+    // In place: copying the list on every insert made a big doc set (thousands of overloads of one name) quadratic.
+    const push = (m: Map<string, ApiEntry[]>, k: string, e: ApiEntry) => {
+      const list = m.get(k);
+      if (list) list.push(e);
+      else m.set(k, [e]);
+    };
     entries.forEach((e, i) => {
       push(this.byKey, e.key.toLowerCase(), e);
       push(this.byName, e.name.toLowerCase(), e);
