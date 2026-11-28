@@ -1,4 +1,17 @@
-import { appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import {
+  appendFileSync,
+  chmodSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { configDir, dataDir } from './paths';
@@ -30,10 +43,25 @@ export function ensurePrivateDir(dir: string): void {
   mkdirSync(target, { recursive: true, mode: PRIVATE_DIR_MODE });
 }
 
-/** Write a file that only the user can read, creating its directory 0700. An existing file keeps its mode. */
+/**
+ * Write a file that only the user can read, creating its directory 0700. An existing file keeps its mode.
+ * The data goes to a temp file beside the target, which is then renamed over it, so a crash or a full disk never
+ * leaves a half-written config or credentials file. A symlink (a dotfiles-managed config.toml) is written through:
+ * its target is replaced and the link stays.
+ */
 export function writePrivateFile(path: string, data: string): void {
-  ensurePrivateDir(dirname(path));
-  writeFileSync(path, data, { mode: PRIVATE_FILE_MODE });
+  const target = existsSync(path) ? realpathSync(path) : path;
+  ensurePrivateDir(dirname(target));
+  const fileMode = existsSync(target) ? statSync(target).mode & 0o7777 : PRIVATE_FILE_MODE;
+  const tmp = join(dirname(target), `.${basename(target)}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`);
+  try {
+    writeFileSync(tmp, data, { mode: PRIVATE_FILE_MODE, flag: 'wx' });
+    chmodSync(tmp, fileMode);
+    renameSync(tmp, target);
+  } catch (e) {
+    rmSync(tmp, { force: true });
+    throw e;
+  }
 }
 
 /** Append to a file that only the user can read, creating it 0600 and its directory 0700. */
