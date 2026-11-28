@@ -1,9 +1,9 @@
-import { parseArgs } from 'node:util';
 import chalk from 'chalk';
 import { render } from 'ink';
 import pkg from '../package.json';
 import type { Session } from './agent/session';
 import { stripContext } from './attachments';
+import { parseCliArgs } from './cli/args';
 import { fail } from './cli/fail';
 import {
   type Config,
@@ -146,58 +146,7 @@ async function startMcpServers(config: Config, interactive: boolean) {
 }
 
 async function main() {
-  // --worktree takes an optional value (--worktree=name), which parseArgs can't express.
-  let worktreeName: string | undefined;
-  const argv = process.argv.slice(2).map((a) => {
-    const m = a.match(/^--worktree=(.+)$/);
-    if (!m) return a;
-    worktreeName = m[1];
-    return '--worktree';
-  });
-  const { values, positionals } = parseArgs({
-    args: argv,
-    allowPositionals: true,
-    options: {
-      plan: { type: 'boolean' },
-      worktree: { type: 'boolean', short: 'w' },
-      allow: { type: 'string', multiple: true },
-      deny: { type: 'string', multiple: true },
-      'output-format': { type: 'string' },
-      model: { type: 'string', short: 'm' },
-      continue: { type: 'boolean', short: 'c' },
-      resume: { type: 'string', short: 'r' },
-      auto: { type: 'boolean' },
-      think: { type: 'boolean' },
-      'no-think': { type: 'boolean' },
-      inline: { type: 'boolean' },
-      print: { type: 'string', short: 'p' },
-      models: { type: 'string' },
-      suite: { type: 'string' },
-      suggest: { type: 'boolean' },
-      remove: { type: 'boolean' },
-      refresh: { type: 'boolean' },
-      raw: { type: 'boolean' },
-      out: { type: 'string' },
-      label: { type: 'string' },
-      fixtures: { type: 'string' },
-      reasoning: { type: 'string' },
-      tasks: { type: 'string' },
-      record: { type: 'string' },
-      ctx: { type: 'string' },
-      id: { type: 'string' },
-      kv: { type: 'string' },
-      parallel: { type: 'string' },
-      'keep-alive': { type: 'string' },
-      'no-draft': { type: 'boolean' },
-      url: { type: 'string' },
-      token: { type: 'string' },
-      days: { type: 'string' },
-      depths: { type: 'string' },
-      help: { type: 'boolean', short: 'h' },
-      version: { type: 'boolean', short: 'v' },
-    },
-  });
-
+  const { values, positionals, worktreeName } = parseCliArgs(process.argv.slice(2));
   if (values.version) return console.log(pkg.version);
   if (values.help) return console.log(HELP);
 
