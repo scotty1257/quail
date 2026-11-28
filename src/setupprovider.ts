@@ -72,8 +72,18 @@ export async function setupProvider(provider: string, remove: boolean): Promise<
     );
     return 1;
   }
+  // saveKey refuses to overwrite a credentials.json it can't parse (it would lose the other keys); say so plainly.
+  const save = (k: string | undefined): boolean => {
+    try {
+      saveKey(provider, k);
+      return true;
+    } catch (e) {
+      process.stderr.write(err(`✗ ${(e as Error).message} — nothing saved.\n`));
+      return false;
+    }
+  };
   if (remove) {
-    saveKey(provider, undefined);
+    if (!save(undefined)) return 1;
     console.log(`Removed the saved ${provider} key.`);
     return 0;
   }
@@ -102,7 +112,7 @@ export async function setupProvider(provider: string, remove: boolean): Promise<
     process.stderr.write(err(`✗ ${v.detail} — nothing saved.\n`));
     return 1;
   }
-  saveKey(provider, key);
+  if (!save(key)) return 1;
   console.log(`${ok('✓')} ${provider}: ${v.detail}. Saved to ${credentialsPath()} (only you can read it).`);
   console.log(dim(`Choose a model with /model in quail, or: quail models ${provider} <search>`));
   return 0;

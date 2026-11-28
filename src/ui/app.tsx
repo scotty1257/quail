@@ -1749,7 +1749,11 @@ export function App({
     const { verifyKey } = await import('../setupprovider');
     const v = await verifyKey(provider, key.trim());
     if (!v.ok) return setConnect({ provider, error: `${v.detail} — try again, or esc to cancel` });
-    saveKey(provider, key.trim());
+    try {
+      saveKey(provider, key.trim());
+    } catch (e) {
+      return setConnect({ provider, error: `${(e as Error).message} — nothing saved; esc to cancel` });
+    }
     setConnect(null);
     notice(
       `Connected ${provider}: ${v.detail}. Saved privately (${tildify(credentialsPath())}). Pick a model with /model.`,
