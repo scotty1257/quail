@@ -213,7 +213,7 @@ config and the remaining modules), and the architecture report's steps (A, S, C)
   - `normalizeText` moves out of src/agent/request.ts (into src/util/), so tools/output.ts stops importing the agent layer.
   - `risk` on `tool_call`/`tool_result` events, so `toolRisk` in ui/turn.tsx and the `'exec'` fallback in ui/transcript.ts stop guessing.
   - Accepted exceptions to "nothing outside src/ui imports it": interactive.tsx, cli/setup.ts and cli/memory.ts (Markdown printing), pinned in test/layering.test.ts.
-- [ ] The rest: location, lsp, mcp, apidocs, bench and doctor split by responsibility; dead exports removed; prompts as arrays of lines; no fallbacks that copy `DEFAULTS`; a shared `test/helpers.ts`.
+- [ ] The rest: location, lsp, mcp, apidocs, bench and doctor split by responsibility (done); no fallbacks that copy `DEFAULTS` and a shared `test/helpers.ts` (done outside src/agent); code-mode prompt as arrays of lines (done). Left: dead exports (`shutdownAll`, `runningLsp`, `LspClient.otherDiagnostics` and a repo-wide sweep), and the re-exports of `formatDiagnostics` (lsp.ts) and `missingMemberHints` (apidocs.ts) once session.ts imports the submodules.
 
 *Phase 4 — features (proposed; the order is the owner's call):*
 - [ ] Voice input with whisper.cpp (push-to-talk in the input box; `[voice]` config).
