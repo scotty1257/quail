@@ -6,6 +6,7 @@ import { parse } from 'smol-toml';
 import { type Checks, type Config, DATA_DIR, type Hook, type HookEvent } from './config';
 import { resolvePath } from './tools/fs';
 import { canSandbox, sandboxProfile } from './tools/shell';
+import { parseShellLine } from './tools/shellwords';
 
 /**
  * Effective per-project settings: the user's config plus the project's `.quail/settings.toml`,
@@ -178,48 +179,101 @@ function matchOne(rule: string, tool: string, subject: string | undefined): bool
   if (r.tool !== '*' && r.tool !== tool) return false;
   if (!r.pattern || r.pattern === '*' || r.pattern === '**') return true;
   if (subject === undefined) return false;
-  return globToRegex(r.pattern, tool !== 'run_command' && tool !== 'web_search' && tool !== 'fetch_url').test(subject);
+  if (tool === 'run_command') return commandGlob(r.pattern).test(subject);
+  return globToRegex(r.pattern, tool !== 'web_search' && tool !== 'fetch_url').test(subject);
 }
 
-/** Split a command line on && || ; | so an allow rule has to cover every part. */
-function commandParts(cmd: string): string[] | undefined {
-  if (/[`]|\$\(|[<>]|\n/.test(cmd)) return undefined; // substitutions and redirects: never auto-allow
-  return cmd
-    .split(/&&|\|\||;|\|/)
-    .map((p) => p.trim())
-    .filter(Boolean);
+const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * A run_command pattern: `*` matches anything (newlines too), `?` one character, and `\` makes the next `*`,
+ * `?` or `\` literal, so an exact rule can hold those characters (see escapeGlob).
+ */
+function commandGlob(glob: string): RegExp {
+  let re = '';
+  for (let i = 0; i < glob.length; i++) {
+    const ch = glob[i];
+    const next = glob[i + 1];
+    if (ch === '\\' && (next === '*' || next === '?' || next === '\\')) re += escapeRegExp(glob[++i]);
+    else if (ch === '*') re += '.*';
+    else if (ch === '?') re += '.';
+    else re += escapeRegExp(ch);
+  }
+  return new RegExp(`^${re}$`, 's');
 }
+
+const escapeGlob = (s: string) => s.replace(/[\\*?]/g, '\\$&');
 
 export type Decision = 'allow' | 'deny' | 'ask' | undefined;
 
 export function decide(rules: Rules, tool: string, args: Record<string, unknown>, cwd: string): Decision {
   const subject = ruleSubject(tool, args, cwd);
+  if (tool === 'run_command') return decideCommand(rules, subject ?? '');
   const any = (list: string[]) => list.some((r) => matchOne(r, tool, subject));
-  if (tool === 'run_command' && subject) {
-    // deny/ask if any part matches; allow only if every part does.
-    const parts = commandParts(subject);
-    const pieces = parts ?? [subject];
-    if (rules.deny.some((r) => pieces.some((p) => matchOne(r, tool, p)) || matchOne(r, tool, subject))) return 'deny';
-    if (rules.ask.some((r) => pieces.some((p) => matchOne(r, tool, p)))) return 'ask';
-    if (parts?.length && parts.every((p) => rules.allow.some((r) => matchOne(r, tool, p)))) return 'allow';
-    return undefined;
-  }
   if (any(rules.deny)) return 'deny';
   if (any(rules.ask)) return 'ask';
   if (any(rules.allow)) return 'allow';
   return undefined;
 }
 
+/**
+ * Deny and ask rules match the whole line or any command in it: nested ones (`$(…)`, `sh -c`, groups) and
+ * unwrapped ones (`sudo FOO=1 /bin/rm x` is also `rm x`), so a deny rule `X*` catches X however it's hidden.
+ * An allow rule has to cover every statement, and never covers a line the reader can't see through.
+ */
+function decideCommand(rules: Rules, command: string): Decision {
+  const line = parseShellLine(command);
+  const matchesLine = (rule: string) => line.texts.some((text) => matchOne(rule, 'run_command', text));
+  if (rules.deny.some(matchesLine)) return 'deny';
+  if (rules.ask.some(matchesLine)) return 'ask';
+  const allowed = (raw: string) => rules.allow.some((rule) => matchOne(rule, 'run_command', raw));
+  if (!line.opaque && line.statements.length > 0 && line.statements.every((s) => allowed(s.raw))) return 'allow';
+  return undefined;
+}
+
+/**
+ * Tools whose second word is a subcommand, so "always allow" can offer `tool sub*` (`npm test*`). Each lists
+ * the subcommands that run whatever program or file comes next (`npm exec`, `uv run`): those get an exact rule.
+ */
+const SUBCOMMAND_TOOLS = new Map<string, string[]>([
+  ['npm', ['exec', 'x']],
+  ['pnpm', ['exec', 'dlx']],
+  ['yarn', ['exec', 'dlx']],
+  ['bun', ['run', 'x']],
+  ['deno', ['run', 'eval', 'x']],
+  ['cargo', []],
+  ['go', ['run']],
+  ['git', []],
+  ['make', []],
+  ['uv', ['run', 'tool']],
+  ['poetry', ['run']],
+  ['swift', ['run']],
+  ['dotnet', ['run', 'exec']],
+]);
+
+/**
+ * The rule "always allow … in this project" offers for a command: `tool sub*` for a subcommand of a known
+ * tool, otherwise the exact command. Never a bare `prog*`, which would allow all of `rm*` or `node*`.
+ */
+function suggestCommandRule(command: string): string | undefined {
+  const line = parseShellLine(command);
+  if (line.opaque || line.statements.length !== 1) return undefined;
+  const [{ argv, raw }] = line.statements;
+  const [program, sub] = argv;
+  const runners = SUBCOMMAND_TOOLS.get(program);
+  const subcommand =
+    runners !== undefined &&
+    sub !== undefined &&
+    /^[a-z][a-z0-9-]*$/.test(sub) &&
+    !runners.includes(sub) &&
+    raw.startsWith(`${program} ${sub}`);
+  return subcommand ? `run_command(${program} ${sub}*)` : `run_command(${escapeGlob(raw)})`;
+}
+
 /** A sensible rule to offer for "always allow this in the project". */
 export function suggestRule(tool: string, args: Record<string, unknown>, cwd: string): string | undefined {
   const subject = ruleSubject(tool, args, cwd);
-  if (tool === 'run_command') {
-    const parts = subject ? commandParts(subject) : undefined;
-    if (parts?.length !== 1) return undefined;
-    const words = parts[0].split(/\s+/);
-    const keep = words.slice(0, words[1] && !/^[-./~]/.test(words[1]) && !words[1].includes('/') ? 2 : 1);
-    return `run_command(${keep.join(' ')}*)`;
-  }
+  if (tool === 'run_command') return suggestCommandRule(subject ?? '');
   if ((tool === 'edit_file' || tool === 'write_file') && subject) {
     if (subject.startsWith('..')) return undefined;
     const dir = dirname(subject);

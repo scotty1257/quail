@@ -43,7 +43,7 @@ describe('permission rules', () => {
   });
   it('suggests narrow rules', () => {
     expect(suggestRule('run_command', { command: 'npm run build' }, cwd)).toBe('run_command(npm run*)');
-    expect(suggestRule('run_command', { command: 'ls -la' }, cwd)).toBe('run_command(ls*)');
+    expect(suggestRule('run_command', { command: 'ls -la' }, cwd)).toBe('run_command(ls -la)');
     expect(suggestRule('run_command', { command: 'a && b' }, cwd)).toBeUndefined();
     expect(suggestRule('edit_file', { path: 'src/x/y.ts' }, cwd)).toBe('edit_file(src/x/**)');
     expect(suggestRule('fetch_url', { url: 'https://docs.rs/a/b' }, cwd)).toBe('fetch_url(https://docs.rs/*)');

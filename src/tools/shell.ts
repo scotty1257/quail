@@ -4,11 +4,87 @@ import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { defineTool, truncate } from './registry';
+import { parseShellLine } from './shellwords';
 
-/** Read-only commands that run without asking (only when the whole command line is simple). */
-const SAFE =
-  /^(ls|pwd|cat|head|tail|wc|echo|which|whoami|date|env|printenv|file|tree|du|df|uname|rg|grep|find|stat|git (status|diff|log|show|branch|remote -v|rev-parse|ls-files|blame)|node -v|node --version|npm (ls|-v|--version|view)|python3? --version|uv --version|ollama (list|ps|show))\b/;
-const UNSAFE_SYNTAX = /[;&|`$<>]|\bfind\b.*-(exec|delete)/;
+// ── read-only commands ──────────────────────────────────────────────────────
+
+/** Checks a program's arguments (everything after its name). */
+type ArgCheck = (args: string[]) => boolean;
+
+const anyArgs: ArgCheck = () => true;
+
+/** Exactly one argument, one of these (`node -v`). */
+const oneOf =
+  (...allowed: string[]): ArgCheck =>
+  (args) =>
+    args.length === 1 && allowed.includes(args[0]);
+
+/** Passes unless some argument is one of the forbidden options (see isOption). */
+const noneOf =
+  (...forbidden: string[]): ArgCheck =>
+  (args) =>
+    !args.some((arg) => forbidden.some((option) => isOption(arg, option)));
+
+/**
+ * Whether `arg` is `option`: written out, with a value (`--output=x`), abbreviated (git and getopt accept any
+ * unambiguous prefix, so `--out` is `--output`), or for a one-letter option, inside a cluster (`-ao` has `-o`).
+ */
+function isOption(arg: string, option: string): boolean {
+  if (arg === option || arg.startsWith(`${option}=`)) return true;
+  if (option.startsWith('--')) {
+    const name = arg.split('=')[0];
+    return name.length > 2 && name.startsWith('--') && option.startsWith(name);
+  }
+  if (/^-[a-zA-Z]$/.test(option)) return /^-[^-]/.test(arg) && arg.includes(option[1]);
+  return false;
+}
+
+/** `git branch` options that only list. A name, `-m`, `-d` or `--edit-description` changes branches. */
+const BRANCH_LISTING = new Set([
+  ...['-a', '-r', '-v', '-vv', '-l', '--list', '--all', '--remotes', '--verbose', '--show-current'],
+  ...['--merged', '--no-merged', '--contains', '--no-contains', '--color', '--no-color'],
+]);
+
+/** git subcommands that only read. Options before the subcommand (`git -c core.pager=…`) are never safe. */
+const GIT_READ_ONLY = new Map<string, ArgCheck>([
+  ['status', anyArgs],
+  ['diff', noneOf('--output')], // --output writes the patch to a file
+  ['log', noneOf('--output')],
+  ['show', noneOf('--output')],
+  ['branch', (args) => args.every((a) => BRANCH_LISTING.has(a) || /^--(no-)?(merged|contains)=/.test(a))],
+  ['remote', (args) => args.length === 0 || oneOf('-v', '--verbose')(args)],
+  ['rev-parse', anyArgs],
+  ['ls-files', anyArgs],
+  ['blame', anyArgs],
+]);
+
+/**
+ * Programs that only read, so they run without asking, each with a check for the options that would run
+ * code or write files. `env` and `printenv` are left out on purpose: they print API keys into the model's
+ * context.
+ */
+const READ_ONLY = new Map<string, ArgCheck>([
+  ...['cat', 'df', 'du', 'echo', 'grep', 'head', 'ls', 'pwd', 'stat', 'tail', 'uname', 'wc', 'which', 'whoami'].map(
+    (program): [string, ArgCheck] => [program, anyArgs],
+  ),
+  ['date', noneOf('-s', '--set')], // sets the clock
+  ['file', noneOf('-C', '--compile')], // writes a compiled magic file
+  ['tree', noneOf('-o', '-R')], // -o writes its output to a file; -R writes 00Tree.html in every directory
+  ['rg', noneOf('--pre')], // runs a program on every file it searches
+  ['find', noneOf('-exec', '-execdir', '-ok', '-okdir', '-delete', '-fprint', '-fprint0', '-fprintf', '-fls')],
+  ['git', ([subcommand, ...args]) => GIT_READ_ONLY.get(subcommand)?.(args) ?? false],
+  ['node', oneOf('-v', '--version')],
+  [
+    'npm',
+    ([sub, ...args]) => sub === 'ls' || sub === 'view' || (!args.length && (sub === '-v' || sub === '--version')),
+  ],
+  ['python', oneOf('--version')],
+  ['python3', oneOf('--version')],
+  ['uv', oneOf('--version')],
+  ['ollama', ([sub]) => sub === 'list' || sub === 'ps' || sub === 'show'],
+]);
+
+const isReadOnly = ([program, ...args]: string[]) => READ_ONLY.get(program)?.(args) ?? false;
 
 /** Patterns that always need a human, even in auto mode. */
 const DANGEROUS: [RegExp, string][] = [
@@ -26,10 +102,17 @@ const DANGEROUS: [RegExp, string][] = [
   [/\bkill(all)?\b/, 'kills processes'],
 ];
 
+/**
+ * Whether a command may run without asking (`safe`), and why it needs a human even in auto mode (`danger`).
+ * Safe means exactly one statement, on a line the reader can see through (not opaque), whose program is in
+ * READ_ONLY and passes its check. The danger patterns are tried on the whole line and on every command in it,
+ * nested and unwrapped ones included, so `"git" push` or `sh -c 'rm -rf x'` still count.
+ */
 export function classifyCommand(cmd: string): { safe: boolean; danger?: string } {
-  const c = cmd.trim();
-  for (const [re, why] of DANGEROUS) if (re.test(c)) return { safe: false, danger: why };
-  return { safe: SAFE.test(c) && !UNSAFE_SYNTAX.test(c) };
+  const line = parseShellLine(cmd);
+  const danger = DANGEROUS.find(([pattern]) => line.texts.some((text) => pattern.test(text)))?.[1];
+  if (danger) return { safe: false, danger };
+  return { safe: !line.opaque && line.statements.length === 1 && isReadOnly(line.statements[0].argv) };
 }
 
 const real = (p: string) => {
