@@ -1,5 +1,4 @@
-import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -8,17 +7,17 @@ import { killAllLsp } from '../src/lsp';
 import { decide, type Rules, readBlocked } from '../src/settings';
 import { codeNavTool, visibleLocations } from '../src/tools/code';
 import { blockedFiles, grepTool, listDirTool } from '../src/tools/fs';
+import { realTempDir, stubHome } from './helpers';
 
-const dir = (name: string) => realpathSync(mkdtempSync(join(tmpdir(), `quail-${name}-`)));
 const rules = (r: Partial<Rules>): Rules => ({ allow: [], deny: [], ask: [], ...r });
 
 let home: string;
 let project: string;
 let outside: string;
 beforeEach(() => {
-  home = dir('home');
+  home = realTempDir('home');
   project = join(home, 'proj');
-  outside = dir('outside');
+  outside = realTempDir('outside');
   mkdirSync(join(project, 'secrets', 'deep'), { recursive: true });
   mkdirSync(join(project, 'sub'), { recursive: true });
   mkdirSync(join(project, 'src'), { recursive: true });
@@ -28,8 +27,7 @@ beforeEach(() => {
   symlinkSync(join(project, 'secrets'), join(project, 's'));
   writeFileSync(join(outside, 'id'), 'key\n');
   symlinkSync(outside, join(project, 'out'));
-  vi.stubEnv('HOME', home);
-  vi.stubEnv('QUAIL_CONFIG_DIR', join(home, '.config', 'quail'));
+  stubHome(home);
   vi.stubEnv('QUAIL_DATA_DIR', join(home, '.local', 'share', 'quail'));
 });
 afterEach(() => vi.unstubAllEnvs());

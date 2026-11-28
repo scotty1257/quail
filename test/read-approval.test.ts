@@ -1,16 +1,15 @@
-import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ApprovalRequest } from '../src/agent/session';
 import { type Config, DEFAULTS } from '../src/config';
 import { FakeOllama } from './fake-ollama';
+import { realTempDir, stubHome } from './helpers';
 
 const fake = new FakeOllama();
-const dir = (name: string) => realpathSync(mkdtempSync(join(tmpdir(), `quail-${name}-`)));
 
 beforeAll(async () => {
-  const data = dir('read-approval-data');
+  const data = realTempDir('read-approval-data');
   vi.stubEnv('QUAIL_DATA_DIR', data);
   vi.stubEnv('QUAIL_DB', join(data, 't.db'));
   await fake.start();
@@ -23,13 +22,12 @@ afterAll(() => {
 let project: string;
 beforeEach(() => {
   fake.reset();
-  const home = dir('read-approval-home');
+  const home = realTempDir('read-approval-home');
   project = join(home, 'proj');
   mkdirSync(join(project, 'secrets'), { recursive: true });
   writeFileSync(join(project, 'secrets', 'x'), 'TOKEN=abc\n');
   writeFileSync(join(project, 'a.txt'), 'TOKEN here\n');
-  vi.stubEnv('HOME', home);
-  vi.stubEnv('QUAIL_CONFIG_DIR', join(home, '.config', 'quail'));
+  stubHome(home);
 });
 
 /** The tool result the model got for one grep call, and the approvals asked for it. */

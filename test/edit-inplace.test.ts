@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { DEFAULTS } from '../src/config';
+import { toolCtx } from './helpers';
 
 // The in-place fallback runs when the folder won't take a temp file. Here the temp file is refused and the in-place
 // write fails partway (a full disk), which a real folder can't be made to do on demand.
@@ -29,9 +29,8 @@ vi.mock('node:fs/promises', async (importOriginal) => {
 
 const { editFileTool, undoLast } = await import('../src/tools/edit');
 
-const ctx = (cwd: string) => ({ cwd, config: structuredClone(DEFAULTS), signal: new AbortController().signal });
 const edit = async (cwd: string, path: string) =>
-  (await editFileTool.run({ path, old_string: 'one', new_string: 'two' } as never, ctx(cwd) as never)) as {
+  (await editFileTool.run({ path, old_string: 'one', new_string: 'two' } as never, toolCtx(cwd) as never)) as {
     output: string;
     isError?: boolean;
   };

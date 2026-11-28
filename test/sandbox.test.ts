@@ -1,13 +1,12 @@
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, symlinkSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, mkdirSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { approvalFor } from '../src/agent/session';
 import { DEFAULTS } from '../src/config';
 import { canSandbox, sandboxProfile, sandboxRootProblem } from '../src/sandbox';
 import { runCommandTool } from '../src/tools/shell';
+import { realTempDir } from './helpers';
 
-const dir = (name: string) => realpathSync(mkdtempSync(join(tmpdir(), `quail-${name}-`)));
 const ctx = (cwd: string, sandbox = false) => ({
   cwd,
   config: structuredClone(DEFAULTS),
@@ -20,7 +19,7 @@ const denials = (profile: string) => profile.slice(profile.lastIndexOf('(allow f
 let home: string;
 let project: string;
 beforeEach(() => {
-  home = dir('home');
+  home = realTempDir('home');
   project = join(home, 'proj');
   mkdirSync(join(project, 'bin'), { recursive: true });
   mkdirSync(join(project, 'node_modules', '.bin'), { recursive: true });
@@ -113,7 +112,7 @@ describe('the home folder as the project', () => {
   });
 
   it('refuses through a symlink to the home folder', () => {
-    const link = join(dir('link'), 'home');
+    const link = join(realTempDir('link'), 'home');
     symlinkSync(home, link);
     expect(sandboxRootProblem(link)).toMatch(/home folder/);
   });

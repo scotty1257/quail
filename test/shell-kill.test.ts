@@ -1,16 +1,15 @@
-import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULTS } from '../src/config';
 import { KILL_GRACE_MS } from '../src/sandbox';
 import { killAllJobs, killJob, runCommandTool, startJob } from '../src/tools/shell';
+import { tempDir } from './helpers';
 
 // A command that ignores SIGTERM, as does the sleep it starts (an ignored signal stays ignored across exec). It
 // writes its process group id (the shell is the group leader, so its pid) where the test can find it.
 const STUBBORN = 'trap "" TERM; echo $$ > pgid; sleep 30';
 
-const dir = () => mkdtempSync(join(tmpdir(), 'quail-kill-'));
 const ctx = (cwd: string, signal = new AbortController().signal) => ({
   cwd,
   config: structuredClone(DEFAULTS),
@@ -48,7 +47,7 @@ afterEach(() => vi.unstubAllEnvs());
 
 describe('stopping a command that ignores SIGTERM', () => {
   it('kills a timed-out run_command with SIGKILL after the grace period', async () => {
-    const cwd = dir();
+    const cwd = tempDir('kill');
     const started = Date.now();
     const pending = runCommandTool.run({ command: STUBBORN, timeout_sec: 0.3 } as never, ctx(cwd) as never);
     const pgid = await readPgid(cwd);
@@ -60,7 +59,7 @@ describe('stopping a command that ignores SIGTERM', () => {
   }, 10_000);
 
   it('kills an interrupted run_command the same way', async () => {
-    const cwd = dir();
+    const cwd = tempDir('kill');
     const abort = new AbortController();
     const pending = runCommandTool.run({ command: STUBBORN } as never, ctx(cwd, abort.signal) as never);
     const pgid = await readPgid(cwd);
@@ -71,7 +70,7 @@ describe('stopping a command that ignores SIGTERM', () => {
   }, 10_000);
 
   it('kills a background job stopped with killJob, without a timer holding quail open', async () => {
-    const cwd = dir();
+    const cwd = tempDir('kill');
     const job = startJob(STUBBORN, cwd, false);
     const pgid = await readPgid(cwd);
     const before = timers();
@@ -82,7 +81,7 @@ describe('stopping a command that ignores SIGTERM', () => {
   }, 10_000);
 
   it('kills background jobs when quail exits, even though its timers never fire then', async () => {
-    const cwd = dir();
+    const cwd = tempDir('kill');
     const job = startJob(STUBBORN, cwd, false);
     const pgid = await readPgid(cwd);
     // On exit quail's timers never fire, so here they don't either: the SIGKILL must come from outside the process.

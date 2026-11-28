@@ -1,17 +1,16 @@
-import { existsSync, mkdirSync, mkdtempSync, realpathSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentEvent } from '../src/agent/session';
 import { type Config, DEFAULTS } from '../src/config';
 import { canSandbox } from '../src/sandbox';
 import { FakeOllama } from './fake-ollama';
+import { realTempDir, stubHome } from './helpers';
 
 const fake = new FakeOllama();
-const dir = (name: string) => realpathSync(mkdtempSync(join(tmpdir(), `quail-${name}-`)));
 
 beforeAll(async () => {
-  const data = dir('hook-sandbox-data');
+  const data = realTempDir('hook-sandbox-data');
   vi.stubEnv('QUAIL_DATA_DIR', data);
   vi.stubEnv('QUAIL_DB', join(data, 't.db'));
   await fake.start();
@@ -25,11 +24,10 @@ let home: string;
 let project: string;
 beforeEach(() => {
   fake.reset();
-  home = dir('hook-sandbox-home');
+  home = realTempDir('hook-sandbox-home');
   project = join(home, 'proj');
   mkdirSync(join(project, 'bin'), { recursive: true });
-  vi.stubEnv('HOME', home);
-  vi.stubEnv('QUAIL_CONFIG_DIR', join(home, '.config', 'quail'));
+  stubHome(home);
   vi.stubEnv('SHELL', '/bin/sh');
   // The sandbox denies writes to PATH folders inside the project, so a write to bin/ shows whether a command ran in it.
   vi.stubEnv('PATH', [join(project, 'bin'), '/usr/bin', '/bin'].join(':'));

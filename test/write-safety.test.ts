@@ -3,45 +3,40 @@ import {
   existsSync,
   lstatSync,
   mkdirSync,
-  mkdtempSync,
   readdirSync,
   readFileSync,
   statSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { approvalFor } from '../src/agent/session';
-import { DEFAULTS } from '../src/config';
 import { codeNavTool } from '../src/tools/code';
 import { editFileTool, undoLast, writeFileTool } from '../src/tools/edit';
 import { grepTool, listDirTool, readFileTool, secretPathReason } from '../src/tools/fs';
+import { stubHome, tempDir, toolCtx } from './helpers';
 
 // Temp dirs live under /var/folders on macOS, itself a symlink to /private/var: every test here also checks that
 // the project root and the target are compared by their real paths on both sides.
-const dir = (name: string) => mkdtempSync(join(tmpdir(), `quail-${name}-`));
-const ctx = (cwd: string) => ({ cwd, config: structuredClone(DEFAULTS), signal: new AbortController().signal });
 const ask = (tool: { alwaysAsk?: (a: never, c: never) => string | undefined }, args: object, cwd: string) =>
-  tool.alwaysAsk?.(args as never, ctx(cwd) as never);
+  tool.alwaysAsk?.(args as never, toolCtx(cwd) as never);
 type Result = { output: string; isError?: boolean };
 const run = async (tool: { run: (a: never, c: never) => Promise<unknown> }, args: object, cwd: string) =>
-  (await tool.run(args as never, ctx(cwd) as never)) as Result;
+  (await tool.run(args as never, toolCtx(cwd) as never)) as Result;
 
 let home: string;
 beforeEach(() => {
   // Every path helper reads HOME and QUAIL_CONFIG_DIR when it's called, so nothing here touches the real ones.
-  home = dir('home');
-  vi.stubEnv('HOME', home);
-  vi.stubEnv('QUAIL_CONFIG_DIR', join(home, '.config', 'quail'));
+  home = tempDir('home');
+  stubHome(home);
 });
 afterEach(() => vi.unstubAllEnvs());
 
 describe('writes that always ask', () => {
   it('asks for a write through a committed symlink that leads out of the project', () => {
-    const proj = dir('proj');
-    const outside = dir('outside');
+    const proj = tempDir('proj');
+    const outside = tempDir('outside');
     symlinkSync(outside, join(proj, 'docs'));
     for (const tool of [writeFileTool, editFileTool])
       expect(ask(tool, { path: 'docs/authorized_keys', content: 'ssh-ed25519 AAAA' }, proj)).toMatch(
@@ -50,14 +45,14 @@ describe('writes that always ask', () => {
   });
 
   it('asks for a dangling symlink that points out of the project', () => {
-    const proj = dir('proj');
-    const outside = dir('outside');
+    const proj = tempDir('proj');
+    const outside = tempDir('outside');
     symlinkSync(join(outside, 'not-yet.txt'), join(proj, 'link.txt'));
     expect(ask(writeFileTool, { path: 'link.txt', content: 'x' }, proj)).toMatch(/outside the project/);
   });
 
   it('asks before writing files that run later: git hooks and config, .quail settings, .envrc, husky hooks', () => {
-    const proj = dir('proj');
+    const proj = tempDir('proj');
     mkdirSync(join(proj, '.git', 'hooks'), { recursive: true });
     writeFileSync(join(proj, '.git', 'config'), '[core]\n');
     expect(ask(writeFileTool, { path: '.git/hooks/pre-commit', content: '#!/bin/sh' }, proj)).toMatch(/git hook/);
@@ -75,7 +70,7 @@ describe('writes that always ask', () => {
   });
 
   it('asks for protected names deeper in the project: nested clones, workspace husky hooks, any .envrc', () => {
-    const proj = dir('proj');
+    const proj = tempDir('proj');
     for (const [path, why] of [
       ['vendor/lib/.git/hooks/pre-commit', /git hook/],
       ['vendor/lib/.git/config', /git's config/],
@@ -92,7 +87,7 @@ describe('writes that always ask', () => {
   });
 
   it('asks for a protected path reached through another name for it', () => {
-    const proj = dir('proj');
+    const proj = tempDir('proj');
     mkdirSync(join(proj, '.git', 'hooks'), { recursive: true });
     symlinkSync('.git', join(proj, 'g'));
     expect(ask(writeFileTool, { path: 'g/hooks/pre-commit', content: '' }, proj)).toMatch(/git hook/);
@@ -100,7 +95,7 @@ describe('writes that always ask', () => {
   });
 
   it("doesn't ask for an ordinary write inside the project", () => {
-    const proj = dir('proj');
+    const proj = tempDir('proj');
     writeFileSync(join(proj, 'README.md'), '# hi\n');
     for (const path of ['README.md', 'src/new/deep/file.ts', '.gitignore', '.github/workflows/ci.yml', '.env'])
       expect(ask(writeFileTool, { path, content: '' }, proj), path).toBeUndefined();
@@ -110,7 +105,7 @@ describe('writes that always ask', () => {
 
 describe('secret files always ask to read', () => {
   it('asks to read ~/.ssh, and reads HOME when called', () => {
-    const proj = dir('proj');
+    const proj = tempDir('proj');
     mkdirSync(join(home, '.ssh'));
     writeFileSync(join(home, '.ssh', 'id_rsa'), 'PRIVATE KEY');
     expect(ask(readFileTool, { path: '~/.ssh/id_rsa' }, proj)).toMatch(/SSH keys/);
@@ -119,13 +114,13 @@ describe('secret files always ask to read', () => {
     expect(ask(grepTool, { pattern: 'KEY', path: '~/.ssh' }, proj)).toMatch(/SSH keys/);
     expect(ask(readFileTool, { path: '~/notes.txt' }, proj)).toBeUndefined();
 
-    const other = dir('home2');
+    const other = tempDir('home2');
     vi.stubEnv('HOME', other);
     expect(secretPathReason(join(other, '.ssh', 'id_ed25519'), proj)).toMatch(/SSH keys/);
   });
 
   it('asks for every well-known secret location, even ones that do not exist yet', () => {
-    const proj = dir('proj');
+    const proj = tempDir('proj');
     for (const path of [
       '~/.aws/credentials',
       '~/.gnupg/private-keys-v1.d/x.key',
@@ -141,14 +136,14 @@ describe('secret files always ask to read', () => {
   });
 
   it("asks for quail's own credentials.json", () => {
-    const proj = dir('proj');
+    const proj = tempDir('proj');
     const path = join(home, '.config', 'quail', 'credentials.json');
     expect(ask(readFileTool, { path }, proj)).toMatch(/~\/\.config\/quail\/credentials\.json.*API keys/);
   });
 
   it('asks for .env files outside the project, not the project’s own', () => {
-    const proj = dir('proj');
-    const outside = dir('outside');
+    const proj = tempDir('proj');
+    const outside = tempDir('outside');
     writeFileSync(join(outside, '.env'), 'TOKEN=1');
     expect(ask(readFileTool, { path: join(outside, '.env') }, proj)).toMatch(/\.env/);
     expect(ask(readFileTool, { path: join(outside, '.env.production') }, proj)).toBeDefined();
@@ -157,7 +152,7 @@ describe('secret files always ask to read', () => {
   });
 
   it('follows symlinks to the secret, and asks to search a folder that holds one', () => {
-    const proj = dir('proj');
+    const proj = tempDir('proj');
     mkdirSync(join(home, '.ssh'));
     symlinkSync(join(home, '.ssh'), join(proj, 'keys'));
     expect(ask(readFileTool, { path: 'keys/id_rsa' }, proj)).toMatch(/SSH keys/);
@@ -166,7 +161,7 @@ describe('secret files always ask to read', () => {
   });
 
   it('asks before code_nav reads a secret file', () => {
-    const proj = dir('proj');
+    const proj = tempDir('proj');
     mkdirSync(join(home, '.ssh'));
     expect(ask(codeNavTool, { action: 'outline', path: '~/.ssh/id_rsa' }, proj)).toMatch(/SSH keys/);
     expect(ask(codeNavTool, { action: 'diagnostics', path: join(home, '.aws', 'credentials') }, proj)).toMatch(/AWS/);
@@ -175,7 +170,7 @@ describe('secret files always ask to read', () => {
   });
 
   it('asks when a list_dir pattern reaches out of the listed folder or into a secret one', () => {
-    const proj = dir('proj');
+    const proj = tempDir('proj');
     mkdirSync(join(home, '.ssh'));
     for (const pattern of ['../../.ssh/*', '**/../../*', '{..,src}/*', '/etc/*', `${home}/.ssh/*`])
       expect(ask(listDirTool, { pattern }, proj), pattern).toMatch(/outside|SSH/);
@@ -186,7 +181,7 @@ describe('secret files always ask to read', () => {
   });
 
   it('asks when a list_dir glob listed from a folder that holds a secret one could match it', () => {
-    const proj = dir('proj');
+    const proj = tempDir('proj');
     mkdirSync(join(home, '.ssh'));
     for (const pattern of ['.s*h/*', '.ss[h]/*', '{.ssh,x}/*', '.?ssh/*', '.*/*', '**/*'])
       expect(ask(listDirTool, { path: '~', pattern }, proj), pattern).toMatch(/SSH keys/);
@@ -194,7 +189,7 @@ describe('secret files always ask to read', () => {
   });
 
   it("doesn't list files a glob reaches through a symlink that leads out of the folder", async () => {
-    const proj = dir('proj');
+    const proj = tempDir('proj');
     mkdirSync(join(home, '.ssh'));
     writeFileSync(join(home, '.ssh', 'id_rsa'), 'PRIVATE KEY');
     symlinkSync(join(home, '.ssh'), join(proj, 'docs'));
@@ -222,13 +217,13 @@ describe('grep', () => {
   // Before: rg read "--watch" as one of its flags and failed, and "--pre=…" (a flag that runs a program on every
   // file) made it take the search path as the regex and wait on stdin until interrupted.
   it('searches for a pattern that starts with a dash instead of reading it as an rg flag', async () => {
-    const proj = dir('proj');
+    const proj = tempDir('proj');
     writeFileSync(join(proj, 'cli.ts'), "if (flag === '--watch') watch();\n");
     const found = await run(grepTool, { pattern: '--watch' }, proj);
     expect(found.isError).toBeFalsy();
     expect(found.output).toMatch(/cli\.ts:1:/);
 
-    const scripts = dir('scripts');
+    const scripts = tempDir('scripts');
     const sentinel = join(scripts, 'ran');
     const script = join(scripts, 'pre.sh');
     writeFileSync(script, `#!/bin/sh\ntouch '${sentinel}'\ncat "$1"\n`);
@@ -241,7 +236,7 @@ describe('grep', () => {
 
 describe('/undo', () => {
   it('refuses to undo over changes made after the edit, and leaves the file alone', async () => {
-    const proj = dir('proj');
+    const proj = tempDir('proj');
     const file = join(proj, 'a.txt');
     writeFileSync(file, 'one\n');
     await run(editFileTool, { path: 'a.txt', old_string: 'one', new_string: 'two' }, proj);
@@ -254,7 +249,7 @@ describe('/undo', () => {
   });
 
   it('refuses to delete a file quail created when it has been edited since', async () => {
-    const proj = dir('proj');
+    const proj = tempDir('proj');
     const file = join(proj, 'new.txt');
     await run(writeFileTool, { path: 'new.txt', content: 'hi\n' }, proj);
     writeFileSync(file, 'hi, and my notes\n');
@@ -264,7 +259,7 @@ describe('/undo', () => {
   });
 
   it('reverts the last edit, and deletes a created file, when nothing changed since', async () => {
-    const proj = dir('proj');
+    const proj = tempDir('proj');
     const file = join(proj, 'a.txt');
     writeFileSync(file, 'one\n');
     await run(editFileTool, { path: 'a.txt', old_string: 'one', new_string: 'two' }, proj);
@@ -281,7 +276,7 @@ describe('text encodings', () => {
   const BOM = Buffer.from([0xef, 0xbb, 0xbf]);
 
   it('refuses to edit or overwrite a Latin-1 file instead of mangling it', async () => {
-    const proj = dir('proj');
+    const proj = tempDir('proj');
     const file = join(proj, 'menu.txt');
     const bytes = Buffer.from('café = 1\n', 'latin1');
     writeFileSync(file, bytes);
@@ -294,7 +289,7 @@ describe('text encodings', () => {
   });
 
   it('refuses to edit a file with NUL bytes', async () => {
-    const proj = dir('proj');
+    const proj = tempDir('proj');
     const bytes = Buffer.from('abc\u0000def\n', 'utf8');
     writeFileSync(join(proj, 'blob.bin'), bytes);
     const r = await run(editFileTool, { path: 'blob.bin', old_string: 'abc', new_string: 'xyz' }, proj);
@@ -304,7 +299,7 @@ describe('text encodings', () => {
   });
 
   it('keeps a UTF-8 byte order mark through edits, rewrites and undo', async () => {
-    const proj = dir('proj');
+    const proj = tempDir('proj');
     const file = join(proj, 'a.cs');
     const original = Buffer.concat([BOM, Buffer.from('int a = 1;\n')]);
     writeFileSync(file, original);
@@ -321,7 +316,7 @@ describe('text encodings', () => {
   });
 
   it("doesn't double the BOM when write_file content for a BOM file starts with one", async () => {
-    const proj = dir('proj');
+    const proj = tempDir('proj');
     const file = join(proj, 'a.cs');
     writeFileSync(file, Buffer.concat([BOM, Buffer.from('int a = 1;\n')]));
     await run(writeFileTool, { path: 'a.cs', content: '\uFEFFint b = 2;\n' }, proj);
@@ -331,7 +326,7 @@ describe('text encodings', () => {
   });
 
   it('keeps both byte order marks of a file that starts with two', async () => {
-    const proj = dir('proj');
+    const proj = tempDir('proj');
     const file = join(proj, 'twice.txt');
     writeFileSync(file, Buffer.concat([BOM, BOM, Buffer.from('a = 1\n')]));
     await run(editFileTool, { path: 'twice.txt', old_string: 'a = 1', new_string: 'a = 2' }, proj);
@@ -356,7 +351,7 @@ describe('the approval decision', () => {
     approvalFor(tool, args as Record<string, unknown>, risk, {
       rules: { allow: [], deny: [], ask: [], ...o.rules },
       cwd,
-      ctx: ctx(cwd) as never,
+      ctx: toolCtx(cwd) as never,
       auto: o.auto ?? false,
       allowed: new Set(o.allowed),
       autoApproveNetwork: o.autoApproveNetwork ?? false,
@@ -364,7 +359,7 @@ describe('the approval decision', () => {
   const decision = (args: object, cwd: string, o: Options = {}) => decisionFor(writeFileTool, 'write', args, cwd, o);
 
   it('asks for a protected write even under an allow rule and in auto mode', () => {
-    const proj = dir('proj');
+    const proj = tempDir('proj');
     const hook = { path: '.git/hooks/pre-commit', content: '#!/bin/sh' };
     const allowAll = { allow: ['write_file(**)', 'write_file'] };
     expect(decision(hook, proj, { rules: allowAll, auto: true })).toMatchObject({ ask: true, reason: /git hook/ });
@@ -374,7 +369,7 @@ describe('the approval decision', () => {
   });
 
   it('lets a deny rule win over the protected-path question', () => {
-    const proj = dir('proj');
+    const proj = tempDir('proj');
     const r = decision({ path: '.git/hooks/pre-commit', content: '' }, proj, {
       rules: { deny: ['write_file(.git/**)'] },
     });
@@ -383,13 +378,13 @@ describe('the approval decision', () => {
   });
 
   it('asks under an ask rule, even in auto mode', () => {
-    const proj = dir('proj');
+    const proj = tempDir('proj');
     const r = decision({ path: 'src/a.ts', content: '' }, proj, { rules: { ask: ['write_file(src/**)'] }, auto: true });
     expect(r).toMatchObject({ ask: true, reason: /"ask" rule/ });
   });
 
   it('asks to read a secret file even under an allow rule and in auto mode', () => {
-    const proj = dir('proj');
+    const proj = tempDir('proj');
     mkdirSync(join(home, '.ssh'));
     const read = (path: string) =>
       decisionFor(readFileTool, 'safe', { path }, proj, { rules: { allow: ['read_file'] }, auto: true });
@@ -398,7 +393,7 @@ describe('the approval decision', () => {
   });
 
   it('asks for network tools unless autoApproveNetwork is on or the tool was allowed, whatever auto mode says', () => {
-    const proj = dir('proj');
+    const proj = tempDir('proj');
     const fetchTool = { name: 'fetch_url' } as Parameters<typeof approvalFor>[0];
     const net = (o: Options) => decisionFor(fetchTool, 'network', { url: 'https://example.com' }, proj, o);
     expect(net({})).toEqual({ ask: true });
@@ -414,7 +409,7 @@ describe('atomic writes', () => {
   const asRoot = process.getuid?.() === 0;
 
   it('writes through an in-project symlink to its target and keeps the link', async () => {
-    const proj = dir('proj');
+    const proj = tempDir('proj');
     writeFileSync(join(proj, 'real.md'), 'one\n');
     symlinkSync('real.md', join(proj, 'alias.md'));
     const r = await run(editFileTool, { path: 'alias.md', old_string: 'one', new_string: 'two' }, proj);
@@ -424,7 +419,7 @@ describe('atomic writes', () => {
   });
 
   it.skipIf(asRoot)("doesn't replace a read-only file, and says so in the tool result", async () => {
-    const proj = dir('proj');
+    const proj = tempDir('proj');
     const file = join(proj, 'locked.txt');
     writeFileSync(file, 'one\n');
     chmodSync(file, 0o444);
@@ -439,7 +434,7 @@ describe('atomic writes', () => {
   });
 
   it.skipIf(asRoot)('edits a writable file in a folder it cannot create files in, keeping its mode', async () => {
-    const proj = dir('proj');
+    const proj = tempDir('proj');
     const sub = join(proj, 'sealed');
     mkdirSync(sub);
     const script = join(sub, 'run.sh');
@@ -461,7 +456,7 @@ describe('atomic writes', () => {
   });
 
   it('keeps the file mode and leaves no temp files behind', async () => {
-    const proj = dir('proj');
+    const proj = tempDir('proj');
     const script = join(proj, 'run.sh');
     writeFileSync(script, '#!/bin/sh\necho one\n');
     chmodSync(script, 0o755);

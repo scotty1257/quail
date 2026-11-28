@@ -1,5 +1,4 @@
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
@@ -12,14 +11,11 @@ import {
   relatedDocs,
 } from '../src/apidocs';
 import { condenseOutput } from '../src/checks';
-import { DEFAULTS } from '../src/config';
 import { extractEditBlocks } from '../src/llm/toolparse';
 import { buildRepoIndex, tagFile } from '../src/repomap';
 import { locate } from '../src/tools/code';
 import { closestRegion, editFileTool, lazyPlaceholder, writeFileTool } from '../src/tools/edit';
-
-const ctx = (cwd: string) => ({ cwd, config: structuredClone(DEFAULTS), signal: new AbortController().signal });
-const dir = () => mkdtempSync(join(tmpdir(), 'quail-code-'));
+import { tempDir, toolCtx } from './helpers';
 
 describe('repo map (tree-sitter)', () => {
   it('extracts signatures and members across languages', async () => {
@@ -51,7 +47,7 @@ describe('repo map (tree-sitter)', () => {
   });
 
   it('ranks files that the rest of the repo depends on first', async () => {
-    const d = dir();
+    const d = tempDir('code');
     writeFileSync(join(d, 'core.ts'), 'export function parseThing(s: string) { return s; }\n');
     writeFileSync(join(d, 'leaf.ts'), 'export function leafOnly() {}\n');
     for (const n of ['a', 'b', 'c'])
@@ -138,7 +134,7 @@ describe('API docs', () => {
 
 describe('edits for small models', () => {
   it('applies several edits atomically', async () => {
-    const d = dir();
+    const d = tempDir('code');
     writeFileSync(join(d, 'a.ts'), 'const a = 1;\nconst b = 2;\nconst c = 3;\n');
     const ok = await editFileTool.run(
       {
@@ -148,7 +144,7 @@ describe('edits for small models', () => {
           { old_string: 'c = 3', new_string: 'c = 30' },
         ],
       } as never,
-      ctx(d) as never,
+      toolCtx(d) as never,
     );
     expect(readFileSync(join(d, 'a.ts'), 'utf8')).toBe('const a = 10;\nconst b = 2;\nconst c = 30;\n');
     expect((ok as { output: string }).output).toMatch(
@@ -163,7 +159,7 @@ describe('edits for small models', () => {
           { old_string: 'zzz', new_string: 'y' },
         ],
       } as never,
-      ctx(d) as never,
+      toolCtx(d) as never,
     )) as { output: string; isError: boolean };
     expect(bad.isError).toBe(true);
     expect(bad.output).toMatch(/Edit 2 of 2[\s\S]*No edits were applied/);
@@ -175,11 +171,11 @@ describe('edits for small models', () => {
     expect(closestRegion(text, '  const total = price * quantity;\n  return total;')).toBe(
       '    1  function a() {\n    2    const total = price * qty;\n    3    return total;\n    4  }',
     );
-    const d = dir();
+    const d = tempDir('code');
     writeFileSync(join(d, 'a.js'), text);
     const r = (await editFileTool.run(
       { path: 'a.js', old_string: 'const total = price * quantity;', new_string: 'x' } as never,
-      ctx(d) as never,
+      toolCtx(d) as never,
     )) as { output: string };
     expect(r.output).toMatch(/closest text in the file is:\n[\s\S]*2 {4}const total = price \* qty;/);
   });
@@ -190,15 +186,15 @@ describe('edits for small models', () => {
     expect(lazyPlaceholder('const xs = [...a, ...b];\n// TODO: handle errors')).toBeUndefined();
     expect(lazyPlaceholder('// ... existing code ...', '// ... existing code ...')).toBeUndefined();
 
-    const d = dir();
+    const d = tempDir('code');
     writeFileSync(join(d, 'big.ts'), Array.from({ length: 60 }, (_, i) => `line ${i}`).join('\n'));
-    const r = (await writeFileTool.run({ path: 'big.ts', content: 'tiny' } as never, ctx(d) as never)) as {
+    const r = (await writeFileTool.run({ path: 'big.ts', content: 'tiny' } as never, toolCtx(d) as never)) as {
       output: string;
       isError: boolean;
     };
     expect(r.isError).toBe(true);
     expect(r.output).toMatch(/use edit_file/);
-    const small = (await writeFileTool.run({ path: 'new.ts', content: 'x' } as never, ctx(d) as never)) as {
+    const small = (await writeFileTool.run({ path: 'new.ts', content: 'x' } as never, toolCtx(d) as never)) as {
       isError?: boolean;
     };
     expect(small.isError).toBeFalsy();
