@@ -91,6 +91,14 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - Cancelling now also stops an Ollama request that is still waiting for the model to load.
 
 ### Fixed
+- Starting quail while another quail session is writing no longer fails with "database is locked" or leaves sessions unusable; it waits up to 5 seconds.
+- `quail sessions rm` and `-r` match session ids literally, so `%` or `_` can no longer delete or resume every session.
+- Saving a memory works when `userName` contains characters like `(`, `+` or `.`.
+- Semantic memory comes back by itself about a minute after a failed embedding call; it stays off only when the embedding model isn't installed. Memories embedded with a different model are no longer compared with new ones, so they can't be wrongly replaced.
+- A damaged credentials.json is never overwritten when you save a key: `quail setup` and `/connect` say "credentials.json isn't valid JSON; fix or delete <path>". Config, credentials and other private files are written atomically, and a symlinked config.toml stays a symlink.
+- `/model save` creates config.toml readable only by you, and its folder if it's missing.
+- `OLLAMA_HOST` works the way Ollama writes it: `0.0.0.0`, `host:port` without `http://`, or a trailing `/`.
+- A config value outside its allowed range is ignored and its default used, as the warning says.
 - quail puts your terminal back (raw mode, keyboard protocol, mouse, alternate screen, cursor, title) and stops background jobs, MCP servers and language servers however it exits: quitting, ctrl+c, `kill`, a closed terminal or a crash.
 - `/exit` and `/quit` while a turn is running stop it and quit at once instead of waiting for the model.
 - The approval dialog no longer takes keys you were already typing when it appeared, and ctrl or option chords (such as ctrl+y) never answer it.
