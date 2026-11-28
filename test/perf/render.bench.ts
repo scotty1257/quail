@@ -1,12 +1,12 @@
 // Rendering benchmarks (UI-12), not part of `npm run check`. Run with:
 //   npx esbuild test/perf/render.bench.ts --bundle --platform=node --format=esm --packages=external \
 //     --outfile=dist/render-bench.mjs && NODE_ENV=production node dist/render-bench.mjs
-// SKIP_STREAM=1 leaves out the streaming runs, which take a while before UI-12.
+// SKIP_STREAM=1 leaves out the streaming runs.
 import { Box, renderToString } from 'ink';
 import { createElement } from 'react';
 import { createCompleter } from '../../src/ui/complete';
 import { AssistantBlock, UserMessage } from '../../src/ui/components';
-import { renderMarkdown, splitStable } from '../../src/ui/markdown';
+import { LiveHighlight, renderMarkdown, splitStable } from '../../src/ui/markdown';
 import { itemsToRender, selectRows } from '../../src/ui/viewport';
 import { codeLines, filePaths, transcript } from './corpus';
 
@@ -98,11 +98,12 @@ describe('streaming a 1,000-line code block', () => {
   for (let i = 0; i < text.length; i += 16) chunks.push(text.slice(i, i + 16));
   const stream = (expanded: boolean) => {
     let buf = '';
+    const live = new LiveHighlight();
     for (const c of chunks) {
       buf += c;
       const [stable, rest] = splitStable(buf);
       if (stable) buf = rest;
-      renderMarkdown(buf, COLUMNS - 2, { collapse: !expanded, tail: true });
+      renderMarkdown(buf, COLUMNS - 2, { collapse: !expanded, tail: true, live });
     }
   };
   bench('folded (default)', () => stream(false), 3);

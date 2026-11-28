@@ -22,6 +22,23 @@ export const highlightSpy: { highlight: Highlighter['highlight'] } = {
 const highlight: Highlighter['highlight'] = (code, opts) => highlightSpy.highlight(code, opts);
 const supportsLanguage: Highlighter['supportsLanguage'] = (lang) => hl().supportsLanguage(lang);
 
+// highlight.js itself, the copy cli-highlight loads (so the same languages are registered): only it says what
+// state a piece of code ends in. `top` is the mode open at the end; the language's root mode has no parent.
+interface Hljs {
+  highlight(code: string, o: { language: string; ignoreIllegals: boolean }): { top?: { parent?: unknown } };
+}
+let hljsModule: Hljs | undefined;
+const hljs = () => {
+  const req = createRequire(import.meta.url);
+  hljsModule ??= createRequire(req.resolve('cli-highlight'))('highlight.js') as Hljs;
+  return hljsModule;
+};
+/** Whether highlighting `code` ends outside every string, comment and other construct. */
+const endsAtRoot = (code: string, language: string) => {
+  const top = hljs().highlight(code, { language, ignoreIllegals: true }).top;
+  return !!top && top.parent === undefined;
+};
+
 const hex = (h: string) => chalk.hex(h);
 
 const ENTITIES: Record<string, string> = {
@@ -94,7 +111,96 @@ export interface RenderOptions {
   collapse?: boolean;
   /** Streaming: show the tail of a long open code block instead of its head. */
   tail?: boolean;
+  /** Streaming: reuse the rows of code already highlighted in an earlier render of the same reply. */
+  live?: LiveHighlight;
 }
+
+/** Lines of already-highlighted code re-highlighted in front of the new ones, for constructs that look back. */
+const LIVE_CONTEXT = 20;
+
+/** A point in a frozen block where highlighting ended outside every construct. */
+interface Boundary {
+  chars: number;
+  rows: number;
+  lines: number;
+}
+
+interface LiveBlock {
+  key: string;
+  /** The frozen source: whole lines, each ending in a newline. */
+  src: string;
+  rows: string[];
+  boundaries: Boundary[];
+}
+
+/**
+ * The highlighted rows of the code blocks in a reply that is still streaming. Every chunk re-renders the live
+ * text, and re-highlighting (and re-wrapping) a whole open code block on each one made a long block quadratic:
+ * ~12 s of CPU for 1,000 lines shown in full. Lines are frozen once they end outside every string and comment, so
+ * each chunk only highlights what came after. The new lines are highlighted behind the last LIVE_CONTEXT frozen
+ * lines, because a few grammars match across lines from an earlier one (a YAML `|` block); with that, every step
+ * of the test corpus matches highlighting the whole block (a construct reaching back further than that could show
+ * differently until the reply finishes). The finished reply is always rendered whole. Keep one
+ * per reply.
+ */
+export class LiveHighlight {
+  /** Characters handed to the highlighter so far: tests check it grows with the block, not with its square. */
+  work = 0;
+  private blocks: LiveBlock[] = [];
+
+  /** The rows of `src`, given `render` for the rows of a piece of it that starts at the beginning of a line. */
+  rows(src: string, language: string, inner: number, render: (code: string) => string[]): string[] {
+    const block = this.block(src, `${language}\0${inner}`);
+    const pending = src.slice(block.src.length);
+    const done = pending.slice(0, pending.lastIndexOf('\n') + 1);
+    if (done) {
+      const ctx = context(block);
+      this.work += ctx.src.length + done.length;
+      if (safeEndsAtRoot(ctx.src + done, language)) {
+        this.work += ctx.src.length + done.length;
+        // With its newline, as it is in the whole block; that leaves one empty row for the line after it to drop.
+        block.rows.push(...render(ctx.src + done).slice(ctx.rows, -1));
+        block.src += done;
+        const last = block.boundaries[block.boundaries.length - 1];
+        block.boundaries.push({ chars: block.src.length, rows: block.rows.length, lines: last.lines + count(done) });
+      }
+    }
+    const ctx = context(block);
+    const rest = src.slice(block.src.length);
+    this.work += ctx.src.length + rest.length;
+    return [...block.rows, ...render(ctx.src + rest).slice(ctx.rows)];
+  }
+
+  /** The block `src` continues (the longest frozen prefix for this language and width), or a new one. */
+  private block(src: string, key: string): LiveBlock {
+    let found: LiveBlock | undefined;
+    for (const b of this.blocks)
+      if (b.key === key && src.startsWith(b.src) && b.src.length >= (found?.src.length ?? 0)) found = b;
+    if (found) return found;
+    const block: LiveBlock = { key, src: '', rows: [], boundaries: [{ chars: 0, rows: 0, lines: 0 }] };
+    this.blocks.push(block);
+    if (this.blocks.length > 4) this.blocks.shift();
+    return block;
+  }
+}
+
+const count = (s: string) => s.split('\n').length - 1;
+
+/** The frozen lines to highlight again in front of new ones: from the last boundary LIVE_CONTEXT lines back. */
+function context(block: LiveBlock): { src: string; rows: number } {
+  const end = block.boundaries[block.boundaries.length - 1];
+  let start = block.boundaries[0];
+  for (const b of block.boundaries) if (end.lines - b.lines >= LIVE_CONTEXT) start = b;
+  return { src: block.src.slice(start.chars), rows: block.rows.length - start.rows };
+}
+
+const safeEndsAtRoot = (code: string, language: string) => {
+  try {
+    return endsAtRoot(code, language);
+  } catch {
+    return false;
+  }
+};
 
 function codeBlock(code: string, lang: string | undefined, width: number, o: RenderOptions = {}): string {
   const language = lang?.split(/\s/)[0]?.toLowerCase();
@@ -107,28 +213,31 @@ function codeBlock(code: string, lang: string | undefined, width: number, o: Ren
     hidden = total - CODE_PEEK;
     src = (o.tail ? all.slice(-CODE_PEEK) : all.slice(0, CODE_PEEK)).join('\n');
   }
-  let body: string;
-  try {
-    body =
-      language && supportsLanguage(language)
-        ? highlight(src, { language, ignoreIllegals: true })
-        : hex(theme.cream)(src);
-  } catch {
-    body = hex(theme.cream)(src);
-  }
+  const known = !!language && supportsLanguage(language);
+  const colour = (s: string) => {
+    try {
+      return known && language ? highlight(s, { language, ignoreIllegals: true }) : hex(theme.cream)(s);
+    } catch {
+      return hex(theme.cream)(s);
+    }
+  };
   // A filled panel instead of a ruled box: every row padded to the full width so the background reads as a block.
   const inner = Math.max(20, width - 2);
   const bg = chalk.bgHex(theme.panel2);
   const row = (l: string) => bg(' ' + l + ' '.repeat(Math.max(0, inner - stringWidth(l))) + ' ');
-  const rows = body.split('\n').flatMap((l) => wrapAnsi(l, inner, { hard: true, trim: false }).split('\n'));
+  const render = (s: string) =>
+    colour(s)
+      .split('\n')
+      .flatMap((l) => wrapAnsi(l, inner, { hard: true, trim: false }).split('\n'))
+      .map(row);
+  const rows = o.live && known && language && !hidden ? o.live.rows(src, language, inner, render) : render(src);
   const label = hex(theme.muted)(language ?? 'code');
   const more = hidden
     ? hex(theme.faint)(
         ` · ${o.tail ? `${hidden} lines above` : `${hidden} more lines`} · ${o.tail ? 'writing…' : 'ctrl+o to expand'}`,
       )
     : hex(theme.faint)(total > 1 ? ` · ${total} lines` : '');
-  const out = [row(label + more), ...rows.map(row)];
-  return out.join('\n');
+  return [row(label + more), ...rows].join('\n');
 }
 
 function table(t: Tokens.Table, width: number): string {

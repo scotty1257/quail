@@ -76,7 +76,7 @@ import { sessionTitle, truncateEnd } from './graphemes';
 import { appendHistory, loadHistory } from './history';
 import { TextInput } from './input';
 import { exitSteps, resumeSession } from './lifecycle';
-import { detab, renderMarkdown, splitStable } from './markdown';
+import { detab, LiveHighlight, renderMarkdown, splitStable } from './markdown';
 import { createPathCache } from './mentionpaths';
 import { wheel, withoutMouse } from './mouse';
 import { riskColor, SPINNER, theme, toolVerb, VERBS } from './theme';
@@ -1585,8 +1585,11 @@ export function App({
       .map((l) => truncateEnd(l, width - 4))
       .join('\n');
   }, [liveThinking, width]);
+  // The live reply re-renders on every chunk; this keeps the code already highlighted so only new lines are.
+  const liveHighlight = useRef(new LiveHighlight());
   const liveRendered = useMemo(
-    () => (liveText ? renderMarkdown(liveText, width, { collapse: !expanded, tail: true }) : ''),
+    () =>
+      liveText ? renderMarkdown(liveText, width, { collapse: !expanded, tail: true, live: liveHighlight.current }) : '',
     [liveText, width, expanded],
   );
   // The file list is cached per folder for a few seconds and `complete` memoises its ranking per query, so the
