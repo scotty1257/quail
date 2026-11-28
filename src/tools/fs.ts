@@ -214,24 +214,21 @@ export const grepTool = defineTool({
   async run({ pattern, path = '.', glob }, ctx) {
     const target = resolvePath(ctx.cwd, path);
     // --regexp and "--": a pattern like "--watch" is searched for, never read as one of rg's flags (--pre runs programs).
-    // --null puts a NUL after each file name, so a name with a colon still splits cleanly from its line.
-    const args = ['--line-number', '--no-heading', '--null', '--color=never', '--max-columns=300', '-m', '50'];
+    // --json gives each match's file name as its own field, so no name (a colon or newline in it) can pose as another.
+    // (--max-columns doesn't apply to --json, so rgMatches cuts each line to 300 characters.)
+    const args = ['--json', '-m', '50'];
     if (glob) args.push(`--glob=${glob}`);
     args.push('--regexp', pattern, '--', target);
     const blocked = blockedFiles(ctx);
     try {
       const { stdout } = await run('rg', args, { cwd: ctx.cwd, maxBuffer: 10_000_000, signal: ctx.signal });
       const lines: string[] = [];
-      for (const l of stdout.trim().split('\n')) {
-        // One file searched on its own: rg prints no file name.
-        const nul = l.indexOf('\0');
-        if (nul < 0) {
-          if (!blocked.test(target)) lines.push(l);
-          continue;
-        }
-        const file = l.slice(0, nul);
-        if (blocked.test(resolve(ctx.cwd, file))) continue;
-        lines.push(`${file.startsWith(ctx.cwd) ? file.slice(ctx.cwd.length + 1) : file}:${l.slice(nul + 1)}`);
+      for (const m of rgMatches(stdout)) {
+        if (blocked.test(resolve(ctx.cwd, m.file))) continue;
+        // One file searched on its own: show only line numbers, as rg does.
+        const shown = m.file.startsWith(`${ctx.cwd}/`) ? m.file.slice(ctx.cwd.length + 1) : m.file;
+        const prefix = m.file === target ? '' : `${shown.replace(/\n/g, '\\n')}:`;
+        lines.push(`${prefix}${m.line}:${m.text}`);
       }
       if (!lines.length) return { output: `No matches.${blocked.note()}`, summary: 'no matches' };
       return {
@@ -247,11 +244,40 @@ export const grepTool = defineTool({
   },
 });
 
+/** rg's text or bytes field (`{"text": …}` or `{"bytes": base64}` for names and lines that aren't UTF-8). */
+const rgText = (v: { text?: string; bytes?: string } | undefined) =>
+  v?.text ?? (v?.bytes ? Buffer.from(v.bytes, 'base64').toString() : '');
+
+/** The matches in `rg --json` output: file, line number and the line (without its newline, at most 300 columns). */
+export function rgMatches(stdout: string): { file: string; line: number; text: string }[] {
+  const out: { file: string; line: number; text: string }[] = [];
+  for (const raw of stdout.split('\n')) {
+    if (!raw.startsWith('{"type":"match"')) continue;
+    try {
+      const { data } = JSON.parse(raw) as {
+        data: {
+          path?: { text?: string; bytes?: string };
+          lines?: { text?: string; bytes?: string };
+          line_number?: number;
+        };
+      };
+      out.push({
+        file: rgText(data.path),
+        line: data.line_number ?? 0,
+        text: rgText(data.lines)
+          .replace(/\r?\n$/, '')
+          .slice(0, 300),
+      });
+    } catch {}
+  }
+  return out;
+}
+
 /**
  * Files a search must leave out because deny or ask rules cover them (ctx.readBlocked), remembered per file, and the
  * note that says how many were left out and how to see one.
  */
-function blockedFiles(ctx: { readBlocked?: (tool: string, abs: string) => boolean }, tool = 'grep') {
+export function blockedFiles(ctx: { readBlocked?: (tool: string, abs: string) => boolean }, tool = 'grep') {
   const seen = new Map<string, boolean>();
   return {
     test(abs: string): boolean {
@@ -266,7 +292,7 @@ function blockedFiles(ctx: { readBlocked?: (tool: string, abs: string) => boolea
     note(): string {
       const n = [...seen.values()].filter(Boolean).length;
       if (!n) return '';
-      return `\n(${n} file${n === 1 ? '' : 's'} left out: the user's deny or ask permission rules cover ${n === 1 ? 'it' : 'them'}.)`;
+      return `\n(${n} file${n === 1 ? '' : 's'} left out: the user's deny or ask permission rules cover ${n === 1 ? 'it' : 'them'}. Use read_file on a file to be asked about it.)`;
     },
   };
 }

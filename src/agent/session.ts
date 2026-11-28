@@ -631,14 +631,15 @@ export class Session {
     });
   }
 
-  private ctx(signal: AbortSignal): ToolContext {
+  /** The context tools run with. `approved` is a path the user just approved this call to read (see readBlocked). */
+  private ctx(signal: AbortSignal, approved?: string): ToolContext {
     return {
       cwd: this.cwd,
       config: this.config,
       signal,
       plan: this.plan,
       setPlan: (p) => (this.plan = p),
-      readBlocked: (tool, abs) => readBlocked(this.settings.rules, tool, abs, this.cwd),
+      readBlocked: (tool, abs) => readBlocked(this.settings.rules, tool, abs, this.cwd, approved),
       // Reminders may be appended to a stored tool result, hence startsWith.
       inContext: (tool, output) => {
         const text = normalizeText(output);
@@ -1356,8 +1357,13 @@ export class Session {
           const queue: string[] = [];
           let wake: (() => void) | undefined;
           let settled: { r?: ToolResult | string; e?: unknown } | undefined;
+          // The user approved this call after it asked: ask rules no longer hide what is inside its own path.
+          const approvedPath =
+            need.ask && (typeof args.path === 'string' || name === 'grep' || name === 'list_dir')
+              ? resolvePath(this.cwd, typeof args.path === 'string' ? args.path : '.')
+              : undefined;
           const ctx: ToolContext = {
-            ...this.ctx(opts.signal),
+            ...this.ctx(opts.signal, approvedPath),
             sandbox,
             progress: (t) => {
               queue.push(t);

@@ -8,7 +8,7 @@ import { type Checks, type Config, DATA_DIR, type Hook, type HookEvent } from '.
 import { allProjectServerBinaries, realPath } from './lspfind';
 import { writePrivateFile } from './privatefs';
 import { realTarget, resolvePath } from './tools/fs';
-import { realRoot } from './tools/sensitive';
+import { realRoot, within } from './tools/sensitive';
 import { canSandbox, sandboxProfile, stopProcessGroup } from './tools/shell';
 import { parseShellLine } from './tools/shellwords';
 
@@ -412,11 +412,17 @@ interface PathTarget {
   folder: boolean;
 }
 
+/**
+ * A folder tool without a path reads `.`; so does code_nav without one, since it then looks the symbol up across the
+ * whole project.
+ */
 function pathTarget(tool: string, args: Record<string, unknown>, cwd: string): PathTarget | undefined {
-  const p = typeof args.path === 'string' ? args.path : FOLDER_TOOLS.has(tool) ? '.' : undefined;
+  const given = typeof args.path === 'string';
+  const folder = FOLDER_TOOLS.has(tool) || (tool === 'code_nav' && !given);
+  const p = given ? (args.path as string) : folder ? '.' : undefined;
   if (p === undefined) return undefined;
   const lexical = resolvePath(cwd, p);
-  return { lexical, real: realTarget(lexical), folder: FOLDER_TOOLS.has(tool) };
+  return { lexical, real: realTarget(lexical), folder };
 }
 
 /** What a rule's pattern is matched against for each tool. A path is where it really leads, relative to the project. */
@@ -446,7 +452,8 @@ function globToRegex(glob: string, paths: boolean, flags = ''): RegExp {
     } else if (ch === '?') re += paths ? '[^/]' : '.';
     else re += ch.replace(/[.+^${}()|[\]\\]/g, '\\$&');
   }
-  return new RegExp(`^${re}$`, flags);
+  // `s`: `**` also spans a newline in a file name, so `secrets/**` covers `secrets/a\nb`.
+  return new RegExp(`^${re}$`, `s${flags}`);
 }
 
 export function parseRule(rule: string): { tool: string; pattern?: string } | undefined {
@@ -552,10 +559,14 @@ export function decide(rules: Rules, tool: string, args: Record<string, unknown>
  * Whether deny or ask rules keep a file out of a search: grep and list_dir leave such files out of what they show
  * (read_file on one then asks or is refused), so searching a folder above them can't read past the rules.
  */
-export function readBlocked(rules: Rules, tool: string, abs: string, cwd: string): boolean {
+export function readBlocked(rules: Rules, tool: string, abs: string, cwd: string, approved?: string): boolean {
   const t: PathTarget = { lexical: abs, real: realTarget(abs), folder: false };
   const covers = (r: string) => matchPath(r, tool, t, cwd, true);
-  return rules.deny.some(covers) || rules.ask.some(covers);
+  if (rules.deny.some(covers)) return true;
+  // The user approved this call's own path after an ask: ask rules no longer hide what is inside it.
+  const realApproved = approved === undefined ? undefined : realTarget(approved);
+  if (realApproved && t.real && within(realApproved, t.real)) return false;
+  return rules.ask.some(covers);
 }
 
 /**

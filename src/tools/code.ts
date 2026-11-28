@@ -4,7 +4,7 @@ import { apiIndex, formatEntry } from '../apidocs';
 import { formatDiagnostics, type Location, type LspClient, lspFor, type Position, uriToRel } from '../lsp';
 import { projectFiles } from '../project';
 import { prepareRepoIndex, tagFile } from '../repomap';
-import { rel, resolvePath, secretPathReason } from './fs';
+import { blockedFiles, rel, resolvePath, secretPathReason } from './fs';
 import { defineTool, type ToolContext, truncate } from './registry';
 
 async function readLines(abs: string): Promise<string[] | undefined> {
@@ -50,6 +50,13 @@ async function snippet(cwd: string, loc: Location, context = 0): Promise<string>
     .join('\n')}`;
 }
 
+type Blocked = ReturnType<typeof blockedFiles>;
+
+/** The language server's locations minus those in files deny or ask rules cover (counted in `blocked`'s note). */
+export function visibleLocations(locs: Location[], cwd: string, blocked: Blocked): Location[] {
+  return locs.filter((l) => !blocked.test(resolvePath(cwd, uriToRel(l.uri, cwd))));
+}
+
 function toLocations(r: unknown): Location[] {
   if (!r) return [];
   const arr = Array.isArray(r) ? r : [r];
@@ -85,10 +92,10 @@ async function withWarmup<T>(client: LspClient, fn: () => Promise<T>, empty: (t:
   return r;
 }
 
-async function fallbackDefinition(ctx: ToolContext, symbol: string): Promise<string | undefined> {
+async function fallbackDefinition(ctx: ToolContext, symbol: string, blocked: Blocked): Promise<string | undefined> {
   const idx = await prepareRepoIndex(ctx.cwd, () => projectFiles(ctx.cwd));
   const name = symbol.replace(/\(.*$/, '').split(/[.:#]/).filter(Boolean).pop() ?? symbol;
-  const hits = idx?.defs.get(name);
+  const hits = idx?.defs.get(name)?.filter((h) => !blocked.test(resolvePath(ctx.cwd, h.file)));
   if (!hits?.length) return undefined;
   return hits
     .slice(0, 10)
@@ -96,13 +103,15 @@ async function fallbackDefinition(ctx: ToolContext, symbol: string): Promise<str
     .join('\n');
 }
 
-async function grepReferences(ctx: ToolContext, symbol: string): Promise<string> {
+async function grepReferences(ctx: ToolContext, symbol: string, blocked: Blocked): Promise<string> {
   const name = symbol.replace(/\(.*$/, '').split(/[.:#]/).filter(Boolean).pop() ?? symbol;
   const re = new RegExp(`(?<![\\w$])${name.replace(/[$]/g, '\\$')}(?![\\w$])`);
   const out: string[] = [];
   for (const f of projectFiles(ctx.cwd)) {
     const lines = await readLines(resolvePath(ctx.cwd, f));
     if (!lines || lines.length > 20000) continue;
+    // Checked only for files that match, so the note counts files that had something to show.
+    if (lines.some((l) => re.test(l)) && blocked.test(resolvePath(ctx.cwd, f))) continue;
     lines.forEach((l, i) => {
       if (out.length < 60 && re.test(l)) out.push(`${f}:${i + 1}: ${l.trim().slice(0, 200)}`);
     });
@@ -170,13 +179,14 @@ export const codeNavTool = defineTool({
     // Find a file and position for the symbol.
     let path = a.path;
     let line = a.line;
+    const blocked = blockedFiles(ctx, 'code_nav');
     if (!path) {
       const idx = await prepareRepoIndex(ctx.cwd, () => projectFiles(ctx.cwd));
       const name = a.symbol.replace(/\(.*$/, '').split(/[.:#]/).filter(Boolean).pop()!;
-      const hit = idx?.defs.get(name)?.[0];
+      const hit = idx?.defs.get(name)?.find((h) => !blocked.test(resolvePath(ctx.cwd, h.file)));
       if (!hit)
         return {
-          output: `Couldn't find where ${a.symbol} is defined. Pass the path of a file that uses it.`,
+          output: `Couldn't find where ${a.symbol} is defined. Pass the path of a file that uses it.${blocked.note()}`,
           isError: true,
         };
       path = hit.file;
@@ -196,12 +206,12 @@ export const codeNavTool = defineTool({
       // No language server: answer from the repo map / text search, and say so.
       const note = `[no language server: ${(e as Error).message}; showing approximate results]`;
       if (a.action === 'references') {
-        const r = await grepReferences(ctx, a.symbol);
-        return { output: `${note}\n${r || 'No matches.'}`, summary: 'text matches' };
+        const r = await grepReferences(ctx, a.symbol, blocked);
+        return { output: `${note}\n${r || 'No matches.'}${blocked.note()}`, summary: 'text matches' };
       }
-      const d = await fallbackDefinition(ctx, a.symbol);
+      const d = await fallbackDefinition(ctx, a.symbol, blocked);
       return {
-        output: `${note}\n${d ?? 'Not found in the repo map.'}`,
+        output: `${note}\n${d ?? 'Not found in the repo map.'}${blocked.note()}`,
         summary: d ? 'repo map' : 'not found',
         isError: !d,
       };
@@ -233,20 +243,21 @@ export const codeNavTool = defineTool({
         implementations: 'textDocument/implementation',
       }[a.action];
       const req = a.action === 'references' ? { ...params, context: { includeDeclaration: false } } : params;
-      const locs = toLocations(
+      const found = toLocations(
         await withWarmup(
           client,
           () => client.request(method, req),
           (x) => !toLocations(x).length,
         ),
       );
-      if (!locs.length) return { output: `No ${a.action} found for ${a.symbol}.`, summary: 'none' };
+      const locs = visibleLocations(found, ctx.cwd, blocked);
+      if (!locs.length) return { output: `No ${a.action} found for ${a.symbol}.${blocked.note()}`, summary: 'none' };
       const shown = await Promise.all(
         locs.slice(0, 60).map((l) => snippet(ctx.cwd, l, a.action === 'definition' ? 8 : 0)),
       );
       const more = locs.length > 60 ? `\n… ${locs.length - 60} more` : '';
       return {
-        output: shown.join(a.action === 'definition' ? '\n\n' : '\n') + more,
+        output: shown.join(a.action === 'definition' ? '\n\n' : '\n') + more + blocked.note(),
         summary: `${locs.length} location${locs.length === 1 ? '' : 's'}`,
       };
     } catch (e) {

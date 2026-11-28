@@ -4,7 +4,8 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULTS } from '../src/config';
 import { decide, type Rules, readBlocked } from '../src/settings';
-import { grepTool, listDirTool } from '../src/tools/fs';
+import { codeNavTool, visibleLocations } from '../src/tools/code';
+import { blockedFiles, grepTool, listDirTool } from '../src/tools/fs';
 
 const dir = (name: string) => realpathSync(mkdtempSync(join(tmpdir(), `quail-${name}-`)));
 const rules = (r: Partial<Rules>): Rules => ({ allow: [], deny: [], ask: [], ...r });
@@ -109,5 +110,94 @@ describe("read_file's deny and ask rules cover every tool that reads", () => {
       'deny',
     );
     expect(decide(rules({ deny: ['grep(secrets/**)'] }), 'read_file', { path: 'secrets/x' }, project)).toBeUndefined();
+  });
+});
+
+const ctxWith = (r: Rules, approved?: string) => ({
+  cwd: project,
+  config: structuredClone(DEFAULTS),
+  signal: new AbortController().signal,
+  readBlocked: (tool: string, abs: string) => readBlocked(r, tool, abs, project, approved),
+});
+
+describe('code_nav leaves covered files out', () => {
+  const nav = async (r: Rules, a: Record<string, unknown>) =>
+    ((await codeNavTool.run(a as never, ctxWith(r) as never)) as { output: string }).output;
+
+  beforeEach(() => {
+    writeFileSync(join(project, 'secrets', 'keys.ts'), "export const API_KEY = 'sk-live-123';\n");
+    writeFileSync(join(project, 'notes.txt'), 'API_KEY comes from the vault\n');
+  });
+
+  it('in text-search references (no language server)', async () => {
+    const out = await nav(rules({ deny: ['read_file(secrets/**)'] }), {
+      action: 'references',
+      symbol: 'API_KEY',
+      path: 'notes.txt',
+    });
+    expect(out).toContain('notes.txt');
+    expect(out).not.toContain('sk-live-123');
+    expect(out).toMatch(/files? left out/);
+  });
+
+  it('in repo-map definitions (no language server)', async () => {
+    const out = await nav(rules({ ask: ['read_file(secrets/**)'] }), {
+      action: 'definition',
+      symbol: 'API_KEY',
+      path: 'notes.txt',
+    });
+    expect(out).not.toContain('secrets/keys.ts');
+  });
+
+  it('in language-server locations', () => {
+    const blocked = blockedFiles(ctxWith(rules({ deny: ['read_file(secrets/**)'] })), 'code_nav');
+    const loc = (p: string) => ({
+      uri: `file://${join(project, p)}`,
+      range: { start: { line: 0, character: 0 }, end: { line: 0, character: 1 } },
+    });
+    expect(visibleLocations([loc('src/a.ts'), loc('s/keys.ts')], project, blocked).map((l) => l.uri)).toEqual([
+      loc('src/a.ts').uri,
+    ]);
+    expect(blocked.note()).toMatch(/1 file left out/);
+  });
+
+  it('without a path, is a call on the whole project for read_file rules', () => {
+    const lookup = { action: 'definition', symbol: 'API_KEY' };
+    expect(decide(rules({ deny: ['read_file'] }), 'code_nav', lookup, project)).toBe('deny');
+    expect(decide(rules({ deny: ['read_file(**)'] }), 'code_nav', lookup, project)).toBe('deny');
+    expect(decide(rules({ deny: ['read_file(secrets/**)'] }), 'code_nav', lookup, project)).toBeUndefined();
+  });
+});
+
+describe('grep output', () => {
+  const grep = async (r: Rules) =>
+    ((await grepTool.run({ pattern: 'TOKEN' } as never, ctxWith(r) as never)) as { output: string }).output;
+
+  it('keeps a covered file out even when its name holds a newline', async () => {
+    try {
+      mkdirSync(join(project, 'secrets', 'a\nsrc'));
+      writeFileSync(join(project, 'secrets', 'a\nsrc', 'b.ts'), 'TOKEN=newline\n');
+    } catch {
+      return; // the filesystem refuses such names
+    }
+    const out = await grep(rules({ deny: ['read_file(secrets/**)'] }));
+    expect(out).not.toContain('TOKEN=newline');
+    expect(out).toContain('src/a.ts:1:const TOKEN = 1;');
+  });
+
+  it('says how to be asked about a file it left out', async () => {
+    expect(await grep(rules({ ask: ['read_file(secrets/*)'] }))).toMatch(
+      /use read_file on a file to be asked about it/i,
+    );
+  });
+});
+
+describe('an approved ask', () => {
+  it('lets the approved folder show, but deny rules inside it still hide files', () => {
+    const r = rules({ ask: ['read_file(secrets/**)'], deny: ['read_file(secrets/deep/**)'] });
+    const approved = join(project, 's');
+    expect(readBlocked(r, 'grep', join(project, 'secrets', 'x'), project, approved)).toBe(false);
+    expect(readBlocked(r, 'grep', join(project, 'secrets', 'deep', 'y'), project, approved)).toBe(true);
+    expect(readBlocked(r, 'grep', join(project, 'secrets', 'x'), project)).toBe(true);
   });
 });
