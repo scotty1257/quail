@@ -729,10 +729,12 @@ export function App({
     const arg = rest.join(' ');
     const s = sessionRef.current;
 
-    const customCmd = custom.find((c) => c.name === cmd.toLowerCase());
+    // Read again so the command runs as it is on disk now (its trust is checked against that text).
+    const customCmd = loadCommands(s.cwd).find((c) => c.name === cmd.toLowerCase());
     if (customCmd && !BUILTIN.some(([b]) => b === cmd)) {
       const expanded = await expandCommand(customCmd, arg, s.cwd);
-      const run = { text: expanded, display: line, typed: line, model: customCmd.model, think: customCmd.think };
+      if (expanded.notice) notice(expanded.notice, 'warn');
+      const run = { text: expanded.text, display: line, typed: line, model: customCmd.model, think: customCmd.think };
       if (busy) {
         queue.current.push(run);
         setQueued(queue.current.map((q) => q.display ?? q.text));

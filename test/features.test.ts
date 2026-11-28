@@ -1,11 +1,12 @@
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { appleDate, parseWhen } from '../src/apple';
 import { extractImages, stripContext, toMarkdown } from '../src/attachments';
 import { codeMap, symbolsOf } from '../src/codemap';
 import { expandCommand, loadCommands } from '../src/commands';
+import { trustProject } from '../src/settings';
 import { sandboxProfile } from '../src/tools/shell';
 
 describe('codemap', () => {
@@ -57,6 +58,7 @@ describe('attachments', () => {
 
 describe('custom commands', () => {
   it('loads project commands with frontmatter and expands arguments and shell', async () => {
+    vi.stubEnv('QUAIL_DATA_DIR', mkdtempSync(join(tmpdir(), 'cmd-data-')));
     const dir = mkdtempSync(join(tmpdir(), 'cmd-'));
     mkdirSync(join(dir, '.quail', 'commands'), { recursive: true });
     writeFileSync(
@@ -65,7 +67,8 @@ describe('custom commands', () => {
     );
     const [c] = loadCommands(dir).filter((x) => x.source === 'project');
     expect(c).toMatchObject({ name: '/review', description: 'Review it', think: true });
-    const body = await expandCommand(c, 'the diff', dir);
+    trustProject(dir); // a project command's shell only runs in a trusted project
+    const body = (await expandCommand(c, 'the diff', dir)).text;
     expect(body).toContain('Review the diff');
     expect(body).toContain('from-shell');
   });

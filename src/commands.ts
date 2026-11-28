@@ -1,6 +1,9 @@
+import { execFile } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { basename, join } from 'node:path';
+import { basename, join, relative } from 'node:path';
+import { promisify } from 'node:util';
 import { COMMANDS_DIR } from './config';
+import { isProjectTrusted, trustFiles } from './settings';
 
 /**
  * Custom slash commands: Markdown prompt templates in ~/.config/quail/commands/*.md
@@ -14,8 +17,10 @@ import { COMMANDS_DIR } from './config';
  *   Review this diff for bugs: !`git diff --cached`
  *   Focus on: $ARGUMENTS
  *
- * $ARGUMENTS is replaced with whatever follows the command; !`cmd` is replaced with the
- * command's output (run in the project directory) when the command is used.
+ * $ARGUMENTS is replaced with whatever follows the command, $1…$9 with its words, and $$ or \$ with a
+ * literal $; !`cmd` is replaced with the command's output (run in the project directory) when the
+ * command is used. A project command's !`cmd` only runs once the user trusts the project (/trust),
+ * since a cloned repo can ship one; until then the command runs without it.
  */
 export interface CustomCommand {
   name: string;
@@ -24,15 +29,19 @@ export interface CustomCommand {
   model?: string;
   think?: boolean;
   source: 'user' | 'project';
+  /** The file it was read from and its exact text: a project command's shell runs only if that text is trusted. */
+  file?: string;
+  text?: string;
 }
 
 function parse(file: string, source: CustomCommand['source']): CustomCommand | undefined {
-  let text: string;
+  let raw: string;
   try {
-    text = readFileSync(file, 'utf8');
+    raw = readFileSync(file, 'utf8');
   } catch {
     return;
   }
+  let text = raw;
   const meta: Record<string, string> = {};
   const fm = text.match(/^---\n([\s\S]*?)\n---\n?/);
   if (fm) {
@@ -56,6 +65,8 @@ function parse(file: string, source: CustomCommand['source']): CustomCommand | u
     model: meta.model || undefined,
     think: meta.think ? meta.think === 'true' : undefined,
     source,
+    file,
+    text: raw,
   };
 }
 
@@ -75,29 +86,94 @@ export function loadCommands(cwd: string): CustomCommand[] {
   return [...out.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
 
-export async function expandCommand(c: CustomCommand, args: string, cwd: string): Promise<string> {
-  let body = c.body.includes('$ARGUMENTS')
-    ? c.body.replaceAll('$ARGUMENTS', args)
-    : args
-      ? `${c.body}\n\n${args}`
-      : c.body;
-  const { execFile } = await import('node:child_process');
-  const { promisify } = await import('node:util');
-  const run = promisify(execFile);
-  const matches = [...body.matchAll(/!`([^`]+)`/g)];
-  for (const m of matches) {
-    let out: string;
-    try {
-      const r = await run(process.env.SHELL || '/bin/bash', ['-c', m[1]], {
-        cwd,
-        timeout: 30000,
-        maxBuffer: 5_000_000,
-      });
-      out = (r.stdout + r.stderr).trim();
-    } catch (e) {
-      out = `(command failed: ${(e as Error).message.split('\n')[0]})`;
-    }
-    body = body.replace(m[0], `\n\`\`\`\n${out.slice(0, 20000)}\n\`\`\`\n`);
+/**
+ * A command template's placeholders, matched in one left-to-right pass over the template: `` !`cmd` `` (group 1 is
+ * the shell command), `$ARGUMENTS`, `$1`…`$9` (group 2 is the digit), and `$$` or `\$` for a literal `$`. A `$`
+ * inside a shell part belongs to that shell part.
+ */
+const PLACEHOLDER = /!`([^`]+)`|\$ARGUMENTS|\$([1-9])|\$\$|\\\$/g;
+
+/**
+ * A custom command's prompt. `notice`, when set, tells the user what was left out of it and why (an untrusted
+ * project's shell parts).
+ */
+export interface Expansion {
+  text: string;
+  notice?: string;
+}
+
+/**
+ * The prompt a custom command sends. Placeholders come from the template only: the arguments go in as typed, never
+ * scanned for `` !`…` `` or `$` patterns. A shell part sees them as the ARGUMENTS environment variable and as its
+ * positional parameters, so `` !`git log "$1"` `` works without the arguments becoming shell code. A project
+ * command's shell parts are left out until the project is trusted.
+ */
+export async function expandCommand(c: CustomCommand, args: string, cwd: string): Promise<Expansion> {
+  const shell = [...c.body.matchAll(PLACEHOLDER)].map((m) => m[1]).filter((s) => s !== undefined);
+  const allowShell = !shell.length || c.source !== 'project' || shellTrusted(c, cwd);
+  const words = args.split(/\s+/).filter(Boolean);
+  let text = '';
+  let at = 0;
+  let usesArgs = false; // when the template doesn't place its arguments, they go at the end
+  for (const m of c.body.matchAll(PLACEHOLDER)) {
+    usesArgs ||= m[2] !== undefined || m[0] === '$ARGUMENTS';
+    text += c.body.slice(at, m.index);
+    at = m.index + m[0].length;
+    text += await placeholderValue(m, args, words, cwd, allowShell);
   }
-  return body;
+  text += c.body.slice(at);
+  if (args && !usesArgs) text += `\n\n${args}`;
+  return allowShell ? { text } : { text, notice: leftOutNotice(c, shell, cwd) };
+}
+
+async function placeholderValue(
+  m: RegExpMatchArray,
+  args: string,
+  words: string[],
+  cwd: string,
+  allowShell: boolean,
+): Promise<string> {
+  if (m[1] !== undefined) {
+    if (!allowShell) return '';
+    return `\n\`\`\`\n${(await runShellPart(m[1], args, words, cwd)).slice(0, 20000)}\n\`\`\`\n`;
+  }
+  if (m[2] !== undefined) return words[Number(m[2]) - 1] ?? '';
+  if (m[0] === '$ARGUMENTS') return args;
+  return '$';
+}
+
+/** A project command's shell may run: the project is trusted, and with this command's file exactly as it was read. */
+function shellTrusted(c: CustomCommand, cwd: string): boolean {
+  const files = trustFiles(cwd);
+  const own = files.find((f) => join(cwd, f.path) === c.file);
+  return own !== undefined && own.text === c.text && isProjectTrusted(cwd, files);
+}
+
+function leftOutNotice(c: CustomCommand, shell: string[], cwd: string): string {
+  const where = c.file ? relative(cwd, c.file) : 'the project';
+  const shown = shell
+    .slice(0, 3)
+    .map((s) => `\`${s.length > 200 ? `${s.slice(0, 199)}…` : s}\``)
+    .join(', ');
+  return [
+    `${c.name} ran without its shell commands (${shown}${shell.length > 3 ? ', …' : ''}):`,
+    `this project isn't trusted with ${where} as it is now.`,
+    'Read the file, then run /trust (or `quail trust`) to let them run.',
+  ].join(' ');
+}
+
+const run = promisify(execFile);
+
+async function runShellPart(command: string, args: string, words: string[], cwd: string): Promise<string> {
+  try {
+    const r = await run(process.env.SHELL || '/bin/bash', ['-c', command, 'quail', ...words], {
+      cwd,
+      env: { ...process.env, ARGUMENTS: args },
+      timeout: 30000,
+      maxBuffer: 5_000_000,
+    });
+    return (r.stdout + r.stderr).trim();
+  } catch (e) {
+    return `(command failed: ${(e as Error).message.split('\n')[0]})`;
+  }
 }
