@@ -1,4 +1,4 @@
-import { Box, Static, Text, useApp, useInput, useWindowSize } from 'ink';
+import { Box, Static, Text, useApp, useWindowSize } from 'ink';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Session } from '../agent/session';
 import { type CustomCommand, loadCommands } from '../commands';
@@ -9,7 +9,6 @@ import { mcpClients } from '../mcp';
 import { saveMemory, suggestMemories } from '../memory';
 import { autoModeWarning } from '../startup';
 import { tildify } from '../util/format';
-import { stopSpeaking } from '../voice';
 import { Approval } from './approval';
 import { useTerminalChrome } from './chrome';
 import { pasteClipboardImage } from './clipboard';
@@ -29,8 +28,9 @@ import {
 import { drainNext, type Followup, FollowupQueue } from './followups';
 import { pulse } from './gradient';
 import { truncateEnd } from './graphemes';
-import { appendHistory, loadHistory } from './history';
+import { loadHistory } from './history';
 import { TextInput } from './input';
+import { nextMode, usePromptKeys } from './keys';
 import { exitSteps } from './lifecycle';
 import { renderMarkdown } from './markdown';
 import { createPathCache } from './mentionpaths';
@@ -41,7 +41,7 @@ import { StatusBar, useStatusLine } from './statusbar';
 import { theme } from './theme';
 import { type Item, lastToolOutput, useTranscript } from './transcript';
 import { TurnStatus, TurnView, useTurn } from './turn';
-import { scrollMove, transcriptKey } from './viewport';
+import { transcriptKey } from './viewport';
 
 export interface AppProps {
   session: Session;
@@ -83,7 +83,6 @@ export function App({
   const [suggesting, setSuggesting] = useState(false);
   // @mention paths per folder, re-listed at most every few seconds so new files show up.
   const mentionPaths = useMemo(() => createPathCache(), []);
-  const [exitArmed, setExitArmed] = useState(false);
 
   const {
     busy,
@@ -265,18 +264,11 @@ export function App({
   /** shift+tab: code mode cycles ask first → auto → plan; elsewhere it toggles auto. */
   function cycleMode() {
     const s = sessionRef.current;
-    if (s.mode !== 'code') return toggleAuto();
-    if (approval) return toggleAuto();
-    if (s.planMode) {
-      s.planMode = false;
-      return rerender();
-    }
-    if (s.auto) {
-      s.auto = false;
-      s.planMode = true;
-      return rerender();
-    }
-    toggleAuto();
+    const next = nextMode(s, !!approval);
+    if (next === 'toggle-auto') return toggleAuto();
+    s.auto = next.auto;
+    s.planMode = next.planMode;
+    rerender();
   }
 
   async function submitMessage(v: string, typed?: string) {
@@ -293,28 +285,6 @@ export function App({
     else void runTurn(text, { display, images });
   }
 
-  const submit = (value: string, typed?: string) => {
-    setExitArmed(false);
-    setScroll(0);
-    const v = value.trim();
-    if (!v) return;
-    if (history.current.at(-1) !== v) {
-      history.current.push(v);
-      if (!oneShot) appendHistory(v);
-    }
-    if (v.startsWith('!')) {
-      const cmd = v.slice(1).trim();
-      if (!busy) return void runBang(cmd);
-      // A shell command typed while busy waits its turn and still runs in the shell.
-      if (cmd) enqueue({ text: cmd, typed: typed?.trim() ?? v, shell: true });
-      return;
-    }
-    // A command's arguments arrive as typed, trailing whitespace and all.
-    if (v.startsWith('/') && !v.startsWith('//') && !/^\/[^\s]*\//.test(v.split(/\s/)[0]))
-      void runSlash(value.trimStart(), slashHost());
-    else void submitMessage(v, typed?.trim());
-  };
-
   function toggleExpanded() {
     setExpanded((x) => !x);
     setScroll(0);
@@ -328,45 +298,6 @@ export function App({
     if ('notice' in out) return notice(out.notice, 'info');
     push({ kind: 'md', first: true, rendered: out.rendered });
   }
-
-  // ── global keys ───────────────────────────────────────────────────────────
-  useInput(
-    (input, key) => {
-      if (review) {
-        if (key.ctrl && input === 'c') exit();
-        return;
-      }
-      if (connect && (key.escape || (key.ctrl && input === 'c'))) return setConnect(null);
-      if (key.shift && key.tab) return cycleMode();
-      if (key.ctrl && input === 'o') return toggleExpanded();
-      if (key.ctrl && input === 'z' && process.platform !== 'win32') return void suspend();
-      if (key.ctrl && input === 'l') return redraw();
-      if (fullscreen && !picker && !approval) {
-        const m = scrollMove(key, page());
-        if (m) return move(m);
-        if (key.return && scroll > 0) setScroll(0);
-      }
-      if (key.escape && !busy) stopSpeaking();
-      if (key.escape && busy && !approval && !picker) {
-        abortRef.current?.abort();
-        return;
-      }
-      if (key.ctrl && input === 'c') {
-        if (phase === 'remembering') return exit();
-        if (busy) {
-          approval?.resolve('no');
-          setApproval(null);
-          abortRef.current?.abort();
-          return;
-        }
-        if (picker) return setPicker(null);
-        if (exitArmed) return void requestExit();
-        setExitArmed(true);
-        setTimeout(() => setExitArmed(false), 2000);
-      }
-    },
-    { isActive: !oneShot || !!process.stdin.isTTY },
-  );
 
   // ── render ────────────────────────────────────────────────────────────────
   // The file list is cached per folder for a few seconds and `complete` memoises its ranking per query, so the
@@ -452,6 +383,34 @@ export function App({
     columns,
     keyOf: (it) => `${it.id}:${columns}:${expanded ? 1 : 0}:${it.kind === 'banner' ? session.model : ''}`,
     render: renderItem,
+  });
+
+  // ── submit and global keys ────────────────────────────────────────────────
+  const { submit, exitArmed } = usePromptKeys({
+    oneShot,
+    fullscreen,
+    busy,
+    phase,
+    approval,
+    setApproval,
+    abortRef,
+    review: !!review,
+    connect: !!connect,
+    closeConnect: () => setConnect(null),
+    picker: !!picker,
+    closePicker: () => setPicker(null),
+    history,
+    enqueue,
+    scroll: { at: scroll, toBottom: () => setScroll(0), move, page },
+    cycleMode,
+    toggleExpanded,
+    suspend,
+    redraw,
+    exit,
+    requestExit,
+    runBang,
+    runSlash: (line) => runSlash(line, slashHost()),
+    submitMessage,
   });
 
   const turnView = (
