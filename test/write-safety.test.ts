@@ -340,19 +340,28 @@ describe('text encodings', () => {
 });
 
 describe('the approval decision', () => {
-  const decision = (
+  type Options = {
+    rules?: Partial<Record<'allow' | 'deny' | 'ask', string[]>>;
+    auto?: boolean;
+    allowed?: string[];
+    autoApproveNetwork?: boolean;
+  };
+  const decisionFor = (
+    tool: Parameters<typeof approvalFor>[0],
+    risk: Parameters<typeof approvalFor>[2],
     args: object,
     cwd: string,
-    o: { rules?: Partial<Record<'allow' | 'deny' | 'ask', string[]>>; auto?: boolean } = {},
+    o: Options = {},
   ) =>
-    approvalFor(writeFileTool, args as Record<string, unknown>, 'write', {
+    approvalFor(tool, args as Record<string, unknown>, risk, {
       rules: { allow: [], deny: [], ask: [], ...o.rules },
       cwd,
       ctx: ctx(cwd) as never,
       auto: o.auto ?? false,
-      allowed: new Set(),
-      autoApproveNetwork: false,
+      allowed: new Set(o.allowed),
+      autoApproveNetwork: o.autoApproveNetwork ?? false,
     });
+  const decision = (args: object, cwd: string, o: Options = {}) => decisionFor(writeFileTool, 'write', args, cwd, o);
 
   it('asks for a protected write even under an allow rule and in auto mode', () => {
     const proj = dir('proj');
@@ -371,6 +380,32 @@ describe('the approval decision', () => {
     });
     expect(r.ask).toBe(false);
     expect(r.deny).toBeDefined();
+  });
+
+  it('asks under an ask rule, even in auto mode', () => {
+    const proj = dir('proj');
+    const r = decision({ path: 'src/a.ts', content: '' }, proj, { rules: { ask: ['write_file(src/**)'] }, auto: true });
+    expect(r).toMatchObject({ ask: true, reason: /"ask" rule/ });
+  });
+
+  it('asks to read a secret file even under an allow rule and in auto mode', () => {
+    const proj = dir('proj');
+    mkdirSync(join(home, '.ssh'));
+    const read = (path: string) =>
+      decisionFor(readFileTool, 'safe', { path }, proj, { rules: { allow: ['read_file'] }, auto: true });
+    expect(read('~/.ssh/id_rsa')).toMatchObject({ ask: true, reason: /SSH keys/ });
+    expect(read('README.md')).toEqual({ ask: false });
+  });
+
+  it('asks for network tools unless autoApproveNetwork is on or the tool was allowed, whatever auto mode says', () => {
+    const proj = dir('proj');
+    const fetchTool = { name: 'fetch_url' } as Parameters<typeof approvalFor>[0];
+    const net = (o: Options) => decisionFor(fetchTool, 'network', { url: 'https://example.com' }, proj, o);
+    expect(net({})).toEqual({ ask: true });
+    expect(net({ auto: true })).toEqual({ ask: true });
+    expect(net({ autoApproveNetwork: true })).toEqual({ ask: false });
+    expect(net({ allowed: ['fetch_url'] })).toEqual({ ask: false });
+    expect(net({ rules: { allow: ['fetch_url'] } })).toEqual({ ask: false });
   });
 });
 
