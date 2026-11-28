@@ -1,0 +1,87 @@
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const client = vi.hoisted(() => ({
+  embed: vi.fn(),
+  listModels: vi.fn(),
+  complete: vi.fn(),
+}));
+vi.mock('../src/llm/client', () => client);
+
+const { DEFAULTS } = await import('../src/config');
+const store = await import('../src/store/db');
+const memory = await import('../src/memory');
+
+const config = (userName = '') => ({ ...structuredClone(DEFAULTS), userName });
+
+beforeEach(() => {
+  store.closeDb();
+  store.getDb(join(mkdtempSync(join(tmpdir(), 'quail-mem-')), 'quail.db'));
+  memory.resetEmbedState();
+  client.embed.mockReset();
+  client.listModels.mockReset();
+  client.complete.mockReset();
+});
+afterEach(() => {
+  vi.useRealTimers();
+  store.closeDb();
+});
+
+describe('a user name with regex characters', () => {
+  it('saves a memory and still drops the name when comparing', async () => {
+    client.embed.mockResolvedValue(undefined);
+    client.listModels.mockResolvedValue([]);
+    const c = config('Dr. (Bob');
+    const first = await memory.saveMemory(c, 'The user likes tea.');
+    expect(await memory.saveMemory(c, 'Dr. (Bob likes tea')).toBe(first);
+    expect(await memory.saveMemory(config('A+'), 'Aaa drinks water')).toBeGreaterThan(first);
+    expect(
+      store
+        .allMemories()
+        .map((m) => m.text)
+        .sort(),
+    ).toEqual(['Aaa drinks water', 'The user likes tea.']);
+  });
+});
+
+describe('when the embedding model fails', () => {
+  it('tries again after a minute when the server was only unreachable', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    client.embed.mockResolvedValueOnce(undefined).mockResolvedValue([[1, 0, 0]]);
+    client.listModels.mockRejectedValue(new Error('connect ECONNREFUSED'));
+    const c = config();
+    await memory.recall(c, 'tea');
+    await memory.recall(c, 'tea');
+    expect(client.embed).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(61_000);
+    await memory.recall(c, 'tea');
+    expect(client.embed).toHaveBeenCalledTimes(2);
+  });
+
+  it('stops asking for the rest of the session when the model is not installed', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    client.embed.mockResolvedValue(undefined);
+    client.listModels.mockResolvedValue([{ name: 'qwen3.5:4b', size: 1, modified: new Date() }]);
+    const c = config();
+    await memory.recall(c, 'tea');
+    vi.advanceTimersByTime(10 * 60_000);
+    await memory.recall(c, 'tea');
+    expect(client.embed).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('embeddings of a different length', () => {
+  it('never compares them, so they cannot cause an update or show up in recall', async () => {
+    const old = store.addMemory('Lives in Porto.');
+    store.setMemoryEmbedding(old, [1, 0, 0]); // from an earlier embedding model
+    client.embed.mockResolvedValue([[1, 0, 0, 0]]);
+    client.complete.mockResolvedValue('{"match": 1, "relation": "update"}');
+    const c = config();
+    expect((await memory.recall(c, 'zzz')).map((m) => m.id)).toEqual([]);
+    await memory.saveMemory(c, 'Moved to Lisbon.');
+    expect(client.complete).not.toHaveBeenCalled();
+    expect(store.allMemories().map((m) => m.text)).toContain('Lives in Porto.');
+  });
+});
