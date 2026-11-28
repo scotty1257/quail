@@ -1,7 +1,7 @@
 import { listReminders, todaysEvents } from './apple';
+import { nowString } from './clock';
 import type { Config } from './config';
 import { listTodos } from './store/db';
-import { nowString } from './tools/personal';
 import { USER_AGENT } from './util/http';
 
 async function weather(location: string): Promise<string | undefined> {

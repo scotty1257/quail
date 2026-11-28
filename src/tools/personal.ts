@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { nowString, todayString } from '../clock';
 import { recall, saveMemory } from '../memory';
 import * as store from '../store/db';
 import { defineTool } from './registry';
@@ -6,16 +7,8 @@ import { defineTool } from './registry';
 const when = (ms: number) =>
   new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
 
-/** The date alone: stable for a whole day, so it can sit in a cacheable system prompt. */
-export function todayString(): string {
-  return new Date().toLocaleDateString(undefined, { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
-}
-
-export function nowString(): string {
-  const d = new Date();
-  const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
-  return `${d.toLocaleDateString(undefined, { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}, ${d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })} (${tz})`;
-}
+// todayString is re-exported for src/agent/session.ts, which still imports it from here.
+export { todayString };
 
 /**
  * The reason a delete must be confirmed: deleting the user's own memories, notes or todos can't be undone, so it asks

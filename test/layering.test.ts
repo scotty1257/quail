@@ -25,6 +25,11 @@ describe('module layering', () => {
     expect(tools).toEqual([]);
   });
 
+  it('reads the date from src/clock.ts, not from the personal tools', () => {
+    expect(importsOf('today.ts')).not.toContain('./tools/personal');
+    expect(importsOf('today.ts')).toContain('./clock');
+  });
+
   it('keeps src/pathutil.ts below the tools', () => {
     expect(importsOf('pathutil.ts').filter((m) => !m.startsWith('node:'))).toEqual([]);
   });
