@@ -16,7 +16,69 @@ type DB = InstanceType<typeof DatabaseSync>;
 
 let db: DB | undefined;
 
-export function getDb(path = dbPath()): DB {
+/**
+ * How long to wait for another quail process's write to finish before giving up with "database is locked".
+ * node:sqlite waits not at all by default, so two sessions started together could crash each other.
+ */
+export const BUSY_TIMEOUT_MS = 5000;
+
+const SCHEMA = `
+  CREATE TABLE IF NOT EXISTS sessions (
+    id TEXT PRIMARY KEY, mode TEXT NOT NULL, model TEXT NOT NULL, title TEXT,
+    cwd TEXT NOT NULL, created INTEGER NOT NULL, updated INTEGER NOT NULL,
+    messages TEXT NOT NULL DEFAULT '[]'
+  );
+  CREATE INDEX IF NOT EXISTS sessions_updated ON sessions(mode, updated DESC);
+  CREATE TABLE IF NOT EXISTS memories (id INTEGER PRIMARY KEY, text TEXT NOT NULL, created INTEGER NOT NULL);
+  CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts USING fts5(text, content='memories', content_rowid='id');
+  CREATE TRIGGER IF NOT EXISTS memories_ai AFTER INSERT ON memories BEGIN
+    INSERT INTO memories_fts(rowid, text) VALUES (new.id, new.text); END;
+  CREATE TRIGGER IF NOT EXISTS memories_ad AFTER DELETE ON memories BEGIN
+    INSERT INTO memories_fts(memories_fts, rowid, text) VALUES ('delete', old.id, old.text); END;
+  CREATE TABLE IF NOT EXISTS notes (id INTEGER PRIMARY KEY, text TEXT NOT NULL, created INTEGER NOT NULL);
+  CREATE VIRTUAL TABLE IF NOT EXISTS notes_fts USING fts5(text, content='notes', content_rowid='id');
+  CREATE TRIGGER IF NOT EXISTS notes_ai AFTER INSERT ON notes BEGIN
+    INSERT INTO notes_fts(rowid, text) VALUES (new.id, new.text); END;
+  CREATE TRIGGER IF NOT EXISTS notes_ad AFTER DELETE ON notes BEGIN
+    INSERT INTO notes_fts(notes_fts, rowid, text) VALUES ('delete', old.id, old.text); END;
+  CREATE TABLE IF NOT EXISTS todos (
+    id INTEGER PRIMARY KEY, text TEXT NOT NULL, due TEXT, done INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL
+  );
+`;
+
+/**
+ * Add a column unless it exists. Another quail process can add it between the check and the ALTER, so SQLite's
+ * "duplicate column name" counts as success.
+ */
+export function addColumn(handle: DB, table: string, column: string, type: string): void {
+  const cols = (handle.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map((c) => c.name);
+  if (cols.includes(column)) return;
+  try {
+    handle.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
+  } catch (e) {
+    if (!/duplicate column name/i.test((e as Error).message)) throw e;
+  }
+}
+
+/** Create the tables and run the migrations in one write transaction, so a second process sees all or nothing. */
+function initSchema(handle: DB): void {
+  handle.exec('PRAGMA journal_mode = WAL');
+  handle.exec('BEGIN IMMEDIATE');
+  try {
+    handle.exec(SCHEMA);
+    addColumn(handle, 'memories', 'embedding', 'BLOB');
+    handle.exec('COMMIT');
+  } catch (e) {
+    if (handle.isTransaction) handle.exec('ROLLBACK');
+    throw e;
+  }
+}
+
+/**
+ * The shared database handle, opened and initialised on first use. The handle is kept only once its schema is in
+ * place: a failed open (another process held the lock past `busyMs`) is closed, and the next call tries again.
+ */
+export function getDb(path = dbPath(), busyMs = BUSY_TIMEOUT_MS): DB {
   if (db) return db;
   if (path !== ':memory:') {
     // SQLite creates the database 0644 but gives the -wal and -shm files the database's own mode, so creating it
@@ -24,34 +86,14 @@ export function getDb(path = dbPath()): DB {
     ensurePrivateDir(dirname(path));
     closeSync(openSync(path, 'a', PRIVATE_FILE_MODE));
   }
-  db = new DatabaseSync(path);
-  db.exec(`
-    PRAGMA journal_mode = WAL;
-    CREATE TABLE IF NOT EXISTS sessions (
-      id TEXT PRIMARY KEY, mode TEXT NOT NULL, model TEXT NOT NULL, title TEXT,
-      cwd TEXT NOT NULL, created INTEGER NOT NULL, updated INTEGER NOT NULL,
-      messages TEXT NOT NULL DEFAULT '[]'
-    );
-    CREATE INDEX IF NOT EXISTS sessions_updated ON sessions(mode, updated DESC);
-    CREATE TABLE IF NOT EXISTS memories (id INTEGER PRIMARY KEY, text TEXT NOT NULL, created INTEGER NOT NULL);
-    CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts USING fts5(text, content='memories', content_rowid='id');
-    CREATE TRIGGER IF NOT EXISTS memories_ai AFTER INSERT ON memories BEGIN
-      INSERT INTO memories_fts(rowid, text) VALUES (new.id, new.text); END;
-    CREATE TRIGGER IF NOT EXISTS memories_ad AFTER DELETE ON memories BEGIN
-      INSERT INTO memories_fts(memories_fts, rowid, text) VALUES ('delete', old.id, old.text); END;
-    CREATE TABLE IF NOT EXISTS notes (id INTEGER PRIMARY KEY, text TEXT NOT NULL, created INTEGER NOT NULL);
-    CREATE VIRTUAL TABLE IF NOT EXISTS notes_fts USING fts5(text, content='notes', content_rowid='id');
-    CREATE TRIGGER IF NOT EXISTS notes_ai AFTER INSERT ON notes BEGIN
-      INSERT INTO notes_fts(rowid, text) VALUES (new.id, new.text); END;
-    CREATE TRIGGER IF NOT EXISTS notes_ad AFTER DELETE ON notes BEGIN
-      INSERT INTO notes_fts(notes_fts, rowid, text) VALUES ('delete', old.id, old.text); END;
-    CREATE TABLE IF NOT EXISTS todos (
-      id INTEGER PRIMARY KEY, text TEXT NOT NULL, due TEXT, done INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL
-    );
-  `);
-  // Migrations (idempotent).
-  const cols = (db.prepare(`PRAGMA table_info(memories)`).all() as { name: string }[]).map((c) => c.name);
-  if (!cols.includes('embedding')) db.exec(`ALTER TABLE memories ADD COLUMN embedding BLOB`);
+  const handle = new DatabaseSync(path, { timeout: busyMs });
+  try {
+    initSchema(handle);
+  } catch (e) {
+    handle.close();
+    throw e;
+  }
+  db = handle;
   return db;
 }
 
@@ -105,10 +147,16 @@ export function listSessions(mode?: string, limit = 15): SessionRow[] {
     .all(...args) as unknown as SessionRow[];
 }
 
+/**
+ * Matches ids that start with the bound text, taken literally. LIKE would read `%` and `_` in what the user typed
+ * as wildcards, so `quail sessions rm %%%%` would delete every session. Bind the prefix twice.
+ */
+const ID_PREFIX = 'substr(id, 1, length(?)) = ?';
+
 export function loadSession(idPrefix: string): (SessionRow & { messages: Message[] }) | undefined {
   const row = getDb()
-    .prepare(`SELECT * FROM sessions WHERE id LIKE ? ORDER BY updated DESC LIMIT 1`)
-    .get(`${idPrefix}%`) as (SessionRow & { messages: string }) | undefined;
+    .prepare(`SELECT * FROM sessions WHERE ${ID_PREFIX} ORDER BY updated DESC LIMIT 1`)
+    .get(idPrefix, idPrefix) as (SessionRow & { messages: string }) | undefined;
   if (!row) return;
   return { ...row, messages: JSON.parse(row.messages) };
 }
@@ -141,7 +189,7 @@ export function renameSession(id: string, title: string): boolean {
 export function deleteSessions(prefixes: string[]): number {
   let n = 0;
   for (const p of prefixes)
-    if (p.length >= 4) n += Number(getDb().prepare(`DELETE FROM sessions WHERE id LIKE ?`).run(`${p}%`).changes);
+    if (p.length >= 4) n += Number(getDb().prepare(`DELETE FROM sessions WHERE ${ID_PREFIX}`).run(p, p).changes);
   return n;
 }
 
@@ -160,7 +208,7 @@ export function sessionStats(): { count: number } {
 }
 
 export function searchSessions(q: string, limit = 20): SessionRow[] {
-  const like = `%${q.replace(/[%_]/g, (m) => '\\' + m)}%`;
+  const like = `%${q.replace(/[\\%_]/g, (m) => '\\' + m)}%`;
   return getDb()
     .prepare(
       `SELECT id, mode, model, title, cwd, created, updated FROM sessions
