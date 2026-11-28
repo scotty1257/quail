@@ -1,10 +1,11 @@
 import { Box, Text, useInput } from 'ink';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import wrapAnsi from 'wrap-ansi';
 import type { ApprovalAnswer, ApprovalRequest } from '../agent/session';
 import { TextInput } from './input';
 import { detab, renderMarkdown } from './markdown';
 import { riskColor, theme, toolVerb } from './theme';
+import { canAnswerApproval } from './typeahead';
 
 const titles: Record<string, string> = {
   edit_file: 'Edit file',
@@ -30,6 +31,9 @@ export function Approval({
   maxPreviewLines?: number;
 }) {
   const [sel, setSel] = useState(0);
+  // When this request appeared: keys typed ahead of it must not answer it.
+  const shown = useRef<{ req: ApprovalRequest; at: number }>({ req, at: Date.now() });
+  if (shown.current.req !== req) shown.current = { req, at: Date.now() };
   const [offset, setOffset] = useState(0);
   const [feedback, setFeedback] = useState(false);
   // run_command: change the command before running it.
@@ -81,9 +85,10 @@ export function Approval({
     (input, key) => {
       if (scrolls && (key.pageUp || key.pageDown)) return scrollBy(key.pageUp ? -(fit - 2) : fit - 2);
       if (scrolls && key.shift && (key.upArrow || key.downArrow)) return scrollBy(key.upArrow ? -1 : 1);
-      if (key.upArrow) setSel((s) => (s - 1 + options.length) % options.length);
-      else if (key.downArrow) setSel((s) => (s + 1) % options.length);
-      else if (key.return) choose(sel);
+      if (key.upArrow) return setSel((s) => (s - 1 + options.length) % options.length);
+      if (key.downArrow) return setSel((s) => (s + 1) % options.length);
+      if (!canAnswerApproval(key, Date.now() - shown.current.at)) return;
+      if (key.return) choose(sel);
       else if (key.escape) onAnswer('no');
       else if (/^[1-9]$/.test(input) && Number(input) <= options.length) choose(Number(input) - 1);
       else if (input === 'y') onAnswer('yes');
