@@ -10,7 +10,8 @@
  *
  * For deny and ask rules it also lists every command the line could run. It looks inside substitutions,
  * groups, control flow, `sh -c '…'`, `eval`, `trap`, `env -S` and `find -exec`, and it strips assignments
- * and wrappers such as `sudo`, `env` and `xargs`.
+ * and wrappers such as `sudo`, `env` and `xargs`. It lists every redirection's file too, so the command checks can
+ * tell when a line writes into `.git/hooks` or reads `~/.ssh`.
  */
 
 export interface Statement {
@@ -20,13 +21,28 @@ export interface Statement {
   raw: string;
 }
 
+/** A command the line could run, in one of its unwrapped forms. */
+export interface Command extends Statement {
+  /** Forms of the same invocation share this number: `sudo rm x` and `rm x` are one invocation. */
+  invocation: number;
+}
+
+/** A redirection and its file, from any level of the line (`$(…)` and `sh -c` included). Here-docs are left out. */
+export interface Redirect {
+  operator: string;
+  /** The file, with quotes removed. */
+  target: string;
+}
+
 export interface ShellLine {
   /** The top-level statements, split on `;` `&&` `||` `|` `&` and newlines. */
   statements: Statement[];
   /** The words in `statements` might not be what runs (see the module comment). */
   opaque: boolean;
   /** Every command the line could run, nested ones included, in each of its unwrapped forms (see unwrapCommand). */
-  commands: Statement[];
+  commands: Command[];
+  /** Every redirection, nested ones included. */
+  redirects: Redirect[];
   /** What rules and danger patterns are matched against: the whole line, then each command as written and as words. */
   texts: string[];
 }
@@ -35,11 +51,11 @@ export interface ShellLine {
 const MAX_DEPTH = 8;
 
 export function parseShellLine(line: string): ShellLine {
-  const commands: Statement[] = [];
+  const found: Found = { commands: [], redirects: [], invocations: 0 };
   let statements: Statement[] = [];
   let opaque = true;
   try {
-    const reader = new Reader(line, 0, 0, commands);
+    const reader = new Reader(line, 0, 0, found);
     reader.read();
     statements = reader.statements;
     opaque = reader.opaque;
@@ -47,13 +63,23 @@ export function parseShellLine(line: string): ShellLine {
     if (!(e instanceof TooDeep)) throw e;
   }
   const texts = new Set([line.trim()]);
-  for (const c of commands) texts.add(c.raw).add(c.argv.join(' '));
-  return { statements, opaque, commands, texts: [...texts] };
+  for (const c of found.commands) texts.add(c.raw).add(c.argv.join(' '));
+  return { statements, opaque, commands: found.commands, redirects: found.redirects, texts: [...texts] };
 }
 
 // ── reading a line ──────────────────────────────────────────────────────────
 
 class TooDeep extends Error {}
+
+/** What the readers of every level of a line add to. */
+interface Found {
+  commands: Command[];
+  redirects: Redirect[];
+  invocations: number;
+}
+
+/** Operators whose next word is a here-doc delimiter or a here-string, not a file. */
+const HERE_DOCS = new Set(['<<', '<<-', '<<<']);
 
 const BLANKS = new Set([' ', '\t']);
 /** Operators that end a statement, longest first so `&&` wins over `&`. */
@@ -91,8 +117,8 @@ class Reader {
   opaque = false;
   private readonly src: string;
   private readonly depth: number;
-  /** Every command found so far, shared with the readers of nested scripts. */
-  private readonly commands: Statement[];
+  /** Every command and redirection found so far, shared with the readers of nested scripts. */
+  private readonly found: Found;
   /** Reading `$(…)`: an unmatched `)` ends it. */
   private readonly inSubstitution: boolean;
   private i: number;
@@ -100,16 +126,16 @@ class Reader {
   /** Where the current statement's text starts and ends. */
   private from = -1;
   private to = -1;
-  /** The next word is a redirection's file. */
-  private redirectTarget = false;
+  /** The next word is the file of this redirection operator. */
+  private redirectTarget: string | undefined;
   private parens = 0;
 
-  constructor(src: string, start: number, depth: number, commands: Statement[], inSubstitution = false) {
+  constructor(src: string, start: number, depth: number, found: Found, inSubstitution = false) {
     if (depth > MAX_DEPTH) throw new TooDeep();
     this.src = src;
     this.i = start;
     this.depth = depth;
-    this.commands = commands;
+    this.found = found;
     this.inSubstitution = inSubstitution;
   }
 
@@ -142,7 +168,7 @@ class Reader {
       if (redirection) {
         this.opaque = true;
         this.touch(this.i, this.i + redirection.length);
-        this.redirectTarget = true;
+        this.redirectTarget = redirection;
         this.i += redirection.length;
         continue;
       }
@@ -162,7 +188,9 @@ class Reader {
   /** Adds a word to the statement, unless it is a redirection's file, a file descriptor number or a keyword. */
   private addWord(w: Word) {
     if (this.redirectTarget || (isFdNumber(w) && isOneOf(this.src[w.end], '<>'))) {
-      this.redirectTarget = false;
+      const operator = this.redirectTarget;
+      if (operator && !HERE_DOCS.has(operator)) this.found.redirects.push({ operator, target: w.text });
+      this.redirectTarget = undefined;
       this.touch(w.start, w.end);
       return;
     }
@@ -186,11 +214,11 @@ class Reader {
     if (this.argv.length) {
       const statement = { argv: this.argv, raw: this.src.slice(this.from, this.to).trim() };
       this.statements.push(statement);
-      collect(statement, this.depth, this.commands);
+      collect(statement, this.depth, this.found);
     }
     this.argv = [];
     this.from = this.to = -1;
-    this.redirectTarget = false;
+    this.redirectTarget = undefined;
   }
 
   private readWord(): Word {
@@ -302,7 +330,7 @@ class Reader {
     const s = this.src;
     const start = this.i;
     this.opaque = true;
-    if (s[this.i + 1] === '(') this.i = new Reader(s, this.i + 2, this.depth + 1, this.commands, true).read();
+    if (s[this.i + 1] === '(') this.i = new Reader(s, this.i + 2, this.depth + 1, this.found, true).read();
     else if (s[this.i + 1] === '{') this.readBracedParameter();
     else this.i++;
     return s.slice(start, this.i);
@@ -340,7 +368,7 @@ class Reader {
       } else inner += s[this.i++];
     }
     if (this.i < s.length) this.i++;
-    readScript(inner, this.depth + 1, this.commands);
+    readScript(inner, this.depth + 1, this.found);
     return s.slice(start, this.i);
   }
 }
@@ -384,17 +412,18 @@ function ansiCEscape(s: string, i: number): [string, number] {
 /** The `2` in `2>&1`, or bash's `{fd}>`. */
 const isFdNumber = (w: Word) => !w.quoted && /^(\d+|\{[A-Za-z_]\w*\})$/.test(w.text);
 
-function readScript(code: string, depth: number, commands: Statement[]) {
-  new Reader(code, 0, depth, commands).read();
+function readScript(code: string, depth: number, found: Found) {
+  new Reader(code, 0, depth, found).read();
 }
 
 /** Records a statement's command in each unwrapped form, and reads any shell code hidden in its arguments. */
-function collect(statement: Statement, depth: number, commands: Statement[]) {
+function collect(statement: Statement, depth: number, found: Found) {
   if (depth > MAX_DEPTH) throw new TooDeep();
+  const invocation = found.invocations++;
   for (const argv of unwrapCommand(statement.argv)) {
-    commands.push({ argv, raw: statement.raw });
-    for (const code of embeddedScripts(argv)) readScript(code, depth + 1, commands);
-    for (const inner of findExecCommands(argv)) collect({ argv: inner, raw: statement.raw }, depth + 1, commands);
+    found.commands.push({ argv, raw: statement.raw, invocation });
+    for (const code of embeddedScripts(argv)) readScript(code, depth + 1, found);
+    for (const inner of findExecCommands(argv)) collect({ argv: inner, raw: statement.raw }, depth + 1, found);
   }
 }
 

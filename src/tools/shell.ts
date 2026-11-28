@@ -1,10 +1,18 @@
 import { spawn } from 'node:child_process';
 import { realpathSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { z } from 'zod';
 import { defineTool, truncate } from './registry';
-import { parseShellLine } from './shellwords';
+import {
+  containsSecretReason,
+  runsLaterNames,
+  runsLaterReason,
+  secretLocations,
+  secretPathReason,
+  within,
+} from './sensitive';
+import { type Command, parseShellLine, type Redirect, type ShellLine } from './shellwords';
 
 // ── read-only commands ──────────────────────────────────────────────────────
 
@@ -108,11 +116,137 @@ const DANGEROUS: [RegExp, string][] = [
  * READ_ONLY and passes its check. The danger patterns are tried on the whole line and on every command in it,
  * nested and unwrapped ones included, so `"git" push` or `sh -c 'rm -rf x'` still count.
  */
-export function classifyCommand(cmd: string): { safe: boolean; danger?: string } {
+export function classifyCommand(cmd: string, cwd?: string): { safe: boolean; danger?: string } {
   const line = parseShellLine(cmd);
-  const danger = DANGEROUS.find(([pattern]) => line.texts.some((text) => pattern.test(text)))?.[1];
+  const danger =
+    DANGEROUS.find(([pattern]) => line.texts.some((text) => pattern.test(text)))?.[1] ??
+    (cwd === undefined ? undefined : commandPathReason(line, cwd));
   if (danger) return { safe: false, danger };
   return { safe: !line.opaque && line.statements.length === 1 && isReadOnly(line.statements[0].argv) };
+}
+
+// ── paths a command touches ─────────────────────────────────────────────────
+
+/** Where a word could point, relative to cwd, with `~` and `$HOME` expanded. */
+interface WordPath {
+  path: string;
+  /** Only the start is known: the word goes on with a glob or an expansion (`~/.s*`, `~/$X`). */
+  partial: boolean;
+}
+
+/** Characters after which the shell may put anything in a word. */
+const UNKNOWN_FROM = /[*?[{$`]/;
+
+/**
+ * The paths a word could name: itself, the value in `--opt=value` or `NAME=value`, and either one without a leading
+ * `@` (curl's `-d @file` and `-F key=@file` upload the file).
+ */
+function wordPaths(word: string, cwd: string): WordPath[] {
+  const eq = word.indexOf('=');
+  const words = eq > 0 ? [word, word.slice(eq + 1)] : [word];
+  const candidates = words.flatMap((w) => (w.startsWith('@') ? [w, w.slice(1)] : [w]));
+  const found: WordPath[] = [];
+  for (const candidate of candidates) {
+    const expanded = candidate.replace(/^(~(?=\/|$)|\$HOME\b|\$\{HOME\})/, homedir());
+    const unknown = expanded.search(UNKNOWN_FROM);
+    const known = unknown < 0 ? expanded : expanded.slice(0, unknown);
+    if (!known) continue; // `$X/…`: can't say where it leads
+    found.push({ path: resolve(cwd, known), partial: unknown >= 0 });
+  }
+  return found;
+}
+
+/** A partly known path that could still turn into one of these (`~/.s*` could be `~/.ssh`). */
+const couldBe = (prefix: string, paths: string[]) =>
+  paths.some((p) => p.toLowerCase().startsWith(prefix.toLowerCase()) || within(p.toLowerCase(), prefix.toLowerCase()));
+
+/** Programs that read every file under a folder they are given (grep only with -r). */
+const RECURSIVE_READERS = new Set(['rg', 'ag', 'ack', 'find', 'tar', 'zip', 'rsync', 'scp']);
+const GREPS = new Set(['grep', 'egrep', 'fgrep', 'zgrep']);
+
+function readsRecursively([program, ...args]: string[]): boolean {
+  if (RECURSIVE_READERS.has(program)) return true;
+  const recursiveFlag = (a: string) =>
+    /^-[a-zA-Z]*[rR]/.test(a) || /^--(dereference-)?recursive$|^--directories=recurse$/.test(a);
+  if (GREPS.has(program)) return args.some(recursiveFlag);
+  if (program === 'cp') return args.some((a) => /^-[a-zA-Z]*[rRa]/.test(a) || a === '--recursive' || a === '--archive');
+  return false;
+}
+
+/** Redirections that write their file. `>&` and `<&` with a number only copy a file descriptor. */
+const writesTo = ({ operator, target }: Redirect) =>
+  operator.includes('>') && !((operator === '>&' || operator === '<&') && /^(\d+|-)$/.test(target));
+
+/** `git config KEY VALUE` and the like, which write git's config (hooksPath, aliases, filters run programs). */
+function writesGitConfig([program, ...args]: string[]): boolean {
+  if (program !== 'git') return false;
+  let i = 0;
+  while (i < args.length && args[i].startsWith('-')) i += /^-[cC]$/.test(args[i]) ? 2 : 1;
+  if (args[i] !== 'config') return false;
+  const rest = args.slice(i + 1);
+  const reads = ['--get', '--get-all', '--get-regexp', '--get-urlmatch', '--list', '-l', 'get', 'list'];
+  if (rest.some((a) => reads.includes(a))) return false;
+  return (
+    rest.filter((a) => !a.startsWith('-')).length > 1 ||
+    rest.some((a) => /^--(unset|add|replace|rename|remove|edit)|^-e$/.test(a))
+  );
+}
+
+/**
+ * Why a command needs a human in every mode because of the paths it names: it reads a secret location
+ * (`cat ~/.ssh/id_rsa`, `grep -r . ~/.ssh`, `rg key ~`), or it writes a file that runs later outside the sandbox
+ * (`echo x > .git/hooks/pre-commit`, `cp x .husky/`, `git config core.hooksPath x`). Every word of every command
+ * counts for secrets, nested and unwrapped ones included. For writes it is every redirection's file, and every
+ * word of a command that isn't read-only, since quail can't know which of its arguments it writes.
+ */
+export function commandPathReason(line: ShellLine, cwd: string): string | undefined {
+  const secrets = secretLocations().map((l) => l.path);
+  const projectFiles = runsLaterNames.map((name) => join(resolve(cwd), name));
+  const words = [...line.commands.flatMap((c) => c.argv), ...line.redirects.map((r) => r.target)];
+  for (const word of words)
+    for (const { path, partial } of wordPaths(word, cwd)) {
+      const reason = partial
+        ? couldBe(path, secrets) && `may read a secret location (${word})`
+        : secretPathReason(path, cwd);
+      if (reason) return reason;
+    }
+
+  for (const command of line.commands.filter(({ argv }) => readsRecursively(argv))) {
+    const folders = command.argv.slice(1).flatMap((w) => wordPaths(w, cwd));
+    for (const { path, partial } of [...folders, { path: resolve(cwd), partial: false }]) {
+      const reason = partial ? undefined : containsSecretReason(path);
+      if (reason) return reason;
+    }
+  }
+
+  const writeReason = (word: string) => {
+    for (const { path, partial } of wordPaths(word, cwd)) {
+      const reason = partial
+        ? couldBe(path, projectFiles) && `may write a file that runs later (${word})`
+        : runsLaterReason(path, cwd);
+      if (reason) return reason;
+    }
+  };
+  for (const redirect of line.redirects.filter(writesTo)) {
+    const reason = writeReason(redirect.target);
+    if (reason) return reason;
+  }
+  for (const forms of invocations(line.commands)) {
+    const program = forms[forms.length - 1];
+    if (writesGitConfig(program)) return "changes git's config, which can make git run programs (hooksPath, aliases)";
+    if (isReadOnly(program)) continue;
+    for (const word of forms.flat()) {
+      const reason = writeReason(word);
+      if (reason) return reason;
+    }
+  }
+}
+
+/** The forms of each invocation, outermost first (`sudo rm x`, then `rm x`). */
+function invocations(commands: Command[]): string[][][] {
+  const groups = new Map<number, string[][]>();
+  for (const { invocation, argv } of commands) groups.set(invocation, [...(groups.get(invocation) ?? []), argv]);
+  return [...groups.values()];
 }
 
 const real = (p: string) => {
@@ -332,7 +466,7 @@ export const runCommandTool = defineTool({
     background: z.boolean().optional().describe('Keep running in the background (dev servers, watchers)'),
   }),
   risk: (a) => (classifyCommand(a.command).safe ? 'safe' : 'exec'),
-  alwaysAsk: (a) => classifyCommand(a.command).danger,
+  alwaysAsk: (a, ctx) => classifyCommand(a.command, ctx.cwd).danger,
   label: (a) => (a.background ? `${a.command} &` : a.command),
   async run({ command, timeout_sec = 120, background }, ctx) {
     const sandboxed = !!ctx.sandbox && canSandbox;

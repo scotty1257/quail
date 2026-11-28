@@ -48,6 +48,21 @@ describe('parseShellLine: words', () => {
   });
 });
 
+describe('parseShellLine: redirections', () => {
+  const redirects = (line: string) => parseShellLine(line).redirects.map((r) => `${r.operator} ${r.target}`);
+  it('lists each file with its operator, quotes removed', () => {
+    expect(redirects(`cat < in > 'out file' 2>> err.log`)).toEqual(['< in', '> out file', '>> err.log']);
+    expect(redirects('cmd &> all 2>&1 >| forced')).toEqual(['&> all', '>& 1', '>| forced']);
+  });
+  it('finds redirections inside substitutions and sh -c', () => {
+    expect(redirects(`echo $(echo x > a) \`echo y > b\`; sh -c 'echo z > c'`)).toEqual(['> a', '> b', '> c']);
+  });
+  it('leaves out here-doc delimiters and here-strings', () => {
+    expect(redirects('cat <<EOF > out\nx\nEOF')).toEqual(['> out']);
+    expect(redirects('cat <<< text')).toEqual([]);
+  });
+});
+
 describe('parseShellLine: statements', () => {
   it.each(['a; b', 'a && b', 'a || b', 'a | b', 'a |& b', 'a & b', 'a\nb', 'a\rb', 'a\r\nb', 'a;;b'])(
     'splits %j into two statements',
