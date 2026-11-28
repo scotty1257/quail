@@ -1,0 +1,86 @@
+import type { Config } from '../config';
+import { listModels } from '../llm/client';
+import { remoteModel } from '../llm/providers';
+import { gb, memoryBudget, modelFit } from '../memfit';
+import type { Check } from './check';
+
+/**
+ * The model server and the models each role uses: whether Ollama answers, whether each local model is pulled and fits
+ * the GPU, and whether each hosted model's provider has a key.
+ */
+export async function modelChecks(config: Config): Promise<Check[]> {
+  const out: Check[] = [];
+  const add = (c: Check) => out.push(c);
+  const local = Object.entries(config.models).filter(([, m]) => m && !remoteModel(m));
+  let installed: Set<string> | undefined;
+  const sizes = new Map<string, number>();
+  const started = Date.now();
+  try {
+    const models = await Promise.race([
+      listModels(config.host),
+      new Promise<never>((_, rej) => setTimeout(() => rej(new Error('no answer in 5 s')), 5000)),
+    ]);
+    installed = new Set(models.flatMap((m) => [m.name, m.name.replace(/:latest$/, '')]));
+    for (const m of models) {
+      sizes.set(m.name, m.size);
+      sizes.set(m.name.replace(/:latest$/, ''), m.size);
+    }
+    let version = '';
+    try {
+      const r = await fetch(`${config.host.replace(/\/$/, '')}/api/version`, { signal: AbortSignal.timeout(3000) });
+      version = ((await r.json()) as { version?: string }).version ?? '';
+    } catch {}
+    add({
+      name: 'Ollama',
+      status: 'ok',
+      detail: `${config.host}${version ? ` · v${version}` : ''} · ${models.length} models · ${Date.now() - started} ms`,
+    });
+  } catch (e) {
+    add({
+      name: 'Ollama',
+      status: local.length ? 'fail' : 'warn',
+      detail: `${config.host}: ${(e as Error).message.split('\n')[0]}`,
+      fix: 'Start it with `ollama serve` (or open the Ollama app), or set host in the config',
+    });
+  }
+  if (installed) {
+    const byModel = new Map<string, string[]>();
+    for (const [role, m] of local) byModel.set(m, [...(byModel.get(m) ?? []), role]);
+    for (const [m, roles] of byModel) {
+      const ok = installed.has(m) || installed.has(`${m}:latest`) || installed.has(m.replace(/:latest$/, ''));
+      const size = sizes.get(m) ?? sizes.get(`${m}:latest`);
+      const fit = size ? modelFit(size) : 'ok';
+      add(
+        ok && fit === 'too-big'
+          ? {
+              name: `Model ${m}`,
+              status: 'warn',
+              detail: `${roles.join(', ')} · ${gb(size!)} is more than this Mac can give the GPU (~${gb(memoryBudget())})`,
+              fix: `Use a smaller model for ${roles.join(', ')}, or expect it to fail to load or swap`,
+            }
+          : ok
+            ? {
+                name: `Model ${m}`,
+                status: 'ok',
+                detail: `${roles.join(', ')}${size ? ` · ${gb(size)}${fit === 'tight' ? ' (tight fit)' : ''}` : ''}`,
+              }
+            : {
+                name: `Model ${m}`,
+                status: roles.some((r) => r !== 'embed' && r !== 'heavy') ? 'fail' : 'warn',
+                detail: `not installed (used for ${roles.join(', ')})`,
+                fix: `\`ollama pull ${m}\`, or set models.${roles[0]} in the config`,
+              },
+      );
+    }
+  }
+  for (const [role, m] of Object.entries(config.models)) {
+    const r = m ? remoteModel(m) : undefined;
+    if (r)
+      add(
+        r.apiKey
+          ? { name: `Provider ${r.provider}`, status: 'ok', detail: `${role}: ${m}` }
+          : { name: `Provider ${r.provider}`, status: 'fail', detail: `no API key (${role}: ${m})`, fix: r.keyHint },
+      );
+  }
+  return out;
+}

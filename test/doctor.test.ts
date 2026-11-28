@@ -59,7 +59,7 @@ describe('doctor', () => {
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { diskUsage } from '../src/doctor';
+import { diskUsage } from '../src/doctor/setup';
 
 describe('diskUsage', () => {
   it('adds up files under a directory', () => {
