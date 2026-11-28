@@ -1,6 +1,11 @@
 import chalk from 'chalk';
 import { theme } from '../style';
-import { type BenchResult, pct, secs } from './run';
+import type { BenchResult } from './result';
+
+/** A ratio as a whole percentage. */
+export const pct = (x: number) => `${Math.round(x * 100)}%`;
+/** Milliseconds as seconds with one decimal. */
+export const secs = (ms: number) => `${(ms / 1000).toFixed(1)}s`;
 
 const hex = (h: string) => chalk.hex(h);
 const dim = (s: string) => hex(theme.faint)(s);
