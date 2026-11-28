@@ -324,7 +324,7 @@ async function main() {
     }
     case 'trust': {
       const { trustProject, trustedSummary } = await import('./settings');
-      console.log(trustedSummary(trustProject(cwd)));
+      console.log(trustedSummary(trustProject(cwd), cwd));
       return;
     }
   }

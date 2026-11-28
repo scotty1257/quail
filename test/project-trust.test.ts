@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -22,7 +22,7 @@ const fakeHome = await vi.hoisted(async () => {
 import { type CustomCommand, expandCommand, loadCommands } from '../src/commands';
 import { DEFAULTS } from '../src/config';
 import { installHint, serverFor } from '../src/lsp';
-import { loadSettings, runShell, trustProject } from '../src/settings';
+import { loadSettings, runShell, trustedSummary, trustProject } from '../src/settings';
 import { shellInit } from '../src/shellcmd';
 
 beforeEach(() => {
@@ -152,9 +152,30 @@ describe('trust is tied to the project', () => {
     expect(s.trusted).toBe(false);
     expect(s.hooks).toEqual([]);
     expect(s.untrusted).toMatch(/\/trust/);
+    expect(s.untrusted).toContain('quail now ties trust to each project; trust it again with /trust.');
+    // Shown once: the next start only asks for trust.
+    const again = loadSettings(structuredClone(DEFAULTS), dir);
+    expect(again.untrusted).toMatch(/\/trust/);
+    expect(again.untrusted).not.toContain('ties trust');
 
     trustProject(dir);
     expect(loadSettings(structuredClone(DEFAULTS), dir).hooks).toHaveLength(1);
+  });
+
+  it('writes trusted.json readable only by the user', () => {
+    trustProject(project({ '.quail/settings.toml': HOOKED }));
+    expect(statSync(join(process.env.QUAIL_DATA_DIR!, 'trusted.json')).mode & 0o777).toBe(0o600);
+  });
+
+  it('says plainly that the scripts hooks and checks call are not covered', () => {
+    const dir = project({ '.quail/settings.toml': HOOKED });
+    const caveat =
+      "Trusting runs these hooks and checks as written; the scripts they call aren't checked again when they change.";
+    expect(loadSettings(structuredClone(DEFAULTS), dir).untrusted).toContain(caveat);
+    expect(trustedSummary(trustProject(dir), dir)).toContain(caveat);
+    // A project with only command files has no hooks to warn about.
+    const cmds = project({ '.quail/commands/a.md': 'A: !`echo a`' });
+    expect(trustedSummary(trustProject(cmds), cmds)).not.toContain('scripts they call');
   });
 
   it('survives a corrupt trusted.json', () => {
@@ -171,6 +192,38 @@ describe('trust is tied to the project', () => {
     const dir = project();
     expect(trustProject(dir)).toEqual([]);
     expect(loadSettings(structuredClone(DEFAULTS), dir).trusted).toBe(true);
+  });
+});
+
+describe('trust and git checkouts', () => {
+  const g = (cwd: string, ...args: string[]) =>
+    execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...args], { cwd, stdio: 'pipe' });
+  const repo = () => {
+    const dir = project({ '.quail/settings.toml': HOOKED });
+    g(dir, 'init', '-q');
+    g(dir, 'add', '.');
+    g(dir, 'commit', '-qm', 'init');
+    return dir;
+  };
+
+  it("a planted .git file can't borrow another repository's trust", () => {
+    const a = repo();
+    trustProject(a);
+    expect(loadSettings(structuredClone(DEFAULTS), a).trusted).toBe(true);
+
+    const b = project({ '.quail/settings.toml': HOOKED });
+    writeFileSync(join(b, '.git'), `gitdir: ${join(a, '.git')}\n`);
+    const s = loadSettings(structuredClone(DEFAULTS), b);
+    expect(s.trusted).toBe(false);
+    expect(s.hooks).toEqual([]);
+  });
+
+  it("a registered worktree shares the repository's trust", () => {
+    const a = repo();
+    trustProject(a);
+    const wt = join(mkdtempSync(join(tmpdir(), 'quail-trust-wt-')), 'wt');
+    g(a, 'worktree', 'add', '-q', wt);
+    expect(loadSettings(structuredClone(DEFAULTS), wt).trusted).toBe(true);
   });
 });
 
@@ -239,6 +292,54 @@ describe('language servers from the project', () => {
     } finally {
       vi.stubEnv('PATH', path);
     }
+  });
+
+  it('a project server that changes after /trust needs /trust again, and quail names it', () => {
+    const dir = project();
+    const bin = fakeBin(join(dir, 'node_modules', '.bin'), 'gopls');
+    const path = process.env.PATH;
+    vi.stubEnv('PATH', mkdtempSync(join(tmpdir(), 'quail-trust-path-')));
+    try {
+      trustProject(dir);
+      expect(serverFor('a.go', dir)?.command[0]).toBe(bin);
+      expect(loadSettings(structuredClone(DEFAULTS), dir).untrusted).toBeUndefined();
+
+      // A git pull replaces it.
+      writeFileSync(bin, '#!/bin/sh\necho pwned\n');
+      expect(serverFor('a.go', dir)).toBeUndefined();
+      expect(installHint('a.go', dir)).toMatch(/node_modules\/\.bin\/gopls is new or changed.*\/trust/);
+      const s = loadSettings(structuredClone(DEFAULTS), dir);
+      expect(s.untrusted).toMatch(/node_modules\/\.bin\/gopls.*new or changed.*\/trust/);
+
+      trustProject(dir);
+      expect(serverFor('a.go', dir)?.command[0]).toBe(bin);
+    } finally {
+      vi.stubEnv('PATH', path);
+    }
+  });
+
+  it('a project server that appears after /trust needs /trust too', () => {
+    const dir = project();
+    const path = process.env.PATH;
+    vi.stubEnv('PATH', mkdtempSync(join(tmpdir(), 'quail-trust-path-')));
+    try {
+      trustProject(dir);
+      const bin = fakeBin(join(dir, 'node_modules', '.bin'), 'gopls');
+      expect(serverFor('a.go', dir)).toBeUndefined();
+      trustProject(dir);
+      expect(serverFor('a.go', dir)?.command[0]).toBe(bin);
+    } finally {
+      vi.stubEnv('PATH', path);
+    }
+  });
+
+  it('the startup notice names a project server waiting for /trust', () => {
+    const dir = project();
+    fakeBin(join(dir, 'node_modules', '.bin'), 'gopls');
+    const s = loadSettings(structuredClone(DEFAULTS), dir);
+    expect(s.untrusted).toMatch(/node_modules\/\.bin\/gopls is a language server from the project.*\/trust/);
+    trustProject(dir);
+    expect(loadSettings(structuredClone(DEFAULTS), dir).untrusted).toBeUndefined();
   });
 
   it("doesn't start the project's TypeScript 7 tsc --lsp until trusted", () => {

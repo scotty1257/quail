@@ -1,57 +1,15 @@
-import { type ChildProcessWithoutNullStreams, execFileSync, spawn } from 'node:child_process';
-import { existsSync, readFileSync, realpathSync } from 'node:fs';
-import { delimiter, extname, isAbsolute, join, relative, resolve } from 'node:path';
+import { type ChildProcessWithoutNullStreams, spawn } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { extname, relative } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { isProjectTrusted } from './settings';
+import { findServer, projectServerBinaries, SERVERS } from './lspfind';
+import { isProjectTrusted, isServerTrusted } from './settings';
 
 /**
  * A small Language Server Protocol client. One server per language per project, started on first
  * use and kept warm, so go-to-definition, references, hover and diagnostics are exact and fast —
  * for C# that means Roslyn diagnostics from a resident server instead of an msbuild run per edit.
  */
-
-interface ServerSpec {
-  id: string;
-  exts: string[];
-  /** Candidate command lines, first one found wins. */
-  candidates: string[][];
-}
-
-const SERVERS: ServerSpec[] = [
-  {
-    id: 'typescript',
-    exts: ['ts', 'tsx', 'mts', 'cts', 'js', 'jsx', 'mjs', 'cjs'],
-    candidates: [
-      ['typescript-language-server', '--stdio'],
-      ['vtsls', '--stdio'],
-    ],
-  },
-  {
-    id: 'python',
-    exts: ['py', 'pyi'],
-    candidates: [['basedpyright-langserver', '--stdio'], ['pyright-langserver', '--stdio'], ['pylsp']],
-  },
-  { id: 'go', exts: ['go'], candidates: [['gopls']] },
-  { id: 'rust', exts: ['rs'], candidates: [['rust-analyzer']] },
-  {
-    id: 'csharp',
-    exts: ['cs', 'csx'],
-    candidates: [['csharp-ls'], ['roslyn-language-server', '--stdio'], ['OmniSharp', '-lsp'], ['omnisharp', '-lsp']],
-  },
-  { id: 'cpp', exts: ['c', 'h', 'cc', 'cpp', 'hpp', 'cxx', 'hh', 'm', 'mm'], candidates: [['clangd']] },
-  { id: 'java', exts: ['java'], candidates: [['jdtls']] },
-  { id: 'ruby', exts: ['rb'], candidates: [['ruby-lsp'], ['solargraph', 'stdio']] },
-  {
-    id: 'php',
-    exts: ['php'],
-    candidates: [
-      ['intelephense', '--stdio'],
-      ['phpactor', 'language-server'],
-    ],
-  },
-  { id: 'lua', exts: ['lua'], candidates: [['lua-language-server']] },
-  { id: 'zig', exts: ['zig'], candidates: [['zls']] },
-];
 
 const LANGUAGE_ID: Record<string, string> = {
   ts: 'typescript',
@@ -84,86 +42,6 @@ const LANGUAGE_ID: Record<string, string> = {
   zig: 'zig',
 };
 
-/**
- * Where `bin` is. A binary from the project itself (node_modules/.bin, a relative PATH entry, or any PATH entry that
- * lands inside the project or its git checkout, symlinks followed) is used only when the user trusts the project:
- * quail starts language servers on its own after an edit, and a cloned repo can ship any binary it likes. System and
- * PATH binaries outside the project need no trust.
- */
-function which(bin: string, cwd: string, trusted: () => boolean): string | undefined {
-  const local = join(cwd, 'node_modules', '.bin', bin);
-  if (existsSync(local) && trusted()) return local;
-  for (const dir of (process.env.PATH ?? '').split(delimiter)) {
-    if (!dir) continue;
-    const p = resolve(cwd, dir, bin);
-    if (!existsSync(p)) continue;
-    if (!isAbsolute(dir) || insideProject(p, cwd)) {
-      if (trusted()) return p;
-      continue;
-    }
-    return p;
-  }
-  return undefined;
-}
-
-const roots = new Map<string, string[]>();
-
-/** The directories that count as the project for `cwd`: cwd and its git checkout's top level, real paths. */
-function projectRoots(cwd: string): string[] {
-  let r = roots.get(cwd);
-  if (r) return r;
-  r = [realPath(cwd)];
-  try {
-    const top = execFileSync('git', ['rev-parse', '--show-toplevel'], {
-      cwd,
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-      timeout: 2000,
-    }).trim();
-    if (top) r.push(realPath(top));
-  } catch {}
-  roots.set(cwd, r);
-  return r;
-}
-
-function realPath(p: string): string {
-  try {
-    return realpathSync(p);
-  } catch {
-    return resolve(p);
-  }
-}
-
-/** Whether `p`, as written or after following symlinks, is inside the project. */
-function insideProject(p: string, cwd: string): boolean {
-  const under = (child: string, root: string) => {
-    const rel = relative(root, child);
-    return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
-  };
-  const candidates = [resolve(p), realPath(p)];
-  const all = [...projectRoots(cwd), resolve(cwd)];
-  return candidates.some((c) => all.some((root) => under(c, root)));
-}
-
-/** TypeScript 7 (the native port) ships its own language server: `tsc --lsp --stdio`. */
-function nativeTsServer(cwd: string): string[] | undefined {
-  try {
-    const pkg = JSON.parse(readFileSync(join(cwd, 'node_modules', 'typescript', 'package.json'), 'utf8')) as {
-      version: string;
-    };
-    const tsc = join(cwd, 'node_modules', '.bin', 'tsc');
-    if (Number(pkg.version.split('.')[0]) >= 7 && existsSync(tsc)) return [tsc, '--lsp', '--stdio'];
-  } catch {}
-  return undefined;
-}
-
-/** A server the project ships in node_modules/.bin for `spec`, whether or not it may run. */
-function projectServer(spec: ServerSpec, cwd: string): string | undefined {
-  const native = spec.id === 'typescript' ? nativeTsServer(cwd) : undefined;
-  if (native) return native[0];
-  return spec.candidates.map((c) => join(cwd, 'node_modules', '.bin', c[0])).find((p) => existsSync(p));
-}
-
 export interface ResolvedServer {
   id: string;
   command: string[];
@@ -183,29 +61,25 @@ export function serverFor(
     return { id: spec?.id ?? ext, command: override.trim().split(/\s+/) };
   }
   if (!spec) return undefined;
-  let trust: boolean | undefined;
-  const trusted = () => (trust ??= isProjectTrusted(cwd)); // only asked when the project has a binary of its own
-  if (spec.id === 'typescript') {
-    const native = nativeTsServer(cwd);
-    if (native && trusted()) return { id: spec.id, command: native };
-  }
-  for (const c of spec.candidates) {
-    const bin = which(c[0], cwd, trusted);
-    if (bin) return { id: spec.id, command: [bin, ...c.slice(1)] };
-  }
-  return undefined;
+  const command = findServer(spec, cwd, (bin) => isServerTrusted(cwd, bin));
+  return command && { id: spec.id, command };
 }
 
-/** Why no server handles `file`, and what to do. With `cwd`, says when the project's own server waits for /trust. */
+/**
+ * Why no server handles `file`, and what to do. With `cwd`, names the project's own server when that is what waits:
+ * for a first /trust, or for /trust again because the binary is new or changed since.
+ */
 export function installHint(file: string, cwd?: string): string {
   const ext = extname(file).slice(1).toLowerCase();
   const spec = SERVERS.find((s) => s.exts.includes(ext));
   if (!spec) return `no language server is known for .${ext} files`;
   const hint = `no ${spec.id} language server found (install one of: ${spec.candidates.map((c) => c[0]).join(', ')}, or set [lsp] ${ext} = "<command>")`;
-  const own = cwd ? projectServer(spec, cwd) : undefined;
-  return own
-    ? `${hint}. This project has its own in node_modules/.bin (${relative(cwd!, own)}), which quail starts once you trust the project (/trust, or \`quail trust\` in a shell)`
-    : hint;
+  const own = cwd ? projectServerBinaries(spec, cwd)[0] : undefined;
+  if (!cwd || !own) return hint;
+  const where = relative(cwd, own) || own;
+  return isProjectTrusted(cwd)
+    ? `${hint}. This project's own ${where} is new or changed since you trusted the project, so quail won't start it until you trust it again (/trust, or \`quail trust\` in a shell)`
+    : `${hint}. This project has its own ${where}, which quail starts once you trust the project (/trust, or \`quail trust\` in a shell)`;
 }
 
 // ── protocol types (the parts we use) ───────────────────────────────────────

@@ -1,9 +1,11 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { parse } from 'smol-toml';
 import { type Checks, type Config, DATA_DIR, type Hook, type HookEvent } from './config';
+import { allProjectServerBinaries, realPath } from './lspfind';
+import { writePrivateFile } from './privatefs';
 import { resolvePath } from './tools/fs';
 import { canSandbox, sandboxProfile, stopProcessGroup } from './tools/shell';
 import { parseShellLine } from './tools/shellwords';
@@ -45,9 +47,9 @@ function readJson<T>(p: string, fallback: T): T {
     return fallback;
   }
 }
+/** quail's own records (trust, saved rules): readable only by the user. */
 function writeJson(p: string, v: unknown) {
-  mkdirSync(dirname(p), { recursive: true });
-  writeFileSync(p, JSON.stringify(v, null, 2));
+  writePrivateFile(p, JSON.stringify(v, null, 2));
 }
 
 /** A stable key for the project: the main repository root, so worktrees share saved rules. */
@@ -113,67 +115,170 @@ export function trustFiles(cwd: string): TrustFile[] {
 
 const trustHash = (files: TrustFile[]) => hash(JSON.stringify(files.map((f) => [f.path, f.text])));
 
-function realPath(p: string): string {
+/** Fingerprints of project language servers kept per project directory (several servers, a few versions each). */
+const MAX_SERVERS = 50;
+/** Binaries up to this size are fingerprinted by content (a JS shim, a script); bigger ones by size and mtime. */
+const HASH_LIMIT = 8 * 1024 * 1024;
+
+/** What one project directory's trust covers: trust file hashes, the worktree roots seen, server fingerprints. */
+interface TrustRecord {
+  hashes: string[];
+  roots: string[];
+  servers: string[];
+}
+
+const git = (cwd: string, args: string[]) =>
+  execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 2000 });
+
+/**
+ * Where trust for `cwd` is recorded (`key`): the real path of the main repository root (so quail's worktrees share
+ * it) plus cwd's place inside the repository, or cwd's real path outside git. A copy of the project anywhere else,
+ * such as a fork with a byte-identical settings.toml, gets its own key and needs its own /trust. `root` is the real
+ * path of the checkout cwd is in (the folder holding `.git`), undefined outside git.
+ */
+function trustPlace(cwd: string): { key: string; root?: string } {
   try {
-    return realpathSync(p);
+    const [common, top, prefix = ''] = git(cwd, [
+      'rev-parse',
+      '--path-format=absolute',
+      '--git-common-dir',
+      '--show-toplevel',
+      '--show-prefix',
+    ]).split('\n');
+    if (common && top) {
+      return {
+        key: resolve(realPath(common.endsWith('/.git') ? dirname(common) : common), prefix),
+        root: realPath(top),
+      };
+    }
+  } catch {}
+  return { key: realPath(cwd) };
+}
+
+/** The real paths of the checkouts git has registered for cwd's repository (the main one and its worktrees). */
+function registeredWorktrees(cwd: string): string[] {
+  try {
+    return git(cwd, ['worktree', 'list', '--porcelain'])
+      .split('\n')
+      .filter((l) => l.startsWith('worktree '))
+      .map((l) => realPath(l.slice('worktree '.length)));
   } catch {
-    return resolve(p);
+    return [];
   }
 }
 
 /**
- * Where trust for `cwd` is recorded: the real path of the main repository root (so quail's worktrees share it) plus
- * cwd's place inside the repository, or cwd's real path outside git. A copy of the project anywhere else, such as a
- * fork with a byte-identical settings.toml, gets its own key and needs its own /trust.
+ * Whether the checkout at `root` may use a record kept under its repository's key: it is a checkout trusted before,
+ * or one git registered for the repository. A folder with a planted `.git` file (`gitdir: /some/other/repo/.git`)
+ * resolves to the other repository's key but is neither, so it can't borrow that repository's trust.
  */
-function trustKey(cwd: string): string {
-  try {
-    const [common, prefix = ''] = execFileSync(
-      'git',
-      ['rev-parse', '--path-format=absolute', '--git-common-dir', '--show-prefix'],
-      { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 2000 },
-    ).split('\n');
-    if (common) return resolve(realPath(common.endsWith('/.git') ? dirname(common) : common), prefix);
-  } catch {}
-  return realPath(cwd);
+function rootBelongs(rec: TrustRecord, root: string | undefined, cwd: string): boolean {
+  return root === undefined || rec.roots.includes(root) || registeredWorktrees(cwd).includes(root);
 }
 
 /**
- * trusted.json: per project directory (see trustKey), the hashes of the trust files the user trusted. The first
- * format, one global list of settings.toml hashes, isn't tied to a project, so it reads as nothing trusted.
+ * trusted.json: per project directory (see trustPlace), what the user trusted. `old` is set when the file is still in
+ * the first format, one global list of settings.toml hashes: that isn't tied to a project, so it reads as nothing
+ * trusted.
  */
-function readTrust(): Record<string, string[]> {
+function readTrust(): { projects: Record<string, TrustRecord>; old: boolean } {
   const raw = readJson<unknown>(TRUST_PATH(), undefined);
+  if (Array.isArray(raw)) return { projects: {}, old: true };
   const projects = isRecord(raw) && raw.version === 2 && isRecord(raw.projects) ? raw.projects : {};
-  return Object.fromEntries(Object.entries(projects).map(([k, v]) => [k, strs(v)]));
+  const record = (v: unknown): TrustRecord =>
+    isRecord(v)
+      ? { hashes: strs(v.hashes), roots: strs(v.roots), servers: strs(v.servers) }
+      : { hashes: strs(v), roots: [], servers: [] };
+  return { projects: Object.fromEntries(Object.entries(projects).map(([k, v]) => [k, record(v)])), old: false };
+}
+
+function writeTrust(projects: Record<string, TrustRecord>) {
+  writeJson(TRUST_PATH(), { version: 2, projects });
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
+/** This project directory's trust record, when the user trusted it with exactly these files from this checkout. */
+function trustedRecord(cwd: string, files: TrustFile[] = trustFiles(cwd)): TrustRecord | undefined {
+  const { key, root } = trustPlace(cwd);
+  const rec = readTrust().projects[key];
+  if (!rec?.hashes.includes(trustHash(files)) || !rootBelongs(rec, root, cwd)) return undefined;
+  return rec;
+}
+
 /** Whether the user trusted this project directory with exactly these files (default: as they are on disk now). */
 export function isProjectTrusted(cwd: string, files: TrustFile[] = trustFiles(cwd)): boolean {
-  return readTrust()[trustKey(cwd)]?.includes(trustHash(files)) ?? false;
+  return trustedRecord(cwd, files) !== undefined;
+}
+
+/**
+ * What a binary is, for trust: its real path and its content (or size and mtime when it is big). A `git pull` or an
+ * install that replaces node_modules/.bin/typescript-language-server changes it, so the new binary needs /trust.
+ */
+function serverFingerprint(bin: string): string | undefined {
+  try {
+    const real = realpathSync(bin);
+    const st = statSync(real);
+    if (!st.isFile()) return undefined;
+    const body = st.size <= HASH_LIMIT ? hash(readFileSync(real, 'latin1')) : `${st.size}:${st.mtimeMs}`;
+    return hash(`${real}\0${body}`);
+  } catch {
+    return undefined;
+  }
+}
+
+/** Whether a language server binary from the project may run: the project is trusted, with this binary as it is now. */
+export function isServerTrusted(cwd: string, bin: string): boolean {
+  const fp = serverFingerprint(bin);
+  return fp !== undefined && (trustedRecord(cwd)?.servers.includes(fp) ?? false);
 }
 
 /**
  * Trust this project directory as it is now (/trust, `quail trust`): its settings.toml, the shell in its commands,
- * and its own language servers. Returns the files the trust covers.
+ * and its own language servers, from this checkout. Returns the files the trust covers.
  */
 export function trustProject(cwd: string): string[] {
   const files = trustFiles(cwd);
-  const projects = readTrust();
-  const key = trustKey(cwd);
+  const { projects } = readTrust();
+  const { key, root } = trustPlace(cwd);
+  const rec = projects[key] ?? { hashes: [], roots: [], servers: [] };
   const h = trustHash(files);
-  projects[key] = [...(projects[key] ?? []).filter((x) => x !== h), h].slice(-MAX_TRUSTED);
-  writeJson(TRUST_PATH(), { version: 2, projects });
+  const add = (list: string[], items: string[], max: number) =>
+    [...list.filter((x) => !items.includes(x)), ...items].slice(-max);
+  const servers = allProjectServerBinaries(cwd)
+    .map(serverFingerprint)
+    .filter((f): f is string => f !== undefined);
+  projects[key] = {
+    hashes: add(rec.hashes, [h], MAX_TRUSTED),
+    roots: add(rec.roots, root ? [root] : [], MAX_TRUSTED),
+    servers: add(rec.servers, servers, MAX_SERVERS),
+  };
+  writeTrust(projects);
   return files.map((f) => f.path);
 }
 
-/** What /trust and `quail trust` say they turned on. */
-export function trustedSummary(files: string[]): string {
-  if (!files.length)
-    return 'Trusted this project: quail can start its own language servers (node_modules/.bin). It has no .quail/settings.toml or project commands that run shell.';
-  return `Trusted ${files.join(', ')} as they are now: hooks, checks, allow rules and command shell are on until one of them changes, and quail can start the project's own language servers (node_modules/.bin).`;
+const SETTINGS_NEED = '.quail/settings.toml has hooks, checks or allow rules';
+
+/** Said wherever trusting a settings.toml is offered or done: trust covers the commands as written, not their scripts. */
+const SCRIPTS_CAVEAT =
+  "Trusting runs these hooks and checks as written; the scripts they call aren't checked again when they change.";
+
+const listed = (cwd: string, paths: string[]) => paths.map((p) => relative(cwd, p) || p).join(', ');
+
+/** What /trust and `quail trust` say they turned on, given the files trustProject returned. */
+export function trustedSummary(files: string[], cwd: string): string {
+  const servers = allProjectServerBinaries(cwd);
+  const parts: string[] = [];
+  if (files.length)
+    parts.push(
+      `Trusted ${files.join(', ')} as they are now: hooks, checks, allow rules and command shell are on until one of them changes.`,
+    );
+  if (files.includes(SETTINGS_FILE)) parts.push(SCRIPTS_CAVEAT);
+  if (servers.length)
+    parts.push(`quail can start the project's own language servers (${listed(cwd, servers)}) until they change.`);
+  if (!parts.length)
+    return 'Trusted this project. It has no .quail/settings.toml, project commands that run shell, or language servers of its own yet.';
+  return parts.join(' ');
 }
 
 /** Whether a project settings file has parts that run commands or loosen permissions. */
@@ -214,12 +319,9 @@ export function loadSettings(config: Config, cwd: string, extra: Partial<Rules> 
   const files = trustFiles(cwd);
   const trusted = isProjectTrusted(cwd, files);
   const out: Settings = { rules, hooks, checks, key, trusted };
-  const needsTrust: string[] = [];
-  const shell = files.filter((f) => f.path !== SETTINGS_FILE).map((f) => f.path);
-  if (shell.length) needsTrust.push(`${shell.join(', ')} ${shell.length === 1 ? 'runs' : 'run'} shell commands`);
+  const needsTrust = trustNeeds(cwd, files, trusted);
   const untrusted = () => {
-    if (!trusted && needsTrust.length)
-      out.untrusted = `${needsTrust.join(', and ')}: they stay off until you trust this project: /trust, or \`quail trust\` in a shell`;
+    if (needsTrust.length) out.untrusted = untrustedNotice(needsTrust, trusted);
     return out;
   };
 
@@ -242,7 +344,7 @@ export function loadSettings(config: Config, cwd: string, extra: Partial<Rules> 
   const projHooks = (Array.isArray(proj.hooks) ? proj.hooks : []) as Hook[];
   if (!wantsTrust(proj)) return untrusted();
   if (!trusted) {
-    needsTrust.unshift('.quail/settings.toml has hooks, checks or allow rules');
+    needsTrust.unshift(SETTINGS_NEED);
     return untrusted();
   }
   rules.allow.push(...strs(perms.allow));
@@ -250,7 +352,45 @@ export function loadSettings(config: Config, cwd: string, extra: Partial<Rules> 
   if (typeof projChecks.afterEdit === 'string') checks.afterEdit = projChecks.afterEdit;
   if (typeof projChecks.verify === 'string') checks.verify = projChecks.verify;
   if (typeof projChecks.maxRounds === 'number') checks.maxRounds = projChecks.maxRounds;
-  return out;
+  return untrusted();
+}
+
+/**
+ * What in the project waits for /trust, apart from settings.toml (loadSettings adds that once it has parsed it):
+ * command files that run shell, and the project's own language servers, which also wait when they are new or changed
+ * since the last /trust.
+ */
+function trustNeeds(cwd: string, files: TrustFile[], trusted: boolean): string[] {
+  const needs: string[] = [];
+  const shell = files.filter((f) => f.path !== SETTINGS_FILE).map((f) => f.path);
+  if (shell.length && !trusted) needs.push(`${shell.join(', ')} ${shell.length === 1 ? 'runs' : 'run'} shell commands`);
+  const servers = allProjectServerBinaries(cwd).filter((b) => !isServerTrusted(cwd, b));
+  if (servers.length) {
+    const one = servers.length === 1;
+    needs.push(
+      trusted
+        ? `${listed(cwd, servers)} ${one ? 'is a language server' : 'are language servers'} from the project, new or changed since you trusted it`
+        : `${listed(cwd, servers)} ${one ? 'is a language server' : 'are language servers'} from the project`,
+    );
+  }
+  return needs;
+}
+
+/**
+ * The startup notice for what waits for /trust. The first time it shows after trusted.json was in the old global
+ * format, it says why earlier trust no longer counts, and the file is rewritten so that line shows once.
+ */
+function untrustedNotice(needs: string[], trusted: boolean): string {
+  const how = '/trust, or `quail trust` in a shell';
+  let text = `${needs.join('; and ')}. They stay off until you trust this project${trusted ? ' again' : ''}: ${how}.`;
+  if (needs.includes(SETTINGS_NEED)) text += ` ${SCRIPTS_CAVEAT}`;
+  if (readTrust().old) {
+    text += ' quail now ties trust to each project; trust it again with /trust.';
+    try {
+      writeTrust({});
+    } catch {}
+  }
+  return text;
 }
 
 // ── permission rules ────────────────────────────────────────────────────────

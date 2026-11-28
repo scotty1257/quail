@@ -870,7 +870,7 @@ export function App({
       case '/trust': {
         const files = trustProject(s.cwd);
         s.reloadSettings();
-        notice(trustedSummary(files), 'ok');
+        notice(trustedSummary(files, s.cwd), 'ok');
         break;
       }
       case '/permissions':
