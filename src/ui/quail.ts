@@ -1,6 +1,7 @@
 import chalk from 'chalk';
 import stringWidth from 'string-width';
 import { colorAt, twilight } from './gradient';
+import { displayWidth, truncateEnd as fit, truncateStart as fitStart, graphemes } from './graphemes';
 import { look, theme } from './theme';
 
 /**
@@ -149,7 +150,8 @@ export function bannerRows(o: BannerInfo): string[] {
   const room = W - textCol - 2;
   const put = (r: number, col: number, text: string, fg: string, bold = false) => {
     let x = col;
-    for (const ch of text) {
+    // A cell per grapheme, so a combining accent stays on its letter and an emoji with a skin tone stays whole.
+    for (const ch of graphemes(text)) {
       const w = stringWidth(ch);
       if (w === 0 || x + w > W) continue;
       cells[r][x] = { ch, fg, bg: px[2 * r][x], bold };
@@ -206,30 +208,9 @@ function plainRows(o: BannerInfo): string[] {
   return [
     chalk.bold.hex(theme.accent)('quail') + chalk.hex(theme.faint)(` v${o.version}`),
     chalk.hex(theme.accent2)(o.mode) +
-      (o.model ? chalk.hex(theme.faint)(' · ') + chalk.hex(theme.cream)(fit(o.model, w - o.mode.length - 3)) : ''),
+      (o.model
+        ? chalk.hex(theme.faint)(' · ') + chalk.hex(theme.cream)(fit(o.model, w - displayWidth(o.mode) - 3))
+        : ''),
     chalk.hex(theme.muted)(fitStart(o.cwd, w)),
   ];
-}
-
-/** At most `w` columns, cut at the end with an ellipsis. */
-function fit(s: string, w: number): string {
-  if (stringWidth(s) <= w) return s;
-  let out = '';
-  for (const ch of s) {
-    if (stringWidth(out + ch) > w - 1) break;
-    out += ch;
-  }
-  return out + '…';
-}
-
-/** At most `w` columns, cut at the start (paths keep their tail). */
-function fitStart(s: string, w: number): string {
-  if (stringWidth(s) <= w) return s;
-  const chars = [...s];
-  let out = '';
-  for (let i = chars.length - 1; i >= 0; i--) {
-    if (stringWidth(chars[i] + out) > w - 1) break;
-    out = chars[i] + out;
-  }
-  return '…' + out;
 }

@@ -71,6 +71,7 @@ import {
 } from './components';
 import { renderDiff } from './diffview';
 import { flow, pulse } from './gradient';
+import { truncateEnd } from './graphemes';
 import { appendHistory, loadHistory } from './history';
 import { TextInput } from './input';
 import { exitSteps, resumeSession } from './lifecycle';
@@ -437,7 +438,7 @@ export function App({
       const byName = new Map(s.tools.map((t) => [t.name, t]));
       for (const m of s.messages) {
         if (m.role === 'user' && isHarnessMessage(m.content))
-          out.push({ kind: 'notice', text: m.content.split('\n')[0].slice(0, 160), tone: 'info' });
+          out.push({ kind: 'notice', text: truncateEnd(m.content.split('\n')[0], 160), tone: 'info' });
         else if (m.role === 'user') out.push({ kind: 'user', text: stripContext(m.content) });
         else if (m.role === 'assistant') {
           if (m.content.trim())
@@ -1421,7 +1422,7 @@ export function App({
         .at(-1);
       if (!line) return;
       shown = Date.now();
-      setRunningTool((t) => (t ? { ...t, detail: line.slice(0, 200) } : t));
+      setRunningTool((t) => (t ? { ...t, detail: truncateEnd(line, 200) } : t));
     };
     try {
       const r = await runShell(cmd, { cwd: s.cwd, timeoutSec: 300, signal: ac.signal, onOutput });
@@ -1532,7 +1533,7 @@ export function App({
       chalk
         .hex(theme.accent)
         .bold(
-          `▍ ${toolVerb[last.name] ?? last.name}${last.label ? ` ${last.label.split('\n')[0].slice(0, 80)}` : ''}`,
+          `▍ ${toolVerb[last.name] ?? last.name}${last.label ? ` ${truncateEnd(last.label.split('\n')[0], 80)}` : ''}`,
         ) + chalk.hex(theme.faint)(` · ${lines.length} line${lines.length === 1 ? '' : 's'}`);
     push({ kind: 'md', first: true, rendered: [head, ...body].join('\n') });
   }
@@ -1609,7 +1610,7 @@ export function App({
     return lines
       .slice(-3)
       .map((l) => detab(l))
-      .map((l) => (l.length > width - 4 ? l.slice(0, width - 5) + '…' : l))
+      .map((l) => truncateEnd(l, width - 4))
       .join('\n');
   }, [liveThinking, width]);
   const liveRendered = useMemo(
@@ -1844,7 +1845,7 @@ export function App({
       {queued.map((q, i) => (
         <Box key={i}>
           <Text color={theme.faint}>{'⧗ queued: '}</Text>
-          <Text color={theme.muted}>{q.length > width - 24 ? q.slice(0, width - 25) + '…' : q}</Text>
+          <Text color={theme.muted}>{truncateEnd(q, width - 24)}</Text>
           {i === queued.length - 1 ? <Text color={theme.faint}> · ↑ to edit</Text> : null}
         </Box>
       ))}
@@ -1988,7 +1989,7 @@ export function App({
       {queued.map((q, i) => (
         <Box key={i}>
           <Text color={theme.faint}>{'⧗ queued: '}</Text>
-          <Text color={theme.muted}>{q.length > width - 24 ? q.slice(0, width - 25) + '…' : q}</Text>
+          <Text color={theme.muted}>{truncateEnd(q, width - 24)}</Text>
           {i === queued.length - 1 ? <Text color={theme.faint}> · ↑ to edit</Text> : null}
         </Box>
       ))}

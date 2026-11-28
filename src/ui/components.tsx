@@ -4,12 +4,20 @@ import { Box, Text, useInput } from 'ink';
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import type { Risk, ToolResult } from '../tools/registry';
 import { colorAt, flow, shimmer } from './gradient';
+import { truncateEnd } from './graphemes';
 import { fileLink } from './links';
 import { detab } from './markdown';
 import { bannerRows } from './quail';
 import { riskColor, SPINNER, theme, toolVerb } from './theme';
 
-export const tildify = (p: string) => (p.startsWith(homedir()) ? '~' + p.slice(homedir().length) : p);
+/** `p` with the home directory shown as `~`. Only a whole-folder prefix counts: `/Users/scottyx` is left alone. */
+export function tildify(p: string, home = homedir()): string {
+  const h = home.length > 1 ? home.replace(/[/\\]+$/, '') : home;
+  if (!h || h === '/') return p;
+  if (p === h) return '~';
+  const next = p[h.length];
+  return p.startsWith(h) && (next === '/' || next === '\\') ? `~${p.slice(h.length)}` : p;
+}
 
 export function useTicker(ms = 80, active = true) {
   const [n, setN] = useState(0);
@@ -261,7 +269,7 @@ function ToolDisplay({ text, expanded }: { text: string; expanded?: boolean }) {
   );
 }
 
-const firstLine = (s: string) => s.split('\n')[0].slice(0, 160);
+const firstLine = (s: string) => truncateEnd(s.split('\n')[0], 160);
 
 export type Tone = 'info' | 'warn' | 'error' | 'ok';
 const toneColor: Record<Tone, string> = { info: theme.muted, warn: theme.warn, error: theme.err, ok: theme.ok };
@@ -277,12 +285,17 @@ export function Notice({ text, tone }: { text: string; tone: Tone }) {
   );
 }
 
-/** 75 → "1m 15s"; 9.4 → "9.4s". */
+/**
+ * 75 → "1m 15s"; 9.4 → "9.4s". Rounding happens once, before splitting into units, so 59.96 is "1m 00s" rather
+ * than "60.0s" and 119.6 is "2m 00s" rather than "1m 60s". Negative or non-finite input shows as zero.
+ */
 export function duration(s: number): string {
-  if (s < 60) return `${s.toFixed(1)}s`;
-  const m = Math.floor(s / 60);
+  const secs = Number.isFinite(s) && s > 0 ? s : 0;
+  if (Math.round(secs * 10) < 600) return `${secs.toFixed(1)}s`;
+  const whole = Math.round(secs);
+  const m = Math.floor(whole / 60);
   return m < 60
-    ? `${m}m ${String(Math.round(s % 60)).padStart(2, '0')}s`
+    ? `${m}m ${String(whole % 60).padStart(2, '0')}s`
     : `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`;
 }
 
