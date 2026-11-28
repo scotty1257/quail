@@ -91,6 +91,12 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - Cancelling now also stops an Ollama request that is still waiting for the model to load.
 
 ### Fixed
+- `@`-mentioning a pipe, a device such as `/dev/zero`, or a file you can't read no longer breaks or freezes the send; quail skips it and tells the model why.
+- Today's calendar events are listed in start order in 12-hour locales (9:00 AM before 10:00 AM), and reminders refuse dates and times that don't exist (Feb 30, 25:00) instead of moving them to another day.
+- A search result with a malformed link no longer fails web search or a grounded answer; that result is dropped.
+- quail no longer hangs at startup when the Ollama or llama-server your profile names accepts the connection but never answers; the profile check reports "timed out" after 5 seconds. `quail profile use` saves config.toml privately.
+- `quail eval` and `quail bench` refuse to clear memories, todos and notes unless they're running on a temporary database.
+- Large API doc sets index much faster, and doc files over 50 MB are skipped.
 - An HTTP MCP server that drops the connection mid-reply no longer crashes quail, and a timed-out or interrupted MCP call closes its connection.
 - A language server that failed to start (a slow first start, say) is tried again after a minute, instead of giving no diagnostics until quail restarts.
 - `quail serve` answers 413 to a request body over 5 MB. Sessions unused for 30 minutes are dropped, and a server holds at most 32 (a new one past that gets 429).
