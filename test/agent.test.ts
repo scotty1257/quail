@@ -80,7 +80,7 @@ describe('agent loop', () => {
     expect(reqs[1].newTokens).toBeLessThan(reqs[1].promptTokens / 2); // only the tool call and result are new
   });
 
-  it('does not re-send a file that is already in context, but does after it changes', async () => {
+  it('marks a small re-read as unchanged, and reads the new text after it changes', async () => {
     const s = await session('code');
     writeFileSync(join(s.cwd, 'a.txt'), 'hello');
     const ends = (evs: AgentEvent[]) =>
@@ -90,7 +90,7 @@ describe('agent loop', () => {
       await collect(s.run('read a.txt twice', { signal: new AbortController().signal, approve: async () => 'yes' })),
     );
     expect(out[0]).toContain('hello');
-    expect(out[1]).toContain('already above');
+    expect(out[1]).toMatch(/^\(unchanged since you last read it\)\n[\s\S]*hello/);
     writeFileSync(join(s.cwd, 'a.txt'), 'changed');
     fake.script = [call('read_file', { path: 'a.txt' }), { content: 'ok' }];
     out = ends(

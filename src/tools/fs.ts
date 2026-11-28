@@ -74,6 +74,10 @@ const IGNORED = new Set([
   '.DS_Store',
 ]);
 
+/** The largest unchanged range read_file sends again instead of pointing back to the earlier copy (both must hold). */
+const REREAD_MAX_LINES = 200;
+const REREAD_MAX_CHARS = 8000;
+
 export const readFileTool = defineTool({
   name: 'read_file',
   description: 'Read a text file. Returns numbered lines. Use offset/limit for big files.',
@@ -105,12 +109,16 @@ export const readFileTool = defineTool({
         ? `\n… ${lines.length - (start - 1 + slice.length)} more lines (use offset)`
         : '';
     const output = truncate(body + more, 30000);
-    // Small models re-read the same files over and over; don't pay for the same content twice.
-    if (ctx.inContext?.('read_file', output))
+    if (ctx.inContext?.('read_file', output)) {
+      // Small models lose track of what's above them: refusing a short re-read stalled them in the live bench, so a
+      // small range comes back again. Only a large one, which would cost real context, points back to the copy above.
+      if (slice.length <= REREAD_MAX_LINES && output.length <= REREAD_MAX_CHARS)
+        return { output: `(unchanged since you last read it)\n${output}`, summary: `${slice.length} lines, unchanged` };
       return {
         output: `${path} (lines ${start}-${start + slice.length - 1}) is unchanged since you last read it — that output is already above in this conversation. Use it; don't read this file again unless you edit it.`,
         summary: 'already read',
       };
+    }
     return { output, summary: `${slice.length} lines` };
   },
 });
