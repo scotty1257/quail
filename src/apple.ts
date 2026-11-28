@@ -24,12 +24,31 @@ export function appleDate(d: Date, varName = 'd'): string {
   ].join('\n');
 }
 
-/** Parse "2026-11-20 09:30", "2026-11-20T09:30", or "2026-11-20" (→ 9:00). */
+const WHEN_RE = /^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{1,2}):(\d{2}))?/;
+
+/**
+ * Parse "2026-11-20 09:30", "2026-11-20T09:30", or "2026-11-20" (→ 9:00). A date or time that doesn't exist
+ * (Feb 30, 25:00) is refused: `Date` would quietly roll it into March or the next day.
+ */
 export function parseWhen(s: string): Date | undefined {
-  const m = s.trim().match(/^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{1,2}):(\d{2}))?/);
+  const m = s.trim().match(WHEN_RE);
   if (!m) return;
-  const d = new Date(+m[1], +m[2] - 1, +m[3], m[4] ? +m[4] : 9, m[5] ? +m[5] : 0);
-  return Number.isNaN(d.getTime()) ? undefined : d;
+  const [year, month, day, hour, minute] = [+m[1], +m[2] - 1, +m[3], m[4] ? +m[4] : 9, m[5] ? +m[5] : 0];
+  const d = new Date(year, month, day, hour, minute);
+  const roundTrips =
+    d.getFullYear() === year &&
+    d.getMonth() === month &&
+    d.getDate() === day &&
+    d.getHours() === hour &&
+    d.getMinutes() === minute;
+  return roundTrips ? d : undefined;
+}
+
+/** Why parseWhen refused `s`, worded for the model to correct its call. */
+export function whenProblem(s: string): string {
+  return WHEN_RE.test(s.trim())
+    ? `"${s}" doesn't exist on the calendar or clock. Use a real date and time as YYYY-MM-DD HH:MM.`
+    : `Couldn't parse "${s}". Use YYYY-MM-DD HH:MM.`;
 }
 
 export async function addReminder(title: string, when?: Date, list?: string): Promise<string> {
@@ -76,14 +95,33 @@ set endD to startD + (1 * days)
 tell application "Calendar"
   repeat with c in calendars
     repeat with e in (every event of c whose start date ≥ startD and start date < endD)
-      set out to out & (time string of (start date of e)) & " — " & (summary of e) & linefeed
+      set out to out & (time of (start date of e)) & tab & (time string of (start date of e)) & " — " & (summary of e) & linefeed
     end repeat
   end repeat
 end tell
 return out`,
     12000,
   );
-  return out.split('\n').filter(Boolean).sort();
+  return sortEvents(out);
+}
+
+/**
+ * Turn the Calendar script's "<seconds since midnight>\t<time> — <title>" lines into display lines in start order.
+ * The display time is a locale string ("10:00:00 AM"), which sorts wrongly as text, so the seconds are the sort key.
+ */
+export function sortEvents(out: string): string[] {
+  return out
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => {
+      const tab = line.indexOf('\t');
+      const secs = Number(line.slice(0, tab));
+      return tab > 0 && Number.isFinite(secs)
+        ? { secs, text: line.slice(tab + 1) }
+        : { secs: Number.MAX_SAFE_INTEGER, text: line };
+    })
+    .sort((a, b) => a.secs - b.secs)
+    .map((e) => e.text);
 }
 
 export const remindersTool = defineTool({
@@ -103,7 +141,7 @@ export const remindersTool = defineTool({
       if (action === 'add') {
         if (!title) return { output: 'title is required', isError: true };
         const d = when ? parseWhen(when) : undefined;
-        if (when && !d) return { output: `Couldn't parse "${when}". Use YYYY-MM-DD HH:MM.`, isError: true };
+        if (when && !d) return { output: whenProblem(when), isError: true };
         const s = await addReminder(title, d);
         return { output: `Added reminder: ${s}`, summary: s };
       }
