@@ -309,6 +309,19 @@ describe('expanding a command', () => {
     expect(r.text).toBe('A: $2 B: $ARGUMENTS All: $2 $ARGUMENTS');
   });
 
+  it('does not also append the arguments when a shell part reads them', async () => {
+    const dir = project();
+    for (const body of [
+      'Log: !`printf "<%s>" "$1"`',
+      'Log: !`printf "<%s>" "$ARGUMENTS"`',
+      'Log: !`printf "<%s>" "${1}"`',
+    ]) {
+      const r = await expandCommand(user(body), 'abc', dir);
+      expect(r.text).toContain('<abc>');
+      expect(r.text).not.toMatch(/\n\nabc$/);
+    }
+  });
+
   it('gives a shell part the argument words as its positional parameters', async () => {
     const dir = project();
     const pwned = join(dir, 'pwned3');

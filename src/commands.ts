@@ -116,7 +116,8 @@ export async function expandCommand(c: CustomCommand, args: string, cwd: string)
   let at = 0;
   let usesArgs = false; // when the template doesn't place its arguments, they go at the end
   for (const m of c.body.matchAll(PLACEHOLDER)) {
-    usesArgs ||= m[2] !== undefined || m[0] === '$ARGUMENTS';
+    // A shell part that reads $ARGUMENTS or $1…$9 places the arguments too.
+    usesArgs ||= m[2] !== undefined || m[0] === '$ARGUMENTS' || (m[1] !== undefined && SHELL_ARGS.test(m[1]));
     text += c.body.slice(at, m.index);
     at = m.index + m[0].length;
     text += await placeholderValue(m, args, words, cwd, allowShell);
@@ -161,6 +162,9 @@ function leftOutNotice(c: CustomCommand, shell: string[], cwd: string): string {
     'Read the file, then run /trust (or `quail trust`) to let them run.',
   ].join(' ');
 }
+
+/** A shell part that reads the arguments: `$ARGUMENTS`, `${ARGUMENTS}`, `$1`…`$9` or `${1}`…`${9}`. */
+const SHELL_ARGS = /\$\{?(ARGUMENTS\b|[1-9])/;
 
 const run = promisify(execFile);
 
