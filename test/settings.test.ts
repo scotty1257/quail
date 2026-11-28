@@ -104,7 +104,7 @@ describe('mentions and shell context', () => {
   it('attaches mentioned files and strips them for display', () => {
     const cwd = mkdtempSync(join(tmpdir(), 'quail-m-'));
     writeFileSync(join(cwd, 'notes.md'), 'remember the milk');
-    const r = expandMentions('summarize @notes.md please, and @missing.txt', cwd);
+    const r = expandMentions('summarize @notes.md please, and @missing.txt', cwd, { allow: [], deny: [], ask: [] });
     expect(r.files).toEqual(['notes.md']);
     expect(r.text).toMatch(/<file path="notes.md">\nremember the milk/);
     expect(stripContext(r.text)).toBe('summarize @notes.md please, and @missing.txt');

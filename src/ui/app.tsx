@@ -1452,7 +1452,7 @@ export function App({
 
   async function submitMessage(v: string, typed?: string) {
     const s = sessionRef.current;
-    const mentions = expandMentions(v, s.cwd);
+    const mentions = expandMentions(v, s.cwd, s.settings.rules);
     const att = extractImages(mentions.text, s.cwd);
     if (att.images.length) {
       const caps = await modelCapabilities(s.config.host, s.model);

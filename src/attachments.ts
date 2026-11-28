@@ -4,6 +4,7 @@ import { basename, join, relative } from 'node:path';
 import type { Message } from 'ollama';
 import { dataDir } from './paths';
 import { ensurePrivateDir } from './privatefs';
+import { decide, type Rules, readBlocked } from './settings';
 import { resolvePath } from './tools/fs';
 
 const IMAGE_RE = /\.(png|jpe?g|gif|webp|bmp|heic)$/i;
@@ -94,8 +95,12 @@ export function toMarkdown(title: string, model: string, messages: Message[]): s
  * The text keeps the mention; the contents go in an <attached_files> block at the end.
  * Only regular files and directories are read: a device (`@/dev/zero`) never ends and a named pipe blocks until
  * something writes to it. A mention that can't be read is skipped with a one-line note, so the send still goes through.
+ *
+ * Read rules apply as they do to read_file, with one difference: the user typed the mention, so an ask rule counts as
+ * approved. A deny rule still wins, and a directory listing leaves out what a deny rule covers. Secret paths
+ * (secretPathReason) are attached without asking, because the user named them explicitly.
  */
-export function expandMentions(text: string, cwd: string): { text: string; files: string[] } {
+export function expandMentions(text: string, cwd: string, rules: Rules): { text: string; files: string[] } {
   const files: string[] = [];
   const blocks: string[] = [];
   let budget = 60_000;
@@ -115,12 +120,16 @@ export function expandMentions(text: string, cwd: string): { text: string; files
       blocks.push(skippedNote(rel, 'not a regular file'));
       continue;
     }
+    if (decide(rules, info.isDirectory() ? 'list_dir' : 'read_file', { path: p }, cwd) === 'deny') {
+      blocks.push(skippedNote(rel, 'a deny rule in your permissions covers it'));
+      continue;
+    }
     const cap = Math.min(30_000, budget);
     if (info.isFile() && info.size > 2_000_000) continue;
     if (info.isFile() && cap <= 0) break;
     let block: { text: string; chars: number } | undefined;
     try {
-      block = info.isDirectory() ? { text: directoryBlock(p, rel), chars: 0 } : fileBlock(p, rel, cap);
+      block = info.isDirectory() ? { text: directoryBlock(p, rel, rules, cwd), chars: 0 } : fileBlock(p, rel, cap);
     } catch (e) {
       blocks.push(skippedNote(rel, `couldn't read it (${(e as NodeJS.ErrnoException).code ?? 'error'})`));
       continue;
@@ -137,10 +146,14 @@ export function expandMentions(text: string, cwd: string): { text: string; files
 /** The note left in place of a mention that wasn't attached, so the model knows why it's missing. */
 const skippedNote = (rel: string, why: string) => `<skipped path="${rel}">${why}</skipped>`;
 
-/** A directory's first 200 entries, without node_modules and .git. */
-function directoryBlock(p: string, rel: string): string {
+/**
+ * A directory's first 200 entries, without node_modules, .git and what a deny rule covers. The directory itself
+ * counts as approved (the user named it), so ask rules inside it don't hide anything, as readBlocked does for grep.
+ */
+function directoryBlock(p: string, rel: string, rules: Rules, cwd: string): string {
   const entries = readdirSync(p, { withFileTypes: true })
     .filter((e) => !['node_modules', '.git'].includes(e.name))
+    .filter((e) => !readBlocked(rules, 'list_dir', join(p, e.name), cwd, p))
     .slice(0, 200)
     .map((e) => `${e.name}${e.isDirectory() ? '/' : ''}`);
   return `<directory path="${rel}">\n${entries.join('\n')}\n</directory>`;
