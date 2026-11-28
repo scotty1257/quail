@@ -87,6 +87,12 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - Cancelling now also stops an Ollama request that is still waiting for the model to load.
 
 ### Fixed
+- The repeated-call guard no longer stops the normal "run the tests, edit, run them again" loop. It stops a call repeated with nothing changed in between, or one run more than 6 times in a turn.
+- A turn goes to the heavy model only after failing steps in a row. Two unrelated failures far apart no longer hand it over.
+- In code mode, the first turn's system prompt includes the full repo map, and the prompt stays byte-identical across turns.
+- The "re-reads the conversation when thinking is toggled" notice no longer shows up wrongly after switching to the heavy model or after a subagent.
+- A summary or subagent report from a server that stops answering is cancelled after the watchdog's stall limit instead of hanging the turn.
+- Checkpoints work when your git config signs commits. If one can't be saved, quail tells you once, with git's error, and starts saving again once it's fixed.
 - A key added or changed with `/connect` or `quail setup` is used on the next request, without restarting quail.
 - The model loaded at startup uses the same context size as the first turn, so that turn doesn't reload it.
 - A hosted model's error that only mentions tools (a rate limit or a too-long prompt) no longer turns tools off for that model for the rest of the session. A too-long prompt now suggests `/compact`.
