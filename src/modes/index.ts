@@ -12,7 +12,7 @@ import { readPersona } from '../config';
 import { mcpTools } from '../mcp';
 import { projectFiles, sh } from '../project';
 import { prepareRepoIndex, repoIndexSettled, repoMapText } from '../repomap';
-import type { Rules } from '../settings';
+import { decide, type Rules } from '../settings';
 import { allMemories, listTodos } from '../store/db';
 import { calculateTool } from '../tools/calc';
 import { apiDocsTool, codeNavTool } from '../tools/code';
@@ -172,11 +172,20 @@ export function gitSnapshot(cwd: string): { branch: string; text: string } | und
   };
 }
 
+/**
+ * Whether a deny rule keeps a file out of the system prompt's file list and repo map. Ask rules don't count: nobody
+ * can be asked while the prompt is built, and read_file asks when the model opens one. Rules are fixed for the
+ * session, so the prompt stays byte-identical across turns.
+ */
+const deniedInPrompt = (rules: Rules, cwd: string) =>
+  rules.deny.length ? (file: string) => decide(rules, 'read_file', { path: file }, cwd) === 'deny' : undefined;
+
 export function codePrompt(s: Session): string {
   const cwd = s.cwd;
   const isGit = sh(cwd, 'git', ['rev-parse', '--is-inside-work-tree']) === 'true';
-  const files = projectFiles(cwd);
-  const map = repoMapText(cwd, files);
+  const denied = deniedInPrompt(s.settings.rules, cwd);
+  const files = denied ? projectFiles(cwd).filter((f) => !denied(f)) : projectFiles(cwd);
+  const map = repoMapText(cwd, files, denied);
   const docs = hasApiDocs(s.config, cwd);
   const instructions = PROJECT_FILES.map((f) => join(cwd, f))
     .filter(existsSync)

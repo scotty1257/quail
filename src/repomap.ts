@@ -214,9 +214,18 @@ export async function tagFile(file: string, text: string): Promise<FileTags | un
   }
 }
 
+interface RankedFile {
+  file: string;
+  defs: Def[];
+}
+
 export interface RepoIndex {
   /** symbol name → where it's defined */
   defs: Map<string, { file: string; line: number; signature: string }[]>;
+  /** Files with definitions, most-used first, and the character budget the map was built for. */
+  ranked: RankedFile[];
+  budget: number;
+  /** The map of every file. */
   map: string;
 }
 
@@ -264,13 +273,18 @@ export async function buildRepoIndex(cwd: string, files: string[], budget = 7000
     if (isTest(file)) s *= 0.2;
     score.set(file, s);
   }
-  const ranked = [...tags.keys()].sort((a, b) => score.get(b)! - score.get(a)! || a.localeCompare(b));
+  const ranked = [...tags.keys()]
+    .sort((a, b) => score.get(b)! - score.get(a)! || a.localeCompare(b))
+    .map((file) => ({ file, defs: tags.get(file)!.defs }));
+  return { defs, ranked, budget, map: renderMap(ranked, budget) };
+}
 
+/** The map text: files in rank order with their signatures, then names only once `budget` characters are used. */
+function renderMap(ranked: RankedFile[], budget: number): string {
   const blocks: string[] = [];
   let used = 0;
   let skipped = 0;
-  for (const f of ranked) {
-    const ds = tags.get(f)!.defs;
+  for (const { file: f, defs: ds } of ranked) {
     if (!ds.length) continue;
     const lines = ds.slice(0, 40).map((d) => `${'  '.repeat(Math.min(d.depth, 2) + 1)}${d.line}: ${d.signature}`);
     if (ds.length > 40) lines.push(`    … ${ds.length - 40} more`);
@@ -294,7 +308,7 @@ export async function buildRepoIndex(cwd: string, files: string[], budget = 7000
     used += block.length + 1;
   }
   if (skipped) blocks.push(`… ${skipped} more files not shown (use grep or code_nav)`);
-  return { defs, map: blocks.join('\n') };
+  return blocks.join('\n');
 }
 
 // One index per directory per process: the map goes in the system prompt, which must stay byte-stable.
@@ -315,9 +329,22 @@ export function prepareRepoIndex(cwd: string, files: () => string[]): Promise<Re
 export const repoIndex = (cwd: string) => ready.get(cwd);
 export const repoIndexSettled = (cwd: string) => ready.has(cwd);
 
-/** The tree-sitter map when ready, otherwise the regex map. */
-export function repoMapText(cwd: string, files: string[]): string {
-  return ready.get(cwd)?.map ?? regexCodeMap(cwd, files);
+/**
+ * The tree-sitter map when ready, otherwise the regex map, without the files `hidden` names (those a deny rule
+ * covers). `hidden` must give the same answer for the whole session, since the map goes in the system prompt.
+ */
+export function repoMapText(cwd: string, files: string[], hidden?: (file: string) => boolean): string {
+  const idx = ready.get(cwd);
+  if (!hidden) return idx?.map ?? regexCodeMap(cwd, files);
+  if (!idx)
+    return regexCodeMap(
+      cwd,
+      files.filter((f) => !hidden(f)),
+    );
+  return renderMap(
+    idx.ranked.filter((r) => !hidden(r.file)),
+    idx.budget,
+  );
 }
 
 /** Drop the cached index (e.g. after /clear in a changed project). */
