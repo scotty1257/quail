@@ -210,6 +210,23 @@ export async function runDoctor(
       detail: 'not connected (optional) — quail setup openrouter to use hosted models',
     });
 
+  // NVIDIA NIM: once a key is set, check it's accepted (without spending quota; see checkNvidiaKey).
+  const nv = remoteModel('nvidia/x');
+  if (nv?.apiKey) {
+    const { checkNvidiaKey } = await import('./llm/nvidia');
+    const r = await checkNvidiaKey(nv.apiKey);
+    add(
+      r.ok
+        ? { name: 'NVIDIA NIM', status: 'ok', detail: 'key accepted' }
+        : { name: 'NVIDIA NIM', status: 'fail', detail: r.error, fix: 'quail setup nvidia (paste a new key)' },
+    );
+  } else
+    add({
+      name: 'NVIDIA NIM',
+      status: 'ok',
+      detail: 'not connected (optional) — quail setup nvidia to use hosted models',
+    });
+
   const servers = Object.keys(config.mcp?.servers ?? {});
   if (servers.length) {
     const { mcpClients, startMcp, stopMcp } = await import('./mcp');

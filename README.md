@@ -348,7 +348,7 @@ Other settings worth knowing:
 | `telemetryDays` | `90` | Days of local telemetry to keep (0 = forever) |
 | `checkpointDays` | `30` | Checkpoints of projects untouched this long are deleted (0 = never) |
 
-### Hosted models (OpenRouter, Nous Research)
+### Hosted models (OpenRouter, NVIDIA NIM, Nous Research)
 
 Any model written as `<provider>/<model>` goes to that provider's OpenAI-compatible API instead of Ollama. You can use it anywhere a model goes: `[models]`, `/model`, or `-m`.
 
@@ -367,7 +367,16 @@ come first; the rest are marked *chat only (no tools)* and can't edit files or r
 shell, `quail models openrouter <words>` prints the same list. `/model save` makes the model you're using the
 default for the current mode (it edits just that line of `config.toml`).
 
+**Connect NVIDIA NIM** (NVIDIA's hosted models with a free development quota): create a key at
+https://build.nvidia.com/settings/api-keys, then run `quail setup nvidia` or `/connect nvidia`, or
+`export NVIDIA_API_KEY=…`. The key is checked without using any of the quota, and `quail doctor` checks it again.
+Model names keep NVIDIA's own prefix, so they read `nvidia/<org>/<model>`, as in `nvidia/nvidia/nemotron-3.5-bolt-e4b`.
+`/model` and `quail models nvidia` list the chat models. Embedding, safety and detector models are left out. NVIDIA
+marks only some models as able to call tools, so a model with no mark may still call tools: try it in code mode.
+
 ```sh
+quail setup nvidia                           # NVIDIA NIM: paste your nvapi-… key
+quail -m nvidia/nvidia/nemotron-3.5-bolt-e4b
 quail setup openrouter                       # paste your key
 quail models openrouter qwen coder           # find a model
 quail code -m openrouter/qwen/qwen3-coder    # use it

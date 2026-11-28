@@ -96,35 +96,65 @@ export function toOpenAIMessages(msgs: Message[], o: { reasoning?: boolean } = {
   return out;
 }
 
-/** Splits `<think>…</think>` out of streamed content (Hermes and other open models reason inline). */
+/**
+ * Inline reasoning delimiters, as [open, close]. `<think>` is Hermes, Qwen and most open models; `<|channel>thought`
+ * is Gemma-style, which NVIDIA NIM passes through in `content` for some models (nemotron-3.5-bolt-e4b).
+ */
+const THINK_TAGS: [string, string][] = [
+  ['<think>', '</think>'],
+  ['<|channel>thought', '<channel|>'],
+];
+
+/** The length of the longest tail of `s` that is the start of one of `tags` (a tag split across chunks). */
+function partialTagTail(s: string, tags: string[]): number {
+  for (let k = Math.min(Math.max(...tags.map((t) => t.length)) - 1, s.length); k > 0; k--) {
+    const tail = s.slice(-k);
+    if (tags.some((t) => t.length > k && t.startsWith(tail))) return k;
+  }
+  return 0;
+}
+
+/** Splits inline reasoning (`<think>…</think>` and the like) out of streamed content. */
 export class ThinkSplitter {
   private buf = '';
-  private inThink = false;
+  /** The closing tag while inside reasoning; undefined outside it. */
+  private close: string | undefined;
+  /** Drop the newline that follows `<|channel>thought`, even when it arrives in the next chunk. */
+  private skipNewline = false;
   push(chunk: string, flush = false): { text: string; thinking: string } {
     this.buf += chunk;
     let text = '';
     let thinking = '';
     for (;;) {
-      const tag = this.inThink ? '</think>' : '<think>';
-      const at = this.buf.indexOf(tag);
-      if (at >= 0) {
-        if (this.inThink) thinking += this.buf.slice(0, at);
-        else text += this.buf.slice(0, at);
-        this.buf = this.buf.slice(at + tag.length);
-        this.inThink = !this.inThink;
-        continue;
+      if (this.skipNewline && this.buf) {
+        if (this.buf.startsWith('\n')) this.buf = this.buf.slice(1);
+        this.skipNewline = false;
+      }
+      if (this.close) {
+        const at = this.buf.indexOf(this.close);
+        if (at >= 0) {
+          thinking += this.buf.slice(0, at);
+          this.buf = this.buf.slice(at + this.close.length);
+          this.close = undefined;
+          continue;
+        }
+      } else {
+        const next = THINK_TAGS.map(([open, close]) => ({ open, close, at: this.buf.indexOf(open) }))
+          .filter((t) => t.at >= 0)
+          .sort((a, b) => a.at - b.at)[0];
+        if (next) {
+          text += this.buf.slice(0, next.at);
+          this.buf = this.buf.slice(next.at + next.open.length);
+          this.close = next.close;
+          this.skipNewline = next.open !== '<think>';
+          continue;
+        }
       }
       // Hold back a tail that could be the start of a tag split across chunks.
-      let keep = 0;
-      if (!flush)
-        for (let k = Math.min(tag.length - 1, this.buf.length); k > 0; k--)
-          if (tag.startsWith(this.buf.slice(-k))) {
-            keep = k;
-            break;
-          }
+      const keep = flush ? 0 : partialTagTail(this.buf, this.close ? [this.close] : THINK_TAGS.map(([o]) => o));
       const emit = this.buf.slice(0, this.buf.length - keep);
       this.buf = this.buf.slice(this.buf.length - keep);
-      if (this.inThink) thinking += emit;
+      if (this.close) thinking += emit;
       else text += emit;
       return { text, thinking };
     }
@@ -135,8 +165,11 @@ async function fail(res: Response, r: RemoteModel): Promise<never> {
   const body = await res.text().catch(() => '');
   let msg = body;
   try {
-    const j = JSON.parse(body) as { error?: { message?: string } | string; message?: string };
-    msg = (typeof j.error === 'string' ? j.error : j.error?.message) ?? j.message ?? body;
+    // OpenAI: { error: { message } }; some servers { error: "…" } or { message }; NVIDIA NIM: { title, detail }.
+    // Each field is checked to be a string: validation errors may carry a list or an object there instead.
+    const j = JSON.parse(body) as { error?: { message?: unknown } | unknown; message?: unknown; detail?: unknown };
+    const str = (v: unknown) => (typeof v === 'string' && v ? v : undefined);
+    msg = str(j.error) ?? str((j.error as { message?: unknown })?.message) ?? str(j.message) ?? str(j.detail) ?? body;
   } catch {}
   if (res.status === 401 || res.status === 403)
     msg = `${msg || 'unauthorized'} — check your ${r.provider} key (${r.keyHint})`;

@@ -434,7 +434,7 @@ export const CONFIG_TEMPLATE = `# quail configuration — every key is optional;
 # auto = true                      # inject docs for API names mentioned in your message or in compiler errors
 
 # Hosted models: set a model to "<provider>/<model>" anywhere above (or /model, -m).
-# Keys come from the environment by default: OPENROUTER_API_KEY, NOUS_API_KEY.
+# Keys come from the environment by default: OPENROUTER_API_KEY, NOUS_API_KEY, NVIDIA_API_KEY.
 # [providers.openrouter]           # https://openrouter.ai/keys
 # baseUrl = "https://openrouter.ai/api/v1"
 # apiKeyEnv = "OPENROUTER_API_KEY"
@@ -443,6 +443,10 @@ export const CONFIG_TEMPLATE = `# quail configuration — every key is optional;
 # baseUrl = "https://inference-api.nousresearch.com/v1"
 # apiKeyEnv = "NOUS_API_KEY"
 # models = ["Hermes-4-405B", "Hermes-4-70B"]
+# [providers.nvidia]               # NVIDIA NIM — https://build.nvidia.com/settings/api-keys (free quota)
+# baseUrl = "https://integrate.api.nvidia.com/v1"
+# apiKeyEnv = "NVIDIA_API_KEY"
+# models = ["nvidia/nemotron-3.5-bolt-e4b"]   # use as nvidia/nvidia/nemotron-3.5-bolt-e4b
 # [providers.local]                # any other OpenAI-compatible server: llama.cpp, vLLM, LM Studio…
 # baseUrl = "http://localhost:8080/v1"
 # apiKey = "none"

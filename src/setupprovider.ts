@@ -1,6 +1,6 @@
 import chalk from 'chalk';
 import { credentialsPath, maskKey, saveKey, storedKey } from './credentials';
-import { listProviders, remoteModel } from './llm/providers';
+import { KEY_PAGES, listProviders, remoteModel } from './llm/providers';
 import { theme } from './ui/theme';
 
 /** Read a secret from the terminal without echoing it (• per character), or from a pipe. */
@@ -45,8 +45,13 @@ export async function readSecret(prompt: string): Promise<string> {
   });
 }
 
-/** Check a key with the provider before saving it. Only OpenRouter has a key endpoint; others are saved as given. */
+/** Check a key with the provider before saving it. OpenRouter and NVIDIA are checked; others are saved as given. */
 export async function verifyKey(provider: string, key: string): Promise<{ ok: boolean; detail: string }> {
+  if (provider === 'nvidia') {
+    const { checkNvidiaKey } = await import('./llm/nvidia');
+    const r = await checkNvidiaKey(key);
+    return r.ok ? { ok: true, detail: 'key accepted' } : { ok: false, detail: r.error };
+  }
   if (provider !== 'openrouter') return { ok: true, detail: 'saved (not checked: no key endpoint for this provider)' };
   const { checkOpenRouterKey } = await import('./llm/openrouter');
   const r = await checkOpenRouterKey(key);
@@ -80,7 +85,7 @@ export async function setupProvider(provider: string, remove: boolean): Promise<
         `A ${provider} key is already set in your environment or config (${maskKey(r.apiKey)}); it takes precedence over a saved one.`,
       ),
     );
-  if (provider === 'openrouter') console.log(dim('Create a key at https://openrouter.ai/settings/keys'));
+  if (KEY_PAGES[provider]) console.log(dim(`Create a key at ${KEY_PAGES[provider]}`));
   let key: string;
   try {
     key = await readSecret(`${provider} API key: `);

@@ -32,7 +32,7 @@ import { saveModelChoice } from '../configedit';
 import { credentialsPath, saveKey } from '../credentials';
 import { doctorMarkdown, runDoctor } from '../doctor';
 import { listModels, makeRoomFor, modelCapabilities } from '../llm/client';
-import { isRemote, listProviders, remoteModel } from '../llm/providers';
+import { isRemote, KEY_PAGES, listProviders, remoteModel } from '../llm/providers';
 import { mcpClients, mcpReport } from '../mcp';
 import { fitHint } from '../memfit';
 import { saveMemory, suggestMemories } from '../memory';
@@ -103,7 +103,7 @@ type Picker = { title: string; items: SelectItem<string>[]; onSelect: (v: string
 const BUILTIN: [string, string][] = [
   ['/help', 'show commands and shortcuts'],
   ['/model', 'switch model (no argument: pick from a list, hosted ones included); /model save makes it the default'],
-  ['/connect', 'connect a hosted provider: /connect openrouter (paste your API key)'],
+  ['/connect', 'connect a hosted provider: /connect openrouter or /connect nvidia (paste your API key)'],
   ['/heavy', 'toggle the heavy model for hard problems'],
   ['/think', 'toggle thinking'],
   ['/output', "the last tool's whole output"],
@@ -963,31 +963,45 @@ export function App({
                 (name) => ({ name, provider: p.name, hint: 'hosted' }),
               ),
             );
-            // OpenRouter: its whole catalog (models that can call tools), once connected; otherwise a way to connect.
-            const orReady = providers.some((p) => p.name === 'openrouter');
-            let orItems: { label: string; value: string; hint: string }[] = [];
-            if (orReady) {
+            // OpenRouter and NVIDIA: the whole catalog once connected (tool callers first); otherwise a way to connect.
+            const catalogItems = async (
+              provider: string,
+              label: string,
+              load: () => Promise<{ id: string; hint: string }[]>,
+            ): Promise<{ label: string; value: string; hint: string }[]> => {
+              if (!providers.some((p) => p.name === provider)) return [];
               try {
-                const { openRouterModels, modelHint, sortForPicker } = await import('../llm/openrouter');
-                const catalog = sortForPicker(await openRouterModels());
-                orItems = catalog.map((m) => ({
-                  label: `openrouter/${m.id}`,
-                  value: `openrouter/${m.id}`,
-                  hint: `${modelHint(m)}${`openrouter/${m.id}` === s.model ? ' · (current)' : ''}`,
+                const items = (await load()).map((m) => ({
+                  label: `${provider}/${m.id}`,
+                  value: `${provider}/${m.id}`,
+                  hint: `${m.hint}${`${provider}/${m.id}` === s.model ? ' · (current)' : ''}`,
                 }));
-                // Configured OpenRouter models that are in the catalog are listed from it, with its details.
-                const listed = new Set(orItems.map((i) => i.value));
+                // Configured models that are in the catalog are listed from it, with its details.
+                const listed = new Set(items.map((i) => i.value));
                 for (let i = remote.length - 1; i >= 0; i--) if (listed.has(remote[i].name)) remote.splice(i, 1);
+                return items;
               } catch (e) {
-                notice(`${(e as Error).message} — showing the configured OpenRouter models only`, 'warn');
+                notice(`${(e as Error).message} — showing the configured ${label} models only`, 'warn');
+                return [];
               }
-            }
+            };
+            const orItems = await catalogItems('openrouter', 'OpenRouter', async () => {
+              const { openRouterModels, modelHint, sortForPicker } = await import('../llm/openrouter');
+              return sortForPicker(await openRouterModels()).map((m) => ({ id: m.id, hint: modelHint(m) }));
+            });
+            const nvItems = await catalogItems('nvidia', 'NVIDIA', async () => {
+              const { nvidiaModels, modelHint, sortForPicker } = await import('../llm/nvidia');
+              return sortForPicker(await nvidiaModels()).map((m) => ({ id: m.id, hint: modelHint(m) }));
+            });
             const connectItems = listProviders()
-              .filter((p) => !p.ready && p.name === 'openrouter')
+              .filter((p) => !p.ready && KEY_PAGES[p.name])
               .map((p) => ({
                 label: `Connect ${p.name}…`,
                 value: `__connect:${p.name}`,
-                hint: 'hundreds of hosted models — paste an API key',
+                hint:
+                  p.name === 'nvidia'
+                    ? 'hosted NIM models, free quota — paste an API key'
+                    : 'hosted models — paste an API key',
               }));
             setPicker({
               title: 'Choose a model',
@@ -1012,6 +1026,7 @@ export function App({
                   hint: [m.hint, m.name === s.model ? '(current)' : ''].filter(Boolean).join(' · '),
                 })),
                 ...orItems,
+                ...nvItems,
                 ...connectItems,
               ],
               onSelect: (v) => {
@@ -1741,8 +1756,8 @@ export function App({
       <Text bold color={theme.cream}>
         Connect {connect.provider}
       </Text>
-      {connect.provider === 'openrouter' ? (
-        <Text color={theme.faint}>Create a key at https://openrouter.ai/settings/keys, then paste it here.</Text>
+      {KEY_PAGES[connect.provider] ? (
+        <Text color={theme.faint}>Create a key at {KEY_PAGES[connect.provider]}, then paste it here.</Text>
       ) : null}
       {connect.error ? <Text color={theme.err}>{connect.error}</Text> : null}
       {connect.checking ? (

@@ -50,6 +50,7 @@ ${chalk.bold('Usage')}
   quail serve [port]             local HTTP API over the agent (127.0.0.1, default port 4317, needs the token it prints)
   quail models                   list local models and quail's defaults
   quail models openrouter [words]  OpenRouter models: context, price, tool calling
+  quail models nvidia [words]    NVIDIA NIM models: context, vision, tool calling
   quail memory [list|add|rm]     manage long-term memory
   quail sessions [list|rm|prune]  list, delete or prune saved sessions
   quail config                   create/show the config file
@@ -57,6 +58,7 @@ ${chalk.bold('Usage')}
   quail trust                    trust this project's .quail/settings.toml (hooks, checks, allow rules)
   quail setup search             set up web search for grounding
   quail setup openrouter         connect OpenRouter: paste a key (checked, saved privately); --remove forgets it
+  quail setup nvidia             connect NVIDIA NIM (build.nvidia.com, free quota); --remove forgets it
   quail shell-init [zsh|bash]    print the "?? <request>" shell widget (add to your rc file)
 
 ${chalk.bold('Options')}
@@ -220,8 +222,8 @@ async function main() {
 
   switch (sub) {
     case 'models':
-      if (positionals[1] === 'openrouter')
-        return openRouterModelsCommand(config, positionals.slice(2).join(' '), !!values.refresh);
+      if (positionals[1] === 'openrouter' || positionals[1] === 'nvidia')
+        return catalogModelsCommand(config, positionals[1], positionals.slice(2).join(' '), !!values.refresh);
       return modelsCommand(config);
     case 'memory':
     case 'memories':
@@ -752,7 +754,7 @@ async function setupCommand(config: Config, what?: string, remove = false) {
     process.exitCode = await setupProvider(what, remove);
     return;
   }
-  if (what !== 'search') fail('Usage: quail setup search | quail setup openrouter [--remove]');
+  if (what !== 'search') fail('Usage: quail setup search | quail setup openrouter|nvidia [--remove]');
   const current = searchProvider(config);
   const md = `**Web search for quail** — used by \`web_search\` and answer grounding (\`/web\`).
 
@@ -784,31 +786,46 @@ Then run \`quail setup search\` again to test it.`;
   }
 }
 
-/** `quail models openrouter [search]`: OpenRouter's models (tool-capable first), with context and price. */
-async function openRouterModelsCommand(config: Config, search: string, refresh: boolean) {
-  const { openRouterModels, modelHint, sortForPicker } = await import('./llm/openrouter');
-  const all = await openRouterModels({ refresh }).catch((e: Error) => fail(e.message));
+/** `quail models openrouter|nvidia [search]`: a hosted catalog (tool callers first), with context and price. */
+async function catalogModelsCommand(
+  config: Config,
+  provider: 'openrouter' | 'nvidia',
+  search: string,
+  refresh: boolean,
+) {
+  const label = provider === 'nvidia' ? 'NVIDIA NIM' : 'OpenRouter';
+  const all: { id: string; name: string; tools: boolean | undefined; hint: string }[] = await (provider === 'nvidia'
+    ? import('./llm/nvidia').then(async ({ nvidiaModels, modelHint, sortForPicker }) =>
+        sortForPicker(await nvidiaModels({ refresh })).map((m) => ({ ...m, name: m.id, hint: modelHint(m) })),
+      )
+    : import('./llm/openrouter').then(async ({ openRouterModels, modelHint, sortForPicker }) =>
+        sortForPicker(await openRouterModels({ refresh })).map((m) => ({ ...m, hint: modelHint(m) })),
+      )
+  ).catch((e: Error) => fail(e.message));
   const words = search.toLowerCase().split(/\s+/).filter(Boolean);
-  const hits = sortForPicker(all.filter((m) => words.every((w) => `${m.id} ${m.name}`.toLowerCase().includes(w))));
-  const r = remoteModel('openrouter/x');
+  const hits = all.filter((m) => words.every((w) => `${m.id} ${m.name}`.toLowerCase().includes(w)));
+  const r = remoteModel(`${provider}/x`);
   const roles = new Map<string, string[]>();
   for (const [role, name] of Object.entries(config.models)) roles.set(name, [...(roles.get(name) ?? []), role]);
+  const tools = all.filter((m) => m.tools).length;
   console.log(
-    `\n  ${chalk.hex(theme.cream).bold('OpenRouter')}  ${r?.apiKey ? chalk.hex(theme.ok)('✓ connected') : chalk.hex(theme.warn)('not connected — quail setup openrouter')}  ${chalk.hex(theme.faint)(`${hits.length} of ${all.length} models${search ? ` matching “${search}”` : ''} · ${all.filter((m) => m.tools).length} can call tools (needed for code mode)`)}\n`,
+    `\n  ${chalk.hex(theme.cream).bold(label)}  ${r?.apiKey ? chalk.hex(theme.ok)('✓ connected') : chalk.hex(theme.warn)(`not connected — quail setup ${provider}`)}  ${chalk.hex(theme.faint)(`${hits.length} of ${all.length} models${search ? ` matching “${search}”` : ''} · ${tools} known to call tools (needed for code mode)`)}\n`,
   );
-  const w = Math.min(60, Math.max(20, ...hits.slice(0, 200).map((m) => m.id.length + 11)));
+  const w = Math.min(60, Math.max(20, ...hits.slice(0, 200).map((m) => m.id.length + provider.length + 1)));
   for (const m of hits.slice(0, 200)) {
-    const name = `openrouter/${m.id}`;
+    const name = `${provider}/${m.id}`;
     const role = roles.get(name);
     console.log(
-      `  ${chalk.hex(role ? theme.accent : theme.text)(name.padEnd(w))}  ${chalk.hex(theme.faint)(modelHint(m))}${role ? '  ' + chalk.hex(theme.accent2)(role.join(', ')) : ''}`,
+      `  ${chalk.hex(role ? theme.accent : theme.text)(name.padEnd(w))}  ${chalk.hex(theme.faint)(m.hint)}${role ? '  ' + chalk.hex(theme.accent2)(role.join(', ')) : ''}`,
     );
   }
   if (hits.length > 200)
-    console.log(chalk.hex(theme.faint)(`\n  … ${hits.length - 200} more — narrow it: quail models openrouter <words>`));
+    console.log(
+      chalk.hex(theme.faint)(`\n  … ${hits.length - 200} more — narrow it: quail models ${provider} <words>`),
+    );
   console.log(
     chalk.hex(theme.faint)(
-      `\n  Use one: /model in quail (type to filter), -m openrouter/<id>, or [models] code = "openrouter/<id>" in the config.\n`,
+      `\n  Use one: /model in quail (type to filter), -m ${provider}/<id>, or [models] code = "${provider}/<id>" in the config.\n`,
     ),
   );
 }

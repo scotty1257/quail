@@ -25,6 +25,16 @@ describe('remoteModel', () => {
       baseUrl: 'https://inference-api.nousresearch.com/v1',
     });
   });
+  it('routes nvidia/<org>/<model> to NVIDIA NIM with NVIDIA_API_KEY', () => {
+    vi.stubEnv('NVIDIA_API_KEY', 'nvapi-k');
+    expect(remoteModel('nvidia/nvidia/nemotron-3.5-bolt-e4b')).toMatchObject({
+      provider: 'nvidia',
+      id: 'nvidia/nemotron-3.5-bolt-e4b',
+      baseUrl: 'https://integrate.api.nvidia.com/v1',
+      apiKey: 'nvapi-k',
+      keyHint: 'quail setup nvidia (or export NVIDIA_API_KEY=…)',
+    });
+  });
   it('leaves Ollama names (including namespaced ones) alone', () => {
     expect(remoteModel('qwen3.5:4b')).toBeUndefined();
     expect(remoteModel('hf.co/user/model:Q4')).toBeUndefined();
@@ -73,6 +83,25 @@ describe('ThinkSplitter', () => {
     parts.push(s.push('', true));
     expect(parts.map((p) => p.thinking).join('')).toBe('plan it');
     expect(parts.map((p) => p.text).join('')).toBe('Answer here');
+  });
+  it('splits Gemma-style <|channel>thought … <channel|> (seen from NVIDIA NIM)', () => {
+    const s = new ThinkSplitter();
+    const parts = ['<|chan', 'nel>thought\nRead calc.py', ' first.<chan', 'nel|>Fixed it.'].map((c) => s.push(c));
+    parts.push(s.push('', true));
+    expect(parts.map((p) => p.thinking).join('')).toBe('Read calc.py first.');
+    expect(parts.map((p) => p.text).join('')).toBe('Fixed it.');
+  });
+  it('drops the newline after <|channel>thought when it arrives in the next chunk', () => {
+    const s = new ThinkSplitter();
+    const parts = ['<|channel>thought', '\nplan<channel|>', 'ok'].map((c) => s.push(c));
+    parts.push(s.push('', true));
+    expect(parts.map((p) => p.thinking).join('')).toBe('plan');
+    expect(parts.map((p) => p.text).join('')).toBe('ok');
+  });
+  it('leaves text that only looks like the start of a tag', () => {
+    const s = new ThinkSplitter();
+    const parts = [s.push('a <thin'), s.push('g> b <|chan'), s.push('ge', true)];
+    expect(parts.map((p) => p.text).join('')).toBe('a <thing> b <|change');
   });
 });
 
@@ -131,6 +160,37 @@ describe('chatStream with a hosted model', () => {
     const done = events.at(-1) as Extract<StreamEvent, { type: 'done' }>;
     expect(done.message.tool_calls).toEqual([{ function: { name: 'read_file', arguments: { path: 'a.ts' } } }]);
     expect(done.stats).toMatchObject({ promptTokens: 12, evalTokens: 7 });
+  });
+
+  it("shows NVIDIA's error detail and how to fix the key", async () => {
+    vi.stubEnv('NVIDIA_API_KEY', 'bad');
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(JSON.stringify({ status: 403, title: 'Forbidden', detail: 'Authorization failed' }), {
+            status: 403,
+          }),
+      ),
+    );
+    const run = async () => {
+      for await (const _ of chatStream('h', { model: 'nvidia/x/y', messages: [], numCtx: 1 }));
+    };
+    await expect(run()).rejects.toThrow(
+      /nvidia 403: Authorization failed — check your nvidia key \(quail setup nvidia/,
+    );
+  });
+
+  it('keeps a readable error when detail is not a string (validation lists)', async () => {
+    vi.stubEnv('NVIDIA_API_KEY', 'k');
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(JSON.stringify({ detail: [{ loc: ['body'], msg: 'bad' }] }), { status: 422 })),
+    );
+    const run = async () => {
+      for await (const _ of chatStream('h', { model: 'nvidia/x/y', messages: [], numCtx: 1 }));
+    };
+    await expect(run()).rejects.toThrow(/^nvidia 422: \{"detail"/);
   });
 
   it('explains a missing key', async () => {

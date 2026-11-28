@@ -5,6 +5,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 ## [Unreleased]
 
 ### Added
+- NVIDIA NIM as a hosted provider: `quail setup nvidia` or `/connect nvidia` (the key is checked without using quota), its chat models in `/model` and `quail models nvidia`, and a key check in `quail doctor`. Use models as `nvidia/<org>/<model>`.
 - Mouse-wheel scrolling in fullscreen (`ui.mouse`; hold Option/Shift to select text). Ink drops mouse reports, so they are taken out of stdin first.
 - Live progress: the spinner shows elapsed time, tokens so far and tools run, and stays up while writing; a running tool shows its elapsed time and latest output line (`run_command`, `!cmd`, subagents).
 - The stats line shows the whole turn's time; the terminal title shows working/idle, and the bell rings after a long turn (`ui.notify`, `ui.notifyAfter`).
@@ -86,6 +87,8 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - Cancelling now also stops an Ollama request that is still waiting for the model to load.
 
 ### Fixed
+- Reasoning that some hosted models send inline as `<|channel>thought … <channel|>` is shown as thinking, not printed as part of the answer.
+- Errors from APIs that put their message in `detail` (NVIDIA NIM) now show that message instead of the raw JSON.
 - Memory fit budgets two thirds of RAM (macOS's default Metal limit) instead of 60%, so a 13.8 GB model on a 24 GB Mac is no longer flagged too big.
 - Background calls (memory extraction, grounding, shell suggestions, compaction) sent their own num_ctx (4096/8192/16384). When they used the same model as the conversation — the default with one local model — Ollama reloaded the model at the new size and threw away the conversation's KV cache. Every request now sends one consistent num_ctx per model.
 - `keep_alive = "-1"` (keep loaded forever) is sent as a number, which Ollama accepts.

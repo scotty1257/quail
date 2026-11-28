@@ -34,6 +34,18 @@ export const DEFAULT_PROVIDERS: Record<string, Provider> = {
     apiKeyEnv: 'NOUS_API_KEY',
     models: ['Hermes-4-405B', 'Hermes-4-70B'],
   },
+  // NVIDIA NIM (build.nvidia.com): a free development quota. The catalog is in /model once a key is set.
+  nvidia: {
+    baseUrl: 'https://integrate.api.nvidia.com/v1',
+    apiKeyEnv: 'NVIDIA_API_KEY',
+    models: ['nvidia/nemotron-3.5-bolt-e4b'],
+  },
+};
+
+/** Where to create a key, shown by `quail setup <provider>` and `/connect`. */
+export const KEY_PAGES: Record<string, string> = {
+  openrouter: 'https://openrouter.ai/settings/keys',
+  nvidia: 'https://build.nvidia.com/settings/api-keys',
 };
 
 let providers: Record<string, Provider> = DEFAULT_PROVIDERS;

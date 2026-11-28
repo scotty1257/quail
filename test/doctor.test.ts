@@ -1,9 +1,44 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULTS } from '../src/config';
 import { doctorReport, runDoctor } from '../src/doctor';
 
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+});
+
+/** Keys from the developer's shell or saved credentials must not reach a real provider from a test. */
+function noHostedKeys() {
+  vi.stubEnv('OPENROUTER_API_KEY', '');
+  vi.stubEnv('NVIDIA_API_KEY', '');
+  vi.stubEnv('NOUS_API_KEY', '');
+  vi.stubEnv('QUAIL_CONFIG_DIR', '/nonexistent-quail-config');
+}
+
 describe('doctor', () => {
+  it('reports a rejected NVIDIA key with how to fix it', async () => {
+    noHostedKeys();
+    vi.stubEnv('NVIDIA_API_KEY', 'nvapi-bad');
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (String(url).startsWith('https://integrate.api.nvidia.com/'))
+          return new Response(JSON.stringify({ status: 403, title: 'Forbidden', detail: 'Authorization failed' }), {
+            status: 403,
+          });
+        throw new Error('offline');
+      }),
+    );
+    const config = { ...structuredClone(DEFAULTS), host: 'http://127.0.0.1:9', configIssues: [] };
+    const by = Object.fromEntries(
+      (await runDoctor(config, { tty: { isTTY: true, columns: 100 } })).map((c) => [c.name, c]),
+    );
+    expect(by['NVIDIA NIM']).toMatchObject({ status: 'fail', detail: 'NVIDIA rejected this key' });
+    expect(by['NVIDIA NIM'].fix).toContain('quail setup nvidia');
+  });
+
   it('reports an unreachable server and config issues without throwing', async () => {
+    noHostedKeys();
     const config = {
       ...structuredClone(DEFAULTS),
       host: 'http://127.0.0.1:9',
