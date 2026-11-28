@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fileLink, setLinks, terminalSupportsLinks } from '../src/ui/links';
+import { fileLink, setLinks, terminalSupportsLinks } from '../src/links';
 
 describe('file links', () => {
   it('knows which terminals open them', () => {

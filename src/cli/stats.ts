@@ -1,6 +1,6 @@
 import chalk from 'chalk';
 import type { Config } from '../config';
-import { theme } from '../ui/theme';
+import { theme } from '../style';
 import type { CliArgs } from './args';
 
 /** `quail stats [--days 7]`: cache reuse, prefill, reloads and tool-call failures per model, from telemetry. */

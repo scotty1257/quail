@@ -7,7 +7,7 @@ import type { Config, Mode } from './config';
 import { createSession } from './modes';
 import { dataDir, dbPath } from './paths';
 import * as store from './store/db';
-import { theme } from './ui/theme';
+import { theme } from './style';
 
 /**
  * `quail eval`: a small, fast benchmark of the things quail actually asks models to do —

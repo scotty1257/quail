@@ -1,5 +1,5 @@
 import chalk from 'chalk';
-import { theme } from '../ui/theme';
+import { theme } from '../style';
 
 /** Print an error to stderr and exit 1: how every CLI path stops on a problem the user has to fix. */
 export function fail(msg: string): never {

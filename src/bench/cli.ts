@@ -4,7 +4,7 @@ import { join, resolve } from 'node:path';
 import chalk from 'chalk';
 import { type Config, keepAlive, numCtx, reasoningReplay, requestCtx } from '../config';
 import { dataDir } from '../paths';
-import { theme } from '../ui/theme';
+import { theme } from '../style';
 import { type Fixture, loadFixtures, repoBenchDir, saveFixture, userFixturesDir } from './fixture';
 import { formatCompare, formatResult } from './report';
 import { type BenchResult, benchHeader, liveTotals, runForced, runLive, sessionFixture } from './run';

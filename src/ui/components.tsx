@@ -1,11 +1,11 @@
 import chalk from 'chalk';
 import { Box, Text, useInput } from 'ink';
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
+import { fileLink } from '../links';
 import type { Risk, ToolResult } from '../tools/registry';
 import { duration, tildify } from '../util/format';
 import { colorAt, flow, shimmer } from './gradient';
 import { truncateEnd } from './graphemes';
-import { fileLink } from './links';
 import { detab } from './markdown';
 import { bannerRows } from './quail';
 import { riskColor, SPINNER, theme, toolVerb } from './theme';

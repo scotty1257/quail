@@ -1,6 +1,6 @@
 import chalk from 'chalk';
 import pkg from '../../package.json';
-import { theme } from '../ui/theme';
+import { theme } from '../style';
 
 /** `quail --help`: every subcommand and flag. Keep it in step with the tables in src/cli/commands.ts. */
 export const HELP = `

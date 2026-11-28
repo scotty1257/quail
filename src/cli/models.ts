@@ -4,7 +4,7 @@ import { listModels } from '../llm/client';
 import { listProviders, remoteModel } from '../llm/providers';
 import { fitHint, modelFit } from '../memfit';
 import { configPath } from '../paths';
-import { theme } from '../ui/theme';
+import { theme } from '../style';
 import type { CliArgs } from './args';
 import { fail } from './fail';
 

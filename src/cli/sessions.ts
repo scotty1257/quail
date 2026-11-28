@@ -2,8 +2,8 @@ import chalk from 'chalk';
 import { stripContext } from '../attachments';
 import type { Config } from '../config';
 import * as store from '../store/db';
-import { tildify } from '../ui/components';
-import { theme } from '../ui/theme';
+import { theme } from '../style';
+import { tildify } from '../util/format';
 import type { CliArgs } from './args';
 import { fail } from './fail';
 

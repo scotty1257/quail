@@ -1,6 +1,6 @@
 import chalk from 'chalk';
 import type { Config } from '../config';
-import { theme } from '../ui/theme';
+import { theme } from '../style';
 
 /** `quail doctor`: check the setup and exit 1 if any check failed. Runs on the defaults when the config is broken. */
 export async function doctorCommand(config: Config) {

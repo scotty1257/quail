@@ -1,5 +1,5 @@
 import chalk from 'chalk';
-import { theme } from '../ui/theme';
+import { theme } from '../style';
 import { type BenchResult, pct, secs } from './run';
 
 const hex = (h: string) => chalk.hex(h);

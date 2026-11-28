@@ -1,7 +1,7 @@
 import chalk from 'chalk';
 import { credentialsPath, maskKey, saveKey, storedKey } from './credentials';
 import { KEY_PAGES, listProviders, remoteModel } from './llm/providers';
-import { theme } from './ui/theme';
+import { theme } from './style';
 
 /** Read a secret from the terminal without echoing it (• per character), or from a pipe. */
 export async function readSecret(prompt: string): Promise<string> {

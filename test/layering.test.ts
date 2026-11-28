@@ -1,5 +1,5 @@
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { readdirSync, readFileSync } from 'node:fs';
+import { dirname, join, normalize } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 /** The modules a source file imports, as written in its `from '…'` clauses. */
@@ -8,7 +8,29 @@ const importsOf = (file: string) =>
     ...readFileSync(join(__dirname, '..', 'src', file), 'utf8').matchAll(/^(?:import|export)[^;]*?from '([^']+)'/gms),
   ].map((m) => m[1]);
 
+const SRC = join(__dirname, '..', 'src');
+
+/** Every module a source file loads, static or dynamic, as a path under src/ (bare packages are left out). */
+const localImportsOf = (file: string) =>
+  [...readFileSync(join(SRC, file), 'utf8').matchAll(/(?:from |import\()'(\.[^']*)'/g)].map((m) =>
+    normalize(join(dirname(file), m[1])),
+  );
+
+/**
+ * The modules outside src/ui allowed to load the UI. interactive.tsx starts Ink. cli/setup.ts and cli/memory.ts print
+ * Markdown through the UI's terminal renderer, which also needs the UI's gradient and grapheme helpers.
+ */
+const UI_IMPORTERS = ['cli/memory.ts', 'cli/setup.ts', 'interactive.tsx'];
+
 describe('module layering', () => {
+  it('keeps src/ui to itself: code outside it uses src/style.ts for colours', () => {
+    const sources = readdirSync(SRC, { recursive: true, encoding: 'utf8' }).filter(
+      (f) => /\.tsx?$/.test(f) && !f.startsWith('ui/'),
+    );
+    const importers = sources.filter((f) => localImportsOf(f).some((m) => m.startsWith('ui/')));
+    expect(importers.sort()).toEqual(UI_IMPORTERS);
+  });
+
   it('runs hooks and checks through src/sandbox.ts, not the run_command tool', () => {
     const imports = importsOf('settings.ts');
     expect(imports).toContain('./sandbox');

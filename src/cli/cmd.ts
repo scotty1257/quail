@@ -1,7 +1,7 @@
 import chalk from 'chalk';
 import type { Config } from '../config';
 import { suggestCommand } from '../shellcmd';
-import { theme } from '../ui/theme';
+import { theme } from '../style';
 import type { CliArgs } from './args';
 import { fail } from './fail';
 

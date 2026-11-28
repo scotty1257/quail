@@ -6,8 +6,8 @@ import { fail } from './cli/fail';
 import { HELP } from './cli/help';
 import { sessionCommand } from './cli/session';
 import { type Config, DEFAULTS, loadConfig } from './config';
-import { setLinks } from './ui/links';
-import { setAccent, theme } from './ui/theme';
+import { setLinks } from './links';
+import { setAccent, theme } from './style';
 
 /** quail's entry point: parse the arguments once, load the config, then run a subcommand or a session. */
 async function main() {

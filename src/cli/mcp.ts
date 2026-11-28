@@ -1,6 +1,6 @@
 import chalk from 'chalk';
 import type { Config } from '../config';
-import { theme } from '../ui/theme';
+import { theme } from '../style';
 
 /** Start configured MCP servers before the session exists (their tools are part of the prompt prefix). */
 export async function startMcpServers(config: Config, interactive: boolean) {

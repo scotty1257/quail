@@ -1,5 +1,5 @@
 import chalk from 'chalk';
-import { fileLink } from './links';
+import { fileLink } from '../links';
 import { theme } from './theme';
 
 export interface DiffSummary {

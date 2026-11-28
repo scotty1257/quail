@@ -4,7 +4,7 @@ import { fail } from './cli/fail';
 import { tightenPermissions } from './privatefs';
 import { shutdown, signalExitCode } from './shutdown';
 import { autoModeWarning } from './startup';
-import { theme } from './ui/theme';
+import { theme } from './style';
 
 /** How `-p` prints: the answer as text, one JSON object at the end, or one JSON event per line. */
 export type OutputFormat = 'text' | 'json' | 'stream-json';

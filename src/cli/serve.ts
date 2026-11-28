@@ -1,7 +1,7 @@
 import chalk from 'chalk';
 import type { Config } from '../config';
-import { tildify } from '../ui/components';
-import { theme } from '../ui/theme';
+import { theme } from '../style';
+import { tildify } from '../util/format';
 import type { CliArgs } from './args';
 import { fail } from './fail';
 import { startMcpServers } from './mcp';

@@ -3,7 +3,7 @@ import type { Config } from '../config';
 import { loadEvalHistory, runEval, saveResults, suggestionReport, suggestModels, summarize } from '../eval';
 import { listModels } from '../llm/client';
 import { remoteModel } from '../llm/providers';
-import { theme } from '../ui/theme';
+import { theme } from '../style';
 import type { CliArgs } from './args';
 import { fail } from './fail';
 

@@ -24,7 +24,7 @@ import {
   profilePath,
   saveProfile,
 } from './profile';
-import { theme } from './ui/theme';
+import { theme } from './style';
 
 export const PROFILE_HELP = `quail profile — pin a model's build, template and server settings, and refuse to run when they drift
 

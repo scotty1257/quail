@@ -1,9 +1,9 @@
 import chalk from 'chalk';
 import type { Config } from '../config';
 import { configPath } from '../paths';
+import { theme } from '../style';
 import { searchProvider } from '../tools/web';
 import { renderMarkdown } from '../ui/markdown';
-import { theme } from '../ui/theme';
 import type { CliArgs } from './args';
 import { fail } from './fail';
 
