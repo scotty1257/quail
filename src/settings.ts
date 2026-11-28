@@ -725,6 +725,8 @@ export async function runHooks(
     isError?: boolean;
     prompt?: string;
     signal?: AbortSignal;
+    /** Run each hook in the sandbox run_command uses (auto mode with the sandbox on). */
+    sandbox?: boolean;
   },
 ): Promise<HookOutcome> {
   const out: HookOutcome = { context: [], warnings: [] };
@@ -763,6 +765,7 @@ export async function runHooks(
       env,
       timeoutSec: h.timeout ?? 60,
       signal: payload.signal,
+      sandbox: payload.sandbox,
     });
     if (r.code === 0) {
       if (r.stdout.trim()) out.context.push(r.stdout.trim().slice(0, 8000));

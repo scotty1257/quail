@@ -858,6 +858,7 @@ export class Session {
         sessionId: this.id,
         prompt: input,
         signal: opts.signal,
+        sandbox: this.sandboxesProjectCommands(),
       });
       for (const w of h.warnings) yield { type: 'notice', text: w };
       if (h.block) {
@@ -1129,7 +1130,7 @@ export class Session {
               this.cwd,
               opts.signal,
               300,
-              detected && this.config.sandbox && !this.autoCheckAsked.has(verify),
+              detected ? this.config.sandbox && !this.autoCheckAsked.has(verify) : this.sandboxesProjectCommands(),
             );
             const lines = r.output ? r.output.split('\n').length : 0;
             yield {
@@ -1163,6 +1164,7 @@ export class Session {
               sessionId: this.id,
               result: assistant?.content,
               signal: opts.signal,
+              sandbox: this.sandboxesProjectCommands(),
             });
             for (const w of h.warnings) yield { type: 'notice', text: w };
             if (h.block) {
@@ -1304,6 +1306,7 @@ export class Session {
               tool: name,
               args,
               signal: opts.signal,
+              sandbox: this.sandboxesProjectCommands(),
             });
             for (const w of h.warnings) yield { type: 'notice', text: w };
             if (h.block) {
@@ -1392,7 +1395,7 @@ export class Session {
             this.turn.edited = true;
             const check = this.mode === 'code' ? this.settings.checks.afterEdit : '';
             if (check && !opts.signal.aborted) {
-              const c = await runCheck(check, this.cwd, opts.signal, 120);
+              const c = await runCheck(check, this.cwd, opts.signal, 120, this.sandboxesProjectCommands());
               if (!c.ok) {
                 const hints = this.apiHints(c.output);
                 result = {
@@ -1426,6 +1429,7 @@ export class Session {
               result: result.output,
               isError: result.isError,
               signal: opts.signal,
+              sandbox: this.sandboxesProjectCommands(),
             });
             for (const w of h.warnings) yield { type: 'notice', text: w };
             if (h.block) result = { ...result, output: `${result.output}\n\n[hook feedback]\n${h.block}` };
@@ -1501,6 +1505,14 @@ export class Session {
     } catch {
       return '';
     }
+  }
+
+  /**
+   * Whether hooks and configured checks (`afterEdit`, `verify`) run in the sandbox: in auto mode with it on and
+   * available, nobody looks at what they do on each run, so they get the same profile as an unasked run_command.
+   */
+  private sandboxesProjectCommands(): boolean {
+    return this.auto && this.config.sandbox && canSandbox;
   }
 
   private autoCheckAsked = new Set<string>();
