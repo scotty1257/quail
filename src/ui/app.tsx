@@ -79,7 +79,7 @@ import { exitSteps, resumeSession } from './lifecycle';
 import { detab, renderMarkdown, splitStable } from './markdown';
 import { wheel, withoutMouse } from './mouse';
 import { riskColor, SPINNER, theme, toolVerb, VERBS } from './theme';
-import { selectRows } from './viewport';
+import { selectRows, transcriptKey } from './viewport';
 
 type Item =
   | { id: number; kind: 'banner' }
@@ -1955,7 +1955,7 @@ export function App({
 
   return (
     <Box flexDirection="column">
-      <Static key={staticKey} items={items}>
+      <Static key={transcriptKey(staticKey, items)} items={items}>
         {renderItem}
       </Static>
       {live}
