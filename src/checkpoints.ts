@@ -1,8 +1,8 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { dataDir } from './paths';
 import { ensurePrivateDir, writePrivateFile } from './privatefs';
@@ -42,7 +42,30 @@ const EXCLUDES = [
   '*.db',
   '*.db-wal',
   '*.db-shm',
+  // Archives, disk images, model weights and media: big, binary, and never what a rewind is for.
+  '*.zip',
+  '*.tar',
+  '*.tar.*',
+  '*.tgz',
+  '*.gz',
+  '*.dmg',
+  '*.iso',
+  '*.gguf',
+  '*.safetensors',
+  '*.mp4',
+  '*.mov',
+  '*.mkv',
+  '*.mp3',
+  '*.wav',
 ];
+
+/** A new file bigger than this is left out of snapshots: one would bloat the shadow repository on every turn. */
+export const MAX_SNAPSHOT_FILE_BYTES = 50 * 1024 * 1024;
+
+/** A path as a gitignore line that matches only itself: anchored, with wildcard and comment characters escaped. */
+function literalPattern(path: string): string {
+  return `/${path.replace(/[\\*?[\]!#]/g, '\\$&').replace(/ $/, '\\ ')}`;
+}
 
 /**
  * The shadow repository still reads the user's global git config. Signing would make every snapshot commit fail
@@ -77,9 +100,15 @@ export class Checkpoints {
     });
   }
 
-  /** Refuse to snapshot directories that are obviously not projects (home, root). */
+  /**
+   * Refuse to snapshot directories that are obviously not projects: home, root, and folders directly under home that
+   * aren't git repositories (~/Downloads, ~/Documents, ~/Desktop), where `git add -A` would copy everything every turn.
+   * A repository directly under home, like ~/project, is fine.
+   */
   get eligible() {
-    return this.cwd !== homedir() && this.cwd !== '/' && this.cwd.split('/').length > 2;
+    const home = homedir();
+    if (this.cwd === home || this.cwd === '/' || this.cwd.split('/').length <= 2) return false;
+    return dirname(this.cwd) !== home || existsSync(join(this.cwd, '.git'));
   }
 
   private async init(): Promise<boolean> {
@@ -94,13 +123,37 @@ export class Checkpoints {
         await this.git(['config', 'core.autocrlf', 'false']);
         await this.git(['config', 'gc.auto', '0']);
       }
-      writePrivateFile(join(this.gitDir, 'info', 'exclude'), EXCLUDES.join('\n') + '\n');
+      this.writeExcludes([]);
       return (this.ready = true);
     } catch (e) {
       // Not cached: the user may fix the git error the notice shows, and the next turn should then snapshot.
       this.fail(e);
       return false;
     }
+  }
+
+  private writeExcludes(extra: string[]) {
+    writePrivateFile(join(this.gitDir, 'info', 'exclude'), [...EXCLUDES, ...extra].join('\n') + '\n');
+  }
+
+  /**
+   * `git add -A`, leaving out new files over MAX_SNAPSHOT_FILE_BYTES. They are found among the untracked files git
+   * would add (so excluded folders like node_modules aren't walked) and written into the exclude file first.
+   */
+  private async stage() {
+    const { stdout } = await this.git(['ls-files', '--others', '--exclude-standard', '-z']);
+    const big = stdout
+      .split('\0')
+      .filter(Boolean)
+      .filter((f) => {
+        try {
+          return statSync(join(this.cwd, f)).size > MAX_SNAPSHOT_FILE_BYTES;
+        } catch {
+          return false;
+        }
+      });
+    this.writeExcludes(big.map(literalPattern));
+    await this.git(['add', '-A', '--ignore-errors', '.']);
   }
 
   /** Note the first failure for the user: without snapshots, /rewind and /retry have nothing to restore. */
@@ -123,7 +176,7 @@ export class Checkpoints {
   async snapshot(label: string, messageCount: number): Promise<Checkpoint | undefined> {
     if (!(await this.init())) return;
     try {
-      await this.git(['add', '-A', '--ignore-errors', '.']);
+      await this.stage();
       // --allow-empty keeps one checkpoint per turn even when nothing changed.
       await this.git(['commit', '--quiet', '--allow-empty', '--no-verify', '-m', label.slice(0, 200)]);
       const { stdout } = await this.git(['rev-parse', 'HEAD']);
@@ -138,14 +191,14 @@ export class Checkpoints {
 
   /** Files that differ between a checkpoint and the current work tree. */
   async changedSince(cp: Checkpoint): Promise<string[]> {
-    await this.git(['add', '-A', '--ignore-errors', '.']);
+    await this.stage();
     const { stdout } = await this.git(['diff', '--cached', '--name-status', cp.sha]);
     return stdout.trim().split('\n').filter(Boolean);
   }
 
   /** The patch from a checkpoint to the current work tree (new files included). */
   async diffSince(cp: Checkpoint): Promise<string> {
-    await this.git(['add', '-A', '--ignore-errors', '.']);
+    await this.stage();
     const { stdout } = await this.git(['diff', '--cached', '--no-color', '--no-ext-diff', '--find-renames', cp.sha]);
     return stdout;
   }
