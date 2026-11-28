@@ -4,8 +4,8 @@ import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-// HOME and the XDG directories decide where user-level commands live (read when config.ts loads), so they point at a
-// temp home before any import: the developer's own commands and trusted.json are never read or written.
+// HOME and QUAIL_CONFIG_DIR decide where user-level commands live, so they point at this file's own temp home: the
+// tests below write user-level commands there.
 const fakeHome = await vi.hoisted(async () => {
   const fs = await import('node:fs');
   const os = await import('node:os');
@@ -14,6 +14,7 @@ const fakeHome = await vi.hoisted(async () => {
   vi.stubEnv('HOME', home);
   vi.stubEnv('XDG_CONFIG_HOME', path.join(home, '.config'));
   vi.stubEnv('XDG_DATA_HOME', path.join(home, '.local', 'share'));
+  vi.stubEnv('QUAIL_CONFIG_DIR', path.join(home, '.config', 'quail'));
   vi.stubEnv('QUAIL_DATA_DIR', path.join(home, 'data'));
   vi.stubEnv('SHELL', '/bin/sh');
   return home;
