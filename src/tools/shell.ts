@@ -1,6 +1,7 @@
 import { homedir } from 'node:os';
 import { join, relative, resolve } from 'node:path';
 import { z } from 'zod';
+import { realRoot, realTarget, within } from '../pathutil';
 import {
   canSandbox,
   sandboxRootProblem,
@@ -13,14 +14,11 @@ import {
 import { defineTool, truncate } from './registry';
 import {
   RUNS_LATER_NAMES,
-  realRoot,
-  realTarget,
   runsLaterReason,
   searchSecretReason,
   secretLocations,
   secretPathReason,
   sensitiveTextReason,
-  within,
 } from './sensitive';
 import { type Command, parseShellLine, type Redirect, type ShellLine } from './shellwords';
 

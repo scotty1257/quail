@@ -15,13 +15,17 @@ describe('module layering', () => {
     expect(imports).not.toContain('./tools/shell');
   });
 
-  it('keeps settings.ts off the tools: only the path and shell-word helpers it shares with them', () => {
+  it('keeps settings.ts off the tools: only the shell-word parser it shares with them', () => {
     const tools = importsOf('settings.ts').filter((m) => m.startsWith('./tools/'));
-    expect(tools.sort()).toEqual(['./tools/fs', './tools/sensitive', './tools/shellwords']);
+    expect(tools.sort()).toEqual(['./tools/shellwords']);
   });
 
   it('keeps src/sandbox.ts free of tool modules', () => {
     const tools = importsOf('sandbox.ts').filter((m) => m.startsWith('./tools/'));
-    expect(tools).toEqual(['./tools/sensitive']);
+    expect(tools).toEqual([]);
+  });
+
+  it('keeps src/pathutil.ts below the tools', () => {
+    expect(importsOf('pathutil.ts').filter((m) => !m.startsWith('node:'))).toEqual([]);
   });
 });

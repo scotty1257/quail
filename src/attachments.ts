@@ -1,8 +1,8 @@
 import { existsSync, readdirSync, readFileSync, type Stats, statSync } from 'node:fs';
 import { basename, join, relative } from 'node:path';
 import type { Message } from 'ollama';
+import { resolvePath } from './pathutil';
 import { decide, type Rules, readBlocked } from './settings';
-import { resolvePath } from './tools/fs';
 
 const IMAGE_RE = /\.(png|jpe?g|gif|webp|bmp|heic)$/i;
 

@@ -5,7 +5,8 @@ import { basename, dirname, join } from 'node:path';
 import chalk from 'chalk';
 import { structuredPatch } from 'diff';
 import { z } from 'zod';
-import { realTarget, rel, resolvePath, writeAskReason } from './fs';
+import { realTarget, resolvePath } from '../pathutil';
+import { rel, writeAskReason } from './fs';
 import { defineTool } from './registry';
 
 // ── reading and writing files ───────────────────────────────────────────────

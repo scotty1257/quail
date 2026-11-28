@@ -2,7 +2,7 @@ import { type ChildProcessByStdio, spawn } from 'node:child_process';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import type { Readable, Writable } from 'node:stream';
-import { realTarget, within } from './tools/sensitive';
+import { realTarget, within } from './pathutil';
 
 /**
  * The macOS sandbox that auto mode runs shell commands in, and the one way quail spawns a shell command: run_command,

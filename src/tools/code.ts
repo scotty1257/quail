@@ -2,9 +2,10 @@ import { readFile } from 'node:fs/promises';
 import { z } from 'zod';
 import { apiIndex, formatEntry } from '../apidocs';
 import { formatDiagnostics, type Location, type LspClient, lspFor, type Position, uriToRel } from '../lsp';
+import { resolvePath } from '../pathutil';
 import { projectFiles } from '../project';
 import { prepareRepoIndex, tagFile } from '../repomap';
-import { blockedFiles, rel, resolvePath, secretPathReason } from './fs';
+import { blockedFiles, rel, secretPathReason } from './fs';
 import { defineTool, type ToolContext, truncate } from './registry';
 
 async function readLines(abs: string): Promise<string[] | undefined> {

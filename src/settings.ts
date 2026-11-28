@@ -7,10 +7,9 @@ import { parse } from 'smol-toml';
 import type { Checks, Config, Hook, HookEvent } from './config';
 import { allProjectServerBinaries, realPath } from './lspfind';
 import { dataDir } from './paths';
+import { realRoot, realTarget, resolvePath, within } from './pathutil';
 import { writePrivateFile } from './privatefs';
 import { canSandbox, sandboxRootProblem, spawnSandboxed } from './sandbox';
-import { realTarget, resolvePath } from './tools/fs';
-import { realRoot, within } from './tools/sensitive';
 import { parseShellLine } from './tools/shellwords';
 
 /**

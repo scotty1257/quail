@@ -1,29 +1,16 @@
 import { execFile } from 'node:child_process';
 import { lstat, readdir, readFile, stat } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { z } from 'zod';
+import { realRoot, realTarget, resolvePath, within } from '../pathutil';
 import { defineTool, truncate } from './registry';
-import {
-  displayPath,
-  realRoot,
-  realTarget,
-  runsLaterReason,
-  searchSecretReason,
-  secretPathReason,
-  within,
-} from './sensitive';
+import { displayPath, runsLaterReason, searchSecretReason, secretPathReason } from './sensitive';
 
-export { displayPath, realTarget, secretPathReason };
+// resolvePath is re-exported for src/agent/session.ts, which still imports it from here.
+export { displayPath, resolvePath, secretPathReason };
 
 const run = promisify(execFile);
-
-/** A tool's path argument as a normalised absolute path: relative to cwd, `~` meaning HOME as it is right now. */
-export function resolvePath(cwd: string, p: string): string {
-  if (p === '~' || p.startsWith('~/')) p = join(homedir(), p.slice(1));
-  return resolve(cwd, p);
-}
 
 /** Label-friendly path relative to where quail was started. */
 export const rel = (p: string) => displayPath(process.cwd(), resolvePath(process.cwd(), p));
