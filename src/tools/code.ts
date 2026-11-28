@@ -57,6 +57,23 @@ export function visibleLocations(locs: Location[], cwd: string, blocked: Blocked
   return locs.filter((l) => !blocked.test(resolvePath(cwd, uriToRel(l.uri, cwd))));
 }
 
+/**
+ * The file (relative to the project) a hover's text comes from, when deny or ask rules cover it. Hover text is the
+ * definition's signature and doc comment, so it can quote a file the rules hide (`const API_KEY = 'sk-…'`): the
+ * definition is asked for at the same position and its files are checked. A server that can't answer the definition
+ * request leaves nothing to check, so the hover shows as before.
+ */
+async function hoverTargetCovered(
+  client: LspClient,
+  params: { textDocument: { uri: string }; position: Position },
+  cwd: string,
+  blocked: Blocked,
+): Promise<string | undefined> {
+  const targets = toLocations(await client.request('textDocument/definition', params).catch(() => undefined));
+  const hit = targets.find((l) => blocked.test(resolvePath(cwd, uriToRel(l.uri, cwd))));
+  return hit && uriToRel(hit.uri, cwd);
+}
+
 function toLocations(r: unknown): Location[] {
   if (!r) return [];
   const arr = Array.isArray(r) ? r : [r];
@@ -227,6 +244,9 @@ export const codeNavTool = defineTool({
           (x) => !hoverText(x),
         );
         const text = hoverText(r);
+        const covered = text ? await hoverTargetCovered(client, params, ctx.cwd, blocked) : undefined;
+        if (covered)
+          return { output: `left out: the user's deny or ask permission rules cover ${covered}`, summary: 'left out' };
         return {
           output: text ? truncate(text, 4000) : `No type information for ${a.symbol}.`,
           summary: text

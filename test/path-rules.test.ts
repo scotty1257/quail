@@ -1,8 +1,10 @@
 import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULTS } from '../src/config';
+import { killAllLsp } from '../src/lsp';
 import { decide, type Rules, readBlocked } from '../src/settings';
 import { codeNavTool, visibleLocations } from '../src/tools/code';
 import { blockedFiles, grepTool, listDirTool } from '../src/tools/fs';
@@ -166,6 +168,30 @@ describe('code_nav leaves covered files out', () => {
     expect(decide(rules({ deny: ['read_file'] }), 'code_nav', lookup, project)).toBe('deny');
     expect(decide(rules({ deny: ['read_file(**)'] }), 'code_nav', lookup, project)).toBe('deny');
     expect(decide(rules({ deny: ['read_file(secrets/**)'] }), 'code_nav', lookup, project)).toBeUndefined();
+  });
+
+  describe('in hover text from the language server', () => {
+    const fakeLsp = fileURLToPath(new URL('./fixtures/fake-lsp.mjs', import.meta.url));
+    const hover = async (r: Rules, target: string) => {
+      const ctx = ctxWith(r);
+      ctx.config.lsp = { ts: `${process.execPath} ${fakeLsp} ${join(project, target)}` };
+      const a = { action: 'hover', symbol: 'TOKEN', path: 'src/a.ts' };
+      return ((await codeNavTool.run(a as never, ctx as never)) as { output: string }).output;
+    };
+    afterEach(() => killAllLsp());
+
+    it.each([
+      ['deny', rules({ deny: ['read_file(secrets/**)'] })],
+      ['ask', rules({ ask: ['read_file(secrets/**)'] })],
+    ])('is left out when the target is in a file a %s rule covers', async (_, r) => {
+      const out = await hover(r, 'secrets/keys.ts');
+      expect(out).not.toContain('sk-live-123');
+      expect(out).toBe("left out: the user's deny or ask permission rules cover secrets/keys.ts");
+    });
+
+    it('is shown when the target is not covered', async () => {
+      expect(await hover(rules({ deny: ['read_file(secrets/**)'] }), 'src/a.ts')).toContain('sk-live-123');
+    });
   });
 });
 
