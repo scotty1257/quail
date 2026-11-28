@@ -184,7 +184,7 @@ config and the remaining modules), and the architecture report's steps (A, S, C)
 - [x] SEC-7/8/11 + UI-6: project slash commands' `` !`cmd` `` needs trust; trust is keyed by project and hash; LSP binaries from the repo need trust; bash `??` no longer runs the command at once; custom-command `$` handling and argument expansion.
 - [x] SEC-5: `fetch_url` asks for local and private addresses and refuses redirects or DNS answers that lead into them.
 - [x] Wave 2: SEC-13 (SIGKILL after SIGTERM), SEC-10 (no PATH directories writable in the sandbox; refuse $HOME as the project), SEC-12 (path rules on the real path, `~`, all read tools), SEC-8 rest (hooks and checks sandboxed in auto mode), SEC-14 (deleting memories, notes or todos asks), SEC-15 (data files 0600, directories 0700).
-- [ ] Phase 1 leftovers: a startup notice (cli.tsx, `/auto`) when auto mode is on in the home folder; headless `quail -p` runs the permission sweep; `@`-mentions go through read rules; `code_nav` hover and the repo map leave out files deny rules cover.
+- [ ] Phase 1 leftovers (the home-folder startup notice came with UI wave A): headless `quail -p` runs the permission sweep; `@`-mentions go through read rules; `code_nav` hover and the repo map leave out files deny rules cover.
 
 *Phase 2 — correctness:*
 - [x] AGENT-1/5/9/10/12/13 (agent loop; wave 1): the repeat guard resets after a successful write, strikes count consecutive failures, the prefix is frozen after the repo map, there are no false thinking-toggle detections, compaction and reports have a watchdog, and checkpoints work when commits are signed.
