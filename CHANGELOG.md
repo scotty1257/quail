@@ -5,6 +5,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 ## [Unreleased]
 
 ### Added
+- A warning when auto mode is on in your home folder (or a folder above your projects), where it can't run commands without asking.
 - NVIDIA NIM as a hosted provider: `quail setup nvidia` or `/connect nvidia` (the key is checked without using quota), its chat models in `/model` and `quail models nvidia`, and a key check in `quail doctor`. Use models as `nvidia/<org>/<model>`.
 - Mouse-wheel scrolling in fullscreen (`ui.mouse`; hold Option/Shift to select text). Ink drops mouse reports, so they are taken out of stdin first.
 - Live progress: the spinner shows elapsed time, tokens so far and tools run, and stays up while writing; a running tool shows its elapsed time and latest output line (`run_command`, `!cmd`, subagents).
@@ -90,6 +91,12 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - Cancelling now also stops an Ollama request that is still waiting for the model to load.
 
 ### Fixed
+- quail puts your terminal back (raw mode, keyboard protocol, mouse, alternate screen, cursor, title) and stops background jobs, MCP servers and language servers however it exits: quitting, ctrl+c, `kill`, a closed terminal or a crash.
+- `/exit` and `/quit` while a turn is running stop it and quit at once instead of waiting for the model.
+- The approval dialog no longer takes keys you were already typing when it appeared, and ctrl or option chords (such as ctrl+y) never answer it.
+- `/resume` keeps your `--allow`/`--deny` rules, auto and plan mode and the thinking setting instead of resetting them.
+- An interrupted or crashed `--worktree` session still removes its worktree when nothing changed. A worktree with changes is kept, and quail says where it is.
+- Without a terminal (piped, `quail < file`, CI), quail doesn't start its interactive UI. It answers headless when you give a prompt, and otherwise tells you to use `-p`.
 - A hook or check that ignores the stop signal is killed 2 seconds after it times out or you stop it, instead of holding up the turn.
 - A custom command whose `` !`…` `` part uses `$1` or `$ARGUMENTS` no longer also adds the arguments to the end of the prompt.
 - Stopping a command (ctrl+c, a timeout, `/jobs` kill or quitting quail) force-kills it after 2 seconds if it ignores the normal stop signal, so stuck commands and their children no longer keep running.
