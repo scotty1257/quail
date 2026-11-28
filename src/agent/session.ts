@@ -16,6 +16,7 @@ import {
   decide,
   loadSettings,
   type Rules,
+  readBlocked,
   runCheck,
   runHooks,
   type Settings,
@@ -637,6 +638,7 @@ export class Session {
       signal,
       plan: this.plan,
       setPlan: (p) => (this.plan = p),
+      readBlocked: (tool, abs) => readBlocked(this.settings.rules, tool, abs, this.cwd),
       // Reminders may be appended to a stored tool result, hence startsWith.
       inContext: (tool, output) => {
         const text = normalizeText(output);

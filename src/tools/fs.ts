@@ -145,6 +145,7 @@ export const listDirTool = defineTool({
   },
   async run({ path = '.', pattern, depth = 2 }, ctx) {
     const root = resolvePath(ctx.cwd, path);
+    const blocked = blockedFiles(ctx, 'list_dir');
     if (pattern) {
       const { glob } = await import('node:fs/promises');
       const out: string[] = [];
@@ -161,12 +162,14 @@ export const listDirTool = defineTool({
           outside++;
           continue;
         }
+        if (blocked.test(join(root, f))) continue;
         out.push(f);
         if (out.length >= 300) break;
       }
-      const note = outside
-        ? `\n(${outside} matches left out: they lead outside ${displayPath(ctx.cwd, root)} through a symlink. List the link's target with path to see them.)`
-        : '';
+      const note =
+        (outside
+          ? `\n(${outside} matches left out: they lead outside ${displayPath(ctx.cwd, root)} through a symlink. List the link's target with path to see them.)`
+          : '') + blocked.note();
       return { output: (out.sort().join('\n') || 'No matches.') + note, summary: `${out.length} matches` };
     }
     const lines: string[] = [];
@@ -183,6 +186,7 @@ export const listDirTool = defineTool({
       for (const e of entries) {
         if (count >= 400) return;
         if (IGNORED.has(e.name)) continue;
+        if (!e.isDirectory() && blocked.test(join(dir, e.name))) continue;
         count++;
         lines.push(`${indent}${e.name}${e.isDirectory() ? '/' : ''}`);
         if (e.isDirectory() && d > 1) await walk(join(dir, e.name), d - 1, indent + '  ');
@@ -190,7 +194,7 @@ export const listDirTool = defineTool({
     }
     await walk(root, depth, '');
     if (count >= 400) lines.push('… (truncated)');
-    return { output: lines.join('\n') || '(empty)', summary: `${count} entries` };
+    return { output: (lines.join('\n') || '(empty)') + blocked.note(), summary: `${count} entries` };
   },
 });
 
@@ -210,26 +214,64 @@ export const grepTool = defineTool({
   async run({ pattern, path = '.', glob }, ctx) {
     const target = resolvePath(ctx.cwd, path);
     // --regexp and "--": a pattern like "--watch" is searched for, never read as one of rg's flags (--pre runs programs).
-    const args = ['--line-number', '--no-heading', '--color=never', '--max-columns=300', '-m', '50'];
+    // --null puts a NUL after each file name, so a name with a colon still splits cleanly from its line.
+    const args = ['--line-number', '--no-heading', '--null', '--color=never', '--max-columns=300', '-m', '50'];
     if (glob) args.push(`--glob=${glob}`);
     args.push('--regexp', pattern, '--', target);
+    const blocked = blockedFiles(ctx);
     try {
       const { stdout } = await run('rg', args, { cwd: ctx.cwd, maxBuffer: 10_000_000, signal: ctx.signal });
-      const lines = stdout
-        .trim()
-        .split('\n')
-        .map((l) => (l.startsWith(ctx.cwd) ? l.slice(ctx.cwd.length + 1) : l));
-      return { output: truncate(lines.slice(0, 200).join('\n'), 15000), summary: `${lines.length} matches` };
+      const lines: string[] = [];
+      for (const l of stdout.trim().split('\n')) {
+        // One file searched on its own: rg prints no file name.
+        const nul = l.indexOf('\0');
+        if (nul < 0) {
+          if (!blocked.test(target)) lines.push(l);
+          continue;
+        }
+        const file = l.slice(0, nul);
+        if (blocked.test(resolve(ctx.cwd, file))) continue;
+        lines.push(`${file.startsWith(ctx.cwd) ? file.slice(ctx.cwd.length + 1) : file}:${l.slice(nul + 1)}`);
+      }
+      if (!lines.length) return { output: `No matches.${blocked.note()}`, summary: 'no matches' };
+      return {
+        output: truncate(lines.slice(0, 200).join('\n'), 15000) + blocked.note(),
+        summary: `${lines.length} matches`,
+      };
     } catch (e) {
       const err = e as { code?: number | string; stderr?: string };
       if (err.code === 1) return { output: 'No matches.', summary: 'no matches' };
-      if (err.code === 'ENOENT') return grepFallback(pattern, target, ctx.cwd);
+      if (err.code === 'ENOENT') return grepFallback(pattern, target, ctx.cwd, blocked);
       return { output: err.stderr || String(e), isError: true };
     }
   },
 });
 
-async function grepFallback(pattern: string, target: string, cwd: string) {
+/**
+ * Files a search must leave out because deny or ask rules cover them (ctx.readBlocked), remembered per file, and the
+ * note that says how many were left out and how to see one.
+ */
+function blockedFiles(ctx: { readBlocked?: (tool: string, abs: string) => boolean }, tool = 'grep') {
+  const seen = new Map<string, boolean>();
+  return {
+    test(abs: string): boolean {
+      if (!ctx.readBlocked) return false;
+      let hit = seen.get(abs);
+      if (hit === undefined) {
+        hit = ctx.readBlocked(tool, abs);
+        seen.set(abs, hit);
+      }
+      return hit;
+    },
+    note(): string {
+      const n = [...seen.values()].filter(Boolean).length;
+      if (!n) return '';
+      return `\n(${n} file${n === 1 ? '' : 's'} left out: the user's deny or ask permission rules cover ${n === 1 ? 'it' : 'them'}.)`;
+    },
+  };
+}
+
+async function grepFallback(pattern: string, target: string, cwd: string, blocked = blockedFiles({})) {
   const re = new RegExp(pattern);
   const hits: string[] = [];
   // Like rg, follow a symlink given as the target but not ones found inside it (a link could lead to ~/.ssh).
@@ -239,12 +281,12 @@ async function grepFallback(pattern: string, target: string, cwd: string) {
     if (!s || s.isSymbolicLink()) return;
     if (s.isDirectory()) {
       for (const e of await readdir(p)) if (!IGNORED.has(e)) await walk(join(p, e));
-    } else if (s.size < 2_000_000) {
+    } else if (s.size < 2_000_000 && !blocked.test(p)) {
       const text = await readFile(p, 'utf8').catch(() => '');
       for (const [i, l] of text.split('\n').entries())
         if (re.test(l) && hits.length < 200) hits.push(`${relative(cwd, p)}:${i + 1}:${l.slice(0, 300)}`);
     }
   }
   await walk(target, true);
-  return { output: hits.join('\n') || 'No matches.', summary: `${hits.length} matches` };
+  return { output: (hits.join('\n') || 'No matches.') + blocked.note(), summary: `${hits.length} matches` };
 }

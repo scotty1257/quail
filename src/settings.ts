@@ -1,12 +1,14 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
-import { dirname, join, relative, resolve } from 'node:path';
+import { homedir } from 'node:os';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { parse } from 'smol-toml';
 import { type Checks, type Config, DATA_DIR, type Hook, type HookEvent } from './config';
 import { allProjectServerBinaries, realPath } from './lspfind';
 import { writePrivateFile } from './privatefs';
-import { resolvePath } from './tools/fs';
+import { realTarget, resolvePath } from './tools/fs';
+import { realRoot } from './tools/sensitive';
 import { canSandbox, sandboxProfile, stopProcessGroup } from './tools/shell';
 import { parseShellLine } from './tools/shellwords';
 
@@ -395,12 +397,32 @@ function untrustedNotice(needs: string[], trusted: boolean): string {
 
 // ── permission rules ────────────────────────────────────────────────────────
 
-/** What a rule's pattern is matched against for each tool. */
+/** Tools that read files: read_file's deny and ask rules cover their path too, so a grep can't read what they block. */
+const READ_TOOLS = new Set(['read_file', 'grep', 'list_dir', 'code_nav']);
+/** Tools that read a whole folder at `path` (default `.`): a rule covering everything below that folder covers them. */
+const FOLDER_TOOLS = new Set(['grep', 'list_dir']);
+/** A name below a folder, to ask whether a rule covers the folder's whole contents (`secrets/**` covers `secrets`). */
+const PROBE = 'quail-probe';
+
+/** Where a path argument leads: as written (`..` collapsed, `~` expanded) and once symlinks are followed. */
+interface PathTarget {
+  lexical: string;
+  /** Undefined when it can't be worked out (a symlink loop, a folder quail can't read). */
+  real?: string;
+  folder: boolean;
+}
+
+function pathTarget(tool: string, args: Record<string, unknown>, cwd: string): PathTarget | undefined {
+  const p = typeof args.path === 'string' ? args.path : FOLDER_TOOLS.has(tool) ? '.' : undefined;
+  if (p === undefined) return undefined;
+  const lexical = resolvePath(cwd, p);
+  return { lexical, real: realTarget(lexical), folder: FOLDER_TOOLS.has(tool) };
+}
+
+/** What a rule's pattern is matched against for each tool. A path is where it really leads, relative to the project. */
 export function ruleSubject(tool: string, args: Record<string, unknown>, cwd: string): string | undefined {
-  if (typeof args.path === 'string') {
-    const r = relative(cwd, resolvePath(cwd, args.path));
-    return r || '.';
-  }
+  const t = typeof args.path === 'string' ? pathTarget(tool, args, cwd) : undefined;
+  if (t) return (t.real ? relative(realRoot(cwd), t.real) : relative(cwd, t.lexical)) || '.';
   if (tool === 'run_command') return String(args.command ?? '');
   if (tool === 'fetch_url') return String(args.url ?? '');
   if (tool === 'web_search') return String(args.query ?? '');
@@ -408,7 +430,7 @@ export function ruleSubject(tool: string, args: Record<string, unknown>, cwd: st
   return undefined;
 }
 
-function globToRegex(glob: string, paths: boolean): RegExp {
+function globToRegex(glob: string, paths: boolean, flags = ''): RegExp {
   let re = '';
   for (let i = 0; i < glob.length; i++) {
     const ch = glob[i];
@@ -424,7 +446,7 @@ function globToRegex(glob: string, paths: boolean): RegExp {
     } else if (ch === '?') re += paths ? '[^/]' : '.';
     else re += ch.replace(/[.+^${}()|[\]\\]/g, '\\$&');
   }
-  return new RegExp(`^${re}$`);
+  return new RegExp(`^${re}$`, flags);
 }
 
 export function parseRule(rule: string): { tool: string; pattern?: string } | undefined {
@@ -440,6 +462,55 @@ function matchOne(rule: string, tool: string, subject: string | undefined): bool
   if (subject === undefined) return false;
   if (tool === 'run_command') return commandGlob(r.pattern).test(subject);
   return globToRegex(r.pattern, tool !== 'web_search' && tool !== 'fetch_url').test(subject);
+}
+
+/**
+ * The patterns a path rule stands for: `~` expanded, a leading `./` dropped, and for an absolute one also the same
+ * pattern under its fixed folder's real path (a rule on `/var/x/**` covers `/private/var/x` on macOS).
+ */
+function pathPatterns(pattern: string): string[] {
+  let p = pattern === '~' || pattern.startsWith('~/') ? join(homedir(), pattern.slice(1)) : pattern;
+  while (p.startsWith('./')) p = p.slice(2);
+  if (!isAbsolute(p)) return [p];
+  const parts = p.split('/');
+  const firstGlob = parts.findIndex((s) => /[*?]/.test(s));
+  const fixed = firstGlob < 0 ? p : parts.slice(0, firstGlob).join('/') || '/';
+  const real = realTarget(fixed);
+  if (!real || real === fixed) return [p];
+  return [p, firstGlob < 0 ? real : `${real.replace(/\/$/, '')}/${parts.slice(firstGlob).join('/')}`];
+}
+
+/**
+ * Whether a path rule's pattern covers a target. A relative pattern is matched against the path relative to the
+ * project root, an absolute or `~` one against the absolute path. An allow rule (`careful` false) looks only at the
+ * real path, so a symlink can't carry it out of the folder it names. Deny and ask rules (`careful`) also look at the
+ * path as written, ignore case (macOS disks usually do), cover a folder tool when they cover everything below its
+ * folder, and fail closed: when the real path can't be worked out, every one of them applies.
+ */
+function pathMatches(pattern: string, t: PathTarget, cwd: string, careful: boolean): boolean {
+  if (t.real === undefined) return careful;
+  const forms = [{ abs: t.real, root: realRoot(cwd) }];
+  if (careful) forms.push({ abs: t.lexical, root: resolve(cwd) });
+  const candidates = forms.flatMap(({ abs, root }) => {
+    const paths = careful && t.folder ? [abs, join(abs, PROBE)] : [abs];
+    return paths.map((p) => ({ abs: p, rel: relative(root, p) || '.' }));
+  });
+  return pathPatterns(pattern).some((p) => {
+    const re = globToRegex(p, true, careful ? 'i' : '');
+    return candidates.some((c) => re.test(isAbsolute(p) ? c.abs : c.rel));
+  });
+}
+
+/** Whether a rule names this tool: itself, `*`, or (deny and ask rules) read_file, for any tool that reads files. */
+const namesTool = (ruleTool: string, tool: string, careful: boolean) =>
+  ruleTool === '*' || ruleTool === tool || (careful && ruleTool === 'read_file' && READ_TOOLS.has(tool));
+
+/** matchOne for a call with a path argument, matched on where the path really leads (see pathMatches). */
+function matchPath(rule: string, tool: string, t: PathTarget, cwd: string, careful: boolean): boolean {
+  const r = parseRule(rule);
+  if (!r || !namesTool(r.tool, tool, careful)) return false;
+  if (!r.pattern || r.pattern === '*' || r.pattern === '**') return true;
+  return pathMatches(r.pattern, t, cwd, careful);
 }
 
 const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -466,13 +537,25 @@ const escapeGlob = (s: string) => s.replace(/[\\*?]/g, '\\$&');
 export type Decision = 'allow' | 'deny' | 'ask' | undefined;
 
 export function decide(rules: Rules, tool: string, args: Record<string, unknown>, cwd: string): Decision {
-  const subject = ruleSubject(tool, args, cwd);
-  if (tool === 'run_command') return decideCommand(rules, subject ?? '');
-  const any = (list: string[]) => list.some((r) => matchOne(r, tool, subject));
-  if (any(rules.deny)) return 'deny';
-  if (any(rules.ask)) return 'ask';
-  if (any(rules.allow)) return 'allow';
+  if (tool === 'run_command') return decideCommand(rules, ruleSubject(tool, args, cwd) ?? '');
+  const target = pathTarget(tool, args, cwd);
+  const subject = target ? undefined : ruleSubject(tool, args, cwd);
+  const any = (list: string[], careful: boolean) =>
+    list.some((r) => (target ? matchPath(r, tool, target, cwd, careful) : matchOne(r, tool, subject)));
+  if (any(rules.deny, true)) return 'deny';
+  if (any(rules.ask, true)) return 'ask';
+  if (any(rules.allow, false)) return 'allow';
   return undefined;
+}
+
+/**
+ * Whether deny or ask rules keep a file out of a search: grep and list_dir leave such files out of what they show
+ * (read_file on one then asks or is refused), so searching a folder above them can't read past the rules.
+ */
+export function readBlocked(rules: Rules, tool: string, abs: string, cwd: string): boolean {
+  const t: PathTarget = { lexical: abs, real: realTarget(abs), folder: false };
+  const covers = (r: string) => matchPath(r, tool, t, cwd, true);
+  return rules.deny.some(covers) || rules.ask.some(covers);
 }
 
 /**

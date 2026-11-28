@@ -35,6 +35,8 @@ export interface ToolContext {
   progress?: (text: string) => void;
   /** True when this exact tool output is still in the conversation (lets read_file skip re-sending a file). */
   inContext?: (tool: string, output: string) => boolean;
+  /** True when deny or ask rules cover this file for this tool, so a search leaves it out of what it shows. */
+  readBlocked?: (tool: string, abs: string) => boolean;
 }
 
 export interface ToolResult {
