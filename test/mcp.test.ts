@@ -1,7 +1,9 @@
 import { join } from 'node:path';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import { DEFAULTS } from '../src/config';
-import { McpClient, mcpClients, mcpReport, mcpToolDefs, mcpToolName, startMcp, stopMcp } from '../src/mcp';
+import { mcpClients, mcpReport, startMcp, stopMcp } from '../src/mcp';
+import { McpClient } from '../src/mcp/client';
+import { mcpToolDefs, mcpToolName } from '../src/mcp/tools';
 import { parseArgs } from '../src/tools/registry';
 
 const fake = { command: process.execPath, args: [join(__dirname, 'fixtures', 'fake-mcp.mjs')] };

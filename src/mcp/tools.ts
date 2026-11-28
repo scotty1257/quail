@@ -1,0 +1,43 @@
+import { z } from 'zod';
+import { defineTool, type Risk, type ToolDef } from '../tools/registry';
+import type { McpClient } from './client';
+
+/** `<server>_<tool>`, reduced to the characters tool names allow, at most 64 long. */
+export function mcpToolName(server: string, tool: string): string {
+  return `${server}_${tool}`.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64);
+}
+
+/** A zod object for an MCP input schema; anything zod can't convert accepts any arguments. */
+function schemaFor(input: Record<string, unknown> | undefined): z.ZodObject {
+  if (input && input.type === 'object') {
+    try {
+      const s = z.fromJSONSchema(input as Parameters<typeof z.fromJSONSchema>[0]);
+      if (s instanceof z.ZodObject) return s;
+    } catch {}
+  }
+  return z.looseObject({});
+}
+
+/**
+ * A server's tools as quail tools in the long tail (`tier: 'extra'`). They ask before running unless the server is
+ * trusted or marks the tool read-only.
+ */
+export function mcpToolDefs(client: McpClient, trust = false): ToolDef[] {
+  return client.tools.map((t) => {
+    const risk: Risk = trust || t.annotations?.readOnlyHint ? 'safe' : 'exec';
+    return defineTool({
+      name: mcpToolName(client.name, t.name),
+      description: `${(t.description ?? t.annotations?.title ?? t.name).split('\n')[0].slice(0, 300)} (MCP: ${client.name})`,
+      schema: schemaFor(t.inputSchema),
+      risk,
+      tier: 'extra',
+      label: (a) => {
+        const first = Object.values(a as Record<string, unknown>).find(
+          (v) => typeof v === 'string' || typeof v === 'number',
+        );
+        return first !== undefined ? String(first).slice(0, 80) : '';
+      },
+      run: (args, ctx) => client.callTool(t.name, args as Record<string, unknown>, ctx.signal),
+    });
+  });
+}

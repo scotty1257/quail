@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { parse } from 'smol-toml';
 import { type ConfigIssue, validateConfig } from './configcheck';
 import { DEFAULT_PROVIDERS, type Provider, setProviders } from './llm/providers';
-import type { McpServerConfig } from './mcp';
+import type { McpServerConfig } from './mcp/transport';
 import { configPath, personaPath } from './paths';
 import { writePrivateFile } from './privatefs';
 import { loadProfile, profilePath } from './profile';

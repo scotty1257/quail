@@ -1,0 +1,166 @@
+import {
+  type McpServerConfig,
+  type McpTransport,
+  type OutgoingMessage,
+  PROTOCOL,
+  type TransportEvents,
+} from './transport';
+
+/** How long a notification's POST (which nobody waits on) or the closing DELETE may stay open. */
+const FIRE_AND_FORGET_MS = 10_000;
+
+/** `$NAME` in a header value, read from the environment. */
+const ENV_REF = /\$([A-Z_][A-Z0-9_]*)/g;
+
+/** MCP over streamable HTTP: one POST per message; JSON or SSE replies; the session in Mcp-Session-Id. */
+export class HttpTransport implements McpTransport {
+  /** Every open HTTP fetch, so stop() can close them all. */
+  private inflight = new Set<AbortController>();
+  private sessionId?: string;
+  private ready = false;
+
+  constructor(
+    private cfg: McpServerConfig,
+    private events: TransportEvents,
+  ) {}
+
+  get alive() {
+    return this.ready;
+  }
+
+  connect() {}
+
+  initialized() {
+    this.ready = true;
+  }
+
+  send(body: OutgoingMessage) {
+    void this.postGuarded(body);
+  }
+
+  stop() {
+    for (const ac of this.inflight) ac.abort();
+    this.inflight.clear();
+    if (this.sessionId)
+      void fetch(this.cfg.url!, {
+        method: 'DELETE',
+        headers: this.headers(),
+        signal: AbortSignal.timeout(FIRE_AND_FORGET_MS),
+      }).catch(() => {});
+  }
+
+  /** Environment variables named in `headers` that aren't set (reported with an auth failure). */
+  private missingEnv(): string[] {
+    return [
+      ...new Set(Object.values(this.cfg.headers ?? {}).flatMap((v) => [...v.matchAll(ENV_REF)].map((m) => m[1]))),
+    ].filter((n) => !process.env[n]);
+  }
+
+  private headers(): Record<string, string> {
+    const extra = Object.fromEntries(
+      Object.entries(this.cfg.headers ?? {}).map(([k, v]) => [
+        k,
+        v.replace(ENV_REF, (_, n: string) => process.env[n] ?? ''),
+      ]),
+    );
+    return {
+      'content-type': 'application/json',
+      accept: 'application/json, text/event-stream',
+      ...(this.sessionId ? { 'mcp-session-id': this.sessionId } : {}),
+      ...(this.ready ? { 'mcp-protocol-version': PROTOCOL } : {}),
+      ...extra,
+    };
+  }
+
+  /**
+   * Run one POST with its own AbortController. A request's controller is handed to its pending entry, so the timeout
+   * and an interrupt close the connection; a notification's closes itself after FIRE_AND_FORGET_MS. Nothing escapes:
+   * send() doesn't await this, and an unhandled rejection would make Node exit quail.
+   */
+  private async postGuarded(body: OutgoingMessage) {
+    const ac = new AbortController();
+    this.inflight.add(ac);
+    const id = typeof body.id === 'number' ? body.id : undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    if (id === undefined || !this.events.onRequestOpened(id, ac)) {
+      timer = setTimeout(() => ac.abort(), FIRE_AND_FORGET_MS);
+      timer.unref?.();
+    }
+    const fail = (why: string) => {
+      if (id !== undefined) this.events.onRequestFailed(id, why);
+    };
+    try {
+      await this.post(body, ac.signal, fail);
+    } catch (e) {
+      fail(`the reply broke: ${(e as Error).message}`);
+    } finally {
+      clearTimeout(timer);
+      this.inflight.delete(ac);
+    }
+  }
+
+  /** One POST; the reply is empty (202), JSON, or an SSE stream of messages. */
+  private async post(body: OutgoingMessage, signal: AbortSignal, fail: (why: string) => void) {
+    let res: Response;
+    try {
+      res = await fetch(this.cfg.url!, {
+        method: 'POST',
+        headers: this.headers(),
+        body: JSON.stringify(body),
+        signal,
+      });
+    } catch (e) {
+      return fail(`can't reach ${this.cfg.url}: ${(e as Error).message}`);
+    }
+    const sid = res.headers.get('mcp-session-id');
+    if (sid) this.sessionId = sid;
+    if (res.status === 202 || res.status === 204) return;
+    if (!res.ok) {
+      const missing = this.missingEnv();
+      const auth =
+        res.status === 401 || res.status === 403
+          ? missing.length
+            ? ` (${missing.map((n) => `$${n}`).join(', ')} not set)`
+            : ' (check headers / token)'
+          : '';
+      return fail(`HTTP ${res.status}${auth}: ${(await res.text().catch(() => '')).slice(0, 200)}`);
+    }
+    const type = res.headers.get('content-type') ?? '';
+    if (type.includes('text/event-stream') && res.body) {
+      try {
+        for await (const data of sseData(res.body as unknown as AsyncIterable<Uint8Array>)) this.events.onText(data);
+      } catch (e) {
+        return fail(`the reply stream broke: ${(e as Error).message}`);
+      }
+      // A stream that closed without our answer would otherwise wait out the whole timeout.
+      return fail('the server closed the reply stream without answering');
+    }
+    let text: string;
+    try {
+      text = await res.text();
+    } catch (e) {
+      return fail(`the reply broke: ${(e as Error).message}`);
+    }
+    this.events.onText(text);
+  }
+}
+
+/** The data of each server-sent event in a stream, `data:` lines joined; events without data are skipped. */
+export async function* sseData(body: AsyncIterable<Uint8Array>): AsyncGenerator<string> {
+  const decoder = new TextDecoder();
+  let buf = '';
+  for await (const chunk of body) {
+    buf += decoder.decode(chunk, { stream: true });
+    let end: number;
+    while ((end = buf.search(/\r?\n\r?\n/)) >= 0) {
+      const event = buf.slice(0, end);
+      buf = buf.slice(end).replace(/^\r?\n\r?\n/, '');
+      const data = event
+        .split(/\r?\n/)
+        .filter((l) => l.startsWith('data:'))
+        .map((l) => l.slice(5).replace(/^ /, ''))
+        .join('\n');
+      if (data) yield data;
+    }
+  }
+}

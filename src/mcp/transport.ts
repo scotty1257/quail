@@ -1,0 +1,53 @@
+/** What an MCP client and its transports share: the server's config, the protocol version and the transport seam. */
+
+/** One `[mcp.servers.<name>]` table from the config. */
+export interface McpServerConfig {
+  /** stdio: the program to run. */
+  command?: string;
+  /** Streamable HTTP: the server's MCP endpoint (instead of command). */
+  url?: string;
+  /** Extra HTTP headers, e.g. { Authorization = "Bearer …" }. Values like "$NAME" are read from the environment. */
+  headers?: Record<string, string>;
+  args?: string[];
+  env?: Record<string, string>;
+  cwd?: string;
+  /** false: keep it in the config but don't start it. */
+  enabled?: boolean;
+  /** Tools from this server run without asking (default: only those the server marks read-only). */
+  trust?: boolean;
+}
+
+/** The MCP revision quail speaks; HTTP sends it on every request after the handshake. */
+export const PROTOCOL = '2025-06-18';
+
+/** A JSON-RPC message on its way to the server. */
+export interface OutgoingMessage {
+  jsonrpc: string;
+  id?: number | string;
+  method?: string;
+}
+
+/** What a transport reports back to the client. */
+export interface TransportEvents {
+  /** Text holding one JSON-RPC message, or a batch of them. */
+  onText(text: string): void;
+  /** The server is gone (stdio): every pending request fails with `why`. */
+  onClosed(why: string): void;
+  /** One request failed (HTTP): its POST broke or the reply was an error. Ignored when nothing waits on `id`. */
+  onRequestFailed(id: number, why: string): void;
+  /** One request's POST is open (HTTP): `ac` closes it. False when nothing waits on `id` (a notification). */
+  onRequestOpened(id: number, ac: AbortController): boolean;
+}
+
+/** How messages reach one MCP server: a child process's stdio, or streamable HTTP. */
+export interface McpTransport {
+  /** Whether the server can take requests right now. */
+  readonly alive: boolean;
+  /** Start the server (stdio) before the first message. */
+  connect(): void;
+  /** The initialize handshake finished. */
+  initialized(): void;
+  send(body: OutgoingMessage): void;
+  /** Close every connection and stop the server. */
+  stop(): void;
+}
