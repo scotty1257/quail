@@ -344,10 +344,10 @@ export class OpenAIBackend implements Backend {
     try {
       for (;;) {
         const { done, value } = await reader.read();
-        if (done) break;
-        pending += decoder.decode(value, { stream: true });
+        pending += done ? decoder.decode() : decoder.decode(value, { stream: true });
         const lines = pending.split('\n');
-        pending = lines.pop() ?? '';
+        // The last piece may be a line still arriving; once the stream ends it is a whole line without its newline.
+        pending = done ? '' : (lines.pop() ?? '');
         for (const line of lines) {
           const t = line.trim();
           if (!t.startsWith('data:')) continue; // blank lines and ": keep-alive" comments
@@ -358,6 +358,7 @@ export class OpenAIBackend implements Backend {
           }
           yield* handle(data);
         }
+        if (done) break;
       }
     } catch (e) {
       if (isAbort(e, req.signal)) throw abortError();

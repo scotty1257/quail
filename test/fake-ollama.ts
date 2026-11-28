@@ -18,6 +18,11 @@ export type Reply = {
   doneReason?: string;
   /** Stream the content, then close the response without the final chunk (a server that died mid-reply). */
   truncate?: boolean;
+  /**
+   * FakeOpenAI: how the stream ends: [DONE] alone and without its trailing newline, finish_reason without [DONE],
+   * or [DONE] alone.
+   */
+  sseEnd?: 'done-no-newline' | 'no-done' | 'no-finish';
   /** Respond with this HTTP error instead. */
   error?: { status: number; message: string };
 };

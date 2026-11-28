@@ -102,6 +102,11 @@ export class FakeOpenAI {
           }
         }
         if (r.truncate) return res.end(); // no finish_reason, no usage, no [DONE]
+        // finish_reason null, as some servers send it when [DONE] alone ends the stream.
+        const finish =
+          r.sseEnd === 'no-finish' || r.sseEnd === 'done-no-newline'
+            ? null
+            : (r.doneReason ?? (this.flavor === 'llama' && r.tool_calls ? 'tool_calls' : 'stop'));
         const prompt = FakeOpenAI.render(body);
         let common = 0;
         while (common < prompt.length && common < this.lastPrompt.length && prompt[common] === this.lastPrompt[common])
@@ -111,7 +116,7 @@ export class FakeOpenAI {
         const cached = Math.floor(common / 4);
         if (this.flavor === 'llama')
           send({
-            choices: [{ delta: {}, finish_reason: r.doneReason ?? (r.tool_calls ? 'tool_calls' : 'stop') }],
+            choices: [{ delta: {}, finish_reason: finish }],
             timings: {
               cache_n: cached,
               prompt_n: promptTokens - cached,
@@ -120,7 +125,7 @@ export class FakeOpenAI {
               predicted_ms: 100,
             },
           });
-        else send({ choices: [{ delta: {}, finish_reason: r.doneReason ?? 'stop' }] });
+        else send({ choices: [{ delta: {}, finish_reason: finish }] });
         send({
           choices: [],
           usage: {
@@ -129,7 +134,8 @@ export class FakeOpenAI {
             ...(this.flavor === 'openai' ? { prompt_tokens_details: { cached_tokens: cached } } : {}),
           },
         });
-        res.end('data: [DONE]\n\n');
+        if (r.sseEnd === 'no-done') return res.end();
+        res.end(r.sseEnd === 'done-no-newline' ? 'data: [DONE]' : 'data: [DONE]\n\n');
       });
     });
     await new Promise<void>((ok) => this.server!.listen(0, '127.0.0.1', ok));

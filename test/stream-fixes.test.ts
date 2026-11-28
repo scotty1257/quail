@@ -101,6 +101,16 @@ describe('AGENT-7: a stream that ends before the reply finished', () => {
     }
   });
 
+  it('is complete when either finish_reason or [DONE] ended it, even without a final newline', async () => {
+    for (const fake of [hosted, llama])
+      for (const sseEnd of ['done-no-newline', 'no-done', 'no-finish'] as const) {
+        fake.script = [{ content: 'a whole answer', sseEnd }];
+        const { events, error } = await drain(new OpenAIBackend(remote(fake.base)));
+        expect(error, `${fake.flavor} ${sseEnd}`).toBeUndefined();
+        expect(events.at(-1), `${fake.flavor} ${sseEnd}`).toMatchObject({ type: 'done', content: 'a whole answer' });
+      }
+  });
+
   it('is retried once by the agent, and the cut-off text is discarded', async () => {
     const s = await session();
     ollama.script = [{ content: 'half an', truncate: true }, { content: 'the whole answer' }];
