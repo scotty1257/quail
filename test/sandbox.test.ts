@@ -55,6 +55,19 @@ describe('the sandbox profile and PATH', () => {
     expect(sandboxProfile(project)).not.toContain('node_modules/.bin');
   });
 
+  it('leaves an activated project virtualenv writable (pip install), but not a bin/ folder or one outside the project', () => {
+    const outside = join(home, '.bun', 'bin');
+    vi.stubEnv(
+      'PATH',
+      [join(project, '.venv', 'bin'), join(project, 'venv', 'bin'), join(project, 'bin'), outside].join(':'),
+    );
+    const profile = sandboxProfile(project);
+    expect(profile).not.toContain('.venv/bin');
+    expect(profile).not.toContain('/venv/bin');
+    expect(profile).toContain(JSON.stringify(join(project, 'bin')));
+    expect(profile).toContain('.bun/bin');
+  });
+
   it('adds nothing when no PATH folder is writable', () => {
     vi.stubEnv('PATH', '/usr/bin:/bin:relative/bin::');
     expect(sandboxProfile(project)).not.toContain('(deny file-write* (');

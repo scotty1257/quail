@@ -362,16 +362,21 @@ const inside = (root: string, p: string) => within(root.toLowerCase(), p.toLower
 /**
  * The PATH folders a sandboxed command must not write, by real path: every absolute PATH entry inside an area the
  * sandbox lets it write, since a program planted there would later run outside the sandbox whenever its name is
- * typed. A missing entry counts too (the command could create it). The project's `node_modules/.bin` folders stay
- * writable: installs fill them, and they only run project scripts the model can already edit. Relative entries are
+ * typed. A missing entry counts too (the command could create it). The project's own package-manager folders
+ * (`node_modules/.bin`, an activated `.venv/bin` or `venv/bin`) stay writable: installs fill them, and they only run in
+ * that project, from code the model can already edit. Folders that outlive the project (`~/.bun/bin`) and a plain
+ * `bin/` stay protected. Relative entries are
  * skipped: they name a different folder in every directory, so no rule can cover them.
  */
+/** Package-manager bin folders inside the project that installs must be able to write (see protectedPathDirs). */
+const PROJECT_TOOL_BINS = /\/(?:node_modules\/\.bin|\.?venv\/bin)$/;
+
 export function protectedPathDirs(writable: string[], project: string): string[] {
   const entries = (process.env.PATH ?? '').split(':').filter((entry) => entry.startsWith('/'));
   const dirs = new Set<string>();
   for (const dir of entries.map(realish)) {
     if (!writable.some((area) => inside(area, dir))) continue;
-    if (inside(project, dir) && /\/node_modules\/\.bin$/.test(dir)) continue;
+    if (inside(project, dir) && PROJECT_TOOL_BINS.test(dir)) continue;
     dirs.add(dir);
   }
   return [...dirs];
