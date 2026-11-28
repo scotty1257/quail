@@ -71,6 +71,8 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - A big model directing a small one: with `models.agent` set to a smaller model, the `task` tool tells the main model to give its subagents narrow jobs and check their reports, and each subagent's line names its model.
 
 ### Changed
+- Projects trusted with an earlier version need `/trust` once more; quail says so once. The trust notice and `/trust` say that hooks and checks are trusted as written, and that the scripts they call aren't checked again when they change. A project language server waiting for trust shows in the startup notice and the ▲ /trust marker instead of diagnostics stopping without a word.
+- Custom command templates expand `$1`…`$9` (the argument words, split on spaces) and `$$` or `\$` (a literal `$`). A `$5` meant as a price now comes out empty; write `$$5`.
 - A livelier look: the header is a floating gradient card with a pixel-art California quail and a twilight-gradient wordmark; the spinner label flows through the gradient, thinking twinkles, a running tool shimmers, and the input bar pulses while quail works. The status bar sits a line below the input, with coloured mode pills and a context meter (`ctx ▰▰▱▱▱ 34%`); top-level headings and rules take the gradient.
 - The code-mode system prompt puts its static instructions first and this project's details (working directory, date, files, repo map) last, so different sessions share a longer cached prefix.
 - Resumed transcripts show the tool behind a `call_tool` call.
@@ -87,6 +89,8 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - Cancelling now also stops an Ollama request that is still waiting for the model to load.
 
 ### Fixed
+- A hook or check that ignores the stop signal is killed 2 seconds after it times out or you stop it, instead of holding up the turn.
+- A custom command whose `` !`…` `` part uses `$1` or `$ARGUMENTS` no longer also adds the arguments to the end of the prompt.
 - Stopping a command (ctrl+c, a timeout, `/jobs` kill or quitting quail) force-kills it after 2 seconds if it ignores the normal stop signal, so stuck commands and their children no longer keep running.
 - A reply cut off mid-stream (the server crashed or the connection dropped) is retried instead of being kept as a finished answer or running a half-received tool call. A cut-off summary or subagent report no longer ends the turn.
 - A request that times out says it timed out, and whether connecting or waiting for the reply did, instead of "Can't reach Ollama". quail no longer restarts Ollama when it is only slow to load a model.
@@ -126,6 +130,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - quail ran React's development build; `dist/quail.js` is now a launcher that sets `NODE_ENV=production` before loading the app (`dist/app.js`), and code highlighting loads on first use.
 
 ### Security
+- A folder can't borrow another repository's trust with a planted `.git` file: trust applies only in the checkout you trusted and in git worktrees of that repository. Trust records and saved permission rules are readable only by you.
 - Project trust is tied to the project directory and the exact contents of its settings and command files, not a global content hash. A byte-identical file copied into another repository is no longer trusted there, and changing, adding or removing a trusted file asks again.
 - Shell expansions in project-provided slash commands run only after `/trust` or `quail trust`. Arguments are substituted in one pass and passed to shell parts as parameters, so text such as `!`cmd`` or `$()` in an argument can't become a command. `$1`…`$9`, `$$` and `\$` are now supported.
 - Language servers supplied by the project wait for project trust, including when found through `PATH`; a changed server binary needs trust again. quail uses an available system server instead until then.

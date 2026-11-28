@@ -163,7 +163,7 @@ command = "npx prettier --write \"$QUAIL_FILE\""
   - **0:** for `UserPromptSubmit`, stdout is added to the prompt.
   - **2:** the hook blocks the action. A `PreToolUse` hook stops the call, a `PostToolUse` hook sends its stderr to the model as feedback, and a `Stop` hook makes the model keep going.
   - **Anything else:** quail shows you a warning and carries on.
-- **Trust:** a project's `.quail/settings.toml` can run commands, so its hooks, checks and allow rules only apply after you run `/trust` or `quail trust`. Trust belongs to this project directory and the files' exact contents, so changing one means you have to trust it again. Its deny and ask rules always apply.
+- **Trust:** a project's `.quail/settings.toml` can run commands, so its hooks, checks and allow rules only apply after you run `/trust` or `quail trust`. Trust belongs to this project directory and the files' exact contents, so changing one means you have to trust it again. Trust also covers the project's own language servers, by their contents, and applies only in the checkout you trusted and its git worktrees. Hooks and checks are trusted as written; the scripts they call aren't checked again when they change. Its deny and ask rules always apply.
 
 ### Status line
 
@@ -251,7 +251,7 @@ Review this diff for bugs and risky changes. Focus: $ARGUMENTS
 !`git diff --cached`
 ```
 
-`/review error handling` runs it. `$ARGUMENTS` is replaced with what you type after the command, `$1`…`$9` with its individual words, and `$$` or `\$` with a literal `$`. Each `` !`cmd` `` is replaced with the command's output. Shell parts can read the full arguments from `$ARGUMENTS` and the words from their positional parameters; arguments are never spliced into shell code.
+`/review error handling` runs it. `$ARGUMENTS` is replaced with what you type after the command, `$1`…`$9` with its individual words (split on spaces; quotes don't group them), and `$$` or `\$` with a literal `$`, so write `$$5` for a price. Each `` !`cmd` `` is replaced with the command's output. Shell parts can read the full arguments from `$ARGUMENTS` and the words from their positional parameters; arguments are never spliced into shell code.
 
 A project command's shell parts stay off until you trust the project with `/trust` or `quail trust`; the rest of the prompt still works. Trust covers the exact command files, so changing, adding or removing one asks again. Commands in your own config directory need no project trust.
 
