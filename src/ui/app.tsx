@@ -79,7 +79,7 @@ import { exitSteps, resumeSession } from './lifecycle';
 import { detab, renderMarkdown, splitStable } from './markdown';
 import { wheel, withoutMouse } from './mouse';
 import { riskColor, SPINNER, theme, toolVerb, VERBS } from './theme';
-import { selectRows, transcriptKey } from './viewport';
+import { itemsToRender, selectRows, transcriptKey, type ViewItem } from './viewport';
 
 type Item =
   | { id: number; kind: 'banner' }
@@ -1711,18 +1711,26 @@ export function App({
   };
   // Fullscreen: each finished item as rows of text, cached by item and width. renderToString can't run while Ink
   // is rendering (they share the layout engine), so new items are converted just after, and until then they're
-  // shown as ordinary components.
+  // shown as ordinary components. Only items within a screen of the view are converted: after a resize or ctrl+o
+  // the rest keep their last height as an estimate and are converted when the view scrolls near them.
   const rowCache = useRef(new Map<string, string[]>());
+  const heights = useRef(new Map<number, number>());
   const rowKey = (it: Item) => `${it.id}:${columns}:${expanded ? 1 : 0}:${it.kind === 'banner' ? session.model : ''}`;
+  const viewItems = (): ViewItem<Item>[] =>
+    items.map((it) => ({ item: it, rows: rowCache.current.get(rowKey(it)), estimate: heights.current.get(it.id) }));
+  const viewNeed = () => scroll + Math.max(dims.current.view, rows || 24) + 1;
   const [, setRowsReady] = useState(0);
   useEffect(() => {
     if (!fullscreen) return;
-    const missing = items.filter((it) => !rowCache.current.has(rowKey(it)));
+    const missing = itemsToRender(viewItems(), viewNeed() + Math.max(dims.current.view, rows || 24));
     if (!missing.length) return;
     const t = setImmediate(() => {
       if (rowCache.current.size > 5000) rowCache.current.clear();
-      for (const it of missing)
-        rowCache.current.set(rowKey(it), renderToString(renderItem(it), { columns: columns || 80 }).split('\n'));
+      for (const it of missing) {
+        const lines = renderToString(renderItem(it), { columns: columns || 80 }).split('\n');
+        rowCache.current.set(rowKey(it), lines);
+        heights.current.set(it.id, lines.length);
+      }
       setRowsReady((v) => v + 1);
     });
     return () => clearImmediate(t);
@@ -1897,11 +1905,7 @@ export function App({
   if (fullscreen) {
     // Only the transcript rows that can be visible: the view's height plus how far we are scrolled up (the live
     // part below them covers part of that, so this is never short). Walk back from the newest item.
-    const need = scroll + Math.max(dims.current.view, rows || 24) + 1;
-    const sel = selectRows(
-      items.map((it) => ({ item: it, rows: rowCache.current.get(rowKey(it)) })),
-      need,
-    );
+    const sel = selectRows(viewItems(), viewNeed());
     const parts: ReactNode[] = sel.parts.map((p, i) =>
       p.kind === 'rows' ? <Text key={`rows-${i}`}>{p.text}</Text> : renderItem(p.item),
     );
