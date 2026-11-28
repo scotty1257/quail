@@ -3,7 +3,7 @@ import { render } from 'ink';
 import pkg from '../package.json';
 import type { Session } from './agent/session';
 import { parseCliArgs } from './cli/args';
-import { commandFor } from './cli/commands';
+import { commandFor, mistypedCommand } from './cli/commands';
 import { fail } from './cli/fail';
 import { HELP } from './cli/help';
 import { startMcpServers } from './cli/mcp';
@@ -76,10 +76,16 @@ async function checkModel(config: Config, model: string) {
 }
 
 async function main() {
-  const args = parseCliArgs(process.argv.slice(2));
+  const argv = process.argv.slice(2);
+  const args = parseCliArgs(argv);
   const { values, positionals, worktreeName } = args;
   if (values.version) return console.log(pkg.version);
   if (values.help) return console.log(HELP);
+  const meant = mistypedCommand(argv);
+  if (meant)
+    fail(
+      `Unknown command ${chalk.bold(argv[0])}. Did you mean ${chalk.bold(`quail ${meant}`)}? To send it as a chat message, run ${chalk.bold(`quail chat ${argv[0]}`)}`,
+    );
 
   let config: Config;
   try {

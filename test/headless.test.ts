@@ -33,7 +33,7 @@ afterAll(async () => {
 });
 
 /** Run quail against the fake Ollama with only the variables below: nothing from the developer's shell. */
-async function quail(home: string, cwd: string, args: string[]) {
+async function quail(home: string, cwd: string, args: string[], stdin = '') {
   const env = {
     PATH: process.env.PATH ?? '/usr/bin:/bin',
     HOME: home,
@@ -44,8 +44,18 @@ async function quail(home: string, cwd: string, args: string[]) {
     OLLAMA_HOST: fake.host,
     NODE_ENV: 'production',
   };
-  return run(process.execPath, [bundle, ...args], { cwd, env, timeout: 30_000 });
+  const child = run(process.execPath, [bundle, ...args], { cwd, env, timeout: 30_000 });
+  // stdin is a pipe: close it, or `quail ask` waits for piped input forever.
+  child.child.stdin?.end(stdin);
+  return child;
 }
+
+/** The last user message the fake received, without quail's <context> block. */
+const lastUserMessage = () =>
+  fake.requests
+    .at(-1)
+    ?.messages.filter((m) => m.role === 'user')
+    .at(-1)?.content ?? '';
 
 /** Run `quail -p` with the fake's small model. */
 const headless = (home: string, cwd: string, prompt: string) => quail(home, cwd, ['-m', 'small', '-p', prompt]);
@@ -80,5 +90,51 @@ describe('quail subcommands', () => {
     const { home, cwd } = dirs();
     expect((await quail(home, cwd, ['memory', 'add', 'likes', 'tea'])).stdout).toMatch(/Saved #\d+/);
     expect((await quail(home, cwd, ['memory'])).stdout).toContain('likes tea');
+  }, 60_000);
+});
+
+describe('quail with a mistyped subcommand', () => {
+  it('says the command is unknown, suggests the nearest one and starts no chat', async () => {
+    const { home, cwd } = dirs();
+    const before = fake.requests.length;
+
+    const error = await quail(home, cwd, ['modles']).catch((e: { code: number; stderr: string }) => e);
+
+    expect(error).toMatchObject({ code: 1 });
+    expect((error as { stderr: string }).stderr).toMatch(/Unknown command modles\. Did you mean quail models\?/);
+    expect(fake.requests.length).toBe(before);
+  }, 60_000);
+
+  it('still runs a prompt of several words', async () => {
+    const { home, cwd } = dirs();
+    fake.script = [{ content: 'four' }];
+
+    const { stdout } = await quail(home, cwd, ['-m', 'small', 'modles', 'are', 'what']);
+
+    expect(stdout).toContain('four');
+    expect(lastUserMessage()).toContain('modles are what');
+  }, 60_000);
+
+  it('still runs a lone word that is no near miss', async () => {
+    const { home, cwd } = dirs();
+    mkdirSync(join(home, '.config', 'quail'), { recursive: true });
+    writeFileSync(join(home, '.config', 'quail', 'config.toml'), '[models]\nchat = "small"\n');
+    fake.script = [{ content: 'hi back' }];
+
+    const { stdout } = await quail(home, cwd, ['hello']);
+
+    expect(stdout).toContain('hi back');
+    expect(lastUserMessage()).toContain('hello');
+  }, 60_000);
+
+  it('still runs quail ask with piped input', async () => {
+    const { home, cwd } = dirs();
+    fake.script = [{ content: 'looks fine' }];
+
+    const { stdout } = await quail(home, cwd, ['-m', 'small', 'ask', 'review', 'this'], 'const x = 1;\n');
+
+    expect(stdout).toContain('looks fine');
+    expect(lastUserMessage()).toContain('review this');
+    expect(lastUserMessage()).toContain('const x = 1;');
   }, 60_000);
 });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { COMMANDS, commandFor } from '../src/cli/commands';
+import { COMMANDS, commandFor, editDistance, mistypedCommand } from '../src/cli/commands';
 
 describe('commandFor', () => {
   it('finds each subcommand that runs without a session', () => {
@@ -10,5 +10,46 @@ describe('commandFor', () => {
   it('leaves session subcommands and prompt words to the chat start-up', () => {
     for (const word of [undefined, 'code', 'ask', 'chat', 'today', 'hello', 'toString', 'constructor'])
       expect(commandFor(word)).toBeUndefined();
+  });
+});
+
+describe('editDistance', () => {
+  it('counts a swap of neighbours as one edit', () => {
+    expect(editDistance('modles', 'models')).toBe(1);
+    expect(editDistance('doctr', 'doctor')).toBe(1);
+    expect(editDistance('hello', 'help')).toBe(2);
+    expect(editDistance('', 'ask')).toBe(3);
+    expect(editDistance('same', 'same')).toBe(0);
+  });
+});
+
+describe('mistypedCommand', () => {
+  it('suggests the nearest subcommand for a lone mistyped word', () => {
+    expect(mistypedCommand(['modles'])).toBe('models');
+    expect(mistypedCommand(['sesions'])).toBe('sessions');
+    expect(mistypedCommand(['doctr'])).toBe('doctor');
+    expect(mistypedCommand(['shellinit'])).toBe('shell-init');
+    expect(mistypedCommand(['cdoe'])).toBe('code');
+    expect(mistypedCommand(['status'])).toBe('stats');
+    expect(mistypedCommand(['memroy'])).toBe('memory');
+  });
+
+  it('treats anything else as a prompt', () => {
+    // More than one word, or any flag: a prompt (or a subcommand's arguments).
+    expect(mistypedCommand(['modles', 'please'])).toBeUndefined();
+    expect(mistypedCommand(['-m', 'small', 'modles'])).toBeUndefined();
+    expect(mistypedCommand(['modles', '--inline'])).toBeUndefined();
+    // Real subcommands, and words too far from any.
+    expect(mistypedCommand(['models'])).toBeUndefined();
+    expect(mistypedCommand(['ask'])).toBeUndefined();
+    expect(mistypedCommand(['hi'])).toBeUndefined();
+    expect(mistypedCommand(['weather'])).toBeUndefined();
+    // Short words allow one edit only, so common openers aren't read as typos of help or today.
+    expect(mistypedCommand(['hello'])).toBeUndefined();
+    expect(mistypedCommand(['todo'])).toBeUndefined();
+    // Not a bare word: a question, a path, a capitalised sentence start.
+    expect(mistypedCommand(['modles?'])).toBeUndefined();
+    expect(mistypedCommand(['Models'])).toBeUndefined();
+    expect(mistypedCommand(['./modles'])).toBeUndefined();
   });
 });
