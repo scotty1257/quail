@@ -304,16 +304,41 @@ describe('atomic writes', () => {
     expect(readFileSync(join(proj, 'real.md'), 'utf8')).toBe('two\n');
   });
 
-  it("doesn't replace a read-only file", async () => {
+  it("doesn't replace a read-only file, and says so in the tool result", async () => {
     const proj = dir('proj');
     const file = join(proj, 'locked.txt');
     writeFileSync(file, 'one\n');
     chmodSync(file, 0o444);
-    await expect(run(editFileTool, { path: 'locked.txt', old_string: 'one', new_string: 'two' }, proj)).rejects.toThrow(
-      /EACCES|permission/,
-    );
+    const edit = await run(editFileTool, { path: 'locked.txt', old_string: 'one', new_string: 'two' }, proj);
+    expect(edit.isError).toBe(true);
+    expect(edit.output).toMatch(/locked\.txt.*read-only/);
+    const write = await run(writeFileTool, { path: 'locked.txt', content: 'two\n' }, proj);
+    expect(write.isError).toBe(true);
+    expect(write.output).toMatch(/locked\.txt/);
     expect(readFileSync(file, 'utf8')).toBe('one\n');
     expect(readdirSync(proj)).toEqual(['locked.txt']);
+  });
+
+  it('edits a writable file in a folder it cannot create files in, keeping its mode', async () => {
+    const proj = dir('proj');
+    const sub = join(proj, 'sealed');
+    mkdirSync(sub);
+    const script = join(sub, 'run.sh');
+    writeFileSync(script, 'echo one\n');
+    chmodSync(script, 0o750);
+    chmodSync(sub, 0o555);
+    try {
+      const r = await run(editFileTool, { path: 'sealed/run.sh', old_string: 'one', new_string: 'two' }, proj);
+      expect(r.isError).toBeFalsy();
+      expect(readFileSync(script, 'utf8')).toBe('echo two\n');
+      expect(statSync(script).mode & 0o777).toBe(0o750);
+      expect(readdirSync(sub)).toEqual(['run.sh']);
+      const created = await run(writeFileTool, { path: 'sealed/new.txt', content: 'x' }, proj);
+      expect(created.isError).toBe(true);
+      expect(created.output).toMatch(/sealed\/new\.txt/);
+    } finally {
+      chmodSync(sub, 0o755);
+    }
   });
 
   it('keeps the file mode and leaves no temp files behind', async () => {

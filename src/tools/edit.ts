@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { constants } from 'node:fs';
-import { access, chmod, mkdir, open, readFile, rename, stat, unlink } from 'node:fs/promises';
+import { access, chmod, mkdir, open, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import chalk from 'chalk';
 import { structuredPatch } from 'diff';
@@ -61,9 +61,14 @@ const targetPath = (cwd: string, path: string) => {
   return realTarget(abs) ?? abs;
 };
 
+/** The errors that mean the folder or file can't be written to, as opposed to a full disk or a vanished folder. */
+const DENIED = new Set(['EACCES', 'EPERM', 'EROFS']);
+
 /**
  * Replace `abs` with `data` so that a crash leaves either the old file or the new one, never a truncated one: write a
- * temp file in the same folder, flush it, and rename it over. Keeps the file's permissions.
+ * temp file in the same folder, flush it, and rename it over. Keeps the file's permissions. When the folder won't take
+ * a new file but the file itself is writable (a sealed folder, a file the user may edit in a folder they don't own),
+ * it writes the file in place instead, as an editor would.
  */
 async function writeAtomic(abs: string, data: Buffer): Promise<void> {
   const dir = dirname(abs);
@@ -72,8 +77,15 @@ async function writeAtomic(abs: string, data: Buffer): Promise<void> {
   // Renaming over a read-only file would succeed where writing to it fails: keep read-only meaning read-only.
   if (mode !== undefined) await access(abs, constants.W_OK);
   const tmp = join(dir, `.${basename(abs)}.${randomBytes(4).toString('hex')}.quail-tmp`);
+  let fh: Awaited<ReturnType<typeof open>>;
   try {
-    const fh = await open(tmp, 'wx', mode === undefined ? 0o666 : mode & 0o777);
+    fh = await open(tmp, 'wx', mode === undefined ? 0o666 : mode & 0o777);
+  } catch (e) {
+    if (mode === undefined || !DENIED.has((e as NodeJS.ErrnoException).code ?? '')) throw e;
+    await writeFile(abs, data); // truncates and rewrites the same inode, so its mode and owner stay
+    return;
+  }
+  try {
     try {
       await fh.writeFile(data);
       await fh.sync();
@@ -86,6 +98,18 @@ async function writeAtomic(abs: string, data: Buffer): Promise<void> {
     await unlink(tmp).catch(() => {});
     throw e;
   }
+}
+
+/** A failed write as a tool result the model can act on, rather than an exception that ends the turn. */
+function writeFailure(path: string, e: unknown) {
+  const err = e as NodeJS.ErrnoException;
+  if (DENIED.has(err.code ?? ''))
+    return {
+      output: `${path} is read-only (or its folder is), so quail left it unchanged. Don't retry; tell the user, who can make it writable (chmod u+w ${path}) if it should change.`,
+      isError: true,
+      summary: 'read-only',
+    };
+  return { output: `Couldn't write ${path}: ${err.message}`, isError: true, summary: 'write failed' };
 }
 
 // ── undo stack ──────────────────────────────────────────────────────────────
@@ -122,8 +146,13 @@ export async function undoLast(): Promise<UndoResult | undefined> {
   return { ok: true, path: last.path };
 }
 
-async function commit(abs: string, before: Buffer | null, after: Buffer) {
-  await writeAtomic(abs, after);
+/** Write the change and remember it for /undo; a failed write comes back as a tool result naming `path`. */
+async function commit(abs: string, path: string, before: Buffer | null, after: Buffer) {
+  try {
+    await writeAtomic(abs, after);
+  } catch (e) {
+    return writeFailure(path, e);
+  }
   undoStack.push({ path: abs, before, after });
 }
 
@@ -366,7 +395,8 @@ export const editFileTool = defineTool({
         isError: true,
         summary: /placeholder/.test(m.error) ? 'placeholder rejected' : 'no match',
       };
-    await commit(abs, file.bytes, encode(m.result, file.bom));
+    const failed = await commit(abs, a.path, file.bytes, encode(m.result, file.bom));
+    if (failed) return failed;
     const d = renderDiff(a.path, before, m.result);
     return {
       output: `Edited ${a.path}${m.fuzzy ? ' (matched ignoring whitespace)' : ''}${m.count > 1 ? ` — ${m.count} replacements` : ''}.${echoRegion(m.result, m.lastNew)}`,
@@ -414,8 +444,11 @@ export const writeFileTool = defineTool({
         isError: true,
         summary: 'placeholder rejected',
       };
-    if (file.state === 'text') await commit(abs, file.bytes, encode(a.content, file.bom));
-    else await commit(abs, null, encode(a.content, false));
+    const failed =
+      file.state === 'text'
+        ? await commit(abs, a.path, file.bytes, encode(a.content, file.bom))
+        : await commit(abs, a.path, null, encode(a.content, false));
+    if (failed) return failed;
     const d = renderDiff(a.path, before ?? '', a.content, 40);
     const lines = a.content.split('\n').length;
     return {
