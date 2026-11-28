@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { z } from 'zod';
-import { AGENTS_DIR } from './config';
+import { agentsDir } from './paths';
 import { defineTool, type ToolDef } from './tools/registry';
 
 /**
@@ -106,7 +106,7 @@ function parseAgent(file: string, source: AgentDef['source']): AgentDef | undefi
 export function loadAgents(cwd: string): AgentDef[] {
   const out = new Map(BUILTIN_AGENTS.map((a) => [a.name, a]));
   for (const [dir, source] of [
-    [AGENTS_DIR, 'user'],
+    [agentsDir(), 'user'],
     [join(cwd, '.quail', 'agents'), 'project'],
   ] as const) {
     if (!existsSync(dir)) continue;

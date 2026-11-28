@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
-import { DATA_DIR } from '../config';
+import { dataDir } from '../paths';
 import { writePrivateFile } from '../privatefs';
 
 /**
@@ -22,7 +22,7 @@ interface CalibrationFile {
   models: Record<string, ModelCalibration>;
 }
 
-const path = () => join(process.env.QUAIL_DATA_DIR || DATA_DIR, 'calibration.json');
+const path = () => join(dataDir(), 'calibration.json');
 let cache: { file: string; data: CalibrationFile } | undefined;
 
 function load(): CalibrationFile {

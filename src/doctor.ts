@@ -1,10 +1,11 @@
 import { execFileSync } from 'node:child_process';
 import { accessSync, constants, existsSync, lstatSync, mkdirSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { CONFIG_PATH, type Config, DATA_DIR } from './config';
+import type { Config } from './config';
 import { listModels } from './llm/client';
 import { remoteModel } from './llm/providers';
 import { gb, memoryBudget, modelFit } from './memfit';
+import { configPath, dataDir } from './paths';
 import { searchProvider } from './tools/web';
 
 export type CheckStatus = 'ok' | 'warn' | 'fail';
@@ -72,9 +73,9 @@ export async function runDoctor(
           name: 'Config',
           status: 'fail',
           detail: `${config.configError}\n(checked the rest with the defaults)`,
-          fix: `Fix ${CONFIG_PATH}`,
+          fix: `Fix ${configPath()}`,
         }
-      : !existsSync(CONFIG_PATH)
+      : !existsSync(configPath())
         ? {
             name: 'Config',
             status: 'ok',
@@ -86,9 +87,9 @@ export async function runDoctor(
               name: 'Config',
               status: 'warn',
               detail: issues.map((i) => `${i.path} ${i.message}`).join('; '),
-              fix: `Edit ${CONFIG_PATH}`,
+              fix: `Edit ${configPath()}`,
             }
-          : { name: 'Config', status: 'ok', detail: CONFIG_PATH },
+          : { name: 'Config', status: 'ok', detail: configPath() },
   );
   if (config.profileError) add({ name: 'Profile', status: 'fail', detail: config.profileError });
   else if (config.profile)
@@ -99,21 +100,21 @@ export async function runDoctor(
     });
 
   try {
-    mkdirSync(DATA_DIR, { recursive: true });
-    accessSync(DATA_DIR, constants.W_OK);
+    mkdirSync(dataDir(), { recursive: true });
+    accessSync(dataDir(), constants.W_OK);
     const parts = ['checkpoints', 'telemetry', 'quail.db', 'quail.db-wal', 'pastes', 'apidocs-cache'].map(
-      (f) => [f, diskUsage(join(DATA_DIR, f))] as const,
+      (f) => [f, diskUsage(join(dataDir(), f))] as const,
     );
-    const total = diskUsage(DATA_DIR);
+    const total = diskUsage(dataDir());
     const big = parts.filter(([, n]) => n >= 1e6).sort((a, b) => b[1] - a[1]);
     add({
       name: 'Data directory',
       status: total > 2e9 ? 'warn' : 'ok',
-      detail: `${DATA_DIR} · ${mb(total)}${big.length ? ` (${big.map(([f, n]) => `${f} ${mb(n)}`).join(', ')})` : ''}`,
+      detail: `${dataDir()} · ${mb(total)}${big.length ? ` (${big.map(([f, n]) => `${f} ${mb(n)}`).join(', ')})` : ''}`,
       fix: 'quail sessions prune <days> removes old sessions; lower checkpointDays / telemetryDays to keep less',
     });
   } catch (e) {
-    add({ name: 'Data directory', status: 'fail', detail: `${DATA_DIR} is not writable: ${(e as Error).message}` });
+    add({ name: 'Data directory', status: 'fail', detail: `${dataDir()} is not writable: ${(e as Error).message}` });
   }
 
   // The model server and the models each role uses.

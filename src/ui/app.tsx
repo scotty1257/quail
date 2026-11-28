@@ -27,7 +27,7 @@ import {
   toMarkdown,
 } from '../attachments';
 import { type CustomCommand, expandCommand, loadCommands } from '../commands';
-import { COMMANDS_DIR, CONFIG_PATH, ensureConfigFile, PERSONA_PATH } from '../config';
+import { ensureConfigFile } from '../config';
 import { saveModelChoice } from '../configedit';
 import { credentialsPath, saveKey } from '../credentials';
 import { doctorMarkdown, runDoctor } from '../doctor';
@@ -37,6 +37,7 @@ import { mcpClients, mcpReport } from '../mcp';
 import { fitHint } from '../memfit';
 import { saveMemory, suggestMemories } from '../memory';
 import { createSession } from '../modes';
+import { commandsDir, configPath, personaPath } from '../paths';
 import { contextReport, perfReport } from '../perf';
 import { runShell, trustedSummary, trustProject } from '../settings';
 import * as store from '../store/db';
@@ -770,7 +771,7 @@ export function App({
             '**Commands**',
             ...commands.map(([c, d]) => `- \`${c}\` — ${d}`),
             '',
-            `_Add your own: Markdown prompts in \`${tildify(COMMANDS_DIR)}/\` or \`.quail/commands/\` (use \`$ARGUMENTS\` and \`!\\\`shell\\\`\`)._`,
+            `_Add your own: Markdown prompts in \`${tildify(commandsDir())}/\` or \`.quail/commands/\` (use \`$ARGUMENTS\` and \`!\\\`shell\\\`\`)._`,
             '',
             '**Shortcuts**',
             '- `enter` send · `shift+enter`, `alt+enter`, `ctrl+j` or `\\` + `enter` newline',
@@ -893,7 +894,7 @@ export function App({
               ? st.hooks.map((h) => `- ${h.event}${h.match ? ` (${h.match})` : ''}: \`${h.command}\``)
               : ['- _none_']),
             '',
-            `_Edit \`${tildify(CONFIG_PATH)}\` or \`.quail/settings.toml\`${st.untrusted ? ` — ${st.untrusted}` : ''}. “Always allow in this project” answers are saved for you too._`,
+            `_Edit \`${tildify(configPath())}\` or \`.quail/settings.toml\`${st.untrusted ? ` — ${st.untrusted}` : ''}. “Always allow in this project” answers are saved for you too._`,
           ].join('\n'),
         );
         break;
@@ -928,14 +929,14 @@ export function App({
         if (arg === 'save') {
           // Make the current model this mode's default, editing only that line of config.toml.
           try {
-            saveModelChoice(CONFIG_PATH, s.mode, s.model);
+            saveModelChoice(configPath(), s.mode, s.model);
             s.config.models[s.mode] = s.model;
             notice(
-              `Saved: ${s.mode} mode now starts with ${s.model} (${tildify(CONFIG_PATH)}, [models] ${s.mode})`,
+              `Saved: ${s.mode} mode now starts with ${s.model} (${tildify(configPath())}, [models] ${s.mode})`,
               'ok',
             );
           } catch (e) {
-            notice(`Couldn't save to ${tildify(CONFIG_PATH)}: ${(e as Error).message}`, 'error');
+            notice(`Couldn't save to ${tildify(configPath())}: ${(e as Error).message}`, 'error');
           }
           break;
         }
@@ -1334,9 +1335,9 @@ export function App({
         ensureConfigFile();
         md(
           [
-            `- Config: \`${tildify(CONFIG_PATH)}\``,
-            `- Persona: \`${tildify(PERSONA_PATH)}\` _(free-form notes on how quail should talk to you)_`,
-            `- Custom commands: \`${tildify(COMMANDS_DIR)}/*.md\` and \`.quail/commands/*.md\``,
+            `- Config: \`${tildify(configPath())}\``,
+            `- Persona: \`${tildify(personaPath())}\` _(free-form notes on how quail should talk to you)_`,
+            `- Custom commands: \`${tildify(commandsDir())}/*.md\` and \`.quail/commands/*.md\``,
             `- Web search: ${searchProvider(s.config) ?? 'not configured — run `quail setup search`'}`,
             `- Grounding: ${s.grounding} · escalation after ${s.escalateAfter || 'never'} failures → \`${s.config.models.heavy}\``,
           ].join('\n'),

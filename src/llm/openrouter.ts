@@ -1,6 +1,6 @@
 import { readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { DATA_DIR } from '../config';
+import { dataDir } from '../paths';
 import { writePrivateFile } from '../privatefs';
 
 /** OpenRouter's model catalog and key check. The catalog is public; it's cached for a day. */
@@ -17,7 +17,7 @@ export interface OpenRouterModel {
   vision: boolean;
 }
 
-const cachePath = () => join(process.env.QUAIL_DATA_DIR || DATA_DIR, 'openrouter-models.json');
+const cachePath = () => join(dataDir(), 'openrouter-models.json');
 
 type RawModel = {
   id?: string;

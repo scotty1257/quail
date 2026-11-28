@@ -4,8 +4,9 @@ import { readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { parse } from 'smol-toml';
-import { type Checks, type Config, DATA_DIR, type Hook, type HookEvent } from './config';
+import type { Checks, Config, Hook, HookEvent } from './config';
 import { allProjectServerBinaries, realPath } from './lspfind';
+import { dataDir } from './paths';
 import { writePrivateFile } from './privatefs';
 import { realTarget, resolvePath } from './tools/fs';
 import { realRoot, within } from './tools/sensitive';
@@ -38,7 +39,6 @@ export interface Settings {
   key: string;
 }
 
-const dataDir = () => process.env.QUAIL_DATA_DIR || DATA_DIR;
 const TRUST_PATH = () => join(dataDir(), 'trusted.json');
 const SAVED_RULES_PATH = () => join(dataDir(), 'permissions.json');
 

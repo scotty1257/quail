@@ -1,7 +1,7 @@
 import { appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve, sep } from 'node:path';
-import { CONFIG_DIR, DATA_DIR } from './config';
+import { configDir, dataDir } from './paths';
 
 /**
  * quail's own files (the database, history, telemetry, checkpoints, caches, pastes, credentials, config) hold the
@@ -14,7 +14,7 @@ export const PRIVATE_DIR_MODE = 0o700;
 
 /** The directories quail owns: its data directory and its config directory, read when called so tests can stub them. */
 export function quailRoots(): string[] {
-  return [process.env.QUAIL_DATA_DIR || DATA_DIR, process.env.QUAIL_CONFIG_DIR || CONFIG_DIR].map((d) => resolve(d));
+  return [dataDir(), configDir()].map((d) => resolve(d));
 }
 
 const within = (path: string, root: string) => path === root || path.startsWith(root + sep);

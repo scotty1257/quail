@@ -1,13 +1,11 @@
 import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { DATA_DIR } from '../config';
+import { historyPath } from '../paths';
 import { appendPrivateFile, writePrivateFile } from '../privatefs';
 
 /** Input history shared by every session: one JSON string per line (entries can span lines). */
-export const HISTORY_PATH = join(DATA_DIR, 'history.jsonl');
 const KEEP = 1000;
 
-export function loadHistory(path = HISTORY_PATH): string[] {
+export function loadHistory(path = historyPath()): string[] {
   let raw: string;
   try {
     raw = readFileSync(path, 'utf8');
@@ -40,7 +38,7 @@ export function loadHistory(path = HISTORY_PATH): string[] {
 /** Longer entries (big pastes) stay in this session's history but aren't written to the shared file. */
 export const MAX_SAVED = 4000;
 
-export function appendHistory(entry: string, path = HISTORY_PATH) {
+export function appendHistory(entry: string, path = historyPath()) {
   if (entry.length > MAX_SAVED) return;
   try {
     appendPrivateFile(path, JSON.stringify(entry) + '\n');

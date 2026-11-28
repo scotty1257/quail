@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
-import { CONFIG_DIR, DATA_DIR } from './config';
+import { configDir as quailConfigDir, dataDir as quailDataDir } from './paths';
 import { tightenPermissions, writePrivateFile } from './privatefs';
 
 const run = promisify(execFile);
@@ -84,8 +84,8 @@ export async function sweepCheckpoints(
  */
 export async function housekeeping(
   o: { telemetryDays: number; checkpointDays: number },
-  dataDir = process.env.QUAIL_DATA_DIR || DATA_DIR,
-  configDir = process.env.QUAIL_CONFIG_DIR || CONFIG_DIR,
+  dataDir = quailDataDir(),
+  configDir = quailConfigDir(),
 ) {
   tightenPermissions([dataDir, configDir]);
   const stamp = join(dataDir, '.housekeeping');

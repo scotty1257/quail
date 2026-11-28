@@ -1,7 +1,7 @@
 import { readdirSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { normalizeText } from '../agent/request';
-import { DATA_DIR } from '../config';
+import { dataDir } from '../paths';
 import { ensurePrivateDir, writePrivateFile } from '../privatefs';
 import { charsPerToken, classify, estimateTokens } from '../tokens';
 
@@ -29,7 +29,7 @@ export interface Capped {
   bytes?: number;
 }
 
-export const scratchRoot = () => join(process.env.QUAIL_DATA_DIR || DATA_DIR, 'scratch');
+export const scratchRoot = () => join(dataDir(), 'scratch');
 
 /** Remove scratch folders older than a week (run at startup; cheap). */
 export function sweepScratch(days = 7) {

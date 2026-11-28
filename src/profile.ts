@@ -1,8 +1,8 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { profilesDir } from './paths';
 import { writePrivateFile } from './privatefs';
 
 /**
@@ -71,10 +71,6 @@ export interface LlamaServerProfile {
 }
 
 export type Profile = OllamaProfile | LlamaServerProfile;
-
-// Same location as config.ts's CONFIG_DIR (not imported: config.ts imports this module).
-export const PROFILES_DIR = join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'quail', 'profiles');
-const profilesDir = () => process.env.QUAIL_PROFILES_DIR || PROFILES_DIR;
 
 export function profilePath(id: string) {
   return join(profilesDir(), `${id}.json`);

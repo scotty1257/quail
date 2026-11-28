@@ -1,10 +1,9 @@
 import { existsSync, readFileSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { join } from 'node:path';
 import { parse } from 'smol-toml';
 import { type ConfigIssue, validateConfig } from './configcheck';
 import { DEFAULT_PROVIDERS, type Provider, setProviders } from './llm/providers';
 import type { McpServerConfig } from './mcp';
+import { configPath, personaPath } from './paths';
 import { writePrivateFile } from './privatefs';
 import { loadProfile, profilePath } from './profile';
 
@@ -199,14 +198,6 @@ export const DEFAULTS: Config = {
   providers: DEFAULT_PROVIDERS,
 };
 
-const xdg = (envVar: string, fallback: string) => process.env[envVar] || join(homedir(), fallback);
-export const CONFIG_DIR = join(xdg('XDG_CONFIG_HOME', '.config'), 'quail');
-export const DATA_DIR = process.env.QUAIL_DATA_DIR || join(xdg('XDG_DATA_HOME', '.local/share'), 'quail');
-export const CONFIG_PATH = join(CONFIG_DIR, 'config.toml');
-export const PERSONA_PATH = join(CONFIG_DIR, 'persona.md');
-export const COMMANDS_DIR = join(CONFIG_DIR, 'commands');
-export const AGENTS_DIR = join(CONFIG_DIR, 'agents');
-
 function isObj(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
@@ -262,15 +253,16 @@ export function parseConfigText(text: string): { raw: Record<string, unknown>; s
 
 export function loadConfig(): Config {
   let config: Config;
-  if (!existsSync(CONFIG_PATH)) config = structuredClone(DEFAULTS);
+  const path = configPath();
+  if (!existsSync(path)) config = structuredClone(DEFAULTS);
   else
     try {
-      const { raw, skipped } = parseConfigText(readFileSync(CONFIG_PATH, 'utf8'));
+      const { raw, skipped } = parseConfigText(readFileSync(path, 'utf8'));
       const issues = [...skipped, ...validateConfig(raw, DEFAULTS as unknown as Record<string, unknown>)];
       config = merge(structuredClone(DEFAULTS), raw);
       if (issues.length) config.configIssues = issues;
     } catch (e) {
-      throw new Error(`Could not parse ${CONFIG_PATH}: ${explainTomlError((e as Error).message)}`);
+      throw new Error(`Could not parse ${path}: ${explainTomlError((e as Error).message)}`);
     }
   if (config.profile) applyProfile(config);
   setProviders(config.providers);
@@ -285,7 +277,7 @@ export function applyProfile(config: Config) {
   const p = loadProfile(config.profile);
   if (!p) {
     // Not fatal here: `quail profile use none` must still be able to load the config to fix it.
-    config.profileError = `Profile "${config.profile}" not found (${profilePath(config.profile)}). List them with \`quail profile list\`, or remove profile = "${config.profile}" from ${CONFIG_PATH}.`;
+    config.profileError = `Profile "${config.profile}" not found (${profilePath(config.profile)}). List them with \`quail profile list\`, or remove profile = "${config.profile}" from ${configPath()}.`;
     return;
   }
   const target = p.backend === 'ollama' ? p.model : `${p.provider}/${p.model}`;
@@ -462,13 +454,14 @@ export const CONFIG_TEMPLATE = `# quail configuration — every key is optional;
 `;
 
 export function ensureConfigFile(): string {
-  if (!existsSync(CONFIG_PATH)) writePrivateFile(CONFIG_PATH, CONFIG_TEMPLATE);
-  return CONFIG_PATH;
+  const path = configPath();
+  if (!existsSync(path)) writePrivateFile(path, CONFIG_TEMPLATE);
+  return path;
 }
 
 export function readPersona(): string {
   try {
-    return readFileSync(PERSONA_PATH, 'utf8').trim();
+    return readFileSync(personaPath(), 'utf8').trim();
   } catch {
     return '';
   }

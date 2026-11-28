@@ -3,8 +3,9 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import chalk from 'chalk';
-import { type Config, DATA_DIR, type Mode } from './config';
+import type { Config, Mode } from './config';
 import { createSession } from './modes';
+import { dataDir } from './paths';
 import * as store from './store/db';
 import { theme } from './ui/theme';
 
@@ -238,7 +239,7 @@ export function summarize(results: TaskResult[]): string {
 }
 
 export function saveResults(results: TaskResult[]): string {
-  const dir = join(DATA_DIR, 'evals');
+  const dir = join(dataDir(), 'evals');
   mkdirSync(dir, { recursive: true });
   const file = join(dir, `${new Date().toISOString().replace(/[:.]/g, '-')}.json`);
   writeFileSync(file, JSON.stringify(results, null, 2));
@@ -246,7 +247,7 @@ export function saveResults(results: TaskResult[]): string {
 }
 
 /** Every saved eval run, oldest first (each result tagged with when its run was saved). */
-export function loadEvalHistory(dir = join(DATA_DIR, 'evals')): (TaskResult & { at: string })[] {
+export function loadEvalHistory(dir = join(dataDir(), 'evals')): (TaskResult & { at: string })[] {
   let files: string[];
   try {
     files = readdirSync(dir)

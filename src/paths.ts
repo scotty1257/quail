@@ -1,0 +1,41 @@
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+
+/**
+ * Where quail keeps its files. Every location is a function that reads the environment when called, never a constant
+ * computed at import time: tests (and `quail eval`/`quail bench`, which switch QUAIL_DB) set these variables after
+ * the modules load, and a constant would still point at the developer's real folders. This module imports nothing
+ * from quail, so any module can use it without an import cycle.
+ */
+
+const xdg = (envVar: string, fallback: string) => process.env[envVar] || join(homedir(), fallback);
+
+/** Settings, keys, profiles and the user's own commands and agents: QUAIL_CONFIG_DIR, else $XDG_CONFIG_HOME/quail. */
+export const configDir = () => process.env.QUAIL_CONFIG_DIR || join(xdg('XDG_CONFIG_HOME', '.config'), 'quail');
+
+/** The database, history, telemetry, checkpoints and caches: QUAIL_DATA_DIR, else $XDG_DATA_HOME/quail. */
+export const dataDir = () => process.env.QUAIL_DATA_DIR || join(xdg('XDG_DATA_HOME', '.local/share'), 'quail');
+
+/** The user's config file. */
+export const configPath = () => join(configDir(), 'config.toml');
+
+/** Free-form notes on how quail should talk to the user. */
+export const personaPath = () => join(configDir(), 'persona.md');
+
+/** User-level custom slash commands (`*.md`). */
+export const commandsDir = () => join(configDir(), 'commands');
+
+/** User-level custom agents (`*.md`). */
+export const agentsDir = () => join(configDir(), 'agents');
+
+/** API keys saved with `quail setup <provider>` or /connect. */
+export const credentialsPath = () => join(configDir(), 'credentials.json');
+
+/** Model profiles from `quail profile`: QUAIL_PROFILES_DIR overrides the folder on its own. */
+export const profilesDir = () => process.env.QUAIL_PROFILES_DIR || join(configDir(), 'profiles');
+
+/** The SQLite database: QUAIL_DB when set (`:memory:` works), else quail.db in the data directory. */
+export const dbPath = () => process.env.QUAIL_DB ?? join(dataDir(), 'quail.db');
+
+/** Input history shared by every session. */
+export const historyPath = () => join(dataDir(), 'history.jsonl');

@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { basename, join, relative } from 'node:path';
 import type { Message } from 'ollama';
-import { DATA_DIR } from './config';
+import { dataDir } from './paths';
 import { ensurePrivateDir } from './privatefs';
 import { resolvePath } from './tools/fs';
 
@@ -37,7 +37,7 @@ export function extractImages(text: string, cwd: string): { text: string; images
  * Save the image on the clipboard (macOS) as a PNG and return its path, or undefined when the clipboard holds no
  * image. The path is typed into the input, where extractImages attaches it like a dragged-in file.
  */
-export function pasteClipboardImage(dir = join(DATA_DIR, 'pastes')): string | undefined {
+export function pasteClipboardImage(dir = join(dataDir(), 'pastes')): string | undefined {
   if (process.platform !== 'darwin') return undefined;
   try {
     ensurePrivateDir(dir);

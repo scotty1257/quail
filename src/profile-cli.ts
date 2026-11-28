@@ -2,8 +2,9 @@ import { spawn } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import chalk from 'chalk';
 import { diffLines } from 'diff';
-import { CONFIG_PATH, type Config, ensureConfigFile } from './config';
+import { type Config, ensureConfigFile } from './config';
 import { ollamaClient } from './llm/ollama';
+import { configPath } from './paths';
 import {
   type Check,
   checkProfile,
@@ -104,7 +105,7 @@ export async function enforceProfile(config: Config): Promise<void> {
 
 function setActive(id: string | undefined) {
   ensureConfigFile();
-  let text = readFileSync(CONFIG_PATH, 'utf8');
+  let text = readFileSync(configPath(), 'utf8');
   const line = id ? `profile = "${id}"` : '';
   if (/^profile\s*=.*$/m.test(text)) text = text.replace(/^profile\s*=.*\n?/m, line ? `${line}\n` : '');
   else if (line) {
@@ -112,7 +113,7 @@ function setActive(id: string | undefined) {
     const at = text.search(/^\[/m);
     text = at < 0 ? `${text.trimEnd()}\n${line}\n` : `${text.slice(0, at)}${line}\n\n${text.slice(at)}`;
   }
-  writeFileSync(CONFIG_PATH, text);
+  writeFileSync(configPath(), text);
 }
 
 function toParamValue(v: string): string | number {
@@ -300,7 +301,7 @@ export async function profileCommand(config: Config, positionals: string[], a: P
       }
       if (!loadProfile(id)) fail(`no profile "${id}" (${profilePath(id)})`);
       setActive(id);
-      return console.log(`  ${hex(theme.ok)('✔')} active profile: ${chalk.bold(id)} ${dim(`(${CONFIG_PATH})`)}`);
+      return console.log(`  ${hex(theme.ok)('✔')} active profile: ${chalk.bold(id)} ${dim(`(${configPath()})`)}`);
     }
     case 'show': {
       const p = loadProfile(positionals[1] ?? config.profile);

@@ -5,7 +5,6 @@ import pkg from '../package.json';
 import type { AgentEvent, Session } from './agent/session';
 import { stripContext } from './attachments';
 import {
-  CONFIG_PATH,
   type Config,
   DEFAULTS,
   ensureConfigFile,
@@ -21,6 +20,7 @@ import { listProviders, remoteModel } from './llm/providers';
 import { fitHint, modelFit } from './memfit';
 import { backfillEmbeddings } from './memory';
 import { createSession } from './modes';
+import { configPath } from './paths';
 import { shellInit, suggestCommand } from './shellcmd';
 import * as store from './store/db';
 import { briefingPrompt } from './today';
@@ -770,7 +770,7 @@ With no setup, quail searches **DuckDuckGo** (no key needed). For better or more
    \`export FIRECRAWL_API_KEY=...\` (and \`provider = "firecrawl"\` under \`[web]\` to prefer it)
 4. **SearXNG** (self-hosted, fully private, no key) — needs Docker:
    \`docker run -d --name searxng -p 8080:8080 -e SEARXNG_SETTINGS_PATH=/etc/searxng/settings.yml searxng/searxng\`
-   enable the JSON format (\`search.formats: [html, json]\` in settings.yml), then in \`${CONFIG_PATH}\`:
+   enable the JSON format (\`search.formats: [html, json]\` in settings.yml), then in \`${configPath()}\`:
    \`[web]\` \`searxngUrl = "http://localhost:8080"\`
 
 Then run \`quail setup search\` again to test it.`;
@@ -864,7 +864,7 @@ async function modelsCommand(config: Config) {
   }
   const missing = [...roles.keys()].filter((n) => n && !remoteModel(n) && !models.some((m) => m.name === n));
   if (missing.length) console.log(chalk.hex(theme.warn)(`\n  ▲ configured but not installed: ${missing.join(', ')}`));
-  console.log(chalk.hex(theme.faint)(`\n  change defaults in ${CONFIG_PATH}\n`));
+  console.log(chalk.hex(theme.faint)(`\n  change defaults in ${configPath()}\n`));
 }
 
 function memoryCommand(args: string[]) {

@@ -2,7 +2,8 @@ import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, extname, isAbsolute, join, resolve } from 'node:path';
-import { CONFIG_DIR, type Config, DATA_DIR } from './config';
+import type { Config } from './config';
+import { configDir, dataDir } from './paths';
 import { writePrivateFile } from './privatefs';
 
 /**
@@ -231,7 +232,7 @@ export function docSources(config: Config, cwd: string): string[] {
   const roots = [
     ...(config.apiDocs?.paths ?? []).map((p) => expand(p, cwd)),
     join(cwd, '.quail', 'apidocs'),
-    join(CONFIG_DIR, 'apidocs'),
+    join(configDir(), 'apidocs'),
   ];
   const files: string[] = [];
   for (const r of roots) {
@@ -248,7 +249,7 @@ export function docSources(config: Config, cwd: string): string[] {
 
 function parseFile(path: string): ApiEntry[] {
   const st = statSync(path);
-  const cacheDir = join(DATA_DIR, 'apidocs-cache');
+  const cacheDir = join(dataDir(), 'apidocs-cache');
   const cachePath = join(cacheDir, `${createHash('sha1').update(path).digest('hex')}.json`);
   const stamp = `${st.size}:${st.mtimeMs}`;
   try {

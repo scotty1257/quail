@@ -1,14 +1,12 @@
 import { chmodSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { CONFIG_DIR } from './config';
+import { credentialsPath } from './paths';
 import { PRIVATE_FILE_MODE, writePrivateFile } from './privatefs';
 
 /**
  * API keys saved with `quail setup <provider>` or /connect: one JSON file readable only by you (mode 600), so the
  * key stays out of config.toml and your shell history. A key in the environment or in config still wins.
  */
-// A function, not a constant: config imports this module (via providers) before CONFIG_DIR is set.
-export const credentialsPath = () => join(process.env.QUAIL_CONFIG_DIR || CONFIG_DIR, 'credentials.json');
+export { credentialsPath };
 
 function read(path: string): Record<string, string> {
   try {

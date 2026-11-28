@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { DATA_DIR } from './config';
 import type { RequestMetrics, Think } from './llm/backend';
+import { dataDir } from './paths';
 import { appendPrivateFile } from './privatefs';
 
 /**
@@ -78,7 +78,7 @@ export interface TelemetryRecord {
 }
 
 export function telemetryDir(): string {
-  return join(process.env.QUAIL_DATA_DIR || DATA_DIR, 'telemetry');
+  return join(dataDir(), 'telemetry');
 }
 
 let enabled = process.env.QUAIL_TELEMETRY !== '0';

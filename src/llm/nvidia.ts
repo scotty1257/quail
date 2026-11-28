@@ -1,6 +1,6 @@
 import { readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { DATA_DIR } from '../config';
+import { dataDir } from '../paths';
 import { writePrivateFile } from '../privatefs';
 
 /** NVIDIA NIM's hosted API (build.nvidia.com). The catalog is public; it's cached for a day. */
@@ -15,7 +15,7 @@ export interface NvidiaModel {
   vision: boolean;
 }
 
-const cachePath = () => join(process.env.QUAIL_DATA_DIR || DATA_DIR, 'nvidia-models.json');
+const cachePath = () => join(dataDir(), 'nvidia-models.json');
 
 type RawModel = { id?: string; context_window?: number; model_type?: string; supports_tools?: boolean };
 

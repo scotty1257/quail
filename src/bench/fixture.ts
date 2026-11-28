@@ -2,7 +2,8 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Message, Tool } from 'ollama';
-import { DATA_DIR, type Mode } from '../config';
+import type { Mode } from '../config';
+import { dataDir } from '../paths';
 
 /**
  * A recorded session, replayable byte for byte: the system prompt and tool schemas as they were sent, and the
@@ -39,7 +40,7 @@ export function quailRoot(): string {
 /** Fixtures and results that ship with quail (synthetic tasks, safe to commit). */
 export const repoBenchDir = () => join(quailRoot(), 'bench');
 /** Fixtures exported from your own sessions (private; never committed). */
-export const userFixturesDir = () => join(process.env.QUAIL_DATA_DIR || DATA_DIR, 'bench', 'fixtures');
+export const userFixturesDir = () => join(dataDir(), 'bench', 'fixtures');
 
 export function saveFixture(dir: string, f: Fixture): string {
   mkdirSync(dir, { recursive: true });

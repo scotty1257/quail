@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { basename, join, relative } from 'node:path';
 import { promisify } from 'node:util';
-import { COMMANDS_DIR } from './config';
+import { commandsDir } from './paths';
 import { isProjectTrusted, trustFiles } from './settings';
 
 /**
@@ -73,7 +73,7 @@ function parse(file: string, source: CustomCommand['source']): CustomCommand | u
 export function loadCommands(cwd: string): CustomCommand[] {
   const out = new Map<string, CustomCommand>();
   for (const [dir, source] of [
-    [COMMANDS_DIR, 'user'],
+    [commandsDir(), 'user'],
     [join(cwd, '.quail', 'commands'), 'project'],
   ] as const) {
     if (!existsSync(dir)) continue;

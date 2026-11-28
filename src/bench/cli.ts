@@ -2,7 +2,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import chalk from 'chalk';
-import { type Config, DATA_DIR, keepAlive, numCtx, reasoningReplay, requestCtx } from '../config';
+import { type Config, keepAlive, numCtx, reasoningReplay, requestCtx } from '../config';
+import { dataDir } from '../paths';
 import { theme } from '../ui/theme';
 import { type Fixture, loadFixtures, repoBenchDir, saveFixture, userFixturesDir } from './fixture';
 import { formatCompare, formatResult } from './report';
@@ -50,7 +51,7 @@ function fail(msg: string): never {
 }
 
 function resultsPath(label: string) {
-  const dir = join(process.env.QUAIL_DATA_DIR || DATA_DIR, 'bench', 'results');
+  const dir = join(dataDir(), 'bench', 'results');
   mkdirSync(dir, { recursive: true });
   return join(dir, `${new Date().toISOString().replace(/[:.]/g, '-')}-${label.replace(/[^\w.-]+/g, '_')}.json`);
 }

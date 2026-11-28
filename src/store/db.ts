@@ -1,7 +1,7 @@
 import { closeSync, openSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname } from 'node:path';
 import type { Message } from 'ollama';
-import { DATA_DIR } from '../config';
+import { dbPath } from '../paths';
 import { ensurePrivateDir, PRIVATE_FILE_MODE } from '../privatefs';
 
 // node:sqlite prints an ExperimentalWarning on some Node versions; keep the TUI clean.
@@ -16,7 +16,7 @@ type DB = InstanceType<typeof DatabaseSync>;
 
 let db: DB | undefined;
 
-export function getDb(path = process.env.QUAIL_DB ?? join(DATA_DIR, 'quail.db')): DB {
+export function getDb(path = dbPath()): DB {
   if (db) return db;
   if (path !== ':memory:') {
     // SQLite creates the database 0644 but gives the -wal and -shm files the database's own mode, so creating it

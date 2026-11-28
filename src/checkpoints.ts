@@ -4,7 +4,7 @@ import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
-import { DATA_DIR } from './config';
+import { dataDir } from './paths';
 import { ensurePrivateDir, writePrivateFile } from './privatefs';
 
 const run = promisify(execFile);
@@ -59,7 +59,7 @@ export class Checkpoints {
 
   constructor(private cwd: string) {
     const id = createHash('sha1').update(cwd).digest('hex').slice(0, 16);
-    this.gitDir = join(process.env.QUAIL_DATA_DIR || DATA_DIR, 'checkpoints', `${id}.git`);
+    this.gitDir = join(dataDir(), 'checkpoints', `${id}.git`);
   }
 
   private git(args: string[], timeout = 20000) {
