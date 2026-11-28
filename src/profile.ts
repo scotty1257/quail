@@ -165,13 +165,37 @@ interface ShowResponse {
   parameters?: string;
 }
 
-async function getJson<T>(url: string, body?: unknown): Promise<T | undefined> {
+/**
+ * How long a profile check waits for the server, in milliseconds. The checks run at startup, and a half-open server
+ * (accepts the connection, never answers) would otherwise freeze quail before the UI appears. Loading a model with
+ * /api/generate can take a while, so it gets longer. Mutable so tests can shorten them.
+ */
+export const PROFILE_TIMEOUTS = { request: 5000, load: 30_000 };
+
+/** A JSON response, or why there isn't one ("timed out after 5s", "HTTP 500", the network error). */
+async function requestJson<T>(
+  url: string,
+  body?: unknown,
+  ms = PROFILE_TIMEOUTS.request,
+): Promise<{ value?: T; error?: string }> {
   try {
-    const res = await fetch(url, body === undefined ? undefined : { method: 'POST', body: JSON.stringify(body) });
-    return res.ok ? ((await res.json()) as T) : undefined;
-  } catch {
-    return undefined;
+    const signal = AbortSignal.timeout(ms);
+    const res = await fetch(
+      url,
+      body === undefined ? { signal } : { method: 'POST', body: JSON.stringify(body), signal },
+    );
+    if (!res.ok) return { error: `HTTP ${res.status}` };
+    return { value: (await res.json()) as T };
+  } catch (e) {
+    const name = (e as Error).name;
+    return { error: name === 'TimeoutError' || name === 'AbortError' ? timedOut(ms) : (e as Error).message };
   }
+}
+
+const timedOut = (ms: number) => `timed out after ${ms >= 1000 ? `${Math.round(ms / 1000)}s` : `${ms}ms`}`;
+
+async function getJson<T>(url: string, body?: unknown, ms?: number): Promise<T | undefined> {
+  return (await requestJson<T>(url, body, ms)).value;
 }
 
 export async function ollamaVersion(host: string): Promise<string | undefined> {
@@ -188,9 +212,18 @@ export async function checkProfile(p: Profile, host: string, o: { deep?: boolean
 
 async function checkOllama(p: OllamaProfile, host: string, o: { deep?: boolean }): Promise<Check[]> {
   const checks: Check[] = [];
-  const version = await ollamaVersion(host);
+  const reply = await requestJson<{ version: string }>(`${host}/api/version`);
+  const version = reply.value?.version;
   if (!version)
-    return [{ name: 'Ollama reachable', ok: false, expected: host, fix: 'start Ollama (`ollama serve` or the app)' }];
+    return [
+      {
+        name: 'Ollama reachable',
+        ok: false,
+        expected: host,
+        actual: reply.error,
+        fix: 'start Ollama (`ollama serve` or the app)',
+      },
+    ];
   checks.push({
     name: 'Ollama version',
     ok: version === p.ollamaVersion ? true : 'warn',
@@ -267,12 +300,11 @@ async function checkOllama(p: OllamaProfile, host: string, o: { deep?: boolean }
 
   if (o.deep || tag) {
     if (o.deep)
-      await getJson(`${host}/api/generate`, {
-        model: p.model,
-        prompt: '',
-        stream: false,
-        keep_alive: keepAliveValue(p.keepAlive),
-      });
+      await getJson(
+        `${host}/api/generate`,
+        { model: p.model, prompt: '', stream: false, keep_alive: keepAliveValue(p.keepAlive) },
+        PROFILE_TIMEOUTS.load,
+      );
     const ps = await getJson<{ models: { name: string; size: number; size_vram: number; context_length?: number }[] }>(
       `${host}/api/ps`,
     );
@@ -333,14 +365,23 @@ function envFix(k: string, v: string) {
 
 async function checkLlamaServer(p: LlamaServerProfile): Promise<Check[]> {
   const root = p.url.replace(/\/v1\/?$/, '');
-  const props = await getJson<{
+  const reply = await requestJson<{
     default_generation_settings?: { n_ctx?: number };
     n_ctx?: number;
     chat_template?: string;
     build_info?: string;
   }>(`${root}/props`);
+  const props = reply.value;
   if (!props)
-    return [{ name: 'llama-server reachable', ok: false, expected: root, fix: `quail profile serve ${p.id}` }];
+    return [
+      {
+        name: 'llama-server reachable',
+        ok: false,
+        expected: root,
+        actual: reply.error,
+        fix: `quail profile serve ${p.id}`,
+      },
+    ];
   const checks: Check[] = [];
   const nCtx = props.default_generation_settings?.n_ctx ?? props.n_ctx;
   checks.push({

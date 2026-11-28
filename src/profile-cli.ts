@@ -5,6 +5,7 @@ import { diffLines } from 'diff';
 import { type Config, ensureConfigFile } from './config';
 import { ollamaClient } from './llm/ollama';
 import { configPath } from './paths';
+import { writePrivateFile } from './privatefs';
 import {
   type Check,
   checkProfile,
@@ -18,6 +19,7 @@ import {
   type OllamaProfile,
   ollamaServerProcess,
   ollamaVersion,
+  PROFILE_TIMEOUTS,
   pinnedTag,
   profilePath,
   saveProfile,
@@ -113,7 +115,8 @@ function setActive(id: string | undefined) {
     const at = text.search(/^\[/m);
     text = at < 0 ? `${text.trimEnd()}\n${line}\n` : `${text.slice(0, at)}${line}\n\n${text.slice(at)}`;
   }
-  writeFileSync(configPath(), text);
+  // config.toml can hold keys: rewrite it the private way (0600, and atomic where privatefs makes it so).
+  writePrivateFile(configPath(), text);
 }
 
 function toParamValue(v: string): string | number {
@@ -225,10 +228,11 @@ async function llamaProfile(a: ProfileArgs, id?: string) {
     model_path?: string;
   };
   try {
-    const res = await fetch(`${url}/props`);
+    const res = await fetch(`${url}/props`, { signal: AbortSignal.timeout(PROFILE_TIMEOUTS.request) });
     props = (await res.json()) as typeof props;
-  } catch {
-    fail(`can't reach llama-server at ${url} (start it first, or use quail profile serve)`);
+  } catch (e) {
+    const why = (e as Error).name === 'TimeoutError' ? ' (timed out: is it still loading the model?)' : '';
+    fail(`can't reach llama-server at ${url}${why}. Start it first, or use quail profile serve.`);
   }
   const nCtx = props.default_generation_settings?.n_ctx ?? props.n_ctx ?? 0;
   const model =
