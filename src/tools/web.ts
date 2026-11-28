@@ -1,10 +1,11 @@
 import { convert } from 'html-to-text';
 import { z } from 'zod';
 import type { Config } from '../config';
+import { USER_AGENT } from '../util/http';
 import { guardedFetch, isPrivateHost, type Net, PRIVATE_TARGET } from './netguard';
 import { defineTool, truncate } from './registry';
 
-const UA = 'quail/0.1 (local assistant)';
+const UA = USER_AGENT;
 
 export type SearchProvider = 'ollama' | 'brave' | 'firecrawl' | 'searxng' | 'duckduckgo';
 
@@ -160,7 +161,7 @@ export function parseDuckDuckGoLite(html: string, n: number): Hit[] {
 async function duckduckgo(query: string, n: number, signal: AbortSignal): Promise<Hit[]> {
   const r = await fetch('https://lite.duckduckgo.com/lite/', {
     method: 'POST',
-    headers: { 'User-Agent': 'Mozilla/5.0 (compatible; quail)', 'Content-Type': 'application/x-www-form-urlencoded' },
+    headers: { 'User-Agent': UA, 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({ q: query }).toString(),
     signal,
   });

@@ -2,12 +2,13 @@ import { listReminders, todaysEvents } from './apple';
 import type { Config } from './config';
 import { listTodos } from './store/db';
 import { nowString } from './tools/personal';
+import { USER_AGENT } from './util/http';
 
 async function weather(location: string): Promise<string | undefined> {
   if (!location) return;
   try {
     const r = await fetch(`https://wttr.in/${encodeURIComponent(location)}?format=j1`, {
-      headers: { 'User-Agent': 'quail/0.1' },
+      headers: { 'User-Agent': USER_AGENT },
       signal: AbortSignal.timeout(8000),
     });
     if (!r.ok) return;

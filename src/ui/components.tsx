@@ -1,8 +1,8 @@
-import { homedir } from 'node:os';
 import chalk from 'chalk';
 import { Box, Text, useInput } from 'ink';
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import type { Risk, ToolResult } from '../tools/registry';
+import { duration, tildify } from '../util/format';
 import { colorAt, flow, shimmer } from './gradient';
 import { truncateEnd } from './graphemes';
 import { fileLink } from './links';
@@ -10,14 +10,7 @@ import { detab } from './markdown';
 import { bannerRows } from './quail';
 import { riskColor, SPINNER, theme, toolVerb } from './theme';
 
-/** `p` with the home directory shown as `~`. Only a whole-folder prefix counts: `/Users/scottyx` is left alone. */
-export function tildify(p: string, home = homedir()): string {
-  const h = home.length > 1 ? home.replace(/[/\\]+$/, '') : home;
-  if (!h || h === '/') return p;
-  if (p === h) return '~';
-  const next = p[h.length];
-  return p.startsWith(h) && (next === '/' || next === '\\') ? `~${p.slice(h.length)}` : p;
-}
+export { duration, tildify };
 
 export function useTicker(ms = 80, active = true) {
   const [n, setN] = useState(0);
@@ -283,20 +276,6 @@ export function Notice({ text, tone }: { text: string; tone: Tone }) {
       </Text>
     </Box>
   );
-}
-
-/**
- * 75 → "1m 15s"; 9.4 → "9.4s". Rounding happens once, before splitting into units, so 59.96 is "1m 00s" rather
- * than "60.0s" and 119.6 is "2m 00s" rather than "1m 60s". Negative or non-finite input shows as zero.
- */
-export function duration(s: number): string {
-  const secs = Number.isFinite(s) && s > 0 ? s : 0;
-  if (Math.round(secs * 10) < 600) return `${secs.toFixed(1)}s`;
-  const whole = Math.round(secs);
-  const m = Math.floor(whole / 60);
-  return m < 60
-    ? `${m}m ${String(whole % 60).padStart(2, '0')}s`
-    : `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`;
 }
 
 export function StatsLine({

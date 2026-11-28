@@ -48,6 +48,7 @@ import { planProgress, renderPlan } from '../tools/plan';
 import type { Risk, ToolResult } from '../tools/registry';
 import { killJob, listJobs, runningJobs } from '../tools/shell';
 import { searchProvider } from '../tools/web';
+import { ago, duration, tildify } from '../util/format';
 import { notify, speak, speakable, stopSpeaking } from '../voice';
 import { Approval } from './approval';
 import { complete, withDirs } from './complete';
@@ -55,7 +56,6 @@ import {
   AssistantBlock,
   Banner,
   BusyLine,
-  duration,
   MemoryReview,
   meter,
   Notice,
@@ -66,7 +66,6 @@ import {
   ThoughtLine,
   type Tone,
   ToolLine,
-  tildify,
   UserMessage,
   useTicker,
 } from './components';
@@ -158,14 +157,6 @@ export interface AppProps {
 }
 
 let nextId = 1;
-
-function ago(ms: number): string {
-  const s = (Date.now() - ms) / 1000;
-  if (s < 60) return 'just now';
-  if (s < 3600) return `${Math.floor(s / 60)}m ago`;
-  if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
-  return `${Math.floor(s / 86400)}d ago`;
-}
 
 /** Paths offered for @mentions: git's file list, or a shallow walk outside a repository. */
 function mentionPaths(cwd: string): string[] {

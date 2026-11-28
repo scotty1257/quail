@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { Config } from '../config';
+import { USER_AGENT } from '../util/http';
 import { defineTool } from './registry';
 
 /**
@@ -8,7 +9,7 @@ import { defineTool } from './registry';
  * location is configured, an approximate IP lookup (ipwho.is).
  */
 
-const UA = 'quail/0.3 (local assistant)';
+const UA = USER_AGENT;
 const TIMEOUT = 20000;
 
 export interface Place {

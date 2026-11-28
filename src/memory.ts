@@ -1,8 +1,9 @@
 import type { Message } from 'ollama';
-import { type Config, keepAlive, requestCtx } from './config';
-import { complete, embed, listModels } from './llm/client';
+import type { Config } from './config';
+import { embed, listModels } from './llm/client';
 import { remoteModel } from './llm/providers';
 import * as store from './store/db';
+import { completeFast } from './util/llm';
 
 /** How long to wait before trying the embedding model again after a call failed for a passing reason. */
 export const EMBED_RETRY_MS = 60_000;
@@ -105,10 +106,7 @@ export async function findDuplicate(
     .slice(0, 3);
   if (!candidates.length) return;
 
-  const raw = await complete(c.host, {
-    model: c.models.fast,
-    numCtx: requestCtx(c, c.models.fast),
-    keepAlive: keepAlive(c, c.models.fast),
+  const raw = await completeFast(c, {
     temperature: 0,
     format: {
       type: 'object',
@@ -220,10 +218,7 @@ export async function suggestMemories(c: Config, messages: Message[]): Promise<s
       .allMemories(200)
       .map((m) => `- ${m.text}`)
       .join('\n') || '(none)';
-  const raw = await complete(c.host, {
-    model: c.models.fast,
-    numCtx: requestCtx(c, c.models.fast),
-    keepAlive: keepAlive(c, c.models.fast),
+  const raw = await completeFast(c, {
     temperature: 0.1,
     format: {
       type: 'object',

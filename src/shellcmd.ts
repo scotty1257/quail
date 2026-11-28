@@ -1,8 +1,8 @@
 import { execFileSync } from 'node:child_process';
 import { readdirSync } from 'node:fs';
 import { basename } from 'node:path';
-import { type Config, keepAlive, requestCtx } from './config';
-import { complete } from './llm/client';
+import type { Config } from './config';
+import { completeFast } from './util/llm';
 
 /** Turn a natural-language request into one shell command (for the `??` shell widget). */
 export async function suggestCommand(
@@ -24,10 +24,7 @@ export async function suggestCommand(
     }).trim();
   } catch {}
   const shell = basename(process.env.SHELL ?? 'sh');
-  const raw = await complete(c.host, {
-    model: c.models.fast,
-    numCtx: requestCtx(c, c.models.fast),
-    keepAlive: keepAlive(c, c.models.fast),
+  const raw = await completeFast(c, {
     temperature: 0,
     format: {
       type: 'object',

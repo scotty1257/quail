@@ -1,9 +1,9 @@
 import type { Message } from 'ollama';
 import type { AgentEvent } from './agent/session';
-import { type Config, keepAlive, requestCtx } from './config';
-import { complete } from './llm/client';
+import type { Config } from './config';
 import { truncate } from './tools/registry';
 import { fetchReadable, search, searchProvider, webHits } from './tools/web';
+import { completeFast } from './util/llm';
 
 export interface SearchPlan {
   search: boolean;
@@ -26,10 +26,7 @@ export async function planSearch(
     .slice(-4)
     .map((m) => `${m.role}: ${m.content.slice(0, 400)}`)
     .join('\n');
-  const raw = await complete(c.host, {
-    model: c.models.fast,
-    numCtx: requestCtx(c, c.models.fast),
-    keepAlive: keepAlive(c, c.models.fast),
+  const raw = await completeFast(c, {
     temperature: 0,
     signal,
     format: {
