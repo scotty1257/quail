@@ -274,15 +274,38 @@ export class Session {
 
   get frozenPrefix(): FrozenPrefix {
     if (!this.prefix) {
-      const surface = toolSurface(this.tools, this.config.tools?.surface ?? 'core');
-      this.surface = surface;
-      let system = this.buildSystem(this);
-      if (surface.extras.length)
-        system += `\n\n## More tools\nThese run through call_tool (tool_search shows their parameters):\n${surface.extras.map((t) => `- ${t.name}: ${t.description.split(/(?<=\.)\s/)[0]}`).join('\n')}`;
-      this.prefix = { system, tools: freezeTools(surface.core.map(toOllamaTool)) };
+      const built = this.buildPrefix();
+      this.surface = built.surface;
+      this.prefix = built.prefix;
       this.prefixDate = todayString();
     }
     return this.prefix;
+  }
+
+  /** The system prompt and tool schemas as they would be frozen now. Building has no side effects here. */
+  private buildPrefix(): { prefix: FrozenPrefix; surface: { core: ToolDef[]; extras: ToolDef[] } } {
+    const surface = toolSurface(this.tools, this.config.tools?.surface ?? 'core');
+    let system = this.buildSystem(this);
+    if (surface.extras.length)
+      system += `\n\n## More tools\nThese run through call_tool (tool_search shows their parameters):\n${surface.extras.map((t) => `- ${t.name}: ${t.description.split(/(?<=\.)\s/)[0]}`).join('\n')}`;
+    return { prefix: { system, tools: freezeTools(surface.core.map(toOllamaTool)) }, surface };
+  }
+
+  /**
+   * What /context measures. Before the first turn the prefix is only estimated, not frozen: freezing it here
+   * would fix the system prompt before code mode's beforeTurn has waited for the tree-sitter repo map, so every
+   * request would carry the regex fallback (and a cache prefix built from it). See docs/performance.md.
+   */
+  contextSnapshot() {
+    const prefix = this.prefix ?? this.buildPrefix().prefix;
+    return {
+      system: prefix.system,
+      tools: prefix.tools,
+      messages: this.messages,
+      model: this.model,
+      budget: this.contextBudget,
+      lastPromptTokens: this.lastPromptTokens,
+    };
   }
 
   /** Every tool callable by name this session: the declared ones, the meta tools and the long tail. */

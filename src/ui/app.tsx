@@ -1100,19 +1100,8 @@ export function App({
         md(doctorMarkdown(await runDoctor(s.config, { tty: stdout })));
         break;
       case '/context':
-        md(
-          contextReport(
-            {
-              system: s.frozenPrefix.system,
-              tools: s.frozenPrefix.tools,
-              messages: s.messages,
-              model: s.model,
-              budget: s.contextBudget,
-              lastPromptTokens: s.lastPromptTokens,
-            },
-            stripContext,
-          ),
-        );
+        // An estimate before the first turn: reading frozenPrefix here would freeze it with the regex repo map.
+        md(contextReport(s.contextSnapshot(), stripContext));
         break;
       case '/compact':
         setBusy(true);
