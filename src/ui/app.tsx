@@ -73,7 +73,7 @@ import {
 import { renderDiff } from './diffview';
 import { drainNext, type Followup, FollowupQueue } from './followups';
 import { flow, pulse } from './gradient';
-import { graphemes, truncateEnd } from './graphemes';
+import { sessionTitle, truncateEnd } from './graphemes';
 import { appendHistory, loadHistory } from './history';
 import { TextInput } from './input';
 import { exitSteps, resumeSession } from './lifecycle';
@@ -1091,7 +1091,7 @@ export function App({
         break;
       case '/rename': {
         if (!arg) return notice(`This session is “${s.title ?? 'untitled'}” — /rename <title> to change it`, 'info');
-        s.title = graphemes(args).slice(0, 120).join('');
+        s.title = sessionTitle(args);
         if (s.messages.length) store.renameSession(s.id, s.title);
         notice(`Renamed to “${s.title}”`, 'ok');
         break;

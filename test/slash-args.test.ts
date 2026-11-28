@@ -18,3 +18,11 @@ describe('parseSlash', () => {
     expect(parseSlash('  /help  ')).toEqual({ cmd: '/help', args: '' });
   });
 });
+
+describe('sessionTitle', () => {
+  it('keeps inner spacing but trims the ends, and cuts at 120 whole characters', async () => {
+    const { sessionTitle } = await import('../src/ui/graphemes');
+    expect(sessionTitle('  two  spaces ')).toBe('two  spaces');
+    expect(sessionTitle(`${'é'.normalize('NFD')}${'x'.repeat(130)}`)).toHaveLength(121);
+  });
+});

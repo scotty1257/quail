@@ -103,3 +103,8 @@ export function expandTabs(s: string, stop = TAB_STOP, startColumn = 0): string 
   }
   return out;
 }
+
+/** A session title from `/rename`'s arguments: inner spacing kept as typed, the ends trimmed, at most 120 characters. */
+export function sessionTitle(args: string): string {
+  return graphemes(args.trim()).slice(0, 120).join('');
+}
