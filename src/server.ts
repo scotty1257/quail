@@ -18,6 +18,56 @@ export interface ServeOptions {
   allowAuto?: boolean;
   /** The directory the server was started in. Sessions work here or below it. Defaults to `process.cwd()`. */
   root?: string;
+  /** A session nobody has used for this long is forgotten, and its turn aborted. Defaults to 30 minutes. */
+  sessionIdleMs?: number;
+  /** At most this many sessions at once; POST /sessions answers 429 beyond it. Defaults to 32. */
+  maxSessions?: number;
+}
+
+/** The largest request body read, in bytes. */
+const MAX_BODY_BYTES = 5_000_000;
+/** How long an oversized body is discarded after the 413, so the client sees the answer, before the socket closes. */
+const OVERSIZE_GRACE_MS = 500;
+const DEFAULT_IDLE_MS = 30 * 60_000;
+const DEFAULT_MAX_SESSIONS = 32;
+
+/** A request refused while it was being read: the status to answer with and the message. */
+class HttpError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+/**
+ * A request body as JSON. Counts bytes, and past MAX_BODY_BYTES stops reading at once with a 413: the caller answers
+ * and then closes the connection, so an oversized upload can't keep the server buffering.
+ */
+function readBody(req: IncomingMessage): Promise<Record<string, unknown>> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let bytes = 0;
+    const onData = (c: Buffer) => {
+      bytes += c.length;
+      if (bytes <= MAX_BODY_BYTES) return void chunks.push(c);
+      req.off('data', onData);
+      req.pause();
+      reject(new HttpError(413, 'The body is over 5 MB: send a shorter input.'));
+    };
+    req.on('data', onData);
+    req.on('end', () => {
+      if (bytes > MAX_BODY_BYTES) return;
+      const data = Buffer.concat(chunks).toString('utf8');
+      try {
+        resolve(data ? (JSON.parse(data) as Record<string, unknown>) : {});
+      } catch {
+        reject(new HttpError(400, 'The body is not valid JSON: check the quoting and commas.'));
+      }
+    });
+    req.on('error', reject);
+  });
 }
 
 /**
@@ -130,27 +180,31 @@ export function startServer(config: Config, opts: ServeOptions): Promise<Server>
   }
   const sessions = new Map<string, Session>();
   const running = new Map<string, AbortController>();
+  const idleMs = opts.sessionIdleMs ?? DEFAULT_IDLE_MS;
+  const maxSessions = opts.maxSessions ?? DEFAULT_MAX_SESSIONS;
+  /** When each session was last used: a request for it, or an event its turn streamed. */
+  const lastUsed = new Map<string, number>();
+  const touch = (id: string) => {
+    if (sessions.has(id)) lastUsed.set(id, Date.now());
+  };
+  const forget = (id: string) => {
+    running.get(id)?.abort();
+    running.delete(id);
+    sessions.delete(id);
+    lastUsed.delete(id);
+  };
+  /** Forget every session idle past the TTL, aborting its turn if one is still running (a stuck model). */
+  const sweep = () => {
+    const now = Date.now();
+    for (const [id, at] of lastUsed) if (now - at >= idleMs) forget(id);
+  };
+  const sweeper = setInterval(sweep, Math.min(idleMs, 60_000));
+  sweeper.unref();
 
   const json = (res: ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}) => {
     res.writeHead(status, { 'Content-Type': 'application/json', ...headers });
     res.end(JSON.stringify(body));
   };
-  const readBody = (req: IncomingMessage) =>
-    new Promise<Record<string, unknown>>((resolve, reject) => {
-      let data = '';
-      req.on('data', (c) => {
-        data += c;
-        if (data.length > 5_000_000) reject(new Error('The body is over 5 MB: send a shorter input.'));
-      });
-      req.on('end', () => {
-        try {
-          resolve(data ? (JSON.parse(data) as Record<string, unknown>) : {});
-        } catch {
-          reject(new Error('The body is not valid JSON: check the quoting and commas.'));
-        }
-      });
-      req.on('error', reject);
-    });
 
   const server = createServer(async (req, res) => {
     const refusal = refuse(req, (server.address() as AddressInfo).port, tokenHash);
@@ -160,6 +214,11 @@ export function startServer(config: Config, opts: ServeOptions): Promise<Server>
     try {
       if (req.method === 'POST' && parts.length === 1 && parts[0] === 'sessions') {
         const b = await readBody(req);
+        sweep();
+        if (sessions.size >= maxSessions)
+          return json(res, 429, {
+            error: `This server already has ${maxSessions} sessions: DELETE /sessions/:id for ones you're done with, or wait for idle ones to expire after ${Math.round(idleMs / 60_000)} minutes.`,
+          });
         if (b.auto === true && !opts.allowAuto)
           return json(res, 403, {
             error:
@@ -176,16 +235,17 @@ export function startServer(config: Config, opts: ServeOptions): Promise<Server>
         });
         s.auto = b.auto === true;
         sessions.set(s.id, s);
+        touch(s.id);
         return json(res, 201, { id: s.id, mode: s.mode, model: s.model, auto: s.auto });
       }
       const s = parts[0] === 'sessions' && parts[1] ? sessions.get(parts[1]) : undefined;
+      if (s) touch(s.id);
       if (parts[0] === 'sessions' && parts[1] && !s)
         return json(res, 404, { error: `No session ${parts[1]}: create one with POST /sessions.` });
       if (s && req.method === 'GET' && parts.length === 2)
         return json(res, 200, { id: s.id, mode: s.mode, model: s.model, messages: s.messages });
       if (s && req.method === 'DELETE' && parts.length === 2) {
-        running.get(s.id)?.abort();
-        sessions.delete(s.id);
+        forget(s.id);
         return json(res, 200, { ok: true });
       }
       if (s && req.method === 'POST' && parts[2] === 'messages') {
@@ -202,7 +262,10 @@ export function startServer(config: Config, opts: ServeOptions): Promise<Server>
           'Cache-Control': 'no-cache',
           Connection: 'keep-alive',
         });
-        const send = (ev: unknown) => res.write(`data: ${JSON.stringify(ev)}\n\n`);
+        const send = (ev: unknown) => {
+          touch(s.id);
+          res.write(`data: ${JSON.stringify(ev)}\n\n`);
+        };
         try {
           for await (const ev of s.run(b.input, {
             signal: ac.signal,
@@ -213,7 +276,7 @@ export function startServer(config: Config, opts: ServeOptions): Promise<Server>
         } catch (e) {
           send({ type: 'error', text: (e as Error)?.message ?? String(e) });
         } finally {
-          running.delete(s.id);
+          if (running.get(s.id) === ac) running.delete(s.id);
           res.end();
         }
         return;
@@ -222,10 +285,21 @@ export function startServer(config: Config, opts: ServeOptions): Promise<Server>
         error: `No route for ${req.method} ${url.pathname}: the API has POST /sessions, GET and DELETE /sessions/:id, and POST /sessions/:id/messages.`,
       });
     } catch (e) {
-      if (!res.headersSent) json(res, 400, { error: (e as Error)?.message ?? String(e) });
+      const status = e instanceof HttpError ? e.status : 400;
+      if (status === 413) {
+        // Answer, then close. Closing with unread bytes queued makes the kernel send a reset, which can wipe out the
+        // 413 before the client reads it, so the rest is discarded (never buffered) for a moment first.
+        res.on('finish', () => {
+          req.resume();
+          setTimeout(() => req.destroy(), OVERSIZE_GRACE_MS).unref();
+        });
+        return json(res, 413, { error: (e as Error).message });
+      }
+      if (!res.headersSent) json(res, status, { error: (e as Error)?.message ?? String(e) });
       else res.end();
     }
   });
+  server.on('close', () => clearInterval(sweeper));
 
   return new Promise((resolve, reject) => {
     server.once('error', reject);
