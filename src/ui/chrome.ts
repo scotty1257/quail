@@ -66,6 +66,7 @@ export function useTerminalChrome({
   // When the terminal width changes, the terminal re-wraps the frame Ink last drew, so Ink's
   // line-count erase misses rows and leaves duplicate copies of the input box behind. Once the
   // resize settles, wipe the screen and remount <Static> so the whole transcript redraws cleanly.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: onResize and reprint change every render; re-subscribing would cancel the debounce timer
   useEffect(() => {
     if (!enabled || !stdout.isTTY) return;
     let lastCols = stdout.columns;
@@ -110,7 +111,8 @@ export function useTerminalChrome({
     if (ui.notifyStyle !== 'system') stdout.write('\x07');
     if (ui.notifyStyle !== 'bell') notify(title, subtitle, body);
   };
-  // A turn that has been running a while stops to ask: you have probably switched away, so say so.
+  // A turn that has been running a while stops to ask: you have probably switched away, so say so. Once per request.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: alert once per approval request, not on every render
   useEffect(() => {
     if (!approval || !titled || !turnStart) return;
     if ((Date.now() - turnStart) / 1000 < ui.notifyAfter) return;

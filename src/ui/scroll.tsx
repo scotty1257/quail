@@ -48,6 +48,7 @@ export function useViewport<T extends { id: number }>({
   });
   const top = () => Math.max(0, dims.current.content - dims.current.view);
   const scrollBy = (d: number) => setScroll((x) => Math.max(0, Math.min(x + d, top())));
+  // biome-ignore lint/correctness/useExhaustiveDependencies: scrollBy only reads a ref and the state setter
   useEffect(() => {
     if (!enabled) return;
     const onWheel = (d: number) => scrollBy(d);
