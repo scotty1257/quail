@@ -87,6 +87,9 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - Cancelling now also stops an Ollama request that is still waiting for the model to load.
 
 ### Fixed
+- A key added or changed with `/connect` or `quail setup` is used on the next request, without restarting quail.
+- The model loaded at startup uses the same context size as the first turn, so that turn doesn't reload it.
+- A hosted model's error that only mentions tools (a rate limit or a too-long prompt) no longer turns tools off for that model for the rest of the session. A too-long prompt now suggests `/compact`.
 - Reasoning that some hosted models send inline as `<|channel>thought … <channel|>` is shown as thinking, not printed as part of the answer.
 - Errors from APIs that put their message in `detail` (NVIDIA NIM) now show that message instead of the raw JSON.
 - Memory fit budgets two thirds of RAM (macOS's default Metal limit) instead of 60%, so a 13.8 GB model on a 24 GB Mac is no longer flagged too big.
