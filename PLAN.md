@@ -190,7 +190,7 @@ config and the remaining modules), and the architecture report's steps (A, S, C)
 - [x] AGENT-1/5/9/10/12/13 (agent loop; wave 1): the repeat guard resets after a successful write, strikes count consecutive failures, the prefix is frozen after the repo map, there are no false thinking-toggle detections, compaction and reports have a watchdog, and checkpoints work when commits are signed.
 - [x] AGENT-2/3/4/7/8/11 (backends; wave 1): a stale key after `/connect`, warmup at the wrong num_ctx, "tool" in a 4xx disabling tools, truncated streams accepted as complete, timeouts reported as "can't reach Ollama", and tool-call wrappers in text.
 - [x] AGENT-6: a progress event for tool-call deltas, so the watchdog never cuts off a long healthy call.
-- [ ] Test isolation: no test touches the real ~/.config/quail or ~/.local/share/quail (paths are read at import time, before the tests set QUAIL_DATA_DIR).
+- [x] Test isolation: no test touches the real ~/.config/quail or ~/.local/share/quail (paths are read at import time, before the tests set QUAIL_DATA_DIR).
 - [ ] UI wave A (terminal state and safety): UI-1 (an explicit shutdown, cleanup on signals), UI-2 (`/exit` aborts the running turn), UI-3 (the approval dialog ignores type-ahead and ctrl/meta keys), UI-4 (`/resume` keeps `--allow`/`--deny`, plan mode and think), UI-10 (no leaked worktrees), UI-11 (non-TTY paths).
 - [ ] UI wave B (input and transcript): UI-5 (slash arguments keep their whitespace), UI-7 (the queue drains after `/compact` and `!cmd` and keeps model, think and images), UI-8 (editing by grapheme; forward Delete), UI-9 (tabs in pastes), UI-13 (the banner after `/clear`), UI-14 (`/diff` with `---` lines and quoted paths), UI-15 (`tildify`, `duration`, width-aware truncation).
 - [ ] Agent-loop leftovers: a manual `/compact` whose summary stalls says "Nothing to compact yet"; `/context` before the first turn freezes the prefix early (with the regex repo map).
@@ -198,7 +198,7 @@ config and the remaining modules), and the architecture report's steps (A, S, C)
 - [ ] MISC findings from the store, config and remaining-modules audit.
 
 *Phase 3 — architecture and readability (behaviour-preserving, one step per commit, `npm run check` after each):*
-- [ ] C1: `src/paths.ts` (directories as functions). This breaks the config → providers → credentials cycle and removes every import-time `DATA_DIR` read.
+- [x] C1: `src/paths.ts` (directories as functions). This breaks the config → providers → credentials cycle and removes every import-time `DATA_DIR` read.
 - [ ] A shared sandboxed spawn (`src/sandbox.ts`), so settings.ts no longer imports tools/shell.ts.
 - [ ] Shared helpers in `src/util/` (format, text, json, hash), one `USER_AGENT`, one `completeFast`.
 - [ ] session.ts S1–S10: events.ts, report.ts, `continuation()`, `TurnState`, `Watchdog`, `RequestRecorder`, compaction, the tool-call pipeline, `finishStep()`, `AutoCheckGate`. Target ~450 lines, `run()` ~150.

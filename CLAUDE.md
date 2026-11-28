@@ -59,6 +59,10 @@ quail is built **lead-led and subagent-produced**:
 - **Tests stay off the developer's machine.** They use the fake servers in `test/fake-ollama.ts` and
   `test/fake-openai.ts`, temp directories, and `vi.stubEnv` for every environment variable a code path reads (a key
   exported in the shell must not change a result).
+- **The test run guards your real quail folders.** test/setup.ts gives every test file a temp HOME, and
+  test/global-setup.ts fails the run if anything under ~/.config/quail or ~/.local/share/quail changed. A quail
+  session running in another terminal writes there too, so close it before `npm run check`. Directories come from
+  the functions in `src/paths.ts`, read when called; never cache one in a module-level constant.
 - **The development Mac has 24 GB.** Models over about 14 GB don't fit on the GPU; `ornith-1.5:9b` is the model for
   live checks.
 

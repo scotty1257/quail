@@ -71,6 +71,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - A big model directing a small one: with `models.agent` set to a smaller model, the `task` tool tells the main model to give its subagents narrow jobs and check their reports, and each subagent's line names its model.
 
 ### Changed
+- `QUAIL_CONFIG_DIR` moves the whole config folder (config.toml, persona, commands, agents, profiles), not only saved keys.
 - Projects trusted with an earlier version need `/trust` once more; quail says so once. The trust notice and `/trust` say that hooks and checks are trusted as written, and that the scripts they call aren't checked again when they change. A project language server waiting for trust shows in the startup notice and the ▲ /trust marker instead of diagnostics stopping without a word.
 - Custom command templates expand `$1`…`$9` (the argument words, split on spaces) and `$$` or `\$` (a literal `$`). A `$5` meant as a price now comes out empty; write `$$5`.
 - A livelier look: the header is a floating gradient card with a pixel-art California quail and a twilight-gradient wordmark; the spinner label flows through the gradient, thinking twinkles, a running tool shimmers, and the input bar pulses while quail works. The status bar sits a line below the input, with coloured mode pills and a context meter (`ctx ▰▰▱▱▱ 34%`); top-level headings and rules take the gradient.
