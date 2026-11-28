@@ -22,7 +22,7 @@ const fakeHome = await vi.hoisted(async () => {
 
 import { type CustomCommand, expandCommand, loadCommands } from '../src/commands';
 import { DEFAULTS } from '../src/config';
-import { installHint, serverFor } from '../src/lsp';
+import { installHint, serverFor } from '../src/lsp/servers';
 import { loadSettings, runShell, trustedSummary, trustProject } from '../src/settings';
 import { shellInit } from '../src/shellcmd';
 

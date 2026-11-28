@@ -1,7 +1,10 @@
 import { readFile } from 'node:fs/promises';
 import { z } from 'zod';
 import { apiIndex, formatEntry } from '../apidocs';
-import { formatDiagnostics, type Location, type LspClient, lspFor, type Position, uriToRel } from '../lsp';
+import { lspFor } from '../lsp';
+import type { LspClient } from '../lsp/client';
+import { formatDiagnostics, uriToRel } from '../lsp/diagnostics';
+import type { Location, Position } from '../lsp/protocol';
 import { resolvePath } from '../pathutil';
 import { projectFiles } from '../project';
 import { prepareRepoIndex, tagFile } from '../repomap';
