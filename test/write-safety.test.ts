@@ -320,6 +320,16 @@ describe('text encodings', () => {
     expect(readFileSync(file).equals(original)).toBe(true);
   });
 
+  it("doesn't double the BOM when write_file content for a BOM file starts with one", async () => {
+    const proj = dir('proj');
+    const file = join(proj, 'a.cs');
+    writeFileSync(file, Buffer.concat([BOM, Buffer.from('int a = 1;\n')]));
+    await run(writeFileTool, { path: 'a.cs', content: '\uFEFFint b = 2;\n' }, proj);
+    expect(readFileSync(file).equals(Buffer.concat([BOM, Buffer.from('int b = 2;\n')]))).toBe(true);
+    await run(writeFileTool, { path: 'new.txt', content: '\uFEFFhi\n' }, proj); // a new file keeps what it was given
+    expect(readFileSync(join(proj, 'new.txt')).equals(Buffer.concat([BOM, Buffer.from('hi\n')]))).toBe(true);
+  });
+
   it('keeps both byte order marks of a file that starts with two', async () => {
     const proj = dir('proj');
     const file = join(proj, 'twice.txt');
