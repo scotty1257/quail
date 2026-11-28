@@ -50,6 +50,12 @@ export interface ShellLine {
   commands: Command[];
   /** Every redirection, nested ones included. */
   redirects: Redirect[];
+  /**
+   * Some command on the line, at any level, is given input by the line itself: a pipe into it (`x | node`), or a
+   * redirection or here-doc that reads (`< file`, `<<EOF`, `<<< text`, `<&3`). run_command gives a command no input of
+   * its own, so this is the only way an interpreter with no script gets code to run. True when the line can't be read.
+   */
+  feedsInput: boolean;
   /** What rules and danger patterns are matched against: the whole line, then each command as written and as words. */
   texts: string[];
 }
@@ -58,7 +64,7 @@ export interface ShellLine {
 const MAX_DEPTH = 8;
 
 export function parseShellLine(line: string): ShellLine {
-  const found: Found = { commands: [], redirects: [], invocations: 0 };
+  const found: Found = { commands: [], redirects: [], invocations: 0, feedsInput: false };
   let statements: Statement[] = [];
   let opaque = true;
   try {
@@ -68,10 +74,12 @@ export function parseShellLine(line: string): ShellLine {
     opaque = reader.opaque;
   } catch (e) {
     if (!(e instanceof TooDeep)) throw e;
+    found.feedsInput = true;
   }
   const texts = new Set([line.trim()]);
   for (const c of found.commands) texts.add(c.raw).add(c.argv.join(' '));
-  return { statements, opaque, commands: found.commands, redirects: found.redirects, texts: [...texts] };
+  const { commands, redirects, feedsInput } = found;
+  return { statements, opaque, commands, redirects, feedsInput, texts: [...texts] };
 }
 
 // ── reading a line ──────────────────────────────────────────────────────────
@@ -83,6 +91,7 @@ interface Found {
   commands: Command[];
   redirects: Redirect[];
   invocations: number;
+  feedsInput: boolean;
 }
 
 /** Operators whose next word is a here-doc delimiter or a here-string, not a file. */
@@ -180,6 +189,7 @@ class Reader {
       const redirection = operatorAt(s, this.i, REDIRECTIONS);
       if (redirection) {
         this.opaque = true;
+        if (redirection.includes('<')) this.found.feedsInput = true;
         this.touch(this.i, this.i + redirection.length);
         this.redirectTarget = redirection;
         this.i += redirection.length;
@@ -187,6 +197,7 @@ class Reader {
       }
       const separator = operatorAt(s, this.i, SEPARATORS);
       if (separator) {
+        if (separator === '|' || separator === '|&') this.found.feedsInput = true;
         this.endStatement();
         this.i += separator.length;
         continue;

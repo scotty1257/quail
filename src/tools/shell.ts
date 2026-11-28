@@ -1,3 +1,4 @@
+import { realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, relative, resolve } from 'node:path';
 import { z } from 'zod';
@@ -158,18 +159,90 @@ function unresolvedDanger(line: ShellLine): string | undefined {
     return "writes to a file named by a variable, so quail can't tell where it goes";
 }
 
-/** Programs that run whatever comes in on their input when they are given no script. */
-const SHELL_PROGRAMS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh', 'ash', 'fish', 'csh', 'tcsh']);
-const INTERPRETERS = new Set(['python', 'python3', 'node', 'perl', 'ruby']);
+/**
+ * How a program that runs code reads its command line. Given no script and no option that names the code or a runner,
+ * it runs whatever comes in on its input. `code` matches such an option: the code is in the argument, where the other
+ * checks read it (`-c`, `node -e`, `perl -ne`), or the program runs something it names (`python -m pytest`,
+ * `node --test`). `takesValue` lists options whose next word is their value, not a script (`bash -o pipefail`,
+ * `node -r dotenv/config`).
+ */
+interface CodeRunner {
+  code: RegExp;
+  takesValue: string[];
+  /** The only argument when all it does is print its version or help. */
+  versionQuery: RegExp;
+}
 
-/** `… | sh`, `… | bash -s`, `… | python3`: a command that runs its input as code. */
+const SHELL: CodeRunner = {
+  code: /^-[a-zA-Z]*c[a-zA-Z]*$/, // `-c`, and clusters such as `-ec` or `-lc`
+  takesValue: ['-o', '+o', '-O', '+O', '--rcfile', '--init-file'],
+  versionQuery: /^--(version|help)$/,
+};
+const versionQuery = /^(--version|--help|-[vVh])$/;
+
+const CODE_RUNNERS = new Map<string, CodeRunner>([
+  ...['sh', 'bash', 'zsh', 'dash', 'ksh', 'ash', 'fish', 'csh', 'tcsh'].map((s): [string, CodeRunner] => [s, SHELL]),
+  ...['python', 'python3'].map((p): [string, CodeRunner] => [
+    p,
+    { code: /^-[cm]/, takesValue: ['-W', '-X', '-Q'], versionQuery },
+  ]),
+  [
+    'node',
+    {
+      code: /^(-[ecp]+|--(eval|print|check|test|run)(=.*)?)$/,
+      takesValue: ['-r', '--require', '--import', '--loader', '--experimental-loader', '-C', '--conditions'],
+      versionQuery,
+    },
+  ],
+  ['perl', { code: /^-[a-zA-Z]*[eE]$/, takesValue: ['-I', '-M', '-m'], versionQuery }],
+  ['ruby', { code: /^-[a-zA-Z]*e$/, takesValue: ['-I', '-r'], versionQuery }],
+]);
+
+/**
+ * `… | sh`, `… | bash -s`, `node < x.js`: a program that runs its input as code, because it was given no script.
+ * Only a line that feeds the command input can give it code this way (ShellLine.feedsInput), since run_command starts
+ * every command with no input of its own.
+ */
 function runsItsInput([program, ...args]: string[]): boolean {
-  if (!SHELL_PROGRAMS.has(program) && !INTERPRETERS.has(program)) return false;
-  // A script or a file. For a shell `-e`, `-v` and `-x` are only errexit, verbose and trace: it still reads its input.
-  const scriptFlags = SHELL_PROGRAMS.has(program) ? ['-c'] : ['-c', '-e'];
-  if (args.some((a) => !a.startsWith('-') || scriptFlags.includes(a))) return false;
-  const versionQuery = SHELL_PROGRAMS.has(program) ? /^--(version|help)$/ : /^(--version|--help|-[vVh])$/;
-  return !(args.length === 1 && versionQuery.test(args[0]));
+  const runner = CODE_RUNNERS.get(program);
+  if (!runner) return false;
+  if (args.length === 1 && runner.versionQuery.test(args[0])) return false;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (runner.code.test(arg)) return false;
+    if (runner.takesValue.includes(arg)) i++;
+    else if (!/^[-+]/.test(arg)) return false; // a script or a file
+  }
+  return true;
+}
+
+/** Builtins that change the shell's folder, after which quail can't tell where a relative path leads. */
+const FOLDER_CHANGERS = new Set(['cd', 'pushd', 'popd', 'chdir']);
+
+/**
+ * A leading `cd DIR &&` or `cd DIR;` written plainly: no quotes, `~`, `$`, globs or options, and one folder. Small
+ * models put `cd <project> &&` in front of most commands.
+ */
+const LEADING_CD = /^[ \t]*cd[ \t]+([\w./@%+,:=][\w./@%+,:=-]*)[ \t]*(?:&&|;)(?![;&|])/;
+
+/**
+ * Where the rest of the line runs when it starts with a plain `cd` into the project: the folder's real path, and the
+ * line after the `cd`. Undefined when there is no such `cd`, or it leads anywhere else: outside the project (by real
+ * path, so a symlink out doesn't count), or to a folder that doesn't exist.
+ */
+function leadingCd(cmd: string, root: string): { cwd: string; rest: string } | undefined {
+  const match = LEADING_CD.exec(cmd);
+  if (!match) return;
+  const target = resolve(root, match[1]);
+  let real: string;
+  try {
+    if (!statSync(target).isDirectory()) return;
+    real = realpathSync.native(target);
+  } catch {
+    return;
+  }
+  if (!within(realRoot(root), real)) return;
+  return { cwd: real, rest: cmd.slice(match[0].length) };
 }
 
 /**
@@ -195,16 +268,29 @@ const HIDING: [RegExp, string][] = [
  *   any command among DANGER_PROGRAMS with a variable in it;
  * - with `cwd`, the paths its words name (commandPathReason);
  * - a textual backstop: the line names a secret or a file that runs later (sensitiveTextReason), a command runs its
- *   input as code (`| sh`), or an opaque line has something in it that can hide a path or a command (HIDING).
+ *   input as code (`| sh`, `node < x.js`), a command changes folder, or an opaque line has something in it that can
+ *   hide a path or a command (HIDING).
+ *
+ * With `cwd`, a leading plain `cd` into the project (`cd sub && npm test`) is read as where the rest runs, and the
+ * rest goes through every layer from that folder, with path rules still judged against the project at `cwd`.
  */
 export function classifyCommand(cmd: string, cwd?: string): { safe: boolean; danger?: string } {
+  const start = cwd === undefined ? undefined : leadingCd(cmd, cwd);
+  return start ? classifyLine(start.rest, start.cwd, cwd) : classifyLine(cmd, cwd, cwd);
+}
+
+/** classifyCommand for `cmd` run in `cwd`, inside the project at `root`. */
+function classifyLine(cmd: string, cwd: string | undefined, root: string | undefined) {
   const line = parseShellLine(cmd);
   const danger =
     DANGEROUS.find(([pattern]) => line.texts.some((text) => pattern.test(text)))?.[1] ??
     unresolvedDanger(line) ??
-    (cwd === undefined ? undefined : commandPathReason(line, cwd)) ??
+    (cwd === undefined ? undefined : commandPathReason(line, cwd, root)) ??
     sensitiveTextReason(cmd) ??
-    (line.commands.some((c) => runsItsInput(c.argv)) ? 'runs its input as code' : undefined) ??
+    (line.feedsInput && line.commands.some((c) => runsItsInput(c.argv)) ? 'runs its input as code' : undefined) ??
+    (line.commands.some((c) => FOLDER_CHANGERS.has(c.argv[0]))
+      ? 'changes folder, so quail cannot follow the paths after it (cd into the project is fine)'
+      : undefined) ??
     (line.opaque ? HIDING.find(([pattern]) => pattern.test(cmd))?.[1] : undefined);
   if (danger) return { safe: false, danger };
   return { safe: !line.opaque && line.statements.length === 1 && isReadOnly(line.statements[0].argv) };
@@ -300,24 +386,27 @@ function writeRunsLaterReason(abs: string, cwd: string): string | undefined {
  * (`echo x > .git/hooks/pre-commit`, `cp x .husky/`, `git config core.hooksPath x`). Every word of every command
  * counts for secrets, nested and unwrapped ones included. For writes it is every redirection's file, and every
  * word of a command that isn't read-only, since quail can't know which of its arguments it writes. The lists and
- * the path rules are the file tools' own, from sensitive.ts.
+ * the path rules are the file tools' own, from sensitive.ts. Words resolve against `cwd`; the project they are
+ * judged against (a `.env` outside it, a hook inside it) is `root`, which differs after a leading `cd`.
  */
-export function commandPathReason(line: ShellLine, cwd: string): string | undefined {
+export function commandPathReason(line: ShellLine, cwd: string, root = cwd): string | undefined {
   const secrets = secretLocations().flatMap((l) => [l.path, l.real]);
-  const projectFiles = RUNS_LATER_NAMES.map((name) => join(resolve(cwd), name));
+  const projectFiles = [...new Set([cwd, root])].flatMap((dir) =>
+    RUNS_LATER_NAMES.map((name) => join(resolve(dir), name)),
+  );
   const words = [...line.commands.flatMap((c) => c.argv), ...line.redirects.map((r) => r.target)];
   for (const word of words)
     for (const { path, partial } of wordPaths(word, cwd)) {
       const reason = partial
         ? couldBe(path, secrets) && `may read a secret location (${word})`
-        : secretPathReason(path, cwd);
+        : secretPathReason(path, root);
       if (reason) return reason;
     }
 
   for (const command of line.commands.filter(({ argv }) => readsRecursively(argv))) {
     const folders = command.argv.slice(1).flatMap((w) => wordPaths(w, cwd));
     for (const { path, partial } of [...folders, { path: resolve(cwd), partial: false }]) {
-      const reason = partial ? undefined : searchSecretReason(path, cwd);
+      const reason = partial ? undefined : searchSecretReason(path, root);
       if (reason) return reason;
     }
   }
@@ -326,7 +415,7 @@ export function commandPathReason(line: ShellLine, cwd: string): string | undefi
     for (const { path, partial } of wordPaths(word, cwd)) {
       const reason = partial
         ? couldBe(path, projectFiles) && `may write a file that runs later (${word})`
-        : writeRunsLaterReason(path, cwd);
+        : writeRunsLaterReason(path, root);
       if (reason) return reason;
     }
   };
@@ -359,8 +448,11 @@ const reaped = new Set<number>();
 /** Process groups of foreground run_command calls still running. */
 const foregroundGroups = new Set<number>();
 
-/** The environment every run_command and background job gets: no colour, no pager, CI mode. */
-const COMMAND_ENV = { CI: '1', FORCE_COLOR: '0', NO_COLOR: '1', PAGER: 'cat', GIT_PAGER: 'cat' };
+/**
+ * The environment every run_command and background job gets: no colour, no pager, CI mode. CDPATH is cleared because
+ * it would send a relative `cd` somewhere other than the folder classifyCommand resolved it to.
+ */
+const COMMAND_ENV = { CI: '1', FORCE_COLOR: '0', NO_COLOR: '1', PAGER: 'cat', GIT_PAGER: 'cat', CDPATH: '' };
 
 const SANDBOX_HINT =
   '\n[sandbox: auto mode only allows writes inside the project, temp and cache folders. Ask the user to run this, or turn off auto mode.]';
