@@ -33,7 +33,7 @@ Requires Node 22.13+ and a running Ollama.
 | `quail code --auto -p "…"` | Headless run for scripts, cron or git hooks. The answer goes to stdout, tool activity to stderr. Add `--output-format json` or `stream-json` for machine-readable output |
 | `quail code --worktree[=name]` | Work in an isolated git worktree on branch `quail/<name>` |
 | `quail code --plan` | Start in plan mode: investigate read-only, then approve a plan |
-| `quail trust` | Trust this project's `.quail/settings.toml` (hooks, checks, allow rules) |
+| `quail trust` | Trust this project's settings, shell command templates and project-provided language servers |
 | `quail eval` | Benchmark your models on quail's own tasks; `--suggest` recommends a model per mode from past runs |
 | `quail bench …` | Measure cache reuse, prefill and task success (see [Fast on local hardware](#fast-on-local-hardware)) |
 | `quail profile …` | Pin a model's build, template and server settings; refuse to run when they drift |
@@ -163,7 +163,7 @@ command = "npx prettier --write \"$QUAIL_FILE\""
   - **0:** for `UserPromptSubmit`, stdout is added to the prompt.
   - **2:** the hook blocks the action. A `PreToolUse` hook stops the call, a `PostToolUse` hook sends its stderr to the model as feedback, and a `Stop` hook makes the model keep going.
   - **Anything else:** quail shows you a warning and carries on.
-- **Trust:** a project's `.quail/settings.toml` can run commands, so its hooks, checks and allow rules only apply after you run `/trust` or `quail trust`. Changing the file means you have to trust it again. Its deny and ask rules always apply.
+- **Trust:** a project's `.quail/settings.toml` can run commands, so its hooks, checks and allow rules only apply after you run `/trust` or `quail trust`. Trust belongs to this project directory and the files' exact contents, so changing one means you have to trust it again. Its deny and ask rules always apply.
 
 ### Status line
 
@@ -236,7 +236,7 @@ Your location comes from `location = "Town, State"` in the config if you set it 
 echo 'eval "$(quail shell-init zsh)"' >> ~/.zshrc
 ```
 
-Type `?? find png files bigger than 5MB` and press Enter. The line turns into the command, ready to edit and run.
+Type `?? find png files bigger than 5MB` and press Enter. The line turns into the command, ready to edit. Press Enter again to run it; the suggestion never runs as part of the first keypress.
 
 ### Custom commands
 
@@ -251,7 +251,9 @@ Review this diff for bugs and risky changes. Focus: $ARGUMENTS
 !`git diff --cached`
 ```
 
-`/review error handling` runs it. `$ARGUMENTS` is replaced with what you type after the command, and each `` !`cmd` `` is replaced with the command's output.
+`/review error handling` runs it. `$ARGUMENTS` is replaced with what you type after the command, `$1`…`$9` with its individual words, and `$$` or `\$` with a literal `$`. Each `` !`cmd` `` is replaced with the command's output. Shell parts can read the full arguments from `$ARGUMENTS` and the words from their positional parameters; arguments are never spliced into shell code.
+
+A project command's shell parts stay off until you trust the project with `/trust` or `quail trust`; the rest of the prompt still works. Trust covers the exact command files, so changing, adding or removing one asks again. Commands in your own config directory need no project trust.
 
 ### Local API: `quail serve`
 
@@ -430,7 +432,7 @@ Feedback from the compiler and tests improves a small model more than anything e
   | C/C++ | clangd |
   | Others | jdtls, ruby-lsp, intelephense, lua-language-server, zls |
 
-  Without a server, `code_nav` falls back to the repo map and plain-text search, and says so.
+  A server supplied by the project (`node_modules/.bin`, or a `PATH` entry inside it) starts only after `/trust` or `quail trust`, and a changed binary needs trust again. quail prefers an otherwise available system server until then. Without a server, `code_nav` falls back to the repo map and plain-text search, and says so.
 - **The repo map** is built with tree-sitter (the Aider approach). It holds every definition with its signature, and files that the rest of the code uses most come first, within a fixed budget. Languages: TS/JS, Python, Go, Rust, C#, Java, C/C++, Ruby, PHP and Bash.
 - **Exact API reference (`api_docs`)**: point `[apiDocs] paths` at .NET XML doc files (the SolidWorks interop `*.xml` files next to the DLLs, for example), `.json`/`.jsonl` dumps or markdown notes. You can also drop them in `.quail/apidocs/`. Docs for API names in your message are added to it automatically. When the compiler says a type has no such member, the closest real members are added to the error. Fine-tune a model for style; look up the facts.
 

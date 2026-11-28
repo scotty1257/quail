@@ -126,6 +126,10 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - quail ran React's development build; `dist/quail.js` is now a launcher that sets `NODE_ENV=production` before loading the app (`dist/app.js`), and code highlighting loads on first use.
 
 ### Security
+- Project trust is tied to the project directory and the exact contents of its settings and command files, not a global content hash. A byte-identical file copied into another repository is no longer trusted there, and changing, adding or removing a trusted file asks again.
+- Shell expansions in project-provided slash commands run only after `/trust` or `quail trust`. Arguments are substituted in one pass and passed to shell parts as parameters, so text such as `!`cmd`` or `$()` in an argument can't become a command. `$1`…`$9`, `$$` and `\$` are now supported.
+- Language servers supplied by the project wait for project trust, including when found through `PATH`; a changed server binary needs trust again. quail uses an available system server instead until then.
+- The bash `??` widget leaves the suggested command on the prompt for review instead of running it on the same Enter keypress.
 - In auto mode, sandboxed commands can't write to folders on your PATH (`~/.bun/bin`, `~/.pyenv/shims`, a project `bin/`), so they can't plant a program that later runs outside the sandbox. A project's `node_modules/.bin` and activated `.venv/bin` stay writable, so installs work.
 - Auto mode asks before each command when quail runs in your home folder or `/`, because the sandbox would let commands write anywhere there. Run quail in a project folder instead.
 - Deleting a memory, note or todo always asks first, even in auto mode or under an allow rule, and the question names what will be deleted.
