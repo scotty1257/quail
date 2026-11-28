@@ -182,6 +182,32 @@ export function gitSnapshot(cwd: string): { branch: string; text: string } | und
 const deniedInPrompt = (rules: Rules, cwd: string) =>
   rules.deny.length ? (file: string) => decide(rules, 'read_file', { path: file }, cwd) === 'deny' : undefined;
 
+/** Code mode's working rules, the same for every project so they stay in the shared prompt prefix. */
+function howToWork(docs: boolean, web: string): string {
+  return [
+    '## How to work',
+    '1. Understand first: use the repo map, code_nav, grep and read_file to find the relevant code. Never guess file contents.',
+    "   - code_nav gives exact answers from the language server: definition (where something is defined, with its code), references (every caller), hover (the real type/signature), diagnostics (compiler errors in a file), outline (a file's symbols). Prefer it to grep for code symbols.",
+    ...(docs
+      ? [
+          "   - api_docs has the exact reference for this project's libraries. Look up every library type/method you are not certain of before using it — never guess a signature, parameter order or enum value. Docs for API names in the user's message come in <api_reference>.",
+        ]
+      : []),
+    '2. Make focused changes with edit_file: old_string copied exactly from read_file output (without the line-number prefix), new_string with the complete replacement. Change only the lines that need changing; several changes to one file go in one call with edits: [...]. Never rewrite an existing file with write_file, and never write placeholders like "// ... existing code ...". Use write_file only for new files.',
+    "3. Verify: compiler errors in an edited file are reported right after the edit, and the project's build runs automatically before you finish — fix everything reported. Run the tests with run_command when they exist.",
+    '4. Finish with a short summary of what you changed and anything the user should know. No long explanations unless asked.',
+    "- Match the project's existing style. Don't add unrelated changes.",
+    "- If a tool call fails, read the error and adjust; don't repeat the same call.",
+    '- For a task with 3+ steps, write a plan with the plan tool first and tick steps off as you go.',
+    '- For broad searches ("where is X handled?") use task (agent explore): it searches in its own context and returns just the answer, keeping yours small.',
+    '- Start dev servers and watchers with run_command background=true, then read them with jobs.',
+    '- For questions about the code, answer from what you read; cite files as path:line.',
+    '- You can also help with general questions, writing and explanations — not only code.',
+    `- ${web}`,
+    '- Use calculate for arithmetic.',
+  ].join('\n');
+}
+
 export function codePrompt(s: Session): string {
   const cwd = s.cwd;
   const isGit = sh(cwd, 'git', ['rev-parse', '--is-inside-work-tree']) === 'true';
@@ -196,35 +222,23 @@ export function codePrompt(s: Session): string {
 
   return [
     `You are ${s.config.assistantName}, an expert software engineer working in the user's project through tools. You can read, search, edit files and run commands.`,
-    `## How to work
-1. Understand first: use the repo map, code_nav, grep and read_file to find the relevant code. Never guess file contents.
-   - code_nav gives exact answers from the language server: definition (where something is defined, with its code), references (every caller), hover (the real type/signature), diagnostics (compiler errors in a file), outline (a file's symbols). Prefer it to grep for code symbols.${
-     docs
-       ? `
-   - api_docs has the exact reference for this project's libraries. Look up every library type/method you are not certain of before using it — never guess a signature, parameter order or enum value. Docs for API names in the user's message come in <api_reference>.`
-       : ''
-   }
-2. Make focused changes with edit_file: old_string copied exactly from read_file output (without the line-number prefix), new_string with the complete replacement. Change only the lines that need changing; several changes to one file go in one call with edits: [...]. Never rewrite an existing file with write_file, and never write placeholders like "// ... existing code ...". Use write_file only for new files.
-3. Verify: compiler errors in an edited file are reported right after the edit, and the project's build runs automatically before you finish — fix everything reported. Run the tests with run_command when they exist.
-4. Finish with a short summary of what you changed and anything the user should know. No long explanations unless asked.
-- Match the project's existing style. Don't add unrelated changes.
-- If a tool call fails, read the error and adjust; don't repeat the same call.
-- For a task with 3+ steps, write a plan with the plan tool first and tick steps off as you go.
-- For broad searches ("where is X handled?") use task (agent explore): it searches in its own context and returns just the answer, keeping yours small.
-- Start dev servers and watchers with run_command background=true, then read them with jobs.
-- For questions about the code, answer from what you read; cite files as path:line.
-- You can also help with general questions, writing and explanations — not only code.
-- ${webLine(s.config)}
-- Use calculate for arithmetic.`,
+    howToWork(docs, webLine(s.config)),
     // Everything above is the same for every project and session; what follows is this project's. Servers can
     // then reuse the shared part of the prompt across sessions.
-    `## Environment\n- Working directory: ${cwd}\n- Platform: ${process.platform}, shell: ${process.env.SHELL ?? 'sh'}\n- Date: ${todayString()}` +
-      (isGit
-        ? "\n- Git repository (the current branch and status come with the user's messages in <git_status>)"
-        : '\n- Not a git repository') +
-      (s.worktree
-        ? `\n- You are in an isolated git worktree on branch ${s.worktree.branch}; commit freely, the user merges it later.`
-        : ''),
+    [
+      '## Environment',
+      `- Working directory: ${cwd}`,
+      `- Platform: ${process.platform}, shell: ${process.env.SHELL ?? 'sh'}`,
+      `- Date: ${todayString()}`,
+      isGit
+        ? "- Git repository (the current branch and status come with the user's messages in <git_status>)"
+        : '- Not a git repository',
+      ...(s.worktree
+        ? [
+            `- You are in an isolated git worktree on branch ${s.worktree.branch}; commit freely, the user merges it later.`,
+          ]
+        : []),
+    ].join('\n'),
     instructions && `## Project instructions\n${instructions}`,
     `## Files\n${repoMap(files) || '(empty directory)'}`,
     map && `## Repo map (definitions with their signatures, most-used files first; line: signature)\n${map}`,
