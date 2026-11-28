@@ -472,7 +472,7 @@ export const writeFileTool = defineTool({
     const file = await load(abs, a.path);
     if (file.state === 'unusable') return { output: file.error, isError: true, summary: file.summary };
     const before = file.state === 'text' ? file.text : null;
-    const limit = ctx.config.edits?.maxRewriteLines ?? 40;
+    const limit = ctx.config.edits.maxRewriteLines;
     if (before !== null && limit > 0) {
       const lines = before.split('\n').length;
       if (lines > limit)

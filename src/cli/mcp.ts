@@ -4,7 +4,7 @@ import { theme } from '../style';
 
 /** Start configured MCP servers before the session exists (their tools are part of the prompt prefix). */
 export async function startMcpServers(config: Config, interactive: boolean) {
-  if (!Object.keys(config.mcp?.servers ?? {}).length) return;
+  if (!Object.keys(config.mcp.servers).length) return;
   const { startMcp } = await import('../mcp');
   const { failed } = await startMcp(config);
   // The app shows failures as notices; elsewhere they go to stderr.

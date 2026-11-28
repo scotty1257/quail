@@ -333,10 +333,11 @@ export const requestCtx = (c: Config, model: string): number | undefined =>
   c.pinned?.includes(model) ? undefined : numCtx(c, model);
 /** The model a request should really go to (an active profile routes its base model to the pinned build). */
 export const routeModel = (c: Config, model: string) => c.aliases?.[model] ?? model;
-export const numCtx = (c: Config, model: string) => c.context[model] ?? c.context.default ?? 131072;
+export const numCtx = (c: Config, model: string) => c.context[model] ?? c.context.default ?? DEFAULTS.context.default;
 export const reasoningReplay = (c: Config, model: string): 'preserve' | 'drop' =>
-  c.reasoning?.replay?.[model] ?? c.reasoning?.replay?.default ?? 'drop';
-export const keepAlive = (c: Config, model: string) => c.keepAlive[model] ?? c.keepAlive.default ?? '30m';
+  c.reasoning?.replay?.[model] ?? c.reasoning?.replay?.default ?? DEFAULTS.reasoning.replay.default;
+export const keepAlive = (c: Config, model: string) =>
+  c.keepAlive[model] ?? c.keepAlive.default ?? DEFAULTS.keepAlive.default;
 
 export const CONFIG_TEMPLATE = `# quail configuration — every key is optional; defaults shown.
 

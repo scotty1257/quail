@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import chalk from 'chalk';
 import { diffLines } from 'diff';
-import { type Config, ensureConfigFile } from './config';
+import { type Config, numCtx as configuredCtx, ensureConfigFile } from './config';
 import { ollamaClient } from './llm/ollama';
 import { configPath } from './paths';
 import { writePrivateFile } from './privatefs';
@@ -134,7 +134,7 @@ async function pin(config: Config, a: ProfileArgs, base: string) {
   } catch (e) {
     fail(`${base}: ${(e as Error).message}`);
   }
-  const numCtx = Number(a.ctx ?? config.context[base] ?? config.context.default ?? 32768);
+  const numCtx = Number(a.ctx ?? configuredCtx(config, base));
   if (!Number.isInteger(numCtx) || numCtx < 512) fail(`--ctx must be a whole number of tokens (got ${a.ctx})`);
   const params = modelfileParameters(show.modelfile ?? '');
   delete params.num_ctx;

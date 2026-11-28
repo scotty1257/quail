@@ -156,7 +156,7 @@ export const codeNavTool = defineTool({
   // outline and the symbol lookups read the file itself, so a secret one asks as read_file does.
   alwaysAsk: (a, ctx) => (a.path ? secretPathReason(resolvePath(ctx.cwd, a.path), ctx.cwd) : undefined),
   async run(a, ctx) {
-    const overrides = ctx.config.lsp ?? {};
+    const overrides = ctx.config.lsp;
 
     if (a.action === 'outline') {
       if (!a.path) return { output: 'outline needs a path.', isError: true };
