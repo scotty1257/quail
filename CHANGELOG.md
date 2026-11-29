@@ -5,6 +5,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 ## [Unreleased]
 
 ### Added
+- `quail stats` shows which tools fail and why: for each model, every tool's calls, failures, failure rate and the most common reasons (`no_match` for an edit whose text wasn't found, `not_found` for a missing file, `command_failed` for a command that exited with an error, …). Telemetry from before this version has no tool details.
 - Plain `quail` starts in code mode inside a git repo, so it edits files and runs commands when you ask it to build something; it says so at start-up, and the status bar shows `chat` or `code`. `/code` and `/chat` carry the conversation you're in to the other mode. `quail chat` and `quail code` still pick a mode outright, and `-p` runs are unchanged.
 - Typing `/` lists every command, not just the first 10. The list shows eight at a time and scrolls with ↑/↓, and it also matches text inside a command's name or help (`/key` finds `/connect`).
 - A warning when auto mode is on in your home folder (or a folder above your projects), where it can't run commands without asking.
@@ -74,6 +75,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - A big model directing a small one: with `models.agent` set to a smaller model, the `task` tool tells the main model to give its subagents narrow jobs and check their reports, and each subagent's line names its model.
 
 ### Changed
+- The thinking router is safe to leave on: when a model's template re-reads the whole conversation each time thinking switches between steps (gpt-oss, for example), quail notices, remembers it for that model and keeps thinking fixed for just that model. It checks again after 30 days, and `quail doctor` lists the models it keeps fixed. If you set `[thinking] policy = "fixed"` only to protect gpt-oss, remove it to get routing back for your other models.
 - `quail -c` continues the newest conversation in this folder in whichever mode it was last in, and `--resume` keeps a session's own mode; `quail code -c` and `quail chat -c` still look in one mode only.
 - The default `/heavy` model is now `gpt-oss:20b` (13 GB), which fits on a 24 GB Mac; `qwen3.8:27b-mlx` ran out of GPU memory there. Set `models.heavy` to keep your own choice.
 - In code mode the model does the work itself instead of telling you to run steps; in chat it tells you to type `/code` when you ask it to build or change code.
@@ -99,6 +101,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - Cancelling now also stops an Ollama request that is still waiting for the model to load.
 
 ### Fixed
+- Running two quail sessions at once no longer makes one forget the model measurements the other just saved.
 - Chat memory no longer saves technical details of your work (code, files, bugs, tools, configuration, where keys are kept) as facts about you. Ones saved before stay until you remove them with `/memory forget <id>`.
 - quail never asks you to paste an API key, password or token, and won't read your shell startup files looking for one; code it writes reads secrets from environment variables.
 - Auto mode no longer asks before test runners such as `node --test`, `python -m pytest` or `npx jest`, or before a command that starts by `cd`-ing into a folder inside the project (`cd sub && npm test`). Small models lost coding tasks to this. It still asks when a line pipes or redirects code into an interpreter (`curl … | node`, `node < file.js`), and for any other `cd`, such as one that leaves the project.

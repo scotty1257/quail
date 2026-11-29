@@ -37,7 +37,7 @@ Requires Node 22.13+ and a running Ollama.
 | `quail eval` | Benchmark your models on quail's own tasks; `--suggest` recommends a model per mode from past runs |
 | `quail bench …` | Measure cache reuse, prefill and task success (see [Fast on local hardware](#fast-on-local-hardware)) |
 | `quail profile …` | Pin a model's build, template and server settings; refuse to run when they drift |
-| `quail stats` | Cache reuse, prefill, reloads and tool-call failures per model, from local telemetry |
+| `quail stats` | Cache reuse, prefill, reloads, and which tools fail and why, per model, from local telemetry |
 | `quail serve [port]` | Local HTTP API over the agent (server-sent events) |
 | `quail -c` | Continue the newest conversation in this directory, in the mode it was last in (`quail code -c` / `quail chat -c` look in one mode only) |
 | `quail models` | List models and which role each one plays |
@@ -454,7 +454,8 @@ to re-reading the prompt (prefill), not to writing the answer. quail is built so
   as pinned facts — task, constraints, decisions, files, progress — kept verbatim.
 - **Subagents share the parent's prefix,** so their first request is mostly cached; results come back structured.
 - **Thinking where it helps.** The router thinks after your message and after failures, not when carrying on after a
-  successful read. A watchdog (time limit, decode cap, loop detector) cancels runaway requests and retries once
+  successful read. Some templates (gpt-oss) re-read the whole prompt when thinking switches; quail notices, remembers
+  it per model and keeps thinking fixed for that model only (`quail doctor` lists them). A watchdog (time limit, decode cap, loop detector) cancels runaway requests and retries once
   without thinking.
 - **Bounded tool output.** Each tool result has a token cap; the rest is saved to a scratch file the model can read.
 
