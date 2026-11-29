@@ -29,8 +29,12 @@ export type AgentEvent =
   | { type: 'thinking'; text: string }
   | { type: 'text'; text: string }
   | { type: 'assistant'; message: Message; stats: Stats }
-  | { type: 'tool_start'; id: string; name: string; label: string }
-  | { type: 'tool_end'; id: string; name: string; label: string; result: ToolResult; ms: number }
+  /**
+   * `risk`: the call's risk as the session decided it (for run_command, from the command itself), so the transcript
+   * needn't guess. Left out for calls stopped before it was known (an unknown tool, bad arguments) and for checks.
+   */
+  | { type: 'tool_start'; id: string; name: string; label: string; risk?: Risk }
+  | { type: 'tool_end'; id: string; name: string; label: string; result: ToolResult; ms: number; risk?: Risk }
   | { type: 'compacting' }
   | { type: 'compacted'; before: number }
   | { type: 'escalated'; from: string; to: string; reason: string }

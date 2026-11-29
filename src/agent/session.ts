@@ -1036,6 +1036,7 @@ export class Session {
     if (name === 'exit_plan') return yield* this.exitPlanCall(String(args.plan ?? ''), answer, refuse, opts);
 
     const risk = typeof tool.risk === 'function' ? tool.risk(args as never, this.ctx(opts.signal)) : tool.risk;
+    answer.risk = risk;
     const label = answer.label;
     if (this.planMode && (!this.visibleTools().some((t) => t.name === name) || risk === 'write' || risk === 'exec')) {
       yield refuse(
@@ -1084,7 +1085,7 @@ export class Session {
       }
     }
 
-    yield { type: 'tool_start', id: answer.id, name, label: answer.label };
+    yield answer.start();
     const started = Date.now();
     const ctx: ToolContext = {
       ...this.ctx(opts.signal, approvedPathFor(name, args, this.cwd, need.ask)),

@@ -3,7 +3,7 @@ import { useCallback, useState } from 'react';
 import type { Session } from '../agent/session';
 import { isHarnessMessage, stripContext } from '../attachments';
 import { autoModeWarning } from '../startup';
-import type { Risk, ToolResult } from '../tools/registry';
+import type { Risk, ToolDef, ToolResult } from '../tools/registry';
 import { tildify } from '../util/format';
 import type { Tone } from './components';
 import { truncateEnd } from './graphemes';
@@ -38,6 +38,21 @@ export type NewItem = DistributiveOmit<Item, 'id'>;
 let nextId = 1;
 
 /**
+ * A stored call's risk, decided as the session decided it when it ran (run_command's comes from the command). A tool
+ * that no longer exists, or arguments its risk function can't read, show as exec.
+ */
+function replayedRisk(tool: ToolDef | undefined, args: Record<string, unknown>): Risk {
+  if (!tool) return 'exec';
+  if (typeof tool.risk === 'string') return tool.risk;
+  try {
+    // The risk functions read only the arguments; a replay has no live tool context to give them.
+    return tool.risk(args as never, undefined as never);
+  } catch {
+    return 'exec';
+  }
+}
+
+/**
  * A stored conversation as transcript items, for /resume, /retry and /rewind. Harness messages show as a one-line
  * notice, user messages without their injected context, and tool calls as lines whose output isn't kept.
  */
@@ -63,7 +78,7 @@ export function replayItems(s: Pick<Session, 'messages' | 'tools'>, width: numbe
         try {
           label = tool?.label?.(call.function.arguments as never) ?? '';
         } catch {}
-        const risk = (typeof tool?.risk === 'string' ? tool.risk : 'exec') as Risk;
+        const risk = replayedRisk(tool, call.function.arguments);
         out.push({
           kind: 'tool',
           name: call.function.name,

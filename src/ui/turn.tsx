@@ -38,8 +38,9 @@ export interface PendingApproval {
 }
 
 /**
- * A tool's risk colour for its transcript line. A tool whose risk depends on its arguments (a function) is shown as
- * exec while it runs and as safe once done, except run_command, which stays exec; the web tools are network.
+ * A tool's risk colour for a transcript line whose event carries no risk (a call stopped before its risk was known, a
+ * check, web grounding). A tool whose risk depends on its arguments (a function) is shown as exec while it runs and as
+ * safe once done, except run_command, which stays exec; the web tools are network.
  */
 export function toolRisk(tools: Session['tools'], name: string, finished: boolean): Risk {
   const tool = tools.find((t) => t.name === name);
@@ -258,7 +259,7 @@ export function useTurn({
             rerender();
             break;
           case 'tool_start': {
-            const risk = toolRisk(s.tools, ev.name, false);
+            const risk = ev.risk ?? toolRisk(s.tools, ev.name, false);
             setRunningTool({ name: ev.name, label: ev.label, risk, since: Date.now() });
             setPhase('tool');
             break;
@@ -268,7 +269,7 @@ export function useTurn({
             setTurnOut((o) => ({ ...o, tools: o.tools + 1 }));
             setPhase('waiting');
             if (ev.result.hidden) break;
-            const risk = toolRisk(s.tools, ev.name, true);
+            const risk = ev.risk ?? toolRisk(s.tools, ev.name, true);
             push({ kind: 'tool', name: ev.name, label: ev.label, risk, result: ev.result, ms: ev.ms });
             break;
           }

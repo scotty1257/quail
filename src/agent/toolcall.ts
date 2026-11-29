@@ -1,7 +1,7 @@
 import type { ToolCall } from 'ollama';
 import { resolvePath } from '../pathutil';
 import { CALL_TOOL } from '../tools/meta';
-import { parseArgs, type ToolDef, type ToolResult } from '../tools/registry';
+import { parseArgs, type Risk, type ToolDef, type ToolResult } from '../tools/registry';
 import type { AgentEvent } from './events';
 import { classifyCall, type FinishedCall, type ToolOutcome } from './failures';
 import { unwrapCall } from './recorder';
@@ -103,6 +103,8 @@ export function admitCall(
 export class CallAnswer {
   /** What the transcript shows next to the tool name; set once the arguments are known (and again if edited). */
   label = '';
+  /** The call's risk, once the session has decided it; the transcript colours the call by it. */
+  risk?: Risk;
 
   constructor(
     readonly id: string,
@@ -124,7 +126,13 @@ export class CallAnswer {
 
   /** The transcript event for a finished call. */
   end(result: ToolResult, ms = 0): AgentEvent {
-    return { type: 'tool_end', id: this.id, name: this.name, label: this.label, ms, result };
+    const ev: AgentEvent = { type: 'tool_end', id: this.id, name: this.name, label: this.label, ms, result };
+    return this.risk ? { ...ev, risk: this.risk } : ev;
+  }
+
+  /** The transcript event for a call that starts running. */
+  start(): AgentEvent {
+    return { type: 'tool_start', id: this.id, name: this.name, label: this.label, risk: this.risk };
   }
 
   /** A call turned down before it ran (permissions, a hook, plan mode, the user): the model reads `history`. */
