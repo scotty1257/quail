@@ -5,9 +5,11 @@ import { runShell } from '../settings';
 import { planProgress } from '../tools/plan';
 import { runningJobs } from '../tools/shell';
 import { searchProvider } from '../tools/web';
-import { tildify } from '../util/format';
+import { duration, tildify } from '../util/format';
+import { compactTokens, fitGroups, GROUP_GAP } from './barlayout';
 import { meter } from './components';
 import { flow } from './gradient';
+import { displayWidth } from './graphemes';
 import { riskColor, SPINNER, theme } from './theme';
 
 /** Colour for the cache-reuse figure: green when most of the prompt was reused, red when little was. */
@@ -64,23 +66,219 @@ export function modeParts(s: Pick<Session, 'mode' | 'auto' | 'planMode'>): {
   return s.mode === 'code' ? { mode: s.mode, badge: 'ask first' } : { mode: s.mode };
 }
 
-/** The bar under the input: mode, branch, model, thinking, plan progress, jobs, speed, cache reuse and context. */
+/** A run of text in the status bar with one style. `text` may already carry colour escapes (the meter, a spinner). */
+export interface Seg {
+  text: string;
+  color?: string;
+  bg?: string;
+  bold?: boolean;
+}
+
+/** One group of the status bar: what it shows, and how long it stays when the terminal narrows (higher stays). */
+export interface BarGroup {
+  key: string;
+  priority: number;
+  segs: Seg[];
+}
+
+/** What the status bar shows, gathered from the session and the UI so the layout can be tested without either. */
+export interface BarState {
+  mode?: 'chat' | 'code';
+  badge?: 'plan' | 'auto' | 'ask first';
+  model: string;
+  /** The spinner frame while the model loads in the background. */
+  loading?: string;
+  think: boolean;
+  /** Web grounding in chat ("auto", "always"), when a search provider is set up. */
+  web?: string;
+  ctxPct: number;
+  tps?: number;
+  /** Cache reuse over the session (0–1), once there is more than one request to compare. */
+  reuse?: number;
+  /** Wall-clock seconds of the last finished turn. */
+  lastTurn?: number;
+  /** Prompt plus generated tokens over the session. */
+  tokens: number;
+  plan?: { done: number; total: number };
+  jobs: number;
+  untrusted: boolean;
+  /** The conversation read a secret, so network calls ask first (`[permissions] askNetworkAfterSecrets`). */
+  netAsks: boolean;
+  /** The branch, when no header shows it (inline mode, a short terminal). */
+  branch?: { name: string; worktree: boolean };
+}
+
+/** The status bar's state from the session (read at render: nothing here starts a timer or a process). */
+export function barState(
+  s: Session,
+  ui: { ctxPct: number; tps?: number; lastTurn?: number; modelReady: boolean; frame: number; header: boolean },
+): BarState {
+  const plan = s.plan.length ? planProgress(s.plan) : undefined;
+  const branch = s.worktree?.branch ?? s.gitBranch;
+  return {
+    ...modeParts(s),
+    model: s.model,
+    loading: ui.modelReady ? undefined : flow(SPINNER[ui.frame % SPINNER.length], ui.frame),
+    think: s.think,
+    web: s.mode !== 'code' && s.grounding !== 'off' && searchProvider(s.config) ? s.grounding : undefined,
+    ctxPct: ui.ctxPct,
+    tps: ui.tps,
+    reuse: s.perf.requests > 1 ? s.perf.reuse : undefined,
+    lastTurn: ui.lastTurn,
+    tokens: s.perf.promptTokens + s.perf.decodeTokens,
+    plan: plan && plan.done < plan.total ? plan : undefined,
+    jobs: runningJobs().length,
+    untrusted: !!s.settings.untrusted,
+    netAsks: s.config.permissions.askNetworkAfterSecrets !== false && !!s.egress.taint,
+    branch: !ui.header && branch ? { name: branch, worktree: !!s.worktree } : undefined,
+  };
+}
+
+/** The badge for how actions are approved, as a filled pill. */
+function badgeSeg(badge: BarState['badge']): Seg | undefined {
+  if (badge === 'plan') return { text: ' ⏸ plan ', bg: theme.think, color: theme.onAccent, bold: true };
+  if (badge === 'auto') return { text: ' ⏵⏵ auto ', bg: theme.accent2, color: theme.onAccent, bold: true };
+  if (badge === 'ask first') return { text: ' ⏸ ask first ', bg: theme.panel, color: theme.muted };
+  return undefined;
+}
+
+/** A group from its segments, or none when every segment is absent. */
+function group(key: string, priority: number, ...segs: (Seg | undefined | false)[]): BarGroup[] {
+  const shown = segs.filter((x): x is Seg => !!x);
+  return shown.length ? [{ key, priority, segs: shown }] : [];
+}
+
+/**
+ * The status bar's two rows of groups, empty ones left out. Row one is about the model: mode and approval, model,
+ * thinking, web grounding, context and speed. Row two is about the session: cache reuse, the last turn's time,
+ * tokens, plan progress, jobs and warnings. Priorities say what stays when the terminal narrows: warnings and the
+ * mode stay longest, speed and token totals go first.
+ */
+export function statusGroups(b: BarState): [BarGroup[], BarGroup[]] {
+  const badge = badgeSeg(b.badge);
+  const ctx = b.ctxPct > 0;
+  const first = [
+    ...group(
+      'mode',
+      10,
+      b.mode && { text: b.mode, color: theme.muted, bold: true },
+      !!b.mode && !!badge && { text: '  ' },
+      badge,
+    ),
+    ...group(
+      'model',
+      9,
+      { text: b.model, color: theme.sky },
+      !!b.loading && { text: ` ${b.loading} loading`, color: theme.faint },
+    ),
+    ...group('think', 5, { text: b.think ? '✻ think' : 'no think', color: b.think ? theme.think : theme.faint }),
+    ...group('web', 4, !!b.web && { text: `⌕ web ${b.web}`, color: theme.link }),
+    ...group(
+      'ctx',
+      7,
+      ctx && { text: 'ctx ', color: theme.faint },
+      ctx && { text: meter(b.ctxPct) },
+      ctx && { text: ` ${b.ctxPct}%`, color: contextColor(b.ctxPct) },
+    ),
+    ...group('tps', 3, !!b.tps && { text: `${(b.tps ?? 0).toFixed(0)} tok/s`, color: theme.faint }),
+  ];
+  const second = [
+    ...group(
+      'branch',
+      6,
+      !!b.branch && { text: `⎇ ${b.branch.name}`, color: b.branch.worktree ? theme.accent : theme.peach },
+    ),
+    ...group(
+      'cache',
+      4,
+      b.reuse !== undefined && { text: `↻ ${Math.round(b.reuse * 100)}% cached`, color: reuseColor(b.reuse) },
+    ),
+    ...group('turn', 2, b.lastTurn !== undefined && { text: `last turn ${duration(b.lastTurn)}`, color: theme.faint }),
+    ...group('tokens', 1, b.tokens > 0 && { text: `${compactTokens(b.tokens)} tokens`, color: theme.faint }),
+    ...group('plan', 7, !!b.plan && { text: `▤ ${b.plan.done}/${b.plan.total}`, color: theme.accent }),
+    ...group('jobs', 8, b.jobs > 0 && { text: `⚙ ${b.jobs} job${b.jobs === 1 ? '' : 's'}`, color: riskColor.exec }),
+    ...group('trust', 9, b.untrusted && { text: '▲ /trust', color: theme.warn }),
+    ...group('egress', 10, b.netAsks && { text: '⚿ net asks', color: theme.warn }),
+  ];
+  return [first, second];
+}
+
+/** Columns a group takes. */
+export const groupWidth = (grp: BarGroup) => grp.segs.reduce((a, s) => a + displayWidth(s.text), 0);
+
+/** The groups of one row that fit in `width` columns, in their order. */
+export function fitRow(groups: BarGroup[], width: number): BarGroup[] {
+  const keep = fitGroups(
+    groups.map(groupWidth),
+    groups.map((grp) => grp.priority),
+    width,
+  );
+  return groups.filter((_, i) => keep[i]);
+}
+
+/** The narrowest the right-hand text (custom status line, folder) is squeezed to before groups make way for it. */
+const RIGHT_MIN = 16;
+
+/** One row of the bar: its groups spaced evenly from the left, and optional text right-aligned and cut from the start. */
+function BarRow({ groups, width, right }: { groups: BarGroup[]; width: number; right?: string }) {
+  const rightRoom = right ? Math.min(displayWidth(right), RIGHT_MIN) + GROUP_GAP : 0;
+  const shown = fitRow(groups, width - rightRoom);
+  return (
+    <Box justifyContent="space-between" gap={GROUP_GAP}>
+      <Box flexShrink={0} gap={GROUP_GAP}>
+        {shown.map((grp) => (
+          <Text key={grp.key}>
+            {grp.segs.map((s, i) => (
+              <Text key={i} color={s.color} backgroundColor={s.bg} bold={s.bold}>
+                {s.text}
+              </Text>
+            ))}
+          </Text>
+        ))}
+      </Box>
+      {right ? (
+        <Box flexShrink={1}>
+          <Text color={theme.faint} wrap="truncate-start">
+            {right}
+          </Text>
+        </Box>
+      ) : null}
+    </Box>
+  );
+}
+
+/**
+ * The bar under the input: two rows on a filled background, wide gaps between groups (see `statusGroups`). On a
+ * narrow or short terminal it keeps only the first row, and groups that don't fit drop by priority. The custom status
+ * line (or, with no header to show it, the folder) sits at the right of the last row.
+ */
 export function StatusBar({
   session,
   ctxPct,
   tps,
+  lastTurn,
   exitArmed,
   modelReady,
   frame,
   custom,
+  columns,
+  rows = 2,
+  header = false,
 }: {
   session: Session;
   ctxPct: number;
   tps?: number;
+  lastTurn?: number;
   exitArmed: boolean;
   modelReady: boolean;
   frame: number;
   custom?: string;
+  /** The terminal's width. */
+  columns: number;
+  /** How many rows the bar may use (see chromeLayout). */
+  rows?: 1 | 2;
+  /** A header shows the folder and branch, so the bar leaves them out. */
+  header?: boolean;
 }) {
   // A blank line between the input and the bar keeps the two filled backgrounds apart.
   if (exitArmed)
@@ -89,90 +287,17 @@ export function StatusBar({
         <Text color={theme.warn}>Press ctrl+c again to quit</Text>
       </Box>
     );
-  const sep = <Text color={theme.faint}> · </Text>;
-  const jobs = runningJobs().length;
-  const plan = session.plan.length ? planProgress(session.plan) : undefined;
-  const parts = modeParts(session);
-  const badge =
-    parts.badge === 'plan' ? (
-      <Text backgroundColor={theme.think} color={theme.onAccent} bold>
-        {' ⏸ plan '}
-      </Text>
-    ) : parts.badge === 'auto' ? (
-      <Text backgroundColor={theme.accent2} color={theme.onAccent} bold>
-        {' ⏵⏵ auto '}
-      </Text>
-    ) : parts.badge === 'ask first' ? (
-      <Text backgroundColor={theme.panel} color={theme.muted}>
-        {' ⏸ ask first '}
-      </Text>
-    ) : null;
+  const [first, second] = statusGroups(barState(session, { ctxPct, tps, lastTurn, modelReady, frame, header }));
+  const width = Math.max(10, columns - 4);
+  const right = custom || (header ? '' : tildify(session.cwd));
   return (
-    <Box paddingX={2} justifyContent="space-between" gap={2} backgroundColor={theme.bar} marginTop={1}>
-      <Box flexShrink={0}>
-        <Text>
-          {parts.mode ? (
-            <>
-              <Text color={theme.muted} bold>
-                {parts.mode}
-              </Text>
-              {sep}
-            </>
-          ) : null}
-          {badge}
-          {badge ? sep : null}
-          {session.gitBranch || session.worktree ? (
-            <>
-              <Text color={session.worktree ? theme.accent : theme.peach}>
-                ⎇ {session.worktree?.branch ?? session.gitBranch}
-              </Text>
-              {sep}
-            </>
-          ) : null}
-          <Text color={theme.sky}>{session.model}</Text>
-          {!modelReady ? (
-            <Text color={theme.faint}> {flow(SPINNER[frame % SPINNER.length], frame)} loading</Text>
-          ) : null}
-          {sep}
-          <Text color={session.think ? theme.think : theme.faint}>{session.think ? '✻ think' : 'no think'}</Text>
-          {session.mode !== 'code' && session.grounding !== 'off' && searchProvider(session.config) ? (
-            <>
-              {sep}
-              <Text color={theme.link}>⌕ web {session.grounding}</Text>
-            </>
-          ) : null}
-          {plan && plan.done < plan.total ? (
-            <Text color={theme.accent}>
-              {' '}
-              · ▤ {plan.done}/{plan.total}
-            </Text>
-          ) : null}
-          {jobs ? (
-            <Text color={riskColor.exec}>
-              {' '}
-              · ⚙ {jobs} job{jobs === 1 ? '' : 's'}
-            </Text>
-          ) : null}
-          {session.settings.untrusted ? <Text color={theme.warn}> · ▲ /trust</Text> : null}
-          {tps ? <Text color={theme.faint}> · {tps.toFixed(0)} tok/s</Text> : null}
-          {session.perf.requests > 1 ? (
-            <Text color={reuseColor(session.perf.reuse)}> · ⚡{Math.round(session.perf.reuse * 100)}%</Text>
-          ) : null}
-          {ctxPct > 0 ? (
-            <>
-              {sep}
-              <Text color={theme.faint}>ctx </Text>
-              <Text>{meter(ctxPct)}</Text>
-              <Text color={contextColor(ctxPct)}> {ctxPct}%</Text>
-            </>
-          ) : null}
-        </Text>
-      </Box>
-      <Box flexShrink={1}>
-        <Text color={theme.faint} wrap="truncate-start">
-          {custom || tildify(session.cwd)}
-        </Text>
-      </Box>
+    <Box flexDirection="column" paddingX={2} backgroundColor={theme.bar} marginTop={1}>
+      <BarRow
+        groups={rows === 1 ? [...first, ...second.filter((g) => g.priority >= 9)] : first}
+        width={width}
+        right={rows === 1 ? right : undefined}
+      />
+      {rows === 2 ? <BarRow groups={second} width={width} right={right} /> : null}
     </Box>
   );
 }

@@ -1,6 +1,15 @@
 import { useRef } from 'react';
 import type { Session } from '../agent/session';
-import { AssistantBlock, Banner, Notice, StatsLine, ThoughtLine, ToolLine, UserMessage } from './components';
+import {
+  AssistantBlock,
+  Banner,
+  BannerLine,
+  Notice,
+  StatsLine,
+  ThoughtLine,
+  ToolLine,
+  UserMessage,
+} from './components';
 import { renderMarkdown } from './markdown';
 import type { Item } from './transcript';
 
@@ -19,12 +28,15 @@ export function useItemRenderer({
   columns,
   width,
   expanded,
+  fullscreen = false,
 }: {
   session: Session;
   version: string;
   columns: number;
   width: number;
   expanded: boolean;
+  /** The header shows the wordmark, folder and branch, so the banner shrinks to the line the header leaves out. */
+  fullscreen?: boolean;
 }) {
   const wraps = useRef(new Map<string, string>());
   const rewrapped = (it: Extract<Item, { kind: 'md' }>) => {
@@ -40,6 +52,8 @@ export function useItemRenderer({
   return (it: Item) => {
     switch (it.kind) {
       case 'banner':
+        if (fullscreen)
+          return <BannerLine key={it.id} mode={session.mode} version={version} tip={bannerTip(session.mode)} />;
         return (
           <Banner
             key={it.id}

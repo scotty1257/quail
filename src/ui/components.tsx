@@ -40,7 +40,7 @@ export function Banner({
   tip?: string;
   width: number;
 }) {
-  const modeLabel = { ask: 'ask', chat: 'assistant', code: 'code' }[mode] ?? mode;
+  const modeLabel = bannerMode(mode);
   // Two columns of margin each side so the card floats clear of the edges.
   const rows = useMemo(
     () => bannerRows({ mode: modeLabel, model, cwd: tildify(cwd), version, tip, width: Math.min(width - 4, 72) }),
@@ -53,6 +53,27 @@ export function Banner({
           {row}
         </Text>
       ))}
+    </Box>
+  );
+}
+
+/** The mode as the banner names it. */
+const bannerMode = (mode: string) => ({ ask: 'ask', chat: 'assistant', code: 'code' })[mode] ?? mode;
+
+/**
+ * The banner in fullscreen, where the header above already shows the wordmark, folder and branch and the status bar
+ * the model: what is left (the mode, the version and the keys to know) on one line at the top of the transcript.
+ */
+export function BannerLine({ mode, version, tip }: { mode: string; version: string; tip?: string }) {
+  return (
+    <Box marginLeft={2} marginTop={1} marginBottom={1}>
+      <Text wrap="truncate-end">
+        <Text color={theme.accent2} bold>
+          {bannerMode(mode)}
+        </Text>
+        <Text color={theme.faint}> · v{version}</Text>
+        {tip ? <Text color={theme.faint}>{`   ${tip}`}</Text> : null}
+      </Text>
     </Box>
   );
 }

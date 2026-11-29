@@ -164,7 +164,7 @@ function chatContext(s: Session): string {
 }
 
 /** Branch and short status, sent with a turn whenever it changed (the system prompt stays cacheable). */
-function gitSnapshot(cwd: string): { branch: string; text: string } | undefined {
+function gitSnapshot(cwd: string): { branch: string; text: string; changes: number } | undefined {
   const inside = sh(cwd, 'git', ['rev-parse', '--is-inside-work-tree']);
   if (inside !== 'true') return;
   const branch =
@@ -173,6 +173,7 @@ function gitSnapshot(cwd: string): { branch: string; text: string } | undefined 
   const shown = lines.slice(0, 20).join('\n') + (lines.length > 20 ? `\n… ${lines.length - 20} more` : '');
   return {
     branch,
+    changes: lines.length,
     text: `branch: ${branch}\n${lines.length ? `uncommitted changes:\n${shown}` : 'working tree clean'}`,
   };
 }
@@ -315,6 +316,7 @@ export function createSession(o: {
       const git = gitSnapshot(s.cwd);
       if (git) {
         s.gitBranch = git.branch;
+        s.gitChanges = git.changes;
         if (git.text !== s.lastGitStatus) {
           s.lastGitStatus = git.text;
           blocks.push(`<git_status>\n${git.text}\n</git_status>`);
@@ -371,7 +373,11 @@ export function createSession(o: {
     },
   });
   session.checkpoints = checkpoints;
-  if (o.mode === 'code') session.gitBranch = gitSnapshot(o.cwd)?.branch ?? '';
+  if (o.mode === 'code') {
+    const git = gitSnapshot(o.cwd);
+    session.gitBranch = git?.branch ?? '';
+    session.gitChanges = git?.changes ?? 0;
+  }
   return session;
 }
 

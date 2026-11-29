@@ -116,3 +116,32 @@ export function listWindow(first: number, selected: number, count: number, rows:
   const shown = selected < first ? selected : selected >= first + rows ? selected - rows + 1 : first;
   return Math.max(0, Math.min(shown, last));
 }
+
+/** Below this many rows the fullscreen header is left out: the transcript needs the room more. */
+export const HEADER_MIN_ROWS = 12;
+/** Below this many columns, or rows, the status bar keeps only its first row. */
+export const STATUS_TWO_ROW_MIN_COLUMNS = 60;
+export const STATUS_TWO_ROW_MIN_ROWS = 10;
+
+/** How the fullscreen frame is split: whether the header shows, how many rows the status bar has, and what is left. */
+export interface ChromeLayout {
+  header: boolean;
+  statusRows: 1 | 2;
+  transcript: number;
+}
+
+/**
+ * The rows of a `rows`×`columns` terminal left for the transcript once the fixed parts are placed: the header (one
+ * row, fullscreen only, dropped on a short terminal), the input (`inputRows`, its box included), and the status bar
+ * (a blank row above it, then one or two rows; the second is dropped when narrow or short).
+ */
+export function chromeLayout(
+  rows: number,
+  columns: number,
+  o: { inputRows: number; fullscreen?: boolean },
+): ChromeLayout {
+  const header = o.fullscreen !== false && rows >= HEADER_MIN_ROWS;
+  const statusRows = columns >= STATUS_TWO_ROW_MIN_COLUMNS && rows >= STATUS_TWO_ROW_MIN_ROWS ? 2 : 1;
+  const transcript = Math.max(0, rows - (header ? 1 : 0) - o.inputRows - 1 - statusRows);
+  return { header, statusRows, transcript };
+}

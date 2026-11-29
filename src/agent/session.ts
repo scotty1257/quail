@@ -145,6 +145,8 @@ export class Session {
   ephemeral: boolean;
   /** Git branch and the last status the model was shown (code mode sends it again when it changes). */
   gitBranch = '';
+  /** Files with uncommitted changes at the last snapshot (the fullscreen header shows it). */
+  gitChanges = 0;
   lastGitStatus?: string;
   /** Set when running in a quail worktree. */
   worktree?: { path: string; branch: string };

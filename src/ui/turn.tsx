@@ -136,7 +136,7 @@ export function useTurn({
   // Tokens the server must read before it can answer (set when a request starts, cleared by the first output).
   const [reading, setReading] = useState(0);
   const [approval, setApproval] = useState<PendingApproval | null>(null);
-  const [lastStats, setLastStats] = useState<{ tps: number } | null>(null);
+  const [lastStats, setLastStats] = useState<{ tps: number; wall?: number } | null>(null);
   const [verb, setVerb] = useState(VERBS[0]);
   const [turnStart, setTurnStart] = useState(0);
   const abortRef = useRef<AbortController | null>(null);
@@ -239,7 +239,7 @@ export function useTurn({
             prefillMs += ev.stats.metrics.prefillMs;
             tps = ev.stats.tokensPerSec;
             model = s.model;
-            setLastStats({ tps });
+            setLastStats((p) => ({ ...p, tps }));
             thinking$ = '';
             thoughtCommitted = false;
             firstBlock = true;
@@ -306,6 +306,7 @@ export function useTurn({
       if (s.config.voice.speak && spoken)
         speak(speakable(spoken), { voice: s.config.voice.name, rate: s.config.voice.rate });
       const wall = (Date.now() - turnStarted) / 1000;
+      setLastStats((p) => ({ tps: p?.tps ?? 0, wall }));
       if (tokens)
         push({
           kind: 'stats',

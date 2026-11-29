@@ -17,6 +17,7 @@ import { ConnectBox } from './connect';
 import { drainNext, type Followup, FollowupQueue } from './followups';
 import { pulse } from './gradient';
 import { truncateEnd } from './graphemes';
+import { Header } from './header';
 import { loadHistory } from './history';
 import { TextInput } from './input';
 import { useItemRenderer } from './items';
@@ -30,7 +31,7 @@ import { StatusBar, useStatusLine } from './statusbar';
 import { theme } from './theme';
 import { lastToolOutput, startupNotices, useTranscript } from './transcript';
 import { TurnStatus, TurnView, useTurn } from './turn';
-import { transcriptKey } from './viewport';
+import { chromeLayout, transcriptKey } from './viewport';
 
 export interface AppProps {
   session: Session;
@@ -298,12 +299,14 @@ export function App({
     [commands, mentionPaths, session.cwd],
   );
   const ctxPct = Math.round(session.contextUsage * 100);
+  // The input box is three rows when it holds one line; the viewport measures the real height after each frame.
+  const layout = chromeLayout(rows || 24, columns || 80, { inputRows: 3, fullscreen });
 
-  const renderItem = useItemRenderer({ session, version, columns, width, expanded });
+  const renderItem = useItemRenderer({ session, version, columns, width, expanded, fullscreen });
   const { scroll, setScroll, move, page, viewportRef, contentRef, transcript } = useViewport({
     enabled: fullscreen,
     items,
-    rows,
+    rows: layout.transcript,
     columns,
     keyOf: (it) => `${it.id}:${columns}:${expanded ? 1 : 0}:${it.kind === 'banner' ? session.model : ''}`,
     render: renderItem,
@@ -450,6 +453,10 @@ export function App({
               session={session}
               ctxPct={ctxPct}
               tps={lastStats?.tps}
+              lastTurn={lastStats?.wall}
+              columns={columns || 80}
+              rows={layout.statusRows}
+              header={layout.header}
               exitArmed={exitArmed}
               modelReady={modelReady}
               frame={frame}
@@ -464,6 +471,7 @@ export function App({
   if (fullscreen) {
     return (
       <Box flexDirection="column" height={rows} width={columns}>
+        {layout.header ? <Header session={session} columns={columns || 80} /> : null}
         <Box
           ref={viewportRef}
           flexDirection="column"
