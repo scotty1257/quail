@@ -325,8 +325,6 @@ export function prepareRepoIndex(cwd: string, files: () => string[]): Promise<Re
   return p;
 }
 
-/** The index if it has finished building (undefined while building or when tree-sitter is unavailable). */
-export const repoIndex = (cwd: string) => ready.get(cwd);
 export const repoIndexSettled = (cwd: string) => ready.has(cwd);
 
 /**
@@ -345,10 +343,4 @@ export function repoMapText(cwd: string, files: string[], hidden?: (file: string
     idx.ranked.filter((r) => !hidden(r.file)),
     idx.budget,
   );
-}
-
-/** Drop the cached index (e.g. after /clear in a changed project). */
-export function invalidateRepoIndex(cwd: string) {
-  indexes.delete(cwd);
-  ready.delete(cwd);
 }

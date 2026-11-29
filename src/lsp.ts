@@ -69,24 +69,3 @@ export function lspFor(cwd: string, file: string, overrides: Record<string, stri
     return c;
   });
 }
-
-/** A started client if one is already up (never starts a server). */
-export async function runningLsp(
-  cwd: string,
-  file: string,
-  overrides: Record<string, string> = {},
-): Promise<LspClient | undefined> {
-  const server = serverFor(file, cwd, overrides);
-  const p = server && clients.get(`${cwd}\0${server.id}`);
-  return p ? p.catch(() => undefined) : undefined;
-}
-
-export function shutdownAll() {
-  /** Ask every running server to shut down politely. */
-  for (const c of clients.values())
-    void c.then(
-      (x) => x.shutdown(),
-      () => {},
-    );
-  clients.clear();
-}

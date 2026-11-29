@@ -215,12 +215,6 @@ export class LspClient {
     });
   }
 
-  /** Diagnostics already published for files other than `path` (servers analyze dependents too). */
-  otherDiagnostics(path: string): [string, Diagnostic[]][] {
-    const self = normUri(pathToFileURL(path).href);
-    return [...this.diags].filter(([u, d]) => u !== self && d.items.length).map(([u, d]) => [u, d.items]);
-  }
-
   /** Ask the server to exit politely, killing it half a second after. */
   shutdown() {
     if (this.dead) return;
