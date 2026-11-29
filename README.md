@@ -104,7 +104,7 @@ Code mode can read, search, edit and write files and run commands. Reading is al
 
 In auto mode, commands quail approves on its own run in a **macOS sandbox** (`sandbox-exec`). They can write only inside the project, temp folders and package caches. Network access stays on so installs work.
 
-**Checkpoints.** quail snapshots the project before every code turn into a private git repo. Your own `.git` is never touched. `/rewind` restores the files *and* the conversation to before any turn, and deletes files created since then. `/undo` reverts just the last edit, `/retry` rewinds the last turn and runs it again, and `/diff` shows what changed.
+**Checkpoints.** quail snapshots the project before every code turn into a private git repo. Your own `.git` is never touched. `/rewind` restores the files *and* the conversation to before any turn, and deletes files created since then. `/undo` reverts just the last edit, `/retry` rewinds the last turn and runs it again, and `/diff` shows what changed. If a file changed outside quail since (in your editor, by a formatter or git), `/undo` and `/rewind` show a diff of what would be lost and ask: Cancel (the default), Overwrite, or for `/rewind`, rewind but keep those files. `/retry` won't overwrite such changes and points you to `/rewind`.
 
 **The heavy model takes over.** If the small model keeps failing within one turn (tool errors, failing commands, repeated calls, empty replies), quail unloads it, hands the turn to `models.heavy`, then switches back for the next turn. Set how many failures it takes with `escalateAfter`. Use `/heavy` to switch manually.
 

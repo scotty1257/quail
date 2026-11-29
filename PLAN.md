@@ -226,7 +226,7 @@ config and the remaining modules), and the architecture report's steps (A, S, C)
 *Phase 4 — features (proposed; the order is the owner's call):*
 - [x] Voice input with whisper.cpp (push-to-talk in the input box; `[voice]` config).
 - [ ] Network egress after secrets: once a turn has read a secret or an outside-the-project file, network tools ask (closes the read-then-exfiltrate path that SEC-5 leaves open by default).
-- [ ] `/undo` and `/rewind` conflicts show a diff of what would be lost, with an explicit "overwrite" choice.
+- [x] `/undo` and `/rewind` conflicts show a diff of what would be lost, with an explicit "overwrite" choice.
 - [x] `quail` with a mistyped subcommand says "unknown command" and suggests the nearest one, instead of starting a chat.
 - [x] A fail-closed option for PreToolUse hooks (`failClosed = true`): a hook that crashes or times out blocks the call.
 
