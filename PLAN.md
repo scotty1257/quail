@@ -213,7 +213,7 @@ config and the remaining modules), and the architecture report's steps (A, S, C)
   - `normalizeText` moves out of src/agent/request.ts (into src/util/), so tools/output.ts stops importing the agent layer.
   - `risk` on `tool_call`/`tool_result` events, so `toolRisk` in ui/turn.tsx and the `'exec'` fallback in ui/transcript.ts stop guessing.
   - Accepted exceptions to "nothing outside src/ui imports it": interactive.tsx, cli/setup.ts and cli/memory.ts (Markdown printing), pinned in test/layering.test.ts.
-- [ ] The rest: location, lsp, mcp, apidocs, bench and doctor split by responsibility (done); no fallbacks that copy `DEFAULTS` and a shared `test/helpers.ts` (done outside src/agent); code-mode prompt as arrays of lines (done). Left: dead exports (`shutdownAll`, `runningLsp`, `LspClient.otherDiagnostics` and a repo-wide sweep), and the re-exports of `formatDiagnostics` (lsp.ts) and `missingMemberHints` (apidocs.ts) once session.ts imports the submodules.
+- [ ] The rest: location, lsp, mcp, apidocs, bench and doctor split by responsibility (done); no fallbacks that copy `DEFAULTS` and a shared `test/helpers.ts` (done outside src/agent); code-mode prompt as arrays of lines (done). Dead exports done (the three named, `repoIndex`/`invalidateRepoIndex`, and 58 file-local helpers un-exported; src/agent left for the owner). Left: the re-exports of `formatDiagnostics` (lsp.ts) and `missingMemberHints` (apidocs.ts) once session.ts imports the submodules.
 
 *From real use (2026-11-28), done:*
 - [x] Plain `quail` in a git repo starts code mode; `/code` and `/chat` carry the conversation across; the status bar names the mode; `-c` continues the newest session in any mode. (Users ran chat mode in project folders and got "I can't build that".)
