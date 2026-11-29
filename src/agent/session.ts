@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import type { Message, Tool, ToolCall } from 'ollama';
-import { shortModel } from '../agents';
 import { isHarnessMessage, stripContext } from '../attachments';
 import type { Checkpoints } from '../checkpoints';
 import { autoVerify, condenseOutput } from '../checks';
@@ -45,7 +44,6 @@ import {
   type ToolDef,
   type ToolResult,
   toOllamaTool,
-  truncate,
 } from '../tools/registry';
 import { runCommandTool, takeJobNotices } from '../tools/shell';
 import { type Approval, approvalFor } from './approval';
@@ -69,7 +67,7 @@ import { continuation } from './continuation';
 import type { AgentEvent, ApprovalAnswer, ApprovalRequest } from './events';
 import { apiHints, editFeedback } from './feedback';
 import { RequestRecorder } from './recorder';
-import { type AgentReport, parseReport, REPORT_SCHEMA, renderReport } from './report';
+import { type AgentReport, parseReport, REPORT_SCHEMA } from './report';
 import {
   type BuiltRequest,
   buildRequest,
@@ -79,6 +77,7 @@ import {
   normalizeText,
   type ReasoningReplay,
 } from './request';
+import { runSubagent } from './subagent';
 import { observeThinkToggle, routeThinking, storedToggleUnsafe } from './think';
 import { admitCall, approvedPathFor, CallAnswer, runWithProgress, WRITE_TOOLS } from './toolcall';
 import { TurnState } from './turnstate';
@@ -475,7 +474,7 @@ export class Session {
     return parts.length ? `<reminder>\n${parts.join('\n\n')}\n</reminder>` : '';
   }
 
-  /** Run a subagent to completion and return its report. */
+  /** Run a subagent (the task tool) to completion and return its report. */
   private async runAgent(
     name: string,
     task: string,
@@ -485,35 +484,7 @@ export class Session {
   ): Promise<ToolResult> {
     const child = this.makeAgent?.(this, name);
     if (!child) return { output: `Could not start the ${name} agent.`, isError: true };
-    const started = Date.now();
-    let calls = 0;
-    let errors = 0;
-    const who = child.model !== this.model ? `${name} (${shortModel(child.model)})` : name;
-    progress(`${who} agent starting…`);
-    const input = child.brief ? `${child.brief}\n\nTask: ${task}` : task;
-    for await (const ev of child.run(input, { signal, approve: (r) => approve({ ...r, agent: name }) })) {
-      if (ev.type === 'tool_start') progress(`${who} · ${ev.name} ${ev.label}`.slice(0, 160));
-      if (ev.type === 'tool_end') {
-        calls++;
-        if (ev.result.isError) errors++;
-      }
-    }
-    const last = [...child.messages]
-      .reverse()
-      .find((m) => m.role === 'assistant' && m.content.trim() && !m.content.includes('[Interrupted'))
-      ?.content.trim();
-    // Ask for the result in a fixed shape (a continuation of the child's conversation: its prefix is cached).
-    const structured = last && !signal.aborted ? await child.report(signal).catch(() => undefined) : undefined;
-    const report = structured ? renderReport(structured) : last;
-    const secs = Math.round((Date.now() - started) / 1000);
-    return {
-      output: report
-        ? `[${name} agent report]\n${truncate(report, 6000)}`
-        : `The ${name} agent finished without a report (${calls} tool calls). Try a more specific task, or do it yourself.`,
-      isError: !report,
-      summary: `${child.model !== this.model ? `${shortModel(child.model)} · ` : ''}${calls} tool call${calls === 1 ? '' : 's'}${errors ? ` (${errors} failed)` : ''} · ${secs}s`,
-      display: report ? report.split('\n').slice(0, 6).join('\n') : undefined,
-    };
+    return runSubagent(child, { name, task, parentModel: this.model, signal, progress, approve });
   }
 
   /** A subagent's result as {conclusion, evidence, files}, requested as one more (cached) turn of its conversation. */

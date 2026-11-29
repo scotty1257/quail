@@ -1,0 +1,53 @@
+import { shortModel } from '../agents';
+import { type ToolResult, truncate } from '../tools/registry';
+import type { ApprovalAnswer, ApprovalRequest } from './events';
+import { renderReport } from './report';
+import type { Session } from './session';
+
+/**
+ * Run a subagent to completion and turn what it found into the task tool's result. The child's progress is shown as
+ * one line per tool it starts; its answer is asked for as a structured report (one more, cached, turn of its own
+ * conversation), falling back to its last reply.
+ */
+export async function runSubagent(
+  child: Session,
+  o: {
+    name: string;
+    task: string;
+    /** The parent's model: the child's is named only when it differs. */
+    parentModel: string;
+    signal: AbortSignal;
+    progress: (t: string) => void;
+    approve: (r: ApprovalRequest) => Promise<ApprovalAnswer>;
+  },
+): Promise<ToolResult> {
+  const { name, signal } = o;
+  const started = Date.now();
+  let calls = 0;
+  let errors = 0;
+  const who = child.model !== o.parentModel ? `${name} (${shortModel(child.model)})` : name;
+  o.progress(`${who} agent starting…`);
+  const input = child.brief ? `${child.brief}\n\nTask: ${o.task}` : o.task;
+  for await (const ev of child.run(input, { signal, approve: (r) => o.approve({ ...r, agent: name }) })) {
+    if (ev.type === 'tool_start') o.progress(`${who} · ${ev.name} ${ev.label}`.slice(0, 160));
+    if (ev.type === 'tool_end') {
+      calls++;
+      if (ev.result.isError) errors++;
+    }
+  }
+  const last = [...child.messages]
+    .reverse()
+    .find((m) => m.role === 'assistant' && m.content.trim() && !m.content.includes('[Interrupted'))
+    ?.content.trim();
+  const structured = last && !signal.aborted ? await child.report(signal).catch(() => undefined) : undefined;
+  const report = structured ? renderReport(structured) : last;
+  const secs = Math.round((Date.now() - started) / 1000);
+  return {
+    output: report
+      ? `[${name} agent report]\n${truncate(report, 6000)}`
+      : `The ${name} agent finished without a report (${calls} tool calls). Try a more specific task, or do it yourself.`,
+    isError: !report,
+    summary: `${child.model !== o.parentModel ? `${shortModel(child.model)} · ` : ''}${calls} tool call${calls === 1 ? '' : 's'}${errors ? ` (${errors} failed)` : ''} · ${secs}s`,
+    display: report ? report.split('\n').slice(0, 6).join('\n') : undefined,
+  };
+}
