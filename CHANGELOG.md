@@ -5,6 +5,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 ## [Unreleased]
 
 ### Added
+- Typing `/` lists every command, not just the first 10. The list shows eight at a time and scrolls with ↑/↓, and it also matches text inside a command's name or help (`/key` finds `/connect`).
 - A warning when auto mode is on in your home folder (or a folder above your projects), where it can't run commands without asking.
 - NVIDIA NIM as a hosted provider: `quail setup nvidia` or `/connect nvidia` (the key is checked without using quota), its chat models in `/model` and `quail models nvidia`, and a key check in `quail doctor`. Use models as `nvidia/<org>/<model>`.
 - Mouse-wheel scrolling in fullscreen (`ui.mouse`; hold Option/Shift to select text). Ink drops mouse reports, so they are taken out of stdin first.
