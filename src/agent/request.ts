@@ -1,4 +1,5 @@
 import type { Message, Tool, ToolCall } from 'ollama';
+import { CALL_TOOL } from '../tools/meta';
 
 /**
  * The only code that turns session state into a request body.
@@ -52,6 +53,16 @@ export function canonicalArguments(args: unknown): Record<string, unknown> {
     }
   }
   return args && typeof args === 'object' && !Array.isArray(args) ? (args as Record<string, unknown>) : {};
+}
+
+/**
+ * Unwrap call_tool(name, arguments) into the call it stands for. A call_tool without a usable name unwraps to '',
+ * which no tool has, so it takes the unknown-tool path.
+ */
+export function unwrapCall(name: string, args: unknown): { name: string; args: unknown } {
+  if (name !== CALL_TOOL) return { name, args };
+  const a = canonicalArguments(args);
+  return { name: String(a.name ?? ''), args: a.arguments ?? {} };
 }
 
 export function canonicalToolCall(tc: ToolCall): ToolCall {

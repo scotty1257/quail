@@ -34,14 +34,8 @@ export class TurnState {
   /** The think flag of this turn's previous request; undefined once a subagent has displaced its cache. */
   lastThink?: Think;
 
-  /**
-   * @param startModel the model the turn started on; an escalated turn gives it back at the end.
-   * @param byName every tool callable by name this turn.
-   */
-  constructor(
-    readonly startModel: string,
-    readonly byName: Map<string, ToolDef>,
-  ) {}
+  /** @param byName every tool callable by name this turn. */
+  constructor(readonly byName: Map<string, ToolDef>) {}
 
   /** Count a failure in this step. True when it is the strike that should escalate (`escalateAfter` 0 = never). */
   strike(escalateAfter: number): boolean {

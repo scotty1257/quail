@@ -1,6 +1,7 @@
 import type { Message } from 'ollama';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { type RecorderContext, RequestRecorder, unwrapCall } from '../src/agent/recorder';
+import { type RecorderContext, RequestRecorder } from '../src/agent/recorder';
+import { unwrapCall } from '../src/agent/request';
 import { backendFor, type Stats } from '../src/llm/client';
 import { onTelemetry, SessionPerf, setTelemetry, type TelemetryRecord } from '../src/telemetry';
 import { readFileTool } from '../src/tools/fs';

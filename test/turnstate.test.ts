@@ -3,7 +3,7 @@ import { TurnState } from '../src/agent/turnstate';
 
 describe('TurnState', () => {
   it('escalates on the strike that reaches escalateAfter, and only while not escalated', () => {
-    const t = new TurnState('small', new Map());
+    const t = new TurnState(new Map());
     expect(t.strike(2)).toBe(false);
     expect(t.strike(2)).toBe(true);
     t.escalated = true;
@@ -11,12 +11,12 @@ describe('TurnState', () => {
   });
 
   it('never escalates when escalateAfter is 0', () => {
-    const t = new TurnState('small', new Map());
+    const t = new TurnState(new Map());
     for (let i = 0; i < 5; i++) expect(t.strike(0)).toBe(false);
   });
 
   it('forgets strikes after a step with no failures, but not after a failing one', () => {
-    const t = new TurnState('small', new Map());
+    const t = new TurnState(new Map());
     t.strike(3);
     t.endStep();
     expect(t.strikes).toBe(1);

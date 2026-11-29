@@ -583,7 +583,7 @@ export class Session {
     this.messages.push(userMsg);
     // After beforeTurn: on the first turn this freezes the system prompt, which includes the tree-sitter repo map that
     // code mode's beforeTurn waits for.
-    const state = new TurnState(startModel, this.callable());
+    const state = new TurnState(this.callable());
 
     try {
       for (let step = 0; step < this.config.maxSteps; step++) {

@@ -4,8 +4,8 @@ import { CALL_TOOL } from '../tools/meta';
 import { parseArgs, type Risk, type ToolDef, type ToolResult } from '../tools/registry';
 import type { AgentEvent } from './events';
 import { classifyCall, type FinishedCall, type ToolOutcome } from './failures';
-import { unwrapCall } from './recorder';
 import type { RepeatedCalls } from './repeats';
+import { unwrapCall } from './request';
 
 /**
  * The parts of running one tool call that don't need the session: deciding whether a call may run at all, pumping a

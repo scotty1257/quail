@@ -6,7 +6,7 @@ import { calibrateTokens, estimateTokens, shortHash } from '../tokens';
 import { CALL_TOOL } from '../tools/meta';
 import { parseArgs, type ToolDef } from '../tools/registry';
 import type { ToolOutcome } from './failures';
-import { canonicalArguments } from './request';
+import { unwrapCall } from './request';
 
 /** A request as sent, to find where the next one stops extending it. */
 export interface SentRequest {
@@ -28,16 +28,6 @@ export interface RecorderContext {
   nextStep: StepType;
   think: Think | undefined;
   perf: SessionPerf;
-}
-
-/**
- * Unwrap call_tool(name, arguments) into the call it stands for. A call_tool without a usable name unwraps to '',
- * which no tool has, so it takes the unknown-tool path.
- */
-export function unwrapCall(name: string, args: unknown): { name: string; args: unknown } {
-  if (name !== CALL_TOOL) return { name, args };
-  const a = canonicalArguments(args);
-  return { name: String(a.name ?? ''), args: a.arguments ?? {} };
 }
 
 /** Where a request stopped extending the previous one: 'tools', 'system', or the index of the first changed message. */
