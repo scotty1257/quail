@@ -1,4 +1,4 @@
-import { chmodSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -34,9 +34,24 @@ function fakeBin(scripts: Record<string, string>) {
     chmodSync(join(dir, name), 0o755);
   }
   vi.stubEnv('PATH', `${dir}:/bin:/usr/bin`);
+  return { recReady: () => existsSync(join(dir, 'rec.ready')) };
 }
 
-const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/** The fake recorder's last line: it has set its traps and written the file, so a stop now finishes it. */
+const READY = 'touch "$(dirname "$0")/rec.ready"';
+
+/**
+ * Waits for a condition instead of a fixed delay: on a loaded machine the fake recorder can take longer than any
+ * fixed sleep to start, and a stop that arrives first kills it before its trap is set.
+ */
+async function until(check: () => boolean, ms = 10_000) {
+  const end = Date.now() + ms;
+  while (!check()) {
+    if (Date.now() > end) throw new Error('timed out waiting for the input box');
+    await new Promise((r) => setTimeout(r, 20));
+  }
+}
+
 const CTRL_T = '\x14';
 
 afterEach(() => {
@@ -55,22 +70,22 @@ function mount(voice: typeof DEFAULTS.voice, onSubmit = vi.fn()) {
   return { ...t, app, onSubmit };
 }
 
-describe('push-to-talk in the input box', () => {
+describe('push-to-talk in the input box', { timeout: 30_000 }, () => {
   it('says what to install when the tools are missing', async () => {
     fakeBin({});
     const { stdin, last, app } = mount({ ...DEFAULTS.voice });
     stdin.write(CTRL_T);
-    await wait(100);
-    expect(last()).toContain('brew install sox whisper-cpp');
+    await until(() => last().includes('brew install sox whisper-cpp'));
     app.unmount();
   });
 
   it('records, transcribes and types the text in at the cursor without sending it', async () => {
-    fakeBin({
+    const { recReady } = fakeBin({
       rec: [
+        "trap 'exit 0' INT TERM",
         'for a; do case "$a" in *.wav) out="$a";; esac; done',
         'head -c 2000 /dev/zero > "$out"',
-        "trap 'exit 0' INT TERM",
+        READY,
         'while :; do sleep 0.05; done',
       ].join('\n'),
       'whisper-cli': 'echo " [BLANK_AUDIO]"; echo " the failing test"',
@@ -79,32 +94,30 @@ describe('push-to-talk in the input box', () => {
     writeFileSync(model, 'x');
     const { stdin, last, app, onSubmit } = mount({ ...DEFAULTS.voice, model });
     stdin.write('fix');
-    await wait(50);
+    await until(() => last().includes('fix'));
     stdin.write(CTRL_T);
-    await wait(200);
-    expect(last()).toContain('● Recording');
+    await until(() => recReady() && last().includes('● Recording'));
     stdin.write('\r');
-    await wait(400);
-    expect(last()).toContain('fix the failing test');
+    await until(() => last().includes('fix the failing test'));
     expect(last()).not.toContain('Recording');
     expect(onSubmit).not.toHaveBeenCalled();
     app.unmount();
   });
 
   it('esc cancels a recording and leaves the text alone', async () => {
-    fakeBin({
-      rec: "trap 'exit 0' INT TERM\nwhile :; do sleep 0.05; done",
+    const { recReady } = fakeBin({
+      rec: `trap 'exit 0' INT TERM\n${READY}\nwhile :; do sleep 0.05; done`,
       'whisper-cli': 'echo "should not run"',
     });
     const model = join(mkdtempSync(join(tmpdir(), 'quail-model-')), 'm.bin');
     writeFileSync(model, 'x');
     const { stdin, last, app } = mount({ ...DEFAULTS.voice, model });
     stdin.write('draft');
-    await wait(50);
+    await until(() => last().includes('draft'));
     stdin.write(CTRL_T);
-    await wait(150);
+    await until(() => recReady() && last().includes('● Recording'));
     stdin.write('\x1b');
-    await wait(200);
+    await until(() => !last().includes('Recording'));
     expect(last()).toContain('draft');
     expect(last()).not.toContain('Recording');
     expect(last()).not.toContain('should not run');
@@ -124,13 +137,14 @@ describe('push-to-talk in the input box', () => {
   };
 
   it('esc while the recorder is still finishing the file removes the audio', async () => {
-    fakeBin({
+    const { recReady } = fakeBin({
       // Takes a moment to finish the file after SIGINT, as sox and ffmpeg do.
       rec: [
-        'for a; do case "$a" in *.wav) out="$a";; esac; done',
-        'head -c 2000 /dev/zero > "$out"',
         "trap 'sleep 0.3; exit 0' INT",
         "trap 'exit 0' TERM",
+        'for a; do case "$a" in *.wav) out="$a";; esac; done',
+        'head -c 2000 /dev/zero > "$out"',
+        READY,
         'while :; do sleep 0.05; done',
       ].join('\n'),
       'whisper-cli': 'echo "should not run"',
@@ -139,29 +153,32 @@ describe('push-to-talk in the input box', () => {
     const audio = privateTmp();
     const { stdin, last, app } = mount({ ...DEFAULTS.voice, model });
     stdin.write(CTRL_T);
-    await wait(150);
+    await until(recReady);
     expect(audio()).toHaveLength(1);
     stdin.write('\r');
-    await wait(50);
+    // Esc lands while the recorder is still in its 0.3 s INT trap, finishing the file.
+    await new Promise((r) => setTimeout(r, 50));
     stdin.write('\x1b');
-    await wait(600);
-    expect(audio()).toEqual([]);
+    await until(() => audio().length === 0);
     expect(last()).not.toContain('should not run');
     app.unmount();
   });
 
   it('ctrl+z stops the recording and says so', async () => {
-    fakeBin({ rec: "trap 'exit 0' INT TERM\nwhile :; do sleep 0.05; done", 'whisper-cli': 'echo x' });
+    const { recReady } = fakeBin({
+      rec: `trap 'exit 0' INT TERM\n${READY}\nwhile :; do sleep 0.05; done`,
+      'whisper-cli': 'echo x',
+    });
     const model = modelFile();
     const audio = privateTmp();
     const { stdin, last, app } = mount({ ...DEFAULTS.voice, model });
     stdin.write(CTRL_T);
-    await wait(150);
+    await until(() => recReady() && last().includes('● Recording'));
     stdin.write('\x1a');
-    await wait(200);
+    await until(() => last().includes('quail was suspended'));
     expect(last()).not.toContain('Recording');
-    expect(last()).toContain('quail was suspended');
-    expect(audio()).toEqual([]);
+    // The audio folder goes once the stopped recorder has exited.
+    await until(() => audio().length === 0);
     app.unmount();
   });
 });
