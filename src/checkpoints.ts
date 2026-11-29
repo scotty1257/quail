@@ -1,10 +1,11 @@
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, statSync } from 'node:fs';
+import { existsSync, realpathSync, statSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { promisify } from 'node:util';
-import { type Conflict, type FileSide, readSide } from './fileside';
+import { type Conflict, type FileSide, MAX_DIFF_BYTES, readSide } from './fileside';
 import { dataDir } from './paths';
 import { ensurePrivateDir, writePrivateFile } from './privatefs';
 
@@ -85,8 +86,12 @@ export class Checkpoints {
   private failed = false;
   /** The tree the last turn left behind (or the checkpoint a rewind restored); undefined while a turn runs. */
   private settled?: string;
-  /** The background settle in progress, which every git step waits for. */
-  private settling: Promise<void> = Promise.resolve();
+  /**
+   * The git work in progress. Every public step queues behind it: most of them stage (`git add -A`), and two at once
+   * fight over the shadow index's lock. settle() runs in the background after a turn, so /diff or /rewind straight
+   * after it would otherwise fail.
+   */
+  private queue: Promise<unknown> = Promise.resolve();
   private warning?: string;
   list: Checkpoint[] = [];
 
@@ -95,13 +100,15 @@ export class Checkpoints {
     this.gitDir = join(dataDir(), 'checkpoints', `${id}.git`);
   }
 
-  private git(args: string[], timeout = 20000) {
+  /** `env` adds variables for this one command (a separate index for settlePath). */
+  private git(args: string[], timeout = 20000, env: NodeJS.ProcessEnv = {}) {
     return run('git', [...UNSIGNED, `--git-dir=${this.gitDir}`, `--work-tree=${this.cwd}`, ...args], {
       cwd: this.cwd,
       timeout,
       maxBuffer: 50_000_000,
       env: {
         ...process.env,
+        ...env,
         GIT_AUTHOR_NAME: 'quail',
         GIT_AUTHOR_EMAIL: 'quail@localhost',
         GIT_COMMITTER_NAME: 'quail',
@@ -119,6 +126,13 @@ export class Checkpoints {
     const home = homedir();
     if (this.cwd === home || this.cwd === '/' || this.cwd.split('/').length <= 2) return false;
     return dirname(this.cwd) !== home || existsSync(join(this.cwd, '.git'));
+  }
+
+  /** Run `f` once the git work queued before it is done; a failure is the caller's and doesn't stop the queue. */
+  private exclusive<T>(f: () => Promise<T>): Promise<T> {
+    const result = this.queue.then(f);
+    this.queue = result.catch(() => {});
+    return result;
   }
 
   private async init(): Promise<boolean> {
@@ -183,8 +197,11 @@ export class Checkpoints {
   }
 
   /** Snapshot the work tree. Returns the checkpoint, or undefined if unavailable. */
-  async snapshot(label: string, messageCount: number): Promise<Checkpoint | undefined> {
-    await this.settling;
+  snapshot(label: string, messageCount: number): Promise<Checkpoint | undefined> {
+    return this.exclusive(() => this.snapshotNow(label, messageCount));
+  }
+
+  private async snapshotNow(label: string, messageCount: number): Promise<Checkpoint | undefined> {
     if (!(await this.init())) return;
     try {
       await this.stage();
@@ -202,17 +219,23 @@ export class Checkpoints {
   }
 
   /** Files that differ between a checkpoint and the current work tree. */
-  async changedSince(cp: Checkpoint): Promise<string[]> {
+  changedSince(cp: Checkpoint): Promise<string[]> {
+    return this.exclusive(() => this.changedNow(cp));
+  }
+
+  private async changedNow(cp: Checkpoint): Promise<string[]> {
     await this.stage();
     const { stdout } = await this.git(['diff', '--cached', '--name-status', cp.sha]);
     return stdout.trim().split('\n').filter(Boolean);
   }
 
   /** The patch from a checkpoint to the current work tree (new files included). */
-  async diffSince(cp: Checkpoint): Promise<string> {
-    await this.stage();
-    const { stdout } = await this.git(['diff', '--cached', '--no-color', '--no-ext-diff', '--find-renames', cp.sha]);
-    return stdout;
+  diffSince(cp: Checkpoint): Promise<string> {
+    return this.exclusive(async () => {
+      await this.stage();
+      const { stdout } = await this.git(['diff', '--cached', '--no-color', '--no-ext-diff', '--find-renames', cp.sha]);
+      return stdout;
+    });
   }
 
   /**
@@ -221,7 +244,7 @@ export class Checkpoints {
    * git step here waits for it, so two never race for the shadow index.
    */
   settle(): Promise<void> {
-    this.settling = this.settling.then(async () => {
+    return this.exclusive(async () => {
       if (!this.ready) return;
       try {
         await this.stage();
@@ -230,7 +253,30 @@ export class Checkpoints {
         this.settled = undefined; // the next rewind compares with the last checkpoint instead: more to ask about, not less
       }
     });
-    return this.settling;
+  }
+
+  /**
+   * After /undo put back one file: count that path as quail's in the settled tree, and nothing else, so other edits
+   * made outside quail since the turn stay flagged for a later rewind. With no settled tree (a turn running, or a
+   * settle that failed) it does nothing; the file then shows as a conflict, which is only an extra question.
+   */
+  settlePath(abs: string): Promise<void> {
+    return this.exclusive(async () => {
+      const settled = this.settled;
+      const path = projectPath(this.cwd, abs);
+      if (!this.ready || !settled || !path) return;
+      const env = { GIT_INDEX_FILE: join(this.gitDir, `settle-index-${process.pid}`) };
+      try {
+        await this.git(['read-tree', settled], 20000, env);
+        await this.git(['--literal-pathspecs', 'update-index', '--add', '--remove', '--', path], 20000, env);
+        const tree = (await this.git(['write-tree'], 20000, env)).stdout.trim();
+        if (this.settled === settled) this.settled = tree;
+      } catch {
+        // keep the old tree: the undone file shows as a conflict, never the other way round
+      } finally {
+        await rm(env.GIT_INDEX_FILE, { force: true }).catch(() => {});
+      }
+    });
   }
 
   /**
@@ -238,41 +284,62 @@ export class Checkpoints {
    * quail since: after a turn ended, or between turns (before a later checkpoint was taken). Those are the conflicts
    * the user must see before anything is overwritten. A git failure throws, so the caller restores nothing.
    */
-  async planRestore(cp: Checkpoint): Promise<{ changed: string[]; conflicts: string[] }> {
-    await this.settling;
-    const changed = await this.changedSince(cp);
+  planRestore(cp: Checkpoint): Promise<{ changed: string[]; conflicts: string[] }> {
+    return this.exclusive(() => this.planNow(cp));
+  }
+
+  private async planNow(cp: Checkpoint): Promise<{ changed: string[]; conflicts: string[] }> {
+    const changed = await this.changedNow(cp);
     const rewinding = await this.names(['diff', '--cached', cp.sha]);
-    const later = this.list.slice(this.list.indexOf(cp) + 1);
+    const at = this.list.indexOf(cp);
     const outside: string[][] = [];
-    for (const k of later) if (k.settled) outside.push(await this.names(['diff', k.settled, k.sha]));
+    for (let i = at + 1; i < this.list.length; i++) {
+      const k = this.list[i];
+      // No record of how the turn before ended (its settle failed): everything since that turn began may be the
+      // user's, quail's own edits included. Asking about too much beats overwriting silently.
+      const from = k.settled ?? this.list[i - 1].sha;
+      outside.push(await this.names(['diff', from, k.sha]));
+    }
     const baseline = this.settled ?? this.list.at(-1)?.sha;
     if (baseline) outside.push(await this.names(['diff', '--cached', baseline]));
     return { changed, conflicts: rewindConflicts(rewinding, outside) };
   }
 
-  /** For each path, what is on disk now and what rewinding to `cp` would put there. */
-  async conflicts(cp: Checkpoint, paths: string[]): Promise<Conflict[]> {
-    await this.settling;
-    const out: Conflict[] = [];
-    for (const path of paths)
-      out.push({ path, now: await readSide(join(this.cwd, path)), restored: await this.sideAt(cp, path) });
-    return out;
+  /**
+   * For each path, what is on disk now and what rewinding to `cp` would put there. A fixed number of git processes
+   * however many paths there are (a branch switch can make hundreds of conflicts), and files over MAX_DIFF_BYTES are
+   * described rather than read.
+   */
+  conflicts(cp: Checkpoint, paths: string[]): Promise<Conflict[]> {
+    return this.exclusive(async () => {
+      const restored = await this.sidesAt(cp, paths);
+      const now = await mapLimit(paths, 16, (p) => readSide(join(this.cwd, p)));
+      return paths.map((path, i) => ({ path, now: now[i], restored: restored[i] }));
+    });
   }
 
-  /** What `cp` holds at `path`, read from the shadow repository by mode: a file's bytes, a link's target, a folder. */
-  private async sideAt(cp: Checkpoint, path: string): Promise<FileSide> {
-    const { stdout } = await this.git(['--literal-pathspecs', 'ls-tree', '-z', cp.sha, '--', path]);
-    const entry = /^(\d+) (\w+) ([0-9a-f]+)\t/.exec(stdout);
-    if (!entry) return { kind: 'missing' };
-    const [, mode, type, oid] = entry;
-    if (type === 'tree') return { kind: 'directory' };
-    if (type !== 'blob') return { kind: 'other' };
-    const { stdout: bytes } = await run('git', [`--git-dir=${this.gitDir}`, 'cat-file', 'blob', oid], {
-      encoding: 'buffer',
-      maxBuffer: 100_000_000,
-      timeout: 20000,
+  /** What `cp` holds at each path, read by mode from one `ls-tree` and one `cat-file --batch`. */
+  private async sidesAt(cp: Checkpoint, paths: string[]): Promise<FileSide[]> {
+    const entries = new Map<string, { mode: string; type: string; oid: string; size: number }>();
+    for (const chunk of chunks(paths)) {
+      const { stdout } = await this.git(['--literal-pathspecs', 'ls-tree', '-z', '-l', cp.sha, '--', ...chunk]);
+      for (const rec of stdout.split('\0')) {
+        const m = /^(\d+) (\w+) ([0-9a-f]+) +(\S+)\t(.*)$/s.exec(rec);
+        if (m) entries.set(m[5], { mode: m[1], type: m[2], oid: m[3], size: Number(m[4]) });
+      }
+    }
+    const wanted = [...entries.values()].filter((e) => e.type === 'blob' && e.size <= MAX_DIFF_BYTES).map((e) => e.oid);
+    const blobs = await catBlobs(this.gitDir, wanted);
+    return paths.map((p): FileSide => {
+      const e = entries.get(p);
+      if (!e) return { kind: 'missing' };
+      if (e.type === 'tree') return { kind: 'directory' };
+      if (e.type !== 'blob') return { kind: 'other' };
+      if (e.size > MAX_DIFF_BYTES) return { kind: 'large', size: e.size, id: e.oid };
+      const bytes = blobs.get(e.oid);
+      if (!bytes) throw new Error(`the checkpoint's copy of ${p} is missing`);
+      return e.mode === '120000' ? { kind: 'symlink', target: bytes.toString('utf8') } : { kind: 'file', bytes };
     });
-    return mode === '120000' ? { kind: 'symlink', target: bytes.toString('utf8') } : { kind: 'file', bytes };
   }
 
   /** The paths a diff names, renames split into a delete and an add so each side can be compared on its own. */
@@ -285,9 +352,12 @@ export class Checkpoints {
    * Restore the work tree to a checkpoint, including deleting files created since. Paths in `keep` (the conflicts
    * the user chose to skip) are left exactly as they are; everything else goes back to the checkpoint.
    */
-  async restore(cp: Checkpoint, opts: { keep?: string[] } = {}): Promise<string[]> {
-    await this.settling;
-    const changed = await this.changedSince(cp);
+  restore(cp: Checkpoint, opts: { keep?: string[] } = {}): Promise<string[]> {
+    return this.exclusive(() => this.restoreNow(cp, opts.keep ?? []));
+  }
+
+  private async restoreNow(cp: Checkpoint, keepPaths: string[]): Promise<string[]> {
+    const changed = await this.changedNow(cp);
     // Save the current state first so a rewind can itself be undone via the shadow repo's history.
     await this.git([
       'commit',
@@ -297,7 +367,7 @@ export class Checkpoints {
       '-m',
       `before rewind to ${cp.sha.slice(0, 8)}`,
     ]);
-    const keep = new Set(opts.keep ?? []);
+    const keep = new Set(keepPaths);
     if (!keep.size) await this.git(['reset', '--hard', '--quiet', cp.sha]);
     else await this.restoreExcept(cp, keep);
     // Kept files differ from the checkpoint, so measuring later changes from it keeps them flagged for a later rewind.
@@ -321,6 +391,74 @@ export class Checkpoints {
     for (const chunk of chunks(added)) await this.git(['--literal-pathspecs', 'rm', '-q', '-f', '--', ...chunk]);
     for (const chunk of chunks(back)) await this.git(['--literal-pathspecs', 'checkout', cp.sha, '--', ...chunk]);
   }
+}
+
+/**
+ * `abs` relative to the project, by the project's path as given or its real path (/undo holds real paths, and a
+ * macOS temp folder is a symlink away from its real one). Undefined when it's outside the project.
+ */
+function projectPath(cwd: string, abs: string): string | undefined {
+  const roots = [cwd];
+  try {
+    roots.push(realpathSync(cwd));
+  } catch {}
+  for (const root of roots) {
+    const rel = relative(root, abs);
+    if (rel && !rel.startsWith('..') && !isAbsolute(rel)) return rel.split(sep).join('/');
+  }
+  return undefined;
+}
+
+/** `f` over `items`, at most `limit` at a time, results in order. */
+async function mapLimit<T, R>(items: T[], limit: number, f: (item: T) => Promise<R>): Promise<R[]> {
+  const out: R[] = new Array(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const i = next++;
+      out[i] = await f(items[i]);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return out;
+}
+
+/**
+ * The bytes of each blob, from one `git cat-file --batch` that reads the ids on stdin. Its output is a header line
+ * (`<oid> blob <size>`) and then exactly `size` bytes and a newline per object, so binary content parses safely.
+ */
+function catBlobs(gitDir: string, oids: string[]): Promise<Map<string, Buffer>> {
+  const out = new Map<string, Buffer>();
+  if (!oids.length) return Promise.resolve(out);
+  return new Promise((resolve, reject) => {
+    const child = spawn('git', [`--git-dir=${gitDir}`, 'cat-file', '--batch'], { stdio: ['pipe', 'pipe', 'pipe'] });
+    const parts: Buffer[] = [];
+    let stderr = '';
+    const timer = setTimeout(() => child.kill(), 60_000);
+    child.stdout.on('data', (b: Buffer) => parts.push(b));
+    child.stderr.on('data', (b: Buffer) => {
+      stderr += b.toString();
+    });
+    child.on('error', reject);
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      if (code !== 0) return reject(new Error(stderr.trim() || `git cat-file exited with ${code}`));
+      const all = Buffer.concat(parts);
+      let at = 0;
+      while (at < all.length) {
+        const eol = all.indexOf(10, at);
+        if (eol < 0) break;
+        const [oid, type, size] = all.subarray(at, eol).toString().split(' ');
+        at = eol + 1;
+        if (type === 'missing' || size === undefined) continue;
+        out.set(oid, all.subarray(at, at + Number(size)));
+        at += Number(size) + 1;
+      }
+      resolve(out);
+    });
+    child.stdin.on('error', () => {}); // an early exit shows up in 'close'
+    child.stdin.end(`${oids.join('\n')}\n`);
+  });
 }
 
 /** Paths in batches small enough for one command line. */

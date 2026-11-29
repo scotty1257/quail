@@ -184,7 +184,7 @@ export async function undoLast(): Promise<UndoResult | undefined> {
   if (!last) return;
   let now: FileSide;
   try {
-    now = await readSide(last.path);
+    now = await readSide(last.path, Number.POSITIVE_INFINITY); // the stack holds both versions in memory anyway
   } catch (e) {
     undoStack.push(last);
     return {
@@ -222,7 +222,7 @@ export async function undoLast(): Promise<UndoResult | undefined> {
  */
 export async function undoOverwrite(c: UndoConflict): Promise<UndoResult> {
   const last = c.change;
-  const now = await readSide(last.path).catch(() => undefined);
+  const now = await readSide(last.path, Number.POSITIVE_INFINITY).catch(() => undefined);
   if (!now || !sameSide(now, c.now) || now.kind === 'directory' || now.kind === 'other') {
     undoStack.push(last);
     return {
@@ -237,15 +237,20 @@ export async function undoOverwrite(c: UndoConflict): Promise<UndoResult> {
 /** Put back the bytes from before `last`, or delete the file quail created; a failed write keeps it to try again. */
 async function writeBack(last: UndoEntry): Promise<UndoResult> {
   try {
-    if (last.before === null) await unlink(last.path).catch(() => {});
+    // Already gone is fine; a folder that won't let the file go is a failure, not "reverted".
+    if (last.before === null)
+      await unlink(last.path).catch((e: NodeJS.ErrnoException) => {
+        if (e.code !== 'ENOENT') throw e;
+      });
     else await writeAtomic(last.path, last.before);
   } catch (e) {
     undoStack.push(last); // nothing changed (or the user should look first), so /undo can try again
     const damaged = e instanceof DamagedFile ? ' The file may be damaged: check it before editing it again.' : '';
+    const what = last.before === null ? 'delete the file it created' : 'write it back';
     return {
       ok: false,
       path: last.path,
-      reason: `quail couldn't write it back (${(e as Error).message}).${damaged} /undo tries again once the file is writable.`,
+      reason: `quail couldn't ${what} (${(e as Error).message}).${damaged} /undo tries again once the file or its folder is writable.`,
     };
   }
   return { ok: true, path: last.path };

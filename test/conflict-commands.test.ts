@@ -159,3 +159,22 @@ describe('/rewind with a conflict', () => {
     expect(retry.notice).toHaveBeenCalledWith(expect.stringMatching(/Didn't retry/), 'warn');
   });
 });
+
+describe('/undo and later rewinds', () => {
+  it('an undo marks only its own file as quail’s: other outside edits stay flagged', async () => {
+    const cwd = tempDir('undo-settle');
+    writeFileSync(join(cwd, 'foo.txt'), 'foo0\n');
+    writeFileSync(join(cwd, 'bar.txt'), 'bar0\n');
+    const cps = new Checkpoints(cwd);
+    const cp = (await cps.snapshot('turn', 0))!;
+    await editFileTool.run({ path: 'bar.txt', old_string: 'bar0', new_string: 'bar1' } as never, toolCtx(cwd) as never);
+    await editFileTool.run({ path: 'foo.txt', old_string: 'foo0', new_string: 'foo1' } as never, toolCtx(cwd) as never);
+    await cps.settle();
+    writeFileSync(join(cwd, 'foo.txt'), 'mine\n'); // the user's editor, after the turn
+    await runSlash('/undo', fakeHost(cwd, { checkpoints: cps })); // foo.txt: asks, nothing written
+    await runSlash('/undo', fakeHost(cwd, { checkpoints: cps })); // bar.txt: reverted
+    expect(readFileSync(join(cwd, 'bar.txt'), 'utf8')).toBe('bar0\n');
+    const { conflicts } = await cps.planRestore(cp);
+    expect(conflicts).toEqual(['foo.txt']);
+  });
+});

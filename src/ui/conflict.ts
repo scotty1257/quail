@@ -1,5 +1,5 @@
 import { createTwoFilesPatch } from 'diff';
-import { type Conflict, type FileSide, isBinary } from '../fileside';
+import { type Conflict, type FileSide, isBinary, MAX_DIFF_BYTES } from '../fileside';
 import { renderDiff } from './diffview';
 import { canAnswerApproval } from './typeahead';
 
@@ -83,9 +83,17 @@ export function conflictKey(
 /** A side as diffable text: '' for a missing file, undefined when it isn't text. */
 function textOf(side: FileSide): string | undefined {
   if (side.kind === 'missing') return '';
-  if (side.kind === 'file' && !isBinary(side.bytes)) return side.bytes.toString('utf8');
+  if (side.kind === 'file' && !tooLarge(side) && !isBinary(side.bytes)) return side.bytes.toString('utf8');
   return undefined;
 }
+
+/** A side over the diff limit: one never read (`large`), or a file /undo holds in memory anyway. */
+const tooLarge = (side: FileSide) =>
+  side.kind === 'large' || (side.kind === 'file' && side.bytes.length > MAX_DIFF_BYTES);
+
+/** A side's size in MB for the "too large" note. */
+const megabytes = (side: FileSide) =>
+  Math.round((side.kind === 'large' ? side.size : side.kind === 'file' ? side.bytes.length : 0) / 1024 / 1024);
 
 /** What happened to a path, in words, when a diff of its lines doesn't say it. */
 function conflictNotes({ now, restored }: Conflict): string[] {
@@ -97,8 +105,9 @@ function conflictNotes({ now, restored }: Conflict): string[] {
   if (restored.kind === 'missing' && now.kind !== 'missing') notes.push('would be deleted');
   else if (restored.kind === 'directory') notes.push('would become a directory');
   else if (restored.kind === 'symlink') notes.push(`would become a symlink (→ ${restored.target})`);
-  const binary = [now, restored].some((s) => s.kind === 'file' && isBinary(s.bytes));
-  if (binary) notes.push('binary file changed');
+  const large = [now, restored].find(tooLarge);
+  if (large) notes.push(`too large to diff (${megabytes(large)} MB)`);
+  else if ([now, restored].some((s) => s.kind === 'file' && isBinary(s.bytes))) notes.push('binary file changed');
   return notes;
 }
 

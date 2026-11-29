@@ -560,7 +560,7 @@ async function cmdUndo(ctx: SlashContext) {
   try {
     const r = await undoLast();
     if (!r) notice('Nothing to undo', 'info');
-    else if (r.ok) undone(ctx, r.path);
+    else if (r.ok) await undone(ctx, r.path);
     else if (r.conflict) askUndoOverwrite(ctx, r.conflict);
     else notice(`Didn't undo ${tildify(r.path)}: ${r.reason}`, 'warn');
   } catch (e) {
@@ -568,9 +568,12 @@ async function cmdUndo(ctx: SlashContext) {
   }
 }
 
-/** Report a revert. The file changed on quail's say-so, so a later /rewind needn't ask about it. */
-function undone(ctx: SlashContext, path: string) {
-  void ctx.s.checkpoints?.settle();
+/**
+ * Report a revert. That one file changed on quail's say-so, so a later /rewind needn't ask about it; only its path
+ * is settled, so edits made elsewhere since the turn still get asked about.
+ */
+async function undone(ctx: SlashContext, path: string) {
+  await ctx.s.checkpoints?.settlePath(path);
   ctx.notice(`Reverted last change to ${tildify(path)}`, 'ok');
 }
 
@@ -591,7 +594,7 @@ function askUndoOverwrite(ctx: SlashContext, conflict: UndoConflict) {
         return notice(`Left ${path} as it is. /undo again goes on to the change before it, if there is one.`, 'info');
       try {
         const r = await undoOverwrite(conflict);
-        if (r.ok) undone(ctx, r.path);
+        if (r.ok) await undone(ctx, r.path);
         else notice(`Didn't undo ${path}: ${r.reason}`, 'warn');
       } catch (e) {
         notice(`Undo failed: ${(e as Error).message}`, 'error');

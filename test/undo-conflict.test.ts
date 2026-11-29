@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { editFileTool, undoLast, undoOverwrite, writeFileTool } from '../src/tools/edit';
@@ -98,5 +98,22 @@ describe('/undo over later changes', () => {
     expect(r).toMatchObject({ ok: false });
     expect(r && !r.ok && r.conflict).toBeFalsy();
     expect(r && !r.ok && r.reason).toMatch(/directory/);
+  });
+});
+
+describe('/undo of a created file', () => {
+  it('reports a failed delete instead of saying it was reverted, and keeps the change to try again', async () => {
+    const proj = tempDir('proj');
+    mkdirSync(join(proj, 'sealed'));
+    await run(writeFileTool, { path: 'sealed/new.txt', content: 'hi\n' }, proj);
+    chmodSync(join(proj, 'sealed'), 0o555); // the folder won't let the file go
+    try {
+      expect(await undoLast()).toMatchObject({ ok: false });
+      expect(existsSync(join(proj, 'sealed', 'new.txt'))).toBe(true);
+    } finally {
+      chmodSync(join(proj, 'sealed'), 0o755);
+    }
+    expect(await undoLast()).toMatchObject({ ok: true });
+    expect(existsSync(join(proj, 'sealed', 'new.txt'))).toBe(false);
   });
 });
