@@ -7,16 +7,35 @@ import { parseShellLine, type ShellLine } from '../tools/shellwords';
  * the dialog and the rerun live in Session.
  *
  * A remembered prefix lets the model run commands outside the sandbox without asking, so it is kept narrow and fails
- * closed: only package managers' install-style subcommands, only programs named bare (never `./npm` or
- * `node_modules/.bin/npm`, which the model could have written), and only plain package names after the prefix.
+ * closed: only the install-style subcommands listed in INSTALL_SUBCOMMANDS, only programs named bare (never `./npm`
+ * or `node_modules/.bin/npm`, which the model could have written), and only plain package names after the prefix,
+ * never a local file. Session also offers none while a PATH folder is one a sandboxed command could fill
+ * (pathRunsFromWritable), since a bare `npm` could then be a file the model wrote.
  */
 
 /**
- * Programs whose subcommands "don't ask again" can remember: package managers and toolchain installers. Interpreters,
- * shells, launchers (npx, bunx, bun, deno) and wrappers (env, sudo, xargs) are left out on purpose: whatever they run
- * isn't on the command line.
+ * The subcommands "don't ask again" can remember, per program: installs, upgrades and removals of named packages.
+ * Everything else is left out, since it can run the project's code or a script by name (`npm version`, `npm rebuild`,
+ * `yarn deploy`, `uv run`), as are interpreters, shells, launchers (npx, bunx, bun, deno) and wrappers (env, sudo).
  */
-const REMEMBERABLE = new Set(['npm', 'pnpm', 'yarn', 'pip', 'pip3', 'pipx', 'brew', 'gem', 'cargo', 'go', 'uv']);
+const INSTALL_SUBCOMMANDS = new Map<string, string[][]>([
+  ...['npm', 'pnpm', 'yarn'].map((pm): [string, string[][]] => [
+    pm,
+    [['install'], ['i'], ['add'], ['update'], ['upgrade'], ['remove'], ['uninstall']],
+  ]),
+  ...['pip', 'pip3'].map((pip): [string, string[][]] => [pip, [['install'], ['uninstall']]]),
+  ['pipx', [['install']]],
+  ['brew', [['install'], ['upgrade'], ['uninstall']]],
+  ['cargo', [['install']]],
+  ['go', [['install']]],
+  ['gem', [['install']]],
+  ['uv', [['pip', 'install'], ['add'], ['tool', 'install']]],
+]);
+
+/** The install subcommand `argv` starts with after its program (`['pip', 'install']` for uv), or undefined. */
+function installSubcommand(argv: string[]): string[] | undefined {
+  return INSTALL_SUBCOMMANDS.get(argv[0])?.find((sub) => sub.every((word, k) => argv[k + 1] === word));
+}
 
 /** Options a prefix may hold: flags that take no value, so the word after them is still a package name. */
 const FLAG_OPTIONS = new Set([
@@ -32,10 +51,17 @@ const FLAG_OPTIONS = new Set([
 ]);
 
 /**
- * A plain package name with an optional version (`six`, `@scope/pkg@1.2.3`, `six==1.17`): no path, URL, `file:` or
- * git source, and it can't start with `-`.
+ * A plain package name with an optional version (`six`, `@scope/pkg@1.2.3`, `requests==2.32.0`). It can't start with
+ * `-`, holds a `/` only as an npm scope, and a `.` only in the version, so no path, URL, `file:` or git source and no
+ * local archive (`x.tgz`, `x-1.0-py3-none-any.whl`) passes. Names with a dot (`socket.io`) are refused too: they
+ * get Yes and No only.
  */
-const PACKAGE = /^(?:@[a-z0-9][\w.-]*\/)?[a-z0-9][\w.-]*(?:(?:@|==|>=|<=|~=)[\w.*^~-]+)?$/i;
+const PACKAGE = /^(?:@[a-z0-9][\w-]*\/)?[a-z0-9][\w-]*(?:(?:@|==|>=|<=|~=)[\w.*^~-]+)?$/i;
+
+/** Local package files, refused even where the version part would allow the dot (`x@1.0.tgz`). */
+const PACKAGE_FILE = /\.(?:whl|tar|tgz|gz|zip|gem|rb|crate|jar)$/i;
+
+const isPackageName = (arg: string) => PACKAGE.test(arg) && !PACKAGE_FILE.test(arg);
 
 /** The first command on the line that does more than read: `npm install -g x` in `npm install -g x | tail -8`. */
 function mainCommand(command: string): string[] | undefined {
@@ -45,22 +71,22 @@ function mainCommand(command: string): string[] | undefined {
 /** `argv` is the prefix, as typed, followed only by package names. */
 function startsWithPrefix(argv: string[], prefix: string[]): boolean {
   if (argv.length <= prefix.length || !prefix.every((word, k) => argv[k] === word)) return false;
-  return argv.slice(prefix.length).every((arg) => PACKAGE.test(arg));
+  return argv.slice(prefix.length).every(isPackageName);
 }
 
 /**
- * The words that "don't ask again" would remember for a blocked command: a package manager named bare, its
- * subcommand, and the value-less flags right after it (`npm install -g`, `pip install --user`, `brew install`).
- * Undefined, so the dialog offers no "don't ask again", for anything else: a program named by a path, an interpreter
- * or launcher, a subcommand that runs the project's code (`npm run`), arguments that aren't plain package names
- * (`./dir`, a URL, `--prefix /`), or a line the prefix wouldn't later match (matchesRerunPrefix).
+ * The words that "don't ask again" would remember for a blocked command: a package manager named bare, one of its
+ * install subcommands (INSTALL_SUBCOMMANDS), and the value-less flags right after it (`npm install -g`,
+ * `pip install --user`, `uv tool install`). Undefined, so the dialog offers no "don't ask again", for anything else:
+ * a program named by a path, an interpreter or launcher, any other subcommand, arguments that aren't plain package
+ * names (`./dir`, `x.tgz`, a URL, `--prefix /`), or a line the prefix wouldn't later match (matchesRerunPrefix).
  */
 export function rerunPrefix(command: string): string[] | undefined {
   const argv = mainCommand(command);
-  if (!argv || !REMEMBERABLE.has(argv[0]) || commandRunsCode(command)) return;
-  if (!argv[1] || !/^[a-z][\w-]*$/.test(argv[1])) return;
-  const prefix = argv.slice(0, 2);
-  for (let i = 2; argv[i]?.startsWith('-'); i++) {
+  const sub = argv && installSubcommand(argv);
+  if (!argv || !sub || commandRunsCode(command)) return;
+  const prefix = [argv[0], ...sub];
+  for (let i = prefix.length; argv[i]?.startsWith('-'); i++) {
     if (!FLAG_OPTIONS.has(argv[i])) return;
     prefix.push(argv[i]);
   }

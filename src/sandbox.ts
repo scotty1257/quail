@@ -107,6 +107,22 @@ function writeAreas(cwd: string): { writable: string[]; pathDirs: string[]; ance
   return { writable, pathDirs, ancestors: writableAncestors(pathDirs, writable) };
 }
 
+/**
+ * Whether a PATH folder is one a sandboxed command could have written a program into: inside the project (its
+ * `node_modules/.bin` and `.venv/bin` stay writable, see protectedPathDirs), a temp folder, or a relative entry (which
+ * names a folder under wherever the command runs). Then a bare `npm` may be a file the model wrote, so the rerun
+ * dialog offers no "don't ask again" (src/agent/rerun.ts).
+ */
+export function pathRunsFromWritable(cwd: string): boolean {
+  const project = realish(cwd);
+  const temp = [realish(tmpdir()), '/private/tmp', '/private/var/folders'];
+  return (process.env.PATH ?? '').split(':').some((entry) => {
+    if (!entry.startsWith('/')) return true;
+    const dir = realish(entry);
+    return inside(project, dir) || temp.some((t) => inside(t, dir));
+  });
+}
+
 /** The devices sandboxProfile lets every command write: /dev/null, /dev/zero, /dev/dtracehelper, terminals, /dev/fd. */
 const DEVICE_WRITES = /^\/dev\/(?:null|zero|dtracehelper)$|^\/dev\/tty|^\/dev\/fd\//;
 

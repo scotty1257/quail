@@ -38,6 +38,7 @@ beforeEach(() => {
   mkdirSync(project, { recursive: true });
   writeFileSync(join(home, '.zshrc'), 'export OPENAI_API_KEY=sk-secret\n');
   stubHome(home);
+  vi.stubEnv('PATH', '/usr/bin:/bin');
 });
 
 const BLOCKED =
@@ -110,6 +111,14 @@ describe('a command the sandbox blocked', () => {
     const results = toolResults(s);
     expect(results).toHaveLength(1);
     expect(results[0]).toBe("[ran outside the sandbox with the user's approval]\nadded 1 package\n[exit 0]");
+  });
+
+  it('offers no "don\'t ask again" when a PATH folder is inside the project', async () => {
+    vi.stubEnv('PATH', `${join(project, 'node_modules', '.bin')}:/usr/bin:/bin`);
+    const s = await session();
+    const asked = await turn(s, [install], 'always');
+    expect(asked[0].sandboxBlocked?.prefix).toBeUndefined();
+    expect(s.unsandboxed).toEqual([]);
   });
 
   it('keeps the hint and says the user declined when they say no', async () => {

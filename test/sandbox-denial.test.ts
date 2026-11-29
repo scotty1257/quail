@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { matchesRerunPrefix, rerunPrefix, rerunQuestion } from '../src/agent/rerun';
 import { DEFAULTS } from '../src/config';
-import { canSandbox, sandboxBlocksWrite } from '../src/sandbox';
+import { canSandbox, pathRunsFromWritable, sandboxBlocksWrite } from '../src/sandbox';
 import type { ToolResult } from '../src/tools/registry';
 import { sandboxDenial } from '../src/tools/sandboxdenial';
 import { runCommandTool } from '../src/tools/shell';
@@ -155,6 +155,17 @@ describe('sandboxBlocksWrite', () => {
     expect(sandboxBlocksWrite(project, join(project, 'bin', 'tool'))).toBe(true);
   });
 
+  it('says when a PATH folder is one a sandboxed command could have filled', () => {
+    vi.stubEnv('PATH', '/usr/bin:/bin');
+    expect(pathRunsFromWritable(project)).toBe(false);
+    vi.stubEnv('PATH', `${join(project, 'node_modules', '.bin')}:/usr/bin`);
+    expect(pathRunsFromWritable(project)).toBe(true);
+    vi.stubEnv('PATH', `/usr/bin:${realTempDir('path-bin')}`);
+    expect(pathRunsFromWritable(project)).toBe(true);
+    vi.stubEnv('PATH', '/usr/bin:node_modules/.bin');
+    expect(pathRunsFromWritable(project)).toBe(true);
+  });
+
   it('allows the devices the profile allows', () => {
     for (const dev of ['/dev/null', '/dev/zero', '/dev/tty', '/dev/ttys003', '/dev/fd/1'])
       expect(sandboxBlocksWrite(project, dev), dev).toBe(false);
@@ -204,6 +215,64 @@ describe('rerun prefixes', () => {
     expect(rerunPrefix('pip install --user six')).toEqual(['pip', 'install', '--user']);
     expect(rerunPrefix('brew install jq')).toEqual(['brew', 'install']);
     expect(rerunPrefix('npm install -g @scope/pkg@1.2.3 typescript')).toEqual(['npm', 'install', '-g']);
+  });
+
+  it('cover only install-style subcommands', () => {
+    for (const [line, prefix] of [
+      ['npm i -g lodash@4.17.21', ['npm', 'i', '-g']],
+      ['pnpm add -g typescript', ['pnpm', 'add', '-g']],
+      ['yarn add left-pad', ['yarn', 'add']],
+      ['npm uninstall -g left-pad', ['npm', 'uninstall', '-g']],
+      ['pip3 install requests==2.32.0', ['pip3', 'install']],
+      ['pipx install black', ['pipx', 'install']],
+      ['brew upgrade jq', ['brew', 'upgrade']],
+      ['cargo install ripgrep', ['cargo', 'install']],
+      ['gem install rails', ['gem', 'install']],
+      ['uv pip install left-pad', ['uv', 'pip', 'install']],
+      ['uv tool install ruff', ['uv', 'tool', 'install']],
+      ['uv add left-pad', ['uv', 'add']],
+    ] as const)
+      expect(rerunPrefix(line), line).toEqual(prefix);
+    for (const line of [
+      'npm version patch',
+      'npm pack x',
+      'npm rebuild better-sqlite3',
+      'npm link x',
+      'npm it',
+      'npm install-test',
+      'npm config set x',
+      'yarn deploy x',
+      'pnpm deploy x',
+      'pip download x',
+      'brew tap x',
+      'cargo build',
+      'go get x',
+      'uv run x',
+      'uv tool run x',
+    ])
+      expect(rerunPrefix(line), line).toBeUndefined();
+  });
+
+  it('take only package names, never local files or names with a dot outside the version', () => {
+    for (const line of [
+      'pip install x.whl',
+      'pip install x-1.0-py3-none-any.whl',
+      'npm install -g x.tgz',
+      'npm install -g evil.tgz',
+      'npm install -g x@1.0.tgz',
+      'gem install x.gem',
+      'cargo install x.crate',
+      'pip install x.tar.gz',
+      'pip install x.zip',
+      'npm install -g @scope/a/b',
+      'npm install -g @scope',
+      'npm install -g a/b',
+    ])
+      expect(rerunPrefix(line), line).toBeUndefined();
+    expect(rerunPrefix('npm install -g @scope/name')).toEqual(['npm', 'install', '-g']);
+    expect(rerunPrefix('npm install -g @scope/name@1.2.3')).toEqual(['npm', 'install', '-g']);
+    expect(matchesRerunPrefix('npm install -g evil.tgz', ['npm', 'install', '-g'])).toBe(false);
+    expect(matchesRerunPrefix('pip install x.whl', ['pip', 'install'])).toBe(false);
   });
 
   it('are never offered for a program named by a path', () => {

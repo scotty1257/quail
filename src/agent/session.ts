@@ -20,7 +20,7 @@ import { BackendError, type Think } from '../llm/backend';
 import { calibration } from '../llm/calibration';
 import { chatStream, listModels, makeRoomFor, type Stats } from '../llm/client';
 import { remoteModel } from '../llm/providers';
-import { canSandbox, type Offline, sandboxRootProblem } from '../sandbox';
+import { canSandbox, type Offline, pathRunsFromWritable, sandboxRootProblem } from '../sandbox';
 import { loadSettings, type Rules, readBlocked, runHooks, type Settings, saveRule, suggestRule } from '../settings';
 import { saveSession } from '../store/db';
 import { SessionPerf, type StepType, setTelemetry } from '../telemetry';
@@ -1251,6 +1251,7 @@ export class Session {
   private runsOutsideSandbox(name: string, args: Record<string, unknown>): boolean {
     if (name !== 'run_command' || typeof args.command !== 'string' || args.background) return false;
     const command = args.command;
+    if (!this.unsandboxed.length || pathRunsFromWritable(this.cwd)) return false;
     return this.unsandboxed.some((prefix) => matchesRerunPrefix(command, prefix));
   }
 
@@ -1274,7 +1275,8 @@ export class Session {
     if (!o.opts.interactive) return { result: first, stop: false };
     const command = String(args.command ?? '');
     const network = o.taint ? egressReason(o.taint) : undefined;
-    const prefix = network ? undefined : rerunPrefix(command);
+    // No "don't ask again" after a taint, or while a bare program name could resolve to a file the model wrote.
+    const prefix = network || pathRunsFromWritable(this.cwd) ? undefined : rerunPrefix(command);
     const answer = await o.opts.approve({
       tool,
       label: tool.label?.(args as never) ?? command,
