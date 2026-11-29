@@ -302,7 +302,7 @@ export function App({
   // The input box is three rows when it holds one line; the viewport measures the real height after each frame.
   const layout = chromeLayout(rows || 24, columns || 80, { inputRows: 3, fullscreen });
 
-  const renderItem = useItemRenderer({ session, version, columns, width, expanded, fullscreen });
+  const renderItem = useItemRenderer({ session, version, columns, width, expanded });
   const { scroll, setScroll, move, page, viewportRef, contentRef, transcript } = useViewport({
     enabled: fullscreen,
     items,

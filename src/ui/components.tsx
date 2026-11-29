@@ -60,24 +60,6 @@ export function Banner({
 /** The mode as the banner names it. */
 const bannerMode = (mode: string) => ({ ask: 'ask', chat: 'assistant', code: 'code' })[mode] ?? mode;
 
-/**
- * The banner in fullscreen, where the header above already shows the wordmark, folder and branch and the status bar
- * the model: what is left (the mode, the version and the keys to know) on one line at the top of the transcript.
- */
-export function BannerLine({ mode, version, tip }: { mode: string; version: string; tip?: string }) {
-  return (
-    <Box marginLeft={2} marginTop={1} marginBottom={1}>
-      <Text wrap="truncate-end">
-        <Text color={theme.accent2} bold>
-          {bannerMode(mode)}
-        </Text>
-        <Text color={theme.faint}> · v{version}</Text>
-        {tip ? <Text color={theme.faint}>{`   ${tip}`}</Text> : null}
-      </Text>
-    </Box>
-  );
-}
-
 // ── transcript items ────────────────────────────────────────────────────────
 
 /** A filled panel with an accent bar down its left edge (opencode style) in place of a ruled box. */

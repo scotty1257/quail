@@ -3,7 +3,6 @@ import { renderToString } from 'ink';
 import { createElement } from 'react';
 import { describe, expect, it } from 'vitest';
 import type { Session } from '../src/agent/session';
-import { BannerLine } from '../src/ui/components';
 import { branchLabel, Header } from '../src/ui/header';
 import { type BarState, StatusBar, statusGroups } from '../src/ui/statusbar';
 
@@ -133,14 +132,5 @@ describe('the header', () => {
   it('labels a clean checkout without a count', () => {
     expect(branchLabel({ gitBranch: 'main', gitChanges: 0 })).toBe('⎇ main');
     expect(branchLabel({ gitBranch: '', gitChanges: 0 })).toBe('');
-  });
-});
-
-describe('the fullscreen banner', () => {
-  it('keeps the mode, version and tip on one line under the header', () => {
-    const out = stripVTControlCharacters(
-      renderToString(createElement(BannerLine, { mode: 'code', version: '1.2.0', tip: '/help' }), { columns: 80 }),
-    );
-    expect(out.trim()).toBe('code · v1.2.0   /help');
   });
 });
