@@ -1,0 +1,127 @@
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import type { AgentEvent } from '../src/agent/events';
+import type { ToolOutcome } from '../src/agent/failures';
+import { RepeatedCalls } from '../src/agent/repeats';
+import { admitCall, approvedPathFor, CallAnswer, runWithProgress } from '../src/agent/toolcall';
+import { readFileTool } from '../src/tools/fs';
+import type { ToolResult } from '../src/tools/registry';
+
+const byName = new Map([[readFileTool.name, readFileTool]]);
+const call = (name: string, args: unknown) => ({ function: { name, arguments: args as Record<string, unknown> } });
+
+describe('admitCall', () => {
+  it('admits a known tool with parsed arguments and its label, unwrapping call_tool', () => {
+    const direct = admitCall(call('read_file', { path: 'a.txt' }), byName, undefined, new RepeatedCalls());
+    expect(direct).toMatchObject({ name: 'read_file', args: { path: 'a.txt' } });
+    const wrapped = admitCall(
+      call('call_tool', { name: 'read_file', arguments: { path: 'a.txt' } }),
+      byName,
+      undefined,
+      new RepeatedCalls(),
+    );
+    expect(wrapped).toMatchObject({ name: 'read_file', tool: readFileTool });
+  });
+
+  it('refuses an unknown tool and lists the ones that exist', () => {
+    const r = admitCall(call('nope', {}), byName, undefined, new RepeatedCalls());
+    expect(r).toMatchObject({
+      name: 'nope',
+      refusal: { history: 'Unknown tool "nope". Available: read_file.', refused: 'unknown_tool' },
+    });
+  });
+
+  it('refuses bad arguments with the parse error, and counts it as a strike', () => {
+    const r = admitCall(call('read_file', {}), byName, undefined, new RepeatedCalls());
+    expect('refusal' in r && r.refusal.refused).toBe('invalid_args');
+    expect('refusal' in r && r.refusal.strike).toBe('sent invalid tool arguments');
+  });
+
+  it("refuses a tool this agent can't use without a strike", () => {
+    const r = admitCall(call('read_file', { path: 'a' }), byName, new Set(['grep']), new RepeatedCalls());
+    expect('refusal' in r && r.refusal).toMatchObject({
+      history: "read_file isn't available to this agent. Use: grep.",
+      refused: 'unknown_tool',
+    });
+    expect('refusal' in r && r.refusal.strike).toBeUndefined();
+  });
+
+  it('stops the same call made twice with nothing changed, shown only as a notice', () => {
+    const repeats = new RepeatedCalls();
+    repeats.ran('read_file', { path: 'a' }, false);
+    repeats.ran('read_file', { path: 'a' }, false);
+    const r = admitCall(call('read_file', { path: 'a' }), byName, undefined, repeats);
+    expect('refusal' in r && r.refusal.shown).toEqual({ notice: 'Stopped a repeated read_file call' });
+  });
+});
+
+describe('CallAnswer', () => {
+  it('writes the result, records a denied outcome and returns a failed tool_end for a refusal', () => {
+    const written: string[] = [];
+    const outcomes: ToolOutcome[] = [];
+    const a = new CallAnswer('id1', 'read_file', (c) => written.push(c), outcomes);
+    a.label = 'a.txt';
+    const ev = a.refuse('Blocked.', 'blocked by permissions');
+    expect(written).toEqual(['Blocked.']);
+    expect(outcomes).toEqual([{ tool: 'read_file', ok: false, kind: 'denied' }]);
+    expect(ev).toEqual({
+      type: 'tool_end',
+      id: 'id1',
+      name: 'read_file',
+      label: 'a.txt',
+      ms: 0,
+      result: { output: 'Blocked.', isError: true, summary: 'blocked by permissions' },
+    });
+  });
+});
+
+async function drain(g: AsyncGenerator<AgentEvent, ToolResult>) {
+  const events: AgentEvent[] = [];
+  for (;;) {
+    const r = await g.next();
+    if (r.done) return { events, result: r.value };
+    events.push(r.value);
+  }
+}
+
+describe('runWithProgress', () => {
+  it('turns progress into events while the tool runs, and a string result into output', async () => {
+    const { events, result } = await drain(
+      runWithProgress(
+        async (progress) => {
+          progress('one');
+          await new Promise((r) => setTimeout(r, 5));
+          progress('two');
+          return 'done';
+        },
+        'id',
+        new AbortController().signal,
+      ),
+    );
+    expect(events).toEqual([
+      { type: 'tool_progress', id: 'id', text: 'one' },
+      { type: 'tool_progress', id: 'id', text: 'two' },
+    ]);
+    expect(result).toEqual({ output: 'done' });
+  });
+
+  it('makes a thrown error an error result, and rethrows it once the turn is cancelled', async () => {
+    const fail = async () => {
+      throw new Error('disk full');
+    };
+    const { result } = await drain(runWithProgress(fail, 'id', new AbortController().signal));
+    expect(result).toEqual({ output: 'Error: disk full', isError: true, summary: 'disk full' });
+    const cancelled = new AbortController();
+    cancelled.abort();
+    await expect(drain(runWithProgress(fail, 'id', cancelled.signal))).rejects.toThrow('disk full');
+  });
+});
+
+describe('approvedPathFor', () => {
+  it('covers the path of a call the user approved after it asked', () => {
+    expect(approvedPathFor('read_file', { path: 'a.txt' }, '/p', true)).toBe(join('/p', 'a.txt'));
+    expect(approvedPathFor('grep', {}, '/p', true)).toBe('/p');
+    expect(approvedPathFor('read_file', { path: 'a.txt' }, '/p', false)).toBeUndefined();
+    expect(approvedPathFor('run_command', { command: 'ls' }, '/p', true)).toBeUndefined();
+  });
+});

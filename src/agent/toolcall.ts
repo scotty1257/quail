@@ -1,0 +1,187 @@
+import type { ToolCall } from 'ollama';
+import { resolvePath } from '../pathutil';
+import { CALL_TOOL } from '../tools/meta';
+import { parseArgs, type ToolDef, type ToolResult } from '../tools/registry';
+import type { AgentEvent } from './events';
+import { classifyCall, type FinishedCall, type ToolOutcome } from './failures';
+import { unwrapCall } from './recorder';
+import type { RepeatedCalls } from './repeats';
+
+/**
+ * The parts of running one tool call that don't need the session: deciding whether a call may run at all, pumping a
+ * running tool's progress into events, and writing its answer. Session.runToolCall strings them together with the
+ * approval, hooks and checks.
+ */
+
+/** Tools that change files: a successful one marks the turn as edited, which the automatic checks look for. */
+export const WRITE_TOOLS = new Set(['edit_file', 'write_file']);
+
+type Refused = NonNullable<FinishedCall['refused']>;
+
+/** A call quail stops before it can run, and what the model and the transcript are told about it. */
+export interface Refusal {
+  /** The tool result the model reads. */
+  history: string;
+  /** How the transcript shows it: a failed call, or (for a repeat) only a notice. */
+  shown: { label: string; output: string; summary: string } | { notice: string };
+  refused: Refused;
+  /** Counts towards escalating to the heavy model, with this reason; without one the step still counts as failed. */
+  strike?: string;
+}
+
+/** A call that may go on to the permission checks, with its arguments parsed. */
+export interface Admitted {
+  name: string;
+  tool: ToolDef;
+  args: Record<string, unknown>;
+  label: string;
+}
+
+/**
+ * The checks that need no I/O, in order: the tool exists (call_tool unwrapped), its arguments parse, this agent may
+ * use it, and it isn't the same call made over and over. Pure, so the refusals' wording has a direct test.
+ */
+export function admitCall(
+  call: ToolCall,
+  byName: Map<string, ToolDef>,
+  allowedTools: Set<string> | undefined,
+  repeats: RepeatedCalls,
+): Admitted | { name: string; refusal: Refusal } {
+  const { name, args: raw } = unwrapCall(call.function.name, call.function.arguments);
+  const tool = name === CALL_TOOL ? undefined : byName.get(name);
+  if (!tool) {
+    const available = [...byName.keys()].filter((n) => n !== CALL_TOOL).join(', ');
+    return {
+      name,
+      refusal: {
+        history: `Unknown tool "${name}". Available: ${available}.`,
+        shown: { label: '', output: 'unknown tool', summary: 'unknown tool' },
+        refused: 'unknown_tool',
+        strike: 'called a tool that does not exist',
+      },
+    };
+  }
+  const parsed = parseArgs(tool, raw);
+  if (!parsed.ok)
+    return {
+      name,
+      refusal: {
+        history: parsed.error,
+        shown: { label: '', output: parsed.error, summary: 'bad arguments' },
+        refused: 'invalid_args',
+        strike: 'sent invalid tool arguments',
+      },
+    };
+  const label = tool.label?.(parsed.args as never) ?? '';
+  if (allowedTools && !allowedTools.has(name))
+    return {
+      name,
+      refusal: {
+        history: `${name} isn't available to this agent. Use: ${[...allowedTools].join(', ')}.`,
+        shown: { label, output: 'not available to this agent', summary: 'not available here' },
+        refused: 'unknown_tool',
+      },
+    };
+  if (repeats.stuck(name, parsed.args))
+    return {
+      name,
+      refusal: {
+        history:
+          'You already made this exact call several times. Use the earlier results, try something different, or answer the user.',
+        shown: { notice: `Stopped a repeated ${name} call` },
+        refused: 'repeated',
+        strike: 'kept repeating the same call',
+      },
+    };
+  return { name, tool, args: parsed.args, label };
+}
+
+/**
+ * One call's answer: the tool result the model reads, the transcript's tool_end event, and the outcome the next
+ * request's telemetry record carries.
+ */
+export class CallAnswer {
+  /** What the transcript shows next to the tool name; set once the arguments are known (and again if edited). */
+  label = '';
+
+  constructor(
+    readonly id: string,
+    /** The tool as the model meant it (unwrapped from call_tool). */
+    readonly name: string,
+    private readonly write: (content: string) => void,
+    private readonly outcomes: ToolOutcome[],
+  ) {}
+
+  /** Write the tool result the model reads. */
+  answer(content: string) {
+    this.write(content);
+  }
+
+  /** How the call ended, for telemetry (classified before checks and hooks add to the text). */
+  outcome(c: Omit<FinishedCall, 'tool'>) {
+    this.outcomes.push(classifyCall({ tool: this.name, ...c }));
+  }
+
+  /** The transcript event for a finished call. */
+  end(result: ToolResult, ms = 0): AgentEvent {
+    return { type: 'tool_end', id: this.id, name: this.name, label: this.label, ms, result };
+  }
+
+  /** A call turned down before it ran (permissions, a hook, plan mode, the user): the model reads `history`. */
+  refuse(history: string, summary: string, output = history, refused: Refused = 'denied'): AgentEvent {
+    this.outcome({ ok: false, refused });
+    this.answer(history);
+    return this.end({ output, isError: true, summary });
+  }
+}
+
+/**
+ * Run a tool, turning what it reports through `progress` into tool_progress events while it runs. A tool that throws
+ * becomes an error result, unless the turn was cancelled, in which case the error is rethrown.
+ */
+export async function* runWithProgress(
+  start: (progress: (text: string) => void) => Promise<ToolResult | string>,
+  id: string,
+  signal: AbortSignal,
+): AsyncGenerator<AgentEvent, ToolResult> {
+  const queue: string[] = [];
+  let wake: (() => void) | undefined;
+  let settled: { r?: ToolResult | string; e?: unknown } | undefined;
+  start((t) => {
+    queue.push(t);
+    wake?.();
+  }).then(
+    (r) => {
+      settled = { r };
+      wake?.();
+    },
+    (e) => {
+      settled = { e };
+      wake?.();
+    },
+  );
+  while (!settled) {
+    await new Promise<void>((res) => {
+      wake = res;
+      if (settled || queue.length) res();
+    });
+    wake = undefined;
+    while (queue.length) yield { type: 'tool_progress', id, text: queue.shift()! };
+  }
+  const done = settled as { r?: ToolResult | string; e?: unknown };
+  if ('e' in done) {
+    if (signal.aborted) throw done.e;
+    const msg = (done.e as Error)?.message ?? String(done.e);
+    return { output: `Error: ${msg}`, isError: true, summary: msg.slice(0, 80) };
+  }
+  return typeof done.r === 'string' ? { output: done.r } : done.r!;
+}
+
+/**
+ * The path a call's approval covers, when the user approved it after it asked: ask rules then no longer hide what is
+ * inside it (see readBlocked). grep and list_dir without a path cover the project folder.
+ */
+export function approvedPathFor(name: string, args: Record<string, unknown>, cwd: string, asked: boolean) {
+  if (!asked || (typeof args.path !== 'string' && name !== 'grep' && name !== 'list_dir')) return undefined;
+  return resolvePath(cwd, typeof args.path === 'string' ? args.path : '.');
+}

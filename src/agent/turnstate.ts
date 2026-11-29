@@ -1,5 +1,6 @@
 import type { Think } from '../llm/backend';
 import type { ToolDef } from '../tools/registry';
+import type { ToolOutcome } from './failures';
 import { RepeatedCalls } from './repeats';
 
 /**
@@ -8,6 +9,8 @@ import { RepeatedCalls } from './repeats';
  * Session.run(); the session's own fields hold only what outlasts a turn.
  */
 export class TurnState {
+  /** How the last step's tool calls ended, for the next answered request's telemetry record. */
+  readonly outcomes: ToolOutcome[] = [];
   /** Exact calls already made this turn, to stop a model that keeps repeating one. */
   readonly repeats = new RepeatedCalls();
   /** Text streamed for the current step, kept for the note an interrupted reply leaves. */

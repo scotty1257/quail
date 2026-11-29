@@ -1,20 +1,26 @@
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
-import type { Message, Tool } from 'ollama';
+import type { Message, Tool, ToolCall } from 'ollama';
 import { shortModel } from '../agents';
-import { apiIndex, missingMemberHints } from '../apidocs';
 import { isHarnessMessage, stripContext } from '../attachments';
 import type { Checkpoints } from '../checkpoints';
 import { autoVerify, condenseOutput } from '../checks';
-import { type Config, keepAlive, type Mode, numCtx, reasoningReplay, requestCtx, routeModel } from '../config';
+import {
+  type Config,
+  type HookEvent,
+  keepAlive,
+  type Mode,
+  numCtx,
+  reasoningReplay,
+  requestCtx,
+  routeModel,
+} from '../config';
 import { BackendError } from '../llm/backend';
 import { calibration } from '../llm/calibration';
 import { chatStream, listModels, makeRoomFor } from '../llm/client';
 import { remoteModel } from '../llm/providers';
-import { formatDiagnostics, lspFor } from '../lsp';
-import { canSandbox, sandboxRootProblem } from '../sandbox';
+import { canSandbox } from '../sandbox';
 import {
-  decide,
   loadSettings,
   type Rules,
   readBlocked,
@@ -27,8 +33,7 @@ import {
 import { saveSession } from '../store/db';
 import { SessionPerf, type StepType, setTelemetry } from '../telemetry';
 import { estimateTokens } from '../tokens';
-import { resolvePath } from '../tools/fs';
-import { CALL_TOOL, toolSurface } from '../tools/meta';
+import { toolSurface } from '../tools/meta';
 import { capOutput, scratchRoot } from '../tools/output';
 import { todayString } from '../tools/personal';
 import { exitPlanTool, renderPlan, stepsFromText } from '../tools/plan';
@@ -43,6 +48,7 @@ import {
   truncate,
 } from '../tools/registry';
 import { runCommandTool, takeJobNotices } from '../tools/shell';
+import { type Approval, approvalFor } from './approval';
 import {
   type CompactOutcome,
   compactionNeed,
@@ -60,13 +66,16 @@ import {
 } from './compaction';
 import { continuation } from './continuation';
 import type { AgentEvent, ApprovalAnswer, ApprovalRequest } from './events';
-import { classifyCall, type FinishedCall, type ToolOutcome } from './failures';
-import { RequestRecorder, unwrapCall } from './recorder';
+import { apiHints, editFeedback } from './feedback';
+import { RequestRecorder } from './recorder';
 import { type AgentReport, parseReport, REPORT_SCHEMA, renderReport } from './report';
 import { buildRequest, canonicalMessage, type FrozenPrefix, freezeTools, normalizeText } from './request';
 import { observeThinkToggle, routeThinking, storedToggleUnsafe } from './think';
+import { admitCall, approvedPathFor, CallAnswer, runWithProgress, WRITE_TOOLS } from './toolcall';
 import { TurnState } from './turnstate';
 import { Watchdog } from './watchdog';
+
+export { type Approval, approvalFor } from './approval';
 
 export type { AgentEvent, ApprovalAnswer, ApprovalRequest } from './events';
 export { type AgentReport, parseReport, renderReport } from './report';
@@ -91,33 +100,10 @@ export interface SessionInit {
   rules?: Partial<Rules>;
 }
 
-const WRITE_TOOLS = new Set(['edit_file', 'write_file']);
-/** Whether a tool call runs, asks the human first (and why), or is refused by a deny rule. */
-export type Approval = { ask: boolean; reason?: string; deny?: string };
-
-/**
- * The approval decision for one tool call, pulled out of Session so a test can call it. The order matters: a deny rule
- * wins over everything; then a tool's alwaysAsk (protected writes, secret reads) asks even under an allow rule and in
- * auto mode; then ask and allow rules; then the tool's risk with auto mode and "always allow" answers.
- */
-export function approvalFor(
-  t: ToolDef,
-  args: Record<string, unknown>,
-  risk: Risk,
-  s: { rules: Rules; cwd: string; ctx: ToolContext; auto: boolean; allowed: Set<string>; autoApproveNetwork?: boolean },
-): Approval {
-  const rule = decide(s.rules, t.name, args, s.cwd);
-  if (rule === 'deny') return { ask: false, deny: 'a deny rule in your permissions' };
-  const reason = t.alwaysAsk?.(args as never, s.ctx);
-  if (reason) return { ask: true, reason };
-  if (rule === 'ask') return { ask: true, reason: 'an "ask" rule in your permissions' };
-  if (risk === 'safe' || rule === 'allow') return { ask: false };
-  if (risk === 'network') return { ask: !s.autoApproveNetwork && !s.allowed.has(t.name) };
-  const autoRun = s.auto || s.allowed.has(t.name);
-  // An unasked command runs in the sandbox, which can't protect anything when the project is the home folder.
-  const rootProblem = autoRun && risk === 'exec' && s.ctx.config.sandbox && canSandbox && sandboxRootProblem(s.cwd);
-  if (rootProblem) return { ask: true, reason: rootProblem };
-  return { ask: !autoRun };
+/** What a running turn needs from its caller: a way to cancel it, and a human to approve calls. */
+interface TurnOptions {
+  signal: AbortSignal;
+  approve: (r: ApprovalRequest) => Promise<ApprovalAnswer>;
 }
 
 export class Session {
@@ -158,8 +144,6 @@ export class Session {
   turn: Record<string, unknown> = {};
   /** Cache reuse, prefill and decode totals for this session (/perf, status line). */
   perf = new SessionPerf();
-  /** How the last step's tool calls ended, for the next request's telemetry record. */
-  private stepTools: ToolOutcome[] = [];
   /** User turns run in this session. */
   turns = 0;
   /** What the next request is for (see StepType). */
@@ -325,7 +309,6 @@ export class Session {
     this.messages = [];
     this.recorder.markRewritten();
     this.perf = new SessionPerf();
-    this.stepTools = [];
     this.turns = 0;
     this.summary = '';
     this.pinned = { task: '', constraints: [], decisions: [], files: [], progress: '' };
@@ -594,10 +577,7 @@ export class Session {
   }
 
   /** Run one user turn: model → tools → model … until the model answers without tool calls. */
-  async *run(
-    input: string,
-    opts: { signal: AbortSignal; approve: (r: ApprovalRequest) => Promise<ApprovalAnswer>; images?: string[] },
-  ): AsyncGenerator<AgentEvent> {
+  async *run(input: string, opts: TurnOptions & { images?: string[] }): AsyncGenerator<AgentEvent> {
     // A finished plan belongs to the previous task.
     if (this.plan.length && this.plan.every((p) => p.status === 'done')) this.plan = [];
     const startModel = this.model;
@@ -605,7 +585,6 @@ export class Session {
     this.model = routeModel(this.config, this.model); // /model may have picked a name the profile routes
     this.turns++;
     this.nextStep = 'user';
-    this.stepTools = []; // a turn that ended early leaves outcomes no step reported
 
     let extra: string | undefined;
     if (this.beforeTurn) {
@@ -620,14 +599,8 @@ export class Session {
       }
     }
 
-    if (!this.ephemeral && this.settings.hooks.some((h) => h.event === 'UserPromptSubmit')) {
-      const h = await runHooks(this.settings.hooks, 'UserPromptSubmit', {
-        cwd: this.cwd,
-        sessionId: this.id,
-        prompt: input,
-        signal: opts.signal,
-        sandbox: this.sandboxesProjectCommands(),
-      });
+    const h = this.ephemeral ? undefined : await this.runHook('UserPromptSubmit', opts.signal, { prompt: input });
+    if (h) {
       for (const w of h.warnings) yield { type: 'notice', text: w };
       if (h.block) {
         yield { type: 'notice', text: `A UserPromptSubmit hook blocked this message: ${h.block}` };
@@ -661,7 +634,7 @@ export class Session {
         let assistant: Message | undefined;
         state.partial = '';
         // Plan mode narrows what may run, not what the model is shown: the tool list is part of the cached prefix.
-        const visibleNames = new Set(this.visibleTools().map((t) => t.name));
+        const _visibleNames = new Set(this.visibleTools().map((t) => t.name));
         // Reminders are written into the history (once, when they change) rather than patched onto a copy of the
         // last message: every earlier byte of the request then stays identical turn to turn, so llama.cpp / vLLM /
         // Ollama can reuse their cached prefix instead of re-reading the whole conversation.
@@ -736,7 +709,7 @@ export class Session {
                 step,
                 stepThink,
                 undefined,
-                this.stepTools.splice(0),
+                state.outcomes.splice(0),
               );
               // Some templates render the conversation differently per think flag, so switching it per step re-reads
               // everything. Only a request that extended the previous one on the same model, whose cache the server
@@ -907,7 +880,7 @@ export class Session {
             if (opts.signal.aborted) return;
             if (!r.ok) {
               state.verifyRounds++;
-              const hints = this.apiHints(r.output);
+              const hints = apiHints(this.config, this.cwd, r.output);
               this.messages.push({
                 role: 'user',
                 content: `[automatic check] \`${verify}\` failed (exit ${r.code}). Fix the problems, then finish:\n\`\`\`\n${condenseOutput(r.output, 6000)}\n\`\`\`${hints ? `\n\n<api_reference>\n${hints}\n</api_reference>` : ''}`,
@@ -916,14 +889,8 @@ export class Session {
               continue;
             }
           }
-          if (this.settings.hooks.some((h) => h.event === 'Stop') && state.stopBlocks < 3) {
-            const h = await runHooks(this.settings.hooks, 'Stop', {
-              cwd: this.cwd,
-              sessionId: this.id,
-              result: assistant?.content,
-              signal: opts.signal,
-              sandbox: this.sandboxesProjectCommands(),
-            });
+          const h = state.stopBlocks < 3 && (await this.runHook('Stop', opts.signal, { result: assistant?.content }));
+          if (h) {
             for (const w of h.warnings) yield { type: 'notice', text: w };
             if (h.block) {
               state.stopBlocks++;
@@ -936,296 +903,8 @@ export class Session {
           return;
         }
 
-        state.stepFailed = false;
         const ranTask = calls.some((c) => c.function.name === 'task');
-        for (const call of calls) {
-          const unwrapped = unwrapCall(call.function.name, call.function.arguments);
-          const name = unwrapped.name;
-          const id = randomUUID();
-          const tool = name === CALL_TOOL ? undefined : state.byName.get(name);
-          // The result answers the call as the model made it (call_tool stays call_tool in history).
-          const pushResult = (content: string) =>
-            this.messages.push({ role: 'tool', content: normalizeText(content), tool_name: call.function.name });
-          const outcome = (c: Omit<FinishedCall, 'tool'>) => this.stepTools.push(classifyCall({ tool: name, ...c }));
-
-          if (!tool) {
-            pushResult(
-              `Unknown tool "${name}". Available: ${[...state.byName.keys()].filter((n) => n !== CALL_TOOL).join(', ')}.`,
-            );
-            yield {
-              type: 'tool_end',
-              id,
-              name,
-              label: '',
-              ms: 0,
-              result: { output: 'unknown tool', isError: true, summary: 'unknown tool' },
-            };
-            outcome({ ok: false, refused: 'unknown_tool' });
-            yield* this.strike(state, 'called a tool that does not exist');
-            continue;
-          }
-          const parsed = parseArgs(tool, unwrapped.args);
-          if (!parsed.ok) {
-            pushResult(parsed.error);
-            yield {
-              type: 'tool_end',
-              id,
-              name,
-              label: '',
-              ms: 0,
-              result: { output: parsed.error, isError: true, summary: 'bad arguments' },
-            };
-            outcome({ ok: false, refused: 'invalid_args' });
-            yield* this.strike(state, 'sent invalid tool arguments');
-            continue;
-          }
-          let args = parsed.args;
-          let label = tool.label?.(args as never) ?? '';
-          let editedNote = '';
-          if (this.allowedTools && !this.allowedTools.has(name)) {
-            pushResult(`${name} isn't available to this agent. Use: ${[...this.allowedTools].join(', ')}.`);
-            yield {
-              type: 'tool_end',
-              id,
-              name,
-              label,
-              ms: 0,
-              result: { output: 'not available to this agent', isError: true, summary: 'not available here' },
-            };
-            outcome({ ok: false, refused: 'unknown_tool' });
-            state.stepFailed = true;
-            continue;
-          }
-
-          if (state.repeats.stuck(name, parsed.args)) {
-            pushResult(
-              'You already made this exact call several times. Use the earlier results, try something different, or answer the user.',
-            );
-            yield { type: 'notice', text: `Stopped a repeated ${name} call` };
-            outcome({ ok: false, refused: 'repeated' });
-            yield* this.strike(state, 'kept repeating the same call');
-            continue;
-          }
-
-          const refuse = (output: string, summary: string) => {
-            state.stepFailed = true;
-            outcome({ ok: false, refused: 'denied' });
-            pushResult(output);
-            return { type: 'tool_end' as const, id, name, label, ms: 0, result: { output, isError: true, summary } };
-          };
-
-          if (name === 'exit_plan') {
-            if (!this.planMode) {
-              const out = 'The plan is already approved — go ahead and do the work.';
-              pushResult(out);
-              yield { type: 'tool_end', id, name, label, ms: 0, result: { output: out, hidden: true } };
-              outcome({ ok: true });
-              continue;
-            }
-            const plan = String(args.plan ?? '');
-            const r = yield* this.approvePlan(plan, opts.approve);
-            if (r.outcome === 'rejected') {
-              yield refuse('The user rejected the plan. Wait for their instructions.', 'plan rejected');
-              return;
-            }
-            if (r.outcome === 'feedback') {
-              yield refuse(
-                `The user wants changes to the plan: ${r.feedback}\nKeep investigating if needed, then call exit_plan again with the revised plan.`,
-                'changes requested',
-              );
-              continue;
-            }
-            const out = `The user approved the plan${this.auto ? ' and turned on auto mode' : ''}. Implement it now, step by step${this.plan.length ? ', marking progress with the plan tool' : ''}. Verify the result when done.`;
-            pushResult(out);
-            yield {
-              type: 'tool_end',
-              id,
-              name,
-              label: 'plan',
-              ms: 0,
-              result: { output: out, summary: 'approved', display: plan },
-            };
-            outcome({ ok: true });
-            continue;
-          }
-
-          const risk = typeof tool.risk === 'function' ? tool.risk(args as never, this.ctx(opts.signal)) : tool.risk;
-          if (this.planMode && (!visibleNames.has(name) || risk === 'write' || risk === 'exec')) {
-            yield refuse(
-              `Plan mode is read-only: ${name} ${label} was not run. Investigate with read-only tools, then call exit_plan with your plan.`,
-              'plan mode: read-only',
-            );
-            continue;
-          }
-          const need = this.needsApproval(tool, args, risk);
-          if (need.deny) {
-            yield refuse(
-              `Blocked: ${name} ${label} is not allowed by ${need.deny}. Don't retry it; find another way or ask the user.`,
-              'blocked by permissions',
-            );
-            continue;
-          }
-          if (this.settings.hooks.some((h) => h.event === 'PreToolUse')) {
-            const h = await runHooks(this.settings.hooks, 'PreToolUse', {
-              cwd: this.cwd,
-              sessionId: this.id,
-              tool: name,
-              args,
-              signal: opts.signal,
-              sandbox: this.sandboxesProjectCommands(),
-            });
-            for (const w of h.warnings) yield { type: 'notice', text: w };
-            if (h.block) {
-              yield refuse(`A hook blocked this ${name} call: ${h.block}`, 'blocked by hook');
-              continue;
-            }
-          }
-          if (need.ask) {
-            const preview = await tool.preview?.(args as never, this.ctx(opts.signal)).catch(() => undefined);
-            const rule = need.reason ? undefined : suggestRule(name, args, this.cwd);
-            const answer = await opts.approve({ tool, label, args, risk, preview, reason: need.reason, rule });
-            if (answer === 'always') this.allowed.add(tool.name);
-            if (answer === 'project' && rule) {
-              saveRule(this.settings.key, rule);
-              this.settings.rules.allow.push(rule);
-            }
-            if (typeof answer === 'object' && 'edit' in answer) {
-              // The user changed the call before approving it: run theirs, and tell the model what actually ran.
-              const edited = parseArgs(tool, { ...args, ...answer.edit });
-              if (edited.ok) {
-                args = edited.args;
-                label = tool.label?.(args as never) ?? label;
-                editedNote = `[The user edited this call before running it: ${JSON.stringify(answer.edit)}]\n`;
-              }
-            } else if (answer === 'no' || typeof answer === 'object') {
-              const fb = typeof answer === 'object' && 'feedback' in answer ? ` The user said: ${answer.feedback}` : '';
-              state.stepFailed = true;
-              pushResult(`The user declined this ${name} call.${fb} Do not retry it unchanged.`);
-              yield {
-                type: 'tool_end',
-                id,
-                name,
-                label,
-                ms: 0,
-                result: { output: 'declined', isError: true, summary: 'declined' },
-              };
-              outcome({ ok: false, refused: 'denied' });
-              if (answer === 'no') return; // hand control back to the user
-              continue;
-            }
-          }
-
-          yield { type: 'tool_start', id, name, label };
-          const started = Date.now();
-          let result: ToolResult;
-          // Commands that ran without a human looking at them are sandboxed.
-          const sandbox = risk === 'exec' && !need.ask && this.config.sandbox;
-          const queue: string[] = [];
-          let wake: (() => void) | undefined;
-          let settled: { r?: ToolResult | string; e?: unknown } | undefined;
-          // The user approved this call after it asked: ask rules no longer hide what is inside its own path.
-          const approvedPath =
-            need.ask && (typeof args.path === 'string' || name === 'grep' || name === 'list_dir')
-              ? resolvePath(this.cwd, typeof args.path === 'string' ? args.path : '.')
-              : undefined;
-          const ctx: ToolContext = {
-            ...this.ctx(opts.signal, approvedPath),
-            sandbox,
-            progress: (t) => {
-              queue.push(t);
-              wake?.();
-            },
-            spawnAgent: (agent, task, signal, progress) => this.runAgent(agent, task, signal, progress, opts.approve),
-          };
-          tool.run(args as never, ctx).then(
-            (r) => {
-              settled = { r };
-              wake?.();
-            },
-            (e) => {
-              settled = { e };
-              wake?.();
-            },
-          );
-          while (!settled) {
-            await new Promise<void>((res) => {
-              wake = res;
-              if (settled || queue.length) res();
-            });
-            wake = undefined;
-            while (queue.length) yield { type: 'tool_progress', id, text: queue.shift()! };
-          }
-          const done = settled as { r?: ToolResult | string; e?: unknown };
-          if ('e' in done) {
-            if (opts.signal.aborted) throw done.e;
-            const msg = (done.e as Error)?.message ?? String(done.e);
-            result = { output: `Error: ${msg}`, isError: true, summary: msg.slice(0, 80) };
-          } else result = typeof done.r === 'string' ? { output: done.r } : done.r!;
-          state.repeats.ran(name, parsed.args, !result.isError && (risk === 'write' || risk === 'exec'));
-          // Classified before checks, hooks and the output cap add to the text (the cap can cut run_command's exit line).
-          outcome({ ok: !result.isError, output: result.output, summary: result.summary });
-
-          if (WRITE_TOOLS.has(name) && !result.isError) {
-            this.turn.edited = true;
-            const check = this.mode === 'code' ? this.settings.checks.afterEdit : '';
-            if (check && !opts.signal.aborted) {
-              const c = await runCheck(check, this.cwd, opts.signal, 120, this.sandboxesProjectCommands());
-              if (c.notice) yield { type: 'notice', text: c.notice };
-              if (!c.ok) {
-                const hints = this.apiHints(c.output);
-                result = {
-                  ...result,
-                  output: `${result.output}\n\n[automatic check \`${check}\` failed after this edit — fix it]\n${condenseOutput(c.output, 4000)}${hints ? `\n\n<api_reference>\n${hints}\n</api_reference>` : ''}`,
-                  summary: `${result.summary ?? 'done'} · check failed`,
-                };
-              }
-            } else if (
-              this.mode === 'code' &&
-              this.settings.checks.lspDiagnostics !== false &&
-              typeof args.path === 'string' &&
-              !opts.signal.aborted
-            ) {
-              const diag = await this.editDiagnostics(args.path);
-              if (diag) {
-                result = {
-                  ...result,
-                  output: `${result.output}\n\n[compiler errors in ${args.path} after this edit — fix them]\n${diag.text}`,
-                  summary: `${result.summary ?? 'done'} · ${diag.errors} error${diag.errors === 1 ? '' : 's'}`,
-                };
-              }
-            }
-          }
-          if (this.settings.hooks.some((h) => h.event === 'PostToolUse') && !opts.signal.aborted) {
-            const h = await runHooks(this.settings.hooks, 'PostToolUse', {
-              cwd: this.cwd,
-              sessionId: this.id,
-              tool: name,
-              args,
-              result: result.output,
-              isError: result.isError,
-              signal: opts.signal,
-              sandbox: this.sandboxesProjectCommands(),
-            });
-            for (const w of h.warnings) yield { type: 'notice', text: w };
-            if (h.block) result = { ...result, output: `${result.output}\n\n[hook feedback]\n${h.block}` };
-          }
-          // Every tool result has a token cap; the full output goes to a scratch file the model can read.
-          const capped = capOutput(result.output, {
-            tool: name,
-            maxTokens: tool.maxOutputTokens ?? this.config.tools?.maxOutputTokens ?? 4000,
-            model: this.model,
-            scratchDir: join(scratchRoot(), this.id),
-            hint: tool.outputHint,
-          });
-          if (capped.capped)
-            result = { ...result, output: capped.text, summary: `${result.summary ?? 'done'} · long output saved` };
-          pushResult(editedNote + result.output);
-          yield { type: 'tool_end', id, name, label, result, ms: Date.now() - started };
-          if (name === 'plan' && !result.isError) yield { type: 'plan', steps: this.plan };
-          if (opts.signal.aborted) return;
-          if (result.isError)
-            yield* this.strike(state, name === 'run_command' ? 'commands kept failing' : `${name} kept failing`);
-        }
+        if ((yield* this.runToolCalls(calls, state, opts)) === 'stop') return;
         state.endStep();
         // A subagent's requests have since displaced this conversation from the server's cache.
         if (ranTask) state.lastThink = undefined;
@@ -1273,36 +952,243 @@ export class Session {
     yield { type: 'escalated', from, to: heavy, reason };
   }
 
-  /** Errors the language server reports for a file right after an edit (undefined when clean or unavailable). */
-  private async editDiagnostics(path: string): Promise<{ text: string; errors: number } | undefined> {
-    const abs = resolvePath(this.cwd, path);
-    try {
-      // A cold server (first edit) gets a few seconds to start; it keeps starting in the background either way.
-      const client = await Promise.race([
-        lspFor(this.cwd, abs, this.config.lsp),
-        new Promise<undefined>((r) => setTimeout(r, 8000)),
-      ]);
-      if (!client) return;
-      const diags = await client.diagnostics(abs, 6000);
-      const errors = diags.filter((d) => (d.severity ?? 1) === 1);
-      if (!errors.length) return;
-      const text = formatDiagnostics(path, errors, 1, 20);
-      const hints = this.apiHints(text);
-      return { text: hints ? `${text}\n\n<api_reference>\n${hints}\n</api_reference>` : text, errors: errors.length };
-    } catch {
-      return;
-    }
+  /** Run one step's tool calls in order. 'stop' ends the turn: the user said no, or cancelled. */
+  private async *runToolCalls(
+    calls: ToolCall[],
+    state: TurnState,
+    opts: TurnOptions,
+  ): AsyncGenerator<AgentEvent, 'stop' | undefined> {
+    state.stepFailed = false;
+    for (const call of calls) if ((yield* this.runToolCall(call, state, opts)) === 'stop') return 'stop';
   }
 
-  /** For "X has no member Y" errors on documented library types, the real members. */
-  private apiHints(errors: string): string {
-    if (this.config.apiDocs?.auto === false) return '';
-    try {
-      const idx = apiIndex(this.config, this.cwd);
-      return idx ? missingMemberHints(idx, errors) : '';
-    } catch {
-      return '';
+  /**
+   * One tool call, from the model's request to the result in history: admission (exists, parses, allowed, not a
+   * repeat), exit_plan, plan mode, permissions, the PreToolUse hook, the user's approval, the run itself, checks
+   * after an edit, the PostToolUse hook and the output cap.
+   */
+  private async *runToolCall(
+    call: ToolCall,
+    state: TurnState,
+    opts: TurnOptions,
+  ): AsyncGenerator<AgentEvent, 'stop' | undefined> {
+    const admitted = admitCall(call, state.byName, this.allowedTools, state.repeats);
+    // The result answers the call as the model made it (call_tool stays call_tool in history).
+    const write = (content: string) =>
+      this.messages.push({ role: 'tool', content: normalizeText(content), tool_name: call.function.name });
+    const answer = new CallAnswer(randomUUID(), admitted.name, write, state.outcomes);
+    if ('refusal' in admitted) {
+      const { refusal } = admitted;
+      answer.label = 'label' in refusal.shown ? refusal.shown.label : '';
+      if ('notice' in refusal.shown) {
+        answer.answer(refusal.history);
+        yield { type: 'notice', text: refusal.shown.notice };
+        answer.outcome({ ok: false, refused: refusal.refused });
+      } else yield answer.refuse(refusal.history, refusal.shown.summary, refusal.shown.output, refusal.refused);
+      if (refusal.strike) yield* this.strike(state, refusal.strike);
+      else state.stepFailed = true;
+      return;
     }
+    const { name, tool } = admitted;
+    let args = admitted.args;
+    answer.label = admitted.label;
+    const refuse = (output: string, summary: string) => {
+      state.stepFailed = true;
+      return answer.refuse(output, summary);
+    };
+    if (name === 'exit_plan') return yield* this.exitPlanCall(String(args.plan ?? ''), answer, refuse, opts);
+
+    const risk = typeof tool.risk === 'function' ? tool.risk(args as never, this.ctx(opts.signal)) : tool.risk;
+    const label = answer.label;
+    if (this.planMode && (!this.visibleTools().some((t) => t.name === name) || risk === 'write' || risk === 'exec')) {
+      yield refuse(
+        `Plan mode is read-only: ${name} ${label} was not run. Investigate with read-only tools, then call exit_plan with your plan.`,
+        'plan mode: read-only',
+      );
+      return;
+    }
+    const need = this.needsApproval(tool, args, risk);
+    if (need.deny) {
+      yield refuse(
+        `Blocked: ${name} ${label} is not allowed by ${need.deny}. Don't retry it; find another way or ask the user.`,
+        'blocked by permissions',
+      );
+      return;
+    }
+    const pre = await this.runHook('PreToolUse', opts.signal, { tool: name, args });
+    if (pre) {
+      for (const w of pre.warnings) yield { type: 'notice', text: w };
+      if (pre.block) {
+        yield refuse(`A hook blocked this ${name} call: ${pre.block}`, 'blocked by hook');
+        return;
+      }
+    }
+    let editedNote = '';
+    if (need.ask) {
+      const asked = await this.askToRun(tool, args, risk, need, answer.label, opts);
+      if ('declined' in asked) {
+        const fb =
+          typeof asked.declined === 'object' && 'feedback' in asked.declined
+            ? ` The user said: ${asked.declined.feedback}`
+            : '';
+        state.stepFailed = true;
+        yield answer.refuse(
+          `The user declined this ${name} call.${fb} Do not retry it unchanged.`,
+          'declined',
+          'declined',
+        );
+        if (asked.declined === 'no') return 'stop'; // hand control back to the user
+        return;
+      }
+      if (asked.edit) {
+        args = asked.edit.args;
+        answer.label = tool.label?.(args as never) ?? answer.label;
+        editedNote = asked.edit.note;
+      }
+    }
+
+    yield { type: 'tool_start', id: answer.id, name, label: answer.label };
+    const started = Date.now();
+    const ctx: ToolContext = {
+      ...this.ctx(opts.signal, approvedPathFor(name, args, this.cwd, need.ask)),
+      // Commands that ran without a human looking at them are sandboxed.
+      sandbox: risk === 'exec' && !need.ask && this.config.sandbox,
+      spawnAgent: (agent, task, signal, progress) => this.runAgent(agent, task, signal, progress, opts.approve),
+    };
+    let result = yield* runWithProgress(
+      (progress) => tool.run(args as never, { ...ctx, progress }),
+      answer.id,
+      opts.signal,
+    );
+    state.repeats.ran(name, admitted.args, !result.isError && (risk === 'write' || risk === 'exec'));
+    // Classified before checks, hooks and the output cap add to the text (the cap can cut run_command's exit line).
+    answer.outcome({ ok: !result.isError, output: result.output, summary: result.summary });
+    if (WRITE_TOOLS.has(name) && !result.isError) {
+      this.turn.edited = true;
+      const fed = await editFeedback(result, {
+        config: this.config,
+        cwd: this.cwd,
+        mode: this.mode,
+        checks: this.settings.checks,
+        path: args.path,
+        signal: opts.signal,
+        sandbox: this.sandboxesProjectCommands(),
+      });
+      if (fed.notice) yield { type: 'notice', text: fed.notice };
+      result = fed.result;
+    }
+    const post =
+      !opts.signal.aborted &&
+      (await this.runHook('PostToolUse', opts.signal, {
+        tool: name,
+        args,
+        result: result.output,
+        isError: result.isError,
+      }));
+    if (post) {
+      for (const w of post.warnings) yield { type: 'notice', text: w };
+      if (post.block) result = { ...result, output: `${result.output}\n\n[hook feedback]\n${post.block}` };
+    }
+    // Every tool result has a token cap; the full output goes to a scratch file the model can read.
+    const capped = capOutput(result.output, {
+      tool: name,
+      maxTokens: tool.maxOutputTokens ?? this.config.tools?.maxOutputTokens ?? 4000,
+      model: this.model,
+      scratchDir: join(scratchRoot(), this.id),
+      hint: tool.outputHint,
+    });
+    if (capped.capped)
+      result = { ...result, output: capped.text, summary: `${result.summary ?? 'done'} · long output saved` };
+    answer.answer(editedNote + result.output);
+    yield answer.end(result, Date.now() - started);
+    if (name === 'plan' && !result.isError) yield { type: 'plan', steps: this.plan };
+    if (opts.signal.aborted) return 'stop';
+    if (result.isError)
+      yield* this.strike(state, name === 'run_command' ? 'commands kept failing' : `${name} kept failing`);
+  }
+
+  /**
+   * Ask the user about a call. 'always' and 'project' also remember the answer; an edited call comes back with its
+   * new arguments and a note telling the model what actually ran.
+   */
+  private async askToRun(
+    tool: ToolDef,
+    args: Record<string, unknown>,
+    risk: Risk,
+    need: Approval,
+    label: string,
+    opts: TurnOptions,
+  ): Promise<{ declined: ApprovalAnswer } | { edit?: { args: Record<string, unknown>; note: string } }> {
+    const preview = await tool.preview?.(args as never, this.ctx(opts.signal)).catch(() => undefined);
+    const rule = need.reason ? undefined : suggestRule(tool.name, args, this.cwd);
+    const answer = await opts.approve({ tool, label, args, risk, preview, reason: need.reason, rule });
+    if (answer === 'always') this.allowed.add(tool.name);
+    if (answer === 'project' && rule) {
+      saveRule(this.settings.key, rule);
+      this.settings.rules.allow.push(rule);
+    }
+    if (typeof answer === 'object' && 'edit' in answer) {
+      // The user changed the call before approving it: run theirs.
+      const edited = parseArgs(tool, { ...args, ...answer.edit });
+      if (!edited.ok) return {};
+      return {
+        edit: {
+          args: edited.args,
+          note: `[The user edited this call before running it: ${JSON.stringify(answer.edit)}]\n`,
+        },
+      };
+    }
+    if (answer === 'no' || typeof answer === 'object') return { declined: answer };
+    return {};
+  }
+
+  /** exit_plan: show the plan for approval, and tell the model what the user decided. */
+  private async *exitPlanCall(
+    plan: string,
+    answer: CallAnswer,
+    refuse: (output: string, summary: string) => AgentEvent,
+    opts: TurnOptions,
+  ): AsyncGenerator<AgentEvent, 'stop' | undefined> {
+    if (!this.planMode) {
+      const out = 'The plan is already approved — go ahead and do the work.';
+      answer.answer(out);
+      yield answer.end({ output: out, hidden: true });
+      answer.outcome({ ok: true });
+      return;
+    }
+    const r = yield* this.approvePlan(plan, opts.approve);
+    if (r.outcome === 'rejected') {
+      yield refuse('The user rejected the plan. Wait for their instructions.', 'plan rejected');
+      return 'stop';
+    }
+    if (r.outcome === 'feedback') {
+      yield refuse(
+        `The user wants changes to the plan: ${r.feedback}\nKeep investigating if needed, then call exit_plan again with the revised plan.`,
+        'changes requested',
+      );
+      return;
+    }
+    const out = `The user approved the plan${this.auto ? ' and turned on auto mode' : ''}. Implement it now, step by step${this.plan.length ? ', marking progress with the plan tool' : ''}. Verify the result when done.`;
+    answer.answer(out);
+    answer.label = 'plan';
+    yield answer.end({ output: out, summary: 'approved', display: plan });
+    answer.outcome({ ok: true });
+  }
+
+  /** Run this project's hooks for one event; undefined when it has none, so nothing is spawned. */
+  private async runHook(
+    event: HookEvent,
+    signal: AbortSignal,
+    payload: Omit<Parameters<typeof runHooks>[2], 'cwd' | 'sessionId' | 'signal' | 'sandbox'>,
+  ): Promise<Awaited<ReturnType<typeof runHooks>> | undefined> {
+    if (!this.settings.hooks.some((h) => h.event === event)) return undefined;
+    return runHooks(this.settings.hooks, event, {
+      cwd: this.cwd,
+      sessionId: this.id,
+      ...payload,
+      signal,
+      sandbox: this.sandboxesProjectCommands(),
+    });
   }
 
   /**
