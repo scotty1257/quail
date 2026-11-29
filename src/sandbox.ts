@@ -63,11 +63,22 @@ function writableAncestors(dirs: string[], writable: string[]): string[] {
 }
 
 /**
+ * The network rules for a sandbox with the network off: every outgoing connection is denied, unix sockets included
+ * (mDNSResponder answers DNS through one, and a DNS name can carry data out), except TCP and UDP to localhost, which
+ * test suites use for their own servers. Checked with sandbox-exec on macOS 27: curl and node's DNS lookups fail,
+ * a server on 127.0.0.1 or localhost answers, and node, python and vitest run as usual.
+ */
+const OFFLINE_RULES = `
+(deny network-outbound)
+(allow network-outbound (remote ip "localhost:*"))`;
+
+/**
  * macOS Seatbelt profile: everything is allowed except file writes outside the project, temp directories and common
  * package-manager caches, and writes to PATH folders inside those (protectedPathDirs). Network stays on (installs
- * need it). Seatbelt applies the last rule that matches, so the PATH denials come after the allow list.
+ * need it) unless `offline` (OFFLINE_RULES), which the egress guard asks for once a conversation has read a secret.
+ * Seatbelt applies the last rule that matches, so the PATH denials come after the allow list.
  */
-export function sandboxProfile(cwd: string): string {
+export function sandboxProfile(cwd: string, offline = false): string {
   const project = realish(cwd);
   const writable = [
     project,
@@ -89,7 +100,7 @@ export function sandboxProfile(cwd: string): string {
 (allow file-write*
   ${writable.map((p) => `(subpath ${q(p)})`).join('\n  ')}
   (literal "/dev/null") (literal "/dev/zero") (literal "/dev/dtracehelper")
-  (regex #"^/dev/tty") (regex #"^/dev/fd/"))${denyPath}`;
+  (regex #"^/dev/tty") (regex #"^/dev/fd/"))${denyPath}${offline ? OFFLINE_RULES : ''}`;
 }
 
 /**
@@ -180,6 +191,8 @@ export interface SandboxedOptions {
   cwd: string;
   /** Run inside sandboxProfile(cwd); ignored where canSandbox is false. */
   sandbox?: boolean;
+  /** With sandbox: the network off as well (see OFFLINE_RULES). */
+  offline?: boolean;
   /** Variables set over quail's own environment. */
   env?: Record<string, string>;
   /** Stops the command's process group when it aborts. */
@@ -208,7 +221,7 @@ export function spawnSandboxed(command: string, o: SandboxedOptions): SandboxedR
   const shell = process.env.SHELL || '/bin/bash';
   const [bin, args] =
     o.sandbox && canSandbox
-      ? ['/usr/bin/sandbox-exec', ['-p', sandboxProfile(o.cwd), shell, '-c', command]]
+      ? ['/usr/bin/sandbox-exec', ['-p', sandboxProfile(o.cwd, o.offline), shell, '-c', command]]
       : [shell, ['-c', command]];
   const child = spawn(bin, args, {
     cwd: o.cwd,

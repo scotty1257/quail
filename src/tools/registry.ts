@@ -21,6 +21,11 @@ export interface ToolContext {
   signal: AbortSignal;
   /** Run shell commands inside the OS sandbox (set for auto-approved commands). */
   sandbox?: boolean;
+  /**
+   * Set once the conversation is tainted (src/agent/egress.ts): a sandboxed command runs with the network off, and a
+   * failed one gets this note saying why and how to let it out.
+   */
+  offline?: string;
   /** The session's plan (the plan tool reads and updates it). */
   plan?: PlanStep[];
   setPlan?: (steps: PlanStep[]) => void;
@@ -65,6 +70,8 @@ export interface ToolDef<S extends z.ZodObject = z.ZodObject> {
    * local one quail can't see into). The egress guard (src/agent/egress.ts) asks about it once a secret was read.
    */
   sendsOut?: boolean;
+  /** The tool reads files quail can't check (an MCP file server): the egress guard counts every call as a taint. */
+  readsFiles?: boolean;
   /** Returns a reason when the call must be confirmed even in auto mode. */
   alwaysAsk?: (args: z.infer<S>, ctx: ToolContext) => string | undefined;
   run: (args: z.infer<S>, ctx: ToolContext) => Promise<ToolResult | string>;

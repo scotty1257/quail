@@ -1,6 +1,6 @@
 import { existsSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join, relative, resolve } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
 import { z } from 'zod';
 import { realRoot, realTarget, within } from '../pathutil';
 import {
@@ -305,6 +305,22 @@ interface WordPath {
   path: string;
   /** Only the start is known: the word goes on with a glob or an expansion (`~/.s*`, `~/$X`). */
   partial: boolean;
+  /** The known part as written, `~` expanded but `..` kept (see physicalPath). */
+  known: string;
+}
+
+/**
+ * Where `known` leads from `cwd` as the kernel walks it: each `..` goes up from where the symlinks before it really
+ * lead, so `node_modules/pkg/../../x` ends beside the package's real folder, not in the project. resolve() would
+ * cancel the `..` by name.
+ */
+function physicalPath(cwd: string, known: string): string {
+  let p = known.startsWith('/') ? '/' : (realTarget(resolve(cwd)) ?? resolve(cwd));
+  for (const part of known.split('/')) {
+    if (!part || part === '.') continue;
+    p = part === '..' ? dirname(realTarget(p) ?? p) : join(p, part);
+  }
+  return p;
 }
 
 /** Characters after which the shell may put anything in a word. */
@@ -324,7 +340,7 @@ function wordPaths(word: string, cwd: string): WordPath[] {
     const unknown = expanded.search(UNKNOWN_FROM);
     const known = unknown < 0 ? expanded : expanded.slice(0, unknown);
     if (!known) continue; // `$X/…`: can't say where it leads
-    found.push({ path: resolve(cwd, known), partial: unknown >= 0 });
+    found.push({ path: resolve(cwd, known), partial: unknown >= 0, known });
   }
   return found;
 }
@@ -445,91 +461,140 @@ function commandSecretReason(line: ShellLine, cwd: string, root: string): string
   }
 }
 
+/** Names of environment variables that usually hold a secret (`$OPENAI_API_KEY`, `${GH_TOKEN}`). */
+const SECRET_VARIABLE = /\$\{?([A-Za-z_][A-Za-z0-9_]*)/g;
+const SECRET_NAME = /KEY|TOKEN|SECRET|PASS|CRED|AUTH/i;
+/** How inline code reads the environment, in the languages INLINE_CODE runs. */
+const CODE_READS_ENV = /process\.env|os\.environ|getenv|ENV\[|Deno\.env/;
+
+/** Whether one command prints the environment: `printenv`, `env` with nothing to run, `set`, `export -p`, `declare`. */
+function printsEnvironment([program, ...args]: string[]): boolean {
+  const options = args.every((a) => a.startsWith('-'));
+  if (program === 'printenv') return true;
+  if (program === 'env') return args.every((a) => a.startsWith('-') || /^[A-Za-z_][A-Za-z0-9_]*=/.test(a));
+  if (program === 'set') return args.length === 0;
+  if (program === 'export' || program === 'declare' || program === 'typeset') return options;
+  return false;
+}
+
+/** Why a command line shows the model environment variables, where API keys often are, or undefined. */
+function environmentTaint(line: ShellLine, cmd: string): string | undefined {
+  const printer = line.commands.find((c) => printsEnvironment(c.argv));
+  if (printer) return `${printer.argv[0]}, which prints environment variables`;
+  for (const m of cmd.matchAll(SECRET_VARIABLE)) if (SECRET_NAME.test(m[1])) return `$${m[1]}`;
+  if (line.commands.some((c) => runsInlineCode(c.argv)) && CODE_READS_ENV.test(cmd))
+    return 'inline code that reads environment variables';
+}
+
 /**
  * What a command line put in front of the model that it should not send out, for the egress guard: it reads a
- * secret (the same path checks and text backstop classifyCommand asks about), or a word names a file or folder
- * outside the project, a `.env` file, or a path quail can't follow (readTaintReason). Every argument of every command
- * counts, nested and unwrapped ones included, and so does every redirection that reads; a word whose end is a glob or
- * an expansion counts by the part that is known (`cat ~/notes/*`). Program names and `/dev/…` don't count. A leading
- * `cd` into the project is followed as classifyCommand does.
+ * secret (the same path checks and text backstop classifyCommand asks about), it shows environment variables
+ * (environmentTaint), or a word names a file or folder outside the project, a `.env` file, or a path quail can't
+ * follow (readTaintReason). Every argument of every command counts, nested and unwrapped ones included, and so does
+ * every redirection that reads; a word whose end is a glob or an expansion counts by the part that is known
+ * (`cat ~/notes/*`). Program names and `/dev/…` don't count. A leading `cd` into the project is followed as
+ * classifyCommand does. `scratch` is this session's scratch folder (see readTaintReason).
  */
-export function commandReadTaint(cmd: string, cwd: string): string | undefined {
+export function commandReadTaint(cmd: string, cwd: string, scratch?: string): string | undefined {
   const start = leadingCd(cmd, cwd);
   const here = start?.cwd ?? cwd;
   const line = parseShellLine(start?.rest ?? cmd);
   const secret = commandSecretReason(line, here, cwd) ?? secretTextReason(cmd);
   if (secret) return `ran a command that reads secrets (${secret})`;
+  const env = environmentTaint(line, cmd);
+  if (env) return `ran a command that reads environment variables (${env}), where API keys often are`;
   const words = [
     ...line.commands.flatMap((c) => c.argv.slice(1).map((w) => ({ w, search: readsRecursively(c.argv) }))),
     ...line.redirects.filter((r) => !writesTo(r)).map((r) => ({ w: r.target, search: false })),
   ];
   for (const { w, search } of words)
-    for (const { path, partial } of wordPaths(w, here)) {
+    for (const word of wordPaths(w, here)) {
+      const { partial } = word;
+      const lexical = !/(^|\/)\.\.(\/|$)/.test(word.known);
+      const path = lexical ? word.path : physicalPath(here, word.known);
       if (path === '/dev' || path.startsWith('/dev/')) continue;
       if (!partial && !existsSync(path)) continue;
-      const read = readTaintReason(path, cwd, search || partial);
+      const read = readTaintReason(path, cwd, { search: search || partial, scratch, lexical });
       if (read) return `ran a command that reads ${read}`;
     }
 }
 
 /**
  * Programs that reach the network whatever their arguments: transfer tools, remote shells, DNS lookups (a name can
- * carry data out), cloud CLIs and `npx`-style runners that download what they run.
+ * carry data out), URL openers, cloud and sync CLIs, and `npx`-style runners that download what they run.
  */
 const NETWORK_PROGRAMS = new Set([
   ...['curl', 'wget', 'nc', 'ncat', 'netcat', 'socat', 'telnet', 'ftp', 'tftp', 'lftp', 'aria2c', 'http', 'https'],
   ...['xh', 'ssh', 'scp', 'sftp', 'mosh', 'dig', 'nslookup', 'host', 'ping', 'ping6', 'traceroute', 'whois'],
   ...['gh', 'aws', 'gcloud', 'gsutil', 'az', 'kubectl', 'heroku', 'vercel', 'netlify', 'fly', 'flyctl', 'firebase'],
-  ...['npx', 'bunx', 'pnpx', 'mail', 'sendmail', 'mutt', 'osascript'],
+  ...['npx', 'bunx', 'pnpx', 'mail', 'sendmail', 'mutt', 'osascript', 'open', 'xdg-open', 'lynx', 'w3m', 'links'],
+  ...['elinks', 'rclone', 's3cmd', 'terraform', 'pulumi', 'tailscale'],
 ]);
 
+/** Subcommands per program, from rows of (programs, subcommands) that may name a program more than once. */
+function subcommandMap(rows: [string[], string[]][]): Map<string, Set<string>> {
+  const map = new Map<string, Set<string>>();
+  for (const [programs, subs] of rows) for (const p of programs) map.set(p, new Set([...(map.get(p) ?? []), ...subs]));
+  return map;
+}
+
 /** Programs that reach the network only for some subcommands: any of their non-option words is one of these. */
-const NETWORK_SUBCOMMANDS = (
+const NETWORK_SUBCOMMANDS = subcommandMap([
+  [['git'], ['push', 'fetch', 'pull', 'clone', 'ls-remote', 'remote', 'submodule', 'send-email', 'archive']],
   [
-    [['git'], ['push', 'fetch', 'pull', 'clone', 'ls-remote', 'remote', 'submodule', 'send-email', 'archive']],
-    [
-      ['npm', 'pnpm', 'yarn', 'bun'],
-      ['install', 'i', 'ci', 'add', 'update', 'up', 'upgrade', 'publish', 'login', 'adduser', 'dlx', 'exec', 'x'],
-    ],
-    [
-      ['npm', 'pnpm', 'yarn', 'bun'],
-      ['view', 'info', 'show', 'search', 'outdated', 'audit', 'whoami', 'ping'],
-    ],
-    [
-      ['pip', 'pip3', 'pipx', 'uv', 'poetry'],
-      ['install', 'download', 'add', 'sync', 'lock', 'update', 'publish'],
-    ],
-    [
-      ['pip', 'pip3', 'pipx', 'uv', 'poetry'],
-      ['search', 'index', 'run', 'tool'],
-    ],
-    [['cargo'], ['install', 'publish', 'fetch', 'update', 'add', 'search', 'login']],
-    [['go'], ['get', 'install', 'mod']],
-    [
-      ['gem', 'bundle'],
-      ['install', 'push', 'fetch', 'update'],
-    ],
-    [
-      ['brew', 'apt', 'apt-get', 'port'],
-      ['install', 'upgrade', 'update', 'tap', 'fetch'],
-    ],
-    [
-      ['docker', 'podman'],
-      ['push', 'pull', 'login', 'run', 'build'],
-    ],
-    [['openssl'], ['s_client']],
-  ] as [string[], string[]][]
-).reduce((m, [programs, subs]) => {
-  for (const p of programs) m.set(p, new Set([...(m.get(p) ?? []), ...subs]));
-  return m;
-}, new Map<string, Set<string>>());
+    ['npm', 'pnpm', 'yarn', 'bun'],
+    ['install', 'i', 'ci', 'add', 'update', 'up', 'upgrade', 'publish', 'login'],
+  ],
+  [
+    ['npm', 'pnpm', 'yarn', 'bun'],
+    ['adduser', 'dlx', 'exec', 'x', 'view', 'info', 'show', 'search', 'outdated'],
+  ],
+  [
+    ['npm', 'pnpm', 'yarn', 'bun'],
+    ['audit', 'whoami', 'ping'],
+  ],
+  [
+    ['pip', 'pip3', 'pipx', 'uv', 'poetry'],
+    ['install', 'download', 'add', 'sync', 'lock', 'update', 'publish'],
+  ],
+  [
+    ['pip', 'pip3', 'pipx', 'uv', 'poetry'],
+    ['search', 'index', 'run', 'tool'],
+  ],
+  [['cargo'], ['install', 'publish', 'fetch', 'update', 'add', 'search', 'login']],
+  [['go'], ['get', 'install', 'mod']],
+  [
+    ['gem', 'bundle'],
+    ['install', 'push', 'fetch', 'update'],
+  ],
+  [
+    ['brew', 'apt', 'apt-get', 'port'],
+    ['install', 'upgrade', 'update', 'tap', 'fetch'],
+  ],
+  [
+    ['docker', 'podman'],
+    ['push', 'pull', 'login', 'run', 'build'],
+  ],
+  [['openssl'], ['s_client']],
+]);
 
 /** Programs that run inline code (`python -c`, `node -e`), which can open a connection as easily as curl. */
 const INLINE_CODE = new Set(['python', 'python3', 'node', 'perl', 'ruby', 'deno', 'bun', 'php']);
 
+/** A program's name without its folder (`/usr/bin/curl` is curl). */
+const programName = (path: string) => path.split('/').pop() ?? path;
+
+/** Whether one command runs code given on its command line (`python -c`, `node -e`, `perl -e`). */
+function runsInlineCode([path, ...args]: string[]): boolean {
+  const program = programName(path);
+  const runner = CODE_RUNNERS.get(program);
+  return INLINE_CODE.has(program) && args.some((a) => runner?.code.test(a) || /^-[ep]$|^--eval/.test(a));
+}
+
 /** Why one command (its words, program first) can send data off this machine, or undefined. */
-function commandNetworkUse([path, ...args]: string[]): string | undefined {
-  const program = path.split('/').pop() ?? path;
+function commandNetworkUse(argv: string[]): string | undefined {
+  const [path, ...args] = argv;
+  const program = programName(path);
   if (/[$`]/.test(program)) return `runs a program named by a variable (${path})`;
   if (NETWORK_PROGRAMS.has(program)) return `${program} reaches the network`;
   if (program === 'rsync' && args.some((a) => a.includes(':'))) return 'rsync to a remote host';
@@ -539,22 +604,69 @@ function commandNetworkUse([path, ...args]: string[]): string | undefined {
   const subs = NETWORK_SUBCOMMANDS.get(pipModule ? 'pip' : program);
   const sub = subs && words.find((a) => !a.startsWith('-') && subs.has(a));
   if (sub) return `${pipModule ? 'pip' : program} ${sub} reaches the network`;
-  const runner = CODE_RUNNERS.get(program);
-  if (INLINE_CODE.has(program) && args.some((a) => runner?.code.test(a) || /^-[ep]$|^--eval/.test(a)))
-    return `${program} runs inline code, which can reach the network`;
+  if (runsInlineCode(argv)) return `${program} runs inline code, which can reach the network`;
 }
 
 /**
  * Why a run_command line can send data off this machine, for the egress guard: a command anywhere on the line (nested
  * and unwrapped ones included, so `xargs curl` and `sh -c 'curl …'` count) is a network program, a network
- * subcommand (`git push`, `npm install`, `pip install`), inline code, or a program named by a variable. A line the
- * reader finds no command in counts too (fails closed). Scripts the line runs (`node server.js`) aren't looked into.
+ * subcommand (`git push`, `npm install`, `pip install`), inline code, or a program named by a variable; or the line
+ * names bash's `/dev/tcp/` or `/dev/udp/` sockets. A line the reader finds no command in counts too (fails closed).
+ * Scripts the line runs (`node server.js`) are commandRunsCode's job.
  */
 export function commandNetworkReason(cmd: string): string | undefined {
+  if (/\/dev\/(tcp|udp)\//.test(cmd)) return "opens a network connection through the shell's /dev/tcp or /dev/udp";
   const line = parseShellLine(cmd);
   if (!line.commands.length && cmd.trim()) return "quail can't read this command line";
   for (const c of line.commands) {
     const why = commandNetworkUse(c.argv);
+    if (why) return why;
+  }
+}
+
+/** Programs that run code quail can't see: build tools, test runners and script runners. */
+const CODE_PROGRAMS = new Set([
+  ...['deno', 'bun', 'php', 'make', 'gmake', 'just', 'rake', 'gradle', 'gradlew', 'mvn', 'ant', 'pytest', 'tox'],
+  ...['nox', 'jest', 'vitest', 'mocha', 'tsx', 'ts-node', 'dotnet', 'swift', 'cmake', 'ctest', 'java', 'Rscript'],
+]);
+
+/** Subcommands that run the project's own code or scripts. */
+const CODE_SUBCOMMANDS = subcommandMap([
+  [
+    ['npm', 'pnpm', 'yarn', 'bun'],
+    ['run', 'run-script', 'test', 't', 'start', 'restart', 'exec', 'x', 'dlx'],
+  ],
+  [['go'], ['run', 'test', 'generate', 'build', 'vet']],
+  [['cargo'], ['run', 'test', 'build', 'bench', 'check']],
+  [['uv', 'poetry', 'pipenv', 'pdm', 'hatch'], ['run']],
+]);
+
+/** Why one command runs code whose effects quail can't read off the command line, or undefined. */
+function codeRunUse([path, ...args]: string[]): string | undefined {
+  const program = programName(path);
+  if (path.includes('/')) return `runs ${path}`;
+  const runner = CODE_RUNNERS.get(program);
+  if (runner) {
+    if (args.length === 1 && runner.versionQuery.test(args[0])) return;
+    // A shell given -c runs commands the line reader already looked into: they are on the line as well.
+    if (runner === SHELL && args.some((a) => runner.code.test(a))) return;
+    return `${program} runs a script or code`;
+  }
+  if (CODE_PROGRAMS.has(program)) return `${program} runs the project's code`;
+  const subs = CODE_SUBCOMMANDS.get(program);
+  const sub = subs && args.find((a) => !a.startsWith('-') && subs.has(a));
+  if (sub) return `${program} ${sub} runs the project's code`;
+}
+
+/**
+ * Why a run_command line runs code that could reach the network without the line saying so: an interpreter or a
+ * script (`node x.js`, `python x.py`, `bash x.sh`, `./x`), a build or test tool (`make`, `pytest`), or a script runner
+ * (`npm run x`, `go run`, `cargo test`). After a taint the egress guard asks about these too, except the project's own
+ * test and build commands where the sandbox can cut the network off (see src/agent/egress.ts).
+ */
+export function commandRunsCode(cmd: string): string | undefined {
+  for (const c of parseShellLine(cmd).commands) {
+    const why = codeRunUse(c.argv);
     if (why) return why;
   }
 }
@@ -597,6 +709,8 @@ export interface Job {
   /** The model has been told that the job ended. */
   reported: boolean;
   sandboxed: boolean;
+  /** Ran with the network off after a taint: the note a failed job's output gets. */
+  offline?: string;
 }
 
 const jobs = new Map<number, Job>();
@@ -605,8 +719,10 @@ let nextJobId = 1;
 export const listJobs = () => [...jobs.values()];
 export const runningJobs = () => listJobs().filter((j) => j.exitCode === undefined);
 
-export function startJob(command: string, cwd: string, sandboxed: boolean): Job {
-  const { child } = spawnSandboxed(command, { cwd, sandbox: sandboxed, env: COMMAND_ENV });
+/** Start a background job; `offline` (the egress guard's note) runs a sandboxed one with the network off. */
+export function startJob(command: string, cwd: string, sandboxed: boolean, offline?: string): Job {
+  const cutOff = sandboxed && !!offline;
+  const { child } = spawnSandboxed(command, { cwd, sandbox: sandboxed, offline: cutOff, env: COMMAND_ENV });
   const job: Job = {
     id: nextJobId++,
     command,
@@ -617,6 +733,7 @@ export function startJob(command: string, cwd: string, sandboxed: boolean): Job 
     started: Date.now(),
     reported: false,
     sandboxed,
+    offline: cutOff ? offline : undefined,
   };
   const onData = (d: Buffer) => {
     job.out += d.toString();
@@ -719,6 +836,7 @@ export const jobsTool = defineTool({
     if (j.exitCode !== undefined) j.reported = true;
     let body = truncate(fresh.trim(), 12000) || '(no new output)';
     if (j.sandboxed && /Operation not permitted|Read-only file system/.test(fresh)) body += SANDBOX_HINT;
+    if (j.offline && j.exitCode !== undefined && j.exitCode !== 0) body += j.offline;
     return {
       output: `${body}\n[${jobLine(j)}]`,
       summary: `${fresh.trim() ? fresh.trim().split('\n').length : 0} new lines · ${j.exitCode === undefined ? 'running' : `exit ${j.exitCode}`}`,
@@ -744,7 +862,7 @@ export const runCommandTool = defineTool({
     const rootProblem = sandboxed ? sandboxRootProblem(ctx.cwd) : undefined;
     if (rootProblem) return { output: rootProblem, isError: true, summary: 'not run: not a project folder' };
     if (background) {
-      const job = startJob(command, ctx.cwd, sandboxed);
+      const job = startJob(command, ctx.cwd, sandboxed, ctx.offline);
       // Give it a moment so the model sees startup errors or the "listening on" line.
       const until = Date.now() + 3000;
       while (
@@ -768,6 +886,7 @@ export const runCommandTool = defineTool({
       const run = spawnSandboxed(command, {
         cwd: ctx.cwd,
         sandbox: sandboxed,
+        offline: sandboxed && !!ctx.offline,
         env: COMMAND_ENV,
         signal: ctx.signal,
         timeoutMs: timeout_sec * 1000,
@@ -810,6 +929,7 @@ export const runCommandTool = defineTool({
         // No truncation here: the session caps every tool result and keeps the full output in a scratch file.
         let body = out.trim() || '(no output)';
         if (sandboxed && code !== 0 && /Operation not permitted|Read-only file system/.test(out)) body += SANDBOX_HINT;
+        if (sandboxed && code !== 0 && ctx.offline) body += ctx.offline;
         const status = stopped ? `[${stopped}]` : `[exit ${code}]`;
         const lines = out.trim() ? out.trim().split('\n').length : 0;
         resolve({

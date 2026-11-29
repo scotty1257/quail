@@ -1,9 +1,8 @@
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, join, relative, sep } from 'node:path';
+import { basename, join, relative, resolve, sep } from 'node:path';
 import { credentialsPath } from '../credentials';
 import { realRoot, realTarget, within } from '../pathutil';
-import { scratchRoot } from './output';
 
 /**
  * The one list of paths that need a human however they are reached, shared by the file tools (fs.ts, edit.ts) and
@@ -132,26 +131,41 @@ export function secretPathReason(abs: string, cwd = process.cwd()): string | und
 /** Environment files that are examples by convention (`.env.example`), which hold no real secrets. */
 const ENV_EXAMPLE = /\.(example|sample|template|dist)$/i;
 
+/** Options for readTaintReason. */
+export interface ReadTaintOptions {
+  /** A folder read (grep, list_dir): one that holds a secret location counts as secret. */
+  search?: boolean;
+  /** This session's scratch folder, where long tool output is saved for read_file to page through: never a taint. */
+  scratch?: string;
+  /**
+   * Count a path that is inside the project by name as inside, wherever a symlink on the way leads (node_modules in
+   * a monorepo or a pnpm store). Off for a shell word with `..` in it: the shell follows `link/..` physically, so the
+   * name says nothing about where it ends up.
+   */
+  lexical?: boolean;
+}
+
 /**
  * What reading `abs` put in front of the model that it should not send out, as a phrase for the egress guard
  * (src/agent/egress.ts): `~/.zshrc (a secret file)`, `.env (an environment file)`, `/etc/hosts (a file outside the
  * project)`. Undefined for an ordinary project file. It uses the read approvals' own classifiers (secretPathReason,
- * searchSecretReason) and adds two cases those leave alone because reading them needs no human: a `.env` file inside
- * the project (`.env.example` and the like excepted), and anything whose real path is outside the project, a symlink
- * out included. quail's scratch folder doesn't count: long tool output is saved there for read_file to page through.
- * A path quail can't follow counts as secret (fails closed). `search` is for grep and list_dir, which read a folder.
+ * searchSecretReason, both on the real path, so a symlink into ~/.ssh counts) and adds two cases those leave alone
+ * because reading them needs no human: a `.env` file inside the project (`.env.example` and the like excepted), and a
+ * path outside the project, by name and by real path (see `lexical`). A path quail can't follow counts as secret
+ * (fails closed).
  */
-export function readTaintReason(abs: string, cwd: string, search = false): string | undefined {
+export function readTaintReason(abs: string, cwd: string, o: ReadTaintOptions = {}): string | undefined {
   const shown = displayPath(cwd, abs);
   const real = realTarget(abs);
   if (real === undefined) return `${shown} (a path quail can't follow)`;
-  if (search ? searchSecretReason(abs, cwd) : secretPathReason(abs, cwd))
-    return `${shown} (${search ? 'a folder that holds secrets' : 'a secret file'})`;
+  if (o.search ? searchSecretReason(abs, cwd) : secretPathReason(abs, cwd))
+    return `${shown} (${o.search ? 'a folder that holds secrets' : 'a secret file'})`;
   const name = basename(real);
   if (ENV_FILE.test(name) && !ENV_EXAMPLE.test(name)) return `${shown} (an environment file)`;
-  const scratch = realTarget(scratchRoot()) ?? scratchRoot();
-  if (!within(realRoot(cwd), real) && !within(scratch, real))
-    return `${shown} (${search ? 'a folder' : 'a file'} outside the project)`;
+  const root = realRoot(cwd);
+  const inProject = within(root, real) || (o.lexical !== false && (within(resolve(cwd), abs) || within(root, abs)));
+  const inScratch = o.scratch !== undefined && within(realTarget(o.scratch) ?? o.scratch, real);
+  if (!inProject && !inScratch) return `${shown} (${o.search ? 'a folder' : 'a file'} outside the project)`;
 }
 
 /** Like secretPathReason, and also when a secret location is inside the folder being searched. */

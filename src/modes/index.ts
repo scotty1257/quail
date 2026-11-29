@@ -274,6 +274,8 @@ export function createSession(o: {
   messages?: Message[];
   title?: string | null;
   rules?: Partial<Rules>;
+  /** The egress taint saved with a resumed session (see SessionInit.egress). */
+  egress?: string | null;
 }): Session {
   const prompt = o.mode === 'ask' ? askPrompt : o.mode === 'chat' ? chatPrompt : codePrompt;
   // Build the code-mode prompt once per session (repo map + git calls are not free).
@@ -362,6 +364,7 @@ export function createSession(o: {
     title: o.title,
     beforeTurn,
     rules: o.rules,
+    egress: o.egress,
     makeAgent: (parent, name) => {
       const def = agents.find((a) => a.name === name);
       return def ? createAgentSession(parent, def) : undefined;

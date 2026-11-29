@@ -67,6 +67,8 @@ function initSchema(handle: DB): void {
   try {
     handle.exec(SCHEMA);
     addColumn(handle, 'memories', 'embedding', 'BLOB');
+    // The egress guard's taint; NULL for sessions saved before it was kept.
+    addColumn(handle, 'sessions', 'egress', 'TEXT');
     handle.exec('COMMIT');
   } catch (e) {
     if (handle.isTransaction) handle.exec('ROLLBACK');
@@ -123,15 +125,19 @@ export interface SessionRow {
 }
 
 /** Save a session, or update a saved one. The mode is updated too: /code and /chat move a conversation between modes. */
-export function saveSession(s: Omit<SessionRow, 'created' | 'updated'>, messages: Message[]) {
+/**
+ * Save a session, or update a saved one. The mode is updated too: /code and /chat move a conversation between modes.
+ * `egress` is the egress guard's taint ('' when it read nothing), restored on /resume (see src/agent/egress.ts).
+ */
+export function saveSession(s: Omit<SessionRow, 'created' | 'updated'>, messages: Message[], egress = '') {
   const now = Date.now();
   getDb()
     .prepare(
-      `INSERT INTO sessions (id, mode, model, title, cwd, created, updated, messages) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO sessions (id, mode, model, title, cwd, created, updated, messages, egress) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(id) DO UPDATE SET mode = excluded.mode, model = excluded.model, title = COALESCE(excluded.title, sessions.title),
-         updated = excluded.updated, messages = excluded.messages`,
+         updated = excluded.updated, messages = excluded.messages, egress = excluded.egress`,
     )
-    .run(s.id, s.mode, s.model, s.title, s.cwd, now, now, JSON.stringify(messages.map(stripImages)));
+    .run(s.id, s.mode, s.model, s.title, s.cwd, now, now, JSON.stringify(messages.map(stripImages)), egress);
 }
 
 function stripImages(m: Message): Message {
@@ -154,12 +160,14 @@ export function listSessions(mode?: string, limit = 15): SessionRow[] {
  */
 const ID_PREFIX = 'substr(id, 1, length(?)) = ?';
 
-export function loadSession(idPrefix: string): (SessionRow & { messages: Message[] }) | undefined {
+export function loadSession(
+  idPrefix: string,
+): (SessionRow & { messages: Message[]; egress: string | null }) | undefined {
   const row = getDb()
     .prepare(`SELECT * FROM sessions WHERE ${ID_PREFIX} ORDER BY updated DESC LIMIT 1`)
-    .get(idPrefix, idPrefix) as (SessionRow & { messages: string }) | undefined;
+    .get(idPrefix, idPrefix) as (SessionRow & { messages: string; egress?: string | null }) | undefined;
   if (!row) return;
-  return { ...row, messages: JSON.parse(row.messages) };
+  return { ...row, messages: JSON.parse(row.messages), egress: row.egress ?? null };
 }
 
 /**

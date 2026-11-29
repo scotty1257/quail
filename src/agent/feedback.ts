@@ -68,11 +68,13 @@ export async function editFeedback(
     path: unknown;
     signal: AbortSignal;
     sandbox: boolean;
+    /** Set once the conversation is tainted: the check runs with the network off (see runCheck). */
+    offline?: string;
   },
 ): Promise<{ result: ToolResult; notice?: string }> {
   const check = o.mode === 'code' ? o.checks.afterEdit : '';
   if (check && !o.signal.aborted) {
-    const c = await runCheck(check, o.cwd, o.signal, 120, o.sandbox);
+    const c = await runCheck(check, o.cwd, o.signal, 120, o.sandbox, o.offline);
     if (c.ok) return { result, notice: c.notice };
     const failure = `[automatic check \`${check}\` failed after this edit — fix it]\n${condenseOutput(c.output, 4000)}`;
     return {
@@ -103,12 +105,12 @@ export async function editFeedback(
  */
 export async function* runVerify(
   command: string,
-  o: { config: Config; cwd: string; signal: AbortSignal; sandbox: boolean },
+  o: { config: Config; cwd: string; signal: AbortSignal; sandbox: boolean; offline?: string },
 ): AsyncGenerator<AgentEvent, { ok: boolean; message: string }> {
   const id = randomUUID();
   yield { type: 'tool_start', id, name: 'check', label: command };
   const started = Date.now();
-  const r = await runCheck(command, o.cwd, o.signal, 300, o.sandbox);
+  const r = await runCheck(command, o.cwd, o.signal, 300, o.sandbox, o.offline);
   if (r.notice) yield { type: 'notice', text: r.notice };
   const lines = r.output ? r.output.split('\n').length : 0;
   yield {

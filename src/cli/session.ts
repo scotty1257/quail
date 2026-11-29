@@ -114,6 +114,7 @@ export async function sessionCommand(config: Config, { sub, positionals, values,
     id: resumed?.id,
     messages: resumed?.messages,
     title: resumed?.title,
+    egress: resumed?.egress,
     rules: { allow: values.allow ?? [], deny: values.deny ?? [] },
   });
   if (values.think) session.think = true;

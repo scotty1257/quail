@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import type { Message, Tool, ToolCall } from 'ollama';
 import { isHarnessMessage, stripContext } from '../attachments';
 import type { Checkpoints } from '../checkpoints';
-import { autoVerify } from '../checks';
+import { autoVerify, detectBuild, detectTest } from '../checks';
 import { todayString } from '../clock';
 import {
   type Config,
@@ -20,7 +20,7 @@ import { BackendError, type Think } from '../llm/backend';
 import { calibration } from '../llm/calibration';
 import { chatStream, listModels, makeRoomFor, type Stats } from '../llm/client';
 import { remoteModel } from '../llm/providers';
-import { canSandbox } from '../sandbox';
+import { canSandbox, sandboxRootProblem } from '../sandbox';
 import { loadSettings, type Rules, readBlocked, runHooks, type Settings, saveRule, suggestRule } from '../settings';
 import { saveSession } from '../store/db';
 import { SessionPerf, type StepType, setTelemetry } from '../telemetry';
@@ -57,7 +57,7 @@ import {
   withSummary,
 } from './compaction';
 import { continuation } from './continuation';
-import { callTaint, EgressGuard } from './egress';
+import { callTaint, EgressGuard, offlineNote, type TaintContext, UNKNOWN_COMPACTED } from './egress';
 import type { AgentEvent, ApprovalAnswer, ApprovalRequest } from './events';
 import { editFeedback, runVerify } from './feedback';
 import { RequestRecorder } from './recorder';
@@ -95,6 +95,11 @@ export interface SessionInit {
   title?: string | null;
   /** Build a subagent session (provided by modes, which knows the tools and prompts). */
   makeAgent?: (parent: Session, agent: string) => Session | undefined;
+  /**
+   * The egress taint saved with the session: text when it read something, '' when it read nothing, null when it was
+   * saved before quail kept it.
+   */
+  egress?: string | null;
   /** Subagents: don't persist, don't run turn-level hooks or verify. */
   ephemeral?: boolean;
   /** Extra permission rules from the command line. */
@@ -190,8 +195,12 @@ export class Session {
     this.ephemeral = !!o.ephemeral;
     this.cliRules = o.rules;
     this.settings = loadSettings(o.config, o.cwd, o.rules);
-    // A resumed or mode-switched conversation may already hold what it read.
-    this.egress.scan(this.messages, o.cwd, true);
+    // A resumed or mode-switched conversation may already hold what it read. A saved one also carries its taint; one
+    // saved before quail kept it ('egress' null) that has been summarized may have read anything (fails closed).
+    this.egress.note(o.egress ?? undefined);
+    this.egress.scan(this.messages, o.cwd, (name) => this.tools.find((t) => t.name === name));
+    if (o.egress == null && this.messages.some((m) => m.content.includes('<conversation_summary>')))
+      this.egress.note(UNKNOWN_COMPACTED);
     this.grounding = o.mode === 'code' ? 'off' : o.config.grounding;
     this.escalateAfter = o.config.escalateAfter;
     setTelemetry(o.config.telemetry !== false);
@@ -303,7 +312,11 @@ export class Session {
       this.title = firstUser.replace(/\s+/g, ' ').trim().slice(0, 70) || null;
     }
     try {
-      saveSession({ id: this.id, mode: this.mode, model: this.model, title: this.title, cwd: this.cwd }, this.messages);
+      saveSession(
+        { id: this.id, mode: this.mode, model: this.model, title: this.title, cwd: this.cwd },
+        this.messages,
+        this.egress.taint ?? '',
+      );
     } catch {
       // Persistence is best-effort; never break the conversation over it.
     }
@@ -416,7 +429,12 @@ export class Session {
     this.recorder.markRewritten();
   }
 
-  private needsApproval(t: ToolDef, args: Record<string, unknown>, risk: Risk): Approval {
+  private needsApproval(
+    t: ToolDef,
+    args: Record<string, unknown>,
+    risk: Risk,
+    taint = this.callEgress(t, args),
+  ): Approval {
     return approvalFor(t, args, risk, {
       rules: this.settings.rules,
       cwd: this.cwd,
@@ -424,8 +442,39 @@ export class Session {
       auto: this.auto,
       allowed: this.allowed,
       autoApproveNetwork: this.config.autoApproveNetwork,
-      egress: this.egressTaint(),
+      egress: taint,
+      egressExempt: taint ? this.egressExempt() : undefined,
     });
+  }
+
+  /** What a call is judged under: the conversation's taint, or else what this call reads itself (`curl -d @../x`). */
+  private callEgress(t: ToolDef, args: Record<string, unknown>): string | undefined {
+    if (this.config.permissions.askNetworkAfterSecrets === false) return undefined;
+    return this.egressTaint() ?? callTaint(t.name, args, this.taintContext(t));
+  }
+
+  /** Where callTaint looks: the project, this session's own scratch folder, and the tool. */
+  private taintContext(tool: ToolDef): TaintContext {
+    return { cwd: this.cwd, scratch: join(scratchRoot(), this.id), tool };
+  }
+
+  /**
+   * The project's test and build commands (configured or detected), which keep running unasked after a taint
+   * because the sandbox runs them with the network off. None where it can't: they ask like any other script.
+   */
+  private egressExempt(): string[] {
+    if (!this.config.sandbox || !canSandbox || sandboxRootProblem(this.cwd)) return [];
+    const { afterEdit, verify } = this.settings.checks;
+    const found = [afterEdit, verify, detectBuild(this.cwd), detectTest(this.cwd)];
+    // The detected npm test runs with --silent; the model usually types it without.
+    if (found.includes('npm test --silent')) found.push('npm test', 'npm run test');
+    return found.filter((c): c is string => !!c).map((c) => c.trim());
+  }
+
+  /** The note a command that runs offline gets when it fails, once the conversation is tainted. */
+  private offline(): string | undefined {
+    const taint = this.config.permissions.askNetworkAfterSecrets === false ? undefined : this.egressTaint();
+    return taint && offlineNote(taint);
   }
 
   /** What tainted this conversation, when the egress guard is on; scans messages added since the last look first. */
@@ -939,6 +988,7 @@ export class Session {
       cwd: this.cwd,
       signal: opts.signal,
       sandbox: detected ? this.autoChecks.sandboxed(verify, this.config.sandbox) : this.sandboxesProjectCommands(),
+      offline: this.offline(),
     });
     if (opts.signal.aborted) return 'done';
     if (r.ok) return 'passed';
@@ -1027,7 +1077,8 @@ export class Session {
       );
       return;
     }
-    const need = this.needsApproval(tool, args, risk);
+    const taint = this.callEgress(tool, args);
+    const need = this.needsApproval(tool, args, risk, taint);
     if (need.deny) {
       yield refuse(
         `Blocked: ${name} ${label} is not allowed by ${need.deny}. Don't retry it; find another way or ask the user.`,
@@ -1073,6 +1124,8 @@ export class Session {
       ...this.ctx(opts.signal, approvedPathFor(name, args, this.cwd, need.ask)),
       // Commands that ran without a human looking at them are sandboxed.
       sandbox: risk === 'exec' && !need.ask && this.config.sandbox,
+      // After a taint, the sandbox also cuts the network off (the call's own read counts: `cat ../x > y`).
+      offline: taint && offlineNote(taint),
       spawnAgent: (agent, task, signal, progress) => this.runAgent(agent, task, signal, progress, opts.approve),
     };
     let result = yield* runWithProgress(
@@ -1080,7 +1133,7 @@ export class Session {
       answer.id,
       opts.signal,
     );
-    this.egress.note(callTaint(name, args, this.cwd));
+    this.egress.note(callTaint(name, args, this.taintContext(tool)));
     state.repeats.ran(name, admitted.args, !result.isError && (risk === 'write' || risk === 'exec'));
     // Classified before checks, hooks and the output cap add to the text (the cap can cut run_command's exit line).
     answer.outcome({ ok: !result.isError, output: result.output, summary: result.summary });
@@ -1094,6 +1147,7 @@ export class Session {
         path: args.path,
         signal: opts.signal,
         sandbox: this.sandboxesProjectCommands(),
+        offline: this.offline(),
       });
       if (fed.notice) yield { type: 'notice', text: fed.notice };
       result = fed.result;

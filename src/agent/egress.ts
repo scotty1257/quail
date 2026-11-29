@@ -2,19 +2,26 @@ import type { Message } from 'ollama';
 import { resolvePath } from '../pathutil';
 import type { Risk, ToolDef } from '../tools/registry';
 import { readTaintReason } from '../tools/sensitive';
-import { commandNetworkReason, commandReadTaint } from '../tools/shell';
+import { commandNetworkReason, commandReadTaint, commandRunsCode } from '../tools/shell';
 import { unwrapCall } from './request';
 
 /**
  * The egress guard: once a conversation has read a secret or a file outside the project, every call that can send
  * data off the machine asks the human, even in auto mode and under an allow rule. A prompt injection in a web page or
  * a file could otherwise have the model read ~/.zshrc and post it somewhere in the next step, with nobody looking,
- * because network tools run without asking by default (`autoApproveNetwork`).
+ * because network tools run without asking by default (`autoApproveNetwork`). A call that reads and sends in one go
+ * (`curl -d @../notes.txt …`) counts its own read too.
+ *
+ * Commands that may run code quail can't read (`node x.js`, `npm run x`, `make`) count as sending out once tainted,
+ * except the project's own test and build commands when the sandbox can cut the network off. Every command that then
+ * runs without asking runs in the sandbox with the network off (sandbox.ts `offline`), so a script edited to post the
+ * secret fails instead of sending it.
  *
  * The taint belongs to the conversation, not the process: a subagent shares its parent's guard (its report carries
- * what it read), /clear and a new session reset it, and a resumed or mode-switched conversation is scanned again.
- * It stays for the rest of the conversation, through compaction too. A summary can carry a secret it read, and
- * "until the content is gone" can't be checked, so the simple rule is also the safe one.
+ * what it read), /clear and a new session reset it, it is saved with the session and restored on /resume, and a
+ * resumed or mode-switched conversation is scanned again. It stays for the rest of the conversation, through
+ * compaction too: a summary can carry a secret it read, and "until the content is gone" can't be checked, so the
+ * simple rule is also the safe one.
  *
  * The taint lives here and in the approval inputs, never in the system prompt or tool schemas (the cache prefix).
  */
@@ -28,19 +35,46 @@ const PATH_READERS = new Map<string, { verb: string; search: boolean }>([
   ['grep', { verb: 'searched', search: true }],
 ]);
 
+/** A string argument that names a path rather than plain text: absolute, from home, or climbing out with `..`. */
+const PATH_LIKE = /^(\/|~(\/|$)|\.\.(\/|$))/;
+
+/** What callTaint needs to know besides the call. */
+export interface TaintContext {
+  cwd: string;
+  /** This session's scratch folder (long tool output, paged through with read_file): reading it never taints. */
+  scratch?: string;
+  /**
+   * The tool, when quail knows it. A tool it doesn't know (an MCP tool in a saved conversation whose server isn't
+   * connected now) is treated like an MCP tool: its path-like arguments are checked.
+   */
+  tool?: Pick<ToolDef, 'sendsOut' | 'readsFiles'>;
+}
+
 /**
  * What one tool call put in front of the model that it should not send out, as a phrase that follows "this
  * conversation" (`read ~/.zshrc (a secret file)`), or undefined when it read only ordinary project files. Pure
  * apart from looking at the disk, and fed by the same classifiers the read approvals use (sensitive.ts, shell.ts).
+ * An MCP tool taints when its server looks like a file server (`readsFiles`), or when a path-like string argument
+ * names a secret, an environment file or a path outside the project.
  */
-export function callTaint(name: string, args: Record<string, unknown>, cwd: string): string | undefined {
-  if (name === 'run_command') return typeof args.command === 'string' ? commandReadTaint(args.command, cwd) : undefined;
+export function callTaint(name: string, args: Record<string, unknown>, c: TaintContext): string | undefined {
+  const { cwd, scratch } = c;
+  if (name === 'run_command')
+    return typeof args.command === 'string' ? commandReadTaint(args.command, cwd, scratch) : undefined;
   const reader = PATH_READERS.get(name);
-  if (!reader) return;
-  const path = typeof args.path === 'string' ? args.path : reader.search ? '.' : undefined;
-  if (path === undefined) return;
-  const read = readTaintReason(resolvePath(cwd, path), cwd, reader.search);
-  return read && `${reader.verb} ${read}`;
+  if (reader) {
+    const path = typeof args.path === 'string' ? args.path : reader.search ? '.' : undefined;
+    if (path === undefined) return;
+    const read = readTaintReason(resolvePath(cwd, path), cwd, { search: reader.search, scratch });
+    return read && `${reader.verb} ${read}`;
+  }
+  if (c.tool?.readsFiles) return `used ${name}, a tool that reads files quail can't check`;
+  if (c.tool && !c.tool.sendsOut) return;
+  for (const value of Object.values(args)) {
+    if (typeof value !== 'string' || !PATH_LIKE.test(value)) continue;
+    const read = readTaintReason(resolvePath(cwd, value), cwd, { search: true, scratch });
+    if (read) return `passed ${read} to ${name}`;
+  }
 }
 
 /**
@@ -61,19 +95,33 @@ export function userTaint(content: string, cwd: string): string | undefined {
   const attached = content.match(/<attached_files>[\s\S]*<\/attached_files>/)?.[0];
   if (!attached) return;
   for (const m of attached.matchAll(/<(file|directory) path="([^"]*)">/g)) {
-    const read = readTaintReason(resolvePath(cwd, m[2]), cwd, m[1] === 'directory');
+    const read = readTaintReason(resolvePath(cwd, m[2]), cwd, { search: m[1] === 'directory' });
     if (read) return `had ${read} attached`;
   }
 }
 
-/** Whether a call can send data off this machine: a network tool, an MCP tool, or a network command line. */
-export function sendsOut(t: ToolDef, args: Record<string, unknown>, risk: Risk): boolean {
+/**
+ * Whether a call can send data off this machine: a network tool, an MCP tool, a network command line, or a command
+ * that runs code quail can't read. `exempt` lists commands that run anyway, offline: the project's test and build
+ * commands, given only when the sandbox can cut their network off (fails closed where it can't).
+ */
+export function sendsOut(t: ToolDef, args: Record<string, unknown>, risk: Risk, exempt: string[] = []): boolean {
   if (risk === 'network' || t.sendsOut) return true;
-  return t.name === 'run_command' && typeof args.command === 'string' && !!commandNetworkReason(args.command);
+  if (t.name !== 'run_command' || typeof args.command !== 'string') return false;
+  const command = args.command;
+  if (commandNetworkReason(command)) return true;
+  return !!commandRunsCode(command) && !exempt.includes(command.trim());
 }
 
 /** The approval reason shown for a network call after a taint, in the dialog and in a headless refusal. */
 export const egressReason = (taint: string) => `this conversation ${taint}, so network calls ask first`;
+
+/** Added to a failed command that ran offline because of a taint: why it may have failed, and how to let it out. */
+export const offlineNote = (taint: string) =>
+  `\n[network blocked: this conversation ${taint}, so commands that run without asking can't reach the network. If this needs the network, ask the user to approve it (they can leave auto mode with shift+tab), start over with /clear, or set [permissions] askNetworkAfterSecrets = false.]`;
+
+/** The taint of a saved conversation that was compacted before quail saved what it had read (fails closed). */
+export const UNKNOWN_COMPACTED = 'was summarized before quail kept track of what it read';
 
 /** One conversation's taint: the first thing it read that shouldn't leave the machine. */
 export class EgressGuard {
@@ -93,18 +141,18 @@ export class EgressGuard {
 
   /**
    * Look at messages not seen before. User messages (attachments, `!` commands) always; the tool calls in assistant
-   * messages only with `calls`, for a conversation loaded from disk, where quail can't tell which calls ran (a
-   * declined one counts too, which only ever asks more).
+   * messages only with `tools`, for a conversation loaded from disk, where quail can't tell which calls ran (a
+   * declined one counts too, which only ever asks more). `tools` finds a call's tool by name.
    */
-  scan(messages: Message[], cwd: string, calls = false) {
+  scan(messages: Message[], cwd: string, tools?: (name: string) => ToolDef | undefined) {
     for (const m of messages) {
       if (this.seen.has(m)) continue;
       this.seen.add(m);
       if (m.role === 'user') this.note(userTaint(m.content, cwd));
-      if (calls && m.role === 'assistant')
+      if (tools && m.role === 'assistant')
         for (const c of m.tool_calls ?? []) {
           const { name, args } = unwrapCall(c.function.name, c.function.arguments);
-          this.note(callTaint(name, (args ?? {}) as Record<string, unknown>, cwd));
+          this.note(callTaint(name, (args ?? {}) as Record<string, unknown>, { cwd, tool: tools(name) }));
         }
     }
   }

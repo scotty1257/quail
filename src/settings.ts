@@ -672,6 +672,8 @@ export function runShell(
     timeoutSec?: number;
     signal?: AbortSignal;
     sandbox?: boolean;
+    /** With sandbox: no network either (see sandboxProfile). */
+    offline?: boolean;
     onOutput?: (chunk: string) => void;
   },
 ): Promise<ShellResult> {
@@ -680,6 +682,7 @@ export function runShell(
     const run = spawnSandboxed(command, {
       cwd: o.cwd,
       sandbox: o.sandbox,
+      offline: o.offline,
       env: { CI: '1', NO_COLOR: '1', FORCE_COLOR: '0', PAGER: 'cat', ...o.env },
       signal: o.signal,
       timeoutMs: (o.timeoutSec ?? 60) * 1000,
@@ -821,17 +824,25 @@ function hookFailure(r: ShellResult, timeoutSec: number): string {
   return `exited with ${r.code}${why ? `: ${why}` : ''}`;
 }
 
-/** Run a check command; returns undefined when it passes. */
+/**
+ * Run a check command; returns undefined when it passes. With `offline` (set once the conversation is tainted, see
+ * src/agent/egress.ts) a sandboxed check also runs with the network off, and a failure gets that note.
+ */
 export async function runCheck(
   command: string,
   cwd: string,
   signal?: AbortSignal,
   timeoutSec = 300,
   wantSandbox = false,
+  offline?: string,
 ): Promise<{ ok: boolean; output: string; code: number; notice?: string }> {
   const { sandbox, notice } = sandboxIn(cwd, wantSandbox);
-  const r = await runShell(command, { cwd, signal, timeoutSec, sandbox });
-  const output = `${r.stdout}${r.stderr ? `\n${r.stderr}` : ''}`.trim() + sandboxNote(r, sandbox);
+  const cutOff = sandbox && canSandbox && !!offline;
+  const r = await runShell(command, { cwd, signal, timeoutSec, sandbox, offline: cutOff });
+  const output =
+    `${r.stdout}${r.stderr ? `\n${r.stderr}` : ''}`.trim() +
+    sandboxNote(r, sandbox) +
+    (cutOff && r.code !== 0 ? offline : '');
   return {
     ok: r.code === 0,
     output: r.timedOut ? `${output}\n[timed out after ${timeoutSec}s]` : output,

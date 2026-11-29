@@ -21,6 +21,8 @@ export interface SavedSession {
   model: string;
   title: string | null;
   messages: Session['messages'];
+  /** The egress taint saved with it: '' for none, null when saved before quail kept it. */
+  egress?: string | null;
 }
 
 /**
@@ -38,6 +40,7 @@ export function resumeSession(current: Session, saved: SavedSession): Session {
     id: saved.id,
     messages: saved.messages,
     title: saved.title,
+    egress: saved.egress ?? null,
     rules: current.cliRules,
   });
   next.auto = current.auto;
@@ -73,6 +76,7 @@ export function switchMode(current: Session, mode: 'chat' | 'code'): Session {
   next.worktree = current.worktree;
   next.summary = current.summary;
   next.pinned = current.pinned;
+  next.egress = current.egress; // the same conversation, so the same taint
   next.allowed = current.allowed; // shared, as with subagents: an "always" answered later counts in both
   if (mode === 'code') next.plan = current.plan; // chat has no plan tool to keep it up to date
   next.checkpoints = current.checkpoints ?? next.checkpoints; // so /rewind reaches turns from before a round trip

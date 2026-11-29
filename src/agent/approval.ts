@@ -25,13 +25,15 @@ export function approvalFor(
     autoApproveNetwork?: boolean;
     /** What tainted the conversation, when the egress guard is on (`[permissions] askNetworkAfterSecrets`). */
     egress?: string;
+    /** Commands that still run unasked after a taint (the project's test and build, run offline); see sendsOut. */
+    egressExempt?: string[];
   },
 ): Approval {
   const rule = decide(s.rules, t.name, args, s.cwd);
   if (rule === 'deny') return { ask: false, deny: 'a deny rule in your permissions' };
   const reason = t.alwaysAsk?.(args as never, s.ctx);
   if (reason) return { ask: true, reason };
-  if (s.egress && sendsOut(t, args, risk)) return { ask: true, reason: egressReason(s.egress) };
+  if (s.egress && sendsOut(t, args, risk, s.egressExempt)) return { ask: true, reason: egressReason(s.egress) };
   if (rule === 'ask') return { ask: true, reason: 'an "ask" rule in your permissions' };
   if (risk === 'safe' || rule === 'allow') return { ask: false };
   if (risk === 'network') return { ask: !s.autoApproveNetwork && !s.allowed.has(t.name) };
