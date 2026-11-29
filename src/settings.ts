@@ -783,6 +783,10 @@ export async function runHooks(
     } else if (r.code === 2) {
       out.block = (r.stderr.trim() || r.stdout.trim() || `blocked by hook: ${h.command}`).slice(0, 8000);
       break;
+    } else if (failsClosed(h, event) && payload.signal?.aborted) {
+      // The user's own stop killed the hook: still don't run the call, but the hook isn't at fault.
+      out.block = `the user stopped this call before the hook \`${h.command}\` finished, so it was not run.`;
+      break;
     } else if (failsClosed(h, event)) {
       const how = hookFailure(r, h.timeout ?? 60);
       out.block = `the hook \`${h.command}\` failed (${how}) and is set to fail closed, so this call was not run. Don't retry it; tell the user the hook needs fixing.`;

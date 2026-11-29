@@ -83,6 +83,20 @@ describe('a PreToolUse hook with failClosed', () => {
     expect((await run(pre('exit 1', { failClosed: false }))).block).toBeUndefined();
   });
 
+  it('blocks without blaming the hook when the user stops the turn while it runs', async () => {
+    const stop = new AbortController();
+    setTimeout(() => stop.abort(), 200);
+    const out = await runHooks([pre('sleep 5', { failClosed: true })], 'PreToolUse', {
+      cwd: project,
+      sessionId: 's1',
+      tool: 'run_command',
+      signal: stop.signal,
+    });
+    expect(out.block).toMatch(/stopped/);
+    expect(out.block).not.toMatch(/failed|fixing/);
+    expect(out.warnings).toEqual([]);
+  }, 10_000);
+
   it('only changes PreToolUse hooks', async () => {
     const out = await run({ event: 'PostToolUse', command: 'exit 1', failClosed: true }, { event: 'PostToolUse' });
     expect(out.block).toBeUndefined();
