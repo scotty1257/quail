@@ -59,6 +59,16 @@ Requires Node 22.13+ and a running Ollama.
 - `!cmd` runs a shell command yourself and adds its output to the conversation, so you can say "fix that" next.
 - A long paste shows as `[pasted #1 · 120 lines]`; the full text is what gets sent.
 
+**Voice input.** Press `ctrl+t` in the prompt and speak; press `ctrl+t` or `enter` to stop. quail transcribes the recording on your machine with [whisper.cpp](https://github.com/ggml-org/whisper.cpp) and types the text in at the cursor, so you can fix it before sending; `esc` cancels. Nothing leaves your computer. To set it up on macOS:
+
+```sh
+brew install sox whisper-cpp
+curl -L --create-dirs -o ~/.local/share/quail/voice/ggml-base.en.bin \
+  https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en.bin
+```
+
+ffmpeg works as the recorder too. The first time, macOS asks to let your terminal use the microphone (System Settings › Privacy & Security › Microphone), and `quail doctor` shows what is missing. Settings, under `[voice]`: `input` (false turns `ctrl+t` off), `recorder` (`auto` | `sox` | `ffmpeg`), `whisper` (the binary; empty finds `whisper-cli`), `model` (a ggml file; empty uses the path above), `language` (`"en"`, or `"auto"` with a multilingual model such as `ggml-base.bin`) and `maxSeconds` (60; recording stops itself).
+
 To attach an image, drag it into the terminal, paste its path, or copy the image itself and press `ctrl+v` (macOS). This needs a model with vision, such as qwen3.5 or nemotron.
 
 `/say` reads answers aloud with macOS `say` (code blocks are skipped; `esc` or `/say stop` silences it). Set `speak = true`, a voice `name` and a `rate` under `[voice]` to keep it on.

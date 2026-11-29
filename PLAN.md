@@ -224,14 +224,14 @@ config and the remaining modules), and the architecture report's steps (A, S, C)
 - [x] `quail stats` shows which tools fail and why (`tools` on each telemetry record).
 
 *Phase 4 — features (proposed; the order is the owner's call):*
-- [ ] Voice input with whisper.cpp (push-to-talk in the input box; `[voice]` config).
+- [x] Voice input with whisper.cpp (push-to-talk in the input box; `[voice]` config).
 - [ ] Network egress after secrets: once a turn has read a secret or an outside-the-project file, network tools ask (closes the read-then-exfiltrate path that SEC-5 leaves open by default).
 - [ ] `/undo` and `/rewind` conflicts show a diff of what would be lost, with an explicit "overwrite" choice.
 - [x] `quail` with a mistyped subcommand says "unknown command" and suggests the nearest one, instead of starting a chat.
 - [x] A fail-closed option for PreToolUse hooks (`failClosed = true`): a hook that crashes or times out blocks the call.
 
 **Next:**
-- Voice input with whisper.cpp.
+- Network egress after secrets and the session.ts S1–S10 split (after the owner's RequestRecorder work lands).
 
 ## 6. Testing
 

@@ -5,6 +5,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 ## [Unreleased]
 
 ### Added
+- Voice input: press `ctrl+t` in the prompt and speak, then `ctrl+t` or `enter` to stop. quail transcribes it on your machine with whisper.cpp and types it in at the cursor for you to edit before sending; `esc` cancels. Set it up with `brew install sox whisper-cpp` and the ggml-base.en.bin model (quail tells you where to put it); `quail doctor` shows whether it's ready.
 - A `PreToolUse` hook can set `failClosed = true`, so the tool call is blocked when the hook can't start, times out, is killed or exits with anything but 0 or 2, instead of running anyway. You and the model are told which hook failed and how.
 - `quail stats` shows which tools fail and why: for each model, every tool's calls, failures, failure rate and the most common reasons (`no_match` for an edit whose text wasn't found, `not_found` for a missing file, `command_failed` for a command that exited with an error, …). Telemetry from before this version has no tool details.
 - Plain `quail` starts in code mode inside a git repo, so it edits files and runs commands when you ask it to build something; it says so at start-up, and the status bar shows `chat` or `code`. `/code` and `/chat` carry the conversation you're in to the other mode. `quail chat` and `quail code` still pick a mode outright, and `-p` runs are unchanged.
