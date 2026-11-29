@@ -52,6 +52,7 @@ import {
   parsePinned,
   renderPinned,
 } from './compaction';
+import { continuation } from './continuation';
 import type { AgentEvent, ApprovalAnswer, ApprovalRequest } from './events';
 import { classifyCall, type FinishedCall, type ToolOutcome } from './failures';
 import { RequestRecorder, unwrapCall } from './recorder';
@@ -417,7 +418,7 @@ export class Session {
       cut = userIdx[k];
     }
 
-    const raw = await this.askStructured(compactionPrompt(this.pinned), {
+    const raw = await this.continuation(compactionPrompt(this.pinned), {
       step: 'compaction',
       format: PINNED_SCHEMA,
       maxTokens: 2048,
@@ -566,62 +567,33 @@ export class Session {
 
   /** A subagent's result as {conclusion, evidence, files}, requested as one more (cached) turn of its conversation. */
   async report(signal?: AbortSignal): Promise<AgentReport | undefined> {
-    const raw = await this.askStructured(
+    const raw = await this.continuation(
       '[report] Give your result to the main agent as JSON: conclusion (the direct answer or outcome), evidence (short facts that support it, with path:line where you can), files (paths that matter). Only what you found; no process.',
       { step: 'report', format: REPORT_SCHEMA, maxTokens: 1500, signal },
     );
     return raw === undefined ? undefined : parseReport(raw);
   }
 
-  /**
-   * One more turn of this conversation, answered as JSON in `format` (a compaction summary, a subagent's report):
-   * the conversation is resent as it stands, so everything before the instruction is a cache hit. Undefined when
-   * the request never finished: the watchdog cut it off, or the reply was cut off mid-stream.
-   */
-  private async askStructured(
+  /** One more turn of this conversation, answered as JSON (see continuation()); `step` labels its telemetry. */
+  private async continuation(
     instruction: string,
     o: { step: StepType; format: object; maxTokens: number; signal?: AbortSignal },
   ): Promise<string | undefined> {
-    const reasoning = reasoningReplay(this.config, this.model);
-    const req = buildRequest({ prefix: this.frozenPrefix, history: this.messages, reasoning });
-    req.messages.push({ role: 'user', content: instruction });
+    const source = {
+      config: this.config,
+      model: this.model,
+      prefix: this.frozenPrefix,
+      history: this.messages,
+      recorder: this.recorder,
+      stallSec: this.watchdogLimits.requestSec,
+    };
     const prevStep = this.nextStep;
     this.nextStep = o.step;
-    const watch = new Watchdog(this.watchdogLimits.requestSec, o.signal);
-    const started = Date.now();
-    let raw: string | undefined;
     try {
-      for await (const ev of chatStream(this.config.host, {
-        model: this.model,
-        messages: req.messages,
-        tools: req.tools,
-        think: false,
-        format: o.format,
-        temperature: 0.2,
-        maxTokens: o.maxTokens,
-        numCtx: requestCtx(this.config, this.model),
-        keepAlive: keepAlive(this.config, this.model),
-        replayThinking: reasoning === 'preserve',
-        signal: watch.signal,
-      })) {
-        if (ev.type !== 'done') {
-          watch.progress(ev.type === 'progress' ? '' : ev.text);
-          continue;
-        }
-        raw = ev.message.content;
-        const reply: Message = { role: 'assistant', content: '' };
-        this.recorder.record(req.messages, req.tools ?? [], ev.stats, reply, new Map(), -1, false);
-      }
-    } catch (e) {
-      // A reply cut off mid-stream is no answer: like a stall, the caller carries on without it.
-      if (e instanceof BackendError && e.kind === 'truncated' && !o.signal?.aborted) return undefined;
-      if (!watch.tripped || o.signal?.aborted) throw e;
-      this.recorder.trip(-1, false, watch.tripped, Date.now() - started);
+      return await continuation(source, instruction, o);
     } finally {
-      watch.stop();
       this.nextStep = prevStep;
     }
-    return raw;
   }
 
   /** The stall limit and decode cap every model request runs under. */
