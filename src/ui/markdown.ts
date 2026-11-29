@@ -103,7 +103,7 @@ function wrap(s: string, width: number, indent = '', firstIndent = indent): stri
 export const detab = (s: string) => expandTabs(s);
 
 /** Code blocks longer than this fold to their first lines until expanded (ctrl+o). */
-export const CODE_FOLD = 12;
+const CODE_FOLD = 12;
 const CODE_PEEK = 6;
 
 export interface RenderOptions {

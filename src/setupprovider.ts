@@ -4,7 +4,7 @@ import { KEY_PAGES, listProviders, remoteModel } from './llm/providers';
 import { theme } from './style';
 
 /** Read a secret from the terminal without echoing it (• per character), or from a pipe. */
-export async function readSecret(prompt: string): Promise<string> {
+async function readSecret(prompt: string): Promise<string> {
   const stdin = process.stdin;
   if (!stdin.isTTY) {
     const chunks: Buffer[] = [];

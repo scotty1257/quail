@@ -67,7 +67,7 @@ const EXCLUDES = [
 ];
 
 /** A new file bigger than this is left out of snapshots: one would bloat the shadow repository on every turn. */
-export const MAX_SNAPSHOT_FILE_BYTES = 50 * 1024 * 1024;
+const MAX_SNAPSHOT_FILE_BYTES = 50 * 1024 * 1024;
 
 /** A path as a gitignore line that matches only itself: anchored, with wildcard and comment characters escaped. */
 function literalPattern(path: string): string {

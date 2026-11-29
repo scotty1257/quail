@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { withDirs } from './complete';
 
 /** Paths offered for @mentions: git's file list, or a shallow walk outside a repository. */
-export function listMentionPaths(cwd: string): string[] {
+function listMentionPaths(cwd: string): string[] {
   try {
     const out = execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard'], {
       cwd,
@@ -36,7 +36,7 @@ export function listMentionPaths(cwd: string): string[] {
 }
 
 /** How long a folder's file list is reused before it is listed again: new files show up within this long. */
-export const MENTION_PATHS_TTL_MS = 10_000;
+const MENTION_PATHS_TTL_MS = 10_000;
 
 const sameList = (a: string[], b: string[]) => a.length === b.length && a.every((p, i) => p === b[i]);
 

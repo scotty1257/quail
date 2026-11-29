@@ -18,7 +18,7 @@ import type { RemoteModel } from './providers';
 /** OpenAI-compatible chat (OpenRouter, Nous Portal, vLLM, LM Studio, llama-server…) speaking quail's Ollama-shaped messages. */
 
 /** @deprecated kept for callers that match on it; new code checks BackendError.kind. */
-export class RemoteError extends BackendError {
+class RemoteError extends BackendError {
   constructor(message: string, status: number) {
     super(
       message,

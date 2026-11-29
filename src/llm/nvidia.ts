@@ -4,7 +4,7 @@ import { dataDir } from '../paths';
 import { writePrivateFile } from '../privatefs';
 
 /** NVIDIA NIM's hosted API (build.nvidia.com). The catalog is public; it's cached for a day. */
-export const NVIDIA_API = 'https://integrate.api.nvidia.com/v1';
+const NVIDIA_API = 'https://integrate.api.nvidia.com/v1';
 
 export interface NvidiaModel {
   id: string;

@@ -51,7 +51,7 @@ export function whenProblem(s: string): string {
     : `Couldn't parse "${s}". Use YYYY-MM-DD HH:MM.`;
 }
 
-export async function addReminder(title: string, when?: Date, list?: string): Promise<string> {
+async function addReminder(title: string, when?: Date, list?: string): Promise<string> {
   const props = [`name:"${esc(title)}"`];
   const lines: string[] = [];
   if (when) {

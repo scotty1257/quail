@@ -5,7 +5,7 @@ import { renderMarkdown } from './markdown';
 import type { Item } from './transcript';
 
 /** The banner's hint line: the code-mode keys, or how to get help elsewhere. */
-export const bannerTip = (mode: string) =>
+const bannerTip = (mode: string) =>
   mode === 'code' ? 'shift+tab modes · @ files · ! shell · /help' : '/help for commands · esc to interrupt';
 
 /**

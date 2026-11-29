@@ -40,7 +40,7 @@ function webTools(c: Config): ToolDef[] {
   return searchProvider(c) ? [webSearchTool, fetchUrlTool] : [fetchUrlTool];
 }
 
-export function toolsFor(mode: Mode, c: Config): ToolDef[] {
+function toolsFor(mode: Mode, c: Config): ToolDef[] {
   switch (mode) {
     case 'ask':
       return [...webTools(c), calculateTool, nowTool, ...locationTools];
@@ -164,7 +164,7 @@ function chatContext(s: Session): string {
 }
 
 /** Branch and short status, sent with a turn whenever it changed (the system prompt stays cacheable). */
-export function gitSnapshot(cwd: string): { branch: string; text: string } | undefined {
+function gitSnapshot(cwd: string): { branch: string; text: string } | undefined {
   const inside = sh(cwd, 'git', ['rev-parse', '--is-inside-work-tree']);
   if (inside !== 'true') return;
   const branch =
@@ -377,7 +377,7 @@ export function createSession(o: {
  * schemas, byte for byte — so its first request reuses what the server already has cached. Its role and allowed
  * tools travel in its first user message; tools outside that set are refused, not hidden.
  */
-export function createAgentSession(parent: Session, def: AgentDef): Session {
+function createAgentSession(parent: Session, def: AgentDef): Session {
   const docs = hasApiDocs(parent.config, parent.cwd);
   const allowed = def.tools.filter((n) => n !== 'task' && n !== 'exit_plan' && (docs || n !== 'api_docs'));
   const child = new Session({

@@ -26,7 +26,7 @@ export interface VoicePlan {
 }
 
 /** The default model: English-only, about 150 MB, quick enough on a laptop CPU for a sentence or two. */
-export const MODEL_FILE = 'ggml-base.en.bin';
+const MODEL_FILE = 'ggml-base.en.bin';
 export const MODEL_URL = `https://huggingface.co/ggerganov/whisper.cpp/resolve/main/${MODEL_FILE}`;
 
 /** Where the model is looked for when `[voice] model` is empty (read when called, like every quail path). */

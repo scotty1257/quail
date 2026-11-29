@@ -13,7 +13,7 @@ import { realRoot, realTarget, within } from '../pathutil';
  */
 
 /** `abs` with the home folder shown as ~. */
-export const tildePath = (abs: string) => {
+const tildePath = (abs: string) => {
   const home = homedir();
   return abs === home || abs.startsWith(home + sep) ? `~${abs.slice(home.length)}` : abs;
 };
@@ -65,7 +65,7 @@ const ENV_FILE = /^\.env(\..+)?$/i;
  * above, plus names that hold secrets wherever they are: credentials files, `/proc/…/environ`, shell histories.
  * Shell startup files are matched as whole names instead (SHELL_STARTUP_MARKER).
  */
-export const SECRET_MARKERS = [
+const SECRET_MARKERS = [
   ...HOME_SECRETS.map(([path]) => path).filter((p) => p !== 'Library/Keychains' && !SHELL_STARTUP.includes(p)),
   ...['keychains', 'credentials', 'environ', 'gcloud', '_history'],
 ];
@@ -87,7 +87,7 @@ const SHELL_STARTUP_MARKER = new RegExp(
  * hooks folder; `hookspath` (git's `core.hooksPath`) and `--git-path` (which prints where a hook lives) cover the
  * ways to reach a hook without naming `.git/`. A bare `hooks` would catch every React `src/hooks/` folder.
  */
-export const RUNS_LATER_MARKERS = ['.git/', 'hookspath', '--git-path', '.husky', '.quail', '.envrc'];
+const RUNS_LATER_MARKERS = ['.git/', 'hookspath', '--git-path', '.husky', '.quail', '.envrc'];
 
 export interface SecretLocation {
   path: string;

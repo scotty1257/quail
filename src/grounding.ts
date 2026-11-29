@@ -14,7 +14,7 @@ export interface SearchPlan {
  * Small models answer factual questions confidently and wrongly. Before answering, a fast
  * model decides whether the question depends on facts worth checking, and writes a query.
  */
-export async function planSearch(
+async function planSearch(
   c: Config,
   input: string,
   history: Message[],

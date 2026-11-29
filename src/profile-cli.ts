@@ -26,7 +26,7 @@ import {
 } from './profile';
 import { theme } from './style';
 
-export const PROFILE_HELP = `quail profile — pin a model's build, template and server settings, and refuse to run when they drift
+const PROFILE_HELP = `quail profile — pin a model's build, template and server settings, and refuse to run when they drift
 
   quail profile                         list profiles (★ = active)
   quail profile pin [model]             pin an Ollama model: a tag with the template, num_ctx and draft settings
@@ -61,7 +61,7 @@ function fail(msg: string): never {
   process.exit(1);
 }
 
-export function formatChecks(checks: Check[]): string {
+function formatChecks(checks: Check[]): string {
   const icon = (c: Check) =>
     c.ok === true
       ? hex(theme.ok)('✔')

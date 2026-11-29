@@ -244,7 +244,7 @@ const rgText = (v: { text?: string; bytes?: string } | undefined) =>
   v?.text ?? (v?.bytes ? Buffer.from(v.bytes, 'base64').toString() : '');
 
 /** The matches in `rg --json` output: file, line number and the line (without its newline, at most 300 columns). */
-export function rgMatches(stdout: string): { file: string; line: number; text: string }[] {
+function rgMatches(stdout: string): { file: string; line: number; text: string }[] {
   const out: { file: string; line: number; text: string }[] = [];
   for (const raw of stdout.split('\n')) {
     if (!raw.startsWith('{"type":"match"')) continue;

@@ -389,7 +389,7 @@ function writeRunsLaterReason(abs: string, cwd: string): string | undefined {
  * the path rules are the file tools' own, from sensitive.ts. Words resolve against `cwd`; the project they are
  * judged against (a `.env` outside it, a hook inside it) is `root`, which differs after a leading `cd`.
  */
-export function commandPathReason(line: ShellLine, cwd: string, root = cwd): string | undefined {
+function commandPathReason(line: ShellLine, cwd: string, root = cwd): string | undefined {
   const secrets = secretLocations().flatMap((l) => [l.path, l.real]);
   const projectFiles = [...new Set([cwd, root])].flatMap((dir) =>
     RUNS_LATER_NAMES.map((name) => join(resolve(dir), name)),

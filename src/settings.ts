@@ -54,7 +54,7 @@ function writeJson(p: string, v: unknown) {
 }
 
 /** A stable key for the project: the main repository root, so worktrees share saved rules. */
-export function projectKey(cwd: string): string {
+function projectKey(cwd: string): string {
   try {
     const common = execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], {
       cwd,
@@ -69,7 +69,7 @@ export function projectKey(cwd: string): string {
 
 const hash = (s: string) => createHash('sha256').update(s).digest('hex');
 
-export function projectSettingsPath(cwd: string) {
+function projectSettingsPath(cwd: string) {
   return join(cwd, '.quail', 'settings.toml');
 }
 
@@ -294,7 +294,7 @@ function wantsTrust(proj: Record<string, unknown>): boolean {
   );
 }
 
-export function savedRules(key: string): string[] {
+function savedRules(key: string): string[] {
   return readJson<Record<string, string[]>>(SAVED_RULES_PATH(), {})[key] ?? [];
 }
 
@@ -425,7 +425,7 @@ function pathTarget(tool: string, args: Record<string, unknown>, cwd: string): P
 }
 
 /** What a rule's pattern is matched against for each tool. A path is where it really leads, relative to the project. */
-export function ruleSubject(tool: string, args: Record<string, unknown>, cwd: string): string | undefined {
+function ruleSubject(tool: string, args: Record<string, unknown>, cwd: string): string | undefined {
   const t = typeof args.path === 'string' ? pathTarget(tool, args, cwd) : undefined;
   if (t) return (t.real ? relative(realRoot(cwd), t.real) : relative(cwd, t.lexical)) || '.';
   if (tool === 'run_command') return String(args.command ?? '');
@@ -455,7 +455,7 @@ function globToRegex(glob: string, paths: boolean, flags = ''): RegExp {
   return new RegExp(`^${re}$`, `s${flags}`);
 }
 
-export function parseRule(rule: string): { tool: string; pattern?: string } | undefined {
+function parseRule(rule: string): { tool: string; pattern?: string } | undefined {
   const m = rule.trim().match(/^([\w*-]+)(?:\((.*)\))?$/s);
   return m ? { tool: m[1], pattern: m[2]?.trim() } : undefined;
 }

@@ -15,7 +15,7 @@ export { todayString };
  * even in auto mode and under an allow rule. Names the item (shortened) so the human sees what goes; an unknown id
  * still asks, naming the id.
  */
-export function deleteReason(kind: 'memory' | 'note' | 'todo', id: number | undefined): string {
+function deleteReason(kind: 'memory' | 'note' | 'todo', id: number | undefined): string {
   const text = id === undefined ? undefined : store.itemText(kind, id);
   if (text === undefined) return `delete ${kind} #${id ?? '?'}`;
   const short = text.length > 60 ? `${text.slice(0, 59).trimEnd()}…` : text;

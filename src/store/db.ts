@@ -20,7 +20,7 @@ let db: DB | undefined;
  * How long to wait for another quail process's write to finish before giving up with "database is locked".
  * node:sqlite waits not at all by default, so two sessions started together could crash each other.
  */
-export const BUSY_TIMEOUT_MS = 5000;
+const BUSY_TIMEOUT_MS = 5000;
 
 const SCHEMA = `
   CREATE TABLE IF NOT EXISTS sessions (
@@ -105,7 +105,7 @@ export function closeDb() {
 }
 
 /** Turn free text into a forgiving FTS5 OR-query. */
-export function ftsQuery(q: string): string {
+function ftsQuery(q: string): string {
   const words = q.toLowerCase().match(/[\p{L}\p{N}]{2,}/gu) ?? [];
   return words.map((w) => `"${w}"*`).join(' OR ');
 }
@@ -306,7 +306,7 @@ export function searchNotes(q: string, limit = 10): Memory[] {
     .all(fq, limit) as unknown as Memory[];
 }
 
-export function recentNotes(limit = 10): Memory[] {
+function recentNotes(limit = 10): Memory[] {
   return getDb().prepare(`SELECT * FROM notes ORDER BY created DESC LIMIT ?`).all(limit) as unknown as Memory[];
 }
 

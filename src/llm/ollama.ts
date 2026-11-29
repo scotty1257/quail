@@ -220,7 +220,7 @@ export class OllamaBackend implements Backend {
  * Without a reported count: tokens the server evaluated ≈ prefill time × this model's cold prefill rate, and the
  * rest of the prompt was cached. A just-loaded model has an empty cache, which also calibrates the rate.
  */
-export function estimateCached(model: string, promptTokens: number, prefillMs: number, loadMs: number): number {
+function estimateCached(model: string, promptTokens: number, prefillMs: number, loadMs: number): number {
   if (loadMs > RELOAD_MS) {
     recordColdPrefill(model, promptTokens, prefillMs);
     return 0;

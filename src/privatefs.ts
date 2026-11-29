@@ -23,10 +23,10 @@ import { configDir, dataDir } from './paths';
  * bits, and 022 or 077 leave 0600 and 0700 as they are.
  */
 export const PRIVATE_FILE_MODE = 0o600;
-export const PRIVATE_DIR_MODE = 0o700;
+const PRIVATE_DIR_MODE = 0o700;
 
 /** The directories quail owns: its data directory and its config directory, read when called so tests can stub them. */
-export function quailRoots(): string[] {
+function quailRoots(): string[] {
   return [dataDir(), configDir()].map((d) => resolve(d));
 }
 

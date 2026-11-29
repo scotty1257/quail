@@ -445,7 +445,7 @@ type EditArgs = { old_string?: string; new_string?: string; replace_all?: boolea
 const requiredInSchema = () => z.string().catch(undefined as unknown as string);
 
 /** The text a model may already have put in: present (exactly or ignoring whitespace) once, at line N. */
-export function appliedAt(text: string, oldStr: string, newStr: string): number | undefined {
+function appliedAt(text: string, oldStr: string, newStr: string): number | undefined {
   // A new_string without a real name in it ("2", "}") or one that old_string contains (a deletion) says nothing.
   if (!/[A-Za-z_$][\w$]{2,}/.test(newStr)) return;
   const squash = (s: string) => s.replace(/\s+/g, ' ').trim();

@@ -6,7 +6,7 @@ import * as store from './store/db';
 import { completeFast } from './util/llm';
 
 /** How long to wait before trying the embedding model again after a call failed for a passing reason. */
-export const EMBED_RETRY_MS = 60_000;
+const EMBED_RETRY_MS = 60_000;
 
 /**
  * Whether semantic memory is usable. A missing embedding model turns it off for the process (no point asking
@@ -88,7 +88,7 @@ const norm = (s: string, name = '') =>
  * Compare a new fact with what's remembered. Embeddings shortlist candidates (cosine is fooled by
  * "metric" vs "imperial"), then the fast model judges: same fact, an update of it, or unrelated.
  */
-export async function findDuplicate(
+async function findDuplicate(
   c: Config,
   text: string,
   vec?: number[],

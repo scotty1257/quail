@@ -15,7 +15,7 @@ import { isIP } from 'node:net';
 export const PRIVATE_TARGET = 'reaches a local or private network address';
 
 /** Redirects followed before giving up (fetch's own limit is 20). */
-export const MAX_REDIRECTS = 5;
+const MAX_REDIRECTS = 5;
 
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 
@@ -148,7 +148,7 @@ export interface Net {
 }
 
 /** The real network: the system resolver (the one fetch uses, /etc/hosts included) and fetch itself. */
-export const systemNet: Net = {
+const systemNet: Net = {
   resolve: async (host) => (await lookup(host, { all: true })).map((a) => a.address),
   request: (url, init) => fetch(url, { ...init, redirect: 'manual' }),
 };

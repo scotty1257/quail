@@ -18,7 +18,7 @@ export interface Followup {
 }
 
 /** The run options a follow-up carries into `runTurn`. */
-export function turnOptions(f: Followup): { display?: string; images?: string[]; model?: string; think?: boolean } {
+function turnOptions(f: Followup): { display?: string; images?: string[]; model?: string; think?: boolean } {
   return { display: f.display, images: f.images, model: f.model, think: f.think };
 }
 

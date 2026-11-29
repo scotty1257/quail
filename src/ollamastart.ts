@@ -4,7 +4,7 @@ import { delimiter, join } from 'node:path';
 import { listModels } from './llm/client';
 
 /** The `ollama` binary: on PATH, or inside the macOS app. */
-export function findOllama(): string | undefined {
+function findOllama(): string | undefined {
   for (const dir of (process.env.PATH ?? '').split(delimiter)) {
     const p = join(dir, 'ollama');
     if (dir && existsSync(p)) return p;

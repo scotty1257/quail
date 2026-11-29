@@ -38,7 +38,7 @@ export const theme = {
 };
 
 /** The same palette for light backgrounds: dark text and deeper accents so nothing washes out. */
-export const LIGHT_PALETTE = {
+const LIGHT_PALETTE = {
   accent: '#7c3aed',
   accent2: '#c026d3',
   cream: '#2d2440',

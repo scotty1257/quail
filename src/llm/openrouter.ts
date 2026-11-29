@@ -4,7 +4,7 @@ import { dataDir } from '../paths';
 import { writePrivateFile } from '../privatefs';
 
 /** OpenRouter's model catalog and key check. The catalog is public; it's cached for a day. */
-export const OPENROUTER_API = 'https://openrouter.ai/api/v1';
+const OPENROUTER_API = 'https://openrouter.ai/api/v1';
 
 export interface OpenRouterModel {
   id: string;

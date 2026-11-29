@@ -37,7 +37,7 @@ const inside = (root: string, p: string) => within(root.toLowerCase(), p.toLower
 /** Package-manager bin folders inside the project that installs must be able to write (see protectedPathDirs). */
 const PROJECT_TOOL_BINS = /\/(?:node_modules\/\.bin|\.?venv\/bin)$/;
 
-export function protectedPathDirs(writable: string[], project: string): string[] {
+function protectedPathDirs(writable: string[], project: string): string[] {
   const entries = (process.env.PATH ?? '').split(':').filter((entry) => entry.startsWith('/'));
   const dirs = new Set<string>();
   for (const dir of entries.map(realish)) {

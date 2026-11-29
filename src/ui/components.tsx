@@ -60,7 +60,7 @@ export function Banner({
 // ── transcript items ────────────────────────────────────────────────────────
 
 /** A filled panel with an accent bar down its left edge (opencode style) in place of a ruled box. */
-export function Panel({
+function Panel({
   bar,
   bg = theme.panel,
   children,
@@ -248,7 +248,7 @@ export function ToolLine({
 }
 
 /** Tool output (a diff, a written file) folds to its first lines; ctrl+o expands it. */
-export const DISPLAY_FOLD = 10;
+const DISPLAY_FOLD = 10;
 function ToolDisplay({ text, expanded }: { text: string; expanded?: boolean }) {
   const lines = detab(text).split('\n');
   const fold = !expanded && lines.length > DISPLAY_FOLD + 2;

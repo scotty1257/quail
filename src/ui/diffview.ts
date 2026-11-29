@@ -21,7 +21,7 @@ const ESCAPES: Record<string, number> = { a: 7, b: 8, t: 9, n: 10, v: 11, f: 12,
  * Undo git's C-style path quoting: `"caf\303\251 \"x\".txt"` → `café "x".txt`. Octal escapes are UTF-8 bytes,
  * so they are collected as bytes and decoded together. An unquoted path comes back as it is.
  */
-export function unquoteGitPath(s: string): string {
+function unquoteGitPath(s: string): string {
   if (s.length < 2 || !s.startsWith('"') || !s.endsWith('"')) return s;
   const bytes: number[] = [];
   const body = s.slice(1, -1);
@@ -51,7 +51,7 @@ const stripPrefix = (p: string, prefix: string) => (p.startsWith(prefix) ? p.sli
  * control or non-ASCII characters, so spaces arrive bare; when both sides name the same file the line splits
  * evenly, which copes with a path that itself contains " b/".
  */
-export function gitHeaderPath(line: string): string {
+function gitHeaderPath(line: string): string {
   const rest = line.slice('diff --git '.length);
   const quotedFirst = /^"(?:[^"\\]|\\.)*" /.exec(rest);
   if (quotedFirst) return stripPrefix(unquoteGitPath(rest.slice(quotedFirst[0].length)), 'b/');
@@ -77,7 +77,7 @@ const META =
  * Classify every line of a patch. Between `diff --git` and the first `@@` the lines are headers; inside a hunk
  * every line is content, so a removed `---- old` or an added `++++ new` counts as a change, not a file header.
  */
-export function parseDiff(patch: string): DiffLine[] {
+function parseDiff(patch: string): DiffLine[] {
   const out: DiffLine[] = [];
   let file: FileLine | undefined;
   let inHunk = false;

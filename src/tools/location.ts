@@ -14,7 +14,7 @@ import { defineTool } from './registry';
  */
 
 /** `location`: where the user is, or where a named place is, with its timezone and local time. */
-export const locationTool = defineTool({
+const locationTool = defineTool({
   name: 'location',
   description:
     'Where the user is right now (no place given), or where a named place is: its address, coordinates, timezone and the local time there. Use it before answering anything that depends on where the user is.',

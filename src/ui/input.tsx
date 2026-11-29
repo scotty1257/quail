@@ -61,7 +61,7 @@ const PASTE_LINES = 8;
 const PASTE_CHARS = 800;
 /** Suggestion rows shown at once; the list scrolls to keep the selected one in view. */
 const SUGGESTION_ROWS = 8;
-export const PASTE_CHIP = /\[pasted #(\d+) · \d+ lines?\]/g;
+const PASTE_CHIP = /\[pasted #(\d+) · \d+ lines?\]/g;
 
 /** Put pasted text back where its chips are. */
 export function expandPastes(text: string, pastes: Map<number, string>): string {

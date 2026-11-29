@@ -8,7 +8,7 @@ import { defineTool, type ToolDef, toOllamaTool } from './registry';
  *   against the tool's real schema, so it behaves exactly like a direct call. It works on every backend, including
  *   ones whose tool-call parser only accepts tools declared in the request.
  */
-export const TOOL_SEARCH = 'tool_search';
+const TOOL_SEARCH = 'tool_search';
 export const CALL_TOOL = 'call_tool';
 
 function score(t: ToolDef, words: string[]): number {
@@ -16,7 +16,7 @@ function score(t: ToolDef, words: string[]): number {
   return words.reduce((s, w) => s + (t.name.includes(w) ? 3 : hay.includes(w) ? 1 : 0), 0);
 }
 
-export function toolSearchTool(extras: ToolDef[]): ToolDef {
+function toolSearchTool(extras: ToolDef[]): ToolDef {
   return defineTool({
     name: TOOL_SEARCH,
     description: `Show the parameters of extra tools you can run with call_tool. Extra tools: ${extras.map((t) => t.name).join(', ')}. Empty query = all of them.`,
@@ -46,7 +46,7 @@ export function toolSearchTool(extras: ToolDef[]): ToolDef {
   });
 }
 
-export function callToolTool(extras: ToolDef[]): ToolDef {
+function callToolTool(extras: ToolDef[]): ToolDef {
   return defineTool({
     name: CALL_TOOL,
     description: `Run an extra tool (${extras.map((t) => t.name).join(', ')}). Use tool_search first if you don't know its parameters.`,

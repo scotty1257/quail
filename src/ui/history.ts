@@ -36,7 +36,7 @@ export function loadHistory(path = historyPath()): string[] {
 }
 
 /** Longer entries (big pastes) stay in this session's history but aren't written to the shared file. */
-export const MAX_SAVED = 4000;
+const MAX_SAVED = 4000;
 
 export function appendHistory(entry: string, path = historyPath()) {
   if (entry.length > MAX_SAVED) return;

@@ -12,7 +12,7 @@ import { formatCompare, formatResult } from './report';
 import { type BenchResult, benchHeader } from './result';
 import { LIVE_TASKS } from './tasks';
 
-export const BENCH_HELP = `quail bench — measure what actually costs time in an agent loop
+const BENCH_HELP = `quail bench — measure what actually costs time in an agent loop
 
   quail bench run [-m model] [--out file]           forced replay of the fixtures + the live tasks
   quail bench forced [--fixtures dir] [--reasoning preserve|drop]
