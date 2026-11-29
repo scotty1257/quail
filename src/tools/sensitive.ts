@@ -131,6 +131,11 @@ export function secretPathReason(abs: string, cwd = process.cwd()): string | und
 /** Environment files that are examples by convention (`.env.example`), which hold no real secrets. */
 const ENV_EXAMPLE = /\.(example|sample|template|dist)$/i;
 
+/** Whether `abs` is inside one of `roots` by name, under a `node_modules` folder there. */
+function dependencyByName(abs: string, roots: string[]): boolean {
+  return roots.some((root) => within(root, abs) && relative(root, abs).split(sep).includes('node_modules'));
+}
+
 /** Options for readTaintReason. */
 export interface ReadTaintOptions {
   /** A folder read (grep, list_dir): one that holds a secret location counts as secret. */
@@ -138,9 +143,10 @@ export interface ReadTaintOptions {
   /** This session's scratch folder, where long tool output is saved for read_file to page through: never a taint. */
   scratch?: string;
   /**
-   * Count a path that is inside the project by name as inside, wherever a symlink on the way leads (node_modules in
-   * a monorepo or a pnpm store). Off for a shell word with `..` in it: the shell follows `link/..` physically, so the
-   * name says nothing about where it ends up.
+   * Count a dependency path (one with a `node_modules` segment) that is inside the project by name as inside, wherever
+   * a symlink on the way leads: a sibling package in a monorepo, or pnpm's node_modules/.pnpm store. Any other symlink
+   * out of the project counts as outside. Off for a shell word with `..` in it: the shell follows `link/..`
+   * physically, so the name says nothing about where it ends up.
    */
   lexical?: boolean;
 }
@@ -151,7 +157,7 @@ export interface ReadTaintOptions {
  * project)`. Undefined for an ordinary project file. It uses the read approvals' own classifiers (secretPathReason,
  * searchSecretReason, both on the real path, so a symlink into ~/.ssh counts) and adds two cases those leave alone
  * because reading them needs no human: a `.env` file inside the project (`.env.example` and the like excepted), and a
- * path outside the project, by name and by real path (see `lexical`). A path quail can't follow counts as secret
+ * path outside the project by its real path (a dependency under node_modules excepted, see `lexical`). A path quail can't follow counts as secret
  * (fails closed).
  */
 export function readTaintReason(abs: string, cwd: string, o: ReadTaintOptions = {}): string | undefined {
@@ -163,7 +169,7 @@ export function readTaintReason(abs: string, cwd: string, o: ReadTaintOptions = 
   const name = basename(real);
   if (ENV_FILE.test(name) && !ENV_EXAMPLE.test(name)) return `${shown} (an environment file)`;
   const root = realRoot(cwd);
-  const inProject = within(root, real) || (o.lexical !== false && (within(resolve(cwd), abs) || within(root, abs)));
+  const inProject = within(root, real) || (o.lexical !== false && dependencyByName(abs, [resolve(cwd), root]));
   const inScratch = o.scratch !== undefined && within(realTarget(o.scratch) ?? o.scratch, real);
   if (!inProject && !inScratch) return `${shown} (${o.search ? 'a folder' : 'a file'} outside the project)`;
 }

@@ -28,6 +28,10 @@ beforeEach(() => {
   symlinkSync(join(home, 'notes.txt'), join(project, 'link.txt'));
   symlinkSync(join(home, '.zshrc'), join(project, 'rc'));
   symlinkSync(join(home, 'store', 'pkg'), join(project, 'node_modules', 'pkg'));
+  mkdirSync(join(home, 'Documents', 'private'), { recursive: true });
+  writeFileSync(join(home, 'Documents', 'private', 'diary.txt'), 'dear diary\n');
+  mkdirSync(join(project, 'docs'));
+  symlinkSync(join(home, 'Documents', 'private'), join(project, 'docs', 'private'));
   stubHome(home);
 });
 
@@ -47,10 +51,16 @@ describe('callTaint: what a call read that should not leave the machine', () => 
     expect(taintOf('read_file', { path: '../notes.txt' })).toMatch(/outside the project/);
   });
 
-  it('not a path inside the project by name that a symlink leads out of (node_modules in a monorepo)', () => {
+  it('not a dependency under node_modules that a symlink leads out of (a sibling package in a monorepo)', () => {
     expect(taintOf('read_file', { path: 'node_modules/pkg/index.js' })).toBeUndefined();
-    expect(taintOf('read_file', { path: 'link.txt' })).toBeUndefined();
     expect(taintOf('run_command', { command: 'cat node_modules/pkg/index.js' })).toBeUndefined();
+  });
+
+  it('any other symlink in the project that leads out of it', () => {
+    expect(taintOf('read_file', { path: 'link.txt' })).toBe('read link.txt (a file outside the project)');
+    expect(taintOf('read_file', { path: 'docs/private/diary.txt' })).toMatch(/outside the project/);
+    expect(taintOf('list_dir', { path: 'docs/private' })).toMatch(/outside the project/);
+    expect(taintOf('run_command', { command: 'cat docs/private/diary.txt' })).toMatch(/outside the project/);
   });
 
   it('a symlink in the project that leads to a secret, judged by its real path', () => {
