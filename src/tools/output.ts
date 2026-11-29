@@ -1,9 +1,9 @@
 import { readdirSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { normalizeText } from '../agent/request';
 import { dataDir } from '../paths';
 import { ensurePrivateDir, writePrivateFile } from '../privatefs';
 import { charsPerToken, classify, estimateTokens } from '../tokens';
+import { normalizeText } from '../util/text';
 
 /**
  * Every tool result gets a token cap. Over the cap, the model sees the head and the tail with a marker saying what

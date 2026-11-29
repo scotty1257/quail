@@ -60,6 +60,13 @@ describe('module layering', () => {
     expect(fromTools).toEqual([]);
   });
 
+  it('keeps the tools and src/util below the agent layer', () => {
+    const below = readdirSync(SRC, { recursive: true, encoding: 'utf8' }).filter(
+      (f) => /\.tsx?$/.test(f) && (f.startsWith('tools/') || f.startsWith('util/')),
+    );
+    expect(below.filter((f) => localImportsOf(f).some((m) => m.startsWith('agent/')))).toEqual([]);
+  });
+
   it('keeps src/pathutil.ts below the tools', () => {
     expect(importsOf('pathutil.ts').filter((m) => !m.startsWith('node:'))).toEqual([]);
   });

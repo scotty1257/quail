@@ -47,6 +47,7 @@ import {
   toOllamaTool,
 } from '../tools/registry';
 import { runCommandTool, takeJobNotices } from '../tools/shell';
+import { normalizeText } from '../util/text';
 import { type Approval, approvalFor } from './approval';
 import { AutoCheckGate } from './autocheck';
 import {
@@ -75,7 +76,6 @@ import {
   canonicalMessage,
   type FrozenPrefix,
   freezeTools,
-  normalizeText,
   type ReasoningReplay,
 } from './request';
 import { runSubagent } from './subagent';

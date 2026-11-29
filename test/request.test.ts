@@ -3,9 +3,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Message } from 'ollama';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { buildRequest, canonicalMessage, freezeTools, normalizeText, stableStringify } from '../src/agent/request';
+import { buildRequest, canonicalMessage, freezeTools, stableStringify } from '../src/agent/request';
 import type { AgentEvent } from '../src/agent/session';
 import { type Config, DEFAULTS } from '../src/config';
+import { normalizeText } from '../src/util/text';
 import { FakeOllama } from './fake-ollama';
 
 const prefix = {
