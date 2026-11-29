@@ -11,9 +11,6 @@ import { installHint, serverFor } from './lsp/servers';
  * server in src/lsp/servers.ts (over the registry in src/lspfind.ts) and formatting in src/lsp/diagnostics.ts.
  */
 
-/** Re-exported for the agent loop's automatic checks. */
-export { formatDiagnostics } from './lsp/diagnostics';
-
 const clients = new Map<string, Promise<LspClient>>();
 /**
  * Why a server failed to start, and when. A failed start is remembered so every edit doesn't respawn a broken server,

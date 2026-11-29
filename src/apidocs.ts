@@ -18,9 +18,6 @@ import type { Config } from './config';
  * the automatic retrieval in lookup.ts. This module builds the project's index once per process.
  */
 
-/** Re-exported for the agent loop's automatic checks. */
-export { missingMemberHints } from './apidocs/lookup';
-
 const indexes = new Map<string, ApiIndex>();
 
 /** The merged index for this project (built once per process; parsed files are cached on disk). */

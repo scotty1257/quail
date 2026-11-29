@@ -67,6 +67,12 @@ describe('module layering', () => {
     expect(below.filter((f) => localImportsOf(f).some((m) => m.startsWith('agent/')))).toEqual([]);
   });
 
+  it('has the agent import diagnostics formatting and API hints from the lsp and apidocs submodules', () => {
+    expect(importsOf('agent/feedback.ts')).toEqual(expect.arrayContaining(['../lsp/diagnostics', '../apidocs/lookup']));
+    expect(importsOf('lsp.ts')).not.toContain('./lsp/diagnostics');
+    expect(importsOf('apidocs.ts')).not.toContain('./apidocs/lookup');
+  });
+
   it('keeps src/pathutil.ts below the tools', () => {
     expect(importsOf('pathutil.ts').filter((m) => !m.startsWith('node:'))).toEqual([]);
   });
