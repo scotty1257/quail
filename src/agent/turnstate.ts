@@ -1,0 +1,54 @@
+import type { Think } from '../llm/backend';
+import type { ToolDef } from '../tools/registry';
+import { RepeatedCalls } from './repeats';
+
+/**
+ * What one user turn keeps across its steps: the retries it has already spent (each kind is allowed once), failure
+ * strikes towards the heavy model, and the rounds of automatic checks and Stop hooks. It lives for one call of
+ * Session.run(); the session's own fields hold only what outlasts a turn.
+ */
+export class TurnState {
+  /** Exact calls already made this turn, to stop a model that keeps repeating one. */
+  readonly repeats = new RepeatedCalls();
+  /** Text streamed for the current step, kept for the note an interrupted reply leaves. */
+  partial = '';
+  /** Failures since the last step whose calls all succeeded; enough of them escalate to the heavy model. */
+  strikes = 0;
+  /** The turn moved to the heavy model (once per turn). */
+  escalated = false;
+  /** Something in the current step failed; a clean step resets the strikes. */
+  stepFailed = false;
+  /** Automatic `verify` checks that failed this turn (capped by checks.maxRounds). */
+  verifyRounds = 0;
+  /** Times a Stop hook sent the model back to work (capped at three). */
+  stopBlocks = 0;
+  /** The next request runs without thinking (the retry after a watchdog trip). */
+  noThinkOnce = false;
+  watchdogRetried = false;
+  serverRestarted = false;
+  /** The current step's reply was cut off once already; reset when a step finishes. */
+  cutOffRetried = false;
+  /** The think flag of this turn's previous request; undefined once a subagent has displaced its cache. */
+  lastThink?: Think;
+
+  /**
+   * @param startModel the model the turn started on; an escalated turn gives it back at the end.
+   * @param byName every tool callable by name this turn.
+   */
+  constructor(
+    readonly startModel: string,
+    readonly byName: Map<string, ToolDef>,
+  ) {}
+
+  /** Count a failure in this step. True when it is the strike that should escalate (`escalateAfter` 0 = never). */
+  strike(escalateAfter: number): boolean {
+    this.stepFailed = true;
+    this.strikes++;
+    return !this.escalated && !!escalateAfter && this.strikes >= escalateAfter;
+  }
+
+  /** A step finished: one whose calls all succeeded puts the turn back on track, so only consecutive failures count. */
+  endStep() {
+    if (!this.stepFailed) this.strikes = 0;
+  }
+}

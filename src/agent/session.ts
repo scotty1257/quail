@@ -7,7 +7,7 @@ import { isHarnessMessage, stripContext } from '../attachments';
 import type { Checkpoints } from '../checkpoints';
 import { autoVerify, condenseOutput } from '../checks';
 import { type Config, keepAlive, type Mode, numCtx, reasoningReplay, requestCtx, routeModel } from '../config';
-import { BackendError, type Think } from '../llm/backend';
+import { BackendError } from '../llm/backend';
 import { calibration } from '../llm/calibration';
 import { chatStream, listModels, makeRoomFor } from '../llm/client';
 import { remoteModel } from '../llm/providers';
@@ -62,10 +62,10 @@ import { continuation } from './continuation';
 import type { AgentEvent, ApprovalAnswer, ApprovalRequest } from './events';
 import { classifyCall, type FinishedCall, type ToolOutcome } from './failures';
 import { RequestRecorder, unwrapCall } from './recorder';
-import { RepeatedCalls } from './repeats';
 import { type AgentReport, parseReport, REPORT_SCHEMA, renderReport } from './report';
 import { buildRequest, canonicalMessage, type FrozenPrefix, freezeTools, normalizeText } from './request';
 import { observeThinkToggle, routeThinking, storedToggleUnsafe } from './think';
+import { TurnState } from './turnstate';
 import { Watchdog } from './watchdog';
 
 export type { AgentEvent, ApprovalAnswer, ApprovalRequest } from './events';
@@ -598,15 +598,9 @@ export class Session {
     input: string,
     opts: { signal: AbortSignal; approve: (r: ApprovalRequest) => Promise<ApprovalAnswer>; images?: string[] },
   ): AsyncGenerator<AgentEvent> {
-    const repeats = new RepeatedCalls();
-    let verifyRounds = 0;
-    let stopBlocks = 0;
     // A finished plan belongs to the previous task.
     if (this.plan.length && this.plan.every((p) => p.status === 'done')) this.plan = [];
-    let partial = '';
     const startModel = this.model;
-    let strikes = 0;
-    let escalated = false;
     this.turn = {};
     this.model = routeModel(this.config, this.model); // /model may have picked a name the profile routes
     this.turns++;
@@ -648,38 +642,10 @@ export class Session {
     this.messages.push(userMsg);
     // After beforeTurn: on the first turn this freezes the system prompt, which includes the tree-sitter repo map that
     // code mode's beforeTurn waits for.
-    const byName = this.callable();
+    const state = new TurnState(startModel, this.callable());
 
-    /** A turn that keeps failing on a small model gets handed to the heavy one. */
-    let stepFailed = false;
-    let noThinkOnce = false;
-    let watchdogRetried = false;
-    let serverRestarted = false;
     let serverLost: Error | undefined;
     let cutOff = false;
-    let cutOffRetried = false;
-    /** The think flag of this turn's previous request; undefined once a subagent has displaced its cache. */
-    let lastThink: Think | undefined;
-    const strike = async function* (this: Session, reason: string): AsyncGenerator<AgentEvent> {
-      stepFailed = true;
-      strikes++;
-      if (escalated || !this.escalateAfter || strikes < this.escalateAfter) return;
-      const heavy = this.config.models.heavy;
-      if (!heavy || this.model === heavy) return;
-      const remote = remoteModel(heavy);
-      const installed = remote
-        ? !!remote.apiKey
-        : await listModels(this.config.host).then(
-            (ms) => ms.some((m) => m.name === heavy),
-            () => false,
-          );
-      if (!installed) return;
-      escalated = true;
-      const from = this.model;
-      await makeRoomFor(this.config.host, heavy); // free the GPU before loading the big model
-      this.model = heavy;
-      yield { type: 'escalated', from, to: heavy, reason };
-    }.bind(this);
 
     try {
       for (let step = 0; step < this.config.maxSteps; step++) {
@@ -693,7 +659,7 @@ export class Session {
         this.sinceCompaction++;
 
         let assistant: Message | undefined;
-        partial = '';
+        state.partial = '';
         // Plan mode narrows what may run, not what the model is shown: the tool list is part of the cached prefix.
         const visibleNames = new Set(this.visibleTools().map((t) => t.name));
         // Reminders are written into the history (once, when they change) rather than patched onto a copy of the
@@ -713,7 +679,7 @@ export class Session {
         this.lastReminder = note;
         const reasoning = reasoningReplay(this.config, this.model);
         const req = buildRequest({ prefix: this.frozenPrefix, history: this.messages, reasoning });
-        const stepThink = noThinkOnce
+        const stepThink = state.noThinkOnce
           ? false
           : routeThinking({
               enabled: this.think,
@@ -721,7 +687,7 @@ export class Session {
               policy: this.config.thinking?.policy ?? 'router',
               toggleUnsafe: this.toggleUnsafe.has(this.model) || storedToggleUnsafe(this.model),
             });
-        noThinkOnce = false;
+        state.noThinkOnce = false;
         yield this.requestEvent(req);
         // Watchdog: a stall limit, a decode cap and a loop detector. A runaway request is cancelled and retried once
         // without thinking — on Ollama this is the only hard limit on reasoning.
@@ -752,7 +718,7 @@ export class Session {
                   req.tools ?? [],
                   ev.stats,
                   m,
-                  byName,
+                  state.byName,
                   step,
                   stepThink,
                   watch.tripped,
@@ -766,7 +732,7 @@ export class Session {
                 req.tools ?? [],
                 ev.stats,
                 m,
-                byName,
+                state.byName,
                 step,
                 stepThink,
                 undefined,
@@ -777,8 +743,8 @@ export class Session {
               // would otherwise have reused, can show that.
               const notice =
                 extended &&
-                lastThink !== undefined &&
-                stepThink !== lastThink &&
+                state.lastThink !== undefined &&
+                stepThink !== state.lastThink &&
                 !ev.stats.metrics.reloaded &&
                 observeThinkToggle(this.model, {
                   evaluated: ev.stats.metrics.evaluatedTokens,
@@ -789,7 +755,7 @@ export class Session {
                 this.toggleUnsafe.add(this.model);
                 yield { type: 'notice', text: notice };
               }
-              lastThink = stepThink;
+              state.lastThink = stepThink;
               // evalTokens includes thinking; it stays in the context only when reasoning is replayed.
               const { thinking } = m;
               const thinkTokens =
@@ -802,7 +768,7 @@ export class Session {
               yield { type: 'assistant', message: m, stats: ev.stats };
             } else if (ev.type === 'progress') watch.progress('');
             else {
-              if (ev.type === 'text') partial += ev.text;
+              if (ev.type === 'text') state.partial += ev.text;
               watch.progress(ev.text);
               yield ev;
             }
@@ -812,13 +778,13 @@ export class Session {
             // The local server stopped (crash, update, someone quit the app): start it again and redo this step once.
             const restartable =
               !opts.signal.aborted &&
-              !serverRestarted &&
+              !state.serverRestarted &&
               e instanceof BackendError &&
               e.kind === 'unavailable' &&
               this.config.startOllama &&
               !remoteModel(this.model);
             // A reply cut off mid-stream is redone once; what streamed of it is discarded.
-            if (e instanceof BackendError && e.kind === 'truncated' && !opts.signal.aborted && !cutOffRetried)
+            if (e instanceof BackendError && e.kind === 'truncated' && !opts.signal.aborted && !state.cutOffRetried)
               cutOff = true;
             else if (!restartable) throw e;
             else serverLost = e;
@@ -828,8 +794,8 @@ export class Session {
         }
         if (cutOff) {
           cutOff = false;
-          cutOffRetried = true;
-          partial = '';
+          state.cutOffRetried = true;
+          state.partial = '';
           this.nextStep = 'retry';
           yield { type: 'notice', text: 'The reply was cut off — trying again', discard: true };
           continue;
@@ -837,7 +803,7 @@ export class Session {
         if (serverLost) {
           const lost = serverLost;
           serverLost = undefined;
-          serverRestarted = true;
+          state.serverRestarted = true;
           yield {
             type: 'notice',
             text: 'Lost the connection to Ollama — restarting it and trying again',
@@ -845,44 +811,44 @@ export class Session {
           };
           const { startOllama } = await import('../ollamastart');
           if (!(await startOllama(this.config.host))) throw lost;
-          partial = '';
+          state.partial = '';
           this.nextStep = 'retry';
           continue;
         }
         const { tripped } = watch;
         if (tripped) {
           if (tripped !== 'decode_cap') this.recorder.trip(step, stepThink, tripped, Date.now() - started);
-          partial = '';
+          state.partial = '';
           const what =
             tripped === 'timeout'
               ? `stalled for ${limits.requestSec}s`
               : tripped === 'loop'
                 ? 'started repeating itself'
                 : `hit the ${limits.maxTokens}-token limit while thinking`;
-          if (watchdogRetried) {
+          if (state.watchdogRetried) {
             yield {
               type: 'notice',
               text: `The model ${what} again — stopped. Try rephrasing, /heavy, or raise watchdog limits in the config.`,
             };
             return;
           }
-          watchdogRetried = true;
-          noThinkOnce = true;
+          state.watchdogRetried = true;
+          state.noThinkOnce = true;
           this.nextStep = 'retry';
           yield { type: 'notice', text: `The model ${what} — retrying without thinking`, discard: true };
           continue;
         }
-        partial = '';
-        cutOffRetried = false; // the step finished: a cut-off at a later step gets its own retry
+        state.partial = '';
+        state.cutOffRetried = false; // the step finished: a cut-off at a later step gets its own retry
 
         const calls = assistant?.tool_calls ?? [];
         if (!calls.length) {
           // An empty reply is a failure mode of small models: retry once on the heavy model.
-          if (!assistant?.content.trim() && !escalated) {
+          if (!assistant?.content.trim() && !state.escalated) {
             this.messages.pop();
-            strikes = Math.max(strikes, this.escalateAfter - 1);
+            state.strikes = Math.max(state.strikes, this.escalateAfter - 1);
             const before = this.model;
-            for await (const ev of strike('gave an empty reply')) yield ev;
+            for await (const ev of this.strike(state, 'gave an empty reply')) yield ev;
             if (this.model !== before) {
               this.nextStep = 'retry';
               continue;
@@ -911,7 +877,7 @@ export class Session {
             detected = !!verify;
             if (detected && !(await this.allowAutoCheck(verify, opts.approve))) verify = '';
           }
-          if (verify && this.turn.edited && verifyRounds < this.settings.checks.maxRounds) {
+          if (verify && this.turn.edited && state.verifyRounds < this.settings.checks.maxRounds) {
             this.turn.edited = false;
             const id = randomUUID();
             yield { type: 'tool_start', id, name: 'check', label: verify };
@@ -940,7 +906,7 @@ export class Session {
             };
             if (opts.signal.aborted) return;
             if (!r.ok) {
-              verifyRounds++;
+              state.verifyRounds++;
               const hints = this.apiHints(r.output);
               this.messages.push({
                 role: 'user',
@@ -950,7 +916,7 @@ export class Session {
               continue;
             }
           }
-          if (this.settings.hooks.some((h) => h.event === 'Stop') && stopBlocks < 3) {
+          if (this.settings.hooks.some((h) => h.event === 'Stop') && state.stopBlocks < 3) {
             const h = await runHooks(this.settings.hooks, 'Stop', {
               cwd: this.cwd,
               sessionId: this.id,
@@ -960,7 +926,7 @@ export class Session {
             });
             for (const w of h.warnings) yield { type: 'notice', text: w };
             if (h.block) {
-              stopBlocks++;
+              state.stopBlocks++;
               yield { type: 'notice', text: `Stop hook: ${h.block.split('\n')[0]}` };
               this.messages.push({ role: 'user', content: `[Stop hook] Before finishing: ${h.block}` });
               this.nextStep = 'user';
@@ -970,13 +936,13 @@ export class Session {
           return;
         }
 
-        stepFailed = false;
+        state.stepFailed = false;
         const ranTask = calls.some((c) => c.function.name === 'task');
         for (const call of calls) {
           const unwrapped = unwrapCall(call.function.name, call.function.arguments);
           const name = unwrapped.name;
           const id = randomUUID();
-          const tool = name === CALL_TOOL ? undefined : byName.get(name);
+          const tool = name === CALL_TOOL ? undefined : state.byName.get(name);
           // The result answers the call as the model made it (call_tool stays call_tool in history).
           const pushResult = (content: string) =>
             this.messages.push({ role: 'tool', content: normalizeText(content), tool_name: call.function.name });
@@ -984,7 +950,7 @@ export class Session {
 
           if (!tool) {
             pushResult(
-              `Unknown tool "${name}". Available: ${[...byName.keys()].filter((n) => n !== CALL_TOOL).join(', ')}.`,
+              `Unknown tool "${name}". Available: ${[...state.byName.keys()].filter((n) => n !== CALL_TOOL).join(', ')}.`,
             );
             yield {
               type: 'tool_end',
@@ -995,7 +961,7 @@ export class Session {
               result: { output: 'unknown tool', isError: true, summary: 'unknown tool' },
             };
             outcome({ ok: false, refused: 'unknown_tool' });
-            yield* strike('called a tool that does not exist');
+            yield* this.strike(state, 'called a tool that does not exist');
             continue;
           }
           const parsed = parseArgs(tool, unwrapped.args);
@@ -1010,7 +976,7 @@ export class Session {
               result: { output: parsed.error, isError: true, summary: 'bad arguments' },
             };
             outcome({ ok: false, refused: 'invalid_args' });
-            yield* strike('sent invalid tool arguments');
+            yield* this.strike(state, 'sent invalid tool arguments');
             continue;
           }
           let args = parsed.args;
@@ -1027,22 +993,22 @@ export class Session {
               result: { output: 'not available to this agent', isError: true, summary: 'not available here' },
             };
             outcome({ ok: false, refused: 'unknown_tool' });
-            stepFailed = true;
+            state.stepFailed = true;
             continue;
           }
 
-          if (repeats.stuck(name, parsed.args)) {
+          if (state.repeats.stuck(name, parsed.args)) {
             pushResult(
               'You already made this exact call several times. Use the earlier results, try something different, or answer the user.',
             );
             yield { type: 'notice', text: `Stopped a repeated ${name} call` };
             outcome({ ok: false, refused: 'repeated' });
-            yield* strike('kept repeating the same call');
+            yield* this.strike(state, 'kept repeating the same call');
             continue;
           }
 
           const refuse = (output: string, summary: string) => {
-            stepFailed = true;
+            state.stepFailed = true;
             outcome({ ok: false, refused: 'denied' });
             pushResult(output);
             return { type: 'tool_end' as const, id, name, label, ms: 0, result: { output, isError: true, summary } };
@@ -1133,7 +1099,7 @@ export class Session {
               }
             } else if (answer === 'no' || typeof answer === 'object') {
               const fb = typeof answer === 'object' && 'feedback' in answer ? ` The user said: ${answer.feedback}` : '';
-              stepFailed = true;
+              state.stepFailed = true;
               pushResult(`The user declined this ${name} call.${fb} Do not retry it unchanged.`);
               yield {
                 type: 'tool_end',
@@ -1195,7 +1161,7 @@ export class Session {
             const msg = (done.e as Error)?.message ?? String(done.e);
             result = { output: `Error: ${msg}`, isError: true, summary: msg.slice(0, 80) };
           } else result = typeof done.r === 'string' ? { output: done.r } : done.r!;
-          repeats.ran(name, parsed.args, !result.isError && (risk === 'write' || risk === 'exec'));
+          state.repeats.ran(name, parsed.args, !result.isError && (risk === 'write' || risk === 'exec'));
           // Classified before checks, hooks and the output cap add to the text (the cap can cut run_command's exit line).
           outcome({ ok: !result.isError, output: result.output, summary: result.summary });
 
@@ -1257,13 +1223,13 @@ export class Session {
           yield { type: 'tool_end', id, name, label, result, ms: Date.now() - started };
           if (name === 'plan' && !result.isError) yield { type: 'plan', steps: this.plan };
           if (opts.signal.aborted) return;
-          if (result.isError) yield* strike(name === 'run_command' ? 'commands kept failing' : `${name} kept failing`);
+          if (result.isError)
+            yield* this.strike(state, name === 'run_command' ? 'commands kept failing' : `${name} kept failing`);
         }
-        // A step whose calls all succeeded puts the turn back on track: only consecutive failing steps escalate.
-        if (!stepFailed) strikes = 0;
+        state.endStep();
         // A subagent's requests have since displaced this conversation from the server's cache.
-        if (ranTask) lastThink = undefined;
-        this.nextStep = stepFailed ? 'tool_error' : ranTask ? 'resume' : 'tool';
+        if (ranTask) state.lastThink = undefined;
+        this.nextStep = state.stepFailed ? 'tool_error' : ranTask ? 'resume' : 'tool';
       }
       yield { type: 'notice', text: `Reached the step limit (${this.config.maxSteps}). Say "continue" to keep going.` };
     } finally {
@@ -1273,15 +1239,38 @@ export class Session {
       if (opts.signal.aborted && this.messages.at(-1)?.role !== 'assistant') {
         this.messages.push({
           role: 'assistant',
-          content: `${partial.trim()}\n\n[Interrupted by the user — stop here unless asked to continue.]`.trim(),
+          content: `${state.partial.trim()}\n\n[Interrupted by the user — stop here unless asked to continue.]`.trim(),
         });
       }
-      if (escalated && this.config.models.heavy !== startModel) {
+      if (state.escalated && this.config.models.heavy !== startModel) {
         // Give the small model back for the next turn; the heavy one unloads on its short keep_alive.
         this.model = startModel;
       }
       this.save();
     }
+  }
+
+  /**
+   * Count a failure towards escalation. A turn that keeps failing on a small model gets handed to the heavy one, when
+   * it is installed (or, for a remote model, has a key).
+   */
+  private async *strike(state: TurnState, reason: string): AsyncGenerator<AgentEvent> {
+    if (!state.strike(this.escalateAfter)) return;
+    const heavy = this.config.models.heavy;
+    if (!heavy || this.model === heavy) return;
+    const remote = remoteModel(heavy);
+    const installed = remote
+      ? !!remote.apiKey
+      : await listModels(this.config.host).then(
+          (ms) => ms.some((m) => m.name === heavy),
+          () => false,
+        );
+    if (!installed) return;
+    state.escalated = true;
+    const from = this.model;
+    await makeRoomFor(this.config.host, heavy); // free the GPU before loading the big model
+    this.model = heavy;
+    yield { type: 'escalated', from, to: heavy, reason };
   }
 
   /** Errors the language server reports for a file right after an edit (undefined when clean or unavailable). */
