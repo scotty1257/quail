@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { realRoot, realTarget, within } from '../pathutil';
 import {
   canSandbox,
+  type Offline,
   sandboxRootProblem,
   signalGroup,
   spawnReaper,
@@ -719,9 +720,9 @@ let nextJobId = 1;
 export const listJobs = () => [...jobs.values()];
 export const runningJobs = () => listJobs().filter((j) => j.exitCode === undefined);
 
-/** Start a background job; `offline` (the egress guard's note) runs a sandboxed one with the network off. */
-export function startJob(command: string, cwd: string, sandboxed: boolean, offline?: string): Job {
-  const cutOff = sandboxed && !!offline;
+/** Start a background job; `offline` (set after a taint) runs a sandboxed one with the network off. */
+export function startJob(command: string, cwd: string, sandboxed: boolean, offline?: Offline): Job {
+  const cutOff = sandboxed ? offline : undefined;
   const { child } = spawnSandboxed(command, { cwd, sandbox: sandboxed, offline: cutOff, env: COMMAND_ENV });
   const job: Job = {
     id: nextJobId++,
@@ -733,7 +734,7 @@ export function startJob(command: string, cwd: string, sandboxed: boolean, offli
     started: Date.now(),
     reported: false,
     sandboxed,
-    offline: cutOff ? offline : undefined,
+    offline: cutOff?.note,
   };
   const onData = (d: Buffer) => {
     job.out += d.toString();
@@ -886,7 +887,7 @@ export const runCommandTool = defineTool({
       const run = spawnSandboxed(command, {
         cwd: ctx.cwd,
         sandbox: sandboxed,
-        offline: sandboxed && !!ctx.offline,
+        offline: sandboxed ? ctx.offline : undefined,
         env: COMMAND_ENV,
         signal: ctx.signal,
         timeoutMs: timeout_sec * 1000,
@@ -929,7 +930,7 @@ export const runCommandTool = defineTool({
         // No truncation here: the session caps every tool result and keeps the full output in a scratch file.
         let body = out.trim() || '(no output)';
         if (sandboxed && code !== 0 && /Operation not permitted|Read-only file system/.test(out)) body += SANDBOX_HINT;
-        if (sandboxed && code !== 0 && ctx.offline) body += ctx.offline;
+        if (sandboxed && code !== 0 && ctx.offline) body += ctx.offline.note;
         const status = stopped ? `[${stopped}]` : `[exit ${code}]`;
         const lines = out.trim() ? out.trim().split('\n').length : 0;
         resolve({

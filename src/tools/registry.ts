@@ -1,6 +1,7 @@
 import type { Tool } from 'ollama';
 import { z } from 'zod';
 import type { Config } from '../config';
+import type { Offline } from '../sandbox';
 
 /**
  * safe    — read-only, local: always runs
@@ -23,9 +24,9 @@ export interface ToolContext {
   sandbox?: boolean;
   /**
    * Set once the conversation is tainted (src/agent/egress.ts): a sandboxed command runs with the network off, and a
-   * failed one gets this note saying why and how to let it out.
+   * failed one gets the note saying why and how to let it out.
    */
-  offline?: string;
+  offline?: Offline;
   /** The session's plan (the plan tool reads and updates it). */
   plan?: PlanStep[];
   setPlan?: (steps: PlanStep[]) => void;

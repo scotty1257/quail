@@ -63,22 +63,43 @@ function writableAncestors(dirs: string[], writable: string[]): string[] {
 }
 
 /**
- * The network rules for a sandbox with the network off: every outgoing connection is denied, unix sockets included
- * (mDNSResponder answers DNS through one, and a DNS name can carry data out), except TCP and UDP to localhost, which
- * test suites use for their own servers. Checked with sandbox-exec on macOS 27: curl and node's DNS lookups fail,
- * a server on 127.0.0.1 or localhost answers, and node, python and vitest run as usual.
+ * A sandbox with the network off, which the egress guard asks for once a conversation has read a secret. `note` is
+ * what a command that fails in it is told (why, and how to let it out); `localPorts` are the ports of local services
+ * quail knows forward data off the machine (the model server, a local provider, SearXNG, an HTTP MCP server).
  */
-const OFFLINE_RULES = `
-(deny network-outbound)
-(allow network-outbound (remote ip "localhost:*"))`;
+export interface Offline {
+  note: string;
+  localPorts: number[];
+}
+
+/**
+ * The rules for a sandbox with the network off, checked with sandbox-exec on macOS 27:
+ * - every outgoing connection is denied, unix sockets included: mDNSResponder answers DNS through one, and a DNS
+ *   name can carry data out. curl, node's DNS lookups and a connection to 192.0.2.1 fail; node, python, tsc and
+ *   vitest run as usual.
+ * - Launch Services and Apple Events are denied, so `open "https://…?d=…"` and `osascript` telling a browser or Mail
+ *   to open a URL fail (error -13056 and -600) instead of sending the data through another app.
+ * - localhost stays reachable for test suites' own servers, but only when no known local service listens there.
+ *   Seatbelt can't deny one localhost port beside an allow of the rest: with `(remote ip "localhost:*")` anywhere in
+ *   the profile, a rule for `localhost:11434` is ignored, whatever the order, and a profile that lists every other
+ *   port fails to compile. So with a local model server (Ollama's default), localhost is denied as well. Other
+ *   localhost services quail doesn't know of stay reachable when localhost is allowed.
+ */
+function offlineRules(localPorts: number[]): string {
+  const localhost = localPorts.length ? '' : '\n(allow network-outbound (remote ip "localhost:*"))';
+  return `
+(deny network-outbound)${localhost}
+(deny mach-lookup (global-name "com.apple.coreservices.launchservicesd") (global-name "com.apple.coreservices.quarantine-resolver"))
+(deny appleevent-send)`;
+}
 
 /**
  * macOS Seatbelt profile: everything is allowed except file writes outside the project, temp directories and common
  * package-manager caches, and writes to PATH folders inside those (protectedPathDirs). Network stays on (installs
- * need it) unless `offline` (OFFLINE_RULES), which the egress guard asks for once a conversation has read a secret.
+ * need it) unless `offline` (offlineRules), which the egress guard asks for once a conversation has read a secret.
  * Seatbelt applies the last rule that matches, so the PATH denials come after the allow list.
  */
-export function sandboxProfile(cwd: string, offline = false): string {
+export function sandboxProfile(cwd: string, offline?: Pick<Offline, 'localPorts'>): string {
   const project = realish(cwd);
   const writable = [
     project,
@@ -100,7 +121,7 @@ export function sandboxProfile(cwd: string, offline = false): string {
 (allow file-write*
   ${writable.map((p) => `(subpath ${q(p)})`).join('\n  ')}
   (literal "/dev/null") (literal "/dev/zero") (literal "/dev/dtracehelper")
-  (regex #"^/dev/tty") (regex #"^/dev/fd/"))${denyPath}${offline ? OFFLINE_RULES : ''}`;
+  (regex #"^/dev/tty") (regex #"^/dev/fd/"))${denyPath}${offline ? offlineRules(offline.localPorts) : ''}`;
 }
 
 /**
@@ -191,8 +212,8 @@ export interface SandboxedOptions {
   cwd: string;
   /** Run inside sandboxProfile(cwd); ignored where canSandbox is false. */
   sandbox?: boolean;
-  /** With sandbox: the network off as well (see OFFLINE_RULES). */
-  offline?: boolean;
+  /** With sandbox: the network off as well (see offlineRules). */
+  offline?: Pick<Offline, 'localPorts'>;
   /** Variables set over quail's own environment. */
   env?: Record<string, string>;
   /** Stops the command's process group when it aborts. */

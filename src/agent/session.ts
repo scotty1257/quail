@@ -20,7 +20,7 @@ import { BackendError, type Think } from '../llm/backend';
 import { calibration } from '../llm/calibration';
 import { chatStream, listModels, makeRoomFor, type Stats } from '../llm/client';
 import { remoteModel } from '../llm/providers';
-import { canSandbox, sandboxRootProblem } from '../sandbox';
+import { canSandbox, type Offline, sandboxRootProblem } from '../sandbox';
 import { loadSettings, type Rules, readBlocked, runHooks, type Settings, saveRule, suggestRule } from '../settings';
 import { saveSession } from '../store/db';
 import { SessionPerf, type StepType, setTelemetry } from '../telemetry';
@@ -57,7 +57,7 @@ import {
   withSummary,
 } from './compaction';
 import { continuation } from './continuation';
-import { callTaint, EgressGuard, offlineNote, type TaintContext, UNKNOWN_COMPACTED } from './egress';
+import { callTaint, EgressGuard, localServicePorts, offlineNote, type TaintContext, UNKNOWN_COMPACTED } from './egress';
 import type { AgentEvent, ApprovalAnswer, ApprovalRequest } from './events';
 import { editFeedback, runVerify } from './feedback';
 import { RequestRecorder } from './recorder';
@@ -199,8 +199,9 @@ export class Session {
     // saved before quail kept it ('egress' null) that has been summarized may have read anything (fails closed).
     this.egress.note(o.egress ?? undefined);
     this.egress.scan(this.messages, o.cwd, (name) => this.tools.find((t) => t.name === name));
-    if (o.egress == null && this.messages.some((m) => m.content.includes('<conversation_summary>')))
-      this.egress.note(UNKNOWN_COMPACTED);
+    const summarized = (m: Message) =>
+      m.content.includes('<conversation_summary>') || (m.role === 'system' && m.content.startsWith('[summary]'));
+    if (o.egress == null && this.messages.some(summarized)) this.egress.note(UNKNOWN_COMPACTED);
     this.grounding = o.mode === 'code' ? 'off' : o.config.grounding;
     this.escalateAfter = o.config.escalateAfter;
     setTelemetry(o.config.telemetry !== false);
@@ -444,12 +445,13 @@ export class Session {
       autoApproveNetwork: this.config.autoApproveNetwork,
       egress: taint,
       egressExempt: taint ? this.egressExempt() : undefined,
+      egressOffline: taint ? this.canRunOffline() : undefined,
     });
   }
 
   /** What a call is judged under: the conversation's taint, or else what this call reads itself (`curl -d @../x`). */
   private callEgress(t: ToolDef, args: Record<string, unknown>): string | undefined {
-    if (this.config.permissions.askNetworkAfterSecrets === false) return undefined;
+    if (!this.guardOn()) return undefined;
     return this.egressTaint() ?? callTaint(t.name, args, this.taintContext(t));
   }
 
@@ -463,7 +465,7 @@ export class Session {
    * because the sandbox runs them with the network off. None where it can't: they ask like any other script.
    */
   private egressExempt(): string[] {
-    if (!this.config.sandbox || !canSandbox || sandboxRootProblem(this.cwd)) return [];
+    if (!this.canRunOffline()) return [];
     const { afterEdit, verify } = this.settings.checks;
     const found = [afterEdit, verify, detectBuild(this.cwd), detectTest(this.cwd)];
     // The detected npm test runs with --silent; the model usually types it without.
@@ -471,10 +473,34 @@ export class Session {
     return found.filter((c): c is string => !!c).map((c) => c.trim());
   }
 
-  /** The note a command that runs offline gets when it fails, once the conversation is tainted. */
-  private offline(): string | undefined {
-    const taint = this.config.permissions.askNetworkAfterSecrets === false ? undefined : this.egressTaint();
-    return taint && offlineNote(taint);
+  /** How a command that runs unasked is cut off from the network once the conversation is tainted (`taint`). */
+  private offline(taint = this.guardOn() ? this.egressTaint() : undefined): Offline | undefined {
+    return taint ? { note: offlineNote(taint), localPorts: localServicePorts(this.config) } : undefined;
+  }
+
+  /** The egress guard is on (`[permissions] askNetworkAfterSecrets`). */
+  private guardOn(): boolean {
+    return this.config.permissions.askNetworkAfterSecrets !== false;
+  }
+
+  /** The sandbox can run a command with the network off here: on, available, and in a real project folder. */
+  private canRunOffline(): boolean {
+    return this.config.sandbox && canSandbox && !sandboxRootProblem(this.cwd);
+  }
+
+  /**
+   * How a configured or detected check runs. Before a taint, as before (`sandboxed`). After one it runs in the
+   * sandbox with the network off, in every mode, since the code it runs may have been edited to send the secret; where
+   * the sandbox can't do that it is skipped, never run online.
+   */
+  private checkRun(command: string, sandboxed: boolean): { sandbox: boolean; offline?: Offline; skip?: string } {
+    const offline = this.offline();
+    if (!offline) return { sandbox: sandboxed };
+    if (this.canRunOffline()) return { sandbox: true, offline };
+    return {
+      sandbox: false,
+      skip: `Skipped the check \`${command}\`: this conversation ${this.egressTaint()}, and the sandbox can't cut the check off from the network here. Run it yourself, start over with /clear, or set [permissions] askNetworkAfterSecrets = false.`,
+    };
   }
 
   /** What tainted this conversation, when the egress guard is on; scans messages added since the last look first. */
@@ -983,12 +1009,20 @@ export class Session {
     }
     if (!verify || !this.turn.edited || state.verifyRounds >= this.settings.checks.maxRounds) return 'passed';
     this.turn.edited = false;
+    const run = this.checkRun(
+      verify,
+      detected ? this.autoChecks.sandboxed(verify, this.config.sandbox) : this.sandboxesProjectCommands(),
+    );
+    if (run.skip) {
+      yield { type: 'notice', text: run.skip };
+      return 'passed';
+    }
     const r = yield* runVerify(verify, {
       config: this.config,
       cwd: this.cwd,
       signal: opts.signal,
-      sandbox: detected ? this.autoChecks.sandboxed(verify, this.config.sandbox) : this.sandboxesProjectCommands(),
-      offline: this.offline(),
+      sandbox: run.sandbox,
+      offline: run.offline,
     });
     if (opts.signal.aborted) return 'done';
     if (r.ok) return 'passed';
@@ -1125,7 +1159,7 @@ export class Session {
       // Commands that ran without a human looking at them are sandboxed.
       sandbox: risk === 'exec' && !need.ask && this.config.sandbox,
       // After a taint, the sandbox also cuts the network off (the call's own read counts: `cat ../x > y`).
-      offline: taint && offlineNote(taint),
+      offline: this.offline(taint),
       spawnAgent: (agent, task, signal, progress) => this.runAgent(agent, task, signal, progress, opts.approve),
     };
     let result = yield* runWithProgress(
@@ -1146,8 +1180,7 @@ export class Session {
         checks: this.settings.checks,
         path: args.path,
         signal: opts.signal,
-        sandbox: this.sandboxesProjectCommands(),
-        offline: this.offline(),
+        ...this.checkRun(this.settings.checks.afterEdit ?? '', this.sandboxesProjectCommands()),
       });
       if (fed.notice) yield { type: 'notice', text: fed.notice };
       result = fed.result;
@@ -1260,6 +1293,7 @@ export class Session {
       ...payload,
       signal,
       sandbox: this.sandboxesProjectCommands(),
+      offline: this.offline(),
     });
   }
 

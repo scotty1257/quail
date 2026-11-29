@@ -1,4 +1,5 @@
 import type { Message } from 'ollama';
+import type { Config } from '../config';
 import { resolvePath } from '../pathutil';
 import type { Risk, ToolDef } from '../tools/registry';
 import { readTaintReason } from '../tools/sensitive';
@@ -24,7 +25,47 @@ import { unwrapCall } from './request';
  * simple rule is also the safe one.
  *
  * The taint lives here and in the approval inputs, never in the system prompt or tool schemas (the cache prefix).
+ *
+ * What it doesn't cover:
+ * - Background jobs started before the taint keep the network they started with.
+ * - A script that reads a secret itself (`node x.js` opening ~/.ssh) is never seen as a read; only what quail's tools,
+ *   the command line and attachments show the model counts.
+ * - With localhost allowed (no known local service, see sandbox.ts), other services listening there stay reachable,
+ *   and one of them could forward data out.
+ * - Environment variables count by name (KEY, TOKEN, SECRET, PASS, CRED, AUTH), so a secret under another name doesn't.
+ * - Without the offline sandbox (sandbox off, not macOS, a project folder that is too broad), every command that runs
+ *   code asks instead, and configured checks are skipped rather than run online.
  */
+
+/** Host names that mean this machine. */
+const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]', '0.0.0.0']);
+
+/**
+ * The localhost ports of services quail talks to that can send data off the machine: the model server (an Ollama
+ * cloud model or a proxy forwards the prompt), local OpenAI-compatible providers, SearXNG, and HTTP MCP servers. The
+ * offline sandbox must not reach them (see sandbox.ts offlineRules).
+ */
+export function localServicePorts(config: Config): number[] {
+  const urls = [
+    config.host,
+    config.web?.searxngUrl,
+    ...Object.values(config.providers ?? {}).map((p) => p?.baseUrl),
+    ...Object.values(config.mcp?.servers ?? {}).map((s) => (s as { url?: string }).url),
+  ];
+  const ports = new Set<number>();
+  for (const raw of urls) {
+    if (!raw) continue;
+    let url: URL;
+    try {
+      url = new URL(raw);
+    } catch {
+      continue;
+    }
+    if (!LOCAL_HOSTS.has(url.hostname) && !url.hostname.startsWith('127.')) continue;
+    ports.add(Number(url.port) || (url.protocol === 'https:' ? 443 : 80));
+  }
+  return [...ports].sort((a, b) => a - b);
+}
 
 /** Tools whose result shows the model what is in a path, and whether they read a folder (grep, list_dir). */
 const PATH_READERS = new Map<string, { verb: string; search: boolean }>([

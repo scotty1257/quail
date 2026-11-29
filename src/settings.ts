@@ -9,7 +9,7 @@ import { allProjectServerBinaries, realPath } from './lspfind';
 import { dataDir } from './paths';
 import { realRoot, realTarget, resolvePath, within } from './pathutil';
 import { writePrivateFile } from './privatefs';
-import { canSandbox, sandboxRootProblem, spawnSandboxed } from './sandbox';
+import { canSandbox, type Offline, sandboxRootProblem, spawnSandboxed } from './sandbox';
 import { parseShellLine } from './tools/shellwords';
 
 /**
@@ -673,7 +673,7 @@ export function runShell(
     signal?: AbortSignal;
     sandbox?: boolean;
     /** With sandbox: no network either (see sandboxProfile). */
-    offline?: boolean;
+    offline?: Offline;
     onOutput?: (chunk: string) => void;
   },
 ): Promise<ShellResult> {
@@ -739,6 +739,8 @@ export async function runHooks(
     signal?: AbortSignal;
     /** Run each hook in the sandbox run_command uses (auto mode with the sandbox on). */
     sandbox?: boolean;
+    /** Once the conversation is tainted: a sandboxed hook runs with the network off too (see src/agent/egress.ts). */
+    offline?: Offline;
   },
 ): Promise<HookOutcome> {
   const out: HookOutcome = { context: [], warnings: [] };
@@ -780,6 +782,7 @@ export async function runHooks(
       timeoutSec: h.timeout ?? 60,
       signal: payload.signal,
       sandbox,
+      offline: sandbox ? payload.offline : undefined,
     });
     if (r.code === 0) {
       if (r.stdout.trim()) out.context.push(r.stdout.trim().slice(0, 8000));
@@ -834,15 +837,15 @@ export async function runCheck(
   signal?: AbortSignal,
   timeoutSec = 300,
   wantSandbox = false,
-  offline?: string,
+  offline?: Offline,
 ): Promise<{ ok: boolean; output: string; code: number; notice?: string }> {
   const { sandbox, notice } = sandboxIn(cwd, wantSandbox);
   const cutOff = sandbox && canSandbox && !!offline;
-  const r = await runShell(command, { cwd, signal, timeoutSec, sandbox, offline: cutOff });
+  const r = await runShell(command, { cwd, signal, timeoutSec, sandbox, offline: cutOff ? offline : undefined });
   const output =
     `${r.stdout}${r.stderr ? `\n${r.stderr}` : ''}`.trim() +
     sandboxNote(r, sandbox) +
-    (cutOff && r.code !== 0 ? offline : '');
+    (cutOff && r.code !== 0 ? offline.note : '');
   return {
     ok: r.code === 0,
     output: r.timedOut ? `${output}\n[timed out after ${timeoutSec}s]` : output,

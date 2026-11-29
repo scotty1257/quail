@@ -6,6 +6,7 @@ import type { Config } from '../config';
 import { lspFor } from '../lsp';
 import { formatDiagnostics } from '../lsp/diagnostics';
 import { resolvePath } from '../pathutil';
+import type { Offline } from '../sandbox';
 import { runCheck, type Settings } from '../settings';
 import type { ToolResult } from '../tools/registry';
 import type { AgentEvent } from './events';
@@ -69,10 +70,13 @@ export async function editFeedback(
     signal: AbortSignal;
     sandbox: boolean;
     /** Set once the conversation is tainted: the check runs with the network off (see runCheck). */
-    offline?: string;
+    offline?: Offline;
+    /** Set when the check can't run offline after a taint: it is skipped, and this says why. */
+    skip?: string;
   },
 ): Promise<{ result: ToolResult; notice?: string }> {
   const check = o.mode === 'code' ? o.checks.afterEdit : '';
+  if (check && o.skip) return { result, notice: o.skip };
   if (check && !o.signal.aborted) {
     const c = await runCheck(check, o.cwd, o.signal, 120, o.sandbox, o.offline);
     if (c.ok) return { result, notice: c.notice };
@@ -105,7 +109,7 @@ export async function editFeedback(
  */
 export async function* runVerify(
   command: string,
-  o: { config: Config; cwd: string; signal: AbortSignal; sandbox: boolean; offline?: string },
+  o: { config: Config; cwd: string; signal: AbortSignal; sandbox: boolean; offline?: Offline },
 ): AsyncGenerator<AgentEvent, { ok: boolean; message: string }> {
   const id = randomUUID();
   yield { type: 'tool_start', id, name: 'check', label: command };

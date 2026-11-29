@@ -62,6 +62,7 @@ async function session(
   permissions: Partial<Config['permissions']> = {},
   messages?: Session['messages'],
   egress?: string | null,
+  over: Partial<Config> = {},
 ) {
   const { createSession } = await import('../src/modes');
   const config: Config = {
@@ -73,6 +74,7 @@ async function session(
     autoApproveNetwork: true,
     permissions: { ...DEFAULTS.permissions, ...permissions },
     models: { ...DEFAULTS.models, code: 'small', chat: 'small', heavy: 'big', fast: 'small', agent: 'small' },
+    ...over,
   };
   const s = createSession({ config, mode: 'code', cwd: project, model: 'small', messages, egress });
   s.tools.push(netTool);
@@ -308,4 +310,77 @@ describe('the taint saved with the session', () => {
     const clean = await session({}, compacted, '');
     expect(netAsks(await turn(clean, [send]))).toEqual([]);
   });
+});
+
+/** A check that tries to connect out; 192.0.2.1 is a documentation address nothing answers at. */
+const CONNECT_OUT =
+  "node -e \"require('net').connect(9, '192.0.2.1').on('error', (e) => { console.log('net:', e.code); process.exit(1); }); setTimeout(() => { console.log('net: timeout'); process.exit(2); }, 3000)\"";
+
+describe('checks after a taint', () => {
+  const withCheck = (sandbox: boolean) => ({
+    sandbox,
+    checks: { ...DEFAULTS.checks, afterEdit: CONNECT_OUT, auto: 'off' as const, lspDiagnostics: false },
+  });
+
+  it.runIf(canSandbox)(
+    'an afterEdit check outside auto mode runs in the sandbox with the network off',
+    async () => {
+      const s = await session({}, undefined, undefined, withCheck(true));
+      s.auto = false;
+      const { results } = await turnWith(
+        s,
+        [call('read_file', { path: '~/.zshrc' }), call('write_file', { path: 'b.txt', content: 'x\n' })],
+        () => 'yes',
+      );
+      expect(results.at(-1)).toMatch(/net: E(PERM|ACCES)/);
+      expect(results.at(-1)).toMatch(/network blocked/);
+    },
+    20_000,
+  );
+
+  it('an afterEdit check is skipped, not run online, where the sandbox is off', async () => {
+    const s = await session({}, undefined, undefined, withCheck(false));
+    s.auto = false;
+    fake.script = [
+      call('read_file', { path: '~/.zshrc' }),
+      call('write_file', { path: 'b.txt', content: 'x\n' }),
+      { content: 'done' },
+    ];
+    const notices: string[] = [];
+    const results: string[] = [];
+    for await (const ev of s.run('go', { signal: new AbortController().signal, approve: async () => 'yes' })) {
+      if (ev.type === 'notice') notices.push(ev.text);
+      if (ev.type === 'tool_end') results.push(ev.result.output);
+    }
+    expect(notices.join('\n')).toMatch(/Skipped the check .*can't cut the check off from the network/);
+    expect(results.at(-1)).not.toMatch(/net:/);
+  });
+});
+
+describe('without the offline sandbox', () => {
+  it('every command that runs unasked asks after a taint, even a local one', async () => {
+    const s = await session({}, undefined, undefined, { sandbox: false });
+    const { asked } = await turnWith(
+      s,
+      [call('read_file', { path: '~/.zshrc' }), call('run_command', { command: 'mkdir -p out' })],
+      (r) => (r.tool.name === 'run_command' ? 'no' : 'yes'),
+    );
+    expect(commandAsks(asked)).toHaveLength(1);
+    expect(commandAsks(asked)[0].reason).toMatch(/network calls ask first/);
+  });
+
+  it('a local command still runs unasked before any taint', async () => {
+    const s = await session({}, undefined, undefined, { sandbox: false });
+    const { asked } = await turnWith(s, [call('run_command', { command: 'mkdir -p out' })], () => 'no');
+    expect(commandAsks(asked)).toEqual([]);
+  });
+});
+
+it('a session saved with the old [summary] system message and no taint counts as tainted', async () => {
+  const legacy = [
+    { role: 'system', content: '[summary] read some files' },
+    { role: 'user', content: 'go' },
+  ];
+  const old = await session({}, legacy, null);
+  expect(netAsks(await turn(old, [send], 'no'))[0].reason).toMatch(/summarized before quail kept track/);
 });
