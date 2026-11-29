@@ -25,7 +25,7 @@ import { nextMode, usePromptKeys } from './keys';
 import { exitSteps } from './lifecycle';
 import { createPathCache } from './mentionpaths';
 import { mentionCandidates, prepareMessage } from './mentions';
-import { ScrollHint, useViewport } from './scroll';
+import { ScrollHint, useViewport, ViewportFrame } from './scroll';
 import { helpList, type Picker, runSlash, type SlashHost } from './slash';
 import { StatusBar, useStatusLine } from './statusbar';
 import { theme } from './theme';
@@ -472,19 +472,10 @@ export function App({
     return (
       <Box flexDirection="column" height={rows} width={columns}>
         {layout.header ? <Header session={session} columns={columns || 80} /> : null}
-        <Box
-          ref={viewportRef}
-          flexDirection="column"
-          flexGrow={1}
-          flexShrink={1}
-          overflow="hidden"
-          justifyContent="flex-end"
-        >
-          <Box ref={contentRef} flexDirection="column" flexShrink={0} marginBottom={-scroll}>
-            {transcript()}
-            {turnView}
-          </Box>
-        </Box>
+        <ViewportFrame viewportRef={viewportRef} contentRef={contentRef} scroll={scroll}>
+          {transcript()}
+          {turnView}
+        </ViewportFrame>
         <Box flexDirection="column" flexShrink={0}>
           <ScrollHint scroll={scroll} />
           {bottom}

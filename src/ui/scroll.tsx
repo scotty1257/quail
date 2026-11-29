@@ -1,5 +1,5 @@
 import { Box, type DOMElement, measureElement, renderToString, Text } from 'ink';
-import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { type ReactNode, type Ref, useEffect, useRef, useState } from 'react';
 import { wheel } from './mouse';
 import { theme } from './theme';
 import { itemsToRender, type ScrollMove, selectRows, type ViewItem } from './viewport';
@@ -116,6 +116,39 @@ export function ScrollHint({ scroll }: { scroll: number }) {
         </Text>
         <Text color={theme.faint}> · option/shift+↓ or PgDn to scroll · enter: bottom</Text>
       </Text>
+    </Box>
+  );
+}
+
+/**
+ * The fullscreen transcript's frame. While the conversation fits it starts at the top, under the title bar, with the
+ * banner first; once it overflows, the bottom stays in view and `scroll` lifts it. The spacer after the content takes
+ * the spare rows: with none spare it is zero rows high and `flex-end` keeps the newest output on screen.
+ */
+export function ViewportFrame({
+  viewportRef,
+  contentRef,
+  scroll,
+  children,
+}: {
+  viewportRef?: Ref<DOMElement>;
+  contentRef?: Ref<DOMElement>;
+  scroll: number;
+  children?: ReactNode;
+}) {
+  return (
+    <Box
+      ref={viewportRef}
+      flexDirection="column"
+      flexGrow={1}
+      flexShrink={1}
+      overflow="hidden"
+      justifyContent="flex-end"
+    >
+      <Box ref={contentRef} flexDirection="column" flexShrink={0} marginBottom={-scroll}>
+        {children}
+      </Box>
+      <Box flexGrow={1} />
     </Box>
   );
 }
