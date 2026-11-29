@@ -11,7 +11,7 @@ import { isProjectTrusted, trustFiles } from './settings';
  *
  *   ---
  *   description: Review the staged diff
- *   model: qwen3.8:27b-mlx
+ *   model: gpt-oss:20b
  *   think: true
  *   ---
  *   Review this diff for bugs: !`git diff --cached`

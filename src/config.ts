@@ -147,7 +147,7 @@ export const DEFAULTS: Config = {
     ask: 'qwen3.5:4b',
     chat: 'qwen3.5:4b',
     code: 'qwen3.5:4b',
-    heavy: 'qwen3.8:27b-mlx',
+    heavy: 'gpt-oss:20b',
     fast: 'qwen3.5:4b',
     embed: 'embeddinggemma',
     agent: '',
@@ -155,8 +155,8 @@ export const DEFAULTS: Config = {
   think: { ask: false, chat: false, code: true },
   thinking: { policy: 'router' },
   watchdog: { requestSec: 300, maxTokens: 8192 },
-  context: { default: 131072, 'qwen3.8:27b-mlx': 8192 },
-  keepAlive: { default: '30m', 'qwen3.8:27b-mlx': '3m' },
+  context: { default: 131072, 'gpt-oss:20b': 32768 },
+  keepAlive: { default: '30m', 'gpt-oss:20b': '3m' },
   temperature: { ask: 0.6, chat: 0.7, code: 0.2 },
   autoApprove: false,
   autoApproveNetwork: true,
@@ -364,7 +364,7 @@ export const CONFIG_TEMPLATE = `# quail configuration — every key is optional;
 # ask   = "qwen3.5:4b"
 # chat  = "qwen3.5:4b"
 # code  = "qwen3.5:4b"
-# heavy = "qwen3.8:27b-mlx"   # /heavy in code or chat
+# heavy = "gpt-oss:20b"       # /heavy in code or chat (13 GB; fits a 24 GB Mac)
 # fast  = "qwen3.5:4b"        # summaries, titles, grounding, shell commands
 # embed = "embeddinggemma"    # semantic memory (ollama pull embeddinggemma)
 # agent = ""                  # subagents (empty = current model, avoids swapping models)
@@ -388,7 +388,7 @@ export const CONFIG_TEMPLATE = `# quail configuration — every key is optional;
 
 [context]                      # num_ctx per model
 # default = 131072
-# "qwen3.8:27b-mlx" = 8192
+# "gpt-oss:20b" = 32768
 
 [web]
 # provider = "auto"   # auto | ollama (OLLAMA_API_KEY) | brave (BRAVE_API_KEY) | firecrawl (FIRECRAWL_API_KEY) | searxng | duckduckgo (no key) | none

@@ -14,7 +14,7 @@ import { defineTool, type ToolDef } from './tools/registry';
  *   ---
  *   description: Reviews a diff for bugs
  *   tools: read_file, grep, run_command
- *   model: qwen3.8:27b-mlx
+ *   model: gpt-oss:20b
  *   think: true
  *   ---
  *   You are a careful code reviewer. …
