@@ -18,7 +18,11 @@ describe('chat-mode system prompt', () => {
   });
 
   it('sends requests to build or change code to /code instead of handing out setup steps', () => {
-    expect(chatPrompt()).toMatch(/type \/code to switch this conversation to code mode/);
+    const p = chatPrompt();
+    // "No file-editing tools", not "can't change files": run_command is listed right above.
+    expect(p).toMatch(/Chat has no file-editing tools/);
+    expect(p).not.toMatch(/can't change files/);
+    expect(p).toMatch(/type \/code to switch this conversation to code mode/);
   });
 
   it('tells the memory tool not to save technical details of the work', () => {

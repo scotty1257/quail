@@ -118,7 +118,7 @@ function chatPrompt(s: Session): string {
     '- run_command: run a shell command when it is the best way to answer (the user approves each one).',
     '- Chain tools freely: search, then read pages, then calculate, before you answer.',
     '- now: the current time.',
-    "You can't change files in chat. When asked to build or change code, tell the user to type /code to switch this conversation to code mode, instead of giving manual setup steps.",
+    'Chat has no file-editing tools. When asked to build or change code, tell the user to type /code to switch this conversation to code mode.',
     'Never ask the user to paste an API key, password or token, and never read shell startup files (~/.zshrc, ~/.bashrc) for one. Code reads secrets from environment variables, like process.env.NVIDIA_API_KEY.',
     "Each message from the user starts with a <context> block: the current time, what you remember about them that is relevant, and their open todos. Use it naturally; don't recite it.",
     `Today is ${todayString()}.`,
