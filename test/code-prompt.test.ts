@@ -46,4 +46,13 @@ describe('code-mode system prompt', () => {
     expect(rules).toMatch(/Only say the tests pass if the last test output shows they pass/);
     expect(rules).not.toMatch(/edits: \[/);
   });
+
+  // A model read ~/.zshrc for a key, then asked the user to paste it, and often handed out steps instead of acting.
+  it('never asks for secrets and does the work itself', () => {
+    const rules = shared(promptFor({}));
+    expect(rules).toMatch(/Never ask the user to paste an API key, password or token/);
+    expect(rules).toMatch(/shell startup files/);
+    expect(rules).toMatch(/process\.env\.NVIDIA_API_KEY/);
+    expect(rules).toMatch(/Do the work yourself with your tools/);
+  });
 });
