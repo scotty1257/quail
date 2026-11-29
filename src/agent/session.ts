@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import type { Message, Tool, ToolCall } from 'ollama';
 import { isHarnessMessage, stripContext } from '../attachments';
 import type { Checkpoints } from '../checkpoints';
-import { autoVerify, condenseOutput } from '../checks';
+import { autoVerify } from '../checks';
 import { todayString } from '../clock';
 import {
   type Config,
@@ -21,16 +21,7 @@ import { calibration } from '../llm/calibration';
 import { chatStream, listModels, makeRoomFor, type Stats } from '../llm/client';
 import { remoteModel } from '../llm/providers';
 import { canSandbox } from '../sandbox';
-import {
-  loadSettings,
-  type Rules,
-  readBlocked,
-  runCheck,
-  runHooks,
-  type Settings,
-  saveRule,
-  suggestRule,
-} from '../settings';
+import { loadSettings, type Rules, readBlocked, runHooks, type Settings, saveRule, suggestRule } from '../settings';
 import { saveSession } from '../store/db';
 import { SessionPerf, type StepType, setTelemetry } from '../telemetry';
 import { estimateTokens } from '../tokens';
@@ -67,7 +58,7 @@ import {
 } from './compaction';
 import { continuation } from './continuation';
 import type { AgentEvent, ApprovalAnswer, ApprovalRequest } from './events';
-import { apiHints, editFeedback } from './feedback';
+import { editFeedback, runVerify } from './feedback';
 import { RequestRecorder } from './recorder';
 import { type AgentReport, parseReport, REPORT_SCHEMA } from './report';
 import {
@@ -929,39 +920,16 @@ export class Session {
     }
     if (!verify || !this.turn.edited || state.verifyRounds >= this.settings.checks.maxRounds) return 'passed';
     this.turn.edited = false;
-    const id = randomUUID();
-    yield { type: 'tool_start', id, name: 'check', label: verify };
-    const started = Date.now();
-    const r = await runCheck(
-      verify,
-      this.cwd,
-      opts.signal,
-      300,
-      detected ? this.autoChecks.sandboxed(verify, this.config.sandbox) : this.sandboxesProjectCommands(),
-    );
-    if (r.notice) yield { type: 'notice', text: r.notice };
-    const lines = r.output ? r.output.split('\n').length : 0;
-    yield {
-      type: 'tool_end',
-      id,
-      name: 'check',
-      label: verify,
-      ms: Date.now() - started,
-      result: {
-        output: r.output,
-        isError: !r.ok,
-        summary: r.ok ? `passed · ${lines} lines` : `failed (exit ${r.code})`,
-        display: r.ok ? undefined : r.output.split('\n').slice(-8).join('\n'),
-      },
-    };
+    const r = yield* runVerify(verify, {
+      config: this.config,
+      cwd: this.cwd,
+      signal: opts.signal,
+      sandbox: detected ? this.autoChecks.sandboxed(verify, this.config.sandbox) : this.sandboxesProjectCommands(),
+    });
     if (opts.signal.aborted) return 'done';
     if (r.ok) return 'passed';
     state.verifyRounds++;
-    const hints = apiHints(this.config, this.cwd, r.output);
-    this.messages.push({
-      role: 'user',
-      content: `[automatic check] \`${verify}\` failed (exit ${r.code}). Fix the problems, then finish:\n\`\`\`\n${condenseOutput(r.output, 6000)}\n\`\`\`${hints ? `\n\n<api_reference>\n${hints}\n</api_reference>` : ''}`,
-    });
+    this.messages.push({ role: 'user', content: r.message });
     this.nextStep = 'check';
     return 'again';
   }

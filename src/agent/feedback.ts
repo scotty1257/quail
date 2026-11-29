@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { apiIndex } from '../apidocs';
 import { missingMemberHints } from '../apidocs/lookup';
 import { condenseOutput } from '../checks';
@@ -7,6 +8,7 @@ import { formatDiagnostics } from '../lsp/diagnostics';
 import { resolvePath } from '../pathutil';
 import { runCheck, type Settings } from '../settings';
 import type { ToolResult } from '../tools/registry';
+import type { AgentEvent } from './events';
 
 /**
  * What goes back to the model after a successful edit in code mode, so it fixes what it broke in the same turn:
@@ -93,4 +95,36 @@ export async function editFeedback(
       summary: `${result.summary ?? 'done'} · ${diag.errors} error${diag.errors === 1 ? '' : 's'}`,
     },
   };
+}
+
+/**
+ * Run the turn's `verify` check, shown in the transcript as a 'check' call. Returns the check's result; when it
+ * failed, `message` is the harness message that sends the failure (and any API hints) back to the model.
+ */
+export async function* runVerify(
+  command: string,
+  o: { config: Config; cwd: string; signal: AbortSignal; sandbox: boolean },
+): AsyncGenerator<AgentEvent, { ok: boolean; message: string }> {
+  const id = randomUUID();
+  yield { type: 'tool_start', id, name: 'check', label: command };
+  const started = Date.now();
+  const r = await runCheck(command, o.cwd, o.signal, 300, o.sandbox);
+  if (r.notice) yield { type: 'notice', text: r.notice };
+  const lines = r.output ? r.output.split('\n').length : 0;
+  yield {
+    type: 'tool_end',
+    id,
+    name: 'check',
+    label: command,
+    ms: Date.now() - started,
+    result: {
+      output: r.output,
+      isError: !r.ok,
+      summary: r.ok ? `passed · ${lines} lines` : `failed (exit ${r.code})`,
+      display: r.ok ? undefined : r.output.split('\n').slice(-8).join('\n'),
+    },
+  };
+  if (r.ok) return { ok: true, message: '' };
+  const failure = `[automatic check] \`${command}\` failed (exit ${r.code}). Fix the problems, then finish:\n\`\`\`\n${condenseOutput(r.output, 6000)}\n\`\`\``;
+  return { ok: false, message: withHints(failure, apiHints(o.config, o.cwd, r.output)) };
 }
