@@ -77,6 +77,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - A big model directing a small one: with `models.agent` set to a smaller model, the `task` tool tells the main model to give its subagents narrow jobs and check their reports, and each subagent's line names its model.
 
 ### Changed
+- Read-only commands such as `ls` and `git status` show in the transcript's safe colour, as they do in the approval prompt, and resumed sessions colour tool calls by their real risk.
 - The thinking router is safe to leave on: when a model's template re-reads the whole conversation each time thinking switches between steps (gpt-oss, for example), quail notices, remembers it for that model and keeps thinking fixed for just that model. It checks again after 30 days, and `quail doctor` lists the models it keeps fixed. If you set `[thinking] policy = "fixed"` only to protect gpt-oss, remove it to get routing back for your other models.
 - `quail -c` continues the newest conversation in this folder in whichever mode it was last in, and `--resume` keeps a session's own mode; `quail code -c` and `quail chat -c` still look in one mode only.
 - The default `/heavy` model is now `gpt-oss:20b` (13 GB), which fits on a 24 GB Mac; `qwen3.8:27b-mlx` ran out of GPU memory there. Set `models.heavy` to keep your own choice.

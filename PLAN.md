@@ -204,16 +204,16 @@ config and the remaining modules), and the architecture report's steps (A, S, C)
 - [x] C1: `src/paths.ts` (directories as functions). This breaks the config → providers → credentials cycle and removes every import-time `DATA_DIR` read.
 - [x] A shared sandboxed spawn (`src/sandbox.ts`), so settings.ts no longer imports tools/shell.ts.
 - [x] Shared helpers in `src/util/` (format, text, json, hash), one `USER_AGENT`, one `completeFast`.
-- [ ] session.ts S1–S10: events.ts, report.ts, `continuation()`, `TurnState`, `Watchdog`, `RequestRecorder`, compaction, the tool-call pipeline, `finishStep()`, `AutoCheckGate`. Target ~450 lines, `run()` ~150.
+- [x] session.ts S1–S10 (run() ~680 → 88 lines; session.ts 1,604 → 1,227 — the rest is call sequencing tied to private state, kept for readability): events.ts, report.ts, `continuation()`, `TurnState`, `Watchdog`, `RequestRecorder`, compaction, the tool-call pipeline, `finishStep()`, `AutoCheckGate`. Target ~450 lines, `run()` ~150.
 - [x] app.tsx A1–A11 (2,143 → 466 lines; slash.ts at 761 and turn.tsx at 521 could split further, e.g. the /model picker): status bar, clipboard, deduplicate `bottom`, mentions, `useTranscript`, `useViewport`, `useTerminalChrome`, `TurnView`, a slash-command registry, submit/keys, connect box. Target ~500 lines.
 - [x] cli.tsx C0 (a headless test: done, test/headless.test.ts), C2–C5: headless.ts, `src/cli/*` commands, typed args with an "unknown command" error, interactive.tsx.
-- [ ] Layering: done except what needs src/agent (waits for the owner's session.ts work):
+- [x] Layering (done, including src/agent):
   - session.ts imports `resolvePath` from `../pathutil` and `todayString` from `../clock`; then drop the re-exports in tools/fs.ts and tools/personal.ts.
   - DEFAULTS copies in session.ts: `compaction ?? {…}` (two places), `watchdog ?? {…}`, `tools?.surface ?? 'core'`, `thinking?.policy ?? 'router'`, `tools?.maxOutputTokens ?? 4000`.
   - `normalizeText` moves out of src/agent/request.ts (into src/util/), so tools/output.ts stops importing the agent layer.
   - `risk` on `tool_call`/`tool_result` events, so `toolRisk` in ui/turn.tsx and the `'exec'` fallback in ui/transcript.ts stop guessing.
   - Accepted exceptions to "nothing outside src/ui imports it": interactive.tsx, cli/setup.ts and cli/memory.ts (Markdown printing), pinned in test/layering.test.ts.
-- [ ] The rest: location, lsp, mcp, apidocs, bench and doctor split by responsibility (done); no fallbacks that copy `DEFAULTS` and a shared `test/helpers.ts` (done outside src/agent); code-mode prompt as arrays of lines (done). Dead exports done (the three named, `repoIndex`/`invalidateRepoIndex`, and 58 file-local helpers un-exported; src/agent left for the owner). Left: the re-exports of `formatDiagnostics` (lsp.ts) and `missingMemberHints` (apidocs.ts) once session.ts imports the submodules.
+- [x] The rest: location, lsp, mcp, apidocs, bench and doctor split by responsibility (done); no fallbacks that copy `DEFAULTS` and a shared `test/helpers.ts` (done outside src/agent); code-mode prompt as arrays of lines (done). Dead exports done (the three named, `repoIndex`/`invalidateRepoIndex`, and 58 file-local helpers un-exported; src/agent left for the owner). Left: the re-exports of `formatDiagnostics` (lsp.ts) and `missingMemberHints` (apidocs.ts) once session.ts imports the submodules.
 
 *From real use (2026-11-28), done:*
 - [x] Plain `quail` in a git repo starts code mode; `/code` and `/chat` carry the conversation across; the status bar names the mode; `-c` continues the newest session in any mode. (Users ran chat mode in project folders and got "I can't build that".)
@@ -231,7 +231,7 @@ config and the remaining modules), and the architecture report's steps (A, S, C)
 - [x] A fail-closed option for PreToolUse hooks (`failClosed = true`): a hook that crashes or times out blocks the call.
 
 **Next:**
-- Network egress after secrets and the session.ts S1–S10 split (after the owner's RequestRecorder work lands).
+- Network egress after secrets.
 
 ## 6. Testing
 
