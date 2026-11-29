@@ -1,4 +1,4 @@
-import { chmodSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -108,6 +108,60 @@ describe('push-to-talk in the input box', () => {
     expect(last()).toContain('draft');
     expect(last()).not.toContain('Recording');
     expect(last()).not.toContain('should not run');
+    app.unmount();
+  });
+
+  /** A private temp folder, so the test can see every audio folder quail makes. */
+  function privateTmp() {
+    const tmp = mkdtempSync(join(tmpdir(), 'quail-tmp-'));
+    vi.stubEnv('TMPDIR', tmp);
+    return () => readdirSync(tmp);
+  }
+  const modelFile = () => {
+    const model = join(mkdtempSync(join(tmpdir(), 'quail-model-')), 'm.bin');
+    writeFileSync(model, 'x');
+    return model;
+  };
+
+  it('esc while the recorder is still finishing the file removes the audio', async () => {
+    fakeBin({
+      // Takes a moment to finish the file after SIGINT, as sox and ffmpeg do.
+      rec: [
+        'for a; do case "$a" in *.wav) out="$a";; esac; done',
+        'head -c 2000 /dev/zero > "$out"',
+        "trap 'sleep 0.3; exit 0' INT",
+        "trap 'exit 0' TERM",
+        'while :; do sleep 0.05; done',
+      ].join('\n'),
+      'whisper-cli': 'echo "should not run"',
+    });
+    const model = modelFile();
+    const audio = privateTmp();
+    const { stdin, last, app } = mount({ ...DEFAULTS.voice, model });
+    stdin.write(CTRL_T);
+    await wait(150);
+    expect(audio()).toHaveLength(1);
+    stdin.write('\r');
+    await wait(50);
+    stdin.write('\x1b');
+    await wait(600);
+    expect(audio()).toEqual([]);
+    expect(last()).not.toContain('should not run');
+    app.unmount();
+  });
+
+  it('ctrl+z stops the recording and says so', async () => {
+    fakeBin({ rec: "trap 'exit 0' INT TERM\nwhile :; do sleep 0.05; done", 'whisper-cli': 'echo x' });
+    const model = modelFile();
+    const audio = privateTmp();
+    const { stdin, last, app } = mount({ ...DEFAULTS.voice, model });
+    stdin.write(CTRL_T);
+    await wait(150);
+    stdin.write('\x1a');
+    await wait(200);
+    expect(last()).not.toContain('Recording');
+    expect(last()).toContain('quail was suspended');
+    expect(audio()).toEqual([]);
     app.unmount();
   });
 });

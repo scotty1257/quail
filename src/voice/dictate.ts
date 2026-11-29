@@ -4,6 +4,7 @@ import { homedir, tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import type { Config } from '../config';
 import { voiceDir } from '../paths';
+import { shutdown as quailShutdown, type Shutdown } from '../shutdown';
 
 /**
  * Voice input: record from the microphone with sox (`rec`) or ffmpeg, then transcribe on this machine with
@@ -39,9 +40,12 @@ export function soxArgs(wav: string, maxSeconds: number): string[] {
   return ['-q', '-c', '1', '-r', '16000', '-b', '16', wav, 'trim', '0', String(maxSeconds)];
 }
 
-/** ffmpeg from the default microphone: avfoundation's audio device 0 on macOS, ALSA's default elsewhere. */
+/**
+ * ffmpeg from the default microphone: avfoundation's default audio input on macOS (index 0 can be a virtual device
+ * such as BlackHole), ALSA's default elsewhere.
+ */
 export function ffmpegArgs(wav: string, maxSeconds: number, platform: NodeJS.Platform): string[] {
-  const input = platform === 'darwin' ? ['-f', 'avfoundation', '-i', ':0'] : ['-f', 'alsa', '-i', 'default'];
+  const input = platform === 'darwin' ? ['-f', 'avfoundation', '-i', ':default'] : ['-f', 'alsa', '-i', 'default'];
   return [
     '-hide_banner',
     '-loglevel',
@@ -204,18 +208,63 @@ const audioBytes = (wav: string) => {
 };
 
 /**
+ * Temp folders holding audio, each with a shutdown step that kills the program using it and removes it. Quitting
+ * mid-dictation exits synchronously, so the async cleanup after a child exits would never run and the user's voice
+ * would be left in the temp folder.
+ */
+const guarded = new Map<string, () => void>();
+
+/** Guard `dir` until it is released: on shutdown, `kill` the program using it and remove it. Replaces an earlier guard. */
+function guardDir(dir: string, sd: Shutdown, kill: () => void) {
+  guarded.get(dir)?.();
+  guarded.set(
+    dir,
+    sd.onShutdown(() => {
+      kill();
+      rmSync(dir, { recursive: true, force: true });
+    }),
+  );
+}
+
+/** Remove an audio folder and drop its shutdown step. */
+function releaseDir(dir: string) {
+  guarded.get(dir)?.();
+  guarded.delete(dir);
+  rmSync(dir, { recursive: true, force: true });
+}
+
+/** Throw a recording away: for a result that arrives after the user cancelled. */
+export const discardRecording = (wav: string) => releaseDir(dirname(wav));
+
+/**
  * Start recording. The recorder is stopped with SIGINT, which both sox and ffmpeg treat as "finish the file", so the
  * WAV header gets its final length; SIGKILL follows if it hasn't exited after a few seconds.
  */
-export function startRecording(plan: VoicePlan, platform: NodeJS.Platform = process.platform): Recording {
+export function startRecording(
+  plan: VoicePlan,
+  o: { platform?: NodeJS.Platform; shutdown?: Shutdown } = {},
+): Recording {
   const dir = mkdtempSync(join(tmpdir(), 'quail-voice-'));
   const wav = join(dir, 'speech.wav');
   let stderr = '';
   let exited = false;
   let spawnError: Error | undefined;
-  const remove = () => rmSync(dir, { recursive: true, force: true });
-  const child: ChildProcess = spawn(plan.recorderPath, recorderArgs(plan.recorder, wav, plan.maxSeconds, platform), {
-    stdio: ['ignore', 'ignore', 'pipe'],
+  const remove = () => releaseDir(dir);
+  let child: ChildProcess;
+  try {
+    child = spawn(
+      plan.recorderPath,
+      recorderArgs(plan.recorder, wav, plan.maxSeconds, o.platform ?? process.platform),
+      {
+        stdio: ['ignore', 'ignore', 'pipe'],
+      },
+    );
+  } catch (e) {
+    remove();
+    throw e;
+  }
+  guardDir(dir, o.shutdown ?? quailShutdown, () => {
+    if (!exited) child.kill('SIGKILL');
   });
   child.stderr?.on('data', (d: Buffer) => {
     stderr = (stderr + d.toString()).slice(-4000);
@@ -259,18 +308,25 @@ export function startRecording(plan: VoicePlan, platform: NodeJS.Platform = proc
 }
 
 /** Transcribe a recording with whisper.cpp and remove its temp folder. `signal` cancels it. */
-export function transcribe(plan: VoicePlan, wav: string, signal?: AbortSignal): Promise<string> {
+export function transcribe(
+  plan: VoicePlan,
+  wav: string,
+  signal?: AbortSignal,
+  sd: Shutdown = quailShutdown,
+): Promise<string> {
+  const dir = dirname(wav);
   return new Promise<string>((resolve, reject) => {
-    execFile(
+    const child = execFile(
       plan.whisper,
       whisperArgs(plan.model, wav, plan.language),
       { encoding: 'utf8', timeout: 300_000, maxBuffer: 4 * 1024 * 1024, signal },
       (err, stdout, stderr) => {
-        rmSync(dirname(wav), { recursive: true, force: true });
+        releaseDir(dir);
         if (!err) return resolve(cleanTranscript(stdout));
         if (signal?.aborted) return reject(new Error('Transcription cancelled.'));
         reject(new Error(`whisper.cpp failed: ${tail(stderr) || err.message}`));
       },
     );
+    guardDir(dir, sd, () => child.kill('SIGKILL'));
   });
 }

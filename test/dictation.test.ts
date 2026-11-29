@@ -29,6 +29,11 @@ describe('dictationStep', () => {
     expect(dictationStep(transcribing, 'key', 2000)).toEqual({ state: transcribing, action: 'none', handled: true });
     expect(dictationStep(transcribing, 'enter', 2000).handled).toBe(true);
   });
+  it('cancels on ctrl+z but leaves the key to suspend quail', () => {
+    expect(dictationStep(recording, 'suspend', 2000)).toEqual({ state: idle, action: 'cancel', handled: false });
+    expect(dictationStep(transcribing, 'suspend', 2000).action).toBe('cancel');
+    expect(dictationStep(idle, 'suspend', 2000)).toEqual({ state: idle, action: 'none', handled: false });
+  });
   it('goes back to idle when transcription ends either way', () => {
     expect(dictationStep(transcribing, 'finished', 2000).state).toEqual(idle);
     expect(dictationStep(recording, 'failed', 2000).state).toEqual(idle);

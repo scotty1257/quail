@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  discardRecording,
   type Recording,
   resolveVoice,
   startRecording,
@@ -19,8 +20,11 @@ import type { Edit } from './textedit';
 /** Where push-to-talk is. */
 export type DictationState = { kind: 'idle' } | { kind: 'recording'; since: number } | { kind: 'transcribing' };
 
-/** What happened: the dictation key, enter, esc, the recorder stopping itself, or transcription ending. */
-export type DictationEvent = 'key' | 'enter' | 'escape' | 'limit' | 'finished' | 'failed';
+/**
+ * What happened: the dictation key, enter, esc, ctrl+z (quail suspends, so the microphone must not keep recording in
+ * the background), the recorder stopping itself, or transcription ending.
+ */
+export type DictationEvent = 'key' | 'enter' | 'escape' | 'suspend' | 'limit' | 'finished' | 'failed';
 
 /** What to do about it. `handled` is false for a key dictation leaves to the prompt. */
 export interface DictationStep {
@@ -38,6 +42,8 @@ export function dictationStep(s: DictationState, ev: DictationEvent, now: number
   if (s.kind === 'idle')
     return ev === 'key' ? to({ kind: 'recording', since: now }, 'start') : { state: s, action: 'none', handled: false };
   if (ev === 'escape') return to(IDLE, 'cancel');
+  // ctrl+z still suspends quail: dictation only cancels on the way.
+  if (ev === 'suspend') return { state: IDLE, action: 'cancel', handled: false };
   if (s.kind === 'recording') return to({ kind: 'transcribing' }, 'stop');
   // Transcribing: the key and enter wait for the text rather than sending what is typed so far.
   return to(s);
@@ -110,19 +116,21 @@ export function useDictation(o: { voice?: VoiceConfig; active: boolean; insert: 
   };
 
   async function stopAndTranscribe(id: number) {
+    // rec.current stays set until the recorder has finished the file, so esc meanwhile still cancels (and removes) it.
     const r = rec.current;
     const p = plan.current;
-    rec.current = undefined;
     if (!r || !p) return;
     try {
       const wav = await r.stop();
-      if (id !== run.current) return;
+      if (rec.current === r) rec.current = undefined;
+      if (id !== run.current) return discardRecording(wav);
       abort.current = new AbortController();
       const text = await transcribe(p, wav, abort.current.signal);
       if (id !== run.current) return;
       if (text) o.insert(text);
       else setNotice('Heard nothing: speak a little closer to the microphone and try again.');
     } catch (e) {
+      if (rec.current === r) rec.current = undefined;
       if (id === run.current) setNotice((e as Error).message);
     }
     if (id === run.current) dispatch('finished');
@@ -179,6 +187,10 @@ export function useDictation(o: { voice?: VoiceConfig; active: boolean; insert: 
     if (stateRef.current.kind === 'idle') return false;
     if (key.return && !key.shift && !key.meta) return dispatch('enter');
     if (key.escape) return dispatch('escape');
+    if (key.ctrl && input === 'z') {
+      setNotice('Voice input stopped: quail was suspended (ctrl+z). Press ctrl+t to record again.');
+      return dispatch('suspend');
+    }
     return false;
   };
 

@@ -1,10 +1,11 @@
-import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULTS } from '../src/config';
 import { validateConfig } from '../src/configcheck';
 import { voiceCheck } from '../src/doctor/voice';
+import { Shutdown } from '../src/shutdown';
 import {
   cleanTranscript,
   defaultVoiceModel,
@@ -55,6 +56,9 @@ const FAKE_WHISPER = [
   'echo " in src/app.ts."',
 ].join('\n');
 
+/** A shutdown whose terminal is not a TTY, so running it writes nothing. */
+const QUIET = { stdin: {}, stdout: { write: () => true } };
+
 afterEach(() => {
   vi.unstubAllEnvs();
 });
@@ -77,7 +81,7 @@ describe('argument builders', () => {
   });
   it('records from the default microphone with ffmpeg on macOS and Linux', () => {
     const mac = ffmpegArgs('/t/a.wav', 30, 'darwin');
-    expect(mac.slice(mac.indexOf('-f'), mac.indexOf('-f') + 4)).toEqual(['-f', 'avfoundation', '-i', ':0']);
+    expect(mac.slice(mac.indexOf('-f'), mac.indexOf('-f') + 4)).toEqual(['-f', 'avfoundation', '-i', ':default']);
     expect(mac).toContain('-t');
     expect(mac.at(-1)).toBe('/t/a.wav');
     expect(ffmpegArgs('/t/a.wav', 30, 'linux')).toContain('alsa');
@@ -191,12 +195,12 @@ describe('recording and transcribing (fake programs)', () => {
     const dir = fakeBin({ rec: FAKE_REC, 'whisper-cli': FAKE_WHISPER });
     const r = resolveVoice(voice({ model: fakeModel(), maxSeconds: 10 }), 'darwin');
     if (!r.ok) throw new Error(r.message);
-    const rec = startRecording(r.plan);
+    const rec = startRecording(r.plan, { shutdown: new Shutdown(QUIET) });
     await new Promise((res) => setTimeout(res, 200));
     const wav = await rec.stop();
     expect(existsSync(wav)).toBe(true);
     expect(readFileSync(join(dir, 'rec.args'), 'utf8')).toContain('trim 0 10');
-    const text = await transcribe(r.plan, wav);
+    const text = await transcribe(r.plan, wav, undefined, new Shutdown(QUIET));
     expect(text).toBe('Fix the failing test in src/app.ts.');
     expect(readFileSync(join(dir, 'whisper.args'), 'utf8')).toContain('-nt -np -l en');
     expect(existsSync(dirname(wav))).toBe(false);
@@ -205,7 +209,7 @@ describe('recording and transcribing (fake programs)', () => {
     fakeBin({ rec: FAKE_REC, 'whisper-cli': FAKE_WHISPER });
     const r = resolveVoice(voice({ model: fakeModel() }), 'darwin');
     if (!r.ok) throw new Error(r.message);
-    const rec = startRecording(r.plan);
+    const rec = startRecording(r.plan, { shutdown: new Shutdown(QUIET) });
     await new Promise((res) => setTimeout(res, 100));
     rec.cancel();
     await rec.exited;
@@ -215,7 +219,7 @@ describe('recording and transcribing (fake programs)', () => {
     fakeBin({ rec: 'echo "can not open audio device" >&2; exit 1', 'whisper-cli': FAKE_WHISPER });
     const r = resolveVoice(voice({ model: fakeModel() }), 'darwin');
     if (!r.ok) throw new Error(r.message);
-    const rec = startRecording(r.plan);
+    const rec = startRecording(r.plan, { shutdown: new Shutdown(QUIET) });
     await rec.exited;
     await expect(rec.stop()).rejects.toThrow(/can not open audio device[\s\S]*Microphone/);
   });
@@ -223,11 +227,73 @@ describe('recording and transcribing (fake programs)', () => {
     fakeBin({ rec: FAKE_REC, 'whisper-cli': 'echo "failed to load model" >&2; exit 3' });
     const r = resolveVoice(voice({ model: fakeModel() }), 'darwin');
     if (!r.ok) throw new Error(r.message);
-    const rec = startRecording(r.plan);
+    const rec = startRecording(r.plan, { shutdown: new Shutdown(QUIET) });
     await new Promise((res) => setTimeout(res, 100));
     const wav = await rec.stop();
-    await expect(transcribe(r.plan, wav)).rejects.toThrow('failed to load model');
+    await expect(transcribe(r.plan, wav, undefined, new Shutdown(QUIET))).rejects.toThrow('failed to load model');
     expect(existsSync(dirname(wav))).toBe(false);
+  });
+});
+
+describe('audio is never left behind', () => {
+  // A program that ignores SIGINT and SIGTERM, like a recorder or whisper stuck on a device.
+  const STUBBORN =
+    'trap \'\' INT TERM\nfor a; do case "$a" in *.wav) head -c 2000 /dev/zero > "$a";; esac; done\nwhile :; do sleep 0.05; done';
+
+  it('quitting mid-recording kills the recorder and removes the audio, synchronously', async () => {
+    fakeBin({ rec: STUBBORN, 'whisper-cli': FAKE_WHISPER });
+    const r = resolveVoice(voice({ model: fakeModel() }), 'darwin');
+    if (!r.ok) throw new Error(r.message);
+    const sd = new Shutdown(QUIET);
+    const rec = startRecording(r.plan, { shutdown: sd });
+    await new Promise((res) => setTimeout(res, 100));
+    sd.run();
+    expect(existsSync(rec.dir)).toBe(false);
+    await rec.exited;
+  });
+
+  it('quitting mid-transcription kills whisper and removes the audio', async () => {
+    fakeBin({ rec: FAKE_REC, 'whisper-cli': STUBBORN });
+    const r = resolveVoice(voice({ model: fakeModel() }), 'darwin');
+    if (!r.ok) throw new Error(r.message);
+    const sd = new Shutdown(QUIET);
+    const rec = startRecording(r.plan, { shutdown: sd });
+    await new Promise((res) => setTimeout(res, 100));
+    const wav = await rec.stop();
+    const done = transcribe(r.plan, wav, undefined, sd).catch((e: Error) => e);
+    await new Promise((res) => setTimeout(res, 100));
+    sd.run();
+    expect(existsSync(dirname(wav))).toBe(false);
+    expect(await done).toBeInstanceOf(Error);
+  });
+
+  it('a finished transcription drops its shutdown step', async () => {
+    fakeBin({ rec: FAKE_REC, 'whisper-cli': FAKE_WHISPER });
+    const r = resolveVoice(voice({ model: fakeModel() }), 'darwin');
+    if (!r.ok) throw new Error(r.message);
+    const sd = new Shutdown(QUIET);
+    const steps = vi.spyOn(sd, 'onShutdown');
+    const rec = startRecording(r.plan, { shutdown: sd });
+    await new Promise((res) => setTimeout(res, 100));
+    await transcribe(r.plan, await rec.stop(), undefined, sd);
+    expect(steps).toHaveBeenCalledTimes(2);
+    expect((sd as unknown as { steps: unknown[] }).steps).toEqual([]);
+  });
+
+  it('removes the temp folder when the recorder cannot be started', () => {
+    const tmp = mkdtempSync(join(tmpdir(), 'quail-tmp-'));
+    vi.stubEnv('TMPDIR', tmp);
+    const plan = {
+      recorder: 'sox' as const,
+      recorderPath: '/bin/sh',
+      whisper: '/bin/sh',
+      model: '/m',
+      language: 'en',
+      maxSeconds: Number.NaN,
+    };
+    // A NUL byte in an argument makes spawn throw before any process starts.
+    expect(() => startRecording({ ...plan, recorderPath: 'rec\0' }, { shutdown: new Shutdown(QUIET) })).toThrow();
+    expect(readdirSync(tmp)).toEqual([]);
   });
 });
 
