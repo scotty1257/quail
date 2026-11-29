@@ -1,3 +1,8 @@
+import type { Message } from 'ollama';
+import type { Config } from '../config';
+import { estimateTokens } from '../tokens';
+import type { ReasoningReplay } from './request';
+
 /**
  * Pinned facts: what has to survive every compaction word for word. The model writes them as JSON (constrained by
  * a schema), quail merges them with what was pinned before and renders them at the start of the kept history.
@@ -135,4 +140,98 @@ export function compactNotice(outcome: CompactOutcome): { text: string; tone: 'o
     text: "The summary didn't finish (the model stalled or stopped early), so the conversation is unchanged. Try /compact again.",
     tone: 'warn',
   };
+}
+
+/**
+ * Hysteresis: summarize past the trigger, but never twice within the cooldown. Nearly full within the cooldown,
+ * only drop older tool output (no model call).
+ */
+export function compactionNeed(
+  usage: number,
+  sinceCompaction: number,
+  c: Config['compaction'],
+): 'summarize' | 'trim' | false {
+  if (usage <= c.trigger) return false;
+  if (sinceCompaction >= c.cooldownSteps) return 'summarize';
+  return usage > 0.95 ? 'trim' : false;
+}
+
+/** A message's size as the model will see it: thinking counts only when reasoning is replayed. */
+export function messageTokens(model: string, reasoning: ReasoningReplay): (m: Message) => number {
+  return (m) =>
+    estimateTokens(
+      m.content +
+        (reasoning === 'preserve' && m.thinking ? m.thinking : '') +
+        (m.tool_calls ? JSON.stringify(m.tool_calls) : ''),
+      { model },
+    );
+}
+
+/** The note that replaces a tool result whose output was dropped; it tells the model how to get it back. */
+function removedNote(m: Message, why: string): string {
+  return `[output removed ${why} (${m.content.split('\n').length} lines) — call ${m.tool_name ?? 'the tool'} again if you still need it]`;
+}
+
+/** Indexes of the tool results in `messages`, oldest first. */
+const toolResultsAt = (messages: Message[]) => messages.flatMap((m, i) => (m.role === 'tool' ? [i] : []));
+
+/**
+ * Tool output older than the last `keep` results, replaced with a one-line note (results under 200 tokens and ones
+ * already removed stay). Returns the new history and the tokens freed.
+ */
+export function dropOldToolOutput(
+  messages: Message[],
+  keep: number,
+  tokens: (text: string) => number,
+): { messages: Message[]; freed: number } {
+  const keepSet = new Set(toolResultsAt(messages).slice(-keep));
+  let freed = 0;
+  const out = messages.map((m, i) => {
+    if (m.role !== 'tool' || keepSet.has(i) || m.content.startsWith('[output removed')) return m;
+    const t = tokens(m.content);
+    if (t < 200) return m;
+    freed += t;
+    return { ...m, content: removedNote(m, 'to free context') };
+  });
+  return { messages: out, freed };
+}
+
+/**
+ * Where the kept history starts: whole turns from the end while they fit in `allowance` tokens. The latest turn is
+ * always kept. Call only with at least one user message.
+ */
+export function keepFrom(messages: Message[], allowance: number, tokensOf: (m: Message) => number): number {
+  const userIdx = messages.flatMap((m, i) => (m.role === 'user' ? [i] : []));
+  const size = (from: number, to?: number) => messages.slice(from, to).reduce((a, m) => a + tokensOf(m), 0);
+  let cut = userIdx[userIdx.length - 1];
+  let kept = size(cut);
+  for (let k = userIdx.length - 2; k >= 0; k--) {
+    const more = size(userIdx[k], cut);
+    if (kept + more > allowance) break;
+    kept += more;
+    cut = userIdx[k];
+  }
+  return cut;
+}
+
+const SUMMARY_RE = /^<conversation_summary>[\s\S]*?<\/conversation_summary>\n\n/;
+
+/** A summary of earlier turns, carried at the start of the first kept user message. */
+export function withSummary(summary: string, content: string): string {
+  return `<conversation_summary>\n${summary}\n</conversation_summary>\n\n${content}`;
+}
+
+/**
+ * The kept turns after a compaction: older tool output in them goes too (the last three results stay), and the
+ * first message carries the new summary in place of any earlier one.
+ */
+export function keptTurns(tail: Message[], summary: string, tokensOf: (m: Message) => number): Message[] {
+  const keepTools = new Set(toolResultsAt(tail).slice(-3));
+  const trimmed = tail.map((m, i) =>
+    m.role === 'tool' && !keepTools.has(i) && tokensOf(m) > 300
+      ? { ...m, content: removedNote(m, 'during compaction') }
+      : m,
+  );
+  trimmed[0] = { ...trimmed[0], content: withSummary(summary, trimmed[0].content.replace(SUMMARY_RE, '')) };
+  return trimmed;
 }

@@ -45,12 +45,18 @@ import {
 import { runCommandTool, takeJobNotices } from '../tools/shell';
 import {
   type CompactOutcome,
+  compactionNeed,
   compactionPrompt,
+  dropOldToolOutput,
+  keepFrom,
+  keptTurns,
   mergePinned,
+  messageTokens,
   PINNED_SCHEMA,
   type PinnedFacts,
   parsePinned,
   renderPinned,
+  withSummary,
 } from './compaction';
 import { continuation } from './continuation';
 import type { AgentEvent, ApprovalAnswer, ApprovalRequest } from './events';
@@ -347,33 +353,16 @@ export class Session {
     return Math.max(1024, Math.min(measured ?? ctx, ctx) - room);
   }
 
-  /**
-   * Hysteresis: summarize past the trigger, but never twice within the cooldown. Nearly full within the cooldown,
-   * only drop older tool output (no model call).
-   */
+  /** Whether to summarize the history before the next request, only drop older tool output, or neither. */
   shouldCompact(): 'summarize' | 'trim' | false {
     const c = this.config.compaction ?? { trigger: 0.78, target: 0.35, cooldownSteps: 4 };
-    const u = this.contextUsage;
-    if (u <= c.trigger) return false;
-    if (this.sinceCompaction >= c.cooldownSteps) return 'summarize';
-    return u > 0.95 ? 'trim' : false;
+    return compactionNeed(this.contextUsage, this.sinceCompaction, c);
   }
 
   /** Replace tool output older than the last `keep` results with a one-line note. Returns tokens freed. */
   trimToolOutput(keep = 1): number {
-    const toolAt = this.messages.flatMap((m, i) => (m.role === 'tool' ? [i] : []));
-    const keepSet = new Set(toolAt.slice(-keep));
-    let freed = 0;
-    this.messages = this.messages.map((m, i) => {
-      if (m.role !== 'tool' || keepSet.has(i) || m.content.startsWith('[output removed')) return m;
-      const t = estimateTokens(m.content, { model: this.model });
-      if (t < 200) return m;
-      freed += t;
-      return {
-        ...m,
-        content: `[output removed to free context (${m.content.split('\n').length} lines) — call ${m.tool_name ?? 'the tool'} again if you still need it]`,
-      };
-    });
+    const { messages, freed } = dropOldToolOutput(this.messages, keep, (t) => estimateTokens(t, { model: this.model }));
+    this.messages = messages;
     if (freed) {
       this.recorder.markRewritten();
       this.lastPromptTokens = Math.max(0, this.lastPromptTokens - freed);
@@ -390,18 +379,10 @@ export class Session {
    */
   async compact(signal?: AbortSignal): Promise<CompactOutcome> {
     const c = this.config.compaction ?? { trigger: 0.78, target: 0.35, cooldownSteps: 4 };
-    const userIdx = this.messages.map((m, i) => (m.role === 'user' ? i : -1)).filter((i) => i >= 0);
-    if (userIdx.length < 1 || this.messages.length < 3) return 'nothing';
+    if (!this.messages.some((m) => m.role === 'user') || this.messages.length < 3) return 'nothing';
     // The cooldown starts with the attempt: a failed summary must not be retried on every step.
     this.sinceCompaction = 0;
-    const reasoning = reasoningReplay(this.config, this.model);
-    const tokensOf = (m: Message) =>
-      estimateTokens(
-        m.content +
-          (reasoning === 'preserve' && m.thinking ? m.thinking : '') +
-          (m.tool_calls ? JSON.stringify(m.tool_calls) : ''),
-        { model: this.model },
-      );
+    const tokensOf = messageTokens(this.model, reasoningReplay(this.config, this.model));
     // Keep whole turns from the end while they fit in the target (minus room for the summary).
     const allowance = Math.max(
       512,
@@ -409,15 +390,7 @@ export class Session {
         estimateTokens(this.frozenPrefix.system, { model: this.model }) -
         1500,
     );
-    let cut = userIdx[userIdx.length - 1];
-    let kept = this.messages.slice(cut).reduce((a, m) => a + tokensOf(m), 0);
-    for (let k = userIdx.length - 2; k >= 0; k--) {
-      const more = this.messages.slice(userIdx[k], cut).reduce((a, m) => a + tokensOf(m), 0);
-      if (kept + more > allowance) break;
-      kept += more;
-      cut = userIdx[k];
-    }
-
+    const cut = keepFrom(this.messages, allowance, tokensOf);
     const raw = await this.continuation(compactionPrompt(this.pinned), {
       step: 'compaction',
       format: PINNED_SCHEMA,
@@ -432,22 +405,8 @@ export class Session {
       this.pinned,
       facts ?? { task: '', constraints: [], decisions: [], files: [], progress: raw.trim().slice(0, 2000) },
     );
-    const summary = renderPinned(this.pinned);
-    this.summary = summary;
-
-    const tail = this.messages.slice(cut);
-    // Older tool output in the kept turns goes too; the last few results stay.
-    const toolAt = tail.flatMap((m, i) => (m.role === 'tool' ? [i] : []));
-    const keepTools = new Set(toolAt.slice(-3));
-    const trimmed = tail.map((m, i) =>
-      m.role === 'tool' && !keepTools.has(i) && tokensOf(m) > 300
-        ? {
-            ...m,
-            content: `[output removed during compaction (${m.content.split('\n').length} lines) — call ${m.tool_name ?? 'the tool'} again if you still need it]`,
-          }
-        : m,
-    );
-    trimmed[0] = { ...trimmed[0], content: withSummary(summary, trimmed[0].content.replace(SUMMARY_RE, '')) };
+    this.summary = renderPinned(this.pinned);
+    const trimmed = keptTurns(this.messages.slice(cut), this.summary, tokensOf);
     this.messages = trimmed;
     // Still over the target (one huge turn)? Keep only the newest tool result in full.
     if (trimmed.reduce((a, m) => a + tokensOf(m), 0) > allowance) this.trimToolOutput(1);
@@ -1420,10 +1379,4 @@ export class Session {
       if (m.role === 'user') return;
     }
   }
-}
-
-const SUMMARY_RE = /^<conversation_summary>[\s\S]*?<\/conversation_summary>\n\n/;
-/** A summary of earlier turns, carried at the start of the first kept user message. */
-function withSummary(summary: string, content: string): string {
-  return `<conversation_summary>\n${summary}\n</conversation_summary>\n\n${content}`;
 }
