@@ -18,6 +18,7 @@ import {
   wordRight,
 } from './textedit';
 import { riskColor, theme } from './theme';
+import { listWindow } from './viewport';
 
 export interface InputProps {
   /** `typed` is what the box showed (paste chips unexpanded), when it differs from `value`. */
@@ -51,6 +52,8 @@ export interface InputProps {
 /** A paste this big shows as a chip in the input; the full text is sent. */
 const PASTE_LINES = 8;
 const PASTE_CHARS = 800;
+/** Suggestion rows shown at once; the list scrolls to keep the selected one in view. */
+const SUGGESTION_ROWS = 8;
 export const PASTE_CHIP = /\[pasted #(\d+) · \d+ lines?\]/g;
 
 /** Put pasted text back where its chips are. */
@@ -129,6 +132,14 @@ export function TextInput({
   const suggestionsFor = (val: string, c: number) => (complete && !dismissed ? complete(val, c) : undefined);
   const comp = active ? suggestionsFor(value, cursor) : undefined;
   const suggesting = !!comp?.items.length;
+  // First visible suggestion row; moved only as far as needed to keep the selection in view.
+  const listTop = useRef(0);
+  const count = comp?.items.length ?? 0;
+  const selShown = Math.min(sel, Math.max(0, count - 1));
+  listTop.current = listWindow(listTop.current, selShown, count, SUGGESTION_ROWS);
+  const visible = comp?.items.slice(listTop.current, listTop.current + SUGGESTION_ROWS) ?? [];
+  const hiddenAbove = listTop.current;
+  const hiddenBelow = count - listTop.current - visible.length;
   useEffect(() => onSuggesting?.(suggesting), [suggesting, onSuggesting]);
 
   const accept = (c: Completion, k: number) => {
@@ -405,13 +416,18 @@ export function TextInput({
       ) : null}
       {comp?.items.length ? (
         <Box flexDirection="column" paddingLeft={2}>
-          {comp.items.map((it, k) => (
-            <Text key={it.label} wrap="truncate-end">
-              <Text color={k === sel ? theme.accent : theme.faint}>{k === sel ? '❯ ' : '  '}</Text>
-              <Text color={k === sel ? theme.cream : theme.accent}>{it.hint ? it.label.padEnd(14) : it.label}</Text>
-              {it.hint ? <Text color={theme.faint}>{it.hint}</Text> : null}
-            </Text>
-          ))}
+          {hiddenAbove ? <Text color={theme.faint}>{`  ↑ ${hiddenAbove} more`}</Text> : null}
+          {visible.map((it, i) => {
+            const on = listTop.current + i === selShown;
+            return (
+              <Text key={it.label} wrap="truncate-end">
+                <Text color={on ? theme.accent : theme.faint}>{on ? '❯ ' : '  '}</Text>
+                <Text color={on ? theme.cream : theme.accent}>{it.hint ? it.label.padEnd(14) : it.label}</Text>
+                {it.hint ? <Text color={theme.faint}>{it.hint}</Text> : null}
+              </Text>
+            );
+          })}
+          {hiddenBelow ? <Text color={theme.faint}>{`  ↓ ${hiddenBelow} more`}</Text> : null}
           <Text color={theme.faint}>{'  '}tab to complete · ↑↓ to choose · esc to hide</Text>
         </Box>
       ) : null}

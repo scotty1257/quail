@@ -38,6 +38,23 @@ export function fuzzyScore(q: string, path: string): number | undefined {
   return i === query.length ? 4 + gaps + p.length / 1000 : undefined;
 }
 
+/**
+ * The slash commands matching what's typed (`/` included), best first: names starting with it, then names
+ * containing it, then commands whose help text contains it (so `/switch` finds `/mode`). Each group keeps the
+ * commands' own order. A single letter only matches prefixes, since nearly every name and help line contains it.
+ */
+export function rankCommands(typed: string, commands: [string, string][]): [string, string][] {
+  const prefix = typed.toLowerCase();
+  const text = prefix.replace(/^\//, '');
+  const starts = commands.filter(([c]) => c.toLowerCase().startsWith(prefix));
+  if (text.length < 2) return starts;
+  const seen = new Set(starts);
+  const named = commands.filter((cmd) => !seen.has(cmd) && cmd[0].toLowerCase().includes(text));
+  for (const cmd of named) seen.add(cmd);
+  const helped = commands.filter((cmd) => !seen.has(cmd) && cmd[1].toLowerCase().includes(text));
+  return [...starts, ...named, ...helped];
+}
+
 /** Files plus the directories that contain them. */
 export function withDirs(files: string[]): string[] {
   const dirs = new Set<string>();
@@ -101,10 +118,8 @@ export function createCompleter(score: typeof fuzzyScore = fuzzyScore) {
   ): Completion | undefined {
     const before = value.slice(0, cursor);
     if (/^\/\S*$/.test(before) && !value.slice(cursor).match(/^\S/)) {
-      const items = commands
-        .filter(([c]) => c.startsWith(before.toLowerCase()))
-        .map(([c, d]) => ({ value: c + ' ', label: c, hint: d }));
-      return items.length ? { start: 0, end: cursor, items: items.slice(0, 10) } : undefined;
+      const items = rankCommands(before, commands).map(([c, d]) => ({ value: c + ' ', label: c, hint: d }));
+      return items.length ? { start: 0, end: cursor, items } : undefined;
     }
     const m = before.match(/(?:^|\s)@((?:[^\s\\]|\\ )*)$/);
     if (!m) return;

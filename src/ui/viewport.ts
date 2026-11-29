@@ -105,3 +105,14 @@ export function scrollMove(key: ScrollKeys, page: number): ScrollMove | undefine
   if ((key.shift || key.meta) && key.downArrow) return { by: -3 };
   return undefined;
 }
+
+/**
+ * The first visible row of a scrolling list (the slash-command and `@path` suggestions) after the selection moves.
+ * The window moves only as far as it must to show `selected`, so ↑/↓ inside it leave it still, and it never
+ * leaves blank rows below the last item.
+ */
+export function listWindow(first: number, selected: number, count: number, rows: number): number {
+  const last = Math.max(0, count - rows);
+  const shown = selected < first ? selected : selected >= first + rows ? selected - rows + 1 : first;
+  return Math.max(0, Math.min(shown, last));
+}
