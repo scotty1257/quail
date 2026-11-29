@@ -633,8 +633,6 @@ export class Session {
 
         let assistant: Message | undefined;
         state.partial = '';
-        // Plan mode narrows what may run, not what the model is shown: the tool list is part of the cached prefix.
-        const _visibleNames = new Set(this.visibleTools().map((t) => t.name));
         // Reminders are written into the history (once, when they change) rather than patched onto a copy of the
         // last message: every earlier byte of the request then stays identical turn to turn, so llama.cpp / vLLM /
         // Ollama can reuse their cached prefix instead of re-reading the whole conversation.
@@ -816,91 +814,8 @@ export class Session {
 
         const calls = assistant?.tool_calls ?? [];
         if (!calls.length) {
-          // An empty reply is a failure mode of small models: retry once on the heavy model.
-          if (!assistant?.content.trim() && !state.escalated) {
-            this.messages.pop();
-            state.strikes = Math.max(state.strikes, this.escalateAfter - 1);
-            const before = this.model;
-            for await (const ev of this.strike(state, 'gave an empty reply')) yield ev;
-            if (this.model !== before) {
-              this.nextStep = 'retry';
-              continue;
-            }
-          }
-          if (this.ephemeral || opts.signal.aborted) return;
-          // Small models often write the plan as text instead of calling exit_plan: offer it for approval anyway.
-          if (this.planMode && assistant && stepsFromText(assistant.content).length >= 2) {
-            const r = yield* this.approvePlan(assistant.content, opts.approve);
-            if (r.outcome === 'rejected') return;
-            this.messages.push({
-              role: 'user',
-              content:
-                r.outcome === 'feedback'
-                  ? `[plan feedback] Change the plan: ${r.feedback}`
-                  : `[plan approved${this.auto ? ', auto mode on' : ''}] Implement the plan now, step by step, marking progress with the plan tool. Verify the result when done.`,
-            });
-            this.nextStep = 'user';
-            continue;
-          }
-          // Automatic check: a turn that changed files must pass `verify` before it can finish.
-          let verify = this.mode === 'code' ? this.settings.checks.verify : '';
-          let detected = false;
-          if (!verify && this.mode === 'code' && this.turn.edited && !this.ephemeral) {
-            verify = autoVerify(this.cwd, this.settings.checks.auto ?? 'build');
-            detected = !!verify;
-            if (detected && !(await this.allowAutoCheck(verify, opts.approve))) verify = '';
-          }
-          if (verify && this.turn.edited && state.verifyRounds < this.settings.checks.maxRounds) {
-            this.turn.edited = false;
-            const id = randomUUID();
-            yield { type: 'tool_start', id, name: 'check', label: verify };
-            const started = Date.now();
-            const r = await runCheck(
-              verify,
-              this.cwd,
-              opts.signal,
-              300,
-              detected ? this.config.sandbox && !this.autoCheckAsked.has(verify) : this.sandboxesProjectCommands(),
-            );
-            if (r.notice) yield { type: 'notice', text: r.notice };
-            const lines = r.output ? r.output.split('\n').length : 0;
-            yield {
-              type: 'tool_end',
-              id,
-              name: 'check',
-              label: verify,
-              ms: Date.now() - started,
-              result: {
-                output: r.output,
-                isError: !r.ok,
-                summary: r.ok ? `passed · ${lines} lines` : `failed (exit ${r.code})`,
-                display: r.ok ? undefined : r.output.split('\n').slice(-8).join('\n'),
-              },
-            };
-            if (opts.signal.aborted) return;
-            if (!r.ok) {
-              state.verifyRounds++;
-              const hints = apiHints(this.config, this.cwd, r.output);
-              this.messages.push({
-                role: 'user',
-                content: `[automatic check] \`${verify}\` failed (exit ${r.code}). Fix the problems, then finish:\n\`\`\`\n${condenseOutput(r.output, 6000)}\n\`\`\`${hints ? `\n\n<api_reference>\n${hints}\n</api_reference>` : ''}`,
-              });
-              this.nextStep = 'check';
-              continue;
-            }
-          }
-          const h = state.stopBlocks < 3 && (await this.runHook('Stop', opts.signal, { result: assistant?.content }));
-          if (h) {
-            for (const w of h.warnings) yield { type: 'notice', text: w };
-            if (h.block) {
-              state.stopBlocks++;
-              yield { type: 'notice', text: `Stop hook: ${h.block.split('\n')[0]}` };
-              this.messages.push({ role: 'user', content: `[Stop hook] Before finishing: ${h.block}` });
-              this.nextStep = 'user';
-              continue;
-            }
-          }
-          return;
+          if ((yield* this.finishStep(assistant, state, opts)) === 'done') return;
+          continue;
         }
 
         const ranTask = calls.some((c) => c.function.name === 'task');
@@ -927,6 +842,109 @@ export class Session {
       }
       this.save();
     }
+  }
+
+  /**
+   * The model answered without tool calls. The turn is done unless something sends it back for another step: an empty
+   * reply (retried once on the heavy model), a plan written as text in plan mode, a failing automatic check after
+   * edits, or a Stop hook. 'again' means the next step's request is set up.
+   */
+  private async *finishStep(
+    assistant: Message | undefined,
+    state: TurnState,
+    opts: TurnOptions,
+  ): AsyncGenerator<AgentEvent, 'again' | 'done'> {
+    // An empty reply is a failure mode of small models: retry once on the heavy model.
+    if (!assistant?.content.trim() && !state.escalated) {
+      this.messages.pop();
+      state.strikes = Math.max(state.strikes, this.escalateAfter - 1);
+      const before = this.model;
+      for await (const ev of this.strike(state, 'gave an empty reply')) yield ev;
+      if (this.model !== before) {
+        this.nextStep = 'retry';
+        return 'again';
+      }
+    }
+    if (this.ephemeral || opts.signal.aborted) return 'done';
+    // Small models often write the plan as text instead of calling exit_plan: offer it for approval anyway.
+    if (this.planMode && assistant && stepsFromText(assistant.content).length >= 2) {
+      const r = yield* this.approvePlan(assistant.content, opts.approve);
+      if (r.outcome === 'rejected') return 'done';
+      this.messages.push({
+        role: 'user',
+        content:
+          r.outcome === 'feedback'
+            ? `[plan feedback] Change the plan: ${r.feedback}`
+            : `[plan approved${this.auto ? ', auto mode on' : ''}] Implement the plan now, step by step, marking progress with the plan tool. Verify the result when done.`,
+      });
+      this.nextStep = 'user';
+      return 'again';
+    }
+    const verified = yield* this.verifyEdits(state, opts);
+    if (verified !== 'passed') return verified;
+    const h = state.stopBlocks < 3 && (await this.runHook('Stop', opts.signal, { result: assistant?.content }));
+    if (!h) return 'done';
+    for (const w of h.warnings) yield { type: 'notice', text: w };
+    if (!h.block) return 'done';
+    state.stopBlocks++;
+    yield { type: 'notice', text: `Stop hook: ${h.block.split('\n')[0]}` };
+    this.messages.push({ role: 'user', content: `[Stop hook] Before finishing: ${h.block}` });
+    this.nextStep = 'user';
+    return 'again';
+  }
+
+  /**
+   * Automatic check: a turn that changed files must pass `verify` (or, in code mode, the build command quail detected)
+   * before it can finish. A failure goes back to the model as a harness message ('again'), up to checks.maxRounds.
+   */
+  private async *verifyEdits(
+    state: TurnState,
+    opts: TurnOptions,
+  ): AsyncGenerator<AgentEvent, 'passed' | 'again' | 'done'> {
+    let verify = this.mode === 'code' ? this.settings.checks.verify : '';
+    let detected = false;
+    if (!verify && this.mode === 'code' && this.turn.edited && !this.ephemeral) {
+      verify = autoVerify(this.cwd, this.settings.checks.auto ?? 'build');
+      detected = !!verify;
+      if (detected && !(await this.allowAutoCheck(verify, opts.approve))) verify = '';
+    }
+    if (!verify || !this.turn.edited || state.verifyRounds >= this.settings.checks.maxRounds) return 'passed';
+    this.turn.edited = false;
+    const id = randomUUID();
+    yield { type: 'tool_start', id, name: 'check', label: verify };
+    const started = Date.now();
+    const r = await runCheck(
+      verify,
+      this.cwd,
+      opts.signal,
+      300,
+      detected ? this.config.sandbox && !this.autoCheckAsked.has(verify) : this.sandboxesProjectCommands(),
+    );
+    if (r.notice) yield { type: 'notice', text: r.notice };
+    const lines = r.output ? r.output.split('\n').length : 0;
+    yield {
+      type: 'tool_end',
+      id,
+      name: 'check',
+      label: verify,
+      ms: Date.now() - started,
+      result: {
+        output: r.output,
+        isError: !r.ok,
+        summary: r.ok ? `passed · ${lines} lines` : `failed (exit ${r.code})`,
+        display: r.ok ? undefined : r.output.split('\n').slice(-8).join('\n'),
+      },
+    };
+    if (opts.signal.aborted) return 'done';
+    if (r.ok) return 'passed';
+    state.verifyRounds++;
+    const hints = apiHints(this.config, this.cwd, r.output);
+    this.messages.push({
+      role: 'user',
+      content: `[automatic check] \`${verify}\` failed (exit ${r.code}). Fix the problems, then finish:\n\`\`\`\n${condenseOutput(r.output, 6000)}\n\`\`\`${hints ? `\n\n<api_reference>\n${hints}\n</api_reference>` : ''}`,
+    });
+    this.nextStep = 'check';
+    return 'again';
   }
 
   /**
