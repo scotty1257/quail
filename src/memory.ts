@@ -206,6 +206,24 @@ export async function memoriesForPrompt(c: Config, userText: string): Promise<st
   return [...relevant, ...recent].filter((m) => !seen.has(m.id) && seen.add(m.id));
 }
 
+/**
+ * The instructions for picking memories out of a chat. Facts about the person only: memories ride on every later
+ * chat's <context>, and saved coding notes ("has an NVIDIA API key in .zshrc") once sent a model reading ~/.zshrc for
+ * a key while it built an unrelated web page.
+ */
+const suggestPrompt = (known: string) =>
+  [
+    'Extract durable facts about the USER from this conversation that would help a personal assistant in future chats: identity, preferences, relationships, routines, goals.',
+    'Write each as one short third-person sentence ("Prefers metric units.").',
+    'Only facts the user stated or clearly implied about themselves.',
+    'Skip technical details of the work in the conversation: code, files, bugs, tools, configuration, and where keys or secrets are kept.',
+    'Skip anything temporary, trivial, about the assistant, or already known.',
+    'Return at most 5; return an empty list if nothing qualifies.',
+    '',
+    'Already known:',
+    known,
+  ].join('\n');
+
 /** Look back over a conversation and propose facts worth remembering (the user approves them). */
 export async function suggestMemories(c: Config, messages: Message[]): Promise<string[]> {
   const transcript = messages
@@ -228,10 +246,7 @@ export async function suggestMemories(c: Config, messages: Message[]): Promise<s
     messages: [
       {
         role: 'system',
-        content: `Extract durable facts about the USER from this conversation that would help a personal assistant in future chats: identity, preferences, relationships, projects, routines, goals. Write each as one short third-person sentence ("Prefers metric units."). Only facts the user stated or clearly implied about themselves. Skip anything temporary, trivial, about the assistant, or already known. Return at most 5; return an empty list if nothing qualifies.
-
-Already known:
-${known}`,
+        content: suggestPrompt(known),
       },
       { role: 'user', content: transcript },
     ],

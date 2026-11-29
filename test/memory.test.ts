@@ -85,3 +85,17 @@ describe('embeddings of a different length', () => {
     expect(store.allMemories().map((m) => m.text)).toContain('Lives in Porto.');
   });
 });
+
+describe('suggesting memories at the end of a chat', () => {
+  // Chat memory once saved "The user has an NVIDIA API key set in their .zshrc file" and C++ lexer tips as facts
+  // about the user; injected into every later chat, they sent the model reading ~/.zshrc for a key.
+  it('asks for facts about the person and skips technical details of the work', async () => {
+    client.complete.mockResolvedValue('{"facts": []}');
+    await memory.suggestMemories(config(), [{ role: 'user', content: 'Add an NVIDIA provider; my key is in .zshrc' }]);
+    const system = client.complete.mock.calls[0][1].messages[0].content as string;
+    expect(system).toMatch(/identity, preferences, relationships, routines, goals/);
+    expect(system).not.toMatch(/projects/);
+    expect(system).toMatch(/code, files, bugs, tools, configuration/);
+    expect(system).toMatch(/keys or secrets/);
+  });
+});
