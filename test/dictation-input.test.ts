@@ -1,0 +1,113 @@
+import { chmodSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { PassThrough } from 'node:stream';
+import { render } from 'ink';
+import { createElement } from 'react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { DEFAULTS } from '../src/config';
+import { TextInput } from '../src/ui/input';
+
+/** A terminal Ink can read keys from and draw to. */
+function terminal() {
+  const stdin = new PassThrough() as unknown as NodeJS.ReadStream;
+  stdin.isTTY = true;
+  stdin.setRawMode = () => stdin;
+  stdin.ref = () => stdin;
+  stdin.unref = () => stdin;
+  const stdout = new PassThrough() as unknown as NodeJS.WriteStream & { frames: string[] };
+  stdout.frames = [];
+  stdout.columns = 200;
+  stdout.rows = 30;
+  const write = stdout.write.bind(stdout);
+  stdout.write = ((chunk: string) => {
+    stdout.frames.push(String(chunk));
+    return write(chunk);
+  }) as typeof stdout.write;
+  return { stdin, stdout, last: () => stdout.frames.at(-1) ?? '' };
+}
+
+function fakeBin(scripts: Record<string, string>) {
+  const dir = mkdtempSync(join(tmpdir(), 'quail-fake-bin-'));
+  for (const [name, body] of Object.entries(scripts)) {
+    writeFileSync(join(dir, name), `#!/bin/sh\n${body}\n`);
+    chmodSync(join(dir, name), 0o755);
+  }
+  vi.stubEnv('PATH', `${dir}:/bin:/usr/bin`);
+}
+
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const CTRL_T = '\x14';
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
+
+function mount(voice: typeof DEFAULTS.voice, onSubmit = vi.fn()) {
+  const t = terminal();
+  const app = render(createElement(TextInput, { active: true, onSubmit, voice }), {
+    stdin: t.stdin,
+    stdout: t.stdout,
+    debug: true,
+    patchConsole: false,
+    exitOnCtrlC: false,
+  });
+  return { ...t, app, onSubmit };
+}
+
+describe('push-to-talk in the input box', () => {
+  it('says what to install when the tools are missing', async () => {
+    fakeBin({});
+    const { stdin, last, app } = mount({ ...DEFAULTS.voice });
+    stdin.write(CTRL_T);
+    await wait(100);
+    expect(last()).toContain('brew install sox whisper-cpp');
+    app.unmount();
+  });
+
+  it('records, transcribes and types the text in at the cursor without sending it', async () => {
+    fakeBin({
+      rec: [
+        'for a; do case "$a" in *.wav) out="$a";; esac; done',
+        'head -c 2000 /dev/zero > "$out"',
+        "trap 'exit 0' INT TERM",
+        'while :; do sleep 0.05; done',
+      ].join('\n'),
+      'whisper-cli': 'echo " [BLANK_AUDIO]"; echo " the failing test"',
+    });
+    const model = join(mkdtempSync(join(tmpdir(), 'quail-model-')), 'm.bin');
+    writeFileSync(model, 'x');
+    const { stdin, last, app, onSubmit } = mount({ ...DEFAULTS.voice, model });
+    stdin.write('fix');
+    await wait(50);
+    stdin.write(CTRL_T);
+    await wait(200);
+    expect(last()).toContain('● Recording');
+    stdin.write('\r');
+    await wait(400);
+    expect(last()).toContain('fix the failing test');
+    expect(last()).not.toContain('Recording');
+    expect(onSubmit).not.toHaveBeenCalled();
+    app.unmount();
+  });
+
+  it('esc cancels a recording and leaves the text alone', async () => {
+    fakeBin({
+      rec: "trap 'exit 0' INT TERM\nwhile :; do sleep 0.05; done",
+      'whisper-cli': 'echo "should not run"',
+    });
+    const model = join(mkdtempSync(join(tmpdir(), 'quail-model-')), 'm.bin');
+    writeFileSync(model, 'x');
+    const { stdin, last, app } = mount({ ...DEFAULTS.voice, model });
+    stdin.write('draft');
+    await wait(50);
+    stdin.write(CTRL_T);
+    await wait(150);
+    stdin.write('\x1b');
+    await wait(200);
+    expect(last()).toContain('draft');
+    expect(last()).not.toContain('Recording');
+    expect(last()).not.toContain('should not run');
+    app.unmount();
+  });
+});

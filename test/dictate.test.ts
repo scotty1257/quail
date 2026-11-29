@@ -1,0 +1,259 @@
+import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { DEFAULTS } from '../src/config';
+import { validateConfig } from '../src/configcheck';
+import { voiceCheck } from '../src/doctor/voice';
+import {
+  cleanTranscript,
+  defaultVoiceModel,
+  ffmpegArgs,
+  findExecutable,
+  MODEL_URL,
+  recorderArgs,
+  resolveVoice,
+  soxArgs,
+  startRecording,
+  transcribe,
+  whisperArgs,
+} from '../src/voice/dictate';
+
+const voice = (over: Partial<typeof DEFAULTS.voice> = {}) => ({ ...DEFAULTS.voice, ...over });
+
+/** A temp folder of fake executables, put first on PATH (with /bin and /usr/bin for sh and sleep). */
+function fakeBin(scripts: Record<string, string>): string {
+  const dir = mkdtempSync(join(tmpdir(), 'quail-fake-bin-'));
+  for (const [name, body] of Object.entries(scripts)) {
+    const path = join(dir, name);
+    writeFileSync(path, `#!/bin/sh\n${body}\n`);
+    chmodSync(path, 0o755);
+  }
+  vi.stubEnv('PATH', `${dir}:/bin:/usr/bin`);
+  return dir;
+}
+
+/** A model file that exists, at a path set in the config. */
+function fakeModel(): string {
+  const path = join(mkdtempSync(join(tmpdir(), 'quail-model-')), 'ggml-base.en.bin');
+  writeFileSync(path, 'model');
+  return path;
+}
+
+// A recorder that writes a WAV-sized file to the path it is given and records until it is signalled.
+const FAKE_REC = [
+  'for a; do case "$a" in *.wav) out="$a";; esac; done',
+  'echo "$@" > "$(dirname "$0")/rec.args"',
+  'head -c 2000 /dev/zero > "$out"',
+  "trap 'exit 0' INT TERM",
+  'while :; do sleep 0.05; done',
+].join('\n');
+const FAKE_WHISPER = [
+  'echo "$@" > "$(dirname "$0")/whisper.args"',
+  'echo " [BLANK_AUDIO]"',
+  'echo " Fix the failing test"',
+  'echo " in src/app.ts."',
+].join('\n');
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
+
+describe('argument builders', () => {
+  it('records 16 kHz mono 16-bit with sox, stopping itself at the limit', () => {
+    expect(soxArgs('/t/a.wav', 60)).toEqual([
+      '-q',
+      '-c',
+      '1',
+      '-r',
+      '16000',
+      '-b',
+      '16',
+      '/t/a.wav',
+      'trim',
+      '0',
+      '60',
+    ]);
+  });
+  it('records from the default microphone with ffmpeg on macOS and Linux', () => {
+    const mac = ffmpegArgs('/t/a.wav', 30, 'darwin');
+    expect(mac.slice(mac.indexOf('-f'), mac.indexOf('-f') + 4)).toEqual(['-f', 'avfoundation', '-i', ':0']);
+    expect(mac).toContain('-t');
+    expect(mac.at(-1)).toBe('/t/a.wav');
+    expect(ffmpegArgs('/t/a.wav', 30, 'linux')).toContain('alsa');
+  });
+  it('picks the builder for the recorder', () => {
+    expect(recorderArgs('sox', '/t/a.wav', 5, 'darwin')[0]).toBe('-q');
+    expect(recorderArgs('ffmpeg', '/t/a.wav', 5, 'darwin')).toContain('avfoundation');
+  });
+  it('asks whisper.cpp for plain text, with the language unless it is auto', () => {
+    expect(whisperArgs('/m.bin', '/t/a.wav', 'en')).toEqual([
+      '-m',
+      '/m.bin',
+      '-f',
+      '/t/a.wav',
+      '-nt',
+      '-np',
+      '-l',
+      'en',
+    ]);
+    expect(whisperArgs('/m.bin', '/t/a.wav', 'auto')).toEqual([
+      '-m',
+      '/m.bin',
+      '-f',
+      '/t/a.wav',
+      '-nt',
+      '-np',
+      '-l',
+      'auto',
+    ]);
+    expect(whisperArgs('/m.bin', '/t/a.wav', '')).toEqual(['-m', '/m.bin', '-f', '/t/a.wav', '-nt', '-np']);
+  });
+});
+
+describe('cleanTranscript', () => {
+  it('drops whisper markers and joins the lines', () => {
+    expect(cleanTranscript(' [BLANK_AUDIO]\n Hello there.\n  How are you?\n')).toBe('Hello there. How are you?');
+  });
+  it('drops sound annotations and timestamps', () => {
+    expect(cleanTranscript('[00:00:00.000 --> 00:00:02.000]   Run the tests\n(wind blowing)\n[MUSIC]\n*cough*')).toBe(
+      'Run the tests',
+    );
+  });
+  it('is empty for silence', () => {
+    expect(cleanTranscript(' [BLANK_AUDIO]\n')).toBe('');
+    expect(cleanTranscript('[ Silence ]\n')).toBe('');
+  });
+});
+
+describe('findExecutable', () => {
+  it('finds a program on PATH, and an absolute path as is', () => {
+    const dir = fakeBin({ 'whisper-cli': 'exit 0' });
+    expect(findExecutable('whisper-cli')).toBe(join(dir, 'whisper-cli'));
+    expect(findExecutable(join(dir, 'whisper-cli'))).toBe(join(dir, 'whisper-cli'));
+    expect(findExecutable('rec')).toBeUndefined();
+  });
+});
+
+describe('resolveVoice', () => {
+  it('names every missing piece and the install command', () => {
+    fakeBin({});
+    const r = resolveVoice(voice(), 'darwin');
+    expect(r.ok).toBe(false);
+    if (r.ok) return;
+    expect(r.message).toContain('brew install sox whisper-cpp');
+    expect(r.message).toContain('ggml-base.en.bin');
+    expect(r.message).toContain(defaultVoiceModel());
+    expect(r.message).toContain(MODEL_URL);
+  });
+  it('defaults the model to the data folder', () => {
+    expect(defaultVoiceModel()).toBe(join(process.env.QUAIL_DATA_DIR as string, 'voice', 'ggml-base.en.bin'));
+  });
+  it('explains just the model when the programs are there', () => {
+    fakeBin({ rec: 'exit 0', 'whisper-cli': 'exit 0' });
+    const r = resolveVoice(voice(), 'darwin');
+    expect(r.ok).toBe(false);
+    if (r.ok) return;
+    expect(r.message).not.toContain('brew install');
+    expect(r.message).toContain('curl');
+  });
+  it('uses sox, then ffmpeg, and the older whisper-cpp name', () => {
+    const model = fakeModel();
+    const dir = fakeBin({ ffmpeg: 'exit 0', 'whisper-cpp': 'exit 0' });
+    const r = resolveVoice(voice({ model }), 'darwin');
+    expect(r).toEqual({
+      ok: true,
+      plan: {
+        recorder: 'ffmpeg',
+        recorderPath: join(dir, 'ffmpeg'),
+        whisper: join(dir, 'whisper-cpp'),
+        model,
+        language: 'en',
+        maxSeconds: 60,
+      },
+    });
+  });
+  it('keeps to the recorder the config names', () => {
+    fakeBin({ ffmpeg: 'exit 0', 'whisper-cli': 'exit 0' });
+    const r = resolveVoice(voice({ model: fakeModel(), recorder: 'sox' }), 'darwin');
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.message).toContain('sox');
+  });
+  it('is off when [voice] input is false', () => {
+    const r = resolveVoice(voice({ input: false }), 'darwin');
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.message).toContain('input = false');
+  });
+});
+
+describe('recording and transcribing (fake programs)', () => {
+  it('records until stopped, transcribes, and removes the audio', async () => {
+    const dir = fakeBin({ rec: FAKE_REC, 'whisper-cli': FAKE_WHISPER });
+    const r = resolveVoice(voice({ model: fakeModel(), maxSeconds: 10 }), 'darwin');
+    if (!r.ok) throw new Error(r.message);
+    const rec = startRecording(r.plan);
+    await new Promise((res) => setTimeout(res, 200));
+    const wav = await rec.stop();
+    expect(existsSync(wav)).toBe(true);
+    expect(readFileSync(join(dir, 'rec.args'), 'utf8')).toContain('trim 0 10');
+    const text = await transcribe(r.plan, wav);
+    expect(text).toBe('Fix the failing test in src/app.ts.');
+    expect(readFileSync(join(dir, 'whisper.args'), 'utf8')).toContain('-nt -np -l en');
+    expect(existsSync(dirname(wav))).toBe(false);
+  });
+  it('cancelling stops the recorder and removes the audio', async () => {
+    fakeBin({ rec: FAKE_REC, 'whisper-cli': FAKE_WHISPER });
+    const r = resolveVoice(voice({ model: fakeModel() }), 'darwin');
+    if (!r.ok) throw new Error(r.message);
+    const rec = startRecording(r.plan);
+    await new Promise((res) => setTimeout(res, 100));
+    rec.cancel();
+    await rec.exited;
+    expect(existsSync(rec.dir)).toBe(false);
+  });
+  it('says what went wrong when the recorder fails', async () => {
+    fakeBin({ rec: 'echo "can not open audio device" >&2; exit 1', 'whisper-cli': FAKE_WHISPER });
+    const r = resolveVoice(voice({ model: fakeModel() }), 'darwin');
+    if (!r.ok) throw new Error(r.message);
+    const rec = startRecording(r.plan);
+    await rec.exited;
+    await expect(rec.stop()).rejects.toThrow(/can not open audio device[\s\S]*Microphone/);
+  });
+  it('says what went wrong when whisper fails', async () => {
+    fakeBin({ rec: FAKE_REC, 'whisper-cli': 'echo "failed to load model" >&2; exit 3' });
+    const r = resolveVoice(voice({ model: fakeModel() }), 'darwin');
+    if (!r.ok) throw new Error(r.message);
+    const rec = startRecording(r.plan);
+    await new Promise((res) => setTimeout(res, 100));
+    const wav = await rec.stop();
+    await expect(transcribe(r.plan, wav)).rejects.toThrow('failed to load model');
+    expect(existsSync(dirname(wav))).toBe(false);
+  });
+});
+
+describe('[voice] config', () => {
+  const check = (raw: Record<string, unknown>) =>
+    validateConfig(structuredClone(raw), DEFAULTS as unknown as Record<string, unknown>);
+  it('accepts the input keys and rejects a bad recorder or limit', () => {
+    expect(check({ voice: { input: true, recorder: 'ffmpeg', whisper: 'whisper-cli', language: 'auto' } })).toEqual([]);
+    expect(check({ voice: { recorder: 'mic', maxSeconds: 0 } }).map((i) => i.path)).toEqual([
+      'voice.recorder',
+      'voice.maxSeconds',
+    ]);
+  });
+});
+
+describe('voiceCheck (doctor)', () => {
+  it('is informational, with the fix, when voice input is not set up', () => {
+    fakeBin({});
+    const c = voiceCheck({ voice: voice() } as never);
+    expect(c.status).toBe('ok');
+    expect(c.detail).toContain('brew install sox whisper-cpp');
+  });
+  it('names the tools it found', () => {
+    fakeBin({ rec: 'exit 0', 'whisper-cli': 'exit 0' });
+    const c = voiceCheck({ voice: voice({ model: fakeModel() }) } as never);
+    expect(c.detail).toContain('ctrl+t');
+    expect(c.detail).toContain('sox');
+  });
+});

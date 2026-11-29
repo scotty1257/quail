@@ -78,8 +78,23 @@ export interface Config {
     links: 'auto' | 'on' | 'off';
     background: 'auto' | 'dark' | 'light';
   };
-  /** Read answers aloud with macOS `say` (toggle with /say). voice: a `say -v` name (empty = system voice); rate: words per minute (0 = default). */
-  voice: { speak: boolean; name: string; rate: number };
+  /**
+   * Read answers aloud with macOS `say` (toggle with /say). name: a `say -v` voice (empty = system voice); rate: words
+   * per minute (0 = default). Voice input (ctrl+t in the prompt) records with sox or ffmpeg and transcribes locally
+   * with whisper.cpp: input turns it off, whisper names the binary (empty = whisper-cli or whisper-cpp on PATH),
+   * model is a ggml file (empty = ggml-base.en.bin in the data folder), and recording stops itself after maxSeconds.
+   */
+  voice: {
+    speak: boolean;
+    name: string;
+    rate: number;
+    input: boolean;
+    recorder: 'auto' | 'sox' | 'ffmpeg';
+    whisper: string;
+    model: string;
+    language: string;
+    maxSeconds: number;
+  };
   /** MCP servers (stdio): [mcp.servers.<name>] with command, args, env, enabled, trust. */
   mcp: { servers: Record<string, McpServerConfig> };
   /** Saved permission rules like "run_command(npm test*)" or "edit_file(src/**)". deny > ask > allow. */
@@ -189,7 +204,17 @@ export const DEFAULTS: Config = {
     links: 'auto',
     background: 'auto',
   },
-  voice: { speak: false, name: '', rate: 0 },
+  voice: {
+    speak: false,
+    name: '',
+    rate: 0,
+    input: true,
+    recorder: 'auto',
+    whisper: '',
+    model: '',
+    language: 'en',
+    maxSeconds: 60,
+  },
   mcp: { servers: {} },
   permissions: { allow: [], deny: [], ask: [] },
   hooks: [],
@@ -419,6 +444,13 @@ export const CONFIG_TEMPLATE = `# quail configuration — every key is optional;
 # speak = false
 # name = ""            # a voice from: say -v '?'  (empty = the system voice)
 # rate = 0             # words per minute; 0 = default
+#                      # voice input: ctrl+t in the prompt records, ctrl+t or enter transcribes (brew install sox whisper-cpp)
+# input = true         # false turns ctrl+t off
+# recorder = "auto"    # auto | sox (rec) | ffmpeg
+# whisper = ""         # whisper.cpp binary (empty = whisper-cli or whisper-cpp on PATH)
+# model = ""           # ggml model file (empty = ~/.local/share/quail/voice/ggml-base.en.bin)
+# language = "en"      # spoken language, or "auto" with a multilingual model such as ggml-base.bin
+# maxSeconds = 60      # recording stops itself after this long
 
 # MCP servers (stdio). Their tools are reachable as <server>_<tool>; they ask before running unless the
 # server marks them read-only or you set trust = true. /mcp lists them.

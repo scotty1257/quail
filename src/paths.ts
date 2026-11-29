@@ -39,3 +39,6 @@ export const dbPath = () => process.env.QUAIL_DB ?? join(dataDir(), 'quail.db');
 
 /** Input history shared by every session. */
 export const historyPath = () => join(dataDir(), 'history.jsonl');
+
+/** Speech-to-text models for voice input (whisper.cpp ggml files). */
+export const voiceDir = () => join(dataDir(), 'voice');

@@ -71,6 +71,8 @@ export function App({
   const [review, setReview] = useState<string[] | null>(null);
   const [, setInputValue] = useState('');
   const [suggesting, setSuggesting] = useState(false);
+  // ctrl+t push-to-talk is recording or transcribing in the prompt.
+  const [dictating, setDictating] = useState(false);
   // @mention paths per folder, re-listed at most every few seconds so new files show up.
   const mentionPaths = useMemo(() => createPathCache(), []);
 
@@ -311,6 +313,7 @@ export function App({
     closeConnect: () => setConnect(null),
     picker: !!picker,
     closePicker: () => setPicker(null),
+    dictating,
     history,
     enqueue,
     scroll: { at: scroll, toBottom: () => setScroll(0), move, page },
@@ -407,6 +410,8 @@ export function App({
             recall={busy ? recallQueued : undefined}
             pasteImage={pasteClipboardImage}
             shellPrefix
+            voice={session.config.voice}
+            onDictating={setDictating}
             borderColor={busy ? pulse(frame) : undefined}
             placeholder={
               busy

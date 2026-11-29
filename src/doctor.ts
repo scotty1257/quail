@@ -5,6 +5,7 @@ import { modelChecks, thinkingCheck } from './doctor/models';
 import { nvidiaCheck, openRouterCheck } from './doctor/providers';
 import { configChecks, dataDirCheck, nodeCheck } from './doctor/setup';
 import { gitCheck, sandboxChecks, terminalCheck, webSearchCheck } from './doctor/system';
+import { voiceCheck } from './doctor/voice';
 
 /**
  * `quail doctor` and /doctor: everything quail depends on, one check per line. Each group of checks is a module under
@@ -28,6 +29,7 @@ export async function runDoctor(
     gitCheck(),
     ...sandboxChecks(config),
     webSearchCheck(config),
+    voiceCheck(config),
     terminalCheck(config, o.tty ?? process.stdout),
   ];
 }

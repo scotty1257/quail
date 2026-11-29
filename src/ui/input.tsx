@@ -1,7 +1,10 @@
 import chalk from 'chalk';
 import { Box, Text, useApp, useInput, usePaste } from 'ink';
 import { useEffect, useRef, useState } from 'react';
+import type { VoiceConfig } from '../voice/dictate';
 import type { Completion } from './complete';
+import { useTicker } from './components';
+import { insertDictation, useDictation } from './dictation';
 import { editInEditor } from './editor';
 import { expandTabs, graphemes } from './graphemes';
 import { withoutMouse } from './mouse';
@@ -17,7 +20,7 @@ import {
   wordLeft,
   wordRight,
 } from './textedit';
-import { riskColor, theme } from './theme';
+import { riskColor, SPINNER, theme } from './theme';
 import { listWindow } from './viewport';
 
 export interface InputProps {
@@ -47,6 +50,10 @@ export interface InputProps {
   onChange?: (value: string) => void;
   prompt?: string;
   borderColor?: string;
+  /** Push-to-talk (ctrl+t) with these settings; leave out to have no voice input in this box. */
+  voice?: VoiceConfig;
+  /** Called when dictation starts and stops, so esc and enter don't also interrupt or send. */
+  onDictating?: (on: boolean) => void;
 }
 
 /** A paste this big shows as a chip in the input; the full text is sent. */
@@ -94,6 +101,8 @@ export function TextInput({
   onChange,
   prompt = '›',
   borderColor,
+  voice,
+  onDictating,
 }: InputProps) {
   const { suspendTerminal } = useApp();
   const [value, setValueRaw] = useState(initialValue);
@@ -154,6 +163,18 @@ export function TextInput({
     set(s.slice(0, c) + text + s.slice(c), c + text.length);
   };
 
+  const dictation = useDictation({
+    voice,
+    active,
+    insert: (text) => {
+      const e = insertDictation(v.current, cur.current, text);
+      set(e.value, e.cursor);
+    },
+  });
+  const dictating = dictation.state.kind !== 'idle';
+  useEffect(() => onDictating?.(dictating), [dictating, onDictating]);
+  const spin = useTicker(120, dictation.state.kind === 'transcribing');
+
   const pastes = useRef(new Map<number, string>());
   const pasteId = useRef(0);
   usePaste(
@@ -200,6 +221,7 @@ export function TextInput({
       const s = v.current;
       const c = cur.current;
       if (search) return;
+      if (dictation.handleKey(input, key)) return;
       if ((key.shift || key.meta) && (key.upArrow || key.downArrow)) return; // transcript scrolling (fullscreen)
       if (key.ctrl && (key.home || key.end)) return; // top / bottom of the transcript
       if (key.ctrl && input === 'r') {
@@ -392,6 +414,19 @@ export function TextInput({
       {noImage ? (
         <Box paddingLeft={2}>
           <Text color={theme.faint}>no image on the clipboard (copy one, or drag a file in)</Text>
+        </Box>
+      ) : null}
+      {dictation.line ? (
+        <Box paddingLeft={2}>
+          <Text wrap="truncate-end" color={dictation.state.kind === 'recording' ? theme.err : theme.accent}>
+            {dictation.state.kind === 'transcribing' ? `${SPINNER[spin % SPINNER.length]} ` : ''}
+            {dictation.line}
+          </Text>
+        </Box>
+      ) : null}
+      {dictation.notice ? (
+        <Box paddingLeft={2}>
+          <Text color={theme.warn}>{dictation.notice}</Text>
         </Box>
       ) : null}
       {escArmed && value ? (

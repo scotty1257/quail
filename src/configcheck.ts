@@ -23,6 +23,7 @@ const ENUMS: Record<string, string[]> = {
   'ui.notifyStyle': ['bell', 'system', 'both'],
   'ui.links': ['auto', 'on', 'off'],
   'ui.background': ['auto', 'dark', 'light'],
+  'voice.recorder': ['auto', 'sox', 'ffmpeg'],
   'reasoning.replay.*': ['preserve', 'drop'],
   'hooks.event': ['PreToolUse', 'PostToolUse', 'UserPromptSubmit', 'Stop'],
 };
@@ -31,6 +32,7 @@ const RANGES: Record<string, [number, number]> = {
   'compaction.trigger': [0.05, 1],
   'compaction.target': [0.05, 1],
   'ui.notifyAfter': [0, 86_400],
+  'voice.maxSeconds': [1, 600],
   maxSteps: [1, 10_000],
 };
 

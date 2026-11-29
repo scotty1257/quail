@@ -39,7 +39,7 @@ export function nextMode(
 /**
  * The prompt's submit handler and the global keys. `submit` records the line in history and routes it; the keys are
  * shift+tab (modes), ctrl+o (fold), ctrl+z (suspend), ctrl+l (redraw), the fullscreen scroll keys, esc (interrupt,
- * or stop reading aloud) and ctrl+c (cancel, close, or twice to quit). `exitArmed` is true for two seconds after
+ * or stop reading aloud; while dictating it is the input box's) and ctrl+c (cancel, close, or twice to quit). `exitArmed` is true for two seconds after
  * the first ctrl+c.
  */
 export function usePromptKeys(o: {
@@ -56,6 +56,8 @@ export function usePromptKeys(o: {
   closeConnect: () => void;
   picker: boolean;
   closePicker: () => void;
+  /** Push-to-talk is recording or transcribing: esc cancels that, not the turn. */
+  dictating?: boolean;
   history: RefObject<string[]>;
   enqueue: (f: Followup) => void;
   scroll: { at: number; toBottom: () => void; move: (m: ScrollMove) => void; page: () => number };
@@ -108,6 +110,7 @@ export function usePromptKeys(o: {
         if (m) return o.scroll.move(m);
         if (key.return && o.scroll.at > 0) o.scroll.toBottom();
       }
+      if (key.escape && o.dictating) return;
       if (key.escape && !o.busy) stopSpeaking();
       if (key.escape && o.busy && !o.approval && !o.picker) {
         o.abortRef.current?.abort();
