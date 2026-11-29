@@ -14,6 +14,11 @@ export interface ApprovalRequest {
   rule?: string;
   /** Set when a subagent is asking. */
   agent?: string;
+  /**
+   * The sandbox blocked this auto-run command and quail asks to run it again outside it. `path` is where it tried to
+   * write, `prefix` what "don't ask again" would remember (none after a taint), `network` the egress guard's reason.
+   */
+  sandboxBlocked?: { path?: string; prefix?: string; network?: string };
 }
 /** 'project' saves `rule` for this project; for exit_plan, 'always' means "approve and switch to auto mode". */
 /** `edit`: run it, but with these arguments changed (the user edited the command before approving). */

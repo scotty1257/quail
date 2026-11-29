@@ -19,6 +19,8 @@ export async function runSubagent(
     signal: AbortSignal;
     progress: (t: string) => void;
     approve: (r: ApprovalRequest) => Promise<ApprovalAnswer>;
+    /** A person answers `approve` (see TurnOptions.interactive). */
+    interactive?: boolean;
   },
 ): Promise<ToolResult> {
   const { name, signal } = o;
@@ -28,7 +30,11 @@ export async function runSubagent(
   const who = child.model !== o.parentModel ? `${name} (${shortModel(child.model)})` : name;
   o.progress(`${who} agent starting…`);
   const input = child.brief ? `${child.brief}\n\nTask: ${o.task}` : o.task;
-  for await (const ev of child.run(input, { signal, approve: (r) => o.approve({ ...r, agent: name }) })) {
+  for await (const ev of child.run(input, {
+    signal,
+    interactive: o.interactive,
+    approve: (r) => o.approve({ ...r, agent: name }),
+  })) {
     if (ev.type === 'tool_start') o.progress(`${who} · ${ev.name} ${ev.label}`.slice(0, 160));
     if (ev.type === 'tool_end') {
       calls++;

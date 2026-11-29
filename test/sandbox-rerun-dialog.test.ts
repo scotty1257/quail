@@ -1,0 +1,75 @@
+import { PassThrough } from 'node:stream';
+import { render } from 'ink';
+import { createElement } from 'react';
+import { describe, expect, it } from 'vitest';
+import type { ApprovalAnswer, ApprovalRequest } from '../src/agent/session';
+import { runCommandTool } from '../src/tools/shell';
+import { Approval } from '../src/ui/approval';
+
+/** A terminal Ink can read keys from and draw to. */
+function terminal() {
+  const stdin = new PassThrough() as unknown as NodeJS.ReadStream;
+  stdin.isTTY = true;
+  stdin.setRawMode = () => stdin;
+  stdin.ref = () => stdin;
+  stdin.unref = () => stdin;
+  const stdout = new PassThrough() as unknown as NodeJS.WriteStream;
+  stdout.columns = 160;
+  stdout.rows = 40;
+  let all = '';
+  const write = stdout.write.bind(stdout);
+  stdout.write = ((chunk: string) => {
+    all += String(chunk);
+    return write(chunk);
+  }) as typeof stdout.write;
+  return { stdin, stdout, text: () => all };
+}
+
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+const request = (over: Partial<NonNullable<ApprovalRequest['sandboxBlocked']>> = {}): ApprovalRequest => ({
+  tool: runCommandTool,
+  label: 'npm install -g node-gyp',
+  args: { command: 'npm install -g node-gyp' },
+  risk: 'exec',
+  reason: 'it would run outside the sandbox',
+  sandboxBlocked: { path: '/opt/homebrew/lib/node_modules/node-gyp', prefix: 'npm install -g', ...over },
+});
+
+async function show(req: ApprovalRequest) {
+  const t = terminal();
+  const answers: ApprovalAnswer[] = [];
+  const app = render(createElement(Approval, { req, onAnswer: (a) => answers.push(a), autoAvailable: true }), {
+    stdin: t.stdin,
+    stdout: t.stdout,
+    debug: true,
+    patchConsole: false,
+  });
+  await wait(50);
+  return { ...t, answers, app };
+}
+
+describe('the rerun dialog', () => {
+  it('says the sandbox blocked the command, where, and offers yes / always for the prefix / no', async () => {
+    const { text, stdin, answers, app } = await show(request());
+    const screen = text();
+    expect(screen).toContain(
+      'This command was blocked by the sandbox: it tried to write outside the project (/opt/homebrew/lib/node_modules/node-gyp). Run it again without the sandbox?',
+    );
+    expect(screen).toContain("2. Yes, and don't ask again for commands starting `npm install -g` this session");
+    expect(screen).toContain('3. No, tell quail what to do instead');
+    expect(screen).not.toContain('Edit the command first');
+    await wait(400); // keys typed right after a dialog appears don't answer it
+    stdin.write('2');
+    await wait(50);
+    expect(answers).toEqual(['always']);
+    app.unmount();
+  });
+
+  it('offers no "don\'t ask again" when the rerun would have the network after a taint', async () => {
+    const { text, app } = await show(request({ prefix: undefined, network: 'this conversation read ~/.zshrc' }));
+    expect(text()).toContain('It will have the network: this conversation read ~/.zshrc');
+    expect(text()).not.toContain("don't ask again");
+    app.unmount();
+  });
+});

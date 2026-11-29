@@ -1,0 +1,188 @@
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ApprovalAnswer, ApprovalRequest, Session } from '../src/agent/session';
+import { type Config, DEFAULTS } from '../src/config';
+import { canSandbox } from '../src/sandbox';
+import type { ToolContext, ToolResult } from '../src/tools/registry';
+import { runCommandTool } from '../src/tools/shell';
+import { FakeOllama, type Reply } from './fake-ollama';
+import { realTempDir, stubHome } from './helpers';
+
+/**
+ * The rerun dialog end to end: an auto-mode code session whose run_command is the real tool's definition with a fake
+ * run that reports a sandbox block whenever it is sandboxed, so the flow is the same on every platform.
+ */
+const fake = new FakeOllama();
+
+beforeAll(async () => {
+  const data = realTempDir('rerun-data');
+  vi.stubEnv('QUAIL_DATA_DIR', data);
+  vi.stubEnv('QUAIL_DB', join(data, 't.db'));
+  await fake.start();
+});
+afterAll(() => {
+  fake.close();
+  vi.unstubAllEnvs();
+});
+
+let home: string;
+let project: string;
+/** Each run: the command and whether it was sandboxed. */
+let runs: { command: string; sandboxed: boolean }[];
+beforeEach(() => {
+  fake.reset();
+  runs = [];
+  home = realTempDir('rerun-home');
+  project = join(home, 'proj');
+  mkdirSync(project, { recursive: true });
+  writeFileSync(join(home, '.zshrc'), 'export OPENAI_API_KEY=sk-secret\n');
+  stubHome(home);
+});
+
+const BLOCKED =
+  "npm error path: '/opt/homebrew/lib/node_modules/node-gyp'\n[sandbox: quail's sandbox stopped this command]";
+
+const fakeRun = async ({ command }: { command: string }, ctx: ToolContext): Promise<ToolResult> => {
+  runs.push({ command, sandboxed: !!ctx.sandbox });
+  if (ctx.sandbox)
+    return { output: `${BLOCKED}\n[exit 0]`, sandboxBlocked: { path: '/opt/homebrew/lib/node_modules/node-gyp' } };
+  return { output: 'added 1 package\n[exit 0]', summary: 'exit 0' };
+};
+
+const call = (name: string, args: Record<string, unknown>): Reply => ({
+  tool_calls: [{ function: { name, arguments: args } }],
+});
+const mkdirOpt = call('run_command', { command: 'mkdir -p /opt/homebrew/quail-test' });
+const install = call('run_command', { command: 'npm install -g node-gyp 2>&1 | tail -8' });
+
+async function session(permissions: Partial<Config['permissions']> = {}) {
+  const { createSession } = await import('../src/modes');
+  const config: Config = {
+    ...structuredClone(DEFAULTS),
+    host: fake.host,
+    grounding: 'off',
+    checkpoints: false,
+    autoApprove: true,
+    sandbox: true,
+    permissions: { ...DEFAULTS.permissions, ...permissions },
+    models: { ...DEFAULTS.models, code: 'small', chat: 'small', heavy: 'big', fast: 'small', agent: 'small' },
+  };
+  const s = createSession({ config, mode: 'code', cwd: project, model: 'small' });
+  s.tools = s.tools.map((t) => (t.name === 'run_command' ? { ...runCommandTool, run: fakeRun as never } : t));
+  return s;
+}
+
+/** Run one turn, answering every approval with `answer`; returns the approvals asked. */
+async function turn(
+  s: Session,
+  script: Reply[],
+  answer: ApprovalAnswer | ((r: ApprovalRequest) => ApprovalAnswer),
+  interactive = true,
+) {
+  fake.script = [...script, { content: 'done' }];
+  const asked: ApprovalRequest[] = [];
+  const approve = async (r: ApprovalRequest) => {
+    asked.push(r);
+    return typeof answer === 'function' ? answer(r) : answer;
+  };
+  for await (const _ of s.run('go', { signal: new AbortController().signal, approve, interactive })) {
+  }
+  return asked;
+}
+
+const toolResults = (s: Session) => s.messages.filter((m) => m.role === 'tool').map((m) => m.content);
+
+describe('a command the sandbox blocked', () => {
+  it('asks the user to run it again outside the sandbox; yes reruns it and the model gets one result', async () => {
+    const s = await session();
+    const asked = await turn(s, [install], 'yes');
+    expect(asked).toHaveLength(1);
+    expect(asked[0].sandboxBlocked).toEqual({
+      path: '/opt/homebrew/lib/node_modules/node-gyp',
+      prefix: 'npm install -g',
+      network: undefined,
+    });
+    expect(runs).toEqual([
+      { command: 'npm install -g node-gyp 2>&1 | tail -8', sandboxed: true },
+      { command: 'npm install -g node-gyp 2>&1 | tail -8', sandboxed: false },
+    ]);
+    const results = toolResults(s);
+    expect(results).toHaveLength(1);
+    expect(results[0]).toBe("[ran outside the sandbox with the user's approval]\nadded 1 package\n[exit 0]");
+  });
+
+  it('keeps the hint and says the user declined when they say no', async () => {
+    const s = await session();
+    await turn(s, [install], { feedback: 'skip it' });
+    expect(runs.map((r) => r.sandboxed)).toEqual([true]);
+    const [result] = toolResults(s);
+    expect(result).toContain("[sandbox: quail's sandbox stopped this command]");
+    expect(result).toContain('the user declined running it outside the sandbox');
+    expect(result).toContain('The user said: skip it');
+  });
+
+  it('"don\'t ask again" runs later commands with that prefix outside the sandbox from the start', async () => {
+    const s = await session();
+    await turn(s, [install], 'always');
+    runs = [];
+    const asked = await turn(
+      s,
+      [
+        call('run_command', { command: 'npm install -g typescript' }),
+        // Another command on the line doesn't match the prefix: sandboxed, and the dialog again.
+        call('run_command', { command: 'npm install -g x && touch y' }),
+      ],
+      'no',
+    );
+    expect(runs).toEqual([
+      { command: 'npm install -g typescript', sandboxed: false },
+      { command: 'npm install -g x && touch y', sandboxed: true },
+    ]);
+    expect(asked).toHaveLength(1);
+  });
+
+  it('returns the hint without a dialog in a headless run (fail closed)', async () => {
+    const s = await session();
+    const asked = await turn(s, [install], 'yes', false);
+    expect(asked).toEqual([]);
+    expect(runs.map((r) => r.sandboxed)).toEqual([true]);
+    expect(toolResults(s)[0]).toContain("[sandbox: quail's sandbox stopped this command]");
+  });
+
+  it('never runs a command a deny rule denies, prefix or not', async () => {
+    const s = await session({ deny: ['run_command(npm install -g*)'] });
+    s.unsandboxed.push(['npm', 'install', '-g']);
+    const asked = await turn(s, [install], 'yes');
+    expect(asked).toEqual([]);
+    expect(runs).toEqual([]);
+    expect(toolResults(s)[0]).toMatch(/not allowed by a deny rule/);
+  });
+
+  it.skipIf(!canSandbox)(
+    'after a secret read, the dialog names the network and offers no "don\'t ask again"',
+    async () => {
+      const s = await session();
+      // npm install would ask first after a taint (it uses the network); mkdir runs offline in the sandbox unasked.
+      const asked = await turn(s, [call('read_file', { path: '~/.zshrc' }), mkdirOpt], 'always');
+      const dialog = asked.find((r) => r.sandboxBlocked);
+      expect(dialog?.sandboxBlocked?.network).toMatch(/read ~\/\.zshrc/);
+      expect(dialog?.sandboxBlocked?.prefix).toBeUndefined();
+      expect(s.unsandboxed).toEqual([]);
+    },
+  );
+
+  it.skipIf(!canSandbox)(
+    'a remembered prefix still asks after a secret read, since it runs with the network',
+    async () => {
+      const s = await session();
+      s.unsandboxed.push(['mkdir']);
+      const answer = (r: ApprovalRequest) => (r.tool.name === 'read_file' ? 'yes' : 'no');
+      const asked = await turn(s, [call('read_file', { path: '~/.zshrc' }), mkdirOpt], answer);
+      const commandAsk = asked.filter((r) => r.tool.name === 'run_command');
+      expect(commandAsk.map((r) => r.reason)).toEqual([expect.stringMatching(/so network calls ask first/)]);
+      expect(commandAsk[0].sandboxBlocked).toBeUndefined();
+      expect(runs).toEqual([]);
+    },
+  );
+});

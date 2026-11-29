@@ -1,6 +1,7 @@
 import { Box, Text, useInput } from 'ink';
 import { useRef, useState } from 'react';
 import wrapAnsi from 'wrap-ansi';
+import { rerunQuestion } from '../agent/rerun';
 import type { ApprovalAnswer, ApprovalRequest } from '../agent/session';
 import { TextInput } from './input';
 import { detab, renderMarkdown } from './markdown';
@@ -38,26 +39,42 @@ export function Approval({
   const [feedback, setFeedback] = useState(false);
   // run_command: change the command before running it.
   const [editing, setEditing] = useState(false);
-  const canEdit = req.tool.name === 'run_command' && typeof req.args.command === 'string';
+  const canEdit = req.tool.name === 'run_command' && typeof req.args.command === 'string' && !req.sandboxBlocked;
   const verb = toolVerb[req.tool.name] ?? req.tool.name;
   const isPlan = req.tool.name === 'exit_plan';
-  const options: { label: string; answer: ApprovalAnswer | 'feedback' | 'edit' }[] = isPlan
+  const blocked = req.sandboxBlocked;
+  const options: { label: string; answer: ApprovalAnswer | 'feedback' | 'edit' }[] = blocked
     ? [
-        { label: 'Yes, and auto-approve edits', answer: 'always' },
-        { label: 'Yes, but ask before each edit and command', answer: 'yes' },
-        { label: 'No, keep planning — tell quail what to change', answer: 'feedback' },
-      ]
-    : [
         { label: 'Yes', answer: 'yes' },
-        ...(canEdit ? [{ label: 'Edit the command first', answer: 'edit' as const }] : []),
-        ...(req.reason
-          ? []
-          : [{ label: `Yes, and don't ask again for ${verb.toLowerCase()} this session`, answer: 'always' as const }]),
-        ...(req.rule && !req.reason
-          ? [{ label: `Yes, and always allow ${req.rule} in this project`, answer: 'project' as const }]
+        ...(blocked.prefix
+          ? [
+              {
+                label: `Yes, and don't ask again for commands starting \`${blocked.prefix}\` this session`,
+                answer: 'always' as const,
+              },
+            ]
           : []),
         { label: 'No, tell quail what to do instead', answer: 'feedback' },
-      ];
+      ]
+    : isPlan
+      ? [
+          { label: 'Yes, and auto-approve edits', answer: 'always' },
+          { label: 'Yes, but ask before each edit and command', answer: 'yes' },
+          { label: 'No, keep planning — tell quail what to change', answer: 'feedback' },
+        ]
+      : [
+          { label: 'Yes', answer: 'yes' },
+          ...(canEdit ? [{ label: 'Edit the command first', answer: 'edit' as const }] : []),
+          ...(req.reason
+            ? []
+            : [
+                { label: `Yes, and don't ask again for ${verb.toLowerCase()} this session`, answer: 'always' as const },
+              ]),
+          ...(req.rule && !req.reason
+            ? [{ label: `Yes, and always allow ${req.rule} in this project`, answer: 'project' as const }]
+            : []),
+          { label: 'No, tell quail what to do instead', answer: 'feedback' },
+        ];
 
   const choose = (k: number) => {
     const a = options[k].answer;
@@ -149,7 +166,12 @@ export function Approval({
           <Text color={theme.faint}>{JSON.stringify(req.args).slice(0, 300)}</Text>
         </Box>
       )}
-      {req.reason ? (
+      {blocked ? (
+        <Box marginBottom={1} flexDirection="column">
+          <Text color={theme.warn}>▲ {rerunQuestion(blocked.path)}</Text>
+          {blocked.network ? <Text color={theme.warn}>▲ It will have the network: {blocked.network}.</Text> : null}
+        </Box>
+      ) : req.reason ? (
         <Box marginBottom={1}>
           <Text color={theme.warn}>▲ Needs your OK even in auto mode: {req.reason}</Text>
         </Box>
@@ -179,7 +201,7 @@ export function Approval({
         </Box>
       ) : (
         <Box flexDirection="column">
-          <Text color={theme.text}>{isPlan ? 'Approve this plan?' : 'Do you want to proceed?'}</Text>
+          {blocked ? null : <Text color={theme.text}>{isPlan ? 'Approve this plan?' : 'Do you want to proceed?'}</Text>}
           {options.map((o, k) => (
             <Text key={k}>
               <Text color={k === sel ? theme.accent : theme.faint}>{k === sel ? '❯ ' : '  '}</Text>

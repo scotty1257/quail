@@ -93,13 +93,8 @@ function offlineRules(localPorts: number[]): string {
 (deny appleevent-send)`;
 }
 
-/**
- * macOS Seatbelt profile: everything is allowed except file writes outside the project, temp directories and common
- * package-manager caches, and writes to PATH folders inside those (protectedPathDirs). Network stays on (installs
- * need it) unless `offline` (offlineRules), which the egress guard asks for once a conversation has read a secret.
- * Seatbelt applies the last rule that matches, so the PATH denials come after the allow list.
- */
-export function sandboxProfile(cwd: string, offline?: Pick<Offline, 'localPorts'>): string {
+/** The folders the profile lets a command write, and the PATH folders (and the folders above them) it still denies. */
+function writeAreas(cwd: string): { writable: string[]; pathDirs: string[]; ancestors: string[] } {
   const project = realish(cwd);
   const writable = [
     project,
@@ -108,12 +103,32 @@ export function sandboxProfile(cwd: string, offline?: Pick<Offline, 'localPorts'
     '/private/var/folders',
     ...CACHE_DIRS.map((d) => realish(join(homedir(), d))),
   ];
-  const q = (p: string) => JSON.stringify(p);
   const pathDirs = protectedPathDirs(writable, project);
-  const denied = [
-    ...pathDirs.map((p) => `(subpath ${q(p)})`),
-    ...writableAncestors(pathDirs, writable).map((p) => `(literal ${q(p)})`),
-  ];
+  return { writable, pathDirs, ancestors: writableAncestors(pathDirs, writable) };
+}
+
+/**
+ * Whether sandboxProfile(cwd) refuses a write to `path` (absolute, as a command printed it): it lies outside every
+ * writable area, or in a protected PATH folder. The denial check in src/tools/sandboxdenial.ts uses it to tell a
+ * sandbox block from an ordinary permission error inside the project.
+ */
+export function sandboxBlocksWrite(cwd: string, path: string): boolean {
+  const { writable, pathDirs, ancestors } = writeAreas(cwd);
+  const p = realish(path);
+  if (pathDirs.some((d) => inside(d, p)) || ancestors.some((a) => a.toLowerCase() === p.toLowerCase())) return true;
+  return !writable.some((area) => inside(area, p));
+}
+
+/**
+ * macOS Seatbelt profile: everything is allowed except file writes outside the project, temp directories and common
+ * package-manager caches, and writes to PATH folders inside those (protectedPathDirs). Network stays on (installs
+ * need it) unless `offline` (offlineRules), which the egress guard asks for once a conversation has read a secret.
+ * Seatbelt applies the last rule that matches, so the PATH denials come after the allow list.
+ */
+export function sandboxProfile(cwd: string, offline?: Pick<Offline, 'localPorts'>): string {
+  const { writable, pathDirs, ancestors } = writeAreas(cwd);
+  const q = (p: string) => JSON.stringify(p);
+  const denied = [...pathDirs.map((p) => `(subpath ${q(p)})`), ...ancestors.map((p) => `(literal ${q(p)})`)];
   const denyPath = denied.length ? `\n(deny file-write*\n  ${denied.join('\n  ')})` : '';
   return `(version 1)
 (allow default)

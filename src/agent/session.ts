@@ -57,7 +57,15 @@ import {
   withSummary,
 } from './compaction';
 import { continuation } from './continuation';
-import { callTaint, EgressGuard, localServicePorts, offlineNote, type TaintContext, UNKNOWN_COMPACTED } from './egress';
+import {
+  callTaint,
+  EgressGuard,
+  egressReason,
+  localServicePorts,
+  offlineNote,
+  type TaintContext,
+  UNKNOWN_COMPACTED,
+} from './egress';
 import type { AgentEvent, ApprovalAnswer, ApprovalRequest } from './events';
 import { editFeedback, runVerify } from './feedback';
 import { RequestRecorder } from './recorder';
@@ -70,6 +78,7 @@ import {
   freezeTools,
   type ReasoningReplay,
 } from './request';
+import { matchesRerunPrefix, RERUN_DECLINED, RERUN_NOTE, rerunPrefix } from './rerun';
 import { runSubagent } from './subagent';
 import { observeThinkToggle, routeThinking, storedToggleUnsafe } from './think';
 import { admitCall, approvedPathFor, CallAnswer, runWithProgress, WRITE_TOOLS } from './toolcall';
@@ -110,6 +119,11 @@ export interface SessionInit {
 interface TurnOptions {
   signal: AbortSignal;
   approve: (r: ApprovalRequest) => Promise<ApprovalAnswer>;
+  /**
+   * A person answers `approve` as the turn runs (the terminal UI). Only then does quail offer to rerun a command the
+   * sandbox blocked; headless runs and the server return the sandbox hint instead (fail closed).
+   */
+  interactive?: boolean;
 }
 
 export class Session {
@@ -129,6 +143,11 @@ export class Session {
   lastPromptTokens = 0;
   /** Tools the user said "always" to this session. */
   allowed = new Set<string>();
+  /**
+   * Command prefixes the user said to run outside the sandbox this session ("don't ask again" on the rerun dialog):
+   * a matching auto-run command runs unsandboxed from the start (see matchesRerunPrefix).
+   */
+  unsandboxed: string[][] = [];
   /** Whether this conversation has read a secret or a file outside the project (shared with its subagents). */
   egress = new EgressGuard();
   /** Web grounding for ask/chat. */
@@ -565,10 +584,11 @@ export class Session {
     signal: AbortSignal,
     progress: (t: string) => void,
     approve: (r: ApprovalRequest) => Promise<ApprovalAnswer>,
+    interactive?: boolean,
   ): Promise<ToolResult> {
     const child = this.makeAgent?.(this, name);
     if (!child) return { output: `Could not start the ${name} agent.`, isError: true };
-    return runSubagent(child, { name, task, parentModel: this.model, signal, progress, approve });
+    return runSubagent(child, { name, task, parentModel: this.model, signal, progress, approve, interactive });
   }
 
   /** A subagent's result as {conclusion, evidence, files}, requested as one more (cached) turn of its conversation. */
@@ -1114,7 +1134,10 @@ export class Session {
       return;
     }
     const taint = this.callEgress(tool, args);
-    const need = this.needsApproval(tool, args, risk, taint);
+    let need = this.needsApproval(tool, args, risk, taint);
+    const outside = risk === 'exec' && this.runsOutsideSandbox(name, args);
+    // An unsandboxed command has the network: after a taint it asks, as any exec call does where nothing cuts it off.
+    if (outside && taint && !need.ask && !need.deny) need = { ask: true, reason: egressReason(taint) };
     if (need.deny) {
       yield refuse(
         `Blocked: ${name} ${label} is not allowed by ${need.deny}. Don't retry it; find another way or ask the user.`,
@@ -1159,16 +1182,23 @@ export class Session {
     const ctx: ToolContext = {
       ...this.ctx(opts.signal, approvedPathFor(name, args, this.cwd, need.ask)),
       // Commands that ran without a human looking at them are sandboxed.
-      sandbox: risk === 'exec' && !need.ask && this.config.sandbox,
+      sandbox: risk === 'exec' && !need.ask && this.config.sandbox && !outside,
       // After a taint, the sandbox also cuts the network off (the call's own read counts: `cat ../x > y`).
       offline: this.offline(taint),
-      spawnAgent: (agent, task, signal, progress) => this.runAgent(agent, task, signal, progress, opts.approve),
+      spawnAgent: (agent, task, signal, progress) =>
+        this.runAgent(agent, task, signal, progress, opts.approve, opts.interactive),
     };
     let result = yield* runWithProgress(
       (progress) => tool.run(args as never, { ...ctx, progress }),
       answer.id,
       opts.signal,
     );
+    let stopAfter = false;
+    if (result.sandboxBlocked && ctx.sandbox && !opts.signal.aborted) {
+      const r = yield* this.offerUnsandboxed(tool, args, risk, result, { ctx, taint, answerId: answer.id, opts });
+      result = r.result;
+      stopAfter = r.stop;
+    }
     this.egress.note(callTaint(name, args, this.taintContext(tool)));
     state.repeats.ran(name, admitted.args, !result.isError && (risk === 'write' || risk === 'exec'));
     // Classified before checks, hooks and the output cap add to the text (the cap can cut run_command's exit line).
@@ -1212,9 +1242,62 @@ export class Session {
     answer.answer(editedNote + result.output);
     yield answer.end(result, Date.now() - started);
     if (name === 'plan' && !result.isError) yield { type: 'plan', steps: this.plan };
-    if (opts.signal.aborted) return 'stop';
+    if (opts.signal.aborted || stopAfter) return 'stop';
     if (result.isError)
       yield* this.strike(state, name === 'run_command' ? 'commands kept failing' : `${name} kept failing`);
+  }
+
+  /** The user said to run commands like this one outside the sandbox this session (see `unsandboxed`). */
+  private runsOutsideSandbox(name: string, args: Record<string, unknown>): boolean {
+    if (name !== 'run_command' || typeof args.command !== 'string' || args.background) return false;
+    const command = args.command;
+    return this.unsandboxed.some((prefix) => matchesRerunPrefix(command, prefix));
+  }
+
+  /**
+   * The sandbox blocked an auto-run command: ask the user (not the model) whether to run it again outside the sandbox,
+   * as Claude Code does. Yes reruns the same call unsandboxed and the model gets only the rerun's result; "don't ask
+   * again" also remembers the command's prefix. No keeps the first result and its hint. The call already passed the
+   * deny rules and the PreToolUse hooks; after a taint this dialog is the network guard's ask too (it names the
+   * reason, and offers no "don't ask again"). Without a person to ask, the hint stands (fail closed).
+   *
+   * A command with side effects was blocked partway: whatever it did before the denied write stays done, and the rerun
+   * starts it from the beginning. That is inherent in rerunning, and the same in Claude Code.
+   */
+  private async *offerUnsandboxed(
+    tool: ToolDef,
+    args: Record<string, unknown>,
+    risk: Risk,
+    first: ToolResult,
+    o: { ctx: ToolContext; taint?: string; answerId: string; opts: TurnOptions },
+  ): AsyncGenerator<AgentEvent, { result: ToolResult; stop: boolean }> {
+    if (!o.opts.interactive) return { result: first, stop: false };
+    const command = String(args.command ?? '');
+    const network = o.taint ? egressReason(o.taint) : undefined;
+    const prefix = network ? undefined : rerunPrefix(command);
+    const answer = await o.opts.approve({
+      tool,
+      label: tool.label?.(args as never) ?? command,
+      args,
+      risk,
+      // A reason makes any approver that can't show this dialog say no.
+      reason: network ?? 'it would run outside the sandbox',
+      sandboxBlocked: { path: first.sandboxBlocked?.path, prefix: prefix?.join(' '), network },
+    });
+    if (answer === 'always' && prefix) this.unsandboxed.push(prefix);
+    if (answer !== 'yes' && answer !== 'always') {
+      const fb = typeof answer === 'object' && 'feedback' in answer ? ` The user said: ${answer.feedback}` : '';
+      const output = `${first.output}${RERUN_DECLINED}${fb}`;
+      const result = { ...first, output, isError: true, summary: 'blocked by the sandbox · declined' };
+      return { result, stop: answer === 'no' };
+    }
+    const again = yield* runWithProgress(
+      (progress) => tool.run(args as never, { ...o.ctx, sandbox: false, offline: undefined, progress }),
+      o.answerId,
+      o.opts.signal,
+    );
+    const summary = `${again.summary ?? 'done'} · outside the sandbox`;
+    return { result: { ...again, output: `${RERUN_NOTE}\n${again.output}`, summary }, stop: false };
   }
 
   /**

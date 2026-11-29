@@ -207,6 +207,7 @@ export function useTurn({
         signal: ac.signal,
         images: opts.images,
         approve: (req) => new Promise((resolve) => setApproval({ req, resolve })),
+        interactive: true,
       })) {
         if (ev.type !== 'request' && ev.type !== 'checkpoint') setReading(0);
         switch (ev.type) {

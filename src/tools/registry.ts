@@ -55,6 +55,11 @@ export interface ToolResult {
   isError?: boolean;
   /** Don't show this result in the transcript. */
   hidden?: boolean;
+  /**
+   * run_command: quail's sandbox blocked a write (and where, when the output said). The session offers to run the
+   * command again outside the sandbox; the model never sees this field, only the hint in `output`.
+   */
+  sandboxBlocked?: { path?: string };
 }
 
 export interface ToolDef<S extends z.ZodObject = z.ZodObject> {

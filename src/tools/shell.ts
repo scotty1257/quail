@@ -6,6 +6,7 @@ import { realRoot, realTarget, within } from '../pathutil';
 import {
   canSandbox,
   type Offline,
+  sandboxBlocksWrite,
   sandboxRootProblem,
   signalGroup,
   spawnReaper,
@@ -14,6 +15,7 @@ import {
   takePendingKills,
 } from '../sandbox';
 import { defineTool, truncate } from './registry';
+import { sandboxDenial, sandboxHint } from './sandboxdenial';
 import {
   RUNS_LATER_NAMES,
   readTaintReason,
@@ -126,6 +128,9 @@ const READ_ONLY = new Map<string, ArgCheck>([
 ]);
 
 const isReadOnly = ([program, ...args]: string[]) => READ_ONLY.get(program)?.(args) ?? false;
+
+/** Whether one command's words only read (`tail -8`, `grep x`): what the session's rerun prefixes let through. */
+export const isReadOnlyCommand = (argv: string[]) => isReadOnly(argv);
 
 /** Patterns that always need a human, even in auto mode. */
 const DANGEROUS: [RegExp, string][] = [
@@ -692,8 +697,8 @@ const foregroundGroups = new Set<number>();
  */
 const COMMAND_ENV = { CI: '1', FORCE_COLOR: '0', NO_COLOR: '1', PAGER: 'cat', GIT_PAGER: 'cat', CDPATH: '' };
 
-const SANDBOX_HINT =
-  '\n[sandbox: auto mode only allows writes inside the project, temp and cache folders. Ask the user to run this, or turn off auto mode.]';
+/** Whether a sandboxed command's output shows quail's sandbox blocked a write (see sandboxDenial). */
+const sandboxBlockIn = (out: string, cwd: string) => sandboxDenial(out, (p) => sandboxBlocksWrite(cwd, p));
 
 // ── background jobs ─────────────────────────────────────────────────────────
 
@@ -836,7 +841,8 @@ export const jobsTool = defineTool({
     j.readTo = j.out.length;
     if (j.exitCode !== undefined) j.reported = true;
     let body = truncate(fresh.trim(), 12000) || '(no new output)';
-    if (j.sandboxed && /Operation not permitted|Read-only file system/.test(fresh)) body += SANDBOX_HINT;
+    const blocked = j.sandboxed ? sandboxBlockIn(fresh, j.cwd) : undefined;
+    if (blocked) body += sandboxHint(blocked);
     if (j.offline && j.exitCode !== undefined && j.exitCode !== 0) body += j.offline;
     return {
       output: `${body}\n[${jobLine(j)}]`,
@@ -929,15 +935,18 @@ export const runCommandTool = defineTool({
         const stopped = run.stoppedFor ? stopLabel[run.stoppedFor] : '';
         // No truncation here: the session caps every tool result and keeps the full output in a scratch file.
         let body = out.trim() || '(no output)';
-        if (sandboxed && code !== 0 && /Operation not permitted|Read-only file system/.test(out)) body += SANDBOX_HINT;
+        // Checked whatever the exit code: a pipe (`npm i -g x 2>&1 | tail`) hides a blocked command's failure.
+        const blocked = sandboxed ? sandboxBlockIn(out, ctx.cwd) : undefined;
+        if (blocked) body += sandboxHint(blocked);
         if (sandboxed && code !== 0 && ctx.offline) body += ctx.offline.note;
         const status = stopped ? `[${stopped}]` : `[exit ${code}]`;
         const lines = out.trim() ? out.trim().split('\n').length : 0;
         resolve({
           output: `${body}\n${status}`,
-          isError: !!stopped || code !== 0,
+          isError: !!stopped || code !== 0 || !!blocked,
           summary: `${stopped || `exit ${code}`} · ${lines} lines${sandboxed ? ' · sandboxed' : ''}`,
           display: out.trim() ? out.trim().split('\n').slice(-8).join('\n') : undefined,
+          sandboxBlocked: blocked,
         });
       });
     });
