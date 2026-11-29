@@ -53,6 +53,7 @@ import {
   renderPinned,
 } from './compaction';
 import type { AgentEvent, ApprovalAnswer, ApprovalRequest } from './events';
+import { classifyCall, type FinishedCall, type ToolOutcome } from './failures';
 import { RepeatedCalls } from './repeats';
 import { type AgentReport, parseReport, REPORT_SCHEMA, renderReport } from './report';
 import {
@@ -164,6 +165,8 @@ export class Session {
   turn: Record<string, unknown> = {};
   /** Cache reuse, prefill and decode totals for this session (/perf, status line). */
   perf = new SessionPerf();
+  /** How the last step's tool calls ended, for the next request's telemetry record. */
+  private stepTools: ToolOutcome[] = [];
   /** User turns run in this session. */
   turns = 0;
   /** What the next request is for (see StepType). */
@@ -548,6 +551,7 @@ export class Session {
       recoveredCalls: stats.recoveredCalls,
       ...(prefixBreak !== undefined ? { prefixBreak } : {}),
       ...(fullReprocess ? { fullReprocess } : {}),
+      ...(this.stepTools.length ? { tools: this.stepTools.splice(0) } : {}),
     });
     this.perf.add(r);
     record(r);
@@ -1178,6 +1182,7 @@ export class Session {
           // The result answers the call as the model made it (call_tool stays call_tool in history).
           const pushResult = (content: string) =>
             this.messages.push({ role: 'tool', content: normalizeText(content), tool_name: call.function.name });
+          const outcome = (c: Omit<FinishedCall, 'tool'>) => this.stepTools.push(classifyCall({ tool: name, ...c }));
 
           if (!tool) {
             pushResult(
@@ -1191,6 +1196,7 @@ export class Session {
               ms: 0,
               result: { output: 'unknown tool', isError: true, summary: 'unknown tool' },
             };
+            outcome({ ok: false, refused: 'unknown_tool' });
             yield* strike('called a tool that does not exist');
             continue;
           }
@@ -1205,6 +1211,7 @@ export class Session {
               ms: 0,
               result: { output: parsed.error, isError: true, summary: 'bad arguments' },
             };
+            outcome({ ok: false, refused: 'invalid_args' });
             yield* strike('sent invalid tool arguments');
             continue;
           }
@@ -1221,6 +1228,7 @@ export class Session {
               ms: 0,
               result: { output: 'not available to this agent', isError: true, summary: 'not available here' },
             };
+            outcome({ ok: false, refused: 'unknown_tool' });
             stepFailed = true;
             continue;
           }
@@ -1230,12 +1238,14 @@ export class Session {
               'You already made this exact call several times. Use the earlier results, try something different, or answer the user.',
             );
             yield { type: 'notice', text: `Stopped a repeated ${name} call` };
+            outcome({ ok: false, refused: 'repeated' });
             yield* strike('kept repeating the same call');
             continue;
           }
 
           const refuse = (output: string, summary: string) => {
             stepFailed = true;
+            outcome({ ok: false, refused: 'denied' });
             pushResult(output);
             return { type: 'tool_end' as const, id, name, label, ms: 0, result: { output, isError: true, summary } };
           };
@@ -1245,6 +1255,7 @@ export class Session {
               const out = 'The plan is already approved — go ahead and do the work.';
               pushResult(out);
               yield { type: 'tool_end', id, name, label, ms: 0, result: { output: out, hidden: true } };
+              outcome({ ok: true });
               continue;
             }
             const plan = String(args.plan ?? '');
@@ -1270,6 +1281,7 @@ export class Session {
               ms: 0,
               result: { output: out, summary: 'approved', display: plan },
             };
+            outcome({ ok: true });
             continue;
           }
 
@@ -1333,6 +1345,7 @@ export class Session {
                 ms: 0,
                 result: { output: 'declined', isError: true, summary: 'declined' },
               };
+              outcome({ ok: false, refused: 'denied' });
               if (answer === 'no') return; // hand control back to the user
               continue;
             }
@@ -1385,6 +1398,8 @@ export class Session {
             result = { output: `Error: ${msg}`, isError: true, summary: msg.slice(0, 80) };
           } else result = typeof done.r === 'string' ? { output: done.r } : done.r!;
           repeats.ran(name, parsed.args, !result.isError && (risk === 'write' || risk === 'exec'));
+          // Classified before checks, hooks and the output cap add to the text (the cap can cut run_command's exit line).
+          outcome({ ok: !result.isError, output: result.output, summary: result.summary });
 
           if (WRITE_TOOLS.has(name) && !result.isError) {
             this.turn.edited = true;

@@ -77,6 +77,36 @@ describe('telemetry', () => {
     expect(records[1].stepType).toBe('tool_error');
   });
 
+  it('says on the next record which tools the step ran and why each one failed', async () => {
+    const s = await session();
+    writeFileSync(join(s.cwd, 'a.txt'), 'hello');
+    fake.script = [
+      {
+        tool_calls: [
+          { function: { name: 'edit_file', arguments: { path: 'a.txt', old_string: 'goodbye', new_string: 'hi' } } },
+          { function: { name: 'read_file', arguments: { path: 'a.txt' } } },
+        ],
+      },
+      call('call_tool', { name: 'no_such_tool', arguments: {} }),
+      { content: 'done' },
+    ];
+    await go(s, 'edit a.txt');
+    expect(records[0].tools).toBeUndefined();
+    expect(records[1].tools).toEqual([
+      { tool: 'edit_file', ok: false, kind: 'no_match' },
+      { tool: 'read_file', ok: true },
+    ]);
+    expect(records[2].tools).toEqual([{ tool: 'no_such_tool', ok: false, kind: 'unknown_tool' }]);
+    expect(readTelemetry({ session: s.id })[1].tools).toEqual(records[1].tools);
+  });
+
+  it('records a call the user declined as denied', async () => {
+    const s = await session();
+    fake.script = [call('write_file', { path: 'b.txt', content: 'x' }), { content: 'ok' }];
+    await drain(s.run('write b', { signal: new AbortController().signal, approve: async () => ({ feedback: 'no' }) }));
+    expect(records[1].tools).toEqual([{ tool: 'write_file', ok: false, kind: 'denied' }]);
+  });
+
   it('pinpoints a prefix break when history changes under the cache', async () => {
     const s = await session();
     fake.script = [{ content: 'one' }, { content: 'two' }];
@@ -228,6 +258,62 @@ describe('statsByModel', () => {
     expect(statsReport([m, n], 7)).toMatch(
       /^m · ollama · 2 requests in 1 session\n {2}cache {3}48% of prompt tokens \(after tool calls 91%\)/,
     );
+  });
+});
+
+describe('tool failures in quail stats', () => {
+  const rec = (model: string, tools?: TelemetryRecord['tools']) =>
+    ({ model, backend: 'ollama', session: 's', stepType: 'tool', ...(tools ? { tools } : {}) }) as TelemetryRecord;
+
+  it('counts calls, failures and kinds per tool, most failures first', async () => {
+    const { toolFailureStats } = await import('../src/perf');
+    const stats = toolFailureStats([
+      rec('m', [
+        { tool: 'edit_file', ok: false, kind: 'no_match' },
+        { tool: 'read_file', ok: true },
+      ]),
+      rec('m'),
+      rec('m', [
+        { tool: 'edit_file', ok: false, kind: 'no_match' },
+        { tool: 'edit_file', ok: false, kind: 'not_found' },
+        { tool: 'edit_file', ok: true },
+        { tool: 'run_command', ok: false, kind: 'command_failed' },
+        { tool: 'read_file', ok: true },
+        { tool: 'read_file', ok: true },
+      ]),
+    ]);
+    expect(stats).toEqual([
+      {
+        tool: 'edit_file',
+        calls: 4,
+        failed: 3,
+        kinds: [
+          ['no_match', 2],
+          ['not_found', 1],
+        ],
+      },
+      { tool: 'run_command', calls: 1, failed: 1, kinds: [['command_failed', 1]] },
+      { tool: 'read_file', calls: 3, failed: 0, kinds: [] },
+    ]);
+    expect(toolFailureStats([rec('m')])).toBeUndefined();
+  });
+
+  it('shows a tool failures section per model, and says when there is no tool data yet', async () => {
+    const { statsByModel, statsReport } = await import('../src/perf');
+    const base = { promptTokens: 0, cachedTokens: 0, decodeMs: 0, decodeTokens: 0, parseFailures: 0 };
+    const rs = [
+      ...Array.from({ length: 5 }, (_, i) => ({
+        ...rec('m', [{ tool: 'edit_file', ok: i > 0, ...(i ? {} : { kind: 'no_match' as const }) }]),
+        ...base,
+      })),
+      { ...rec('m', [{ tool: 'read_file', ok: true }]), ...base },
+      { ...rec('old'), ...base },
+    ] as TelemetryRecord[];
+    const text = statsReport(statsByModel(rs), 7);
+    expect(text).toContain(
+      '  Tool failures\n    edit_file  5 calls · 1 failed (20%) · no_match 1\n    read_file  1 call · none failed',
+    );
+    expect(text).toMatch(/^old [\s\S]*Tool failure details start with this version\.$/m);
   });
 });
 

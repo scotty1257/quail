@@ -1,4 +1,5 @@
 import { renderPinned } from './agent/compaction';
+import type { FailureKind } from './agent/failures';
 import type { Session } from './agent/session';
 import { isHarnessMessage } from './attachments';
 import { calibration } from './llm/calibration';
@@ -69,6 +70,60 @@ export interface ModelStats {
   /** Tool calls that failed to parse, per reply with tool calls (approximately: per request). */
   parseFailureRate: number;
   recoveredCalls: number;
+  /** Calls and failures per tool; undefined when none of the model's records carry tool data (older versions). */
+  tools?: ToolFailureStats[];
+}
+
+/** How often one tool failed, and why (quail stats). */
+export interface ToolFailureStats {
+  tool: string;
+  calls: number;
+  failed: number;
+  /** Failure kinds, most common first. */
+  kinds: [FailureKind, number][];
+}
+
+/**
+ * Calls, failures and failure kinds per tool, most failures first. Undefined when no record has tool data: records
+ * from before quail recorded it say nothing about tools, which is not the same as no failures.
+ */
+export function toolFailureStats(records: TelemetryRecord[]): ToolFailureStats[] | undefined {
+  const byTool = new Map<string, { calls: number; failed: number; kinds: Map<FailureKind, number> }>();
+  let seen = false;
+  for (const r of records) {
+    if (!r.tools) continue;
+    seen = true;
+    for (const t of r.tools) {
+      const s = byTool.get(t.tool) ?? { calls: 0, failed: 0, kinds: new Map() };
+      byTool.set(t.tool, s);
+      s.calls++;
+      if (t.ok) continue;
+      s.failed++;
+      const kind = t.kind ?? 'other';
+      s.kinds.set(kind, (s.kinds.get(kind) ?? 0) + 1);
+    }
+  }
+  if (!seen) return undefined;
+  return [...byTool.entries()]
+    .map(([tool, s]) => ({ tool, calls: s.calls, failed: s.failed, kinds: [...s.kinds].sort((a, b) => b[1] - a[1]) }))
+    .sort((a, b) => b.failed - a.failed || b.calls - a.calls || a.tool.localeCompare(b.tool));
+}
+
+/** The "Tool failures" lines of one model's block: `edit_file  120 calls · 22 failed (18%) · no_match 15, …`. */
+function toolFailureLines(tools: ToolFailureStats[] | undefined): string[] {
+  if (!tools) return ['  Tool failure details start with this version.'];
+  if (!tools.length) return [];
+  const width = Math.max(...tools.map((t) => t.tool.length));
+  const digits = Math.max(...tools.map((t) => String(t.calls).length));
+  return [
+    '  Tool failures',
+    ...tools.map((t) => {
+      const failed = t.failed
+        ? `${t.failed} failed (${pct(t.failed / t.calls)}) · ${t.kinds.map(([k, n]) => `${k} ${n}`).join(', ')}`
+        : 'none failed';
+      return `    ${t.tool.padEnd(width)}  ${String(t.calls).padStart(digits)} ${t.calls === 1 ? 'call' : 'calls'} · ${failed}`;
+    }),
+  ];
 }
 
 /** Aggregate telemetry by model (quail stats). */
@@ -102,6 +157,7 @@ export function statsByModel(records: TelemetryRecord[]): ModelStats[] {
         watchdogTrips: rs.filter((r) => r.watchdog).length,
         parseFailureRate: rs.length ? sum((r) => r.parseFailures) / rs.length : 0,
         recoveredCalls: sum((r) => r.recoveredCalls),
+        tools: toolFailureStats(rs),
       };
     })
     .sort((a, b) => b.requests - a.requests);
@@ -127,6 +183,7 @@ export function statsReport(
         `  ${color.dim('cache ')}  ${color.reuse(s.reuse)(`${pct(s.reuse)} of prompt tokens`)} ${color.dim(`(after tool calls ${pct(s.toolReuse)})`)}`,
         `  ${color.dim('time  ')}  prefill ${secs(s.prefillMs)} of ${secs(s.wallMs)} model time · decode ${s.decodeTps.toFixed(0)} tok/s, ${pct(s.reasoningShare)} reasoning`,
         `  ${color.dim('health')}  ${plural(s.reloads, 'reload')} · ${plural(s.prefixBreaks, 'prefix break')} · ${plural(s.fullReprocesses, 'full re-read')} · ${plural(s.watchdogTrips, 'watchdog trip')} · ${(s.parseFailureRate * 100).toFixed(1)}% tool-call parse failures${s.recoveredCalls ? `, ${s.recoveredCalls} recovered from text` : ''}`,
+        ...toolFailureLines(s.tools).map((l, i) => (i === 0 ? color.dim(l) : l)),
       ].join('\n'),
     )
     .join('\n\n');

@@ -1,5 +1,6 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import type { ToolOutcome } from './agent/failures';
 import type { RequestMetrics, Think } from './llm/backend';
 import { dataDir } from './paths';
 import { appendPrivateFile } from './privatefs';
@@ -75,6 +76,11 @@ export interface TelemetryRecord {
    * without a checkpoint near the divergence. The cache-side twin of llama-server's "forcing full prompt re-processing".
    */
   fullReprocess?: boolean;
+  /**
+   * The tool calls whose results this request carries, and why each failed one failed. Set on the first request after
+   * a step that ran tools; records written before quail recorded it have none.
+   */
+  tools?: ToolOutcome[];
 }
 
 export function telemetryDir(): string {
