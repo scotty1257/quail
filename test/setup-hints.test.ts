@@ -1,0 +1,60 @@
+import { describe, expect, it } from 'vitest';
+import { DEFAULTS } from '../src/config';
+import type { ToolResult } from '../src/tools/registry';
+import { setupHints } from '../src/tools/setuphints';
+import { runCommandTool } from '../src/tools/shell';
+import { realTempDir } from './helpers';
+
+describe('run_command', () => {
+  it('appends the hint to the output, whatever the exit code', async () => {
+    const ctx = { cwd: realTempDir('hints'), config: structuredClone(DEFAULTS), signal: new AbortController().signal };
+    const line = 'npm error npx canceled due to missing packages and no YES option: ["cowsay@1.6.0"]';
+    const r = (await runCommandTool.run({ command: `echo '${line}'` }, ctx)) as ToolResult;
+    expect(r.output).toContain('[hint: Use `npx --yes cowsay` or add it as a dev dependency.]\n[exit 0]');
+  });
+});
+
+/** The setup hints run_command appends, each checked against the real output it is written for. */
+describe('setupHints', () => {
+  const hints = (out: string) => setupHints(out, { brew: true });
+
+  it('explains npm 11 install scripts not covered by allowScripts (real npm 11.20 output)', () => {
+    const out = [
+      'added 1 package, and audited 3 packages in 85ms',
+      'npm warn install-scripts 2 packages have install scripts not yet covered by allowScripts:',
+      'npm warn install-scripts   better-sqlite3@12.4.1 (install: prebuild-install || node-gyp rebuild --release)',
+      'npm warn install-scripts   @scope/native@1.0.0 (install: node-gyp rebuild)',
+      'npm warn install-scripts',
+      'npm warn install-scripts Run `npm install-scripts ls` to review, or `npm install-scripts approve <pkg>` to allow.',
+    ].join('\n');
+    expect(hints(out)).toEqual([
+      "\n[hint: Run `npm install-scripts approve better-sqlite3 @scope/native` from the project root, then `npm rebuild better-sqlite3 @scope/native`. Don't install node-gyp; npm includes it.]",
+    ]);
+  });
+
+  it('explains npx refusing to install a package (real npm 11 output)', () => {
+    const out = 'npm error npx canceled due to missing packages and no YES option: ["node-gyp@13.1.0"]';
+    expect(hints(out)).toEqual(['\n[hint: Use `npx --yes node-gyp` or add it as a dev dependency.]']);
+  });
+
+  it("suggests a virtualenv for pip's externally-managed-environment (real Homebrew Python output)", () => {
+    const out = 'error: externally-managed-environment\n\n× This environment is externally managed';
+    expect(hints(out)[0]).toContain('python3 -m venv .venv && .venv/bin/pip install <package>');
+  });
+
+  it.each([
+    ['zsh:1: command not found: jq', 'brew install jq'],
+    ['bash: rg: command not found', 'brew install ripgrep'],
+    ['sh: sqlite3: command not found', 'brew install sqlite'],
+    ['zsh:1: command not found: pkg-config', 'brew install pkgconf'],
+    ['zsh:1: command not found: cargo', 'brew install rustup'],
+  ])('names the Homebrew formula for %s', (out, install) => {
+    expect(hints(out)).toEqual([expect.stringContaining(install)]);
+  });
+
+  it('stays quiet for unknown tools, other platforms and ordinary output', () => {
+    expect(hints('zsh:1: command not found: frobnicate')).toEqual([]);
+    expect(setupHints('bash: jq: command not found', { brew: false })).toEqual([]);
+    expect(hints('added 3 packages in 2s')).toEqual([]);
+  });
+});

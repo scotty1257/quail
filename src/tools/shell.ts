@@ -26,6 +26,7 @@ import {
   secretTextReason,
   sensitiveTextReason,
 } from './sensitive';
+import { setupHints } from './setuphints';
 import { type Command, parseShellLine, type Redirect, type ShellLine } from './shellwords';
 
 // ── read-only commands ──────────────────────────────────────────────────────
@@ -700,6 +701,9 @@ const COMMAND_ENV = { CI: '1', FORCE_COLOR: '0', NO_COLOR: '1', PAGER: 'cat', GI
 /** Whether a sandboxed command's output shows quail's sandbox blocked a write (see sandboxDenial). */
 const sandboxBlockIn = (out: string, cwd: string) => sandboxDenial(out, (p) => sandboxBlocksWrite(cwd, p));
 
+/** The setup hints for a command's output (see setupHints); Homebrew lines only on macOS. */
+const hintsFor = (out: string) => setupHints(out, { brew: process.platform === 'darwin' }).join('');
+
 // ── background jobs ─────────────────────────────────────────────────────────
 
 export interface Job {
@@ -843,6 +847,7 @@ export const jobsTool = defineTool({
     let body = truncate(fresh.trim(), 12000) || '(no new output)';
     const blocked = j.sandboxed ? sandboxBlockIn(fresh, j.cwd) : undefined;
     if (blocked) body += sandboxHint(blocked);
+    body += hintsFor(fresh);
     if (j.offline && j.exitCode !== undefined && j.exitCode !== 0) body += j.offline;
     return {
       output: `${body}\n[${jobLine(j)}]`,
@@ -938,6 +943,7 @@ export const runCommandTool = defineTool({
         // Checked whatever the exit code: a pipe (`npm i -g x 2>&1 | tail`) hides a blocked command's failure.
         const blocked = sandboxed ? sandboxBlockIn(out, ctx.cwd) : undefined;
         if (blocked) body += sandboxHint(blocked);
+        body += hintsFor(out);
         if (sandboxed && code !== 0 && ctx.offline) body += ctx.offline.note;
         const status = stopped ? `[${stopped}]` : `[exit ${code}]`;
         const lines = out.trim() ? out.trim().split('\n').length : 0;

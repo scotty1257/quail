@@ -1,0 +1,75 @@
+/**
+ * One-line instructions appended to run_command output for setup blockers a small model misreads. Each comes from a
+ * real session or a real tool's output: ornith-1.5:9b read npm 11's allowScripts warning, ran the approve command
+ * inside node_modules/<pkg>, then tried to install node-gyp globally, which `npm rebuild` never needs (npm bundles
+ * it). The table stays short and conservative: a hint that fires on the wrong output costs more than no hint.
+ */
+
+/** Package names from npm's `npm warn install-scripts   name@1.2.3 (install: …)` lines. */
+function unapprovedScripts(output: string): string[] {
+  if (!/install scripts not yet covered by allowScripts/.test(output)) return [];
+  const names = [...output.matchAll(/install-scripts\s+((?:@[\w.-]+\/)?[\w.-]+)@\S+\s+\(/g)].map((m) => m[1]);
+  return [...new Set(names)];
+}
+
+/** The package names in npx's `canceled due to missing packages and no YES option: ["pkg@1.0.0"]`. */
+function npxMissing(output: string): string[] {
+  const list = output.match(/canceled due to missing packages and no YES option:\s*\[([^\]]*)\]/)?.[1];
+  if (!list) return [];
+  return [...list.matchAll(/"((?:@[\w.-]+\/)?[\w.-]+)(?:@[^"]*)?"/g)].map((m) => m[1]);
+}
+
+/** Homebrew formulas for common tools whose names differ from the command, or are worth naming. */
+const BREW_FORMULAS: Record<string, string> = {
+  node: 'node',
+  npm: 'node',
+  npx: 'node',
+  python3: 'python',
+  pip3: 'python',
+  rg: 'ripgrep',
+  jq: 'jq',
+  sqlite3: 'sqlite',
+  cmake: 'cmake',
+  'pkg-config': 'pkgconf',
+  go: 'go',
+};
+
+/** The program a shell said it couldn't find (`zsh:1: command not found: jq`, `bash: jq: command not found`). */
+function missingCommand(output: string): string | undefined {
+  return (
+    output.match(/command not found: ([\w.+-]+)/)?.[1] ?? output.match(/(?:^|\s)([\w.+-]+): command not found/m)?.[1]
+  );
+}
+
+/** The install line for a missing tool, or undefined when it isn't one quail knows. */
+function installHint(program: string): string | undefined {
+  if (program === 'rustc' || program === 'cargo')
+    return 'Install Rust with `brew install rustup` and then `rustup-init -y` (ask the user first).';
+  const formula = BREW_FORMULAS[program];
+  return formula ? `Install it with \`brew install ${formula}\` (ask the user first).` : undefined;
+}
+
+/**
+ * The hints for one command's output, each a `[hint: …]` line, in the order of the table. `brew` says whether
+ * Homebrew install lines apply (macOS).
+ */
+export function setupHints(output: string, o: { brew: boolean }): string[] {
+  const hints: string[] = [];
+  const scripts = unapprovedScripts(output);
+  if (scripts.length) {
+    const pkgs = scripts.join(' ');
+    hints.push(
+      `Run \`npm install-scripts approve ${pkgs}\` from the project root, then \`npm rebuild ${pkgs}\`. Don't install node-gyp; npm includes it.`,
+    );
+  }
+  const npx = npxMissing(output);
+  if (npx.length) hints.push(`Use \`npx --yes ${npx[0]}\` or add it as a dev dependency.`);
+  if (/externally-managed-environment/.test(output))
+    hints.push(
+      'Create a virtualenv in the project: `python3 -m venv .venv && .venv/bin/pip install <package>`, then use .venv/bin/python.',
+    );
+  const missing = o.brew ? missingCommand(output) : undefined;
+  const install = missing && installHint(missing);
+  if (install) hints.push(install);
+  return hints.map((h) => `\n[hint: ${h}]`);
+}
