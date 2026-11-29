@@ -49,6 +49,7 @@ import {
 } from '../tools/registry';
 import { runCommandTool, takeJobNotices } from '../tools/shell';
 import { type Approval, approvalFor } from './approval';
+import { AutoCheckGate } from './autocheck';
 import {
   type CompactOutcome,
   compactionNeed,
@@ -150,8 +151,8 @@ export class Session {
   nextStep: StepType = 'user';
   private lastReminder = '';
   private lastReminderAt = 0;
-  /** Auto-detected check commands the user allowed (true) or declined (false) this session. */
-  private autoCheckOk = new Map<string, boolean>();
+  /** Detected build commands (checks.auto) the user allowed or declined this session. */
+  private autoChecks = new AutoCheckGate();
   /** Telemetry per request; it reads the session's current model, turn and step for each record. */
   private recorder = new RequestRecorder(() => ({
     id: this.id,
@@ -906,7 +907,15 @@ export class Session {
     if (!verify && this.mode === 'code' && this.turn.edited && !this.ephemeral) {
       verify = autoVerify(this.cwd, this.settings.checks.auto ?? 'build');
       detected = !!verify;
-      if (detected && !(await this.allowAutoCheck(verify, opts.approve))) verify = '';
+      const allowed =
+        detected &&
+        (await this.autoChecks.allow(verify, {
+          cwd: this.cwd,
+          approval: (args) => this.needsApproval(runCommandTool, args, 'exec'),
+          approve: opts.approve,
+          allowForProject: (rule) => this.allowForProject(rule),
+        }));
+      if (detected && !allowed) verify = '';
     }
     if (!verify || !this.turn.edited || state.verifyRounds >= this.settings.checks.maxRounds) return 'passed';
     this.turn.edited = false;
@@ -918,7 +927,7 @@ export class Session {
       this.cwd,
       opts.signal,
       300,
-      detected ? this.config.sandbox && !this.autoCheckAsked.has(verify) : this.sandboxesProjectCommands(),
+      detected ? this.autoChecks.sandboxed(verify, this.config.sandbox) : this.sandboxesProjectCommands(),
     );
     if (r.notice) yield { type: 'notice', text: r.notice };
     const lines = r.output ? r.output.split('\n').length : 0;
@@ -1141,10 +1150,7 @@ export class Session {
     const rule = need.reason ? undefined : suggestRule(tool.name, args, this.cwd);
     const answer = await opts.approve({ tool, label, args, risk, preview, reason: need.reason, rule });
     if (answer === 'always') this.allowed.add(tool.name);
-    if (answer === 'project' && rule) {
-      saveRule(this.settings.key, rule);
-      this.settings.rules.allow.push(rule);
-    }
+    if (answer === 'project' && rule) this.allowForProject(rule);
     if (typeof answer === 'object' && 'edit' in answer) {
       // The user changed the call before approving it: run theirs.
       const edited = parseArgs(tool, { ...args, ...answer.edit });
@@ -1217,43 +1223,10 @@ export class Session {
     return this.auto && this.config.sandbox && canSandbox;
   }
 
-  private autoCheckAsked = new Set<string>();
-
-  /** Detected build/test commands run project code, so they go through the same approval as run_command. */
-  private async allowAutoCheck(
-    command: string,
-    approve: (r: ApprovalRequest) => Promise<ApprovalAnswer>,
-  ): Promise<boolean> {
-    const known = this.autoCheckOk.get(command);
-    if (known !== undefined) return known;
-    const args = { command };
-    const need = this.needsApproval(runCommandTool, args, 'exec');
-    if (need.deny) {
-      this.autoCheckOk.set(command, false);
-      return false;
-    }
-    if (!need.ask) {
-      this.autoCheckOk.set(command, true);
-      return true;
-    }
-    const rule = suggestRule('run_command', args, this.cwd);
-    const answer = await approve({
-      tool: runCommandTool,
-      label: command,
-      args,
-      risk: 'exec',
-      reason:
-        'quail found this project\'s build command and wants to run it after edits, so compiler errors go straight back to the model (set checks.auto = "off" to stop)',
-      rule,
-    });
-    const ok = answer === 'yes' || answer === 'always' || answer === 'project';
-    if (answer === 'project' && rule) {
-      saveRule(this.settings.key, rule);
-      this.settings.rules.allow.push(rule);
-    }
-    if (ok) this.autoCheckAsked.add(command);
-    this.autoCheckOk.set(command, ok);
-    return ok;
+  /** Save an "always allow" rule for this project, and apply it to this session right away. */
+  private allowForProject(rule: string) {
+    saveRule(this.settings.key, rule);
+    this.settings.rules.allow.push(rule);
   }
 
   private repairDanglingCalls() {
