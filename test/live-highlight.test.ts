@@ -52,7 +52,9 @@ const prefixes = (text: string, chunk: number) => {
   return out;
 };
 
-describe('LiveHighlight', () => {
+// The first two tests are CPU-bound (about 2 s and 1 s alone) and run past the default 5 s when the full suite loads
+// every core, so they get a bound that only a real slowdown, such as the quadratic case, would reach.
+describe('LiveHighlight', { timeout: 30_000 }, () => {
   it('renders every step of a streaming code block exactly as highlighting the whole block does', () => {
     for (const [lang, lines] of Object.entries(samples)) {
       const text = ['Here it is:', '', `\`\`\`${lang}`, ...lines, '```', '', 'Done.'].join('\n');
