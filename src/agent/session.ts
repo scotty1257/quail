@@ -15,9 +15,9 @@ import {
   requestCtx,
   routeModel,
 } from '../config';
-import { BackendError } from '../llm/backend';
+import { BackendError, type Think } from '../llm/backend';
 import { calibration } from '../llm/calibration';
-import { chatStream, listModels, makeRoomFor } from '../llm/client';
+import { chatStream, listModels, makeRoomFor, type Stats } from '../llm/client';
 import { remoteModel } from '../llm/providers';
 import { canSandbox } from '../sandbox';
 import {
@@ -70,11 +70,19 @@ import type { AgentEvent, ApprovalAnswer, ApprovalRequest } from './events';
 import { apiHints, editFeedback } from './feedback';
 import { RequestRecorder } from './recorder';
 import { type AgentReport, parseReport, REPORT_SCHEMA, renderReport } from './report';
-import { buildRequest, canonicalMessage, type FrozenPrefix, freezeTools, normalizeText } from './request';
+import {
+  type BuiltRequest,
+  buildRequest,
+  canonicalMessage,
+  type FrozenPrefix,
+  freezeTools,
+  normalizeText,
+  type ReasoningReplay,
+} from './request';
 import { observeThinkToggle, routeThinking, storedToggleUnsafe } from './think';
 import { admitCall, approvedPathFor, CallAnswer, runWithProgress, WRITE_TOOLS } from './toolcall';
 import { TurnState } from './turnstate';
-import { Watchdog } from './watchdog';
+import { type Trip, Watchdog } from './watchdog';
 
 export { type Approval, approvalFor } from './approval';
 
@@ -618,9 +626,6 @@ export class Session {
     // code mode's beforeTurn waits for.
     const state = new TurnState(startModel, this.callable());
 
-    let serverLost: Error | undefined;
-    let cutOff = false;
-
     try {
       for (let step = 0; step < this.config.maxSteps; step++) {
         const compaction = this.shouldCompact();
@@ -632,187 +637,12 @@ export class Session {
           yield { type: 'notice', text: 'Context nearly full — dropped older tool output' };
         this.sinceCompaction++;
 
-        let assistant: Message | undefined;
         state.partial = '';
-        // Reminders are written into the history (once, when they change) rather than patched onto a copy of the
-        // last message: every earlier byte of the request then stays identical turn to turn, so llama.cpp / vLLM /
-        // Ollama can reuse their cached prefix instead of re-reading the whole conversation.
-        const note = this.reminder();
-        // An unchanged reminder is repeated only once it has drifted well back in the context.
-        if (
-          note &&
-          (note !== this.lastReminder || this.messages.length - this.lastReminderAt > 6) &&
-          this.messages.length
-        ) {
-          const last = this.messages[this.messages.length - 1];
-          this.messages[this.messages.length - 1] = { ...last, content: `${last.content}\n\n${note}` };
-          this.lastReminderAt = this.messages.length;
-        }
-        this.lastReminder = note;
-        const reasoning = reasoningReplay(this.config, this.model);
-        const req = buildRequest({ prefix: this.frozenPrefix, history: this.messages, reasoning });
-        const stepThink = state.noThinkOnce
-          ? false
-          : routeThinking({
-              enabled: this.think,
-              step: this.nextStep,
-              policy: this.config.thinking?.policy ?? 'router',
-              toggleUnsafe: this.toggleUnsafe.has(this.model) || storedToggleUnsafe(this.model),
-            });
-        state.noThinkOnce = false;
-        yield this.requestEvent(req);
-        // Watchdog: a stall limit, a decode cap and a loop detector. A runaway request is cancelled and retried once
-        // without thinking — on Ollama this is the only hard limit on reasoning.
-        const limits = this.watchdogLimits;
-        const watch = new Watchdog(limits.requestSec, opts.signal);
-        const started = Date.now();
-        try {
-          for await (const ev of chatStream(this.config.host, {
-            model: this.model,
-            messages: req.messages,
-            tools: req.tools,
-            think: stepThink,
-            numCtx: requestCtx(this.config, this.model),
-            keepAlive: keepAlive(this.config, this.model),
-            temperature: this.config.temperature[this.mode],
-            maxTokens: limits.maxTokens > 0 ? limits.maxTokens : undefined,
-            replayThinking: reasoning === 'preserve',
-            extraToolNames: this.surface?.extras.map((t) => t.name),
-            signal: watch.signal,
-          })) {
-            if (ev.type === 'done') {
-              const m = ev.message;
-              // Out of tokens while still thinking: nothing usable came back.
-              if (ev.stats.metrics.doneReason === 'length' && !m.tool_calls?.length && !m.content.trim()) {
-                watch.tripped = 'decode_cap';
-                this.recorder.record(
-                  req.messages,
-                  req.tools ?? [],
-                  ev.stats,
-                  m,
-                  state.byName,
-                  step,
-                  stepThink,
-                  watch.tripped,
-                );
-                break;
-              }
-              assistant = m;
-              // Only the model's own answered step takes the outcomes; a cut-off request leaves them for its retry.
-              const extended = this.recorder.record(
-                req.messages,
-                req.tools ?? [],
-                ev.stats,
-                m,
-                state.byName,
-                step,
-                stepThink,
-                undefined,
-                state.outcomes.splice(0),
-              );
-              // Some templates render the conversation differently per think flag, so switching it per step re-reads
-              // everything. Only a request that extended the previous one on the same model, whose cache the server
-              // would otherwise have reused, can show that.
-              const notice =
-                extended &&
-                state.lastThink !== undefined &&
-                stepThink !== state.lastThink &&
-                !ev.stats.metrics.reloaded &&
-                observeThinkToggle(this.model, {
-                  evaluated: ev.stats.metrics.evaluatedTokens,
-                  promptTokens: ev.stats.metrics.promptTokens,
-                  prevPromptTokens: extended.promptTokens,
-                });
-              if (notice) {
-                this.toggleUnsafe.add(this.model);
-                yield { type: 'notice', text: notice };
-              }
-              state.lastThink = stepThink;
-              // evalTokens includes thinking; it stays in the context only when reasoning is replayed.
-              const { thinking } = m;
-              const thinkTokens =
-                thinking && reasoning === 'drop'
-                  ? ev.stats.metrics.reasoningTokens || Math.round(thinking.length / 4)
-                  : 0;
-              this.lastPromptTokens = ev.stats.promptTokens + Math.max(0, ev.stats.evalTokens - thinkTokens);
-              // Stored byte-exact, reasoning included; buildRequest decides what is sent back.
-              this.messages.push(canonicalMessage(m, 'preserve'));
-              yield { type: 'assistant', message: m, stats: ev.stats };
-            } else if (ev.type === 'progress') watch.progress('');
-            else {
-              if (ev.type === 'text') state.partial += ev.text;
-              watch.progress(ev.text);
-              yield ev;
-            }
-          }
-        } catch (e) {
-          if (!watch.tripped || opts.signal.aborted) {
-            // The local server stopped (crash, update, someone quit the app): start it again and redo this step once.
-            const restartable =
-              !opts.signal.aborted &&
-              !state.serverRestarted &&
-              e instanceof BackendError &&
-              e.kind === 'unavailable' &&
-              this.config.startOllama &&
-              !remoteModel(this.model);
-            // A reply cut off mid-stream is redone once; what streamed of it is discarded.
-            if (e instanceof BackendError && e.kind === 'truncated' && !opts.signal.aborted && !state.cutOffRetried)
-              cutOff = true;
-            else if (!restartable) throw e;
-            else serverLost = e;
-          }
-        } finally {
-          watch.stop();
-        }
-        if (cutOff) {
-          cutOff = false;
-          state.cutOffRetried = true;
-          state.partial = '';
-          this.nextStep = 'retry';
-          yield { type: 'notice', text: 'The reply was cut off — trying again', discard: true };
-          continue;
-        }
-        if (serverLost) {
-          const lost = serverLost;
-          serverLost = undefined;
-          state.serverRestarted = true;
-          yield {
-            type: 'notice',
-            text: 'Lost the connection to Ollama — restarting it and trying again',
-            discard: true,
-          };
-          const { startOllama } = await import('../ollamastart');
-          if (!(await startOllama(this.config.host))) throw lost;
-          state.partial = '';
-          this.nextStep = 'retry';
-          continue;
-        }
-        const { tripped } = watch;
-        if (tripped) {
-          if (tripped !== 'decode_cap') this.recorder.trip(step, stepThink, tripped, Date.now() - started);
-          state.partial = '';
-          const what =
-            tripped === 'timeout'
-              ? `stalled for ${limits.requestSec}s`
-              : tripped === 'loop'
-                ? 'started repeating itself'
-                : `hit the ${limits.maxTokens}-token limit while thinking`;
-          if (state.watchdogRetried) {
-            yield {
-              type: 'notice',
-              text: `The model ${what} again — stopped. Try rephrasing, /heavy, or raise watchdog limits in the config.`,
-            };
-            return;
-          }
-          state.watchdogRetried = true;
-          state.noThinkOnce = true;
-          this.nextStep = 'retry';
-          yield { type: 'notice', text: `The model ${what} — retrying without thinking`, discard: true };
-          continue;
-        }
-        state.partial = '';
-        state.cutOffRetried = false; // the step finished: a cut-off at a later step gets its own retry
-
+        this.writeReminder();
+        const answered = yield* this.requestStep(state, step, opts);
+        if (answered === 'stop') return;
+        if (answered === 'retry') continue;
+        const assistant = answered.reply;
         const calls = assistant?.tool_calls ?? [];
         if (!calls.length) {
           if ((yield* this.finishStep(assistant, state, opts)) === 'done') return;
@@ -843,6 +673,218 @@ export class Session {
       }
       this.save();
     }
+  }
+
+  /**
+   * Reminders are written into the history (once, when they change) rather than patched onto a copy of the last
+   * message: every earlier byte of the request then stays identical turn to turn, so llama.cpp / vLLM / Ollama can
+   * reuse their cached prefix instead of re-reading the whole conversation. An unchanged reminder is repeated only
+   * once it has drifted well back in the context.
+   */
+  private writeReminder() {
+    const note = this.reminder();
+    if (
+      note &&
+      (note !== this.lastReminder || this.messages.length - this.lastReminderAt > 6) &&
+      this.messages.length
+    ) {
+      const last = this.messages[this.messages.length - 1];
+      this.messages[this.messages.length - 1] = { ...last, content: `${last.content}\n\n${note}` };
+      this.lastReminderAt = this.messages.length;
+    }
+    this.lastReminder = note;
+  }
+
+  /**
+   * This step's model request, streamed through the watchdog (a stall limit, a decode cap and a loop detector). The
+   * reply, when one came back, is already in history. A request that failed in a way worth one more try (cut off,
+   * the local server stopped, the watchdog tripped) returns 'retry' with the next step set up; 'stop' ends the turn.
+   */
+  private async *requestStep(
+    state: TurnState,
+    step: number,
+    opts: TurnOptions,
+  ): AsyncGenerator<AgentEvent, { reply?: Message } | 'retry' | 'stop'> {
+    const reasoning = reasoningReplay(this.config, this.model);
+    const req = buildRequest({ prefix: this.frozenPrefix, history: this.messages, reasoning });
+    const stepThink = state.noThinkOnce
+      ? false
+      : routeThinking({
+          enabled: this.think,
+          step: this.nextStep,
+          policy: this.config.thinking?.policy ?? 'router',
+          toggleUnsafe: this.toggleUnsafe.has(this.model) || storedToggleUnsafe(this.model),
+        });
+    state.noThinkOnce = false;
+    yield this.requestEvent(req);
+    const limits = this.watchdogLimits;
+    const watch = new Watchdog(limits.requestSec, opts.signal);
+    const started = Date.now();
+    let reply: Message | undefined;
+    let failed: 'cut_off' | Error | undefined;
+    try {
+      for await (const ev of chatStream(this.config.host, {
+        model: this.model,
+        messages: req.messages,
+        tools: req.tools,
+        think: stepThink,
+        numCtx: requestCtx(this.config, this.model),
+        keepAlive: keepAlive(this.config, this.model),
+        temperature: this.config.temperature[this.mode],
+        maxTokens: limits.maxTokens > 0 ? limits.maxTokens : undefined,
+        replayThinking: reasoning === 'preserve',
+        extraToolNames: this.surface?.extras.map((t) => t.name),
+        signal: watch.signal,
+      })) {
+        if (ev.type === 'done') {
+          const m = ev.message;
+          // Out of tokens while still thinking: nothing usable came back.
+          if (ev.stats.metrics.doneReason === 'length' && !m.tool_calls?.length && !m.content.trim()) {
+            watch.tripped = 'decode_cap';
+            this.recorder.record(
+              req.messages,
+              req.tools ?? [],
+              ev.stats,
+              m,
+              state.byName,
+              step,
+              stepThink,
+              watch.tripped,
+            );
+            break;
+          }
+          reply = m;
+          yield* this.acceptReply(m, ev.stats, req, { state, step, stepThink, reasoning });
+        } else if (ev.type === 'progress') watch.progress('');
+        else {
+          if (ev.type === 'text') state.partial += ev.text;
+          watch.progress(ev.text);
+          yield ev;
+        }
+      }
+    } catch (e) {
+      if (!watch.tripped || opts.signal.aborted) failed = this.retryable(e, state, opts.signal);
+    } finally {
+      watch.stop();
+    }
+    if (failed === 'cut_off') {
+      state.cutOffRetried = true;
+      state.partial = '';
+      this.nextStep = 'retry';
+      yield { type: 'notice', text: 'The reply was cut off — trying again', discard: true };
+      return 'retry';
+    }
+    if (failed) {
+      state.serverRestarted = true;
+      yield { type: 'notice', text: 'Lost the connection to Ollama — restarting it and trying again', discard: true };
+      const { startOllama } = await import('../ollamastart');
+      if (!(await startOllama(this.config.host))) throw failed;
+      state.partial = '';
+      this.nextStep = 'retry';
+      return 'retry';
+    }
+    const { tripped } = watch;
+    if (tripped) {
+      if (tripped !== 'decode_cap') this.recorder.trip(step, stepThink, tripped, Date.now() - started);
+      return yield* this.afterTrip(tripped, state, limits);
+    }
+    state.partial = '';
+    state.cutOffRetried = false; // the step finished: a cut-off at a later step gets its own retry
+    return { reply };
+  }
+
+  /**
+   * A request that failed without the watchdog tripping, worth one more try: 'cut_off' (a reply cut off mid-stream is
+   * redone once; what streamed of it is discarded), or the error from a local server that stopped (crash, update,
+   * someone quit the app), which is started again. Anything else is rethrown.
+   */
+  private retryable(e: unknown, state: TurnState, signal: AbortSignal): 'cut_off' | Error {
+    if (e instanceof BackendError && e.kind === 'truncated' && !signal.aborted && !state.cutOffRetried)
+      return 'cut_off';
+    const restartable =
+      !signal.aborted &&
+      !state.serverRestarted &&
+      e instanceof BackendError &&
+      e.kind === 'unavailable' &&
+      this.config.startOllama &&
+      !remoteModel(this.model);
+    if (!restartable) throw e;
+    return e;
+  }
+
+  /** A runaway request was cancelled: retry it once without thinking (on Ollama the only hard limit on reasoning). */
+  private async *afterTrip(
+    tripped: Trip,
+    state: TurnState,
+    limits: Config['watchdog'],
+  ): AsyncGenerator<AgentEvent, 'retry' | 'stop'> {
+    state.partial = '';
+    const what =
+      tripped === 'timeout'
+        ? `stalled for ${limits.requestSec}s`
+        : tripped === 'loop'
+          ? 'started repeating itself'
+          : `hit the ${limits.maxTokens}-token limit while thinking`;
+    if (state.watchdogRetried) {
+      yield {
+        type: 'notice',
+        text: `The model ${what} again — stopped. Try rephrasing, /heavy, or raise watchdog limits in the config.`,
+      };
+      return 'stop';
+    }
+    state.watchdogRetried = true;
+    state.noThinkOnce = true;
+    this.nextStep = 'retry';
+    yield { type: 'notice', text: `The model ${what} — retrying without thinking`, discard: true };
+    return 'retry';
+  }
+
+  /** The model's reply arrived: record it, learn from a think toggle, update the context size, and store it. */
+  private *acceptReply(
+    m: Message,
+    stats: Stats,
+    req: BuiltRequest,
+    o: { state: TurnState; step: number; stepThink: Think | undefined; reasoning: ReasoningReplay },
+  ): Generator<AgentEvent> {
+    const { state } = o;
+    // Only the model's own answered step takes the outcomes; a cut-off request leaves them for its retry.
+    const extended = this.recorder.record(
+      req.messages,
+      req.tools ?? [],
+      stats,
+      m,
+      state.byName,
+      o.step,
+      o.stepThink,
+      undefined,
+      state.outcomes.splice(0),
+    );
+    // Some templates render the conversation differently per think flag, so switching it per step re-reads
+    // everything. Only a request that extended the previous one on the same model, whose cache the server
+    // would otherwise have reused, can show that.
+    const notice =
+      extended &&
+      state.lastThink !== undefined &&
+      o.stepThink !== state.lastThink &&
+      !stats.metrics.reloaded &&
+      observeThinkToggle(this.model, {
+        evaluated: stats.metrics.evaluatedTokens,
+        promptTokens: stats.metrics.promptTokens,
+        prevPromptTokens: extended.promptTokens,
+      });
+    if (notice) {
+      this.toggleUnsafe.add(this.model);
+      yield { type: 'notice', text: notice };
+    }
+    state.lastThink = o.stepThink;
+    // evalTokens includes thinking; it stays in the context only when reasoning is replayed.
+    const { thinking } = m;
+    const thinkTokens =
+      thinking && o.reasoning === 'drop' ? stats.metrics.reasoningTokens || Math.round(thinking.length / 4) : 0;
+    this.lastPromptTokens = stats.promptTokens + Math.max(0, stats.evalTokens - thinkTokens);
+    // Stored byte-exact, reasoning included; buildRequest decides what is sent back.
+    this.messages.push(canonicalMessage(m, 'preserve'));
+    yield { type: 'assistant', message: m, stats };
   }
 
   /**
