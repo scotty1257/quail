@@ -33,6 +33,27 @@ export function chooseFrontEnd(o: {
 }
 
 /**
+ * The mode a session starts in. A subcommand (`quail chat|code|ask`) decides; otherwise an interactive run inside a
+ * git work tree starts in code mode, because someone who runs plain `quail` in a project folder usually wants it to
+ * build something, and chat mode has no tools to edit files. The home folder is often a dotfiles repo, so it stays
+ * chat. Headless runs (-p, or no terminal) keep chat so scripts behave as they did. `fromRepo` says the git check
+ * chose code mode, so the UI can say so.
+ */
+export function startMode(o: {
+  sub: string | undefined;
+  print: boolean;
+  /** stdin and stdout are both terminals. */
+  terminal: boolean;
+  insideGitRepo: boolean;
+  atHome: boolean;
+}): { mode: Mode; fromRepo: boolean } {
+  if (o.sub === 'code' || o.sub === 'ask' || o.sub === 'chat') return { mode: o.sub, fromRepo: false };
+  if (o.sub === 'today') return { mode: 'chat', fromRepo: false }; // the briefing is a chat answer
+  const fromRepo = !o.print && o.terminal && o.insideGitRepo && !o.atHome;
+  return { mode: fromRepo ? 'code' : 'chat', fromRepo };
+}
+
+/**
  * The warning to show when auto mode is on somewhere it can't run commands unasked (the home folder, or a folder
  * above your projects): every command would stop for approval, which looks like auto mode is broken.
  * Mirrors the check the agent loop makes before running a command (see sandboxRootProblem).

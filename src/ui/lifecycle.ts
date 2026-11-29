@@ -1,5 +1,5 @@
 import type { Session } from '../agent/session';
-import type { Mode } from '../config';
+import { type Mode, routeModel } from '../config';
 import { createSession } from '../modes';
 
 /**
@@ -44,5 +44,33 @@ export function resumeSession(current: Session, saved: SavedSession): Session {
   next.think = current.think;
   next.planMode = mode === 'code' && current.planMode;
   next.worktree = current.worktree;
+  return next;
+}
+
+/**
+ * The session /code or /chat switches to: this conversation (same id, title and messages) in the other mode, so it
+ * gets that mode's system prompt and tools. Like /resume it keeps this run's rules, auto, think and worktree; plan
+ * mode carries over only into code mode. The model follows the new mode's default from config, unless this one was
+ * picked by hand (/model, /heavy, -m or a resumed session's model), which the person meant to keep.
+ */
+export function switchMode(current: Session, mode: 'chat' | 'code'): Session {
+  const modeDefault = routeModel(current.config, current.config.models[current.mode]);
+  const model = current.model === modeDefault ? current.config.models[mode] : current.model;
+  const next = createSession({
+    config: current.config,
+    mode,
+    cwd: current.cwd,
+    model,
+    id: current.id,
+    messages: current.messages,
+    title: current.title,
+    rules: current.cliRules,
+  });
+  next.auto = current.auto;
+  next.think = current.think;
+  next.planMode = mode === 'code' && current.planMode;
+  next.worktree = current.worktree;
+  next.summary = current.summary;
+  next.pinned = current.pinned;
   return next;
 }

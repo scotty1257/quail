@@ -27,7 +27,7 @@ import type { SelectItem } from './components';
 import { renderDiff } from './diffview';
 import type { Followup } from './followups';
 import { sessionTitle } from './graphemes';
-import { resumeSession } from './lifecycle';
+import { resumeSession, switchMode } from './lifecycle';
 import type { Transcript } from './transcript';
 import type { Phase, TurnOptions } from './turn';
 
@@ -90,6 +90,18 @@ export interface SlashCommand {
 /** The built-in commands, in the order /help lists them. */
 export const SLASH_COMMANDS: SlashCommand[] = [
   { name: '/help', help: 'show commands and shortcuts', aliases: ['/?'], run: cmdHelp },
+  {
+    name: '/code',
+    help: 'switch this conversation to code mode (edit files, run commands)',
+    waitsForIdle: true,
+    run: cmdSwitchMode,
+  },
+  {
+    name: '/chat',
+    help: 'switch this conversation to chat mode (the personal assistant)',
+    waitsForIdle: true,
+    run: cmdSwitchMode,
+  },
   {
     name: '/model',
     help: 'switch model (no argument: pick from a list, hosted ones included); /model save makes it the default',
@@ -659,6 +671,23 @@ async function cmdRewind(ctx: SlashContext) {
       }
     },
   });
+}
+
+/** /code and /chat: carry on this conversation in the other mode, with its prompt, tools and default model. */
+function cmdSwitchMode(ctx: SlashContext) {
+  const { s, cmd, notice, rerender, switchSession } = ctx;
+  const mode = cmd === '/code' ? 'code' : 'chat';
+  if (s.mode === mode) return notice(`Already in ${mode} mode`, 'info');
+  const next = switchMode(s, mode);
+  switchSession(next);
+  const model = next.model === s.model ? '' : ` Model → ${next.model}.`;
+  notice(
+    mode === 'code'
+      ? `Code mode: quail can now edit files and run commands in this folder.${model} Type /chat to go back.`
+      : `Chat mode: the personal assistant, with no file edits or commands.${model} Type /code to go back.`,
+    'ok',
+  );
+  rerender();
 }
 
 function cmdResume(ctx: SlashContext) {

@@ -1,6 +1,6 @@
 import chalk from 'chalk';
 import type { Session } from '../agent/session';
-import { type Config, type Mode, routeModel } from '../config';
+import { type Config, routeModel } from '../config';
 import { type OutputFormat, runHeadless } from '../headless';
 import { runInteractive } from '../interactive';
 import { listModels, OllamaUnavailable } from '../llm/client';
@@ -8,8 +8,10 @@ import { remoteModel } from '../llm/providers';
 import { killAllLsp } from '../lsp';
 import { stopMcp } from '../mcp';
 import { createSession } from '../modes';
+import { insideGitWorkTree } from '../project';
+import { sandboxRootProblem } from '../sandbox';
 import { shutdown } from '../shutdown';
-import { chooseFrontEnd } from '../startup';
+import { chooseFrontEnd, startMode } from '../startup';
 import * as store from '../store/db';
 import { theme } from '../style';
 import { briefingPrompt } from '../today';
@@ -27,7 +29,13 @@ import { startMcpServers } from './mcp';
 export async function sessionCommand(config: Config, { sub, positionals, values, worktreeName }: CliArgs) {
   let cwd = process.cwd();
   const today = sub === 'today';
-  const mode: Mode = sub === 'code' ? 'code' : sub === 'ask' ? 'ask' : 'chat';
+  const { mode, fromRepo } = startMode({
+    sub,
+    print: values.print !== undefined,
+    terminal: !!process.stdin.isTTY && !!process.stdout.isTTY,
+    insideGitRepo: insideGitWorkTree(cwd),
+    atHome: !!sandboxRootProblem(cwd),
+  });
   const rest = sub === 'code' || sub === 'ask' || sub === 'chat' || today ? positionals.slice(1) : positionals;
   let prompt = (values.print ?? rest.join(' ')).trim();
 
@@ -118,6 +126,7 @@ export async function sessionCommand(config: Config, { sub, positionals, values,
     interactive: mode !== 'ask' && !today,
     inline: !!values.inline,
     worktree,
+    codeFromRepo: fromRepo,
     onSession: (s) => {
       current = s;
     },

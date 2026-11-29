@@ -30,6 +30,15 @@ describe('session management', () => {
   });
 });
 
+describe('switching a session to another mode', () => {
+  it('saves the new mode, so --continue in that mode finds it', async () => {
+    const store = await import('../src/store/db');
+    store.saveSession({ id: 'dddd4444', mode: 'chat', model: 'm', title: 't', cwd: '/x' }, []);
+    store.saveSession({ id: 'dddd4444', mode: 'code', model: 'm', title: 't', cwd: '/x' }, []);
+    expect(store.loadSession('dddd4444')?.mode).toBe('code');
+  });
+});
+
 describe('title repair', () => {
   it('recomputes raw titles from the first message', async () => {
     const store = await import('../src/store/db');

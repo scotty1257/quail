@@ -7,7 +7,8 @@ export const HELP = `
 ${chalk.hex(theme.accent).bold('quail')} ${chalk.hex(theme.faint)(`v${pkg.version}`)} — a terminal harness for local LLMs
 
 ${chalk.bold('Usage')}
-  quail [prompt]                 chat with your assistant (memory, notes, todos, web)
+  quail [prompt]                 code mode inside a git repo, otherwise chat (/code and /chat switch)
+  quail chat [prompt]            chat with your assistant (memory, notes, todos, web)
   quail code [prompt]            coding agent in the current directory
   quail ask <question>           one-shot answer; pipe input in: ${chalk.dim('git diff | quail ask "review this"')}
   quail today                    morning briefing: calendar, reminders, todos, weather

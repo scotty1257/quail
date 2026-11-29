@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Session } from '../src/agent/session';
-import { contextColor, reuseColor, statusLineInput } from '../src/ui/statusbar';
+import { contextColor, modeParts, reuseColor, statusLineInput } from '../src/ui/statusbar';
 import { theme } from '../src/ui/theme';
 
 describe('statusLineInput', () => {
@@ -41,5 +41,21 @@ describe('status bar colours', () => {
     expect(contextColor(10)).toBe(theme.faint);
     expect(contextColor(60)).toBe(theme.warn);
     expect(contextColor(80)).toBe(theme.err);
+  });
+});
+
+describe('modeParts', () => {
+  const s = (over: Record<string, unknown>) =>
+    ({ mode: 'code', auto: false, planMode: false, ...over }) as unknown as Session;
+  it('names the mode, so chat and code can be told apart', () => {
+    expect(modeParts(s({}))).toEqual({ mode: 'code', badge: 'ask first' });
+    expect(modeParts(s({ mode: 'chat' }))).toEqual({ mode: 'chat' });
+  });
+  it('shows plan mode before auto, and auto in either mode', () => {
+    expect(modeParts(s({ planMode: true, auto: true }))).toEqual({ mode: 'code', badge: 'plan' });
+    expect(modeParts(s({ mode: 'chat', auto: true }))).toEqual({ mode: 'chat', badge: 'auto' });
+  });
+  it('leaves ask mode (one answer) unnamed', () => {
+    expect(modeParts(s({ mode: 'ask' }))).toEqual({});
   });
 });

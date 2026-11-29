@@ -23,6 +23,8 @@ export interface InteractiveOptions {
   inline: boolean;
   /** The --worktree the session runs in, named in the resume hint. */
   worktree?: Worktree;
+  /** Plain `quail` chose code mode because the folder is a git repo; the app says so at start-up. */
+  codeFromRepo?: boolean;
   /** Called when the app swaps to another session (/new, /resume), so the shutdown saves the right one. */
   onSession: (s: Session) => void;
 }
@@ -89,6 +91,7 @@ export async function runInteractive(session: Session, o: InteractiveOptions): P
       version={pkg.version}
       initialPrompt={o.prompt || undefined}
       oneShot={!interactive}
+      codeFromRepo={o.codeFromRepo}
       showBanner={interactive}
       warm={warm}
       fullscreen={fullscreen}

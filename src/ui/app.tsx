@@ -36,6 +36,8 @@ export interface AppProps {
   initialPrompt?: string;
   /** Ask mode: answer once, then exit. */
   oneShot?: boolean;
+  /** Plain `quail` chose code mode because the folder is a git repo: say so at start-up. */
+  codeFromRepo?: boolean;
   showBanner?: boolean;
   /** Resolves when the model has been loaded in the background. */
   warm?: Promise<void>;
@@ -50,6 +52,7 @@ export function App({
   version,
   initialPrompt,
   oneShot,
+  codeFromRepo,
   showBanner = true,
   warm,
   fullscreen = false,
@@ -154,7 +157,8 @@ export function App({
   // biome-ignore lint/correctness/useExhaustiveDependencies: start-up runs once, see above
   useEffect(() => {
     if (session.messages.length) replay(session);
-    for (const [text, tone] of startupNotices(session, { oneShot, mcp: mcpClients() })) notice(text, tone);
+    for (const [text, tone] of startupNotices(session, { oneShot, codeFromRepo, mcp: mcpClients() }))
+      notice(text, tone);
     refreshStatus();
     if (initialPrompt) void runTurn(initialPrompt);
   }, []);

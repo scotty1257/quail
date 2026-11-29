@@ -85,6 +85,8 @@ describe('the slash-command registry', () => {
         '/model',
         '/heavy',
         '/export',
+        '/code',
+        '/chat',
       ].sort(),
     );
     const host = fakeHost({ busy: true });
@@ -146,5 +148,21 @@ describe('custom commands', () => {
     ]);
     expect(list.slice(0, BUILTIN.length)).toEqual(BUILTIN);
     expect(list.slice(BUILTIN.length)).toEqual([['/greet', 'say hi (project)']]);
+  });
+});
+
+describe('/code and /chat', () => {
+  it('are built-in commands that /help lists and that wait for idle', () => {
+    for (const name of ['/code', '/chat']) {
+      expect(findCommand(name)?.waitsForIdle).toBe(true);
+      expect(BUILTIN.map(([n]) => n)).toContain(name);
+    }
+  });
+
+  it('say so and do nothing when already in that mode', async () => {
+    const host = fakeHost({}, { mode: 'code' });
+    await runSlash('/code', host);
+    expect(host.switchSession).not.toHaveBeenCalled();
+    expect(host.notice).toHaveBeenCalledWith(expect.stringContaining('Already in code mode'), 'info');
   });
 });

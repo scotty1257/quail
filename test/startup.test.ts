@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { DEFAULTS } from '../src/config';
-import { autoModeWarning, chooseFrontEnd } from '../src/startup';
+import { autoModeWarning, chooseFrontEnd, startMode } from '../src/startup';
 import { exitSteps } from '../src/ui/lifecycle';
 
 // The data directory and database are set for the whole file (vi.stubEnv is undone after each test).
@@ -108,5 +108,84 @@ describe('resumeSession', () => {
 
     const chat = resumeSession(current, { id: 'efgh5678', mode: 'chat', model: 'small', title: null, messages: [] });
     expect(chat.planMode).toBe(false); // plan mode is for code mode
+  });
+});
+
+describe('startMode', () => {
+  const base = { sub: undefined, print: false, terminal: true, insideGitRepo: true, atHome: false };
+
+  it('starts plain quail in code mode inside a git repo', () => {
+    expect(startMode(base)).toEqual({ mode: 'code', fromRepo: true });
+    expect(startMode({ ...base, sub: 'build' })).toEqual({ mode: 'code', fromRepo: true }); // quail "build a site"
+  });
+  it('starts chat outside a git repo and in the home folder', () => {
+    expect(startMode({ ...base, insideGitRepo: false })).toEqual({ mode: 'chat', fromRepo: false });
+    expect(startMode({ ...base, atHome: true })).toEqual({ mode: 'chat', fromRepo: false });
+  });
+  it('keeps a mode named on the command line', () => {
+    expect(startMode({ ...base, sub: 'chat' })).toEqual({ mode: 'chat', fromRepo: false });
+    expect(startMode({ ...base, sub: 'code', insideGitRepo: false })).toEqual({ mode: 'code', fromRepo: false });
+    expect(startMode({ ...base, sub: 'ask' })).toEqual({ mode: 'ask', fromRepo: false });
+    expect(startMode({ ...base, sub: 'today' })).toEqual({ mode: 'chat', fromRepo: false });
+  });
+  it('leaves headless runs in chat, as before', () => {
+    expect(startMode({ ...base, print: true })).toEqual({ mode: 'chat', fromRepo: false });
+    expect(startMode({ ...base, terminal: false })).toEqual({ mode: 'chat', fromRepo: false });
+  });
+});
+
+describe('switchMode', () => {
+  async function setup() {
+    const { createSession } = await import('../src/modes');
+    const { switchMode } = await import('../src/ui/lifecycle');
+    vi.stubEnv('HOME', mkdtempSync(join(tmpdir(), 'quail-startup-home-')));
+    const cwd = mkdtempSync(join(tmpdir(), 'quail-startup-proj-'));
+    const config = { ...structuredClone(DEFAULTS), checkpoints: false };
+    config.models = { ...config.models, chat: 'chat-model', code: 'code-model' };
+    const current = createSession({
+      config,
+      mode: 'chat',
+      cwd,
+      model: 'chat-model',
+      title: 'build a site',
+      messages: [
+        { role: 'user', content: 'build me a website' },
+        { role: 'assistant', content: "I can't edit files here" },
+      ],
+      rules: { allow: ['run_command(npm test*)'], deny: ['run_command(rm *)'] },
+    });
+    return { current, switchMode };
+  }
+
+  it("keeps the conversation and this run's choices, and changes the mode and tools", async () => {
+    const { current, switchMode } = await setup();
+    current.auto = true;
+    current.think = !current.config.think.code;
+    const next = switchMode(current, 'code');
+    expect(next.mode).toBe('code');
+    expect(next.id).toBe(current.id);
+    expect(next.title).toBe('build a site');
+    expect(next.messages).toEqual(current.messages);
+    expect(next.auto).toBe(true);
+    expect(next.think).toBe(current.think);
+    expect(next.settings.rules.allow).toContain('run_command(npm test*)');
+    expect(next.settings.rules.deny).toContain('run_command(rm *)');
+    const names = (s: typeof next) => s.tools.map((t) => t.name);
+    expect(names(current)).not.toContain('write_file');
+    expect(names(next)).toContain('write_file');
+  });
+
+  it("uses the new mode's default model unless /model picked one", async () => {
+    const { current, switchMode } = await setup();
+    expect(switchMode(current, 'code').model).toBe('code-model');
+    current.model = 'picked-model';
+    expect(switchMode(current, 'code').model).toBe('picked-model');
+  });
+
+  it('drops plan mode when leaving code mode', async () => {
+    const { current, switchMode } = await setup();
+    const code = switchMode(current, 'code');
+    code.planMode = true;
+    expect(switchMode(code, 'chat').planMode).toBe(false);
   });
 });

@@ -18,6 +18,12 @@ describe('startupNotices', () => {
     expect(startupNotices(session(), { mcp: [] })).toEqual([]);
   });
 
+  it('says when code mode was picked because the folder is a git repo', () => {
+    expect(startupNotices(session(), { mcp: [], codeFromRepo: true })).toEqual([
+      ['Code mode: this folder is a git repo. Type /chat for the personal assistant.', 'info'],
+    ]);
+  });
+
   it('lists what to know, in order', () => {
     const s = session({
       messages: [{ role: 'user', content: 'hi' }],

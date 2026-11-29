@@ -122,12 +122,13 @@ export interface SessionRow {
   updated: number;
 }
 
+/** Save a session, or update a saved one. The mode is updated too: /code and /chat move a conversation between modes. */
 export function saveSession(s: Omit<SessionRow, 'created' | 'updated'>, messages: Message[]) {
   const now = Date.now();
   getDb()
     .prepare(
       `INSERT INTO sessions (id, mode, model, title, cwd, created, updated, messages) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT(id) DO UPDATE SET model = excluded.model, title = COALESCE(excluded.title, sessions.title),
+       ON CONFLICT(id) DO UPDATE SET mode = excluded.mode, model = excluded.model, title = COALESCE(excluded.title, sessions.title),
          updated = excluded.updated, messages = excluded.messages`,
     )
     .run(s.id, s.mode, s.model, s.title, s.cwd, now, now, JSON.stringify(messages.map(stripImages)));

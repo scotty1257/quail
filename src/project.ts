@@ -14,6 +14,11 @@ export function sh(cwd: string, cmd: string, args: string[]): string {
   }
 }
 
+/** Whether `cwd` is inside a git work tree (false when git is missing or the folder isn't a repo). */
+export function insideGitWorkTree(cwd: string): boolean {
+  return sh(cwd, 'git', ['rev-parse', '--is-inside-work-tree']) === 'true';
+}
+
 export function projectFiles(cwd: string): string[] {
   let files = sh(cwd, 'git', ['ls-files', '--cached', '--others', '--exclude-standard']).split('\n').filter(Boolean);
   if (!files.length) {

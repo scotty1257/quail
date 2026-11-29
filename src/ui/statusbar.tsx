@@ -49,6 +49,21 @@ export function useStatusLine(sessionRef: RefObject<Session>): [string, () => vo
   return [text, refresh];
 }
 
+/**
+ * The start of the status bar: which mode this is (chat or code, so the two can be told apart; /code and /chat switch
+ * the conversation between them) and how actions are approved: plan mode wins over auto, and code mode otherwise asks
+ * first. Ask mode answers once, so it shows neither.
+ */
+export function modeParts(s: Pick<Session, 'mode' | 'auto' | 'planMode'>): {
+  mode?: 'chat' | 'code';
+  badge?: 'plan' | 'auto' | 'ask first';
+} {
+  if (s.mode === 'ask') return {};
+  if (s.planMode) return { mode: s.mode, badge: 'plan' };
+  if (s.auto) return { mode: s.mode, badge: 'auto' };
+  return s.mode === 'code' ? { mode: s.mode, badge: 'ask first' } : { mode: s.mode };
+}
+
 /** The bar under the input: mode, branch, model, thinking, plan progress, jobs, speed, cache reuse and context. */
 export function StatusBar({
   session,
@@ -77,25 +92,35 @@ export function StatusBar({
   const sep = <Text color={theme.faint}> · </Text>;
   const jobs = runningJobs().length;
   const plan = session.plan.length ? planProgress(session.plan) : undefined;
-  const modeLabel = session.planMode ? (
-    <Text backgroundColor={theme.think} color={theme.onAccent} bold>
-      {' ⏸ plan '}
-    </Text>
-  ) : session.auto ? (
-    <Text backgroundColor={theme.accent2} color={theme.onAccent} bold>
-      {' ⏵⏵ auto '}
-    </Text>
-  ) : session.mode === 'code' ? (
-    <Text backgroundColor={theme.panel} color={theme.muted}>
-      {' ⏸ ask first '}
-    </Text>
-  ) : null;
+  const parts = modeParts(session);
+  const badge =
+    parts.badge === 'plan' ? (
+      <Text backgroundColor={theme.think} color={theme.onAccent} bold>
+        {' ⏸ plan '}
+      </Text>
+    ) : parts.badge === 'auto' ? (
+      <Text backgroundColor={theme.accent2} color={theme.onAccent} bold>
+        {' ⏵⏵ auto '}
+      </Text>
+    ) : parts.badge === 'ask first' ? (
+      <Text backgroundColor={theme.panel} color={theme.muted}>
+        {' ⏸ ask first '}
+      </Text>
+    ) : null;
   return (
     <Box paddingX={2} justifyContent="space-between" gap={2} backgroundColor={theme.bar} marginTop={1}>
       <Box flexShrink={0}>
         <Text>
-          {modeLabel}
-          {modeLabel ? sep : null}
+          {parts.mode ? (
+            <>
+              <Text color={theme.muted} bold>
+                {parts.mode}
+              </Text>
+              {sep}
+            </>
+          ) : null}
+          {badge}
+          {badge ? sep : null}
           {session.gitBranch || session.worktree ? (
             <>
               <Text color={session.worktree ? theme.accent : theme.peach}>

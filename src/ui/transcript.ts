@@ -110,14 +110,16 @@ export function lastToolOutput(items: Item[]): { rendered: string } | { notice: 
 }
 
 /**
- * The notices a session opens with: that it was resumed, an untrusted project or risky auto mode, MCP servers that
+ * The notices a session opens with: that code mode was picked because the folder is a git repo, that it was resumed, an untrusted project or risky auto mode, MCP servers that
  * didn't start, config problems, and the worktree it runs in. Ask mode (one-shot) skips the ones about the setup.
  */
 export function startupNotices(
   s: Session,
-  o: { oneShot?: boolean; mcp: { name: string; alive: boolean; error?: string }[] },
+  o: { oneShot?: boolean; codeFromRepo?: boolean; mcp: { name: string; alive: boolean; error?: string }[] },
 ): [string, Tone][] {
   const out: [string, Tone][] = [];
+  if (o.codeFromRepo)
+    out.push(['Code mode: this folder is a git repo. Type /chat for the personal assistant.', 'info']);
   if (s.messages.length) out.push([`Resumed “${s.title ?? 'session'}”`, 'ok']);
   if (s.settings.untrusted && !o.oneShot) out.push([s.settings.untrusted, 'warn']);
   const autoWarning = autoModeWarning(s);
