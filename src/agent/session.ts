@@ -7,6 +7,7 @@ import { autoVerify, condenseOutput } from '../checks';
 import { todayString } from '../clock';
 import {
   type Config,
+  DEFAULTS,
   type HookEvent,
   keepAlive,
   type Mode,
@@ -243,7 +244,7 @@ export class Session {
 
   /** The system prompt and tool schemas as they would be frozen now. Building has no side effects here. */
   private buildPrefix(): { prefix: FrozenPrefix; surface: { core: ToolDef[]; extras: ToolDef[] } } {
-    const surface = toolSurface(this.tools, this.config.tools?.surface ?? 'core');
+    const surface = toolSurface(this.tools, this.config.tools.surface);
     let system = this.buildSystem(this);
     if (surface.extras.length)
       system += `\n\n## More tools\nThese run through call_tool (tool_search shows their parameters):\n${surface.extras.map((t) => `- ${t.name}: ${t.description.split(/(?<=\.)\s/)[0]}`).join('\n')}`;
@@ -340,13 +341,14 @@ export class Session {
   get contextBudget(): number {
     const ctx = this.numCtx;
     const measured = calibration(this.model).contextBudget?.tokens;
-    const room = Math.min(this.config.watchdog?.maxTokens || 8192, Math.floor(ctx * 0.25));
+    // A decode cap of 0 means no cap; the reply still needs room, as much as the default cap allows.
+    const room = Math.min(this.config.watchdog.maxTokens || DEFAULTS.watchdog.maxTokens, Math.floor(ctx * 0.25));
     return Math.max(1024, Math.min(measured ?? ctx, ctx) - room);
   }
 
   /** Whether to summarize the history before the next request, only drop older tool output, or neither. */
   shouldCompact(): 'summarize' | 'trim' | false {
-    const c = this.config.compaction ?? { trigger: 0.78, target: 0.35, cooldownSteps: 4 };
+    const c = this.config.compaction;
     return compactionNeed(this.contextUsage, this.sinceCompaction, c);
   }
 
@@ -369,7 +371,7 @@ export class Session {
    * history untouched and reports 'unfinished', so a manual /compact can say so rather than "nothing to compact".
    */
   async compact(signal?: AbortSignal): Promise<CompactOutcome> {
-    const c = this.config.compaction ?? { trigger: 0.78, target: 0.35, cooldownSteps: 4 };
+    const c = this.config.compaction;
     if (!this.messages.some((m) => m.role === 'user') || this.messages.length < 3) return 'nothing';
     // The cooldown starts with the attempt: a failed summary must not be retried on every step.
     this.sinceCompaction = 0;
@@ -507,7 +509,7 @@ export class Session {
       prefix: this.frozenPrefix,
       history: this.messages,
       recorder: this.recorder,
-      stallSec: this.watchdogLimits.requestSec,
+      stallSec: this.config.watchdog.requestSec,
     };
     const prevStep = this.nextStep;
     this.nextStep = o.step;
@@ -516,11 +518,6 @@ export class Session {
     } finally {
       this.nextStep = prevStep;
     }
-  }
-
-  /** The stall limit and decode cap every model request runs under. */
-  private get watchdogLimits(): Config['watchdog'] {
-    return this.config.watchdog ?? { requestSec: 300, maxTokens: 8192 };
   }
 
   /** A request's estimated size, and how much of it the server has to read before the first token. */
@@ -683,12 +680,12 @@ export class Session {
       : routeThinking({
           enabled: this.think,
           step: this.nextStep,
-          policy: this.config.thinking?.policy ?? 'router',
+          policy: this.config.thinking.policy,
           toggleUnsafe: this.toggleUnsafe.has(this.model) || storedToggleUnsafe(this.model),
         });
     state.noThinkOnce = false;
     yield this.requestEvent(req);
-    const limits = this.watchdogLimits;
+    const limits = this.config.watchdog;
     const watch = new Watchdog(limits.requestSec, opts.signal);
     const started = Date.now();
     let reply: Message | undefined;
@@ -1132,7 +1129,7 @@ export class Session {
     // Every tool result has a token cap; the full output goes to a scratch file the model can read.
     const capped = capOutput(result.output, {
       tool: name,
-      maxTokens: tool.maxOutputTokens ?? this.config.tools?.maxOutputTokens ?? 4000,
+      maxTokens: tool.maxOutputTokens ?? this.config.tools.maxOutputTokens,
       model: this.model,
       scratchDir: join(scratchRoot(), this.id),
       hint: tool.outputHint,
