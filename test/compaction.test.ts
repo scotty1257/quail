@@ -123,6 +123,18 @@ describe('compaction in the loop', () => {
     expect(after.prefixBreak).toBeUndefined();
   });
 
+  it("leaves the tool outcomes to the model's next step, not the compaction request", async () => {
+    const s = await session();
+    fake.responder = (r) => (isCompaction(r) ? facts('summarize big.txt', 'none') : undefined);
+    fake.script = [read, grep('lorem'), grep('ipsum'), grep('dolor'), grep('amet'), { content: 'done' }];
+    const evs = await go(s, 'look at big.txt');
+    expect(evs.some((e) => e.type === 'compacted')).toBe(true);
+    expect(records.filter((r) => r.stepType === 'compaction').every((r) => r.tools === undefined)).toBe(true);
+    const steps = records.filter((r) => r.stepType === 'tool');
+    expect(steps.length).toBe(5);
+    for (const r of steps) expect(r.tools).toHaveLength(1);
+  });
+
   it('never fires twice within the cooldown, and pinned facts survive a second compaction', async () => {
     const s = await session();
     let n = 0;

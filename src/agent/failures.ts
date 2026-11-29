@@ -41,14 +41,8 @@ const EDIT_SHAPE = /^(Give old_string|new_string is missing|Send one change per 
 const EXIT_LINE = /\n\[exit (\d+|null)\]$/;
 const TIMEOUT_LINE = /\n\[timed out after [\d.]+s\]$/;
 
-/** The kind of a call that ran and failed, from the tool's fixed summary first and its message second. */
-function ranKind(tool: string, output: string, summary: string): FailureKind {
-  if (summary === 'not found' || summary === 'is a directory') return 'not_found';
-  if (/^File not found: /.test(output) || /\bENOENT\b/.test(output) || /^No (memory|note|todo) #/.test(output))
-    return 'not_found';
-  if (tool === 'edit_file' && summary === 'no match') return EDIT_SHAPE.test(output) ? 'invalid_args' : 'no_match';
-  if (summary === 'placeholder rejected' || summary.startsWith('rewrite refused')) return 'refused';
-  if (summary.startsWith('not run:')) return 'denied';
+/** How run_command's status line says a failed command ended. */
+function commandKind(output: string): FailureKind | undefined {
   if (TIMEOUT_LINE.test(output)) return 'timeout';
   if (
     EXIT_LINE.test(output) ||
@@ -56,6 +50,19 @@ function ranKind(tool: string, output: string, summary: string): FailureKind {
     /^Started background job #\d+ \(exited/.test(output)
   )
     return 'command_failed';
+}
+
+/** The kind of a call that ran and failed, from the tool's fixed summary first and its message second. */
+function ranKind(tool: string, output: string, summary: string): FailureKind {
+  // First: a failed build often prints ENOENT or "not found" itself, and that is still the command failing.
+  const command = tool === 'run_command' ? commandKind(output) : undefined;
+  if (command) return command;
+  if (summary === 'not found' || summary === 'is a directory') return 'not_found';
+  if (/^File not found: /.test(output) || /\bENOENT\b/.test(output) || /^No (memory|note|todo) #/.test(output))
+    return 'not_found';
+  if (tool === 'edit_file' && summary === 'no match') return EDIT_SHAPE.test(output) ? 'invalid_args' : 'no_match';
+  if (summary === 'placeholder rejected' || summary.startsWith('rewrite refused')) return 'refused';
+  if (summary.startsWith('not run:')) return 'denied';
   if (/^\w+ (is required|needs an? \w+)\b/.test(output)) return 'invalid_args';
   return 'other';
 }

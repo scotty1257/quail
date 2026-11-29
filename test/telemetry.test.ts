@@ -107,6 +107,41 @@ describe('telemetry', () => {
     expect(records[1].tools).toEqual([{ tool: 'write_file', ok: false, kind: 'denied' }]);
   });
 
+  it("doesn't carry a turn's outcomes to the next turn when it ends early", async () => {
+    const s = await session();
+    writeFileSync(join(s.cwd, 'a.txt'), 'hello');
+    fake.script = [
+      {
+        tool_calls: [
+          { function: { name: 'read_file', arguments: { path: 'a.txt' } } },
+          { function: { name: 'write_file', arguments: { path: 'b.txt', content: 'x' } } },
+        ],
+      },
+      { content: 'ok' },
+    ];
+    const ac = new AbortController();
+    // The user interrupts while the second call waits for approval.
+    const approve = async () => {
+      ac.abort();
+      return 'no' as const;
+    };
+    await drain(s.run('read then write', { signal: ac.signal, approve })).catch(() => {});
+    await go(s, 'next');
+    expect(records.at(-1)!.stepType).toBe('user');
+    expect(records.at(-1)!.tools).toBeUndefined();
+  });
+
+  it('starts a cleared conversation without old outcomes', async () => {
+    const s = await session();
+    writeFileSync(join(s.cwd, 'a.txt'), 'hello');
+    fake.script = [call('read_file', { path: 'a.txt' }), call('write_file', { path: 'b.txt', content: 'x' })];
+    await drain(s.run('x', { signal: new AbortController().signal, approve: async () => 'no' }));
+    s.clear();
+    fake.script = [{ content: 'ok' }];
+    await go(s, 'fresh');
+    expect(records.at(-1)!.tools).toBeUndefined();
+  });
+
   it('pinpoints a prefix break when history changes under the cache', async () => {
     const s = await session();
     fake.script = [{ content: 'one' }, { content: 'two' }];

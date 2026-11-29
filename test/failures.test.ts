@@ -78,6 +78,15 @@ describe('classifyCall', () => {
     expect((await run('run_command', { command: 'sleep 5', timeout_sec: 0.2 })).kind).toBe('timeout');
   });
 
+  it('calls a failed command that printed ENOENT command_failed, not not_found', async () => {
+    const r = await run('run_command', {
+      command: 'echo "Error: ENOENT: no such file or directory, open \'x\'"; exit 1',
+    });
+    expect(r.kind).toBe('command_failed');
+    const slow = await run('run_command', { command: 'echo ENOENT; sleep 5', timeout_sec: 0.2 });
+    expect(slow.kind).toBe('timeout');
+  });
+
   it('takes the kind from what quail decided before the call ran', () => {
     for (const refused of ['unknown_tool', 'invalid_args', 'denied', 'repeated'] as const)
       expect(classifyCall({ tool: 'edit_file', ok: false, refused })).toEqual({

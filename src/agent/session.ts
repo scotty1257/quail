@@ -332,6 +332,7 @@ export class Session {
     this.messages = [];
     this.historyRewritten = true;
     this.perf = new SessionPerf();
+    this.stepTools = [];
     this.turns = 0;
     this.summary = '';
     this.pinned = { task: '', constraints: [], decisions: [], files: [], progress: '' };
@@ -493,6 +494,7 @@ export class Session {
     step: number,
     think?: Think,
     watchdog?: TelemetryRecord['watchdog'],
+    outcomes?: ToolOutcome[],
   ): SentRequest | undefined {
     const system = JSON.stringify(msgs[0]);
     const toolsJson = JSON.stringify(tools);
@@ -551,7 +553,7 @@ export class Session {
       recoveredCalls: stats.recoveredCalls,
       ...(prefixBreak !== undefined ? { prefixBreak } : {}),
       ...(fullReprocess ? { fullReprocess } : {}),
-      ...(this.stepTools.length ? { tools: this.stepTools.splice(0) } : {}),
+      ...(outcomes?.length ? { tools: outcomes } : {}),
     });
     this.perf.add(r);
     record(r);
@@ -834,6 +836,7 @@ export class Session {
     this.model = routeModel(this.config, this.model); // /model may have picked a name the profile routes
     this.turns++;
     this.nextStep = 'user';
+    this.stepTools = []; // a turn that ended early leaves outcomes no step reported
 
     let extra: string | undefined;
     if (this.beforeTurn) {
@@ -973,7 +976,18 @@ export class Session {
                 break;
               }
               assistant = m;
-              const extended = this.recordRequest(req.messages, req.tools ?? [], ev.stats, m, byName, step, stepThink);
+              // Only the model's own answered step takes the outcomes; a cut-off request leaves them for its retry.
+              const extended = this.recordRequest(
+                req.messages,
+                req.tools ?? [],
+                ev.stats,
+                m,
+                byName,
+                step,
+                stepThink,
+                undefined,
+                this.stepTools.splice(0),
+              );
               // Some templates render the conversation differently per think flag, so switching it per step re-reads
               // everything. Only a request that extended the previous one on the same model, whose cache the server
               // would otherwise have reused, can show that.
