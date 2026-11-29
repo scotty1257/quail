@@ -9,7 +9,7 @@ import { autoVerify, condenseOutput } from '../checks';
 import { type Config, keepAlive, type Mode, numCtx, reasoningReplay, requestCtx, routeModel } from '../config';
 import { BackendError, type Think } from '../llm/backend';
 import { calibration } from '../llm/calibration';
-import { backendFor, chatStream, listModels, makeRoomFor, type Stats } from '../llm/client';
+import { chatStream, listModels, makeRoomFor } from '../llm/client';
 import { remoteModel } from '../llm/providers';
 import { formatDiagnostics, lspFor } from '../lsp';
 import { canSandbox, sandboxRootProblem } from '../sandbox';
@@ -25,8 +25,8 @@ import {
   suggestRule,
 } from '../settings';
 import { saveSession } from '../store/db';
-import { fromMetrics, record, SessionPerf, type StepType, setTelemetry, type TelemetryRecord } from '../telemetry';
-import { calibrateTokens, estimateTokens, shortHash } from '../tokens';
+import { SessionPerf, type StepType, setTelemetry } from '../telemetry';
+import { estimateTokens } from '../tokens';
 import { resolvePath } from '../tools/fs';
 import { CALL_TOOL, toolSurface } from '../tools/meta';
 import { capOutput, scratchRoot } from '../tools/output';
@@ -54,16 +54,10 @@ import {
 } from './compaction';
 import type { AgentEvent, ApprovalAnswer, ApprovalRequest } from './events';
 import { classifyCall, type FinishedCall, type ToolOutcome } from './failures';
+import { RequestRecorder, unwrapCall } from './recorder';
 import { RepeatedCalls } from './repeats';
 import { type AgentReport, parseReport, REPORT_SCHEMA, renderReport } from './report';
-import {
-  buildRequest,
-  canonicalArguments,
-  canonicalMessage,
-  type FrozenPrefix,
-  freezeTools,
-  normalizeText,
-} from './request';
+import { buildRequest, canonicalMessage, type FrozenPrefix, freezeTools, normalizeText } from './request';
 import { observeThinkToggle, routeThinking, storedToggleUnsafe } from './think';
 import { Watchdog } from './watchdog';
 
@@ -91,14 +85,6 @@ export interface SessionInit {
 }
 
 const WRITE_TOOLS = new Set(['edit_file', 'write_file']);
-/** A request as sent, to find where the next one stops extending it. */
-interface SentRequest {
-  system: string;
-  tools: string;
-  messages: string[];
-  model: string;
-  promptTokens: number;
-}
 /** Whether a tool call runs, asks the human first (and why), or is refused by a deny rule. */
 export type Approval = { ask: boolean; reason?: string; deny?: string };
 
@@ -171,15 +157,22 @@ export class Session {
   turns = 0;
   /** What the next request is for (see StepType). */
   nextStep: StepType = 'user';
-  /** The previous request, to find where a new one stops extending it. */
-  private lastRequest?: SentRequest;
-  /** History was rewritten on purpose (compaction, rewind): the next request may legitimately diverge. */
-  private historyRewritten = false;
-  private templateHashes = new Map<string, string | undefined>();
   private lastReminder = '';
   private lastReminderAt = 0;
   /** Auto-detected check commands the user allowed (true) or declined (false) this session. */
   private autoCheckOk = new Map<string, boolean>();
+  /** Telemetry per request; it reads the session's current model, turn and step for each record. */
+  private recorder = new RequestRecorder(() => ({
+    id: this.id,
+    turns: this.turns,
+    model: this.model,
+    mode: this.mode,
+    host: this.config.host,
+    ephemeral: this.ephemeral,
+    nextStep: this.nextStep,
+    think: this.think,
+    perf: this.perf,
+  }));
   private buildSystem: (s: Session) => string;
   private beforeTurn?: SessionInit['beforeTurn'];
   private makeAgent?: SessionInit['makeAgent'];
@@ -281,13 +274,6 @@ export class Session {
     return new Map([...this.tools, ...(this.surface?.core ?? [])].map((t) => [t.name, t]));
   }
 
-  /** Unwrap call_tool(name, arguments) into the call it stands for. */
-  private static unwrap(name: string, args: unknown): { name: string; args: unknown } {
-    if (name !== CALL_TOOL) return { name, args };
-    const a = canonicalArguments(args);
-    return { name: String(a.name ?? ''), args: a.arguments ?? {} };
-  }
-
   /** Rebuild the frozen prefix at the next request (new conversation, or tools changed before it started). */
   resetPrefix() {
     this.prefix = undefined;
@@ -330,7 +316,7 @@ export class Session {
   clear() {
     this.lastReminder = '';
     this.messages = [];
-    this.historyRewritten = true;
+    this.recorder.markRewritten();
     this.perf = new SessionPerf();
     this.stepTools = [];
     this.turns = 0;
@@ -388,7 +374,7 @@ export class Session {
       };
     });
     if (freed) {
-      this.historyRewritten = true;
+      this.recorder.markRewritten();
       this.lastPromptTokens = Math.max(0, this.lastPromptTokens - freed);
     }
     return freed;
@@ -464,7 +450,7 @@ export class Session {
     this.messages = trimmed;
     // Still over the target (one huge turn)? Keep only the newest tool result in full.
     if (trimmed.reduce((a, m) => a + tokensOf(m), 0) > allowance) this.trimToolOutput(1);
-    this.historyRewritten = true;
+    this.recorder.markRewritten();
     this.lastReminder = '';
     this.sinceCompaction = 0;
     const systemTokens = estimateTokens(this.frozenPrefix.system + JSON.stringify(this.frozenPrefix.tools), {
@@ -477,144 +463,7 @@ export class Session {
   /** Drop history after `count` messages (rewind). The next request legitimately diverges from the last one. */
   truncate(count: number) {
     this.messages = this.messages.slice(0, count);
-    this.historyRewritten = true;
-  }
-
-  /**
-   * One telemetry record per request: cache reuse, timings, parse failures, and where the prefix broke (if it did).
-   * Returns the previous request when this one extended it byte for byte on the same model, i.e. when the server
-   * could have reused everything it had already read.
-   */
-  private recordRequest(
-    msgs: Message[],
-    tools: Tool[],
-    stats: Stats,
-    assistant: Message,
-    byName: Map<string, ToolDef>,
-    step: number,
-    think?: Think,
-    watchdog?: TelemetryRecord['watchdog'],
-    outcomes?: ToolOutcome[],
-  ): SentRequest | undefined {
-    const system = JSON.stringify(msgs[0]);
-    const toolsJson = JSON.stringify(tools);
-    const ser = msgs.slice(1).map((m) => JSON.stringify(m));
-    let prefixBreak: TelemetryRecord['prefixBreak'];
-    const prev = this.lastRequest;
-    if (prev && !this.historyRewritten && prev.model === this.model) {
-      if (prev.tools !== toolsJson) prefixBreak = 'tools';
-      else if (prev.system !== system) prefixBreak = 'system';
-      else
-        for (let i = 0; i < prev.messages.length; i++)
-          if (ser[i] !== prev.messages[i]) {
-            prefixBreak = i + 1; // index in the request, counting the system message
-            break;
-          }
-    }
-    const extended = prev && !this.historyRewritten && prev.model === this.model && prefixBreak === undefined;
-    const fullReprocess =
-      !!extended &&
-      !stats.metrics.reloaded &&
-      prev.promptTokens > 1024 &&
-      stats.metrics.cachedTokens < prev.promptTokens * 0.5;
-    this.lastRequest = {
-      system,
-      tools: toolsJson,
-      messages: ser,
-      model: this.model,
-      promptTokens: stats.metrics.promptTokens,
-    };
-    this.historyRewritten = false;
-    let parseFailures = 0;
-    for (const c of assistant.tool_calls ?? []) {
-      const u = Session.unwrap(c.function.name, c.function.arguments);
-      const t = byName.get(u.name);
-      if (!t || t.name === CALL_TOOL || !parseArgs(t, u.args).ok) parseFailures++;
-    }
-    const { backend } = backendFor(this.config.host, this.model);
-    if (!this.templateHashes.has(this.model) && backend.templateHash) {
-      const model = this.model;
-      this.templateHashes.set(model, undefined);
-      void backend.templateHash(backendFor(this.config.host, model).id).then((h) => this.templateHashes.set(model, h));
-    }
-    const r = fromMetrics(stats.metrics, {
-      session: this.id,
-      turn: this.turns,
-      step,
-      stepType: this.ephemeral && this.nextStep !== 'report' ? 'subagent' : this.nextStep,
-      model: this.model,
-      mode: this.mode,
-      templateHash: this.templateHashes.get(this.model),
-      requestHash: shortHash(system + toolsJson + ser.join('\n')),
-      ownPromptTokens: estimateTokens(system + toolsJson + ser.join(''), { model: this.model, headroom: 0 }),
-      think: think ?? this.think,
-      ...(watchdog ? { watchdog } : {}),
-      parseFailures,
-      recoveredCalls: stats.recoveredCalls,
-      ...(prefixBreak !== undefined ? { prefixBreak } : {}),
-      ...(fullReprocess ? { fullReprocess } : {}),
-      ...(outcomes?.length ? { tools: outcomes } : {}),
-    });
-    this.perf.add(r);
-    record(r);
-    // Every real count teaches the estimator this model's characters per token.
-    if (stats.metrics.promptTokens) {
-      const chars =
-        toolsJson.length +
-        msgs.reduce(
-          (a, m) =>
-            a + m.content.length + (m.thinking?.length ?? 0) + (m.tool_calls ? JSON.stringify(m.tool_calls).length : 0),
-          0,
-        );
-      calibrateTokens(this.model, chars, stats.metrics.promptTokens);
-    }
-    return extended ? prev : undefined;
-  }
-
-  /** A request the watchdog cancelled: no server metrics, but it cost wall-clock time. */
-  private recordTrip(
-    step: number,
-    think: Think | undefined,
-    watchdog: NonNullable<TelemetryRecord['watchdog']>,
-    wallMs: number,
-  ) {
-    const { backend } = backendFor(this.config.host, this.model);
-    const r: TelemetryRecord = {
-      ...fromMetrics(
-        {
-          backend: backend.name,
-          promptTokens: 0,
-          cachedTokens: 0,
-          cachedEstimated: false,
-          evaluatedTokens: 0,
-          prefillMs: 0,
-          decodeTokens: 0,
-          decodeMs: 0,
-          reasoningTokens: 0,
-          loadMs: 0,
-          reloaded: false,
-          wallMs,
-          ttftMs: 0,
-        },
-        {
-          session: this.id,
-          turn: this.turns,
-          step,
-          stepType: this.nextStep,
-          model: this.model,
-          mode: this.mode,
-          requestHash: '',
-          ownPromptTokens: 0,
-          think,
-          parseFailures: 0,
-          recoveredCalls: 0,
-        },
-      ),
-      watchdog,
-    };
-    this.historyRewritten = true; // the cancelled request never became part of the server's cache
-    this.perf.add(r);
-    record(r);
+    this.recorder.markRewritten();
   }
 
   private needsApproval(t: ToolDef, args: Record<string, unknown>, risk: Risk): Approval {
@@ -761,13 +610,13 @@ export class Session {
         }
         raw = ev.message.content;
         const reply: Message = { role: 'assistant', content: '' };
-        this.recordRequest(req.messages, req.tools ?? [], ev.stats, reply, new Map(), -1, false);
+        this.recorder.record(req.messages, req.tools ?? [], ev.stats, reply, new Map(), -1, false);
       }
     } catch (e) {
       // A reply cut off mid-stream is no answer: like a stall, the caller carries on without it.
       if (e instanceof BackendError && e.kind === 'truncated' && !o.signal?.aborted) return undefined;
       if (!watch.tripped || o.signal?.aborted) throw e;
-      this.recordTrip(-1, false, watch.tripped, Date.now() - started);
+      this.recorder.trip(-1, false, watch.tripped, Date.now() - started);
     } finally {
       watch.stop();
       this.nextStep = prevStep;
@@ -782,17 +631,12 @@ export class Session {
 
   /** A request's estimated size, and how much of it the server has to read before the first token. */
   private requestEvent(req: { messages: Message[]; tools?: Tool[] }): AgentEvent {
-    const prev = this.lastRequest;
-    // New to the server: everything after what it saw last time.
-    const fresh =
-      !prev || prev.model !== this.model || this.historyRewritten
-        ? req.messages
-        : req.messages.slice(prev.messages.length + 1); // +1: the system message
+    const { fresh, first } = this.recorder.unseen(req.messages);
     const est = (ms: unknown[]) => estimateTokens(JSON.stringify(ms), { model: this.model, headroom: 0 });
     return {
       type: 'request',
       promptTokens: est(req.messages) + est(req.tools ?? []),
-      newTokens: est(fresh) + (prev ? 0 : est(req.tools ?? [])),
+      newTokens: est(fresh) + (first ? est(req.tools ?? []) : 0),
     };
   }
 
@@ -972,12 +816,21 @@ export class Session {
               // Out of tokens while still thinking: nothing usable came back.
               if (ev.stats.metrics.doneReason === 'length' && !m.tool_calls?.length && !m.content.trim()) {
                 watch.tripped = 'decode_cap';
-                this.recordRequest(req.messages, req.tools ?? [], ev.stats, m, byName, step, stepThink, watch.tripped);
+                this.recorder.record(
+                  req.messages,
+                  req.tools ?? [],
+                  ev.stats,
+                  m,
+                  byName,
+                  step,
+                  stepThink,
+                  watch.tripped,
+                );
                 break;
               }
               assistant = m;
               // Only the model's own answered step takes the outcomes; a cut-off request leaves them for its retry.
-              const extended = this.recordRequest(
+              const extended = this.recorder.record(
                 req.messages,
                 req.tools ?? [],
                 ev.stats,
@@ -1067,7 +920,7 @@ export class Session {
         }
         const { tripped } = watch;
         if (tripped) {
-          if (tripped !== 'decode_cap') this.recordTrip(step, stepThink, tripped, Date.now() - started);
+          if (tripped !== 'decode_cap') this.recorder.trip(step, stepThink, tripped, Date.now() - started);
           partial = '';
           const what =
             tripped === 'timeout'
@@ -1189,7 +1042,7 @@ export class Session {
         stepFailed = false;
         const ranTask = calls.some((c) => c.function.name === 'task');
         for (const call of calls) {
-          const unwrapped = Session.unwrap(call.function.name, call.function.arguments);
+          const unwrapped = unwrapCall(call.function.name, call.function.arguments);
           const name = unwrapped.name;
           const id = randomUUID();
           const tool = name === CALL_TOOL ? undefined : byName.get(name);
