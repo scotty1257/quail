@@ -25,6 +25,20 @@ export function displayPath(cwd: string, abs: string): string {
   return tildePath(abs);
 }
 
+/**
+ * Shell startup files in the home folder. People export API keys in them, and a model once read ~/.zshrc for a key
+ * while building an unrelated web page.
+ */
+const SHELL_STARTUP = [
+  '.zshrc',
+  '.zshenv',
+  '.zprofile',
+  '.bashrc',
+  '.bash_profile',
+  '.profile',
+  '.config/fish/config.fish',
+];
+
 /** Places in the home folder that hold credentials, and what they hold. */
 const HOME_SECRETS: [path: string, holds: string][] = [
   ['.ssh', 'your SSH keys'],
@@ -41,6 +55,7 @@ const HOME_SECRETS: [path: string, holds: string][] = [
   ['.config/gcloud', 'your Google Cloud credentials'],
   ['.azure', 'your Azure credentials'],
   ['Library/Keychains', 'your macOS keychains'],
+  ...SHELL_STARTUP.map((p): [string, string] => [p, 'shell startup commands, where API keys are often exported']),
 ];
 
 const ENV_FILE = /^\.env(\..+)?$/i;

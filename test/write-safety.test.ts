@@ -135,6 +135,26 @@ describe('secret files always ask to read', () => {
     expect(ask(readFileTool, { path: '~/.docker/daemon.json' }, proj)).toBeUndefined();
   });
 
+  // Shell startup files are where people export API keys; a model once read ~/.zshrc looking for one.
+  it('asks to read shell startup files, which often export API keys', () => {
+    const proj = tempDir('proj');
+    writeFileSync(join(home, '.zshrc'), 'export NVIDIA_API_KEY=secret\n');
+    for (const path of [
+      '~/.zshrc',
+      '~/.zshenv',
+      '~/.zprofile',
+      '~/.bashrc',
+      '~/.bash_profile',
+      '~/.profile',
+      '~/.config/fish/config.fish',
+      join(home, '.ZSHRC'),
+    ])
+      expect(ask(readFileTool, { path }, proj), path).toMatch(/shell startup commands/);
+    writeFileSync(join(proj, 'index.ts'), 'export {};\n');
+    for (const path of ['index.ts', '~/.profile.d/x.sh', '~/.config/fish/functions/x.fish'])
+      expect(ask(readFileTool, { path }, proj), path).toBeUndefined();
+  });
+
   it("asks for quail's own credentials.json", () => {
     const proj = tempDir('proj');
     const path = join(home, '.config', 'quail', 'credentials.json');
