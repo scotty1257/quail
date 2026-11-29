@@ -215,6 +215,14 @@ config and the remaining modules), and the architecture report's steps (A, S, C)
   - Accepted exceptions to "nothing outside src/ui imports it": interactive.tsx, cli/setup.ts and cli/memory.ts (Markdown printing), pinned in test/layering.test.ts.
 - [ ] The rest: location, lsp, mcp, apidocs, bench and doctor split by responsibility (done); no fallbacks that copy `DEFAULTS` and a shared `test/helpers.ts` (done outside src/agent); code-mode prompt as arrays of lines (done). Left: dead exports (`shutdownAll`, `runningLsp`, `LspClient.otherDiagnostics` and a repo-wide sweep), and the re-exports of `formatDiagnostics` (lsp.ts) and `missingMemberHints` (apidocs.ts) once session.ts imports the submodules.
 
+*From real use (2026-11-28), done:*
+- [x] Plain `quail` in a git repo starts code mode; `/code` and `/chat` carry the conversation across; the status bar names the mode; `-c` continues the newest session in any mode. (Users ran chat mode in project folders and got "I can't build that".)
+- [x] The `/` list reaches every command (it showed 10 of ~37), scrolls, and matches help text.
+- [x] Memory extraction skips technical details of the work; prompts never ask for secrets and do the work instead of handing out steps; reading shell startup files asks.
+- [x] Heavy default `gpt-oss:20b` (13 GB; the 27B ran out of GPU memory on 24 GB). Checked at a 26K-token prompt.
+- [x] Thinking routing per model: quail detects and remembers models whose template re-reads the prompt when thinking switches (2 hits, 30-day expiry), so `policy = "fixed"` isn't needed. Live: ornith tool steps 0 reasoning tokens, 97–99% cached.
+- [x] `quail stats` shows which tools fail and why (`tools` on each telemetry record).
+
 *Phase 4 — features (proposed; the order is the owner's call):*
 - [ ] Voice input with whisper.cpp (push-to-talk in the input box; `[voice]` config).
 - [ ] Network egress after secrets: once a turn has read a secret or an outside-the-project file, network tools ask (closes the read-then-exfiltrate path that SEC-5 leaves open by default).
