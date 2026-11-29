@@ -125,6 +125,11 @@ export interface Hook {
   command: string;
   /** Seconds (default 60). */
   timeout?: number;
+  /**
+   * PreToolUse only: when the hook fails (can't start, times out, is killed, exits other than 0 or 2), block the
+   * call instead of letting it run. For a security hook, failing open is worse than having no hook. Default false.
+   */
+  failClosed?: boolean;
 }
 export interface Checks {
   /** Fast check run after every edit (e.g. "npx tsc --noEmit"); failures are appended to the edit result. */
@@ -479,6 +484,11 @@ export const CONFIG_TEMPLATE = `# quail configuration — every key is optional;
 # event = "PostToolUse"
 # match = "edit_file|write_file"
 # command = "npx prettier --write \\"$QUAIL_FILE\\""
+# [[hooks]]
+# event = "PreToolUse"
+# match = "run_command"
+# command = "./scripts/guard.sh"
+# failClosed = true            # PreToolUse only: block the call if the hook crashes or times out
 `;
 
 export function ensureConfigFile(): string {

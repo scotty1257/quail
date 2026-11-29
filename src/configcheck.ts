@@ -47,6 +47,42 @@ function distance(a: string, b: string): number {
   return d[a.length][b.length];
 }
 
+/** The closest of `keys` to a mistyped `key`, if one is near enough to suggest. */
+function nearest(key: string, keys: string[]): string | undefined {
+  return keys
+    .map((k) => [k, distance(key, k)] as const)
+    .filter(([, n]) => n <= 2)
+    .sort((a, b) => a[1] - b[1])[0]?.[0];
+}
+
+/** The keys a `[[hooks]]` table may have (src/config.ts Hook). */
+const HOOK_KEYS = ['event', 'match', 'command', 'timeout', 'failClosed'];
+
+/**
+ * Problems with one `[[hooks]]` table. A failClosed that isn't a boolean is reported but kept: runHooks treats any
+ * value other than `false` as on, so a typo never leaves a security hook failing open.
+ */
+function hookIssues(h: unknown, i: number): ConfigIssue[] {
+  const at = `hooks[${i}]`;
+  if (!isObj(h) || typeof h.command !== 'string') return [{ path: at, message: 'needs a `command` string' }];
+  if (!ENUMS['hooks.event'].includes(h.event as string))
+    return [{ path: `${at}.event`, message: `must be one of ${ENUMS['hooks.event'].join(', ')}` }];
+  const issues: ConfigIssue[] = [];
+  for (const key of Object.keys(h).filter((k) => !HOOK_KEYS.includes(k))) {
+    const near = nearest(key, HOOK_KEYS);
+    issues.push({ path: `${at}.${key}`, message: `unknown hook setting${near ? ` — did you mean \`${near}\`?` : ''}` });
+  }
+  if (h.failClosed === undefined) return issues;
+  if (typeof h.failClosed !== 'boolean')
+    issues.push({ path: `${at}.failClosed`, message: 'must be true or false; treating it as on (true)' });
+  else if (h.failClosed && h.event !== 'PreToolUse')
+    issues.push({
+      path: `${at}.failClosed`,
+      message: `only applies to PreToolUse hooks; a ${h.event} hook that fails is only reported`,
+    });
+  return issues;
+}
+
 const kind = (v: unknown) => (Array.isArray(v) ? 'array' : v === null ? 'null' : typeof v);
 const isObj = (v: unknown): v is Record<string, unknown> => kind(v) === 'object';
 
@@ -63,10 +99,7 @@ export function validateConfig(raw: Record<string, unknown>, defaults: Record<st
       const path = prefix ? `${prefix}.${key}` : key;
       const v = obj[key];
       if (!(key in def)) {
-        const near = Object.keys(def)
-          .map((k) => [k, distance(key, k)] as const)
-          .filter(([, n]) => n <= 2)
-          .sort((a, b) => a[1] - b[1])[0]?.[0];
+        const near = nearest(key, Object.keys(def));
         issues.push({
           path,
           message: `unknown setting${near ? ` — did you mean \`${prefix ? `${prefix}.` : ''}${near}\`?` : ''}`,
@@ -95,10 +128,7 @@ export function validateConfig(raw: Record<string, unknown>, defaults: Record<st
     if (path === 'hooks') {
       if (!Array.isArray(v)) return drop(obj, key, path, 'an array of hook tables', v);
       v.forEach((h, i) => {
-        if (!isObj(h) || typeof h.command !== 'string')
-          issues.push({ path: `hooks[${i}]`, message: 'needs a `command` string' });
-        else if (!ENUMS['hooks.event'].includes(h.event as string))
-          issues.push({ path: `hooks[${i}].event`, message: `must be one of ${ENUMS['hooks.event'].join(', ')}` });
+        issues.push(...hookIssues(h, i));
       });
       return;
     }

@@ -653,6 +653,10 @@ export interface ShellResult {
   stdout: string;
   stderr: string;
   timedOut: boolean;
+  /** The signal that ended the command, when one did (its code is then 1, or 124 after a timeout). */
+  signal?: string;
+  /** The shell itself couldn't be started (code 127; stderr says why). */
+  startFailed?: boolean;
 }
 
 /**
@@ -692,9 +696,17 @@ export function runShell(
       stderr = (stderr + d.toString()).slice(-400_000);
       o.onOutput?.(d.toString());
     });
-    child.on('error', (e) => resolve({ code: 127, stdout, stderr: e.message, timedOut: run.timedOut }));
-    child.on('close', (code) =>
-      resolve({ code: run.timedOut ? 124 : (code ?? 1), stdout, stderr, timedOut: run.timedOut }),
+    child.on('error', (e) =>
+      resolve({ code: 127, stdout, stderr: e.message, timedOut: run.timedOut, startFailed: true }),
+    );
+    child.on('close', (code, signal) =>
+      resolve({
+        code: run.timedOut ? 124 : (code ?? 1),
+        stdout,
+        stderr,
+        timedOut: run.timedOut,
+        ...(signal ? { signal } : {}),
+      }),
     );
     child.stdin?.on('error', () => {});
     child.stdin?.end(o.input ?? '');
@@ -771,12 +783,38 @@ export async function runHooks(
     } else if (r.code === 2) {
       out.block = (r.stderr.trim() || r.stdout.trim() || `blocked by hook: ${h.command}`).slice(0, 8000);
       break;
+    } else if (failsClosed(h, event)) {
+      const how = hookFailure(r, h.timeout ?? 60);
+      out.block = `the hook \`${h.command}\` failed (${how}) and is set to fail closed, so this call was not run. Don't retry it; tell the user the hook needs fixing.`;
+      out.warnings.push(
+        `Blocked ${payload.tool ?? 'the'} call: PreToolUse hook \`${h.command}\` ${how}, and it has failClosed = true. Fix the hook, or set failClosed = false to let calls run when it fails.${sandboxNote(r, sandbox)}`,
+      );
+      break;
     } else
       out.warnings.push(
         `hook \`${h.command}\` ${r.timedOut ? 'timed out' : `exited ${r.code}`}${r.stderr.trim() ? `: ${r.stderr.trim().split('\n')[0]}` : ''}${sandboxNote(r, sandbox)}`,
       );
   }
   return out;
+}
+
+/**
+ * Whether a failure of hook `h` blocks the call: only PreToolUse hooks can, and any failClosed value other than
+ * `false` counts as on, so a mistyped value (`"true"`, `1`) never quietly leaves a security hook failing open.
+ */
+function failsClosed(h: Hook, event: HookEvent): boolean {
+  return event === 'PreToolUse' && h.failClosed !== undefined && h.failClosed !== false;
+}
+
+/** How a hook failed, in words for the user and the model: "timed out after 60s", "exited with 1". */
+function hookFailure(r: ShellResult, timeoutSec: number): string {
+  const why = r.stderr.trim().split('\n')[0]?.slice(0, 200);
+  if (r.timedOut) return `timed out after ${timeoutSec}s`;
+  if (r.startFailed) return `couldn't start: ${why || 'the shell failed to launch'}`;
+  if (r.signal) return `was killed by ${r.signal}`;
+  // The shell's own codes: 127 is "command not found", 126 "found but can't be run" (permissions, not a program).
+  if (r.code === 127 || r.code === 126) return `couldn't start (exit ${r.code}${why ? `: ${why}` : ''})`;
+  return `exited with ${r.code}${why ? `: ${why}` : ''}`;
 }
 
 /** Run a check command; returns undefined when it passes. */

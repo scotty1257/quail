@@ -48,6 +48,21 @@ describe('validateConfig', () => {
     ]);
     expect(cleaned.grounding).toBeUndefined();
   });
+  it('checks failClosed on hooks, and keeps a mistyped value on so the hook still fails closed', () => {
+    const { issues, cleaned } = check({
+      hooks: [
+        { event: 'PreToolUse', command: 'a', failClosed: true },
+        { event: 'PreToolUse', command: 'b', failClosed: 'yes' },
+        { event: 'Stop', command: 'c', failClosed: true },
+        { event: 'PreToolUse', command: 'd', failclosed: true },
+      ],
+    });
+    expect(issues.map((i) => i.path)).toEqual(['hooks[1].failClosed', 'hooks[2].failClosed', 'hooks[3].failclosed']);
+    expect(issues[0].message).toMatch(/true or false.*on/);
+    expect(issues[1].message).toMatch(/only.*PreToolUse/);
+    expect(issues[2].message).toContain('failClosed');
+    expect((cleaned.hooks as Record<string, unknown>[])[1].failClosed).toBe('yes');
+  });
 });
 
 import { parse } from 'smol-toml';
