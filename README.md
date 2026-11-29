@@ -25,8 +25,8 @@ Requires Node 22.13+ and a running Ollama.
 
 | | |
 |---|---|
-| `quail` | Personal assistant: memory, notes, todos, web |
-| `quail code` | Coding agent in the current directory |
+| `quail` | Coding agent inside a git repo; personal assistant (memory, notes, todos, web) anywhere else |
+| `quail code` / `quail chat` | Pick the coding agent or the personal assistant outright |
 | `quail ask "…"` | One-shot answer. Pipe input in: `git diff \| quail ask "review this"` |
 | `quail today` | Morning briefing: calendar, Apple Reminders, todos, weather |
 | `quail cmd "…"` | Suggest a shell command. Better: the `??` widget (below) |
@@ -39,15 +39,17 @@ Requires Node 22.13+ and a running Ollama.
 | `quail profile …` | Pin a model's build, template and server settings; refuse to run when they drift |
 | `quail stats` | Cache reuse, prefill, reloads and tool-call failures per model, from local telemetry |
 | `quail serve [port]` | Local HTTP API over the agent (server-sent events) |
-| `quail -c` / `quail code -c` | Continue the last session in this directory |
+| `quail -c` | Continue the newest conversation in this directory, in the mode it was last in (`quail code -c` / `quail chat -c` look in one mode only) |
 | `quail models` | List models and which role each one plays |
 | `quail memory [list\|add\|rm]` | Manage what quail remembers |
 | `quail config` | Create the config file and print its path |
 | `quail doctor` | Check Ollama, your models, the config, MCP servers, git, the sandbox, the terminal and disk use |
 | `quail sessions [list\|search\|rm\|prune]` | List, find, delete or prune saved sessions |
 
-**In the app:** `/help`, `/model`, `/heavy`, `/think`, `/auto`, `/plan`, `/agents`, `/jobs`, `/permissions`, `/trust`, `/web`, `/retry`, `/rewind`, `/undo`, `/diff [turn|git]`, `/clear`, `/compact`, `/context`, `/perf`, `/resume`, `/sessions <search>`, `/rename <title>`, `/copy [code|<n>|list]`, `/export`, `/memory`, `/todos`, `/say`, `/mcp`, `/doctor`, `/config`, plus your own commands.
+**In the app:** `/help`, `/code`, `/chat`, `/model`, `/heavy`, `/think`, `/auto`, `/plan`, `/agents`, `/jobs`, `/permissions`, `/trust`, `/web`, `/retry`, `/rewind`, `/undo`, `/diff [turn|git]`, `/clear`, `/compact`, `/context`, `/perf`, `/resume`, `/sessions <search>`, `/rename <title>`, `/copy [code|<n>|list]`, `/export`, `/memory`, `/todos`, `/say`, `/mcp`, `/doctor`, `/config`, plus your own commands.
 
+- `/code` and `/chat` move the conversation you're in to the other mode. Code mode reads, edits and runs things in this folder (asking before risky actions); chat mode is the personal assistant and has no file-editing tools. Messages, title, `--allow`/`--deny` rules, tools you answered "always" to, checkpoints, auto and think carry over; the model switches to that mode's default from `[models]` unless you picked one with `/model`, `/heavy` or `-m`. The status bar shows which mode you're in.
+- Type `/` to list every command; ↑/↓ scroll the list, and typing filters it by name or description (`/key` finds `/connect`).
 - `/retry` undoes the last turn (files included) and sends your message again.
 - `/diff` shows what changed this session, `/diff turn` since the last turn began, `/diff git` against `HEAD`.
 - `/context` shows what fills the context: system prompt, tool schemas, your messages, replies and tool results, and the largest items.
@@ -110,7 +112,7 @@ To add your own agent, put a Markdown file in `~/.config/quail/agents/` or `.qua
 ---
 description: Reviews a diff for bugs
 tools: read_file, grep, run_command
-model: qwen3.8:27b-mlx
+model: gpt-oss:20b
 ---
 You are a careful reviewer. …
 ```
@@ -245,7 +247,7 @@ Drop Markdown prompts in `~/.config/quail/commands/` or `.quail/commands/`:
 ```markdown
 ---
 description: Review staged changes
-model: qwen3.8:27b-mlx
+model: gpt-oss:20b
 ---
 Review this diff for bugs and risky changes. Focus: $ARGUMENTS
 !`git diff --cached`
@@ -329,7 +331,7 @@ userName = "Scott"
 [models]
 chat  = "qwen3.5:4b"
 code  = "qwen3.5:4b"
-heavy = "qwen3.8:27b-mlx"
+heavy = "gpt-oss:20b"
 [think]
 code = true
 [context]

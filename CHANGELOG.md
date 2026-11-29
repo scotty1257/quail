@@ -5,6 +5,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 ## [Unreleased]
 
 ### Added
+- Plain `quail` starts in code mode inside a git repo, so it edits files and runs commands when you ask it to build something; it says so at start-up, and the status bar shows `chat` or `code`. `/code` and `/chat` carry the conversation you're in to the other mode. `quail chat` and `quail code` still pick a mode outright, and `-p` runs are unchanged.
 - Typing `/` lists every command, not just the first 10. The list shows eight at a time and scrolls with ↑/↓, and it also matches text inside a command's name or help (`/key` finds `/connect`).
 - A warning when auto mode is on in your home folder (or a folder above your projects), where it can't run commands without asking.
 - NVIDIA NIM as a hosted provider: `quail setup nvidia` or `/connect nvidia` (the key is checked without using quota), its chat models in `/model` and `quail models nvidia`, and a key check in `quail doctor`. Use models as `nvidia/<org>/<model>`.
@@ -73,6 +74,9 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - A big model directing a small one: with `models.agent` set to a smaller model, the `task` tool tells the main model to give its subagents narrow jobs and check their reports, and each subagent's line names its model.
 
 ### Changed
+- `quail -c` continues the newest conversation in this folder in whichever mode it was last in, and `--resume` keeps a session's own mode; `quail code -c` and `quail chat -c` still look in one mode only.
+- The default `/heavy` model is now `gpt-oss:20b` (13 GB), which fits on a 24 GB Mac; `qwen3.8:27b-mlx` ran out of GPU memory there. Set `models.heavy` to keep your own choice.
+- In code mode the model does the work itself instead of telling you to run steps; in chat it tells you to type `/code` when you ask it to build or change code.
 - A mistyped subcommand such as `quail modles` says "Unknown command" and suggests the nearest one (`quail models`) instead of starting a chat. To send a single word as a chat message, use `quail chat <word>`.
 - Faster on long sessions: after a resize or ctrl+o, the fullscreen view lays out only the transcript near what you're looking at (a 2,000-line transcript went from about 105 ms to 12 ms a frame). A long code block streams smoothly even when shown in full, `@` file suggestions keep up with fast typing, and files created during the session appear within about 10 seconds.
 - A `!` command typed while quail is busy waits its turn and runs in the shell, instead of going to the model as a message.
@@ -95,6 +99,8 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - Cancelling now also stops an Ollama request that is still waiting for the model to load.
 
 ### Fixed
+- Chat memory no longer saves technical details of your work (code, files, bugs, tools, configuration, where keys are kept) as facts about you. Ones saved before stay until you remove them with `/memory forget <id>`.
+- quail never asks you to paste an API key, password or token, and won't read your shell startup files looking for one; code it writes reads secrets from environment variables.
 - Auto mode no longer asks before test runners such as `node --test`, `python -m pytest` or `npx jest`, or before a command that starts by `cd`-ing into a folder inside the project (`cd sub && npm test`). Small models lost coding tasks to this. It still asks when a line pipes or redirects code into an interpreter (`curl … | node`, `node < file.js`), and for any other `cd`, such as one that leaves the project.
 - `/diff` no longer mistakes a changed line starting with `---` or `+++` for a file header, and shows file names with spaces, accents or quotes correctly.
 - Home folders shorten to `~` only for the real home folder, times read correctly at the minute and the hour (no more "60.0s"), and lines with CJK text or emoji no longer run past the edge of the terminal.
@@ -169,6 +175,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - quail ran React's development build; `dist/quail.js` is now a launcher that sets `NODE_ENV=production` before loading the app (`dist/app.js`), and code highlighting loads on first use.
 
 ### Security
+- Reading `~/.zshrc`, `~/.zshenv`, `~/.zprofile`, `~/.bashrc`, `~/.bash_profile`, `~/.profile` or `~/.config/fish/config.fish`, or running a command that names one, always asks first, since these often export API keys.
 - `@`-mentions follow your permission rules: a file a deny rule covers is skipped with a note, and a mentioned folder's listing leaves such files out. Ask rules count as approved, since you typed the mention.
 - `code_nav` hover doesn't show text from a definition in a file your deny or ask rules cover, and code mode's repo map and file list leave out files a deny rule covers.
 - `quail -p` tightens permissions on quail's own files too, as an interactive start already did.
