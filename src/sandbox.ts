@@ -107,12 +107,18 @@ function writeAreas(cwd: string): { writable: string[]; pathDirs: string[]; ance
   return { writable, pathDirs, ancestors: writableAncestors(pathDirs, writable) };
 }
 
+/** The devices sandboxProfile lets every command write: /dev/null, /dev/zero, /dev/dtracehelper, terminals, /dev/fd. */
+const DEVICE_WRITES = /^\/dev\/(?:null|zero|dtracehelper)$|^\/dev\/tty|^\/dev\/fd\//;
+
 /**
  * Whether sandboxProfile(cwd) refuses a write to `path` (absolute, as a command printed it): it lies outside every
  * writable area, or in a protected PATH folder. The denial check in src/tools/sandboxdenial.ts uses it to tell a
  * sandbox block from an ordinary permission error inside the project.
  */
 export function sandboxBlocksWrite(cwd: string, path: string): boolean {
+  // The devices the profile allows (its literal and regex rules), checked by name: realpath would turn /dev/fd/1 into
+  // whatever the descriptor is.
+  if (DEVICE_WRITES.test(resolve(path))) return false;
   const { writable, pathDirs, ancestors } = writeAreas(cwd);
   const p = realish(path);
   if (pathDirs.some((d) => inside(d, p)) || ancestors.some((a) => a.toLowerCase() === p.toLowerCase())) return true;

@@ -5,10 +5,18 @@
  * it). The table stays short and conservative: a hint that fires on the wrong output costs more than no hint.
  */
 
+/**
+ * A package name as npm writes it (`name`, `@scope/name`). It must start with a letter, digit or `@`, so text in
+ * the output can't slip an option such as `--force` into a hint.
+ */
+const PKG = String.raw`(?:@[a-z0-9][\w.-]*\/)?[a-z0-9][\w.-]*`;
+
 /** Package names from npm's `npm warn install-scripts   name@1.2.3 (install: …)` lines. */
 function unapprovedScripts(output: string): string[] {
   if (!/install scripts not yet covered by allowScripts/.test(output)) return [];
-  const names = [...output.matchAll(/install-scripts\s+((?:@[\w.-]+\/)?[\w.-]+)@\S+\s+\(/g)].map((m) => m[1]);
+  const names = [...output.matchAll(new RegExp(String.raw`install-scripts\s+(${PKG})@\S+\s+\(`, 'gi'))].map(
+    (m) => m[1],
+  );
   return [...new Set(names)];
 }
 
@@ -16,7 +24,7 @@ function unapprovedScripts(output: string): string[] {
 function npxMissing(output: string): string[] {
   const list = output.match(/canceled due to missing packages and no YES option:\s*\[([^\]]*)\]/)?.[1];
   if (!list) return [];
-  return [...list.matchAll(/"((?:@[\w.-]+\/)?[\w.-]+)(?:@[^"]*)?"/g)].map((m) => m[1]);
+  return [...list.matchAll(new RegExp(`"(${PKG})(?:@[^"]*)?"`, 'gi'))].map((m) => m[1]);
 }
 
 /** Homebrew formulas for common tools whose names differ from the command, or are worth naming. */

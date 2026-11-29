@@ -15,7 +15,7 @@ import {
   takePendingKills,
 } from '../sandbox';
 import { defineTool, truncate } from './registry';
-import { sandboxDenial, sandboxHint } from './sandboxdenial';
+import { type SandboxBlock, sandboxDenial, sandboxHint } from './sandboxdenial';
 import {
   RUNS_LATER_NAMES,
   readTaintReason,
@@ -699,7 +699,18 @@ const foregroundGroups = new Set<number>();
 const COMMAND_ENV = { CI: '1', FORCE_COLOR: '0', NO_COLOR: '1', PAGER: 'cat', GIT_PAGER: 'cat', CDPATH: '' };
 
 /** Whether a sandboxed command's output shows quail's sandbox blocked a write (see sandboxDenial). */
-const sandboxBlockIn = (out: string, cwd: string) => sandboxDenial(out, (p) => sandboxBlocksWrite(cwd, p));
+const sandboxBlockIn = (out: string, cwd: string, offline: boolean) =>
+  sandboxDenial(out, (p) => sandboxBlocksWrite(cwd, p), { offline });
+
+/**
+ * What a sandboxed command's output gets after a block: the hint, or for a run cut off from the network the offline
+ * note (which says why and how to let it out). `offlineNote` is added separately for any failed offline run, so it is
+ * left out here when that will happen.
+ */
+function blockNote(block: SandboxBlock, offlineNote: string | undefined, failed: boolean): string {
+  if (block.offline && offlineNote) return failed ? '' : offlineNote;
+  return sandboxHint(block);
+}
 
 /** The setup hints for a command's output (see setupHints); Homebrew lines only on macOS. */
 const hintsFor = (out: string) => setupHints(out, { brew: process.platform === 'darwin' }).join('');
@@ -845,10 +856,11 @@ export const jobsTool = defineTool({
     j.readTo = j.out.length;
     if (j.exitCode !== undefined) j.reported = true;
     let body = truncate(fresh.trim(), 12000) || '(no new output)';
-    const blocked = j.sandboxed ? sandboxBlockIn(fresh, j.cwd) : undefined;
-    if (blocked) body += sandboxHint(blocked);
+    const blocked = j.sandboxed ? sandboxBlockIn(fresh, j.cwd, !!j.offline) : undefined;
+    const failed = j.exitCode !== undefined && j.exitCode !== 0;
+    if (blocked) body += blockNote(blocked, j.offline, failed);
     body += hintsFor(fresh);
-    if (j.offline && j.exitCode !== undefined && j.exitCode !== 0) body += j.offline;
+    if (j.offline && failed) body += j.offline;
     return {
       output: `${body}\n[${jobLine(j)}]`,
       summary: `${fresh.trim() ? fresh.trim().split('\n').length : 0} new lines · ${j.exitCode === undefined ? 'running' : `exit ${j.exitCode}`}`,
@@ -941,10 +953,11 @@ export const runCommandTool = defineTool({
         // No truncation here: the session caps every tool result and keeps the full output in a scratch file.
         let body = out.trim() || '(no output)';
         // Checked whatever the exit code: a pipe (`npm i -g x 2>&1 | tail`) hides a blocked command's failure.
-        const blocked = sandboxed ? sandboxBlockIn(out, ctx.cwd) : undefined;
-        if (blocked) body += sandboxHint(blocked);
+        const offlineNote = sandboxed ? ctx.offline?.note : undefined;
+        const blocked = sandboxed ? sandboxBlockIn(out, ctx.cwd, !!offlineNote) : undefined;
+        if (blocked) body += blockNote(blocked, offlineNote, code !== 0);
         body += hintsFor(out);
-        if (sandboxed && code !== 0 && ctx.offline) body += ctx.offline.note;
+        if (offlineNote && code !== 0) body += offlineNote;
         const status = stopped ? `[${stopped}]` : `[exit ${code}]`;
         const lines = out.trim() ? out.trim().split('\n').length : 0;
         resolve({

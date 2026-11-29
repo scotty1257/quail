@@ -32,6 +32,16 @@ describe('setupHints', () => {
     ]);
   });
 
+  it('only names packages that look like package names, so no option can be slipped in', () => {
+    const scripts = [
+      'npm warn install-scripts 2 packages have install scripts not yet covered by allowScripts:',
+      'npm warn install-scripts   --force@1.0.0 (install: x)',
+      'npm warn install-scripts   -y@1.0.0 (install: x)',
+    ].join('\n');
+    expect(hints(scripts)).toEqual([]);
+    expect(hints('npm error npx canceled due to missing packages and no YES option: ["--yes@1.0.0"]')).toEqual([]);
+  });
+
   it('explains npx refusing to install a package (real npm 11 output)', () => {
     const out = 'npm error npx canceled due to missing packages and no YES option: ["node-gyp@13.1.0"]';
     expect(hints(out)).toEqual(['\n[hint: Use `npx --yes node-gyp` or add it as a dev dependency.]']);

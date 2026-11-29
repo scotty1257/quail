@@ -176,9 +176,9 @@ describe('a command the sandbox blocked', () => {
     'a remembered prefix still asks after a secret read, since it runs with the network',
     async () => {
       const s = await session();
-      s.unsandboxed.push(['mkdir']);
+      s.unsandboxed.push(['npm', 'install', '-g']);
       const answer = (r: ApprovalRequest) => (r.tool.name === 'read_file' ? 'yes' : 'no');
-      const asked = await turn(s, [call('read_file', { path: '~/.zshrc' }), mkdirOpt], answer);
+      const asked = await turn(s, [call('read_file', { path: '~/.zshrc' }), install], answer);
       const commandAsk = asked.filter((r) => r.tool.name === 'run_command');
       expect(commandAsk.map((r) => r.reason)).toEqual([expect.stringMatching(/so network calls ask first/)]);
       expect(commandAsk[0].sandboxBlocked).toBeUndefined();

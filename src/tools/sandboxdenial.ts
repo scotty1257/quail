@@ -8,9 +8,14 @@
  * The outputs it is tested with were taken from real commands under sandbox-exec on macOS 27 (test/sandbox-denial.test.ts).
  */
 
-/** A sandbox block: the path the command tried to write, when its output named one. */
+/**
+ * A sandbox block: the path the command tried to write, when its output named one, or `offline` when a run with the
+ * network cut off (after a taint) was refused something without a path, which is the network far more often than a
+ * write.
+ */
 export interface SandboxBlock {
   path?: string;
+  offline?: true;
 }
 
 /** Lines that mean the kernel refused an operation the way the sandbox does (EPERM). */
@@ -21,8 +26,19 @@ const DENIED = [
   /rejected by your operating system/i, // npm's summary of an EPERM
   /sandbox_apply|sandbox-exec:/i, // the sandbox itself could not start
 ];
-/** Lines that only count when the path they name is one the sandbox refuses: EACCES is also a plain permission error. */
+/**
+ * Lines that only count when they are a write to a path the sandbox refuses. Seatbelt answers a denied write with
+ * EPERM, so EACCES is nearly always an ordinary permission error, and a read never is the sandbox (it allows reads).
+ */
 const DENIED_IF_PATH = [/\bEACCES\b/, /permission denied/i];
+/** The write operations an EACCES line must name to count (node's `EACCES: permission denied, mkdir '/x'`). */
+const WRITE_OP = /\b(?:mkdir|rename|unlink|rmdir|symlink|link|copyfile|chmod|chown|utime|write)\b/;
+/**
+ * A refused read: macOS privacy controls answer reads with EPERM too (`ls ~/Library/Mail`), which the sandbox never
+ * does. `open` isn't here: node opens a file to write it.
+ */
+const READ_DENIAL =
+  /^(?:ls|cat|find|grep|rg|du|stat|head|tail|less|more|file|wc|xattr|tar):|\b(?:scandir|lstat|stat|readdir|opendir|access|read)\b(?!-only)/;
 /** Signs strong enough to count as a block when the output names no path at all. */
 const DENIED_WITHOUT_PATH = [
   /operation not permitted/i,
@@ -33,11 +49,20 @@ const DENIED_WITHOUT_PATH = [
 /** npm names the path on a line of its own (`npm error path /opt/…`, or `path: '/opt/…'` in an error object). */
 const NPM_PATH = /^npm (?:error|ERR!)\s+(?:path:?\s)/;
 
+/** The longest path quail shows: it comes from the command's output, which the model can shape. */
+const MAX_PATH = 200;
+
+/** A path from the output made safe to show: no control characters (terminal escapes), and capped. */
+function cleanPath(path: string): string {
+  const plain = path.replace(/[\u0000-\u001f\u007f-\u009f]/g, '');
+  return plain.length > MAX_PATH ? `${plain.slice(0, MAX_PATH - 1)}…` : plain;
+}
+
 /** Absolute paths in a line, without the quotes and punctuation that tools put around them. */
 function pathsIn(line: string): string[] {
   const found: string[] = [];
   for (const m of line.matchAll(/(?:^|[\s'"`(=,])(\/[^\s'"`:,)]+)/g)) {
-    const path = m[1].replace(/[.;]+$/, '');
+    const path = cleanPath(m[1].replace(/[.;]+$/, ''));
     if (path.length > 1) found.push(path);
   }
   return found;
@@ -46,22 +71,31 @@ function pathsIn(line: string): string[] {
 /**
  * Whether a sandboxed command's output shows the sandbox blocked a write, and where. `blocks` says whether the sandbox
  * refuses a write to a path (sandboxBlocksWrite for the project): a refusal inside the writable areas is an ordinary
- * permission error and isn't reported, and a path-less denial counts only for the strongest signs.
+ * permission error and isn't reported, and a path-less denial counts only for the strongest signs. `offline`: the run
+ * had the network cut off, so a path-less denial is reported as that instead.
  */
-export function sandboxDenial(output: string, blocks: (path: string) => boolean): SandboxBlock | undefined {
-  const lines = output.split(/\r?\n/);
+export function sandboxDenial(
+  output: string,
+  blocks: (path: string) => boolean,
+  o: { offline?: boolean } = {},
+): SandboxBlock | undefined {
+  const lines = output.split(/\r?\n/).filter((l) => !READ_DENIAL.test(l));
   const strong = lines.filter((l) => DENIED.some((re) => re.test(l)));
-  const weak = lines.filter((l) => DENIED_IF_PATH.some((re) => re.test(l)));
+  const weak = lines.filter((l) => DENIED_IF_PATH.some((re) => re.test(l)) && WRITE_OP.test(l));
   if (!strong.length && !weak.length) return;
-  const named = [...strong, ...weak, ...lines.filter((l) => NPM_PATH.test(l))].flatMap(pathsIn);
+  const npmPaths = strong.length ? lines.filter((l) => NPM_PATH.test(l)) : [];
+  const named = [...strong, ...weak, ...npmPaths].flatMap(pathsIn);
   const blocked = named.find(blocks);
   if (blocked) return { path: blocked };
   if (named.length) return;
+  if (o.offline && strong.length) return { offline: true };
   return strong.some((l) => DENIED_WITHOUT_PATH.some((re) => re.test(l))) ? {} : undefined;
 }
 
 /** What the model is told after a block, naming the path when it is known. */
 export function sandboxHint(block: SandboxBlock): string {
+  if (block.offline)
+    return "\n[sandbox: quail's sandbox cut this command off from the network. Don't retry it with other flags; ask the user to run it.]";
   const where = block.path ? ` from writing to ${block.path}` : '';
   return `\n[sandbox: quail's sandbox stopped this command${where}. Auto mode only lets commands write inside the project, temp and cache folders. Don't retry it with other flags; ask the user to run it, or to turn off auto mode.]`;
 }

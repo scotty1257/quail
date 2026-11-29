@@ -1282,7 +1282,7 @@ export class Session {
       risk,
       // A reason makes any approver that can't show this dialog say no.
       reason: network ?? 'it would run outside the sandbox',
-      sandboxBlocked: { path: first.sandboxBlocked?.path, prefix: prefix?.join(' '), network },
+      sandboxBlocked: { ...first.sandboxBlocked, prefix: prefix?.join(' '), network },
     });
     if (answer === 'always' && prefix) this.unsandboxed.push(prefix);
     if (answer !== 'yes' && answer !== 'always') {

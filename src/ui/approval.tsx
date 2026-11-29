@@ -168,7 +168,7 @@ export function Approval({
       )}
       {blocked ? (
         <Box marginBottom={1} flexDirection="column">
-          <Text color={theme.warn}>▲ {rerunQuestion(blocked.path)}</Text>
+          <Text color={theme.warn}>▲ {rerunQuestion(blocked)}</Text>
           {blocked.network ? <Text color={theme.warn}>▲ It will have the network: {blocked.network}.</Text> : null}
         </Box>
       ) : req.reason ? (

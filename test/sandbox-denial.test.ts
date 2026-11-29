@@ -1,7 +1,7 @@
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { matchesRerunPrefix, rerunPrefix } from '../src/agent/rerun';
+import { matchesRerunPrefix, rerunPrefix, rerunQuestion } from '../src/agent/rerun';
 import { DEFAULTS } from '../src/config';
 import { canSandbox, sandboxBlocksWrite } from '../src/sandbox';
 import type { ToolResult } from '../src/tools/registry';
@@ -82,12 +82,47 @@ describe('sandboxDenial', () => {
     expect(sandboxDenial('touch: /proj/locked: Operation not permitted', blocks)).toBeUndefined();
   });
 
-  it('counts EACCES only for a path the sandbox refuses', () => {
+  it('counts EACCES only for a write to a path the sandbox refuses', () => {
     expect(sandboxDenial("Error: EACCES: permission denied, mkdir '/proj/x'", blocks)).toBeUndefined();
     expect(sandboxDenial("Error: EACCES: permission denied, mkdir '/usr/local/x'", blocks)).toEqual({
       path: '/usr/local/x',
     });
     expect(sandboxDenial('error: EACCES', blocks)).toBeUndefined();
+    // Reads: the sandbox never refuses them, so these are ordinary permission errors.
+    expect(sandboxDenial('cat: /etc/sudoers: Permission denied', blocks)).toBeUndefined();
+    expect(sandboxDenial("Error: EACCES: permission denied, open '/etc/master.passwd'", blocks)).toBeUndefined();
+    expect(sandboxDenial("Error: EACCES: permission denied, scandir '/Users/me/Library/Mail'", blocks)).toBeUndefined();
+  });
+
+  it('says the network was cut off for a path-less denial in an offline run', () => {
+    const offline = { offline: true };
+    expect(sandboxDenial('connect EPERM 192.0.2.1:443 - Local (0.0.0.0:0)', blocks, offline)).toEqual({
+      offline: true,
+    });
+    expect(sandboxDenial('curl: (7) Failed to connect: Operation not permitted', blocks, offline)).toEqual({
+      offline: true,
+    });
+    expect(sandboxDenial(REAL.touch, blocks, offline)).toEqual({ path: '/opt/homebrew/x' });
+    expect(rerunQuestion({ offline: true })).toBe(
+      'This command was blocked by the sandbox: it was cut off from the network. Run it again without the sandbox?',
+    );
+    expect(rerunQuestion({ path: '/opt/x' })).toContain('it tried to write outside the project (/opt/x)');
+  });
+
+  it('ignores a read that macOS privacy controls refused', () => {
+    expect(sandboxDenial('ls: /Users/me/Library/Mail: Operation not permitted', blocks)).toBeUndefined();
+    expect(
+      sandboxDenial("Error: EPERM: operation not permitted, scandir '/Users/me/Library/Mail'", blocks),
+    ).toBeUndefined();
+  });
+
+  it('strips control characters from the path and caps its length', () => {
+    const evil = `touch: /opt/x\x1b[2J\x07y: Operation not permitted`;
+    expect(sandboxDenial(evil, blocks)).toEqual({ path: '/opt/x[2Jy' });
+    const long = `touch: /opt/${'a'.repeat(500)}: Operation not permitted`;
+    const path = sandboxDenial(long, blocks)?.path ?? '';
+    expect(path.length).toBeLessThanOrEqual(200);
+    expect(path.endsWith('…')).toBe(true);
   });
 
   it('counts a strong sign with no path, and the sandbox failing to start', () => {
@@ -118,6 +153,12 @@ describe('sandboxBlocksWrite', () => {
     expect(sandboxBlocksWrite(project, join(project, 'src', 'a.ts'))).toBe(false);
     expect(sandboxBlocksWrite(project, join(home, '.npm', '_cacache', 'x'))).toBe(false);
     expect(sandboxBlocksWrite(project, join(project, 'bin', 'tool'))).toBe(true);
+  });
+
+  it('allows the devices the profile allows', () => {
+    for (const dev of ['/dev/null', '/dev/zero', '/dev/tty', '/dev/ttys003', '/dev/fd/1'])
+      expect(sandboxBlocksWrite(project, dev), dev).toBe(false);
+    expect(sandboxBlocksWrite(project, '/dev/disk0')).toBe(true);
   });
 });
 
@@ -162,7 +203,55 @@ describe('rerun prefixes', () => {
     expect(rerunPrefix('npm install -g node-gyp 2>&1 | tail -8')).toEqual(['npm', 'install', '-g']);
     expect(rerunPrefix('pip install --user six')).toEqual(['pip', 'install', '--user']);
     expect(rerunPrefix('brew install jq')).toEqual(['brew', 'install']);
-    expect(rerunPrefix('mkdir -p /opt/x')).toEqual(['mkdir', '-p']);
+    expect(rerunPrefix('npm install -g @scope/pkg@1.2.3 typescript')).toEqual(['npm', 'install', '-g']);
+  });
+
+  it('are never offered for a program named by a path', () => {
+    for (const program of ['./npm', '/tmp/x/npm', 'node_modules/.bin/npm'])
+      expect(rerunPrefix(`${program} install -g x`)).toBeUndefined();
+  });
+
+  it('are never offered for interpreters, shells, launchers or wrappers', () => {
+    for (const line of [
+      'node install.js',
+      'python3 setup.py install',
+      'python -m pip install x',
+      'bash -c "npm install -g x"',
+      'sh install.sh',
+      'zsh -c x',
+      'ruby x.rb',
+      'perl x.pl',
+      'deno install x',
+      'bun install -g x',
+      'env FOO=1 npm install -g x',
+      'xargs npm install -g',
+      'sudo npm install -g x',
+      'make install',
+      'npx cowsay',
+      'pnpx cowsay',
+      'bunx cowsay',
+      'nohup npm install -g x',
+      'npm run build',
+      'npm exec foo',
+    ])
+      expect(rerunPrefix(line), line).toBeUndefined();
+  });
+
+  it('are never offered without a real subcommand, or with a path or URL as an argument', () => {
+    for (const line of [
+      'mkdir -p /opt/x',
+      'touch foo',
+      'cp a /opt/x',
+      'npm install -g ./dir',
+      'npm install -g ../x',
+      'npm install -g --prefix / x',
+      'npm install -g --prefix=/ x',
+      'npm install -g git+https://example.com/x.git',
+      'npm install -g https://example.com/x.tgz',
+      'pip install --user /tmp/x.whl',
+      'pip install --target /opt x',
+    ])
+      expect(rerunPrefix(line), line).toBeUndefined();
   });
 
   it('match a line whose other commands only read', () => {
@@ -178,5 +267,42 @@ describe('rerun prefixes', () => {
     expect(matchesRerunPrefix('npm install -g $(cat list)', prefix)).toBe(false);
     expect(matchesRerunPrefix('npm install -g x > ~/.zshrc', prefix)).toBe(false);
     expect(matchesRerunPrefix('sudo npm install -g x', prefix)).toBe(false);
+  });
+
+  it('never match a program named by a path', () => {
+    const prefix = ['npm', 'install', '-g'];
+    for (const program of ['./npm', '/tmp/x/npm', 'node_modules/.bin/npm', '/opt/homebrew/bin/npm'])
+      expect(matchesRerunPrefix(`${program} install -g x`, prefix), program).toBe(false);
+  });
+
+  it('never match a line quail cannot read, or one that feeds a command input', () => {
+    const prefix = ['npm', 'install', '-g'];
+    for (const line of [
+      'npm install -g x # note',
+      'npm install -g {a,b}',
+      'npm install -g x <<EOF\nhi\nEOF',
+      'npm install -g x < list',
+      'npm install -g x <<< y',
+      '(npm install -g x)',
+      'if true; then npm install -g x; fi',
+      'npm install -g "$X"',
+      'npm install -g x 2>&1 > out.txt | tail -8',
+      'npm install -g x 2>&1 >&2',
+      'echo y | npm install -g x',
+      'npm install -g x | sh',
+    ])
+      expect(matchesRerunPrefix(line, prefix), line).toBe(false);
+  });
+
+  it('never match a line that passes a path, URL or valued option after the prefix', () => {
+    const prefix = ['npm', 'install', '-g'];
+    for (const line of [
+      'npm install -g ./evil',
+      'npm install -g --prefix / x',
+      'npm install -g --prefix=/ x',
+      'npm install -g https://example.com/x.tgz',
+      'npm install -g file:../x',
+    ])
+      expect(matchesRerunPrefix(line, prefix), line).toBe(false);
   });
 });
