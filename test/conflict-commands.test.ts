@@ -1,0 +1,161 @@
+import { readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Session } from '../src/agent/session';
+import { Checkpoints } from '../src/checkpoints';
+import { editFileTool, undoLast } from '../src/tools/edit';
+import type { ConflictPrompt } from '../src/ui/conflict';
+import { helpList, type Picker, runSlash, type SlashHost } from '../src/ui/slash';
+import { stubHome, tempDir, toolCtx } from './helpers';
+
+/** A host whose every action is a spy, around a session in `cwd`. */
+function fakeHost(cwd: string, session: Partial<Session> = {}) {
+  const s = { cwd, think: false, mode: 'code', messages: [], ...session } as unknown as Session;
+  const host: SlashHost = {
+    s,
+    busy: false,
+    commands: helpList([]),
+    notice: vi.fn(),
+    md: vi.fn(),
+    push: vi.fn(),
+    reset: vi.fn(),
+    replay: vi.fn(),
+    setPicker: vi.fn(),
+    setConflict: vi.fn(),
+    setConnect: vi.fn(),
+    requestExit: vi.fn(async () => {}),
+    showLastOutput: vi.fn(),
+    toggleAuto: vi.fn(),
+    setPlanMode: vi.fn(),
+    rerender: vi.fn(),
+    setBusy: vi.fn(),
+    setPhase: vi.fn(),
+    drainQueue: vi.fn(),
+    enqueue: vi.fn(),
+    runTurn: vi.fn(async () => {}),
+    submitMessage: vi.fn(async () => {}),
+    stdout: process.stdout,
+    switchSession: vi.fn(),
+  };
+  return host;
+}
+
+const promptOf = (host: SlashHost) => vi.mocked(host.setConflict).mock.calls.at(-1)?.[0] as ConflictPrompt;
+
+beforeEach(async () => {
+  stubHome(tempDir('home'));
+  vi.spyOn(console, 'clear').mockImplementation(() => {});
+  while (await undoLast());
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+});
+
+describe('/undo with a conflict', () => {
+  async function editedThenChanged() {
+    const proj = tempDir('proj');
+    const file = join(proj, 'a.txt');
+    writeFileSync(file, 'one\n');
+    await editFileTool.run({ path: 'a.txt', old_string: 'one', new_string: 'two' } as never, toolCtx(proj) as never);
+    writeFileSync(file, 'mine\n');
+    return { proj, file };
+  }
+
+  it('asks with a diff of what would be lost, offering Cancel and Overwrite but not Skip', async () => {
+    const { proj, file } = await editedThenChanged();
+    const host = fakeHost(proj);
+    await runSlash('/undo', host);
+    const p = promptOf(host);
+    expect(p.options.map((o) => o.value)).toEqual(['cancel', 'overwrite']);
+    expect(p.preview).toContain('mine');
+    expect(readFileSync(file, 'utf8')).toBe('mine\n');
+    await p.onChoose('cancel');
+    expect(readFileSync(file, 'utf8')).toBe('mine\n');
+  });
+
+  it('overwrites on the explicit choice', async () => {
+    const { proj, file } = await editedThenChanged();
+    const host = fakeHost(proj);
+    await runSlash('/undo', host);
+    await promptOf(host).onChoose('overwrite');
+    expect(readFileSync(file, 'utf8')).toBe('one\n');
+  });
+});
+
+describe('/rewind with a conflict', () => {
+  async function rewindHost() {
+    const cwd = tempDir('rewind');
+    writeFileSync(join(cwd, 'a.txt'), 'a0\n');
+    writeFileSync(join(cwd, 'b.txt'), 'b0\n');
+    const cps = new Checkpoints(cwd);
+    const cp = (await cps.snapshot('first turn', 1))!;
+    writeFileSync(join(cwd, 'a.txt'), 'a1\n');
+    writeFileSync(join(cwd, 'b.txt'), 'b1\n');
+    await cps.settle();
+    writeFileSync(join(cwd, 'a.txt'), 'mine\n'); // the user's editor, after the turn
+    const host = fakeHost(cwd, {
+      checkpoints: cps,
+      messages: [{ role: 'user', content: 'x' }] as never,
+      truncate: vi.fn(),
+      save: vi.fn(),
+    });
+    await runSlash('/rewind', host);
+    const picker = vi.mocked(host.setPicker).mock.calls[0][0] as Picker;
+    await picker.onSelect(cp.sha);
+    return { cwd, cps, host };
+  }
+
+  it('cancel leaves the files and the conversation as they are', async () => {
+    const { cwd, cps, host } = await rewindHost();
+    const p = promptOf(host);
+    expect(p.options.map((o) => o.value)).toEqual(['cancel', 'skip', 'overwrite']);
+    await p.onChoose('cancel');
+    expect(readFileSync(join(cwd, 'a.txt'), 'utf8')).toBe('mine\n');
+    expect(readFileSync(join(cwd, 'b.txt'), 'utf8')).toBe('b1\n');
+    expect(host.s.truncate).not.toHaveBeenCalled();
+    expect(cps.list.length).toBe(1);
+  });
+
+  it('skip keeps the conflicting file, restores the rest and trims the conversation', async () => {
+    const { cwd, host } = await rewindHost();
+    await promptOf(host).onChoose('skip');
+    expect(readFileSync(join(cwd, 'a.txt'), 'utf8')).toBe('mine\n');
+    expect(readFileSync(join(cwd, 'b.txt'), 'utf8')).toBe('b0\n');
+    expect(host.s.truncate).toHaveBeenCalledWith(1);
+  });
+
+  it('overwrite restores everything and trims the conversation', async () => {
+    const { cwd, host } = await rewindHost();
+    await promptOf(host).onChoose('overwrite');
+    expect(readFileSync(join(cwd, 'a.txt'), 'utf8')).toBe('a0\n');
+    expect(host.s.truncate).toHaveBeenCalledWith(1);
+  });
+
+  it('refuses when the files changed again while the dialog was open', async () => {
+    const { cwd, host } = await rewindHost();
+    writeFileSync(join(cwd, 'a.txt'), 'mine, edited more\n');
+    await promptOf(host).onChoose('overwrite');
+    expect(readFileSync(join(cwd, 'a.txt'), 'utf8')).toBe('mine, edited more\n');
+    expect(host.s.truncate).not.toHaveBeenCalled();
+    expect(host.notice).toHaveBeenLastCalledWith(expect.stringMatching(/changed again/), 'warn');
+  });
+
+  it('/retry refuses instead of overwriting, since it has no dialog', async () => {
+    const { cwd, cps, host } = await rewindHost();
+    await promptOf(host).onChoose('cancel');
+    const retry = fakeHost(cwd, {
+      checkpoints: cps,
+      messages: [
+        { role: 'assistant', content: 'hi' },
+        { role: 'user', content: 'x' },
+      ] as never,
+      truncate: vi.fn(),
+      save: vi.fn(),
+    });
+    await runSlash('/retry', retry);
+    expect(readFileSync(join(cwd, 'a.txt'), 'utf8')).toBe('mine\n');
+    expect(retry.s.truncate).not.toHaveBeenCalled();
+    expect(retry.notice).toHaveBeenCalledWith(expect.stringMatching(/Didn't retry/), 'warn');
+  });
+});

@@ -5,6 +5,7 @@ import { basename, dirname, join } from 'node:path';
 import chalk from 'chalk';
 import { structuredPatch } from 'diff';
 import { z } from 'zod';
+import { type Conflict, type FileSide, readSide, sameSide } from '../fileside';
 import { realTarget, resolvePath } from '../pathutil';
 import { rel, writeAskReason } from './fs';
 import { defineTool } from './registry';
@@ -150,32 +151,91 @@ function writeFailure(path: string, e: unknown) {
 // ── undo stack ──────────────────────────────────────────────────────────────
 
 /** One change quail made: the bytes before it (null when it created the file) and the bytes it wrote. */
-const undoStack: { path: string; before: Buffer | null; after: Buffer }[] = [];
+export interface UndoEntry {
+  path: string;
+  before: Buffer | null;
+  after: Buffer;
+}
 
-export type UndoResult = { ok: true; path: string } | { ok: false; path: string; reason: string };
+const undoStack: UndoEntry[] = [];
 
 /**
- * Revert the last change quail made to a file. When the file has changed since (saved from the user's editor, or
- * restored by /rewind), undoing would throw those changes away, so it refuses and leaves the file as it is. The
- * refused change is dropped, so the next /undo goes on to the one before it.
+ * The last change can't be undone cleanly because the file changed after quail wrote it: what is there now, what
+ * undoing would write, and the change itself, which undoOverwrite needs when the user chooses to overwrite.
+ */
+export interface UndoConflict extends Conflict {
+  readonly change: UndoEntry;
+}
+
+export type UndoResult =
+  | { ok: true; path: string }
+  | { ok: false; path: string; reason: string; conflict?: UndoConflict };
+
+const sideOf = (bytes: Buffer | null): FileSide => (bytes === null ? { kind: 'missing' } : { kind: 'file', bytes });
+
+/**
+ * Revert the last change quail made to a file. When the file has changed since (saved from the user's editor,
+ * restored by /rewind, deleted, or replaced by a link), undoing would throw those changes away, so it writes nothing
+ * and returns the conflict for the user to look at; only undoOverwrite writes over it. A directory in the file's place
+ * is refused outright. The refused change is dropped, so the next /undo goes on to the one before it.
  */
 export async function undoLast(): Promise<UndoResult | undefined> {
   const last = undoStack.pop();
   if (!last) return;
-  const now = await readFile(last.path).catch(() => null);
-  const alreadyUndone = last.before === null ? now === null : now?.equals(last.before);
-  if (!alreadyUndone && !now?.equals(last.after)) {
-    const did = last.before === null ? 'created' : 'edited';
-    const more = undoStack.length ? ' /undo again reverts the change before it.' : '';
+  let now: FileSide;
+  try {
+    now = await readSide(last.path);
+  } catch (e) {
+    undoStack.push(last);
     return {
       ok: false,
       path: last.path,
-      reason:
-        now === null
-          ? `it was deleted after quail ${did} it, so nothing was restored.${more}`
-          : `it changed after quail ${did} it (saved from your editor?), and undoing would throw those changes away. It was left as it is.${more}`,
+      reason: `quail couldn't read it (${(e as Error).message}), so it left it alone. /undo tries again once it's readable.`,
     };
   }
+  const restored = sideOf(last.before);
+  if (sameSide(now, restored)) return { ok: true, path: last.path }; // already undone
+  if (sameSide(now, { kind: 'file', bytes: last.after })) return writeBack(last);
+  const did = last.before === null ? 'created' : 'edited';
+  const more = undoStack.length ? ' /undo again reverts the change before it.' : '';
+  if (now.kind === 'directory' || now.kind === 'other')
+    return {
+      ok: false,
+      path: last.path,
+      reason: `it's ${now.kind === 'directory' ? 'a directory' : 'no longer a regular file'} now, so quail left it alone.${more}`,
+    };
+  return {
+    ok: false,
+    path: last.path,
+    reason:
+      now.kind === 'missing'
+        ? `it was deleted after quail ${did} it, so nothing was restored.${more}`
+        : `it changed after quail ${did} it (saved from your editor?), and undoing would throw those changes away. It was left as it is.${more}`,
+    conflict: { path: last.path, now, restored, change: last },
+  };
+}
+
+/**
+ * Undo a change over the later edits undoLast found, once the user has seen them and chosen to overwrite. Fails
+ * closed: when the file changed again while the dialog was open, it writes nothing and puts the change back, so the
+ * next /undo shows what is there now.
+ */
+export async function undoOverwrite(c: UndoConflict): Promise<UndoResult> {
+  const last = c.change;
+  const now = await readSide(last.path).catch(() => undefined);
+  if (!now || !sameSide(now, c.now) || now.kind === 'directory' || now.kind === 'other') {
+    undoStack.push(last);
+    return {
+      ok: false,
+      path: last.path,
+      reason: 'it changed again while you were deciding, so quail left it alone. /undo shows what is there now.',
+    };
+  }
+  return writeBack(last);
+}
+
+/** Put back the bytes from before `last`, or delete the file quail created; a failed write keeps it to try again. */
+async function writeBack(last: UndoEntry): Promise<UndoResult> {
   try {
     if (last.before === null) await unlink(last.path).catch(() => {});
     else await writeAtomic(last.path, last.before);

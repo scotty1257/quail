@@ -19,6 +19,7 @@ function fakeHost(over: Partial<SlashHost> = {}, session: Partial<Session> = {})
     reset: vi.fn(),
     replay: vi.fn(),
     setPicker: vi.fn(),
+    setConflict: vi.fn(),
     setConnect: vi.fn(),
     requestExit: vi.fn(async () => {}),
     showLastOutput: vi.fn(),

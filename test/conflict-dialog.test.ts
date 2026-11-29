@@ -1,0 +1,86 @@
+import { stripVTControlCharacters } from 'node:util';
+import { describe, expect, it } from 'vitest';
+import { conflictKey, conflictOptions, conflictPatch, renderConflicts } from '../src/ui/conflict';
+import { APPROVAL_GRACE_MS } from '../src/ui/typeahead';
+
+const file = (s: string) => ({ kind: 'file' as const, bytes: Buffer.from(s) });
+const plain = (s: string) => stripVTControlCharacters(s);
+
+describe('conflictOptions', () => {
+  it('puts Cancel first, so enter on the default choice changes nothing', () => {
+    expect(conflictOptions({ overwrite: 'Overwrite' }).map((o) => o.value)).toEqual(['cancel', 'overwrite']);
+    expect(conflictOptions({ overwrite: 'Overwrite', skip: 'Skip' }).map((o) => o.value)).toEqual([
+      'cancel',
+      'skip',
+      'overwrite',
+    ]);
+  });
+});
+
+describe('conflictKey', () => {
+  const opts = { options: 3, rows: 50, fit: 10, ms: APPROVAL_GRACE_MS };
+  const start = { sel: 0, offset: 0 };
+
+  it('cancels on esc and picks the selected choice on enter', () => {
+    expect(conflictKey(start, '', { escape: true }, opts)).toEqual({ choose: 0 });
+    expect(conflictKey({ sel: 2, offset: 0 }, '', { return: true }, opts)).toEqual({ choose: 2 });
+  });
+
+  it('moves the selection with the arrows and picks by number', () => {
+    expect(conflictKey(start, '', { downArrow: true }, opts)).toEqual({ state: { sel: 1, offset: 0 } });
+    expect(conflictKey(start, '', { upArrow: true }, opts)).toEqual({ state: { sel: 2, offset: 0 } });
+    expect(conflictKey(start, '3', {}, opts)).toEqual({ choose: 2 });
+    expect(conflictKey(start, '4', {}, opts)).toEqual({ state: start });
+  });
+
+  it('scrolls a long preview with PgUp/PgDn and shift+arrows, within its bounds', () => {
+    expect(conflictKey(start, '', { pageDown: true }, opts)).toEqual({ state: { sel: 0, offset: 8 } });
+    expect(conflictKey(start, '', { pageUp: true }, opts)).toEqual({ state: start });
+    expect(conflictKey({ sel: 0, offset: 41 }, '', { shift: true, downArrow: true }, opts)).toEqual({
+      state: { sel: 0, offset: 41 },
+    });
+  });
+
+  it('ignores keys typed ahead of the dialog and ctrl chords: they must not overwrite anything', () => {
+    expect(conflictKey({ sel: 2, offset: 0 }, '', { return: true }, { ...opts, ms: 0 })).toEqual({
+      state: { sel: 2, offset: 0 },
+    });
+    expect(conflictKey(start, '3', { ctrl: true }, opts)).toEqual({ state: start });
+  });
+});
+
+describe('conflict previews', () => {
+  it('diffs what is on disk (removed) against what would be written (added)', () => {
+    const p = conflictPatch({ path: 'a.txt', now: file('mine\n'), restored: file('theirs\n') });
+    expect(p).toMatch(/^diff --git a\/a\.txt b\/a\.txt/);
+    expect(p).toContain('-mine');
+    expect(p).toContain('+theirs');
+  });
+
+  it('says "binary file changed" instead of diffing bytes', () => {
+    const p = conflictPatch({ path: 'x.bin', now: file('a\0b'), restored: file('c\0d') });
+    expect(p).toContain('binary file changed');
+    expect(p).not.toMatch(/^[-+]/m);
+  });
+
+  it('names a deleted file, a directory and a symlink in the file’s place', () => {
+    expect(conflictPatch({ path: 'a', now: { kind: 'missing' }, restored: file('x\n') })).toMatch(/deleted since/);
+    expect(conflictPatch({ path: 'a', now: { kind: 'directory' }, restored: file('x\n') })).toMatch(/a directory now/);
+    expect(conflictPatch({ path: 'a', now: { kind: 'symlink', target: '/etc/x' }, restored: file('x\n') })).toMatch(
+      /symlink now \(→ \/etc\/x\)/,
+    );
+    expect(conflictPatch({ path: 'a', now: file('x\n'), restored: { kind: 'missing' } })).toMatch(/would be deleted/);
+  });
+
+  it('renders every conflicting file in one coloured diff', () => {
+    const out = plain(
+      renderConflicts([
+        { path: 'a.txt', now: file('mine\n'), restored: file('theirs\n') },
+        { path: 'b.bin', now: file('\0'), restored: file('\0\0') },
+      ]),
+    );
+    expect(out).toContain('2 files changed');
+    expect(out).toContain('-mine');
+    expect(out).toContain('binary file changed');
+  });
+});

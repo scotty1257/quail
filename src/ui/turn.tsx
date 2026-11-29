@@ -326,6 +326,8 @@ export function useTurn({
     } finally {
       if (opts.model) s.model = restore.model;
       if (opts.think !== undefined) s.think = restore.think;
+      // What the turn left behind, so a later /rewind can tell quail's changes from the user's.
+      void s.checkpoints?.settle();
       setLiveText('');
       setLiveThinking('');
       setReading(0);

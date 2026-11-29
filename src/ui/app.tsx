@@ -11,6 +11,8 @@ import { useTerminalChrome } from './chrome';
 import { pasteClipboardImage } from './clipboard';
 import { complete } from './complete';
 import { MemoryReview, Select, useTicker } from './components';
+import type { ConflictChoice, ConflictPrompt } from './conflict';
+import { ConflictDialog } from './conflictdialog';
 import { ConnectBox } from './connect';
 import { drainNext, type Followup, FollowupQueue } from './followups';
 import { pulse } from './gradient';
@@ -66,6 +68,13 @@ export function App({
 
   const { items, push, notice, md, replay, reset } = useTranscript(showBanner, width);
   const [picker, setPicker] = useState<Picker | null>(null);
+  // /undo or /rewind found changes made outside quail and asks before overwriting them.
+  const [conflict, setConflict] = useState<ConflictPrompt | null>(null);
+  /** Close the conflict dialog, then act on the choice (a rewind replays the transcript, so the dialog goes first). */
+  const answerConflict = (c: ConflictPrompt, choice: ConflictChoice) => {
+    setConflict(null);
+    c.onChoose(choice);
+  };
   // /connect <provider>: asking for an API key.
   const [connect, setConnect] = useState<{ provider: string } | null>(null);
   const [review, setReview] = useState<string[] | null>(null);
@@ -201,6 +210,7 @@ export function App({
     reset,
     replay,
     setPicker,
+    setConflict,
     setConnect,
     requestExit,
     showLastOutput,
@@ -311,8 +321,11 @@ export function App({
     review: !!review,
     connect: !!connect,
     closeConnect: () => setConnect(null),
-    picker: !!picker,
-    closePicker: () => setPicker(null),
+    picker: !!picker || !!conflict,
+    closePicker: () => {
+      setPicker(null);
+      if (conflict) answerConflict(conflict, 'cancel');
+    },
     dictating,
     history,
     enqueue,
@@ -363,6 +376,15 @@ export function App({
         />
       ) : null}
 
+      {conflict ? (
+        <ConflictDialog
+          prompt={conflict}
+          width={width}
+          maxPreviewLines={Math.max(6, (rows || 24) - 16)}
+          onChoose={(c) => answerConflict(conflict, c)}
+        />
+      ) : null}
+
       {picker ? (
         <Select
           title={picker.title}
@@ -400,7 +422,7 @@ export function App({
       {!oneShot && !review ? (
         <Box flexDirection="column">
           <TextInput
-            active={!approval && !picker && !connect && phase !== 'remembering'}
+            active={!approval && !picker && !conflict && !connect && phase !== 'remembering'}
             onSubmit={submit}
             onChange={setInputValue}
             history={history.current}
