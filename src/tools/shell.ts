@@ -1,4 +1,4 @@
-import { realpathSync, statSync } from 'node:fs';
+import { existsSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, relative, resolve } from 'node:path';
 import { z } from 'zod';
@@ -15,10 +15,12 @@ import {
 import { defineTool, truncate } from './registry';
 import {
   RUNS_LATER_NAMES,
+  readTaintReason,
   runsLaterReason,
   searchSecretReason,
   secretLocations,
   secretPathReason,
+  secretTextReason,
   sensitiveTextReason,
 } from './sensitive';
 import { type Command, parseShellLine, type Redirect, type ShellLine } from './shellwords';
@@ -390,26 +392,11 @@ function writeRunsLaterReason(abs: string, cwd: string): string | undefined {
  * judged against (a `.env` outside it, a hook inside it) is `root`, which differs after a leading `cd`.
  */
 function commandPathReason(line: ShellLine, cwd: string, root = cwd): string | undefined {
-  const secrets = secretLocations().flatMap((l) => [l.path, l.real]);
+  const secret = commandSecretReason(line, cwd, root);
+  if (secret) return secret;
   const projectFiles = [...new Set([cwd, root])].flatMap((dir) =>
     RUNS_LATER_NAMES.map((name) => join(resolve(dir), name)),
   );
-  const words = [...line.commands.flatMap((c) => c.argv), ...line.redirects.map((r) => r.target)];
-  for (const word of words)
-    for (const { path, partial } of wordPaths(word, cwd)) {
-      const reason = partial
-        ? couldBe(path, secrets) && `may read a secret location (${word})`
-        : secretPathReason(path, root);
-      if (reason) return reason;
-    }
-
-  for (const command of line.commands.filter(({ argv }) => readsRecursively(argv))) {
-    const folders = command.argv.slice(1).flatMap((w) => wordPaths(w, cwd));
-    for (const { path, partial } of [...folders, { path: resolve(cwd), partial: false }]) {
-      const reason = partial ? undefined : searchSecretReason(path, root);
-      if (reason) return reason;
-    }
-  }
 
   const writeReason = (word: string) => {
     for (const { path, partial } of wordPaths(word, cwd)) {
@@ -431,6 +418,144 @@ function commandPathReason(line: ShellLine, cwd: string, root = cwd): string | u
       const reason = writeReason(word);
       if (reason) return reason;
     }
+  }
+}
+
+/**
+ * Why a command reads a secret location through the paths its words name: any word of any command or redirection
+ * (`cat ~/.ssh/id_rsa`, `~/.s*`), or a folder a recursive reader walks that holds one (`grep -r . ~`).
+ */
+function commandSecretReason(line: ShellLine, cwd: string, root: string): string | undefined {
+  const secrets = secretLocations().flatMap((l) => [l.path, l.real]);
+  const words = [...line.commands.flatMap((c) => c.argv), ...line.redirects.map((r) => r.target)];
+  for (const word of words)
+    for (const { path, partial } of wordPaths(word, cwd)) {
+      const reason = partial
+        ? couldBe(path, secrets) && `may read a secret location (${word})`
+        : secretPathReason(path, root);
+      if (reason) return reason;
+    }
+
+  for (const command of line.commands.filter(({ argv }) => readsRecursively(argv))) {
+    const folders = command.argv.slice(1).flatMap((w) => wordPaths(w, cwd));
+    for (const { path, partial } of [...folders, { path: resolve(cwd), partial: false }]) {
+      const reason = partial ? undefined : searchSecretReason(path, root);
+      if (reason) return reason;
+    }
+  }
+}
+
+/**
+ * What a command line put in front of the model that it should not send out, for the egress guard: it reads a
+ * secret (the same path checks and text backstop classifyCommand asks about), or a word names a file or folder
+ * outside the project, a `.env` file, or a path quail can't follow (readTaintReason). Every argument of every command
+ * counts, nested and unwrapped ones included, and so does every redirection that reads; a word whose end is a glob or
+ * an expansion counts by the part that is known (`cat ~/notes/*`). Program names and `/dev/…` don't count. A leading
+ * `cd` into the project is followed as classifyCommand does.
+ */
+export function commandReadTaint(cmd: string, cwd: string): string | undefined {
+  const start = leadingCd(cmd, cwd);
+  const here = start?.cwd ?? cwd;
+  const line = parseShellLine(start?.rest ?? cmd);
+  const secret = commandSecretReason(line, here, cwd) ?? secretTextReason(cmd);
+  if (secret) return `ran a command that reads secrets (${secret})`;
+  const words = [
+    ...line.commands.flatMap((c) => c.argv.slice(1).map((w) => ({ w, search: readsRecursively(c.argv) }))),
+    ...line.redirects.filter((r) => !writesTo(r)).map((r) => ({ w: r.target, search: false })),
+  ];
+  for (const { w, search } of words)
+    for (const { path, partial } of wordPaths(w, here)) {
+      if (path === '/dev' || path.startsWith('/dev/')) continue;
+      if (!partial && !existsSync(path)) continue;
+      const read = readTaintReason(path, cwd, search || partial);
+      if (read) return `ran a command that reads ${read}`;
+    }
+}
+
+/**
+ * Programs that reach the network whatever their arguments: transfer tools, remote shells, DNS lookups (a name can
+ * carry data out), cloud CLIs and `npx`-style runners that download what they run.
+ */
+const NETWORK_PROGRAMS = new Set([
+  ...['curl', 'wget', 'nc', 'ncat', 'netcat', 'socat', 'telnet', 'ftp', 'tftp', 'lftp', 'aria2c', 'http', 'https'],
+  ...['xh', 'ssh', 'scp', 'sftp', 'mosh', 'dig', 'nslookup', 'host', 'ping', 'ping6', 'traceroute', 'whois'],
+  ...['gh', 'aws', 'gcloud', 'gsutil', 'az', 'kubectl', 'heroku', 'vercel', 'netlify', 'fly', 'flyctl', 'firebase'],
+  ...['npx', 'bunx', 'pnpx', 'mail', 'sendmail', 'mutt', 'osascript'],
+]);
+
+/** Programs that reach the network only for some subcommands: any of their non-option words is one of these. */
+const NETWORK_SUBCOMMANDS = (
+  [
+    [['git'], ['push', 'fetch', 'pull', 'clone', 'ls-remote', 'remote', 'submodule', 'send-email', 'archive']],
+    [
+      ['npm', 'pnpm', 'yarn', 'bun'],
+      ['install', 'i', 'ci', 'add', 'update', 'up', 'upgrade', 'publish', 'login', 'adduser', 'dlx', 'exec', 'x'],
+    ],
+    [
+      ['npm', 'pnpm', 'yarn', 'bun'],
+      ['view', 'info', 'show', 'search', 'outdated', 'audit', 'whoami', 'ping'],
+    ],
+    [
+      ['pip', 'pip3', 'pipx', 'uv', 'poetry'],
+      ['install', 'download', 'add', 'sync', 'lock', 'update', 'publish'],
+    ],
+    [
+      ['pip', 'pip3', 'pipx', 'uv', 'poetry'],
+      ['search', 'index', 'run', 'tool'],
+    ],
+    [['cargo'], ['install', 'publish', 'fetch', 'update', 'add', 'search', 'login']],
+    [['go'], ['get', 'install', 'mod']],
+    [
+      ['gem', 'bundle'],
+      ['install', 'push', 'fetch', 'update'],
+    ],
+    [
+      ['brew', 'apt', 'apt-get', 'port'],
+      ['install', 'upgrade', 'update', 'tap', 'fetch'],
+    ],
+    [
+      ['docker', 'podman'],
+      ['push', 'pull', 'login', 'run', 'build'],
+    ],
+    [['openssl'], ['s_client']],
+  ] as [string[], string[]][]
+).reduce((m, [programs, subs]) => {
+  for (const p of programs) m.set(p, new Set([...(m.get(p) ?? []), ...subs]));
+  return m;
+}, new Map<string, Set<string>>());
+
+/** Programs that run inline code (`python -c`, `node -e`), which can open a connection as easily as curl. */
+const INLINE_CODE = new Set(['python', 'python3', 'node', 'perl', 'ruby', 'deno', 'bun', 'php']);
+
+/** Why one command (its words, program first) can send data off this machine, or undefined. */
+function commandNetworkUse([path, ...args]: string[]): string | undefined {
+  const program = path.split('/').pop() ?? path;
+  if (/[$`]/.test(program)) return `runs a program named by a variable (${path})`;
+  if (NETWORK_PROGRAMS.has(program)) return `${program} reaches the network`;
+  if (program === 'rsync' && args.some((a) => a.includes(':'))) return 'rsync to a remote host';
+  if (program === 'yarn' && !args.some((a) => !a.startsWith('-'))) return 'yarn installs packages';
+  const pipModule = (program === 'python' || program === 'python3') && args[0] === '-m' && args[1]?.startsWith('pip');
+  const words = pipModule ? args.slice(2) : args;
+  const subs = NETWORK_SUBCOMMANDS.get(pipModule ? 'pip' : program);
+  const sub = subs && words.find((a) => !a.startsWith('-') && subs.has(a));
+  if (sub) return `${pipModule ? 'pip' : program} ${sub} reaches the network`;
+  const runner = CODE_RUNNERS.get(program);
+  if (INLINE_CODE.has(program) && args.some((a) => runner?.code.test(a) || /^-[ep]$|^--eval/.test(a)))
+    return `${program} runs inline code, which can reach the network`;
+}
+
+/**
+ * Why a run_command line can send data off this machine, for the egress guard: a command anywhere on the line (nested
+ * and unwrapped ones included, so `xargs curl` and `sh -c 'curl …'` count) is a network program, a network
+ * subcommand (`git push`, `npm install`, `pip install`), inline code, or a program named by a variable. A line the
+ * reader finds no command in counts too (fails closed). Scripts the line runs (`node server.js`) aren't looked into.
+ */
+export function commandNetworkReason(cmd: string): string | undefined {
+  const line = parseShellLine(cmd);
+  if (!line.commands.length && cmd.trim()) return "quail can't read this command line";
+  for (const c of line.commands) {
+    const why = commandNetworkUse(c.argv);
+    if (why) return why;
   }
 }
 

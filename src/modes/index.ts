@@ -393,6 +393,8 @@ function createAgentSession(parent: Session, def: AgentDef): Session {
   child.settings = parent.settings;
   child.auto = parent.auto;
   child.allowed = parent.allowed;
+  // One conversation's taint: what the child reads reaches the parent through its report, and the reverse.
+  child.egress = parent.egress;
   child.planMode = false;
   child.escalateAfter = 0; // the parent decides about escalation
   if (def.think !== undefined) child.think = def.think;

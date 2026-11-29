@@ -98,7 +98,16 @@ export interface Config {
   /** MCP servers (stdio): [mcp.servers.<name>] with command, args, env, enabled, trust. */
   mcp: { servers: Record<string, McpServerConfig> };
   /** Saved permission rules like "run_command(npm test*)" or "edit_file(src/**)". deny > ask > allow. */
-  permissions: { allow: string[]; deny: string[]; ask: string[] };
+  permissions: {
+    allow: string[];
+    deny: string[];
+    ask: string[];
+    /**
+     * Once a conversation has read a secret or a file outside the project, network calls ask first, even in auto
+     * mode and under allow rules (src/agent/egress.ts). Only the user's config can turn it off, not a project file.
+     */
+    askNetworkAfterSecrets: boolean;
+  };
   /** Shell hooks on agent events (see README). */
   hooks: Hook[];
   /** Automatic checks in code mode. */
@@ -216,7 +225,7 @@ export const DEFAULTS: Config = {
     maxSeconds: 60,
   },
   mcp: { servers: {} },
-  permissions: { allow: [], deny: [], ask: [] },
+  permissions: { allow: [], deny: [], ask: [], askNetworkAfterSecrets: true },
   hooks: [],
   checks: { afterEdit: '', verify: '', maxRounds: 3, auto: 'build', lspDiagnostics: true },
   statusLine: '',
@@ -467,6 +476,7 @@ export const CONFIG_TEMPLATE = `# quail configuration — every key is optional;
 # allow = ["run_command(npm test*)", "edit_file(src/**)"]
 # deny  = ["run_command(git push*)", "read_file(.env*)"]
 # ask   = ["write_file"]
+# askNetworkAfterSecrets = true  # after a secret or outside-the-project read, network calls ask even in auto mode
 
 [checks]                       # code mode; also per project in .quail/settings.toml
 # afterEdit = "npx tsc --noEmit"   # after every edit; failures are shown to the model

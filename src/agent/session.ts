@@ -57,6 +57,7 @@ import {
   withSummary,
 } from './compaction';
 import { continuation } from './continuation';
+import { callTaint, EgressGuard } from './egress';
 import type { AgentEvent, ApprovalAnswer, ApprovalRequest } from './events';
 import { editFeedback, runVerify } from './feedback';
 import { RequestRecorder } from './recorder';
@@ -123,6 +124,8 @@ export class Session {
   lastPromptTokens = 0;
   /** Tools the user said "always" to this session. */
   allowed = new Set<string>();
+  /** Whether this conversation has read a secret or a file outside the project (shared with its subagents). */
+  egress = new EgressGuard();
   /** Web grounding for ask/chat. */
   grounding: Config['grounding'];
   /** Escalate to the heavy model when the turn keeps failing. */
@@ -187,6 +190,8 @@ export class Session {
     this.ephemeral = !!o.ephemeral;
     this.cliRules = o.rules;
     this.settings = loadSettings(o.config, o.cwd, o.rules);
+    // A resumed or mode-switched conversation may already hold what it read.
+    this.egress.scan(this.messages, o.cwd, true);
     this.grounding = o.mode === 'code' ? 'off' : o.config.grounding;
     this.escalateAfter = o.config.escalateAfter;
     setTelemetry(o.config.telemetry !== false);
@@ -305,6 +310,7 @@ export class Session {
   }
 
   clear() {
+    this.egress.reset();
     this.lastReminder = '';
     this.messages = [];
     this.recorder.markRewritten();
@@ -418,7 +424,15 @@ export class Session {
       auto: this.auto,
       allowed: this.allowed,
       autoApproveNetwork: this.config.autoApproveNetwork,
+      egress: this.egressTaint(),
     });
+  }
+
+  /** What tainted this conversation, when the egress guard is on; scans messages added since the last look first. */
+  private egressTaint(): string | undefined {
+    if (this.config.permissions.askNetworkAfterSecrets === false) return undefined;
+    this.egress.scan(this.messages, this.cwd);
+    return this.egress.taint;
   }
 
   /** The context tools run with. `approved` is a path the user just approved this call to read (see readBlocked). */
@@ -1066,6 +1080,7 @@ export class Session {
       answer.id,
       opts.signal,
     );
+    this.egress.note(callTaint(name, args, this.cwd));
     state.repeats.ran(name, admitted.args, !result.isError && (risk === 'write' || risk === 'exec'));
     // Classified before checks, hooks and the output cap add to the text (the cap can cut run_command's exit line).
     answer.outcome({ ok: !result.isError, output: result.output, summary: result.summary });

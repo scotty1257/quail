@@ -103,6 +103,8 @@ async function headless(session: Session, prompt: string, format: OutputFormat =
   const tools: Record<string, unknown>[] = [];
   const skipped: string[] = [];
   let error: string | undefined;
+  /** Why the last call that asked needed a human, for the line saying it was skipped. */
+  let declinedReason: string | undefined;
   if (format === 'stream-json')
     emit({
       type: 'start',
@@ -118,7 +120,12 @@ async function headless(session: Session, prompt: string, format: OutputFormat =
       signal: ac.signal,
       // Headless can't ask: auto mode approves (except dangerous calls); otherwise only safe tools run.
       // A plan from --plan is printed, not approved.
-      approve: async (r) => (r.tool.name === 'exit_plan' ? 'no' : session.auto && !r.reason ? 'yes' : 'no'),
+      // A call with a reason (a dangerous command, a secret read, a network call after one) is refused even with
+      // --auto, and the reason is printed: there is nobody to ask, and an --allow rule doesn't lift these.
+      approve: async (r) => {
+        declinedReason = r.reason;
+        return r.tool.name === 'exit_plan' ? 'no' : session.auto && !r.reason ? 'yes' : 'no';
+      },
     })) {
       if (format === 'stream-json') {
         const j = eventJson(ev);
@@ -157,7 +164,7 @@ async function headless(session: Session, prompt: string, format: OutputFormat =
           skipped.push(`${ev.name} ${ev.label}`);
           if (format === 'text')
             process.stderr.write(
-              `quail: skipped ${ev.name} ${ev.label} — headless runs only change files or run commands with --auto\n`,
+              `quail: skipped ${ev.name} ${ev.label} — ${declinedReason ?? 'headless runs only change files or run commands with --auto'}\n`,
             );
         }
       } else if (ev.type === 'escalated') err(`▲ handing off to ${ev.to}: ${ev.reason}\n`);

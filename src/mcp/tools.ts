@@ -20,7 +20,7 @@ function schemaFor(input: Record<string, unknown> | undefined): z.ZodObject {
 
 /**
  * A server's tools as quail tools in the long tail (`tier: 'extra'`). They ask before running unless the server is
- * trusted or marks the tool read-only.
+ * trusted or marks the tool read-only, and every one counts as sending data out (`sendsOut`) for the egress guard.
  */
 export function mcpToolDefs(client: McpClient, trust = false): ToolDef[] {
   return client.tools.map((t) => {
@@ -30,6 +30,8 @@ export function mcpToolDefs(client: McpClient, trust = false): ToolDef[] {
       description: `${(t.description ?? t.annotations?.title ?? t.name).split('\n')[0].slice(0, 300)} (MCP: ${client.name})`,
       schema: schemaFor(t.inputSchema),
       risk,
+      // Even a read-only or trusted MCP tool sends its arguments to the server, which may be remote or go online.
+      sendsOut: true,
       tier: 'extra',
       label: (a) => {
         const first = Object.values(a as Record<string, unknown>).find(

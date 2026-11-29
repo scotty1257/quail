@@ -305,7 +305,12 @@ describe('plan tool', () => {
 describe('permissions', () => {
   it('deny rules block, allow rules skip the prompt', async () => {
     const s = await session('code', {
-      permissions: { allow: ['write_file(ok/**)'], deny: ['run_command(git push*)'], ask: [] },
+      permissions: {
+        allow: ['write_file(ok/**)'],
+        deny: ['run_command(git push*)'],
+        ask: [],
+        askNetworkAfterSecrets: true,
+      },
     });
     let asked = 0;
     fake.script = [

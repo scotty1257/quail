@@ -1,6 +1,7 @@
 import { canSandbox, sandboxRootProblem } from '../sandbox';
 import { decide, type Rules } from '../settings';
 import type { Risk, ToolContext, ToolDef } from '../tools/registry';
+import { egressReason, sendsOut } from './egress';
 
 /** Whether a tool call runs, asks the human first (and why), or is refused by a deny rule. */
 export type Approval = { ask: boolean; reason?: string; deny?: string };
@@ -8,18 +9,29 @@ export type Approval = { ask: boolean; reason?: string; deny?: string };
 /**
  * The approval decision for one tool call, pulled out of Session so a test can call it. The order matters: a deny rule
  * wins over everything; then a tool's alwaysAsk (protected writes, secret reads) asks even under an allow rule and in
- * auto mode; then ask and allow rules; then the tool's risk with auto mode and "always allow" answers.
+ * auto mode; then, once the conversation is tainted (`egress`, see egress.ts), a call that can send data out asks
+ * the same way; then ask and allow rules; then the tool's risk with auto mode and "always allow" answers.
  */
 export function approvalFor(
   t: ToolDef,
   args: Record<string, unknown>,
   risk: Risk,
-  s: { rules: Rules; cwd: string; ctx: ToolContext; auto: boolean; allowed: Set<string>; autoApproveNetwork?: boolean },
+  s: {
+    rules: Rules;
+    cwd: string;
+    ctx: ToolContext;
+    auto: boolean;
+    allowed: Set<string>;
+    autoApproveNetwork?: boolean;
+    /** What tainted the conversation, when the egress guard is on (`[permissions] askNetworkAfterSecrets`). */
+    egress?: string;
+  },
 ): Approval {
   const rule = decide(s.rules, t.name, args, s.cwd);
   if (rule === 'deny') return { ask: false, deny: 'a deny rule in your permissions' };
   const reason = t.alwaysAsk?.(args as never, s.ctx);
   if (reason) return { ask: true, reason };
+  if (s.egress && sendsOut(t, args, risk)) return { ask: true, reason: egressReason(s.egress) };
   if (rule === 'ask') return { ask: true, reason: 'an "ask" rule in your permissions' };
   if (risk === 'safe' || rule === 'allow') return { ask: false };
   if (risk === 'network') return { ask: !s.autoApproveNetwork && !s.allowed.has(t.name) };

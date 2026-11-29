@@ -38,7 +38,7 @@ async function grepOnce(args: Record<string, unknown>) {
     host: fake.host,
     grounding: 'off',
     checkpoints: false,
-    permissions: { allow: [], deny: [], ask: ['read_file(secrets/**)'] },
+    permissions: { allow: [], deny: [], ask: ['read_file(secrets/**)'], askNetworkAfterSecrets: true },
     models: { ...DEFAULTS.models, code: 'small', chat: 'small', heavy: 'big', fast: 'small' },
   };
   const s = await createSession({ config, mode: 'code', cwd: project, model: 'small' });

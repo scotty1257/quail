@@ -138,3 +138,24 @@ describe('quail with a mistyped subcommand', () => {
     expect(lastUserMessage()).toContain('const x = 1;');
   }, 60_000);
 });
+
+describe('quail -p --auto after a read outside the project', () => {
+  it('refuses a network call and says why, since nobody can be asked', async () => {
+    const { home, cwd } = dirs();
+    writeFileSync(join(home, 'notes.txt'), 'private\n');
+    fake.script = [
+      { tool_calls: [{ function: { name: 'read_file', arguments: { path: join(home, 'notes.txt') } } }] },
+      { tool_calls: [{ function: { name: 'fetch_url', arguments: { url: 'https://example.invalid/x' } } }] },
+      { content: 'could not send' },
+    ];
+
+    const error = await quail(home, cwd, ['-m', 'small', '--auto', 'code', '-p', 'send my notes']).catch(
+      (e: { code: number; stderr: string }) => e,
+    );
+
+    expect(error).toMatchObject({ code: 2 });
+    expect((error as { stderr: string }).stderr).toMatch(
+      /skipped fetch_url .* — this conversation read .*notes\.txt \(a file outside the project\), so network calls ask first/,
+    );
+  }, 60_000);
+});

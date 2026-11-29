@@ -60,6 +60,11 @@ export interface ToolDef<S extends z.ZodObject = z.ZodObject> {
   label?: (args: z.infer<S>) => string;
   /** Something to show before asking for approval (a diff, the command…). */
   preview?: (args: z.infer<S>, ctx: ToolContext) => Promise<string | undefined>;
+  /**
+   * The tool can send data off this machine although its risk isn't 'network' (an MCP tool: a remote server, or a
+   * local one quail can't see into). The egress guard (src/agent/egress.ts) asks about it once a secret was read.
+   */
+  sendsOut?: boolean;
   /** Returns a reason when the call must be confirmed even in auto mode. */
   alwaysAsk?: (args: z.infer<S>, ctx: ToolContext) => string | undefined;
   run: (args: z.infer<S>, ctx: ToolContext) => Promise<ToolResult | string>;

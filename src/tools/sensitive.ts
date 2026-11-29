@@ -3,6 +3,7 @@ import { homedir } from 'node:os';
 import { basename, join, relative, sep } from 'node:path';
 import { credentialsPath } from '../credentials';
 import { realRoot, realTarget, within } from '../pathutil';
+import { scratchRoot } from './output';
 
 /**
  * The one list of paths that need a human however they are reached, shared by the file tools (fs.ts, edit.ts) and
@@ -128,6 +129,31 @@ export function secretPathReason(abs: string, cwd = process.cwd()): string | und
     return `${shown} is an environment file outside the project, and those usually hold secrets`;
 }
 
+/** Environment files that are examples by convention (`.env.example`), which hold no real secrets. */
+const ENV_EXAMPLE = /\.(example|sample|template|dist)$/i;
+
+/**
+ * What reading `abs` put in front of the model that it should not send out, as a phrase for the egress guard
+ * (src/agent/egress.ts): `~/.zshrc (a secret file)`, `.env (an environment file)`, `/etc/hosts (a file outside the
+ * project)`. Undefined for an ordinary project file. It uses the read approvals' own classifiers (secretPathReason,
+ * searchSecretReason) and adds two cases those leave alone because reading them needs no human: a `.env` file inside
+ * the project (`.env.example` and the like excepted), and anything whose real path is outside the project, a symlink
+ * out included. quail's scratch folder doesn't count: long tool output is saved there for read_file to page through.
+ * A path quail can't follow counts as secret (fails closed). `search` is for grep and list_dir, which read a folder.
+ */
+export function readTaintReason(abs: string, cwd: string, search = false): string | undefined {
+  const shown = displayPath(cwd, abs);
+  const real = realTarget(abs);
+  if (real === undefined) return `${shown} (a path quail can't follow)`;
+  if (search ? searchSecretReason(abs, cwd) : secretPathReason(abs, cwd))
+    return `${shown} (${search ? 'a folder that holds secrets' : 'a secret file'})`;
+  const name = basename(real);
+  if (ENV_FILE.test(name) && !ENV_EXAMPLE.test(name)) return `${shown} (an environment file)`;
+  const scratch = realTarget(scratchRoot()) ?? scratchRoot();
+  if (!within(realRoot(cwd), real) && !within(scratch, real))
+    return `${shown} (${search ? 'a folder' : 'a file'} outside the project)`;
+}
+
 /** Like secretPathReason, and also when a secret location is inside the folder being searched. */
 export function searchSecretReason(root: string, cwd: string): string | undefined {
   const direct = secretPathReason(root, cwd);
@@ -169,11 +195,18 @@ export const RUNS_LATER_NAMES = ['.git', '.quail', '.husky', '.envrc'];
  * built: the backstop for what the line reader can't follow (variables, `cd` then a relative path, generated names).
  */
 export function sensitiveTextReason(text: string): string | undefined {
+  const secret = secretTextReason(text);
+  if (secret) return secret;
+  const lower = text.toLowerCase();
+  const later = RUNS_LATER_MARKERS.find((m) => lower.includes(m));
+  if (later) return `the command mentions ${later}, where files run later outside the sandbox`;
+}
+
+/** The secret half of sensitiveTextReason: a shell line that names a secret location or a shell startup file. */
+export function secretTextReason(text: string): string | undefined {
   const lower = text.toLowerCase();
   const secret = SECRET_MARKERS.find((m) => lower.includes(m.toLowerCase()));
   if (secret) return `the command mentions ${secret}, which can hold secrets`;
   const startup = SHELL_STARTUP_MARKER.exec(text)?.[1];
   if (startup) return `the command mentions ${startup}, a shell startup file where API keys are often exported`;
-  const later = RUNS_LATER_MARKERS.find((m) => lower.includes(m));
-  if (later) return `the command mentions ${later}, where files run later outside the sandbox`;
 }
