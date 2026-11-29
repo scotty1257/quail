@@ -4,6 +4,7 @@ import type { Message, Tool, ToolCall } from 'ollama';
 import { isHarnessMessage, stripContext } from '../attachments';
 import type { Checkpoints } from '../checkpoints';
 import { autoVerify, condenseOutput } from '../checks';
+import { todayString } from '../clock';
 import {
   type Config,
   type HookEvent,
@@ -34,7 +35,6 @@ import { SessionPerf, type StepType, setTelemetry } from '../telemetry';
 import { estimateTokens } from '../tokens';
 import { toolSurface } from '../tools/meta';
 import { capOutput, scratchRoot } from '../tools/output';
-import { todayString } from '../tools/personal';
 import { exitPlanTool, renderPlan, stepsFromText } from '../tools/plan';
 import {
   type PlanStep,

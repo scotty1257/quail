@@ -52,6 +52,14 @@ describe('module layering', () => {
     expect(importsOf('today.ts')).toContain('./clock');
   });
 
+  it('gives the agent paths and the date from pathutil and clock, not from the tool modules', () => {
+    const agent = readdirSync(join(SRC, 'agent')).filter((f) => f.endsWith('.ts'));
+    const fromTools = agent.flatMap((f) =>
+      importsOf(`agent/${f}`).filter((m) => m === '../tools/fs' || m === '../tools/personal'),
+    );
+    expect(fromTools).toEqual([]);
+  });
+
   it('keeps src/pathutil.ts below the tools', () => {
     expect(importsOf('pathutil.ts').filter((m) => !m.startsWith('node:'))).toEqual([]);
   });

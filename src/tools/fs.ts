@@ -7,8 +7,7 @@ import { realRoot, realTarget, resolvePath, within } from '../pathutil';
 import { defineTool, truncate } from './registry';
 import { displayPath, runsLaterReason, searchSecretReason, secretPathReason } from './sensitive';
 
-// resolvePath is re-exported for src/agent/session.ts, which still imports it from here.
-export { displayPath, resolvePath, secretPathReason };
+export { displayPath, secretPathReason };
 
 const run = promisify(execFile);
 
