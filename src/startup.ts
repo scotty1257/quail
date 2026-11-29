@@ -32,25 +32,40 @@ export function chooseFrontEnd(o: {
   };
 }
 
+const isMode = (m: string | undefined): m is Mode => m === 'chat' || m === 'code' || m === 'ask';
+
 /**
- * The mode a session starts in. A subcommand (`quail chat|code|ask`) decides; otherwise an interactive run inside a
- * git work tree starts in code mode, because someone who runs plain `quail` in a project folder usually wants it to
- * build something, and chat mode has no tools to edit files. The home folder is often a dotfiles repo, so it stays
- * chat. Headless runs (-p, or no terminal) keep chat so scripts behave as they did. `fromRepo` says the git check
- * chose code mode, so the UI can say so.
+ * The mode a session starts in. A subcommand (`quail chat|code|ask`) decides. Otherwise a resumed session (-c,
+ * --resume) keeps the mode it was saved in, and an interactive run inside a git work tree starts in code mode,
+ * because someone who runs plain `quail` in a project folder usually wants it to build something, and chat mode has
+ * no tools to edit files. The home folder is often a dotfiles repo, so it stays chat. Headless runs (-p, or no
+ * terminal) keep chat so scripts behave as they did. `fromRepo` says the git check chose code mode, so the UI can
+ * say so. The two checks are functions because they spawn git and resolve paths: they run only when they matter.
  */
 export function startMode(o: {
   sub: string | undefined;
   print: boolean;
   /** stdin and stdout are both terminals. */
   terminal: boolean;
-  insideGitRepo: boolean;
-  atHome: boolean;
+  insideGitRepo: () => boolean;
+  /** The folder is home, or above it, where code mode would reach nearly everything. */
+  atHome: () => boolean;
+  /** The mode of the session being resumed, if any. */
+  savedMode?: string;
 }): { mode: Mode; fromRepo: boolean } {
-  if (o.sub === 'code' || o.sub === 'ask' || o.sub === 'chat') return { mode: o.sub, fromRepo: false };
+  if (isMode(o.sub)) return { mode: o.sub, fromRepo: false };
   if (o.sub === 'today') return { mode: 'chat', fromRepo: false }; // the briefing is a chat answer
-  const fromRepo = !o.print && o.terminal && o.insideGitRepo && !o.atHome;
+  if (isMode(o.savedMode)) return { mode: o.savedMode, fromRepo: false };
+  const fromRepo = !o.print && o.terminal && o.insideGitRepo() && !o.atHome();
   return { mode: fromRepo ? 'code' : 'chat', fromRepo };
+}
+
+/**
+ * The mode `-c` looks for the newest session in: the one named on the command line (`quail code -c`), or any mode
+ * (undefined) for plain `quail -c`, since that conversation may have been switched with /code or /chat.
+ */
+export function continueMode(sub: string | undefined): Mode | undefined {
+  return isMode(sub) ? sub : undefined;
 }
 
 /**

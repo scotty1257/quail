@@ -296,10 +296,12 @@ export function createSession(o: {
     signal: AbortSignal,
   ): AsyncGenerator<AgentEvent, string | undefined> {
     if (s.mode === 'code') {
-      if (checkpoints) {
-        if (await checkpoints.snapshot(input.replace(/\s+/g, ' ').slice(0, 120), s.messages.length))
+      // s.checkpoints, not the one made here: /code may hand this session the instance from before a /chat.
+      const cps = s.checkpoints;
+      if (cps) {
+        if (await cps.snapshot(input.replace(/\s+/g, ' ').slice(0, 120), s.messages.length))
           yield { type: 'checkpoint' };
-        const warning = checkpoints.takeWarning();
+        const warning = cps.takeWarning();
         if (warning) yield { type: 'notice', text: warning };
       }
       // The first turn waits (briefly) for the tree-sitter repo map so the system prompt is built once, from it.

@@ -11,7 +11,7 @@ import { createSession } from '../modes';
 import { insideGitWorkTree } from '../project';
 import { sandboxRootProblem } from '../sandbox';
 import { shutdown } from '../shutdown';
-import { chooseFrontEnd, startMode } from '../startup';
+import { chooseFrontEnd, continueMode, startMode } from '../startup';
 import * as store from '../store/db';
 import { theme } from '../style';
 import { briefingPrompt } from '../today';
@@ -29,13 +29,19 @@ import { startMcpServers } from './mcp';
 export async function sessionCommand(config: Config, { sub, positionals, values, worktreeName }: CliArgs) {
   let cwd = process.cwd();
   const today = sub === 'today';
-  const { mode, fromRepo } = startMode({
-    sub,
-    print: values.print !== undefined,
-    terminal: !!process.stdin.isTTY && !!process.stdout.isTTY,
-    insideGitRepo: insideGitWorkTree(cwd),
-    atHome: !!sandboxRootProblem(cwd),
-  });
+  const modeFor = (savedMode?: string) =>
+    startMode({
+      sub,
+      print: values.print !== undefined,
+      terminal: !!process.stdin.isTTY && !!process.stdout.isTTY,
+      insideGitRepo: () => insideGitWorkTree(cwd),
+      atHome: () => !!sandboxRootProblem(cwd),
+      savedMode,
+    });
+  // `--resume <id>` is found now, so its saved mode decides the checks below; `-c` is looked up in the worktree.
+  let resumed: ReturnType<typeof store.loadSession>;
+  if (values.resume) resumed = store.loadSession(values.resume) ?? fail(`No session matching ${values.resume}`);
+  let { mode, fromRepo } = modeFor(resumed?.mode);
   const rest = sub === 'code' || sub === 'ask' || sub === 'chat' || today ? positionals.slice(1) : positionals;
   let prompt = (values.print ?? rest.join(' ')).trim();
 
@@ -87,10 +93,13 @@ export async function sessionCommand(config: Config, { sub, positionals, values,
   }
   shutdown.onShutdown(store.closeDb);
 
-  // Build or resume the session.
-  let resumed: ReturnType<typeof store.loadSession>;
-  if (values.resume) resumed = store.loadSession(values.resume) ?? fail(`No session matching ${values.resume}`);
-  else if (values.continue) resumed = store.latestSession(mode, cwd);
+  // Build or resume the session. Plain `quail -c` continues the newest conversation here in any mode, in its mode.
+  if (!resumed && values.continue) {
+    resumed = store.latestSession(continueMode(sub), cwd);
+    if (resumed) ({ mode, fromRepo } = modeFor(resumed.mode));
+    if (values.plan && mode !== 'code')
+      fail('--plan is for code mode, and that session is a chat: quail code -c --plan');
+  }
 
   const model = routeModel(config, values.model ?? resumed?.model ?? config.models[mode]);
   if (config.profile) await (await import('../profile-cli')).enforceProfile(config);

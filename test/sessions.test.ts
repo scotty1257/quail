@@ -37,6 +37,14 @@ describe('switching a session to another mode', () => {
     store.saveSession({ id: 'dddd4444', mode: 'code', model: 'm', title: 't', cwd: '/x' }, []);
     expect(store.loadSession('dddd4444')?.mode).toBe('code');
   });
+  it('finds the newest session for a folder in any mode when no mode is given', async () => {
+    const store = await import('../src/store/db');
+    store.saveSession({ id: 'eeee5555', mode: 'code', model: 'm', title: 'old code', cwd: '/proj' }, []);
+    await new Promise((r) => setTimeout(r, 5));
+    store.saveSession({ id: 'ffff6666', mode: 'chat', model: 'm', title: 'new chat', cwd: '/proj' }, []);
+    expect(store.latestSession(undefined, '/proj')?.id).toBe('ffff6666');
+    expect(store.latestSession('code', '/proj')?.id).toBe('eeee5555');
+  });
 });
 
 describe('title repair', () => {

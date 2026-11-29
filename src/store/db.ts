@@ -218,10 +218,15 @@ export function searchSessions(q: string, limit = 20): SessionRow[] {
     .all(like, like, limit) as unknown as SessionRow[];
 }
 
-export function latestSession(mode: string, cwd: string) {
-  const row = getDb()
-    .prepare(`SELECT id FROM sessions WHERE mode = ? AND cwd = ? ORDER BY updated DESC LIMIT 1`)
-    .get(mode, cwd) as { id: string } | undefined;
+/** The newest session saved in `cwd`, in `mode`, or in any mode when it is undefined. */
+export function latestSession(mode: string | undefined, cwd: string) {
+  const row = (
+    mode
+      ? getDb()
+          .prepare(`SELECT id FROM sessions WHERE mode = ? AND cwd = ? ORDER BY updated DESC LIMIT 1`)
+          .get(mode, cwd)
+      : getDb().prepare(`SELECT id FROM sessions WHERE cwd = ? ORDER BY updated DESC LIMIT 1`).get(cwd)
+  ) as { id: string } | undefined;
   return row ? loadSession(row.id) : undefined;
 }
 

@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { DEFAULTS } from '../src/config';
-import { autoModeWarning, chooseFrontEnd, startMode } from '../src/startup';
+import { autoModeWarning, chooseFrontEnd, continueMode, startMode } from '../src/startup';
 import { exitSteps } from '../src/ui/lifecycle';
 
 // The data directory and database are set for the whole file (vi.stubEnv is undone after each test).
@@ -112,25 +112,50 @@ describe('resumeSession', () => {
 });
 
 describe('startMode', () => {
-  const base = { sub: undefined, print: false, terminal: true, insideGitRepo: true, atHome: false };
+  const yes = () => true;
+  const no = () => false;
+  const base = { sub: undefined, print: false, terminal: true, insideGitRepo: yes, atHome: no };
 
   it('starts plain quail in code mode inside a git repo', () => {
     expect(startMode(base)).toEqual({ mode: 'code', fromRepo: true });
     expect(startMode({ ...base, sub: 'build' })).toEqual({ mode: 'code', fromRepo: true }); // quail "build a site"
   });
   it('starts chat outside a git repo and in the home folder', () => {
-    expect(startMode({ ...base, insideGitRepo: false })).toEqual({ mode: 'chat', fromRepo: false });
-    expect(startMode({ ...base, atHome: true })).toEqual({ mode: 'chat', fromRepo: false });
+    expect(startMode({ ...base, insideGitRepo: no })).toEqual({ mode: 'chat', fromRepo: false });
+    expect(startMode({ ...base, atHome: yes })).toEqual({ mode: 'chat', fromRepo: false });
   });
   it('keeps a mode named on the command line', () => {
     expect(startMode({ ...base, sub: 'chat' })).toEqual({ mode: 'chat', fromRepo: false });
-    expect(startMode({ ...base, sub: 'code', insideGitRepo: false })).toEqual({ mode: 'code', fromRepo: false });
+    expect(startMode({ ...base, sub: 'code', insideGitRepo: no })).toEqual({ mode: 'code', fromRepo: false });
     expect(startMode({ ...base, sub: 'ask' })).toEqual({ mode: 'ask', fromRepo: false });
     expect(startMode({ ...base, sub: 'today' })).toEqual({ mode: 'chat', fromRepo: false });
   });
   it('leaves headless runs in chat, as before', () => {
     expect(startMode({ ...base, print: true })).toEqual({ mode: 'chat', fromRepo: false });
     expect(startMode({ ...base, terminal: false })).toEqual({ mode: 'chat', fromRepo: false });
+  });
+  it("doesn't run the git and home checks when they can't change the answer", () => {
+    const insideGitRepo = vi.fn(() => true);
+    const atHome = vi.fn(() => false);
+    for (const o of [{ sub: 'chat' }, { sub: 'code' }, { sub: 'today' }, { print: true }, { terminal: false }])
+      startMode({ ...base, insideGitRepo, atHome, ...o });
+    expect(insideGitRepo).not.toHaveBeenCalled();
+    expect(atHome).not.toHaveBeenCalled();
+  });
+  it('lets a resumed session keep its own mode unless the command line named one', () => {
+    expect(startMode({ ...base, savedMode: 'chat' })).toEqual({ mode: 'chat', fromRepo: false });
+    expect(startMode({ ...base, insideGitRepo: no, savedMode: 'code' })).toEqual({ mode: 'code', fromRepo: false });
+    expect(startMode({ ...base, sub: 'code', savedMode: 'chat' })).toEqual({ mode: 'code', fromRepo: false });
+    expect(startMode({ ...base, savedMode: 'nonsense' })).toEqual({ mode: 'code', fromRepo: true });
+  });
+});
+
+describe('continueMode', () => {
+  it('looks in every mode unless the command line named one', () => {
+    expect(continueMode(undefined)).toBeUndefined();
+    expect(continueMode('fix the bug')).toBeUndefined();
+    expect(continueMode('chat')).toBe('chat');
+    expect(continueMode('code')).toBe('code');
   });
 });
 
@@ -180,6 +205,36 @@ describe('switchMode', () => {
     expect(switchMode(current, 'code').model).toBe('code-model');
     current.model = 'picked-model';
     expect(switchMode(current, 'code').model).toBe('picked-model');
+  });
+
+  it('keeps tools answered "always", the task plan, checkpoints, worktree and compaction state', async () => {
+    const { current, switchMode } = await setup();
+    current.allowed.add('web_fetch');
+    current.worktree = { path: '/tmp/w', branch: 'quail/w' };
+    current.summary = 'earlier work';
+    current.pinned = { ...current.pinned, task: 'build a site' };
+    const code = switchMode(current, 'code');
+    expect(code.allowed).toBe(current.allowed); // the same Set: an "always" later in this run applies to both
+    expect(code.worktree).toEqual({ path: '/tmp/w', branch: 'quail/w' });
+    expect(code.summary).toBe('earlier work');
+    expect(code.pinned.task).toBe('build a site');
+
+    code.plan = [{ text: 'write index.html', status: 'pending' }] as typeof code.plan;
+    const cps = {} as NonNullable<typeof code.checkpoints>;
+    code.checkpoints = cps;
+    const chat = switchMode(code, 'chat');
+    expect(chat.plan).toEqual([]); // chat has no plan tool to update it with
+    const back = switchMode(chat, 'code');
+    expect(back.checkpoints).toBe(cps); // /rewind still reaches the turns taken before the switch
+    expect(switchMode(code, 'code').plan).toEqual(code.plan);
+  });
+
+  it('keeps the heavy model or one given with -m', async () => {
+    const { current, switchMode } = await setup();
+    current.model = current.config.models.heavy;
+    expect(switchMode(current, 'code').model).toBe(current.config.models.heavy);
+    current.model = 'from-the-command-line';
+    expect(switchMode(current, 'code').model).toBe('from-the-command-line');
   });
 
   it('drops plan mode when leaving code mode', async () => {
