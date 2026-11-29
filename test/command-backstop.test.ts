@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { decide, type Rules } from '../src/settings';
+import { sensitiveTextReason } from '../src/tools/sensitive';
 import { classifyCommand } from '../src/tools/shell';
 
 // The always-ask layer that protects auto mode: what makes run_command ask even when auto mode would run it.
@@ -38,6 +39,32 @@ describe('any line that names a secret or a file that runs later asks', () => {
   ])('%j', (command) => {
     expect(asks(command)).toBeTruthy();
   });
+});
+
+// People export API keys in these; a model once read ~/.zshrc looking for one.
+describe('a line that names a shell startup file asks', () => {
+  // The path check can't follow `cd ~` or a quoted $HOME; only the text backstop catches these.
+  it.each([
+    ['cd ~ && cat .zshrc', '.zshrc'],
+    ['cat "$HOME"/.bashrc', '.bashrc'],
+    ['cat ~/.profile', '.profile'],
+    ['source ~/.zshrc', '.zshrc'],
+    ["grep KEY '/Users/me/.config/fish/config.fish'", 'config.fish'],
+  ])('%j', (command, file) => {
+    const verdict = classifyCommand(command);
+    expect(verdict.safe).toBe(false);
+    expect(verdict.danger).toContain(file);
+    expect(sensitiveTextReason(command)).toMatch(/shell startup file/);
+  });
+
+  // Matched as a whole file name: `.profile` as a substring is in many ordinary names.
+  it.each(['go tool pprof cpu.profile', 'node webpack.profile.js', 'ls ~/.profile.d/', 'cat src/x.zshrc.bak'])(
+    '%j is not a shell startup file',
+    (command) => {
+      expect(sensitiveTextReason(command)).toBeUndefined();
+      expect(classifyCommand(command).danger ?? '').not.toMatch(/shell startup/);
+    },
+  );
 });
 
 describe('an opaque line that can hide a path or a command asks', () => {

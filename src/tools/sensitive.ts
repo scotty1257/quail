@@ -63,11 +63,24 @@ const ENV_FILE = /^\.env(\..+)?$/i;
 /**
  * Text that marks a secret (or a file that runs later) in a shell line, compared ignoring case. The home locations
  * above, plus names that hold secrets wherever they are: credentials files, `/proc/…/environ`, shell histories.
+ * Shell startup files are matched as whole names instead (SHELL_STARTUP_MARKER).
  */
 export const SECRET_MARKERS = [
-  ...HOME_SECRETS.map(([path]) => path).filter((p) => p !== 'Library/Keychains'),
+  ...HOME_SECRETS.map(([path]) => path).filter((p) => p !== 'Library/Keychains' && !SHELL_STARTUP.includes(p)),
   ...['keychains', 'credentials', 'environ', 'gcloud', '_history'],
 ];
+
+const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * A shell startup file named in a shell line, as a whole file name only: `.profile` as a substring would catch
+ * `go tool pprof cpu.profile`, `webpack.profile.js` and `~/.profile.d/`. The name must follow the start, `/`, `~`,
+ * a space, a quote or `=`, and end the word (space, quote, `;`, `&`, `|`, `)`, a redirect or the end).
+ */
+const SHELL_STARTUP_MARKER = new RegExp(
+  `(?:^|[\\s/~'"=])(${SHELL_STARTUP.map((p) => escapeRegex(basename(p))).join('|')})(?=$|[\\s'";&|)<>])`,
+  'i',
+);
 
 /**
  * Text that marks a file that runs later outside the sandbox (see runsLaterReason), lower case. `.git/` covers the
@@ -159,6 +172,8 @@ export function sensitiveTextReason(text: string): string | undefined {
   const lower = text.toLowerCase();
   const secret = SECRET_MARKERS.find((m) => lower.includes(m.toLowerCase()));
   if (secret) return `the command mentions ${secret}, which can hold secrets`;
+  const startup = SHELL_STARTUP_MARKER.exec(text)?.[1];
+  if (startup) return `the command mentions ${startup}, a shell startup file where API keys are often exported`;
   const later = RUNS_LATER_MARKERS.find((m) => lower.includes(m));
   if (later) return `the command mentions ${later}, where files run later outside the sandbox`;
 }
