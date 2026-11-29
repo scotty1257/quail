@@ -1,4 +1,6 @@
+import { thinkToggleMarked } from '../agent/think';
 import type { Config } from '../config';
+import { allCalibrations } from '../llm/calibration';
 import { listModels } from '../llm/client';
 import { remoteModel } from '../llm/providers';
 import { gb, memoryBudget, modelFit } from '../memfit';
@@ -83,4 +85,21 @@ export async function modelChecks(config: Config): Promise<Check[]> {
       );
   }
   return out;
+}
+
+/**
+ * The models quail has learned to keep on fixed thinking (their template re-reads the prompt when the think flag
+ * flips), so a user wondering why the router never turns reasoning off for one can see why. Nothing when none are.
+ */
+export function thinkingCheck(now = new Date()): Check | undefined {
+  const fixed = Object.entries(allCalibrations())
+    .filter(([, c]) => thinkToggleMarked(c.thinkToggle, now))
+    .map(([m]) => m);
+  if (!fixed.length) return undefined;
+  const why = fixed.length === 1 ? 'its template re-reads' : 'their templates re-read';
+  return {
+    name: 'Thinking',
+    status: 'ok',
+    detail: `kept fixed for ${fixed.join(', ')} (${why} the prompt when thinking switches)`,
+  };
 }

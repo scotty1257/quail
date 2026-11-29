@@ -63,7 +63,7 @@ import {
   freezeTools,
   normalizeText,
 } from './request';
-import { routeThinking, toggleBrokeCache } from './think';
+import { observeThinkToggle, routeThinking, storedToggleUnsafe } from './think';
 import { Watchdog } from './watchdog';
 
 export type { AgentEvent, ApprovalAnswer, ApprovalRequest } from './events';
@@ -126,10 +126,9 @@ export function approvalFor(
   return { ask: !autoRun };
 }
 
-/** Models whose template re-renders history when thinking is toggled: the router leaves them alone. */
-const toggleUnsafe = new Set<string>();
-
 export class Session {
+  /** Models seen re-reading the prompt on a think toggle this session: the router leaves them alone. */
+  private toggleUnsafe = new Set<string>();
   id: string;
   config: Config;
   mode: Mode;
@@ -938,7 +937,7 @@ export class Session {
               enabled: this.think,
               step: this.nextStep,
               policy: this.config.thinking?.policy ?? 'router',
-              toggleUnsafe: toggleUnsafe.has(this.model),
+              toggleUnsafe: this.toggleUnsafe.has(this.model) || storedToggleUnsafe(this.model),
             });
         noThinkOnce = false;
         yield this.requestEvent(req);
@@ -974,22 +973,19 @@ export class Session {
               // Some templates render the conversation differently per think flag, so switching it per step re-reads
               // everything. Only a request that extended the previous one on the same model, whose cache the server
               // would otherwise have reused, can show that.
-              if (
+              const notice =
                 extended &&
                 lastThink !== undefined &&
                 stepThink !== lastThink &&
                 !ev.stats.metrics.reloaded &&
-                toggleBrokeCache({
+                observeThinkToggle(this.model, {
                   evaluated: ev.stats.metrics.evaluatedTokens,
                   promptTokens: ev.stats.metrics.promptTokens,
                   prevPromptTokens: extended.promptTokens,
-                })
-              ) {
-                toggleUnsafe.add(this.model);
-                yield {
-                  type: 'notice',
-                  text: `${this.model} re-reads the conversation when thinking is switched per step — keeping it fixed for this model`,
-                };
+                });
+              if (notice) {
+                this.toggleUnsafe.add(this.model);
+                yield { type: 'notice', text: notice };
               }
               lastThink = stepThink;
               // evalTokens includes thinking; it stays in the context only when reasoning is replayed.

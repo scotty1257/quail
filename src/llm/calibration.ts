@@ -8,6 +8,7 @@ import { writePrivateFile } from '../privatefs';
  * - coldPrefill: tokens per ms when nothing is cached (to estimate cache reuse on servers that don't report it)
  * - charsPerToken: by content kind, for token budgets without a tokenizer
  * - contextBudget: the deepest context at which the model still recalls facts (`quail bench context`)
+ * - thinkToggle: whether the model's template re-reads the prompt when thinking is switched per step (src/agent/think.ts)
  */
 export type ContentKind = 'code' | 'json' | 'prose';
 
@@ -15,6 +16,17 @@ export interface ModelCalibration {
   coldPrefill?: { tokPerMs: number; samples: number };
   charsPerToken?: Partial<Record<ContentKind, { ratio: number; samples: number }>>;
   contextBudget?: { tokens: number; measuredAt: string; kv?: string; depths: Record<string, number> };
+  thinkToggle?: ThinkToggle;
+}
+
+/**
+ * What quail has seen when the think flag flipped between two steps: `hits` counts detections of a full re-read since
+ * the last clean toggle, and `breaksCache` is set once there are enough of them to trust.
+ */
+export interface ThinkToggle {
+  breaksCache: boolean;
+  hits: number;
+  measuredAt: string;
 }
 
 interface CalibrationFile {
@@ -54,6 +66,11 @@ function save() {
 
 export function calibration(model: string): ModelCalibration {
   return load().models[model] ?? {};
+}
+
+/** Every model with calibration data, for reports like `quail doctor`. */
+export function allCalibrations(): Record<string, ModelCalibration> {
+  return load().models;
 }
 
 export function updateCalibration(model: string, f: (c: ModelCalibration) => ModelCalibration) {

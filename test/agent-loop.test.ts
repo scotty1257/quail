@@ -193,7 +193,7 @@ describe('thinking-toggle detector', () => {
       ['small', false],
       ['big', true],
     ]);
-    expect(notices(evs).filter((t) => /re-reads the conversation/.test(t))).toEqual([]);
+    expect(notices(evs).filter((t) => /re-read the whole conversation/.test(t))).toEqual([]);
   });
 
   it('still spots a template that re-reads everything when the think flag changes', async () => {
@@ -207,7 +207,7 @@ describe('thinking-toggle detector', () => {
       { content: 'done' }, // thinking switches back on with little new content, and everything is read again
     ];
     const evs = await collect(s.run('read big.txt', { signal: sig(), approve: yes }));
-    expect(notices(evs).filter((t) => /re-reads the conversation/.test(t))).toHaveLength(1);
+    expect(notices(evs).filter((t) => /re-read the whole conversation/.test(t))).toHaveLength(1);
   });
 });
 

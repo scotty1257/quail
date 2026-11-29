@@ -1,4 +1,5 @@
 import type { Think } from '../llm/backend';
+import { calibration, type ThinkToggle, updateCalibration } from '../llm/calibration';
 import type { StepType } from '../telemetry';
 
 /**
@@ -42,6 +43,59 @@ export function toggleBrokeCache(o: { evaluated: number; promptTokens: number; p
   const added = Math.max(0, o.promptTokens - o.prevPromptTokens);
   // Hybrid models restore from a checkpoint up to ~512 tokens back on every step; that is not a broken cache.
   return o.evaluated > Math.max(2048, added * 3 + 1024);
+}
+
+/**
+ * Detections before a model is remembered as unsafe to toggle. One full re-read can have another cause (the server
+ * evicted the slot between steps), so a single sighting only stops routing for the rest of that session.
+ */
+export const THINK_TOGGLE_HITS = 2;
+/** A stored mark is trusted this long, then the model gets routing again and is re-measured (templates change). */
+export const THINK_TOGGLE_TTL_MS = 30 * 86_400_000;
+
+const expired = (t: ThinkToggle, now: Date) => now.getTime() - Date.parse(t.measuredAt) > THINK_TOGGLE_TTL_MS;
+
+/** Whether a stored finding says to keep thinking fixed for the model: marked, and measured within 30 days. */
+export function thinkToggleMarked(t: ThinkToggle | undefined, now = new Date()): boolean {
+  return !!t?.breaksCache && !expired(t, now);
+}
+
+/**
+ * The stored finding after one more toggle was observed. A re-read adds a hit and marks the model at two; a clean
+ * toggle resets the count of a model not yet marked and leaves a marked one alone. An expired finding starts over.
+ */
+export function nextThinkToggle(prev: ThinkToggle | undefined, broke: boolean, now = new Date()): ThinkToggle {
+  const live = prev && !expired(prev, now) ? prev : undefined;
+  if (live?.breaksCache) return live;
+  const measuredAt = now.toISOString();
+  if (!broke) return { breaksCache: false, hits: 0, measuredAt };
+  const hits = (live?.hits ?? 0) + 1;
+  return { breaksCache: hits >= THINK_TOGGLE_HITS, hits, measuredAt };
+}
+
+/** Whether calibration.json says this model's template can't switch thinking per step. */
+export function storedToggleUnsafe(model: string, now = new Date()): boolean {
+  return thinkToggleMarked(calibration(model).thinkToggle, now);
+}
+
+/**
+ * Judge a request that came right after the think flag flipped, remember the outcome for the model, and return the
+ * notice to show when it re-read the prompt (the caller then stops routing for the session). A clean toggle on a
+ * model with nothing counted writes nothing, so the common case costs no file write.
+ */
+export function observeThinkToggle(
+  model: string,
+  o: { evaluated: number; promptTokens: number; prevPromptTokens: number },
+  now = new Date(),
+): string | undefined {
+  const broke = toggleBrokeCache(o);
+  const prev = calibration(model).thinkToggle;
+  if (broke || prev?.hits) updateCalibration(model, (c) => ({ ...c, thinkToggle: nextThinkToggle(prev, broke, now) }));
+  if (!broke) return undefined;
+  const lead = `${model} re-read the whole conversation when thinking was switched for one step`;
+  return storedToggleUnsafe(model, now)
+    ? `${lead}. Thinking stays fixed for this model from now on: quail remembers this for ${model} and checks again in 30 days`
+    : `${lead}, so thinking stays fixed for the rest of this session. If it happens again, quail will remember it for this model`;
 }
 
 /** Runaway generation: the same chunk of text keeps coming back. */

@@ -59,7 +59,9 @@ describe('doctor', () => {
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { thinkingCheck } from '../src/doctor/models';
 import { diskUsage } from '../src/doctor/setup';
+import { resetCalibrationCache, updateCalibration } from '../src/llm/calibration';
 
 describe('diskUsage', () => {
   it('adds up files under a directory', () => {
@@ -69,5 +71,24 @@ describe('diskUsage', () => {
     writeFileSync(join(d, 'y'), 'y'.repeat(24));
     expect(diskUsage(d)).toBe(1024);
     expect(diskUsage(join(d, 'missing'))).toBe(0);
+  });
+});
+
+describe('thinking check', () => {
+  it('lists the models whose thinking quail keeps fixed, and only those', async () => {
+    resetCalibrationCache();
+    expect(thinkingCheck()).toBeUndefined();
+    const now = new Date().toISOString();
+    updateCalibration('gpt-oss:20b', (c) => ({ ...c, thinkToggle: { breaksCache: true, hits: 2, measuredAt: now } }));
+    updateCalibration('ornith', (c) => ({ ...c, thinkToggle: { breaksCache: false, hits: 1, measuredAt: now } }));
+    expect(thinkingCheck()).toEqual({
+      name: 'Thinking',
+      status: 'ok',
+      detail: 'kept fixed for gpt-oss:20b (its template re-reads the prompt when thinking switches)',
+    });
+    noHostedKeys();
+    const config = { ...structuredClone(DEFAULTS), host: 'http://127.0.0.1:9', configIssues: [] };
+    const checks = await runDoctor(config, { tty: { isTTY: true, columns: 100 } });
+    expect(checks.find((c) => c.name === 'Thinking')?.detail).toContain('gpt-oss:20b');
   });
 });

@@ -381,6 +381,8 @@ export const CONFIG_TEMPLATE = `# quail configuration — every key is optional;
 
 [thinking]
 # policy = "router"        # think after user messages and failures, not after successful tool calls; "fixed" = always
+#                          # routing is safe by default: quail detects and remembers models whose template re-reads
+#                          # the prompt when thinking switches per step, and keeps thinking fixed for just those
 
 [watchdog]
 # requestSec = 300         # cancel a request that streams nothing for this long, retry once without thinking (0 = off)

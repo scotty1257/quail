@@ -1,7 +1,7 @@
 import type { Config } from './config';
 import type { Check, CheckStatus } from './doctor/check';
 import { mcpChecks } from './doctor/mcp';
-import { modelChecks } from './doctor/models';
+import { modelChecks, thinkingCheck } from './doctor/models';
 import { nvidiaCheck, openRouterCheck } from './doctor/providers';
 import { configChecks, dataDirCheck, nodeCheck } from './doctor/setup';
 import { gitCheck, sandboxChecks, terminalCheck, webSearchCheck } from './doctor/system';
@@ -21,6 +21,7 @@ export async function runDoctor(
     ...configChecks(config),
     dataDirCheck(),
     ...(await modelChecks(config)),
+    ...[thinkingCheck()].filter((c) => c !== undefined),
     await openRouterCheck(),
     await nvidiaCheck(),
     ...(await mcpChecks(config)),
