@@ -348,6 +348,7 @@ quail eval compare before.json after.json    # saved runs are in ~/.local/share/
 - `--runs K` (default 1) runs every task K times. Run i sends seed i at the temperature in your config, so the runs differ from each other. Ollama doesn't give the same output twice even with the same seed, so rerunning an eval won't reproduce it exactly. The summary shows how many runs of each task passed (k/K), the mean pass rate (pass@1), and the share of tasks that passed every run (pass^K).
 - `--suite live` runs the live coding tasks from `quail bench live` (they include the eval's code tasks). It can be mixed with the other suites: `--suite live,ask`.
 - `quail eval compare a.json b.json` takes, for each model in both files, every task in both files and averages each task's runs. It reports the mean change in pass rate (b − a) with a 95% interval. When the whole interval is above zero, b is better; when it's all below zero, b is worse; otherwise it says "no clear change". It also lists the tasks that moved. About ten runs per task are needed to tell a real 10-point change from noise.
+- `--record <dir>` keeps one JSON file per run, at `<dir>/<model>/<task>/run-<i>.json`. Each file has the result, the conversation (without the system prompt), each tool call with its result, the number of steps, what ended the turn (finished, step limit, timeout or error), and a unified diff of what the model changed. Use it to read back why a run failed.
 
 ## Config
 
