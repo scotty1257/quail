@@ -2,8 +2,8 @@ import { convert } from 'html-to-text';
 import { z } from 'zod';
 import type { Config } from '../config';
 import { USER_AGENT } from '../util/http';
-import { guardedFetch, isPrivateHost, type Net, PRIVATE_TARGET } from './netguard';
-import { defineTool, truncate } from './registry';
+import { FetchRefused, guardedFetch, isPrivateHost, type Net, PRIVATE_TARGET } from './netguard';
+import { defineTool, type ToolResult, truncate } from './registry';
 
 const UA = USER_AGENT;
 
@@ -198,14 +198,91 @@ export const webSearchTool = defineTool({
   },
 });
 
+/** Why fetching a page failed: fetch_url's message and summary say it, and telemetry records it (agent/failures.ts). */
+export type FetchFailure = 'http_status' | 'timeout' | 'blocked' | 'bad_url' | 'empty_page';
+
+/** A fetch that failed for a reason the model can act on; `status` is the HTTP code for `http_status`. */
+export class FetchError extends Error {
+  constructor(
+    readonly kind: FetchFailure,
+    message: string,
+    readonly status?: number,
+  ) {
+    super(message);
+  }
+}
+
+/** Options for one fetch. `timeoutMs` exists so a test can shorten the limit. */
+export interface FetchOptions {
+  privateApproved?: boolean;
+  net?: Net;
+  timeoutMs?: number;
+}
+
+/** How long a page gets to answer and send its body before the fetch gives up. */
+const FETCH_TIMEOUT_MS = 25000;
+
+/**
+ * An HTML page with less readable text than this is treated as empty: in practice a script-only app shell (`<div
+ * id="root">`) that needs JavaScript to show anything, which tells the model nothing.
+ */
+const MIN_READABLE_CHARS = 200;
+
+/** What an HTTP error status says to the model. A 404 steers it to search, since small models invent URLs. */
+function httpStatusMessage(url: string, r: Response): string {
+  const status = `HTTP ${r.status}${r.statusText ? ` ${r.statusText}` : ''}`;
+  if (r.status === 404 || r.status === 410)
+    return [
+      `${url} answered ${status}: that address doesn't exist.`,
+      "Don't guess another URL. Use web_search to find the page.",
+    ].join('\n');
+  const next =
+    r.status >= 500
+      ? 'The site has a problem. Try again later, or use web_search to find another source.'
+      : 'Use web_search to find another source.';
+  return [`${url} answered ${status}.`, next].join('\n');
+}
+
 /**
  * Fetch a page and reduce it to readable text. Local and private addresses are refused unless `privateApproved`
  * (the user approved this URL; see guardedFetch), and redirects or DNS answers that lead into them are refused.
+ * Throws FetchError for the failures fetch_url explains: a bad URL, a refusal, an HTTP error, a timeout, or an HTML
+ * page with almost no text.
  */
 export async function fetchReadable(
   url: string,
   signal: AbortSignal,
-  opts: { privateApproved?: boolean; net?: Net } = {},
+  opts: FetchOptions = {},
+): Promise<{ title: string; text: string }> {
+  try {
+    new URL(url);
+  } catch {
+    throw new FetchError(
+      'bad_url',
+      `"${url}" isn't a valid web address. Give a full URL such as https://example.com/page.`,
+    );
+  }
+  const limit = opts.timeoutMs ?? FETCH_TIMEOUT_MS;
+  const timeout = AbortSignal.timeout(limit);
+  try {
+    return await readPage(url, AbortSignal.any([signal, timeout]), opts);
+  } catch (e) {
+    if (e instanceof FetchError) throw e;
+    if (e instanceof FetchRefused) throw new FetchError('blocked', e.message);
+    if (timeout.aborted && !signal.aborted)
+      throw new FetchError(
+        'timeout',
+        `${url} took too long to answer (over ${Math.round(limit / 1000)} s), so quail stopped waiting. Try another source.`,
+      );
+    throw e;
+  }
+}
+
+/** One fetch of a parsed URL: the page's title and readable text, or a FetchError for an HTTP error or an empty page. */
+async function readPage(
+  url: string,
+  signal: AbortSignal,
+  opts: FetchOptions,
 ): Promise<{ title: string; text: string }> {
   const r = await guardedFetch(
     url,
@@ -214,16 +291,33 @@ export async function fetchReadable(
         'User-Agent': UA,
         Accept: 'text/html,application/xhtml+xml,text/plain,application/json;q=0.9,*/*;q=0.5',
       },
-      signal: AbortSignal.any([signal, AbortSignal.timeout(25000)]),
+      signal,
     },
     { privateApproved: opts.privateApproved ?? false, net: opts.net },
   );
-  if (!r.ok) throw new Error(`HTTP ${r.status} ${r.statusText}`);
+  if (!r.ok) {
+    await r.body?.cancel();
+    throw new FetchError('http_status', httpStatusMessage(url, r), r.status);
+  }
   const type = r.headers.get('content-type') ?? '';
   const body = await r.text();
   if (!/html/i.test(type)) return { title: url, text: body };
   const title = body.match(/<title[^>]*>([^<]*)<\/title>/i)?.[1]?.trim() ?? url;
-  const text = convert(body, {
+  const text = htmlText(body);
+  if (text.length < MIN_READABLE_CHARS)
+    throw new FetchError(
+      'empty_page',
+      [
+        `${url} has almost no readable text (${text.length} characters): the page seems to need JavaScript, which fetch_url can't run.`,
+        'Use web_search to find another source.',
+      ].join('\n'),
+    );
+  return { title, text };
+}
+
+/** The readable text of an HTML page: the article or main content, without navigation, scripts and forms. */
+function htmlText(html: string): string {
+  const text = convert(html, {
     wordwrap: false,
     baseElements: { selectors: ['article', 'main', 'body'] },
     selectors: [
@@ -238,7 +332,30 @@ export async function fetchReadable(
       { selector: 'form', format: 'skip' },
     ],
   });
-  return { title, text: text.replace(/\n{3,}/g, '\n\n').trim() };
+  return text.replace(/\n{3,}/g, '\n\n').trim();
+}
+
+/** fetch_url's fixed summary per failure; classifyCall in agent/failures.ts reads these to record the kind. */
+function failureSummary(e: FetchError): string {
+  if (e.kind === 'http_status') return `HTTP ${e.status}`;
+  return { timeout: 'timed out', blocked: 'blocked', bad_url: 'bad URL', empty_page: 'needs JavaScript' }[e.kind];
+}
+
+/**
+ * fetch_url's result for one URL: the page text, or a failure the model can act on. Other errors (a failed DNS
+ * lookup, a dropped connection) propagate and become the tool's error.
+ */
+export async function readUrl(url: string, signal: AbortSignal, opts: FetchOptions = {}): Promise<ToolResult> {
+  try {
+    const { title, text } = await fetchReadable(url, signal, opts);
+    return {
+      output: `# ${title}\n\n${truncate(text, 12000)}`,
+      summary: `${title.slice(0, 60)} · ${text.length.toLocaleString()} chars`,
+    };
+  } catch (e) {
+    if (!(e instanceof FetchError)) throw e;
+    return { output: e.message, isError: true, summary: failureSummary(e) };
+  }
 }
 
 /** fetch_url accepts a bare host such as `example.com/page` and reads it over https. */
@@ -262,10 +379,6 @@ export const fetchUrlTool = defineTool({
   alwaysAsk: (a) => privateTargetReason(a.url),
   async run({ url }, ctx) {
     // alwaysAsk made the user approve a local or private URL before run() is reached, so it may be fetched.
-    const { title, text } = await fetchReadable(withScheme(url), ctx.signal, { privateApproved: true });
-    return {
-      output: `# ${title}\n\n${truncate(text, 12000)}`,
-      summary: `${title.slice(0, 60)} · ${text.length.toLocaleString()} chars`,
-    };
+    return readUrl(withScheme(url), ctx.signal, { privateApproved: true });
   },
 });

@@ -81,6 +81,8 @@ export interface ToolFailureStats {
   failed: number;
   /** Failure kinds, most common first. */
   kinds: [FailureKind, number][];
+  /** HTTP codes behind `http_status` failures, most common first; absent when there are none. */
+  statuses?: [number, number][];
 }
 
 /**
@@ -88,25 +90,41 @@ export interface ToolFailureStats {
  * from before quail recorded it say nothing about tools, which is not the same as no failures.
  */
 export function toolFailureStats(records: TelemetryRecord[]): ToolFailureStats[] | undefined {
-  const byTool = new Map<string, { calls: number; failed: number; kinds: Map<FailureKind, number> }>();
+  const byTool = new Map<
+    string,
+    { calls: number; failed: number; kinds: Map<FailureKind, number>; statuses: Map<number, number> }
+  >();
   let seen = false;
   for (const r of records) {
     if (!r.tools) continue;
     seen = true;
     for (const t of r.tools) {
-      const s = byTool.get(t.tool) ?? { calls: 0, failed: 0, kinds: new Map() };
+      const s = byTool.get(t.tool) ?? { calls: 0, failed: 0, kinds: new Map(), statuses: new Map() };
       byTool.set(t.tool, s);
       s.calls++;
       if (t.ok) continue;
       s.failed++;
       const kind = t.kind ?? 'other';
       s.kinds.set(kind, (s.kinds.get(kind) ?? 0) + 1);
+      if (t.status !== undefined) s.statuses.set(t.status, (s.statuses.get(t.status) ?? 0) + 1);
     }
   }
   if (!seen) return undefined;
   return [...byTool.entries()]
-    .map(([tool, s]) => ({ tool, calls: s.calls, failed: s.failed, kinds: [...s.kinds].sort((a, b) => b[1] - a[1]) }))
+    .map(([tool, s]) => ({
+      tool,
+      calls: s.calls,
+      failed: s.failed,
+      kinds: [...s.kinds].sort((a, b) => b[1] - a[1]),
+      ...(s.statuses.size ? { statuses: [...s.statuses].sort((a, b) => b[1] - a[1] || a[0] - b[0]) } : {}),
+    }))
     .sort((a, b) => b.failed - a.failed || b.calls - a.calls || a.tool.localeCompare(b.tool));
+}
+
+/** One failure kind and its count; `http_status` lists its codes: `http_status 4 (404 ×3, 403 ×1)`. */
+function kindCount(kind: FailureKind, n: number, statuses: [number, number][] | undefined): string {
+  if (kind !== 'http_status' || !statuses) return `${kind} ${n}`;
+  return `${kind} ${n} (${statuses.map(([code, count]) => `${code} ×${count}`).join(', ')})`;
 }
 
 /** The "Tool failures" lines of one model's block: `edit_file  120 calls · 22 failed (18%) · no_match 15, …`. */
@@ -119,7 +137,7 @@ function toolFailureLines(tools: ToolFailureStats[] | undefined): string[] {
     '  Tool failures',
     ...tools.map((t) => {
       const failed = t.failed
-        ? `${t.failed} failed (${pct(t.failed / t.calls)}) · ${t.kinds.map(([k, n]) => `${k} ${n}`).join(', ')}`
+        ? `${t.failed} failed (${pct(t.failed / t.calls)}) · ${t.kinds.map(([k, n]) => kindCount(k, n, t.statuses)).join(', ')}`
         : 'none failed';
       return `    ${t.tool.padEnd(width)}  ${String(t.calls).padStart(digits)} ${t.calls === 1 ? 'call' : 'calls'} · ${failed}`;
     }),

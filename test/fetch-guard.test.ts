@@ -138,7 +138,8 @@ describe('guarded fetching', () => {
       };
       if (req.url === '/page') {
         res.writeHead(200, { 'Content-Type': 'text/html' });
-        res.end('<title>Local page</title><main>hello from the test server</main>');
+        // Long enough that fetch_url doesn't treat it as an empty, script-only page.
+        res.end(`<title>Local page</title><main>hello from the test server. ${'Some page text. '.repeat(20)}</main>`);
       } else if (req.url === '/to-loopback') redirect('http://127.0.0.1/');
       else if (req.url === '/to-metadata') redirect('http://169.254.169.254/latest/meta-data/');
       else if (req.url === '/to-evil') redirect('http://evil.example/page');

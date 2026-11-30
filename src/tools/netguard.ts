@@ -14,6 +14,12 @@ import { isIP } from 'node:net';
 /** The approval reason fetch_url gives for a local or private target. */
 export const PRIVATE_TARGET = 'reaches a local or private network address';
 
+/**
+ * Thrown when the guard turns a fetch down (a private target, a redirect into private space, a name that resolves to a
+ * private address, a non-http URL), so callers can tell a refusal from a network error without reading the message.
+ */
+export class FetchRefused extends Error {}
+
 /** Redirects followed before giving up (fetch's own limit is 20). */
 const MAX_REDIRECTS = 5;
 
@@ -169,7 +175,7 @@ async function refusePrivateResolution(url: URL, net: Net): Promise<void> {
   const literal = new URL(url);
   const bare = hit.replace(/%.*$/, '');
   literal.hostname = isIP(bare) === 6 ? `[${bare}]` : bare;
-  throw new Error(
+  throw new FetchRefused(
     `Refused: ${host} resolves to ${hit}, a local or private network address. If the user wants this page, they can ask for ${literal.href} by its address, which asks for their approval.`,
   );
 }
@@ -191,7 +197,7 @@ export async function guardedFetch(
   let inPrivate = opts.privateApproved;
   for (let redirects = 0; ; redirects++) {
     const hop = checkHop(to, inPrivate, from);
-    if (!hop.ok) throw new Error(hop.error);
+    if (!hop.ok) throw new FetchRefused(hop.error);
     inPrivate = hop.inPrivate;
     if (!inPrivate) await refusePrivateResolution(to, net);
     const r = await net.request(to, { ...init, redirect: 'manual' });

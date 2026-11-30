@@ -352,6 +352,37 @@ describe('tool failures in quail stats', () => {
   });
 });
 
+describe('HTTP codes in quail stats', () => {
+  it('lists the codes behind http_status failures, most common first', async () => {
+    const { statsByModel, statsReport, toolFailureStats } = await import('../src/perf');
+    const base = { promptTokens: 0, cachedTokens: 0, decodeMs: 0, decodeTokens: 0, parseFailures: 0 };
+    const rs = [
+      {
+        model: 'm',
+        backend: 'ollama',
+        session: 's',
+        stepType: 'tool',
+        ...base,
+        tools: [
+          { tool: 'fetch_url', ok: false, kind: 'http_status', status: 404 },
+          { tool: 'fetch_url', ok: false, kind: 'http_status', status: 403 },
+          { tool: 'fetch_url', ok: false, kind: 'http_status', status: 404 },
+          { tool: 'fetch_url', ok: false, kind: 'http_status', status: 404 },
+          { tool: 'fetch_url', ok: false, kind: 'timeout' },
+          { tool: 'fetch_url', ok: true },
+        ],
+      },
+    ] as TelemetryRecord[];
+    expect(toolFailureStats(rs)?.[0].statuses).toEqual([
+      [404, 3],
+      [403, 1],
+    ]);
+    expect(statsReport(statsByModel(rs), 7)).toContain(
+      'fetch_url  6 calls · 5 failed (83%) · http_status 4 (404 ×3, 403 ×1), timeout 1',
+    );
+  });
+});
+
 describe('full re-read detection', () => {
   it('flags a request that re-read a prompt that had only grown', async () => {
     const s = await session();

@@ -11,7 +11,11 @@ export type FailureKind =
   | 'repeated' // the same call made several times; quail didn't run it again
   | 'refused' // quail's own guard turned it down (placeholder code, rewriting a big file)
   | 'command_failed' // run_command exited non-zero or didn't start
-  | 'timeout' // run_command was stopped at its time limit
+  | 'timeout' // run_command was stopped at its time limit, or fetch_url's page took too long
+  | 'http_status' // fetch_url got a 4xx or 5xx answer (the code is in ToolOutcome.status)
+  | 'blocked' // fetch_url's network guard refused a private address, redirect or DNS answer
+  | 'bad_url' // fetch_url was given something that isn't a URL
+  | 'empty_page' // fetch_url got an HTML page with almost no text (one that needs JavaScript)
   | 'other';
 
 /** One call as a telemetry record carries it: the tool as the model meant it (unwrapped from call_tool). */
@@ -19,6 +23,8 @@ export interface ToolOutcome {
   tool: string;
   ok: boolean;
   kind?: FailureKind;
+  /** The HTTP code behind an `http_status` failure. */
+  status?: number;
 }
 
 /** What the session knows about a finished call. */
@@ -52,6 +58,22 @@ function commandKind(output: string): FailureKind | undefined {
     return 'command_failed';
 }
 
+/** fetch_url's fixed summary per failure (readUrl in src/tools/web.ts). */
+const FETCH_SUMMARY_KINDS: Record<string, FailureKind> = {
+  'timed out': 'timeout',
+  blocked: 'blocked',
+  'bad URL': 'bad_url',
+  'needs JavaScript': 'empty_page',
+};
+
+/** How fetch_url says a fetch failed, with the HTTP code for an error status. */
+function fetchOutcome(summary: string): { kind: FailureKind; status?: number } | undefined {
+  const http = summary.match(/^HTTP (\d{3})$/);
+  if (http) return { kind: 'http_status', status: Number(http[1]) };
+  const kind = FETCH_SUMMARY_KINDS[summary];
+  return kind ? { kind } : undefined;
+}
+
 /** The kind of a call that ran and failed, from the tool's fixed summary first and its message second. */
 function ranKind(tool: string, output: string, summary: string): FailureKind {
   // First: a failed build often prints ENOENT or "not found" itself, and that is still the command failing.
@@ -70,6 +92,8 @@ function ranKind(tool: string, output: string, summary: string): FailureKind {
 /** Classify a finished tool call for telemetry. A successful call has no kind. */
 export function classifyCall(c: FinishedCall): ToolOutcome {
   if (c.ok) return { tool: c.tool, ok: true };
+  const fetched = !c.refused && c.tool === 'fetch_url' ? fetchOutcome(c.summary ?? '') : undefined;
+  if (fetched) return { tool: c.tool, ok: false, ...fetched };
   const kind = c.refused ?? ranKind(c.tool, c.output ?? '', c.summary ?? '');
   return { tool: c.tool, ok: false, kind };
 }

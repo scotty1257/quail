@@ -1,0 +1,124 @@
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { classifyCall } from '../src/agent/failures';
+import type { Net } from '../src/tools/netguard';
+import { readUrl } from '../src/tools/web';
+
+/** A readable article: well over the empty-page threshold once converted to text. */
+const ARTICLE = `<title>Article</title><main><p>${'Quail are small ground-nesting birds. '.repeat(20)}</p></main>`;
+
+let server: Server;
+let base: string;
+
+beforeAll(async () => {
+  server = createServer((req, res) => {
+    const send = (status: number, type: string, body: string) => {
+      res.writeHead(status, { 'Content-Type': type });
+      res.end(body);
+    };
+    if (req.url === '/article') send(200, 'text/html; charset=utf-8', ARTICLE);
+    else if (req.url === '/missing') send(404, 'text/html', '<h1>Not found</h1>');
+    else if (req.url === '/broken') send(500, 'text/plain', 'oops');
+    else if (req.url === '/slow') setTimeout(() => send(200, 'text/html', ARTICLE), 2000).unref();
+    else if (req.url === '/app')
+      send(200, 'text/html', '<title>App</title><body><div id="root"></div><script>render()</script></body>');
+    else if (req.url === '/short.txt') send(200, 'text/plain', 'ok');
+    else if (req.url === '/short.json') send(200, 'application/json', '{"a":1}');
+    else if (req.url === '/to-loopback') {
+      res.writeHead(302, { Location: 'http://127.0.0.1/' });
+      res.end();
+    } else send(404, 'text/plain', '');
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+});
+afterAll(() => {
+  server.closeAllConnections();
+  server.close();
+});
+
+const signal = new AbortController().signal;
+
+/** Fetch like fetch_url after the user approved a local address, and classify the result as telemetry would. */
+async function fetchAndClassify(path: string, opts: { timeoutMs?: number } = {}) {
+  const r = await readUrl(`${base}${path}`, signal, { privateApproved: true, ...opts });
+  return { r, outcome: classifyCall({ tool: 'fetch_url', ok: !r.isError, output: r.output, summary: r.summary }) };
+}
+
+describe('fetch_url failures say why, and telemetry records the kind', () => {
+  it('reads a normal HTML page', async () => {
+    const { r, outcome } = await fetchAndClassify('/article');
+    expect(r.isError).toBeFalsy();
+    expect(r.output).toContain('ground-nesting birds');
+    expect(outcome).toEqual({ tool: 'fetch_url', ok: true });
+  });
+
+  it('a 404 says the address does not exist and to search instead of guessing', async () => {
+    const { r, outcome } = await fetchAndClassify('/missing');
+    expect(r.isError).toBe(true);
+    expect(r.output).toMatch(/doesn't exist/);
+    expect(r.output).toMatch(/web_search/);
+    expect(outcome).toEqual({ tool: 'fetch_url', ok: false, kind: 'http_status', status: 404 });
+  });
+
+  it('a 500 states the status plainly', async () => {
+    const { r, outcome } = await fetchAndClassify('/broken');
+    expect(r.isError).toBe(true);
+    expect(r.output).toMatch(/HTTP 500/);
+    expect(outcome).toEqual({ tool: 'fetch_url', ok: false, kind: 'http_status', status: 500 });
+  });
+
+  it('a page slower than the time limit is a timeout', async () => {
+    const { r, outcome } = await fetchAndClassify('/slow', { timeoutMs: 200 });
+    expect(r.isError).toBe(true);
+    expect(r.output).toMatch(/took too long/);
+    expect(outcome).toMatchObject({ ok: false, kind: 'timeout' });
+  });
+
+  it('a script-only HTML page is an empty_page failure that says it needs JavaScript', async () => {
+    const { r, outcome } = await fetchAndClassify('/app');
+    expect(r.isError).toBe(true);
+    expect(r.output).toMatch(/JavaScript/);
+    expect(r.output).toMatch(/web_search/);
+    expect(outcome).toMatchObject({ ok: false, kind: 'empty_page' });
+  });
+
+  it('short plain text and JSON are still fine', async () => {
+    for (const path of ['/short.txt', '/short.json']) {
+      const { r, outcome } = await fetchAndClassify(path);
+      expect(r.isError).toBeFalsy();
+      expect(outcome.ok).toBe(true);
+    }
+  });
+
+  it('an address that is not a URL is bad_url', async () => {
+    const r = await readUrl('https://exa mple.com/page', signal, { privateApproved: true });
+    expect(r.isError).toBe(true);
+    expect(r.output).toMatch(/isn't a valid web address/);
+    const outcome = classifyCall({ tool: 'fetch_url', ok: false, output: r.output, summary: r.summary });
+    expect(outcome.kind).toBe('bad_url');
+  });
+
+  it('a public page that redirects to a private address is blocked', async () => {
+    const port = new URL(base).port;
+    const net: Net = {
+      resolve: async (host) => {
+        if (host !== 'site.example') throw new Error(`getaddrinfo ENOTFOUND ${host}`);
+        return ['93.184.216.34'];
+      },
+      request: (url, init) => {
+        const target = new URL(url);
+        if (target.hostname !== 'site.example') throw new Error(`the test network can't reach ${url.href}`);
+        target.hostname = '127.0.0.1';
+        target.port = port;
+        return fetch(target, { ...init, redirect: 'manual' });
+      },
+    };
+    const r = await readUrl('http://site.example/to-loopback', signal, { privateApproved: false, net });
+    expect(r.isError).toBe(true);
+    expect(r.output).toMatch(/local or private network address/);
+    const outcome = classifyCall({ tool: 'fetch_url', ok: false, output: r.output, summary: r.summary });
+    expect(outcome.kind).toBe('blocked');
+  });
+});
