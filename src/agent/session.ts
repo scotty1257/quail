@@ -421,6 +421,11 @@ export class Session {
     return need;
   }
 
+  /** What to tell the user when the context is full and there is no old tool output left to drop. */
+  private fullContextNotice(): string {
+    return `The conversation nearly fills ${this.model}'s context (num_ctx ${this.numCtx}) and there is no old tool output left to drop. Run /compact, or raise [context] for ${this.model}.`;
+  }
+
   /** Estimated tokens of the next request on `model`: the frozen prefix plus the whole history. */
   private promptEstimate(model: string): number {
     const tokensOf = messageTokens(model, reasoningReplay(this.config, model));
@@ -753,8 +758,14 @@ export class Session {
           yield { type: 'compacting' };
           const before = this.contextUsage;
           if ((await this.compact(opts.signal)) === 'compacted') yield { type: 'compacted', before };
-        } else if (compaction === 'trim' && this.trimToolOutput())
-          yield { type: 'notice', text: 'Context nearly full — dropped older tool output' };
+        } else if (compaction === 'trim') {
+          if (this.trimToolOutput()) yield { type: 'notice', text: 'Context nearly full — dropped older tool output' };
+          else if (!state.fullContextNoticed) {
+            // Nothing left to drop, and a summary may not fit either: say so once instead of retrying in silence.
+            state.fullContextNoticed = true;
+            yield { type: 'notice', text: this.fullContextNotice() };
+          }
+        }
         this.sinceCompaction++;
 
         state.partial = '';
@@ -1089,7 +1100,8 @@ export class Session {
       this.messages.pop();
       state.strikes = Math.max(state.strikes, this.escalateAfter - 1);
       const before = this.model;
-      for await (const ev of this.strike(state, 'gave an empty reply', opts.signal)) yield ev;
+      this.strike(state, 'gave an empty reply');
+      yield* this.handOver(state, opts.signal);
       if (this.model !== before) {
         this.nextStep = 'retry';
         return 'again';
@@ -1204,13 +1216,26 @@ export class Session {
   }
 
   /**
-   * Count a failure towards escalation. A turn that keeps failing on a small model gets handed to the heavy one, when
-   * it is installed (or, for a remote model, has a key) and the conversation fits its window.
+   * Count a failure towards escalation. Enough of them in a row mark the turn for the heavy model; handOver moves it
+   * once the step is done.
    */
-  private async *strike(state: TurnState, reason: string, signal?: AbortSignal): AsyncGenerator<AgentEvent> {
-    if (!state.strike(this.escalateAfter)) return;
+  private strike(state: TurnState, reason: string) {
+    if (state.strike(this.escalateAfter)) state.pendingEscalation = reason;
+  }
+
+  /**
+   * Hand the turn to the heavy model if a strike asked for it. Runs only between steps, once every tool call of the
+   * step has its result: the summary made to fit the heavy model's window is a continuation of the history, and a
+   * strict OpenAI-style server rejects one that ends on an unanswered tool call.
+   */
+  private async *handOver(state: TurnState, signal?: AbortSignal): AsyncGenerator<AgentEvent> {
+    const reason = state.pendingEscalation;
+    state.pendingEscalation = undefined;
+    if (reason === undefined) return;
     const heavy = this.config.models.heavy;
     if (!heavy || this.model === heavy) return;
+    // Refused already this turn and the history hasn't shrunk since: don't ask for another summary.
+    if (state.refusedHandover !== undefined && this.promptEstimate(heavy) >= state.refusedHandover) return;
     const remote = remoteModel(heavy);
     const installed = remote
       ? !!remote.apiKey
@@ -1220,6 +1245,7 @@ export class Session {
         );
     if (!installed) return;
     if (!(yield* this.makeRoomOn(heavy, signal))) {
+      state.refusedHandover = this.promptEstimate(heavy);
       state.strikes = 0; // try again only after as many fresh failures, not on every one
       return;
     }
@@ -1261,6 +1287,7 @@ export class Session {
   ): AsyncGenerator<AgentEvent, 'stop' | undefined> {
     state.stepFailed = false;
     for (const call of calls) if ((yield* this.runToolCall(call, state, opts)) === 'stop') return 'stop';
+    yield* this.handOver(state, opts.signal);
   }
 
   /**
@@ -1286,7 +1313,7 @@ export class Session {
         yield { type: 'notice', text: refusal.shown.notice };
         answer.outcome({ ok: false, refused: refusal.refused });
       } else yield answer.refuse(refusal.history, refusal.shown.summary, refusal.shown.output, refusal.refused);
-      if (refusal.strike) yield* this.strike(state, refusal.strike, opts.signal);
+      if (refusal.strike) this.strike(state, refusal.strike);
       else state.stepFailed = true;
       return;
     }
@@ -1432,8 +1459,7 @@ export class Session {
     yield answer.end(result, Date.now() - started);
     if (name === 'plan' && !result.isError) yield { type: 'plan', steps: this.plan };
     if (opts.signal.aborted || stopAfter) return 'stop';
-    if (result.isError)
-      yield* this.strike(state, name === 'run_command' ? 'commands kept failing' : `${name} kept failing`, opts.signal);
+    if (result.isError) this.strike(state, name === 'run_command' ? 'commands kept failing' : `${name} kept failing`);
   }
 
   /** The user said to run commands like this one outside the sandbox this session (see `unsandboxed`). */

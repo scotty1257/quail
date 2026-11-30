@@ -42,6 +42,15 @@ export class TurnState {
   cutOffRetried = false;
   /** The server rejected the model's tool call in this step once already; reset when a step finishes. */
   badToolCallRetried = false;
+  /** Why the turn should move to the heavy model, once the current step's tool calls all have results. */
+  pendingEscalation?: string;
+  /**
+   * The history's estimated size on the heavy model when a handover was refused for not fitting: no new attempt (and
+   * no new summary) this turn until the history is smaller than that.
+   */
+  refusedHandover?: number;
+  /** Already said this turn that the context is full with no tool output left to drop. */
+  fullContextNoticed = false;
   /** The think flag of this turn's previous request; undefined once a subagent has displaced its cache. */
   lastThink?: Think;
 

@@ -152,16 +152,17 @@ describe('escalation', () => {
   });
 });
 
+const words = (n: number) => Array.from({ length: n }, (_, i) => `word${i} lorem ipsum dolor sit amet.`).join(' ');
+/** Earlier turns of plain talk, each about 4K tokens. */
+const history = (turns: number) =>
+  Array.from({ length: turns }, (_, i) => [
+    { role: 'user' as const, content: `question ${i}: ${words(300)}` },
+    { role: 'assistant' as const, content: `answer ${i}: ${words(300)}` },
+  ]).flat();
+
 describe('escalating to a heavy model with a smaller context', () => {
   // Like qwen3.5:4b at num_ctx 131072 handing over to gpt-oss:20b at 32768; here 'big' gets 16384.
   const windows = { context: { default: 131072, big: 16384 } };
-  const words = (n: number) => Array.from({ length: n }, (_, i) => `word${i} lorem ipsum dolor sit amet.`).join(' ');
-  /** Earlier turns of plain talk, each about 4K tokens. */
-  const history = (turns: number) =>
-    Array.from({ length: turns }, (_, i) => [
-      { role: 'user' as const, content: `question ${i}: ${words(300)}` },
-      { role: 'assistant' as const, content: `answer ${i}: ${words(300)}` },
-    ]).flat();
   const summary = JSON.stringify({ task: 'look around', constraints: [], decisions: [], files: [], progress: 'read' });
   const failing = [call('read_file', { path: 'missing1.txt' }), call('read_file', { path: 'missing2.txt' })];
   const promptTokens = (r: Parameters<typeof renderFake>[0]) => Math.ceil(renderFake(r).length / 4);
@@ -212,9 +213,62 @@ describe('escalating to a heavy model with a smaller context', () => {
     );
     expect(s.messages.at(-1)).toMatchObject({ role: 'assistant', content: 'done' });
   });
+
+  it('hands over only once every tool call of the step has its result', async () => {
+    const s = await session('code', { ...windows, escalateAfter: 1 });
+    s.messages = history(12);
+    fake.responder = (r) => (isSummary(r) ? { content: summary } : undefined);
+    const both = {
+      tool_calls: [
+        { function: { name: 'read_file', arguments: { path: 'missing1.txt' } } },
+        { function: { name: 'read_file', arguments: { path: 'missing2.txt' } } },
+      ],
+    };
+    fake.script = [both, { content: 'done' }];
+    await collect(s.run('look around', { signal: sig(), approve: yes }));
+    expect(fake.requests.map((r) => [r.model, isSummary(r)])).toEqual([
+      ['small', false],
+      ['small', true],
+      ['big', false],
+    ]);
+    // A strict OpenAI-style server rejects a request with a tool call left unanswered.
+    for (const r of fake.requests)
+      r.messages.forEach((m, i) => {
+        const n = m.tool_calls?.length ?? 0;
+        expect(r.messages.slice(i + 1, i + 1 + n).every((t) => t.role === 'tool')).toBe(true);
+      });
+    const summaryReq = fake.requests[1].messages;
+    expect(summaryReq.filter((m) => m.role === 'tool')).toHaveLength(2);
+  });
+
+  it('does not ask for another summary when the same turn gives a second empty reply', async () => {
+    const checks = { ...DEFAULTS.checks, auto: 'off' as const, lspDiagnostics: false, finishGate: true };
+    const s = await session('code', { ...windows, escalateAfter: 2, checks });
+    s.messages = history(12);
+    fake.responder = (r) => (isSummary(r) ? { content: '{"task": "half', truncate: true } : undefined);
+    // An edit, then an empty reply; the finish gate sends it back and it is empty again.
+    fake.script = [call('write_file', { path: 'a.txt', content: 'a' }), { content: '' }, { content: '' }];
+    const evs = await collect(s.run('add a.txt', { signal: sig(), approve: yes }));
+    expect(notices(evs).some((t) => /Finish check/.test(t))).toBe(true);
+    expect(fake.requests.filter(isSummary)).toHaveLength(1);
+    expect(notices(evs).filter((t) => /Didn't hand this turn/.test(t))).toHaveLength(1);
+  });
 });
 
 describe('compaction past the window', () => {
+  it('says once that the context is full when there is no tool output left to drop', async () => {
+    const s = await session('code', { context: { default: 8192 }, escalateAfter: 0 });
+    s.messages = history(2); // plain talk, about 10K tokens as the fake server counts them
+    s.lastPromptTokens = 8000;
+    fake.script = [call('read_file', { path: 'missing.txt' }), { content: 'done' }];
+    const evs = await collect(s.run('go on', { signal: sig(), approve: yes }));
+    expect(fake.requests).toHaveLength(2);
+    expect(fake.requests.some(isSummary)).toBe(false);
+    expect(notices(evs).filter((t) => /no old tool output left/.test(t))).toEqual([
+      "The conversation nearly fills small's context (num_ctx 8192) and there is no old tool output left to drop. Run /compact, or raise [context] for small.",
+    ]);
+  });
+
   it('drops old tool output instead of asking for a summary that cannot fit', async () => {
     const s = await session('code', { context: { default: 8192 } });
     const big = Array.from({ length: 400 }, (_, i) => `line ${i}: lorem ipsum dolor sit amet`).join('\n');
