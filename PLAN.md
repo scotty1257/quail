@@ -343,6 +343,11 @@ GPU or runs `npm run check` while an eval arm runs. That sets the order:
    - *Step 1, specify (~1 h GPU).* `--runs 6 --record` on qwen with item 1's decision applied. For each run that hits the
      step limit or time limit, count the steps since the last passing command, repeated edits to one file, and
      whether it re-read the file between failed edits. Write the counts here.
+   - *Step 1 result (2026-11-30, from the 126 recorded qwen runs over three arms, no new run).* 15 ended at the step
+     limit (10 failed, 5 passed on the last step). About 12 loop edit → test fails → edit the same file → fails again:
+     implement-lru (4) and config-defaults (1) up to six times, all failed; app-fix-pagination and app-add-error (7)
+     across one or two files, some editing tests the prompt said to leave alone. rename-across-files (3, all passed)
+     looped on `edit_file` no-match instead. So variant (a) is built first (in progress).
    - *Step 2, build behind `checks.stuckNudge = false`.* Pick by the counts: (a) after two failed edits or test runs
      on the same file in a row, the next tool result asks the model to read the file and state the cause in one
      line before editing again; or (b) after N steps (from the data, likely 8) with no passing command, quail asks
