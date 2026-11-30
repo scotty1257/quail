@@ -260,7 +260,7 @@ Work list, in order:
    positions for code_nav.
 2. [x] **Record the hidden check's output** in `--record` (which assertion failed). Failure analysis currently
    needs the hidden tests re-run by hand. No eval number; it makes every later item cheaper.
-3. **Retry once when the backend can't parse a tool call** (Ollama's `XML syntax error … unexpected EOF`
+3. [x] **Retry once when the backend can't parse a tool call** (Ollama's `XML syntax error … unexpected EOF`
    ended a qwen run after one step), as quail already does for a reply cut off mid-stream. Number: no runs end
    with `error` on v06-small across 6 runs.
 4. **Flailing to the step limit** (qwen implement-lru and app-add-error, 2–3 runs per arm): a decomposition or
