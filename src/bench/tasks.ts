@@ -1,12 +1,23 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { nodeTest, PKG, TASKS, type Task } from '../eval';
+import type { TaskQuality } from '../eval/quality';
 
 /**
  * Live replay tasks: small but real multi-step coding jobs (read, edit across files, run tests, fix). Each one is
  * checked mechanically. They double as the source of the shipped forced-replay fixtures.
  */
 const t = (body: string) => `import { test } from 'node:test';\nimport assert from 'node:assert/strict';\n${body}`;
+
+/** Quality metadata for a single-folder task: its scope, the `*.test.js` files and the reference solution. */
+const flat = (scope: string[], reference: Record<string, string>, writesTests = false): TaskQuality => ({
+  scope,
+  tests: ['*.test.js'],
+  reference,
+  expectsTest: writesTests,
+  mayEditTests: writesTests,
+  lint: 'node-check',
+});
 
 const read = (dir: string, f: string) => (existsSync(join(dir, f)) ? readFileSync(join(dir, f), 'utf8') : '');
 
@@ -28,6 +39,10 @@ export const LIVE_TASKS: Task[] = [
       ),
     },
     check: ({ dir }) => nodeTest(dir),
+    quality: flat(['service.js', 'db.js'], {
+      'service.js':
+        "import { fetchUser } from './db.js';\n\nexport async function userNames(ids) {\n  const names = [];\n  for (const id of ids) {\n    const u = await fetchUser(id);\n    names.push(u.name);\n  }\n  return names;\n}\n",
+    }),
   },
   {
     id: 'add-cli-flag',
@@ -43,6 +58,10 @@ export const LIVE_TASKS: Task[] = [
       ),
     },
     check: ({ dir }) => nodeTest(dir),
+    quality: flat(['cli.js'], {
+      'cli.js':
+        "export function parseArgs(argv) {\n  const out = { name: 'world', count: 1, rest: [], verbose: false };\n  for (let i = 0; i < argv.length; i++) {\n    const a = argv[i];\n    if (a === '--name') out.name = argv[++i];\n    else if (a === '--count') out.count = Number(argv[++i]);\n    else if (a === '--verbose' || a === '-v') out.verbose = true;\n    else out.rest.push(a);\n  }\n  return out;\n}\n",
+    }),
   },
   {
     id: 'implement-lru',
@@ -56,6 +75,10 @@ export const LIVE_TASKS: Task[] = [
       ),
     },
     check: ({ dir }) => nodeTest(dir),
+    quality: flat(['lru.js'], {
+      'lru.js':
+        'export class LRUCache {\n  constructor(capacity) {\n    this.capacity = capacity;\n    this.map = new Map();\n  }\n  get size() {\n    return this.map.size;\n  }\n  get(key) {\n    if (!this.map.has(key)) return undefined;\n    const value = this.map.get(key);\n    this.map.delete(key);\n    this.map.set(key, value);\n    return value;\n  }\n  set(key, value) {\n    this.map.delete(key);\n    this.map.set(key, value);\n    if (this.map.size > this.capacity) this.map.delete(this.map.keys().next().value);\n  }\n}\n',
+    }),
   },
   {
     id: 'extract-module',
@@ -81,6 +104,14 @@ export const LIVE_TASKS: Task[] = [
         /isValidEmail/.test(read(dir, 'invite.js'))
       );
     },
+    quality: flat(['signup.js', 'invite.js', 'validate.js'], {
+      'validate.js':
+        "export function isValidEmail(email) {\n  return typeof email === 'string' && /^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$/.test(email);\n}\n",
+      'signup.js':
+        "import { isValidEmail } from './validate.js';\n\nexport function signup(email) {\n  if (!isValidEmail(email)) throw new Error('bad email');\n  return { email, status: 'pending' };\n}\n",
+      'invite.js':
+        "import { isValidEmail } from './validate.js';\n\nexport function invite(from, to) {\n  if (!isValidEmail(to)) return { sent: false };\n  return { sent: true, from, to };\n}\n",
+    }),
   },
   {
     id: 'config-defaults',
@@ -96,6 +127,10 @@ export const LIVE_TASKS: Task[] = [
       ),
     },
     check: ({ dir }) => nodeTest(dir),
+    quality: flat(['config.js'], {
+      'config.js':
+        "import { existsSync, readFileSync } from 'node:fs';\n\nexport const DEFAULTS = { port: 8080, host: 'localhost', debug: false };\n\nexport function loadConfig(path) {\n  if (!existsSync(path)) return { ...DEFAULTS };\n  return { ...DEFAULTS, ...JSON.parse(readFileSync(path, 'utf8')) };\n}\n",
+    }),
   },
   {
     id: 'write-tests',
@@ -115,6 +150,15 @@ export const LIVE_TASKS: Task[] = [
         nodeTest(dir) && (tests.match(/\b(test|it)\s*\(/g)?.length ?? 0) >= 4 && read(dir, 'slugify.js') === original
       );
     },
+    quality: flat(
+      ['slugify.test.js'],
+      {
+        'slugify.test.js': t(
+          "import { slugify } from './slugify.js';\ntest('spaces', () => assert.equal(slugify('hello world'), 'hello-world'));\ntest('punctuation', () => assert.equal(slugify('Hi, there!'), 'hi-there'));\ntest('repeated dashes', () => assert.equal(slugify('a -- b'), 'a-b'));\ntest('outer whitespace', () => assert.equal(slugify('  padded  '), 'padded'));\n",
+        ),
+      },
+      true,
+    ),
   },
   {
     id: 'todo-feature',
@@ -131,5 +175,11 @@ export const LIVE_TASKS: Task[] = [
       ),
     },
     check: ({ dir }) => nodeTest(dir),
+    quality: flat(['store.js', 'format.js'], {
+      'store.js':
+        'export class TodoStore {\n  constructor() {\n    this.items = [];\n    this.next = 1;\n  }\n  add(text) {\n    const item = { id: this.next++, text, done: false };\n    this.items.push(item);\n    return item;\n  }\n  list() {\n    return [...this.items];\n  }\n  complete(id) {\n    const item = this.items.find((i) => i.id === id);\n    if (!item) return false;\n    item.done = true;\n    return true;\n  }\n}\n',
+      'format.js':
+        "export function format(items) {\n  return items.map((i) => `${i.done ? '[x]' : '[ ]'} ${i.text}`).join('\\n');\n}\n",
+    }),
   },
 ];

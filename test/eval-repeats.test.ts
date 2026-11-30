@@ -132,13 +132,13 @@ describe('parseRuns', () => {
 describe('selectTasks', () => {
   const live: Task[] = [{ id: 'live-1', suite: 'code', prompt: '', check: () => true }];
   it('picks the live coding tasks for --suite live, alongside other suites', () => {
-    expect(selectTasks(['live'], live).map((t) => t.id)).toEqual(['live-1']);
-    const mixed = selectTasks(['live', 'ask'], live);
+    expect(selectTasks(['live'], { live }).map((t) => t.id)).toEqual(['live-1']);
+    const mixed = selectTasks(['live', 'ask'], { live });
     expect(mixed[0].id).toBe('live-1');
     expect(mixed.slice(1).every((t) => t.suite === 'ask')).toBe(true);
   });
   it('runs every eval task when no suite is given', () => {
-    expect(selectTasks(undefined, live)).toEqual(TASKS);
+    expect(selectTasks(undefined, { live })).toEqual(TASKS);
   });
 });
 

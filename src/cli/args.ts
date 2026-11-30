@@ -28,6 +28,7 @@ const OPTIONS = {
   reasoning: { type: 'string' },
   tasks: { type: 'string' },
   record: { type: 'string' },
+  metric: { type: 'string' },
   ctx: { type: 'string' },
   id: { type: 'string' },
   kv: { type: 'string' },

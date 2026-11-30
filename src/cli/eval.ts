@@ -6,6 +6,7 @@ import {
   compareRuns,
   comparisonReport,
   loadEvalHistory,
+  type Metric,
   parseRuns,
   readResultsFile,
   runEval,
@@ -15,15 +16,17 @@ import {
   suggestModels,
   summarize,
 } from '../eval';
+import { SUITE_NAMES, SUITES } from '../eval/suites';
 import { listModels } from '../llm/client';
 import { remoteModel } from '../llm/providers';
 import { theme } from '../style';
 import type { CliArgs } from './args';
 import { fail } from './fail';
 
-/** `quail eval compare <a.json> <b.json>`: did b's task success move, per model, beyond noise? */
-function compareCommand(files: string[]) {
+/** `quail eval compare [--metric clean] <a.json> <b.json>`: did b's task success (or clean pass@1) move beyond noise? */
+function compareCommand(files: string[], metric = 'pass') {
   if (files.length !== 2) fail('Usage: quail eval compare <a.json> <b.json> (two saved eval files)');
+  if (metric !== 'pass' && metric !== 'clean') fail(`--metric takes pass or clean (got "${metric}")`);
   let a, b;
   try {
     [a, b] = files.map(readResultsFile);
@@ -31,17 +34,21 @@ function compareCommand(files: string[]) {
     fail((e as Error).message);
   }
   const names = { a: basename(files[0]), b: basename(files[1]) };
-  console.log(`\n${chalk.hex(theme.accent).bold('  Compare')} ${chalk.hex(theme.faint)(`${names.a} → ${names.b}`)}\n`);
-  console.log(`${comparisonReport(compareRuns(a, b), names)}\n`);
+  const what = metric === 'clean' ? ' · clean pass@1' : '';
+  console.log(
+    `\n${chalk.hex(theme.accent).bold('  Compare')} ${chalk.hex(theme.faint)(`${names.a} → ${names.b}${what}`)}\n`,
+  );
+  console.log(`${comparisonReport(compareRuns(a, b, metric as Metric), names)}\n`);
 }
 
 /**
  * `quail eval [--models a,b] [--suite …] [--runs K] [--record dir]` runs the eval and suggests models; `--suggest` only suggests;
- * `quail eval compare a.json b.json` compares two saved runs. The CLI picks the tasks (eval's own, or bench's live
- * coding tasks for `--suite live`) so src/eval.ts needn't import src/bench/tasks.ts, which imports it.
+ * `quail eval compare a.json b.json` compares two saved runs. The CLI picks the tasks (eval's own, bench's live
+ * coding tasks for `--suite live`, the diff-scored suites of src/eval/suites.ts) so src/eval.ts needn't import
+ * src/bench/tasks.ts or the suites, which import it.
  */
 export async function evalCommand(config: Config, { rest, values }: CliArgs) {
-  if (rest[0] === 'compare') return compareCommand(rest.slice(1));
+  if (rest[0] === 'compare') return compareCommand(rest.slice(1), values.metric);
   const suggest = () => {
     const history = loadEvalHistory();
     if (!history.length)
@@ -60,8 +67,9 @@ export async function evalCommand(config: Config, { rest, values }: CliArgs) {
   const runs = parseRuns(values.runs);
   if (runs === undefined) fail(`--runs takes a whole number from 1 up (got "${values.runs}")`);
   const suites = values.suite?.split(',').map((s) => s.trim());
-  const tasks = selectTasks(suites, LIVE_TASKS);
-  if (!tasks.length) fail(`No tasks in suite "${values.suite}": use code, assistant, ask or live`);
+  const tasks = selectTasks(suites, { live: LIVE_TASKS, ...SUITES });
+  if (!tasks.length)
+    fail(`No tasks in suite "${values.suite}": use code, assistant, ask, live, ${SUITE_NAMES.join(' or ')}`);
   let installed;
   try {
     installed = (await listModels(config.host)).map((m) => m.name);

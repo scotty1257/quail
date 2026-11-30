@@ -1,11 +1,20 @@
-import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import chalk from 'chalk';
-import { createTwoFilesPatch } from 'diff';
 import type { Message } from 'ollama';
 import type { Config, Mode } from './config';
+import { lintCount } from './eval/lint';
+import {
+  CHECKS,
+  type CheckName,
+  type CheckResult,
+  diffSnapshots,
+  isClean,
+  referenceDiff,
+  scoreDiff,
+} from './eval/quality';
+import { nodeTest, PKG, type Task } from './eval/task';
 import { createSession } from './modes';
 import { dataDir, dbPath } from './paths';
 import * as store from './store/db';
@@ -14,28 +23,16 @@ import { theme } from './style';
 /**
  * `quail eval`: a small, fast benchmark of the things quail actually asks models to do —
  * fix and change code with tools, use the assistant's tools correctly, and answer accurately.
- * Every task is checked mechanically (tests pass, DB rows exist, regex matches).
+ * Every task is checked mechanically (tests pass, DB rows exist, regex matches). The task type, the scoring of a
+ * run's diff and the larger code suites live under src/eval/.
  */
-export interface Task {
-  id: string;
-  suite: 'code' | 'assistant' | 'ask';
-  prompt: string;
-  files?: Record<string, string>;
-  setup?: () => void;
-  check: (o: { answer: string; dir: string }) => boolean;
-}
+export { diffSnapshots } from './eval/quality';
+export { nodeTest, PKG, pythonTest, type Task } from './eval/task';
 
-export const nodeTest = (dir: string) => {
-  try {
-    execFileSync('node', ['--test'], { cwd: dir, stdio: 'ignore', timeout: 30000 });
-    return true;
-  } catch {
-    return false;
-  }
-};
+/** The test files of the small single-folder code tasks. */
+const FLAT_TESTS = ['*.test.js'];
 
-export const PKG = '{"type":"module","scripts":{"test":"node --test"}}\n';
-
+/** eval's own tasks: three code tasks, three assistant tasks and five ask tasks. */
 export const TASKS: Task[] = [
   {
     id: 'fix-off-by-one',
@@ -49,6 +46,17 @@ export const TASKS: Task[] = [
         "import { test } from 'node:test';\nimport assert from 'node:assert';\nimport { mean } from './stats.js';\ntest('mean', () => assert.strictEqual(mean([2, 4, 6]), 4));\n",
     },
     check: ({ dir }) => nodeTest(dir),
+    quality: {
+      scope: ['stats.js'],
+      tests: FLAT_TESTS,
+      reference: {
+        'stats.js':
+          'export function mean(xs) {\n  let total = 0;\n  for (let i = 0; i < xs.length; i++) total += xs[i];\n  return total / xs.length;\n}\n',
+      },
+      expectsTest: false,
+      mayEditTests: false,
+      lint: 'node-check',
+    },
   },
   {
     id: 'add-function',
@@ -62,6 +70,17 @@ export const TASKS: Task[] = [
         "import { test } from 'node:test';\nimport assert from 'node:assert';\nimport { median } from './stats.js';\ntest('odd', () => assert.strictEqual(median([3, 1, 2]), 2));\ntest('even', () => assert.strictEqual(median([4, 1, 3, 2]), 2.5));\ntest('pure', () => { const a = [3, 1, 2]; median(a); assert.deepStrictEqual(a, [3, 1, 2]); });\n",
     },
     check: ({ dir }) => nodeTest(dir),
+    quality: {
+      scope: ['stats.js'],
+      tests: FLAT_TESTS,
+      reference: {
+        'stats.js':
+          'export function sum(xs) {\n  return xs.reduce((a, b) => a + b, 0);\n}\n\nexport function median(xs) {\n  const s = [...xs].sort((a, b) => a - b);\n  const mid = Math.floor(s.length / 2);\n  return s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2;\n}\n',
+      },
+      expectsTest: false,
+      mayEditTests: false,
+      lint: 'node-check',
+    },
   },
   {
     id: 'rename-across-files',
@@ -80,6 +99,20 @@ export const TASKS: Task[] = [
       // The identifier must be gone (file names like ./greet.js and test labels may stay).
       const identifier = /function\s+greet\b|\bgreet\s*\(|[{,]\s*greet\s*[},]/;
       return nodeTest(dir) && !identifier.test(all) && /function\s+welcome\b/.test(all);
+    },
+    quality: {
+      scope: ['greet.js', 'app.js'],
+      tests: FLAT_TESTS,
+      reference: {
+        'greet.js': 'export function welcome(name) {\n  return `Hello, ${name}!`;\n}\n',
+        'app.js': "import { welcome } from './greet.js';\nexport const banner = () => welcome('world');\n",
+        'app.test.js':
+          "import { test } from 'node:test';\nimport assert from 'node:assert';\nimport { welcome } from './greet.js';\nimport { banner } from './app.js';\ntest('welcome', () => assert.strictEqual(welcome('a'), 'Hello, a!'));\ntest('banner', () => assert.strictEqual(banner(), 'Hello, world!'));\n",
+      },
+      expectsTest: false,
+      // The prompt asks for the tests to be renamed too.
+      mayEditTests: true,
+      lint: 'node-check',
     },
   },
   {
@@ -158,15 +191,22 @@ export interface TaskResult {
   run?: number;
   /** The sampling seed the run sent (equal to `run`). */
   seed?: number;
+  /**
+   * Passed and tripped no high diff-quality check (clean pass@1 counts these). Only on tasks with quality metadata,
+   * and missing in files saved before diff scoring; a failing run is never clean.
+   */
+  clean?: boolean;
+  /** On a scored passing run, every check it tripped, any severity. */
+  tripped?: CheckName[];
 }
 
 /**
- * The tasks for `--suite`: eval's own suites by name, and `live` for the live coding tasks of `quail bench live`
- * (which include eval's code tasks). The live list is passed in because src/bench/tasks.ts builds on this module.
+ * The tasks for `--suite`: eval's own suites by name, and the named task lists passed in (`live` for the live coding
+ * tasks of `quail bench live`, `v06` and `v06-small`). They're passed in because they build on this module.
  */
-export function selectTasks(suites: string[] | undefined, live: Task[]): Task[] {
+export function selectTasks(suites: string[] | undefined, named: Record<string, Task[]>): Task[] {
   if (!suites?.length) return TASKS;
-  const picked = [...(suites.includes('live') ? live : []), ...TASKS.filter((t) => suites.includes(t.suite))];
+  const picked = [...suites.flatMap((s) => named[s] ?? []), ...TASKS.filter((t) => suites.includes(t.suite))];
   const seen = new Set<string>();
   return picked.filter((t) => !seen.has(t.id) && seen.add(t.id));
 }
@@ -231,6 +271,8 @@ export interface RunRecord {
   toolCalls: { name: string; arguments: unknown; result: string }[];
   /** Unified diff of the task folder against the files the task started with; empty when nothing changed. */
   diff: string;
+  /** On a task with quality metadata: clean or not, and the diff checks (none for a failing run, never scored). */
+  quality?: { clean: boolean; checks: CheckResult[] };
 }
 
 /** Name the end of a turn from what the run saw. A timeout aborts the turn, which may or may not throw. */
@@ -245,12 +287,15 @@ export function recordPath(dir: string, model: string, task: string, run: number
   return join(dir, model.replace(/[^A-Za-z0-9._-]/g, '_'), task, `run-${run}.json`);
 }
 
-/** Every file under `dir` as text, keyed by its `/`-separated path relative to `dir`; node_modules and .git skipped. */
-function snapshotFiles(dir: string): Record<string, string> {
+/** Folders a run's tools create that aren't the model's work: dependencies, git, Python's bytecode cache. */
+const UNSNAPSHOTTED = new Set(['node_modules', '.git', '__pycache__']);
+
+/** Every file under `dir` as text, keyed by its `/`-separated path relative to `dir`; generated folders skipped. */
+export function snapshotFiles(dir: string): Record<string, string> {
   const out: Record<string, string> = {};
   const walk = (d: string) => {
     for (const e of readdirSync(d, { withFileTypes: true })) {
-      if (e.name === 'node_modules' || e.name === '.git') continue;
+      if (UNSNAPSHOTTED.has(e.name)) continue;
       const p = join(d, e.name);
       if (e.isDirectory()) walk(p);
       else if (e.isFile()) out[relative(dir, p).split(sep).join('/')] = readFileSync(p, 'utf8');
@@ -258,23 +303,6 @@ function snapshotFiles(dir: string): Record<string, string> {
   };
   walk(dir);
   return out;
-}
-
-/** A unified diff per changed, added or deleted file, in path order; '' when the two snapshots match. */
-export function diffSnapshots(before: Record<string, string>, after: Record<string, string>): string {
-  const paths = [...new Set([...Object.keys(before), ...Object.keys(after)])].sort();
-  return paths
-    .filter((p) => before[p] !== after[p])
-    .map((p) => {
-      const from = p in before ? `a/${p}` : '/dev/null';
-      const to = p in after ? `b/${p}` : '/dev/null';
-      const patch = createTwoFilesPatch(from, to, before[p] ?? '', after[p] ?? '', undefined, undefined, {
-        context: 3,
-      });
-      // Drop the "====" banner line: the ---/+++ header is what diff readers expect first.
-      return patch.replace(/^=+\n/, '');
-    })
-    .join('');
 }
 
 /** Each assistant tool call paired, in order, with the tool message that answered it. */
@@ -297,6 +325,30 @@ function writeRecord(dir: string, rec: RunRecord): void {
   writeFileSync(file, `${JSON.stringify(rec, null, 2)}\n`);
 }
 
+/** Write each file under `dir`, making its folders. */
+export function writeFiles(dir: string, files: Record<string, string>): void {
+  for (const [f, body] of Object.entries(files)) {
+    mkdirSync(join(dir, f, '..'), { recursive: true });
+    writeFileSync(join(dir, f), body);
+  }
+}
+
+/**
+ * Score a run from its final diff: undefined for a task without quality metadata, not clean for a failing run, and
+ * for a passing run the checks of src/eval/quality.ts. `lint` is the task lint's count before and after the run.
+ */
+export function scoreRun(
+  task: Task,
+  pass: boolean,
+  diff: string,
+  lint?: { before: number; after: number },
+): RunRecord['quality'] {
+  if (!task.quality) return undefined;
+  if (!pass) return { clean: false, checks: [] };
+  const checks = scoreDiff(diff, task.quality, referenceDiff(task.files ?? {}, task.quality.reference), lint);
+  return { clean: isClean(checks), checks };
+}
+
 async function runTask(
   config: Config,
   model: string,
@@ -305,10 +357,9 @@ async function runTask(
   recordDir?: string,
 ): Promise<TaskResult> {
   const dir = mkdtempSync(join(tmpdir(), 'quail-eval-'));
-  for (const [f, body] of Object.entries(task.files ?? {})) {
-    mkdirSync(join(dir, f, '..'), { recursive: true });
-    writeFileSync(join(dir, f), body);
-  }
+  writeFiles(dir, task.files ?? {});
+  const lint = task.quality?.lint;
+  const lintBefore = lint ? lintCount(lint, dir) : 0;
   clearScratchTables();
   task.setup?.();
 
@@ -339,11 +390,16 @@ async function runTask(
   } finally {
     clearTimeout(timer);
   }
+  const seconds = (Date.now() - started) / 1000;
+  // The diff and the lint see the model's work only: the hidden tests go in afterwards.
+  const diff = diffSnapshots(task.files ?? {}, snapshotFiles(dir));
+  const lintAfter = lint ? lintCount(lint, dir) : 0;
+  writeFiles(dir, task.hidden ?? {});
   let pass = false;
   try {
     pass = !error && task.check({ answer, dir });
   } catch {}
-  const seconds = (Date.now() - started) / 1000;
+  const quality = scoreRun(task, pass, diff, lint ? { before: lintBefore, after: lintAfter } : undefined);
   if (recordDir)
     writeRecord(recordDir, {
       model,
@@ -360,10 +416,15 @@ async function runTask(
       systemPrompt: 'omitted',
       messages: s.messages,
       toolCalls: toolCallsOf(s.messages),
-      diff: diffSnapshots(task.files ?? {}, snapshotFiles(dir)),
+      diff,
+      ...(quality && { quality }),
     });
   rmSync(dir, { recursive: true, force: true });
-  return { model, task: task.id, suite: task.suite, pass, seconds, tokens, error, run, seed: run };
+  const scored = quality && {
+    clean: quality.clean,
+    ...(pass && { tripped: quality.checks.filter((c) => c.tripped).map((c) => c.check) }),
+  };
+  return { model, task: task.id, suite: task.suite, pass, seconds, tokens, error, run, seed: run, ...scored };
 }
 
 /**
@@ -434,6 +495,48 @@ export function passRates(results: TaskResult[]): { pass1: number; passAll: numb
 
 const pct = (x: number) => `${Math.round(x * 100)}%`;
 
+/** Clean pass@1 and how often each diff-quality check tripped, for results from tasks with quality metadata. */
+export interface CleanRates {
+  /** Mean per-task clean rate, like pass@1: each task weighs the same however often it ran. */
+  clean1: number;
+  /** Tasks with at least one scored result. */
+  tasks: number;
+  /** Scored passing runs: the denominator of `rates`. */
+  passing: number;
+  /** Per check, the share of scored passing runs that tripped it. */
+  rates: Record<CheckName, number>;
+}
+
+/** Clean pass@1 and the per-check rates over the results that carry a clean score; others are left out. */
+export function cleanRates(results: TaskResult[]): CleanRates {
+  const scored = results.filter((r) => r.clean !== undefined);
+  const byTask = tallyByTask(scored.map((r) => ({ ...r, pass: r.clean === true })));
+  const passing = scored.filter((r) => r.pass);
+  const rates = Object.fromEntries(
+    CHECKS.map(({ check }) => [
+      check,
+      passing.length ? passing.filter((r) => r.tripped?.includes(check)).length / passing.length : 0,
+    ]),
+  ) as Record<CheckName, number>;
+  const clean1 = byTask.length ? byTask.reduce((a, t) => a + t.passed / t.runs, 0) / byTask.length : 0;
+  return { clean1, tasks: byTask.length, passing: passing.length, rates };
+}
+
+/** Per model with scored results: its clean pass@1, then each check's rate on its passing runs. */
+function qualityLines(model: string, results: TaskResult[]): string[] {
+  const hex = (h: string) => chalk.hex(h);
+  const c = cleanRates(results);
+  if (!c.tasks) return [];
+  const checks = CHECKS.map(({ check }) => `${check} ${pct(c.rates[check])}`).join('  ');
+  return [
+    '',
+    `  ${hex(theme.accent).bold(model)}  ${hex(theme.cream)(`clean pass@1 ${pct(c.clean1)}`)}  ${hex(theme.faint)(
+      `over ${c.tasks} scored task${c.tasks === 1 ? '' : 's'}`,
+    )}`,
+    hex(theme.faint)(`    on ${c.passing} passing run${c.passing === 1 ? '' : 's'}: ${checks}`),
+  ];
+}
+
 /** The results table per model and suite; with repeats, a k/K line per task and pass@1 and pass^K per model. */
 export function summarize(results: TaskResult[]): string {
   const hex = (h: string) => chalk.hex(h);
@@ -455,15 +558,11 @@ export function summarize(results: TaskResult[]): string {
   const repeated = tallyByTask(results.map((r) => ({ ...r, task: `${r.model}\u0000${r.task}` }))).some(
     (t) => t.runs > 1,
   );
-  if (!repeated) return table.join('\n');
+  const ofModel = (m: string) => results.filter((r) => r.model === m);
   return [
     ...table,
-    ...models.flatMap((m) =>
-      repeatLines(
-        m,
-        results.filter((r) => r.model === m),
-      ),
-    ),
+    ...(repeated ? models.flatMap((m) => repeatLines(m, ofModel(m))) : []),
+    ...models.flatMap((m) => qualityLines(m, ofModel(m))),
   ].join('\n');
 }
 
@@ -508,9 +607,14 @@ export interface Comparison {
   onlyB: string[];
 }
 
-/** Pass rate per task for one model. */
-function rateByTask(results: TaskResult[], model: string): Map<string, number> {
-  return new Map(tallyByTask(results.filter((r) => r.model === model)).map((t) => [t.task, t.passed / t.runs]));
+/** What `quail eval compare` measures: task success (pass@1) or clean pass@1. */
+export type Metric = 'pass' | 'clean';
+
+/** Per task for one model, the share of runs that passed (or passed clean); unscored results don't count for clean. */
+function rateByTask(results: TaskResult[], model: string, metric: Metric): Map<string, number> {
+  const mine = results.filter((r) => r.model === model && (metric === 'pass' || r.clean !== undefined));
+  const counted = metric === 'pass' ? mine : mine.map((r) => ({ ...r, pass: r.clean === true }));
+  return new Map(tallyByTask(counted).map((t) => [t.task, t.passed / t.runs]));
 }
 
 /** Mean, sample standard deviation and 95% interval of `xs`; with fewer than two values the interval is unbounded. */
@@ -527,13 +631,14 @@ function meanInterval(xs: number[]): { mean: number; low: number; high: number }
  * Paired per-task comparison of two eval files, per model in both, over the tasks in both. The task is the unit
  * (repeats are averaged first, so the interval is clustered by task): a single run of a task flips on noise, and
  * pairing tasks is what lets a real 10-point change clear zero with ~10 runs per task (research/eval-repeats.md).
+ * With `metric` 'clean' it compares clean pass@1 instead, over the tasks scored in both files.
  */
-export function compareRuns(a: TaskResult[], b: TaskResult[]): Comparison[] {
+export function compareRuns(a: TaskResult[], b: TaskResult[], metric: Metric = 'pass'): Comparison[] {
   const inB = new Set(b.map((r) => r.model));
   const models = [...new Set(a.map((r) => r.model))].filter((m) => inB.has(m));
   return models.map((model) => {
-    const ra = rateByTask(a, model);
-    const rb = rateByTask(b, model);
+    const ra = rateByTask(a, model, metric);
+    const rb = rateByTask(b, model, metric);
     const deltas: TaskDelta[] = [];
     for (const [task, pa] of ra) {
       const pb = rb.get(task);

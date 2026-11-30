@@ -13,10 +13,10 @@ ${chalk.bold('Usage')}
   quail ask <question>           one-shot answer; pipe input in: ${chalk.dim('git diff | quail ask "review this"')}
   quail today                    morning briefing: calendar, reminders, todos, weather
   quail cmd <what you want>      suggest a shell command (see: quail shell-init)
-  quail eval [--models a,b]      benchmark models on quail's own tasks (--suite code,assistant,ask,live)
+  quail eval [--models a,b]      benchmark models on quail's own tasks (--suite code,assistant,ask,live,v06,v06-small)
   quail eval --runs 10           run each task 10 times (seeds 0–9) and report pass@1 and pass^10
   quail eval --record <dir>      keep each run's transcript and final diff as <dir>/<model>/<task>/run-<i>.json
-  quail eval compare <a> <b>     did task success change between two saved eval runs, beyond noise?
+  quail eval compare <a> <b>     did task success change between two saved eval runs, beyond noise? (--metric clean)
   quail eval --suggest           recommend a model per mode from past eval runs
   quail stats [--days 7]         cache reuse, prefill, reloads and tool-call failures per model
   quail profile [pin|check|use…]  pin model build, template and server settings (quail profile help)
