@@ -349,11 +349,13 @@ export function summarize(results: TaskResult[]): string {
 function repeatLines(model: string, results: TaskResult[]): string[] {
   const hex = (h: string) => chalk.hex(h);
   const tallies = tallyByTask(results);
-  const most = Math.max(...tallies.map((t) => t.runs));
+  const counts = new Set(tallies.map((t) => t.runs));
+  // pass^K needs one K: when tasks ran a different number of times, it is "passed all its runs".
+  const k = counts.size === 1 ? String(tallies[0].runs) : 'all';
   const { pass1, passAll } = passRates(results);
   return [
     '',
-    `  ${hex(theme.accent).bold(model)}  ${hex(theme.cream)(`pass@1 ${pct(pass1)}  pass^${most} ${pct(passAll)}`)}`,
+    `  ${hex(theme.accent).bold(model)}  ${hex(theme.cream)(`pass@1 ${pct(pass1)}  pass^${k} ${pct(passAll)}`)}`,
     ...tallies.map((t) => hex(theme.faint)(`    ${t.task.padEnd(22)} ${`${t.passed}/${t.runs}`.padStart(5)}`)),
   ];
 }
@@ -504,7 +506,7 @@ const ROLE_SUITE: Record<'code' | 'chat' | 'ask', string> = { code: 'code', chat
 export interface Suggestion {
   role: 'code' | 'chat' | 'ask';
   current: string;
-  /** Per model: mean per-task pass rate and average seconds on the role's suite (latest run file per task). */
+  /** Per model: mean per-task pass rate and average seconds over the compared tasks (latest run file per task). */
   scores: { model: string; pass: number; tasks: number; seconds: number }[];
   /** A better model than the current one, if the evidence says so. */
   pick?: string;
@@ -529,8 +531,9 @@ function latestRunPerPair(history: (TaskResult & { at?: string })[]): TaskResult
 
 /**
  * Recommend a model per role from eval history: per (model, task), every run in the latest file with that pair is
- * averaged; a model needs a full suite to be considered; the best mean pass rate wins, then the faster one. Only a
- * clear improvement is suggested.
+ * averaged. Models are scored over the current model's tasks, and a candidate must have run all of them; when the
+ * current model is untested, over every task of the role, which a candidate must cover. The best mean pass rate
+ * wins, then the faster one. Only a clear improvement is suggested.
  */
 export function suggestModels(history: TaskResult[], current: Record<'code' | 'chat' | 'ask', string>): Suggestion[] {
   const pairs = latestRunPerPair(history).map((rs) => ({
@@ -543,11 +546,15 @@ export function suggestModels(history: TaskResult[], current: Record<'code' | 'c
   return (Object.keys(ROLE_SUITE) as (keyof typeof ROLE_SUITE)[]).map((role) => {
     const suite = ROLE_SUITE[role];
     const inSuite = pairs.filter((r) => r.suite === suite);
-    const size = new Set(inSuite.map((r) => r.task)).size;
-    const models = [...new Set(inSuite.map((r) => r.model))];
+    // Compare like with like: over the current model's tasks when it has any (a model run on the ten live tasks
+    // mustn't be weighed against one run on eval's three), else over every task of the role.
+    const ownTasks = inSuite.filter((r) => r.model === current[role]).map((r) => r.task);
+    const compared = new Set(ownTasks.length ? ownTasks : inSuite.map((r) => r.task));
+    const size = compared.size;
+    const models = [...new Set(inSuite.filter((r) => compared.has(r.task)).map((r) => r.model))];
     const scores = models
       .map((model) => {
-        const rs = inSuite.filter((r) => r.model === model);
+        const rs = inSuite.filter((r) => r.model === model && compared.has(r.task));
         return {
           model,
           pass: rs.reduce((a, r) => a + r.pass, 0) / rs.length,

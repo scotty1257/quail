@@ -1,7 +1,7 @@
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type Config, DEFAULTS } from '../src/config';
 import {
   compareRuns,
@@ -36,6 +36,7 @@ beforeEach(() => {
   ollama.reset();
   openai.reset();
 });
+afterEach(() => vi.unstubAllEnvs());
 
 const request = (seed?: number): ChatRequest => ({
   model: 'small',
@@ -83,7 +84,6 @@ describe('runEval with repeats', () => {
     ollama.script = [{ content: '391' }, { content: 'no idea' }, { content: '391' }];
     const tasks = TASKS.filter((t) => t.id === 'arithmetic');
     const results = await runEval(config, ['small'], tasks, () => {}, 3);
-    vi.unstubAllEnvs();
     expect(results.map((r) => [r.run, r.seed, r.pass])).toEqual([
       [0, 0, true],
       [1, 1, false],
@@ -205,5 +205,56 @@ describe('suggestModels with repeats', () => {
     expect(code.scores.find((s) => s.model === 'big')?.pass).toBeCloseTo(0.25);
     expect(code.scores.find((s) => s.model === 'small')?.pass).toBeCloseTo(0.75);
     expect(code.pick).toBeUndefined();
+  });
+});
+
+describe('suggestModels once live results exist', () => {
+  const evalCode = ['fix-off-by-one', 'add-function', 'rename-across-files'];
+  const liveOnly = ['l1', 'l2', 'l3', 'l4', 'l5', 'l6', 'l7'];
+  const current = { code: 'y', chat: 'y', ask: 'y' };
+
+  it("scores a candidate over the current model's tasks, not its own larger set", () => {
+    // x: all 3 eval code tasks pass, 6 of 7 live ones (90% overall); y: 2 of the 3 eval code tasks (67%).
+    const h = [
+      ...evalCode.map((t) => r('x', t, true)),
+      ...liveOnly.map((t, i) => r('x', t, i > 0)),
+      ...evalCode.map((t, i) => r('y', t, i > 0)),
+    ];
+    const [code] = suggestModels(h, current);
+    expect(code.pick).toBe('x');
+    expect(code.reason).toContain('100% vs 67%');
+    expect(code.scores.find((s) => s.model === 'x')).toMatchObject({ pass: 1, tasks: 3 });
+  });
+
+  it("keeps the current model when it beats the candidate on the current model's tasks", () => {
+    const h = [
+      ...evalCode.map((t, i) => r('x', t, i > 0)),
+      ...liveOnly.map((t) => r('x', t, true)),
+      ...evalCode.map((t) => r('y', t, true)),
+    ];
+    const [code] = suggestModels(h, current);
+    expect(code.pick).toBeUndefined();
+    expect(code.reason).toContain('already the best');
+  });
+
+  it("doesn't pick a candidate that misses one of the current model's tasks", () => {
+    const h = [...evalCode.slice(0, 2).map((t) => r('x', t, true)), ...evalCode.map((t) => r('y', t, false))];
+    expect(suggestModels(h, current)[0].pick).toBeUndefined();
+  });
+
+  it('needs full coverage of the role when the current model is untested', () => {
+    const h = [
+      ...evalCode.map((t) => r('partial', t, true)),
+      ...[...evalCode, ...liveOnly].map((t, i) => r('full', t, i > 0)),
+    ];
+    const [code] = suggestModels(h, { code: 'untested', chat: 'untested', ask: 'untested' });
+    expect(code.pick).toBe('full');
+  });
+});
+
+describe('summarize with uneven repeats', () => {
+  it('labels pass^all when tasks ran a different number of times', () => {
+    const out = summarize([r('m', 'a', true, 0), r('m', 'a', true, 1), r('m', 'b', true, 0)]);
+    expect(out).toMatch(/pass\^all\s+100%/);
   });
 });
