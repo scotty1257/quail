@@ -1,9 +1,11 @@
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { fileURLToPath } from 'node:url';
+import { afterEach, describe, expect, it } from 'vitest';
 import { editFeedback } from '../src/agent/feedback';
 import { DEFAULTS } from '../src/config';
+import { stopLspIn } from '../src/lsp';
 
 /** An [lsp] override that "starts" a server which exits at once, the way a server that can't initialise does. */
 const broken = { ts: `${process.execPath} -e process.exit(3)` };
@@ -46,5 +48,70 @@ describe('a language server that fails to start after an edit', () => {
     const r = await edit(folder(), 'notes.xyz');
     expect(r.notice).toBeUndefined();
     expect(r.result.output).toBe('edited');
+  });
+});
+
+const fakeDiags = fileURLToPath(new URL('./fixtures/fake-lsp-diags.mjs', import.meta.url));
+
+/** A folder with a.ts whose TypeScript server (a fake) reports `diags` after every edit. */
+function reporting(diags: { code: number; message: string }[], config?: string) {
+  const dir = mkdtempSync(join(tmpdir(), 'quail-feedback-'));
+  writeFileSync(join(dir, 'a.ts'), 'export const a = 1;\n');
+  if (config) writeFileSync(join(dir, config), '{}');
+  const file = join(dir, 'diags.json');
+  const range = { start: { line: 2, character: 4 }, end: { line: 2, character: 9 } };
+  writeFileSync(file, JSON.stringify(diags.map((d) => ({ ...d, range, severity: 1, source: 'ts' }))));
+  return { dir, lsp: { ts: `${process.execPath} ${fakeDiags} ${file}` } };
+}
+
+const editWith = (dir: string, lsp: Record<string, string>) =>
+  editFeedback(
+    { output: 'edited', summary: 'done' },
+    {
+      config: { ...DEFAULTS, lsp },
+      cwd: dir,
+      mode: 'code',
+      checks: { ...DEFAULTS.checks, afterEdit: '', lspDiagnostics: true },
+      path: 'a.ts',
+      signal: new AbortController().signal,
+      sandbox: false,
+    },
+  );
+
+describe('TypeScript errors after an edit', () => {
+  const mixed = [
+    { code: 18048, message: "'req.user' is possibly 'undefined'." },
+    { code: 2304, message: "Cannot find name 'ConflictError'." },
+  ];
+  const dirs: string[] = [];
+  afterEach(() => {
+    for (const d of dirs.splice(0)) stopLspIn(d);
+  });
+
+  it('shows only high-confidence errors in a folder without a tsconfig.json or jsconfig.json', async () => {
+    const { dir, lsp } = reporting(mixed);
+    dirs.push(dir);
+    const r = await editWith(dir, lsp);
+    expect(r.result.output).toContain("Cannot find name 'ConflictError'");
+    expect(r.result.output).not.toContain('possibly');
+    expect(r.result.summary).toBe('done · 1 error');
+  });
+
+  it('leaves the result alone when every error was noise', async () => {
+    const { dir, lsp } = reporting([mixed[0]]);
+    dirs.push(dir);
+    const r = await editWith(dir, lsp);
+    expect(r.result.output).toBe('edited');
+    expect(r.result.summary).toBe('done');
+  });
+
+  it('shows every error when the project has its own tsconfig.json or jsconfig.json', async () => {
+    for (const config of ['tsconfig.json', 'jsconfig.json']) {
+      const { dir, lsp } = reporting(mixed, config);
+      dirs.push(dir);
+      const r = await editWith(dir, lsp);
+      expect(r.result.output).toContain('possibly');
+      expect(r.result.summary).toBe('done · 2 errors');
+    }
   });
 });

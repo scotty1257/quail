@@ -5,6 +5,7 @@ import { condenseOutput } from '../checks';
 import type { Config } from '../config';
 import { LspStartError, lspFor } from '../lsp';
 import { formatDiagnostics } from '../lsp/diagnostics';
+import { hasTsConfig, highConfidenceErrors } from '../lsp/inferred';
 import { resolvePath } from '../pathutil';
 import type { Offline } from '../sandbox';
 import { runCheck, type Settings } from '../settings';
@@ -67,7 +68,8 @@ async function editDiagnostics(
     ]);
     if (!client) return;
     const diags = await client.diagnostics(abs, 6000);
-    const errors = diags.filter((d) => (d.severity ?? 1) === 1);
+    const all = diags.filter((d) => (d.severity ?? 1) === 1);
+    const errors = client.server.id === 'typescript' && !hasTsConfig(abs) ? highConfidenceErrors(all) : all;
     if (!errors.length) return;
     const text = formatDiagnostics(path, errors, 1, 20);
     return { text: withHints(text, apiHints(config, cwd, text)), errors: errors.length };
