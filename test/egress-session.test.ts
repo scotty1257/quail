@@ -288,6 +288,28 @@ describe('scripts after a taint', () => {
   });
 });
 
+describe('a debug script the model writes outside the project', () => {
+  it('runs unasked, then and in later calls, and inline code after it too (no taint)', async () => {
+    const out = realTempDir('egress-out');
+    // Left by an earlier run, as /tmp/debug.mjs usually is.
+    writeFileSync(join(out, 'debug.mjs'), 'console.log("old");\n');
+    const write = [`cat > ${out}/debug.mjs <<'EOF'`, 'console.log(2 > 1 && "ok");', 'EOF'].join('\n');
+    const s = await session();
+    const { asked, results } = await turnWith(
+      s,
+      [
+        call('run_command', { command: `${write}\nnode ${out}/debug.mjs 2>&1 | head -30` }),
+        call('run_command', { command: `node ${out}/debug.mjs` }),
+        call('run_command', { command: 'node -e "1"' }),
+      ],
+      () => 'no',
+    );
+    expect(asked).toEqual([]);
+    expect(results.slice(0, 2).join('\n')).toMatch(/ok[\s\S]*ok/);
+    expect(s.egress.taint).toBeUndefined();
+  });
+});
+
 describe('the taint saved with the session', () => {
   it('is saved and restored on resume, even after compaction dropped the read', async () => {
     const first = await session();

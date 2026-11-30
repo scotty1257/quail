@@ -1,9 +1,10 @@
+import { statSync } from 'node:fs';
 import type { Message } from 'ollama';
 import type { Config } from '../config';
-import { resolvePath } from '../pathutil';
+import { realTarget, resolvePath } from '../pathutil';
 import type { Risk, ToolDef } from '../tools/registry';
 import { readTaintReason } from '../tools/sensitive';
-import { commandNetworkReason, commandReadTaint, commandRunsCode } from '../tools/shell';
+import { commandNetworkReason, commandReadTaint, commandRunsCode, commandWrittenFiles } from '../tools/shell';
 import { unwrapCall } from './request';
 
 /**
@@ -36,6 +37,38 @@ import { unwrapCall } from './request';
  * - Without the offline sandbox (sandbox off, not macOS, a project folder that is too broad), every command that runs
  *   code asks instead, and configured checks are skipped rather than run online.
  */
+
+/**
+ * The files a call empties and writes whole, by absolute path, for EgressGuard.wrote: a run_command line's plain
+ * truncating redirections (commandWrittenFiles) and write_file's file. edit_file keeps what was there, so it is left
+ * out.
+ */
+export function callWrites(name: string, args: Record<string, unknown>, cwd: string): string[] {
+  if (name === 'run_command' && typeof args.command === 'string') return commandWrittenFiles(args.command, cwd);
+  if (name === 'write_file' && typeof args.path === 'string') return [resolvePath(cwd, args.path)];
+  return [];
+}
+
+/** How many files EgressGuard remembers writing; the oldest go first. */
+const OWNED_LIMIT = 50;
+
+/** What a file looked like right after this conversation wrote it, to tell whether anything changed it since. */
+interface FileStamp {
+  dev: number;
+  ino: number;
+  size: number;
+  mtimeMs: number;
+}
+
+/** A regular file's stamp, or undefined for anything else (a folder, a FIFO, a device, a missing file). */
+function stampOf(real: string): FileStamp | undefined {
+  try {
+    const st = statSync(real);
+    return st.isFile() ? { dev: st.dev, ino: st.ino, size: st.size, mtimeMs: st.mtimeMs } : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 /** Host names that mean this machine. */
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]', '0.0.0.0']);
@@ -89,6 +122,8 @@ export interface TaintContext {
    * connected now) is treated like an MCP tool: its path-like arguments are checked.
    */
   tool?: Pick<ToolDef, 'sendsOut' | 'readsFiles'>;
+  /** Whether this conversation wrote the file at a real path itself and nothing changed it since (EgressGuard.owns). */
+  owns?: (real: string) => boolean;
 }
 
 /**
@@ -99,14 +134,16 @@ export interface TaintContext {
  * names a secret, an environment file or a path outside the project.
  */
 export function callTaint(name: string, args: Record<string, unknown>, c: TaintContext): string | undefined {
-  const { cwd, scratch } = c;
+  const { cwd, scratch, owns } = c;
   if (name === 'run_command')
-    return typeof args.command === 'string' ? commandReadTaint(args.command, cwd, scratch) : undefined;
+    return typeof args.command === 'string' ? commandReadTaint(args.command, cwd, scratch, owns) : undefined;
   const reader = PATH_READERS.get(name);
   if (reader) {
     const path = typeof args.path === 'string' ? args.path : reader.search ? '.' : undefined;
     if (path === undefined) return;
-    const read = readTaintReason(resolvePath(cwd, path), cwd, { search: reader.search, scratch });
+    // edit_file shows what was in the file before, so only a plain read can rely on the file being the conversation's.
+    const own = name === 'edit_file' ? undefined : owns;
+    const read = readTaintReason(resolvePath(cwd, path), cwd, { search: reader.search, scratch, owns: own });
     return read && `${reader.verb} ${read}`;
   }
   if (c.tool?.readsFiles) return `used ${name}, a tool that reads files quail can't check`;
@@ -169,6 +206,13 @@ export class EgressGuard {
   private first?: string;
   /** User messages already looked at, by identity (compaction and rewind replace the array, not the objects). */
   private seen = new WeakSet<object>();
+  /**
+   * Files this conversation's own calls emptied and wrote (callWrites), by real path, with their stamp right after.
+   * A small model debugs by writing /tmp/debug.mjs and running it; reading such a file back shows only what its
+   * own call wrote, so it isn't a read outside the project while the stamp still matches. Never saved: a resumed
+   * conversation owns nothing (fails closed).
+   */
+  private owned = new Map<string, FileStamp>();
 
   /** What tainted the conversation, or undefined. */
   get taint(): string | undefined {
@@ -198,9 +242,33 @@ export class EgressGuard {
     }
   }
 
+  /**
+   * Remember the files a call just wrote (callWrites), each only when it is a regular file the call changed: its
+   * modification time is at or after `since`, when the call started. A write that didn't happen (a failed redirection,
+   * noclobber, a statement that didn't run) leaves the old time, and the file stays someone else's.
+   */
+  wrote(paths: string[], since: number) {
+    for (const path of paths) {
+      const real = realTarget(path);
+      const stamp = real && stampOf(real);
+      if (!real || !stamp || stamp.mtimeMs < since) continue;
+      this.owned.delete(real);
+      this.owned.set(real, stamp);
+      if (this.owned.size > OWNED_LIMIT) this.owned.delete(this.owned.keys().next().value as string);
+    }
+  }
+
+  /** Whether this conversation wrote the file at real path `real` and nothing has changed it since (see wrote). */
+  owns = (real: string): boolean => {
+    const was = this.owned.get(real);
+    const now = was && stampOf(real);
+    return !!now && now.dev === was.dev && now.ino === was.ino && now.size === was.size && now.mtimeMs === was.mtimeMs;
+  };
+
   /** A fresh conversation (/clear). */
   reset() {
     this.first = undefined;
     this.seen = new WeakSet();
+    this.owned.clear();
   }
 }

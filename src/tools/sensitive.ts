@@ -149,6 +149,12 @@ export interface ReadTaintOptions {
    * physically, so the name says nothing about where it ends up.
    */
   lexical?: boolean;
+  /**
+   * A file this conversation wrote itself by emptying it (`cat > /tmp/debug.mjs <<EOF`, write_file), given its real
+   * path: outside the project it holds only what the model's own command printed, so reading it isn't a taint. It
+   * never excuses a secret or an environment file, and never a folder search.
+   */
+  owns?: (real: string) => boolean;
 }
 
 /**
@@ -171,7 +177,8 @@ export function readTaintReason(abs: string, cwd: string, o: ReadTaintOptions = 
   const root = realRoot(cwd);
   const inProject = within(root, real) || (o.lexical !== false && dependencyByName(abs, [resolve(cwd), root]));
   const inScratch = o.scratch !== undefined && within(realTarget(o.scratch) ?? o.scratch, real);
-  if (!inProject && !inScratch) return `${shown} (${o.search ? 'a folder' : 'a file'} outside the project)`;
+  if (inProject || inScratch || (!o.search && o.owns?.(real))) return;
+  return `${shown} (${o.search ? 'a folder' : 'a file'} outside the project)`;
 }
 
 /** Like secretPathReason, and also when a secret location is inside the folder being searched. */

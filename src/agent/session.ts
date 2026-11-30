@@ -61,6 +61,7 @@ import {
 import { continuation } from './continuation';
 import {
   callTaint,
+  callWrites,
   EgressGuard,
   egressReason,
   localServicePorts,
@@ -531,9 +532,9 @@ export class Session {
     return this.egressTaint() ?? callTaint(t.name, args, this.taintContext(t));
   }
 
-  /** Where callTaint looks: the project, this session's own scratch folder, and the tool. */
+  /** Where callTaint looks: the project, this session's own scratch folder, the tool, and the files it wrote. */
   private taintContext(tool: ToolDef): TaintContext {
-    return { cwd: this.cwd, scratch: join(scratchRoot(), this.id), tool };
+    return { cwd: this.cwd, scratch: join(scratchRoot(), this.id), tool, owns: this.egress.owns };
   }
 
   /**
@@ -1403,6 +1404,7 @@ export class Session {
       stopAfter = r.stop;
     }
     this.egress.note(callTaint(name, args, this.taintContext(tool)));
+    this.egress.wrote(callWrites(name, args, this.cwd), started);
     state.repeats.ran(name, admitted.args, !result.isError && (risk === 'write' || risk === 'exec'));
     // Classified before checks, hooks and the output cap add to the text (the cap can cut run_command's exit line).
     const outcome = answer.outcome({ ok: !result.isError, output: result.output, summary: result.summary });
