@@ -171,6 +171,11 @@ export interface Checks {
    * new behaviour the tests don't cover (src/agent/finishnudges.ts). Off by default until an eval shows it helps.
    */
   finishGate?: boolean;
+  /**
+   * When a reply with no tool calls ends by announcing a step ("Let me check the logger."), send the model back to
+   * take it, at most twice a turn. Off by default until an eval shows it helps.
+   */
+  continueOnAnnounce?: boolean;
 }
 
 export const DEFAULTS: Config = {
@@ -232,7 +237,15 @@ export const DEFAULTS: Config = {
   mcp: { servers: {} },
   permissions: { allow: [], deny: [], ask: [], askNetworkAfterSecrets: true },
   hooks: [],
-  checks: { afterEdit: '', verify: '', maxRounds: 3, auto: 'build', lspDiagnostics: true, finishGate: false },
+  checks: {
+    afterEdit: '',
+    verify: '',
+    maxRounds: 3,
+    auto: 'build',
+    lspDiagnostics: true,
+    finishGate: false,
+    continueOnAnnounce: false,
+  },
   statusLine: '',
   lsp: {},
   apiDocs: { paths: [], auto: true },
@@ -490,6 +503,7 @@ export const CONFIG_TEMPLATE = `# quail configuration — every key is optional;
 # auto = "build"                   # no verify set: detect the build ("build"), build + tests ("test"), or "off"
 # lspDiagnostics = true            # check each edited file with its language server right after the edit
 # finishGate = false               # once a turn that edited files, check the work against the task before finishing
+# continueOnAnnounce = false       # a reply that ends "Let me …" without a tool call is sent back to do it (twice a turn)
 
 [tools]
 # surface = "core"                 # core tools up front + tool_search/call_tool for the rest; "all" declares every tool

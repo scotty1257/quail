@@ -69,7 +69,7 @@ import {
 } from './egress';
 import type { AgentEvent, ApprovalAnswer, ApprovalRequest } from './events';
 import { editFeedback, runVerify } from './feedback';
-import { FINISH_CHECK_MESSAGE } from './finishnudges';
+import { announcesNextStep, CONTINUE_MESSAGE, FINISH_CHECK_MESSAGE } from './finishnudges';
 import { RequestRecorder } from './recorder';
 import { type AgentReport, parseReport, REPORT_SCHEMA } from './report';
 import {
@@ -1009,6 +1009,14 @@ export class Session {
       this.nextStep = 'user';
       return 'again';
     }
+    // A reply that announces its next step hasn't finished, so it goes back before any finish check runs on it.
+    if (this.continueApplies(state, assistant)) {
+      state.announceNudges++;
+      yield { type: 'notice', text: "Continue: the reply said what it would do next but didn't do it" };
+      this.messages.push({ role: 'user', content: CONTINUE_MESSAGE });
+      this.nextStep = 'user';
+      return 'again';
+    }
     // Verify first, then the finish gate: the gate only asks once verify passes (no point reviewing code that doesn't
     // build), and any fix the gate leads to marks the turn edited again, so the next finish runs verify on it.
     const verified = yield* this.verifyEdits(state, opts);
@@ -1029,6 +1037,12 @@ export class Session {
     this.messages.push({ role: 'user', content: `[Stop hook] Before finishing: ${h.block}` });
     this.nextStep = 'user';
     return 'again';
+  }
+
+  /** Whether the continue nudge sends this reply back: on, code mode, fewer than two nudges, an announced step. */
+  private continueApplies(state: TurnState, assistant: Message | undefined): boolean {
+    if (!this.settings.checks.continueOnAnnounce || this.mode !== 'code' || state.announceNudges >= 2) return false;
+    return announcesNextStep(assistant?.content ?? '');
   }
 
   /** Whether the finish gate sends this turn back: on, code mode, files edited this turn, not yet fired this turn. */

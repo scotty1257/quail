@@ -142,3 +142,81 @@ describe('finish gate (checks.finishGate)', () => {
     expect(onReq.messages[0].content).toBe(offReq.messages[0].content);
   });
 });
+
+describe('continue after an announced step (checks.continueOnAnnounce)', () => {
+  it('sends a reply that announces a step it did not take back to do it', async () => {
+    const s = await session('code', { continueOnAnnounce: true });
+    writeFileSync(join(s.cwd, 'a.txt'), 'hello');
+    fake.script = [
+      { content: 'Let me read a.txt first.' },
+      call('read_file', { path: 'a.txt' }),
+      { content: 'It says hello.' },
+    ];
+    const evs = await run(s, 'what is in a.txt?');
+    expect(harness(s, '[continue]')).toHaveLength(1);
+    expect(fake.requests[1].messages.at(-1)!.content).toMatch(/^\[continue\] You said what you would do next/);
+    expect(notices(evs).some((n) => /^Continue/.test(n))).toBe(true);
+    expect(s.messages.at(-1)!.content).toBe('It says hello.');
+  });
+
+  it('fires at most twice a turn', async () => {
+    const s = await session('code', { continueOnAnnounce: true });
+    fake.script = [{ content: 'Let me look.' }, { content: 'Let me look.' }, { content: 'Let me look.' }];
+    await run(s, 'go');
+    expect(harness(s, '[continue]')).toHaveLength(2);
+    expect(fake.requests).toHaveLength(3);
+  });
+
+  it('leaves a real summary alone', async () => {
+    const s = await session('code', { continueOnAnnounce: true });
+    fake.script = [{ content: "Fixed the parser. I'll leave the tests as they are." }];
+    await run(s, 'go');
+    expect(harness(s, '[continue]')).toHaveLength(0);
+    expect(fake.requests).toHaveLength(1);
+  });
+
+  it('is off by default', async () => {
+    const s = await session('code');
+    fake.script = [{ content: 'Let me look.' }];
+    await run(s, 'go');
+    expect(harness(s, '[continue]')).toHaveLength(0);
+    expect(fake.requests).toHaveLength(1);
+  });
+
+  it('only applies in code mode', async () => {
+    const s = await session('chat', { continueOnAnnounce: true });
+    fake.script = [{ content: 'Let me think about that.' }];
+    await run(s, 'hello');
+    expect(harness(s, '[continue]')).toHaveLength(0);
+  });
+
+  it('nudges before the finish gate, which then fires once the model really finishes', async () => {
+    const s = await session('code', { continueOnAnnounce: true, finishGate: true });
+    fake.script = [
+      call('write_file', { path: 'x.txt', content: 'x' }),
+      { content: 'Now I will run the tests.' },
+      { content: 'done' },
+      { content: 'checked, done' },
+    ];
+    await run(s, 'go');
+    const tags = s.messages
+      .filter((m) => m.role === 'user')
+      .map((m) => m.content.match(/^\[([^\]]+)\]/)?.[1])
+      .filter(Boolean);
+    expect(tags).toEqual(['continue', 'finish check']);
+    expect(s.messages.at(-1)!.content).toBe('checked, done');
+  });
+
+  it('keeps the system prompt and tools byte-identical with the nudge on or off', async () => {
+    const off = await session('code');
+    fake.script = [{ content: 'ok' }];
+    await run(off, 'hi');
+    const offReq = fake.requests[0];
+    fake.reset();
+    const on = await session('code', { continueOnAnnounce: true, finishGate: true }, off.cwd);
+    fake.script = [{ content: 'ok' }];
+    await run(on, 'hi');
+    expect(JSON.stringify(fake.requests[0].tools)).toBe(JSON.stringify(offReq.tools));
+    expect(fake.requests[0].messages[0].content).toBe(offReq.messages[0].content);
+  });
+});

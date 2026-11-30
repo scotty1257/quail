@@ -16,3 +16,36 @@ export const FINISH_CHECK_MESSAGE = [
   '4. Follow how the project already does things (its logger, its errors, its helpers).',
   'If something is missing or wrong, fix it and run the tests again. Then finish with a short summary.',
 ].join('\n');
+
+/**
+ * The continue nudge's message (checks.continueOnAnnounce). In the v06 baseline 3 of 72 runs ended on a reply such as
+ * "Let me put the debug file in the working directory instead." with no tool call, each right after a refused command.
+ */
+export const CONTINUE_MESSAGE =
+  "[continue] You said what you would do next but didn't do it. Do it now with a tool call, or finish with a short summary if the task is done.";
+
+/** Phrases that start an action the model says it is about to take. */
+const ANNOUNCE = /(^|[\s,;])(let me|let's|i'll|i will|i'm going to|i am going to|now i|next,? i)\b/;
+/** Phrases that end a real summary or hand back to the user, even with "I'll" or "let me" in them. */
+const HANDS_BACK =
+  /\b(let me know|if you|if needed|you can|would you|should i|want me|feel free|happy to|i(?:'ll| will) (?:leave|stop|wait|keep|be))\b/;
+
+/**
+ * Whether a reply with no tool calls ends by announcing a step it didn't take ("Let me check the logger.", "Here is
+ * the change:"). Only the last sentence counts, and anything that hands back to the user wins, because a false nudge
+ * costs a whole extra step: precision matters more than recall here.
+ */
+export function announcesNextStep(text: string): boolean {
+  const trimmed = text.replace(/[’‘]/g, "'").trim();
+  if (trimmed.endsWith('```')) return false;
+  const lastLine =
+    trimmed
+      .replace(/[*_`\s]+$/, '')
+      .split('\n')
+      .at(-1)
+      ?.trim() ?? '';
+  if (!lastLine || lastLine.endsWith('?')) return false;
+  if (lastLine.endsWith(':')) return true;
+  const sentence = (lastLine.split(/(?<=[.!?])\s+/).at(-1) ?? '').toLowerCase();
+  return ANNOUNCE.test(sentence) && !HANDS_BACK.test(sentence);
+}
