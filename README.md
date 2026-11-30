@@ -509,6 +509,12 @@ The status line shows how much of the session came from the cache (⚡ 96%), eac
 share and prefill time, and `/perf` breaks it down. Everything is also logged locally, one JSON line per request
 (`~/.local/share/quail/telemetry/`, `telemetry = false` to turn off); `quail stats` summarizes it per model.
 
+If the model has to reload in the middle of a turn because another program is using Ollama with a different model
+(an eval, another chat app), quail says so once per session and names that model: each step reloads while both run.
+Close the other program, or set `OLLAMA_MAX_LOADED_MODELS=2` if both fit in memory. `quail stats` splits reloads by
+cause: another program, quail's own model switches (handing a turn to the heavy model, the fast model, embeddings), or
+unknown.
+
 #### Measure: `quail bench`
 
 ```sh

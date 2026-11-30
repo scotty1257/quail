@@ -5,6 +5,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 ## [Unreleased]
 
 ### Added
+- When another program using Ollama makes quail's model reload in the middle of a turn, quail now tells you once per session which model it is and how to stop it (close the other program, or set `OLLAMA_MAX_LOADED_MODELS=2` if both fit). `quail stats` splits model reloads by cause: another program, quail's own model switches, or unknown.
 - `quail eval --record` now saves why a run failed its hidden check: the test command's exit status and the failing tests with their assertion messages, so you no longer need to re-run the hidden tests by hand.
 - `checks.finishGate` (off by default): in code mode, before a turn that changed files finishes, quail asks the model once to check its work against the task and try any new behaviour the tests don't cover.
 - `checks.continueOnAnnounce` (off by default): in code mode, a reply that ends by saying what it will do next ("Let me check the logger.") without doing it is sent back to do it, at most twice a turn.
