@@ -459,6 +459,11 @@ Feedback from the compiler and tests improves a small model more than anything e
 
 - **After every edit**, the file's language server checks it. Errors come back with the edit result, so the model fixes them on its next step. For C#, a resident server such as `csharp-ls` gives Roslyn diagnostics in well under a second, with no msbuild run.
 - **Before a turn that changed files can finish**, quail runs the project's build. It detects the build command: `tsc --noEmit`, `cargo check`, `go build`/`go vet`, `dotnet build`, `pyright`/`mypy` or `cmake --build`. If the build fails, the condensed errors go back to the model, for up to `maxRounds` tries. Set `checks.auto = "test"` to run the tests as well: the `package.json` test script, `cargo test`, `go test`, `dotnet test`, `pytest`, or `python3 -m unittest` for Python projects with `test_*.py` files. Your own `checks.verify` command always takes priority.
+- **Two optional checks before a turn ends**, both off by default and set in `config.toml`:
+  - `checks.finishGate = true`: a code-mode turn that changed files is sent back once before it finishes. The model checks each requirement against the code, tries any new behaviour with a short inline command, checks the edge cases the task names, and follows the project's own logger, errors and helpers. It runs after `verify` passes, and `verify` runs again on any fix it leads to.
+  - `checks.continueOnAnnounce = true`: a reply that ends by saying what it will do next ("Let me check the logger.") without making a tool call is sent back to take that step or finish, at most twice a turn.
+
+  Both work in auto mode with no extra prompts, and the transcript shows a "Finish check" or "Continue" line when they fire.
 - **Detected commands run code from the project**, so they ask once, the same as `run_command`. In auto mode they run inside the sandbox.
 
 ### Code intelligence
