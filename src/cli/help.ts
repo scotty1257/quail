@@ -15,7 +15,8 @@ ${chalk.bold('Usage')}
   quail cmd <what you want>      suggest a shell command (see: quail shell-init)
   quail eval [--models a,b]      benchmark models on quail's own tasks (--suite code,assistant,ask,live)
   quail eval --runs 10           run each task 10 times (seeds 0–9) and report pass@1 and pass^10
-  quail eval compare <a> <b>     did task success change between two saved eval runs, beyond noise?
+  quail eval --record <dir>      keep each run's transcript and final diff as <dir>/<model>/<task>/run-<i>.json
+  quail eval compare <a> <b>    did task success change between two saved eval runs, beyond noise?
   quail eval --suggest           recommend a model per mode from past eval runs
   quail stats [--days 7]         cache reuse, prefill, reloads and tool-call failures per model
   quail profile [pin|check|use…]  pin model build, template and server settings (quail profile help)

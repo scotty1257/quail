@@ -36,7 +36,7 @@ function compareCommand(files: string[]) {
 }
 
 /**
- * `quail eval [--models a,b] [--suite …] [--runs K]` runs the eval and suggests models; `--suggest` only suggests;
+ * `quail eval [--models a,b] [--suite …] [--runs K] [--record dir]` runs the eval and suggests models; `--suggest` only suggests;
  * `quail eval compare a.json b.json` compares two saved runs. The CLI picks the tasks (eval's own, or bench's live
  * coding tasks for `--suite live`) so src/eval.ts needn't import src/bench/tasks.ts, which imports it.
  */
@@ -87,7 +87,9 @@ export async function evalCommand(config: Config, { rest, values }: CliArgs) {
       `\n  ${models.length} model(s) · suites: ${suites?.join(', ') ?? 'all'}${repeats} · tasks run one at a time`,
     ),
   );
-  const results = await runEval(config, models, tasks, (s) => console.log(s), runs);
+  if (values.record)
+    console.log(chalk.hex(theme.faint)(`  recording each run's transcript and diff to ${values.record}`));
+  const results = await runEval(config, models, tasks, (s) => console.log(s), runs, values.record);
   console.log('\n' + summarize(results));
   console.log(chalk.hex(theme.faint)(`\n  saved ${saveResults(results)}`));
   suggest();

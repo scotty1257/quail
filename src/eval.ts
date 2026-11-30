@@ -1,8 +1,10 @@
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve, sep } from 'node:path';
+import { dirname, join, relative, resolve, sep } from 'node:path';
 import chalk from 'chalk';
+import { createTwoFilesPatch } from 'diff';
+import type { Message } from 'ollama';
 import type { Config, Mode } from './config';
 import { createSession } from './modes';
 import { dataDir, dbPath } from './paths';
@@ -204,7 +206,104 @@ export function clearScratchTables(): void {
   db.exec('DELETE FROM memories; DELETE FROM todos; DELETE FROM notes;');
 }
 
-async function runTask(config: Config, model: string, task: Task, run: number): Promise<TaskResult> {
+/** What ended a run's turn: the model answered, it hit the step limit, the 240 s timeout fired, or a request failed. */
+export type RunEnd = 'finished' | 'step-limit' | 'timeout' | 'error';
+
+/** `--record`: everything needed to read a run back and sort its failure, one JSON file per (model, task, run). */
+export interface RunRecord {
+  model: string;
+  task: string;
+  run: number;
+  seed: number;
+  pass: boolean;
+  error?: string;
+  seconds: number;
+  tokens: number;
+  /** Model replies in the turn (one per step: tool calls or the answer). */
+  steps: number;
+  ended: RunEnd;
+  prompt: string;
+  /** The system prompt is left out of `messages`: it is the same for every run of a model and mode. */
+  systemPrompt: 'omitted';
+  /** The conversation as the session ended it (after any compaction), without the system prompt. */
+  messages: Message[];
+  /** Each tool call in `messages` with the result the model read. */
+  toolCalls: { name: string; arguments: unknown; result: string }[];
+  /** Unified diff of the task folder against the files the task started with; empty when nothing changed. */
+  diff: string;
+}
+
+/** Name the end of a turn from what the run saw. A timeout aborts the turn, which may or may not throw. */
+export function endReason(o: { aborted: boolean; stepLimit: boolean; error?: string }): RunEnd {
+  if (o.aborted) return 'timeout';
+  if (o.error) return 'error';
+  return o.stepLimit ? 'step-limit' : 'finished';
+}
+
+/** Where `--record` writes one run: `<dir>/<model>/<task>/run-<i>.json`, the model name made safe for one folder. */
+export function recordPath(dir: string, model: string, task: string, run: number): string {
+  return join(dir, model.replace(/[^A-Za-z0-9._-]/g, '_'), task, `run-${run}.json`);
+}
+
+/** Every file under `dir` as text, keyed by its `/`-separated path relative to `dir`; node_modules and .git skipped. */
+function snapshotFiles(dir: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  const walk = (d: string) => {
+    for (const e of readdirSync(d, { withFileTypes: true })) {
+      if (e.name === 'node_modules' || e.name === '.git') continue;
+      const p = join(d, e.name);
+      if (e.isDirectory()) walk(p);
+      else if (e.isFile()) out[relative(dir, p).split(sep).join('/')] = readFileSync(p, 'utf8');
+    }
+  };
+  walk(dir);
+  return out;
+}
+
+/** A unified diff per changed, added or deleted file, in path order; '' when the two snapshots match. */
+export function diffSnapshots(before: Record<string, string>, after: Record<string, string>): string {
+  const paths = [...new Set([...Object.keys(before), ...Object.keys(after)])].sort();
+  return paths
+    .filter((p) => before[p] !== after[p])
+    .map((p) => {
+      const from = p in before ? `a/${p}` : '/dev/null';
+      const to = p in after ? `b/${p}` : '/dev/null';
+      const patch = createTwoFilesPatch(from, to, before[p] ?? '', after[p] ?? '', undefined, undefined, {
+        context: 3,
+      });
+      // Drop the "====" banner line: the ---/+++ header is what diff readers expect first.
+      return patch.replace(/^=+\n/, '');
+    })
+    .join('');
+}
+
+/** Each assistant tool call paired, in order, with the tool message that answered it. */
+export function toolCallsOf(messages: Message[]): RunRecord['toolCalls'] {
+  return messages.flatMap((m, i) =>
+    (m.tool_calls ?? []).map((c, k) => {
+      const answer = messages[i + 1 + k];
+      return {
+        name: c.function.name,
+        arguments: c.function.arguments,
+        result: answer?.role === 'tool' ? answer.content : '',
+      };
+    }),
+  );
+}
+
+function writeRecord(dir: string, rec: RunRecord): void {
+  const file = recordPath(dir, rec.model, rec.task, rec.run);
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, `${JSON.stringify(rec, null, 2)}\n`);
+}
+
+async function runTask(
+  config: Config,
+  model: string,
+  task: Task,
+  run: number,
+  recordDir?: string,
+): Promise<TaskResult> {
   const dir = mkdtempSync(join(tmpdir(), 'quail-eval-'));
   for (const [f, body] of Object.entries(task.files ?? {})) {
     mkdirSync(join(dir, f, '..'), { recursive: true });
@@ -224,13 +323,16 @@ async function runTask(config: Config, model: string, task: Task, run: number): 
   const started = Date.now();
   let answer = '';
   let tokens = 0;
+  let steps = 0;
+  let stepLimit = false;
   let error: string | undefined;
   try {
     for await (const ev of s.run(task.prompt, { signal: ac.signal, approve: async (r) => (r.reason ? 'no' : 'yes') })) {
       if (ev.type === 'assistant') {
+        steps++;
         tokens += ev.stats.evalTokens;
         if (ev.message.content.trim()) answer = ev.message.content.trim();
-      }
+      } else if (ev.type === 'notice' && ev.text.startsWith('Reached the step limit')) stepLimit = true;
     }
   } catch (e) {
     error = ac.signal.aborted ? 'timed out' : (e as Error).message;
@@ -241,14 +343,33 @@ async function runTask(config: Config, model: string, task: Task, run: number): 
   try {
     pass = !error && task.check({ answer, dir });
   } catch {}
-  rmSync(dir, { recursive: true, force: true });
   const seconds = (Date.now() - started) / 1000;
+  if (recordDir)
+    writeRecord(recordDir, {
+      model,
+      task: task.id,
+      run,
+      seed: run,
+      pass,
+      error,
+      seconds,
+      tokens,
+      steps,
+      ended: endReason({ aborted: ac.signal.aborted, stepLimit, error }),
+      prompt: task.prompt,
+      systemPrompt: 'omitted',
+      messages: s.messages,
+      toolCalls: toolCallsOf(s.messages),
+      diff: diffSnapshots(task.files ?? {}, snapshotFiles(dir)),
+    });
+  rmSync(dir, { recursive: true, force: true });
   return { model, task: task.id, suite: task.suite, pass, seconds, tokens, error, run, seed: run };
 }
 
 /**
  * Run every task `runs` times per model, one at a time. Run i sends seed i at the configured temperature, so repeats
- * sample differently while a rerun of the whole eval stays reproducible where the server honours seeds.
+ * sample differently while a rerun of the whole eval stays reproducible where the server honours seeds. With
+ * `recordDir` (`--record`), each run's transcript and final diff are written there before its folder is removed.
  */
 export async function runEval(
   config: Config,
@@ -256,6 +377,7 @@ export async function runEval(
   tasks: Task[],
   log: (s: string) => void,
   runs = 1,
+  recordDir?: string,
 ): Promise<TaskResult[]> {
   const results: TaskResult[] = [];
   const hex = (h: string) => chalk.hex(h);
@@ -263,7 +385,7 @@ export async function runEval(
     log(`\n  ${hex(theme.accent).bold(model)}`);
     for (const t of tasks) {
       for (let run = 0; run < runs; run++) {
-        const r = await runTask(config, model, t, run);
+        const r = await runTask(config, model, t, run, recordDir);
         results.push(r);
         const which = runs > 1 ? hex(theme.faint)(`  run ${run + 1}/${runs}`) : '';
         log(
