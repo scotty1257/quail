@@ -230,8 +230,48 @@ config and the remaining modules), and the architecture report's steps (A, S, C)
 - [x] `quail` with a mistyped subcommand says "unknown command" and suggests the nearest one, instead of starting a chat.
 - [x] A fail-closed option for PreToolUse hooks (`failClosed = true`): a hook that crashes or times out blocks the call.
 
-**Next:**
-- Everything in this plan is done; pick the next items with the owner.
+**v0.6: coding ability and diff quality** (charted on the wayfinder map, scotty1257/quail#1; terms in GLOSSARY.md).
+Every item must move a number on `quail eval --suite v06` (ornith-1.5:9b, the primary model) or `v06-small`
+(qwen3.5:4b), judged with `quail eval compare` on the same build and seeds. gpt-oss:20b is checked for no regression.
+A lever may add at most +30% wall-clock per task and must never break the cache prefix.
+
+Baseline (levers off, 3 runs, 2026-11-30): ornith 83% pass@1, clean 83%; qwen 88%, clean 88%. Diffs are nearly
+always clean: **task success on multi-file changes is the gap**, not diff quality.
+
+Measured noise: qwen ran twice with an identical effective setup and moved −10 points (95% interval −20 to +1).
+At 3 runs × 14 tasks, only a change of about 15 points or more is believable for qwen; use `--runs 6` or more for it.
+
+Done:
+- [x] Eval suite v06 (24 tasks: 10 single-file, 8 multi-file JS/TS with conventions, 6 Python), repeats with seeds,
+  paired `compare` with a 95% interval, mechanical diff-quality checks (clean pass@1), `--record` transcripts.
+- [x] **TypeScript diagnostics in projects without `typescript`** (fix, c5858b3). typescript-language-server could
+  not start without a workspace typescript, so checks after edits were silently off. quail now falls back to its own
+  TypeScript 7. Measured with the config override that does the same: app-add-handler 0% → 67% (the model now sees
+  `Cannot find name 'NotFoundError'` and adds the import), ornith +4 points overall (−3 to +11), wall-clock unchanged.
+
+Work list, in order:
+1. **Type-check plain JS after edits.** ornith's last consistent failure (app-add-error, 3/3 failed in every
+   arm) calls `users.has(email)` on a method it wrote as `has(field, value)` in a `.js` file, which TypeScript
+   doesn't check without `checkJs`. Approach: when the project has no tsconfig/jsconfig, have the TS server check JS
+   implicitly, and show only high-confidence errors in JS and inferred projects (unknown names, wrong argument counts,
+   missing exports). Filter the noise seen in the eval: strict-null `possibly 'undefined'` (ts 18048) and missing
+   `@types/node` (ts 2591) when the project didn't ask for strict checks. Number: app-add-error ornith ≥ 2/3, ornith
+   v06 no worse elsewhere.
+2. **Record the hidden check's output** in `--record` (which assertion failed). Failure analysis currently
+   needs the hidden tests re-run by hand. No eval number; it makes every later item cheaper.
+3. **Retry once when the backend can't parse a tool call** (Ollama's `XML syntax error … unexpected EOF`
+   ended a qwen run after one step), as quail already does for a reply cut off mid-stream. Number: no runs end
+   with `error` on v06-small across 6 runs.
+4. **Flailing to the step limit** (qwen implement-lru and app-add-error, 2–3 runs per arm): a decomposition or
+   re-read-before-edit lever, specified after items 1–3 with `--runs 6` data on qwen.
+
+Measured and kept off (switches stay for later experiments):
+- `checks.finishGate` (the finish check): ornith +1 (−6 to +9), qwen −2 (−11 to +6), and wall-clock **+114%** /
+  +62%. The model followed it but it caught nothing the tests didn't; it breaks the cost ceiling.
+- `checks.continueOnAnnounce`: fired 0 times in 72 runs; no evidence either way.
+
+Not in v0.6: a code-in-JSON vs fenced-block edit A/B (edit-match loops: 1 in ~400 runs), best-of-n (over the cost
+ceiling), an LLM judge for diff quality (clean pass@1 isn't the gap), a retrieval corpus (one convention miss).
 
 ## 6. Testing
 
