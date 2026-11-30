@@ -107,6 +107,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - Cancelling now also stops an Ollama request that is still waiting for the model to load.
 
 ### Fixed
+- Streaming replies draw smoothly: quail now rewrites only the rows that changed instead of erasing and repainting the whole screen on every token and spinner tick, which flickered and jittered in terminals without synchronized updates.
 - `/rewind` no longer silently throws away changes made outside quail (in your editor, by a formatter or git), and neither does `/undo`. They show a diff of what would be lost and ask: Cancel (the default), Overwrite, or for `/rewind`, rewind but keep those files. Files over 10 MB are named instead of shown. `/retry` won't overwrite such changes and points you to `/rewind`.
 - Running two quail sessions at once no longer makes one forget the model measurements the other just saved.
 - Chat memory no longer saves technical details of your work (code, files, bugs, tools, configuration, where keys are kept) as facts about you. Ones saved before stay until you remove them with `/memory forget <id>`.

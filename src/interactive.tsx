@@ -8,6 +8,7 @@ import { loadedModels, warmup } from './llm/client';
 import { backfillEmbeddings } from './memory';
 import { shutdown } from './shutdown';
 import { App } from './ui/app';
+import { inkOptions } from './ui/inkoptions';
 import { captureMouse, setMouseReporting } from './ui/mouse';
 import { applyLightPalette, setAccent, theme } from './ui/theme';
 import type { Worktree } from './worktree';
@@ -100,11 +101,7 @@ export async function runInteractive(session: Session, o: InteractiveOptions): P
         o.onSession(s);
       }}
     />,
-    {
-      exitOnCtrlC: false,
-      alternateScreen: fullscreen,
-      kittyKeyboard: { mode: 'auto', flags: ['disambiguateEscapeCodes'] },
-    },
+    inkOptions(fullscreen),
   );
   shutdown.onUiShutdown(() => {
     ink.unmount();
