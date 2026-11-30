@@ -391,17 +391,46 @@ export class Session {
    * num_ctx, whichever is smaller, minus room for the reply.
    */
   get contextBudget(): number {
-    const ctx = this.numCtx;
-    const measured = calibration(this.model).contextBudget?.tokens;
-    // A decode cap of 0 means no cap; the reply still needs room, as much as the default cap allows.
-    const room = Math.min(this.config.watchdog.maxTokens || DEFAULTS.watchdog.maxTokens, Math.floor(ctx * 0.25));
-    return Math.max(1024, Math.min(measured ?? ctx, ctx) - room);
+    return this.budgetFor(this.model);
   }
 
-  /** Whether to summarize the history before the next request, only drop older tool output, or neither. */
+  /** The context budget `model` would have in this session (see contextBudget). */
+  budgetFor(model: string): number {
+    const ctx = numCtx(this.config, model);
+    const measured = calibration(model).contextBudget?.tokens;
+    return Math.max(1024, Math.min(measured ?? ctx, ctx) - this.replyRoom(ctx));
+  }
+
+  /** Tokens of a num_ctx window kept free for the reply. */
+  private replyRoom(ctx: number): number {
+    // A decode cap of 0 means no cap; the reply still needs room, as much as the default cap allows.
+    return Math.min(this.config.watchdog.maxTokens || DEFAULTS.watchdog.maxTokens, Math.floor(ctx * 0.25));
+  }
+
+  /**
+   * Whether to summarize the history before the next request, only drop older tool output, or neither. A summary is
+   * a continuation of the whole conversation, so when the last prompt already filled num_ctx minus the reply's room
+   * it cannot fit: Ollama truncates it and the summary is cut off at num_ctx. Measured on gpt-oss:20b (num_ctx
+   * 32768) after an escalation: prompts of 32384 and 32087 tokens got summary requests that both stopped at exactly
+   * 32768 tokens, so compaction came back unfinished and the history stayed too big. Trim instead.
+   */
   shouldCompact(): 'summarize' | 'trim' | false {
-    const c = this.config.compaction;
-    return compactionNeed(this.contextUsage, this.sinceCompaction, c);
+    const need = compactionNeed(this.contextUsage, this.sinceCompaction, this.config.compaction);
+    const ctx = this.numCtx;
+    if (need === 'summarize' && this.lastPromptTokens > ctx - this.replyRoom(ctx)) return 'trim';
+    return need;
+  }
+
+  /** Estimated tokens of the next request on `model`: the frozen prefix plus the whole history. */
+  private promptEstimate(model: string): number {
+    const tokensOf = messageTokens(model, reasoningReplay(this.config, model));
+    const prefix = estimateTokens(this.frozenPrefix.system + JSON.stringify(this.frozenPrefix.tools), { model });
+    return prefix + this.messages.reduce((a, m) => a + tokensOf(m), 0);
+  }
+
+  /** Whether the history fits `model`'s budget without crossing the compaction trigger. */
+  private fitsModel(model: string): boolean {
+    return this.promptEstimate(model) <= this.budgetFor(model) * this.config.compaction.trigger;
   }
 
   /** Replace tool output older than the last `keep` results with a one-line note. Returns tokens freed. */
@@ -421,8 +450,9 @@ export class Session {
    * summary itself is decoded — as structured facts that are pinned and carried forward verbatim. The latest
    * turns stay as they are; older tool output in them is dropped. A summary that stalls or is cut off leaves the
    * history untouched and reports 'unfinished', so a manual /compact can say so rather than "nothing to compact".
+   * `budget` sizes the result for another model's window (before handing the turn to the heavy model).
    */
-  async compact(signal?: AbortSignal): Promise<CompactOutcome> {
+  async compact(signal?: AbortSignal, o: { budget?: number } = {}): Promise<CompactOutcome> {
     const c = this.config.compaction;
     if (!this.messages.some((m) => m.role === 'user') || this.messages.length < 3) return 'nothing';
     // The cooldown starts with the attempt: a failed summary must not be retried on every step.
@@ -431,7 +461,7 @@ export class Session {
     // Keep whole turns from the end while they fit in the target (minus room for the summary).
     const allowance = Math.max(
       512,
-      Math.floor(this.contextBudget * c.target) -
+      Math.floor((o.budget ?? this.contextBudget) * c.target) -
         estimateTokens(this.frozenPrefix.system, { model: this.model }) -
         1500,
     );
@@ -1059,7 +1089,7 @@ export class Session {
       this.messages.pop();
       state.strikes = Math.max(state.strikes, this.escalateAfter - 1);
       const before = this.model;
-      for await (const ev of this.strike(state, 'gave an empty reply')) yield ev;
+      for await (const ev of this.strike(state, 'gave an empty reply', opts.signal)) yield ev;
       if (this.model !== before) {
         this.nextStep = 'retry';
         return 'again';
@@ -1175,9 +1205,9 @@ export class Session {
 
   /**
    * Count a failure towards escalation. A turn that keeps failing on a small model gets handed to the heavy one, when
-   * it is installed (or, for a remote model, has a key).
+   * it is installed (or, for a remote model, has a key) and the conversation fits its window.
    */
-  private async *strike(state: TurnState, reason: string): AsyncGenerator<AgentEvent> {
+  private async *strike(state: TurnState, reason: string, signal?: AbortSignal): AsyncGenerator<AgentEvent> {
     if (!state.strike(this.escalateAfter)) return;
     const heavy = this.config.models.heavy;
     if (!heavy || this.model === heavy) return;
@@ -1189,11 +1219,38 @@ export class Session {
           () => false,
         );
     if (!installed) return;
+    if (!(yield* this.makeRoomOn(heavy, signal))) {
+      state.strikes = 0; // try again only after as many fresh failures, not on every one
+      return;
+    }
     state.escalated = true;
     const from = this.model;
     await makeRoomFor(this.config.host, heavy); // free the GPU before loading the big model
     this.model = heavy;
     yield { type: 'escalated', from, to: heavy, reason };
+  }
+
+  /**
+   * Make the conversation fit `model`'s window before the turn moves to it; false when it can't. The heavy model
+   * often has a much smaller num_ctx (gpt-oss:20b 32768 against 131072 for the small default), and a history handed
+   * over whole was silently truncated by Ollama (32K-token prompts measured, no cache reuse) and then failed to
+   * compact there. So the summary is made on the current model, whose window holds the whole history and whose cache
+   * is warm, sized for the target model's budget. Only messages change; the frozen prefix stays as it is.
+   */
+  private async *makeRoomOn(model: string, signal?: AbortSignal): AsyncGenerator<AgentEvent, boolean> {
+    if (this.fitsModel(model)) return true;
+    yield { type: 'compacting' };
+    const before = this.contextUsage;
+    if ((await this.compact(signal, { budget: this.budgetFor(model) })) === 'compacted')
+      yield { type: 'compacted', before };
+    if (this.fitsModel(model)) return true;
+    if (this.trimToolOutput(1)) yield { type: 'notice', text: 'Context nearly full — dropped older tool output' };
+    if (this.fitsModel(model)) return true;
+    yield {
+      type: 'notice',
+      text: `Didn't hand this turn to ${model}: the conversation is bigger than its context (num_ctx ${numCtx(this.config, model)}). Raise [context] for it or /compact.`,
+    };
+    return false;
   }
 
   /** Run one step's tool calls in order. 'stop' ends the turn: the user said no, or cancelled. */
@@ -1229,7 +1286,7 @@ export class Session {
         yield { type: 'notice', text: refusal.shown.notice };
         answer.outcome({ ok: false, refused: refusal.refused });
       } else yield answer.refuse(refusal.history, refusal.shown.summary, refusal.shown.output, refusal.refused);
-      if (refusal.strike) yield* this.strike(state, refusal.strike);
+      if (refusal.strike) yield* this.strike(state, refusal.strike, opts.signal);
       else state.stepFailed = true;
       return;
     }
@@ -1376,7 +1433,7 @@ export class Session {
     if (name === 'plan' && !result.isError) yield { type: 'plan', steps: this.plan };
     if (opts.signal.aborted || stopAfter) return 'stop';
     if (result.isError)
-      yield* this.strike(state, name === 'run_command' ? 'commands kept failing' : `${name} kept failing`);
+      yield* this.strike(state, name === 'run_command' ? 'commands kept failing' : `${name} kept failing`, opts.signal);
   }
 
   /** The user said to run commands like this one outside the sandbox this session (see `unsandboxed`). */

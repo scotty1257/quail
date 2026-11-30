@@ -5,7 +5,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { compactNotice } from '../src/agent/compaction';
 import type { AgentEvent } from '../src/agent/session';
 import { type Config, DEFAULTS } from '../src/config';
-import { FakeOllama } from './fake-ollama';
+import { FakeOllama, renderFake } from './fake-ollama';
 
 const fake = new FakeOllama();
 
@@ -63,6 +63,8 @@ const ends = (evs: AgentEvent[], name: string) =>
 const notices = (evs: AgentEvent[]) => evs.flatMap((e) => (e.type === 'notice' ? [e.text] : []));
 /** Resolves with `value` after `ms`: raced against a request that should have been cancelled by then. */
 const later = <T>(ms: number, value: T) => new Promise<T>((r) => setTimeout(() => r(value), ms));
+/** A compaction request: the only kind that asks for structured output. */
+const isSummary = (r: { format?: unknown }) => !!r.format;
 
 describe('repeated-call guard', () => {
   // A project with a "test suite" that prints a.txt: an exec command, like `npm test`.
@@ -147,6 +149,95 @@ describe('escalation', () => {
     const evs = await collect(s.run('look around', { signal: sig(), approve: yes }));
     expect(evs.find((e) => e.type === 'escalated')).toMatchObject({ from: 'small', to: 'big' });
     expect(fake.requests.map((r) => r.model)).toEqual(['small', 'small', 'big']);
+  });
+});
+
+describe('escalating to a heavy model with a smaller context', () => {
+  // Like qwen3.5:4b at num_ctx 131072 handing over to gpt-oss:20b at 32768; here 'big' gets 16384.
+  const windows = { context: { default: 131072, big: 16384 } };
+  const words = (n: number) => Array.from({ length: n }, (_, i) => `word${i} lorem ipsum dolor sit amet.`).join(' ');
+  /** Earlier turns of plain talk, each about 4K tokens. */
+  const history = (turns: number) =>
+    Array.from({ length: turns }, (_, i) => [
+      { role: 'user' as const, content: `question ${i}: ${words(300)}` },
+      { role: 'assistant' as const, content: `answer ${i}: ${words(300)}` },
+    ]).flat();
+  const summary = JSON.stringify({ task: 'look around', constraints: [], decisions: [], files: [], progress: 'read' });
+  const failing = [call('read_file', { path: 'missing1.txt' }), call('read_file', { path: 'missing2.txt' })];
+  const promptTokens = (r: Parameters<typeof renderFake>[0]) => Math.ceil(renderFake(r).length / 4);
+
+  it('compacts on the small model first when the conversation would overflow the heavy one', async () => {
+    const s = await session('code', { ...windows, escalateAfter: 2 });
+    s.messages = history(12);
+    expect(promptTokens({ messages: s.messages })).toBeGreaterThan(s.budgetFor('big'));
+    fake.responder = (r) => (isSummary(r) ? { content: summary } : undefined);
+    fake.script = [...failing, { content: 'done' }];
+    const evs = await collect(s.run('look around', { signal: sig(), approve: yes }));
+    expect(fake.requests.map((r) => [r.model, isSummary(r)])).toEqual([
+      ['small', false],
+      ['small', false],
+      ['small', true], // the summary, on the model whose window holds the whole history
+      ['big', false],
+    ]);
+    const heavy = fake.requests[3];
+    expect(heavy.options?.num_ctx).toBe(16384);
+    expect(promptTokens(heavy)).toBeLessThan(s.budgetFor('big'));
+    const types = evs.map((e) => e.type).filter((t) => ['compacting', 'compacted', 'escalated'].includes(t));
+    expect(types).toEqual(['compacting', 'compacted', 'escalated']);
+  });
+
+  it('escalates without compacting when the conversation already fits', async () => {
+    const s = await session('code', { ...windows, escalateAfter: 2 });
+    s.messages = history(1);
+    fake.script = [...failing, { content: 'done' }];
+    const evs = await collect(s.run('look around', { signal: sig(), approve: yes }));
+    expect(fake.requests.map((r) => [r.model, isSummary(r)])).toEqual([
+      ['small', false],
+      ['small', false],
+      ['big', false],
+    ]);
+    expect(evs.some((e) => e.type === 'compacting')).toBe(false);
+  });
+
+  it('stays on the small model, and says why, when the summary does not finish', async () => {
+    const s = await session('code', { ...windows, escalateAfter: 2 });
+    s.messages = history(12);
+    fake.responder = (r) => (isSummary(r) ? { content: '{"task": "half', truncate: true } : undefined);
+    fake.script = [...failing, { content: 'done' }];
+    const evs = await collect(s.run('look around', { signal: sig(), approve: yes }));
+    expect(evs.some((e) => e.type === 'escalated')).toBe(false);
+    expect(fake.requests.map((r) => r.model)).not.toContain('big');
+    expect(notices(evs)).toContain(
+      "Didn't hand this turn to big: the conversation is bigger than its context (num_ctx 16384). Raise [context] for it or /compact.",
+    );
+    expect(s.messages.at(-1)).toMatchObject({ role: 'assistant', content: 'done' });
+  });
+});
+
+describe('compaction past the window', () => {
+  it('drops old tool output instead of asking for a summary that cannot fit', async () => {
+    const s = await session('code', { context: { default: 8192 } });
+    const big = Array.from({ length: 400 }, (_, i) => `line ${i}: lorem ipsum dolor sit amet`).join('\n');
+    const read = (path: string) => ({
+      role: 'assistant' as const,
+      content: '',
+      tool_calls: [{ function: { name: 'read_file', arguments: { path } } }],
+    });
+    s.messages = [
+      { role: 'user', content: 'read them' },
+      read('a'),
+      { role: 'tool', tool_name: 'read_file', content: big },
+      read('b'),
+      { role: 'tool', tool_name: 'read_file', content: big },
+      { role: 'assistant', content: 'read both' },
+    ];
+    // Measured on gpt-oss:20b at num_ctx 32768: 32K-token prompts got summary requests cut off at exactly 32768.
+    s.lastPromptTokens = 8000; // past num_ctx minus the reply's room (8192 − 2048)
+    fake.script = [{ content: 'done' }];
+    const evs = await collect(s.run('go on', { signal: sig(), approve: yes }));
+    expect(fake.requests.some(isSummary)).toBe(false);
+    expect(evs.some((e) => e.type === 'compacting')).toBe(false);
+    expect(notices(evs)).toContain('Context nearly full — dropped older tool output');
   });
 });
 
