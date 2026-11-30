@@ -458,7 +458,7 @@ apiKey = "..."
 Feedback from the compiler and tests improves a small model more than anything else, so quail closes the loop without any setup:
 
 - **After every edit**, the file's language server checks it. Errors come back with the edit result, so the model fixes them on its next step. For C#, a resident server such as `csharp-ls` gives Roslyn diagnostics in well under a second, with no msbuild run.
-- **Before a turn that changed files can finish**, quail runs the project's build. It detects the build command: `tsc --noEmit`, `cargo check`, `go build`/`go vet`, `dotnet build`, `pyright`/`mypy` or `cmake --build`. If the build fails, the condensed errors go back to the model, for up to `maxRounds` tries. Set `checks.auto = "test"` to run the tests as well. Your own `checks.verify` command always takes priority.
+- **Before a turn that changed files can finish**, quail runs the project's build. It detects the build command: `tsc --noEmit`, `cargo check`, `go build`/`go vet`, `dotnet build`, `pyright`/`mypy` or `cmake --build`. If the build fails, the condensed errors go back to the model, for up to `maxRounds` tries. Set `checks.auto = "test"` to run the tests as well: the `package.json` test script, `cargo test`, `go test`, `dotnet test`, `pytest`, or `python3 -m unittest` for Python projects with `test_*.py` files. Your own `checks.verify` command always takes priority.
 - **Detected commands run code from the project**, so they ask once, the same as `run_command`. In auto mode they run inside the sandbox.
 
 ### Code intelligence
