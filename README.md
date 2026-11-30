@@ -330,11 +330,24 @@ terminal, and says what to do about anything that's wrong.
 - **assistant:** save a memory, add a todo, read todos back. quail checks the database.
 - **ask:** arithmetic, time math, unit conversion, code, strict JSON.
 
-It prints a pass/time table per model. Your real memories and todos are never touched. Afterwards — or any time with `quail eval --suggest` — quail compares every saved run and suggests a model for code, chat and ask when one clearly beats the current choice (higher pass rate, or the same with much less time), with the lines to put in your config.
+It prints a pass/time table per model. Your real memories and todos are never touched. Afterwards — or any time with `quail eval --suggest` — quail suggests a model for code, chat and ask when one clearly beats the current choice (higher pass rate, or the same with much less time), with the lines to put in your config. It uses the latest saved eval for each model and task, averages all of that eval's runs, and compares two models only on the tasks both of them ran.
 
 ```sh
 quail eval --models qwen3.5:4b,nemotron-3.5-bolt:e4b --suite code,assistant
 ```
+
+#### Repeats and comparing two runs
+
+A small model can pass or fail a task by luck on a single run. To see whether a change really helps, run each task several times and compare two saved runs:
+
+```sh
+quail eval --suite live --runs 10            # the ten live coding tasks, 10 runs each
+quail eval compare before.json after.json    # saved runs are in ~/.local/share/quail/evals
+```
+
+- `--runs K` (default 1) runs every task K times. Run i sends seed i at the temperature in your config, so the runs differ from each other. Ollama doesn't give the same output twice even with the same seed, so rerunning an eval won't reproduce it exactly. The summary shows how many runs of each task passed (k/K), the mean pass rate (pass@1), and the share of tasks that passed every run (pass^K).
+- `--suite live` runs the live coding tasks from `quail bench live` (they include the eval's code tasks). It can be mixed with the other suites: `--suite live,ask`.
+- `quail eval compare a.json b.json` takes, for each model in both files, every task in both files and averages each task's runs. It reports the mean change in pass rate (b − a) with a 95% interval. When the whole interval is above zero, b is better; when it's all below zero, b is worse; otherwise it says "no clear change". It also lists the tasks that moved. About ten runs per task are needed to tell a real 10-point change from noise.
 
 ## Config
 
