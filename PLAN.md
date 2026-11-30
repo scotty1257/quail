@@ -250,14 +250,15 @@ Done:
   `Cannot find name 'NotFoundError'` and adds the import), ornith +4 points overall (−3 to +11), wall-clock unchanged.
 
 Work list, in order:
-1. **Type-check plain JS after edits.** ornith's last consistent failure (app-add-error, 3/3 failed in every
-   arm) calls `users.has(email)` on a method it wrote as `has(field, value)` in a `.js` file, which TypeScript
-   doesn't check without `checkJs`. Approach: when the project has no tsconfig/jsconfig, have the TS server check JS
-   implicitly, and show only high-confidence errors in JS and inferred projects (unknown names, wrong argument counts,
-   missing exports). Filter the noise seen in the eval: strict-null `possibly 'undefined'` (ts 18048) and missing
-   `@types/node` (ts 2591) when the project didn't ask for strict checks. Number: app-add-error ornith ≥ 2/3, ornith
-   v06 no worse elsewhere.
-2. **Record the hidden check's output** in `--record` (which assertion failed). Failure analysis currently
+1. **Type-check plain JS after edits.** Half done. TypeScript 7's language server has no setting for implicit
+   `checkJs` (probed: initializationOptions, workspace/configuration, didChangeConfiguration), and even with a
+   jsconfig the app-add-error mistake (`users.has(email)` against `has(field, value)`) isn't reported: `users` comes
+   from an untyped parameter, and JS parameters are optional. Shipped instead: in projects without a tsconfig, only
+   high-confidence errors are shown (unknown names, argument counts, missing exports, syntax), dropping the strict-mode
+   noise the eval saw. Open: app-add-error needs a different lever (it never runs a test of the duplicate case);
+   `// @ts-check` prepended to what quail sends the server would catch unknown names in `.js` at the cost of shifting
+   positions for code_nav.
+2. [x] **Record the hidden check's output** in `--record` (which assertion failed). Failure analysis currently
    needs the hidden tests re-run by hand. No eval number; it makes every later item cheaper.
 3. **Retry once when the backend can't parse a tool call** (Ollama's `XML syntax error … unexpected EOF`
    ended a qwen run after one step), as quail already does for a reply cut off mid-stream. Number: no runs end
