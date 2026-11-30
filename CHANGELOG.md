@@ -113,6 +113,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - Cancelling now also stops an Ollama request that is still waiting for the model to load.
 
 ### Fixed
+- In code mode, TypeScript files are now checked for compiler errors after each edit even when the project has no `typescript` package: quail uses its own TypeScript 7. Before, these checks were silently off, and a missing import went unnoticed. If a language server can't start, quail now tells you once per folder and names the `[lsp]` setting to fix it.
 - `quail eval` and `quail bench live` now exit when they finish. Each task stops the language servers and background jobs it started; before, one language server per Python task kept running and kept quail from exiting. `quail serve` also stops a folder's language server and jobs once the last session in that folder is deleted or expires.
 - Streaming replies draw smoothly: quail now rewrites only the rows that changed instead of erasing and repainting the whole screen on every token and spinner tick, which flickered and jittered in terminals without synchronized updates.
 - `/rewind` no longer silently throws away changes made outside quail (in your editor, by a formatter or git), and neither does `/undo`. They show a diff of what would be lost and ask: Cancel (the default), Overwrite, or for `/rewind`, rewind but keep those files. Files over 10 MB are named instead of shown. `/retry` won't overwrite such changes and points you to `/rewind`.

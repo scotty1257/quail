@@ -472,7 +472,7 @@ Feedback from the compiler and tests improves a small model more than anything e
 
   | Language | Servers |
   | --- | --- |
-  | TypeScript | TypeScript 7's own `tsc --lsp`, typescript-language-server, vtsls |
+  | TypeScript | the project's TypeScript 7 `tsc --lsp`; typescript-language-server or vtsls when the project has an older `typescript`; otherwise the TypeScript 7 quail ships with |
   | Python | basedpyright, pyright, pylsp |
   | Go | gopls |
   | Rust | rust-analyzer |
@@ -480,7 +480,7 @@ Feedback from the compiler and tests improves a small model more than anything e
   | C/C++ | clangd |
   | Others | jdtls, ruby-lsp, intelephense, lua-language-server, zls |
 
-  A server supplied by the project (`node_modules/.bin`, or a `PATH` entry inside it) starts only after `/trust` or `quail trust`, and a changed binary needs trust again. quail prefers an otherwise available system server until then. Without a server, `code_nav` falls back to the repo map and plain-text search, and says so.
+  A server supplied by the project (`node_modules/.bin`, or a `PATH` entry inside it) starts only after `/trust` or `quail trust`, and a changed binary needs trust again. quail prefers an otherwise available system server until then. In a project without its own `typescript` package, quail checks TypeScript with the TypeScript 7 it ships with; plain `.js` files are type-checked only when the project turns on `checkJs`. If a language server fails to start, quail says so once per folder. Without a server, `code_nav` falls back to the repo map and plain-text search, and says so.
 - **The repo map** is built with tree-sitter (the Aider approach). It holds every definition with its signature, and files that the rest of the code uses most come first, within a fixed budget. Languages: TS/JS, Python, Go, Rust, C#, Java, C/C++, Ruby, PHP and Bash.
 - **Exact API reference (`api_docs`)**: point `[apiDocs] paths` at .NET XML doc files (the SolidWorks interop `*.xml` files next to the DLLs, for example), `.json`/`.jsonl` dumps or markdown notes. You can also drop them in `.quail/apidocs/`. Docs for API names in your message are added to it automatically. When the compiler says a type has no such member, the closest real members are added to the error. Fine-tune a model for style; look up the facts.
 
