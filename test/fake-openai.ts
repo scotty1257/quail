@@ -102,6 +102,10 @@ export class FakeOpenAI {
           }
         }
         if (r.truncate) return res.end(); // no finish_reason, no usage, no [DONE]
+        if (r.streamError) {
+          send({ error: { message: r.streamError } });
+          return res.end('data: [DONE]\n\n');
+        }
         // finish_reason null, as some servers send it when [DONE] alone ends the stream.
         const finish =
           r.sseEnd === 'no-finish' || r.sseEnd === 'done-no-newline'

@@ -7,6 +7,7 @@ import {
   type Capabilities,
   type ChatRequest,
   isAbort,
+  isBadToolCall,
   NO_CAPS,
   reasoningShare,
   timeoutError,
@@ -201,6 +202,7 @@ async function fail(res: Response, r: RemoteModel): Promise<never> {
   if (feature && /think|reasoning/i.test(msg)) throw new BackendError(text, 'no_think', s);
   if (s >= 400 && s < 500 && CONTEXT_OVERFLOW.test(msg))
     text += ` — the conversation is longer than this model's context window. Run /compact, or set the model's real window under [context] in config.toml so quail compacts in time.`;
+  if (isBadToolCall(msg, s)) throw new BackendError(text, 'bad_tool_call', s);
   throw new RemoteError(text, s);
 }
 
@@ -305,7 +307,10 @@ export class OpenAIBackend implements Backend {
           };
         }[];
       };
-      if (j.error) throw new BackendError(`${r.provider}: ${j.error.message ?? 'stream error'}`, 'server', 500);
+      if (j.error) {
+        const msg = j.error.message ?? 'stream error';
+        throw new BackendError(`${r.provider}: ${msg}`, isBadToolCall(msg) ? 'bad_tool_call' : 'server', 500);
+      }
       if (j.usage) usage = { ...usage, ...j.usage };
       if (j.timings) timings = j.timings;
       const choice = j.choices?.[0];

@@ -25,6 +25,8 @@ export type Reply = {
   sseEnd?: 'done-no-newline' | 'no-done' | 'no-finish';
   /** Respond with this HTTP error instead. */
   error?: { status: number; message: string };
+  /** Stream the content, then this error in the stream (a 200 response the server gave up on, as Ollama does). */
+  streamError?: string;
 };
 
 export interface FakeRequest {
@@ -129,6 +131,7 @@ export class FakeOllama {
         if (r.thinking && !(await send('thinking', r.thinking))) return;
         if (!(await send('content', r.content ?? ''))) return;
         if (r.truncate) return res.end();
+        if (r.streamError) return res.end(`${JSON.stringify({ error: r.streamError })}\n`);
         const promptTokens = Math.ceil(prompt.length / 4);
         const cached = Math.floor(common / 4);
         res.end(

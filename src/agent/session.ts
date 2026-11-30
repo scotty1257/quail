@@ -806,7 +806,7 @@ export class Session {
     const watch = new Watchdog(limits.requestSec, opts.signal);
     const started = Date.now();
     let reply: Message | undefined;
-    let failed: 'cut_off' | Error | undefined;
+    let failed: 'cut_off' | 'bad_tool_call' | Error | undefined;
     try {
       for await (const ev of chatStream(this.config.host, {
         model: this.model,
@@ -816,7 +816,10 @@ export class Session {
         numCtx: requestCtx(this.config, this.model),
         keepAlive: keepAlive(this.config, this.model),
         temperature: this.config.temperature[this.mode],
-        seed: this.seed,
+        // The retry after a rejected tool call goes without the seed: the same seed on the same prompt tends to
+        // reproduce the same broken call. The seed is a sampling option, not part of the prompt, so the cached
+        // prefix is unaffected.
+        seed: state.badToolCallRetried ? undefined : this.seed,
         maxTokens: limits.maxTokens > 0 ? limits.maxTokens : undefined,
         replayThinking: reasoning === 'preserve',
         extraToolNames: this.surface?.extras.map((t) => t.name),
@@ -860,6 +863,13 @@ export class Session {
       yield { type: 'notice', text: 'The reply was cut off — trying again', discard: true };
       return 'retry';
     }
+    if (failed === 'bad_tool_call') {
+      state.badToolCallRetried = true;
+      state.partial = '';
+      this.nextStep = 'retry';
+      yield { type: 'notice', text: "The server couldn't read the model's tool call — trying again", discard: true };
+      return 'retry';
+    }
     if (failed) {
       state.serverRestarted = true;
       yield { type: 'notice', text: 'Lost the connection to Ollama — restarting it and trying again', discard: true };
@@ -876,17 +886,28 @@ export class Session {
     }
     state.partial = '';
     state.cutOffRetried = false; // the step finished: a cut-off at a later step gets its own retry
+    state.badToolCallRetried = false;
     return { reply };
   }
 
   /**
    * A request that failed without the watchdog tripping, worth one more try: 'cut_off' (a reply cut off mid-stream is
    * redone once; what streamed of it is discarded), or the error from a local server that stopped (crash, update,
-   * someone quit the app), which is started again. Anything else is rethrown.
+   * someone quit the app), which is started again. 'bad_tool_call' is the server's tool-call parser rejecting what the
+   * model wrote (Ollama's "XML syntax error … unexpected EOF"): a fresh sample usually comes out well-formed, so it is
+   * redone once, and a second rejection ends the turn with what to do. Anything else is rethrown.
    */
-  private retryable(e: unknown, state: TurnState, signal: AbortSignal): 'cut_off' | Error {
+  private retryable(e: unknown, state: TurnState, signal: AbortSignal): 'cut_off' | 'bad_tool_call' | Error {
     if (e instanceof BackendError && e.kind === 'truncated' && !signal.aborted && !state.cutOffRetried)
       return 'cut_off';
+    if (e instanceof BackendError && e.kind === 'bad_tool_call' && !signal.aborted) {
+      if (!state.badToolCallRetried) return 'bad_tool_call';
+      throw new BackendError(
+        `${this.model} wrote a tool call the server couldn't read, twice in a row (${e.message}). Try again, or switch to another model with /model.`,
+        'bad_tool_call',
+        e.status,
+      );
+    }
     const restartable =
       !signal.aborted &&
       !state.serverRestarted &&

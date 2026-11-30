@@ -111,6 +111,7 @@ export type BackendErrorKind =
   | 'bad_request' // includes a prompt longer than the model's context window
   | 'truncated' // the stream ended before the reply finished: worth one retry
   | 'timeout' // the server was reachable, or might be, but didn't answer in time
+  | 'bad_tool_call' // the server's own parser rejected the model's tool call: worth one retry
   | 'server';
 
 export class BackendError extends Error {
@@ -142,6 +143,22 @@ export function truncatedError(server: string, detail?: string): BackendError {
     `${server}'s stream ended before the reply finished${detail ? ` (${detail})` : ''}. Try again.`,
     'truncated',
   );
+}
+
+/**
+ * Messages from a server's tool-call parser rejecting what the model wrote, rather than anything about the request:
+ * Ollama's XML parser (models whose template emits XML-style calls, e.g. qwen3.5), its JSON tool parser, and the same
+ * through its /v1 endpoint. Matched narrowly so an unrelated server error is never retried as one.
+ */
+const BAD_TOOL_CALL = /XML syntax error|error parsing tool call|failed to parse JSON/i;
+
+/**
+ * Whether a server error is its tool-call parser failing on the model's output. A 4xx is never one: there the server
+ * is rejecting quail's own request body (a "failed to parse JSON" 400 is quail's bug, not the model's).
+ */
+export function isBadToolCall(message: string, status?: number): boolean {
+  if (status !== undefined && status < 500) return false;
+  return BAD_TOOL_CALL.test(message);
 }
 
 /** undici's error codes for the timeouts Node's fetch applies on its own; none of them can be set per request. */

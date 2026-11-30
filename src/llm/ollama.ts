@@ -8,6 +8,7 @@ import {
   type Capabilities,
   type ChatRequest,
   isAbort,
+  isBadToolCall,
   NO_CAPS,
   RELOAD_MS,
   reasoningShare,
@@ -69,6 +70,7 @@ export function mapOllamaError(e: unknown, host: string): Error {
   if (/does not support tools/i.test(msg)) return new BackendError(msg, 'no_tools', status);
   if (/not found/i.test(msg) && /model/i.test(msg))
     return new BackendError(`${msg} — try \`ollama pull <model>\` or /model.`, 'model_not_found', status);
+  if (isBadToolCall(msg, status)) return new BackendError(msg, 'bad_tool_call', status);
   return new BackendError(msg, status && status < 500 ? 'bad_request' : 'server', status);
 }
 

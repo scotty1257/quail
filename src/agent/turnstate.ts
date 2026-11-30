@@ -37,6 +37,8 @@ export class TurnState {
   serverRestarted = false;
   /** The current step's reply was cut off once already; reset when a step finishes. */
   cutOffRetried = false;
+  /** The server rejected the model's tool call in this step once already; reset when a step finishes. */
+  badToolCallRetried = false;
   /** The think flag of this turn's previous request; undefined once a subagent has displaced its cache. */
   lastThink?: Think;
 
