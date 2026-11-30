@@ -271,12 +271,12 @@ Work list, in order:
 3. [x] **Retry once when the backend can't parse a tool call** (Ollama's `XML syntax error … unexpected EOF`
    ended a qwen run after one step), as quail already does for a reply cut off mid-stream. Number: no runs end
    with `error` on v06-small across 6 runs.
-5. **Semantic misses on multi-file changes** (now the largest category, readable from the `check` field): the
+4. **Semantic misses on multi-file changes** (now the largest category, readable from the `check` field): the
    model edits correctly but misreads part of the request. The finish check (a self-review) didn't help, so the next
    candidates are cheaper and mechanical: restating the request's numbered requirements in the plan step, or asking
    for one new test per stated rule before finishing. Specify with 6-run ornith data; judge on the app tasks.
-4. **Flailing to the step limit** (qwen implement-lru and app-add-error, 2–3 runs per arm): a decomposition or
-   re-read-before-edit lever, specified after items 1–3 with `--runs 6` data on qwen.
+5. **Flailing to the step limit** (qwen implement-lru and app-add-error, 2–3 runs per arm): a decomposition or
+   re-read-before-edit lever, specified after items 1–4 with `--runs 6` data on qwen.
 
 Measured and kept off (switches stay for later experiments):
 - `checks.finishGate` (the finish check): ornith +1 (−6 to +9), qwen −2 (−11 to +6), and wall-clock **+114%** /
