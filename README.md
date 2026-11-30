@@ -350,6 +350,19 @@ quail eval compare before.json after.json    # saved runs are in ~/.local/share/
 - `quail eval compare a.json b.json` takes, for each model in both files, every task in both files and averages each task's runs. It reports the mean change in pass rate (b − a) with a 95% interval. When the whole interval is above zero, b is better; when it's all below zero, b is worse; otherwise it says "no clear change". It also lists the tasks that moved. About ten runs per task are needed to tell a real 10-point change from noise.
 - `--record <dir>` keeps one JSON file per run, at `<dir>/<model>/<task>/run-<i>.json`. Each file has the result, the conversation (without the system prompt), each tool call with its result, the number of steps, what ended the turn (finished, step limit, timeout or error), and a unified diff of what the model changed. Use it to read back why a run failed.
 
+#### Diff quality and the v06 suite
+
+A passing run can still be a messy one, so on coding tasks quail also checks each passing run's final diff. A run is *clean* when it:
+
+- changes nothing outside the task's files,
+- leaves the tests alone unless the task asked for them,
+- adds no syntax errors,
+- leaves no debug output or placeholders behind (`console.log`, `print(`, `debugger`, `TODO`/`FIXME`, `... existing code`).
+
+**Clean pass@1** is the share of runs that pass and are clean. The summary also reports how often each check tripped, including three that don't count against clean: a missing test, bloat (more than 3× the reference solution's changed lines) and whitespace-only churn. `quail eval compare --metric clean a.json b.json` compares clean pass@1 the same way plain `compare` compares pass@1.
+
+`--suite v06` runs 24 coding tasks: the 10 live tasks, 8 in a small JS/TS app with its own conventions, and 6 in Python using `unittest`. Each is checked by hidden tests the model never sees. `--suite v06-small` is a 14-task subset for 4B models. The suites need Node 22.18 or 23.6 or later (TypeScript runs through Node's type stripping), plus `python3` for the Python tasks; nothing gets installed. quail checks both before it starts. A suite's task list is frozen, because results only compare over the same tasks.
+
 ## Config
 
 `~/.config/quail/config.toml`. Every key is optional:
