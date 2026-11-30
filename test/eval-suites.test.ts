@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -27,6 +28,20 @@ const passes = (task: Task, files: Record<string, string>) =>
 
 const isPython = (t: Task) => t.quality?.lint === 'py-compile';
 
+/** The live task bodies at the baseline (commit a416cf3), hashed by the test below. */
+const LIVE_BODIES: Record<string, string> = {
+  'fix-off-by-one': '42a86c3c332031cd',
+  'add-function': 'de556d797fca0093',
+  'rename-across-files': '80c868d50dea1997',
+  'fix-missing-await': '1ba1ed940a1badc9',
+  'add-cli-flag': '923637a2fc3a303a',
+  'implement-lru': '238dc9ee3c9bc7fd',
+  'extract-module': '16707dcbd00edc2c',
+  'config-defaults': 'e4a2084a30420426',
+  'write-tests': '1de1757ba8c542ab',
+  'todo-feature': 'b4ba063ca4a376c1',
+};
+
 describe('the v06 suites', () => {
   it('has 24 tasks with unique ids, every one with quality metadata', () => {
     const ids = SUITES.v06.map((t) => t.id);
@@ -36,8 +51,15 @@ describe('the v06 suites', () => {
     expect(SUITES.v06.filter(isPython)).toHaveLength(6);
   });
 
-  it('keeps the 10 live tasks as they are, first', () => {
-    expect(SUITES.v06.slice(0, 10)).toEqual(LIVE_TASKS);
+  it('starts with the 10 live tasks, their bodies as the baseline ran them', () => {
+    // A hash of each task's prompt, files and check source as of the baseline. Changing a body makes its results
+    // incomparable with earlier runs: give the task a new id (and the suite a new name) instead of updating a hash.
+    const bodyHash = (t: Task) =>
+      createHash('sha256')
+        .update(JSON.stringify([t.prompt, t.files, t.check.toString()]))
+        .digest('hex')
+        .slice(0, 16);
+    expect(Object.fromEntries(SUITES.v06.slice(0, 10).map((t) => [t.id, bodyHash(t)]))).toEqual(LIVE_BODIES);
   });
 
   it('is what --suite v06 and --suite v06-small pick', () => {

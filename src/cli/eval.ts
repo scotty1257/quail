@@ -16,6 +16,7 @@ import {
   suggestModels,
   summarize,
 } from '../eval';
+import { missingTools } from '../eval/preflight';
 import { SUITE_NAMES, SUITES } from '../eval/suites';
 import { listModels } from '../llm/client';
 import { remoteModel } from '../llm/providers';
@@ -70,6 +71,8 @@ export async function evalCommand(config: Config, { rest, values }: CliArgs) {
   const tasks = selectTasks(suites, { live: LIVE_TASKS, ...SUITES });
   if (!tasks.length)
     fail(`No tasks in suite "${values.suite}": use code, assistant, ask, live, ${SUITE_NAMES.join(' or ')}`);
+  const needed = missingTools(tasks);
+  if (needed.length) fail(needed.join('\n  '));
   let installed;
   try {
     installed = (await listModels(config.host)).map((m) => m.name);

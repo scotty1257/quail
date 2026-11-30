@@ -371,7 +371,7 @@ export const APP_TASKS: Task[] = [
   appTask({
     id: 'app-add-error',
     prompt:
-      "Add a `ConflictError` to src/errors.ts like the other errors there (status 409, code 'conflict'), and make createUser throw it when a user with that email already exists. Run the tests.",
+      "Add a `ConflictError` to src/errors.ts like the other errors there: it takes a message, like ValidationError, and has status 409 and code 'conflict'. Make createUser throw it when a user with that email already exists. Run the tests.",
     files: APP,
     hidden: hiddenTest(`test('a second user with the same email is a conflict', () => {
   const ctx = createContext();
