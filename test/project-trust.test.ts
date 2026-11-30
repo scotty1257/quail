@@ -238,13 +238,14 @@ describe('language servers from the project', () => {
   };
 
   it('ignores node_modules/.bin until the project is trusted', () => {
-    const dir = project();
+    const dir = project({ 'node_modules/typescript/package.json': '{"version":"5.9.3"}' });
     const local = fakeBin(join(dir, 'node_modules', '.bin'), 'typescript-language-server');
     const pathDir = mkdtempSync(join(tmpdir(), 'quail-trust-path-'));
     const path = process.env.PATH;
     vi.stubEnv('PATH', pathDir);
     try {
-      expect(serverFor('a.ts', dir)).toBeUndefined();
+      // Until then quail's own TypeScript 7 serves the file, never the project's binary.
+      expect(serverFor('a.ts', dir)?.command[0]).toBe(process.execPath);
       expect(installHint('a.ts', dir)).toMatch(/node_modules\/\.bin.*\/trust/);
 
       const global = fakeBin(pathDir, 'typescript-language-server');
@@ -350,7 +351,7 @@ describe('language servers from the project', () => {
     const path = process.env.PATH;
     vi.stubEnv('PATH', pathDir);
     try {
-      expect(serverFor('a.ts', dir)).toBeUndefined();
+      expect(serverFor('a.ts', dir)?.command[0]).toBe(process.execPath); // quail's own TypeScript 7
       trustProject(dir);
       expect(serverFor('a.ts', dir)?.command).toEqual([tsc, '--lsp', '--stdio']);
     } finally {

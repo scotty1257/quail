@@ -3,7 +3,7 @@ import { apiIndex } from '../apidocs';
 import { missingMemberHints } from '../apidocs/lookup';
 import { condenseOutput } from '../checks';
 import type { Config } from '../config';
-import { lspFor } from '../lsp';
+import { LspStartError, lspFor } from '../lsp';
 import { formatDiagnostics } from '../lsp/diagnostics';
 import { resolvePath } from '../pathutil';
 import type { Offline } from '../sandbox';
@@ -31,12 +31,33 @@ export function apiHints(config: Config, cwd: string, errors: string): string {
 const withHints = (text: string, hints: string) =>
   hints ? `${text}\n\n<api_reference>\n${hints}\n</api_reference>` : text;
 
-/** Errors the language server reports for a file right after an edit (undefined when clean or unavailable). */
+/** The folders, and the server in each, the user has already been told about a server that won't start. */
+const reportedStartFailures = new Set<string>();
+
+/**
+ * The notice for a language server that failed to start, the first time it happens for that server in `cwd`; '' after
+ * that. Without it a broken server meant no checks at all, silently (typescript-language-server in a project without
+ * its own typescript), and the user had no way to know their model was editing blind.
+ */
+function startFailureNotice(cwd: string, e: LspStartError): string {
+  const key = `${cwd}\0${e.server}`;
+  if (reportedStartFailures.has(key)) return '';
+  reportedStartFailures.add(key);
+  return [
+    `Checks after edits are off in this folder: the ${e.message}`,
+    `Install or fix that server, or set [lsp] ${e.server} = "<command>" (or "off" to stop this notice).`,
+  ].join('\n');
+}
+
+/**
+ * Errors the language server reports for a file right after an edit: `text` and `errors` when there are some, and a
+ * `notice` for the user when the server failed to start. Undefined when clean or no server is known for the file.
+ */
 async function editDiagnostics(
   config: Config,
   cwd: string,
   path: string,
-): Promise<{ text: string; errors: number } | undefined> {
+): Promise<{ text: string; errors: number } | { notice: string } | undefined> {
   const abs = resolvePath(cwd, path);
   try {
     // A cold server (first edit) gets a few seconds to start; it keeps starting in the background either way.
@@ -50,8 +71,9 @@ async function editDiagnostics(
     if (!errors.length) return;
     const text = formatDiagnostics(path, errors, 1, 20);
     return { text: withHints(text, apiHints(config, cwd, text)), errors: errors.length };
-  } catch {
-    return;
+  } catch (e) {
+    const notice = e instanceof LspStartError ? startFailureNotice(cwd, e) : '';
+    return notice ? { notice } : undefined;
   }
 }
 
@@ -94,6 +116,7 @@ export async function editFeedback(
     return { result };
   const diag = await editDiagnostics(o.config, o.cwd, o.path);
   if (!diag) return { result };
+  if ('notice' in diag) return { result, notice: diag.notice };
   return {
     result: {
       ...result,

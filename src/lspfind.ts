@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
-import { delimiter, isAbsolute, join, relative, resolve } from 'node:path';
+import { createRequire } from 'node:module';
+import { delimiter, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 
 /**
  * Finding language servers: which binary would serve a language, and which of those binaries come from the project
@@ -91,16 +92,59 @@ function insideProject(p: string, cwd: string): boolean {
   return candidates.some((c) => projectRoots(cwd).some((root) => under(c, root)));
 }
 
+/** The major version of the `typescript` package whose package.json is at `pkgJson`, or undefined when unreadable. */
+function typescriptMajor(pkgJson: string): number | undefined {
+  try {
+    const pkg = JSON.parse(readFileSync(pkgJson, 'utf8')) as { version?: unknown };
+    const major = Number(String(pkg.version).split('.')[0]);
+    return Number.isFinite(major) ? major : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** TypeScript 7 (the native port) ships its own language server: `tsc --lsp --stdio`. */
 function nativeTsServer(cwd: string): string[] | undefined {
+  const tsc = join(cwd, 'node_modules', '.bin', 'tsc');
+  const major = typescriptMajor(join(cwd, 'node_modules', 'typescript', 'package.json'));
+  return major !== undefined && major >= 7 && existsSync(tsc) ? [tsc, '--lsp', '--stdio'] : undefined;
+}
+
+/**
+ * Whether the project has its own `typescript` package with a tsserver (before 7). typescript-language-server and vtsls load the workspace's
+ * tsserver, so without one they fail `initialize` ("Could not find a valid TypeScript installation") and every edit
+ * in a plain JS project went unchecked: in the eval, ornith-1.5:9b threw an un-imported `NotFoundError` in 10 runs
+ * that a working server would have flagged.
+ */
+const projectHasTsserver = (cwd: string) => {
+  // TypeScript 7 (the native port) ships no tsserver, so these servers fail on it as on no typescript at all.
+  const major = typescriptMajor(join(cwd, 'node_modules', 'typescript', 'package.json'));
+  return major !== undefined && major < 7;
+};
+
+/**
+ * Where quail's own `typescript` package.json is, resolved when called and never cached, so the bundle in dist/
+ * finds it in quail's install rather than at a path fixed at build time. Tests replace `packageJson`.
+ */
+export const quailTypeScript = {
+  packageJson: (): string => createRequire(import.meta.url).resolve('typescript/package.json'),
+};
+
+/**
+ * quail's own TypeScript 7 language server, run as `node <its bin/tsc> --lsp --stdio` (bin/tsc is a JS launcher).
+ * It ships with quail rather than the project, so it needs no trust. Undefined when missing or older than 7.
+ */
+function quailTsServer(): string[] | undefined {
+  let pkgJson: string;
   try {
-    const pkg = JSON.parse(readFileSync(join(cwd, 'node_modules', 'typescript', 'package.json'), 'utf8')) as {
-      version: string;
-    };
-    const tsc = join(cwd, 'node_modules', '.bin', 'tsc');
-    if (Number(pkg.version.split('.')[0]) >= 7 && existsSync(tsc)) return [tsc, '--lsp', '--stdio'];
-  } catch {}
-  return undefined;
+    pkgJson = quailTypeScript.packageJson();
+  } catch {
+    return undefined;
+  }
+  const major = typescriptMajor(pkgJson);
+  const tsc = join(dirname(pkgJson), 'bin', 'tsc');
+  if (major === undefined || major < 7 || !existsSync(tsc)) return undefined;
+  return [process.execPath, tsc, '--lsp', '--stdio'];
 }
 
 /**
@@ -120,24 +164,32 @@ function found(bin: string, cwd: string): { path: string; project: boolean }[] {
   return out;
 }
 
+/** The first of `spec`'s candidate binaries that may run in `cwd`, as a command line. */
+function firstCandidate(spec: ServerSpec, cwd: string, allowProject: (bin: string) => boolean): string[] | undefined {
+  for (const c of spec.candidates) {
+    const bin = found(c[0], cwd).find((p) => !p.project || allowProject(p.path));
+    if (bin) return [bin.path, ...c.slice(1)];
+  }
+  return undefined;
+}
+
 /**
  * The command line that serves `spec` in `cwd`. A binary from the project runs only when `allowProject` says so
  * (the user trusted it); a system or PATH binary outside the project always may.
+ *
+ * TypeScript goes: the project's own TypeScript 7 server; typescript-language-server or vtsls when the project has a
+ * `typescript` package for them to load; quail's own TypeScript 7; and those two again as a last resort.
  */
 export function findServer(
   spec: ServerSpec,
   cwd: string,
   allowProject: (bin: string) => boolean,
 ): string[] | undefined {
-  if (spec.id === 'typescript') {
-    const native = nativeTsServer(cwd);
-    if (native && allowProject(native[0])) return native;
-  }
-  for (const c of spec.candidates) {
-    const bin = found(c[0], cwd).find((p) => !p.project || allowProject(p.path));
-    if (bin) return [bin.path, ...c.slice(1)];
-  }
-  return undefined;
+  if (spec.id !== 'typescript') return firstCandidate(spec, cwd, allowProject);
+  const native = nativeTsServer(cwd);
+  if (native && allowProject(native[0])) return native;
+  const withProjectTs = projectHasTsserver(cwd) ? firstCandidate(spec, cwd, allowProject) : undefined;
+  return withProjectTs ?? quailTsServer() ?? firstCandidate(spec, cwd, allowProject);
 }
 
 /** The binaries from the project that could serve `spec`, whether or not they may run. */

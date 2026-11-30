@@ -49,13 +49,28 @@ export function stopLspIn(cwd: string) {
   for (const map of [clients, failures]) for (const key of map.keys()) if (key.startsWith(prefix)) map.delete(key);
 }
 
+/**
+ * A language server that was found but failed to start (or failed recently and is not retried yet). Kept apart from
+ * "no server for this file" so code mode can tell the user its checks are off instead of failing silently.
+ */
+export class LspStartError extends Error {
+  constructor(
+    /** The server's registry id (`typescript`), or the extension for an [lsp] override of an unknown language. */
+    readonly server: string,
+    reason: string,
+  ) {
+    super(reason);
+  }
+}
+
 /** The running client for `file`, starting its server if needed. Rejects with a readable reason when unavailable. */
 export function lspFor(cwd: string, file: string, overrides: Record<string, string> = {}): Promise<LspClient> {
   const server = serverFor(file, cwd, overrides);
   if (!server) return Promise.reject(new Error(installHint(file, cwd)));
   const key = `${cwd}\0${server.id}`;
   const failed = failures.get(key);
-  if (failed && lspClock.now() - failed.at < LSP_FAILURE_TTL_MS) return Promise.reject(new Error(failed.reason));
+  if (failed && lspClock.now() - failed.at < LSP_FAILURE_TTL_MS)
+    return Promise.reject(new LspStartError(server.id, failed.reason));
   failures.delete(key);
   let p = clients.get(key);
   if (!p) {
@@ -68,7 +83,7 @@ export function lspFor(cwd: string, file: string, overrides: Record<string, stri
         failures.set(key, { reason, at: lspClock.now() });
         clients.delete(key);
         client.kill();
-        throw new Error(reason);
+        throw new LspStartError(server.id, reason);
       },
     );
     clients.set(key, p);
