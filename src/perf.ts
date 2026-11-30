@@ -64,6 +64,8 @@ export interface ModelStats {
   decodeTps: number;
   reasoningShare: number;
   reloads: number;
+  /** Reloads per recorded cause; undefined when no record carries one (versions before quail recorded it). */
+  reloadCauses?: Partial<Record<NonNullable<TelemetryRecord['reloadCause']>, number>>;
   prefixBreaks: number;
   fullReprocesses: number;
   watchdogTrips: number;
@@ -170,6 +172,7 @@ export function statsByModel(records: TelemetryRecord[]): ModelStats[] {
         decodeTps: decodeMs ? (decodeTokens / decodeMs) * 1000 : 0,
         reasoningShare: decodeTokens ? sum((r) => r.reasoningTokens) / decodeTokens : 0,
         reloads: rs.filter((r) => r.reloaded).length,
+        reloadCauses: reloadCauses(rs),
         prefixBreaks: rs.filter((r) => r.prefixBreak !== undefined).length,
         fullReprocesses: rs.filter((r) => r.fullReprocess).length,
         watchdogTrips: rs.filter((r) => r.watchdog).length,
@@ -179,6 +182,20 @@ export function statsByModel(records: TelemetryRecord[]): ModelStats[] {
       };
     })
     .sort((a, b) => b.requests - a.requests);
+}
+
+/** How many reloads each cause accounts for, among records that say; undefined when none do. */
+function reloadCauses(records: TelemetryRecord[]): ModelStats['reloadCauses'] {
+  const out: NonNullable<ModelStats['reloadCauses']> = {};
+  for (const r of records) if (r.reloaded && r.reloadCause) out[r.reloadCause] = (out[r.reloadCause] ?? 0) + 1;
+  return Object.keys(out).length ? out : undefined;
+}
+
+/** " (13 other, 9 own)" after the reloads count, so another program's reloads read apart from quail's own switches. */
+function reloadCauseText(causes: ModelStats['reloadCauses']): string {
+  if (!causes) return '';
+  const parts = (['other', 'own', 'unknown'] as const).flatMap((k) => (causes[k] ? [`${causes[k]} ${k}`] : []));
+  return ` (${parts.join(', ')})`;
 }
 
 /** Plain-text report, one compact block per model (quail stats). `color` styles the parts. */
@@ -200,7 +217,7 @@ export function statsReport(
         `${color.head(s.model)} ${color.dim(`· ${s.backend} · ${plural(s.requests, 'request')} in ${plural(s.sessions, 'session')}`)}`,
         `  ${color.dim('cache ')}  ${color.reuse(s.reuse)(`${pct(s.reuse)} of prompt tokens`)} ${color.dim(`(after tool calls ${pct(s.toolReuse)})`)}`,
         `  ${color.dim('time  ')}  prefill ${secs(s.prefillMs)} of ${secs(s.wallMs)} model time · decode ${s.decodeTps.toFixed(0)} tok/s, ${pct(s.reasoningShare)} reasoning`,
-        `  ${color.dim('health')}  ${plural(s.reloads, 'reload')} · ${plural(s.prefixBreaks, 'prefix break')} · ${plural(s.fullReprocesses, 'full re-read')} · ${plural(s.watchdogTrips, 'watchdog trip')} · ${(s.parseFailureRate * 100).toFixed(1)}% tool-call parse failures${s.recoveredCalls ? `, ${s.recoveredCalls} recovered from text` : ''}`,
+        `  ${color.dim('health')}  ${plural(s.reloads, 'reload')}${reloadCauseText(s.reloadCauses)} · ${plural(s.prefixBreaks, 'prefix break')} · ${plural(s.fullReprocesses, 'full re-read')} · ${plural(s.watchdogTrips, 'watchdog trip')} · ${(s.parseFailureRate * 100).toFixed(1)}% tool-call parse failures${s.recoveredCalls ? `, ${s.recoveredCalls} recovered from text` : ''}`,
         ...toolFailureLines(s.tools).map((l, i) => (i === 0 ? color.dim(l) : l)),
       ].join('\n'),
     )

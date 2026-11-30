@@ -60,6 +60,12 @@ export interface TelemetryRecord {
   draftProposed?: number;
   loadMs: number;
   reloaded: boolean;
+  /**
+   * Why a reloaded model reloaded: 'own' when quail used another model since its previous request to this one (a heavy
+   * handover, a fast-model or embedding call), 'other' when Ollama listed a model quail didn't use this turn, 'unknown'
+   * otherwise (including a quick or turn-first reload, which quail doesn't ask Ollama about, and a failed check).
+   */
+  reloadCause?: 'own' | 'other' | 'unknown';
   wallMs: number;
   ttftMs: number;
   doneReason?: string;

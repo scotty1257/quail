@@ -23,6 +23,8 @@ export type Reply = {
    * or [DONE] alone.
    */
   sseEnd?: 'done-no-newline' | 'no-done' | 'no-finish';
+  /** load_duration to report, in ms (default 1): over 500 ms quail counts the request as a model reload. */
+  loadMs?: number;
   /** Respond with this HTTP error instead. */
   error?: { status: number; message: string };
   /** Stream the content, then this error in the stream (a 200 response the server gave up on, as Ollama does). */
@@ -61,6 +63,10 @@ export class FakeOllama {
   aborted = 0;
   /** Render the think flag at the top of the prompt, as templates with a reasoning line in the system prompt do. */
   thinkInTemplate = false;
+  /** What /api/ps reports as loaded, or 'error' to answer it with a 500. */
+  ps: string[] | 'error' = [];
+  /** /api/ps requests served. */
+  psCalls = 0;
   private server?: Server;
   /** The previous prompt per model: each loaded model has its own KV cache, so a model switched to starts cold. */
   private lastPrompt = new Map<string, string>();
@@ -91,7 +97,13 @@ export class FakeOllama {
               details: {},
             }),
           );
-        if (req.url === '/api/ps') return res.end(JSON.stringify({ models: [] }));
+        if (req.url === '/api/ps') {
+          this.psCalls++;
+          if (this.ps === 'error') return res.writeHead(500).end('{"error":"boom"}');
+          return res.end(
+            JSON.stringify({ models: this.ps.map((name) => ({ name, model: name, size: 1, size_vram: 1 })) }),
+          );
+        }
         if (req.url !== '/api/chat') return res.writeHead(404).end();
         this.requests.push(j);
         const r = this.responder?.(j) ?? this.script.shift() ?? { content: 'done' };
@@ -145,7 +157,7 @@ export class FakeOllama {
             prompt_eval_duration: Math.max(1, promptTokens - cached) * 1e6, // 1 ms per evaluated token
             eval_count: 10,
             eval_duration: 1e8,
-            load_duration: 1e6,
+            load_duration: (r.loadMs ?? 1) * 1e6,
           }) + '\n',
         );
       });
@@ -167,6 +179,8 @@ export class FakeOllama {
     this.aborted = 0;
     this.responder = undefined;
     this.thinkInTemplate = false;
+    this.ps = [];
+    this.psCalls = 0;
   }
 
   close() {

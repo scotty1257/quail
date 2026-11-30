@@ -1,6 +1,7 @@
 import type { Message, Tool, ToolCall } from 'ollama';
 import { abortError, type Backend, BackendError, isAbort, type RequestMetrics, type Think } from './backend';
 import { LlamaServerBackend } from './llamaserver';
+import { noteModelUse } from './modeluse';
 import { mapOllamaError, OllamaBackend, OllamaUnavailable, ollamaClient } from './ollama';
 import { OpenAIBackend, remoteEmbed } from './openai';
 import { type RemoteModel, remoteModel } from './providers';
@@ -78,7 +79,8 @@ const noThink = new Set<string>();
 const noTools = new Set<string>();
 
 export async function* chatStream(host: string, o: ChatOptions): AsyncGenerator<StreamEvent> {
-  const { backend, id } = backendFor(host, o.model);
+  const { backend, id, remote } = backendFor(host, o.model);
+  if (!remote) noteModelUse(host, o.model);
   const useThink = o.think !== undefined && !noThink.has(o.model) ? o.think : undefined;
   const useTools = o.tools?.length && !noTools.has(o.model) ? o.tools : undefined;
   let emitted = false;
@@ -236,6 +238,7 @@ export async function unload(host: string, model: string): Promise<void> {
  */
 export async function warmup(host: string, model: string, keep: string, numCtx?: number): Promise<void> {
   if (remoteModel(model)) return;
+  noteModelUse(host, model);
   try {
     await ollamaClient(host).generate({
       model,
@@ -254,6 +257,22 @@ export async function loadedModels(host: string): Promise<string[]> {
   }
 }
 
+/**
+ * The models Ollama has loaded, or undefined when it doesn't answer within `timeoutMs`. For a check that must never
+ * hold up a step, unlike loadedModels, which waits as long as the client does.
+ */
+export async function loadedModelsWithin(host: string, timeoutMs: number): Promise<string[] | undefined> {
+  const base = /^https?:\/\//.test(host) ? host : `http://${host}`;
+  try {
+    const res = await fetch(`${base.replace(/\/+$/, '')}/api/ps`, { signal: AbortSignal.timeout(timeoutMs) });
+    if (!res.ok) return undefined;
+    const body = (await res.json()) as { models?: { name?: string }[] };
+    return body.models?.flatMap((m) => (m.name ? [m.name] : []));
+  } catch {
+    return undefined;
+  }
+}
+
 /** Unload every loaded model except `keep`, so a big model has the GPU memory to itself. */
 export async function makeRoomFor(host: string, keep: string): Promise<void> {
   if (remoteModel(keep)) return; // hosted models don't need local GPU memory
@@ -264,6 +283,7 @@ export async function makeRoomFor(host: string, keep: string): Promise<void> {
 export async function embed(host: string, model: string, input: string[]): Promise<number[][] | undefined> {
   const remote = remoteModel(model);
   if (remote) return remoteEmbed(remote, input);
+  noteModelUse(host, model);
   try {
     return (await ollamaClient(host).embed({ model, input, truncate: true })).embeddings;
   } catch {

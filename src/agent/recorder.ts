@@ -108,6 +108,7 @@ export class RequestRecorder {
     think?: Think,
     watchdog?: TelemetryRecord['watchdog'],
     outcomes?: ToolOutcome[],
+    reloadCause?: TelemetryRecord['reloadCause'],
   ): SentRequest | undefined {
     const c = this.ctx();
     const system = JSON.stringify(msgs[0]);
@@ -143,6 +144,7 @@ export class RequestRecorder {
       ...(fullReprocess ? { fullReprocess } : {}),
       ...(outcomes?.length ? { tools: outcomes } : {}),
     });
+    if (reloadCause && r.reloaded) r.reloadCause = reloadCause;
     c.perf.add(r);
     record(r);
     // Every real count teaches the estimator this model's characters per token.

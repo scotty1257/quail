@@ -16,9 +16,10 @@ import {
   requestCtx,
   routeModel,
 } from '../config';
-import { BackendError, type Think } from '../llm/backend';
+import { BackendError, type RequestMetrics, type Think } from '../llm/backend';
 import { calibration } from '../llm/calibration';
-import { chatStream, listModels, makeRoomFor, type Stats } from '../llm/client';
+import { chatStream, listModels, loadedModelsWithin, makeRoomFor, type Stats } from '../llm/client';
+import { lastModelUse, modelsUsedSince, modelUseClock } from '../llm/modeluse';
 import { remoteModel } from '../llm/providers';
 import { stopLspIn } from '../lsp';
 import { canSandbox, type Offline, pathRunsFromWritable, sandboxRootProblem } from '../sandbox';
@@ -71,6 +72,14 @@ import type { AgentEvent, ApprovalAnswer, ApprovalRequest } from './events';
 import { editFeedback, runVerify } from './feedback';
 import { announcesNextStep, CONTINUE_MESSAGE, FINISH_CHECK_MESSAGE } from './finishnudges';
 import { RequestRecorder } from './recorder';
+import {
+  foreignModels,
+  otherProgramNotice,
+  ownSwitch,
+  PS_TIMEOUT_MS,
+  type ReloadCause,
+  worthAsking,
+} from './reloadcause';
 import { type AgentReport, parseReport, REPORT_SCHEMA } from './report';
 import {
   type BuiltRequest,
@@ -183,6 +192,10 @@ export class Session {
   nextStep: StepType = 'user';
   private lastReminder = '';
   private lastReminderAt = 0;
+  /** Where the model-use order stood when this turn began: the models used after it are this turn's (reloadcause.ts). */
+  private turnStartUse = 0;
+  /** The "another program made Ollama reload the model" notice was shown; it is shown once per session. */
+  private otherReloadNoticed = false;
   /** Detected build commands (checks.auto) the user allowed or declined this session. */
   private autoChecks = new AutoCheckGate();
   /** Telemetry per request; it reads the session's current model, turn and step for each record. */
@@ -679,6 +692,7 @@ export class Session {
     this.model = routeModel(this.config, this.model); // /model may have picked a name the profile routes
     this.turns++;
     this.nextStep = 'user';
+    this.turnStartUse = modelUseClock();
 
     let extra: string | undefined;
     if (this.beforeTurn) {
@@ -802,6 +816,7 @@ export class Session {
         });
     state.noThinkOnce = false;
     yield this.requestEvent(req);
+    const prevUse = lastModelUse(this.config.host, this.model);
     const limits = this.config.watchdog;
     const watch = new Watchdog(limits.requestSec, opts.signal);
     const started = Date.now();
@@ -827,6 +842,8 @@ export class Session {
       })) {
         if (ev.type === 'done') {
           const m = ev.message;
+          const reload = await this.reloadCause(ev.stats.metrics, step, prevUse);
+          if (reload?.notice) yield { type: 'notice', text: reload.notice };
           // Out of tokens while still thinking: nothing usable came back.
           if (ev.stats.metrics.doneReason === 'length' && !m.tool_calls?.length && !m.content.trim()) {
             watch.tripped = 'decode_cap';
@@ -839,11 +856,13 @@ export class Session {
               step,
               stepThink,
               watch.tripped,
+              undefined,
+              reload?.cause,
             );
             break;
           }
           reply = m;
-          yield* this.acceptReply(m, ev.stats, req, { state, step, stepThink, reasoning });
+          yield* this.acceptReply(m, ev.stats, req, { state, step, stepThink, reasoning, reloadCause: reload?.cause });
         } else if (ev.type === 'progress') watch.progress('');
         else {
           if (ev.type === 'text') state.partial += ev.text;
@@ -919,6 +938,31 @@ export class Session {
     return e;
   }
 
+  /**
+   * Why the model reloaded for this request, when it did, and the user's notice the first time another program is
+   * the cause. Only a slow reload in the middle of a turn asks Ollama what it has loaded (one quick /api/ps call), so
+   * normal steps wait for nothing; a failed call leaves the cause unknown and says nothing. `prevUse` is when quail
+   * last sent this model a request before this one. The notice is an event for the user, never a message the model
+   * sees: the conversation and its cached prefix are untouched.
+   */
+  private async reloadCause(
+    m: RequestMetrics,
+    step: number,
+    prevUse: number | undefined,
+  ): Promise<{ cause: ReloadCause; notice?: string } | undefined> {
+    if (!m.reloaded) return undefined;
+    const { host } = this.config;
+    if (ownSwitch(this.model, prevUse, (since) => modelsUsedSince(host, since))) return { cause: 'own' };
+    if (!worthAsking(m, step) || remoteModel(this.model)) return { cause: 'unknown' };
+    const loaded = await loadedModelsWithin(host, PS_TIMEOUT_MS);
+    const own = [this.model, ...modelsUsedSince(host, this.turnStartUse)];
+    const foreign = loaded ? foreignModels(loaded, own, this.config.aliases) : [];
+    if (!foreign.length) return { cause: 'unknown' };
+    if (this.otherReloadNoticed) return { cause: 'other' };
+    this.otherReloadNoticed = true;
+    return { cause: 'other', notice: otherProgramNotice(this.model, m.loadMs, foreign) };
+  }
+
   /** A runaway request was cancelled: retry it once without thinking (on Ollama the only hard limit on reasoning). */
   private async *afterTrip(
     tripped: Trip,
@@ -951,7 +995,13 @@ export class Session {
     m: Message,
     stats: Stats,
     req: BuiltRequest,
-    o: { state: TurnState; step: number; stepThink: Think | undefined; reasoning: ReasoningReplay },
+    o: {
+      state: TurnState;
+      step: number;
+      stepThink: Think | undefined;
+      reasoning: ReasoningReplay;
+      reloadCause?: ReloadCause;
+    },
   ): Generator<AgentEvent> {
     const { state } = o;
     // Only the model's own answered step takes the outcomes; a cut-off request leaves them for its retry.
@@ -965,6 +1015,7 @@ export class Session {
       o.stepThink,
       undefined,
       state.outcomes.splice(0),
+      o.reloadCause,
     );
     // Some templates render the conversation differently per think flag, so switching it per step re-reads
     // everything. Only a request that extended the previous one on the same model, whose cache the server
