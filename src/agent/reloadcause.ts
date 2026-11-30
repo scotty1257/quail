@@ -1,4 +1,5 @@
 import type { RequestMetrics } from '../llm/backend';
+import type { ModelUse } from '../llm/modeluse';
 import type { TelemetryRecord } from '../telemetry';
 
 export type ReloadCause = NonNullable<TelemetryRecord['reloadCause']>;
@@ -15,26 +16,60 @@ export const PS_TIMEOUT_MS = 1000;
 /** Ollama lists an untagged model under ":latest". */
 const tagged = (m: string) => (m.includes(':') ? m : `${m}:latest`);
 
+const UNIT_MS: Record<string, number> = { ns: 1e-6, us: 1e-3, µs: 1e-3, ms: 1, s: 1000, m: 60_000, h: 3_600_000 };
+
 /**
- * Whether quail itself switched models since its previous request to `model`: another model was sent a request after
- * `prevUse` (see src/llm/modeluse.ts), or this is quail's first request to it (a heavy handover loads a model quail
- * hasn't used yet). Then a reload is quail's own doing.
+ * A keep_alive value in milliseconds, read as Ollama reads it: a bare integer is seconds (negative: forever), anything
+ * else a Go duration ("30m", "1h30m", "300s"). Undefined when it can't be read.
  */
-export function ownSwitch(model: string, prevUse: number | undefined, usedSince: (since: number) => string[]): boolean {
-  return prevUse === undefined || usedSince(prevUse).some((m) => m !== model);
+export function keepAliveMs(k: string): number | undefined {
+  const t = k.trim();
+  if (/^-?\d+$/.test(t)) return Number(t) < 0 ? Number.POSITIVE_INFINITY : Number(t) * 1000;
+  if (t.startsWith('-')) return Number.POSITIVE_INFINITY;
+  if (!/^(\d+(\.\d+)?(ns|us|µs|ms|s|m|h))+$/.test(t)) return undefined;
+  let ms = 0;
+  for (const [, n, , unit] of t.matchAll(/(\d+(\.\d+)?)(ns|us|µs|ms|s|m|h)/g)) ms += Number(n) * UNIT_MS[unit];
+  return ms;
+}
+
+/** What quail knows about a finished request when deciding why its model reloaded. */
+export interface ReloadFacts {
+  model: string;
+  metrics: RequestMetrics;
+  /** The request's index within the turn (0 = the turn's first). */
+  step: number;
+  /** quail's previous request to this model (src/llm/modeluse.ts), before this one. */
+  prevUse?: ModelUse;
+  /** When this request was sent (ms since the epoch). */
+  sentAt: number;
+  /** The keep_alive quail sends for this model. */
+  keepAlive: string;
+  /** The models quail sent a request to after a given use. */
+  usedSince: (seq: number) => string[];
 }
 
 /**
- * Whether a reloaded request is worth the /api/ps check: not the turn's first request (that one follows the user's
- * pause, when a reload is normal), slow, and on Ollama (the only backend that reports loads and has /api/ps).
+ * Why the model reloaded, as far as quail can tell without asking Ollama: undefined when it didn't reload, 'own' when
+ * quail switched models since its previous request to this one (or never sent it one: a heavy handover loads a model
+ * quail hasn't used yet), 'ask' when the /api/ps check is worth making, and 'unknown' otherwise. Only a slow reload,
+ * not on the turn's first request (that one follows the user's pause, when a reload is normal), on Ollama (the only
+ * backend that reports loads and has /api/ps), and within the model's keep_alive is asked about: past its keep_alive
+ * the server unloaded the model on its own, and whatever else is loaded proves nothing.
  */
-export function worthAsking(m: RequestMetrics, step: number): boolean {
-  return step > 0 && m.reloaded && m.loadMs > SLOW_RELOAD_MS && m.backend === 'ollama';
+export function reloadVerdict(f: ReloadFacts): ReloadCause | 'ask' | undefined {
+  const m = f.metrics;
+  if (!m.reloaded) return undefined;
+  if (!f.prevUse || f.usedSince(f.prevUse.seq).some((x) => x !== f.model)) return 'own';
+  if (f.step === 0 || m.loadMs <= SLOW_RELOAD_MS || m.backend !== 'ollama') return 'unknown';
+  const keep = keepAliveMs(f.keepAlive);
+  if (keep === undefined || f.sentAt - f.prevUse.at >= keep) return 'unknown';
+  return 'ask';
 }
 
 /**
- * The loaded models quail didn't send a request to this turn. `own` holds the models it did use; an alias name that
- * routes to one of them (a pinned profile's base, which Ollama may list instead of the tag) counts as own too.
+ * The loaded models quail never sent a request to in this process. `own` holds the models it did use (a fast or heavy
+ * model from an earlier turn may still be loaded); an alias name that routes to one of them (a pinned profile's base,
+ * which Ollama may list instead of the tag) counts as own too.
  */
 export function foreignModels(loaded: string[], own: string[], aliases: Record<string, string> = {}): string[] {
   const ours = new Set(own.map(tagged));

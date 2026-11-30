@@ -1,34 +1,38 @@
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { foreignModels, keepAliveMs, type ReloadFacts, reloadVerdict, SLOW_RELOAD_MS } from '../src/agent/reloadcause';
 import type { AgentEvent } from '../src/agent/session';
 import { type Config, DEFAULTS } from '../src/config';
+import type { RequestMetrics } from '../src/llm/backend';
+import { lastModelUse, modelsUsed, modelsUsedSince, noteModelUse, resetModelUse } from '../src/llm/modeluse';
 import { onTelemetry, type TelemetryRecord } from '../src/telemetry';
 import { FakeOllama } from './fake-ollama';
 
 const fake = new FakeOllama();
 let records: TelemetryRecord[] = [];
 let off: () => void;
+let dataDir = '';
 
-const saved = { QUAIL_DATA_DIR: process.env.QUAIL_DATA_DIR, QUAIL_DB: process.env.QUAIL_DB };
 beforeAll(async () => {
-  process.env.QUAIL_DATA_DIR = mkdtempSync(join(tmpdir(), 'quail-reload-'));
-  process.env.QUAIL_DB = join(process.env.QUAIL_DATA_DIR, 't.db');
+  dataDir = mkdtempSync(join(tmpdir(), 'quail-reload-'));
   await fake.start();
   off = onTelemetry((r) => records.push(r));
 });
 afterAll(() => {
   off();
   fake.close();
-  for (const [k, v] of Object.entries(saved)) {
-    if (v === undefined) delete process.env[k];
-    else process.env[k] = v;
-  }
 });
 beforeEach(() => {
+  vi.stubEnv('QUAIL_DATA_DIR', dataDir);
+  vi.stubEnv('QUAIL_DB', join(dataDir, 't.db'));
   fake.reset();
+  resetModelUse();
   records = [];
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
 });
 
 async function session(patch: Partial<Config> = {}) {
@@ -81,11 +85,13 @@ describe('a model reload caused by another program', () => {
 
   it("doesn't ask Ollama on the turn's first request", async () => {
     const s = await session();
+    fake.script = [{ content: 'hi' }];
+    await turn(s);
     fake.ps = ['small', 'qwen3.5:4b'];
     fake.script = [{ content: 'done', loadMs: 9000 }];
     expect(reloadNotices(await turn(s))).toEqual([]);
     expect(fake.psCalls).toBe(0);
-    expect(records[0]).toMatchObject({ reloaded: true, reloadCause: 'unknown' });
+    expect(records.at(-1)).toMatchObject({ reloaded: true, reloadCause: 'unknown' });
   });
 
   it("doesn't ask Ollama after a quick reload", async () => {
@@ -127,6 +133,90 @@ describe('a model reload caused by another program', () => {
     expect(reloadNotices(evs)).toEqual([]);
     expect(records.at(-1)).toMatchObject({ model: 'big', reloadCause: 'own' });
     expect(fake.psCalls).toBe(1); // only makeRoomFor's, before the handover
+  });
+
+  it("doesn't blame another program once the model's keep_alive has run out", async () => {
+    const s = await session({ keepAlive: { default: '0' } }); // expired by the time the next step is sent
+    fake.ps = ['small', 'idle:1b'];
+    fake.script = [list, { content: 'done', loadMs: 8000 }];
+    expect(reloadNotices(await turn(s))).toEqual([]);
+    expect(fake.psCalls).toBe(0);
+    expect(records[1].reloadCause).toBe('unknown');
+  });
+
+  it('counts a model quail used in an earlier turn as its own', async () => {
+    const s = await session();
+    fake.script = [{ content: 'hi' }];
+    await turn(s);
+    noteModelUse(fake.host, 'qwen3.5:4b'); // e.g. a fast-model title job after the first turn
+    fake.ps = ['small', 'qwen3.5:4b'];
+    fake.script = [list, { content: 'done', loadMs: 8000 }];
+    expect(reloadNotices(await turn(s))).toEqual([]);
+    expect(records.at(-1)?.reloadCause).toBe('unknown');
+  });
+});
+
+describe('reload cause logic', () => {
+  const metrics = (loadMs: number): RequestMetrics =>
+    ({ backend: 'ollama', loadMs, reloaded: loadMs > 500 }) as RequestMetrics;
+  const facts = (patch: Partial<ReloadFacts> = {}): ReloadFacts => {
+    const host = 'h';
+    return {
+      model: 'm',
+      metrics: metrics(SLOW_RELOAD_MS + 1),
+      step: 1,
+      prevUse: lastModelUse(host, 'm'),
+      sentAt: Date.now(),
+      keepAlive: '30m',
+      usedSince: (seq) => modelsUsedSince(host, seq),
+      ...patch,
+    };
+  };
+
+  it('asks Ollama about a slow mid-turn reload when nothing else of quail ran since', () => {
+    noteModelUse('h', 'm');
+    expect(reloadVerdict(facts())).toBe('ask');
+    expect(reloadVerdict(facts({ metrics: metrics(1) }))).toBeUndefined();
+    expect(reloadVerdict(facts({ step: 0 }))).toBe('unknown');
+    expect(reloadVerdict(facts({ metrics: { ...metrics(9000), backend: 'llama-server' } }))).toBe('unknown');
+  });
+
+  it('calls a reload own after an embedding or fast-model request since the previous one', () => {
+    noteModelUse('h', 'm');
+    const prevUse = lastModelUse('h', 'm');
+    noteModelUse('h', 'nomic-embed-text');
+    expect(reloadVerdict(facts({ prevUse }))).toBe('own');
+    noteModelUse('h', 'm');
+    noteModelUse('h', 'fast:4b');
+    expect(reloadVerdict(facts({ prevUse: lastModelUse('h', 'm') }))).toBe('own');
+    expect(reloadVerdict(facts({ prevUse: undefined }))).toBe('own'); // a model quail never sent: a handover
+  });
+
+  it('records unknown once the keep_alive since the previous request has run out', () => {
+    noteModelUse('h', 'm', 1_000);
+    const prevUse = lastModelUse('h', 'm');
+    expect(reloadVerdict(facts({ prevUse, sentAt: 1_000 + 3 * 60_000, keepAlive: '3m' }))).toBe('unknown');
+    expect(reloadVerdict(facts({ prevUse, sentAt: 1_000 + 2 * 60_000, keepAlive: '3m' }))).toBe('ask');
+    expect(reloadVerdict(facts({ prevUse, sentAt: 1_000 + 99 * 60_000, keepAlive: '-1' }))).toBe('ask');
+  });
+
+  it('reads keep_alive values as Ollama does', () => {
+    expect(keepAliveMs('30m')).toBe(1_800_000);
+    expect(keepAliveMs('1h30m')).toBe(5_400_000);
+    expect(keepAliveMs('300')).toBe(300_000);
+    expect(keepAliveMs('0')).toBe(0);
+    expect(keepAliveMs('-1')).toBe(Number.POSITIVE_INFINITY);
+    expect(keepAliveMs('forever')).toBeUndefined();
+  });
+
+  it("doesn't call a pinned profile's base, or a model from an earlier turn, foreign", () => {
+    const aliases = { 'ornith-1.5:9b': 'quail/ornith-1.5-9b:128k' };
+    expect(foreignModels(['ornith-1.5:9b', 'qwen3.5:4b'], ['quail/ornith-1.5-9b:128k'], aliases)).toEqual([
+      'qwen3.5:4b',
+    ]);
+    noteModelUse('h', 'heavy:20b'); // an earlier turn's handover, still loaded
+    noteModelUse('h', 'm');
+    expect(foreignModels(['m:latest', 'heavy:20b', 'other:7b'], modelsUsed('h'))).toEqual(['other:7b']);
   });
 });
 
