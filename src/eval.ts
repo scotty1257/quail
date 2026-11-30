@@ -14,7 +14,7 @@ import {
   referenceDiff,
   scoreDiff,
 } from './eval/quality';
-import { nodeTest, PKG, type Task } from './eval/task';
+import { type HiddenCheck, nodeTest, PKG, runCheck, type Task } from './eval/task';
 import { createSession } from './modes';
 import { dataDir, dbPath } from './paths';
 import * as store from './store/db';
@@ -271,6 +271,11 @@ export interface RunRecord {
   toolCalls: { name: string; arguments: unknown; result: string }[];
   /** Unified diff of the task folder against the files the task started with; empty when nothing changed. */
   diff: string;
+  /**
+   * What the hidden check found, with the failing tests' output when it failed. Missing when the run ended in an error
+   * (the check doesn't run then) and in records saved before it was added.
+   */
+  check?: HiddenCheck;
   /** On a task with quality metadata: clean or not, and the diff checks (none for a failing run, never scored). */
   quality?: { clean: boolean; checks: CheckResult[] };
 }
@@ -397,10 +402,8 @@ async function runTask(
   const diff = diffSnapshots(task.files ?? {}, snapshotFiles(dir));
   const lintAfter = lint ? lintCount(lint, dir) : 0;
   writeFiles(dir, task.hidden ?? {});
-  let pass = false;
-  try {
-    pass = !error && task.check({ answer, dir });
-  } catch {}
+  const check = error ? undefined : runCheck(task, { answer, dir });
+  const pass = check?.pass ?? false;
   const quality = scoreRun(task, pass, diff, lint ? { before: lintBefore, after: lintAfter } : undefined);
   if (recordDir)
     writeRecord(recordDir, {
@@ -419,6 +422,7 @@ async function runTask(
       messages: s.messages,
       toolCalls: toolCallsOf(s.messages),
       diff,
+      ...(check && { check }),
       ...(quality && { quality }),
     });
   rmSync(dir, { recursive: true, force: true });

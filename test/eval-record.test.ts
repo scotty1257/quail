@@ -3,7 +3,17 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type Config, DEFAULTS } from '../src/config';
-import { diffSnapshots, endReason, type RunRecord, recordPath, runEval, type Task, toolCallsOf } from '../src/eval';
+import {
+  diffSnapshots,
+  endReason,
+  nodeTest,
+  type RunRecord,
+  recordPath,
+  runEval,
+  type Task,
+  toolCallsOf,
+} from '../src/eval';
+import { condenseTestOutput } from '../src/eval/task';
 import { FakeOllama } from './fake-ollama';
 
 const ollama = new FakeOllama();
@@ -68,6 +78,142 @@ describe('quail eval --record', () => {
     await runEval(config, ['small'], [task], () => {}, 1);
     // Only the scratch database (when the run opened it) may appear.
     expect(readdirSync(dir).filter((f) => !f.startsWith('eval.db'))).toEqual([]);
+  });
+});
+
+const hiddenTask = (expected: string): Task => ({
+  id: 'fix-greeting-hidden',
+  suite: 'code',
+  prompt: 'Make greet say hello.',
+  files: { 'package.json': '{"type":"module"}\n', 'greet.js': "export const greet = () => 'bye';\n" },
+  hidden: {
+    'greet.test.js': [
+      "import test from 'node:test';",
+      "import assert from 'node:assert/strict';",
+      "import { greet } from './greet.js';",
+      `test('greet says ${expected}', () => assert.equal(greet(), '${expected}'));`,
+      '',
+    ].join('\n'),
+  },
+  check: ({ dir }) => nodeTest(dir),
+});
+
+const readRecord = (record: string, id: string) =>
+  JSON.parse(readFileSync(join(record, 'small', id, 'run-0.json'), 'utf8')) as RunRecord;
+
+describe('quail eval --record: the hidden check', () => {
+  it('records why a failing hidden check failed: the failing test and its assertion', async () => {
+    const { dir, config } = setup();
+    ollama.script = editScript();
+    const record = join(dir, 'records');
+    const [result] = await runEval(config, ['small'], [hiddenTask('hello there')], () => {}, 1, record);
+    expect(result.pass).toBe(false);
+
+    const rec = readRecord(record, 'fix-greeting-hidden');
+    expect(rec.check).toMatchObject({ pass: false, command: 'node --test' });
+    expect(rec.check?.exitCode).not.toBe(0);
+    expect(rec.check?.output).toContain('greet says hello there');
+    expect(rec.check?.output).toContain('hello there');
+    expect(rec.check?.output).toContain('✖ failing tests:');
+    expect(rec.check?.output?.length).toBeLessThanOrEqual(3000);
+    // The hidden test stays out of the diff: it goes in after the run.
+    expect(rec.diff).not.toContain('greet.test.js');
+  });
+
+  it('records a passing hidden check as passed, without its output', async () => {
+    const { dir, config } = setup();
+    ollama.script = editScript();
+    const record = join(dir, 'records');
+    const [result] = await runEval(config, ['small'], [hiddenTask('hello')], () => {}, 1, record);
+    expect(result.pass).toBe(true);
+    expect(readRecord(record, 'fix-greeting-hidden').check).toEqual({
+      pass: true,
+      command: 'node --test',
+      exitCode: 0,
+    });
+  });
+
+  it('records a check that runs no tests as just its verdict', async () => {
+    const { dir, config } = setup();
+    ollama.script = editScript();
+    const record = join(dir, 'records');
+    await runEval(config, ['small'], [task], () => {}, 1, record);
+    expect(readRecord(record, 'fix-greeting').check).toEqual({ pass: true });
+  });
+
+  it('records what a check that threw said, and leaves the result without an error', async () => {
+    const { dir, config } = setup();
+    ollama.script = editScript();
+    const record = join(dir, 'records');
+    const throwing: Task = {
+      ...task,
+      check: () => {
+        throw new Error('no such file');
+      },
+    };
+    const [result] = await runEval(config, ['small'], [throwing], () => {}, 1, record);
+    expect(result.pass).toBe(false);
+    expect(result.error).toBeUndefined();
+    expect(readRecord(record, 'fix-greeting').check).toEqual({ pass: false, threw: 'no such file' });
+  });
+});
+
+describe('condenseTestOutput', () => {
+  it("keeps node:test's failing-tests section without Node's own stack frames", () => {
+    const out = [
+      '✖ adds (0.5ms)',
+      '✔ ok (0.06ms)',
+      'ℹ tests 2',
+      'ℹ fail 1',
+      '',
+      '✖ failing tests:',
+      '',
+      'test at a.test.js:3:1',
+      '✖ adds (0.5ms)',
+      '  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:',
+      '  2 !== 3',
+      '      at TestContext.<anonymous> (file:///tmp/x/a.test.js:3:27)',
+      '      at Test.runInAsyncScope (node:async_hooks:226:14)',
+      '      at Test.run (node:internal/test_runner/test:1402:25)',
+      '  }',
+    ].join('\n');
+    const c = condenseTestOutput(out);
+    expect(c.startsWith('✖ failing tests:')).toBe(true);
+    expect(c).toContain('✖ adds');
+    expect(c).toContain('2 !== 3');
+    expect(c).toContain('a.test.js:3:27');
+    expect(c).not.toContain('node:internal');
+    expect(c).not.toContain('node:async_hooks');
+    expect(c).not.toContain('✔ ok');
+  });
+
+  it("keeps unittest's failure blocks and summary", () => {
+    const out = [
+      'F.',
+      '======================================================================',
+      'FAIL: test_add (test_a.T.test_add)',
+      '----------------------------------------------------------------------',
+      'Traceback (most recent call last):',
+      '  File "/tmp/x/test_a.py", line 3, in test_add',
+      'AssertionError: 2 != 3',
+      '',
+      '----------------------------------------------------------------------',
+      'Ran 2 tests in 0.000s',
+      '',
+      'FAILED (failures=1)',
+    ].join('\n');
+    const c = condenseTestOutput(out);
+    expect(c.startsWith('FAIL: test_add')).toBe(true);
+    expect(c).toContain('AssertionError: 2 != 3');
+    expect(c).toContain('FAILED (failures=1)');
+    expect(c).not.toContain('F.\n');
+  });
+
+  it('caps long output and keeps the reason at the end', () => {
+    const out = `${'noise line\n'.repeat(2000)}AssertionError: the real reason\n`;
+    const c = condenseTestOutput(out, 3000);
+    expect(c.length).toBeLessThanOrEqual(3000);
+    expect(c).toContain('the real reason');
   });
 });
 

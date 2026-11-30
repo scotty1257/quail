@@ -1,4 +1,5 @@
-import { execFileSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
+import { condenseOutput } from '../checks';
 import type { TaskQuality } from './quality';
 
 /**
@@ -21,27 +22,96 @@ export interface Task {
   quality?: TaskQuality;
 }
 
+/** One test command a check ran: what it was, how it exited (null when killed by the timeout) and what it printed. */
+interface TestRun {
+  command: string;
+  exitCode: number | null;
+  output: string;
+}
+
+/** The test runs of the check in progress, while `runCheck` is collecting them; checks are synchronous. */
+let collecting: TestRun[] | undefined;
+
+/** Run a test command in `dir`, note it for `runCheck`, and say whether it exited 0 within 30 s. */
+function runTests(dir: string, cmd: string, args: string[]): boolean {
+  // A generous buffer: running out of it would kill the tests and fail a run that passed.
+  const r = spawnSync(cmd, args, {
+    cwd: dir,
+    stdio: ['ignore', 'pipe', 'pipe'],
+    encoding: 'utf8',
+    timeout: 30000,
+    maxBuffer: 64 * 1024 * 1024,
+  });
+  const output = [r.stdout, r.stderr, r.error?.message].filter(Boolean).join('\n');
+  collecting?.push({ command: [cmd, ...args.filter((a) => a !== '-B')].join(' '), exitCode: r.status, output });
+  return !r.error && r.status === 0;
+}
+
 /** Whether `node --test` passes in `dir` (Node finds `*.test.js` and, with type stripping, `*.test.ts`). */
-export const nodeTest = (dir: string) => {
-  try {
-    execFileSync('node', ['--test'], { cwd: dir, stdio: 'ignore', timeout: 30000 });
-    return true;
-  } catch {
-    return false;
-  }
-};
+export const nodeTest = (dir: string) => runTests(dir, 'node', ['--test']);
 
 /**
  * Whether `python3 -m unittest` passes in `dir`. `-B` keeps __pycache__ out of the folder. Since Python 3.12 a run
  * that finds no tests fails too, so deleting the tests doesn't pass.
  */
-export const pythonTest = (dir: string) => {
+export const pythonTest = (dir: string) => runTests(dir, 'python3', ['-B', '-m', 'unittest']);
+
+/**
+ * The hidden check's verdict as `--record` saves it. With tests, the last test command it ran and, when the check
+ * failed, that command's output cut down to the failing tests: enough to see which assertion failed without re-running
+ * the hidden tests by hand. A check that threw has the message instead.
+ */
+export interface HiddenCheck {
+  pass: boolean;
+  command?: string;
+  exitCode?: number | null;
+  output?: string;
+  threw?: string;
+}
+
+/** Run `task.check` and say what it found. A check that throws fails, as it always has. */
+export function runCheck(task: Task, o: { answer: string; dir: string }): HiddenCheck {
+  const runs: TestRun[] = [];
+  collecting = runs;
+  let pass = false;
+  let threw: string | undefined;
   try {
-    execFileSync('python3', ['-B', '-m', 'unittest'], { cwd: dir, stdio: 'ignore', timeout: 30000 });
-    return true;
-  } catch {
-    return false;
+    pass = task.check(o);
+  } catch (e) {
+    threw = (e as Error).message;
+  } finally {
+    collecting = undefined;
   }
-};
+  const last = runs.at(-1);
+  return {
+    pass,
+    ...(last && { command: last.command, exitCode: last.exitCode }),
+    ...(last && !pass && last.exitCode !== 0 && { output: condenseTestOutput(last.output) }),
+    ...(threw !== undefined && { threw }),
+  };
+}
+
+/** A stack frame inside Node itself: never where a test failed. */
+const NODE_FRAME = /^\s*at .*\(node:[^)]*\)\s*$|^\s*at node:/;
+
+/**
+ * Cut test output down to why it failed, within `max` characters: node:test's `✖ failing tests:` section without
+ * Node's own stack frames, or unittest's FAIL/ERROR blocks and summary. Other output keeps its diagnostic lines and
+ * tail (`condenseOutput`).
+ */
+export function condenseTestOutput(output: string, max = 3000): string {
+  const node = output.indexOf('✖ failing tests:');
+  const unittest = output.search(/^(FAIL|ERROR): /m);
+  let text = output;
+  if (node >= 0) text = output.slice(node);
+  else if (unittest >= 0) text = output.slice(unittest);
+  text = text
+    .split('\n')
+    .filter((l) => !NODE_FRAME.test(l))
+    .join('\n')
+    .trim();
+  const short = condenseOutput(text, max);
+  return short.length <= max ? short : short.slice(-max);
+}
 
 export const PKG = '{"type":"module","scripts":{"test":"node --test"}}\n';
