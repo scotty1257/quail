@@ -275,8 +275,9 @@ Work list, in order:
    model edits correctly but misreads part of the request. The finish check (a self-review) didn't help, so the next
    candidates are cheaper and mechanical: restating the request's numbered requirements in the plan step, or asking
    for one new test per stated rule before finishing. Specify with 6-run ornith data; judge on the app tasks.
+   Planned in detail as v0.7 item 1.
 5. **Flailing to the step limit** (qwen implement-lru and app-add-error, 2–3 runs per arm): a decomposition or
-   re-read-before-edit lever, specified after items 1–4 with `--runs 6` data on qwen.
+   re-read-before-edit lever, specified after items 1–4 with `--runs 6` data on qwen. Planned as v0.7 item 2.
 
 Measured and kept off (switches stay for later experiments):
 - `checks.finishGate` (the finish check): ornith +1 (−6 to +9), qwen −2 (−11 to +6), and wall-clock **+114%** /
@@ -285,6 +286,104 @@ Measured and kept off (switches stay for later experiments):
 
 Not in v0.6: a code-in-JSON vs fenced-block edit A/B (edit-match loops: 1 in ~400 runs), best-of-n (over the cost
 ceiling), an LLM judge for diff quality (clean pass@1 isn't the gap), a retrieval corpus (one convention miss).
+
+**v0.7: finish the coding levers, and fixes from real use** (planned 2026-11-30). Items 1–2 carry v0.6 items 4–5;
+items 3–5 come from `quail stats` over the owner's last 7 days. The v0.6 rules hold for 1–2: judged with
+`quail eval compare` on one build and seed set, at most +30% wall-clock per task, the cache prefix unchanged
+(`quail bench verify`), gpt-oss:20b checked for no regression. Each item ships behind its own commit with a test.
+
+*Order and how to run it.* Evals use the GPU and their wall-clock is part of the result, so nothing else runs on the
+GPU or runs `npm run check` while an eval arm runs. That sets the order:
+- **Phase A (code only, one parallel wave, disjoint files):** item 3 (`src/agent/failures.ts`, `src/tools/web.ts`)
+  and item 5 (`src/llm/`, `src/telemetry.ts`, a notice in the session). No eval needed.
+- **Phase B (GPU, short):** item 4, reproduced and checked with `quail bench`, not the eval.
+- **Phase C (GPU, long, ~8 h):** item 1. Implementers may write code between arms, not during them.
+- **Phase D (GPU, ~4 h):** item 2, on the build that carries item 1's decision.
+
+1. **Semantic misses on multi-file changes** (ornith-1.5:9b, the v06 app tasks).
+   - *Evidence.* On the shipped build the failing runs edit the right files but miss one rule of the request: sign-in
+     checked after the lookup (404 instead of 401), a partial update dropping the body, the query string kept in a
+     log message. The finish check (a free-form self-review) caught none of these and cost +114% wall-clock.
+   - *Step 1, specify (~2 h GPU).* `quail eval --suite v06 --runs 6 --record` on ornith with today's defaults. Sort
+     every failing run by the `check` field into: rule missed, rule misread, edit broken, ran out of steps. Write the
+     counts here. If "rule missed or misread" is under half of the failures, stop and re-plan from the largest class.
+   - *Step 2, build two variants behind `checks.requirements = "off" | "list" | "tests"`, default `off`.*
+     `list`: the code-mode prompt asks the model, in its first plan, to write the request's rules as numbered plan
+     items, one rule each; before `finish`, quail shows the plan items still open (once per turn) through the per-step
+     plan block, which already sits outside the cached prefix. `tests`: as `list`, and a turn that changed source files
+     but added no test asks once for one test per rule. Both reuse the plan tool and the `AutoCheckGate` round limit;
+     neither adds a tool or touches the system prompt per turn (the prompt line is fixed, so the prefix stays frozen).
+     Messages quail sends get a harness tag in `isHarnessMessage`.
+   - *Step 3, judge (~6 h GPU).* Three arms on the same build, `--runs 6`: off, list, tests. Adopt the cheaper variant
+     that has app-task pass@1 at least +8 points against off with the 95% interval's lower bound above −5 overall,
+     wall-clock within +30%, and `bench verify` clean. Then one gpt-oss:20b off/on pair (3 runs). If neither variant
+     qualifies, record the numbers under "Measured and kept off" and leave the switch.
+   - *Tests.* The prompt line is present only when the switch is on; open plan items are listed before finish; the
+     test-per-rule ask fires at most once and only when source changed without a test; the prefix is byte-identical
+     across steps with the switch on.
+
+2. **Flailing to the step limit** (qwen3.5:4b, v06-small).
+   - *Evidence.* implement-lru and app-fix-pagination timed out at 240 s and app-add-error spent 120 s before failing
+     (2–3 runs per arm). The model keeps editing without re-reading or running anything new.
+   - *Step 1, specify (~1 h GPU).* `--runs 6 --record` on qwen with item 1's decision applied. For each run that hits the
+     step limit or time limit, count the steps since the last passing command, repeated edits to one file, and
+     whether it re-read the file between failed edits. Write the counts here.
+   - *Step 2, build behind `checks.stuckNudge = false`.* Pick by the counts: (a) after two failed edits or test runs
+     on the same file in a row, the next tool result asks the model to read the file and state the cause in one
+     line before editing again; or (b) after N steps (from the data, likely 8) with no passing command, quail asks
+     for a three-line note of what fails, why and the next step. One nudge per turn, carried in tool results or the
+     per-step block, never the prefix. It complements the repeat guard (`src/agent/repeats.ts`), which catches
+     identical calls, not different edits that fail the same way.
+   - *Step 3, judge (~2 h GPU).* off/on, `--runs 6`. Adopt if runs ending at a step or time limit drop by half or more
+     and pass@1 isn't lower beyond noise (qwen's 6-run noise is about ±7), wall-clock within +30%. ornith
+     no-regression pair, 3 runs.
+   - *Tests.* The counter resets on a passing command and a successful read; the nudge fires once; it never fires
+     for the first failure.
+
+3. **Say why `fetch_url` fails, then fix the main cause.** 6 of 13 ornith calls failed last week, all recorded
+   as `other`, so the cause can't be seen.
+   - *Build.* `fetchReadable` throws typed errors. Telemetry gets new failure kinds: `http_status` (4xx/5xx, with the
+     code), `timeout` (the 25 s limit; reuses the kind run_command has), `blocked` (a refused private address or
+     redirect), `bad_url`. A page that converts to under ~200 characters of text (a script-only page) is now a failure
+     of kind `empty_page`, not a success, and its message says the page needs JavaScript and to search for another
+     source. A 404's message says the address doesn't exist and to search instead of guessing a URL (small models
+     invent URLs). `quail stats` shows the codes.
+   - *Tests.* Against a local `node:http` server: 404, 500, slow (timeout shortened through an option), script-only
+     HTML, plain text, redirect to a private address. Each maps to its kind and message.
+   - *Then.* After a week of the owner's use, read `quail stats`; if one kind is above half the failures and its fix
+     isn't covered above, plan it here.
+
+4. **gpt-oss:20b loses its prompt cache in long chats.** It got 59% of prompt tokens from cache last week (other
+   models 85–92%), and it's the model hard turns are handed to.
+   - *Evidence in telemetry.* Two prefix breaks in chat at about 32K tokens, at messages 56 and 78 (a message far
+     back in the history changed), and three full re-reads of short prompts (2.7K–3.2K tokens, 0 cached) in chat
+     and code.
+   - *Step 1, find the change.* When `prefixBreak` is a number, the recorder writes the old and new version of that
+     message to `prefix-breaks.jsonl` in the data folder (from `src/paths.ts`, 0600, the last 20 entries kept),
+     clipped to 2,000 characters each. quail has no debug log yet; this file is the smallest thing that shows the
+     diff. Reproduce with a 20-turn chat bench on
+     gpt-oss (the forced bench where possible), plus a turn that fails a tool and hands back to the small model.
+     Likely suspects to check first: compaction or tool-output trimming rewriting an old message, the reasoning
+     field of earlier assistant messages being dropped or re-serialised (gpt-oss's template handles past reasoning
+     differently), and the 5 reloads that happened on compaction steps.
+   - *Step 2, fix* the cause found, with a test that fails before it. Number: on that bench, 0 prefix breaks and 85% or
+     more of prompt tokens from cache; `quail bench verify` clean for gpt-oss and ornith.
+
+5. **Say when another program makes Ollama swap models.** On 2026-11-30 the 128k ornith model was reloaded on 13
+   tool steps in a row (5–14 s each, once 102 s) while an eval used a different model on the same GPU. Nothing told
+   the user. quail's own model switches (handing over to the heavy model, the fast model, embeddings) cause
+   reloads too, and those are expected.
+   - *Build.* After a reload in the middle of a turn (not the turn's first request) taking over 2 s, quail asks Ollama
+     which models are loaded (`/api/ps`). If a model quail didn't send this turn is loaded, it shows one notice per
+     session: "ornith-1.5:9b was reloaded mid-turn (8.3 s): another program is using Ollama with qwen3.5:4b. Each
+     step reloads while both run. Close the other program, or set OLLAMA_MAX_LOADED_MODELS=2 if both fit in
+     memory." Telemetry records the cause (`reloadCause: own | other | unknown`) and `quail stats` splits reloads by
+     it, so quail's own switches can be measured separately.
+   - *Tests.* With the fake Ollama: a mid-turn reload with a foreign model in `/api/ps` shows the notice once; a reload
+     right after quail itself switched models doesn't; a failing `/api/ps` call shows nothing.
+
+Not in v0.7: a different edit format, best-of-n, an LLM judge, a retrieval corpus (reasons under v0.6), and
+run_command failures (mostly real test failures, the model doing its job).
 
 ## 6. Testing
 
