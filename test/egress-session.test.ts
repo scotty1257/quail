@@ -289,7 +289,9 @@ describe('scripts after a taint', () => {
 });
 
 describe('a debug script the model writes outside the project', () => {
-  it('runs unasked, then and in later calls, and inline code after it too (no taint)', async () => {
+  // Each call writes the script on the line that runs it, as models nearly always do: a command's redirection makes
+  // a file the conversation's own only on that line, so a bare `node OUT/debug.mjs` later would still taint.
+  it('runs unasked each time it is written and run on one line, and inline code after it too (no taint)', async () => {
     const out = realTempDir('egress-out');
     // Left by an earlier run, as /tmp/debug.mjs usually is.
     writeFileSync(join(out, 'debug.mjs'), 'console.log("old");\n');
@@ -299,7 +301,7 @@ describe('a debug script the model writes outside the project', () => {
       s,
       [
         call('run_command', { command: `${write}\nnode ${out}/debug.mjs 2>&1 | head -30` }),
-        call('run_command', { command: `node ${out}/debug.mjs` }),
+        call('run_command', { command: `${write}\nnode ${out}/debug.mjs` }),
         call('run_command', { command: 'node -e "1"' }),
       ],
       () => 'no',

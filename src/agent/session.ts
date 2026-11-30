@@ -61,7 +61,6 @@ import {
 import { continuation } from './continuation';
 import {
   callTaint,
-  callWrites,
   EgressGuard,
   egressReason,
   localServicePorts,
@@ -1404,7 +1403,7 @@ export class Session {
       stopAfter = r.stop;
     }
     this.egress.note(callTaint(name, args, this.taintContext(tool)));
-    this.egress.wrote(callWrites(name, args, this.cwd), started);
+    if (!result.isError) this.egress.wrote(name, args, this.cwd);
     state.repeats.ran(name, admitted.args, !result.isError && (risk === 'write' || risk === 'exec'));
     // Classified before checks, hooks and the output cap add to the text (the cap can cut run_command's exit line).
     const outcome = answer.outcome({ ok: !result.isError, output: result.output, summary: result.summary });

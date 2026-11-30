@@ -1,13 +1,13 @@
-import { mkdirSync, utimesSync, writeFileSync } from 'node:fs';
+import { linkSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { callTaint, callWrites, EgressGuard, type TaintContext } from '../src/agent/egress';
+import { callTaint, EgressGuard, type TaintContext } from '../src/agent/egress';
 import { realTempDir, stubHome } from './helpers';
 
 /**
- * Files the conversation wrote itself by truncating them (`cat > /tmp/debug.mjs <<EOF`) don't count as reading
- * outside the project when a later word runs or reads them: their content is what the model's own command printed.
- * Small models debug this way, and the taint used to cost them the rest of the turn.
+ * Files the conversation wrote itself (`cat > /tmp/debug.mjs <<EOF` on the same line, or write_file) don't count as
+ * reading outside the project when they are read back: their content is what the model's own call wrote. Small models
+ * debug this way, and the taint used to cost them the rest of the turn.
  */
 let home: string;
 let project: string;
@@ -29,18 +29,19 @@ beforeEach(() => {
 const taintOf = (command: string, o: Partial<TaintContext> = {}) =>
   callTaint('run_command', { command }, { cwd: project, ...o });
 
-const heredocThenRun = () =>
-  [
-    `cat > ${out}/debug.mjs <<'EOF'`,
-    "import { createContext, handle } from './src/router.js';",
-    'console.log(handle(createContext()) > 2 && "ok");',
-    'EOF',
-    `node ${out}/debug.mjs 2>&1 | head -30`,
-  ].join('\n');
+const OUTSIDE = /outside the project/;
 
 describe('within one command line', () => {
   it('a script written by a heredoc and then run does not taint, though an older copy existed', () => {
-    expect(taintOf(heredocThenRun())).toBeUndefined();
+    const line = [
+      `cat > ${out}/debug.mjs <<'EOF'`,
+      "import { createContext, handle } from './src/router.js';",
+      '// a comment, and a # that is not one',
+      'console.log(handle(createContext()) > 2 && "ok");',
+      'EOF',
+      `node ${out}/debug.mjs 2>&1 | head -30`,
+    ].join('\n');
+    expect(taintOf(line)).toBeUndefined();
   });
 
   it('a file truncated by >, >| or &> earlier in the line does not taint when read later', () => {
@@ -50,28 +51,59 @@ describe('within one command line', () => {
   });
 
   it('>> keeps what was there, so reading the file still taints', () => {
-    expect(taintOf(`echo hi >> ${out}/log.txt; cat ${out}/log.txt`)).toMatch(/outside the project/);
+    expect(taintOf(`echo hi >> ${out}/log.txt; cat ${out}/log.txt`)).toMatch(OUTSIDE);
   });
 
   it('a read before the write, or alongside it in a pipe or the background, still taints', () => {
-    expect(taintOf(`cat ${out}/log.txt; echo hi > ${out}/log.txt`)).toMatch(/outside the project/);
-    expect(taintOf(`echo hi > ${out}/log.txt | cat ${out}/log.txt`)).toMatch(/outside the project/);
-    expect(taintOf(`echo hi > ${out}/log.txt & cat ${out}/log.txt`)).toMatch(/outside the project/);
-    expect(taintOf(`echo "$(cat ${out}/log.txt)" > ${out}/log.txt`)).toMatch(/outside the project/);
+    expect(taintOf(`cat ${out}/log.txt; echo hi > ${out}/log.txt`)).toMatch(OUTSIDE);
+    expect(taintOf(`echo hi > ${out}/log.txt | cat ${out}/log.txt`)).toMatch(OUTSIDE);
+    expect(taintOf(`echo hi > ${out}/log.txt & cat ${out}/log.txt`)).toMatch(OUTSIDE);
+    expect(taintOf(`echo "$(cat ${out}/log.txt)" > ${out}/log.txt`)).toMatch(OUTSIDE);
+  });
+
+  it('an earlier read is matched by real path ignoring case, as on a macOS disk', () => {
+    writeFileSync(join(out, 'out.txt'), 'earlier\n');
+    expect(taintOf(`cat ${out}/Out.txt; : > ${out}/out.txt; cat ${out}/out.txt`)).toMatch(OUTSIDE);
+    mkdirSync(join(out, 'sub'));
+    expect(taintOf(`cat ${out}/sub/../log.txt; : > ${out}/log.txt; cat ${out}/log.txt`)).toMatch(OUTSIDE);
   });
 
   it('a write that may not run (after && or ||) does not make the file ours', () => {
-    expect(taintOf(`test -e x && echo hi > ${out}/log.txt; cat ${out}/log.txt`)).toMatch(/outside the project/);
-    expect(taintOf(`test -e x || echo hi > ${out}/log.txt; cat ${out}/log.txt`)).toMatch(/outside the project/);
+    expect(taintOf(`test -e x && echo hi > ${out}/log.txt; cat ${out}/log.txt`)).toMatch(OUTSIDE);
+    expect(taintOf(`test -e x || echo hi > ${out}/log.txt; cat ${out}/log.txt`)).toMatch(OUTSIDE);
   });
 
-  it('a redirect that is only text in a here-doc body does not make the file ours', () => {
-    const line = [`cat <<'EOF'`, `: > ${out}/log.txt`, 'EOF', `cat ${out}/log.txt`].join('\n');
-    expect(taintOf(line)).toMatch(/outside the project/);
+  it('a redirect that is only text in a here-doc body or a comment does not make the file ours', () => {
+    const body = [`cat <<'EOF'`, `: > ${out}/log.txt`, 'EOF', `cat ${out}/log.txt`].join('\n');
+    expect(taintOf(body)).toMatch(OUTSIDE);
+    expect(taintOf(`ls # ; : > ${out}/log.txt\ncat ${out}/log.txt`)).toMatch(OUTSIDE);
   });
 
-  it('under noclobber a > to an existing file fails, so the file is not ours', () => {
-    expect(taintOf(`set -C; echo hi > ${out}/log.txt; cat ${out}/log.txt`)).toMatch(/outside the project/);
+  it('a redirect inside a script given as a word (sh -c, eval, xargs, trap) does not make the file ours', () => {
+    for (const writer of [
+      `sh -c 'false && : > ${out}/log.txt'`,
+      `bash -c ': > ${out}/log.txt'`,
+      `eval ': > ${out}/log.txt'`,
+      `echo x | xargs sh -c ': > ${out}/log.txt'`,
+      `trap ': > ${out}/log.txt' EXIT`,
+      `env sh -c ': > ${out}/log.txt'`,
+    ])
+      expect(taintOf(`${writer}; cat ${out}/log.txt`), writer).toMatch(OUTSIDE);
+  });
+
+  it('nothing is ours on a line that changes HOME, the folder or shell options', () => {
+    mkdirSync(join(out, 'h'));
+    writeFileSync(join(out, 'h', 'n.txt'), 'earlier\n');
+    expect(taintOf(`HOME=${out}/h; : > ~/n.txt; cat ${out}/h/n.txt`)).toMatch(OUTSIDE);
+    expect(taintOf(`set -C; echo hi > ${out}/log.txt; cat ${out}/log.txt`)).toMatch(OUTSIDE);
+    expect(taintOf(`setopt noclobber; : > ${out}/log.txt; cat ${out}/log.txt`)).toMatch(OUTSIDE);
+    expect(taintOf(`shopt -s extglob; : > ${out}/log.txt; cat ${out}/log.txt`)).toMatch(OUTSIDE);
+    expect(taintOf(`echo x; cd ${out}; : > log.txt; cat ${out}/log.txt`)).toMatch(OUTSIDE);
+  });
+
+  it('a file with another hard link is not ours: its content is reachable by the other name too', () => {
+    linkSync(join(out, 'log.txt'), join(out, 'other.txt'));
+    expect(taintOf(`: > ${out}/log.txt; cat ${out}/log.txt`)).toMatch(OUTSIDE);
   });
 
   it('secrets stay secrets: a secret read after a write, a secret written then read, an outside .env', () => {
@@ -83,49 +115,57 @@ describe('within one command line', () => {
 });
 
 describe('across calls', () => {
-  /** Run `command` "for real" by writing what it would write, then let the guard remember it. */
-  function ran(g: EgressGuard, command: string, write: () => void) {
-    const since = Date.now();
-    write();
-    g.wrote(callWrites('run_command', { command }, project), since);
+  it('a command that wrote a file in an earlier call does not make it ours', () => {
+    const g = new EgressGuard();
+    g.wrote('run_command', { command: `echo hi > ${out}/log.txt` }, project);
+    writeFileSync(join(out, 'log.txt'), 'hi\n');
+    expect(taintOf(`cat ${out}/log.txt`, { owns: g.owns })).toMatch(OUTSIDE);
+  });
+
+  /** write_file "ran": the file holds `content`, then the guard remembers it. */
+  function wroteFile(g: EgressGuard, path: string, content: string) {
+    writeFileSync(path, content);
+    g.wrote('write_file', { path, content }, project);
   }
 
-  it('a script the session wrote with a heredoc runs later without tainting, until something else changes it', () => {
+  it('a file write_file wrote is ours while its content is unchanged', () => {
     const g = new EgressGuard();
     const script = join(out, 'check.mjs');
-    ran(g, `cat > ${script} <<'EOF'\nconsole.log(1)\nEOF`, () => writeFileSync(script, 'console.log(1)\n'));
+    wroteFile(g, script, 'console.log(1)\n');
     expect(taintOf(`node ${script}`, { owns: g.owns })).toBeUndefined();
-    expect(taintOf(`node ${script}`)).toMatch(/outside the project/);
-
-    writeFileSync(script, 'console.log(require("fs").readFileSync("/etc/hosts", "utf8"))\n');
-    expect(taintOf(`node ${script}`, { owns: g.owns })).toMatch(/outside the project/);
+    expect(callTaint('read_file', { path: script }, { cwd: project, owns: g.owns })).toBeUndefined();
+    expect(taintOf(`node ${script}`)).toMatch(OUTSIDE);
+    // edit_file shows what was there before the edit, so it still counts.
+    expect(callTaint('edit_file', { path: script }, { cwd: project, owns: g.owns })).toMatch(OUTSIDE);
   });
 
-  it('a redirect the call did not carry out (the file kept its old time) does not make the file ours', () => {
+  it('not once anything changed the content, even keeping the size and time', () => {
     const g = new EgressGuard();
-    const log = join(out, 'log.txt');
-    utimesSync(log, new Date(2020, 0, 1), new Date(2020, 0, 1));
-    ran(g, `test -e nope && echo hi > ${log}`, () => {});
-    ran(g, `echo hi > ${log}`, () => {}); // noclobber or a failed write: nothing changed
-    expect(taintOf(`cat ${log}`, { owns: g.owns })).toMatch(/outside the project/);
+    const script = join(out, 'check.mjs');
+    wroteFile(g, script, 'console.log(1)\n');
+    writeFileSync(script, 'console.log(2)\n');
+    expect(taintOf(`node ${script}`, { owns: g.owns })).toMatch(OUTSIDE);
   });
 
-  it('write_file outside the project makes the file ours; read_file of it does not taint', () => {
+  it('not when the file does not hold what write_file was given, or has another hard link', () => {
     const g = new EgressGuard();
     const notes = join(out, 'notes.md');
-    const since = Date.now();
-    writeFileSync(notes, '# notes\n');
-    g.wrote(callWrites('write_file', { path: notes, content: '# notes\n' }, project), since);
-    expect(callTaint('read_file', { path: notes }, { cwd: project, owns: g.owns })).toBeUndefined();
+    writeFileSync(notes, 'something else\n');
+    g.wrote('write_file', { path: notes, content: '# notes\n' }, project);
+    expect(taintOf(`cat ${notes}`, { owns: g.owns })).toMatch(OUTSIDE);
+
+    wroteFile(g, notes, '# notes\n');
+    linkSync(notes, join(out, 'notes-link.md'));
+    expect(taintOf(`cat ${notes}`, { owns: g.owns })).toMatch(OUTSIDE);
   });
 
   it('forgets ownership on /clear, and keeps only the most recent files', () => {
     const g = new EgressGuard();
     const files = Array.from({ length: 51 }, (_, i) => join(out, `f${i}.txt`));
-    for (const f of files) ran(g, `echo x > ${f}`, () => writeFileSync(f, 'x\n'));
-    expect(taintOf(`cat ${files[0]}`, { owns: g.owns })).toMatch(/outside the project/);
+    for (const f of files) wroteFile(g, f, `${f}\n`);
+    expect(taintOf(`cat ${files[0]}`, { owns: g.owns })).toMatch(OUTSIDE);
     expect(taintOf(`cat ${files[50]}`, { owns: g.owns })).toBeUndefined();
     g.reset();
-    expect(taintOf(`cat ${files[50]}`, { owns: g.owns })).toMatch(/outside the project/);
+    expect(taintOf(`cat ${files[50]}`, { owns: g.owns })).toMatch(OUTSIDE);
   });
 });

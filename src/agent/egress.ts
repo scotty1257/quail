@@ -1,10 +1,11 @@
-import { statSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { closeSync, fstatSync, openSync, readSync } from 'node:fs';
 import type { Message } from 'ollama';
 import type { Config } from '../config';
 import { realTarget, resolvePath } from '../pathutil';
 import type { Risk, ToolDef } from '../tools/registry';
 import { readTaintReason } from '../tools/sensitive';
-import { commandNetworkReason, commandReadTaint, commandRunsCode, commandWrittenFiles } from '../tools/shell';
+import { commandNetworkReason, commandReadTaint, commandRunsCode } from '../tools/shell';
 import { unwrapCall } from './request';
 
 /**
@@ -38,35 +39,41 @@ import { unwrapCall } from './request';
  *   code asks instead, and configured checks are skipped rather than run online.
  */
 
-/**
- * The files a call empties and writes whole, by absolute path, for EgressGuard.wrote: a run_command line's plain
- * truncating redirections (commandWrittenFiles) and write_file's file. edit_file keeps what was there, so it is left
- * out.
- */
-export function callWrites(name: string, args: Record<string, unknown>, cwd: string): string[] {
-  if (name === 'run_command' && typeof args.command === 'string') return commandWrittenFiles(args.command, cwd);
-  if (name === 'write_file' && typeof args.path === 'string') return [resolvePath(cwd, args.path)];
-  return [];
-}
-
 /** How many files EgressGuard remembers writing; the oldest go first. */
 const OWNED_LIMIT = 50;
 
-/** What a file looked like right after this conversation wrote it, to tell whether anything changed it since. */
-interface FileStamp {
+/** The largest file EgressGuard reads back to compare with what write_file wrote; a bigger one is never owned. */
+const OWNED_MAX_BYTES = 1024 * 1024;
+
+/** What write_file left in a file: which file it is, and a hash of its content. */
+interface WrittenFile {
   dev: number;
   ino: number;
-  size: number;
-  mtimeMs: number;
+  sha256: string;
 }
 
-/** A regular file's stamp, or undefined for anything else (a folder, a FIFO, a device, a missing file). */
-function stampOf(real: string): FileStamp | undefined {
+const sha256 = (data: string | Buffer) => createHash('sha256').update(data).digest('hex');
+
+/**
+ * The file at a real path as it is now, when it is a regular file of at most OWNED_MAX_BYTES with no other hard link,
+ * read through one descriptor so the stat and the content belong to the same file. Undefined for anything else (a
+ * folder, a FIFO, a device, a missing or bigger file).
+ */
+function writtenFileNow(real: string): WrittenFile | undefined {
+  let fd: number | undefined;
   try {
-    const st = statSync(real);
-    return st.isFile() ? { dev: st.dev, ino: st.ino, size: st.size, mtimeMs: st.mtimeMs } : undefined;
+    fd = openSync(real, 'r');
+    const st = fstatSync(fd);
+    if (!st.isFile() || st.nlink !== 1 || st.size > OWNED_MAX_BYTES) return;
+    const buf = Buffer.alloc(st.size + 1);
+    let size = 0;
+    for (let n = 1; n > 0 && size < buf.length; size += n) n = readSync(fd, buf, size, buf.length - size, size);
+    if (size > st.size) return; // it grew while being read
+    return { dev: st.dev, ino: st.ino, sha256: sha256(buf.subarray(0, size)) };
   } catch {
-    return undefined;
+    return;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
   }
 }
 
@@ -207,12 +214,12 @@ export class EgressGuard {
   /** User messages already looked at, by identity (compaction and rewind replace the array, not the objects). */
   private seen = new WeakSet<object>();
   /**
-   * Files this conversation's own calls emptied and wrote (callWrites), by real path, with their stamp right after.
-   * A small model debugs by writing /tmp/debug.mjs and running it; reading such a file back shows only what its
-   * own call wrote, so it isn't a read outside the project while the stamp still matches. Never saved: a resumed
-   * conversation owns nothing (fails closed).
+   * Files outside the project this conversation wrote whole with write_file, by real path. Reading one back shows only
+   * what the model itself wrote, so it isn't a read outside the project while the file is the same one and its content
+   * still hashes the same; a time stamp alone is never enough. A command's own redirections count only on the same
+   * line (see commandReadTaint). Never saved: a resumed conversation owns nothing (fails closed).
    */
-  private owned = new Map<string, FileStamp>();
+  private owned = new Map<string, WrittenFile>();
 
   /** What tainted the conversation, or undefined. */
   get taint(): string | undefined {
@@ -243,26 +250,25 @@ export class EgressGuard {
   }
 
   /**
-   * Remember the files a call just wrote (callWrites), each only when it is a regular file the call changed: its
-   * modification time is at or after `since`, when the call started. A write that didn't happen (a failed redirection,
-   * noclobber, a statement that didn't run) leaves the old time, and the file stays someone else's.
+   * Remember the file a successful write_file call wrote, when the file now holds exactly `content` (it is checked
+   * against the disk, so a tool that changed the text, or anything that wrote in between, leaves it unowned). Other
+   * tools are ignored.
    */
-  wrote(paths: string[], since: number) {
-    for (const path of paths) {
-      const real = realTarget(path);
-      const stamp = real && stampOf(real);
-      if (!real || !stamp || stamp.mtimeMs < since) continue;
-      this.owned.delete(real);
-      this.owned.set(real, stamp);
-      if (this.owned.size > OWNED_LIMIT) this.owned.delete(this.owned.keys().next().value as string);
-    }
+  wrote(name: string, args: Record<string, unknown>, cwd: string) {
+    if (name !== 'write_file' || typeof args.path !== 'string' || typeof args.content !== 'string') return;
+    const real = realTarget(resolvePath(cwd, args.path));
+    const now = real && writtenFileNow(real);
+    if (!real || !now || now.sha256 !== sha256(args.content)) return;
+    this.owned.delete(real);
+    this.owned.set(real, now);
+    if (this.owned.size > OWNED_LIMIT) this.owned.delete(this.owned.keys().next().value as string);
   }
 
-  /** Whether this conversation wrote the file at real path `real` and nothing has changed it since (see wrote). */
+  /** Whether write_file wrote the file at real path `real` and it is still the same file with the same content. */
   owns = (real: string): boolean => {
     const was = this.owned.get(real);
-    const now = was && stampOf(real);
-    return !!now && now.dev === was.dev && now.ino === was.ino && now.size === was.size && now.mtimeMs === was.mtimeMs;
+    const now = was && writtenFileNow(real);
+    return !!now && now.dev === was.dev && now.ino === was.ino && now.sha256 === was.sha256;
   };
 
   /** A fresh conversation (/clear). */

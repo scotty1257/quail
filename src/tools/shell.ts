@@ -544,11 +544,26 @@ export function commandReadTaint(
  */
 const TRUNCATING = new Set(['>', '>|', '&>']);
 
-/** Text that turns on noclobber, under which `>` fails on a file that already exists. */
-const NOCLOBBER = /\bset\b[^\n;&|]*(-[a-zA-Z]*C\b|noclobber)/;
+/**
+ * Text that changes how the rest of a line resolves a path or treats a `>`: a folder change, an assignment to HOME,
+ * PWD, OLDPWD or CDPATH (`~` and relative paths follow them), and shell options (noclobber makes `>` fail on a file
+ * that exists). Matched anywhere on the line, here-doc bodies included, so a false match only owns less.
+ */
+const SHELL_STATE =
+  /(^|[^\w-])(cd|pushd|popd|chdir|setopt|unsetopt|shopt|noclobber)(?![\w-])|\bset\s+[-+][a-zA-Z]*[Co]|\b(HOME|PWD|OLDPWD|CDPATH)\+?=/;
 
 /** Text in a statement that nests or groups commands, which may run before or instead of its redirection. */
 const NESTS = /[`(){}]|\$\(/;
+
+/**
+ * Programs that run a script or a command given as a word (`sh -c '… > f'`, `eval`, `xargs`, `ssh host '…'`). A
+ * redirection shellwords finds inside that word may not run, or may run elsewhere, so a statement that runs one
+ * owns nothing.
+ */
+const SCRIPT_WORD_RUNNERS = new Set([
+  ...['sh', 'bash', 'zsh', 'dash', 'ksh', 'ash', 'fish', 'csh', 'tcsh', 'busybox'],
+  ...['eval', 'trap', 'xargs', 'watch', 'ssh', 'parallel', 'env', 'su', 'script', 'find'],
+]);
 
 /** A top-level statement and where its text sits in the line, with the gaps that separate it from its neighbours. */
 interface PlacedStatement {
@@ -580,7 +595,7 @@ function placeStatements(text: string, raws: string[]): PlacedStatement[] | unde
 /**
  * Where the here-doc bodies in a line are, as [start, end) offsets, terminator lines included. shellwords reads a
  * body as commands, so a `> file` in it would look like a redirection. A `<<` the scan mistakes for a here-doc only
- * hides statements from truncatingWrites, which then owns less (fails closed).
+ * hides statements from lineOwnedFiles as writers, which then owns less (fails closed).
  */
 function hereDocBodies(text: string): [number, number][] {
   const bodies: [number, number][] = [];
@@ -607,63 +622,75 @@ function hereDocBodies(text: string): [number, number][] {
   return bodies;
 }
 
+/** Characters after which a `#` starts a comment. */
+const COMMENT_AFTER = new Set([' ', '\t', '\n', ';', '&', '|', '(', ')', '<', '>']);
+
+/**
+ * Whether the shell would see a comment in `text` outside its here-doc `bodies`: a `#` that starts a word, outside
+ * quotes. shellwords reads past a comment, so `ls # ; : > f` would look like it empties f. Unbalanced quotes count
+ * as a comment (fails closed).
+ */
+function hasComment(text: string, bodies: [number, number][]): boolean {
+  let quote = '';
+  for (let i = 0; i < text.length; i++) {
+    const body = bodies.find(([a]) => a === i);
+    if (body) {
+      i = body[1] - 1;
+      continue;
+    }
+    const c = text[i];
+    if (quote) {
+      if (c === quote) quote = '';
+      else if (c === '\\' && quote === '"') i++;
+    } else if (c === "'" || c === '"') quote = c;
+    else if (c === '\\') i++;
+    else if (c === '#' && (i === 0 || COMMENT_AFTER.has(text[i - 1]))) return true;
+  }
+  return quote !== '';
+}
+
 /** A gap between statements after which the next one runs only once the previous one has finished. */
 const SEQUENTIAL_GAP = /^\s*(;|&&)?\s*$/;
 
-/** One statement's truncating writes (see truncatingWrites). */
-interface TruncatingWrite {
-  /** The statement's place in `statements`. */
-  index: number;
-  statements: PlacedStatement[];
-  /** The files it empties, by absolute path. */
-  files: string[];
-  completes: boolean;
+/** Where a word could lead from `here`, `..` walked as the kernel does (physicalPath), by real path and lower case. */
+function wordKeys(word: string, here: string): { key: string; partial: boolean }[] {
+  return wordPaths(word, here).map((w) => {
+    const path = /(^|\/)\.\.(\/|$)/.test(w.known) ? physicalPath(here, w.known) : w.path;
+    return { key: (w.partial ? path : (realTarget(path) ?? path)).toLowerCase(), partial: w.partial };
+  });
 }
 
 /**
- * The truncating writes in a line that surely ran, in order: each top-level statement that runs unconditionally
- * (first on the line, or after `;` or a newline, so not after `&&`, `||`, `|` or `&`), isn't part of a here-doc body
- * and nests nothing (`$(…)`, a subshell or a group may run first or not at all), with the files it empties (`>`,
- * `>|`, `&>`, by a plain path). `completes` says the statement finishes before the next one starts (it is followed by
- * `;`, `&&`, a newline or the end, not a pipe or `&`). Undefined when the statements can't be placed in the text.
+ * Whether `words` could name `file` (a real path, lower case): a word that leads to it, compared by real path and
+ * ignoring case as macOS disks do, a partial word that could become it, or the file's name anywhere in a word.
  */
-function truncatingWrites(text: string, here: string): TruncatingWrite[] | undefined {
-  const statements = placeStatements(
-    text,
-    parseShellLine(text).statements.map((s) => s.raw),
+function mayName(words: string[], file: string, here: string): boolean {
+  const name = basename(file);
+  return words.some(
+    (w) =>
+      w.toLowerCase().includes(name) ||
+      wordKeys(w, here).some(({ key, partial }) => (partial ? couldBe(key, [file]) : key === file)),
   );
-  if (!statements) return;
-  const bodies = hereDocBodies(text);
-  const writes: TruncatingWrite[] = [];
-  for (const [index, s] of statements.entries()) {
-    const unconditional =
-      index === 0
-        ? /^\s*$/.test(s.before)
-        : SEQUENTIAL_GAP.test(s.before) && /[;\n]/.test(s.before) && !s.before.includes('&&');
-    if (!unconditional || NESTS.test(s.raw) || bodies.some(([a, b]) => s.start >= a && s.start < b)) continue;
-    const files = parseShellLine(s.raw)
-      .redirects.filter((r) => TRUNCATING.has(r.operator) && !r.unresolved)
-      .map((r) => wordPaths(r.target, here)[0])
-      .filter((p) => p && !p.partial)
-      .map((p) => p.path);
-    if (files.length === 0) continue;
-    const completes = SEQUENTIAL_GAP.test(s.after) && (index === statements.length - 1 || /[;\n]|&&/.test(s.after));
-    writes.push({ index, statements, files, completes });
-  }
-  return writes;
 }
 
-/** Whether a statement's text could name `file`: by its name, or through a word quail can't resolve. */
-function mayName(raw: string, file: string): boolean {
-  const statement = parseShellLine(raw);
-  const unresolved = statement.commands.some((c) => c.unresolved) || statement.redirects.some((r) => r.unresolved);
-  return unresolved || raw.includes(basename(file));
-}
+/** Every word of a parsed statement that could name a file: each form's program and arguments, and each redirection. */
+const statementWords = (line: ShellLine) => [
+  ...line.commands.flatMap((c) => c.argv),
+  ...line.redirects.map((r) => r.target),
+];
 
-/** Whether `path` is a regular file this process may write, so a `>` to it would not have failed for permissions. */
+/** A parsed statement holds a word quail can't resolve (`$X`), which could name any file. */
+const unresolvedIn = (line: ShellLine) =>
+  line.commands.some((c) => c.unresolved) || line.redirects.some((r) => r.unresolved);
+
+/**
+ * Whether `path` is a regular file this process may write and that has no other hard link: a `>` to it would not have
+ * failed for permissions, and its content is reachable only by this name.
+ */
 function writableFile(path: string): boolean {
   try {
-    if (!statSync(path).isFile()) return false;
+    const st = statSync(path);
+    if (!st.isFile() || st.nlink !== 1) return false;
     accessSync(path, constants.W_OK);
     return true;
   } catch {
@@ -671,44 +698,64 @@ function writableFile(path: string): boolean {
   }
 }
 
+/** Whether a placed statement runs whatever came before it: first on the line, or after `;` or a newline. */
+const runsUnconditionally = (s: PlacedStatement, index: number) =>
+  index === 0
+    ? /^\s*$/.test(s.before)
+    : SEQUENTIAL_GAP.test(s.before) && /[;\n]/.test(s.before) && !s.before.includes('&&');
+
+/** Whether a placed statement finishes before the next one starts: followed by `;`, `&&`, a newline or the end. */
+const finishesFirst = (s: PlacedStatement, last: boolean) =>
+  SEQUENTIAL_GAP.test(s.after) && (last || /[;\n]|&&/.test(s.after));
+
 /**
- * Which files `text` (run in `here`) empties before anything on it reads them, as a test on a real path: a regular,
- * writable file that an unconditional statement empties (truncatingWrites), when that statement finishes before the
- * next one starts and nothing before it, or in its own words, may name the file. Such a file holds only what the
- * line itself wrote (`cat > /tmp/debug.mjs <<EOF … EOF` then `node /tmp/debug.mjs`), however old the file was.
- * Nothing on a line that changes folder or turns on noclobber is owned. readTaintReason keeps secrets and
+ * Which files `text` (run in `here`) empties before anything on it reads them, as a test on a real path. Such a
+ * file holds only what the line itself wrote (`cat > /tmp/debug.mjs <<EOF … EOF` then `node /tmp/debug.mjs`),
+ * however old it was. A file is owned when a top-level statement empties it (`>`, `>|`, `&>`, by a plain path) and
+ * that statement:
+ * - runs unconditionally (not after `&&`, `||`, `|` or `&`) and finishes before the next one starts (not before a
+ *   pipe or `&`);
+ * - isn't part of a here-doc body, nests nothing (`$(…)`, a subshell or a group may run first or not at all) and
+ *   runs no script given as a word (SCRIPT_WORD_RUNNERS), so the redirection is its own and top-level;
+ * - and neither it nor anything before it may name the file (mayName) or holds a word quail can't resolve.
+ * The file must also be regular, writable and have one link (writableFile). Nothing is owned on a line with a
+ * comment, or that changes folder, HOME or shell options (SHELL_STATE). readTaintReason keeps secrets and
  * environment files tainting whatever this says.
  */
 function lineOwnedFiles(text: string, here: string): (real: string) => boolean {
-  if (NOCLOBBER.test(text) || /(^|[\s;&|(){}])(cd|pushd|popd|chdir)(?=$|[\s;&|(){}])/.test(text)) return () => false;
+  const none = () => false;
+  const bodies = hereDocBodies(text);
+  if (SHELL_STATE.test(text) || hasComment(text, bodies)) return none;
+  const statements = placeStatements(
+    text,
+    parseShellLine(text).statements.map((s) => s.raw),
+  );
+  if (!statements) return none;
+  const parsed = statements.map((s) => parseShellLine(s.raw));
   const owned = new Set<string>();
-  for (const { index, statements, files, completes } of truncatingWrites(text, here) ?? []) {
-    if (!completes) continue;
-    const self = parseShellLine(statements[index].raw);
+  for (const [index, s] of statements.entries()) {
+    const self = parsed[index];
+    const earlier = parsed.slice(0, index);
+    const ownRedirects =
+      new Set(self.commands.map((c) => c.invocation)).size === 1 &&
+      !self.commands.some((c) => SCRIPT_WORD_RUNNERS.has(programName(c.argv[0] ?? '')));
+    if (!runsUnconditionally(s, index) || !finishesFirst(s, index === statements.length - 1)) continue;
+    if (!ownRedirects || NESTS.test(s.raw) || bodies.some(([a, b]) => s.start >= a && s.start < b)) continue;
+    if (unresolvedIn(self) || earlier.some(unresolvedIn)) continue;
     const ownWords = [
-      ...self.commands.flatMap((c) => c.argv.slice(1)),
+      ...self.commands.flatMap((c) => c.argv),
       ...self.redirects.filter((r) => !TRUNCATING.has(r.operator)).map((r) => r.target),
     ];
-    for (const file of files) {
-      const earlier = statements.slice(0, index).some((s) => mayName(s.raw, file));
-      const own = self.commands.some((c) => c.unresolved) || ownWords.some((w) => w.includes(basename(file)));
-      if (!earlier && !own) owned.add(file);
+    for (const r of self.redirects.filter((r) => TRUNCATING.has(r.operator))) {
+      const [target] = wordKeys(r.target, here);
+      if (!target || target.partial) continue;
+      const file = target.key;
+      if (mayName(ownWords, file, here) || earlier.some((l) => mayName(statementWords(l), file, here))) continue;
+      owned.add(file);
     }
   }
-  if (owned.size === 0) return () => false;
-  return (real) => [...owned].some((file) => (realTarget(file) ?? file) === real) && writableFile(real);
-}
-
-/**
- * The files a command line surely emptied and wrote, by absolute path, for the egress guard to remember after the
- * call ran (see EgressGuard.wrote, which also checks that the call changed them). The same unconditional,
- * plain-path writes lineOwnedFiles trusts, but a later statement may run alongside: the call is over by then.
- */
-export function commandWrittenFiles(cmd: string, cwd: string): string[] {
-  const start = leadingCd(cmd, cwd);
-  const text = start?.rest ?? cmd;
-  if (/(^|[\s;&|(){}])(cd|pushd|popd|chdir)(?=$|[\s;&|(){}])/.test(text)) return [];
-  return [...new Set((truncatingWrites(text, start?.cwd ?? cwd) ?? []).flatMap((w) => w.files))];
+  if (owned.size === 0) return none;
+  return (real) => owned.has(real.toLowerCase()) && writableFile(real);
 }
 
 /**
