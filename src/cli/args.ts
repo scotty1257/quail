@@ -18,6 +18,7 @@ const OPTIONS = {
   models: { type: 'string' },
   suite: { type: 'string' },
   suggest: { type: 'boolean' },
+  runs: { type: 'string' },
   remove: { type: 'boolean' },
   refresh: { type: 'boolean' },
   raw: { type: 'boolean' },

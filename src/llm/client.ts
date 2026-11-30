@@ -36,6 +36,8 @@ export interface ChatOptions {
   numCtx?: number;
   keepAlive?: string;
   temperature?: number;
+  /** Sampling seed, sent only when set: `quail eval --runs` gives each repeat its own. */
+  seed?: number;
   format?: object;
   maxTokens?: number;
   /** Send each assistant message's reasoning back to the server. */
@@ -93,6 +95,7 @@ export async function* chatStream(host: string, o: ChatOptions): AsyncGenerator<
       numCtx: o.numCtx,
       keepAlive: o.keepAlive,
       temperature: o.temperature,
+      seed: o.seed,
       format: o.format,
       maxTokens: o.maxTokens,
       replayThinking: o.replayThinking,

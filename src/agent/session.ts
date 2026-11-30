@@ -136,6 +136,8 @@ export class Session {
   model: string;
   think: boolean;
   auto: boolean;
+  /** Sampling seed for every request this session makes; unset in normal use (set by `quail eval --runs`). */
+  seed?: number;
   tools: ToolDef[];
   messages: Message[];
   summary = '';
@@ -801,6 +803,7 @@ export class Session {
         numCtx: requestCtx(this.config, this.model),
         keepAlive: keepAlive(this.config, this.model),
         temperature: this.config.temperature[this.mode],
+        seed: this.seed,
         maxTokens: limits.maxTokens > 0 ? limits.maxTokens : undefined,
         replayThinking: reasoning === 'preserve',
         extraToolNames: this.surface?.extras.map((t) => t.name),

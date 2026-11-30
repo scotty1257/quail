@@ -240,6 +240,7 @@ export class OpenAIBackend implements Backend {
     };
     if (req.tools?.length) body.tools = req.tools;
     if (req.temperature !== undefined) body.temperature = req.temperature;
+    if (req.seed !== undefined) body.seed = req.seed;
     if (req.maxTokens !== undefined) body.max_tokens = req.maxTokens;
     if (req.format) body.response_format = { type: 'json_schema', json_schema: { name: 'output', schema: req.format } };
     if (req.think && r.provider === 'openrouter')

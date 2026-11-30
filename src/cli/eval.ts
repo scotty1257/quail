@@ -1,14 +1,47 @@
+import { basename } from 'node:path';
 import chalk from 'chalk';
+import { LIVE_TASKS } from '../bench/tasks';
 import type { Config } from '../config';
-import { loadEvalHistory, runEval, saveResults, suggestionReport, suggestModels, summarize } from '../eval';
+import {
+  compareRuns,
+  comparisonReport,
+  loadEvalHistory,
+  parseRuns,
+  readResultsFile,
+  runEval,
+  saveResults,
+  selectTasks,
+  suggestionReport,
+  suggestModels,
+  summarize,
+} from '../eval';
 import { listModels } from '../llm/client';
 import { remoteModel } from '../llm/providers';
 import { theme } from '../style';
 import type { CliArgs } from './args';
 import { fail } from './fail';
 
-/** `quail eval [--models a,b] [--suite …]` runs the eval and suggests models; `--suggest` only suggests. */
-export async function evalCommand(config: Config, { values }: CliArgs) {
+/** `quail eval compare <a.json> <b.json>`: did b's task success move, per model, beyond noise? */
+function compareCommand(files: string[]) {
+  if (files.length !== 2) fail('Usage: quail eval compare <a.json> <b.json> (two saved eval files)');
+  let a, b;
+  try {
+    [a, b] = files.map(readResultsFile);
+  } catch (e) {
+    fail((e as Error).message);
+  }
+  const names = { a: basename(files[0]), b: basename(files[1]) };
+  console.log(`\n${chalk.hex(theme.accent).bold('  Compare')} ${chalk.hex(theme.faint)(`${names.a} → ${names.b}`)}\n`);
+  console.log(`${comparisonReport(compareRuns(a, b), names)}\n`);
+}
+
+/**
+ * `quail eval [--models a,b] [--suite …] [--runs K]` runs the eval and suggests models; `--suggest` only suggests;
+ * `quail eval compare a.json b.json` compares two saved runs. The CLI picks the tasks (eval's own, or bench's live
+ * coding tasks for `--suite live`) so src/eval.ts needn't import src/bench/tasks.ts, which imports it.
+ */
+export async function evalCommand(config: Config, { rest, values }: CliArgs) {
+  if (rest[0] === 'compare') return compareCommand(rest.slice(1));
   const suggest = () => {
     const history = loadEvalHistory();
     if (!history.length)
@@ -24,6 +57,11 @@ export async function evalCommand(config: Config, { values }: CliArgs) {
     );
   };
   if (values.suggest) return suggest();
+  const runs = parseRuns(values.runs);
+  if (runs === undefined) fail(`--runs takes a whole number from 1 up (got "${values.runs}")`);
+  const suites = values.suite?.split(',').map((s) => s.trim());
+  const tasks = selectTasks(suites, LIVE_TASKS);
+  if (!tasks.length) fail(`No tasks in suite "${values.suite}": use code, assistant, ask or live`);
   let installed;
   try {
     installed = (await listModels(config.host)).map((m) => m.name);
@@ -43,13 +81,13 @@ export async function evalCommand(config: Config, { values }: CliArgs) {
   const { tmpdir } = await import('node:os');
   const { join } = await import('node:path');
   process.env.QUAIL_DB = join(mkdtempSync(join(tmpdir(), 'quail-evaldb-')), 'eval.db');
-  const suites = values.suite?.split(',').map((s) => s.trim());
+  const repeats = runs > 1 ? ` · ${runs} runs each (seeds 0–${runs - 1})` : '';
   console.log(
     chalk.hex(theme.faint)(
-      `\n  ${models.length} model(s) · suites: ${suites?.join(', ') ?? 'all'} · tasks run one at a time`,
+      `\n  ${models.length} model(s) · suites: ${suites?.join(', ') ?? 'all'}${repeats} · tasks run one at a time`,
     ),
   );
-  const results = await runEval(config, models, suites, (s) => console.log(s));
+  const results = await runEval(config, models, tasks, (s) => console.log(s), runs);
   console.log('\n' + summarize(results));
   console.log(chalk.hex(theme.faint)(`\n  saved ${saveResults(results)}`));
   suggest();

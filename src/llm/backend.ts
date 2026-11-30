@@ -49,6 +49,8 @@ export interface ChatRequest {
   numCtx?: number;
   keepAlive?: string;
   temperature?: number;
+  /** Sampling seed (Ollama options.seed, OpenAI `seed`). Only sent when set, so normal requests are unchanged. */
+  seed?: number;
   /** JSON schema the reply must follow. */
   format?: object;
   /** Decode cap (num_predict / max_tokens). */
