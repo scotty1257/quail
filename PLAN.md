@@ -249,6 +249,14 @@ Done:
   TypeScript 7. Measured with the config override that does the same: app-add-handler 0% → 67% (the model now sees
   `Cannot find name 'NotFoundError'` and adds the import), ornith +4 points overall (−3 to +11), wall-clock unchanged.
 
+Shipped-build check (2026-11-30, 3 runs): ornith 81% (the override arm with the same diagnostics, minus the noise
+filter, got 88%; −7, interval −14 to 0, mostly run-to-run noise — ornith's 3-run noise is about ±7 too). Pooled over
+the two diagnostics arms (6 runs) against levers off: app-add-handler 0/3 → 3/6, overall ≈ +1.5 points. The mechanism
+is verified (the model reads `Cannot find name` and adds the import); the overall gain is small because the runs that
+now import correctly then fail on **semantic** mistakes the `check` field shows: sign-in checked after the lookup
+(404 instead of 401), a partial update dropping the body, the query string kept in a log message. gpt-oss:20b with
+diagnostics off → on: 79% → 90% (+12, interval −3 to +27): no regression.
+
 Work list, in order:
 1. **Type-check plain JS after edits.** Half done. TypeScript 7's language server has no setting for implicit
    `checkJs` (probed: initializationOptions, workspace/configuration, didChangeConfiguration), and even with a
@@ -263,6 +271,10 @@ Work list, in order:
 3. [x] **Retry once when the backend can't parse a tool call** (Ollama's `XML syntax error … unexpected EOF`
    ended a qwen run after one step), as quail already does for a reply cut off mid-stream. Number: no runs end
    with `error` on v06-small across 6 runs.
+5. **Semantic misses on multi-file changes** (now the largest category, readable from the `check` field): the
+   model edits correctly but misreads part of the request. The finish check (a self-review) didn't help, so the next
+   candidates are cheaper and mechanical: restating the request's numbered requirements in the plan step, or asking
+   for one new test per stated rule before finishing. Specify with 6-run ornith data; judge on the app tasks.
 4. **Flailing to the step limit** (qwen implement-lru and app-add-error, 2–3 runs per arm): a decomposition or
    re-read-before-edit lever, specified after items 1–3 with `--runs 6` data on qwen.
 
