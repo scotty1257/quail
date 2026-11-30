@@ -24,6 +24,15 @@ describe('code-mode system prompt', () => {
     expect(environment(p)).toContain('- Run the tests with: `npm test --silent`');
   });
 
+  // The v06 eval's Python tasks use the built-in unittest, with no pytest installed.
+  it('names unittest for a Python project with test_*.py files', () => {
+    const bin = tempDir('bin');
+    writeFileSync(`${bin}/python3`, '');
+    vi.stubEnv('PATH', bin);
+    const env = environment(promptFor({ 'shop.py': 'x = 1\n', 'test_shop.py': 'import unittest\n' }));
+    expect(env).toContain('- Run the tests with: `python3 -m unittest`');
+  });
+
   it('names no test or build command when the project has none', () => {
     vi.stubEnv('PATH', '');
     const env = environment(promptFor({ 'notes.txt': 'hi\n' }));

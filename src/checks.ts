@@ -63,7 +63,35 @@ export function detectTest(cwd: string): string | undefined {
     onPath('pytest')
   )
     return 'pytest -q -x';
-  return undefined;
+  return detectUnittest(cwd, files);
+}
+
+const isTestFile = (f: string) => /^test_.*\.py$|_test\.py$/.test(f);
+
+/** unittest's default pattern is `test*.py`, so a folder of only `*_test.py` files needs its own. */
+const patternFor = (files: string[]) => (files.some((f) => /^test_.*\.py$/.test(f)) ? '' : " -p '*_test.py'");
+
+/**
+ * The built-in `unittest` command for a Python project with `test_*.py` or `*_test.py` files in its root or in
+ * `tests/`, so a project without pytest still gets a test command. Two listings at most, never a recursive walk.
+ * Root discovery skips a `tests/` folder that isn't a package (no namespace packages since Python 3.11), so then
+ * discovery starts there.
+ */
+function detectUnittest(cwd: string, files: string[]): string | undefined {
+  const python = onPath('python3') ? 'python3' : onPath('python') ? 'python' : undefined;
+  if (!python) return undefined;
+  const rootTests = files.filter(isTestFile);
+  if (rootTests.length) {
+    const pattern = patternFor(rootTests);
+    return pattern ? `${python} -m unittest discover${pattern}` : `${python} -m unittest`;
+  }
+  if (!files.includes('tests')) return undefined;
+  const inTests = rootFiles(join(cwd, 'tests'));
+  const testFiles = inTests.filter(isTestFile);
+  if (!testFiles.length) return undefined;
+  const pattern = patternFor(testFiles);
+  if (!pattern && inTests.includes('__init__.py')) return `${python} -m unittest`;
+  return `${python} -m unittest discover -s tests${pattern}`;
 }
 
 function safeRead(p: string): string {
