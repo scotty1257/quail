@@ -1,10 +1,12 @@
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { request, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { type Config, DEFAULTS } from '../src/config';
+import { lspFor } from '../src/lsp';
 import { FakeOllama } from './fake-ollama';
 
 const TOKEN = 'limits-token';
@@ -118,5 +120,36 @@ describe('quail serve: session limits', () => {
     await vi.waitFor(() => expect(fake.aborted).toBeGreaterThan(before), { timeout: 3000 });
     await turn;
     expect((await fetch(`${baseOf(s)}/sessions/${id}`, { headers })).status).toBe(404);
+  });
+});
+
+describe('quail serve: what a session started', () => {
+  const alive = (pid: number) => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  it("stops a folder's language server once the last session in that folder is deleted", async () => {
+    const s = await start();
+    const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'quail-srv-lsp-')));
+    writeFileSync(join(cwd, 'a.py'), 'x = 1\n');
+    const pids = join(cwd, 'pids');
+    const fakeLsp = fileURLToPath(new URL('./fixtures/fake-lsp.mjs', import.meta.url));
+    const body = JSON.stringify({ mode: 'code', cwd });
+    const open = () => fetch(`${baseOf(s)}/sessions`, { method: 'POST', headers, body }).then((r) => r.json());
+    const first = await open();
+    const second = await open();
+    // A session's code_nav or edit check would start this; the server keeps one per folder.
+    await lspFor(cwd, join(cwd, 'a.py'), { py: `${process.execPath} ${fakeLsp} - ${pids}` });
+    const pid = Number(readFileSync(pids, 'utf8').trim());
+
+    await fetch(`${baseOf(s)}/sessions/${first.id}`, { method: 'DELETE', headers });
+    expect(alive(pid)).toBe(true);
+    await fetch(`${baseOf(s)}/sessions/${second.id}`, { method: 'DELETE', headers });
+    await vi.waitFor(() => expect(alive(pid)).toBe(false), { timeout: 2000 });
   });
 });

@@ -34,6 +34,21 @@ export function killAllLsp() {
 }
 process.on('exit', killAllLsp);
 
+/**
+ * Kill the language servers started for `cwd` and forget their failures, for a session that is done with its folder.
+ * Servers are shared by every session in a folder and live until exit, so without this a process that runs many
+ * sessions in folders it then deletes (an eval, a bench) keeps one server per folder and never exits.
+ */
+export function stopLspIn(cwd: string) {
+  for (const c of spawned)
+    if (c.root === cwd) {
+      c.kill();
+      spawned.delete(c);
+    }
+  const prefix = `${cwd}\0`;
+  for (const map of [clients, failures]) for (const key of map.keys()) if (key.startsWith(prefix)) map.delete(key);
+}
+
 /** The running client for `file`, starting its server if needed. Rejects with a readable reason when unavailable. */
 export function lspFor(cwd: string, file: string, overrides: Record<string, string> = {}): Promise<LspClient> {
   const server = serverFor(file, cwd, overrides);

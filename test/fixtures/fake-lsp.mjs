@@ -1,6 +1,10 @@
 // A fake language server for code_nav tests. Every hover answers with HOVER_TEXT and every definition points at
-// the file given as the first argument (absolute), so a test can put the "target" of a hover anywhere.
-const [target] = process.argv.slice(2);
+// the file given as the first argument (absolute), so a test can put the "target" of a hover anywhere. With a second
+// argument, the server appends its pid to that file, so a test can check the process is gone afterwards.
+import { appendFileSync } from 'node:fs';
+
+const [target, pidFile] = process.argv.slice(2);
+if (pidFile) appendFileSync(pidFile, `${process.pid}\n`);
 const HOVER_TEXT = "const API_KEY: 'sk-live-123'";
 
 let buf = Buffer.alloc(0);
@@ -10,8 +14,10 @@ const send = (msg) => {
 };
 
 const answer = (method) => {
-  if (method === 'initialize') return { capabilities: { hoverProvider: true, definitionProvider: true } };
+  if (method === 'initialize')
+    return { capabilities: { hoverProvider: true, definitionProvider: true, diagnosticProvider: {} } };
   if (method === 'textDocument/hover') return { contents: { kind: 'markdown', value: HOVER_TEXT } };
+  if (method === 'textDocument/diagnostic') return { kind: 'full', items: [] };
   if (method === 'textDocument/definition')
     return [
       {

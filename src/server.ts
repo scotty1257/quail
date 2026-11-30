@@ -188,10 +188,13 @@ export function startServer(config: Config, opts: ServeOptions): Promise<Server>
     if (sessions.has(id)) lastUsed.set(id, Date.now());
   };
   const forget = (id: string) => {
+    const s = sessions.get(id);
     running.get(id)?.abort();
     running.delete(id);
     sessions.delete(id);
     lastUsed.delete(id);
+    // Language servers and jobs are per folder: stop them with the last session there, not while another uses them.
+    if (s && ![...sessions.values()].some((o) => o.cwd === s.cwd)) s.close();
   };
   /** Forget every session idle past the TTL, aborting its turn if one is still running (a stuck model). */
   const sweep = () => {

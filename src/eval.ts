@@ -389,6 +389,8 @@ async function runTask(
     error = ac.signal.aborted ? 'timed out' : (e as Error).message;
   } finally {
     clearTimeout(timer);
+    // Before the folder goes: a language server left running for it would outlive the task and keep quail alive.
+    s.close();
   }
   const seconds = (Date.now() - started) / 1000;
   // The diff and the lint see the model's work only: the hidden tests go in afterwards.

@@ -75,6 +75,8 @@ export async function runLive(
     } finally {
       clearTimeout(timer);
       off();
+      // Before the folder goes: a language server left running for it would outlive the task and keep quail alive.
+      s.close();
     }
     const wallMs = Date.now() - started;
     let pass = false;

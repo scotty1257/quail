@@ -784,6 +784,18 @@ export function killJob(id: number): boolean {
 }
 
 /**
+ * Stop the background jobs started in `cwd` and drop them from the list, for a session that is done with its folder.
+ * A running job's pipes keep the process alive, and its output means nothing to a later session elsewhere.
+ */
+export function killJobsIn(cwd: string) {
+  for (const j of listJobs())
+    if (j.cwd === cwd) {
+      if (j.exitCode === undefined && j.pid) stopProcessGroup(j.pid);
+      jobs.delete(j.id);
+    }
+}
+
+/**
  * Stop every running job and foreground command because quail is leaving. Safe to call from an `exit` handler: the
  * SIGKILL that follows the grace period comes from a detached reaper, since quail's own timers never fire once it
  * exits. Calling it twice doesn't start a second reaper for the same groups.

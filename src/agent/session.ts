@@ -20,6 +20,7 @@ import { BackendError, type Think } from '../llm/backend';
 import { calibration } from '../llm/calibration';
 import { chatStream, listModels, makeRoomFor, type Stats } from '../llm/client';
 import { remoteModel } from '../llm/providers';
+import { stopLspIn } from '../lsp';
 import { canSandbox, type Offline, pathRunsFromWritable, sandboxRootProblem } from '../sandbox';
 import { loadSettings, type Rules, readBlocked, runHooks, type Settings, saveRule, suggestRule } from '../settings';
 import { saveSession } from '../store/db';
@@ -37,7 +38,7 @@ import {
   type ToolResult,
   toOllamaTool,
 } from '../tools/registry';
-import { runCommandTool, takeJobNotices } from '../tools/shell';
+import { killJobsIn, runCommandTool, takeJobNotices } from '../tools/shell';
 import { normalizeText } from '../util/text';
 import { type Approval, approvalFor } from './approval';
 import { AutoCheckGate } from './autocheck';
@@ -344,6 +345,17 @@ export class Session {
     } catch {
       // Persistence is best-effort; never break the conversation over it.
     }
+  }
+
+  /**
+   * Stop what this session started in its folder: the language servers rooted there and its background jobs. For
+   * front ends that run a session and then move on (eval and bench tasks, a server forgetting a session); the
+   * interactive app and `-p` stop everything at exit instead. Servers and jobs are per folder, not per session, so
+   * another live session in the same folder loses them too (a language server restarts on its next use).
+   */
+  close() {
+    stopLspIn(this.cwd);
+    killJobsIn(this.cwd);
   }
 
   clear() {
