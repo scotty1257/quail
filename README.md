@@ -462,6 +462,7 @@ Feedback from the compiler and tests improves a small model more than anything e
 - **Two optional checks before a turn ends**, both off by default and set in `config.toml`:
   - `checks.finishGate = true`: a code-mode turn that changed files is sent back once before it finishes. The model checks each requirement against the code, tries any new behaviour with a short inline command, checks the edge cases the task names, and follows the project's own logger, errors and helpers. It runs after `verify` passes, and `verify` runs again on any fix it leads to.
   - `checks.continueOnAnnounce = true`: a reply that ends by saying what it will do next ("Let me check the logger.") without making a tool call is sent back to take that step or finish, at most twice a turn.
+  - `checks.stuckNudge = true`: when a command fails again after the model edited the same file before both failures, that result asks the model to find what failed, re-read the file and say in one line what is wrong before editing again, once a turn. Built for small models that loop edit → fail → edit.
 
   Both work in auto mode with no extra prompts, and the transcript shows a "Finish check" or "Continue" line when they fire.
 - **Detected commands run code from the project**, so they ask once, the same as `run_command`. In auto mode they run inside the sandbox.
