@@ -69,6 +69,7 @@ import {
 } from './egress';
 import type { AgentEvent, ApprovalAnswer, ApprovalRequest } from './events';
 import { editFeedback, runVerify } from './feedback';
+import { FINISH_CHECK_MESSAGE } from './finishnudges';
 import { RequestRecorder } from './recorder';
 import { type AgentReport, parseReport, REPORT_SCHEMA } from './report';
 import {
@@ -1008,8 +1009,17 @@ export class Session {
       this.nextStep = 'user';
       return 'again';
     }
+    // Verify first, then the finish gate: the gate only asks once verify passes (no point reviewing code that doesn't
+    // build), and any fix the gate leads to marks the turn edited again, so the next finish runs verify on it.
     const verified = yield* this.verifyEdits(state, opts);
     if (verified !== 'passed') return verified;
+    if (this.finishGateApplies(state)) {
+      state.finishChecked = true;
+      yield { type: 'notice', text: 'Finish check: asked the model to check its work against the task' };
+      this.messages.push({ role: 'user', content: FINISH_CHECK_MESSAGE });
+      this.nextStep = 'check';
+      return 'again';
+    }
     const h = state.stopBlocks < 3 && (await this.runHook('Stop', opts.signal, { result: assistant?.content }));
     if (!h) return 'done';
     for (const w of h.warnings) yield { type: 'notice', text: w };
@@ -1019,6 +1029,11 @@ export class Session {
     this.messages.push({ role: 'user', content: `[Stop hook] Before finishing: ${h.block}` });
     this.nextStep = 'user';
     return 'again';
+  }
+
+  /** Whether the finish gate sends this turn back: on, code mode, files edited this turn, not yet fired this turn. */
+  private finishGateApplies(state: TurnState): boolean {
+    return !!this.settings.checks.finishGate && this.mode === 'code' && state.edited && !state.finishChecked;
   }
 
   /**
@@ -1220,6 +1235,7 @@ export class Session {
     answer.outcome({ ok: !result.isError, output: result.output, summary: result.summary });
     if (WRITE_TOOLS.has(name) && !result.isError) {
       this.turn.edited = true;
+      state.edited = true;
       const fed = await editFeedback(result, {
         config: this.config,
         cwd: this.cwd,

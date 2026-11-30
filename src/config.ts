@@ -166,6 +166,11 @@ export interface Checks {
   auto: 'off' | 'build' | 'test';
   /** After each edit, check the edited file with its language server (instant compiler errors). */
   lspDiagnostics: boolean;
+  /**
+   * Before a turn that edited files finishes, send the model back once to check its work against the task and try
+   * new behaviour the tests don't cover (src/agent/finishnudges.ts). Off by default until an eval shows it helps.
+   */
+  finishGate?: boolean;
 }
 
 export const DEFAULTS: Config = {
@@ -227,7 +232,7 @@ export const DEFAULTS: Config = {
   mcp: { servers: {} },
   permissions: { allow: [], deny: [], ask: [], askNetworkAfterSecrets: true },
   hooks: [],
-  checks: { afterEdit: '', verify: '', maxRounds: 3, auto: 'build', lspDiagnostics: true },
+  checks: { afterEdit: '', verify: '', maxRounds: 3, auto: 'build', lspDiagnostics: true, finishGate: false },
   statusLine: '',
   lsp: {},
   apiDocs: { paths: [], auto: true },
@@ -484,6 +489,7 @@ export const CONFIG_TEMPLATE = `# quail configuration — every key is optional;
 # maxRounds = 3
 # auto = "build"                   # no verify set: detect the build ("build"), build + tests ("test"), or "off"
 # lspDiagnostics = true            # check each edited file with its language server right after the edit
+# finishGate = false               # once a turn that edited files, check the work against the task before finishing
 
 [tools]
 # surface = "core"                 # core tools up front + tool_search/call_tool for the rest; "all" declares every tool

@@ -25,6 +25,10 @@ export class TurnState {
   verifyRounds = 0;
   /** Times a Stop hook sent the model back to work (capped at three). */
   stopBlocks = 0;
+  /** A file-changing tool succeeded this turn. Unlike Session.turn.edited, verify doesn't clear it. */
+  edited = false;
+  /** The finish gate (checks.finishGate) already sent the model back this turn; it fires once. */
+  finishChecked = false;
   /** The next request runs without thinking (the retry after a watchdog trip). */
   noThinkOnce = false;
   watchdogRetried = false;

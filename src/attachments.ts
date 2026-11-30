@@ -131,10 +131,10 @@ export function shellContext(command: string, output: string, code: number | nul
 /** Remove injected context (web results, git status, hooks, attachments) from a stored user message, for display. */
 /**
  * Messages quail sends in the user's role to steer the model — plan approval or feedback, a failed automatic check,
- * a stop hook — rather than something you typed.
+ * a stop hook, the finish check — rather than something you typed.
  */
 export function isHarnessMessage(content: string): boolean {
-  return /^\[(plan feedback|plan approved[^\]]*|automatic check|Stop hook)\]/.test(content);
+  return /^\[(plan feedback|plan approved[^\]]*|automatic check|Stop hook|finish check)\]/.test(content);
 }
 
 export function stripContext(content: string): string {
