@@ -17,6 +17,8 @@ export type StepType =
   | 'tool' // continuing after successful tool results
   | 'tool_error' // continuing after a failed tool call
   | 'check' // after an automatic build/test failure
+  | 'finish_check' // after the finish gate asked the model to check its work (checks.finishGate)
+  | 'continue' // after a reply announced a step it didn't take (checks.continueOnAnnounce)
   | 'compaction' // the summarize call
   | 'subagent' // a subagent's own calls
   | 'resume' // the parent's first call after a subagent returned

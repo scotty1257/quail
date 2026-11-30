@@ -30,6 +30,19 @@ const ANNOUNCE = /(^|[\s,;])(let me|let's|i'll|i will|i'm going to|i am going to
 const HANDS_BACK =
   /\b(let me know|if you|if needed|you can|would you|should i|want me|feel free|happy to|i(?:'ll| will) (?:leave|stop|wait|keep|be))\b/;
 
+/** A list item: the model's last bullet describes the work, it isn't the model's next move. */
+const LIST_ITEM = /^([-*+]|\d+[.)])\s/;
+
+/**
+ * A heading closing the reply (`## Changes:`, `**Next steps:**`, `Summary:`): it ends in a colon but announces
+ * nothing. Short Title Case counts as a heading; "Here is the change:" is a sentence and does not.
+ */
+function isHeading(line: string): boolean {
+  if (line.startsWith('#') || /^(\*\*|__).+(\*\*|__)$/.test(line)) return true;
+  const words = line.replace(/:$/, '').split(/\s+/);
+  return words.length <= 4 && words.every((w) => /^[A-Z0-9]/.test(w));
+}
+
 /**
  * Whether a reply with no tool calls ends by announcing a step it didn't take ("Let me check the logger.", "Here is
  * the change:"). Only the last sentence counts, and anything that hands back to the user wins, because a false nudge
@@ -38,12 +51,9 @@ const HANDS_BACK =
 export function announcesNextStep(text: string): boolean {
   const trimmed = text.replace(/[’‘]/g, "'").trim();
   if (trimmed.endsWith('```')) return false;
-  const lastLine =
-    trimmed
-      .replace(/[*_`\s]+$/, '')
-      .split('\n')
-      .at(-1)
-      ?.trim() ?? '';
+  const rawLine = trimmed.split('\n').at(-1)?.trim() ?? '';
+  if (LIST_ITEM.test(rawLine) || isHeading(rawLine)) return false;
+  const lastLine = rawLine.replace(/[*_`\s]+$/, '');
   if (!lastLine || lastLine.endsWith('?')) return false;
   if (lastLine.endsWith(':')) return true;
   const sentence = (lastLine.split(/(?<=[.!?])\s+/).at(-1) ?? '').toLowerCase();

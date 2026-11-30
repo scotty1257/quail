@@ -1014,7 +1014,7 @@ export class Session {
       state.announceNudges++;
       yield { type: 'notice', text: "Continue: the reply said what it would do next but didn't do it" };
       this.messages.push({ role: 'user', content: CONTINUE_MESSAGE });
-      this.nextStep = 'user';
+      this.nextStep = 'continue';
       return 'again';
     }
     // Verify first, then the finish gate: the gate only asks once verify passes (no point reviewing code that doesn't
@@ -1025,7 +1025,7 @@ export class Session {
       state.finishChecked = true;
       yield { type: 'notice', text: 'Finish check: asked the model to check its work against the task' };
       this.messages.push({ role: 'user', content: FINISH_CHECK_MESSAGE });
-      this.nextStep = 'check';
+      this.nextStep = 'finish_check';
       return 'again';
     }
     const h = state.stopBlocks < 3 && (await this.runHook('Stop', opts.signal, { result: assistant?.content }));
@@ -1039,9 +1039,13 @@ export class Session {
     return 'again';
   }
 
-  /** Whether the continue nudge sends this reply back: on, code mode, fewer than two nudges, an announced step. */
+  /**
+   * Whether the continue nudge sends this reply back: on, code mode outside plan mode (where "Let me look at…" ends a
+   * plan the user is about to read), fewer than two nudges, an announced step.
+   */
   private continueApplies(state: TurnState, assistant: Message | undefined): boolean {
-    if (!this.settings.checks.continueOnAnnounce || this.mode !== 'code' || state.announceNudges >= 2) return false;
+    const on = this.settings.checks.continueOnAnnounce && this.mode === 'code' && !this.planMode;
+    if (!on || state.announceNudges >= 2) return false;
     return announcesNextStep(assistant?.content ?? '');
   }
 

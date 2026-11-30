@@ -21,6 +21,8 @@ export function routeThinking(o: {
     case 'user':
     case 'tool_error':
     case 'check':
+    case 'finish_check':
+    case 'continue':
     case 'resume':
     case 'retry':
       return o.enabled;

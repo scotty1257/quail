@@ -3,7 +3,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { AgentEvent } from '../src/agent/session';
+import { routeThinking } from '../src/agent/think';
 import { type Checks, type Config, DEFAULTS } from '../src/config';
+import { statsByModel } from '../src/perf';
+import { onTelemetry, type TelemetryRecord } from '../src/telemetry';
 import { FakeOllama } from './fake-ollama';
 
 const fake = new FakeOllama();
@@ -175,6 +178,15 @@ describe('continue after an announced step (checks.continueOnAnnounce)', () => {
     expect(fake.requests).toHaveLength(1);
   });
 
+  it('leaves plan mode alone', async () => {
+    const s = await session('code', { continueOnAnnounce: true });
+    s.planMode = true;
+    fake.script = [{ content: 'Let me look at the parser first.' }];
+    await run(s, 'plan a fix');
+    expect(harness(s, '[continue]')).toHaveLength(0);
+    expect(fake.requests).toHaveLength(1);
+  });
+
   it('is off by default', async () => {
     const s = await session('code');
     fake.script = [{ content: 'Let me look.' }];
@@ -218,5 +230,32 @@ describe('continue after an announced step (checks.continueOnAnnounce)', () => {
     await run(on, 'hi');
     expect(JSON.stringify(fake.requests[0].tools)).toBe(JSON.stringify(offReq.tools));
     expect(fake.requests[0].messages[0].content).toBe(offReq.messages[0].content);
+  });
+});
+
+describe('telemetry for the finish nudges', () => {
+  it('labels the steps they cause, so stats can tell them from verify failures', async () => {
+    const records: TelemetryRecord[] = [];
+    const off = onTelemetry((r) => records.push(r));
+    try {
+      const s = await session('code', { continueOnAnnounce: true, finishGate: true });
+      fake.script = [
+        call('write_file', { path: 'x.txt', content: 'x' }),
+        { content: 'Now I will run the tests.' },
+        { content: 'done' },
+        { content: 'checked, done' },
+      ];
+      await run(s, 'go');
+    } finally {
+      off();
+    }
+    expect(records.map((r) => r.stepType)).toEqual(['user', 'tool', 'continue', 'finish_check']);
+    expect(() => statsByModel(records)).not.toThrow();
+    expect(statsByModel(records)[0].requests).toBe(4);
+  });
+
+  it('keeps thinking on for those steps, like the other steps that follow a harness message', () => {
+    for (const step of ['finish_check', 'continue'] as const)
+      expect(routeThinking({ enabled: true, step, policy: 'router', toggleUnsafe: false })).toBe(true);
   });
 });

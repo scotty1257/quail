@@ -31,6 +31,18 @@ describe('announcesNextStep', () => {
     "Here's the fix:\n```js\nconst id = Number(req.params.id);\n```",
     'Changed:\n- src/app.js: validate the id\n- test/app.test.js: a test for it',
     'The helper lets me skip the parse step.',
+    // A heading as the last line ends a summary, it doesn't announce anything.
+    'Added the route.\n\n**Next steps:**',
+    'All tests pass.\n\nSummary:',
+    '## Changes:',
+    'Done.\n\n__Files changed:__',
+    'Fixed it.\n\nNext Steps:',
+    // A final bullet is part of a list, not the model's next move.
+    "Done:\n- added the route\n- I'll also bump the version later.",
+    "- Let's call it done",
+    '* Let me know if the names are wrong',
+    '1. Now I check the logger',
+    '2) Next I would add a test:',
   ];
   it.each(announcing)('announces: %j', (text) => expect(announcesNextStep(text)).toBe(true));
   it.each(finished)('does not announce: %j', (text) => expect(announcesNextStep(text)).toBe(false));
