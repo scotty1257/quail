@@ -83,6 +83,7 @@ import {
   type ReasoningReplay,
 } from './request';
 import { matchesRerunPrefix, RERUN_DECLINED, RERUN_NOTE, rerunPrefix } from './rerun';
+import { projectPath, stuckNote } from './stuck';
 import { runSubagent } from './subagent';
 import { observeThinkToggle, routeThinking, storedToggleUnsafe } from './think';
 import { admitCall, approvedPathFor, CallAnswer, runWithProgress, WRITE_TOOLS } from './toolcall';
@@ -1320,7 +1321,7 @@ export class Session {
     this.egress.note(callTaint(name, args, this.taintContext(tool)));
     state.repeats.ran(name, admitted.args, !result.isError && (risk === 'write' || risk === 'exec'));
     // Classified before checks, hooks and the output cap add to the text (the cap can cut run_command's exit line).
-    answer.outcome({ ok: !result.isError, output: result.output, summary: result.summary });
+    const outcome = answer.outcome({ ok: !result.isError, output: result.output, summary: result.summary });
     if (WRITE_TOOLS.has(name) && !result.isError) {
       this.turn.edited = true;
       state.edited = true;
@@ -1358,6 +1359,12 @@ export class Session {
     });
     if (capped.capped)
       result = { ...result, output: capped.text, summary: `${result.summary ?? 'done'} · long output saved` };
+    const stuck =
+      this.settings.checks.stuckNudge && state.stuck.observe({ ...outcome, path: projectPath(this.cwd, args.path) });
+    if (stuck) {
+      outcome.stuckNudge = true;
+      result = { ...result, output: `${result.output}\n\n${stuckNote(stuck)}` };
+    }
     answer.answer(editedNote + result.output);
     yield answer.end(result, Date.now() - started);
     if (name === 'plan' && !result.isError) yield { type: 'plan', steps: this.plan };

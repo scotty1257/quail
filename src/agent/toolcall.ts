@@ -120,8 +120,10 @@ export class CallAnswer {
   }
 
   /** How the call ended, for telemetry (classified before checks and hooks add to the text). */
-  outcome(c: Omit<FinishedCall, 'tool'>) {
-    this.outcomes.push(classifyCall({ tool: this.name, ...c }));
+  outcome(c: Omit<FinishedCall, 'tool'>): ToolOutcome {
+    const o = classifyCall({ tool: this.name, ...c });
+    this.outcomes.push(o);
+    return o;
   }
 
   /** The transcript event for a finished call. */

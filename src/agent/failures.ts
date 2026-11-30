@@ -25,6 +25,8 @@ export interface ToolOutcome {
   kind?: FailureKind;
   /** The HTTP code behind an `http_status` failure. */
   status?: number;
+  /** The stuck nudge (checks.stuckNudge) was appended to this call's result. */
+  stuckNudge?: true;
 }
 
 /** What the session knows about a finished call. */

@@ -2,6 +2,7 @@ import type { Think } from '../llm/backend';
 import type { ToolDef } from '../tools/registry';
 import type { ToolOutcome } from './failures';
 import { RepeatedCalls } from './repeats';
+import { StuckWatch } from './stuck';
 
 /**
  * What one user turn keeps across its steps: the retries it has already spent (each kind is allowed once), failure
@@ -13,6 +14,8 @@ export class TurnState {
   readonly outcomes: ToolOutcome[] = [];
   /** Exact calls already made this turn, to stop a model that keeps repeating one. */
   readonly repeats = new RepeatedCalls();
+  /** Edits that keep failing the same tests (checks.stuckNudge); it nudges once a turn. */
+  readonly stuck = new StuckWatch();
   /** Text streamed for the current step, kept for the note an interrupted reply leaves. */
   partial = '';
   /** Failures since the last step whose calls all succeeded; enough of them escalate to the heavy model. */

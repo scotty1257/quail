@@ -21,10 +21,12 @@ describe('validateConfig', () => {
     expect(issues[0].message).toContain('ui.mouse');
     expect(issues[1].message).toContain('grounding');
   });
-  it('knows the finish gate and continue switches', () => {
+  it('knows the finish gate, continue and stuck switches', () => {
     expect(check({ checks: { finishGate: true } }).issues).toEqual([]);
     expect(check({ checks: { finishGate: 'yes' } }).issues.map((i) => i.path)).toEqual(['checks.finishGate']);
     expect(check({ checks: { continueOnAnnounce: true } }).issues).toEqual([]);
+    expect(check({ checks: { stuckNudge: true } }).issues).toEqual([]);
+    expect(check({ checks: { stuckNudge: 1 } }).issues.map((i) => i.path)).toEqual(['checks.stuckNudge']);
   });
   it('drops values of the wrong type so the default applies', () => {
     const { issues, cleaned } = check({ maxSteps: '30', ui: { fullscreen: 'yes' }, context: { m: '8k' } });

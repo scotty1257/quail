@@ -176,6 +176,12 @@ export interface Checks {
    * take it, at most twice a turn. Off by default until an eval shows it helps.
    */
   continueOnAnnounce?: boolean;
+  /**
+   * When a command fails again after the model edited the same file before both failures, append a note to that
+   * result asking it to find the failing assertion and state the cause before editing again, once a turn
+   * (src/agent/stuck.ts). Off by default until an eval shows it helps.
+   */
+  stuckNudge?: boolean;
 }
 
 export const DEFAULTS: Config = {
@@ -245,6 +251,7 @@ export const DEFAULTS: Config = {
     lspDiagnostics: true,
     finishGate: false,
     continueOnAnnounce: false,
+    stuckNudge: false,
   },
   statusLine: '',
   lsp: {},
@@ -504,6 +511,7 @@ export const CONFIG_TEMPLATE = `# quail configuration — every key is optional;
 # lspDiagnostics = true            # check each edited file with its language server right after the edit
 # finishGate = false               # once a turn that edited files, check the work against the task before finishing
 # continueOnAnnounce = false       # a reply that ends "Let me …" without a tool call is sent back to do it (twice a turn)
+# stuckNudge = false               # tests fail again after edits to the same file: ask for the cause before editing (once a turn)
 
 [tools]
 # surface = "core"                 # core tools up front + tool_search/call_tool for the rest; "all" declares every tool
