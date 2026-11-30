@@ -1360,7 +1360,13 @@ export class Session {
     if (capped.capped)
       result = { ...result, output: capped.text, summary: `${result.summary ?? 'done'} · long output saved` };
     const stuck =
-      this.settings.checks.stuckNudge && state.stuck.observe({ ...outcome, path: projectPath(this.cwd, args.path) });
+      this.settings.checks.stuckNudge &&
+      state.stuck.observe({
+        ...outcome,
+        path: projectPath(this.cwd, args.path),
+        command: typeof args.command === 'string' ? args.command : undefined,
+        background: !!args.background,
+      });
     if (stuck) {
       outcome.stuckNudge = true;
       result = { ...result, output: `${result.output}\n\n${stuckNote(stuck)}` };

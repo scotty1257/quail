@@ -57,11 +57,11 @@ describe('stuck nudge (checks.stuckNudge)', () => {
     await run(s, 'fix lru.py');
     off();
     const results = toolResults(s);
-    const nudged = results.filter((r) => r.includes('[quail] The tests failed again'));
+    const nudged = results.filter((r) => r.includes('[quail] The command failed again'));
     expect(nudged).toHaveLength(1);
     expect(results[3]).toContain('AssertionError: expected 2, got 3');
     expect(results[3]).toMatch(
-      /AssertionError[\s\S]*\n\n\[quail\] The tests failed again after you edited lru\.py\.\nBefore editing again: find the failing assertion in the output above, re-read lru\.py,/,
+      /AssertionError[\s\S]*\n\n\[quail\] The command failed again after you edited lru\.py\.\nBefore editing again: find what failed in the output above \(the error or failing check\), re-read lru\.py,/,
     );
     expect(results[1]).not.toContain('[quail]');
     const flagged = records.flatMap((r) => r.tools ?? []).filter((t) => t.stuckNudge);
@@ -73,6 +73,7 @@ describe('stuck nudge (checks.stuckNudge)', () => {
     fake.script = loop();
     await run(s, 'fix lru.py');
     expect(fake.requests.length).toBeGreaterThan(3);
+    expect(toolResults(s).filter((r) => r.includes('[quail] The command failed again'))).toHaveLength(1);
     const first = fake.requests[0];
     for (const r of fake.requests) {
       expect(JSON.stringify(r.tools)).toBe(JSON.stringify(first.tools));

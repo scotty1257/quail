@@ -1,9 +1,12 @@
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { StuckWatch, stuckNote } from '../src/agent/stuck';
+import { projectPath, StuckWatch, stuckNote } from '../src/agent/stuck';
 
 const edit = (path: string) => ({ tool: 'edit_file', ok: true, path });
-const fail = { tool: 'run_command', ok: false, kind: 'command_failed' as const };
-const pass = { tool: 'run_command', ok: true };
+const fail = { tool: 'run_command', ok: false, kind: 'command_failed' as const, command: 'pytest' };
+const pass = { tool: 'run_command', ok: true, command: ' pytest ' };
+const ran = (command: string, background = false) => ({ tool: 'run_command', ok: true, command, background });
 const read = (path: string) => ({ tool: 'read_file', ok: true, path });
 
 /** Feed calls in order; the files of each call that fired, in call order. */
@@ -30,10 +33,19 @@ describe('StuckWatch', () => {
     expect(fires([fail, edit('a.py'), fail]).at(-1)).toBeUndefined();
   });
 
-  it('a passing run resets it', () => {
+  it('the failing command passing resets it', () => {
     expect(fires([edit('a.py'), fail, edit('a.py'), pass, edit('a.py'), fail]).every((f) => f === undefined)).toBe(
       true,
     );
+  });
+
+  it("an unrelated passing command doesn't reset it", () => {
+    expect(fires([edit('a.py'), fail, ran('cat a.py'), edit('a.py'), fail]).at(-1)).toEqual(['a.py']);
+    expect(fires([edit('a.py'), fail, ran('git status'), ran('ls'), edit('a.py'), fail]).at(-1)).toEqual(['a.py']);
+  });
+
+  it("the failing command started in the background doesn't reset it", () => {
+    expect(fires([edit('a.py'), fail, ran('pytest', true), edit('a.py'), fail]).at(-1)).toEqual(['a.py']);
   });
 
   it("re-reading the file doesn't reset it", () => {
@@ -69,7 +81,25 @@ describe('StuckWatch', () => {
 describe('stuckNote', () => {
   it('names the files and asks for the cause before another edit', () => {
     const note = stuckNote(['a.py', 'b.py']);
-    expect(note).toMatch(/^\[quail\] The tests failed again after you edited a\.py and b\.py\./);
-    expect(note).toContain('find the failing assertion in the output above');
+    expect(note).toMatch(/^\[quail\] The command failed again after you edited a\.py and b\.py\./);
+    expect(note).toContain('find what failed in the output above (the error or failing check), re-read a.py and b.py');
+  });
+});
+
+describe('projectPath', () => {
+  it('names a file in the project relative to it, however it was given', () => {
+    expect(projectPath('/p', 'a.py')).toBe('a.py');
+    expect(projectPath('/p', './src/../a.py')).toBe('a.py');
+    expect(projectPath('/p', '/p/a.py')).toBe('a.py');
+  });
+
+  it('names a file outside the project by its absolute path, expanding ~', () => {
+    expect(projectPath('/p', '~/x.py')).toBe(join(homedir(), 'x.py'));
+    expect(projectPath('/p', '/elsewhere/x.py')).toBe('/elsewhere/x.py');
+    expect(projectPath('/p', '../x.py')).toBe('/x.py');
+  });
+
+  it('gives nothing for a missing path', () => {
+    expect(projectPath('/p', undefined)).toBeUndefined();
   });
 });
