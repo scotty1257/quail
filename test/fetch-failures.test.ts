@@ -3,7 +3,7 @@ import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { classifyCall } from '../src/agent/failures';
 import type { Net } from '../src/tools/netguard';
-import { readUrl } from '../src/tools/web';
+import { FetchError, readUrl } from '../src/tools/web';
 
 /** A readable article: well over the empty-page threshold once converted to text. */
 const ARTICLE = `<title>Article</title><main><p>${'Quail are small ground-nesting birds. '.repeat(20)}</p></main>`;
@@ -23,6 +23,13 @@ beforeAll(async () => {
     else if (req.url === '/slow') setTimeout(() => send(200, 'text/html', ARTICLE), 2000).unref();
     else if (req.url === '/app')
       send(200, 'text/html', '<title>App</title><body><div id="root"></div><script>render()</script></body>');
+    else if (req.url === '/notice')
+      send(
+        200,
+        'text/html',
+        '<title>Notice</title><body><p>This service closed on 1 March 2026. Its archive moved to the city library.</p></body>',
+      );
+    else if (req.url === '/blank') send(200, 'text/html', '<title>Blank</title><body><p>Loading</p></body>');
     else if (req.url === '/short.txt') send(200, 'text/plain', 'ok');
     else if (req.url === '/short.json') send(200, 'application/json', '{"a":1}');
     else if (req.url === '/to-loopback') {
@@ -82,6 +89,32 @@ describe('fetch_url failures say why, and telemetry records the kind', () => {
     expect(r.output).toMatch(/JavaScript/);
     expect(r.output).toMatch(/web_search/);
     expect(outcome).toMatchObject({ ok: false, kind: 'empty_page' });
+  });
+
+  it('a short HTML page without scripts is still an answer', async () => {
+    const { r, outcome } = await fetchAndClassify('/notice');
+    expect(r.isError).toBeFalsy();
+    expect(r.output).toContain('This service closed on 1 March 2026');
+    expect(outcome.ok).toBe(true);
+  });
+
+  it('a nearly empty HTML page fails as empty_page even without scripts', async () => {
+    const { r, outcome } = await fetchAndClassify('/blank');
+    expect(r.isError).toBe(true);
+    expect(outcome).toMatchObject({ ok: false, kind: 'empty_page' });
+  });
+
+  it('a user cancel rejects with the abort and is not reported as a timeout', async () => {
+    const cancel = new AbortController();
+    const pending = readUrl(`${base}/slow`, cancel.signal, { privateApproved: true, timeoutMs: 5000 });
+    setTimeout(() => cancel.abort(), 50);
+    const err = await pending.then(
+      () => undefined,
+      (e: unknown) => e,
+    );
+    expect(err).toBeInstanceOf(Error);
+    expect((err as Error).name).toBe('AbortError');
+    expect(err).not.toBeInstanceOf(FetchError);
   });
 
   it('short plain text and JSON are still fine', async () => {

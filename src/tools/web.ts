@@ -223,10 +223,20 @@ export interface FetchOptions {
 const FETCH_TIMEOUT_MS = 25000;
 
 /**
- * An HTML page with less readable text than this is treated as empty: in practice a script-only app shell (`<div
- * id="root">`) that needs JavaScript to show anything, which tells the model nothing.
+ * An HTML page with scripts and less readable text than this is treated as empty: in practice an app shell (`<div
+ * id="root">`) that needs JavaScript to show anything. A short page without scripts (a stub, a notice, "Access
+ * denied") is still an answer, so it is returned.
  */
 const MIN_READABLE_CHARS = 200;
+
+/** Below this much text an HTML page says nothing, scripts or not. */
+const NEARLY_EMPTY_CHARS = 40;
+
+/** True when an HTML page's text is too little to use: an app shell that needs JavaScript, or next to nothing. */
+function looksEmpty(html: string, text: string): boolean {
+  if (text.length < NEARLY_EMPTY_CHARS) return true;
+  return text.length < MIN_READABLE_CHARS && /<script\b/i.test(html);
+}
 
 /** What an HTTP error status says to the model. A 404 steers it to search, since small models invent URLs. */
 function httpStatusMessage(url: string, r: Response): string {
@@ -304,7 +314,7 @@ async function readPage(
   if (!/html/i.test(type)) return { title: url, text: body };
   const title = body.match(/<title[^>]*>([^<]*)<\/title>/i)?.[1]?.trim() ?? url;
   const text = htmlText(body);
-  if (text.length < MIN_READABLE_CHARS)
+  if (looksEmpty(body, text))
     throw new FetchError(
       'empty_page',
       [
