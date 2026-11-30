@@ -380,6 +380,15 @@ GPU or runs `npm run check` while an eval arm runs. That sets the order:
      a 32,273-token request that broke at message 56 with nothing cached, so that compaction didn't shrink the
      history. So step 1 targets compaction near a full context, and the 85% target applies to steps after the first
      request of a handover, not to cold starts.
+   - *Cause found (2026-11-30, from code and telemetry; no repro needed).* The small models run with num_ctx 131072,
+     gpt-oss with 32768 (budget ≈24.5K). `strike()` hands a failing turn to the heavy model without checking that the
+     conversation fits, so 32K+ conversations reached gpt-oss and Ollama silently cut their front off (cache 0, the
+     "breaks" at messages 56 and 78). The next step then compacted on gpt-oss as a continuation of that overflowing
+     conversation: both such requests ended with `length` at exactly 32,768 tokens (32,384 + 384, 32,087 + 681), so
+     the summary was cut off and the history stayed too big. **Fix (in progress):** compact on the current model before
+     the handover, down to the heavy model's budget; if that fails, don't hand over and say why; never request a
+     summary from a model whose last prompt already overflowed its num_ctx (trim instead). The steps below stay as
+     the fallback if the fix doesn't move the number.
    - *Step 1, find the change.* When `prefixBreak` is a number, the recorder writes the old and new version of that
      message to `prefix-breaks.jsonl` in the data folder (from `src/paths.ts`, 0600, the last 20 entries kept),
      clipped to 2,000 characters each. quail has no debug log yet; this file is the smallest thing that shows the
