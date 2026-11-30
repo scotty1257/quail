@@ -307,7 +307,22 @@ GPU or runs `npm run check` while an eval arm runs. That sets the order:
    - *Step 1, specify (~2 h GPU).* `quail eval --suite v06 --runs 6 --record` on ornith with today's defaults. Sort
      every failing run by the `check` field into: rule missed, rule misread, edit broken, ran out of steps. Write the
      counts here. If "rule missed or misread" is under half of the failures, stop and re-plan from the largest class.
-   - *Step 2, build two variants behind `checks.requirements = "off" | "list" | "tests"`, default `off`.*
+   - *Step 1 result (2026-11-30, from the existing recordings instead of a new run: the owner had a quail session on
+     the GPU).* The shipped arm's 14 failures, read from diff, transcript and `check`: **6 cut off by a declined
+     command** (the egress guard counted the model's own `/tmp/debug.mjs` as reading outside the project, so the
+     next `node`/`python3 -c` asked, the eval answered no, and a "no" ends the turn; both app-fix-pagination failures
+     ended with an empty diff this way); 5 rule missed or misread (update-note ×3 incl. partial update and the owner
+     check, log-unknown-route ×2 interpolating instead of the app's structured fields, py-report reading the wrong
+     quantity); 2 the model's own new store method disagreeing with its call site (app-add-error); 1 step limit.
+     Over all 288 recorded ornith runs, 25 had a declined call and 12 of the 46 failures did (qwen: 3 of 20,
+     gpt-oss 0). By the rule above the declined commands come first: **item 1a**, below. The requirements lever
+     stays item 1b, judged after 1a ships, since 1a changes the baseline.
+   - *Item 1a: a file the conversation itself wrote doesn't taint.* A path written by a truncating redirect (`>`)
+     earlier in the same command, or by an earlier call whose file is unchanged since (same inode, size, mtime),
+     counts like a project file: its content is what the model's own command printed, which it could have seen on
+     stdout anyway. `>>` onto an existing file, secret paths and `.env` files still taint. Judged by: no declined
+     calls on v06 caused by the model's own files, and the off/on pass@1 on the next GPU run.
+   - *Step 2 (item 1b), build two variants behind `checks.requirements = "off" | "list" | "tests"`, default `off`.*
      `list`: the code-mode prompt asks the model, in its first plan, to write the request's rules as numbered plan
      items, one rule each; before `finish`, quail shows the plan items still open (once per turn) through the per-step
      plan block, which already sits outside the cached prefix. `tests`: as `list`, and a turn that changed source files
@@ -358,6 +373,13 @@ GPU or runs `npm run check` while an eval arm runs. That sets the order:
    - *Evidence in telemetry.* Two prefix breaks in chat at about 32K tokens, at messages 56 and 78 (a message far
      back in the history changed), and three full re-reads of short prompts (2.7K–3.2K tokens, 0 cached) in chat
      and code.
+   - *Telemetry read (2026-11-30).* Most of the misses are expected cold starts, not breaks: 10 of gpt-oss's 106
+     requests reloaded the model (it's the heavy model, loaded on demand) and they account for 45% of its uncached
+     tokens; most of the rest are the first request after a compaction (history rewritten on purpose) or a handover.
+     The two real breaks both sit next to a compaction at about 32K tokens: at 21:29 a compaction step was followed by
+     a 32,273-token request that broke at message 56 with nothing cached, so that compaction didn't shrink the
+     history. So step 1 targets compaction near a full context, and the 85% target applies to steps after the first
+     request of a handover, not to cold starts.
    - *Step 1, find the change.* When `prefixBreak` is a number, the recorder writes the old and new version of that
      message to `prefix-breaks.jsonl` in the data folder (from `src/paths.ts`, 0600, the last 20 entries kept),
      clipped to 2,000 characters each. quail has no debug log yet; this file is the smallest thing that shows the
