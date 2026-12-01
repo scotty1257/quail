@@ -83,6 +83,25 @@ describe('within one command line', () => {
     expect(taintOf(line())).toMatch(/outside the project|secret/);
   });
 
+  // An unquoted body is expanded before the file is emptied (`cat <<EOF > PATH`) or while it is written, so a
+  // `$(cat PATH)` there copies the old content in: only words after the terminator may count the file as ours.
+  it.each([
+    ['cat <<EOF > PATH', (f: string) => `cat <<EOF > ${f}`],
+    ['cat > PATH <<EOF', (f: string) => `cat > ${f} <<EOF`],
+  ])('an unquoted body that reads the file taints (%s)', (_, head) => {
+    const f = `${out}/debug.mjs`;
+    expect(taintOf([head(f), `$(cat ${f})`, 'EOF', `cat ${f}`].join('\n'))).toMatch(OUTSIDE);
+    expect(taintOf([head(f), `$(cat ${f})`, 'EOF', `node ${f}`].join('\n'))).toMatch(OUTSIDE);
+  });
+
+  it.each([
+    ["cat <<'EOF' > PATH", (f: string) => `cat <<'EOF' > ${f}`],
+    ["cat > PATH <<'EOF'", (f: string) => `cat > ${f} <<'EOF'`],
+  ])('a quoted body is only text, and the script after it still runs untainted (%s)', (_, head) => {
+    const f = `${out}/debug.mjs`;
+    expect(taintOf([head(f), `$(cat ${f})`, 'EOF', `node ${f}`].join('\n'))).toBeUndefined();
+  });
+
   it('a body that never ends, a path that is not a plain word, or <<- makes nothing ours', () => {
     expect(taintOf(`cat > ${out}/debug.mjs <<'EOF'\nx\nnode ${out}/debug.mjs`)).toMatch(OUTSIDE);
     expect(taintOf(script(`node ${out}/debug.mjs`, `cat > ${out}/debug.mjs <<-'EOF'`))).toMatch(OUTSIDE);

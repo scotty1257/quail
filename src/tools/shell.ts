@@ -514,19 +514,44 @@ export function commandReadTaint(
   const here = start?.cwd ?? cwd;
   const rest = start?.rest ?? cmd;
   const line = parseShellLine(rest);
-  // Matched on the whole line: a leading `cd … &&` would make the write conditional.
-  const script = heredocScript(cmd);
   const secret = commandSecretReason(line, here, cwd) ?? secretTextReason(cmd);
   if (secret) return `ran a command that reads secrets (${secret})`;
   const env = environmentTaint(line, cmd);
   if (env) return `ran a command that reads environment variables (${env}), where API keys often are`;
+  // Matched on the whole line: a leading `cd … &&` would make the write conditional.
+  const script = heredocScript(cmd);
+  if (!script) return wordsReadTaint(line, here, cwd, { scratch, owns });
+  // The first line and the body run before or while the file is written (an unquoted body's `$(cat PATH)` sees the
+  // old file), so only the lines after the terminator may count the script as the line's own.
+  const writing = parseShellLine(script.quoted ? script.head : `${script.head}\n${script.body}`);
+  const mine = (real: string) => ownsScript(real, script.path, cwd);
+  return (
+    wordsReadTaint(writing, here, cwd, { scratch, owns }) ??
+    wordsReadTaint(parseShellLine(script.after), here, cwd, { scratch, owns, script: { word: script.path, mine } })
+  );
+}
+
+/** What wordsReadTaint needs besides the line. */
+interface WordsTaintOptions {
+  scratch?: string;
+  owns?: (real: string) => boolean;
+  /** A word spelled exactly `word` whose real path passes `mine` doesn't count (see heredocScript). */
+  script?: { word: string; mine: (real: string) => boolean };
+}
+
+/**
+ * The read taint of a parsed line's words: every argument of every command and every redirection that reads, as
+ * commandReadTaint describes. Undefined when every word stays in the project, or names a file the conversation owns.
+ */
+function wordsReadTaint(line: ShellLine, here: string, cwd: string, o: WordsTaintOptions): string | undefined {
+  const { scratch, owns, script } = o;
   const words = [
     ...line.commands.flatMap((c) => c.argv.slice(1).map((w) => ({ w, search: readsRecursively(c.argv) }))),
     ...line.redirects.filter((r) => !writesTo(r)).map((r) => ({ w: r.target, search: false })),
   ];
   for (const { w, search } of words) {
-    const mine = script !== undefined && w === script;
-    const owned = (real: string) => (mine && ownsScript(real, script, cwd)) || !!owns?.(real);
+    const isScript = script !== undefined && w === script.word;
+    const owned = (real: string) => (isScript && script.mine(real)) || !!owns?.(real);
     for (const word of wordPaths(w, here)) {
       const { partial } = word;
       const lexical = !/(^|\/)\.\.(\/|$)/.test(word.known);
@@ -552,6 +577,20 @@ const HEREDOC_WRITE =
 /** Control characters other than a newline: a `\r` or a tab can end a word or a line for quail but not the shell. */
 const CONTROL = /[\x00-\x09\x0b-\x1f\x7f]/;
 
+/** A line of the shape heredocScript trusts, split where the shell runs it. */
+interface HeredocScript {
+  /** The file the first line writes, as written. */
+  path: string;
+  /** The delimiter was quoted (`<<'EOF'`), so the shell expands nothing in the body. */
+  quoted: boolean;
+  /** The first line, without its newline. */
+  head: string;
+  /** The body and the terminator line. */
+  body: string;
+  /** The lines after the terminator. */
+  after: string;
+}
+
 /**
  * The file `cmd` writes with a here-doc before anything else runs, when the line has exactly the trusted shape
  * (HEREDOC_WRITE, then the body, then a line that is the delimiter byte for byte, then any other lines), and
@@ -559,19 +598,20 @@ const CONTROL = /[\x00-\x09\x0b-\x1f\x7f]/;
  * the line itself wrote (`node /tmp/debug.mjs` after `cat > /tmp/debug.mjs <<'EOF' … EOF`), however old the file
  * was. Anything else is undefined: deciding from the text what a general line does was too easy to fool (quoted
  * `set -C`, a quoted `~`, an alias defined earlier, a stray `\r`), so this matcher recognises one shape and nothing
- * more. The body isn't looked at.
+ * more. The body isn't looked at here; commandReadTaint checks its words fully when the shell expands it.
  */
-function heredocScript(cmd: string): string | undefined {
+function heredocScript(cmd: string): HeredocScript | undefined {
   const m = HEREDOC_WRITE.exec(cmd);
   if (!m) return;
   const path = m[1] ?? m[8];
+  const quoted = [m[2], m[3], m[5], m[6]].some((d) => d !== undefined);
   const delimiter = m[2] ?? m[3] ?? m[4] ?? m[5] ?? m[6] ?? m[7];
   const lines = cmd.slice(m[0].length).split('\n');
   const end = lines.indexOf(delimiter);
   if (end < 0) return;
   const after = lines.slice(end + 1).join('\n');
   if (CONTROL.test(m[0]) || CONTROL.test(after)) return;
-  return path;
+  return { path, quoted, head: m[0].slice(0, -1), body: lines.slice(0, end + 1).join('\n'), after };
 }
 
 /**
