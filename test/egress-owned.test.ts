@@ -1,6 +1,6 @@
 import { linkSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { callTaint, EgressGuard, type TaintContext } from '../src/agent/egress';
 import { realTempDir, stubHome } from './helpers';
 
@@ -115,6 +115,38 @@ describe('within one command line', () => {
   it('a file with another hard link is not ours: its content is reachable by the other name too', () => {
     linkSync(join(out, 'debug.mjs'), join(out, 'other.mjs'));
     expect(taintOf(script(`node ${out}/debug.mjs`))).toMatch(OUTSIDE);
+  });
+
+  // The sandbox may deny a write outside the project and the temp folders, leaving the old file to be read.
+  it('only a file in a system temp folder is ours, not one elsewhere outside the project', (ctx) => {
+    // With TMPDIR at OUT, the home folder (a sibling) is outside every temp folder, unless the system's own temp
+    // folder is /tmp or /var/tmp, as on Linux: then there is nowhere else to put it.
+    if (['/tmp', '/private/tmp', '/var/tmp', '/private/var/tmp'].some((r) => home.startsWith(`${r}/`))) ctx.skip();
+    writeFileSync(join(home, 'notes.txt'), 'private\n');
+    const notes = `${home}/notes.txt`;
+    vi.stubEnv('TMPDIR', out);
+    try {
+      expect(taintOf(script(`cat ${notes}`, `cat > ${notes} <<'EOF'`))).toMatch(OUTSIDE);
+      expect(taintOf(script(`node ${out}/debug.mjs`))).toBeUndefined();
+    } finally {
+      vi.unstubAllEnvs(); // the next test's temp folders must not land inside OUT
+    }
+  });
+
+  it('a change of folder after the terminator, or of HOME, CDPATH or PWD on the line, makes nothing ours', () => {
+    for (const run of ['cd', `pushd ${out}`, 'popd', `HOME=${out}`, 'CDPATH=/tmp true'])
+      expect(taintOf(script(`${run}\nnode ${out}/debug.mjs`)), run).toMatch(OUTSIDE);
+  });
+
+  it('a file another user owns is not ours: a > to it can fail in a sticky temp folder', () => {
+    const uid = process.getuid?.() ?? 0;
+    const spy = vi.spyOn(process, 'getuid').mockReturnValue(uid + 1);
+    try {
+      expect(taintOf(script(`node ${out}/debug.mjs`))).toMatch(OUTSIDE);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(taintOf(script(`node ${out}/debug.mjs`))).toBeUndefined();
   });
 
   it('secrets stay secrets: a secret read after the script, a secret or an outside .env as the file', () => {

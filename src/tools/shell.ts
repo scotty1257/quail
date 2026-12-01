@@ -1,5 +1,5 @@
 import { accessSync, constants, existsSync, realpathSync, statSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { z } from 'zod';
 import { realRoot, realTarget, within } from '../pathutil';
@@ -608,19 +608,40 @@ function heredocScript(cmd: string): HeredocScript | undefined {
   const end = lines.indexOf(delimiter);
   if (end < 0) return;
   const after = lines.slice(end + 1).join('\n');
-  if (CONTROL.test(m[0]) || CONTROL.test(after)) return;
+  if (CONTROL.test(m[0]) || CONTROL.test(after) || FOLDER_VARIABLE.test(cmd)) return;
+  // A later `cd` (bare, it goes home) would make the same PATH word name another file.
+  if (parseShellLine(after).commands.some((c) => FOLDER_CHANGERS.has(programName(c.argv[0] ?? '')))) return;
   return { path, head: m[0].slice(0, -1), body: lines.slice(0, end + 1).join('\n'), after };
 }
 
+/** Assignments that change where a path or a `cd` leads. */
+const FOLDER_VARIABLE = /\b(CDPATH|HOME|PWD|OLDPWD)\+?=/;
+
 /**
- * Whether `real` is the real path of the file heredocScript found (`path`, from `cwd`), and a file a `>` would have
- * emptied and written: a regular file this process may write, with no other hard link that could show it.
+ * The system temp folders, by real path: where small models put throwaway scripts, and the folders the sandbox lets
+ * a command write (sandbox.ts), so a `>` there isn't silently denied and the old file left behind. Read when called,
+ * since TMPDIR can change.
+ */
+function tempRoots(): string[] {
+  return [...new Set([tmpdir(), '/tmp', '/private/tmp', '/var/tmp'].map((p) => realTarget(p) ?? p))];
+}
+
+/**
+ * Whether `real` is the real path of the file heredocScript found (`path`, from `cwd`), and a file the `>` surely
+ * emptied and wrote:
+ * - inside a system temp folder (tempRoots), where the sandbox allows the write; anywhere else outside the project a
+ *   denied write would leave the old file (project files never taint anyway);
+ * - a regular file this process owns and may write, with no other hard link that could show it. A file another user
+ *   planted in a sticky temp folder can make `>` fail (Linux's fs.protected_regular).
+ * What this can't see is the user's own shell setup: noclobber or a `cat` function from ~/.zshenv or an exported
+ * BASH_FUNC, or a $SHELL that isn't POSIX-like. Those come only from the user's own environment.
  */
 function ownsScript(real: string, path: string, cwd: string): boolean {
   if ((realTarget(resolve(cwd, path)) ?? '') !== real) return false;
+  if (!tempRoots().some((root) => within(root, real))) return false;
   try {
     const st = statSync(real);
-    if (!st.isFile() || st.nlink !== 1) return false;
+    if (!st.isFile() || st.nlink !== 1 || st.uid !== process.getuid?.()) return false;
     accessSync(real, constants.W_OK);
     return true;
   } catch {
