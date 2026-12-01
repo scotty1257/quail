@@ -522,8 +522,9 @@ export function commandReadTaint(
   const script = heredocScript(cmd);
   if (!script) return wordsReadTaint(line, here, cwd, { scratch, owns });
   // The first line and the body run before or while the file is written (an unquoted body's `$(cat PATH)` sees the
-  // old file), so only the lines after the terminator may count the script as the line's own.
-  const writing = parseShellLine(script.quoted ? script.head : `${script.head}\n${script.body}`);
+  // old file), and even a quoted body is the script that runs next (`sh /tmp/x.sh` after `cat /etc/hosts` in it), so
+  // their words get the full check and only the lines after the terminator may count the script as the line's own.
+  const writing = parseShellLine(`${script.head}\n${script.body}`);
   const mine = (real: string) => ownsScript(real, script.path, cwd);
   return (
     wordsReadTaint(writing, here, cwd, { scratch, owns }) ??
@@ -581,8 +582,6 @@ const CONTROL = /[\x00-\x09\x0b-\x1f\x7f]/;
 interface HeredocScript {
   /** The file the first line writes, as written. */
   path: string;
-  /** The delimiter was quoted (`<<'EOF'`), so the shell expands nothing in the body. */
-  quoted: boolean;
   /** The first line, without its newline. */
   head: string;
   /** The body and the terminator line. */
@@ -598,20 +597,19 @@ interface HeredocScript {
  * the line itself wrote (`node /tmp/debug.mjs` after `cat > /tmp/debug.mjs <<'EOF' … EOF`), however old the file
  * was. Anything else is undefined: deciding from the text what a general line does was too easy to fool (quoted
  * `set -C`, a quoted `~`, an alias defined earlier, a stray `\r`), so this matcher recognises one shape and nothing
- * more. The body isn't looked at here; commandReadTaint checks its words fully when the shell expands it.
+ * more. The body isn't looked at here; commandReadTaint checks its words fully, with no ownership.
  */
 function heredocScript(cmd: string): HeredocScript | undefined {
   const m = HEREDOC_WRITE.exec(cmd);
   if (!m) return;
   const path = m[1] ?? m[8];
-  const quoted = [m[2], m[3], m[5], m[6]].some((d) => d !== undefined);
   const delimiter = m[2] ?? m[3] ?? m[4] ?? m[5] ?? m[6] ?? m[7];
   const lines = cmd.slice(m[0].length).split('\n');
   const end = lines.indexOf(delimiter);
   if (end < 0) return;
   const after = lines.slice(end + 1).join('\n');
   if (CONTROL.test(m[0]) || CONTROL.test(after)) return;
-  return { path, quoted, head: m[0].slice(0, -1), body: lines.slice(0, end + 1).join('\n'), after };
+  return { path, head: m[0].slice(0, -1), body: lines.slice(0, end + 1).join('\n'), after };
 }
 
 /**

@@ -94,12 +94,16 @@ describe('within one command line', () => {
     expect(taintOf([head(f), `$(cat ${f})`, 'EOF', `node ${f}`].join('\n'))).toMatch(OUTSIDE);
   });
 
+  // A quoted body isn't expanded, but it is the script that runs next, so its words are checked as before.
   it.each([
     ["cat <<'EOF' > PATH", (f: string) => `cat <<'EOF' > ${f}`],
     ["cat > PATH <<'EOF'", (f: string) => `cat > ${f} <<'EOF'`],
-  ])('a quoted body is only text, and the script after it still runs untainted (%s)', (_, head) => {
-    const f = `${out}/debug.mjs`;
-    expect(taintOf([head(f), `$(cat ${f})`, 'EOF', `node ${f}`].join('\n'))).toBeUndefined();
+  ])('a quoted body naming an outside file taints; one naming project files does not (%s)', (_, head) => {
+    const f = `${out}/x.sh`;
+    writeFileSync(f, 'echo old\n'); // left by an earlier run
+    expect(taintOf([head(f), `cat ${out}/log.txt`, 'EOF', `sh ${f}`].join('\n'))).toMatch(OUTSIDE);
+    expect(taintOf([head(f), `$(cat ${f})`, 'EOF', `sh ${f}`].join('\n'))).toMatch(OUTSIDE);
+    expect(taintOf([head(f), 'cat ./src/router.js', 'EOF', `sh ${f}`].join('\n'))).toBeUndefined();
   });
 
   it('a body that never ends, a path that is not a plain word, or <<- makes nothing ours', () => {
