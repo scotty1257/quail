@@ -32,85 +32,73 @@ const taintOf = (command: string, o: Partial<TaintContext> = {}) =>
 const OUTSIDE = /outside the project/;
 
 describe('within one command line', () => {
+  /** `cat > OUT/debug.mjs <<'EOF'`, a body, `EOF`, then `run`. */
+  const script = (run: string, head = `cat > ${out}/debug.mjs <<'EOF'`, end = 'EOF') =>
+    [head, "import { handle } from './src/router.js';", '// a # comment', 'console.log(handle() > 2);', end, run].join(
+      '\n',
+    );
+
   it('a script written by a heredoc and then run does not taint, though an older copy existed', () => {
-    const line = [
-      `cat > ${out}/debug.mjs <<'EOF'`,
-      "import { createContext, handle } from './src/router.js';",
-      '// a comment, and a # that is not one',
-      'console.log(handle(createContext()) > 2 && "ok");',
-      'EOF',
-      `node ${out}/debug.mjs 2>&1 | head -30`,
-    ].join('\n');
-    expect(taintOf(line)).toBeUndefined();
+    expect(taintOf(script(`node ${out}/debug.mjs`))).toBeUndefined();
+    expect(taintOf(script(`node ${out}/debug.mjs 2>&1 | head -30`))).toBeUndefined();
   });
 
-  it('a file truncated by >, >| or &> earlier in the line does not taint when read later', () => {
-    expect(taintOf(`echo hi > ${out}/log.txt; cat ${out}/log.txt`)).toBeUndefined();
-    expect(taintOf(`echo hi >| ${out}/log.txt && cat ${out}/log.txt`)).toBeUndefined();
-    expect(taintOf(`ls &> ${out}/log.txt\ncat ${out}/log.txt`)).toBeUndefined();
-  });
-
-  it('>> keeps what was there, so reading the file still taints', () => {
-    expect(taintOf(`echo hi >> ${out}/log.txt; cat ${out}/log.txt`)).toMatch(OUTSIDE);
-  });
-
-  it('a read before the write, or alongside it in a pipe or the background, still taints', () => {
-    expect(taintOf(`cat ${out}/log.txt; echo hi > ${out}/log.txt`)).toMatch(OUTSIDE);
-    expect(taintOf(`echo hi > ${out}/log.txt | cat ${out}/log.txt`)).toMatch(OUTSIDE);
-    expect(taintOf(`echo hi > ${out}/log.txt & cat ${out}/log.txt`)).toMatch(OUTSIDE);
-    expect(taintOf(`echo "$(cat ${out}/log.txt)" > ${out}/log.txt`)).toMatch(OUTSIDE);
-  });
-
-  it('an earlier read is matched by real path ignoring case, as on a macOS disk', () => {
-    writeFileSync(join(out, 'out.txt'), 'earlier\n');
-    expect(taintOf(`cat ${out}/Out.txt; : > ${out}/out.txt; cat ${out}/out.txt`)).toMatch(OUTSIDE);
-    mkdirSync(join(out, 'sub'));
-    expect(taintOf(`cat ${out}/sub/../log.txt; : > ${out}/log.txt; cat ${out}/log.txt`)).toMatch(OUTSIDE);
-  });
-
-  it('a write that may not run (after && or ||) does not make the file ours', () => {
-    expect(taintOf(`test -e x && echo hi > ${out}/log.txt; cat ${out}/log.txt`)).toMatch(OUTSIDE);
-    expect(taintOf(`test -e x || echo hi > ${out}/log.txt; cat ${out}/log.txt`)).toMatch(OUTSIDE);
-  });
-
-  it('a redirect that is only text in a here-doc body or a comment does not make the file ours', () => {
-    const body = [`cat <<'EOF'`, `: > ${out}/log.txt`, 'EOF', `cat ${out}/log.txt`].join('\n');
-    expect(taintOf(body)).toMatch(OUTSIDE);
-    expect(taintOf(`ls # ; : > ${out}/log.txt\ncat ${out}/log.txt`)).toMatch(OUTSIDE);
-  });
-
-  it('a redirect inside a script given as a word (sh -c, eval, xargs, trap) does not make the file ours', () => {
-    for (const writer of [
-      `sh -c 'false && : > ${out}/log.txt'`,
-      `bash -c ': > ${out}/log.txt'`,
-      `eval ': > ${out}/log.txt'`,
-      `echo x | xargs sh -c ': > ${out}/log.txt'`,
-      `trap ': > ${out}/log.txt' EXIT`,
-      `env sh -c ': > ${out}/log.txt'`,
+  it('in each spelling of the trusted shape', () => {
+    for (const head of [
+      `cat > ${out}/debug.mjs <<EOF`,
+      `cat >${out}/debug.mjs << "EOF"`,
+      `cat <<'EOF' > ${out}/debug.mjs`,
     ])
-      expect(taintOf(`${writer}; cat ${out}/log.txt`), writer).toMatch(OUTSIDE);
+      expect(taintOf(script(`node ${out}/debug.mjs`, head)), head).toBeUndefined();
   });
 
-  it('nothing is ours on a line that changes HOME, the folder or shell options', () => {
-    mkdirSync(join(out, 'h'));
-    writeFileSync(join(out, 'h', 'n.txt'), 'earlier\n');
-    expect(taintOf(`HOME=${out}/h; : > ~/n.txt; cat ${out}/h/n.txt`)).toMatch(OUTSIDE);
-    expect(taintOf(`set -C; echo hi > ${out}/log.txt; cat ${out}/log.txt`)).toMatch(OUTSIDE);
-    expect(taintOf(`setopt noclobber; : > ${out}/log.txt; cat ${out}/log.txt`)).toMatch(OUTSIDE);
-    expect(taintOf(`shopt -s extglob; : > ${out}/log.txt; cat ${out}/log.txt`)).toMatch(OUTSIDE);
-    expect(taintOf(`echo x; cd ${out}; : > log.txt; cat ${out}/log.txt`)).toMatch(OUTSIDE);
+  it('only a later word spelled exactly as the written path is ours', () => {
+    for (const read of [`${out}/DEBUG.mjs`, `${out}/./debug.mjs`, `${out}//debug.mjs`, `${out}/debug.mjs/`])
+      expect(taintOf(script(`node ${read}`)), read).toMatch(OUTSIDE);
+    expect(taintOf(script(`cat ${out}/log.txt`))).toMatch(OUTSIDE);
+  });
+
+  it('anything before `cat >` makes nothing ours', () => {
+    for (const before of ['true; ', 'x=1 ', `alias z='false &&'\n`, 'set -C; ', `cd ${project} && `, ' '])
+      expect(taintOf(before + script(`node ${out}/debug.mjs`)), before).toMatch(OUTSIDE);
+  });
+
+  // The second security review: each fooled a general reading of the line, and each must taint.
+  const tricks: [string, () => string][] = [
+    ['a quoted set -C (noclobber makes the > fail)', () => `'set' -C; : > ${out}/log.txt; cat ${out}/log.txt`],
+    ["set split by '' quotes", () => `se''t -C; : > ${out}/log.txt; cat ${out}/log.txt`],
+    ['a quoted ~, which is a folder named ~', () => `: > "~/n.txt"; cat ~/n.txt`],
+    ['a carriage return that ends a word for quail only', () => `: > ${out}/log.txt\r; cat ${out}/log.txt`],
+    [
+      'a carriage return in the trusted shape',
+      () => `cat > ${out}/log.txt <<'EOF'\nx\nEOF\r\nEOF\ncat ${out}/log.txt\r`,
+    ],
+    ['a terminator with a trailing space', () => script(`node ${out}/debug.mjs`, undefined, 'EOF ')],
+    ['a terminator with a leading tab in a plain <<', () => script(`node ${out}/debug.mjs`, undefined, '\tEOF')],
+    ["$'\\'' then a comment", () => `echo $'\\'' # ; : > ${out}/log.txt\ncat ${out}/log.txt`],
+    ['an alias defined earlier', () => `alias z='false &&'\nz : > ${out}/log.txt\ncat ${out}/log.txt`],
+  ];
+  it.each(tricks)('%s taints', (_, line) => {
+    writeFileSync(join(home, 'n.txt'), 'earlier\n');
+    expect(taintOf(line())).toMatch(/outside the project|secret/);
+  });
+
+  it('a body that never ends, a path that is not a plain word, or <<- makes nothing ours', () => {
+    expect(taintOf(`cat > ${out}/debug.mjs <<'EOF'\nx\nnode ${out}/debug.mjs`)).toMatch(OUTSIDE);
+    expect(taintOf(script(`node ${out}/debug.mjs`, `cat > ${out}/debug.mjs <<-'EOF'`))).toMatch(OUTSIDE);
+    expect(taintOf(script(`node "${out}/debug.mjs"`, `cat > "${out}/debug.mjs" <<'EOF'`))).toMatch(OUTSIDE);
   });
 
   it('a file with another hard link is not ours: its content is reachable by the other name too', () => {
-    linkSync(join(out, 'log.txt'), join(out, 'other.txt'));
-    expect(taintOf(`: > ${out}/log.txt; cat ${out}/log.txt`)).toMatch(OUTSIDE);
+    linkSync(join(out, 'debug.mjs'), join(out, 'other.mjs'));
+    expect(taintOf(script(`node ${out}/debug.mjs`))).toMatch(OUTSIDE);
   });
 
-  it('secrets stay secrets: a secret read after a write, a secret written then read, an outside .env', () => {
-    expect(taintOf(`echo hi > ${out}/x.txt; cat ~/.ssh/id_rsa`)).toMatch(/reads secrets/);
-    expect(taintOf(`echo hi > ~/.ssh/config; cat ~/.ssh/config`)).toMatch(/reads secrets/);
+  it('secrets stay secrets: a secret read after the script, a secret or an outside .env as the file', () => {
+    expect(taintOf(script('cat ~/.ssh/id_rsa'))).toMatch(/reads secrets/);
+    expect(taintOf(script(`cat ${home}/.ssh/config`, `cat > ${home}/.ssh/config <<'EOF'`))).toMatch(/reads secrets/);
     writeFileSync(join(out, '.env'), 'KEY=1\n');
-    expect(taintOf(`echo A=1 > ${out}/.env; cat ${out}/.env`)).toMatch(/reads secrets|environment file/);
+    expect(taintOf(script(`cat ${out}/.env`, `cat > ${out}/.env <<'EOF'`))).toMatch(/environment file/);
   });
 });
 

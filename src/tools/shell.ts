@@ -1,6 +1,6 @@
 import { accessSync, constants, existsSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, dirname, join, relative, resolve } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
 import { z } from 'zod';
 import { realRoot, realTarget, within } from '../pathutil';
 import {
@@ -500,9 +500,9 @@ function environmentTaint(line: ShellLine, cmd: string): string | undefined {
  * follow (readTaintReason). Every argument of every command counts, nested and unwrapped ones included, and so does
  * every redirection that reads; a word whose end is a glob or an expansion counts by the part that is known
  * (`cat ~/notes/*`). Program names and `/dev/…` don't count. A leading `cd` into the project is followed as
- * classifyCommand does. `scratch` is this session's scratch folder (see readTaintReason). A file outside the project
- * that the line itself empties before reading it (lineOwnedFiles), or that `owns` says an earlier call of this
- * conversation wrote, doesn't count.
+ * classifyCommand does. `scratch` is this session's scratch folder (see readTaintReason). A word that is exactly the
+ * file the line first writes with a here-doc (heredocScript), or a file `owns` says this conversation wrote, doesn't
+ * count as outside the project; a secret or an environment file still does.
  */
 export function commandReadTaint(
   cmd: string,
@@ -514,8 +514,8 @@ export function commandReadTaint(
   const here = start?.cwd ?? cwd;
   const rest = start?.rest ?? cmd;
   const line = parseShellLine(rest);
-  const ownedHere = lineOwnedFiles(rest, here);
-  const owned = (real: string) => ownedHere(real) || !!owns?.(real);
+  // Matched on the whole line: a leading `cd … &&` would make the write conditional.
+  const script = heredocScript(cmd);
   const secret = commandSecretReason(line, here, cwd) ?? secretTextReason(cmd);
   if (secret) return `ran a command that reads secrets (${secret})`;
   const env = environmentTaint(line, cmd);
@@ -524,7 +524,9 @@ export function commandReadTaint(
     ...line.commands.flatMap((c) => c.argv.slice(1).map((w) => ({ w, search: readsRecursively(c.argv) }))),
     ...line.redirects.filter((r) => !writesTo(r)).map((r) => ({ w: r.target, search: false })),
   ];
-  for (const { w, search } of words)
+  for (const { w, search } of words) {
+    const mine = script !== undefined && w === script;
+    const owned = (real: string) => (mine && ownsScript(real, script, cwd)) || !!owns?.(real);
     for (const word of wordPaths(w, here)) {
       const { partial } = word;
       const lexical = !/(^|\/)\.\.(\/|$)/.test(word.known);
@@ -534,228 +536,58 @@ export function commandReadTaint(
       const read = readTaintReason(path, cwd, { search: search || partial, scratch, lexical, owns: owned });
       if (read) return `ran a command that reads ${read}`;
     }
-}
-
-// ── files a command line writes itself ──────────────────────────────────────
-
-/**
- * Redirections that empty their file before writing it. `>>` and `&>>` keep what was there, `<>` doesn't empty it,
- * and `>& file` is left out to keep the list to the plain forms.
- */
-const TRUNCATING = new Set(['>', '>|', '&>']);
-
-/**
- * Text that changes how the rest of a line resolves a path or treats a `>`: a folder change, an assignment to HOME,
- * PWD, OLDPWD or CDPATH (`~` and relative paths follow them), and shell options (noclobber makes `>` fail on a file
- * that exists). Matched anywhere on the line, here-doc bodies included, so a false match only owns less.
- */
-const SHELL_STATE =
-  /(^|[^\w-])(cd|pushd|popd|chdir|setopt|unsetopt|shopt|noclobber)(?![\w-])|\bset\s+[-+][a-zA-Z]*[Co]|\b(HOME|PWD|OLDPWD|CDPATH)\+?=/;
-
-/** Text in a statement that nests or groups commands, which may run before or instead of its redirection. */
-const NESTS = /[`(){}]|\$\(/;
-
-/**
- * Programs that run a script or a command given as a word (`sh -c '… > f'`, `eval`, `xargs`, `ssh host '…'`). A
- * redirection shellwords finds inside that word may not run, or may run elsewhere, so a statement that runs one
- * owns nothing.
- */
-const SCRIPT_WORD_RUNNERS = new Set([
-  ...['sh', 'bash', 'zsh', 'dash', 'ksh', 'ash', 'fish', 'csh', 'tcsh', 'busybox'],
-  ...['eval', 'trap', 'xargs', 'watch', 'ssh', 'parallel', 'env', 'su', 'script', 'find'],
-]);
-
-/** A top-level statement and where its text sits in the line, with the gaps that separate it from its neighbours. */
-interface PlacedStatement {
-  raw: string;
-  start: number;
-  end: number;
-  /** The text between the previous statement (or the start of the line) and this one. */
-  before: string;
-  /** The text between this statement and the next one (or the end of the line). */
-  after: string;
-}
-
-/** The line's top-level statements with their places in `text`, or undefined when one can't be found in it. */
-function placeStatements(text: string, raws: string[]): PlacedStatement[] | undefined {
-  const placed: PlacedStatement[] = [];
-  let at = 0;
-  for (const raw of raws) {
-    const start = text.indexOf(raw, at);
-    if (start < 0) return;
-    placed.push({ raw, start, end: start + raw.length, before: text.slice(at, start), after: '' });
-    at = start + raw.length;
   }
-  placed.forEach((p, i) => {
-    p.after = text.slice(p.end, placed[i + 1]?.start ?? text.length);
-  });
-  return placed;
+}
+
+// ── a script the line writes itself ─────────────────────────────────────────
+
+/**
+ * The one shape of line that writes a file before running it which quail trusts, the one small models use to debug:
+ * `cat > PATH <<DELIM` (or `cat >PATH`, `<< 'DELIM'`, `<<"DELIM"`, `cat <<DELIM > PATH`) as the very first thing on
+ * the line, ending its first line. PATH is a plain word: no quotes, `~`, `$`, backslash, glob or space.
+ */
+const HEREDOC_WRITE =
+  /^cat (?:> ?([A-Za-z0-9._/-]+) << ?(?:'([A-Za-z_]\w*)'|"([A-Za-z_]\w*)"|([A-Za-z_]\w*))|<< ?(?:'([A-Za-z_]\w*)'|"([A-Za-z_]\w*)"|([A-Za-z_]\w*)) > ?([A-Za-z0-9._/-]+))\n/;
+
+/** Control characters other than a newline: a `\r` or a tab can end a word or a line for quail but not the shell. */
+const CONTROL = /[\x00-\x09\x0b-\x1f\x7f]/;
+
+/**
+ * The file `cmd` writes with a here-doc before anything else runs, when the line has exactly the trusted shape
+ * (HEREDOC_WRITE, then the body, then a line that is the delimiter byte for byte, then any other lines), and
+ * nothing outside the body holds a control character. Later words that are this PATH byte for byte read only what
+ * the line itself wrote (`node /tmp/debug.mjs` after `cat > /tmp/debug.mjs <<'EOF' … EOF`), however old the file
+ * was. Anything else is undefined: deciding from the text what a general line does was too easy to fool (quoted
+ * `set -C`, a quoted `~`, an alias defined earlier, a stray `\r`), so this matcher recognises one shape and nothing
+ * more. The body isn't looked at.
+ */
+function heredocScript(cmd: string): string | undefined {
+  const m = HEREDOC_WRITE.exec(cmd);
+  if (!m) return;
+  const path = m[1] ?? m[8];
+  const delimiter = m[2] ?? m[3] ?? m[4] ?? m[5] ?? m[6] ?? m[7];
+  const lines = cmd.slice(m[0].length).split('\n');
+  const end = lines.indexOf(delimiter);
+  if (end < 0) return;
+  const after = lines.slice(end + 1).join('\n');
+  if (CONTROL.test(m[0]) || CONTROL.test(after)) return;
+  return path;
 }
 
 /**
- * Where the here-doc bodies in a line are, as [start, end) offsets, terminator lines included. shellwords reads a
- * body as commands, so a `> file` in it would look like a redirection. A `<<` the scan mistakes for a here-doc only
- * hides statements from lineOwnedFiles as writers, which then owns less (fails closed).
+ * Whether `real` is the real path of the file heredocScript found (`path`, from `cwd`), and a file a `>` would have
+ * emptied and written: a regular file this process may write, with no other hard link that could show it.
  */
-function hereDocBodies(text: string): [number, number][] {
-  const bodies: [number, number][] = [];
-  const pending: string[] = [];
-  let bodyStart = -1;
-  let offset = 0;
-  for (const lineText of text.split('\n')) {
-    const next = offset + lineText.length + 1;
-    if (pending.length > 0) {
-      if (bodyStart < 0) bodyStart = offset;
-      if (lineText.replace(/^\t+/, '').trim() === pending[0]) {
-        pending.shift();
-        if (pending.length === 0) {
-          bodies.push([bodyStart, next]);
-          bodyStart = -1;
-        }
-      }
-    } else {
-      for (const m of lineText.matchAll(/(?<!<)<<-?(?!<)\s*(['"]?)([^\s'"<>;&|()]+)\1/g)) pending.push(m[2]);
-    }
-    offset = next;
-  }
-  if (bodyStart >= 0) bodies.push([bodyStart, text.length]);
-  return bodies;
-}
-
-/** Characters after which a `#` starts a comment. */
-const COMMENT_AFTER = new Set([' ', '\t', '\n', ';', '&', '|', '(', ')', '<', '>']);
-
-/**
- * Whether the shell would see a comment in `text` outside its here-doc `bodies`: a `#` that starts a word, outside
- * quotes. shellwords reads past a comment, so `ls # ; : > f` would look like it empties f. Unbalanced quotes count
- * as a comment (fails closed).
- */
-function hasComment(text: string, bodies: [number, number][]): boolean {
-  let quote = '';
-  for (let i = 0; i < text.length; i++) {
-    const body = bodies.find(([a]) => a === i);
-    if (body) {
-      i = body[1] - 1;
-      continue;
-    }
-    const c = text[i];
-    if (quote) {
-      if (c === quote) quote = '';
-      else if (c === '\\' && quote === '"') i++;
-    } else if (c === "'" || c === '"') quote = c;
-    else if (c === '\\') i++;
-    else if (c === '#' && (i === 0 || COMMENT_AFTER.has(text[i - 1]))) return true;
-  }
-  return quote !== '';
-}
-
-/** A gap between statements after which the next one runs only once the previous one has finished. */
-const SEQUENTIAL_GAP = /^\s*(;|&&)?\s*$/;
-
-/** Where a word could lead from `here`, `..` walked as the kernel does (physicalPath), by real path and lower case. */
-function wordKeys(word: string, here: string): { key: string; partial: boolean }[] {
-  return wordPaths(word, here).map((w) => {
-    const path = /(^|\/)\.\.(\/|$)/.test(w.known) ? physicalPath(here, w.known) : w.path;
-    return { key: (w.partial ? path : (realTarget(path) ?? path)).toLowerCase(), partial: w.partial };
-  });
-}
-
-/**
- * Whether `words` could name `file` (a real path, lower case): a word that leads to it, compared by real path and
- * ignoring case as macOS disks do, a partial word that could become it, or the file's name anywhere in a word.
- */
-function mayName(words: string[], file: string, here: string): boolean {
-  const name = basename(file);
-  return words.some(
-    (w) =>
-      w.toLowerCase().includes(name) ||
-      wordKeys(w, here).some(({ key, partial }) => (partial ? couldBe(key, [file]) : key === file)),
-  );
-}
-
-/** Every word of a parsed statement that could name a file: each form's program and arguments, and each redirection. */
-const statementWords = (line: ShellLine) => [
-  ...line.commands.flatMap((c) => c.argv),
-  ...line.redirects.map((r) => r.target),
-];
-
-/** A parsed statement holds a word quail can't resolve (`$X`), which could name any file. */
-const unresolvedIn = (line: ShellLine) =>
-  line.commands.some((c) => c.unresolved) || line.redirects.some((r) => r.unresolved);
-
-/**
- * Whether `path` is a regular file this process may write and that has no other hard link: a `>` to it would not have
- * failed for permissions, and its content is reachable only by this name.
- */
-function writableFile(path: string): boolean {
+function ownsScript(real: string, path: string, cwd: string): boolean {
+  if ((realTarget(resolve(cwd, path)) ?? '') !== real) return false;
   try {
-    const st = statSync(path);
+    const st = statSync(real);
     if (!st.isFile() || st.nlink !== 1) return false;
-    accessSync(path, constants.W_OK);
+    accessSync(real, constants.W_OK);
     return true;
   } catch {
     return false;
   }
-}
-
-/** Whether a placed statement runs whatever came before it: first on the line, or after `;` or a newline. */
-const runsUnconditionally = (s: PlacedStatement, index: number) =>
-  index === 0
-    ? /^\s*$/.test(s.before)
-    : SEQUENTIAL_GAP.test(s.before) && /[;\n]/.test(s.before) && !s.before.includes('&&');
-
-/** Whether a placed statement finishes before the next one starts: followed by `;`, `&&`, a newline or the end. */
-const finishesFirst = (s: PlacedStatement, last: boolean) =>
-  SEQUENTIAL_GAP.test(s.after) && (last || /[;\n]|&&/.test(s.after));
-
-/**
- * Which files `text` (run in `here`) empties before anything on it reads them, as a test on a real path. Such a
- * file holds only what the line itself wrote (`cat > /tmp/debug.mjs <<EOF … EOF` then `node /tmp/debug.mjs`),
- * however old it was. A file is owned when a top-level statement empties it (`>`, `>|`, `&>`, by a plain path) and
- * that statement:
- * - runs unconditionally (not after `&&`, `||`, `|` or `&`) and finishes before the next one starts (not before a
- *   pipe or `&`);
- * - isn't part of a here-doc body, nests nothing (`$(…)`, a subshell or a group may run first or not at all) and
- *   runs no script given as a word (SCRIPT_WORD_RUNNERS), so the redirection is its own and top-level;
- * - and neither it nor anything before it may name the file (mayName) or holds a word quail can't resolve.
- * The file must also be regular, writable and have one link (writableFile). Nothing is owned on a line with a
- * comment, or that changes folder, HOME or shell options (SHELL_STATE). readTaintReason keeps secrets and
- * environment files tainting whatever this says.
- */
-function lineOwnedFiles(text: string, here: string): (real: string) => boolean {
-  const none = () => false;
-  const bodies = hereDocBodies(text);
-  if (SHELL_STATE.test(text) || hasComment(text, bodies)) return none;
-  const statements = placeStatements(
-    text,
-    parseShellLine(text).statements.map((s) => s.raw),
-  );
-  if (!statements) return none;
-  const parsed = statements.map((s) => parseShellLine(s.raw));
-  const owned = new Set<string>();
-  for (const [index, s] of statements.entries()) {
-    const self = parsed[index];
-    const earlier = parsed.slice(0, index);
-    const ownRedirects =
-      new Set(self.commands.map((c) => c.invocation)).size === 1 &&
-      !self.commands.some((c) => SCRIPT_WORD_RUNNERS.has(programName(c.argv[0] ?? '')));
-    if (!runsUnconditionally(s, index) || !finishesFirst(s, index === statements.length - 1)) continue;
-    if (!ownRedirects || NESTS.test(s.raw) || bodies.some(([a, b]) => s.start >= a && s.start < b)) continue;
-    if (unresolvedIn(self) || earlier.some(unresolvedIn)) continue;
-    const ownWords = [
-      ...self.commands.flatMap((c) => c.argv),
-      ...self.redirects.filter((r) => !TRUNCATING.has(r.operator)).map((r) => r.target),
-    ];
-    for (const r of self.redirects.filter((r) => TRUNCATING.has(r.operator))) {
-      const [target] = wordKeys(r.target, here);
-      if (!target || target.partial) continue;
-      const file = target.key;
-      if (mayName(ownWords, file, here) || earlier.some((l) => mayName(statementWords(l), file, here))) continue;
-      owned.add(file);
-    }
-  }
-  if (owned.size === 0) return none;
-  return (real) => owned.has(real.toLowerCase()) && writableFile(real);
 }
 
 /**
