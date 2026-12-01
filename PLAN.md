@@ -287,6 +287,13 @@ Measured and kept off (switches stay for later experiments):
 Not in v0.6: a code-in-JSON vs fenced-block edit A/B (edit-match loops: 1 in ~400 runs), best-of-n (over the cost
 ceiling), an LLM judge for diff quality (clean pass@1 isn't the gap), a retrieval corpus (one convention miss).
 
+**v0.7 status (2026-11-30):** shipped on main: item 1a (egress: a script the model just wrote to a temp folder,
+after three security reviews narrowed it to one exact line shape), item 2's switch (`checks.stuckNudge`, off),
+item 3 (fetch_url failure reasons), item 4 (compact on the current model before a handover; never summarize on an
+overflowing context), item 5 (reload notice and causes). Not done: the eval runs that judge 1a and the stuck nudge
+(both need the GPU free of other Ollama clients: 6-run ornith v06 off/on for 1a, 6-run qwen v06-small off/on for
+the nudge), then item 1b (`checks.requirements`), specified from the post-1a failures.
+
 **v0.7: finish the coding levers, and fixes from real use** (planned 2026-11-30). Items 1–2 carry v0.6 items 4–5;
 items 3–5 come from `quail stats` over the owner's last 7 days. The v0.6 rules hold for 1–2: judged with
 `quail eval compare` on one build and seed set, at most +30% wall-clock per task, the cache prefix unchanged
