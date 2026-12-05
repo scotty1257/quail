@@ -181,7 +181,7 @@ command = "npx prettier --write \"$QUAIL_FILE\""
 
 ### Status line
 
-In fullscreen (the default) a title bar at the top shows the conversation's title, the folder and the git branch with its count of changed files. The status bar under the input has two rows: the mode and approval badge, the model, thinking, web grounding, how full the context is and the speed; then cache reuse, the last turn's time, tokens used this session, plan progress, background jobs and warnings (`▲ /trust`, `⚿ net asks` after the conversation read a secret).
+In fullscreen (the default) the header card at the start of the transcript has a speckled quail egg that spins in 3D while the card is in view; inline mode shows it still. A title bar at the top shows the conversation's title, the folder and the git branch with its count of changed files. The status bar under the input has two rows: the mode and approval badge, the model, thinking, web grounding, how full the context is and the speed; then cache reuse, the last turn's time, tokens used this session, plan progress, background jobs and warnings (`▲ /trust`, `⚿ net asks` after the conversation read a secret).
 
 The status line shows:
 - the permission mode (ask first, auto or plan)
