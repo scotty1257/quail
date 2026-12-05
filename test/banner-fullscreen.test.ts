@@ -19,7 +19,8 @@ const renderBanner = (opts: Record<string, unknown>) =>
 describe('the banner in fullscreen', () => {
   // The title bar once replaced the bird and wordmark with a one-line summary; people missed the big banner.
   it('is the full banner, as in inline mode', () => {
-    const full = renderBanner({ fullscreen: true });
+    // Fullscreen animates the egg; its first frame is the still banner inline mode prints.
+    const full = renderBanner({ fullscreen: true, animate: true });
     expect(full.split('\n').length).toBeGreaterThan(3);
     expect(full).toBe(renderBanner({}));
   });

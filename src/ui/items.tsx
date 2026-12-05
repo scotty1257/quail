@@ -9,6 +9,12 @@ const bannerTip = (mode: string) =>
   mode === 'code' ? 'shift+tab modes · @ files · ! shell · /help' : '/help for commands · esc to interrupt';
 
 /**
+ * Whether an item animates in fullscreen and so stays a mounted component while in view, instead of being cached as
+ * text: the banner, whose egg spins. Once it scrolls out of view it is unmounted and its ticker stops.
+ */
+export const isLiveItem = (it: Item) => it.kind === 'banner';
+
+/**
  * A function that draws one finished transcript item. Fullscreen redraws the transcript every frame, so answers can
  * re-wrap to the current width (scrollback can't: what inline mode printed stays wrapped at the old width): an
  * answer is re-rendered from its source when the width or the fold state (ctrl+o) changes, cached per item.
@@ -19,12 +25,15 @@ export function useItemRenderer({
   columns,
   width,
   expanded,
+  animate = false,
 }: {
   session: Session;
   version: string;
   columns: number;
   width: number;
   expanded: boolean;
+  /** Spin the banner's egg. Fullscreen only: there the banner stays a live component (see `isLiveItem`). */
+  animate?: boolean;
 }) {
   const wraps = useRef(new Map<string, string>());
   const rewrapped = (it: Extract<Item, { kind: 'md' }>) => {
@@ -49,6 +58,7 @@ export function useItemRenderer({
             version={version}
             width={columns || 80}
             tip={bannerTip(session.mode)}
+            animate={animate}
           />
         );
       case 'user':

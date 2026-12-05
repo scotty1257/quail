@@ -9,17 +9,21 @@ export function transcriptKey(epoch: number, items: readonly { id: number }[]): 
 }
 
 /** A run of already-rendered rows, or an item Ink has to lay out itself. */
-export type Segment<T> = { kind: 'rows'; text: string } | { kind: 'item'; item: T };
+export type Segment<T> = { kind: 'rows'; text: string } | { kind: 'item'; item: T; live?: boolean };
 
 /**
  * A transcript item for the fullscreen view: its rows once rendered to text, and until then an `estimate` of its
  * height (what it measured at the last width or fold state), so that after a resize or ctrl+o only the items near
  * the view are laid out again instead of the whole transcript.
+ *
+ * A `live` item animates (the banner's egg), so it is mounted as a component whenever it is in view, even once its
+ * rows are known; the rows only give its height. Out of view it isn't mounted, which also stops its timers.
  */
 export interface ViewItem<T> {
   item: T;
   rows?: string[];
   estimate?: number;
+  live?: boolean;
 }
 
 /**
@@ -44,7 +48,7 @@ export function selectRows<T>(
     run = [];
   };
   for (let k = items.length - 1; k >= 0; k--) {
-    const { item, rows, estimate = 0 } = items[k];
+    const { item, rows, estimate = 0, live } = items[k];
     const full = reached >= need;
     if (!rows) {
       if (full) continue;
@@ -55,6 +59,14 @@ export function selectRows<T>(
     }
     total += rows.length;
     if (full) continue;
+    if (live) {
+      // Mounted whole even when only its bottom is needed: the view clips the rest.
+      flush();
+      parts.unshift({ kind: 'item', item, live });
+      mounted += rows.length;
+      reached += rows.length;
+      continue;
+    }
     const take = Math.min(rows.length, need - reached);
     run.unshift(...rows.slice(rows.length - take));
     mounted += take;
@@ -71,7 +83,7 @@ export function selectRows<T>(
  */
 export function itemsToRender<T>(items: ViewItem<T>[], reach: number): T[] {
   return selectRows(items, reach)
-    .parts.filter((p): p is { kind: 'item'; item: T } => p.kind === 'item')
+    .parts.filter((p): p is { kind: 'item'; item: T } => p.kind === 'item' && !p.live)
     .map((p) => p.item);
 }
 

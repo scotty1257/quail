@@ -19,6 +19,7 @@ export function useViewport<T extends { id: number }>({
   columns,
   keyOf,
   render,
+  isLive = () => false,
 }: {
   enabled: boolean;
   items: T[];
@@ -26,6 +27,8 @@ export function useViewport<T extends { id: number }>({
   columns: number;
   keyOf: (it: T) => string;
   render: (it: T) => ReactNode;
+  /** Items that animate: kept mounted as components while in view (see `ViewItem.live`). */
+  isLive?: (it: T) => boolean;
 }) {
   const [scroll, setScroll] = useState(0);
   const viewportRef = useRef<DOMElement>(null);
@@ -71,7 +74,12 @@ export function useViewport<T extends { id: number }>({
   const rowCache = useRef(new Map<string, string[]>());
   const heights = useRef(new Map<number, number>());
   const viewItems = (): ViewItem<T>[] =>
-    items.map((it) => ({ item: it, rows: rowCache.current.get(keyOf(it)), estimate: heights.current.get(it.id) }));
+    items.map((it) => ({
+      item: it,
+      rows: rowCache.current.get(keyOf(it)),
+      estimate: heights.current.get(it.id),
+      live: isLive(it),
+    }));
   const viewNeed = () => scroll + Math.max(dims.current.view, rows || 24) + 1;
   const [, setRowsReady] = useState(0);
   useEffect(() => {

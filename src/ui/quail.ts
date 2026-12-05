@@ -1,5 +1,6 @@
 import chalk from 'chalk';
 import stringWidth from 'string-width';
+import { EGG_W, eggAngle, eggPixels } from './egg';
 import { colorAt, twilight } from './gradient';
 import { displayWidth, truncateEnd as fit, truncateStart as fitStart, graphemes } from './graphemes';
 import { look, theme } from './theme';
@@ -88,6 +89,8 @@ export interface BannerInfo {
   tip?: string;
   /** The card's width in columns (the caller leaves room for its margins). */
   width: number;
+  /** The egg's animation frame (see egg.ts); 0, the default, is a still three-quarter view. */
+  frame?: number;
 }
 
 interface Cell {
@@ -106,6 +109,14 @@ export function bannerRows(o: BannerInfo): string[] {
   const withSprite = W >= PAD + SPRITE_W + GAP + WORDMARK_W + 2;
   const textCol = withSprite ? PAD + SPRITE_W + GAP : PAD;
   const H = ROWS * 2;
+  const version = `v${o.version}`;
+  const besideMark = textCol + WORDMARK_W + 2;
+  // The egg sits at the right edge, inside the same two-column margin as the text, and only when the wordmark and
+  // version still fit beside it. Without colour it would be a still blob, so it is left out.
+  const eggCol = W - 2 - EGG_W;
+  const withEgg = chalk.level > 0 && besideMark + stringWidth(version) <= eggCol;
+  // Text stops before the egg: its grid's first column is always empty, which leaves a column of gap.
+  const right = withEgg ? eggCol : W - 2;
 
   // ── pixels ──
   const px: (string | undefined)[][] = Array.from({ length: H }, () => Array<string | undefined>(W).fill(undefined));
@@ -127,6 +138,12 @@ export function bannerRows(o: BannerInfo): string[] {
       });
     });
   }
+  if (withEgg)
+    eggPixels(eggAngle(o.frame ?? 0), look.light).forEach((row, y) => {
+      row.forEach((colour, x) => {
+        if (colour) px[2 + y][eggCol + x] = colour;
+      });
+    });
   const sky = twilight();
   WORDMARK.forEach((row, y) => {
     [...row].forEach((ch, x) => {
@@ -147,7 +164,7 @@ export function bannerRows(o: BannerInfo): string[] {
   );
 
   // ── text over the card ──
-  const room = W - textCol - 2;
+  const room = right - textCol;
   const put = (r: number, col: number, text: string, fg: string, bold = false) => {
     let x = col;
     // A cell per grapheme, so a combining accent stays on its letter and an emoji with a skin tone stays whole.
@@ -160,15 +177,13 @@ export function bannerRows(o: BannerInfo): string[] {
     }
     return x;
   };
-  const version = `v${o.version}`;
-  const besideMark = textCol + WORDMARK_W + 2;
-  if (besideMark + stringWidth(version) <= W - 2) put(4, besideMark, version, theme.faint);
+  if (besideMark + stringWidth(version) <= right) put(4, besideMark, version, theme.faint);
   let x = put(6, textCol, fit(o.mode, room), theme.accent2, true);
   if (o.model) {
     x = put(6, x, ' · ', theme.faint);
-    x = put(6, x, fit(o.model, W - 2 - x), theme.cream);
+    x = put(6, x, fit(o.model, right - x), theme.cream);
   }
-  if (besideMark + stringWidth(version) > W - 2 && x + 3 + stringWidth(version) <= W - 2)
+  if (besideMark + stringWidth(version) > right && x + 3 + stringWidth(version) <= right)
     put(6, x, ` · ${version}`, theme.faint);
   put(7, textCol, fitStart(o.cwd, room), theme.muted);
   if (o.tip) put(8, textCol, fit(o.tip, room), theme.faint);

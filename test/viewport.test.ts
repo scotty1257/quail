@@ -59,3 +59,28 @@ describe('itemsToRender', () => {
     expect(itemsToRender(items, 10)).toEqual(['new']);
   });
 });
+
+describe('live items', () => {
+  // The fullscreen banner animates, so it stays a component even once its rows are known (they give its height).
+  const banner: ViewItem<string> = { item: 'banner', rows: rows(12, 'b'), live: true };
+
+  it('mounts a live item as a component while it is in view, counting its rows', () => {
+    const r = selectRows([banner, { item: 'c', rows: rows(3, 'c') }], 20);
+    expect(r.parts).toEqual([
+      { kind: 'item', item: 'banner', live: true },
+      { kind: 'rows', text: 'c0\nc1\nc2' },
+    ]);
+    expect(r.mounted).toBe(15);
+    expect(r.total).toBe(15);
+  });
+
+  it('unmounts it once it scrolls out of view, so its ticker stops', () => {
+    const r = selectRows([banner, { item: 'c', rows: rows(30, 'c') }], 20);
+    expect(r.parts).toEqual([{ kind: 'rows', text: rows(30, 'c').slice(10).join('\n') }]);
+    expect(r.total).toBe(42);
+  });
+
+  it('never asks for a live item with rows to be rendered again', () => {
+    expect(itemsToRender([banner, { item: 'new' }], 40)).toEqual(['new']);
+  });
+});

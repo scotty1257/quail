@@ -24,7 +24,13 @@ export function useTicker(ms = 80, active = true) {
 
 // ── banner ──────────────────────────────────────────────────────────────────
 
-/** The header: a floating gradient card with the quail and the wordmark (see quail.ts). */
+/** How often the banner's egg turns a step: with EGG_FRAMES (egg.ts) that is one turn every seven seconds. */
+const EGG_TICK_MS = 110;
+
+/**
+ * The header: a floating gradient card with the quail, the wordmark and a spinning egg (see quail.ts and egg.ts).
+ * `animate` turns the egg; inline mode leaves it off because the banner is printed once into Ink's <Static>.
+ */
 export function Banner({
   mode,
   model,
@@ -32,6 +38,7 @@ export function Banner({
   version,
   tip,
   width,
+  animate = false,
 }: {
   mode: string;
   model: string;
@@ -39,12 +46,16 @@ export function Banner({
   version: string;
   tip?: string;
   width: number;
+  animate?: boolean;
 }) {
   const modeLabel = bannerMode(mode);
+  // Without colour the egg isn't drawn, so there is nothing to animate.
+  const frame = useTicker(EGG_TICK_MS, animate && chalk.level > 0);
   // Two columns of margin each side so the card floats clear of the edges.
   const rows = useMemo(
-    () => bannerRows({ mode: modeLabel, model, cwd: tildify(cwd), version, tip, width: Math.min(width - 4, 72) }),
-    [modeLabel, model, cwd, version, tip, width],
+    () =>
+      bannerRows({ mode: modeLabel, model, cwd: tildify(cwd), version, tip, width: Math.min(width - 4, 72), frame }),
+    [modeLabel, model, cwd, version, tip, width, frame],
   );
   return (
     <Box flexDirection="column" marginLeft={2} marginTop={1} marginBottom={1}>
