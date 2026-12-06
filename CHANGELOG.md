@@ -5,7 +5,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 ## [Unreleased]
 
 ### Added
-- The header card now has a speckled quail egg that slowly spins in 3D while it is on screen in fullscreen mode. Inline mode shows it still, and it is left out on narrow terminals and in terminals without colour.
+- The header card is wider (up to 86 columns) and has a speckled quail egg that slowly spins in 3D while it is on screen in fullscreen mode. Inline mode shows it still, and it is left out on narrow terminals and in terminals without colour.
 - `checks.stuckNudge` (off by default, experimental): when a command fails again after the model edited the same file before both failures, quail adds a note to that result asking it to find what failed and say what is wrong before editing again (once a turn).
 - When another program using Ollama makes quail's model reload in the middle of a turn, quail now tells you once per session which model it is and how to stop it (close the other program, or set `OLLAMA_MAX_LOADED_MODELS=2` if both fit). `quail stats` splits model reloads by cause: another program, quail's own model switches, or unknown.
 - `quail eval --record` now saves why a run failed its hidden check: the test command's exit status and the failing tests with their assertion messages, so you no longer need to re-run the hidden tests by hand.

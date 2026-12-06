@@ -24,6 +24,12 @@ export function useTicker(ms = 80, active = true) {
 
 // ── banner ──────────────────────────────────────────────────────────────────
 
+/**
+ * The header card's widest: room for the quail, the wordmark, the full code-mode tip and, past a clear gap, the egg.
+ * At 72 the egg cut the tip short and sat against the text.
+ */
+export const BANNER_MAX = 86;
+
 /** How often the banner's egg turns a step: with EGG_FRAMES (egg.ts) that is one turn every seven seconds. */
 const EGG_TICK_MS = 110;
 
@@ -54,7 +60,15 @@ export function Banner({
   // Two columns of margin each side so the card floats clear of the edges.
   const rows = useMemo(
     () =>
-      bannerRows({ mode: modeLabel, model, cwd: tildify(cwd), version, tip, width: Math.min(width - 4, 72), frame }),
+      bannerRows({
+        mode: modeLabel,
+        model,
+        cwd: tildify(cwd),
+        version,
+        tip,
+        width: Math.min(width - 4, BANNER_MAX),
+        frame,
+      }),
     [modeLabel, model, cwd, version, tip, width, frame],
   );
   return (
