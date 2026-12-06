@@ -19,6 +19,15 @@ describe('the egg', () => {
     expect(looks.size).toBe(angles.length);
   });
 
+  // The first egg was about 8 × 16 pixels and read as a slim capsule; a quail egg is about three-quarters as wide as tall.
+  it('is about as plump as a real quail egg', () => {
+    const g = eggPixels(0);
+    const wide = Math.max(...g.map((row) => row.filter(Boolean).length));
+    const tall = g.filter((row) => row.some(Boolean)).length;
+    expect(wide / tall).toBeGreaterThanOrEqual(0.7);
+    expect(wide / tall).toBeLessThan(0.9);
+  });
+
   it('is egg-shaped: taller than wide, and wider in its lower half', () => {
     const g = eggPixels(0);
     expect(g).toHaveLength(EGG_H);
@@ -78,15 +87,15 @@ describe('the egg in the header card', () => {
   const eggCol = (width: number) => width - 2 - EGG_W;
 
   it('spins only the egg: other frames change nothing outside its columns', () => {
-    const a = cells(72, 0);
-    const b = cells(72, 20);
+    const a = cells(BANNER_MAX, 0);
+    const b = cells(BANNER_MAX, 20);
     let changed = 0;
     a.forEach((row, r) => {
       row.forEach((cell, x) => {
         if (cell === b[r][x]) return;
         changed++;
-        expect(x).toBeGreaterThanOrEqual(eggCol(72));
-        expect(x).toBeLessThan(eggCol(72) + EGG_W);
+        expect(x).toBeGreaterThanOrEqual(eggCol(BANNER_MAX));
+        expect(x).toBeLessThan(eggCol(BANNER_MAX) + EGG_W);
       });
     });
     expect(changed).toBeGreaterThan(0);
@@ -94,14 +103,14 @@ describe('the egg in the header card', () => {
 
   it('is left out when the card is too narrow for the wordmark, the version and the egg', () => {
     const plain = (w: number, frame: number) => bannerRows({ ...info, width: w, frame }).join('\n');
-    // 64 fits the quail and the wordmark but not the egg as well; 40 fits only the wordmark.
-    for (const narrow of [64, 40]) expect(plain(narrow, 0)).toBe(plain(narrow, 20));
-    // Without the quail, 50 has room for the egg again.
-    for (const wide of [72, 50]) expect(plain(wide, 0)).not.toBe(plain(wide, 20));
+    // 64 and 72 fit the quail and the wordmark but not the egg as well; 40 fits only the wordmark.
+    for (const narrow of [72, 64, 40]) expect(plain(narrow, 0)).toBe(plain(narrow, 20));
+    // Without the quail, 52 has room for the egg again.
+    for (const wide of [BANNER_MAX, 52]) expect(plain(wide, 0)).not.toBe(plain(wide, 20));
   });
 
   it('keeps the text clear of the egg', () => {
-    for (const width of [72, 50]) {
+    for (const width of [BANNER_MAX, 52]) {
       const rows = bannerRows({
         ...info,
         width,
@@ -128,8 +137,8 @@ describe('the egg in the header card', () => {
 
   it('is not drawn without colour', () => {
     chalk.level = 0;
-    const rows = bannerRows({ ...info, width: 72 }).map((r) => stripVTControlCharacters(r));
-    for (const row of rows.slice(1, 9)) expect(row.slice(eggCol(72))).not.toMatch(/[▀▄]/);
+    const rows = bannerRows({ ...info, width: BANNER_MAX }).map((r) => stripVTControlCharacters(r));
+    for (const row of rows.slice(1, 9)) expect(row.slice(eggCol(BANNER_MAX))).not.toMatch(/[▀▄]/);
   });
 });
 

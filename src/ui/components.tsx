@@ -26,9 +26,9 @@ export function useTicker(ms = 80, active = true) {
 
 /**
  * The header card's widest: room for the quail, the wordmark, the full code-mode tip and, past a clear gap, the egg.
- * At 72 the egg cut the tip short and sat against the text.
+ * At 72 the egg cut the tip short and sat against the text; 90 fits the plumper 14-pixel egg.
  */
-export const BANNER_MAX = 86;
+export const BANNER_MAX = 90;
 
 /** How often the banner's egg turns a step: with EGG_FRAMES (egg.ts) that is one turn every seven seconds. */
 const EGG_TICK_MS = 110;

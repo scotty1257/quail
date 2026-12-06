@@ -8,8 +8,8 @@ import { mix } from './gradient';
  * them travel across the face and slip round the back is what makes the turn read as 3D at this size.
  */
 
-/** The egg's pixel grid: 10 × 16 pixels, eight character rows of half blocks. Column 0 is always left empty. */
-export const EGG_W = 10;
+/** The egg's pixel grid: 14 × 16 pixels, eight character rows of half blocks. Column 0 is always left empty. */
+export const EGG_W = 14;
 export const EGG_H = 16;
 
 /** Frames per full turn. At the banner's 110 ms tick that is one turn every seven seconds: calm, not busy. */
@@ -24,14 +24,17 @@ export const eggAngle = (frame: number) => START + (frame * 2 * Math.PI) / EGG_F
 // ── geometry ──
 // Units are pixels. The egg's axis is y (up); x is right and z points at the viewer.
 
-/** Half the egg's length and its radius at the equator; with the tilt they fill the 16-pixel-tall grid. */
+/**
+ * Half the egg's length and its radius at the equator; with the tilt they fill the 16-pixel-tall grid. The radius
+ * makes the egg about three-quarters as wide as tall, like a real quail egg (a radius of 4.25 read as a capsule).
+ */
 const HALF = 7.9;
-const RADIUS = 4.25;
+const RADIUS = 6;
 /** Narrows the top and fattens the bottom: r(y) = RADIUS·√(1−u²)·(1−SKEW·u), u = y/HALF. Real eggs are about 0.2. */
 const SKEW = 0.2;
 /** The top leans this far towards the viewer, so the spin is seen slightly from above and the speckles arc. */
 const TILT = (18 * Math.PI) / 180;
-const CX = 5.1;
+const CX = 7.1;
 const CY = 8;
 
 /** The shell's radius squared at height y (zero beyond the tips). Squared because it stays smooth at the tips. */
