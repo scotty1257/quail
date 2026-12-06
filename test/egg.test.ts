@@ -2,8 +2,9 @@ import { stripVTControlCharacters } from 'node:util';
 import chalk from 'chalk';
 import { renderToString } from 'ink';
 import { createElement } from 'react';
+import stringWidth from 'string-width';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { BANNER_MAX, Banner } from '../src/ui/components';
+import { BANNER_FULL, Banner } from '../src/ui/components';
 import { EGG_H, EGG_W, eggAngle, eggPixels } from '../src/ui/egg';
 import { bannerRows } from '../src/ui/quail';
 
@@ -87,15 +88,15 @@ describe('the egg in the header card', () => {
   const eggCol = (width: number) => width - 2 - EGG_W;
 
   it('spins only the egg: other frames change nothing outside its columns', () => {
-    const a = cells(BANNER_MAX, 0);
-    const b = cells(BANNER_MAX, 20);
+    const a = cells(BANNER_FULL, 0);
+    const b = cells(BANNER_FULL, 20);
     let changed = 0;
     a.forEach((row, r) => {
       row.forEach((cell, x) => {
         if (cell === b[r][x]) return;
         changed++;
-        expect(x).toBeGreaterThanOrEqual(eggCol(BANNER_MAX));
-        expect(x).toBeLessThan(eggCol(BANNER_MAX) + EGG_W);
+        expect(x).toBeGreaterThanOrEqual(eggCol(BANNER_FULL));
+        expect(x).toBeLessThan(eggCol(BANNER_FULL) + EGG_W);
       });
     });
     expect(changed).toBeGreaterThan(0);
@@ -106,11 +107,11 @@ describe('the egg in the header card', () => {
     // 64 and 72 fit the quail and the wordmark but not the egg as well; 40 fits only the wordmark.
     for (const narrow of [72, 64, 40]) expect(plain(narrow, 0)).toBe(plain(narrow, 20));
     // Without the quail, 52 has room for the egg again.
-    for (const wide of [BANNER_MAX, 52]) expect(plain(wide, 0)).not.toBe(plain(wide, 20));
+    for (const wide of [BANNER_FULL, 52]) expect(plain(wide, 0)).not.toBe(plain(wide, 20));
   });
 
   it('keeps the text clear of the egg', () => {
-    for (const width of [BANNER_MAX, 52]) {
+    for (const width of [BANNER_FULL, 52]) {
       const rows = bannerRows({
         ...info,
         width,
@@ -127,30 +128,41 @@ describe('the egg in the header card', () => {
   });
 
   // At 72 columns the egg cut the code-mode tip to "… ! sh…" and sat cramped against the text.
-  it('at its widest, leaves room for the whole tip and a clear gap before the egg', () => {
+  it('once wide enough, leaves room for the whole tip and a clear gap before the egg', () => {
     const tip = 'shift+tab modes · @ files · ! shell · /help';
-    const rows = bannerRows({ ...info, width: BANNER_MAX, tip }).map((r) => stripVTControlCharacters(r));
+    const rows = bannerRows({ ...info, width: BANNER_FULL, tip }).map((r) => stripVTControlCharacters(r));
     expect(rows[8]).toContain(tip);
     const text = rows[8].replace(/[▀▄]/g, ' ').trimEnd();
-    expect(eggCol(BANNER_MAX) - text.length).toBeGreaterThanOrEqual(3);
+    expect(eggCol(BANNER_FULL) - text.length).toBeGreaterThanOrEqual(3);
   });
 
   it('is not drawn without colour', () => {
     chalk.level = 0;
-    const rows = bannerRows({ ...info, width: BANNER_MAX }).map((r) => stripVTControlCharacters(r));
-    for (const row of rows.slice(1, 9)) expect(row.slice(eggCol(BANNER_MAX))).not.toMatch(/[▀▄]/);
+    const rows = bannerRows({ ...info, width: BANNER_FULL }).map((r) => stripVTControlCharacters(r));
+    for (const row of rows.slice(1, 9)) expect(row.slice(eggCol(BANNER_FULL))).not.toMatch(/[▀▄]/);
   });
 });
 
 describe('the Banner component', () => {
   const props = { mode: 'code', model: 'm', cwd: '/tmp/p', version: '1.0.0', width: 80 };
+  it('stretches across the whole window, inside its two-column margins', () => {
+    const level = chalk.level;
+    chalk.level = 3;
+    try {
+      const out = renderToString(createElement(Banner, { ...props, width: 160 }), { columns: 160 });
+      const widest = Math.max(...out.split('\n').map((r) => stringWidth(r)));
+      expect(widest).toBe(160 - 2);
+    } finally {
+      chalk.level = level;
+    }
+  });
   it('draws frame 0 whether or not it animates', () => {
     const level = chalk.level;
     chalk.level = 3;
     try {
       const still = renderToString(createElement(Banner, props), { columns: 80 });
       expect(renderToString(createElement(Banner, { ...props, animate: true }), { columns: 80 })).toBe(still);
-      const width = Math.min(props.width - 4, BANNER_MAX);
+      const width = props.width - 4;
       const rows = bannerRows({ mode: 'code', model: 'm', cwd: '/tmp/p', version: '1.0.0', width, frame: 0 });
       // Ink trims trailing blanks, so compare each row without its edges.
       for (const row of rows) expect(stripVTControlCharacters(still)).toContain(stripVTControlCharacters(row).trim());

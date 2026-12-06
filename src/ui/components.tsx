@@ -25,10 +25,10 @@ export function useTicker(ms = 80, active = true) {
 // ── banner ──────────────────────────────────────────────────────────────────
 
 /**
- * The header card's widest: room for the quail, the wordmark, the full code-mode tip and, past a clear gap, the egg.
- * At 72 the egg cut the tip short and sat against the text; 90 fits the plumper 14-pixel egg.
+ * The card width at which everything fits: the quail, the wordmark, the full code-mode tip and, past a clear gap, the
+ * egg. The card itself stretches across the window; narrower than this, the egg is left out or the tip cut short.
  */
-export const BANNER_MAX = 90;
+export const BANNER_FULL = 90;
 
 /** How often the banner's egg turns a step: with EGG_FRAMES (egg.ts) that is one turn every seven seconds. */
 const EGG_TICK_MS = 110;
@@ -66,7 +66,7 @@ export function Banner({
         cwd: tildify(cwd),
         version,
         tip,
-        width: Math.min(width - 4, BANNER_MAX),
+        width: width - 4,
         frame,
       }),
     [modeLabel, model, cwd, version, tip, width, frame],
