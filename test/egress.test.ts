@@ -319,6 +319,21 @@ describe('approvalFor after a taint', () => {
   });
 });
 
+describe('MCP tool risk from server hints', () => {
+  const riskOf = (annotations: Record<string, boolean>, trust = false) =>
+    mcpToolDefs({ name: 'srv', tools: [{ name: 't', annotations }] } as never, trust)[0].risk;
+
+  it('asks for a tool the server marks both read-only and destructive', () => {
+    expect(riskOf({ readOnlyHint: true, destructiveHint: true })).toBe('exec');
+  });
+
+  it('runs a read-only tool unasked, and any tool of a trusted server', () => {
+    expect(riskOf({ readOnlyHint: true })).toBe('safe');
+    expect(riskOf({})).toBe('exec');
+    expect(riskOf({ destructiveHint: true }, true)).toBe('safe');
+  });
+});
+
 describe('EgressGuard', () => {
   const known = () => undefined;
 

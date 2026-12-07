@@ -29,11 +29,13 @@ function schemaFor(input: Record<string, unknown> | undefined): z.ZodObject {
 
 /**
  * A server's tools as quail tools in the long tail (`tier: 'extra'`). They ask before running unless the server is
- * trusted or marks the tool read-only, and every one counts as sending data out (`sendsOut`) for the egress guard.
+ * trusted or marks the tool read-only (and not also destructive: contradicting hints from an untrusted server fail
+ * closed), and every one counts as sending data out (`sendsOut`) for the egress guard.
  */
 export function mcpToolDefs(client: McpClient, trust = false): ToolDef[] {
   return client.tools.map((t) => {
-    const risk: Risk = trust || t.annotations?.readOnlyHint ? 'safe' : 'exec';
+    const readOnly = t.annotations?.readOnlyHint && !t.annotations.destructiveHint;
+    const risk: Risk = trust || readOnly ? 'safe' : 'exec';
     return defineTool({
       name: mcpToolName(client.name, t.name),
       description: `${(t.description ?? t.annotations?.title ?? t.name).split('\n')[0].slice(0, 300)} (MCP: ${client.name})`,
