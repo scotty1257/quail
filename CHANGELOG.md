@@ -129,6 +129,8 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - Cancelling now also stops an Ollama request that is still waiting for the model to load.
 
 ### Fixed
+- In plan mode, an answer written as bullet points is no longer offered as a plan to implement; only a numbered list of two or more steps is.
+- The plan tracker takes only top-level steps, so sub-bullets under a step are no longer steps, and `Step 1:`, `**1. …**` and `### 1. …` are recognised.
 - A hook whose `match` is an invalid regular expression runs for every tool, so a `failClosed` guard blocks instead of silently guarding nothing. The config check reports invalid matches and glob-like ones (`write_*` should be `write_.*`).
 - Tool calls a small model writes with their arguments beside the tool name (`{"name": "read_file", "path": "a.ts"}`) keep those arguments, instead of running with none.
 - Tool calls written as `<function=name><parameter=key>` text (Qwen style) are recovered, instead of showing as raw markup.
