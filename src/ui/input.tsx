@@ -336,7 +336,10 @@ export function TextInput({
         clearTimeout(escTimer.current);
         if (escArmed) {
           setEscArmed(false);
-          if (history.at(-1) !== s) history.push(s); // ↑ recovers it
+          // ↑ recovers it. Saved expanded: the paste map is cleared on the next send, so a chip would come back as
+          // its own placeholder text.
+          const full = expandPastes(s, pastes.current);
+          if (history.at(-1) !== full) history.push(full);
           histIdx.current = -1;
           return set('', 0);
         }
