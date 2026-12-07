@@ -14,7 +14,7 @@ export function extractToolCalls(text: string, known: Set<string>): { calls: Too
   for (const { start, end, json } of jsonObjects(text)) {
     let obj: unknown;
     try {
-      obj = JSON.parse(json);
+      obj = parseNearJson(json);
     } catch {
       continue;
     }
@@ -216,16 +216,62 @@ export class ToolCallFilter {
   }
 }
 
+/** JSON.parse, or, when that fails, JSON.parse of the repaired text. Throws when both fail. */
+function parseNearJson(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return JSON.parse(repairJson(text));
+  }
+}
+
+/**
+ * Turns the near-JSON small models write into JSON: a comma before `}` or `]`, Python's True/False/None, and single
+ * quotes. Text inside double quotes is copied untouched, so `"x, }"` stays as written. Single quotes are only swapped
+ * when the text has no double quote at all: a plain swap there is enough for tool calls, and anything murkier is left
+ * for JSON.parse to reject, so the call stays text.
+ */
+function repairJson(text: string): string {
+  const src = text.includes('"') ? text : text.replace(/'/g, '"');
+  const word = /[A-Za-z_]\w*/y;
+  const literals: Record<string, string> = { True: 'true', False: 'false', None: 'null' };
+  let out = '';
+  let inStr = false;
+  for (let i = 0; i < src.length; i++) {
+    const c = src[i];
+    if (inStr) {
+      out += c;
+      if (c === '\\') out += src[++i] ?? '';
+      else if (c === '"') inStr = false;
+      continue;
+    }
+    // A comma with nothing but space before the closing bracket is a trailing comma: drop it.
+    if (c === ',' && /[}\]]/.test(src[nextNonSpace(src, i + 1)] ?? '')) continue;
+    if (c === '"') {
+      inStr = true;
+      out += c;
+    } else if (/[A-Za-z_]/.test(c)) {
+      word.lastIndex = i;
+      const w = word.exec(src)?.[0] ?? c;
+      out += literals[w] ?? w;
+      i += w.length - 1;
+    } else {
+      out += c;
+    }
+  }
+  return out;
+}
+
 function normalize(o: unknown, known: Set<string>): ToolCall | undefined {
   if (!o || typeof o !== 'object') return;
   const r = o as Record<string, unknown>;
   const fn = (r.function && typeof r.function === 'object' ? r.function : r) as Record<string, unknown>;
   const name = (fn.name ?? fn.tool ?? fn.tool_name) as string | undefined;
   if (!name || !known.has(name)) return;
-  let args = fn.arguments ?? fn.parameters ?? fn.args ?? fn.input ?? {};
+  let args: unknown = fn.arguments ?? fn.parameters ?? fn.args ?? fn.input ?? {};
   if (typeof args === 'string') {
     try {
-      args = JSON.parse(args);
+      args = parseNearJson(args);
     } catch {
       return;
     }

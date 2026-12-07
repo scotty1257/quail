@@ -115,3 +115,47 @@ describe('splitStable', () => {
     expect(stable).toBe('```\nx\n\ny\n```');
   });
 });
+
+describe('extractToolCalls repairs near-JSON', () => {
+  const known = new Set(['read_file', 'write_file']);
+
+  it('drops a trailing comma before a closing brace', () => {
+    const r = extractToolCalls('{"name": "read_file", "arguments": {"path": "a.ts",}}', known);
+    expect(r.calls).toEqual([{ function: { name: 'read_file', arguments: { path: 'a.ts' } } }]);
+  });
+  it('drops a trailing comma inside a <tool_call> block and leaves no rest', () => {
+    const r = extractToolCalls('<tool_call>{"name":"read_file","arguments":{"path":"a.ts"},}</tool_call>', known);
+    expect(r.calls).toHaveLength(1);
+    expect(r.rest).toBe('');
+  });
+  it('reads Python True, False and None as JSON literals', () => {
+    const args = (force: string) =>
+      extractToolCalls(`{"name":"read_file","arguments":{"path":"a.ts","force":${force}}}`, known).calls[0]?.function
+        .arguments;
+    expect(args('True')).toEqual({ path: 'a.ts', force: true });
+    expect(args('False')).toEqual({ path: 'a.ts', force: false });
+    expect(args('None')).toEqual({ path: 'a.ts', force: null });
+  });
+  it('accepts single-quoted keys and values', () => {
+    const r = extractToolCalls("{'name': 'read_file', 'arguments': {'path': 'a.ts'}}", known);
+    expect(r.calls).toEqual([{ function: { name: 'read_file', arguments: { path: 'a.ts' } } }]);
+  });
+  it('keeps a trailing comma and a Python word inside a string', () => {
+    const comma = extractToolCalls('{"name":"write_file","arguments":{"path":"a.txt","content":"x, }",}}', known);
+    expect(comma.calls[0]?.function.arguments).toEqual({ path: 'a.txt', content: 'x, }' });
+    const word = extractToolCalls('{"name":"write_file","arguments":{"path":"a.txt","content":"True story",}}', known);
+    expect(word.calls[0]?.function.arguments).toEqual({ path: 'a.txt', content: 'True story' });
+  });
+  it('repairs a string arguments value that is near-JSON', () => {
+    const r = extractToolCalls('{"name":"read_file","arguments":"{\\"path\\": \\"a.ts\\",}"}', known);
+    expect(r.calls[0]?.function.arguments).toEqual({ path: 'a.ts' });
+  });
+  it('leaves valid JSON unchanged', () => {
+    const r = extractToolCalls('{"name":"read_file","arguments":{"path":"a.ts","n":null,"ok":true}}', known);
+    expect(r.calls[0]?.function.arguments).toEqual({ path: 'a.ts', n: null, ok: true });
+  });
+  it('keeps an unknown name as text', () => {
+    const text = '{"name": "weather", "x": 1,}';
+    expect(extractToolCalls(text, known)).toEqual({ calls: [], rest: text });
+  });
+});
