@@ -5,6 +5,9 @@
  * it). The table stays short and conservative: a hint that fires on the wrong output costs more than no hint.
  */
 
+import { existsSync } from 'node:fs';
+import { delimiter, join } from 'node:path';
+
 /**
  * A package name as npm writes it (`name`, `@scope/name`). It must start with a letter, digit or `@`, so text in
  * the output can't slip an option such as `--force` into a hint.
@@ -42,6 +45,22 @@ const BREW_FORMULAS: Record<string, string> = {
   go: 'go',
 };
 
+/**
+ * The python3 or pip3 that macOS users have when the bare name is missing. macOS ships no `python` or `pip` command,
+ * and models type the short names by habit, so the hint names the one that works.
+ */
+const SIBLINGS: Record<string, string> = { python: 'python3', pip: 'pip3' };
+
+/** The installed sibling of a missing command, when SIBLINGS names one. */
+function siblingOf(program: string): string | undefined {
+  return Object.hasOwn(SIBLINGS, program) ? SIBLINGS[program] : undefined;
+}
+
+/** Whether a program is on PATH, looked up when called so a test can pass its own `has` instead. */
+function onPath(program: string): boolean {
+  return (process.env.PATH ?? '').split(delimiter).some((dir) => dir && existsSync(join(dir, program)));
+}
+
 /** The program a shell said it couldn't find (`zsh:1: command not found: jq`, `bash: jq: command not found`). */
 function missingCommand(output: string): string | undefined {
   return (
@@ -59,9 +78,10 @@ function installHint(program: string): string | undefined {
 
 /**
  * The hints for one command's output, each a `[hint: …]` line, in the order of the table. `brew` says whether
- * Homebrew install lines apply (macOS).
+ * Homebrew install lines apply (macOS). `has` says whether a program is installed (default: a PATH lookup).
  */
-export function setupHints(output: string, o: { brew: boolean }): string[] {
+export function setupHints(output: string, o: { brew: boolean; has?: (program: string) => boolean }): string[] {
+  const has = o.has ?? onPath;
   const hints: string[] = [];
   const scripts = unapprovedScripts(output);
   if (scripts.length) {
@@ -76,8 +96,13 @@ export function setupHints(output: string, o: { brew: boolean }): string[] {
     hints.push(
       'Create a virtualenv in the project: `python3 -m venv .venv && .venv/bin/pip install <package>`, then use .venv/bin/python.',
     );
-  const missing = o.brew ? missingCommand(output) : undefined;
-  const install = missing && installHint(missing);
-  if (install) hints.push(install);
+  const missing = missingCommand(output);
+  const sibling = missing && siblingOf(missing);
+  if (missing && sibling && has(sibling)) {
+    hints.push(`${missing} isn't installed here, but ${sibling} is: use ${sibling}.`);
+  } else if (o.brew) {
+    const install = missing && installHint(missing);
+    if (install) hints.push(install);
+  }
   return hints.map((h) => `\n[hint: ${h}]`);
 }

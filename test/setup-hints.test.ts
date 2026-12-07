@@ -67,4 +67,24 @@ describe('setupHints', () => {
     expect(setupHints('bash: jq: command not found', { brew: false })).toEqual([]);
     expect(hints('added 3 packages in 2s')).toEqual([]);
   });
+
+  it('says to use python3 when python is missing but python3 is installed, and skips the Homebrew line', () => {
+    const out = setupHints('zsh:1: command not found: python', { brew: true, has: (p) => p === 'python3' });
+    expect(out).toEqual(["\n[hint: python isn't installed here, but python3 is: use python3.]"]);
+  });
+
+  it('gives no python3 hint when python3 is not installed', () => {
+    const out = setupHints('zsh:1: command not found: python', { brew: true, has: () => false });
+    expect(out).toEqual([]);
+  });
+
+  it('says to use pip3 when pip is missing but pip3 is installed', () => {
+    const out = setupHints('bash: pip: command not found', { brew: false, has: (p) => p === 'pip3' });
+    expect(out).toEqual(["\n[hint: pip isn't installed here, but pip3 is: use pip3.]"]);
+  });
+
+  it('applies off macOS too, where the Homebrew lines do not', () => {
+    const out = setupHints('bash: python: command not found', { brew: false, has: (p) => p === 'python3' });
+    expect(out).toEqual(["\n[hint: python isn't installed here, but python3 is: use python3.]"]);
+  });
 });
