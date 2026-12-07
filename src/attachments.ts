@@ -5,6 +5,8 @@ import { resolvePath } from './pathutil';
 import { decide, type Rules, readBlocked } from './settings';
 
 const IMAGE_RE = /\.(png|jpe?g|gif|webp|bmp|heic)$/i;
+/** Sentence punctuation after a path: `see shot.png.` and `look at shot.png,` name shot.png. */
+const TRAILING_PUNCT = /[,.;:!?)]+$/;
 
 /**
  * Find image paths in a message (typed, pasted, or dragged into the terminal — which
@@ -17,13 +19,16 @@ export function extractImages(text: string, cwd: string): { text: string; images
   let out = text;
   for (const m of text.matchAll(candidates)) {
     const raw = m[1] ?? m[2] ?? m[3];
-    if (!raw || !IMAGE_RE.test(raw)) continue;
-    const p = resolvePath(cwd, raw.replace(/\\ /g, ' '));
+    if (!raw) continue;
+    const token = raw.replace(/^@/, '').replace(/\\ /g, ' ').replace(TRAILING_PUNCT, '');
+    if (!IMAGE_RE.test(token)) continue;
+    const p = resolvePath(cwd, token);
+    const punct = raw.match(TRAILING_PUNCT)?.[0] ?? '';
     try {
       if (!existsSync(p) || statSync(p).size > 20_000_000) continue;
       images.push(readFileSync(p).toString('base64'));
       names.push(basename(p));
-      out = out.replace(m[0], `[image: ${basename(p)}]`);
+      out = out.replace(m[0], `[image: ${basename(p)}]${punct}`);
     } catch {
       // Unreadable: leave the path in the text as typed.
     }
@@ -51,6 +56,7 @@ export function toMarkdown(title: string, model: string, messages: Message[]): s
  * The text keeps the mention; the contents go in an <attached_files> block at the end.
  * Only regular files and directories are read: a device (`@/dev/zero`) never ends and a named pipe blocks until
  * something writes to it. A mention that can't be read is skipped with a one-line note, so the send still goes through.
+ * A path-like mention that doesn't exist gets a note too, so the model knows the file was never read.
  *
  * Read rules apply as they do to read_file, with one difference: the user typed the mention, so an ask rule counts as
  * approved. A deny rule still wins, and a directory listing leaves out what a deny rule covers. Secret paths
@@ -61,10 +67,13 @@ export function expandMentions(text: string, cwd: string, rules: Rules): { text:
   const blocks: string[] = [];
   let budget = 60_000;
   for (const m of text.matchAll(/(^|\s)@((?:[^\s\\]|\\ )+)/g)) {
-    const raw = m[2].replace(/\\ /g, ' ').replace(/[,.;:!?)]+$/, '');
-    if (IMAGE_RE.test(raw)) continue; // images are attached separately
+    const raw = m[2].replace(/\\ /g, ' ').replace(TRAILING_PUNCT, '');
     const found = statMention(cwd, raw);
-    if (!found) continue;
+    if (!found) {
+      if (looksLikePath(raw)) blocks.push(skippedNote(raw, 'not found in the project'));
+      continue;
+    }
+    if (IMAGE_RE.test(raw)) continue; // images are attached separately by extractImages
     const { p, info } = found;
     const rel = relative(cwd, p) || '.';
     if (files.includes(rel)) continue;
@@ -100,6 +109,12 @@ export function expandMentions(text: string, cwd: string, rules: Rules): { text:
 
 /** The note left in place of a mention that wasn't attached, so the model knows why it's missing. */
 const skippedNote = (rel: string, why: string) => `<skipped path="${rel}">${why}</skipped>`;
+
+/**
+ * Only a token with a dot or a slash is noted when it isn't found: `@alice` in prose is a name, not a missed file,
+ * and a note for it would mislead the model.
+ */
+const looksLikePath = (raw: string) => raw.includes('.') || raw.includes('/');
 
 /**
  * The path a mention names and its stats, or undefined when neither the name nor the name without a location suffix

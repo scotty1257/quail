@@ -139,6 +139,27 @@ describe('expandMentions with a location or a big file', () => {
     expect(r.text).not.toContain('<skipped');
   });
 
+  it('says a path-like mention that is not in the project was not found', () => {
+    const dir = folder();
+    const r = expandMentions('look @nope.ts', dir, noRules);
+    expect(r.files).toEqual([]);
+    expect(r.text).toContain('<skipped path="nope.ts">not found in the project</skipped>');
+  });
+
+  it('does not note an @word that is not found and has no dot or slash', () => {
+    const r = expandMentions('ask @alice about it', folder(), noRules);
+    expect(r.text).not.toContain('<skipped');
+    expect(r.text).toBe('ask @alice about it');
+  });
+
+  it('still attaches a found file next to a missing one', () => {
+    const dir = folder();
+    const r = expandMentions('compare @notes.md with @nope.ts', dir, noRules);
+    expect(r.files).toEqual(['notes.md']);
+    expect(r.text).toContain('line two');
+    expect(r.text).toContain('<skipped path="nope.ts">not found in the project</skipped>');
+  });
+
   it('says why a file over 2 MB was skipped', () => {
     const dir = folder();
     writeFileSync(join(dir, 'big.txt'), 'a'.repeat(2_000_001));
