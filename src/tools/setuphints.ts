@@ -77,6 +77,33 @@ function installHint(program: string): string | undefined {
 }
 
 /**
+ * Ready lines that servers and watchers print once they are up (dev servers, `http.server`, Flask, `tsc --watch`,
+ * express). A model that runs one in the foreground waits out the whole timeout and then retries it, so these
+ * lines tell quail the command will not exit on its own.
+ */
+const SERVER_READY: RegExp[] = [
+  /listening on\b/i,
+  /\blistening at\b/i,
+  /\bLocal:\s+https?:\/\//i,
+  /\bready in \d/i,
+  /running on https?:\/\//i,
+  /serving http on/i,
+  /server (?:is )?(?:running|started) (?:at|on)/i,
+  /watching for file changes/i,
+  /\bwaiting for (?:file )?changes/i,
+];
+
+/**
+ * The hint for a foreground command that timed out while its output shows a server or watcher running, or
+ * undefined for any other output. The caller adds the `[hint: …]` wrapper. It only runs after a timeout, so a
+ * build that finishes normally never gets it.
+ */
+export function serverHint(output: string): string | undefined {
+  if (!SERVER_READY.some((re) => re.test(output))) return undefined;
+  return 'this looks like a server or watcher, which keeps running until stopped. Run it again with background=true, then use the jobs tool to read its output.';
+}
+
+/**
  * The hints for one command's output, each a `[hint: …]` line, in the order of the table. `brew` says whether
  * Homebrew install lines apply (macOS). `has` says whether a program is installed (default: a PATH lookup).
  */

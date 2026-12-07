@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULTS } from '../src/config';
 import type { ToolResult } from '../src/tools/registry';
-import { setupHints } from '../src/tools/setuphints';
+import { serverHint, setupHints } from '../src/tools/setuphints';
 import { runCommandTool } from '../src/tools/shell';
 import { realTempDir } from './helpers';
 
@@ -11,6 +11,43 @@ describe('run_command', () => {
     const line = 'npm error npx canceled due to missing packages and no YES option: ["cowsay@1.6.0"]';
     const r = (await runCommandTool.run({ command: `echo '${line}'` }, ctx)) as ToolResult;
     expect(r.output).toContain('[hint: Use `npx --yes cowsay` or add it as a dev dependency.]\n[exit 0]');
+  });
+
+  it('tells the model to background a server that a foreground run timed out on', async () => {
+    const ctx = { cwd: realTempDir('server'), config: structuredClone(DEFAULTS), signal: new AbortController().signal };
+    const command = `node -e "console.log('Listening on http://localhost:3000'); setInterval(() => {}, 1000)"`;
+    const r = (await runCommandTool.run({ command, timeout_sec: 2 }, ctx)) as ToolResult;
+    expect(r.output).toContain('background=true');
+    expect(r.output).toContain('timed out');
+  }, 15_000);
+
+  it('does not suggest background=true for a timed-out command that prints no server line', async () => {
+    const ctx = { cwd: realTempDir('quiet'), config: structuredClone(DEFAULTS), signal: new AbortController().signal };
+    const r = (await runCommandTool.run(
+      { command: `node -e "setInterval(() => {}, 1000)"`, timeout_sec: 2 },
+      ctx,
+    )) as ToolResult;
+    expect(r.output).not.toContain('background=true');
+  }, 15_000);
+});
+
+describe('serverHint', () => {
+  it.each([
+    ['Vite', '  VITE v5.4.0  ready in 312 ms\n\n  \u279c  Local:   http://localhost:5173/'],
+    ['Next.js', '  \u25b2 Next.js 14.2.3\n  - Local:        http://localhost:3000'],
+    ['http.server', 'Serving HTTP on :: port 8000 (http://[::]:8000/) ...'],
+    ['Flask', ' * Running on http://127.0.0.1:5000'],
+    ['tsc --watch', '[12:00:00 PM] Found 0 errors. Watching for file changes.'],
+    ['Express', 'Server listening on port 3000'],
+  ])('recognises the ready line of %s, which keeps running', (_name, out) => {
+    expect(serverHint(out)).toMatch(/^this looks like a server or watcher, which keeps running until stopped\./);
+  });
+
+  it.each([
+    ['a vitest summary', ' Test Files  3 passed (3)\n      Tests  12 passed (12)'],
+    ['an npm error', 'npm ERR! missing script: dev'],
+  ])('returns undefined for %s', (_name, out) => {
+    expect(serverHint(out)).toBeUndefined();
   });
 });
 
