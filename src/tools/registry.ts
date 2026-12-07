@@ -141,8 +141,44 @@ function jsonFromString(v: string, type: 'array' | 'object'): unknown {
 }
 
 /**
+ * Other harnesses' names for a required argument, keyed by the name quail uses. Small models trained on those
+ * harnesses send them, and resending the same shape rarely helps, so quail renames the synonym instead of failing.
+ */
+const ARG_ALIASES: Record<string, string[]> = {
+  path: ['file_path', 'filepath', 'filename', 'file', 'file_name', 'target_file'],
+  old_string: ['old_str', 'old', 'old_text', 'search'],
+  new_string: ['new_str', 'new', 'new_text', 'replacement'],
+  command: ['cmd', 'shell_command', 'script'],
+  content: ['file_text', 'text', 'contents', 'file_content'],
+  pattern: ['query', 'regex', 'search_pattern'],
+};
+
+/**
+ * Moves the value of a well-known synonym onto a required argument the call leaves out, e.g. file_path onto path.
+ * Only one synonym may be present: two at once could mean either, so the call is left for zod to reject. Keys the
+ * call already sends, and synonyms the schema defines itself (grep has both path and pattern), are never touched.
+ */
+export function renameAliases(
+  input: Record<string, unknown>,
+  shape: Record<string, unknown>,
+  required: ReadonlySet<string>,
+): Record<string, unknown> {
+  const out = { ...input };
+  for (const key of required) {
+    if (key in out) continue;
+    const sent = (ARG_ALIASES[key] ?? []).filter((alias) => alias in input && !(alias in shape));
+    if (sent.length !== 1) continue;
+    out[key] = input[sent[0]];
+    delete out[sent[0]];
+  }
+  return out;
+}
+
+/**
  * Validate arguments, coercing the usual small-model mistakes: numbers and booleans sent as strings (see
  * boolFromString), and arrays or objects sent as a JSON string. Values that can't be read are left for zod to reject.
+ * Other harnesses' argument names are renamed first (see renameAliases), since a schema can accept a missing
+ * required field, as edit_file's does, and then the first parse would pass.
  */
 export function parseArgs(
   t: ToolDef,
@@ -156,11 +192,13 @@ export function parseArgs(
       input = {};
     }
   }
-  const first = t.schema.safeParse(input ?? {});
+  const shape = t.schema.shape as Record<string, z.ZodType>;
+  const required = new Set((z.toJSONSchema(t.schema) as { required?: string[] }).required ?? []);
+  const named = renameAliases((input ?? {}) as Record<string, unknown>, shape, required);
+  const first = t.schema.safeParse(named);
   if (first.success) return { ok: true, args: first.data as Record<string, unknown> };
 
-  const shape = t.schema.shape as Record<string, z.ZodType>;
-  const coerced: Record<string, unknown> = { ...(input as Record<string, unknown>) };
+  const coerced: Record<string, unknown> = { ...named };
   for (const [k, v] of Object.entries(coerced)) {
     const field = shape[k];
     if (!field || typeof v !== 'string') continue;
