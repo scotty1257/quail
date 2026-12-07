@@ -129,6 +129,14 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - Cancelling now also stops an Ollama request that is still waiting for the model to load.
 
 ### Fixed
+- `/auto`, `/think`, `/plan` and `/heavy` take `on` or `off`. `/auto off` used to turn auto mode **on** when it was off, because every one of them toggled. A bare command still toggles.
+- `/model save` refuses while you're on the heavy model, instead of making the heavy model the mode's default.
+- A custom command named after a built-in alias (`quit.md`, `hooks.md`, `memories.md`) no longer replaces it: `/quit` quits.
+- `quail -p` exits 1 and says why when quail stops a run early (the step limit, an empty reply, a stalled model), instead of exiting 0 with an empty answer. The step-limit message says to raise `maxSteps`.
+- In `quail -p`, a command the sandbox refuses is listed as skipped and the run exits 2, like a declined command.
+- `fetch_url` accepts a URL wrapped in `<>`, quotes or backticks, or followed by a period.
+- `fetch_url` reads a page in the charset it declares, so Latin-1 and other non-UTF-8 pages are no longer garbled.
+- `fetch_url` stops downloading a page after 2 MB and says so, instead of reading and parsing all of it.
 - A `fetch_url` allow rule with `*` in it no longer allows other hosts (`https://*.example.com/*` used to allow `https://evil.test/.example.com/…`). In a URL rule `*` now stays within the host or one path segment and `**` spans segments, and "always allow this site" saves `fetch_url(<site>/**)`. Rules ending in `/*` no longer cover deeper pages: change them to `/**`. Deny and ask rules still match everything they did before.
 - `/model save` no longer writes a config.toml quail can't read when `[models]` is an inline table or a dotted key. It leaves the file alone and says to set the line by hand. It also keeps a comment after the model line exactly as written, quotes included.
 - `/rewind` and `/retry` find the right turn after a compaction. Before, they trimmed the conversation at the wrong place while the files went back to the chosen turn. A turn that was summarised away now restores the files and leaves the conversation as it is, and says so.

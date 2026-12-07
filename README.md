@@ -46,7 +46,7 @@ Requires Node 22.13+ and a running Ollama.
 | `quail doctor` | Check Ollama, your models, the config, MCP servers, git, the sandbox, the terminal and disk use |
 | `quail sessions [list\|search\|rm\|prune]` | List, find, delete or prune saved sessions |
 
-**In the app:** `/help`, `/code`, `/chat`, `/model`, `/heavy`, `/think`, `/auto`, `/plan`, `/agents`, `/jobs`, `/permissions`, `/trust`, `/web`, `/retry`, `/rewind`, `/undo`, `/diff [turn|git]`, `/clear`, `/compact`, `/context`, `/perf`, `/resume`, `/sessions <search>`, `/rename <title>`, `/copy [code|<n>|list]`, `/export`, `/memory`, `/todos`, `/say`, `/mcp`, `/doctor`, `/config`, plus your own commands.
+**In the app:** `/help`, `/code`, `/chat`, `/model`, `/heavy [on|off]`, `/think [on|off]`, `/auto [on|off]`, `/plan [on|off]`, `/agents`, `/jobs`, `/permissions`, `/trust`, `/web`, `/retry`, `/rewind`, `/undo`, `/diff [turn|git]`, `/clear`, `/compact`, `/context`, `/perf`, `/resume`, `/sessions <search>`, `/rename <title>`, `/copy [code|<n>|list]`, `/export`, `/memory`, `/todos`, `/say`, `/mcp`, `/doctor`, `/config`, plus your own commands.
 
 - `/code` and `/chat` move the conversation you're in to the other mode. Code mode reads, edits and runs things in this folder (asking before risky actions); chat mode is the personal assistant and has no file-editing tools. Messages, title, `--allow`/`--deny` rules, tools you answered "always" to, checkpoints, auto and think carry over; the model switches to that mode's default from `[models]` unless you picked one with `/model`, `/heavy` or `-m`. The status bar shows which mode you're in.
 - Type `/` to list every command; ↑/↓ scroll the list, and typing filters it by name or description (`/key` finds `/connect`).
