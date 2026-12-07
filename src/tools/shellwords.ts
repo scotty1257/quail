@@ -39,6 +39,8 @@ export interface Redirect {
   target: string;
   /** The file name holds an expansion (`> $LOG`), so it could be anything. */
   unresolved: boolean;
+  /** The file descriptor before the operator, in `2>err` or `2>&1`. Absent for the default (stdout). */
+  fd?: string;
 }
 
 export interface ShellLine {
@@ -46,6 +48,13 @@ export interface ShellLine {
   statements: Statement[];
   /** The words in `statements` might not be what runs (see the module comment). */
   opaque: boolean;
+  /**
+   * Opaque for a reason other than a redirection: a substitution, a group, control flow, a glob or quote quirk. A
+   * quiet redirection (`2>&1`, `>/dev/null`) leaves this false, so a caller may still allow a read-only pipeline.
+   */
+  opaqueOther: boolean;
+  /** The operators between the top-level statements, in order (`;`, `&&`, `||`, `|`, `&`, a newline). */
+  connectors: string[];
   /** Every command the line could run, nested ones included, in each of its unwrapped forms (see unwrapCommand). */
   commands: Command[];
   /** Every redirection, nested ones included. */
@@ -67,11 +76,15 @@ export function parseShellLine(line: string): ShellLine {
   const found: Found = { commands: [], redirects: [], invocations: 0, feedsInput: false };
   let statements: Statement[] = [];
   let opaque = true;
+  let opaqueOther = true;
+  let connectors: string[] = [];
   try {
     const reader = new Reader(line, 0, 0, found);
     reader.read();
     statements = reader.statements;
     opaque = reader.opaque;
+    opaqueOther = reader.opaqueOther;
+    connectors = [...reader.connectors];
   } catch (e) {
     if (!(e instanceof TooDeep)) throw e;
     found.feedsInput = true;
@@ -79,7 +92,7 @@ export function parseShellLine(line: string): ShellLine {
   const texts = new Set([line.trim()]);
   for (const c of found.commands) texts.add(c.raw).add(c.argv.join(' '));
   const { commands, redirects, feedsInput } = found;
-  return { statements, opaque, commands, redirects, feedsInput, texts: [...texts] };
+  return { statements, opaque, opaqueOther, connectors, commands, redirects, feedsInput, texts: [...texts] };
 }
 
 // ── reading a line ──────────────────────────────────────────────────────────
@@ -133,6 +146,14 @@ const operatorAt = (s: string, i: number, operators: string[]) => operators.find
 class Reader {
   readonly statements: Statement[] = [];
   opaque = false;
+  /** Opaque for a reason a quiet redirection can't explain (see ShellLine.opaqueOther). */
+  opaqueOther = false;
+  /** The operators between this reader's statements; only the top-level reader's are exposed. */
+  readonly connectors: string[] = [];
+  /** A separator was seen and the statement after it may still come. */
+  private pending: string | undefined;
+  /** The file descriptor word before a redirection (`2` in `2>err`). */
+  private fd: string | undefined;
   private readonly src: string;
   private readonly depth: number;
   /** Every command and redirection found so far, shared with the readers of nested scripts. */
@@ -171,7 +192,7 @@ class Reader {
         continue;
       }
       if (c === '\\' && isOneOf(s[this.i + 1], '\n\r')) {
-        this.opaque = true; // a line continuation
+        this.markOpaque(); // a line continuation
         this.i += 1 + lineBreakLength(s, this.i + 1);
         continue;
       }
@@ -180,7 +201,7 @@ class Reader {
         return this.i + 1;
       }
       if (c === '(' || c === ')') {
-        this.opaque = true; // a subshell, a function definition, a case pattern
+        this.markOpaque(); // a subshell, a function definition, a case pattern
         this.endStatement();
         this.parens = Math.max(0, this.parens + (c === '(' ? 1 : -1));
         this.i++;
@@ -188,8 +209,12 @@ class Reader {
       }
       const redirection = operatorAt(s, this.i, REDIRECTIONS);
       if (redirection) {
-        this.opaque = true;
-        if (redirection.includes('<')) this.found.feedsInput = true;
+        this.opaque = true; // every redirect stays opaque to allow rules; only a quiet one clears the safe check below
+        // A here-doc or an input redirect is not one of the quiet forms the safe check can see through.
+        if (redirection.includes('<')) {
+          this.found.feedsInput = true;
+          this.opaqueOther = true;
+        }
         this.touch(this.i, this.i + redirection.length);
         this.redirectTarget = redirection;
         this.i += redirection.length;
@@ -199,40 +224,53 @@ class Reader {
       if (separator) {
         if (separator === '|' || separator === '|&') this.found.feedsInput = true;
         this.endStatement();
+        this.pending = separator;
         this.i += separator.length;
         continue;
       }
       this.addWord(this.readWord());
     }
-    if (this.inSubstitution) this.opaque = true; // never closed
+    if (this.inSubstitution) this.markOpaque(); // never closed
     this.endStatement();
     return this.i;
   }
 
   /** Adds a word to the statement, unless it is a redirection's file, a file descriptor number or a keyword. */
   private addWord(w: Word) {
-    if (this.redirectTarget || (isFdNumber(w) && isOneOf(this.src[w.end], '<>'))) {
+    if (this.redirectTarget) {
       const operator = this.redirectTarget;
-      if (operator && !HERE_DOCS.has(operator))
-        this.found.redirects.push({ operator, target: w.text, unresolved: w.expands });
       this.redirectTarget = undefined;
+      if (!HERE_DOCS.has(operator)) {
+        this.found.redirects.push({ operator, target: w.text, unresolved: w.expands, fd: this.fd });
+        // Only `2>&1` and a plain `>/dev/null` leave the line readable to the safe check; anything else may write.
+        const quiet =
+          !w.expands &&
+          ((operator === '>' && w.text === '/dev/null') || (operator === '>&' && this.fd === '2' && w.text === '1'));
+        if (!quiet) this.markOpaque();
+      }
+      this.fd = undefined;
+      this.touch(w.start, w.end);
+      return;
+    }
+    if (isFdNumber(w) && isOneOf(this.src[w.end], '<>')) {
+      this.fd = w.text;
       this.touch(w.start, w.end);
       return;
     }
     // A group's brace ends what came before it wherever it stands (`time { rm x; }`, `function f { … }`), so the
     // commands inside are read as commands. Where bash would take it as a plain word, splitting only adds commands.
     if (!w.quoted && (w.text === '{' || w.text === '}')) {
-      this.opaque = true;
+      this.markOpaque();
       this.endStatement();
       return;
     }
     const commandPosition = this.argv.every((word) => ASSIGNMENT.test(word));
     if (commandPosition && !w.quoted && KEYWORDS.has(w.text)) {
-      this.opaque = true;
+      this.markOpaque();
       return;
     }
     // A glob can pick the program, or expand into options when a file is named like `-rf` or `--pre=x`.
-    if (w.glob && (commandPosition || w.globAtStart || w.text.startsWith('-'))) this.opaque = true;
+    if (w.glob && (commandPosition || w.globAtStart || w.text.startsWith('-'))) this.markOpaque();
     this.touch(w.start, w.end);
     this.argv.push(w.text);
     if (w.expands) this.unresolved = true;
@@ -248,12 +286,21 @@ class Reader {
       const raw = this.src.slice(this.from, this.to).trim();
       const statement: Statement = { argv: this.argv, raw, ...(this.unresolved && { unresolved: true }) };
       this.statements.push(statement);
+      if (this.pending !== undefined) this.connectors.push(this.pending);
+      this.pending = undefined;
       collect(statement, this.depth, this.found);
     }
     this.argv = [];
     this.from = this.to = -1;
     this.redirectTarget = undefined;
+    this.fd = undefined;
     this.unresolved = false;
+  }
+
+  /** Marks the line opaque in a way no quiet redirection explains. */
+  private markOpaque() {
+    this.opaque = true;
+    this.opaqueOther = true;
   }
 
   private readWord(): Word {
@@ -276,7 +323,7 @@ class Reader {
       else if (c === '`') w.text += this.readBackticks();
       else if (c === '$' && s[this.i + 1] === "'") this.readAnsiC(w);
       else if (c === '$' && s[this.i + 1] === '"') {
-        this.opaque = true; // `$"…"` is translated through the locale, so what runs may differ
+        this.markOpaque(); // `$"…"` is translated through the locale, so what runs may differ
         this.i++;
         this.readDoubleQuoted(w);
       } else if (c === '$') w.text += this.readDollar();
@@ -286,7 +333,7 @@ class Reader {
           w.glob = true;
         }
         // Brace expansion and groups, or a comment.
-        if (c === '{' || c === '}' || (c === '#' && this.i === w.start)) this.opaque = true;
+        if (c === '{' || c === '}' || (c === '#' && this.i === w.start)) this.markOpaque();
         w.text += c;
         this.i++;
       }
@@ -301,7 +348,7 @@ class Reader {
     const s = this.src;
     const next = s[this.i + 1];
     if (next === undefined || next === '\n' || next === '\r') {
-      this.opaque = true;
+      this.markOpaque();
       this.i += next === undefined ? 1 : 1 + lineBreakLength(s, this.i + 1);
       return;
     }
@@ -315,7 +362,7 @@ class Reader {
     const close = s.indexOf("'", this.i + 1);
     w.quoted = true;
     if (close < 0) {
-      this.opaque = true;
+      this.markOpaque();
       w.text += s.slice(this.i + 1);
       this.i = s.length;
       return;
@@ -330,7 +377,7 @@ class Reader {
    */
   private readAnsiC(w: Word) {
     const s = this.src;
-    this.opaque = true;
+    this.markOpaque();
     w.quoted = true;
     this.i += 2;
     while (this.i < s.length && s[this.i] !== "'") {
@@ -354,7 +401,7 @@ class Reader {
       const c = s[this.i];
       const next = s[this.i + 1];
       if (c === '\\' && isOneOf(next, '\n\r')) {
-        this.opaque = true;
+        this.markOpaque();
         this.i += 1 + lineBreakLength(s, this.i + 1);
       } else if (c === '\\' && isOneOf(next, '$`"\\')) {
         w.text += next;
@@ -367,14 +414,14 @@ class Reader {
       }
     }
     if (this.i < s.length) this.i++;
-    else this.opaque = true; // unbalanced
+    else this.markOpaque(); // unbalanced
   }
 
   /** `$…` is an expansion, so the line is opaque. The commands inside `$(…)` and `${…}` are still collected. */
   private readDollar(): string {
     const s = this.src;
     const start = this.i;
-    this.opaque = true;
+    this.markOpaque();
     this.wordExpands = true;
     if (s[this.i + 1] === '(') this.i = new Reader(s, this.i + 2, this.depth + 1, this.found, true).read();
     else if (s[this.i + 1] === '{') this.readBracedParameter();
@@ -404,7 +451,7 @@ class Reader {
   private readBackticks(): string {
     const s = this.src;
     const start = this.i;
-    this.opaque = true;
+    this.markOpaque();
     this.wordExpands = true;
     let inner = '';
     this.i++;

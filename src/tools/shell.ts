@@ -373,8 +373,9 @@ const HIDING: [RegExp, string][] = [
 
 /**
  * Whether a command may run without asking (`safe`), and why it needs a human even in auto mode (`danger`).
- * Safe means exactly one statement, on a line the reader can see through (not opaque), whose program is in
- * READ_ONLY and passes its check.
+ * Safe means a line the reader can see through (not opaque for a reason a quiet redirect can't explain), whose
+ * statements are all in READ_ONLY and are joined only by pipes: `git log --oneline | head -5` and
+ * `ls -la 2>/dev/null` are safe, while `ls; cat a` and `cat a > b` are not.
  *
  * Danger is checked in layers, each failing closed:
  * - the DANGEROUS patterns, on the whole line and on every command in it (nested, unwrapped and brace-expanded), and
@@ -407,7 +408,17 @@ function classifyLine(cmd: string, cwd: string | undefined, root: string | undef
       : undefined) ??
     (line.opaque ? HIDING.find(([pattern]) => pattern.test(cmd))?.[1] : undefined);
   if (danger) return { safe: false, danger };
-  return { safe: !line.opaque && line.statements.length === 1 && isReadOnly(line.statements[0].argv) };
+  // Every stage must only read, and the line may join them with `|` alone. A redirection only counts against the
+  // line when it isn't one of the quiet forms (opaqueOther is false for `2>&1` and `>/dev/null`).
+  return {
+    safe:
+      !line.opaqueOther &&
+      // `~` names a home path the reader can't check without a cwd, so a pipeline that uses one still asks.
+      !/(^|[\s=:<>|;&(])~/.test(cmd) &&
+      line.statements.length > 0 &&
+      line.connectors.every((c) => c === '|') &&
+      line.statements.every((s) => isReadOnly(s.argv)),
+  };
 }
 
 // ── paths a command touches ─────────────────────────────────────────────────
@@ -1160,7 +1171,8 @@ export const runCommandTool = defineTool({
     timeout_sec: z.number().optional().describe('Timeout in seconds (default 120)'),
     background: z.boolean().optional().describe('Keep running in the background (dev servers, watchers)'),
   }),
-  risk: (a) => (classifyCommand(a.command).safe ? 'safe' : 'exec'),
+  // A replay has no tool context (src/ui/transcript.ts), so fall back to judging the words alone.
+  risk: (a, ctx) => (classifyCommand(a.command, ctx?.cwd).safe ? 'safe' : 'exec'),
   alwaysAsk: (a, ctx) => classifyCommand(a.command, ctx.cwd).danger,
   label: (a) => (a.background ? `${a.command} &` : a.command),
   async run({ command, timeout_sec = 120, background }, ctx) {

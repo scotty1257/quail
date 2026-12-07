@@ -123,6 +123,20 @@ describe('a cd quail cannot follow still asks', () => {
 });
 
 const ctx = (cwd: string) => ({ cwd, config: structuredClone(DEFAULTS), signal: new AbortController().signal });
+
+describe('run_command classifies in the folder it will run in', () => {
+  it('a leading cd into the project is safe for risk too, not only for the approval reason', () => {
+    const risk = runCommandTool.risk;
+    expect(typeof risk).toBe('function');
+    const args = { command: 'cd sub && git status' };
+    expect((risk as (a: never, c: never) => string)(args as never, ctx(project) as never)).toBe('safe');
+  });
+
+  it('a pipeline of read-only commands behind that cd is safe too', () => {
+    expect(classifyCommand('cd sub && git status | head -3', project).safe).toBe(true);
+  });
+});
+
 const run = async (command: string) =>
   ((await runCommandTool.run({ command } as never, ctx(project) as never)) as { output: string }).output;
 

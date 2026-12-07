@@ -195,6 +195,41 @@ describe('classifyCommand: read-only commands stay safe', () => {
   });
 });
 
+describe('classifyCommand: read-only pipelines and quiet redirects stay safe', () => {
+  it.each([
+    'git log --oneline | head -5',
+    'ls -la 2>/dev/null',
+    'ls -la 2>&1',
+    'cat README.md | grep -n x | head -5',
+    'rg foo src | wc -l',
+    "find . -name '*.ts' | head",
+    'ls 2>/dev/null | tail -3',
+    'cat a 2>&1 | head',
+  ])('%j', (command) => {
+    expect(safe(command)).toBe(true);
+  });
+
+  it.each([
+    'cat a > b',
+    'cat a >> b',
+    'ls 2> err.txt',
+    'ls &> /dev/null',
+    'ls >| out',
+    'cat a | sh',
+    'ls | xargs rm',
+    'ls; cat a',
+    'ls && cat a',
+    'cat a || cat b',
+    'cat a | python3',
+    'ls & cat a',
+    'cat a |& head',
+    '(ls)',
+    'cat ~/.ssh/id_rsa | head',
+  ])('%j still asks', (command) => {
+    expect(safe(command)).toBe(false);
+  });
+});
+
 describe('classifyCommand: danger checks see every command in the line', () => {
   it.each([
     'rm -rf build',
