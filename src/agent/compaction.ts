@@ -1,4 +1,5 @@
 import type { Message } from 'ollama';
+import { isHarnessMessage } from '../attachments';
 import type { Config } from '../config';
 import { estimateTokens } from '../tokens';
 import type { ReasoningReplay } from './request';
@@ -197,11 +198,23 @@ export function dropOldToolOutput(
 }
 
 /**
+ * Indexes of the user messages that start a turn. quail's own messages in the user role (automatic checks, Stop hooks,
+ * the continue nudge) are not turn starts: a cut there keeps the check result and loses the request it followed. If
+ * there is no real request at all, every user message counts, as before.
+ */
+function turnStarts(messages: Message[]): number[] {
+  const all = messages.flatMap((m, i) => (m.role === 'user' ? [i] : []));
+  const real = all.filter((i) => !isHarnessMessage(messages[i].content));
+  return real.length ? real : all;
+}
+
+/**
  * Where the kept history starts: whole turns from the end while they fit in `allowance` tokens. The latest turn is
- * always kept. Call only with at least one user message.
+ * always kept, even over the allowance, so the model never loses the request it is working on. Call only with at
+ * least one user message.
  */
 export function keepFrom(messages: Message[], allowance: number, tokensOf: (m: Message) => number): number {
-  const userIdx = messages.flatMap((m, i) => (m.role === 'user' ? [i] : []));
+  const userIdx = turnStarts(messages);
   const size = (from: number, to?: number) => messages.slice(from, to).reduce((a, m) => a + tokensOf(m), 0);
   let cut = userIdx[userIdx.length - 1];
   let kept = size(cut);

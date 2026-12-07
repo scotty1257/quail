@@ -26,6 +26,32 @@ describe('keepFrom', () => {
     expect(keepFrom(msgs, 200, chars)).toBe(0);
     expect(keepFrom(msgs, 1, chars)).toBe(2);
   });
+
+  it('starts the kept history at the user’s own request, not at an automatic check', () => {
+    const check = '[automatic check] `npm test` failed (exit 1). Fix the problems, then finish:\nFAIL parser';
+    const msgs = [
+      user('USER-REQUEST refactor the parser'),
+      { role: 'assistant', content: '', tool_calls: [{ function: { name: 'read_file', arguments: {} } }] } as Message,
+      tool('x'),
+      reply('y'),
+      tool('z'),
+      user(check),
+      reply('w'),
+      tool('v'),
+    ];
+    expect(keepFrom(msgs, 30, () => 10)).toBe(0);
+  });
+
+  it('falls back to every user message when none is a real request', () => {
+    const msgs = [
+      user('[automatic check] `npm test` failed'),
+      reply('a'),
+      tool('b'),
+      user('[continue] go on'),
+      reply('c'),
+    ];
+    expect(keepFrom(msgs, 30, () => 10)).toBe(3);
+  });
 });
 
 describe('dropOldToolOutput', () => {
