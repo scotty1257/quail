@@ -78,10 +78,13 @@ function dropSubject(s: string, name: string): string {
   return s;
 }
 
-/** Normalise for comparison: drop a leading name/"The user", punctuation and case. */
+/**
+ * Normalise for comparison: drop a leading name/"The user", punctuation and case. `#` and `+` are kept ("C#" is not
+ * "C"), and so is a `.` or `,` between two digits ("7.5 kg" is not "75 kg"); other punctuation goes.
+ */
 const norm = (s: string, name = '') =>
   dropSubject(s.toLowerCase(), name)
-    .replace(/[^\p{L}\p{N} ]/gu, '')
+    .replace(/[^\p{L}\p{N} #+.,]|(?<!\d)[.,]|[.,](?!\d)/gu, '')
     .replace(/\s+/g, ' ')
     .trim();
 
@@ -138,8 +141,10 @@ async function findDuplicate(
   try {
     const j = JSON.parse(raw) as { match: number; relation: string };
     if (j.relation !== 'duplicate' && j.relation !== 'update') return;
-    // Small models often get the index wrong; fall back to the closest candidate.
-    const hit = candidates[j.match - 1] ?? candidates[0];
+    // Small models often get the index wrong. A wrong guess on "update" deletes an unrelated fact, while keeping a
+    // duplicate is recoverable, so the closest candidate is used for a bad index only when it is the sole one.
+    const hit = candidates[j.match - 1] ?? (candidates.length === 1 ? candidates[0] : undefined);
+    if (!hit) return;
     const { embedding: _e, ...memory } = hit.m;
     return { memory, relation: j.relation };
   } catch {

@@ -125,3 +125,75 @@ describe('suggesting memories at the end of a chat', () => {
     expect(transcript).toContain('I live in Leeds.');
   });
 });
+
+describe('saving a fact when the fast model names a wrong candidate', () => {
+  // Pepper is the closest existing fact to the new one and Porto the second (cosine 0.78 and 0.62).
+  async function seedPepperAndPorto(c: ReturnType<typeof config>) {
+    client.embed.mockResolvedValueOnce([[1, 0, 0]]);
+    const pepper = await memory.saveMemory(c, 'Has a beagle named Pepper.');
+    client.embed.mockResolvedValueOnce([[0, 1, 0]]);
+    const porto = await memory.saveMemory(c, 'Lives in Porto.');
+    return { pepper, porto };
+  }
+
+  it('keeps every fact when the index is out of range and there are two candidates', async () => {
+    const c = config();
+    const { pepper, porto } = await seedPepperAndPorto(c);
+    client.embed.mockResolvedValueOnce([[1, 0.8, 0]]);
+    client.complete.mockResolvedValue('{"match": 9, "relation": "update"}');
+    const lisbon = await memory.saveMemory(c, 'Moved to Lisbon.');
+    expect(store.allMemories().map((m) => m.id)).toEqual(expect.arrayContaining([pepper, porto, lisbon]));
+    expect(store.allMemories()).toHaveLength(3);
+  });
+
+  it('replaces the fact at the index the model named', async () => {
+    const c = config();
+    const { pepper } = await seedPepperAndPorto(c);
+    client.embed.mockResolvedValueOnce([[1, 0.8, 0]]);
+    client.complete.mockResolvedValue('{"match": 2, "relation": "update"}');
+    await memory.saveMemory(c, 'Moved to Lisbon.');
+    expect(store.allMemories().map((m) => m.text)).toEqual(
+      expect.arrayContaining(['Has a beagle named Pepper.', 'Moved to Lisbon.']),
+    );
+    expect(store.allMemories()).toHaveLength(2);
+    expect(store.allMemories().map((m) => m.id)).toContain(pepper);
+  });
+
+  it('treats a lone candidate as the duplicate when the model answers index 0', async () => {
+    const c = config();
+    client.embed.mockResolvedValueOnce([[1, 0, 0]]);
+    const pepper = await memory.saveMemory(c, 'Has a beagle named Pepper.');
+    client.embed.mockResolvedValueOnce([[1, 0, 0]]);
+    client.complete.mockResolvedValue('{"match": 0, "relation": "duplicate"}');
+    expect(await memory.saveMemory(c, 'Has a dog called Pepper.')).toBe(pepper);
+    expect(store.allMemories()).toHaveLength(1);
+  });
+});
+
+describe('telling two facts apart when a symbol changes their meaning', () => {
+  it('keeps C# apart from C', async () => {
+    client.embed.mockResolvedValue([[1, 0, 0]]);
+    client.complete.mockResolvedValue('{"match": 1, "relation": "different"}');
+    const c = config();
+    const first = await memory.saveMemory(c, 'Knows C.');
+    expect(await memory.saveMemory(c, 'Knows C#.')).not.toBe(first);
+    expect(store.allMemories()).toHaveLength(2);
+  });
+
+  it('keeps 7.5 kg apart from 75 kg', async () => {
+    client.embed.mockResolvedValue([[1, 0, 0]]);
+    client.complete.mockResolvedValue('{"match": 1, "relation": "different"}');
+    const c = config();
+    const first = await memory.saveMemory(c, 'Weighs 75 kg.');
+    expect(await memory.saveMemory(c, 'Weighs 7.5 kg.')).not.toBe(first);
+    expect(store.allMemories()).toHaveLength(2);
+  });
+
+  it('still matches a fact that differs only by case and final punctuation', async () => {
+    client.embed.mockResolvedValue([[1, 0, 0]]);
+    const c = config();
+    const first = await memory.saveMemory(c, 'Lives in Porto.');
+    expect(await memory.saveMemory(c, 'lives in porto')).toBe(first);
+    expect(client.complete).not.toHaveBeenCalled();
+  });
+});
