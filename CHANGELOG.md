@@ -128,6 +128,8 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - Cancelling now also stops an Ollama request that is still waiting for the model to load.
 
 ### Fixed
+- Ending a `--worktree` session keeps the worktree, and names the files, when the agent wrote only files git ignores (a built PDF, `data/`). Before, they were deleted along with the worktree under the message "no changes".
+- MCP servers started through a wrapper (`npx`, `uvx`, a shell script) now stop when quail quits. Before, only the wrapper was stopped and the real server kept running.
 - An MCP tool its server marks both read-only and destructive now asks before it runs. Before, the read-only hint alone let it run unasked.
 - Reasoning from models whose chat template opens `<think>` itself (Qwen3 thinking-2507, DeepSeek-R1 distills) no longer ends up in the answer, where it was sent back to the model on every step.
 - Streamed tool calls keep their arguments when a server leaves out the tool-call index or repeats the tool name on every piece. Before, the model got "path is required" or "unknown tool" for a call it wrote correctly.
