@@ -4,6 +4,7 @@ import { isAbsolute, join, relative, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { z } from 'zod';
 import { realRoot, realTarget, resolvePath, within } from '../pathutil';
+import { notFoundHint } from './nearfiles';
 import { defineTool, truncate } from './registry';
 import { displayPath, runsLaterReason, searchSecretReason, secretPathReason } from './sensitive';
 
@@ -108,7 +109,8 @@ export const readFileTool = defineTool({
   async run({ path, offset = 1, limit = 400 }, ctx) {
     const abs = resolvePath(ctx.cwd, path);
     const info = await stat(abs).catch(() => undefined);
-    if (!info) return { output: `File not found: ${path}`, isError: true, summary: 'not found' };
+    if (!info)
+      return { output: `File not found: ${path}.${notFoundHint(path, ctx)}`, isError: true, summary: 'not found' };
     if (info.isDirectory())
       return { output: `${path} is a directory — use list_dir.`, isError: true, summary: 'is a directory' };
     if (info.size > 5_000_000) return { output: `File too large (${info.size} bytes).`, isError: true };

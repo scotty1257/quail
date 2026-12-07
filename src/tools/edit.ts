@@ -8,6 +8,7 @@ import { z } from 'zod';
 import { type Conflict, type FileSide, readSide, sameSide } from '../fileside';
 import { realTarget, resolvePath } from '../pathutil';
 import { rel, writeAskReason } from './fs';
+import { notFoundHint } from './nearfiles';
 import { defineTool } from './registry';
 
 // ── reading and writing files ───────────────────────────────────────────────
@@ -565,7 +566,11 @@ export const editFileTool = defineTool({
     const abs = targetPath(ctx.cwd, a.path);
     const file = await load(abs, a.path);
     if (file.state === 'missing')
-      return { output: `File not found: ${a.path}. Use write_file to create it.`, isError: true, summary: 'not found' };
+      return {
+        output: `File not found: ${a.path}.${notFoundHint(a.path, ctx)} Use write_file to create it.`,
+        isError: true,
+        summary: 'not found',
+      };
     if (file.state === 'unusable') return { output: file.error, isError: true, summary: file.summary };
     const before = file.text;
     const m = applyAll(before, a);
