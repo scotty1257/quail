@@ -352,6 +352,27 @@ describe('plan mode with a text plan', () => {
     expect(s.plan.map((p) => p.status)).toEqual(['done', 'in_progress']);
     expect(fake.requests[1].messages.at(-1)!.content).toMatch(/^\[plan approved\][\s\S]*<reminder>/);
   });
+  it('does not offer an answer with bullet points as a plan', async () => {
+    const s = await session('code');
+    s.planMode = true;
+    let asked = '';
+    fake.script = [{ content: "It's in two places:\n- settings.ts holds the rules\n- config.ts holds defaults" }];
+    await collect(
+      s.run('where are the rules?', { signal: sig(), approve: answering('yes', (r) => (asked = r.tool.name)) }),
+    );
+    expect(asked).toBe('');
+    expect(s.planMode).toBe(true);
+    expect(s.plan).toEqual([]);
+  });
+  it('still offers a numbered two-step reply as a plan', async () => {
+    const s = await session('code');
+    s.planMode = true;
+    let asked = '';
+    fake.script = [{ content: '1. Edit settings.ts\n2. Run the tests' }];
+    await collect(s.run('fix it', { signal: sig(), approve: answering('yes', (r) => (asked = r.tool.name)) }));
+    expect(asked).toBe('exit_plan');
+    expect(s.planMode).toBe(false);
+  });
 });
 
 describe('plan tool', () => {

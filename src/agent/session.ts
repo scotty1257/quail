@@ -29,7 +29,7 @@ import { SessionPerf, type StepType, setTelemetry } from '../telemetry';
 import { estimateTokens } from '../tokens';
 import { toolSurface } from '../tools/meta';
 import { capOutput, scratchRoot } from '../tools/output';
-import { exitPlanTool, renderPlan, stepsFromText } from '../tools/plan';
+import { exitPlanTool, numberedSteps, renderPlan, stepsFromText } from '../tools/plan';
 import {
   type PlanStep,
   parseArgs,
@@ -1143,8 +1143,9 @@ export class Session {
       if (!opts.signal.aborted) yield { type: 'notice', text: await this.emptyReplyNotice(), ends: true };
     }
     if (this.ephemeral || opts.signal.aborted) return 'done';
-    // Small models often write the plan as text instead of calling exit_plan: offer it for approval anyway.
-    if (this.planMode && assistant && stepsFromText(assistant.content).length >= 2) {
+    // Small models often write the plan as text instead of calling exit_plan: offer it for approval anyway. Only a
+    // numbered list counts: an answer with bullet points is not a plan.
+    if (this.planMode && assistant && numberedSteps(assistant.content).length >= 2) {
       const r = yield* this.approvePlan(assistant.content, opts.approve);
       if (r.outcome === 'rejected') return 'done';
       this.messages.push({
