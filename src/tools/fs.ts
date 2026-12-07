@@ -230,20 +230,37 @@ export const grepTool = defineTool({
     if (glob) args.push(`--glob=${glob}`);
     const search = (flags: string[]) =>
       searchWithRg([...args, ...flags, '--regexp', pattern, '--', target], target, ctx, blocked);
+    // A model often guesses the case of an identifier ("userid" for "userId"). When nothing matches, try once more
+    // ignoring case, so a wrong guess finds the code instead of reading as "it doesn't exist".
+    const withCaseRetry = async (flags: string[]) => {
+      const r = await search(flags);
+      if (r.summary !== 'no matches' || !hasCasedLetters(pattern)) return r;
+      const loose = await search([...flags, '--ignore-case']);
+      return loose.summary === 'no matches' ? r : { ...loose, output: `${CASE_NOTE}\n${loose.output}` };
+    };
     try {
-      return await search([]);
+      return await withCaseRetry([]);
     } catch (e) {
       const err = e as RgError;
       if (err.code === 'ENOENT') return grepFallback(pattern, target, ctx.cwd, blocked);
       if (!isRegexParseError(err)) return rgFailure(err);
       // "foo(" isn't a regex, but the model most likely meant the text. Search it as plain text and say so.
-      return search(['--fixed-strings']).then((r) => ({ ...r, output: `${PLAIN_TEXT_NOTE}\n${r.output}` }), rgFailure);
+      return withCaseRetry(['--fixed-strings']).then(
+        (r) => ({ ...r, output: `${PLAIN_TEXT_NOTE}\n${r.output}` }),
+        rgFailure,
+      );
     }
   },
 });
 
 /** Put on the first line of a search that was run as plain text because the pattern isn't a valid regex. */
 const PLAIN_TEXT_NOTE = "Searched as plain text: the pattern isn't a valid regex.";
+
+/** Put on the first line of a search that found matches only once the case of the pattern was ignored. */
+const CASE_NOTE = 'No matches with that exact case. Matches ignoring case:';
+
+/** A pattern with no letters that change case (like "(\\d+)") gives the same result ignoring case, so it isn't retried. */
+const hasCasedLetters = (pattern: string) => pattern.toLowerCase() !== pattern.toUpperCase();
 
 type RgError = { code?: number | string; stderr?: string };
 
@@ -354,21 +371,28 @@ export function literalPattern(pattern: string): { re: RegExp; literal: boolean 
 
 async function grepFallback(pattern: string, target: string, cwd: string, blocked = blockedFiles({})) {
   const { re, literal } = literalPattern(pattern);
-  const hits: string[] = [];
   // Like rg, follow a symlink given as the target but not ones found inside it (a link could lead to ~/.ssh).
-  async function walk(p: string, top = false) {
-    if (hits.length >= 200) return;
-    const s = await (top ? stat(p) : lstat(p)).catch(() => undefined);
-    if (!s || s.isSymbolicLink()) return;
-    if (s.isDirectory()) {
-      for (const e of await readdir(p)) if (!IGNORED.has(e)) await walk(join(p, e));
-    } else if (s.size < 2_000_000 && !blocked.test(p)) {
-      const text = await readFile(p, 'utf8').catch(() => '');
-      for (const [i, l] of text.split('\n').entries())
-        if (re.test(l) && hits.length < 200) hits.push(`${relative(cwd, p)}:${i + 1}:${l.slice(0, 300)}`);
+  async function findHits(search: RegExp) {
+    const hits: string[] = [];
+    async function walk(p: string, top = false) {
+      if (hits.length >= 200) return;
+      const s = await (top ? stat(p) : lstat(p)).catch(() => undefined);
+      if (!s || s.isSymbolicLink()) return;
+      if (s.isDirectory()) {
+        for (const e of await readdir(p)) if (!IGNORED.has(e)) await walk(join(p, e));
+      } else if (s.size < 2_000_000 && !blocked.test(p)) {
+        const text = await readFile(p, 'utf8').catch(() => '');
+        for (const [i, l] of text.split('\n').entries())
+          if (search.test(l) && hits.length < 200) hits.push(`${relative(cwd, p)}:${i + 1}:${l.slice(0, 300)}`);
+      }
     }
+    await walk(target, true);
+    return hits;
   }
-  await walk(target, true);
-  const note = literal ? `${PLAIN_TEXT_NOTE}\n` : '';
-  return { output: note + (hits.join('\n') || 'No matches.') + blocked.note(), summary: `${hits.length} matches` };
+  const exact = await findHits(re);
+  // Same retry as the rg path: only when nothing matched, and only if the pattern has letters whose case can change.
+  const loose = exact.length || !hasCasedLetters(pattern) ? [] : await findHits(new RegExp(re.source, 'i'));
+  const hits = exact.length ? exact : loose;
+  const notes = (literal ? `${PLAIN_TEXT_NOTE}\n` : '') + (loose.length ? `${CASE_NOTE}\n` : '');
+  return { output: notes + (hits.join('\n') || 'No matches.') + blocked.note(), summary: `${hits.length} matches` };
 }
