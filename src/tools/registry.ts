@@ -117,8 +117,32 @@ export function toOllamaTool(t: ToolDef): Tool {
 }
 
 /**
- * Validate arguments, coercing the usual small-model mistakes:
- * numbers/booleans sent as strings, and nested JSON sent as a string.
+ * Reads a boolean the way small models write one: Python's True, yes, 1. Anything else comes back unchanged so zod
+ * rejects it; reading it as false would quietly drop the flag (run_command background: "True" ran in the foreground).
+ */
+export function boolFromString(v: string): boolean | string {
+  const s = v.trim().toLowerCase();
+  if (['true', 'yes', '1'].includes(s)) return true;
+  if (['false', 'no', '0'].includes(s)) return false;
+  return v;
+}
+
+/** Parses a JSON string for an array or object field; anything else comes back unchanged for zod to reject. */
+function jsonFromString(v: string, type: 'array' | 'object'): unknown {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(v);
+  } catch {
+    return v;
+  }
+  if (type === 'array') return Array.isArray(parsed) ? parsed : v;
+  const isObject = parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed);
+  return isObject ? parsed : v;
+}
+
+/**
+ * Validate arguments, coercing the usual small-model mistakes: numbers and booleans sent as strings (see
+ * boolFromString), and arrays or objects sent as a JSON string. Values that can't be read are left for zod to reject.
  */
 export function parseArgs(
   t: ToolDef,
@@ -142,7 +166,8 @@ export function parseArgs(
     if (!field || typeof v !== 'string') continue;
     const type = (z.toJSONSchema(field) as { type?: string }).type;
     if (type === 'number' || type === 'integer') coerced[k] = Number(v);
-    else if (type === 'boolean') coerced[k] = v === 'true';
+    else if (type === 'boolean') coerced[k] = boolFromString(v);
+    else if (type === 'array' || type === 'object') coerced[k] = jsonFromString(v, type);
   }
   const second = t.schema.safeParse(coerced);
   if (second.success) return { ok: true, args: second.data as Record<string, unknown> };

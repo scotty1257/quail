@@ -186,3 +186,43 @@ describe('extractToolCalls reads calls inside an OpenAI-shaped wrapper', () => {
     }
   });
 });
+
+describe('parseArgs coercion of stringly-typed values', () => {
+  const t = defineTool({
+    name: 'demo',
+    description: 'demo',
+    schema: z.object({
+      flag: z.boolean(),
+      files: z.array(z.string()),
+      opts: z.object({ limit: z.number() }),
+    }),
+    risk: 'safe',
+    run: async () => 'ok',
+  });
+  const base = { files: [], opts: { limit: 1 } };
+
+  it.each(['true', 'True', 'TRUE', 'yes', 'Yes', '1'])('reads "%s" as true', (v) => {
+    expect(parseArgs(t, { ...base, flag: v })).toEqual({ ok: true, args: { ...base, flag: true } });
+  });
+
+  it.each(['false', 'False', 'no', '0'])('reads "%s" as false', (v) => {
+    expect(parseArgs(t, { ...base, flag: v })).toEqual({ ok: true, args: { ...base, flag: false } });
+  });
+
+  it('rejects a boolean it cannot read instead of turning it off', () => {
+    const r = parseArgs(t, { ...base, flag: 'maybe' });
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.error).toMatch(/flag:/);
+  });
+
+  it('parses an array or object sent as a JSON string', () => {
+    const r = parseArgs(t, { flag: true, files: '["a.txt","b.txt"]', opts: '{"limit": 5}' });
+    expect(r).toEqual({ ok: true, args: { flag: true, files: ['a.txt', 'b.txt'], opts: { limit: 5 } } });
+  });
+
+  it('rejects an array sent as plain text', () => {
+    const r = parseArgs(t, { ...base, flag: true, files: 'a.txt' });
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.error).toMatch(/files:/);
+  });
+});
