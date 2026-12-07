@@ -58,7 +58,8 @@ export async function startMcp(
       const c = new McpClient(name, cfg);
       clients.set(name, c);
       try {
-        await c.start(timeoutMs);
+        // A positive startup_timeout (seconds) replaces the default wait; anything else keeps it.
+        await c.start(cfg.startup_timeout && cfg.startup_timeout > 0 ? cfg.startup_timeout * 1000 : timeoutMs);
       } catch (e) {
         c.error ??= (e as Error).message;
         c.stop();

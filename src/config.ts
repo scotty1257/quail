@@ -95,7 +95,7 @@ export interface Config {
     language: string;
     maxSeconds: number;
   };
-  /** MCP servers (stdio): [mcp.servers.<name>] with command, args, env, enabled, trust. */
+  /** MCP servers (stdio): [mcp.servers.<name>] with command, args, env, enabled, trust, startup_timeout. */
   mcp: { servers: Record<string, McpServerConfig> };
   /** Saved permission rules like "run_command(npm test*)" or "edit_file(src/**)". deny > ask > allow. */
   permissions: {
@@ -493,6 +493,7 @@ export const CONFIG_TEMPLATE = `# quail configuration — every key is optional;
 # args = ["-y", "@modelcontextprotocol/server-filesystem", "/Users/you/notes"]
 # env = { }
 # trust = false
+# startup_timeout = 10         # seconds to answer the start-up handshake (raise it for a slow first npx download)
 # [mcp.servers.remote]         # or a streamable-HTTP server
 # url = "https://example.com/mcp"
 # headers = { Authorization = "Bearer $REMOTE_MCP_TOKEN" }   # $NAME is read from the environment

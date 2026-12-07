@@ -15,6 +15,11 @@ export interface McpServerConfig {
   enabled?: boolean;
   /** Tools from this server run without asking (default: only those the server marks read-only). */
   trust?: boolean;
+  /**
+   * Seconds the server gets to answer its initialize handshake at start (default: the 10 s start-up wait). For a
+   * server that downloads or loads something first, such as an `npx -y` package on its first run.
+   */
+  startup_timeout?: number;
 }
 
 /** The MCP revision quail speaks; HTTP sends it on every request after the handshake. */

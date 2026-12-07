@@ -78,7 +78,7 @@ export class McpClient {
   /** Start the server, run the handshake and list its tools (up to 500, following pages). */
   async start(timeoutMs = HANDSHAKE_TIMEOUT_MS): Promise<void> {
     this.transport.connect();
-    await this.handshake(timeoutMs);
+    await this.handshake(timeoutMs, true);
     this.tools = [];
     let cursor: string | undefined;
     do {
@@ -92,11 +92,17 @@ export class McpClient {
   }
 
   /** The initialize handshake: the server's info, then notifications/initialized. Also run again if an HTTP session is lost. */
-  private async handshake(timeoutMs: number) {
+  private async handshake(timeoutMs: number, atStart = false) {
+    // At start the timeout names the setting that raises it; a renewed HTTP session keeps the plain wording.
+    const why = atStart
+      ? `didn't answer within ${Math.round(timeoutMs / 1000)}s; raise startup_timeout under [mcp.servers.${this.name}]`
+      : undefined;
     const init = (await this.request(
       'initialize',
       { protocolVersion: PROTOCOL, capabilities: {}, clientInfo: { name: 'quail', version: '0.4' } },
       timeoutMs,
+      undefined,
+      why,
     )) as { serverInfo?: { name?: string; version?: string } };
     this.serverInfo = init.serverInfo;
     this.transport.initialized();
@@ -164,7 +170,14 @@ export class McpClient {
     this.send({ method, ...(params ? { params } : {}) });
   }
 
-  private request(method: string, params: object, timeoutMs: number, signal?: AbortSignal): Promise<unknown> {
+  /** `timeoutWhy`, when set, is the error text for a timeout in place of the default `<method> timed out after …`. */
+  private request(
+    method: string,
+    params: object,
+    timeoutMs: number,
+    signal?: AbortSignal,
+    timeoutWhy?: string,
+  ): Promise<unknown> {
     if (this.error) return Promise.reject(new Error(this.error));
     // An already-aborted signal never fires 'abort' again: without this check the request would wait out its timeout.
     if (signal?.aborted) return Promise.reject(interrupted());
@@ -173,7 +186,7 @@ export class McpClient {
       const timer = setTimeout(() => {
         this.pending.get(id)?.http?.abort();
         this.pending.delete(id);
-        reject(new Error(`${method} timed out after ${Math.round(timeoutMs / 1000)}s`));
+        reject(new Error(timeoutWhy ?? `${method} timed out after ${Math.round(timeoutMs / 1000)}s`));
       }, timeoutMs);
       this.pending.set(id, { resolve, reject, timer });
       signal?.addEventListener(

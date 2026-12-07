@@ -6,15 +6,19 @@ process.stdout.write('not json: servers sometimes log here\n');
 createInterface({ input: process.stdin }).on('line', (line) => {
   const msg = JSON.parse(line);
   if (msg.id === undefined) return;
-  if (msg.method === 'initialize')
-    return send({
+  if (msg.method === 'initialize') {
+    // FAKE_MCP_INIT_DELAY_MS holds the reply back, like a server that downloads or loads a model first.
+    const delay = Number(process.env.FAKE_MCP_INIT_DELAY_MS ?? 0);
+    const reply = {
       id: msg.id,
       result: {
         protocolVersion: '2025-06-18',
         capabilities: { tools: {} },
         serverInfo: { name: 'fake', version: '1.0' },
       },
-    });
+    };
+    return delay ? setTimeout(() => send(reply), delay) : send(reply);
+  }
   if (msg.method === 'tools/list') {
     if (!msg.params?.cursor)
       return send({

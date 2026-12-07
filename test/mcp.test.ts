@@ -399,3 +399,32 @@ describe('MCP tool names do not clash', () => {
     expect(warnings).toEqual([]);
   });
 });
+
+describe('MCP startup_timeout', () => {
+  // A server whose initialize reply comes 1.5 s late, like one that downloads its package on first run.
+  const slow = {
+    command: process.execPath,
+    args: [join(__dirname, 'fixtures', 'fake-mcp.mjs')],
+    env: { FAKE_MCP_INIT_DELAY_MS: '1500' },
+  };
+  afterEach(() => stopMcp());
+
+  it('gives a server its own startup_timeout, longer than the default start-up wait', async () => {
+    const config = {
+      ...structuredClone(DEFAULTS),
+      mcp: { servers: { slowstart: { ...slow, startup_timeout: 3 } } },
+    };
+    const r = await startMcp(config, 500);
+    expect(r.failed).toEqual([]);
+    expect(r.started).toEqual(['slowstart']);
+  });
+
+  it('names startup_timeout in the error when a server misses the default wait', async () => {
+    const config = { ...structuredClone(DEFAULTS), mcp: { servers: { slowstart: slow } } };
+    const r = await startMcp(config, 500);
+    expect(r.started).toEqual([]);
+    expect(r.failed).toHaveLength(1);
+    expect(r.failed[0].error).toContain('startup_timeout');
+    expect(r.failed[0].error).toContain('[mcp.servers.slowstart]');
+  });
+});
