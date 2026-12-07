@@ -452,6 +452,8 @@ apiKey = "..."
 - Each mode has only a few tools, with flat argument schemas.
 - If a model writes a tool call as text instead of using Ollama's tool field, quail recovers it.
 - Arguments a model sends as strings, like `"3"` or `"true"`, are converted to the right type.
+- Calls shaped like another agent's tools still run. A tool named `bash`, `Read` or `str_replace` runs `run_command`, `read_file` or `edit_file`, and the result says which. An argument named `file_path`, `old_str` or `cmd` is read as `path`, `old_string` or `command`. A command sent as a list of words (`["bash", "-lc", "npm test"]`) runs as that command line, and a path with a line number (`src/app.ts:42`) is read from near that line.
+- Tool results say what to do next when a small model is likely to go wrong. A missing file names the project files it probably meant. A grep pattern that isn't a valid regex is searched as plain text, and one with no matches is tried again ignoring case. A lone `cd` says it doesn't carry over to the next command, `python` points to `python3`, and a server that times out in the foreground points to `background=true`. Commands can't open an editor, so `git commit` without `-m` fails at once instead of hanging.
 - Edits that match except for indentation are applied anyway, and the replacement is re-indented to fit.
 - When the model repeats the same call over and over, quail steps in. If the reply is interrupted, quail records that in the conversation so the model doesn't pick it back up later.
 - When the context window is 75% full, older turns are summarized automatically.
