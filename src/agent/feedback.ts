@@ -68,6 +68,8 @@ async function editDiagnostics(
     ]);
     if (!client) return;
     const diags = await client.diagnostics(abs, 6000);
+    // Not checked: the server hadn't reported on this text in time. Say nothing rather than guess.
+    if (!diags) return;
     const all = diags.filter((d) => (d.severity ?? 1) === 1);
     const errors = client.server.id === 'typescript' && !hasTsConfig(abs) ? highConfidenceErrors(all) : all;
     if (!errors.length) return;

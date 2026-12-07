@@ -181,6 +181,12 @@ export const codeNavTool = defineTool({
       try {
         const client = await lspFor(ctx.cwd, abs, overrides);
         const d = await client.diagnostics(abs, 15000);
+        if (!d) {
+          return {
+            output: `The language server hasn't reported on ${a.path} yet. Try again in a moment.`,
+            summary: 'not checked',
+          };
+        }
         const text = formatDiagnostics(rel(a.path), d, 2, 40);
         const errors = d.filter((x) => (x.severity ?? 1) === 1).length;
         return {

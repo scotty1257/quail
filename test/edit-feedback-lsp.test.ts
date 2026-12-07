@@ -2,10 +2,11 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { editFeedback } from '../src/agent/feedback';
 import { DEFAULTS } from '../src/config';
 import { stopLspIn } from '../src/lsp';
+import { LspClient } from '../src/lsp/client';
 
 /** An [lsp] override that "starts" a server which exits at once, the way a server that can't initialise does. */
 const broken = { ts: `${process.execPath} -e process.exit(3)` };
@@ -113,5 +114,36 @@ describe('TypeScript errors after an edit', () => {
       expect(r.result.output).toContain('possibly');
       expect(r.result.summary).toBe('done · 2 errors');
     }
+  });
+});
+
+describe('a language server that has not reported on the edit yet', () => {
+  const publishing = fileURLToPath(new URL('./fixtures/fake-lsp-publish.mjs', import.meta.url));
+  const dirs: string[] = [];
+  afterEach(() => {
+    vi.restoreAllMocks();
+    for (const d of dirs.splice(0)) stopLspIn(d);
+  });
+
+  it('shows no compiler errors from before the edit when the server stays quiet about the fixed file', async () => {
+    const dir = folder();
+    dirs.push(dir);
+    const lsp = { ts: `${process.execPath} ${publishing} quiet` };
+    const broken = join(dir, 'a.ts');
+    writeFileSync(broken, 'const BAD = 1;\n');
+    expect((await editWith(dir, lsp)).result.output).toContain('error in v');
+    writeFileSync(broken, 'const GOOD = 1;\n');
+    const r = await editWith(dir, lsp);
+    expect(r.result.output).toBe('edited');
+    expect(r.result.summary).toBe('done');
+  }, 15000);
+
+  it('adds nothing when the diagnostics are not checked', async () => {
+    const dir = folder();
+    dirs.push(dir);
+    vi.spyOn(LspClient.prototype, 'diagnostics').mockResolvedValue(undefined);
+    const r = await editWith(dir, { ts: `${process.execPath} ${publishing} mute` });
+    expect(r.result.output).toBe('edited');
+    expect(r.notice).toBeUndefined();
   });
 });
