@@ -1,8 +1,9 @@
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { gzipSync } from 'node:zlib';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Config } from '../src/config';
-import { checkHop, guardedFetch, isPrivateAddress, isPrivateHost, type Net } from '../src/tools/netguard';
+import { checkHop, guardedFetch, isPrivateAddress, isPrivateHost, type Net, systemNet } from '../src/tools/netguard';
 import type { ToolContext, ToolResult } from '../src/tools/registry';
 import { fetchReadable, fetchUrlTool } from '../src/tools/web';
 
@@ -268,5 +269,68 @@ describe('guarded fetching', () => {
     await expect(fetchReadable(`http://127.0.0.1:${port}/page`, ctx.signal)).rejects.toThrow(
       /local or private network address/,
     );
+  });
+});
+
+describe('guardedFetch connects to the address it checked', () => {
+  it('passes the first resolved address to request, so a second lookup cannot change where it connects', async () => {
+    const pins: (string | undefined)[] = [];
+    const net: Net = {
+      resolve: async () => ['93.184.216.34'],
+      request: async (_url, _init, pinned) => {
+        pins.push(pinned);
+        return new Response('ok');
+      },
+    };
+    const r = await guardedFetch('https://example.com/x', {}, { privateApproved: false, net });
+    expect(await r.text()).toBe('ok');
+    expect(pins).toEqual(['93.184.216.34']);
+  });
+});
+
+describe('systemNet.request with a pinned address', () => {
+  let server: Server;
+  let port: number;
+  const hosts: (string | undefined)[] = [];
+
+  beforeAll(async () => {
+    server = createServer((req, res) => {
+      hosts.push(req.headers.host);
+      if (req.url === '/silent') return; // never answers, so the test can abort a request in flight
+      if (req.url === '/gz') {
+        res.writeHead(200, { 'Content-Type': 'text/plain', 'Content-Encoding': 'gzip' });
+        return res.end(gzipSync('compressed hi'));
+      }
+      res.writeHead(200, { 'Content-Type': 'text/plain' });
+      res.end('hi');
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    port = (server.address() as AddressInfo).port;
+  });
+  afterAll(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+
+  it('connects to the pinned address without resolving the name, and sends the name as Host', async () => {
+    const r = await systemNet.request(new URL(`http://does-not-resolve.invalid:${port}/hello`), {}, '127.0.0.1');
+    expect(r.status).toBe(200);
+    expect(await r.text()).toBe('hi');
+    expect(hosts).toEqual([`does-not-resolve.invalid:${port}`]);
+  });
+
+  it('decodes a body the server compressed, as fetch does', async () => {
+    const r = await systemNet.request(new URL(`http://does-not-resolve.invalid:${port}/gz`), {}, '127.0.0.1');
+    expect(await r.text()).toBe('compressed hi');
+    expect(r.headers.get('content-encoding')).toBeNull();
+  });
+
+  it('rejects with an AbortError when the signal fires while the request is in flight', async () => {
+    const ac = new AbortController();
+    setTimeout(() => ac.abort(), 50);
+    const url = new URL(`http://does-not-resolve.invalid:${port}/silent`);
+    await expect(systemNet.request(url, { signal: ac.signal }, '127.0.0.1')).rejects.toMatchObject({
+      name: 'AbortError',
+    });
   });
 });

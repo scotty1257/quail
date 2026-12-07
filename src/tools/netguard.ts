@@ -1,5 +1,9 @@
 import { lookup } from 'node:dns/promises';
+import { request as httpRequest, type IncomingMessage } from 'node:http';
+import { request as httpsRequest } from 'node:https';
 import { isIP } from 'node:net';
+import { Readable } from 'node:stream';
+import { createBrotliDecompress, createGunzip, createInflate } from 'node:zlib';
 
 /**
  * Keeps fetch_url from reaching this machine or the local network without the user's OK. Network tools run without
@@ -149,20 +153,113 @@ export function checkHop(to: URL, inPrivate: boolean, from?: URL): HopVerdict {
 export interface Net {
   /** Every address a hostname resolves to. */
   resolve: (host: string) => Promise<string[]>;
-  /** One HTTP request that doesn't follow redirects. */
-  request: (url: URL, init: RequestInit) => Promise<Response>;
+  /**
+   * One HTTP request that doesn't follow redirects. `pinned`, when set, is the address the connection must go to. It
+   * is the address guardedFetch checked, so the name is not resolved again: a DNS answer that changed between the
+   * check and the connection (DNS rebinding, TTL 0) could otherwise send the request to a private address. The Host
+   * header and the TLS name still come from the URL.
+   */
+  request: (url: URL, init: RequestInit, pinned?: string) => Promise<Response>;
 }
 
-/** The real network: the system resolver (the one fetch uses, /etc/hosts included) and fetch itself. */
-const systemNet: Net = {
+/** The real network: the system resolver (the one fetch uses, /etc/hosts included) and fetch or a pinned connection. */
+export const systemNet: Net = {
   resolve: async (host) => (await lookup(host, { all: true })).map((a) => a.address),
-  request: (url, init) => fetch(url, { ...init, redirect: 'manual' }),
+  request: (url, init, pinned) =>
+    pinned === undefined ? fetch(url, { ...init, redirect: 'manual' }) : pinnedRequest(url, init, pinned),
 };
 
-/** Throws when a public-looking hostname resolves to a private address, naming the address the user could ask for. */
-async function refusePrivateResolution(url: URL, net: Net): Promise<void> {
+type PinnedLookupCallback = (
+  err: Error | null,
+  address: string | { address: string; family: number }[],
+  family?: number,
+) => void;
+
+/** Status codes whose responses have no body, which the Response constructor insists on. */
+const NULL_BODY_STATUSES = new Set([204, 304]);
+
+/**
+ * One request over node:http(s) that connects to `pinned` whatever DNS says. Its `lookup` answers with the pinned
+ * address for the hostname, so the Host header and TLS SNI and certificate check still use the name. Redirects are not
+ * followed here; guardedFetch does that. The abort signal rejects the request with its reason, as fetch does.
+ */
+function pinnedRequest(url: URL, init: RequestInit, pinned: string): Promise<Response> {
+  const family = isIP(pinned);
+  if (family === 0) return Promise.reject(new Error(`Can't connect to ${pinned}: not an IP address`));
+  const method = init.method ?? 'GET';
+  const body = init.body;
+  if (body != null && typeof body !== 'string' && !(body instanceof Uint8Array))
+    return Promise.reject(new Error('A pinned request can send only a string or byte body'));
+  const { signal } = init;
+
+  return new Promise<Response>((resolve, reject) => {
+    // Node's lookup callback takes an array when options.all is set and a single address otherwise.
+    const lookupPinned = (_host: string, options: { all?: boolean }, callback: PinnedLookupCallback) => {
+      if (options.all) callback(null, [{ address: pinned, family }]);
+      else callback(null, pinned, family);
+    };
+    const send = url.protocol === 'https:' ? httpsRequest : httpRequest;
+    const req = send(
+      url,
+      { method, headers: Object.fromEntries(new Headers(init.headers)), lookup: lookupPinned },
+      (res) => resolve(toResponse(res, method)),
+    );
+    req.on('error', reject);
+    if (signal) {
+      const abort = () => req.destroy(signal.reason);
+      if (signal.aborted) abort();
+      else signal.addEventListener('abort', abort, { once: true });
+    }
+    req.end(body);
+  });
+}
+
+/** Wraps a node response as a web Response, so callers read it the way they read fetch's. */
+function toResponse(res: IncomingMessage, method: string): Response {
+  const status = res.statusCode ?? 502;
+  const headers = new Headers();
+  for (const [name, value] of Object.entries(res.headers)) {
+    if (value !== undefined) headers.set(name, Array.isArray(value) ? value.join(', ') : value);
+  }
+  const noBody = method === 'HEAD' || NULL_BODY_STATUSES.has(status);
+  if (noBody) res.resume();
+  const decoded = noBody ? undefined : decodedBody(res, headers);
+  return new Response(decoded ? (Readable.toWeb(decoded) as unknown as BodyInit) : null, {
+    status,
+    statusText: res.statusMessage ?? '',
+    headers,
+  });
+}
+
+/**
+ * The body as fetch would hand it over: node:http doesn't undo Content-Encoding, and some servers compress whether
+ * or not the request asked, so gzip, deflate and br are decoded here (and the headers that described the encoded
+ * bytes dropped). Anything else is passed through as sent.
+ */
+function decodedBody(res: IncomingMessage, headers: Headers): Readable {
+  const encoding = headers.get('content-encoding')?.trim().toLowerCase();
+  const decoder =
+    encoding === 'gzip' || encoding === 'x-gzip'
+      ? createGunzip()
+      : encoding === 'deflate'
+        ? createInflate()
+        : encoding === 'br'
+          ? createBrotliDecompress()
+          : undefined;
+  if (!decoder) return res;
+  headers.delete('content-encoding');
+  headers.delete('content-length');
+  res.on('error', (e) => decoder.destroy(e));
+  return res.pipe(decoder);
+}
+
+/**
+ * Throws when a public-looking hostname resolves to a private address, naming the address the user could ask for.
+ * Otherwise returns the first address, which is the one the connection is pinned to; undefined for an IP literal.
+ */
+async function refusePrivateResolution(url: URL, net: Net): Promise<string | undefined> {
   const host = url.hostname.replace(/^\[|\]$/g, '');
-  if (isIP(host)) return; // a literal was already judged by checkHop
+  if (isIP(host)) return undefined; // a literal was already judged by checkHop
   let addresses: string[];
   try {
     addresses = await net.resolve(host);
@@ -171,7 +268,11 @@ async function refusePrivateResolution(url: URL, net: Net): Promise<void> {
     throw new Error(`Couldn't look up ${host}: ${(e as Error).message}`);
   }
   const hit = addresses.find(isPrivateAddress);
-  if (hit === undefined) return;
+  if (hit === undefined) {
+    if (addresses.length === 0) throw new Error(`Couldn't look up ${host}: no address`);
+    // The first address is the one the connection goes to (see Net.request), so it is the one returned as checked.
+    return addresses[0].replace(/%.*$/, '');
+  }
   const literal = new URL(url);
   const bare = hit.replace(/%.*$/, '');
   literal.hostname = isIP(bare) === 6 ? `[${bare}]` : bare;
@@ -199,8 +300,9 @@ export async function guardedFetch(
     const hop = checkHop(to, inPrivate, from);
     if (!hop.ok) throw new FetchRefused(hop.error);
     inPrivate = hop.inPrivate;
-    if (!inPrivate) await refusePrivateResolution(to, net);
-    const r = await net.request(to, { ...init, redirect: 'manual' });
+    // Outside approved private space the connection goes to the address checked here, not one resolved later.
+    const pinned = inPrivate ? undefined : await refusePrivateResolution(to, net);
+    const r = await net.request(to, { ...init, redirect: 'manual' }, pinned);
     const location = REDIRECT_STATUSES.has(r.status) ? r.headers.get('location') : null;
     if (!location) return r;
     await r.body?.cancel();
