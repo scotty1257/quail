@@ -1,6 +1,6 @@
 import type { Config } from './config';
 import { McpClient } from './mcp/client';
-import { mcpToolDefs, mcpToolName } from './mcp/tools';
+import { collectMcpTools, mcpToolName } from './mcp/tools';
 import type { ToolDef } from './tools/registry';
 
 /**
@@ -11,10 +11,22 @@ import type { ToolDef } from './tools/registry';
  */
 
 const clients = new Map<string, McpClient>();
-let defs: ToolDef[] = [];
+const trusted = new Set<string>();
+/** Skipped-tool warnings from every collection so far, one line each (shown by /mcp). */
+const skipped = new Set<string>();
 
-/** Tools from the servers started by startMcp (empty without any). */
-export function mcpTools(): ToolDef[] {
+function runningClients(): McpClient[] {
+  return mcpClients().filter((c) => c.alive);
+}
+
+/**
+ * Tools from the running servers that the model may be offered next to a mode's built-ins. `builtins` holds the
+ * names of the built-in tools in that mode: an MCP tool with one of those names is skipped, not registered, because
+ * it would replace quail's own tool. Pass the mode's built-ins so the check matches what the model sees.
+ */
+export function mcpTools(builtins: Set<string> = new Set()): ToolDef[] {
+  const { defs, warnings } = collectMcpTools(runningClients(), (s) => trusted.has(s), builtins);
+  for (const w of warnings) skipped.add(w);
   return defs;
 }
 
@@ -30,10 +42,11 @@ export function mcpClients(): McpClient[] {
 export async function startMcp(
   config: Config,
   timeoutMs = 10_000,
-): Promise<{ started: string[]; failed: { name: string; error: string }[] }> {
+): Promise<{ started: string[]; failed: { name: string; error: string }[]; warnings: string[] }> {
   const servers = Object.entries(config.mcp?.servers ?? {}).filter(
     ([, s]) => s && s.enabled !== false && (s.command || s.url),
   );
+  for (const [name, s] of servers) if (s.trust) trusted.add(name);
   const failed: { name: string; error: string }[] = [];
   await Promise.all(
     servers.map(async ([name, cfg]) => {
@@ -48,15 +61,14 @@ export async function startMcp(
       }
     }),
   );
-  defs = mcpClients()
-    .filter((c) => c.alive)
-    .flatMap((c) => mcpToolDefs(c, !!config.mcp.servers[c.name]?.trust));
+  // Names clashing between servers are known now; clashes with built-ins depend on the mode, see mcpTools.
+  const { warnings } = collectMcpTools(runningClients(), (s) => trusted.has(s), new Set());
+  for (const w of warnings) skipped.add(w);
   process.once('exit', stopMcp);
   return {
-    started: mcpClients()
-      .filter((c) => c.alive)
-      .map((c) => c.name),
+    started: runningClients().map((c) => c.name),
     failed,
+    warnings,
   };
 }
 
@@ -83,5 +95,6 @@ export function mcpReport(): string {
           `  - \`${mcpToolName(c.name, t.name)}\`${t.annotations?.readOnlyHint ? ' (read-only)' : ''} — ${(t.description ?? '').split('\n')[0].slice(0, 90)}`,
         );
   }
+  if (skipped.size) lines.push('', ...[...skipped].map((w) => `- ⚠ ${w}`));
   return lines.join('\n');
 }

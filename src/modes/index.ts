@@ -44,9 +44,8 @@ function toolsFor(mode: Mode, c: Config): ToolDef[] {
   switch (mode) {
     case 'ask':
       return [...webTools(c), calculateTool, nowTool, ...locationTools];
-    case 'chat':
-      return [
-        ...mcpTools(),
+    case 'chat': {
+      const builtins = [
         nowTool,
         memoryTool,
         notesTool,
@@ -60,9 +59,11 @@ function toolsFor(mode: Mode, c: Config): ToolDef[] {
         grepTool,
         runCommandTool,
       ];
-    case 'code':
+      return [...mcpTools(namesOf(builtins)), ...builtins];
+    }
+    case 'code': {
       // The long tail is reached through tool_search / call_tool when tools.surface = "core".
-      return [
+      const builtins = [
         readFileTool,
         listDirTool,
         grepTool,
@@ -73,10 +74,14 @@ function toolsFor(mode: Mode, c: Config): ToolDef[] {
         planTool,
         exitPlanTool,
         ...[jobsTool, ...webTools(c), calculateTool].map(extra),
-        ...mcpTools(),
       ];
+      return [...builtins, ...mcpTools(namesOf(builtins))];
+    }
   }
 }
+
+/** The names of a mode's built-in tools, so an MCP tool can't take one (see mcpTools). */
+const namesOf = (tools: ToolDef[]) => new Set(tools.map((t) => t.name));
 
 // ── system prompts ──────────────────────────────────────────────────────────
 

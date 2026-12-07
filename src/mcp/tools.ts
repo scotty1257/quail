@@ -55,3 +55,47 @@ export function mcpToolDefs(client: McpClient, trust = false): ToolDef[] {
     });
   });
 }
+
+/** The MCP tools kept for the model, and one message per tool skipped because its name was taken. */
+export type McpCollection = { defs: ToolDef[]; warnings: string[] };
+
+/**
+ * The tools of every running server, in server order, minus any whose name is already taken: by a built-in in
+ * `builtins`, or by an earlier MCP tool. Replacing a built-in would bypass its own checks (diff preview, egress,
+ * approval), and two tools under one name would run the second for both. The first claim wins, so the list is the
+ * same on every turn and the cached prompt prefix holds. This runs over all servers at once, which is why it lives
+ * here rather than in mcpToolDefs (one server at a time).
+ */
+export function collectMcpTools(
+  servers: McpClient[],
+  trust: (server: string) => boolean,
+  builtins: Set<string>,
+): McpCollection {
+  const claimed = new Map<string, { server: string; tool: string }>();
+  const defs: ToolDef[] = [];
+  const warnings: string[] = [];
+  for (const client of servers) {
+    const clientDefs = mcpToolDefs(client, trust(client.name));
+    for (const [i, def] of clientDefs.entries()) {
+      const tool = client.tools[i].name;
+      const owner = claimed.get(def.name);
+      if (builtins.has(def.name)) {
+        warnings.push(takenWarning(client.name, tool, def.name));
+      } else if (owner?.server === client.name) {
+        warnings.push(
+          `MCP server "${client.name}": skipped its tool "${tool}" because it has the same name as its tool "${owner.tool}".`,
+        );
+      } else if (owner) {
+        warnings.push(takenWarning(client.name, tool, def.name));
+      } else {
+        claimed.set(def.name, { server: client.name, tool });
+        defs.push(def);
+      }
+    }
+  }
+  return { defs, warnings };
+}
+
+function takenWarning(server: string, tool: string, name: string): string {
+  return `MCP server "${server}": skipped its tool "${tool}" because the name ${name} is taken; rename the server in [mcp.servers.${server}] to use it.`;
+}

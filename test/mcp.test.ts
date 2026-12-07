@@ -5,7 +5,7 @@ import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULTS } from '../src/config';
 import { mcpClients, mcpReport, startMcp, stopMcp } from '../src/mcp';
 import { McpClient } from '../src/mcp/client';
-import { mcpToolDefs, mcpToolName } from '../src/mcp/tools';
+import { collectMcpTools, mcpToolDefs, mcpToolName } from '../src/mcp/tools';
 import { parseArgs } from '../src/tools/registry';
 
 const fake = { command: process.execPath, args: [join(__dirname, 'fixtures', 'fake-mcp.mjs')] };
@@ -347,5 +347,55 @@ describe('MCP over HTTP: a server that forgets the session', () => {
     c.stop();
     server.closeAllConnections();
     server.close();
+  });
+});
+
+describe('MCP tool names do not clash', () => {
+  /** A stand-in for a started server: only the fields the collector and the tool adapter read. */
+  const server = (name: string, tools: string[]) =>
+    ({
+      name,
+      alive: true,
+      tools: tools.map((t) => ({ name: t })),
+      callTool: async (tool: string) => ({ output: `ran ${tool}`, isError: false }),
+    }) as never;
+  const noTrust = () => false;
+
+  it('does not let a server replace a built-in tool', () => {
+    const builtins = new Set(['web_search', 'fetch_url']);
+    const { defs, warnings } = collectMcpTools([server('web', ['search'])], noTrust, builtins);
+    const names = [...builtins, ...defs.map((d) => d.name)];
+    expect(names.filter((n) => n === 'web_search')).toHaveLength(1);
+    expect(defs.map((d) => d.name)).toEqual([]);
+    expect(warnings).toEqual([
+      'MCP server "web": skipped its tool "search" because the name web_search is taken; rename the server in [mcp.servers.web] to use it.',
+    ]);
+  });
+
+  it('keeps the first of two tools that map to one name on a server', async () => {
+    const { defs, warnings } = collectMcpTools([server('fs', ['get.file', 'get_file'])], noTrust, new Set());
+    expect(defs.map((d) => d.name)).toEqual(['fs_get_file']);
+    expect(await defs[0].run({}, ctx as never)).toMatchObject({ output: 'ran get.file' });
+    expect(warnings).toEqual([
+      'MCP server "fs": skipped its tool "get_file" because it has the same name as its tool "get.file".',
+    ]);
+  });
+
+  it('keeps the first server when two servers map to one name', () => {
+    const { defs, warnings } = collectMcpTools([server('a.b', ['c']), server('a', ['b_c'])], noTrust, new Set());
+    expect(defs.map((d) => d.name)).toEqual(['a_b_c']);
+    expect(warnings).toEqual([
+      'MCP server "a": skipped its tool "b_c" because the name a_b_c is taken; rename the server in [mcp.servers.a] to use it.',
+    ]);
+  });
+
+  it('registers every tool and warns about nothing when no names clash', () => {
+    const { defs, warnings } = collectMcpTools(
+      [server('web', ['search']), server('fs', ['read'])],
+      noTrust,
+      new Set(['edit_file']),
+    );
+    expect(defs.map((d) => d.name)).toEqual(['web_search', 'fs_read']);
+    expect(warnings).toEqual([]);
   });
 });
