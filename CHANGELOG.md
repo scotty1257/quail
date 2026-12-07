@@ -129,6 +129,9 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - Cancelling now also stops an Ollama request that is still waiting for the model to load.
 
 ### Fixed
+- A hook whose `match` is an invalid regular expression runs for every tool, so a `failClosed` guard blocks instead of silently guarding nothing. The config check reports invalid matches and glob-like ones (`write_*` should be `write_.*`).
+- Tool calls a small model writes with their arguments beside the tool name (`{"name": "read_file", "path": "a.ts"}`) keep those arguments, instead of running with none.
+- Tool calls written as `<function=name><parameter=key>` text (Qwen style) are recovered, instead of showing as raw markup.
 - When Ollama's model process crashes or runs out of memory, quail says to pick a smaller model (`/model`) or lower `num_ctx`, instead of saying it can't reach Ollama.
 - A large paste cleared with esc comes back from history (up arrow) as the pasted text, not as its `[pasted #N]` placeholder.
 - Git commands that throw away uncommitted work ask first, even in auto mode: `git checkout .`, `git checkout -f`, `git checkout HEAD <file>`, `git checkout -p`, `git restore <file>`, `git switch -f`, `git reset --merge`, `git stash drop` and `git stash clear`. Branch switches, `git restore --staged` and `git stash pop` run as before.
