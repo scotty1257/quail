@@ -6,7 +6,7 @@ import { DEFAULTS } from '../src/config';
 import { mcpClients, mcpReport, startMcp, stopMcp } from '../src/mcp';
 import { McpClient } from '../src/mcp/client';
 import { collectMcpTools, mcpToolDefs, mcpToolName } from '../src/mcp/tools';
-import { parseArgs } from '../src/tools/registry';
+import { parseArgs, toOllamaTool } from '../src/tools/registry';
 
 const fake = { command: process.execPath, args: [join(__dirname, 'fixtures', 'fake-mcp.mjs')] };
 const ctx = { cwd: '.', config: DEFAULTS, signal: new AbortController().signal };
@@ -410,6 +410,46 @@ describe('MCP tool names do not clash', () => {
       new Set(['edit_file']),
     );
     expect(defs.map((d) => d.name)).toEqual(['web_search', 'fs_read']);
+    expect(warnings).toEqual([]);
+  });
+});
+
+describe('MCP input schemas', () => {
+  const itemList = {
+    type: 'object',
+    properties: { items: { type: 'array', items: { $ref: '#/definitions/Item' } } },
+    required: ['items'],
+    definitions: { Item: { type: 'object', properties: { name: { type: 'string' } }, required: ['name'] } },
+  };
+  const client = (inputSchema: unknown) => ({ name: 'srv', alive: true, tools: [{ name: 't', inputSchema }] }) as never;
+
+  it('keeps the parameters of a draft-07 schema that uses definitions', () => {
+    const [def] = mcpToolDefs(client(itemList));
+    const params = toOllamaTool(def).function.parameters as { properties: Record<string, unknown> };
+    expect(Object.keys(params.properties)).toEqual(['items']);
+  });
+
+  it('keeps the parameters of a schema that uses $defs', () => {
+    const withDefs = {
+      type: 'object',
+      properties: { items: { type: 'array', items: { $ref: '#/$defs/Item' } } },
+      required: ['items'],
+      $defs: itemList.definitions,
+    };
+    const [def] = mcpToolDefs(client(withDefs));
+    const params = toOllamaTool(def).function.parameters as { properties: Record<string, unknown> };
+    expect(Object.keys(params.properties)).toEqual(['items']);
+  });
+
+  it('warns when a schema with parameters converts to none', () => {
+    const broken = { type: 'object', properties: { x: { $ref: '#/definitions/Missing' } } };
+    const { defs, warnings } = collectMcpTools([client(broken)], () => false, new Set());
+    expect(defs.map((d) => d.name)).toEqual(['srv_t']);
+    expect(warnings).toEqual(["srv_t: its parameters couldn't be read; the model will see none"]);
+  });
+
+  it('does not warn about a schema that has no parameters to begin with', () => {
+    const { warnings } = collectMcpTools([client({ type: 'object', properties: {} })], () => false, new Set());
     expect(warnings).toEqual([]);
   });
 });

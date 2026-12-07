@@ -23,15 +23,59 @@ export function readsFiles(server: string, tool: string): boolean {
   return /file|fs|disk|drive|folder|director/i.test(server) || /file|director|folder|path/i.test(tool);
 }
 
+type Json = Record<string, unknown>;
+
+const DEFINITIONS_REF = '#/definitions/';
+
+function isJsonObject(v: unknown): v is Json {
+  return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
+
+/**
+ * A copy of `node` with every `$ref` into `#/definitions/` pointing into `#/$defs/` instead. Servers built with
+ * zod-to-json-schema send draft-07 refs, which z.fromJSONSchema (draft 2020-12) leaves unresolved, so the parameters
+ * would be lost. The input itself is not changed.
+ */
+function renameDefinitionRefs(node: unknown): unknown {
+  if (Array.isArray(node)) return node.map(renameDefinitionRefs);
+  if (!isJsonObject(node)) return node;
+  return Object.fromEntries(
+    Object.entries(node).map(([key, value]) => {
+      const isDefinitionRef = key === '$ref' && typeof value === 'string' && value.startsWith(DEFINITIONS_REF);
+      return [key, isDefinitionRef ? `#/$defs/${value.slice(DEFINITIONS_REF.length)}` : renameDefinitionRefs(value)];
+    }),
+  );
+}
+
+/**
+ * The input schema in the form z.fromJSONSchema reads: a draft-07 `definitions` object becomes `$defs`, merged with
+ * any `$defs` already there (which win a name clash), and the refs follow it.
+ */
+export function draft2020Schema(input: Json): Json {
+  const { definitions, ...rest } = input;
+  if (!isJsonObject(definitions)) return renameDefinitionRefs(input) as Json;
+  const existing = isJsonObject(rest.$defs) ? rest.$defs : {};
+  return renameDefinitionRefs({ ...rest, $defs: { ...definitions, ...existing } }) as Json;
+}
+
 /** A zod object for an MCP input schema; anything zod can't convert accepts any arguments. */
-function schemaFor(input: Record<string, unknown> | undefined): z.ZodObject {
+function schemaFor(input: Json | undefined): z.ZodObject {
   if (input && input.type === 'object') {
     try {
-      const s = z.fromJSONSchema(input as Parameters<typeof z.fromJSONSchema>[0]);
+      const s = z.fromJSONSchema(draft2020Schema(input) as Parameters<typeof z.fromJSONSchema>[0]);
       if (s instanceof z.ZodObject) return s;
     } catch {}
   }
   return z.looseObject({});
+}
+
+/**
+ * Whether a tool's schema declares parameters that come out of conversion as none, so the model would be offered a
+ * tool with no arguments and nothing would say why. Only schemas that name properties count.
+ */
+function parametersUnreadable(input: unknown): boolean {
+  const declared = isJsonObject(input) && isJsonObject(input.properties) ? Object.keys(input.properties) : [];
+  return declared.length > 0 && Object.keys(schemaFor(input as Json).shape).length === 0;
 }
 
 /**
@@ -97,6 +141,9 @@ export function collectMcpTools(
       } else {
         claimed.set(def.name, { server: client.name, tool });
         defs.push(def);
+        if (parametersUnreadable(client.tools[i].inputSchema)) {
+          warnings.push(`${def.name}: its parameters couldn't be read; the model will see none`);
+        }
       }
     }
   }
