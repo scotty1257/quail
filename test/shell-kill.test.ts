@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULTS } from '../src/config';
 import { KILL_GRACE_MS } from '../src/sandbox';
-import { killAllJobs, killJob, runCommandTool, startJob } from '../src/tools/shell';
+import { jobsTool, killAllJobs, killJob, listJobs, runCommandTool, startJob } from '../src/tools/shell';
 import { tempDir } from './helpers';
 
 // A command that ignores SIGTERM, as does the sleep it starts (an ignored signal stays ignored across exec). It
@@ -95,5 +95,65 @@ describe('stopping a command that ignores SIGTERM', () => {
       vi.useRealTimers();
     }
     expect(await until(() => job.exitCode !== undefined, 1000)).toBe(true);
+  }, 10_000);
+});
+
+// A server started with its output redirected: its shell exits at once, closing the pipes, but the sleep it leaves
+// behind is still in the job's process group. The job is running until that group is gone.
+const REDIRECTED = 'sleep 30 > out.txt 2>&1 &';
+
+/** Start REDIRECTED as a background job through run_command; returns the tool's output and the job. */
+async function startRedirected(cwd: string) {
+  const result = (await runCommandTool.run({ command: REDIRECTED, background: true } as never, ctx(cwd) as never)) as {
+    output: string;
+  };
+  const id = Number(/Started background job #(\d+)/.exec(result.output)?.[1]);
+  const job = listJobs().find((j) => j.id === id);
+  if (!job?.pid) throw new Error(`no job #${id} with a pid`);
+  return { output: result.output, job, pgid: job.pid };
+}
+
+const listOutput = async (cwd: string) =>
+  ((await jobsTool.run({ action: 'list' } as never, ctx(cwd) as never)) as { output: string }).output;
+
+describe.skipIf(process.platform === 'win32')('a background job whose shell exited but whose group lives', () => {
+  afterEach(() => killAllJobs());
+
+  it('is reported as running, and listed as running', async () => {
+    const cwd = tempDir('jobs');
+    const { output, job, pgid } = await startRedirected(cwd);
+    expect(output).toContain('(running)');
+    expect(output).not.toContain('exited');
+    await new Promise((r) => setTimeout(r, 300));
+    expect(groupAlive(pgid)).toBe(true);
+    const line = (await listOutput(cwd)).split('\n').find((l) => l.startsWith(`#${job.id} `));
+    expect(line).toMatch(/^#\d+ running /);
+  }, 10_000);
+
+  it('is stopped by killJob, and its group is gone', async () => {
+    const cwd = tempDir('jobs');
+    const { job, pgid } = await startRedirected(cwd);
+    await new Promise((r) => setTimeout(r, 300));
+    expect(killJob(job.id)).toBe(true);
+    expect(await until(() => !groupAlive(pgid), 2000)).toBe(true);
+  }, 10_000);
+
+  it('is stopped when quit, by killAllJobs', async () => {
+    const cwd = tempDir('jobs');
+    const { pgid } = await startRedirected(cwd);
+    await new Promise((r) => setTimeout(r, 300));
+    killAllJobs();
+    expect(await until(() => !groupAlive(pgid), 2000)).toBe(true);
+  }, 10_000);
+
+  it('still shows a normal background job that finished as exited', async () => {
+    const cwd = tempDir('jobs');
+    const result = (await runCommandTool.run({ command: 'echo hi', background: true } as never, ctx(cwd) as never)) as {
+      output: string;
+    };
+    const id = Number(/Started background job #(\d+)/.exec(result.output)?.[1]);
+    const job = listJobs().find((j) => j.id === id);
+    expect(job && (await until(() => job.exitCode !== undefined, 2000))).toBe(true);
+    expect(await listOutput(cwd)).toMatch(new RegExp(`#${id} exited 0`));
   }, 10_000);
 });

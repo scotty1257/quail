@@ -978,7 +978,27 @@ const jobs = new Map<number, Job>();
 let nextJobId = 1;
 
 export const listJobs = () => [...jobs.values()];
-export const runningJobs = () => listJobs().filter((j) => j.exitCode === undefined);
+
+/**
+ * Whether a process group still has a live process. EPERM means one exists that quail may not signal, so it is alive
+ * too; ESRCH means the group is empty.
+ */
+function groupAlive(pgid: number): boolean {
+  try {
+    process.kill(-pgid, 0);
+    return true;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
+/**
+ * A job runs until its process group is gone, not until its shell exits: `server > log 2>&1 &` closes the job's pipes
+ * at once, and the close event (exitCode) fires while the server keeps running. Spawned detached, so the group is the
+ * job's own.
+ */
+const isRunning = (j: Job) => j.exitCode === undefined || (!!j.pid && groupAlive(j.pid));
+export const runningJobs = () => listJobs().filter(isRunning);
 
 /** Start a background job; `offline` (set after a taint) runs a sandboxed one with the network off. */
 export function startJob(command: string, cwd: string, sandboxed: boolean, offline?: Offline): Job {
@@ -1017,9 +1037,10 @@ export function startJob(command: string, cwd: string, sandboxed: boolean, offli
   return job;
 }
 
+/** Stop a running job's whole process group; false when the job is not running (see isRunning). */
 export function killJob(id: number): boolean {
   const j = jobs.get(id);
-  if (!j || j.exitCode !== undefined || !j.pid) return false;
+  if (!j || !isRunning(j) || !j.pid) return false;
   return stopProcessGroup(j.pid);
 }
 
@@ -1030,7 +1051,7 @@ export function killJob(id: number): boolean {
 export function killJobsIn(cwd: string) {
   for (const j of listJobs())
     if (j.cwd === cwd) {
-      if (j.exitCode === undefined && j.pid) stopProcessGroup(j.pid);
+      if (isRunning(j) && j.pid) stopProcessGroup(j.pid);
       jobs.delete(j.id);
     }
 }
@@ -1056,7 +1077,7 @@ process.once('exit', killAllJobs);
 export function takeJobNotices(): string[] {
   const out: string[] = [];
   for (const j of jobs.values()) {
-    if (j.exitCode === undefined || j.reported) continue;
+    if (isRunning(j) || j.reported) continue;
     j.reported = true;
     out.push(
       `Background job #${j.id} (\`${j.command}\`) exited with code ${j.exitCode}. Use jobs output ${j.id} to see its output.`,
@@ -1065,8 +1086,9 @@ export function takeJobNotices(): string[] {
   return out;
 }
 
-const jobLine = (j: Job) =>
-  `#${j.id} ${j.exitCode === undefined ? 'running' : `exited ${j.exitCode}`} · ${Math.round((Date.now() - j.started) / 1000)}s · ${j.command}`;
+const jobState = (j: Job) => (isRunning(j) ? 'running' : `exited ${j.exitCode}`);
+
+const jobLine = (j: Job) => `#${j.id} ${jobState(j)} · ${Math.round((Date.now() - j.started) / 1000)}s · ${j.command}`;
 
 export const jobsTool = defineTool({
   name: 'jobs',
@@ -1106,16 +1128,17 @@ export const jobsTool = defineTool({
     }
     const fresh = j.out.slice(j.readTo);
     j.readTo = j.out.length;
-    if (j.exitCode !== undefined) j.reported = true;
+    const running = isRunning(j);
+    if (!running) j.reported = true;
     let body = truncate(fresh.trim(), 12000) || '(no new output)';
     const blocked = j.sandboxed ? sandboxBlockIn(fresh, j.cwd, !!j.offline) : undefined;
-    const failed = j.exitCode !== undefined && j.exitCode !== 0;
+    const failed = !running && j.exitCode !== 0;
     if (blocked) body += blockNote(blocked, j.offline, failed);
     body += hintsFor(fresh);
     if (j.offline && failed) body += j.offline;
     return {
       output: `${body}\n[${jobLine(j)}]`,
-      summary: `${fresh.trim() ? fresh.trim().split('\n').length : 0} new lines · ${j.exitCode === undefined ? 'running' : `exit ${j.exitCode}`}`,
+      summary: `${fresh.trim() ? fresh.trim().split('\n').length : 0} new lines · ${running ? 'running' : `exit ${j.exitCode}`}`,
     };
   },
 });
@@ -1149,11 +1172,13 @@ export const runCommandTool = defineTool({
         await new Promise((r) => setTimeout(r, 100));
       const first = job.out.trim();
       job.readTo = job.out.length;
-      const state = job.exitCode === undefined ? 'running' : `exited with code ${job.exitCode}`;
-      if (job.exitCode !== undefined) job.reported = true;
+      // The start window ends early when the shell exits, so a job whose group still lives is running, not exited.
+      const running = isRunning(job);
+      const state = running ? 'running' : `exited with code ${job.exitCode}`;
+      if (!running) job.reported = true;
       return {
         output: `Started background job #${job.id} (${state}).${first ? `\nOutput so far:\n${truncate(first, 4000)}` : ''}\nRead more with jobs action=output id=${job.id}; stop it with action=kill.`,
-        isError: job.exitCode !== undefined && job.exitCode !== 0,
+        isError: !running && job.exitCode !== 0,
         summary: `job #${job.id} · ${state}${sandboxed ? ' · sandboxed' : ''}`,
         display: first ? first.split('\n').slice(-6).join('\n') : undefined,
       };
