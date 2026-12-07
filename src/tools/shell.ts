@@ -969,6 +969,8 @@ export interface Job {
   exitCode?: number | null;
   /** The model has been told that the job ended. */
   reported: boolean;
+  /** The job's process group was seen empty once: its pgid may be reused by an unrelated process, so never look again. */
+  groupGone?: boolean;
   sandboxed: boolean;
   /** Ran with the network off after a taint: the note a failed job's output gets. */
   offline?: string;
@@ -997,7 +999,13 @@ function groupAlive(pgid: number): boolean {
  * at once, and the close event (exitCode) fires while the server keeps running. Spawned detached, so the group is the
  * job's own.
  */
-const isRunning = (j: Job) => j.exitCode === undefined || (!!j.pid && groupAlive(j.pid));
+function isRunning(j: Job): boolean {
+  if (j.exitCode === undefined) return true;
+  if (!j.pid || j.groupGone) return false;
+  if (groupAlive(j.pid)) return true;
+  j.groupGone = true;
+  return false;
+}
 export const runningJobs = () => listJobs().filter(isRunning);
 
 /** Start a background job; `offline` (set after a taint) runs a sandboxed one with the network off. */
