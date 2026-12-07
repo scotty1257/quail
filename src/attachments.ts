@@ -128,15 +128,21 @@ export function shellContext(command: string, output: string, code: number | nul
   return `<user_shell command=${JSON.stringify(command)} exit="${code}">\n${output.slice(-12000)}\n</user_shell>`;
 }
 
-/** Remove injected context (web results, git status, hooks, attachments) from a stored user message, for display. */
+/** The summary block compaction puts in front of the first kept message (see `withSummary` in src/agent/compaction.ts). */
+const LEADING_SUMMARY = /^<conversation_summary>[\s\S]*?<\/conversation_summary>\n\n/;
+
 /**
  * Messages quail sends in the user's role to steer the model — plan approval or feedback, a failed automatic check,
- * a stop hook, the finish check or the continue nudge — rather than something you typed.
+ * a stop hook, the finish check or the continue nudge — rather than something you typed. Compaction puts its summary
+ * in front of the first kept message, which can be one of these, so the summary is skipped before the tag is matched.
  */
 export function isHarnessMessage(content: string): boolean {
-  return /^\[(plan feedback|plan approved[^\]]*|automatic check|Stop hook|finish check|continue)\]/.test(content);
+  return /^\[(plan feedback|plan approved[^\]]*|automatic check|Stop hook|finish check|continue)\]/.test(
+    content.replace(LEADING_SUMMARY, ''),
+  );
 }
 
+/** Remove injected context (web results, git status, hooks, attachments) from a stored user message, for display. */
 export function stripContext(content: string): string {
   const shell = content.match(/^<user_shell command=("(?:[^"\\]|\\.)*")/);
   if (shell) {

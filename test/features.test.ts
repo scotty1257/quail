@@ -112,6 +112,7 @@ describe('stripContext leading blocks', () => {
   });
 });
 
+import { withSummary } from '../src/agent/compaction';
 import { isHarnessMessage } from '../src/attachments';
 
 describe('isHarnessMessage', () => {
@@ -121,6 +122,21 @@ describe('isHarnessMessage', () => {
     expect(isHarnessMessage('[Stop hook] Before finishing: x')).toBe(true);
     expect(isHarnessMessage('[1, 2, 3] — sort this')).toBe(false);
     expect(isHarnessMessage('fix the parser')).toBe(false);
+  });
+  it('still recognises a harness message kept first after a compaction', () => {
+    const kinds = [
+      '[automatic check] `npm test` failed (exit 1).',
+      '[continue] Do that step now.',
+      '[finish check] Check your work.',
+      '[Stop hook] write a summary',
+      '[plan feedback] add tests',
+      '[plan approved with auto mode] go',
+    ];
+    for (const m of kinds) expect(isHarnessMessage(withSummary('earlier turns', m))).toBe(true);
+  });
+  it('does not take a typed message after a compaction for a harness one', () => {
+    expect(isHarnessMessage(withSummary('earlier turns', 'please fix the login bug'))).toBe(false);
+    expect(isHarnessMessage('please fix it\n[automatic check] failed')).toBe(false);
   });
   it('keeps them out of exports as your words', () => {
     const md = toMarkdown('t', 'm', [
