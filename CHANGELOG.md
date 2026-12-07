@@ -129,6 +129,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - Cancelling now also stops an Ollama request that is still waiting for the model to load.
 
 ### Fixed
+- A `fetch_url` allow rule with `*` in it no longer allows other hosts (`https://*.example.com/*` used to allow `https://evil.test/.example.com/…`). In a URL rule `*` now stays within the host or one path segment and `**` spans segments, and "always allow this site" saves `fetch_url(<site>/**)`. Rules ending in `/*` no longer cover deeper pages: change them to `/**`. Deny and ask rules still match everything they did before.
 - `/model save` no longer writes a config.toml quail can't read when `[models]` is an inline table or a dotted key. It leaves the file alone and says to set the line by hand. It also keeps a comment after the model line exactly as written, quotes included.
 - `/rewind` and `/retry` find the right turn after a compaction. Before, they trimmed the conversation at the wrong place while the files went back to the chosen turn. A turn that was summarised away now restores the files and leaves the conversation as it is, and says so.
 - A tool call cut off at the reply's token limit no longer runs with empty arguments. The model is told to write long content in parts, and you get a notice naming `watchdog.maxTokens`.

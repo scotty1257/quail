@@ -170,7 +170,7 @@ match   = "edit_file|write_file"
 command = "npx prettier --write \"$QUAIL_FILE\""
 ```
 
-- **Rules** are `tool` or `tool(pattern)`. For files, the pattern is a glob on the project-relative path. For `run_command` it's the command, and a compound command (`a && b`) is allowed only if every part matches. Commands with `$(…)`, backticks or redirects are never allowed automatically. When quail asks for approval, "always allow … in this project" saves a narrow rule such as `run_command(npm run*)`. Dangerous commands still ask.
+- **Rules** are `tool` or `tool(pattern)`. For files, the pattern is a glob on the project-relative path. For `run_command` it's the command, and a compound command (`a && b`) is allowed only if every part matches. For `fetch_url` it's the URL as it will be requested (no user info or `#fragment`): `*` stays within the host or one path segment and `**` spans segments, so `fetch_url(https://*.example.com/**)` allows that domain and nothing else. Commands with `$(…)`, backticks or redirects are never allowed automatically. When quail asks for approval, "always allow … in this project" saves a narrow rule such as `run_command(npm run*)`. Dangerous commands still ask.
 - **Checks** are how quail verifies the model's work. If `afterEdit` fails, the errors go back right away. If `verify` fails, the model can't finish: it gets the failure output and has to fix it, up to `maxRounds` times.
 - **Hooks** get event JSON on stdin and `QUAIL_TOOL`, `QUAIL_FILE`, `QUAIL_COMMAND` and `QUAIL_PROJECT_DIR` as environment variables. What the exit code does:
   - **0:** for `UserPromptSubmit`, stdout is added to the prompt.
