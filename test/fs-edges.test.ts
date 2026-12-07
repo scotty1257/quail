@@ -1,8 +1,12 @@
+import { spawnSync } from 'node:child_process';
 import { chmodSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { grepTool, listDirTool, readFileTool } from '../src/tools/fs';
 import { realTempDir, toolCtx } from './helpers';
+
+/** These cases are about ripgrep's behaviour; without rg, grep uses its own walk (CI's ubuntu image has no rg). */
+const hasRg = spawnSync('rg', ['--version']).status === 0;
 
 const read = async (cwd: string, args: Record<string, unknown>) =>
   (await readFileTool.run(args as never, toolCtx(cwd) as never)) as { output: string; isError?: boolean };
@@ -50,7 +54,7 @@ describe('read_file and the final newline', () => {
 const grep = async (cwd: string, pattern: string, path?: string) =>
   (await grepTool.run({ pattern, path } as never, toolCtx(cwd) as never)) as { output: string; isError?: boolean };
 
-describe.skipIf(process.getuid?.() === 0)('grep when one file cannot be read', () => {
+describe.skipIf(!hasRg || process.getuid?.() === 0)('grep when one file cannot be read', () => {
   it('returns the matches it can read and names the file it could not', async () => {
     const d = realTempDir('fs-edges');
     writeFileSync(join(d, 'ok.txt'), 'needle here\n');
@@ -107,7 +111,7 @@ describe.skipIf(process.getuid?.() === 0)('grep when one file cannot be read', (
 const list = async (cwd: string, args: Record<string, unknown>) =>
   (await listDirTool.run(args as never, toolCtx(cwd) as never)) as { output: string };
 
-describe('grep no-match reply and hidden folders', () => {
+describe.skipIf(!hasRg)('grep no-match reply and hidden folders', () => {
   it('says hidden and .gitignore-d files were skipped when the only match is in a hidden folder', async () => {
     const d = realTempDir('fs-edges');
     mkdirSync(join(d, '.github'));
