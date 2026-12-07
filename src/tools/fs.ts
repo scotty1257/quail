@@ -207,36 +207,67 @@ export const grepTool = defineTool({
   alwaysAsk: (a, ctx) => searchSecretReason(resolvePath(ctx.cwd, a.path ?? '.'), ctx.cwd),
   async run({ pattern, path = '.', glob }, ctx) {
     const target = resolvePath(ctx.cwd, path);
-    // --regexp and "--": a pattern like "--watch" is searched for, never read as one of rg's flags (--pre runs programs).
-    // --json gives each match's file name as its own field, so no name (a colon or newline in it) can pose as another.
-    // (--max-columns doesn't apply to --json, so rgMatches cuts each line to 300 characters.)
+    const blocked = blockedFiles(ctx);
     const args = ['--json', '-m', '50'];
     if (glob) args.push(`--glob=${glob}`);
-    args.push('--regexp', pattern, '--', target);
-    const blocked = blockedFiles(ctx);
+    const search = (flags: string[]) =>
+      searchWithRg([...args, ...flags, '--regexp', pattern, '--', target], target, ctx, blocked);
     try {
-      const { stdout } = await run('rg', args, { cwd: ctx.cwd, maxBuffer: 10_000_000, signal: ctx.signal });
-      const lines: string[] = [];
-      for (const m of rgMatches(stdout)) {
-        if (blocked.test(resolve(ctx.cwd, m.file))) continue;
-        // One file searched on its own: show only line numbers, as rg does.
-        const shown = m.file.startsWith(`${ctx.cwd}/`) ? m.file.slice(ctx.cwd.length + 1) : m.file;
-        const prefix = m.file === target ? '' : `${shown.replace(/\n/g, '\\n')}:`;
-        lines.push(`${prefix}${m.line}:${m.text}`);
-      }
-      if (!lines.length) return { output: `No matches.${blocked.note()}`, summary: 'no matches' };
-      return {
-        output: truncate(lines.slice(0, 200).join('\n'), 15000) + blocked.note(),
-        summary: `${lines.length} matches`,
-      };
+      return await search([]);
     } catch (e) {
-      const err = e as { code?: number | string; stderr?: string };
-      if (err.code === 1) return { output: 'No matches.', summary: 'no matches' };
+      const err = e as RgError;
       if (err.code === 'ENOENT') return grepFallback(pattern, target, ctx.cwd, blocked);
-      return { output: err.stderr || String(e), isError: true };
+      if (!isRegexParseError(err)) return rgFailure(err);
+      // "foo(" isn't a regex, but the model most likely meant the text. Search it as plain text and say so.
+      return search(['--fixed-strings']).then((r) => ({ ...r, output: `${PLAIN_TEXT_NOTE}\n${r.output}` }), rgFailure);
     }
   },
 });
+
+/** Put on the first line of a search that was run as plain text because the pattern isn't a valid regex. */
+const PLAIN_TEXT_NOTE = "Searched as plain text: the pattern isn't a valid regex.";
+
+type RgError = { code?: number | string; stderr?: string };
+
+/** rg exits 2 with "regex parse error" for a pattern it can't compile. Any other failure is returned as it is. */
+const isRegexParseError = (err: RgError) => err.code === 2 && /regex parse error/.test(err.stderr ?? '');
+
+const rgFailure = (e: unknown) => ({ output: (e as RgError).stderr || String(e), isError: true });
+
+/**
+ * Runs rg with `args` and formats its matches as file:line:text, leaving out files the deny or ask rules cover. The
+ * first search and the plain-text retry both come through here, so their filtering can't differ. Rejects when rg fails
+ * (exit 1 means no matches, not a failure).
+ */
+async function searchWithRg(
+  args: string[],
+  target: string,
+  ctx: { cwd: string; signal: AbortSignal },
+  blocked: ReturnType<typeof blockedFiles>,
+) {
+  // --regexp and "--": a pattern like "--watch" is searched for, never read as one of rg's flags (--pre runs programs).
+  // --json gives each match's file name as its own field, so no name (a colon or newline in it) can pose as another.
+  // (--max-columns doesn't apply to --json, so rgMatches cuts each line to 300 characters.)
+  const { stdout } = await run('rg', args, { cwd: ctx.cwd, maxBuffer: 10_000_000, signal: ctx.signal }).catch(
+    (e: RgError) => {
+      if (e.code === 1) return { stdout: '' };
+      throw e;
+    },
+  );
+  const lines: string[] = [];
+  for (const m of rgMatches(stdout)) {
+    if (blocked.test(resolve(ctx.cwd, m.file))) continue;
+    // One file searched on its own: show only line numbers, as rg does.
+    const shown = m.file.startsWith(`${ctx.cwd}/`) ? m.file.slice(ctx.cwd.length + 1) : m.file;
+    const prefix = m.file === target ? '' : `${shown.replace(/\n/g, '\\n')}:`;
+    lines.push(`${prefix}${m.line}:${m.text}`);
+  }
+  if (!lines.length) return { output: `No matches.${blocked.note()}`, summary: 'no matches' };
+  return {
+    output: truncate(lines.slice(0, 200).join('\n'), 15000) + blocked.note(),
+    summary: `${lines.length} matches`,
+  };
+}
 
 /** rg's text or bytes field (`{"text": …}` or `{"bytes": base64}` for names and lines that aren't UTF-8). */
 const rgText = (v: { text?: string; bytes?: string } | undefined) =>
@@ -291,8 +322,20 @@ export function blockedFiles(ctx: { readBlocked?: (tool: string, abs: string) =>
   };
 }
 
+/**
+ * The RegExp a grep pattern searches with. A pattern that isn't a valid JS regex (like "foo(") is escaped and searched as
+ * plain text; `literal` is true then, and the output gets the plain-text note. Exported for the tests.
+ */
+export function literalPattern(pattern: string): { re: RegExp; literal: boolean } {
+  try {
+    return { re: new RegExp(pattern), literal: false };
+  } catch {
+    return { re: new RegExp(pattern.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')), literal: true };
+  }
+}
+
 async function grepFallback(pattern: string, target: string, cwd: string, blocked = blockedFiles({})) {
-  const re = new RegExp(pattern);
+  const { re, literal } = literalPattern(pattern);
   const hits: string[] = [];
   // Like rg, follow a symlink given as the target but not ones found inside it (a link could lead to ~/.ssh).
   async function walk(p: string, top = false) {
@@ -308,5 +351,6 @@ async function grepFallback(pattern: string, target: string, cwd: string, blocke
     }
   }
   await walk(target, true);
-  return { output: (hits.join('\n') || 'No matches.') + blocked.note(), summary: `${hits.length} matches` };
+  const note = literal ? `${PLAIN_TEXT_NOTE}\n` : '';
+  return { output: note + (hits.join('\n') || 'No matches.') + blocked.note(), summary: `${hits.length} matches` };
 }
