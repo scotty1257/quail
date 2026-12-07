@@ -26,7 +26,7 @@ ${chalk.bold('Usage')}
   quail models openrouter [words]  OpenRouter models: context, price, tool calling
   quail models nvidia [words]    NVIDIA NIM models: context, vision, tool calling
   quail memory [list|add|rm]     manage long-term memory
-  quail sessions [list|rm|prune]  list, delete or prune saved sessions
+  quail sessions [list|search|rm|prune]  list, search, delete or prune saved sessions
   quail config                   create/show the config file
   quail doctor                   check Ollama, models, config, git, sandbox and terminal
   quail trust                    trust this project: settings.toml, shell in .quail/commands, its language servers

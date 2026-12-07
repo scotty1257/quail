@@ -150,7 +150,8 @@ fast  = "hf.co/saidutta69/lfm2.5-2.6b-fable5-coding-agent-heretic:Q4_K_M"   # ti
 
 ### Permissions, checks and hooks
 
-All three go in `~/.config/quail/config.toml`, or per project in `.quail/settings.toml` (same keys):
+All three go in `~/.config/quail/config.toml`, or per project in `.quail/settings.toml`. A project's settings file
+takes the same `[permissions]` and `[[hooks]]` keys, and from `[checks]` only `afterEdit`, `verify` and `maxRounds`:
 
 ```toml
 [permissions]                 # deny > ask > allow
@@ -218,10 +219,15 @@ quail saves lasting facts you tell it ("I prefer metric units") to long-term mem
 
 ### Web and grounding
 
-`fetch_url` works without any setup. Web search needs one of these (`quail setup search` explains each and tests it):
+`fetch_url` works without any setup, and so does web search: with nothing configured, `web_search` uses DuckDuckGo's
+lite page. For better results set one of these (`quail setup search` explains each and tests it); the first one found is used:
 - `OLLAMA_API_KEY` (Ollama's web search)
 - `BRAVE_API_KEY`
+- `FIRECRAWL_API_KEY`
 - a SearXNG instance set as `web.searxngUrl` in the config
+
+To pick one outright, set `provider` under `[web]` to `ollama`, `brave`, `firecrawl`, `searxng` or `duckduckgo`. Set
+`provider = "none"` to turn web search off.
 
 `fetch_url` asks before reaching this machine or your local network, even in auto mode and with `autoApproveNetwork`
 on: localhost, private, link-local and CGNAT addresses, single-label names, and names under `.local`, `.internal`,
@@ -449,9 +455,9 @@ apiKey = "..."
 - Edits that match except for indentation are applied anyway, and the replacement is re-indented to fit.
 - When the model repeats the same call over and over, quail steps in. If the reply is interrupted, quail records that in the conversation so the model doesn't pick it back up later.
 - When the context window is 75% full, older turns are summarized automatically.
-- When a turn keeps failing, the 27B model takes over for that turn.
+- When a turn keeps failing, the heavy model (`models.heavy`, gpt-oss:20b by default) takes over for that turn.
 - Grounding answers in the web keeps factual answers honest.
-- The context window (`num_ctx`) and how long a model stays loaded (`keep_alive`) are set per model. For example, the 27B model unloads quickly so it doesn't keep 18 GB of memory tied up.
+- The context window (`num_ctx`) and how long a model stays loaded (`keepAlive`) are set per model. For example, the heavy model unloads after 3 minutes so it doesn't keep 13 GB of memory tied up.
 
 ### Compiler and test feedback
 

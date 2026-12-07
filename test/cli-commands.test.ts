@@ -63,3 +63,10 @@ describe('mistypedCommand on short words', () => {
     expect(mistypedCommand(['sak'])).toBe('ask');
   });
 });
+
+describe('quail --help', () => {
+  it('lists every sessions subcommand, search included', async () => {
+    const { HELP } = await import('../src/cli/help');
+    expect(HELP).toContain('quail sessions [list|search|rm|prune]');
+  });
+});
