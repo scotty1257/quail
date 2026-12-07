@@ -168,6 +168,102 @@ describe('/code and /chat', () => {
   });
 });
 
+describe('on and off arguments', () => {
+  const models = { code: 'ornith-1.5:9b', chat: 'ornith-1.5:9b', heavy: 'gpt-oss:20b' };
+
+  it('/auto off with auto mode already off leaves it off and says so', async () => {
+    const host = fakeHost({}, { auto: false } as never);
+    await runSlash('/auto off', host);
+    expect(host.toggleAuto).not.toHaveBeenCalled();
+    expect(host.notice).toHaveBeenCalledWith('Auto mode is already off', 'info');
+  });
+
+  it('/auto on with auto mode already on leaves it on', async () => {
+    const host = fakeHost({}, { auto: true } as never);
+    await runSlash('/auto on', host);
+    expect(host.toggleAuto).not.toHaveBeenCalled();
+    expect(host.notice).toHaveBeenCalledWith('Auto mode is already on', 'info');
+  });
+
+  it('/auto off with auto mode on turns it off, and /auto on with it off turns it on', async () => {
+    const on = fakeHost({}, { auto: true } as never);
+    await runSlash('/auto off', on);
+    expect(on.toggleAuto).toHaveBeenCalledOnce();
+    const off = fakeHost({}, { auto: false } as never);
+    await runSlash('/auto on', off);
+    expect(off.toggleAuto).toHaveBeenCalledOnce();
+  });
+
+  it('a bare /auto still toggles', async () => {
+    const host = fakeHost({}, { auto: false } as never);
+    await runSlash('/auto', host);
+    expect(host.toggleAuto).toHaveBeenCalledOnce();
+  });
+
+  it('/auto with any other word gets a usage notice and no change', async () => {
+    const host = fakeHost({}, { auto: false } as never);
+    await runSlash('/auto maybe', host);
+    expect(host.toggleAuto).not.toHaveBeenCalled();
+    expect(host.notice).toHaveBeenCalledWith('Usage: /auto [on|off]', 'warn');
+  });
+
+  it('/think off with thinking already off leaves it off', async () => {
+    const host = fakeHost({}, { think: false } as never);
+    await runSlash('/think off', host);
+    expect(host.s.think).toBe(false);
+    expect(host.notice).toHaveBeenCalledWith('Thinking is already off', 'info');
+  });
+
+  it('/think on and /think off set thinking, a bare /think toggles it', async () => {
+    const host = fakeHost({}, { think: false } as never);
+    await runSlash('/think on', host);
+    expect(host.s.think).toBe(true);
+    await runSlash('/think off', host);
+    expect(host.s.think).toBe(false);
+    await runSlash('/think', host);
+    expect(host.s.think).toBe(true);
+  });
+
+  it('/heavy off on the mode’s own model leaves the model alone', async () => {
+    const host = fakeHost({}, { mode: 'code', model: models.code, config: { models } } as never);
+    await runSlash('/heavy off', host);
+    expect(host.s.model).toBe(models.code);
+    expect(host.notice).toHaveBeenCalledWith('Heavy model is already off', 'info');
+  });
+
+  it('/heavy on while on the heavy model leaves it there', async () => {
+    const host = fakeHost({}, { mode: 'code', model: models.heavy, config: { models } } as never);
+    await runSlash('/heavy on', host);
+    expect(host.s.model).toBe(models.heavy);
+    expect(host.notice).toHaveBeenCalledWith('Heavy model is already on', 'info');
+  });
+
+  it('/plan off with plan mode already off does nothing', async () => {
+    const host = fakeHost({}, { mode: 'code', planMode: false } as never);
+    await runSlash('/plan off', host);
+    expect(host.setPlanMode).not.toHaveBeenCalled();
+    expect(host.notice).toHaveBeenCalledWith('Plan mode is already off', 'info');
+  });
+
+  it('a bare /plan still toggles plan mode, and /plan on sets it', async () => {
+    const host = fakeHost({}, { mode: 'code', planMode: false } as never);
+    await runSlash('/plan', host);
+    expect(host.setPlanMode).toHaveBeenLastCalledWith(true);
+    await runSlash('/plan on', host);
+    expect(host.setPlanMode).toHaveBeenCalledTimes(2);
+    expect(host.setPlanMode).toHaveBeenLastCalledWith(true);
+  });
+
+  it('/plan with another word still gets its usage notice, and /plan clear keeps working', async () => {
+    const host = fakeHost({}, { mode: 'code', planMode: false, plan: [{ step: 'a' }] } as never);
+    await runSlash('/plan maybe', host);
+    expect(host.setPlanMode).not.toHaveBeenCalled();
+    expect(host.notice).toHaveBeenCalledWith('Usage: /plan [on|off|clear|show]', 'warn');
+    await runSlash('/plan clear', host);
+    expect(host.s.plan).toEqual([]);
+  });
+});
+
 describe('/export', () => {
   const messages = [
     { role: 'user', content: 'hi' },

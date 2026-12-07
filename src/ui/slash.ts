@@ -155,6 +155,24 @@ export const SLASH_COMMANDS: SlashCommand[] = [
   { name: '/exit', help: 'quit', aliases: ['/quit'], run: cmdExit },
 ];
 
+/**
+ * What an `on`/`off` argument asks for: '' toggles, 'on' and 'off' name the state, and any other word is undefined so
+ * the command can say how to use it. Commands compare the result with their current state, so `/auto off` while auto
+ * mode is already off does nothing, where a bare toggle would turn it on.
+ */
+export function onOff(arg: string): 'on' | 'off' | 'toggle' | undefined {
+  if (arg === '') return 'toggle';
+  if (arg === 'on' || arg === 'off') return arg;
+  return undefined;
+}
+
+/** The state an `on`/`off` argument wants, given the current one; undefined for any other word. */
+function wantedOn(arg: string, current: boolean): boolean | undefined {
+  const want = onOff(arg);
+  if (want === undefined) return undefined;
+  return want === 'toggle' ? !current : want === 'on';
+}
+
 /** The built-in commands' names and help lines, in /help order. */
 export const BUILTIN: [string, string][] = SLASH_COMMANDS.map((c) => [c.name, c.help]);
 
@@ -262,13 +280,19 @@ function cmdOutput(ctx: SlashContext) {
 }
 
 function cmdThink(ctx: SlashContext) {
-  const { s, notice } = ctx;
-  s.think = !s.think;
+  const { s, arg, notice } = ctx;
+  const on = wantedOn(arg, s.think);
+  if (on === undefined) return notice('Usage: /think [on|off]', 'warn');
+  if (on === s.think) return notice(`Thinking is already ${s.think ? 'on' : 'off'}`, 'info');
+  s.think = on;
   notice(`Thinking ${s.think ? 'on' : 'off'}`, 'ok');
 }
 
 function cmdAuto(ctx: SlashContext) {
-  const { toggleAuto } = ctx;
+  const { s, arg, notice, toggleAuto } = ctx;
+  const on = wantedOn(arg, s.auto);
+  if (on === undefined) return notice('Usage: /auto [on|off]', 'warn');
+  if (on === s.auto) return notice(`Auto mode is already ${s.auto ? 'on' : 'off'}`, 'info');
   toggleAuto();
 }
 
@@ -284,7 +308,10 @@ function cmdPlan(ctx: SlashContext) {
     return;
   }
   if (s.mode !== 'code') return notice('Plan mode is for code mode', 'info');
-  setPlanMode(!s.planMode);
+  const on = wantedOn(arg, s.planMode);
+  if (on === undefined) return notice('Usage: /plan [on|off|clear|show]', 'warn');
+  if (on === s.planMode) return notice(`Plan mode is already ${s.planMode ? 'on' : 'off'}`, 'info');
+  setPlanMode(on);
 }
 
 function cmdAgents(ctx: SlashContext) {
@@ -376,9 +403,13 @@ function cmdWeb(ctx: SlashContext) {
 }
 
 async function cmdHeavy(ctx: SlashContext) {
-  const { s, notice } = ctx;
+  const { s, arg, notice } = ctx;
   const heavy = s.config.models.heavy;
-  const target = s.model === heavy ? s.config.models[s.mode] : heavy;
+  const onHeavy = s.model === heavy;
+  const on = wantedOn(arg, onHeavy);
+  if (on === undefined) return notice('Usage: /heavy [on|off]', 'warn');
+  if (on === onHeavy) return notice(`Heavy model is already ${onHeavy ? 'on' : 'off'}`, 'info');
+  const target = on ? heavy : s.config.models[s.mode];
   if (target === heavy) await makeRoomFor(s.config.host, heavy); // the big model needs the GPU to itself
   s.model = target;
   notice(`Model → ${target}${target === heavy ? ' (heavy — first reply loads it, may take a moment)' : ''}`, 'ok');
