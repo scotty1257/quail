@@ -1,4 +1,5 @@
 import { type ChildProcessWithoutNullStreams, spawn } from 'node:child_process';
+import { childEnv } from '../util/childenv';
 import type { McpServerConfig, McpTransport, OutgoingMessage, TransportEvents } from './transport';
 
 /**
@@ -31,7 +32,7 @@ export class StdioTransport implements McpTransport {
   connect() {
     const child = spawn(this.cfg.command!, this.cfg.args ?? [], {
       cwd: this.cfg.cwd,
-      env: { ...process.env, ...this.cfg.env },
+      env: childEnv(this.cfg.env),
       stdio: ['pipe', 'pipe', 'pipe'],
       detached: true,
     });

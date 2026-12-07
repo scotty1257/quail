@@ -131,6 +131,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - Cancelling now also stops an Ollama request that is still waiting for the model to load.
 
 ### Fixed
+- Commands quail runs no longer inherit `NODE_ENV=production` from quail itself. With it, `npm install` silently skipped every devDependency, so a project's `npm run dev` or `npm run build` failed with `vite: command not found` (or the same for `vue-tsc`, `jest` and so on), and no model could work out why. The same goes for hooks, checks, background jobs, language servers and MCP servers. A `NODE_ENV` you set yourself is still passed on.
 - Files a `general` subagent edits now get the automatic check (`checks.verify`, or the build command quail found) when the turn finishes, as if the main model had edited them. With a big model directing a small one (`models.agent`), a broken build from the worker goes back to the planner instead of ending the turn unchecked.
 - An IPv6 Ollama host written without brackets (`OLLAMA_HOST=::1`) works; its last group used to be read as a port.
 - `quail doctor` exits as soon as its checks are done, instead of waiting out a 5-second timer when Ollama answers quickly.

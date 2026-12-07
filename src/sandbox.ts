@@ -3,6 +3,7 @@ import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import type { Readable, Writable } from 'node:stream';
 import { realTarget, within } from './pathutil';
+import { childEnv } from './util/childenv';
 
 /**
  * The macOS sandbox that auto mode runs shell commands in, and the one way quail spawns a shell command: run_command,
@@ -284,7 +285,7 @@ export function spawnSandboxed(command: string, o: SandboxedOptions): SandboxedR
   const child = spawn(bin, args, {
     cwd: o.cwd,
     detached: true,
-    env: { ...process.env, ...o.env },
+    env: childEnv(o.env),
     stdio: [o.stdin ?? 'ignore', 'pipe', 'pipe'],
     // A stdin chosen at run time defeats spawn's overloads; stdout and stderr are always pipes.
   }) as ChildProcessByStdio<Writable | null, Readable, Readable>;

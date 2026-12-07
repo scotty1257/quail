@@ -5,6 +5,8 @@ import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { build } from 'esbuild';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+// @ts-expect-error: a plain .mjs build script without type declarations.
+import { launcher } from '../scripts/launcher.mjs';
 import { canSandbox } from '../src/sandbox';
 import { FakeOllama } from './fake-ollama';
 
@@ -12,6 +14,8 @@ const run = promisify(execFile);
 const repo = resolve(import.meta.dirname, '..');
 // In dist/ (ignored by git) so the bundle's imports resolve against the checkout's node_modules.
 const bundle = join(repo, 'dist', `headless-test-${process.pid}.mjs`);
+// The real launcher in front of that bundle, as dist/quail.js is in front of dist/app.js.
+const launcherFile = join(repo, 'dist', `headless-launcher-${process.pid}.mjs`);
 const fake = new FakeOllama();
 
 beforeAll(async () => {
@@ -26,10 +30,12 @@ beforeAll(async () => {
     jsx: 'automatic',
     logLevel: 'error',
   });
+  writeFileSync(launcherFile, launcher(`./headless-test-${process.pid}.mjs`));
   await fake.start();
 }, 60_000);
 afterAll(async () => {
   rmSync(bundle, { force: true });
+  rmSync(launcherFile, { force: true });
   fake.close();
 });
 
@@ -221,4 +227,33 @@ describe('quail -p --auto with a command the sandbox refuses', () => {
     },
     60_000,
   );
+});
+
+describe('quail started by its launcher', () => {
+  it("runs commands without the launcher's NODE_ENV=production, so npm install keeps devDependencies", async () => {
+    const { home, cwd } = dirs();
+    fake.script = [
+      { tool_calls: [{ function: { name: 'run_command', arguments: { command: 'echo "node_env=[$NODE_ENV]"' } } }] },
+      { content: 'done' },
+    ];
+    // No NODE_ENV here, as in a user's shell: the launcher sets it for quail itself.
+    const env = {
+      PATH: process.env.PATH ?? '/usr/bin:/bin',
+      HOME: home,
+      XDG_CONFIG_HOME: join(home, '.config'),
+      XDG_DATA_HOME: join(home, '.local', 'share'),
+      QUAIL_CONFIG_DIR: join(home, '.config', 'quail'),
+      QUAIL_DATA_DIR: join(home, '.local', 'share', 'quail'),
+      OLLAMA_HOST: fake.host,
+    };
+    const child = run(process.execPath, [launcherFile, '-m', 'small', '--auto', 'code', '-p', 'show the env'], {
+      cwd,
+      env,
+      timeout: 30_000,
+    });
+    child.child.stdin?.end('');
+    await child;
+
+    expect(fake.requests.at(-1)?.messages.find((m) => m.role === 'tool')?.content).toMatch(/node_env=\[\]/);
+  }, 60_000);
 });
