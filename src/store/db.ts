@@ -231,10 +231,14 @@ export function sessionStats(): { count: number } {
 
 export function searchSessions(q: string, limit = 20): SessionRow[] {
   const like = `%${q.replace(/[\\%_]/g, (m) => '\\' + m)}%`;
+  // Match the messages' text, not the JSON around it: the JSON would match every session for `role` or `content`,
+  // and it escapes quotes (\") so a quoted word in a message would never be found.
   return getDb()
     .prepare(
       `SELECT id, mode, model, title, cwd, created, updated FROM sessions
-       WHERE title LIKE ? ESCAPE '\\' OR messages LIKE ? ESCAPE '\\' ORDER BY updated DESC LIMIT ?`,
+       WHERE title LIKE ? ESCAPE '\\' OR EXISTS (
+         SELECT 1 FROM json_each(sessions.messages) WHERE json_extract(value, '$.content') LIKE ? ESCAPE '\\'
+       ) ORDER BY updated DESC LIMIT ?`,
     )
     .all(like, like, limit) as unknown as SessionRow[];
 }

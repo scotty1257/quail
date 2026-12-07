@@ -79,3 +79,29 @@ describe('session id prefixes are matched literally', () => {
     expect(store.searchSessions('\\%')).toEqual([]);
   });
 });
+
+describe('searching sessions matches the text of messages, not their JSON', () => {
+  it('finds quoted text as the user typed it, and ignores JSON keys', () => {
+    store.getDb(tempDb());
+    store.saveSession({ id: 'ssss7777', mode: 'chat', model: 'm', title: 'quoted', cwd: '/x' }, [
+      { role: 'user', content: 'read "config" file' },
+    ]);
+    store.saveSession({ id: 'tttt8888', mode: 'chat', model: 'm', title: 'greeting', cwd: '/x' }, [
+      { role: 'user', content: 'hello world' },
+    ]);
+    const ids = (q: string) => store.searchSessions(q).map((s) => s.id);
+    expect(ids('"config"')).toEqual(['ssss7777']);
+    expect(ids('read "config"')).toEqual(['ssss7777']);
+    expect(ids('role')).toEqual([]);
+    expect(ids('content')).toEqual([]);
+    expect(ids('hello')).toEqual(['tttt8888']);
+  });
+
+  it('still finds a session by its title', () => {
+    store.getDb(tempDb());
+    store.saveSession({ id: 'uuuu9999', mode: 'code', model: 'm', title: 'Fix parser', cwd: '/x' }, [
+      { role: 'user', content: 'look at the lexer' },
+    ]);
+    expect(store.searchSessions('parser').map((s) => s.id)).toEqual(['uuuu9999']);
+  });
+});
