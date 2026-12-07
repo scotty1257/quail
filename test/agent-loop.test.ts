@@ -124,6 +124,19 @@ describe('repeated-call guard', () => {
   });
 });
 
+describe("tool calls named after another harness's tools", () => {
+  it('runs bash as run_command and tells the model the real name', async () => {
+    const s = await session('code', { escalateAfter: 0 });
+    s.auto = true;
+    fake.script = [call('bash', { command: 'echo hi' }), { content: 'done' }];
+    const evs = await collect(s.run('say hi', { signal: sig(), approve: yes }));
+    expect(ends(evs, 'run_command')).toHaveLength(1);
+    const result = s.messages.find((m) => m.role === 'tool');
+    expect(result?.content).toMatch(/^\(ran as run_command\)\nhi/);
+    expect(result?.tool_name).toBe('bash');
+  });
+});
+
 describe('escalation', () => {
   it('does not escalate on failures with a successful step between them', async () => {
     const s = await session('code', { escalateAfter: 2 });
