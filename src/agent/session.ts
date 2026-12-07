@@ -1095,16 +1095,19 @@ export class Session {
     state: TurnState,
     opts: TurnOptions,
   ): AsyncGenerator<AgentEvent, 'again' | 'done'> {
-    // An empty reply is a failure mode of small models: retry once on the heavy model.
-    if (!assistant?.content.trim() && !state.escalated) {
+    // An empty reply is a failure mode of small models: it is retried once on the heavy model. Otherwise (no heavy
+    // model, or the heavy model also replied empty) the empty message is dropped and the user is told why the turn ended.
+    if (!assistant?.content.trim()) {
       this.messages.pop();
-      state.strikes = Math.max(state.strikes, this.escalateAfter - 1);
-      const before = this.model;
-      this.strike(state, 'gave an empty reply');
-      yield* this.handOver(state, opts.signal);
-      if (this.model !== before) {
-        this.nextStep = 'retry';
-        return 'again';
+      if (!state.escalated) {
+        state.strikes = Math.max(state.strikes, this.escalateAfter - 1);
+        const before = this.model;
+        this.strike(state, 'gave an empty reply');
+        yield* this.handOver(state, opts.signal);
+        if (this.model !== before) {
+          this.nextStep = 'retry';
+          return 'again';
+        }
       }
       if (!opts.signal.aborted) yield { type: 'notice', text: await this.emptyReplyNotice() };
     }

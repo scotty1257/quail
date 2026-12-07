@@ -179,6 +179,15 @@ describe('agent loop', () => {
     expect(evs.some((e) => e.type === 'notice' && /empty reply/.test(e.text))).toBe(false);
   });
 
+  it('says why the turn ended when the heavy model also replies empty, and keeps no empty message', async () => {
+    const s = await session('chat', { escalateAfter: 3 });
+    fake.script = [{ content: '' }, { content: '' }];
+    const evs = await collect(s.run('hi', { signal: new AbortController().signal, approve: async () => 'yes' }));
+    expect(evs.some((e) => e.type === 'escalated')).toBe(true);
+    expect(evs.some((e) => e.type === 'notice' && /empty reply/.test(e.text))).toBe(true);
+    expect(s.messages.some((m) => m.role === 'assistant' && !m.content.trim() && !m.tool_calls?.length)).toBe(false);
+  });
+
   it('says why the turn ended on an empty reply when no heavy model is set', async () => {
     const s = await session('chat', { escalateAfter: 3 });
     (s as unknown as { config: Config }).config.models.heavy = '';
