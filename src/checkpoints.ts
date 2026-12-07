@@ -225,8 +225,12 @@ export class Checkpoints {
 
   private async changedNow(cp: Checkpoint): Promise<string[]> {
     await this.stage();
-    const { stdout } = await this.git(['diff', '--cached', '--name-status', cp.sha]);
-    return stdout.trim().split('\n').filter(Boolean);
+    // -z: git quotes unusual names without it (`"caf\303\251.txt"`), and no quoting keeps names as they are.
+    const { stdout } = await this.git(['diff', '--cached', '--name-status', '--no-renames', '-z', cp.sha]);
+    const fields = stdout.split('\0').filter(Boolean);
+    const changes: string[] = [];
+    for (let i = 0; i + 1 < fields.length; i += 2) changes.push(`${fields[i]}\t${fields[i + 1]}`);
+    return changes;
   }
 
   /** The patch from a checkpoint to the current work tree (new files included). */

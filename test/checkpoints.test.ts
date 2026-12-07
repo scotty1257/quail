@@ -67,3 +67,14 @@ describe('checkpoints: what a snapshot leaves out', () => {
     for (const f of skipped) expect(existsSync(join(cwd, f)), f).toBe(false);
   });
 });
+
+describe('checkpoints: names of changed files', () => {
+  it('lists a changed file with a non-ASCII name as the plain path, not git’s quoted form', async () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'quail-cp-name-'));
+    writeFileSync(join(cwd, 'café.txt'), 'before');
+    const cps = new Checkpoints(cwd);
+    const cp = await cps.snapshot('one', 0);
+    writeFileSync(join(cwd, 'café.txt'), 'after');
+    expect(await cps.changedSince(cp!)).toEqual(['M\tcafé.txt']);
+  });
+});
