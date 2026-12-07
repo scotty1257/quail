@@ -8,10 +8,13 @@ import type { ToolCall } from 'ollama';
  * Only names in `known` are accepted, so ordinary JSON in an answer is left alone.
  */
 export function extractToolCalls(text: string, known: Set<string>): { calls: ToolCall[]; rest: string } {
-  const calls: ToolCall[] = [];
-  let rest = text;
+  const xml = extractFunctionCalls(text, known);
+  const calls: ToolCall[] = [...xml.calls];
+  let rest = xml.rest;
 
-  for (const { start, end, json } of jsonObjects(text)) {
+  // The JSON scan runs on the text without the XML calls, so a parameter value that looks like JSON is not a call.
+  const source = xml.rest;
+  for (const { start, end, json } of jsonObjects(source)) {
     let obj: unknown;
     try {
       obj = parseNearJson(json);
@@ -23,11 +26,32 @@ export function extractToolCalls(text: string, known: Set<string>): { calls: Too
       .filter((call): call is ToolCall => call !== undefined);
     if (!found.length) continue;
     calls.push(...found);
-    rest = rest.replace(text.slice(start, end), '');
+    rest = rest.replace(source.slice(start, end), '');
   }
 
   if (calls.length) rest = stripWrappers(rest);
   return { calls, rest };
+}
+
+/**
+ * Recover calls in the Qwen-style XML shape, `<function=name><parameter=key>value</parameter>…</function>`, with or
+ * without a `<tool_call>` wrapper (which stripWrappers removes). Values stay strings: the markup carries no types.
+ * A block that names a function not in `known` is left in the text.
+ */
+function extractFunctionCalls(text: string, known: Set<string>): { calls: ToolCall[]; rest: string } {
+  const calls: ToolCall[] = [];
+  const rest = text.replace(/<function=([^>\s]+)>([\s\S]*?)<\/function>/g, (block, name: string, body: string) => {
+    if (!known.has(name)) return block;
+    calls.push({ function: { name, arguments: parameters(body) } });
+    return '';
+  });
+  return { calls, rest };
+}
+
+/** The `<parameter=key>value</parameter>` pairs of a function block, as strings. */
+function parameters(body: string): Record<string, string> {
+  const pairs = [...body.matchAll(/<parameter=([^>\s]+)>([\s\S]*?)<\/parameter>/g)];
+  return Object.fromEntries(pairs.map(([, key, value]) => [key, value.replace(/^\n/, '').replace(/\n$/, '')]));
 }
 
 /**

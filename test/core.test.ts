@@ -217,6 +217,62 @@ describe('extractToolCalls reads arguments written at the top level', () => {
   });
 });
 
+describe('extractToolCalls reads <function=…><parameter=…> text', () => {
+  const tools = new Set(['read_file', 'grep', 'run_command']);
+
+  it('recovers a call wrapped in <tool_call>, with the newlines inside the tags trimmed', () => {
+    const text = '<tool_call>\n<function=read_file>\n<parameter=path>\na.ts\n</parameter>\n</function>\n</tool_call>';
+    expect(extractToolCalls(text, tools)).toEqual({
+      calls: [{ function: { name: 'read_file', arguments: { path: 'a.ts' } } }],
+      rest: '',
+    });
+  });
+
+  it('recovers every parameter, without a <tool_call> wrapper', () => {
+    const text = '<function=grep><parameter=pattern>TODO</parameter><parameter=path>src</parameter></function>';
+    expect(extractToolCalls(text, tools)).toEqual({
+      calls: [{ function: { name: 'grep', arguments: { pattern: 'TODO', path: 'src' } } }],
+      rest: '',
+    });
+  });
+
+  it('keeps the newlines inside a multi-line value, trimming one at each end', () => {
+    const text = '<function=run_command><parameter=command>\nline1\nline2\n</parameter></function>';
+    expect(extractToolCalls(text, tools).calls).toEqual([
+      { function: { name: 'run_command', arguments: { command: 'line1\nline2' } } },
+    ]);
+  });
+
+  it('keeps the prose before a recovered call in rest', () => {
+    const text =
+      'Let me read it.\n<tool_call>\n<function=read_file>\n<parameter=path>\na.ts\n</parameter>\n</function>\n</tool_call>';
+    expect(extractToolCalls(text, tools)).toEqual({
+      calls: [{ function: { name: 'read_file', arguments: { path: 'a.ts' } } }],
+      rest: 'Let me read it.',
+    });
+  });
+
+  it('leaves a block that names an unknown function in the text', () => {
+    const text = '<function=launch_rockets><parameter=count>3</parameter></function>';
+    expect(extractToolCalls(text, tools)).toEqual({ calls: [], rest: text });
+  });
+
+  it('recovers each function block, in order', () => {
+    const text =
+      '<function=read_file><parameter=path>a.ts</parameter></function>\n<function=read_file><parameter=path>b.ts</parameter></function>';
+    expect(extractToolCalls(text, tools).calls).toEqual([
+      { function: { name: 'read_file', arguments: { path: 'a.ts' } } },
+      { function: { name: 'read_file', arguments: { path: 'b.ts' } } },
+    ]);
+  });
+
+  it('gives an empty argument object to a block with no parameters', () => {
+    expect(extractToolCalls('<function=read_file></function>', tools).calls).toEqual([
+      { function: { name: 'read_file', arguments: {} } },
+    ]);
+  });
+});
+
 describe('parseArgs coercion of stringly-typed values', () => {
   const t = defineTool({
     name: 'demo',
