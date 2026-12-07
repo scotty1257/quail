@@ -116,7 +116,9 @@ export const readFileTool = defineTool({
     if (info.size > 5_000_000) return { output: `File too large (${info.size} bytes).`, isError: true };
     const text = await readFile(abs, 'utf8');
     if (text.includes('\u0000')) return { output: 'Binary file; not shown.', isError: true, summary: 'binary' };
-    const lines = text.split('\n');
+    // A file's final newline ends its last line; it doesn't start an empty one (that would count as line N+1).
+    // A file's final newline ends its last line; it doesn't start an empty one (that would count as line N+1).
+    const lines = text.endsWith('\n') ? text.slice(0, -1).split('\n') : text.split('\n');
     const start = Math.max(1, Math.floor(offset));
     const slice = lines.slice(start - 1, start - 1 + limit);
     const width = String(start + slice.length).length;
