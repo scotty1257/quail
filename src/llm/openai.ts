@@ -282,8 +282,11 @@ function deltaSlot(
   return last;
 }
 
-/** `text` with the string and brackets it left open closed, so a stream that dropped the last `}` still parses. */
-function closeOpenBrackets(text: string): string {
+/**
+ * `text` with the brackets it left open closed, so a stream that dropped the last `}` still parses. A string left
+ * open is not closed: that means the value itself was cut off, and finishing it would write half a file as if whole.
+ */
+function closeOpenBrackets(text: string): string | undefined {
   const closers: string[] = [];
   let inStr = false;
   for (let i = 0; i < text.length; i++) {
@@ -296,7 +299,8 @@ function closeOpenBrackets(text: string): string {
     else if (c === '[') closers.push(']');
     else if (c === '}' || c === ']') closers.pop();
   }
-  return text + (inStr ? '"' : '') + closers.reverse().join('');
+  if (inStr) return undefined;
+  return text + closers.reverse().join('');
 }
 
 /**
@@ -311,6 +315,7 @@ function callArguments(raw: string): Record<string, unknown> {
     return JSON.parse(raw);
   } catch {}
   for (const text of [raw, closeOpenBrackets(raw)]) {
+    if (text === undefined) continue;
     try {
       const v = parseNearJson(text);
       if (v && typeof v === 'object' && !Array.isArray(v)) return v as Record<string, unknown>;

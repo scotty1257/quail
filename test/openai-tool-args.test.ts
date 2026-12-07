@@ -70,6 +70,10 @@ describe('OpenAI-compatible tool-call arguments', () => {
     expect(await argumentsFor('')).toEqual({});
   });
 
+  it('never finishes a string that was cut off, so half a file is not written as if whole', async () => {
+    expect(await argumentsFor('{"path": "a.txt", "content": "line 1\\nline')).toEqual({});
+  });
+
   it('gives an empty object when the arguments cannot be repaired', async () => {
     expect(await argumentsFor('{"path": a.txt')).toEqual({});
   });
