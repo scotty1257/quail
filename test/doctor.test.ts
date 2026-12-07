@@ -92,3 +92,23 @@ describe('thinking check', () => {
     expect(checks.find((c) => c.name === 'Thinking')?.detail).toContain('gpt-oss:20b');
   });
 });
+
+describe('the model check', () => {
+  it("doesn't hold the process open with its 5 s timer once the server has answered", async () => {
+    const { modelChecks } = await import('../src/doctor/models');
+    const timers: NodeJS.Timeout[] = [];
+    const real = globalThis.setTimeout;
+    const spy = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((fn: () => void, ms?: number) => {
+      const t = real(fn, ms);
+      if (ms === 5000) timers.push(t);
+      return t;
+    }) as typeof setTimeout);
+    try {
+      await modelChecks({ ...structuredClone(DEFAULTS), host: 'http://127.0.0.1:9', configIssues: [] });
+    } finally {
+      spy.mockRestore();
+    }
+    expect(timers.length).toBeGreaterThan(0);
+    for (const t of timers) expect(t.hasRef()).toBe(false);
+  });
+});

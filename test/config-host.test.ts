@@ -19,6 +19,14 @@ describe('normalizeHost', () => {
     expect(normalizeHost('https://ollama.example.com/')).toBe('https://ollama.example.com');
     expect(normalizeHost(' http://10.0.0.9:11434 ')).toBe('http://10.0.0.9:11434');
   });
+
+  it('brackets a bare IPv6 address instead of reading its last group as a port', () => {
+    expect(normalizeHost('::1')).toBe('http://[::1]:11434');
+    expect(normalizeHost('fe80::1')).toBe('http://[fe80::1]:11434');
+    expect(normalizeHost('[::1]:8080')).toBe('http://[::1]:8080');
+    expect(normalizeHost('[::1]')).toBe('http://[::1]:11434');
+    expect(normalizeHost('::')).toBe('http://[::1]:11434');
+  });
 });
 
 describe('loadConfig host', () => {

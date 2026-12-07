@@ -20,7 +20,8 @@ export async function modelChecks(config: Config): Promise<Check[]> {
   try {
     const models = await Promise.race([
       listModels(config.host),
-      new Promise<never>((_, rej) => setTimeout(() => rej(new Error('no answer in 5 s')), 5000)),
+      // unref: a fast answer must not leave this timer holding `quail doctor` open for the rest of the 5 s.
+      new Promise<never>((_, rej) => setTimeout(() => rej(new Error('no answer in 5 s')), 5000).unref()),
     ]);
     installed = new Set(models.flatMap((m) => [m.name, m.name.replace(/:latest$/, '')]));
     for (const m of models) {

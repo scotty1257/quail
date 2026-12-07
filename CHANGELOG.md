@@ -130,6 +130,8 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - Cancelling now also stops an Ollama request that is still waiting for the model to load.
 
 ### Fixed
+- An IPv6 Ollama host written without brackets (`OLLAMA_HOST=::1`) works; its last group used to be read as a port.
+- `quail doctor` exits as soon as its checks are done, instead of waiting out a 5-second timer when Ollama answers quickly.
 - A reminder for "2026-12-08 3pm" is refused with a note to use 24-hour time, instead of being set for 9:00, and a time zone suffix is no longer silently read as local time.
 - A todo's due date must be a real date (YYYY-MM-DD). "tomorrow" used to be saved as written, listed last, and never compared with today.
 - On OpenAI-compatible servers (llama-server, OpenRouter, NVIDIA NIM), a tool call whose arguments miss a closing brace runs with the arguments the model meant, instead of none. Arguments cut off inside a value are still refused, so half a file is never written.

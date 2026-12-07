@@ -322,6 +322,8 @@ export function parseConfigText(text: string): { raw: Record<string, unknown>; s
  */
 export function normalizeHost(host: string): string {
   let h = host.trim();
+  // A bare IPv6 address (two or more colons, no brackets) is all address: its last group is not a port.
+  if (/^[0-9a-f]*:[0-9a-f:]*:[0-9a-f]*$/i.test(h)) h = `[${h}]`;
   if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(h)) h = `http://${/:\d+(\/|$)/.test(h) ? h : h.replace(/^([^/]*)/, '$1:11434')}`;
   try {
     const u = new URL(h);
