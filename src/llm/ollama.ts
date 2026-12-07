@@ -40,6 +40,13 @@ export class OllamaUnavailable extends BackendError {
 }
 
 const clients = new Map<string, Ollama>();
+
+/** Ollama's wording when its llama runner process dies, e.g. "llama runner process has terminated: exit status 2". */
+const RUNNER_CRASH = /runner process (?:has )?terminated|llama runner .*(?:exit|crash)/i;
+/** Ollama's wording when a model won't fit in memory, from the load or from a failed GPU allocation. */
+const NOT_ENOUGH_MEMORY =
+  /requires more system memory|out of memory|insufficient memory|cudaMalloc failed|failed to allocate/i;
+
 export function ollamaClient(host: string): Ollama {
   let c = clients.get(host);
   if (!c) clients.set(host, (c = new Ollama({ host })));
@@ -55,6 +62,19 @@ export function mapOllamaError(e: unknown, host: string): Error {
   // that is busy loading a model would only make it slower.
   const timeout = timeoutPhase(e);
   if (timeout) return timeoutError(`Ollama at ${host}`, timeout, '`host` in config.toml, or OLLAMA_HOST');
+  // Ollama is up, but its model process died (often out of memory): it says "terminated", which the check below
+  // would take for a server that went away. A smaller model or a lower num_ctx is the fix, not starting Ollama.
+  if (RUNNER_CRASH.test(msg))
+    return new BackendError(
+      `The model process in Ollama stopped (${msg}). It most often runs out of memory: pick a smaller model with /model or lower num_ctx in config.toml, and check the Ollama log if it keeps happening.`,
+      'server',
+    );
+  if (NOT_ENOUGH_MEMORY.test(msg))
+    return new BackendError(
+      `${msg} — pick a smaller model with /model or lower num_ctx in config.toml, or close other apps using memory.`,
+      'server',
+      (e as { status_code?: number })?.status_code,
+    );
   const code = (e as { cause?: { code?: string } })?.cause?.code;
   // Refused, or the server went away mid-response (it was stopped or crashed).
   if (

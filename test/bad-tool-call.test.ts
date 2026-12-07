@@ -164,3 +164,43 @@ describe("the agent, when the server rejects the model's tool call", () => {
     expect(s.messages.at(-1)).toMatchObject({ role: 'assistant', content: 'done' });
   });
 });
+
+describe('#87: Ollama stopping its model, or running out of memory for it', () => {
+  const host = 'http://127.0.0.1:11434';
+
+  it('says the model process stopped and to pick a smaller model, not to start Ollama', () => {
+    const err = mapOllamaError(new Error('llama runner process has terminated: exit status 2'), host) as BackendError;
+    expect(err.kind).not.toBe('unavailable');
+    expect(err.message).toMatch(/smaller model|num_ctx/);
+    expect(err.message).not.toMatch(/Can't reach Ollama/);
+  });
+
+  it('treats a runner killed by a signal the same way', () => {
+    const err = mapOllamaError(new Error('llama runner process has terminated: signal: killed'), host) as BackendError;
+    expect(err.kind).toBe('server');
+    expect(err.message).toMatch(/smaller model|num_ctx/);
+  });
+
+  it('tells the user to pick a smaller model when the model needs more memory than is free', () => {
+    const e = Object.assign(new Error('model requires more system memory (14.2 GiB) than is available (10.1 GiB)'), {
+      status_code: 500,
+    });
+    const err = mapOllamaError(e, host) as BackendError;
+    expect(err.kind).toBe('server');
+    expect(err.message).toMatch(/\/model/);
+    expect(err.message).toMatch(/num_ctx/);
+  });
+
+  it('still says "can\'t reach" for a plain "terminated" from fetch', () => {
+    const err = mapOllamaError(new TypeError('terminated'), host);
+    expect(err).toMatchObject({ kind: 'unavailable', message: expect.stringMatching(/^Can't reach Ollama/) });
+  });
+
+  it('still says "can\'t reach" for a refused connection', () => {
+    const e = Object.assign(new TypeError('fetch failed'), {
+      cause: Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:11434'), { code: 'ECONNREFUSED' }),
+    });
+    const err = mapOllamaError(e, host);
+    expect(err).toMatchObject({ kind: 'unavailable', message: expect.stringMatching(/^Can't reach Ollama/) });
+  });
+});
