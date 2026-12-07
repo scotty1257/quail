@@ -312,6 +312,7 @@ args = ["-y", "@modelcontextprotocol/server-filesystem", "/Users/you/notes"]
 # env = { TOKEN_VAR = "…" }   # extra environment for the server
 # trust = true                # run its tools without asking
 # enabled = false             # keep it here but don't start it
+# startup_timeout = 30        # seconds to answer at start (default 10), for a slow first npx download
 
 [mcp.servers.remote]          # a server over streamable HTTP
 url = "https://example.com/mcp"
@@ -320,8 +321,10 @@ headers = { Authorization = "Bearer $REMOTE_MCP_TOKEN" }   # $NAME comes from th
 
 The servers start with quail and each tool appears as `<server>_<tool>` (`notes_read_file`). In code mode they sit in
 the long tail with the other extra tools, so they don't crowd the prompt; the model finds them with `tool_search`.
-Tools the server marks read-only run straight away; the rest ask first unless the server has `trust = true`. `/mcp`
-lists the servers and their tools, and `quail doctor` checks that each one starts.
+Tools the server marks read-only (and not also destructive) run straight away; the rest ask first unless the server
+has `trust = true`. A tool whose name is already taken, by one of quail's own tools or another server's, is skipped
+with a warning; rename the server to use it. `/mcp` lists the servers and their tools, and `quail doctor` checks that
+each one starts.
 
 ### Health check: `quail doctor`
 
