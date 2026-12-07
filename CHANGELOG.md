@@ -129,6 +129,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - Cancelling now also stops an Ollama request that is still waiting for the model to load.
 
 ### Fixed
+- An allow rule like `run_command(find*)` no longer covers `find -exec`, `-execdir`, `-ok`, `-okdir` or `-delete`, which run other programs or delete files. A rule that names the option itself (`run_command(find * -delete)`) still covers it.
 - `fetch_url` connects to the address it checked, so a site whose DNS answer changes between the check and the connection (DNS rebinding) can no longer reach this machine or the local network.
 - With `grounding = "always"`, the automatic web search is skipped once the conversation has read a secret or a file outside the project, and a notice says why, as the web tools would have asked. `/clear` starts fresh.
 - `/auto`, `/think`, `/plan` and `/heavy` take `on` or `off`. `/auto off` used to turn auto mode **on** when it was off, because every one of them toggled. A bare command still toggles.

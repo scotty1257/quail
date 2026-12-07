@@ -596,6 +596,9 @@ export function readBlocked(rules: Rules, tool: string, abs: string, cwd: string
   return rules.ask.some(covers);
 }
 
+/** find's options that run another program or delete files. */
+const FIND_ACTIONS = new Set(['-exec', '-execdir', '-ok', '-okdir', '-delete']);
+
 /**
  * Deny and ask rules match the whole line or any command in it: nested ones (`$(…)`, `sh -c`, groups) and
  * unwrapped ones (`sudo FOO=1 /bin/rm x` is also `rm x`), so a deny rule `X*` catches X however it's hidden.
@@ -611,7 +614,16 @@ function decideCommand(rules: Rules, command: string): Decision {
   const programUnknown = line.commands.some((c) => c.unresolved && /[$`]/.test(c.argv[0]));
   if (programUnknown && [...rules.deny, ...rules.ask].some(forRunCommand)) return 'ask';
   if (rules.ask.some(matchesLine)) return 'ask';
-  const allowed = (raw: string) => rules.allow.some((rule) => matchOne(rule, 'run_command', raw));
+  // find's -exec family runs any program and -delete deletes, so `find*` (meant as "let it look for files") doesn't
+  // cover them: only a rule whose pattern names the option itself, or a bare `run_command` rule, does.
+  const findActions = line.commands.flatMap((c) =>
+    c.argv[0] === 'find' ? c.argv.filter((a) => FIND_ACTIONS.has(a)) : [],
+  );
+  const coversFind = (rule: string) => {
+    const pattern = parseRule(rule)?.pattern;
+    return pattern === undefined || findActions.every((a) => pattern.includes(a));
+  };
+  const allowed = (raw: string) => rules.allow.some((rule) => matchOne(rule, 'run_command', raw) && coversFind(rule));
   if (!line.opaque && line.statements.length > 0 && line.statements.every((s) => allowed(s.raw))) return 'allow';
   return undefined;
 }
