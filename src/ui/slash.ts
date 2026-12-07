@@ -186,7 +186,7 @@ export function helpList(custom: CustomCommand[]): [string, string][] {
   return [
     ...BUILTIN,
     ...custom
-      .filter((c) => !BUILTIN.some(([b]) => b === c.name))
+      .filter((c) => !findCommand(c.name))
       .map((c) => [c.name, `${c.description} (${c.source})`] as [string, string]),
   ];
 }
@@ -204,7 +204,8 @@ export async function runSlash(line: string, host: SlashHost): Promise<void> {
   const { s, busy, notice } = host;
 
   const customCmd = loadCommands(s.cwd).find((c) => c.name === cmd.toLowerCase());
-  if (customCmd && !BUILTIN.some(([b]) => b === cmd)) {
+  // A built-in name or alias wins over a custom command file of the same name (quit.md can't replace /quit).
+  if (customCmd && !findCommand(cmd)) {
     const expanded = await expandCommand(customCmd, args, s.cwd);
     if (expanded.notice) notice(expanded.notice, 'warn');
     const run = { text: expanded.text, display: line, typed: line, model: customCmd.model, think: customCmd.think };

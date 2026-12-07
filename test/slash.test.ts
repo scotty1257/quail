@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
@@ -131,7 +131,7 @@ describe('custom commands', () => {
     expect(host.runTurn).not.toHaveBeenCalled();
   });
 
-  it('cannot shadow a built-in name, but can take an alias', async () => {
+  it('cannot shadow a built-in name or an alias', async () => {
     const host = fakeHost();
     mkdirSync(join(host.s.cwd, '.quail', 'commands'), { recursive: true });
     writeFileSync(join(host.s.cwd, '.quail', 'commands', 'help.md'), 'custom help');
@@ -139,8 +139,22 @@ describe('custom commands', () => {
     await runSlash('/help', host);
     expect(host.md).toHaveBeenCalled();
     await runSlash('/quit', host);
-    expect(host.runTurn).toHaveBeenCalledWith('custom quit', expect.anything());
-    expect(host.requestExit).not.toHaveBeenCalled();
+    expect(host.requestExit).toHaveBeenCalled();
+    expect(host.runTurn).not.toHaveBeenCalled();
+  });
+
+  it('a user-level quit.md leaves /quit alone too', async () => {
+    const host = fakeHost();
+    mkdirSync(commandsDir(), { recursive: true });
+    const file = join(commandsDir(), 'quit.md');
+    writeFileSync(file, 'custom quit');
+    try {
+      await runSlash('/quit', host);
+      expect(host.requestExit).toHaveBeenCalled();
+      expect(host.runTurn).not.toHaveBeenCalled();
+    } finally {
+      rmSync(file, { force: true });
+    }
   });
 
   it('adds custom commands to the help list after the built-ins, without duplicates', () => {
