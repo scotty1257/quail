@@ -350,10 +350,12 @@ export function applyEdit(text: string, oldStr: string, newStr: string, replaceA
   const i = hits[0];
   const actualIndent = lines[i].match(/^\s*/)![0];
   const givenIndent = oldStr.split('\n')[0].match(/^\s*/)![0];
-  const newLines = newStr
-    .replace(/\n$/, '')
-    .split('\n')
-    .map((l) => (l.startsWith(givenIndent) ? actualIndent + l.slice(givenIndent.length) : l));
+  // An empty new_string deletes the lines: "".split('\n') is one blank line, which would be re-indented into the file.
+  const body = newStr.replace(/\n$/, '');
+  const newLines =
+    body === ''
+      ? []
+      : body.split('\n').map((l) => (l.startsWith(givenIndent) ? actualIndent + l.slice(givenIndent.length) : l));
   lines.splice(i, want.length, ...newLines);
   return { ok: true, result: lines.join('\n'), fuzzy: true, count: 1 };
 }

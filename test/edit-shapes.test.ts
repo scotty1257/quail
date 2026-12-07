@@ -106,4 +106,13 @@ describe('edit_file for small models', () => {
     const r = await edit(d, { path: 'a.js', old_string: 'b = 1', new_string: '2' });
     expect(r.isError).toBe(true);
   });
+
+  // #73: "".split('\n') is one empty line, so the indentation-blind path re-indented a blank line into the file.
+  it('deletes lines through an indentation-blind match without leaving a whitespace-only line', async () => {
+    const d = tempDir('fuzzy-delete');
+    writeFileSync(join(d, 'a.py'), 'a\n    foo();\n    bar();\nz\n');
+    const r = await edit(d, { path: 'a.py', old_string: 'foo();\nbar();', new_string: '' });
+    expect(r.isError).toBeFalsy();
+    expect(readFileSync(join(d, 'a.py'), 'utf8')).toBe('a\nz\n');
+  });
 });
