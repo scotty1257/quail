@@ -115,4 +115,37 @@ describe('edit_file for small models', () => {
     expect(r.isError).toBeFalsy();
     expect(readFileSync(join(d, 'a.py'), 'utf8')).toBe('a\nz\n');
   });
+
+  // #72: a real comment that starts with "Keep" or "existing" is not an elided placeholder.
+  it.each([
+    '# Keep the code path simple: one branch.',
+    '// existing callers pass a file name',
+    '// Keep this file small',
+    '# remaining work: none, the code is done',
+    '// (unchanged)',
+  ])('accepts an ordinary comment %s', async (line) => {
+    const d = tempDir('comment-ok');
+    writeFileSync(join(d, 'x.py'), 'x = 1\n');
+    const r = await edit(d, { path: 'x.py', old_string: 'x = 1', new_string: `x = 1\n${line}` });
+    expect(r.isError).toBeFalsy();
+    expect(readFileSync(join(d, 'x.py'), 'utf8')).toBe(`x = 1\n${line}\n`);
+  });
+
+  it.each([
+    '// ... existing code ...',
+    '// rest of the code',
+    '# keep existing code',
+    '/* remaining methods unchanged */',
+    '// rest of implementation',
+    '// existing code here',
+    '# ... rest of file ...',
+    '...',
+  ])('still refuses the elided placeholder %s', async (line) => {
+    const d = tempDir('comment-refused');
+    writeFileSync(join(d, 'x.py'), 'x = 1\n');
+    const r = await edit(d, { path: 'x.py', old_string: 'x = 1', new_string: `x = 1\n${line}` });
+    expect(r.isError).toBe(true);
+    expect(r.output).toMatch(/placeholder/);
+    expect(readFileSync(join(d, 'x.py'), 'utf8')).toBe('x = 1\n');
+  });
 });

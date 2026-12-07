@@ -404,15 +404,36 @@ export function closestRegion(text: string, oldStr: string): string | undefined 
     .join('\n');
 }
 
-const PLACEHOLDER =
-  /^\s*(?:\/\/|#|\/\*|<!--|--|;|')\s*(?:\.{3}|…).*?(?:existing|rest|unchanged|same|previous|remain|other|omitted|original|code|here)|^\s*(?:\/\/|#|\/\*)\s*(?:rest of|existing|unchanged|remaining|keep).*(?:code|implementation|methods?|file|as before|unchanged)|^\s*(?:\.{3}|…)\s*$/i;
+/** A comment marker at the start of a line, and the comment text after it, minus any closing marker. */
+const COMMENT = /^\s*(?:\/\/|#|\/\*|<!--|--|;|')\s*(.*?)\s*(?:\*\/|-->)?\s*$/;
+
+/**
+ * Comment text that stands in for code the model left out. Short only: a comment that merely starts with "Keep" or
+ * "existing" ("Keep this file small", "existing callers pass a file name") is real, so the phrase must also end on a
+ * code word, or the text must start with the dots that mark an elision.
+ */
+function isElisionText(body: string): boolean {
+  if (!body || body.split(/\s+/).length > 6) return false;
+  if (/^(?:\.{3}|…)/.test(body))
+    return /\b(?:existing|rest|unchanged|same|previous|remain|other|omitted|original|code|here)/i.test(body);
+  return (
+    /^(?:the\s+)?(?:rest of|existing|unchanged|remaining|keep)\b/i.test(body) &&
+    /\b(?:code|implementation|methods?|unchanged|here|as before)\.?$/i.test(body)
+  );
+}
+
+function isPlaceholderLine(line: string): boolean {
+  if (/^\s*(?:\.{3}|…)\s*$/.test(line)) return true;
+  const comment = COMMENT.exec(line);
+  return comment !== null && isElisionText(comment[1]);
+}
 
 /** A "// ... existing code ..." line the model wrote instead of the real code (and that wasn't there before). */
 export function lazyPlaceholder(newText: string, oldText = ''): string | undefined {
   const before = new Set(oldText.split('\n').map((l) => l.trim()));
   return newText
     .split('\n')
-    .find((l) => PLACEHOLDER.test(l) && !before.has(l.trim()))
+    .find((l) => isPlaceholderLine(l) && !before.has(l.trim()))
     ?.trim();
 }
 
