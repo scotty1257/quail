@@ -191,7 +191,8 @@ const looksLikePath = (word: string) => /^\.\.?\//.test(word) || /\.[A-Za-z0-9]{
  * switch or create a branch, so they stay as they are.
  */
 function checkoutDiscards(args: string[]): boolean {
-  if (args.some((a) => a === '-f' || a === '--force' || a === '.')) return true;
+  // `-p` picks hunks to discard; the rest force past local changes or name every path.
+  if (args.some((a) => ['-f', '--force', '-p', '--patch', '.'].includes(a))) return true;
   const dashes = args.indexOf('--');
   if (dashes !== -1 && dashes < args.length - 1) return true;
   const words = positionalWords(args, CHECKOUT_VALUE_OPTIONS);
@@ -224,6 +225,8 @@ function isDestructiveGit(argv: string[]): boolean {
       return restoreDiscards(args);
     case 'stash':
       return args[0] === 'clear' || args[0] === 'drop';
+    case 'switch':
+      return args.some((a) => ['-f', '--force', '--discard-changes'].includes(a));
     case 'branch':
       return args.includes('-D');
     default:

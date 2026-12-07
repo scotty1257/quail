@@ -473,3 +473,13 @@ describe('classifyCommand: git commands that discard uncommitted work', () => {
     expect(danger(command)).toBeUndefined();
   });
 });
+
+describe('git switch and checkout -p that discard work', () => {
+  it.each(['git switch -f main', 'git switch --discard-changes main', 'git checkout -p', 'git checkout --patch src'])(
+    '%s asks',
+    (c) => expect(classifyCommand(c).danger).toBe('destructive or outward git command'),
+  );
+  it.each(['git switch main', 'git switch -c new'])('%s does not', (c) =>
+    expect(classifyCommand(c).danger).toBeUndefined(),
+  );
+});
