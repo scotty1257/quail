@@ -201,7 +201,20 @@ export class Checkpoints {
     return this.exclusive(() => this.snapshotNow(label, messageCount));
   }
 
+  /**
+   * Housekeeping deletes the repository of a project that has been idle for checkpointDays, and it can do so while a
+   * session on that project is still open. A repository that is gone is rebuilt, and its checkpoints (their commits
+   * went with it) are forgotten, so the next snapshot starts over instead of failing with "not a git repository".
+   */
+  private forgetRepoIfRemoved() {
+    if (this.ready === undefined || existsSync(join(this.gitDir, 'HEAD'))) return;
+    this.ready = undefined;
+    this.settled = undefined;
+    this.list = [];
+  }
+
   private async snapshotNow(label: string, messageCount: number): Promise<Checkpoint | undefined> {
+    this.forgetRepoIfRemoved();
     if (!(await this.init())) return;
     try {
       await this.stage();

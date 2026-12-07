@@ -78,3 +78,18 @@ describe('checkpoints: names of changed files', () => {
     expect(await cps.changedSince(cp!)).toEqual(['M\tcafé.txt']);
   });
 });
+
+describe('checkpoints: a repository removed while the session is open', () => {
+  it('rebuilds the repository on the next snapshot instead of warning about a git error', async () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'quail-cp-gone-'));
+    writeFileSync(join(cwd, 'a.txt'), 'one');
+    const cps = new Checkpoints(cwd);
+    expect(await cps.snapshot('first', 0)).toBeDefined();
+    // Housekeeping deletes the repository of an idle project; the session stays open.
+    rmSync((cps as unknown as { gitDir: string }).gitDir, { recursive: true, force: true });
+    writeFileSync(join(cwd, 'a.txt'), 'two');
+    const cp = await cps.snapshot('second', 1);
+    expect(cp).toBeDefined();
+    expect(cps.takeWarning()).toBeUndefined();
+  });
+});
