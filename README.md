@@ -398,6 +398,11 @@ Other settings worth knowing:
 | `ui.background` | `"auto"` | `"light"` / `"dark"` to choose the palette yourself |
 | `telemetryDays` | `90` | Days of local telemetry to keep (0 = forever) |
 | `checkpointDays` | `30` | Checkpoints of projects untouched this long are deleted (0 = never) |
+| `maxSteps` | `30` | Model steps in one turn before quail stops; say "continue" to keep going |
+| `warmup` | `true` | Load the model in the background at startup, so the first answer doesn't wait for it |
+| `checks.lspDiagnostics` | `true` | Check each edited file with its language server and return the errors with the edit result |
+| `tools.surface` | `"core"` | `"core"` declares each mode's core tools and leaves the rest for `tool_search`/`call_tool`; `"all"` declares every tool up front (more for a small model to choose from) |
+| `tools.maxOutputTokens` | `4000` | Token cap per tool result; longer output keeps its head and tail and the rest is saved to a scratch file |
 
 ### Hosted models (OpenRouter, NVIDIA NIM, Nous Research)
 
