@@ -311,6 +311,17 @@ describe('AGENT-11: a tool call written as text', () => {
     }
   });
 
+  it('holds back a call wrapped in tool_calls or function_call, and shows the text before it', () => {
+    for (const call of [
+      '{"tool_calls": [{"name": "read_file", "arguments": {"path": "a.ts"}}]}',
+      '{"function_call": {"name": "read_file", "arguments": {"path": "a.ts"}}}',
+    ]) {
+      const { live, all } = stream(`Let me look.\n${call}`);
+      expect(live, call).toBe('Let me look.\n');
+      expect(all, call).toBe('Let me look.\n');
+    }
+  });
+
   it('holds back a call with a trailing comma or a Python literal, which is recovered and run', () => {
     for (const call of [
       '{"name": "read_file", "arguments": {"path": "a.ts",}}',

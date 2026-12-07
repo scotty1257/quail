@@ -18,17 +18,30 @@ export function extractToolCalls(text: string, known: Set<string>): { calls: Too
     } catch {
       continue;
     }
-    for (const candidate of Array.isArray(obj) ? obj : [obj]) {
-      const call = normalize(candidate, known);
-      if (call) {
-        calls.push(call);
-        rest = rest.replace(text.slice(start, end), '');
-      }
-    }
+    const found = callCandidates(obj)
+      .map((candidate) => normalize(candidate, known))
+      .filter((call): call is ToolCall => call !== undefined);
+    if (!found.length) continue;
+    calls.push(...found);
+    rest = rest.replace(text.slice(start, end), '');
   }
 
   if (calls.length) rest = stripWrappers(rest);
   return { calls, rest };
+}
+
+/**
+ * The objects inside a parsed reply that may each be one call: the items of an array, the items of a
+ * `{"tool_calls": [...]}` wrapper, the body of a `{"function_call": {...}}` wrapper, or the object itself. OpenAI-trained
+ * models write the wire shape as text, so these wrappers are the common way a call reaches us in prose.
+ */
+function callCandidates(obj: unknown): unknown[] {
+  if (Array.isArray(obj)) return obj;
+  if (!obj || typeof obj !== 'object') return [obj];
+  const r = obj as Record<string, unknown>;
+  if (Array.isArray(r.tool_calls)) return r.tool_calls;
+  if (r.function_call && typeof r.function_call === 'object') return [r.function_call];
+  return [obj];
 }
 
 /**
@@ -50,7 +63,18 @@ function stripWrappers(text: string): string {
  * First keys that can open a tool call written as JSON: the ones `normalize` reads a name from, and the keys models
  * put before the name (`{"type":"function","function":…}`, `{"id":…,"name":…}`, `{"arguments":…,"name":…}`).
  */
-const CALL_KEYS = new Set(['name', 'tool', 'tool_name', 'function', 'type', 'id', 'arguments', 'parameters']);
+const CALL_KEYS = new Set([
+  'name',
+  'tool',
+  'tool_name',
+  'function',
+  'function_call',
+  'tool_calls',
+  'type',
+  'id',
+  'arguments',
+  'parameters',
+]);
 /** Markers that start a tool call; `<tool_call` covers `<tool_call>` and `<tool_calls>`. */
 const CALL_MARKERS = ['<tool_call', '<|tool_call', '[TOOL_CALLS]', '<function_call'];
 

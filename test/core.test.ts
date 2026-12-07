@@ -159,3 +159,30 @@ describe('extractToolCalls repairs near-JSON', () => {
     expect(extractToolCalls(text, known)).toEqual({ calls: [], rest: text });
   });
 });
+
+describe('extractToolCalls reads calls inside an OpenAI-shaped wrapper', () => {
+  const readA = { function: { name: 'read_file', arguments: { path: 'a.ts' } } };
+  const readB = { function: { name: 'read_file', arguments: { path: 'b.ts' } } };
+
+  it('recovers a call from tool_calls, in each wire shape, and from function_call', () => {
+    for (const text of [
+      '{"tool_calls": [{"name": "read_file", "arguments": {"path": "a.ts"}}]}',
+      '{"tool_calls":[{"type":"function","function":{"name":"read_file","arguments":"{\\"path\\":\\"a.ts\\"}"}}]}',
+      '{"function_call": {"name": "read_file", "arguments": {"path": "a.ts"}}}',
+    ]) {
+      expect(extractToolCalls(text, known), text).toEqual({ calls: [readA], rest: '' });
+    }
+  });
+
+  it('recovers every call in tool_calls, in order', () => {
+    const text =
+      '{"tool_calls": [{"name": "read_file", "arguments": {"path": "a.ts"}}, {"name": "read_file", "arguments": {"path": "b.ts"}}]}';
+    expect(extractToolCalls(text, known)).toEqual({ calls: [readA, readB], rest: '' });
+  });
+
+  it('keeps an empty tool_calls list, and one naming an unknown tool, as text', () => {
+    for (const text of ['{"tool_calls": []}', '{"tool_calls": [{"name": "weather", "arguments": {}}]}']) {
+      expect(extractToolCalls(text, known)).toEqual({ calls: [], rest: text });
+    }
+  });
+});
