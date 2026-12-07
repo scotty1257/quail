@@ -128,6 +128,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - Cancelling now also stops an Ollama request that is still waiting for the model to load.
 
 ### Fixed
+- An HTTP MCP server that restarts gets a new session on the next call, instead of failing every call until quail restarts. Its errors now name the server (`MCP server "docs": …`).
 - Ending a `--worktree` session keeps the worktree, and names the files, when the agent wrote only files git ignores (a built PDF, `data/`). Before, they were deleted along with the worktree under the message "no changes".
 - MCP servers started through a wrapper (`npx`, `uvx`, a shell script) now stop when quail quits. Before, only the wrapper was stopped and the real server kept running.
 - An MCP tool its server marks both read-only and destructive now asks before it runs. Before, the read-only hint alone let it run unasked.
