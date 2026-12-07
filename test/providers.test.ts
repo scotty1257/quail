@@ -103,6 +103,47 @@ describe('ThinkSplitter', () => {
     const parts = [s.push('a <thin'), s.push('g> b <|chan'), s.push('ge', true)];
     expect(parts.map((p) => p.text).join('')).toBe('a <thing> b <|change');
   });
+
+  // Runs chunks the way OpenAIBackend.chat does: a retract moves text already streamed out into the thinking.
+  function splitStream(chunks: string[]): { text: string; thinking: string } {
+    const s = new ThinkSplitter();
+    let text = '';
+    let thinking = '';
+    for (const p of [...chunks.map((c) => s.push(c)), s.push('', true)]) {
+      if (p.retract) {
+        text = text.slice(p.retract.length);
+        thinking += p.retract;
+      }
+      text += p.text;
+      thinking += p.thinking;
+    }
+    return { text, thinking };
+  }
+
+  it('moves reasoning before an orphan </think> to thinking when the template opened <think> itself', () => {
+    expect(splitStream(['Let me check the file.', '\n</think>\n\n', 'The answer is 4.'])).toEqual({
+      text: 'The answer is 4.',
+      thinking: 'Let me check the file.\n',
+    });
+  });
+  it('handles an orphan </think> split across chunks', () => {
+    expect(splitStream(['Reasoning here.</thi', 'nk>Answer.'])).toEqual({
+      text: 'Answer.',
+      thinking: 'Reasoning here.',
+    });
+  });
+  it('keeps a normal <think> block unchanged', () => {
+    expect(splitStream(['<think>a</think>b'])).toEqual({ text: 'b', thinking: 'a' });
+  });
+  it('leaves a reply with no tags as text', () => {
+    expect(splitStream(['hello world'])).toEqual({ text: 'hello world', thinking: '' });
+  });
+  it('keeps a literal </think> in the answer as text after a normal <think> block', () => {
+    expect(splitStream(['<think>x</think>see ', '</think> here'])).toEqual({
+      text: 'see </think> here',
+      thinking: 'x',
+    });
+  });
 });
 
 function sse(chunks: object[]): Response {
@@ -160,6 +201,30 @@ describe('chatStream with a hosted model', () => {
     const done = events.at(-1) as Extract<StreamEvent, { type: 'done' }>;
     expect(done.message.tool_calls).toEqual([{ function: { name: 'read_file', arguments: { path: 'a.ts' } } }]);
     expect(done.stats).toMatchObject({ promptTokens: 12, evalTokens: 7 });
+  });
+
+  it('keeps reasoning from a template that opened <think> itself out of the stored answer', async () => {
+    vi.stubEnv('NOUS_API_KEY', 'nk');
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        sse([
+          { choices: [{ delta: { content: 'Let me think.\n</think>\n\n' } }] },
+          { choices: [{ delta: { content: 'Four.' } }] },
+          { choices: [{ finish_reason: 'stop', delta: {} }] },
+        ]),
+      ),
+    );
+    const events: StreamEvent[] = [];
+    for await (const ev of chatStream('http://unused', {
+      model: 'nous/Hermes-4-70B',
+      messages: [{ role: 'user', content: 'go' }],
+      numCtx: 8192,
+    }))
+      events.push(ev);
+
+    const done = events.at(-1) as Extract<StreamEvent, { type: 'done' }>;
+    expect(done.message.content).toBe('Four.');
   });
 
   it("shows NVIDIA's error detail and how to fix the key", async () => {

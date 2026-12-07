@@ -111,6 +111,8 @@ const THINK_TAGS: [string, string][] = [
   ['<think>', '</think>'],
   ['<|channel>thought', '<channel|>'],
 ];
+/** The close of `<think>` on its own, which a template that opened `<think>` in the prompt sends. */
+const THINK_CLOSE = '</think>';
 
 /** The length of the longest tail of `s` that is the start of one of `tags` (a tag split across chunks). */
 function partialTagTail(s: string, tags: string[]): number {
@@ -126,16 +128,25 @@ export class ThinkSplitter {
   private buf = '';
   /** The closing tag while inside reasoning; undefined outside it. */
   private close: string | undefined;
-  /** Drop the newline that follows `<|channel>thought`, even when it arrives in the next chunk. */
-  private skipNewline = false;
-  push(chunk: string, flush = false): { text: string; thinking: string } {
+  /** Drop the newlines after the end of reasoning, even when they arrive in the next chunk. */
+  private skipNewlines = false;
+  /**
+   * False until any tag has been seen. Some templates open `<think>` in the prompt, so a reply can start inside
+   * reasoning with only its closing tag; until a tag appears, a `</think>` is taken as that close.
+   */
+  private seenTag = false;
+  /** Text streamed out before any tag, which is reasoning if an orphan `</think>` turns up later. */
+  private emittedBeforeTag = '';
+
+  push(chunk: string, flush = false): { text: string; thinking: string; retract?: string } {
     this.buf += chunk;
     let text = '';
     let thinking = '';
+    let retract: string | undefined;
     for (;;) {
-      if (this.skipNewline && this.buf) {
-        if (this.buf.startsWith('\n')) this.buf = this.buf.slice(1);
-        this.skipNewline = false;
+      if (this.skipNewlines && this.buf) {
+        this.buf = this.buf.replace(/^\n+/, '');
+        if (this.buf) this.skipNewlines = false;
       }
       if (this.close) {
         const at = this.buf.indexOf(this.close);
@@ -149,21 +160,39 @@ export class ThinkSplitter {
         const next = THINK_TAGS.map(([open, close]) => ({ open, close, at: this.buf.indexOf(open) }))
           .filter((t) => t.at >= 0)
           .sort((a, b) => a.at - b.at)[0];
+        const orphan = this.seenTag ? -1 : this.buf.indexOf(THINK_CLOSE);
+        if (orphan >= 0 && (!next || orphan < next.at)) {
+          // The text already streamed out was the start of the reasoning, so the caller moves it there.
+          retract = this.emittedBeforeTag;
+          this.emittedBeforeTag = '';
+          thinking += this.buf.slice(0, orphan);
+          this.buf = this.buf.slice(orphan + THINK_CLOSE.length);
+          this.seenTag = true;
+          this.skipNewlines = true;
+          continue;
+        }
         if (next) {
           text += this.buf.slice(0, next.at);
           this.buf = this.buf.slice(next.at + next.open.length);
           this.close = next.close;
-          this.skipNewline = next.open !== '<think>';
+          this.seenTag = true;
+          this.skipNewlines = next.open !== '<think>';
           continue;
         }
       }
       // Hold back a tail that could be the start of a tag split across chunks.
-      const keep = flush ? 0 : partialTagTail(this.buf, this.close ? [this.close] : THINK_TAGS.map(([o]) => o));
+      const openers = THINK_TAGS.map(([o]) => o);
+      const maybeTag = this.close ? [this.close] : this.seenTag ? openers : [...openers, THINK_CLOSE];
+      const keep = flush ? 0 : partialTagTail(this.buf, maybeTag);
       const emit = this.buf.slice(0, this.buf.length - keep);
       this.buf = this.buf.slice(this.buf.length - keep);
-      if (this.close) thinking += emit;
-      else text += emit;
-      return { text, thinking };
+      if (this.close) {
+        thinking += emit;
+      } else {
+        text += emit;
+        if (!this.seenTag) this.emittedBeforeTag += emit;
+      }
+      return { text, thinking, retract };
     }
   }
 }
@@ -341,6 +370,10 @@ export class OpenAIBackend implements Backend {
       }
       if (d.content) {
         const s = split.push(d.content);
+        if (s.retract) {
+          content = content.slice(s.retract.length);
+          thinking += s.retract;
+        }
         if (s.thinking) {
           thinking += s.thinking;
           yield { type: 'thinking', text: s.thinking };
@@ -398,6 +431,10 @@ export class OpenAIBackend implements Backend {
     // Servers end a reply with a finish_reason, [DONE] or both; a stream with neither was cut off.
     if (!finish && !sawDone) throw truncatedError(r.provider);
     const tail = split.push('', true);
+    if (tail.retract) {
+      content = content.slice(tail.retract.length);
+      thinking += tail.retract;
+    }
     if (tail.thinking) thinking += tail.thinking;
     if (tail.text) {
       content += tail.text;
