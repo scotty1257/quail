@@ -129,6 +129,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - Cancelling now also stops an Ollama request that is still waiting for the model to load.
 
 ### Fixed
+- `/rewind` and `/retry` find the right turn after a compaction. Before, they trimmed the conversation at the wrong place while the files went back to the chosen turn. A turn that was summarised away now restores the files and leaves the conversation as it is, and says so.
 - A tool call cut off at the reply's token limit no longer runs with empty arguments. The model is told to write long content in parts, and you get a notice naming `watchdog.maxTokens`.
 - An MCP tool whose name matches one of quail's own tools, or another MCP tool, is skipped with a warning at startup and in `/mcp`. Before, it silently replaced the other tool. Rename the server in `[mcp.servers.<name>]` to use it.
 - `/rewind` no longer lists a file you kept as restored when its name has non-ASCII characters (`café.txt`).
