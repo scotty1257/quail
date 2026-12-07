@@ -408,3 +408,47 @@ describe('classifyCommand: git global options and find -delete', () => {
     expect(danger('rm -rf .')).toBe(DELETE);
   });
 });
+
+describe('classifyCommand: git commands that discard uncommitted work', () => {
+  const danger = (command: string) => classifyCommand(command).danger;
+  const GIT = 'destructive or outward git command';
+
+  it.each([
+    'git checkout .',
+    'git checkout HEAD -- .',
+    'git checkout -f main',
+    'git checkout --force main',
+    'git checkout main src/a.ts',
+    'git checkout src/a.ts',
+    'git checkout ./a',
+    'git restore .',
+    'git restore a.ts',
+    'git restore --worktree src/a.ts',
+    'git restore --staged --worktree a.ts',
+    'git reset --merge',
+    'git stash clear',
+    'git stash drop',
+    'git stash drop stash@{1}',
+    'git --no-pager checkout .',
+    'git -C sub restore .',
+  ])('%j is a destructive or outward git command', (command) => {
+    expect(danger(command)).toBe(GIT);
+  });
+
+  it.each([
+    'git checkout main',
+    'git checkout feature/login',
+    'git checkout -b fix-x',
+    'git checkout -b x origin/x',
+    'git switch main',
+    'git restore --staged a.ts',
+    'git restore -S a.ts',
+    'git stash',
+    'git stash pop',
+    'git stash list',
+    'git reset --soft HEAD~1',
+    'git reset HEAD a.ts',
+  ])('%j has no danger', (command) => {
+    expect(danger(command)).toBeUndefined();
+  });
+});

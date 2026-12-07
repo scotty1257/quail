@@ -168,6 +168,43 @@ function gitSubcommand(argv: string[]): { subcommand: string; args: string[] } |
   return { subcommand: argv[i], args: argv.slice(i + 1) };
 }
 
+/** `git checkout` options that take their value in the next word: `-b x` names a new branch, so `x` is not a path. */
+const CHECKOUT_VALUE_OPTIONS = new Set(['-b', '-B', '--orphan']);
+
+/** The non-option words of a git command's args, up to a `--`, skipping the value of each option in `valueOptions`. */
+function positionalWords(args: string[], valueOptions: Set<string>): string[] {
+  const words: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === '--') break;
+    if (valueOptions.has(args[i])) i++;
+    else if (!args[i].startsWith('-')) words.push(args[i]);
+  }
+  return words;
+}
+
+/** A word that names a file rather than a branch: `./a`, `../a`, or one ending in an extension (`src/a.ts`). */
+const looksLikePath = (word: string) => /^\.\.?\//.test(word) || /\.[A-Za-z0-9]{1,8}$/.test(word);
+
+/**
+ * Whether `git checkout` throws away uncommitted work: it forces past local changes, or it takes paths (a `--` with a
+ * word after it, a `.`, two words, or one that looks like a file). `git checkout main` and `git checkout -b x` only
+ * switch or create a branch, so they stay as they are.
+ */
+function checkoutDiscards(args: string[]): boolean {
+  if (args.some((a) => a === '-f' || a === '--force' || a === '.')) return true;
+  const dashes = args.indexOf('--');
+  if (dashes !== -1 && dashes < args.length - 1) return true;
+  const words = positionalWords(args, CHECKOUT_VALUE_OPTIONS);
+  return words.length > 1 || (words.length === 1 && looksLikePath(words[0]));
+}
+
+/**
+ * Whether `git restore` can discard uncommitted work. Only `--staged` without `--worktree` is safe: it unstages and
+ * leaves the files as they are.
+ */
+const restoreDiscards = (args: string[]) =>
+  !(args.some((a) => a === '--staged' || a === '-S') && !args.some((a) => a === '--worktree' || a === '-W'));
+
 /** Whether a git command is one of the DANGEROUS git subcommands, with the same flags, however its global options sit. */
 function isDestructiveGit(argv: string[]): boolean {
   const git = gitSubcommand(argv);
@@ -178,11 +215,15 @@ function isDestructiveGit(argv: string[]): boolean {
     case 'rebase':
       return true;
     case 'reset':
-      return args.includes('--hard');
+      return args.includes('--hard') || args.includes('--merge');
     case 'clean':
       return args.some((a) => /^-\w*f/.test(a) || a === '--force');
     case 'checkout':
-      return args[0] === '--' && args.length > 1;
+      return checkoutDiscards(args);
+    case 'restore':
+      return restoreDiscards(args);
+    case 'stash':
+      return args[0] === 'clear' || args[0] === 'drop';
     case 'branch':
       return args.includes('-D');
     default:
