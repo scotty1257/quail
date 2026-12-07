@@ -117,6 +117,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - Cancelling now also stops an Ollama request that is still waiting for the model to load.
 
 ### Fixed
+- A tool call that a model writes as text in the OpenAI wire shape (`{"tool_calls": [...]}` or `{"function_call": {...}}`) now runs, instead of being shown as raw JSON in the reply.
 - A tool call that a model writes as text with a trailing comma or Python's `True`/`False`/`None` now runs, instead of being dropped and shown as raw JSON in the reply.
 - Auto mode now asks before `find … -delete` and before destructive git commands with an option in front of the subcommand (`git --no-pager push`, `git -C dir reset --hard`, `git -c x=y push`), as it already did for `rm -rf` and plain `git push`.
 - Memory suggestions at the end of a chat now read what you typed, even after a long block of remembered facts and todos, and leave out quail's automatic check messages.
