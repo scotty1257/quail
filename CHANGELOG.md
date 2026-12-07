@@ -117,6 +117,10 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - Cancelling now also stops an Ollama request that is still waiting for the model to load.
 
 ### Fixed
+- A flag a model sends as `"True"`, `"yes"` or `"1"` now means true; it used to be read as false, so `run_command` ran a server in the foreground and `edit_file` replaced only the first match. A value quail can't read gets an error naming the field. Arrays and objects sent as JSON text are accepted.
+- `fetch_url` refuses PDFs, images and other files, and tells the model to use `web_search`, instead of handing their bytes over as page text. A page served without a Content-Type is read as HTML when it is one.
+- `/export ~/notes.md` writes under your home folder, and a relative name goes in the session's folder; `~` used to fail with ENOENT.
+- `/diff` no longer says one more line is hidden than really is.
 - When the model sends an empty reply and quail can't retry it on the heavy model, the turn now says so and what to do (send it again, `/model`, set `models.heavy`, or `ollama pull` the heavy model) instead of ending with nothing on screen.
 - A tool call that a model writes as text in the OpenAI wire shape (`{"tool_calls": [...]}` or `{"function_call": {...}}`) now runs, instead of being shown as raw JSON in the reply.
 - A tool call that a model writes as text with a trailing comma or Python's `True`/`False`/`None` now runs, instead of being dropped and shown as raw JSON in the reply.
