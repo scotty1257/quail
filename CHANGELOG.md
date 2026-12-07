@@ -5,6 +5,9 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 ## [Unreleased]
 
 ### Added
+- A tool call that uses another agent tool's name, such as `bash`, `Read`, `ls` or `str_replace`, now runs the matching quail tool (`run_command`, `read_file`, `list_dir`, `edit_file`) instead of being refused as an unknown tool. The result starts with `(ran as run_command)` so the model learns the real name. Plan mode and subagents still get only their own tools.
+- A tool call that uses another agent tool's argument names, such as `file_path` for `path`, `old_str`/`new_str` for `old_string`/`new_string`, or `cmd` for `command`, now runs instead of failing with "Invalid arguments". A call that sends two different names for the same argument still fails.
+- `grep` with a pattern that isn't a valid regex, such as `foo(` copied from code, now searches for it as plain text and says so on the first line, instead of failing with ripgrep's parse error.
 - The header card now stretches across the whole window and has a speckled quail egg that slowly spins in 3D while it is on screen in fullscreen mode. Inline mode shows it still, and it is left out on narrow terminals and in terminals without colour.
 - `checks.stuckNudge` (off by default, experimental): when a command fails again after the model edited the same file before both failures, quail adds a note to that result asking it to find what failed and say what is wrong before editing again (once a turn).
 - When another program using Ollama makes quail's model reload in the middle of a turn, quail now tells you once per session which model it is and how to stop it (close the other program, or set `OLLAMA_MAX_LOADED_MODELS=2` if both fit). `quail stats` splits model reloads by cause: another program, quail's own model switches, or unknown.
