@@ -130,6 +130,11 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - Cancelling now also stops an Ollama request that is still waiting for the model to load.
 
 ### Fixed
+- On OpenAI-compatible servers (llama-server, OpenRouter, NVIDIA NIM), a tool call whose arguments miss a closing brace runs with the arguments the model meant, instead of none. Arguments cut off inside a value are still refused, so half a file is never written.
+- A rate limit (HTTP 429) says the provider is rate-limiting and to wait or check your plan's limits, and a proxy's HTML error page is one sentence naming the status and server instead of the page's markup.
+- An MCP tool named `tool_search` or `call_tool` is skipped with a warning, as a clash with a built-in tool is, instead of hiding quail's own tool or becoming unreachable.
+- An MCP tool whose schema uses draft-07 `definitions` keeps its parameters (the model used to see none), and a tool whose parameters still can't be read is listed in the MCP warnings.
+- Saving a memory no longer deletes an unrelated fact when the fast model names the wrong one, and facts that differ by a symbol ("Knows C#" and "Knows C", "7.5 kg" and "75 kg") are kept apart.
 - A file quail writes privately (credentials, settings, the config when `/model` saves it) is made readable by you only, even when it had been loosened by a dotfiles sync or a copy. A new API key used to sit in a world-readable file for a moment.
 - `code_nav` with a symbol like `Parser.parse` and no path finds the method in `Parser`, not the first `parse` in the project.
 - An empty `code_nav` answer (no references, no definition) comes back at once instead of after about 6 seconds of retries.
