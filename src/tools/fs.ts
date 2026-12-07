@@ -120,7 +120,6 @@ export const readFileTool = defineTool({
     const text = await readFile(abs, 'utf8');
     if (text.includes('\u0000')) return { output: 'Binary file; not shown.', isError: true, summary: 'binary' };
     // A file's final newline ends its last line; it doesn't start an empty one (that would count as line N+1).
-    // A file's final newline ends its last line; it doesn't start an empty one (that would count as line N+1).
     const lines = text.endsWith('\n') ? text.slice(0, -1).split('\n') : text.split('\n');
     const start = Math.max(1, Math.floor(offset));
     const slice = lines.slice(start - 1, start - 1 + limit);
@@ -315,7 +314,12 @@ async function searchWithRg(
     lines.push(`${prefix}${m.line}:${m.text}`);
   }
   // A file the deny or ask rules cover is left out of the note too, so its name doesn't leak.
-  const skipped = unreadableNote(unreadable.filter((p) => !blocked.test(p)).map((p) => shownPath(ctx.cwd, p)));
+  const skipped = unreadableNote(
+    unreadable
+      .map((p) => resolve(ctx.cwd, p)) // rg prints paths as it reached them; the rules need absolute ones
+      .filter((p) => !blocked.test(p))
+      .map((p) => shownPath(ctx.cwd, p)),
+  );
   if (!lines.length) return { output: `No matches.\n${HIDDEN_NOTE}${skipped}${blocked.note()}`, summary: 'no matches' };
   return {
     output: truncate(lines.slice(0, 200).join('\n'), 15000) + skipped + blocked.note(),

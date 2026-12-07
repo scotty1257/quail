@@ -67,6 +67,21 @@ describe.skipIf(process.getuid?.() === 0)('grep when one file cannot be read', (
     }
   });
 
+  it('does not name an unreadable file a deny rule covers', async () => {
+    const d = realTempDir('fs-edges');
+    writeFileSync(join(d, 'ok.txt'), 'needle here\n');
+    writeFileSync(join(d, 'secret.txt'), 'needle\n');
+    chmodSync(join(d, 'secret.txt'), 0o000);
+    try {
+      const ctx = { ...toolCtx(d), readBlocked: (_tool: string, abs: string) => abs === join(d, 'secret.txt') };
+      const r = (await grepTool.run({ pattern: 'needle', path: '.' } as never, ctx as never)) as { output: string };
+      expect(r.output).toContain('needle here');
+      expect(r.output).not.toContain('secret.txt');
+    } finally {
+      chmodSync(join(d, 'secret.txt'), 0o644);
+    }
+  });
+
   it('says No matches, not an error, when the only unreadable file is the one that matches', async () => {
     const d = realTempDir('fs-edges');
     writeFileSync(join(d, 'ok.txt'), 'nothing\n');
