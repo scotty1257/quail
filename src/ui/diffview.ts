@@ -81,7 +81,8 @@ function parseDiff(patch: string): DiffLine[] {
   const out: DiffLine[] = [];
   let file: FileLine | undefined;
   let inHunk = false;
-  for (const text of patch.split('\n')) {
+  // git ends its output with a newline; splitting on it would count an empty last line as content.
+  for (const text of patch.replace(/\n$/, '').split('\n')) {
     if (text.startsWith('diff --git ')) {
       file = { kind: 'file', path: gitHeaderPath(text), text };
       out.push(file);
@@ -158,6 +159,6 @@ export function renderDiff(patch: string, maxLines = 400, cwd?: string): string 
     shown++;
   }
   const rest = body.length - shown;
-  if (rest > 1) out.push(faint(`… ${rest} more lines (git diff shows them all)`));
+  if (rest > 0) out.push(faint(`… ${rest} more ${rest === 1 ? 'line' : 'lines'} (git diff shows them all)`));
   return out.join('\n');
 }

@@ -41,6 +41,14 @@ describe('diff view', () => {
     const big = 'diff --git a/x b/x\n@@ -1 +1,500 @@\n' + Array.from({ length: 500 }, (_, i) => `+l${i}`).join('\n');
     expect(renderDiff(big, 50).replace(/\x1b\[[0-9;]*m/g, '')).toMatch(/… \d+ more lines/);
   });
+  it('counts only the real lines it left out, not the newline git ends with', () => {
+    const patch = `diff --git a/f.txt b/f.txt\n@@ -0,0 +1,5 @@\n${[0, 1, 2, 3, 4].map((i) => `+line${i}`).join('\n')}\n`;
+    const strip = (s: string) => s.replace(/\x1b\[[0-9;]*m/g, '');
+    // The file header and the hunk line count as shown lines too: 7 in all.
+    expect(strip(renderDiff(patch, 4))).toContain('… 3 more lines');
+    expect(strip(renderDiff(patch, 6))).toContain('… 1 more line (');
+    expect(strip(renderDiff(patch, 7))).not.toContain('more line');
+  });
   it('says when there is nothing', () => {
     expect(renderDiff('').replace(/\x1b\[[0-9;]*m/g, '')).toBe('No changes.');
   });
