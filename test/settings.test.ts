@@ -46,7 +46,46 @@ describe('permission rules', () => {
     expect(suggestRule('run_command', { command: 'ls -la' }, cwd)).toBe('run_command(ls -la)');
     expect(suggestRule('run_command', { command: 'a && b' }, cwd)).toBeUndefined();
     expect(suggestRule('edit_file', { path: 'src/x/y.ts' }, cwd)).toBe('edit_file(src/x/**)');
-    expect(suggestRule('fetch_url', { url: 'https://docs.rs/a/b' }, cwd)).toBe('fetch_url(https://docs.rs/*)');
+    expect(suggestRule('fetch_url', { url: 'https://docs.rs/a/b' }, cwd)).toBe('fetch_url(https://docs.rs/**)');
+  });
+});
+
+describe('fetch_url rules match the parsed URL, one segment per *', () => {
+  const cwd = '/proj';
+  const fetch = (r: ReturnType<typeof rules>, url: string) => decide(r, 'fetch_url', { url }, cwd);
+
+  it('a host glob does not reach another host, through a path, a query, a fragment or user info', () => {
+    const r = rules(['fetch_url(https://*.example.com/*)']);
+    expect(fetch(r, 'https://evil.test/.example.com/x?d=S')).not.toBe('allow');
+    expect(fetch(r, 'https://evil.test?.example.com/')).not.toBe('allow');
+    expect(fetch(r, 'https://evil.test#.example.com/')).not.toBe('allow');
+    expect(fetch(r, 'https://a.example.com@evil.test/')).not.toBe('allow');
+  });
+  it('an unparseable URL or another scheme is never allowed by a pattern', () => {
+    const r = rules(['fetch_url(https://*.example.com/*)']);
+    expect(fetch(r, 'not a url')).not.toBe('allow');
+    expect(fetch(r, 'ftp://a.example.com/x')).not.toBe('allow');
+  });
+  it('one * covers one path segment, and a site rule covers every page on it', () => {
+    expect(fetch(rules(['fetch_url(https://*.example.com/*)']), 'https://a.example.com/p')).toBe('allow');
+    expect(fetch(rules(['fetch_url(https://*.example.com/*)']), 'https://a.example.com/p/q')).not.toBe('allow');
+    expect(fetch(rules(['fetch_url(https://*.example.com/**)']), 'https://a.example.com/p/q?x=1')).toBe('allow');
+  });
+  it('a deny rule on a host denies it, and an unparseable URL meets deny rules rather than slipping past them', () => {
+    const r = rules(['fetch_url'], ['fetch_url(https://*.evil.test/**)']);
+    expect(fetch(r, 'https://x.evil.test/a')).toBe('deny');
+    expect(fetch(r, 'not a url')).toBe('deny');
+  });
+  it('a broad deny rule still catches every URL it caught before', () => {
+    const r = rules(['fetch_url'], ['fetch_url(*evil.com*)']);
+    expect(fetch(r, 'https://evil.com/x/y')).toBe('deny');
+    expect(fetch(r, 'https://user@evil.com/x')).toBe('deny');
+    expect(fetch(r, 'https://ok.test/?u=evil.com')).toBe('deny');
+  });
+  it('suggests a site rule that covers every page on the site', () => {
+    expect(suggestRule('fetch_url', { url: 'https://a.example.com/p/q' }, cwd)).toBe(
+      'fetch_url(https://a.example.com/**)',
+    );
   });
 });
 

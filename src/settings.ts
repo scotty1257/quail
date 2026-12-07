@@ -460,14 +460,42 @@ function parseRule(rule: string): { tool: string; pattern?: string } | undefined
   return m ? { tool: m[1], pattern: m[2]?.trim() } : undefined;
 }
 
-function matchOne(rule: string, tool: string, subject: string | undefined): boolean {
+/**
+ * The form a fetch_url subject is matched in: scheme, host, port, path and query, with no user info or fragment, so a
+ * pattern sees where the request really goes. Undefined for anything that isn't an http or https URL.
+ */
+function normalizedUrl(raw: string): string | undefined {
+  let u: URL;
+  try {
+    u = new URL(raw);
+  } catch {
+    return undefined;
+  }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') return undefined;
+  return `${u.protocol}//${u.host}${u.pathname}${u.search}`;
+}
+
+/**
+ * Whether one rule covers a call's subject. A fetch_url pattern is matched on the normalised URL with paths on, so
+ * a host glob like `https://*.example.com/` can't reach another host through a path, query or fragment, and one `*`
+ * stays in one segment (`**` spans them). Deny and ask rules (`careful`) also keep their old, looser reading, where
+ * `*` spans anything, so a broad rule like `fetch_url(*evil.com*)` still catches every URL it caught before; and a
+ * URL that doesn't parse meets them but never an allow rule.
+ */
+function matchOne(rule: string, tool: string, subject: string | undefined, careful = false): boolean {
   const r = parseRule(rule);
   if (!r) return false;
   if (r.tool !== '*' && r.tool !== tool) return false;
   if (!r.pattern || r.pattern === '*' || r.pattern === '**') return true;
   if (subject === undefined) return false;
   if (tool === 'run_command') return commandGlob(r.pattern).test(subject);
-  return globToRegex(r.pattern, tool !== 'web_search' && tool !== 'fetch_url').test(subject);
+  if (tool === 'fetch_url') {
+    const url = normalizedUrl(subject);
+    if (url === undefined) return careful;
+    if (globToRegex(r.pattern, true).test(url)) return true;
+    return careful && (globToRegex(r.pattern, false).test(url) || globToRegex(r.pattern, false).test(subject));
+  }
+  return globToRegex(r.pattern, tool !== 'web_search').test(subject);
 }
 
 /**
@@ -547,7 +575,7 @@ export function decide(rules: Rules, tool: string, args: Record<string, unknown>
   const target = pathTarget(tool, args, cwd);
   const subject = target ? undefined : ruleSubject(tool, args, cwd);
   const any = (list: string[], careful: boolean) =>
-    list.some((r) => (target ? matchPath(r, tool, target, cwd, careful) : matchOne(r, tool, subject)));
+    list.some((r) => (target ? matchPath(r, tool, target, cwd, careful) : matchOne(r, tool, subject, careful)));
   if (any(rules.deny, true)) return 'deny';
   if (any(rules.ask, true)) return 'ask';
   if (any(rules.allow, false)) return 'allow';
@@ -637,8 +665,9 @@ export function suggestRule(tool: string, args: Record<string, unknown>, cwd: st
     return `${tool}(${dir === '.' ? '**' : `${dir}/**`})`;
   }
   if (tool === 'fetch_url' && subject) {
+    // `/**`, not `/*`: "always allow this site" covers every page on it, while the host stays fixed.
     try {
-      return `fetch_url(${new URL(subject).origin}/*)`;
+      return `fetch_url(${new URL(subject).origin}/**)`;
     } catch {
       return undefined;
     }
