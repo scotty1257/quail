@@ -31,10 +31,14 @@ const ENUMS: Record<string, string[]> = {
 const RANGES: Record<string, [number, number]> = {
   'compaction.trigger': [0.05, 1],
   'compaction.target': [0.05, 1],
+  'compaction.cooldownSteps': [0, 1000],
   'ui.notifyAfter': [0, 86_400],
   'voice.maxSeconds': [1, 600],
   maxSteps: [1, 10_000],
 };
+
+/** Numbers that count something, so 2.5 steps is as wrong as -2. */
+const WHOLE_NUMBERS = new Set(['compaction.cooldownSteps']);
 
 function distance(a: string, b: string): number {
   const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]);
@@ -152,6 +156,11 @@ export function validateConfig(raw: Record<string, unknown>, defaults: Record<st
       delete obj[key];
       return;
     }
+    if (WHOLE_NUMBERS.has(path) && !Number.isInteger(v)) {
+      issues.push({ path, message: `${v} is not a whole number; using the default (${d})` });
+      delete obj[key];
+      return;
+    }
     const range = RANGES[path];
     if (range && ((v as number) < range[0] || (v as number) > range[1])) {
       issues.push({ path, message: `${v} is outside ${range[0]}–${range[1]}; using the default (${d})` });
@@ -166,5 +175,39 @@ export function validateConfig(raw: Record<string, unknown>, defaults: Record<st
     delete obj[key];
   };
   walk(raw, defaults, '');
+  checkCompactionThresholds(raw, defaults, issues);
   return issues;
+}
+
+/**
+ * The compaction target must be below the trigger. This runs after the walk, on the effective values (the user's or
+ * the default), because a value the user left out still takes part. A target at or above the trigger makes every
+ * compaction summarize again without freeing anything, so both values go and the defaults apply together. A user
+ * trigger that clashes with the default target is dropped on its own.
+ */
+function checkCompactionThresholds(
+  raw: Record<string, unknown>,
+  defaults: Record<string, unknown>,
+  issues: ConfigIssue[],
+): void {
+  const user = raw.compaction;
+  if (!isObj(user)) return;
+  const def = defaults.compaction as { trigger: number; target: number };
+  const trigger = (user.trigger ?? def.trigger) as number;
+  const target = (user.target ?? def.target) as number;
+  if (target < trigger) return;
+  if ('target' in user) {
+    issues.push({
+      path: 'compaction.target',
+      message: `must be below compaction.trigger (${trigger}); using the defaults`,
+    });
+    delete user.target;
+    if (def.target >= trigger) delete user.trigger;
+    return;
+  }
+  issues.push({
+    path: 'compaction.trigger',
+    message: `must be above compaction.target (${target}); using the default (${def.trigger})`,
+  });
+  delete user.trigger;
 }

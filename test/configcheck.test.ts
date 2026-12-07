@@ -117,3 +117,33 @@ describe('parseConfigText', () => {
     expect(() => parseConfigText('[models]\ncode = qwen3.5:4b\n')).toThrow();
   });
 });
+
+describe('validateConfig compaction thresholds', () => {
+  it('reports a target at or above the trigger and falls back to the defaults for both', () => {
+    const { issues, cleaned } = check({ compaction: { trigger: 0.3, target: 0.35 } });
+    expect(issues.map((i) => i.path)).toEqual(['compaction.target']);
+    expect(issues[0].message).toBe('must be below compaction.trigger (0.3); using the defaults');
+    expect(cleaned).toEqual({ compaction: {} });
+  });
+  it('reports a trigger that is not above the default target', () => {
+    const { issues, cleaned } = check({ compaction: { trigger: 0.3 } });
+    expect(issues.map((i) => i.path)).toEqual(['compaction.trigger']);
+    expect(issues[0].message).toBe('must be above compaction.target (0.35); using the default (0.78)');
+    expect(cleaned).toEqual({ compaction: {} });
+  });
+  it('accepts a target below its trigger', () => {
+    expect(check({ compaction: { trigger: 0.9, target: 0.5 } }).issues).toEqual([]);
+  });
+  it('reports a negative or fractional cooldownSteps and drops it so the default applies', () => {
+    const negative = check({ compaction: { cooldownSteps: -2 } });
+    expect(negative.issues.map((i) => i.path)).toEqual(['compaction.cooldownSteps']);
+    expect(negative.cleaned).toEqual({ compaction: {} });
+    const fractional = check({ compaction: { cooldownSteps: 2.5 } });
+    expect(fractional.issues.map((i) => i.path)).toEqual(['compaction.cooldownSteps']);
+    expect(fractional.cleaned).toEqual({ compaction: {} });
+  });
+  it('accepts cooldownSteps of 0 and of 10', () => {
+    expect(check({ compaction: { cooldownSteps: 0 } }).issues).toEqual([]);
+    expect(check({ compaction: { cooldownSteps: 10 } }).issues).toEqual([]);
+  });
+});
