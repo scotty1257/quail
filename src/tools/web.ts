@@ -223,6 +223,12 @@ export interface FetchOptions {
 const FETCH_TIMEOUT_MS = 25000;
 
 /**
+ * Most of a page's bytes that are read. fetch_url keeps about 12 000 characters of text, so a larger page is only
+ * sampled: the cap bounds the memory and the parse time a multi-megabyte page would otherwise cost.
+ */
+const MAX_PAGE_BYTES = 2 * 1024 * 1024;
+
+/**
  * An HTML page with scripts and less readable text than this is treated as empty: in practice an app shell (`<div
  * id="root">`) that needs JavaScript to show anything. A short page without scripts (a stub, a notice, "Access
  * denied") is still an answer, so it is returned.
@@ -280,7 +286,7 @@ export async function fetchReadable(
   url: string,
   signal: AbortSignal,
   opts: FetchOptions = {},
-): Promise<{ title: string; text: string }> {
+): Promise<{ title: string; text: string; cut: boolean }> {
   try {
     new URL(url);
   } catch {
@@ -310,7 +316,7 @@ async function readPage(
   url: string,
   signal: AbortSignal,
   opts: FetchOptions,
-): Promise<{ title: string; text: string }> {
+): Promise<{ title: string; text: string; cut: boolean }> {
   const r = await guardedFetch(
     url,
     {
@@ -331,8 +337,9 @@ async function readPage(
     await r.body?.cancel();
     throw new FetchError('not_text', notTextMessage(url, type));
   }
-  const body = decodePage(new Uint8Array(await r.arrayBuffer()), type);
-  if (readableKind(type, body) !== 'html') return { title: url, text: body };
+  const { bytes, cut } = await readBodyBytes(r);
+  const body = decodePage(bytes, type);
+  if (readableKind(type, body) !== 'html') return { title: url, text: body, cut };
   const title = body.match(/<title[^>]*>([^<]*)<\/title>/i)?.[1]?.trim() ?? url;
   const text = htmlText(body);
   if (looksEmpty(body, text))
@@ -343,7 +350,38 @@ async function readPage(
         'Use web_search to find another source.',
       ].join('\n'),
     );
-  return { title, text };
+  return { title, text, cut };
+}
+
+/**
+ * The body's first MAX_PAGE_BYTES, read as a stream so the rest is never downloaded. `cut` is true when the body
+ * was longer; the reader is cancelled then, which closes the connection.
+ */
+async function readBodyBytes(r: Response): Promise<{ bytes: Uint8Array; cut: boolean }> {
+  const reader = r.body?.getReader();
+  if (!reader) return { bytes: new Uint8Array(0), cut: false };
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return { bytes: joinChunks(chunks, size), cut: false };
+    chunks.push(value);
+    size += value.byteLength;
+    if (size > MAX_PAGE_BYTES) {
+      await reader.cancel();
+      return { bytes: joinChunks(chunks, size).subarray(0, MAX_PAGE_BYTES), cut: true };
+    }
+  }
+}
+
+function joinChunks(chunks: Uint8Array[], size: number): Uint8Array {
+  const out = new Uint8Array(size);
+  let offset = 0;
+  for (const c of chunks) {
+    out.set(c, offset);
+    offset += c.byteLength;
+  }
+  return out;
 }
 
 /** How far into the body to look for a `<meta>` charset: the head of a page, where the declaration sits. */
@@ -411,9 +449,10 @@ function failureSummary(e: FetchError): string {
  */
 export async function readUrl(url: string, signal: AbortSignal, opts: FetchOptions = {}): Promise<ToolResult> {
   try {
-    const { title, text } = await fetchReadable(url, signal, opts);
+    const { title, text, cut } = await fetchReadable(url, signal, opts);
+    const note = cut ? `\n\n(page cut at ${MAX_PAGE_BYTES / (1024 * 1024)} MB)` : '';
     return {
-      output: `# ${title}\n\n${truncate(text, 12000)}`,
+      output: `# ${title}\n\n${truncate(text, 12000)}${note}`,
       summary: `${title.slice(0, 60)} · ${text.length.toLocaleString()} chars`,
     };
   } catch (e) {

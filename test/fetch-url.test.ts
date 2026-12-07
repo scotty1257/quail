@@ -1,4 +1,4 @@
-import { createServer, type Server } from 'node:http';
+import { createServer, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Config } from '../src/config';
@@ -40,6 +40,32 @@ const CHARSET_PAGES: Record<string, { type: string; body: Buffer }> = {
   },
 };
 
+/** Waits for the socket to drain, or for the client to go away, removing both listeners either way. */
+function untilDrainedOrClosed(res: ServerResponse): Promise<void> {
+  return new Promise((resolve) => {
+    const done = () => {
+      res.off('drain', done);
+      res.off('close', done);
+      resolve();
+    };
+    res.on('drain', done);
+    res.on('close', done);
+  });
+}
+
+/**
+ * Streams about 50 MB of HTML a chunk at a time, so the test never holds it in memory. Stops when the client goes away.
+ */
+async function streamHugePage(res: ServerResponse): Promise<void> {
+  res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+  res.write('<html><head><title>Huge</title></head><body>');
+  const chunk = '<p>x</p>'.repeat(8192);
+  for (let sent = 0; sent < 50 * 1024 * 1024 && !res.destroyed; sent += chunk.length) {
+    if (!res.write(chunk)) await untilDrainedOrClosed(res);
+  }
+  res.end('</body></html>');
+}
+
 let server: Server;
 let base: string;
 
@@ -48,6 +74,8 @@ beforeAll(async () => {
     if (req.url === '/page' || req.url === '/wiki/A_(b)') {
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
       res.end(ARTICLE);
+    } else if (req.url === '/huge') {
+      void streamHugePage(res);
     } else if (req.url?.startsWith('/charset/')) {
       const [, , name] = req.url.split('/');
       const page = CHARSET_PAGES[name];
@@ -91,6 +119,16 @@ describe('cleanUrl', () => {
 
   it('keeps the ) of a balanced pair at the end of a wiki title, and drops the period after it', () => {
     expect(cleanUrl('http://h/wiki/A_(b).')).toBe('http://h/wiki/A_(b)');
+  });
+});
+
+describe('fetch_url stops reading a page after 2 MB', () => {
+  it('returns a 50 MB page quickly and notes that it was cut', async () => {
+    const started = Date.now();
+    const r = await readUrl(`${base}/huge`, ctx.signal, { privateApproved: true });
+    expect(Date.now() - started).toBeLessThan(5000);
+    expect(r.isError).toBeFalsy();
+    expect(r.output).toMatch(/\(page cut at 2 MB\)$/);
   });
 });
 
