@@ -418,6 +418,9 @@ async function cmdHeavy(ctx: SlashContext) {
 async function cmdModel(ctx: SlashContext) {
   const { s, arg, notice, setPicker, setConnect } = ctx;
   if (arg === 'save') {
+    // The heavy model is a one-off: saving it would make it the mode's default for every later session.
+    if (s.model === s.config.models.heavy && s.config.models.heavy !== s.config.models[s.mode])
+      return notice("You're on the heavy model; /heavy to switch back, then /model save", 'warn');
     // Make the current model this mode's default, editing only that line of config.toml.
     try {
       saveModelChoice(configPath(), s.mode, s.model);

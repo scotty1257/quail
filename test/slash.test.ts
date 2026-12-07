@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import type { Session } from '../src/agent/session';
+import { commandsDir, configDir, configPath } from '../src/paths';
 import { BUILTIN, findCommand, helpList, runSlash, SLASH_COMMANDS, type SlashHost } from '../src/ui/slash';
 
 /** A host whose every action is a spy, around a bare session in an empty temp folder. */
@@ -261,6 +262,35 @@ describe('on and off arguments', () => {
     expect(host.notice).toHaveBeenCalledWith('Usage: /plan [on|off|clear|show]', 'warn');
     await runSlash('/plan clear', host);
     expect(host.s.plan).toEqual([]);
+  });
+});
+
+describe('/model save', () => {
+  const models = { code: 'ornith-1.5:9b', chat: 'ornith-1.5:9b', heavy: 'gpt-oss:20b' };
+  const configText = '[models]\ncode = "ornith-1.5:9b"\n';
+
+  function writeConfig() {
+    mkdirSync(configDir(), { recursive: true });
+    writeFileSync(configPath(), configText);
+  }
+
+  it('refuses on the heavy model and leaves config.toml unchanged', async () => {
+    writeConfig();
+    const host = fakeHost({}, { mode: 'code', model: models.heavy, config: { models } } as never);
+    await runSlash('/model save', host);
+    expect(readFileSync(configPath(), 'utf8')).toBe(configText);
+    expect(host.notice).toHaveBeenCalledWith(
+      "You're on the heavy model; /heavy to switch back, then /model save",
+      'warn',
+    );
+  });
+
+  it('still saves the current model when it is not the heavy one', async () => {
+    writeConfig();
+    const host = fakeHost({}, { mode: 'code', model: 'qwen3:4b', config: { models } } as never);
+    await runSlash('/model save', host);
+    expect(readFileSync(configPath(), 'utf8')).toContain('qwen3:4b');
+    expect(host.notice).toHaveBeenCalledWith(expect.stringMatching(/^Saved: code mode/), 'ok');
   });
 });
 
