@@ -1,5 +1,5 @@
 import { writeFileSync } from 'node:fs';
-import { isAbsolute, join, relative } from 'node:path';
+import { isAbsolute, relative } from 'node:path';
 import { compactNotice } from '../agent/compaction';
 import type { Session } from '../agent/session';
 import { loadAgents } from '../agents';
