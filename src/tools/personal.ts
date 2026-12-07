@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { parseWhen } from '../apple';
 import { nowString } from '../clock';
 import { recall, saveMemory } from '../memory';
 import * as store from '../store/db';
@@ -108,7 +109,12 @@ export const todosTool = defineTool({
   async run({ action, text, due, id }) {
     if (action === 'add') {
       if (!text) return { output: 'text is required.', isError: true };
-      return { output: `Added todo #${store.addTodo(text, due)}.`, summary: 'added' };
+      const day = due?.trim();
+      // Due dates are sorted and compared with today as text, so anything but a real YYYY-MM-DD would sort last and
+      // could never be compared ("tomorrow" stays "tomorrow" forever).
+      if (day && !(/^\d{4}-\d{2}-\d{2}$/.test(day) && parseWhen(day)))
+        return { output: `"${due}" isn't a date. Give due as YYYY-MM-DD, or leave it out.`, isError: true };
+      return { output: `Added todo #${store.addTodo(text, day || undefined)}.`, summary: 'added' };
     }
     if (action === 'done' || action === 'delete') {
       if (id === undefined) return { output: 'id is required.', isError: true };

@@ -130,6 +130,8 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - Cancelling now also stops an Ollama request that is still waiting for the model to load.
 
 ### Fixed
+- A reminder for "2026-12-08 3pm" is refused with a note to use 24-hour time, instead of being set for 9:00, and a time zone suffix is no longer silently read as local time.
+- A todo's due date must be a real date (YYYY-MM-DD). "tomorrow" used to be saved as written, listed last, and never compared with today.
 - On OpenAI-compatible servers (llama-server, OpenRouter, NVIDIA NIM), a tool call whose arguments miss a closing brace runs with the arguments the model meant, instead of none. Arguments cut off inside a value are still refused, so half a file is never written.
 - A rate limit (HTTP 429) says the provider is rate-limiting and to wait or check your plan's limits, and a proxy's HTML error page is one sentence naming the status and server instead of the page's markup.
 - An MCP tool named `tool_search` or `call_tool` is skipped with a warning, as a clash with a built-in tool is, instead of hiding quail's own tool or becoming unreachable.

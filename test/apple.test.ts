@@ -19,6 +19,16 @@ describe('parseWhen', () => {
     expect(parseWhen('2028-02-29 08:15')?.getDate()).toBe(29);
   });
 
+  it('refuses a time with am/pm or a zone instead of dropping it', () => {
+    expect(parseWhen('2026-12-08 3pm')).toBeUndefined();
+    expect(parseWhen('2026-12-08 9:30pm')).toBeUndefined();
+    expect(parseWhen('2026-12-08 15:00Z')).toBeUndefined();
+    expect(parseWhen('2026-12-08T15:00:00+02:00')).toBeUndefined();
+    expect(parseWhen('2026-12-08T15:00:00')?.getHours()).toBe(15);
+    expect(parseWhen(' 2026-12-08 15:00 ')?.getHours()).toBe(15);
+    expect(whenProblem('2026-12-08 3pm')).toMatch(/24-hour/);
+  });
+
   it('says why a date was refused', () => {
     expect(whenProblem('2026-02-30 10:00')).toMatch(/doesn't exist/);
     expect(whenProblem('tomorrow')).toMatch(/YYYY-MM-DD HH:MM/);

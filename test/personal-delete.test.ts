@@ -2,6 +2,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
+import type { ToolResult } from '../src/tools/registry';
 
 // The store opens its database on first use and config.ts reads QUAIL_DATA_DIR at import, so both are stubbed
 // before the modules are imported.
@@ -32,6 +33,24 @@ beforeAll(() => {
   memory = store.addMemory('prefers tea over coffee');
   note = store.addNote('the wifi password is on the fridge');
   todo = store.addTodo('renew passport', '2026-12-01');
+});
+
+describe('a todo due date', () => {
+  it('is refused unless it is a real YYYY-MM-DD date, so the list can sort and compare it', async () => {
+    const before = store.listTodos().length;
+    for (const due of ['tomorrow', 'Dec 8', '2026-02-30', '2026-12-08 15:00']) {
+      const r = (await todosTool.run({ action: 'add', text: 'pay rent', due }, ctx as never)) as ToolResult;
+      expect(r.isError, due).toBe(true);
+      expect(r.output).toMatch(/YYYY-MM-DD/);
+    }
+    expect(store.listTodos().length).toBe(before);
+    const ok = (await todosTool.run(
+      { action: 'add', text: 'pay rent', due: ' 2026-12-08 ' },
+      ctx as never,
+    )) as ToolResult;
+    expect(ok.isError).toBeFalsy();
+    expect(store.listTodos().some((t) => t.due === '2026-12-08')).toBe(true);
+  });
 });
 
 describe('deleting personal data', () => {

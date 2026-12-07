@@ -24,11 +24,15 @@ export function appleDate(d: Date, varName = 'd'): string {
   ].join('\n');
 }
 
-const WHEN_RE = /^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{1,2}):(\d{2}))?/;
+/**
+ * Anchored at both ends: a trailing "pm" or zone ("3pm", "15:00Z", "+02:00") used to be dropped, so "3pm" became
+ * 9:00 and a UTC time was read as local. Seconds are allowed and ignored.
+ */
+const WHEN_RE = /^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{1,2}):(\d{2})(?::\d{2})?)?$/;
 
 /**
- * Parse "2026-11-20 09:30", "2026-11-20T09:30", or "2026-11-20" (→ 9:00). A date or time that doesn't exist
- * (Feb 30, 25:00) is refused: `Date` would quietly roll it into March or the next day.
+ * Parse "2026-11-20 09:30", "2026-11-20T09:30", or "2026-11-20" (→ 9:00), in local time. A date or time that doesn't
+ * exist (Feb 30, 25:00) is refused: `Date` would quietly roll it into March or the next day.
  */
 export function parseWhen(s: string): Date | undefined {
   const m = s.trim().match(WHEN_RE);
@@ -48,7 +52,7 @@ export function parseWhen(s: string): Date | undefined {
 export function whenProblem(s: string): string {
   return WHEN_RE.test(s.trim())
     ? `"${s}" doesn't exist on the calendar or clock. Use a real date and time as YYYY-MM-DD HH:MM.`
-    : `Couldn't parse "${s}". Use YYYY-MM-DD HH:MM.`;
+    : `Couldn't parse "${s}". Use YYYY-MM-DD HH:MM, in 24-hour local time (3pm is 15:00).`;
 }
 
 async function addReminder(title: string, when?: Date, list?: string): Promise<string> {
