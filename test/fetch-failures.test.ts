@@ -32,7 +32,17 @@ beforeAll(async () => {
     else if (req.url === '/blank') send(200, 'text/html', '<title>Blank</title><body><p>Loading</p></body>');
     else if (req.url === '/short.txt') send(200, 'text/plain', 'ok');
     else if (req.url === '/short.json') send(200, 'application/json', '{"a":1}');
-    else if (req.url === '/to-loopback') {
+    else if (req.url === '/doc.pdf') send(200, 'application/pdf', '%PDF-1.4\x00\x01\x02');
+    else if (req.url === '/image.png') send(200, 'image/png', '\x89PNG\r\n\x1a\n\x00\x00');
+    else if (req.url === '/data.bin') send(200, 'application/octet-stream', '\x00\x01\x02binary');
+    else if (req.url === '/no-type') {
+      res.writeHead(200);
+      res.end(
+        '  <!DOCTYPE html><html><head><title>Notes</title></head><body><main><p>The real article text, long enough to count as readable content for the empty-page check. ' +
+          'Quail are small ground-nesting birds. '.repeat(10) +
+          '</p></main></body></html>',
+      );
+    } else if (req.url === '/to-loopback') {
       res.writeHead(302, { Location: 'http://127.0.0.1/' });
       res.end();
     } else send(404, 'text/plain', '');
@@ -123,6 +133,36 @@ describe('fetch_url failures say why, and telemetry records the kind', () => {
       expect(r.isError).toBeFalsy();
       expect(outcome.ok).toBe(true);
     }
+  });
+
+  it('a PDF, image or binary file is refused as not_text, naming its type and pointing at web_search', async () => {
+    for (const [path, type] of [
+      ['/doc.pdf', 'application/pdf'],
+      ['/image.png', 'image/png'],
+      ['/data.bin', 'application/octet-stream'],
+    ]) {
+      const { r, outcome } = await fetchAndClassify(path);
+      expect(r.isError).toBe(true);
+      expect(r.output).toContain(type);
+      expect(r.output).toMatch(/web_search/);
+      expect(outcome).toEqual({ tool: 'fetch_url', ok: false, kind: 'not_text' });
+    }
+  });
+
+  it('a page with no Content-Type is read as HTML when its body is HTML', async () => {
+    const { r, outcome } = await fetchAndClassify('/no-type');
+    expect(r.isError).toBeFalsy();
+    expect(r.output).toMatch(/^# Notes\n/);
+    expect(r.output).toContain('The real article text');
+    expect(r.output).not.toContain('<p>');
+    expect(outcome.ok).toBe(true);
+  });
+
+  it('plain text and JSON come back unchanged, not parsed or stripped', async () => {
+    const txt = await readUrl(`${base}/short.txt`, signal, { privateApproved: true });
+    expect(txt.output).toBe(`# ${base}/short.txt\n\nok`);
+    const json = await readUrl(`${base}/short.json`, signal, { privateApproved: true });
+    expect(json.output).toBe(`# ${base}/short.json\n\n{"a":1}`);
   });
 
   it('an address that is not a URL is bad_url', async () => {

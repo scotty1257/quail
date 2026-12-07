@@ -199,7 +199,7 @@ export const webSearchTool = defineTool({
 });
 
 /** Why fetching a page failed: fetch_url's message and summary say it, and telemetry records it (agent/failures.ts). */
-export type FetchFailure = 'http_status' | 'timeout' | 'blocked' | 'bad_url' | 'empty_page';
+export type FetchFailure = 'http_status' | 'timeout' | 'blocked' | 'bad_url' | 'empty_page' | 'not_text';
 
 /** A fetch that failed for a reason the model can act on; `status` is the HTTP code for `http_status`. */
 export class FetchError extends Error {
@@ -236,6 +236,23 @@ const NEARLY_EMPTY_CHARS = 40;
 function looksEmpty(html: string, text: string): boolean {
   if (text.length < NEARLY_EMPTY_CHARS) return true;
   return text.length < MIN_READABLE_CHARS && /<script\b/i.test(html);
+}
+
+/**
+ * What page a response body is read as. Search results link PDFs, images and archives, and a small model handed
+ * binary bytes as text tries to summarize them, so any other type is refused. Pass the body only when the type is
+ * empty: a Content-Type that is present is decided from the header alone, so the caller can refuse before reading.
+ */
+export function readableKind(type: string, body: string): 'html' | 'text' | undefined {
+  if (/html/i.test(type)) return 'html';
+  if (type) return /^(text\/|application\/(json|javascript|xml)|.*\+(json|xml))/i.test(type) ? 'text' : undefined;
+  // No Content-Type: many servers omit it, so sniff the start of the body for an HTML document.
+  return /^<(!doctype html|html[\s>])/i.test(body.trimStart()) ? 'html' : 'text';
+}
+
+/** What fetch_url says when a response is not a page it can read, such as a PDF or an image. */
+function notTextMessage(url: string, type: string): string {
+  return `${url} is ${type}, not a web page, so fetch_url can't read it. Use web_search to find a page about it instead.`;
 }
 
 /** What an HTTP error status says to the model. A 404 steers it to search, since small models invent URLs. */
@@ -310,8 +327,12 @@ async function readPage(
     throw new FetchError('http_status', httpStatusMessage(url, r), r.status);
   }
   const type = r.headers.get('content-type') ?? '';
+  if (type && !readableKind(type, '')) {
+    await r.body?.cancel();
+    throw new FetchError('not_text', notTextMessage(url, type));
+  }
   const body = await r.text();
-  if (!/html/i.test(type)) return { title: url, text: body };
+  if (readableKind(type, body) !== 'html') return { title: url, text: body };
   const title = body.match(/<title[^>]*>([^<]*)<\/title>/i)?.[1]?.trim() ?? url;
   const text = htmlText(body);
   if (looksEmpty(body, text))
@@ -348,7 +369,13 @@ function htmlText(html: string): string {
 /** fetch_url's fixed summary per failure; classifyCall in agent/failures.ts reads these to record the kind. */
 function failureSummary(e: FetchError): string {
   if (e.kind === 'http_status') return `HTTP ${e.status}`;
-  return { timeout: 'timed out', blocked: 'blocked', bad_url: 'bad URL', empty_page: 'needs JavaScript' }[e.kind];
+  return {
+    timeout: 'timed out',
+    blocked: 'blocked',
+    bad_url: 'bad URL',
+    empty_page: 'needs JavaScript',
+    not_text: 'not a web page',
+  }[e.kind];
 }
 
 /**

@@ -16,6 +16,7 @@ export type FailureKind =
   | 'blocked' // fetch_url's network guard refused a private address, redirect or DNS answer
   | 'bad_url' // fetch_url was given something that isn't a URL
   | 'empty_page' // fetch_url got an HTML page with almost no text (one that needs JavaScript)
+  | 'not_text' // fetch_url got a file that isn't a web page, such as a PDF, an image or an archive
   | 'other';
 
 /** One call as a telemetry record carries it: the tool as the model meant it (unwrapped from call_tool). */
@@ -66,6 +67,7 @@ const FETCH_SUMMARY_KINDS: Record<string, FailureKind> = {
   blocked: 'blocked',
   'bad URL': 'bad_url',
   'needs JavaScript': 'empty_page',
+  'not a web page': 'not_text',
 };
 
 /** How fetch_url says a fetch failed, with the HTTP code for an error status. */
