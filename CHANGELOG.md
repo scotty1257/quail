@@ -129,6 +129,8 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - Cancelling now also stops an Ollama request that is still waiting for the model to load.
 
 ### Fixed
+- Compaction no longer cuts away your request when an automatic check started the last turn: the kept history begins at your own message.
+- A `[compaction]` target at or above the trigger, or a `cooldownSteps` that isn't a whole number 0 or more, is reported and the default used, instead of compacting again and again without freeing anything.
 - An allow rule like `run_command(find*)` no longer covers `find -exec`, `-execdir`, `-ok`, `-okdir` or `-delete`, which run other programs or delete files. A rule that names the option itself (`run_command(find * -delete)`) still covers it.
 - `fetch_url` connects to the address it checked, so a site whose DNS answer changes between the check and the connection (DNS rebinding) can no longer reach this machine or the local network.
 - With `grounding = "always"`, the automatic web search is skipped once the conversation has read a secret or a file outside the project, and a notice says why, as the web tools would have asked. `/clear` starts fresh.
