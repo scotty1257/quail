@@ -128,6 +128,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - Cancelling now also stops an Ollama request that is still waiting for the model to load.
 
 ### Fixed
+- Results saved by `quail eval` are now readable only by you, like the rest of quail's data folder.
 - `/clear` now also drops the plan, so the model isn't shown the old task's plan on the next step.
 - Home, ctrl+a and ↑ work in a prompt that starts with a blank line; before, they couldn't reach the first line.
 - `@notes.md:2` (or `:2-5`, `:2:7`, as editors and grep print them) now attaches the file instead of nothing. A mentioned file over 2 MB is now listed as skipped, with the reason, instead of being left out silently.
