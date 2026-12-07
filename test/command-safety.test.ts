@@ -409,6 +409,27 @@ describe('classifyCommand: git global options and find -delete', () => {
   });
 });
 
+describe('classifyCommand: npm, pnpm and yarn publish with options before the subcommand', () => {
+  const danger = (command: string) => classifyCommand(command).danger;
+  const PUBLISH = 'publishes a package';
+
+  it.each([
+    'npm publish',
+    'npm -w pkg publish',
+    'npm --workspace=pkg publish',
+    'npm --prefix sub publish',
+    'pnpm -r publish',
+    'pnpm --filter x publish',
+    'yarn workspace x npm publish',
+  ])('%j publishes a package', (command) => {
+    expect(danger(command)).toBe(PUBLISH);
+  });
+
+  it.each(['npm test', 'npm run build', 'pnpm -r build'])('%j has no danger', (command) => {
+    expect(danger(command)).toBeUndefined();
+  });
+});
+
 describe('classifyCommand: git commands that discard uncommitted work', () => {
   const danger = (command: string) => classifyCommand(command).danger;
   const GIT = 'destructive or outward git command';

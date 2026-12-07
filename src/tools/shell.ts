@@ -231,6 +231,9 @@ function isDestructiveGit(argv: string[]): boolean {
   }
 }
 
+/** The package managers whose `publish` uploads a package, whatever options come before it. */
+const PACKAGE_MANAGERS = new Set(['npm', 'pnpm', 'yarn']);
+
 /**
  * The danger of a command the DANGEROUS patterns can't see: a git subcommand behind global options, and `find -delete`
  * (the same as `rm -rf`, but nothing in its words says `rm`). Reads each command's words, so the regexes stay a backstop.
@@ -239,6 +242,8 @@ function argvDanger(line: ShellLine): string | undefined {
   for (const { argv } of line.commands) {
     if (isDestructiveGit(argv)) return 'destructive or outward git command';
     if (argv[0] === 'find' && argv.includes('-delete')) return 'recursive/forced delete';
+    // Any word, not only the one after the program: `npm -w pkg publish` publishes too.
+    if (PACKAGE_MANAGERS.has(argv[0]) && argv.includes('publish')) return 'publishes a package';
   }
 }
 
