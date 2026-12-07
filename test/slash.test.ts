@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
@@ -165,5 +165,28 @@ describe('/code and /chat', () => {
     await runSlash('/code', host);
     expect(host.switchSession).not.toHaveBeenCalled();
     expect(host.notice).toHaveBeenCalledWith(expect.stringContaining('Already in code mode'), 'info');
+  });
+});
+
+describe('/export', () => {
+  const messages = [
+    { role: 'user', content: 'hi' },
+    { role: 'assistant', content: 'hello' },
+  ];
+
+  it('writes ~/name under HOME, as the shell would', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'quail-export-home-'));
+    vi.stubEnv('HOME', home);
+    const host = fakeHost({}, { messages } as never);
+    await runSlash('/export ~/notes.md', host);
+    expect(readFileSync(join(home, 'notes.md'), 'utf8')).toContain('hello');
+    expect(host.notice).toHaveBeenCalledWith(expect.stringMatching(/^Saved /), 'ok');
+    vi.unstubAllEnvs();
+  });
+
+  it('writes a relative name in the session folder', async () => {
+    const host = fakeHost({}, { messages } as never);
+    await runSlash('/export notes.md', host);
+    expect(readFileSync(join(host.s.cwd, 'notes.md'), 'utf8')).toContain('hello');
   });
 });

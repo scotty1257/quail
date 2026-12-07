@@ -15,6 +15,7 @@ import { isRemote, KEY_PAGES, listProviders, remoteModel } from '../llm/provider
 import { mcpReport } from '../mcp';
 import { fitHint } from '../memfit';
 import { commandsDir, configPath, personaPath } from '../paths';
+import { resolvePath } from '../pathutil';
 import { contextReport, perfReport } from '../perf';
 import { runShell, trustedSummary, trustProject } from '../settings';
 import * as store from '../store/db';
@@ -840,7 +841,8 @@ function cmdCopy(ctx: SlashContext) {
 function cmdExport(ctx: SlashContext) {
   const { s, arg, notice } = ctx;
   if (!s.messages.length) return notice('Nothing to export yet', 'info');
-  const file = arg || join(s.cwd, `quail-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-')}.md`);
+  // `~/notes.md` and `notes.md` mean what they would in the shell: under HOME, or in the session's folder.
+  const file = resolvePath(s.cwd, arg || `quail-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-')}.md`);
   try {
     writeFileSync(file, toMarkdown(s.title ?? 'quail conversation', s.model, s.messages));
     notice(`Saved ${tildify(file)}`, 'ok');
