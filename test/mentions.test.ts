@@ -109,3 +109,42 @@ describe('expandMentions follows read rules', () => {
     expect(r.text).toContain('key.txt');
   });
 });
+
+describe('expandMentions with a location or a big file', () => {
+  const folder = () => {
+    const dir = mkdtempSync(join(tmpdir(), 'quail-mention-'));
+    writeFileSync(join(dir, 'notes.md'), 'line one\nline two\n');
+    return dir;
+  };
+
+  it('attaches the file for a mention with a line number', () => {
+    const dir = folder();
+    const r = expandMentions('look at @notes.md:2', dir, noRules);
+    expect(r.files).toEqual(['notes.md']);
+    expect(r.text).toContain('line two');
+  });
+
+  it('attaches the file for a mention with a line range or a line and column', () => {
+    const dir = folder();
+    for (const mention of ['@notes.md:2-5', '@notes.md:2:7']) {
+      const r = expandMentions(`look at ${mention}`, dir, noRules);
+      expect(r.files).toEqual(['notes.md']);
+      expect(r.text).toContain('line two');
+    }
+  });
+
+  it('skips an @word that is not a file, without a note', () => {
+    const r = expandMentions('@bob please', folder(), noRules);
+    expect(r.files).toEqual([]);
+    expect(r.text).not.toContain('<skipped');
+  });
+
+  it('says why a file over 2 MB was skipped', () => {
+    const dir = folder();
+    writeFileSync(join(dir, 'big.txt'), 'a'.repeat(2_000_001));
+    const r = expandMentions('@big.txt', dir, noRules);
+    expect(r.files).toEqual([]);
+    expect(r.text).toContain('big.txt');
+    expect(r.text).toContain('2 MB');
+  });
+});

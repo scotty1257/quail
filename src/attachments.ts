@@ -63,13 +63,9 @@ export function expandMentions(text: string, cwd: string, rules: Rules): { text:
   for (const m of text.matchAll(/(^|\s)@((?:[^\s\\]|\\ )+)/g)) {
     const raw = m[2].replace(/\\ /g, ' ').replace(/[,.;:!?)]+$/, '');
     if (IMAGE_RE.test(raw)) continue; // images are attached separately
-    const p = resolvePath(cwd, raw);
-    let info: Stats;
-    try {
-      info = statSync(p);
-    } catch {
-      continue;
-    }
+    const found = statMention(cwd, raw);
+    if (!found) continue;
+    const { p, info } = found;
     const rel = relative(cwd, p) || '.';
     if (files.includes(rel)) continue;
     if (!info.isDirectory() && !info.isFile()) {
@@ -81,7 +77,10 @@ export function expandMentions(text: string, cwd: string, rules: Rules): { text:
       continue;
     }
     const cap = Math.min(30_000, budget);
-    if (info.isFile() && info.size > 2_000_000) continue;
+    if (info.isFile() && info.size > 2_000_000) {
+      blocks.push(skippedNote(rel, 'it is over 2 MB'));
+      continue;
+    }
     if (info.isFile() && cap <= 0) break;
     let block: { text: string; chars: number } | undefined;
     try {
@@ -101,6 +100,30 @@ export function expandMentions(text: string, cwd: string, rules: Rules): { text:
 
 /** The note left in place of a mention that wasn't attached, so the model knows why it's missing. */
 const skippedNote = (rel: string, why: string) => `<skipped path="${rel}">${why}</skipped>`;
+
+/**
+ * The path a mention names and its stats, or undefined when neither the name nor the name without a location suffix
+ * is there. The full name is tried first, so a file that really is called `a:2` still wins.
+ */
+function statMention(cwd: string, raw: string): { p: string; info: Stats } | undefined {
+  for (const name of [raw, withoutLocation(raw)].filter((n): n is string => n !== undefined)) {
+    const p = resolvePath(cwd, name);
+    try {
+      return { p, info: statSync(p) };
+    } catch {
+      // Not there: try the next name.
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Editors, compilers and grep print a location after a path (`notes.md:2`, `notes.md:2-5`, `notes.md:2:7`), and people
+ * paste it. Returns the path before that suffix, or undefined when there is no suffix.
+ */
+function withoutLocation(raw: string): string | undefined {
+  return raw.match(/^(.+?):\d+(?:[-:]\d+)?$/)?.[1];
+}
 
 /**
  * A directory's first 200 entries, without node_modules, .git and what a deny rule covers. The directory itself
