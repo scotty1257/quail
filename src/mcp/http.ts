@@ -18,6 +18,8 @@ export class HttpTransport implements McpTransport {
   private inflight = new Set<AbortController>();
   private sessionId?: string;
   private ready = false;
+  /** The handshake that is replacing a forgotten session, while it runs. */
+  private renewal?: Promise<boolean>;
 
   constructor(
     private cfg: McpServerConfig,
@@ -99,8 +101,36 @@ export class HttpTransport implements McpTransport {
     }
   }
 
-  /** One POST; the reply is empty (202), JSON, or an SSE stream of messages. */
-  private async post(body: OutgoingMessage, signal: AbortSignal, fail: (why: string) => void) {
+  /**
+   * Re-run the handshake after the server forgot `sent`. Requests that hit the same 404 share one handshake, and one
+   * that arrives after it has finished just takes its result.
+   */
+  private renew(sent: string): Promise<boolean> {
+    if (!this.renewal && this.sessionId !== sent) return Promise.resolve(this.ready);
+    this.renewal ??= this.reinitialize();
+    return this.renewal;
+  }
+
+  /** Drop the forgotten session, handshake again, and report whether that worked (the server is down otherwise). */
+  private async reinitialize(): Promise<boolean> {
+    this.sessionId = undefined;
+    const ok = await this.events.onSessionLost();
+    this.ready = ok;
+    this.renewal = undefined;
+    return ok;
+  }
+
+  /**
+   * One POST; the reply is empty (202), JSON, or an SSE stream of messages. A 404 to a request that carried a session
+   * means the server forgot it: renew once and resend (`retry` is false for the resend, so a second 404 just fails).
+   */
+  private async post(
+    body: OutgoingMessage,
+    signal: AbortSignal,
+    fail: (why: string) => void,
+    retry = true,
+  ): Promise<void> {
+    const sent = this.sessionId;
     let res: Response;
     try {
       res = await fetch(this.cfg.url!, {
@@ -111,6 +141,10 @@ export class HttpTransport implements McpTransport {
       });
     } catch (e) {
       return fail(`can't reach ${this.cfg.url}: ${(e as Error).message}`);
+    }
+    if (res.status === 404 && sent !== undefined) {
+      if (retry && (await this.renew(sent))) return this.post(body, signal, fail, false);
+      this.ready = false;
     }
     const sid = res.headers.get('mcp-session-id');
     if (sid) this.sessionId = sid;

@@ -37,6 +37,11 @@ export interface TransportEvents {
   onRequestFailed(id: number, why: string): void;
   /** One request's POST is open (HTTP): `ac` closes it. False when nothing waits on `id` (a notification). */
   onRequestOpened(id: number, ac: AbortController): boolean;
+  /**
+   * HTTP: the server answered 404 to a request carrying its session, so it forgot the session. Run the handshake again
+   * and resolve true when it worked; the transport then resends the request once.
+   */
+  onSessionLost(): Promise<boolean>;
 }
 
 /** How messages reach one MCP server: a child process's stdio, or streamable HTTP. */

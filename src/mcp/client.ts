@@ -11,6 +11,9 @@ export interface McpTool {
   annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean; title?: string };
 }
 
+/** How long the initialize handshake may take, at start and when an HTTP server's session is renewed. */
+const HANDSHAKE_TIMEOUT_MS = 10_000;
+
 interface Pending {
   resolve: (v: unknown) => void;
   reject: (e: Error) => void;
@@ -52,7 +55,12 @@ export class McpClient {
     const events: TransportEvents = {
       onText: (text) => this.handleText(text),
       onClosed: (why) => this.failAll(why),
-      onRequestFailed: (id, why) => this.failRequest(id, why),
+      onRequestFailed: (id, why) => this.failRequest(id, `MCP server "${this.name}": ${why}`),
+      onSessionLost: () =>
+        this.handshake(HANDSHAKE_TIMEOUT_MS).then(
+          () => true,
+          () => false,
+        ),
       onRequestOpened: (id, ac) => {
         const p = this.pending.get(id);
         if (p) p.http = ac;
@@ -68,16 +76,9 @@ export class McpClient {
   }
 
   /** Start the server, run the handshake and list its tools (up to 500, following pages). */
-  async start(timeoutMs = 10_000): Promise<void> {
+  async start(timeoutMs = HANDSHAKE_TIMEOUT_MS): Promise<void> {
     this.transport.connect();
-    const init = (await this.request(
-      'initialize',
-      { protocolVersion: PROTOCOL, capabilities: {}, clientInfo: { name: 'quail', version: '0.4' } },
-      timeoutMs,
-    )) as { serverInfo?: { name?: string; version?: string } };
-    this.serverInfo = init.serverInfo;
-    this.transport.initialized();
-    this.notify('notifications/initialized');
+    await this.handshake(timeoutMs);
     this.tools = [];
     let cursor: string | undefined;
     do {
@@ -88,6 +89,18 @@ export class McpClient {
       this.tools.push(...(page.tools ?? []));
       cursor = page.nextCursor;
     } while (cursor && this.tools.length < 500);
+  }
+
+  /** The initialize handshake: the server's info, then notifications/initialized. Also run again if an HTTP session is lost. */
+  private async handshake(timeoutMs: number) {
+    const init = (await this.request(
+      'initialize',
+      { protocolVersion: PROTOCOL, capabilities: {}, clientInfo: { name: 'quail', version: '0.4' } },
+      timeoutMs,
+    )) as { serverInfo?: { name?: string; version?: string } };
+    this.serverInfo = init.serverInfo;
+    this.transport.initialized();
+    this.notify('notifications/initialized');
   }
 
   /** Call one of the server's tools; a server that is down answers with an error result rather than throwing. */

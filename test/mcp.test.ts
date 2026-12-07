@@ -287,3 +287,65 @@ describe('MCP stdio: stopping a server started through a wrapper', () => {
     expect(alive(helperPid)).toBe(false);
   });
 });
+
+describe('MCP over HTTP: a server that forgets the session', () => {
+  /**
+   * A JSON-RPC server that issues session ids (s1, s2, …) on each initialize and answers 404 to any request whose
+   * Mcp-Session-Id isn't the current one. Setting `session` to undefined forgets it; `down` makes everything 404.
+   */
+  async function sessionServer() {
+    const state = { session: 's1' as string | undefined, inits: 0, down: false };
+    const server = createServer(async (req, res) => {
+      if (req.method === 'DELETE') return res.writeHead(204).end();
+      let body = '';
+      for await (const c of req) body += c;
+      const msg = JSON.parse(body);
+      if (msg.method === 'initialize') {
+        state.inits++;
+        if (state.down) return res.writeHead(404).end('Session not found');
+        state.session = `s${state.inits}`;
+        return res
+          .writeHead(200, { 'content-type': 'application/json', 'mcp-session-id': state.session })
+          .end(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { serverInfo: { name: 'restarts' } } }));
+      }
+      if (state.down || req.headers['mcp-session-id'] !== state.session)
+        return res.writeHead(404).end('Session not found');
+      if (msg.id === undefined) return res.writeHead(202).end();
+      const result =
+        msg.method === 'tools/list' ? { tools: [{ name: 'ping' }] } : { content: [{ type: 'text', text: 'pong' }] };
+      res
+        .writeHead(200, { 'content-type': 'application/json' })
+        .end(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result }));
+    });
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`;
+    return { server, url, state };
+  }
+
+  it('starts a new session and retries the call when the server forgets the old one', async () => {
+    const { server, url, state } = await sessionServer();
+    const c = new McpClient('restarts', { url });
+    await c.start(5000);
+    state.session = undefined;
+    const r = await c.callTool('ping', {}, undefined, 5000);
+    expect(r).toMatchObject({ output: 'pong', isError: false });
+    expect(state.inits).toBe(2);
+    expect(c.alive).toBe(true);
+    c.stop();
+    server.closeAllConnections();
+    server.close();
+  });
+
+  it('marks the server not alive, and names it, when the server stays down', async () => {
+    const { server, url, state } = await sessionServer();
+    const c = new McpClient('down', { url });
+    await c.start(5000);
+    state.down = true;
+    await expect(c.callTool('ping', {}, undefined, 5000)).rejects.toThrow(/MCP server "down": HTTP 404/);
+    expect(c.alive).toBe(false);
+    expect(state.inits).toBe(2);
+    c.stop();
+    server.closeAllConnections();
+    server.close();
+  });
+});
