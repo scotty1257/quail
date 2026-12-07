@@ -8,6 +8,38 @@ import { cleanUrl, fetchUrlTool, readUrl } from '../src/tools/web';
 /** A readable article: well over the empty-page threshold once converted to text. */
 const ARTICLE = `<title>Quail</title><main><p>${'Quail are small ground-nesting birds. '.repeat(20)}</p></main>`;
 
+/** A French page as latin-1 bytes, the way an old site sends it. Long enough to pass the empty-page check. */
+const FRENCH_TEXT = `Le café est prêt. ${'Le café ouvre tôt chaque matin. '.repeat(4)}`;
+const CHARSET_PAGES: Record<string, { type: string; body: Buffer }> = {
+  'latin1-header': {
+    type: 'text/html; charset=iso-8859-1',
+    body: Buffer.from(`<html><head><title>Café</title></head><body><p>${FRENCH_TEXT}</p></body></html>`, 'latin1'),
+  },
+  'latin1-meta': {
+    type: 'text/html',
+    body: Buffer.from(
+      `<html><head><meta charset="iso-8859-1"><title>Café</title></head><body><p>${FRENCH_TEXT}</p></body></html>`,
+      'latin1',
+    ),
+  },
+  'latin1-http-equiv': {
+    type: 'text/html',
+    body: Buffer.from(
+      `<html><head><meta http-equiv="Content-Type" content="text/html; charset=iso-8859-1"><title>Café</title></head>` +
+        `<body><p>${FRENCH_TEXT}</p></body></html>`,
+      'latin1',
+    ),
+  },
+  'utf8-header': {
+    type: 'text/html; charset=utf-8',
+    body: Buffer.from(`<html><head><title>Café</title></head><body><p>${FRENCH_TEXT}</p></body></html>`, 'utf8'),
+  },
+  'unknown-label': {
+    type: 'text/html; charset=x-no-such-charset',
+    body: Buffer.from(`<html><head><title>Café</title></head><body><p>${FRENCH_TEXT}</p></body></html>`, 'utf8'),
+  },
+};
+
 let server: Server;
 let base: string;
 
@@ -16,6 +48,11 @@ beforeAll(async () => {
     if (req.url === '/page' || req.url === '/wiki/A_(b)') {
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
       res.end(ARTICLE);
+    } else if (req.url?.startsWith('/charset/')) {
+      const [, , name] = req.url.split('/');
+      const page = CHARSET_PAGES[name];
+      res.writeHead(200, { 'Content-Type': page.type });
+      res.end(page.body);
     } else {
       res.writeHead(404, { 'Content-Type': 'text/plain' });
       res.end('not found');
@@ -54,6 +91,42 @@ describe('cleanUrl', () => {
 
   it('keeps the ) of a balanced pair at the end of a wiki title, and drops the period after it', () => {
     expect(cleanUrl('http://h/wiki/A_(b).')).toBe('http://h/wiki/A_(b)');
+  });
+});
+
+describe('fetch_url reads a page in the charset it declares', () => {
+  const read = (name: string) => readUrl(`${base}/charset/${name}`, ctx.signal, { privateApproved: true });
+
+  it('decodes latin-1 named in the Content-Type header', async () => {
+    const r = await read('latin1-header');
+    expect(r.output).toContain('café');
+    expect(r.output).toContain('prêt');
+    expect(r.output).not.toContain('\uFFFD');
+  });
+
+  it('decodes latin-1 named in a <meta charset> in the head', async () => {
+    const r = await read('latin1-meta');
+    expect(r.output).toContain('café');
+    expect(r.output).toContain('prêt');
+    expect(r.output).not.toContain('\uFFFD');
+  });
+
+  it('decodes latin-1 named in an http-equiv Content-Type meta', async () => {
+    const r = await read('latin1-http-equiv');
+    expect(r.output).toContain('café');
+    expect(r.output).toContain('prêt');
+  });
+
+  it('leaves a UTF-8 page unchanged', async () => {
+    const r = await read('utf8-header');
+    expect(r.output).toContain('café');
+    expect(r.output).toContain('prêt');
+  });
+
+  it('falls back to UTF-8 for a charset label TextDecoder does not know', async () => {
+    const r = await read('unknown-label');
+    expect(r.isError).toBeFalsy();
+    expect(r.output).toContain('café');
   });
 });
 

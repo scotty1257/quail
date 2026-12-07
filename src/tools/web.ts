@@ -331,7 +331,7 @@ async function readPage(
     await r.body?.cancel();
     throw new FetchError('not_text', notTextMessage(url, type));
   }
-  const body = await r.text();
+  const body = decodePage(new Uint8Array(await r.arrayBuffer()), type);
   if (readableKind(type, body) !== 'html') return { title: url, text: body };
   const title = body.match(/<title[^>]*>([^<]*)<\/title>/i)?.[1]?.trim() ?? url;
   const text = htmlText(body);
@@ -344,6 +344,33 @@ async function readPage(
       ].join('\n'),
     );
   return { title, text };
+}
+
+/** How far into the body to look for a `<meta>` charset: the head of a page, where the declaration sits. */
+const SNIFF_BYTES = 2048;
+
+/** Matches `charset=…` in a Content-Type value, and a `<meta charset="…">` or `content="…; charset=…"` tag. */
+const HEADER_CHARSET = /charset\s*=\s*["']?([^"';\s]+)/i;
+const META_CHARSET = /<meta[^>]+charset\s*=\s*["']?\s*([\w.:-]+)/i;
+
+/**
+ * The text of a response body in the charset it declares: the Content-Type's `charset=`, else a `<meta>` in the first
+ * 2 KB, else UTF-8. Old sites still send latin-1 pages, which decoded as UTF-8 come out with replacement characters.
+ * An unknown label makes TextDecoder throw, so it falls back to UTF-8 rather than failing the page.
+ */
+export function decodePage(bytes: Uint8Array, type: string): string {
+  const label = type.match(HEADER_CHARSET)?.[1] ?? sniffedCharset(bytes) ?? 'utf-8';
+  try {
+    return new TextDecoder(label).decode(bytes);
+  } catch {
+    return new TextDecoder('utf-8').decode(bytes);
+  }
+}
+
+/** The charset a `<meta>` tag in the head declares. Read as latin-1, so the sniff never fails on binary bytes. */
+function sniffedCharset(bytes: Uint8Array): string | undefined {
+  const head = new TextDecoder('latin1').decode(bytes.subarray(0, SNIFF_BYTES));
+  return head.match(META_CHARSET)?.[1];
 }
 
 /** The readable text of an HTML page: the article or main content, without navigation, scripts and forms. */
