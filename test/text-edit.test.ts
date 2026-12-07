@@ -5,6 +5,7 @@ import {
   cursorRight,
   deleteForward,
   inputDisplay,
+  lineStart,
   verticalMove,
   wordLeft,
   wordRight,
@@ -50,6 +51,17 @@ describe('editing by grapheme', () => {
     const c = verticalMove(s, `${family}${family}`.length, 1);
     expect(c).toBe(s.indexOf('\n') + 3);
     expect(verticalMove(s, s.indexOf('\n') + 1 + 1, -1)).toBe(family.length);
+  });
+});
+
+describe('lines that start with a blank line', () => {
+  it('lineStart of the first position is 0, not the newline at index 0', () => {
+    expect(lineStart('\nabc', 0)).toBe(0);
+    expect(lineStart('\nabc', 1)).toBe(1);
+  });
+  it('up from the second line goes to the blank first line', () => {
+    expect(verticalMove('\nabc', 1, -1)).toBe(0);
+    expect(verticalMove('\n\nxy', 2, -1)).toBe(1);
   });
 });
 

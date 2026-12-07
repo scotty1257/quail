@@ -56,8 +56,11 @@ export function wordRight(s: string, c: number): number {
   return c + gs.slice(0, i).join('').length;
 }
 
-/** Where the line holding `c` starts. */
-export const lineStart = (s: string, c: number) => s.lastIndexOf('\n', c - 1) + 1;
+/**
+ * Where the line holding `c` starts. At `c` 0 the answer is 0 by definition: `lastIndexOf` clamps a negative start
+ * to 0 and would find a newline at index 0 (a text that begins with a blank line), giving 1.
+ */
+export const lineStart = (s: string, c: number) => (c <= 0 ? 0 : s.lastIndexOf('\n', c - 1) + 1);
 
 /** Where the line holding `c` ends (before its newline). */
 export function lineEnd(s: string, c: number): number {
