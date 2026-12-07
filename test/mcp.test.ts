@@ -389,6 +389,20 @@ describe('MCP tool names do not clash', () => {
     ]);
   });
 
+  it('does not let a server take the names of the meta tools tool_search and call_tool', () => {
+    // `tool` + `search` is tool_search; `call` + `tool` is call_tool.
+    const { defs, warnings } = collectMcpTools(
+      [server('tool', ['search', 'read']), server('call', ['tool'])],
+      noTrust,
+      new Set(['edit_file']),
+    );
+    expect(defs.map((d) => d.name)).toEqual(['tool_read']);
+    expect(warnings).toEqual([
+      'MCP server "tool": skipped its tool "search" because the name tool_search is taken; rename the server in [mcp.servers.tool] to use it.',
+      'MCP server "call": skipped its tool "tool" because the name call_tool is taken; rename the server in [mcp.servers.call] to use it.',
+    ]);
+  });
+
   it('registers every tool and warns about nothing when no names clash', () => {
     const { defs, warnings } = collectMcpTools(
       [server('web', ['search']), server('fs', ['read'])],

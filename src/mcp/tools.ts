@@ -1,6 +1,13 @@
 import { z } from 'zod';
+import { CALL_TOOL, TOOL_SEARCH } from '../tools/meta';
 import { defineTool, type Risk, type ToolDef } from '../tools/registry';
 import type { McpClient } from './client';
+
+/**
+ * Names the harness adds itself after collection (the long-tail meta tools), so an MCP tool may not take them: the
+ * model would see two tools under one name, and call_tool could never reach the MCP tool.
+ */
+const META_NAMES: ReadonlySet<string> = new Set([TOOL_SEARCH, CALL_TOOL]);
 
 /** `<server>_<tool>`, reduced to the characters tool names allow, at most 64 long. */
 export function mcpToolName(server: string, tool: string): string {
@@ -61,7 +68,7 @@ export type McpCollection = { defs: ToolDef[]; warnings: string[] };
 
 /**
  * The tools of every running server, in server order, minus any whose name is already taken: by a built-in in
- * `builtins`, or by an earlier MCP tool. Replacing a built-in would bypass its own checks (diff preview, egress,
+ * `builtins`, by the meta tools, or by an earlier MCP tool. Replacing a built-in would bypass its own checks (diff preview, egress,
  * approval), and two tools under one name would run the second for both. The first claim wins, so the list is the
  * same on every turn and the cached prompt prefix holds. This runs over all servers at once, which is why it lives
  * here rather than in mcpToolDefs (one server at a time).
@@ -79,7 +86,7 @@ export function collectMcpTools(
     for (const [i, def] of clientDefs.entries()) {
       const tool = client.tools[i].name;
       const owner = claimed.get(def.name);
-      if (builtins.has(def.name)) {
+      if (builtins.has(def.name) || META_NAMES.has(def.name)) {
         warnings.push(takenWarning(client.name, tool, def.name));
       } else if (owner?.server === client.name) {
         warnings.push(

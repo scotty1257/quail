@@ -8,7 +8,7 @@ import { defineTool, type ToolDef, toOllamaTool } from './registry';
  *   against the tool's real schema, so it behaves exactly like a direct call. It works on every backend, including
  *   ones whose tool-call parser only accepts tools declared in the request.
  */
-const TOOL_SEARCH = 'tool_search';
+export const TOOL_SEARCH = 'tool_search';
 export const CALL_TOOL = 'call_tool';
 
 function score(t: ToolDef, words: string[]): number {
