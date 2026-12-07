@@ -1,6 +1,12 @@
 import { type ChildProcessWithoutNullStreams, spawn } from 'node:child_process';
 import type { McpServerConfig, McpTransport, OutgoingMessage, TransportEvents } from './transport';
 
+/**
+ * How long a stopped server gets to exit after SIGTERM before its group gets SIGKILL. Matches the grace period
+ * for shell commands in src/sandbox.ts.
+ */
+const KILL_GRACE_MS = 1000;
+
 /** MCP over a child process's stdin and stdout: one JSON message per line. */
 export class StdioTransport implements McpTransport {
   private child?: ChildProcessWithoutNullStreams;
@@ -17,11 +23,17 @@ export class StdioTransport implements McpTransport {
     return !!this.child && this.child.exitCode === null;
   }
 
+  /**
+   * Start the server in its own process group (`detached`), so stop() can signal the whole group. Wrappers such as
+   * npx, uvx or a shell script start the real server as their child; signalling only the wrapper leaves that server
+   * running. The child is not unref'd: quail still waits on it like any other child.
+   */
   connect() {
     const child = spawn(this.cfg.command!, this.cfg.args ?? [], {
       cwd: this.cfg.cwd,
       env: { ...process.env, ...this.cfg.env },
       stdio: ['pipe', 'pipe', 'pipe'],
+      detached: true,
     });
     this.child = child;
     child.stdout.setEncoding('utf8');
@@ -42,11 +54,33 @@ export class StdioTransport implements McpTransport {
     this.child?.stdin.write(JSON.stringify(body) + '\n');
   }
 
+  /**
+   * End stdin, then SIGTERM the server's whole process group, and SIGKILL the group after KILL_GRACE_MS. The group is
+   * killed even if the wrapper has already exited: the real server may still be running and ignore SIGTERM. The
+   * timer is unref'd so it never keeps quail open.
+   */
   stop() {
+    const child = this.child;
+    if (!child) return;
     try {
-      this.child?.stdin.end();
-      this.child?.kill();
+      child.stdin.end();
     } catch {}
+    if (child.pid === undefined) {
+      try {
+        child.kill();
+      } catch {}
+      return;
+    }
+    const pgid = child.pid;
+    try {
+      process.kill(-pgid, 'SIGTERM');
+    } catch {}
+    const timer = setTimeout(() => {
+      try {
+        process.kill(-pgid, 'SIGKILL');
+      } catch {}
+    }, KILL_GRACE_MS);
+    timer.unref();
   }
 
   private onData(d: string) {

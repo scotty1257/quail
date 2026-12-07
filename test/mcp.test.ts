@@ -1,5 +1,7 @@
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULTS } from '../src/config';
 import { mcpClients, mcpReport, startMcp, stopMcp } from '../src/mcp';
 import { McpClient } from '../src/mcp/client';
@@ -233,5 +235,55 @@ describe('MCP over HTTP: broken and stuck connections', () => {
     expect(calls).toEqual([]);
     c.stop();
     server.close();
+  });
+});
+
+describe('MCP stdio: stopping a server started through a wrapper', () => {
+  let dir: string | undefined;
+  let helperPid: number | undefined;
+  const alive = (pid: number) => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  afterEach(() => {
+    // A failing run must not leak the helper process.
+    if (helperPid && alive(helperPid)) process.kill(helperPid, 'SIGKILL');
+    helperPid = undefined;
+    if (dir) rmSync(dir, { recursive: true, force: true });
+    dir = undefined;
+  });
+
+  it('stops the server and the helper it started, not just the wrapper', async () => {
+    dir = mkdtempSync(join(tmpdir(), 'quail-mcp-wrapper-'));
+    const pidFile = join(dir, 'helper.pid');
+    // Like npx or a shell script: starts the real server as its own child and waits for it.
+    const wrapper = join(dir, 'wrapper.mjs');
+    const server = join(__dirname, 'fixtures', 'fake-mcp.mjs');
+    writeFileSync(
+      wrapper,
+      [
+        "import { spawn } from 'node:child_process';",
+        "import { writeFileSync } from 'node:fs';",
+        "const helper = spawn('sleep', ['300'], { stdio: 'ignore' });",
+        'writeFileSync(process.env.HELPER_PID_FILE, String(helper.pid));',
+        `spawn(process.execPath, [${JSON.stringify(server)}], { stdio: 'inherit' });`,
+      ].join('\n'),
+    );
+    const c = new McpClient('wrapped', {
+      command: process.execPath,
+      args: [wrapper],
+      env: { HELPER_PID_FILE: pidFile },
+    });
+    await c.start(5000);
+    helperPid = Number(readFileSync(pidFile, 'utf8'));
+    expect(alive(helperPid)).toBe(true);
+    c.stop();
+    await new Promise((r) => setTimeout(r, 1500));
+    expect(alive(helperPid)).toBe(false);
   });
 });
