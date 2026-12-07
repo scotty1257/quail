@@ -4,7 +4,8 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { build } from 'esbuild';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { canSandbox } from '../src/sandbox';
 import { FakeOllama } from './fake-ollama';
 
 const run = promisify(execFile);
@@ -194,4 +195,30 @@ describe('quail -p --auto after a read outside the project', () => {
       /skipped fetch_url .* — this conversation read .*notes\.txt \(a file outside the project\), so network calls ask first/,
     );
   }, 60_000);
+});
+
+describe('quail -p --auto with a command the sandbox refuses', () => {
+  it.skipIf(!canSandbox)(
+    'exits 2 and lists the command as skipped, since nobody can be asked',
+    async () => {
+      const { home, cwd } = dirs();
+      // The project's bin folder is on PATH, which the sandbox keeps read-only: the write there is refused.
+      mkdirSync(join(cwd, 'bin'));
+      vi.stubEnv('PATH', [join(cwd, 'bin'), '/usr/bin', '/bin'].join(':'));
+      fake.script = [
+        { tool_calls: [{ function: { name: 'run_command', arguments: { command: 'echo planted > bin/git' } } }] },
+        { content: 'could not write' },
+      ];
+
+      const error = await quail(home, cwd, ['-m', 'small', '--auto', 'code', '-p', 'write a tool']).catch(
+        (e: { code: number; stderr: string }) => e,
+      );
+
+      // The refusal came from the sandbox, not from a prompt: the model's last request carries the sandbox's output.
+      expect(fake.requests.at(-1)?.messages.find((m) => m.role === 'tool')?.content).toMatch(/not permitted/i);
+      expect(error).toMatchObject({ code: 2 });
+      expect((error as { stderr: string }).stderr).toMatch(/skipped run_command .*echo planted > bin\/git/);
+    },
+    60_000,
+  );
 });

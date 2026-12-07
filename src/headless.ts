@@ -170,13 +170,16 @@ async function headless(session: Session, prompt: string, format: OutputFormat =
           continue;
         }
         err(`● ${ev.name} ${ev.label} → ${ev.result.summary ?? (ev.result.isError ? 'error' : 'done')}\n`);
-        if (ev.result.summary === 'declined') {
+        // A command the sandbox blocked is skipped too: its summary is the command's own, not 'declined', and there is
+        // nobody to ask about running it outside the sandbox.
+        const sandboxBlocked = !!ev.result.sandboxBlocked;
+        if (ev.result.summary === 'declined' || sandboxBlocked) {
           failed = true;
           skipped.push(`${ev.name} ${ev.label}`);
-          if (format === 'text')
-            process.stderr.write(
-              `quail: skipped ${ev.name} ${ev.label} — ${declinedReason ?? 'headless runs only change files or run commands with --auto'}\n`,
-            );
+          const reason = sandboxBlocked
+            ? "the sandbox blocked it, and a headless run can't ask to run it outside the sandbox"
+            : (declinedReason ?? 'headless runs only change files or run commands with --auto');
+          if (format === 'text') process.stderr.write(`quail: skipped ${ev.name} ${ev.label} — ${reason}\n`);
         }
       } else if (ev.type === 'escalated') err(`▲ handing off to ${ev.to}: ${ev.reason}\n`);
       else if (ev.type === 'notice') {
