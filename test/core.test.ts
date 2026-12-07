@@ -136,9 +136,9 @@ describe('extractToolCalls repairs near-JSON', () => {
     expect(args('False')).toEqual({ path: 'a.ts', force: false });
     expect(args('None')).toEqual({ path: 'a.ts', force: null });
   });
-  it('accepts single-quoted keys and values', () => {
+  it('leaves single-quoted calls as text: the stream filter shows them, and a swap would change apostrophes', () => {
     const r = extractToolCalls("{'name': 'read_file', 'arguments': {'path': 'a.ts'}}", known);
-    expect(r.calls).toEqual([{ function: { name: 'read_file', arguments: { path: 'a.ts' } } }]);
+    expect(r.calls).toEqual([]);
   });
   it('keeps a trailing comma and a Python word inside a string', () => {
     const comma = extractToolCalls('{"name":"write_file","arguments":{"path":"a.txt","content":"x, }",}}', known);

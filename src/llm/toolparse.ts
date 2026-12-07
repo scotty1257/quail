@@ -226,33 +226,32 @@ function parseNearJson(text: string): unknown {
 }
 
 /**
- * Turns the near-JSON small models write into JSON: a comma before `}` or `]`, Python's True/False/None, and single
- * quotes. Text inside double quotes is copied untouched, so `"x, }"` stays as written. Single quotes are only swapped
- * when the text has no double quote at all: a plain swap there is enough for tool calls, and anything murkier is left
- * for JSON.parse to reject, so the call stays text.
+ * Turns the near-JSON small models write into JSON: a comma before `}` or `]`, and Python's True/False/None. Text
+ * inside double quotes is copied untouched, so `"x, }"` stays as written. Single quotes are left alone: ToolCallFilter
+ * only holds back an object whose first key is double-quoted, so a single-quoted call would show on screen and then
+ * run, and swapping quotes would turn an escaped apostrophe in a string into a double quote.
  */
 function repairJson(text: string): string {
-  const src = text.includes('"') ? text : text.replace(/'/g, '"');
   const word = /[A-Za-z_]\w*/y;
   const literals: Record<string, string> = { True: 'true', False: 'false', None: 'null' };
   let out = '';
   let inStr = false;
-  for (let i = 0; i < src.length; i++) {
-    const c = src[i];
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
     if (inStr) {
       out += c;
-      if (c === '\\') out += src[++i] ?? '';
+      if (c === '\\') out += text[++i] ?? '';
       else if (c === '"') inStr = false;
       continue;
     }
     // A comma with nothing but space before the closing bracket is a trailing comma: drop it.
-    if (c === ',' && /[}\]]/.test(src[nextNonSpace(src, i + 1)] ?? '')) continue;
+    if (c === ',' && /[}\]]/.test(text[nextNonSpace(text, i + 1)] ?? '')) continue;
     if (c === '"') {
       inStr = true;
       out += c;
     } else if (/[A-Za-z_]/.test(c)) {
       word.lastIndex = i;
-      const w = word.exec(src)?.[0] ?? c;
+      const w = word.exec(text)?.[0] ?? c;
       out += literals[w] ?? w;
       i += w.length - 1;
     } else {

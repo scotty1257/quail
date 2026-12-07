@@ -311,6 +311,17 @@ describe('AGENT-11: a tool call written as text', () => {
     }
   });
 
+  it('holds back a call with a trailing comma or a Python literal, which is recovered and run', () => {
+    for (const call of [
+      '{"name": "read_file", "arguments": {"path": "a.ts",}}',
+      '<tool_call>{"name":"read_file","arguments":{"path":"a.ts","force":True}}</tool_call>',
+    ]) {
+      const { live, all } = stream(`Let me look.\n${call}`);
+      expect(live, call).toBe('Let me look.\n');
+      expect(all, call).toBe('Let me look.\n');
+    }
+  });
+
   it('streams ordinary text, code blocks and JSON that is not a call', () => {
     const answer = 'Run this:\n```bash\nls -la\n```\nand an array [1, 2] or a set {a, b}.';
     expect(stream(answer).live).toBe(answer);
