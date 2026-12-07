@@ -187,6 +187,36 @@ describe('extractToolCalls reads calls inside an OpenAI-shaped wrapper', () => {
   });
 });
 
+describe('extractToolCalls reads arguments written at the top level', () => {
+  const tools = new Set(['read_file', 'grep', 'run_command']);
+
+  it('takes the other keys of the object as the arguments when there is no arguments key', () => {
+    expect(extractToolCalls('{"name": "read_file", "path": "a.ts"}', tools).calls).toEqual([
+      { function: { name: 'read_file', arguments: { path: 'a.ts' } } },
+    ]);
+    const r = extractToolCalls('<tool_call>{"name": "run_command", "command": "npm test"}</tool_call>', tools);
+    expect(r).toEqual({ calls: [{ function: { name: 'run_command', arguments: { command: 'npm test' } } }], rest: '' });
+  });
+
+  it('reads the name from "tool" and the arguments from the other keys', () => {
+    expect(extractToolCalls('{"tool": "grep", "pattern": "TODO", "path": "src"}', tools).calls).toEqual([
+      { function: { name: 'grep', arguments: { pattern: 'TODO', path: 'src' } } },
+    ]);
+  });
+
+  it('gives an empty argument object when a call has no arguments at all', () => {
+    expect(extractToolCalls('{"name": "read_file"}', tools).calls).toEqual([
+      { function: { name: 'read_file', arguments: {} } },
+    ]);
+  });
+
+  it('prefers an explicit arguments key over the other keys', () => {
+    expect(extractToolCalls('{"name":"read_file","arguments":{"path":"b.ts"},"path":"x"}', tools).calls).toEqual([
+      { function: { name: 'read_file', arguments: { path: 'b.ts' } } },
+    ]);
+  });
+});
+
 describe('parseArgs coercion of stringly-typed values', () => {
   const t = defineTool({
     name: 'demo',

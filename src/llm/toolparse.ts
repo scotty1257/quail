@@ -285,13 +285,24 @@ function repairJson(text: string): string {
   return out;
 }
 
+/** Keys that name a call or describe its wrapper, so they are not arguments when a call's arguments are written flat. */
+const NON_ARGUMENT_KEYS = new Set(['name', 'tool', 'tool_name', 'function', 'type', 'id']);
+
+/**
+ * The arguments of a call that has no arguments key and writes them beside its name, as `{"name":"grep","pattern":"x"}`.
+ * Small models do this often; without it the call would run with no arguments and fail validation.
+ */
+function flatArguments(fn: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(fn).filter(([key]) => !NON_ARGUMENT_KEYS.has(key)));
+}
+
 function normalize(o: unknown, known: Set<string>): ToolCall | undefined {
   if (!o || typeof o !== 'object') return;
   const r = o as Record<string, unknown>;
   const fn = (r.function && typeof r.function === 'object' ? r.function : r) as Record<string, unknown>;
   const name = (fn.name ?? fn.tool ?? fn.tool_name) as string | undefined;
   if (!name || !known.has(name)) return;
-  let args: unknown = fn.arguments ?? fn.parameters ?? fn.args ?? fn.input ?? {};
+  let args: unknown = fn.arguments ?? fn.parameters ?? fn.args ?? fn.input ?? flatArguments(fn);
   if (typeof args === 'string') {
     try {
       args = parseNearJson(args);
