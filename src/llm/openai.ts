@@ -28,9 +28,11 @@ class RemoteError extends BackendError {
         ? 'auth'
         : status === 404
           ? 'model_not_found'
-          : status < 500
-            ? 'bad_request'
-            : 'server',
+          : status === 429
+            ? 'rate_limit'
+            : status < 500
+              ? 'bad_request'
+              : 'server',
       status,
     );
   }
@@ -214,8 +216,21 @@ const NOT_A_FEATURE = /context|too long|maximum.*length|token limit|rate.?limit|
 /** OpenAI, vLLM and OpenRouter "maximum context length is N tokens", llama-server "exceeds the available context size". */
 const CONTEXT_OVERFLOW = /context (?:length|window|size)|maximum context|prompt is too long/i;
 
+/**
+ * A reply that is a web page, as a proxy in front of the server sends for a 502 or 503. Its markup would otherwise be
+ * pasted into the error, so fail() says what happened instead. Only the start is checked: a JSON or plain-text error
+ * never starts with a doctype or <html>.
+ */
+const HTML_PAGE = /^\s*<(?:!doctype|html)/i;
+
 async function fail(res: Response, r: RemoteModel): Promise<never> {
   const body = await res.text().catch(() => '');
+  const s = res.status;
+  if (HTML_PAGE.test(body))
+    throw new RemoteError(
+      `${r.provider} answered ${s} with an HTML error page (likely a proxy in front of ${r.baseUrl}).`,
+      s,
+    );
   let msg = body;
   try {
     // OpenAI: { error: { message } }; some servers { error: "…" } or { message }; NVIDIA NIM: { title, detail }.
@@ -224,8 +239,12 @@ async function fail(res: Response, r: RemoteModel): Promise<never> {
     const str = (v: unknown) => (typeof v === 'string' && v ? v : undefined);
     msg = str(j.error) ?? str((j.error as { message?: unknown })?.message) ?? str(j.message) ?? str(j.detail) ?? body;
   } catch {}
-  const s = res.status;
   if (s === 401 || s === 403) msg = `${msg || 'unauthorized'} — check your ${r.provider} key (${r.keyHint})`;
+  if (s === 429)
+    throw new RemoteError(
+      `${r.provider} is rate-limiting requests (429)${msg ? `: ${msg.slice(0, 400)}` : ''}. Wait a moment, or check your plan's limits.`,
+      s,
+    );
   let text = `${r.provider} ${s}: ${msg.slice(0, 400)}`;
   const feature = s >= 400 && s < 500 && ![401, 403, 413, 429].includes(s) && !NOT_A_FEATURE.test(msg);
   if (feature && NO_TOOLS.test(msg)) throw new BackendError(text, 'no_tools', s);

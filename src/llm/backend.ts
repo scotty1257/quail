@@ -109,6 +109,7 @@ export type BackendErrorKind =
   | 'no_tools' // the model doesn't support tools
   | 'auth'
   | 'bad_request' // includes a prompt longer than the model's context window
+  | 'rate_limit' // the provider answered 429: wait, or check the plan's limits
   | 'truncated' // the stream ended before the reply finished: worth one retry
   | 'timeout' // the server was reachable, or might be, but didn't answer in time
   | 'bad_tool_call' // the server's own parser rejected the model's tool call: worth one retry
