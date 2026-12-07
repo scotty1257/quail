@@ -61,15 +61,17 @@ export class LlamaServerBackend extends OpenAIBackend {
     return body;
   }
 
+  /** Every request to the server carries the key: `llama-server --api-key` answers 401 to /props without it. */
+  private authHeaders(): Record<string, string> {
+    return this.remote.apiKey ? { Authorization: `Bearer ${this.remote.apiKey}` } : {};
+  }
+
   private async post<T>(path: string, body: unknown, signal?: AbortSignal): Promise<T> {
     let res: Response;
     try {
       res = await fetch(`${this.root}${path}`, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(this.remote.apiKey ? { Authorization: `Bearer ${this.remote.apiKey}` } : {}),
-        },
+        headers: { 'Content-Type': 'application/json', ...this.authHeaders() },
         body: JSON.stringify(body),
         signal,
       });
@@ -106,7 +108,7 @@ export class LlamaServerBackend extends OpenAIBackend {
   }
 
   props(): Promise<LlamaProps | undefined> {
-    this.propsCache ??= fetch(`${this.root}/props`)
+    this.propsCache ??= fetch(`${this.root}/props`, { headers: this.authHeaders() })
       .then((r) => (r.ok ? (r.json() as Promise<LlamaProps>) : undefined))
       .catch(() => undefined);
     return this.propsCache;

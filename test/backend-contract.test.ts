@@ -1,4 +1,5 @@
 import { mkdtempSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -236,6 +237,29 @@ describe('llama-server extras', () => {
     expect(body.chat_template_kwargs).toEqual({ preserve_thinking: true, enable_thinking: false });
     expect(body.messages[1].reasoning_content).toBe('why');
     expect(body.cache_prompt).toBe(true);
+  });
+});
+
+describe('llama-server started with --api-key', () => {
+  // A server that answers /props like `llama-server --api-key k`: 401 unless the bearer token matches.
+  const server = createServer((req, res) => {
+    if (req.url !== '/props') {
+      res.writeHead(404).end();
+      return;
+    }
+    if (req.headers.authorization !== 'Bearer k') {
+      res.writeHead(401, { 'Content-Type': 'application/json' }).end('{"error":"unauthorized"}');
+      return;
+    }
+    res.writeHead(200, { 'Content-Type': 'application/json' }).end('{"chat_template":"x"}');
+  });
+  beforeAll(() => new Promise<void>((done) => server.listen(0, '127.0.0.1', () => done())));
+  afterAll(() => new Promise<void>((done) => server.close(() => done())));
+
+  it('sends the API key with /props so the template hash is available', async () => {
+    const { port } = server.address() as { port: number };
+    const b = new LlamaServerBackend(remote(`http://127.0.0.1:${port}`, 'llama-server'));
+    expect(await b.templateHash()).toBeDefined();
   });
 });
 
