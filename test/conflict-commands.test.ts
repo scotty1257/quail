@@ -10,7 +10,16 @@ import { stubHome, tempDir, toolCtx } from './helpers';
 
 /** A host whose every action is a spy, around a session in `cwd`. */
 function fakeHost(cwd: string, session: Partial<Session> = {}) {
-  const s = { cwd, think: false, mode: 'code', messages: [], ...session } as unknown as Session;
+  // No compaction here, so a position is the message count itself.
+  const s = {
+    cwd,
+    think: false,
+    mode: 'code',
+    messages: [],
+    position: (index = 0) => index,
+    indexAt: (position: number) => position,
+    ...session,
+  } as unknown as Session;
   const host: SlashHost = {
     s,
     busy: false,

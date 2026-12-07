@@ -145,6 +145,8 @@ export class Session {
   seed?: number;
   tools: ToolDef[];
   messages: Message[];
+  /** Messages compaction has removed from the front of this conversation (see position). */
+  private compactedAway = 0;
   summary = '';
   title: string | null;
   lastPromptTokens = 0;
@@ -368,6 +370,7 @@ export class Session {
     this.egress.reset();
     this.lastReminder = '';
     this.messages = [];
+    this.compactedAway = 0;
     this.recorder.markRewritten();
     this.perf = new SessionPerf();
     this.turns = 0;
@@ -489,6 +492,7 @@ export class Session {
     this.summary = renderPinned(this.pinned);
     const trimmed = keptTurns(this.messages.slice(cut), this.summary, tokensOf);
     this.messages = trimmed;
+    this.compactedAway += cut;
     // Still over the target (one huge turn)? Keep only the newest tool result in full.
     if (trimmed.reduce((a, m) => a + tokensOf(m), 0) > allowance) this.trimToolOutput(1);
     this.recorder.markRewritten();
@@ -499,6 +503,26 @@ export class Session {
     });
     this.lastPromptTokens = systemTokens + trimmed.reduce((a, m) => a + tokensOf(m), 0);
     return 'compacted';
+  }
+
+  /**
+   * A number for a point in the conversation that survives compaction. Message indices shift down when compaction
+   * removes the oldest messages, so a checkpoint stores this instead of an index and maps it back with indexAt.
+   */
+  position(index = this.messages.length): number {
+    return index + this.compactedAway;
+  }
+
+  /**
+   * The index in `messages` of a position from `position`, or undefined when it is gone: its turn was summarised
+   * away, or it is past the end. Index 0 is refused once compaction has run, since truncating there would also
+   * drop the summary carried by the first kept message.
+   */
+  indexAt(position: number): number | undefined {
+    const index = position - this.compactedAway;
+    if (index > this.messages.length) return undefined;
+    if (this.compactedAway > 0 && index < 1) return undefined;
+    return index;
   }
 
   /** Drop history after `count` messages (rewind). The next request legitimately diverges from the last one. */

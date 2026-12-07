@@ -307,8 +307,7 @@ export function createSession(o: {
       // s.checkpoints, not the one made here: /code may hand this session the instance from before a /chat.
       const cps = s.checkpoints;
       if (cps) {
-        if (await cps.snapshot(input.replace(/\s+/g, ' ').slice(0, 120), s.messages.length))
-          yield { type: 'checkpoint' };
+        if (await cps.snapshot(input.replace(/\s+/g, ' ').slice(0, 120), s.position())) yield { type: 'checkpoint' };
         const warning = cps.takeWarning();
         if (warning) yield { type: 'notice', text: warning };
       }

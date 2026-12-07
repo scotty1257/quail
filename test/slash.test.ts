@@ -190,3 +190,36 @@ describe('/export', () => {
     expect(readFileSync(join(host.s.cwd, 'notes.md'), 'utf8')).toContain('hello');
   });
 });
+
+describe('/rewind to a turn that a compaction summarised away', () => {
+  /** A session whose checkpoint's position maps (through indexAt) to `index`, or to nothing once it was summarised. */
+  function rewindHost(index: number | undefined) {
+    const cp = { sha: 'abc123', label: 'first question', messageCount: 0, time: Date.now() };
+    const restore = vi.fn(async () => ['a.txt\tmodified']);
+    const truncate = vi.fn();
+    const checkpoints = { list: [cp], planRestore: vi.fn(async () => ({ conflicts: [], changed: [] })), restore };
+    const indexAt = vi.fn(() => index);
+    const host = fakeHost({}, { checkpoints, indexAt, truncate, save: vi.fn(), messages: [] } as never);
+    return { host, cp, restore, truncate };
+  }
+
+  it('restores the files but leaves the conversation as it is', async () => {
+    const { host, cp, restore, truncate } = rewindHost(undefined);
+    await runSlash('/rewind', host);
+    await vi.mocked(host.setPicker).mock.calls[0][0]!.onSelect(cp.sha);
+    await vi.waitFor(() => expect(host.notice).toHaveBeenCalled());
+    expect(restore).toHaveBeenCalledOnce();
+    expect(truncate).not.toHaveBeenCalled();
+    expect(vi.mocked(host.notice).mock.calls[0][0]).toContain(
+      'the conversation from before that turn was already summarised, so it was left as it is',
+    );
+  });
+
+  it('trims the conversation to the turn’s position when the turn is still there', async () => {
+    const { host, cp, truncate } = rewindHost(1);
+    await runSlash('/rewind', host);
+    await vi.mocked(host.setPicker).mock.calls[0][0]!.onSelect(cp.sha);
+    await vi.waitFor(() => expect(host.notice).toHaveBeenCalled());
+    expect(truncate).toHaveBeenCalledWith(1);
+  });
+});

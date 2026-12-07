@@ -648,7 +648,7 @@ async function cmdRetry(ctx: SlashContext) {
   const last = s.messages[at];
   const text = stripContext(last.content);
   const images = (last as { images?: string[] }).images;
-  const cp = s.checkpoints?.list.findLast((c) => c.messageCount === at);
+  const cp = s.checkpoints?.list.findLast((c) => c.messageCount === s.position(at));
   let changed: string[] = [];
   if (cp) {
     try {
@@ -747,8 +747,12 @@ async function rewindTo(ctx: SlashContext, cps: Checkpoints, cp: Checkpoint, kee
   try {
     const kept = new Set(keep);
     const changed = (await cps.restore(cp, { keep })).filter((c) => !kept.has(c.split('\t').at(-1) ?? ''));
-    s.truncate(cp.messageCount);
-    s.lastPromptTokens = 0;
+    // A turn compaction summarised away has no index any more: the files go back, the conversation stays.
+    const at = s.indexAt(cp.messageCount);
+    if (at !== undefined) {
+      s.truncate(at);
+      s.lastPromptTokens = 0;
+    }
     s.save();
     console.clear();
     reset();
@@ -758,7 +762,11 @@ async function rewindTo(ctx: SlashContext, cps: Checkpoints, cp: Checkpoint, kee
       const left = keep.length
         ? `, kept ${plural(keep.length, 'file')} as ${keep.length === 1 ? 'it was' : 'they were'}`
         : '';
-      notice(`Rewound to before “${cp.label}” — ${files}${left}, conversation trimmed`, 'ok');
+      const conversation =
+        at === undefined
+          ? 'the conversation from before that turn was already summarised, so it was left as it is'
+          : 'conversation trimmed';
+      notice(`Rewound to before “${cp.label}” — ${files}${left}, ${conversation}`, 'ok');
       if (changed.length)
         md(
           changed

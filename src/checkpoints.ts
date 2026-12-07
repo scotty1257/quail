@@ -19,7 +19,7 @@ const run = promisify(execFile);
 export interface Checkpoint {
   sha: string;
   label: string;
-  /** Number of conversation messages when the checkpoint was taken. */
+  /** A Session.position() when the checkpoint was taken: map it back with indexAt, since compaction shifts indices. */
   messageCount: number;
   time: number;
   /**

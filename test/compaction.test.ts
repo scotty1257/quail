@@ -167,4 +167,40 @@ describe('compaction in the loop', () => {
     expect(tools[0].content).toMatch(/^\[output removed/);
     expect(tools.at(-1)!.content).toMatch(/d d d/);
   });
+
+  it('keeps a turn’s position across a compaction, so /rewind finds it and the summarised turns have none', async () => {
+    const s = await session();
+    s.config.compaction = { trigger: 0.99, target: 0.3, cooldownSteps: 3 }; // only the explicit /compact here
+    fake.responder = (r) => (isCompaction(r) ? facts('three questions', 'none') : undefined);
+    const filler = ' padding'.repeat(120);
+    fake.script = [{ content: 'answer one' }, { content: 'answer two' }, { content: 'answer three' }];
+    await go(s, `first question${filler}`);
+    await go(s, `second question${filler}`);
+    const third = s.position(4); // the third turn starts at message 4
+    await go(s, `third question${filler}`);
+    expect(s.messages).toHaveLength(6);
+    expect(s.indexAt(third)).toBe(4);
+    expect(await s.compact()).toBe('compacted');
+    const cut = 6 - s.messages.length; // a compaction keeps as many messages as it is given: it removes `cut`
+    expect(cut).toBeGreaterThan(0);
+    expect(s.indexAt(third)).toBe(4 - cut);
+    expect(s.messages[s.indexAt(third)!].content).toContain('third question');
+    expect(s.indexAt(s.position(0))).toBeUndefined(); // the first turn was summarised away
+    expect(s.indexAt(s.position(s.messages.length))).toBe(s.messages.length);
+    s.clear(); // a new conversation starts again from position 0
+    expect(s.position(2)).toBe(2);
+    expect(s.indexAt(0)).toBe(0);
+  });
+
+  it('maps message counts to positions and back when nothing has been compacted', async () => {
+    const s = await session();
+    s.messages.push(
+      { role: 'user', content: 'a' },
+      { role: 'assistant', content: 'b' },
+      { role: 'user', content: 'c' },
+    );
+    expect(s.indexAt(s.position(3))).toBe(3);
+    expect(s.indexAt(s.position(0))).toBe(0);
+    expect(s.indexAt(4)).toBeUndefined();
+  });
 });
