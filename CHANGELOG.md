@@ -128,6 +128,8 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - Cancelling now also stops an Ollama request that is still waiting for the model to load.
 
 ### Fixed
+- Streamed tool calls keep their arguments when a server leaves out the tool-call index or repeats the tool name on every piece. Before, the model got "path is required" or "unknown tool" for a call it wrote correctly.
+- With llama-server started with `--api-key`, quail now reads its chat template too, so `quail bench` and telemetry can tell runs with different templates apart.
 - Results saved by `quail eval` are now readable only by you, like the rest of quail's data folder.
 - `/clear` now also drops the plan, so the model isn't shown the old task's plan on the next step.
 - Home, ctrl+a and ↑ work in a prompt that starts with a blank line; before, they couldn't reach the first line.
