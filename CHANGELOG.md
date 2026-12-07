@@ -5,6 +5,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 ## [Unreleased]
 
 ### Added
+- `quail stats` has a `repair` line per model counting the calls quail ran after fixing their shape (`bash→run_command ×4, file_path→path ×2, command array ×1, path:line ×3`), so you can see which habits a model leans on.
 - A tool call that uses another agent tool's name, such as `bash`, `Read`, `ls` or `str_replace`, now runs the matching quail tool (`run_command`, `read_file`, `list_dir`, `edit_file`) instead of being refused as an unknown tool. The result starts with `(ran as run_command)` so the model learns the real name. Plan mode and subagents still get only their own tools.
 - A tool call that uses another agent tool's argument names, such as `file_path` for `path`, `old_str`/`new_str` for `old_string`/`new_string`, or `cmd` for `command`, now runs instead of failing with "Invalid arguments". A call that sends two different names for the same argument still fails.
 - When a command fails because `python` or `pip` isn't installed but `python3` or `pip3` is (as on a stock Mac), the result says to use `python3` or `pip3`, so the model doesn't decide Python is missing.

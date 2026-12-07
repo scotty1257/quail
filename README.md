@@ -37,7 +37,7 @@ Requires Node 22.13+ and a running Ollama.
 | `quail eval` | Benchmark your models on quail's own tasks; `--suggest` recommends a model per mode from past runs |
 | `quail bench …` | Measure cache reuse, prefill and task success (see [Fast on local hardware](#fast-on-local-hardware)) |
 | `quail profile …` | Pin a model's build, template and server settings; refuse to run when they drift |
-| `quail stats` | Cache reuse, prefill, reloads, and which tools fail and why, per model, from local telemetry |
+| `quail stats` | Cache reuse, prefill, reloads, which tools fail and why, and which call shapes quail repaired, per model, from local telemetry |
 | `quail serve [port]` | Local HTTP API over the agent (server-sent events) |
 | `quail -c` | Continue the newest conversation in this directory, in the mode it was last in (`quail code -c` / `quail chat -c` look in one mode only) |
 | `quail models` | List models and which role each one plays |
