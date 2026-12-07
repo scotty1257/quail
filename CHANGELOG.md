@@ -102,6 +102,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - A big model directing a small one: with `models.agent` set to a smaller model, the `task` tool tells the main model to give its subagents narrow jobs and check their reports, and each subagent's line names its model.
 
 ### Changed
+- Read-only pipelines such as `git log --oneline | head -5`, and a read-only command that only quiets output (`ls -la 2>/dev/null`), now run without asking. A chain with `;`, `&&`, `||` or `&` still asks, and so does anything that writes a file, reads input, uses `~` or runs code.
 - Read-only commands such as `ls` and `git status` show in the transcript's safe colour, as they do in the approval prompt, and resumed sessions colour tool calls by their real risk.
 - The thinking router is safe to leave on: when a model's template re-reads the whole conversation each time thinking switches between steps (gpt-oss, for example), quail notices, remembers it for that model and keeps thinking fixed for just that model. It checks again after 30 days, and `quail doctor` lists the models it keeps fixed. If you set `[thinking] policy = "fixed"` only to protect gpt-oss, remove it to get routing back for your other models.
 - `quail -c` continues the newest conversation in this folder in whichever mode it was last in, and `--resume` keeps a session's own mode; `quail code -c` and `quail chat -c` still look in one mode only.
@@ -129,6 +130,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - Cancelling now also stops an Ollama request that is still waiting for the model to load.
 
 ### Fixed
+- A file quail writes privately (credentials, settings, the config when `/model` saves it) is made readable by you only, even when it had been loosened by a dotfiles sync or a copy. A new API key used to sit in a world-readable file for a moment.
 - `code_nav` with a symbol like `Parser.parse` and no path finds the method in `Parser`, not the first `parse` in the project.
 - An empty `code_nav` answer (no references, no definition) comes back at once instead of after about 6 seconds of retries.
 - A background job that redirects its output (`server > log 2>&1 &`) stays listed as running until its processes end: `jobs kill` stops it, and quitting quail stops it too. It used to show as exited at once and keep running after quail quit.

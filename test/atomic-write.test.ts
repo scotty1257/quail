@@ -47,6 +47,14 @@ describe('writePrivateFile', () => {
     expect(mode(join(d, 'script'))).toBe(0o700);
   });
 
+  it('never makes the new contents readable by others when the old file was', () => {
+    const d = dir();
+    writeFileSync(join(d, 'loose'), 'x');
+    chmodSync(join(d, 'loose'), 0o644);
+    writePrivateFile(join(d, 'loose'), 'secret');
+    expect(mode(join(d, 'loose'))).toBe(0o600);
+  });
+
   it('writes through a symlink and leaves the link in place', () => {
     const d = dir();
     writeFileSync(join(d, 'real.toml'), 'a', { mode: 0o600 });
