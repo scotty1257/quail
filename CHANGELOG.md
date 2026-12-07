@@ -128,6 +128,8 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - Cancelling now also stops an Ollama request that is still waiting for the model to load.
 
 ### Fixed
+- Pressing esc while a `PreToolUse` hook or an approval prompt is open now stops the tool call. Before, the hook was killed, which didn't block the call, so a write or command could still run after you asked to stop.
+- After a compaction, quail's own messages (a failed automatic check, the continue and finish nudges, a Stop hook, plan feedback) are no longer taken for yours by `/retry`, the transcript or `/export`.
 - `run_command` no longer hangs until its timeout when a command opens an editor, such as `git commit` without `-m` or `git commit --amend`. The editor is turned off for commands, so git stops at once and says to use `-m`.
 - A flag a model sends as `"True"`, `"yes"` or `"1"` now means true; it used to be read as false, so `run_command` ran a server in the foreground and `edit_file` replaced only the first match. A value quail can't read gets an error naming the field. Arrays and objects sent as JSON text are accepted.
 - `fetch_url` refuses PDFs, images and other files, and tells the model to use `web_search`, instead of handing their bytes over as page text. A page served without a Content-Type is read as HTML when it is one.
