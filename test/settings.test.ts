@@ -6,7 +6,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { BUILTIN_AGENTS, loadAgents } from '../src/agents';
 import { expandMentions, shellContext, stripContext } from '../src/attachments';
 import { DEFAULTS } from '../src/config';
-import { decide, loadSettings, suggestRule, trustProject } from '../src/settings';
+import { decide, hookMatches, loadSettings, suggestRule, trustProject } from '../src/settings';
 import { planTool, stepsFromText } from '../src/tools/plan';
 import { complete, fuzzyScore } from '../src/ui/complete';
 import { createWorktree, finishWorktree } from '../src/worktree';
@@ -262,5 +262,20 @@ describe('an allow rule and the find options that run or delete', () => {
     expect(
       decide({ allow: ['run_command'], deny: [], ask: [] }, 'run_command', { command: 'find . -delete' }, '/proj'),
     ).toBe('allow');
+  });
+});
+
+describe('hookMatches', () => {
+  it('matches a whole tool name against a regex', () => {
+    expect(hookMatches('write_file|edit_file', 'write_file')).toBe(true);
+    expect(hookMatches('write_file|edit_file', 'read_file')).toBe(false);
+    expect(hookMatches('write_.*', 'write_file')).toBe(true);
+  });
+  it('applies to every tool when the regex is invalid, so a failClosed guard blocks', () => {
+    expect(hookMatches('run_(', 'read_file')).toBe(true);
+  });
+  it('applies when there is no match or no tool', () => {
+    expect(hookMatches(undefined, 'x')).toBe(true);
+    expect(hookMatches('x', undefined)).toBe(true);
   });
 });

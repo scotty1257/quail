@@ -132,3 +132,11 @@ describe('failClosed in project settings', () => {
     expect(out.block).toMatch(/exited with 1/);
   });
 });
+
+describe('a hook whose match is an invalid regex', () => {
+  it('runs for every tool, so a failClosed guard blocks a tool it was not written for', async () => {
+    const hooks: Hook[] = [pre('exit 1', { match: 'run_(', failClosed: true })];
+    const out = await runHooks(hooks, 'PreToolUse', { cwd: project, sessionId: 's1', tool: 'read_file' });
+    expect(out.block).toMatch(/exited with 1/);
+  });
+});

@@ -65,6 +65,25 @@ function nearest(key: string, keys: string[]): string | undefined {
 const HOOK_KEYS = ['event', 'match', 'command', 'timeout', 'failClosed'];
 
 /**
+ * Problems with a hook's `match`. It is a regular expression, and an invalid one makes the hook run for every tool
+ * (see hookMatches in settings.ts), so that is reported. A glob such as `write_*` is a valid regex that means
+ * something else (`write` then underscores), so it is flagged with the regex to write instead.
+ */
+function matchIssues(match: string, path: string): ConfigIssue[] {
+  try {
+    new RegExp(match);
+  } catch (e) {
+    const why = e instanceof Error ? e.message : String(e);
+    return [{ path, message: `is not a valid regular expression (${why}); this hook now runs for every tool` }];
+  }
+  // A `*` not preceded by `.`, `)`, `]` or `\` is a glob star: the regex `.*` is what was meant.
+  const glob = /(?<![.)\]\\])\*/;
+  if (!glob.test(match)) return [];
+  const suggestion = match.replace(/(?<![.)\]\\])\*/g, '.*');
+  return [{ path, message: `looks like a glob; hook matches are regular expressions, so write \`${suggestion}\`` }];
+}
+
+/**
  * Problems with one `[[hooks]]` table. A failClosed that isn't a boolean is reported but kept: runHooks treats any
  * value other than `false` as on, so a typo never leaves a security hook failing open.
  */
@@ -78,6 +97,7 @@ function hookIssues(h: unknown, i: number): ConfigIssue[] {
     const near = nearest(key, HOOK_KEYS);
     issues.push({ path: `${at}.${key}`, message: `unknown hook setting${near ? ` — did you mean \`${near}\`?` : ''}` });
   }
+  if (typeof h.match === 'string') issues.push(...matchIssues(h.match, `${at}.match`));
   if (h.failClosed === undefined) return issues;
   if (typeof h.failClosed !== 'boolean')
     issues.push({ path: `${at}.failClosed`, message: 'must be true or false; treating it as on (true)' });

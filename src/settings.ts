@@ -787,15 +787,7 @@ export async function runHooks(
   const out: HookOutcome = { context: [], warnings: [] };
   const { sandbox, notice } = sandboxIn(payload.cwd, payload.sandbox);
   if (notice) out.warnings.push(notice);
-  const matching = hooks.filter((h) => {
-    if (h.event !== event) return false;
-    if (!h.match || !payload.tool) return true;
-    try {
-      return new RegExp(`^(?:${h.match})$`).test(payload.tool);
-    } catch {
-      return h.match === payload.tool;
-    }
-  });
+  const matching = hooks.filter((h) => h.event === event && hookMatches(h.match, payload.tool));
   for (const h of matching) {
     const args = payload.args ?? {};
     const env: Record<string, string> = {
@@ -847,6 +839,22 @@ export async function runHooks(
       );
   }
   return out;
+}
+
+/**
+ * Whether a hook whose `match` is `match` applies to `tool`. `match` is a regex that must match the whole tool name.
+ * An invalid regex applies to every tool rather than none: a failClosed guard then blocks, instead of quietly
+ * guarding nothing (configcheck reports the bad pattern).
+ */
+export function hookMatches(match: string | undefined, tool: string | undefined): boolean {
+  if (!match || !tool) return true;
+  let re: RegExp;
+  try {
+    re = new RegExp(`^(?:${match})$`);
+  } catch {
+    return true;
+  }
+  return re.test(tool);
 }
 
 /**

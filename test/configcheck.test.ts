@@ -147,3 +147,24 @@ describe('validateConfig compaction thresholds', () => {
     expect(check({ compaction: { cooldownSteps: 10 } }).issues).toEqual([]);
   });
 });
+
+describe('validateConfig hook match', () => {
+  const matchIssues = (match: string) =>
+    check({ hooks: [{ event: 'PreToolUse', match, command: 'x' }] }).issues.filter((i) => i.path.endsWith('.match'));
+
+  it('flags a match that is not a valid regular expression', () => {
+    const issues = matchIssues('run_(');
+    expect(issues.map((i) => i.path)).toEqual(['hooks[0].match']);
+    expect(issues[0].message).toContain('regular expression');
+    expect(issues[0].message).toContain('every tool');
+  });
+  it('flags a glob and suggests the regex', () => {
+    const issues = matchIssues('write_*');
+    expect(issues.map((i) => i.path)).toEqual(['hooks[0].match']);
+    expect(issues[0].message).toContain('write_.*');
+  });
+  it('accepts normal regexes', () => {
+    expect(matchIssues('write_file|edit_file')).toEqual([]);
+    expect(matchIssues('mcp_.*')).toEqual([]);
+  });
+});
