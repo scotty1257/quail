@@ -178,9 +178,34 @@ export function renameAliases(
   return out;
 }
 
+const SHELLS = new Set(['bash', 'sh', 'zsh', '/bin/bash', '/bin/sh', '/bin/zsh']);
+const SHELL_FLAGS = new Set(['-c', '-lc']);
+const PLAIN_WORD = /^[A-Za-z0-9_./:=@%+-]+$/;
+
+/**
+ * Turns an argv array into the command line it stands for. Codex-trained models send run_command's command as
+ * ["bash", "-lc", "npm test"]; that becomes the script itself, so the command analysis and approvals see the real
+ * command. Any other word is single-quoted (with ' written as '\'') so the shell reads it exactly as sent, with no
+ * expansion. Only a 3-element shell call is unwrapped: a longer one could pass more words to the script.
+ */
+export function argvToCommand(argv: string[]): string {
+  if (argv.length === 3 && SHELLS.has(argv[0]) && SHELL_FLAGS.has(argv[1])) return argv[2];
+  return argv.map(quoteWord).join(' ');
+}
+
+function quoteWord(word: string): string {
+  if (PLAIN_WORD.test(word)) return word;
+  return `'${word.replaceAll("'", "'\\''")}'`;
+}
+
+function isNonEmptyStringArray(v: unknown): v is string[] {
+  return Array.isArray(v) && v.length > 0 && v.every((x) => typeof x === 'string');
+}
+
 /**
  * Validate arguments, coercing the usual small-model mistakes: numbers and booleans sent as strings (see
- * boolFromString), and arrays or objects sent as a JSON string. Values that can't be read are left for zod to reject.
+ * boolFromString), arrays or objects sent as a JSON string, and a run_command argv array (see argvToCommand).
+ * Values that can't be read are left for zod to reject.
  * Other harnesses' argument names are renamed first (see renameAliases), since a schema can accept a missing
  * required field, as edit_file's does, and then the first parse would pass.
  */
@@ -205,8 +230,13 @@ export function parseArgs(
   const coerced: Record<string, unknown> = { ...named };
   for (const [k, v] of Object.entries(coerced)) {
     const field = shape[k];
-    if (!field || typeof v !== 'string') continue;
+    if (!field) continue;
     const type = (z.toJSONSchema(field) as { type?: string }).type;
+    if (k === 'command' && type === 'string' && isNonEmptyStringArray(v)) {
+      coerced[k] = argvToCommand(v);
+      continue;
+    }
+    if (typeof v !== 'string') continue;
     if (type === 'number' || type === 'integer') coerced[k] = Number(v);
     else if (type === 'boolean') coerced[k] = boolFromString(v);
     else if (type === 'array' || type === 'object') coerced[k] = jsonFromString(v, type);
