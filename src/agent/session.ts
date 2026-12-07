@@ -223,6 +223,9 @@ export class Session {
     this.auto = o.mode === 'code' && o.config.autoApprove;
     this.tools = o.tools;
     this.messages = o.messages ?? [];
+    // A session saved while a tool ran (quit or the terminal closed mid-call) ends in a call with no result, which
+    // servers reject. It gets the same interrupted result a cancelled turn gives.
+    this.repairDanglingCalls();
     this.title = o.title ?? null;
     if (o.pinned) this.pinned = o.pinned;
     if (o.summary) this.summary = o.summary;
@@ -778,6 +781,8 @@ export class Session {
     const userMsg: Message = { role: 'user', content: extra ? `${extra}\n\n${input}` : input };
     if (opts.images?.length) userMsg.images = opts.images;
     this.messages.push(userMsg);
+    // On disk before the first model call: a turn that is killed (kill -9, a crash) keeps what the user typed.
+    this.save();
     // After beforeTurn: on the first turn this freezes the system prompt, which includes the tree-sitter repo map that
     // code mode's beforeTurn waits for.
     const state = new TurnState(this.callable());
