@@ -194,12 +194,25 @@ export function renameSession(id: string, title: string): boolean {
   return getDb().prepare(`UPDATE sessions SET title = ? WHERE id = ?`).run(title, id).changes > 0;
 }
 
-/** Delete sessions whose id starts with any of `prefixes` (an exact-ish match: at least 4 characters). */
-export function deleteSessions(prefixes: string[]): number {
-  let n = 0;
-  for (const p of prefixes)
-    if (p.length >= 4) n += Number(getDb().prepare(`DELETE FROM sessions WHERE ${ID_PREFIX}`).run(p, p).changes);
-  return n;
+/**
+ * Delete the session each prefix (at least 4 characters) identifies. A short prefix can match several sessions, and
+ * a delete can't be undone, so a prefix that matches more than one is left alone and its ids are returned instead.
+ */
+export function deleteSessions(prefixes: string[]): {
+  deleted: number;
+  ambiguous: { prefix: string; ids: string[] }[];
+} {
+  const find = getDb().prepare(`SELECT id FROM sessions WHERE ${ID_PREFIX} ORDER BY id`);
+  const remove = getDb().prepare(`DELETE FROM sessions WHERE id = ?`);
+  let deleted = 0;
+  const ambiguous: { prefix: string; ids: string[] }[] = [];
+  for (const prefix of prefixes) {
+    if (prefix.length < 4) continue;
+    const ids = (find.all(prefix, prefix) as { id: string }[]).map((r) => r.id);
+    if (ids.length > 1) ambiguous.push({ prefix, ids });
+    else if (ids.length === 1) deleted += Number(remove.run(ids[0]).changes);
+  }
+  return { deleted, ambiguous };
 }
 
 /** Delete sessions not touched for `days` days; returns how many. */

@@ -18,8 +18,8 @@ describe('session management', () => {
     ]);
     expect(store.renameSession('aaaa1111', 'renamed')).toBe(true);
     expect(store.loadSession('aaaa')?.title).toBe('renamed');
-    expect(store.deleteSessions(['bb'])).toBe(0); // too short to be safe
-    expect(store.deleteSessions(['bbbb'])).toBe(1);
+    expect(store.deleteSessions(['bb']).deleted).toBe(0); // too short to be safe
+    expect(store.deleteSessions(['bbbb']).deleted).toBe(1);
     expect(store.sessionStats().count).toBe(1);
     expect(store.pruneSessions(1)).toBe(0);
     store
@@ -27,6 +27,37 @@ describe('session management', () => {
       .prepare('UPDATE sessions SET updated = ?')
       .run(Date.now() - 10 * 86_400_000);
     expect(store.pruneSessions(7)).toBe(1);
+  });
+});
+
+describe('deleting by a prefix that matches several sessions', () => {
+  const first = 'abcd1111-0000-0000-0000-000000000000';
+  const second = 'abcd2222-0000-0000-0000-000000000000';
+  let store: typeof import('../src/store/db');
+  beforeAll(async () => {
+    store = await import('../src/store/db');
+    for (const id of [first, second])
+      store.saveSession({ id, mode: 'chat', model: 'm', title: id, cwd: '/x' }, [{ role: 'user', content: 'hi' }]);
+  });
+
+  it('deletes nothing and lists the matches when a prefix is ambiguous', () => {
+    expect(store.deleteSessions(['abcd'])).toEqual({
+      deleted: 0,
+      ambiguous: [{ prefix: 'abcd', ids: [first, second] }],
+    });
+    expect(store.loadSession(first)?.id).toBe(first);
+    expect(store.loadSession(second)?.id).toBe(second);
+  });
+
+  it('deletes only the one session a longer prefix matches', () => {
+    expect(store.deleteSessions(['abcd1'])).toEqual({ deleted: 1, ambiguous: [] });
+    expect(store.loadSession(first)).toBeUndefined();
+    expect(store.loadSession(second)?.id).toBe(second);
+  });
+
+  it('still refuses wildcards and prefixes under four characters', () => {
+    expect(store.deleteSessions(['%%%%', '____', 'abc'])).toEqual({ deleted: 0, ambiguous: [] });
+    expect(store.sessionStats().count).toBe(1);
   });
 });
 

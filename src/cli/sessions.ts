@@ -41,10 +41,14 @@ function sessions(args: string[]) {
   }
   if (action === 'rm' || action === 'delete') {
     if (!rest.length) fail('Usage: quail sessions rm <id> [<id>…] (the first 8 characters are enough)');
-    const n = store.deleteSessions(rest);
-    return console.log(
-      n ? `Deleted ${n} session${n === 1 ? '' : 's'}.` : 'No session matched (ids need at least 4 characters).',
-    );
+    const { deleted, ambiguous } = store.deleteSessions(rest);
+    if (deleted) console.log(`Deleted ${deleted} session${deleted === 1 ? '' : 's'}.`);
+    for (const { prefix, ids } of ambiguous)
+      console.log(
+        `"${prefix}" matches ${ids.length} sessions (${ids.join(', ')}); give more characters of the one to delete.`,
+      );
+    if (!deleted && !ambiguous.length) console.log('No session matched (ids need at least 4 characters).');
+    return;
   }
   if (action === 'prune') {
     const days = Number(rest[0]);

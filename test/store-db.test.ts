@@ -64,11 +64,11 @@ describe('session id prefixes are matched literally', () => {
     save('bbbb2222');
     expect(store.loadSession('%')).toBeUndefined();
     expect(store.loadSession('a_aa')).toBeUndefined();
-    expect(store.deleteSessions(['%%%%'])).toBe(0);
-    expect(store.deleteSessions(['____'])).toBe(0);
+    expect(store.deleteSessions(['%%%%']).deleted).toBe(0);
+    expect(store.deleteSessions(['____']).deleted).toBe(0);
     expect(store.sessionStats().count).toBe(2);
     expect(store.loadSession('aaaa')?.id).toBe('aaaa1111');
-    expect(store.deleteSessions(['bbbb'])).toBe(1);
+    expect(store.deleteSessions(['bbbb']).deleted).toBe(1);
   });
 
   it('searches for a backslash literally', () => {
