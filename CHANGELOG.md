@@ -7,6 +7,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 ### Added
 - A tool call that uses another agent tool's name, such as `bash`, `Read`, `ls` or `str_replace`, now runs the matching quail tool (`run_command`, `read_file`, `list_dir`, `edit_file`) instead of being refused as an unknown tool. The result starts with `(ran as run_command)` so the model learns the real name. Plan mode and subagents still get only their own tools.
 - A tool call that uses another agent tool's argument names, such as `file_path` for `path`, `old_str`/`new_str` for `old_string`/`new_string`, or `cmd` for `command`, now runs instead of failing with "Invalid arguments". A call that sends two different names for the same argument still fails.
+- When a command fails because `python` or `pip` isn't installed but `python3` or `pip3` is (as on a stock Mac), the result says to use `python3` or `pip3`, so the model doesn't decide Python is missing.
 - `grep` with a pattern that isn't a valid regex, such as `foo(` copied from code, now searches for it as plain text and says so on the first line, instead of failing with ripgrep's parse error.
 - The header card now stretches across the whole window and has a speckled quail egg that slowly spins in 3D while it is on screen in fullscreen mode. Inline mode shows it still, and it is left out on narrow terminals and in terminals without colour.
 - `checks.stuckNudge` (off by default, experimental): when a command fails again after the model edited the same file before both failures, quail adds a note to that result asking it to find what failed and say what is wrong before editing again (once a turn).
@@ -120,6 +121,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - Cancelling now also stops an Ollama request that is still waiting for the model to load.
 
 ### Fixed
+- `run_command` no longer hangs until its timeout when a command opens an editor, such as `git commit` without `-m` or `git commit --amend`. The editor is turned off for commands, so git stops at once and says to use `-m`.
 - A flag a model sends as `"True"`, `"yes"` or `"1"` now means true; it used to be read as false, so `run_command` ran a server in the foreground and `edit_file` replaced only the first match. A value quail can't read gets an error naming the field. Arrays and objects sent as JSON text are accepted.
 - `fetch_url` refuses PDFs, images and other files, and tells the model to use `web_search`, instead of handing their bytes over as page text. A page served without a Content-Type is read as HTML when it is one.
 - `/export ~/notes.md` writes under your home folder, and a relative name goes in the session's folder; `~` used to fail with ENOENT.
