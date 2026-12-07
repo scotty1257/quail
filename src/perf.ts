@@ -74,6 +74,8 @@ export interface ModelStats {
   recoveredCalls: number;
   /** Calls and failures per tool; undefined when none of the model's records carry tool data (older versions). */
   tools?: ToolFailureStats[];
+  /** How often each repair ran, most frequent first; undefined when no call was repaired. */
+  repairs?: [string, number][];
 }
 
 /** How often one tool failed, and why (quail stats). */
@@ -146,6 +148,19 @@ function toolFailureLines(tools: ToolFailureStats[] | undefined): string[] {
   ];
 }
 
+/**
+ * Counts each repair quail made to a call's shape (bash→run_command, file_path→path, ...). A repair is recorded
+ * once per call, so a count is how many calls needed it.
+ */
+function repairCounts(records: TelemetryRecord[]): ModelStats['repairs'] {
+  const counts = new Map<string, number>();
+  for (const r of records)
+    for (const t of r.tools ?? [])
+      for (const repair of t.repairs ?? []) counts.set(repair, (counts.get(repair) ?? 0) + 1);
+  if (!counts.size) return undefined;
+  return [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+}
+
 /** Aggregate telemetry by model (quail stats). */
 export function statsByModel(records: TelemetryRecord[]): ModelStats[] {
   const groups = new Map<string, TelemetryRecord[]>();
@@ -179,6 +194,7 @@ export function statsByModel(records: TelemetryRecord[]): ModelStats[] {
         parseFailureRate: rs.length ? sum((r) => r.parseFailures) / rs.length : 0,
         recoveredCalls: sum((r) => r.recoveredCalls),
         tools: toolFailureStats(rs),
+        repairs: repairCounts(rs),
       };
     })
     .sort((a, b) => b.requests - a.requests);
@@ -218,6 +234,7 @@ export function statsReport(
         `  ${color.dim('cache ')}  ${color.reuse(s.reuse)(`${pct(s.reuse)} of prompt tokens`)} ${color.dim(`(after tool calls ${pct(s.toolReuse)})`)}`,
         `  ${color.dim('time  ')}  prefill ${secs(s.prefillMs)} of ${secs(s.wallMs)} model time · decode ${s.decodeTps.toFixed(0)} tok/s, ${pct(s.reasoningShare)} reasoning`,
         `  ${color.dim('health')}  ${plural(s.reloads, 'reload')}${reloadCauseText(s.reloadCauses)} · ${plural(s.prefixBreaks, 'prefix break')} · ${plural(s.fullReprocesses, 'full re-read')} · ${plural(s.watchdogTrips, 'watchdog trip')} · ${(s.parseFailureRate * 100).toFixed(1)}% tool-call parse failures${s.recoveredCalls ? `, ${s.recoveredCalls} recovered from text` : ''}`,
+        ...(s.repairs ? [`  ${color.dim('repair')}  ${s.repairs.map(([r, n]) => `${r} ×${n}`).join(', ')}`] : []),
         ...toolFailureLines(s.tools).map((l, i) => (i === 0 ? color.dim(l) : l)),
       ].join('\n'),
     )

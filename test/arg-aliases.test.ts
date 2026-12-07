@@ -13,6 +13,16 @@ describe('argument aliases from other harnesses', () => {
     expect(r.args).not.toHaveProperty('file_path');
   });
 
+  it('reports the renamed argument as a repair', () => {
+    const r = parseArgs(readFileTool, { file_path: 'a.ts' });
+    expect(r.ok && r.repairs).toEqual(['file_path→path']);
+  });
+
+  it('reports no repairs for a call that needed none', () => {
+    const r = parseArgs(readFileTool, { path: 'a.ts' });
+    expect(r.ok && r).not.toHaveProperty('repairs');
+  });
+
   it('maps edit_file old_str and new_str, which only fail once the schema reads them as missing', () => {
     const r = parseArgs(editFileTool, { path: 'a.ts', old_str: 'x', new_str: 'y' });
     expect(r.ok).toBe(true);

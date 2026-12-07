@@ -102,6 +102,21 @@ describe('admitCall', () => {
     const r = admitCall(call('read_file', { path: 'a' }), byName, undefined, repeats);
     expect('refusal' in r && r.refusal.shown).toEqual({ notice: 'Stopped a repeated read_file call' });
   });
+
+  it('reports a bash call that ran as run_command as a repair', () => {
+    const r = admitCall(call('bash', { command: 'ls' }), withShell, undefined, new RepeatedCalls());
+    expect(r).toMatchObject({ repairs: ['bash→run_command'] });
+  });
+
+  it('reports the path:line split as a repair', () => {
+    const r = admitCall(call('read_file', { path: 'a.ts:42' }), byName, undefined, new RepeatedCalls());
+    expect(r).toMatchObject({ repairs: ['path:line'] });
+  });
+
+  it('reports no repairs for a call that needed none', () => {
+    const r = admitCall(call('read_file', { path: 'a.ts' }), byName, undefined, new RepeatedCalls());
+    expect(r).not.toHaveProperty('repairs');
+  });
 });
 
 describe('CallAnswer', () => {

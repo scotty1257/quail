@@ -84,6 +84,19 @@ export interface Admitted {
   label: string;
   /** The name the model used, when it named another harness's tool and quail ran the tool it stands for. */
   calledAs?: string;
+  /** How quail repaired the call's shape before running it (see admitCall). Absent when it needed no repair. */
+  repairs?: string[];
+}
+
+/**
+ * The repairs telemetry counts for one call: the tool alias, the argument renames and coercions from parseArgs, and
+ * the fixArgs hook's change (the path:line split, the only one today).
+ */
+function repairList(name: string, calledAs: string | undefined, parsed: string[], fixed: boolean): string[] {
+  const out = calledAs ? [`${calledAs}→${name}`] : [];
+  out.push(...parsed);
+  if (fixed) out.push(name === 'read_file' ? 'path:line' : `${name} args`);
+  return out;
 }
 
 /**
@@ -141,6 +154,12 @@ export function admitCall(
     };
   // Repaired before the label and the permission checks, so they see the arguments the tool will run with.
   const args = tool.fixArgs ? tool.fixArgs(parsed.args as never) : parsed.args;
+  const repairs = repairList(
+    name,
+    resolved.calledAs,
+    parsed.repairs ?? [],
+    JSON.stringify(args) !== JSON.stringify(parsed.args),
+  );
   const label = tool.label?.(args as never) ?? '';
   if (allowedTools && !allowedTools.has(name))
     return {
@@ -162,7 +181,7 @@ export function admitCall(
         strike: 'kept repeating the same call',
       },
     };
-  return { name, tool, args, label, ...calledAs };
+  return { name, tool, args, label, ...calledAs, ...(repairs.length ? { repairs } : {}) };
 }
 
 /**
@@ -174,6 +193,8 @@ export class CallAnswer {
   label = '';
   /** The call's risk, once the session has decided it; the transcript colours the call by it. */
   risk?: Risk;
+  /** How quail repaired the call before running it; set by the session from the admitted call, recorded in outcome(). */
+  repairs?: string[];
 
   constructor(
     readonly id: string,
@@ -191,6 +212,7 @@ export class CallAnswer {
   /** How the call ended, for telemetry (classified before checks and hooks add to the text). */
   outcome(c: Omit<FinishedCall, 'tool'>): ToolOutcome {
     const o = classifyCall({ tool: this.name, ...c });
+    if (this.repairs?.length) o.repairs = this.repairs;
     this.outcomes.push(o);
     return o;
   }

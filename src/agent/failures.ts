@@ -28,6 +28,8 @@ export interface ToolOutcome {
   status?: number;
   /** The stuck nudge (checks.stuckNudge) was appended to this call's result. */
   stuckNudge?: true;
+  /** How quail repaired the call's shape before running it (bash→run_command, file_path→path, command array, path:line). */
+  repairs?: string[];
 }
 
 /** What the session knows about a finished call. */

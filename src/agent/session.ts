@@ -1330,6 +1330,7 @@ export class Session {
       this.messages.push({ role: 'tool', content: normalizeText(ran + content), tool_name: call.function.name });
     };
     const answer = new CallAnswer(randomUUID(), admitted.name, write, state.outcomes);
+    if ('repairs' in admitted && admitted.repairs) answer.repairs = admitted.repairs;
     if ('refusal' in admitted) {
       const { refusal } = admitted;
       answer.label = 'label' in refusal.shown ? refusal.shown.label : '';

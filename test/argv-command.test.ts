@@ -34,6 +34,11 @@ describe('parseArgs with an argv command', () => {
     expect(r.ok && r.args.command).toBe('ls -la');
   });
 
+  it('reports the argv coercion as a repair', () => {
+    const r = parseArgs(runCommandTool, { command: ['ls', '-la'] });
+    expect(r.ok && r.repairs).toEqual(['command array']);
+  });
+
   it('rejects an array with non-string elements', () => {
     expect(parseArgs(runCommandTool, { command: [1, 2] }).ok).toBe(false);
   });

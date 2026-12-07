@@ -161,11 +161,13 @@ const ARG_ALIASES: Record<string, string[]> = {
  * Moves the value of a well-known synonym onto a required argument the call leaves out, e.g. file_path onto path.
  * Only one synonym may be present: two at once could mean either, so the call is left for zod to reject. Keys the
  * call already sends, and synonyms the schema defines itself (grep has both path and pattern), are never touched.
+ * Each rename is also pushed onto `renamed` (as `file_path→path`), so telemetry can count the repairs.
  */
 export function renameAliases(
   input: Record<string, unknown>,
   shape: Record<string, unknown>,
   required: ReadonlySet<string>,
+  renamed?: string[],
 ): Record<string, unknown> {
   const out = { ...input };
   for (const key of required) {
@@ -174,6 +176,7 @@ export function renameAliases(
     if (sent.length !== 1) continue;
     out[key] = input[sent[0]];
     delete out[sent[0]];
+    renamed?.push(`${sent[0]}→${key}`);
   }
   return out;
 }
@@ -208,11 +211,12 @@ function isNonEmptyStringArray(v: unknown): v is string[] {
  * Values that can't be read are left for zod to reject.
  * Other harnesses' argument names are renamed first (see renameAliases), since a schema can accept a missing
  * required field, as edit_file's does, and then the first parse would pass.
+ * `repairs` lists what was repaired (`file_path→path`, `command array`); it is left out when nothing was.
  */
 export function parseArgs(
   t: ToolDef,
   raw: unknown,
-): { ok: true; args: Record<string, unknown> } | { ok: false; error: string } {
+): { ok: true; args: Record<string, unknown>; repairs?: string[] } | { ok: false; error: string } {
   let input = raw;
   if (typeof input === 'string') {
     try {
@@ -223,9 +227,10 @@ export function parseArgs(
   }
   const shape = t.schema.shape as Record<string, z.ZodType>;
   const required = new Set((z.toJSONSchema(t.schema) as { required?: string[] }).required ?? []);
-  const named = renameAliases((input ?? {}) as Record<string, unknown>, shape, required);
+  const repairs: string[] = [];
+  const named = renameAliases((input ?? {}) as Record<string, unknown>, shape, required, repairs);
   const first = t.schema.safeParse(named);
-  if (first.success) return { ok: true, args: first.data as Record<string, unknown> };
+  if (first.success) return okArgs(first.data as Record<string, unknown>, repairs);
 
   const coerced: Record<string, unknown> = { ...named };
   for (const [k, v] of Object.entries(coerced)) {
@@ -234,6 +239,7 @@ export function parseArgs(
     const type = (z.toJSONSchema(field) as { type?: string }).type;
     if (k === 'command' && type === 'string' && isNonEmptyStringArray(v)) {
       coerced[k] = argvToCommand(v);
+      repairs.push('command array');
       continue;
     }
     if (typeof v !== 'string') continue;
@@ -242,12 +248,17 @@ export function parseArgs(
     else if (type === 'array' || type === 'object') coerced[k] = jsonFromString(v, type);
   }
   const second = t.schema.safeParse(coerced);
-  if (second.success) return { ok: true, args: second.data as Record<string, unknown> };
+  if (second.success) return okArgs(second.data as Record<string, unknown>, repairs);
   const issues = second.error.issues.map((i) => `- ${i.path.join('.') || 'arguments'}: ${i.message}`).join('\n');
   return {
     ok: false,
     error: `Invalid arguments for ${t.name} — nothing was run.\n${issues}\nExpected: ${signature(t)}\nCall it again with corrected arguments.`,
   };
+}
+
+/** A successful parse; `repairs` is attached only when there is one, so a clean call's result stays as it was. */
+function okArgs(args: Record<string, unknown>, repairs: string[]) {
+  return repairs.length ? { ok: true as const, args, repairs } : { ok: true as const, args };
 }
 
 /** One-line parameter summary from a tool's schema: name(path: string, offset?: integer, …). */
