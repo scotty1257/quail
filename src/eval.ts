@@ -17,6 +17,7 @@ import {
 import { type HiddenCheck, nodeTest, PKG, runCheck, type Task } from './eval/task';
 import { createSession } from './modes';
 import { dataDir, dbPath } from './paths';
+import { ensurePrivateDir, writePrivateFile } from './privatefs';
 import * as store from './store/db';
 import { theme } from './style';
 
@@ -707,9 +708,9 @@ export function readResultsFile(path: string): TaskResult[] {
 
 export function saveResults(results: TaskResult[]): string {
   const dir = join(dataDir(), 'evals');
-  mkdirSync(dir, { recursive: true });
+  ensurePrivateDir(dir);
   const file = join(dir, `${new Date().toISOString().replace(/[:.]/g, '-')}.json`);
-  writeFileSync(file, JSON.stringify(results, null, 2));
+  writePrivateFile(file, JSON.stringify(results, null, 2));
   return file;
 }
 

@@ -1,6 +1,6 @@
-import { existsSync, mkdtempSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type Config, DEFAULTS } from '../src/config';
 import {
@@ -10,6 +10,7 @@ import {
   type RunRecord,
   recordPath,
   runEval,
+  saveResults,
   type Task,
   toolCallsOf,
 } from '../src/eval';
@@ -270,5 +271,14 @@ describe('endReason', () => {
     expect(endReason({ aborted: false, stepLimit: true })).toBe('step-limit');
     expect(endReason({ aborted: true, stepLimit: false, error: 'timed out' })).toBe('timeout');
     expect(endReason({ aborted: false, stepLimit: false, error: 'boom' })).toBe('error');
+  });
+});
+
+describe('saveResults', () => {
+  it('writes the results file 0600 and its folder 0700, so only the user can read a transcript', () => {
+    vi.stubEnv('QUAIL_DATA_DIR', mkdtempSync(join(tmpdir(), 'quail-evalsave-')));
+    const f = saveResults([]);
+    expect(statSync(f).mode & 0o777).toBe(0o600);
+    expect(statSync(dirname(f)).mode & 0o777).toBe(0o700);
   });
 });
