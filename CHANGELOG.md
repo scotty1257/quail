@@ -129,6 +129,8 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - Cancelling now also stops an Ollama request that is still waiting for the model to load.
 
 ### Fixed
+- `code_nav` with a symbol like `Parser.parse` and no path finds the method in `Parser`, not the first `parse` in the project.
+- An empty `code_nav` answer (no references, no definition) comes back at once instead of after about 6 seconds of retries.
 - A background job that redirects its output (`server > log 2>&1 &`) stays listed as running until its processes end: `jobs kill` stops it, and quitting quail stops it too. It used to show as exited at once and keep running after quail quit.
 - After an edit, quail no longer shows the compiler errors from before it when the language server is slow to report on the fixed file, and a clean edit in a file the server only reports errors for no longer waits 6 s.
 - An `@file` mention that doesn't exist leaves a note saying it wasn't found, instead of vanishing silently, and an image path followed by punctuation (`shot.png.`, `shot.png,`) attaches the image.
