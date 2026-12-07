@@ -128,6 +128,8 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - Cancelling now also stops an Ollama request that is still waiting for the model to load.
 
 ### Fixed
+- `/clear` now also drops the plan, so the model isn't shown the old task's plan on the next step.
+- Home, ctrl+a and ↑ work in a prompt that starts with a blank line; before, they couldn't reach the first line.
 - `@notes.md:2` (or `:2-5`, `:2:7`, as editors and grep print them) now attaches the file instead of nothing. A mentioned file over 2 MB is now listed as skipped, with the reason, instead of being left out silently.
 - A call quail ran under another tool's name (`bash`, `Read`) is no longer counted as a tool-call parse failure in `quail stats` and `quail bench`.
 - When the heavy model also sends an empty reply, quail now says the turn ended and what to do, instead of stopping silently and keeping an empty message in the conversation.
