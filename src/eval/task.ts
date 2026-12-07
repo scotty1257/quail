@@ -47,8 +47,12 @@ function runTests(dir: string, cmd: string, args: string[]): boolean {
   return !r.error && r.status === 0;
 }
 
-/** Whether `node --test` passes in `dir` (Node finds `*.test.js` and, with type stripping, `*.test.ts`). */
-export const nodeTest = (dir: string) => runTests(dir, 'node', ['--test']);
+/**
+ * Whether `node --test` passes in `dir` (Node finds `*.test.js` and, with type stripping, `*.test.ts`). The spec
+ * reporter is named because Node 22 writes TAP when stdout isn't a terminal, and condenseTestOutput reads spec's
+ * `✖ failing tests:` section.
+ */
+export const nodeTest = (dir: string) => runTests(dir, 'node', ['--test', '--test-reporter=spec']);
 
 /**
  * Whether `python3 -m unittest` passes in `dir`. `-B` keeps __pycache__ out of the folder. Since Python 3.12 a run

@@ -110,7 +110,7 @@ describe('quail eval --record: the hidden check', () => {
     expect(result.pass).toBe(false);
 
     const rec = readRecord(record, 'fix-greeting-hidden');
-    expect(rec.check).toMatchObject({ pass: false, command: 'node --test' });
+    expect(rec.check).toMatchObject({ pass: false, command: 'node --test --test-reporter=spec' });
     expect(rec.check?.exitCode).not.toBe(0);
     expect(rec.check?.output).toContain('greet says hello there');
     expect(rec.check?.output).toContain('hello there');
@@ -128,7 +128,7 @@ describe('quail eval --record: the hidden check', () => {
     expect(result.pass).toBe(true);
     expect(readRecord(record, 'fix-greeting-hidden').check).toEqual({
       pass: true,
-      command: 'node --test',
+      command: 'node --test --test-reporter=spec',
       exitCode: 0,
     });
   });

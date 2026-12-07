@@ -1,4 +1,4 @@
-import { linkSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, linkSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { callTaint, EgressGuard, type TaintContext } from '../src/agent/egress';
@@ -53,6 +53,8 @@ describe('within one command line', () => {
   });
 
   it('only a later word spelled exactly as the written path is ours', () => {
+    // On a case-sensitive disk (Linux) DEBUG.mjs is another file, and a file that isn't there reveals nothing.
+    if (!existsSync(join(out, 'DEBUG.mjs'))) writeFileSync(join(out, 'DEBUG.mjs'), 'console.log("other");\n');
     for (const read of [`${out}/DEBUG.mjs`, `${out}/./debug.mjs`, `${out}//debug.mjs`, `${out}/debug.mjs/`])
       expect(taintOf(script(`node ${read}`)), read).toMatch(OUTSIDE);
     expect(taintOf(script(`cat ${out}/log.txt`))).toMatch(OUTSIDE);

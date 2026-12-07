@@ -75,7 +75,10 @@ describe('push-to-talk in the input box', { timeout: 30_000 }, () => {
     fakeBin({});
     const { stdin, last, app } = mount({ ...DEFAULTS.voice });
     stdin.write(CTRL_T);
-    await until(() => last().includes('brew install sox whisper-cpp'));
+    // brew on macOS, the package manager elsewhere (CI runs on Linux).
+    await until(() =>
+      /brew install sox whisper-cpp|install sox and whisper\.cpp with your package manager/.test(last()),
+    );
     app.unmount();
   });
 

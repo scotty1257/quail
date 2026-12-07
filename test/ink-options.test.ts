@@ -1,8 +1,12 @@
 import { PassThrough } from 'node:stream';
-import { Box, render, Text } from 'ink';
 import { createElement as h } from 'react';
-import { describe, expect, it } from 'vitest';
-import { inkOptions } from '../src/ui/inkoptions';
+import { describe, expect, it, vi } from 'vitest';
+
+// Ink draws only the last frame when the CI variable is set (GitHub Actions sets it), and reads it on import.
+vi.stubEnv('CI', 'false');
+vi.stubEnv('CONTINUOUS_INTEGRATION', 'false');
+const { Box, render, Text } = await import('ink');
+const { inkOptions } = await import('../src/ui/inkoptions');
 
 /** A TTY-like stream that keeps each write. */
 function tty() {

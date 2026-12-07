@@ -330,12 +330,16 @@ describe('[voice] config', () => {
   });
 });
 
+/** The fix voice setup names: brew on macOS, the system's package manager elsewhere. */
+const INSTALL_HINT = /brew install sox whisper-cpp|install sox and whisper\.cpp with your package manager/;
+
 describe('voiceCheck (doctor)', () => {
   it('is informational, with the fix, when voice input is not set up', () => {
     fakeBin({});
     const c = voiceCheck({ voice: voice() } as never);
     expect(c.status).toBe('ok');
-    expect(c.detail).toContain('brew install sox whisper-cpp');
+    // brew on macOS, the package manager elsewhere (CI runs on Linux).
+    expect(c.detail).toMatch(INSTALL_HINT);
   });
   it('names the tools it found', () => {
     fakeBin({ rec: 'exit 0', 'whisper-cli': 'exit 0' });
