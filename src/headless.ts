@@ -71,7 +71,12 @@ function eventJson(ev: AgentEvent): Record<string, unknown> | undefined {
     case 'compacted':
       return { type: 'compacted', context_before: ev.before };
     case 'notice':
-      return { type: 'notice', text: ev.text, ...(ev.discard ? { discard: true } : {}) };
+      return {
+        type: 'notice',
+        text: ev.text,
+        ...(ev.discard ? { discard: true } : {}),
+        ...(ev.ends ? { ends: true } : {}),
+      };
     default:
       return undefined;
   }
@@ -105,6 +110,12 @@ async function headless(session: Session, prompt: string, format: OutputFormat =
   let error: string | undefined;
   /** Why the last call that asked needed a human, for the line saying it was skipped. */
   let declinedReason: string | undefined;
+  /** The first reason quail stopped the turn early is the run's error; later ones are the same story. */
+  const endedBy = (text: string) => {
+    if (error) return;
+    error = text;
+    if (format === 'text') process.stderr.write(`quail: ${text}\n`);
+  };
   if (format === 'stream-json')
     emit({
       type: 'start',
@@ -168,7 +179,11 @@ async function headless(session: Session, prompt: string, format: OutputFormat =
             );
         }
       } else if (ev.type === 'escalated') err(`▲ handing off to ${ev.to}: ${ev.reason}\n`);
-      else if (ev.type === 'notice') err(`▲ ${ev.text}\n`);
+      else if (ev.type === 'notice') {
+        // A notice that ends the turn is the run's failure: the step limit, an empty reply or a stalled model.
+        if (ev.ends) endedBy(ev.text);
+        else err(`▲ ${ev.text}\n`);
+      }
     }
   } catch (e) {
     error = (e as Error).message;

@@ -47,7 +47,11 @@ export type AgentEvent =
   | { type: 'tool_progress'; id: string; text: string }
   | { type: 'plan'; steps: PlanStep[] }
   | { type: 'mode'; planMode: boolean; auto: boolean }
-  /** `discard`: the step is being redone, so text streamed for it so far is not part of the answer. */
-  | { type: 'notice'; text: string; discard?: boolean }
+  /**
+   * `discard`: the step is being redone, so text streamed for it so far is not part of the answer.
+   * `ends`: this notice explains why quail stopped the turn before the task was done (step limit, empty reply,
+   * watchdog). A headless run reports it as the run's error, so scripts see a failure rather than an empty answer.
+   */
+  | { type: 'notice'; text: string; discard?: boolean; ends?: true }
   /** A model request is about to start: its estimated size, and how much of it the server hasn't seen yet. */
   | { type: 'request'; promptTokens: number; newTokens: number };

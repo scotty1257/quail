@@ -812,7 +812,7 @@ export class Session {
         if (ranTask) state.lastThink = undefined;
         this.nextStep = state.stepFailed ? 'tool_error' : ranTask ? 'resume' : 'tool';
       }
-      yield { type: 'notice', text: `Reached the step limit (${this.config.maxSteps}). Say "continue" to keep going.` };
+      yield { type: 'notice', text: this.stepLimitNotice(opts), ends: true };
     } finally {
       // Never leave an assistant tool call without a result (the next request would be malformed).
       this.repairDanglingCalls();
@@ -1050,6 +1050,7 @@ export class Session {
       yield {
         type: 'notice',
         text: `The model ${what} again — stopped. Try rephrasing, /heavy, or raise watchdog limits in the config.`,
+        ends: true,
       };
       return 'stop';
     }
@@ -1139,7 +1140,7 @@ export class Session {
           return 'again';
         }
       }
-      if (!opts.signal.aborted) yield { type: 'notice', text: await this.emptyReplyNotice() };
+      if (!opts.signal.aborted) yield { type: 'notice', text: await this.emptyReplyNotice(), ends: true };
     }
     if (this.ephemeral || opts.signal.aborted) return 'done';
     // Small models often write the plan as text instead of calling exit_plan: offer it for approval anyway.
@@ -1247,6 +1248,16 @@ export class Session {
     this.messages.push({ role: 'user', content: r.message });
     this.nextStep = 'check';
     return 'again';
+  }
+
+  /**
+   * The notice for a turn that ran out of steps. "Say continue" only works in a chat, where a person can answer; a
+   * headless run has no one to say it, so it is told which setting lets the run take more steps.
+   */
+  private stepLimitNotice(opts: TurnOptions): string {
+    const limit = this.config.maxSteps;
+    if (opts.interactive) return `Reached the step limit (${limit}). Say "continue" to keep going.`;
+    return `Reached the step limit (${limit}). Raise maxSteps in config.toml to let a run take more steps.`;
   }
 
   /**

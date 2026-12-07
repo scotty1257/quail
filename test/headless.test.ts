@@ -85,6 +85,42 @@ describe('quail -p', () => {
   }, 60_000);
 });
 
+describe('quail -p when quail stops the turn early', () => {
+  it('exits 1 and says why when the step limit ends the run', async () => {
+    const { home, cwd } = dirs();
+    mkdirSync(join(home, '.config', 'quail'), { recursive: true });
+    writeFileSync(join(home, '.config', 'quail', 'config.toml'), 'maxSteps = 2\n');
+    writeFileSync(join(cwd, 'a.txt'), 'alpha\n');
+    const read = { tool_calls: [{ function: { name: 'read_file', arguments: { path: 'a.txt' } } }] };
+    fake.script = [read, read, { content: 'never reached' }];
+
+    const error = await quail(home, cwd, ['-m', 'small', '--output-format', 'json', '-p', 'read a.txt']).catch(
+      (e: { code: number; stdout: string }) => e,
+    );
+
+    expect(error).toMatchObject({ code: 1 });
+    const result = JSON.parse((error as { stdout: string }).stdout);
+    expect(result).toMatchObject({ is_error: true });
+    expect(result.error).toMatch(/step limit/);
+    expect(result.error).toMatch(/maxSteps/);
+  }, 60_000);
+
+  it('exits 1 and says why when the model sends an empty reply', async () => {
+    const { home, cwd } = dirs();
+    fake.script = [{ content: '' }, { content: '' }];
+
+    const error = await quail(home, cwd, ['-m', 'small', '--output-format', 'json', '-p', 'say hi']).catch(
+      (e: { code: number; stdout: string }) => e,
+    );
+
+    expect(error).toMatchObject({ code: 1 });
+    expect(JSON.parse((error as { stdout: string }).stdout)).toMatchObject({
+      is_error: true,
+      error: expect.stringMatching(/empty reply/),
+    });
+  }, 60_000);
+});
+
 describe('quail subcommands', () => {
   it('dispatches a subcommand with its words: memory add, then memory list', async () => {
     const { home, cwd } = dirs();
