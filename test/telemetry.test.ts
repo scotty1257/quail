@@ -77,6 +77,13 @@ describe('telemetry', () => {
     expect(records[1].stepType).toBe('tool_error');
   });
 
+  it("doesn't count a call named after another harness's tool as a parse failure", async () => {
+    const s = await session();
+    fake.script = [call('Read', { path: 'a.txt' }), { content: 'ok' }];
+    await go(s, 'x');
+    expect(records[0].parseFailures).toBe(0);
+  });
+
   it('says on the next record which tools the step ran and why each one failed', async () => {
     const s = await session();
     writeFileSync(join(s.cwd, 'a.txt'), 'hello');

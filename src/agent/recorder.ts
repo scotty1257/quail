@@ -7,6 +7,7 @@ import { CALL_TOOL } from '../tools/meta';
 import { parseArgs, type ToolDef } from '../tools/registry';
 import type { ToolOutcome } from './failures';
 import { unwrapCall } from './request';
+import { resolveToolName } from './toolcall';
 
 /** A request as sent, to find where the next one stops extending it. */
 export interface SentRequest {
@@ -48,7 +49,7 @@ function countParseFailures(assistant: Message, byName: Map<string, ToolDef>): n
   let failures = 0;
   for (const call of assistant.tool_calls ?? []) {
     const u = unwrapCall(call.function.name, call.function.arguments);
-    const t = byName.get(u.name);
+    const t = byName.get(resolveToolName(u.name, byName).name);
     if (!t || t.name === CALL_TOOL || !parseArgs(t, u.args).ok) failures++;
   }
   return failures;

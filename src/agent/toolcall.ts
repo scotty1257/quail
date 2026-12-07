@@ -102,8 +102,9 @@ function repairList(name: string, calledAs: string | undefined, parsed: string[]
 /**
  * The tool a call's name stands for: the name itself, the same name in another case, or an alias from TOOL_ALIASES.
  * An alias counts only when its target is in `byName`, and the alias name is returned only for that case.
+ * Telemetry uses this too, so a call quail ran is never counted as a parse failure for a name it resolved.
  */
-function resolveToolName(name: string, byName: Map<string, ToolDef>): { name: string; calledAs?: string } {
+export function resolveToolName(name: string, byName: Map<string, ToolDef>): { name: string; calledAs?: string } {
   if (name === CALL_TOOL || byName.has(name)) return { name };
   const lower = name.toLowerCase();
   const sameName = [...byName.keys()].find((k) => k.toLowerCase() === lower);
