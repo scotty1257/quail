@@ -285,9 +285,16 @@ async function searchWithRg(
   // --regexp and "--": a pattern like "--watch" is searched for, never read as one of rg's flags (--pre runs programs).
   // --json gives each match's file name as its own field, so no name (a colon or newline in it) can pose as another.
   // (--max-columns doesn't apply to --json, so rgMatches cuts each line to 300 characters.)
-  const { stdout } = await run('rg', args, { cwd: ctx.cwd, maxBuffer: 10_000_000, signal: ctx.signal }).catch(
-    (e: RgError) => {
-      if (e.code === 1) return { stdout: '' };
+  const { stdout, unreadable } = await run('rg', args, {
+    cwd: ctx.cwd,
+    maxBuffer: 10_000_000,
+    signal: ctx.signal,
+  }).then(
+    (r) => ({ stdout: r.stdout, unreadable: [] as string[] }),
+    (e: RgError & { stdout?: string }) => {
+      if (e.code === 1) return { stdout: '', unreadable: [] as string[] };
+      const paths = unreadablePaths(e.stderr ?? '');
+      if (e.code === 2 && paths) return { stdout: e.stdout ?? '', unreadable: paths };
       throw e;
     },
   );
@@ -299,11 +306,40 @@ async function searchWithRg(
     const prefix = m.file === target ? '' : `${shown.replace(/\n/g, '\\n')}:`;
     lines.push(`${prefix}${m.line}:${m.text}`);
   }
-  if (!lines.length) return { output: `No matches.${blocked.note()}`, summary: 'no matches' };
+  // A file the deny or ask rules cover is left out of the note too, so its name doesn't leak.
+  const skipped = unreadableNote(unreadable.filter((p) => !blocked.test(p)).map((p) => shownPath(ctx.cwd, p)));
+  if (!lines.length) return { output: `No matches.${skipped}${blocked.note()}`, summary: 'no matches' };
   return {
-    output: truncate(lines.slice(0, 200).join('\n'), 15000) + blocked.note(),
+    output: truncate(lines.slice(0, 200).join('\n'), 15000) + skipped + blocked.note(),
     summary: `${lines.length} matches`,
   };
+}
+
+/**
+ * The files rg could not read, from its stderr, or undefined when stderr holds any other error. rg exits 2 both for a
+ * file it can't open (permission denied) and for a bad pattern or path. Only the first is a partial result, so any
+ * other error line makes the failure stand.
+ */
+function unreadablePaths(stderr: string): string[] | undefined {
+  const lines = stderr.split('\n').filter((l) => l.trim() !== '');
+  const paths: string[] = [];
+  for (const line of lines) {
+    const m = /^rg: (.+): Permission denied \(os error 13\)$/.exec(line);
+    if (!m) return undefined;
+    paths.push(m[1]);
+  }
+  return paths.length ? paths : undefined;
+}
+
+/** A path relative to the project when it is inside it, as the match lines show it. */
+const shownPath = (cwd: string, abs: string) => (abs.startsWith(`${cwd}/`) ? abs.slice(cwd.length + 1) : abs);
+
+/** Names up to five unreadable files, so a folder full of them doesn't flood the reply. Empty when there are none. */
+function unreadableNote(names: string[]): string {
+  if (!names.length) return '';
+  const shown = names.slice(0, 5).join(', ');
+  const more = names.length > 5 ? `, and ${names.length - 5} more` : '';
+  return `\n(couldn't read: ${shown}${more})`;
 }
 
 /** rg's text or bytes field (`{"text": …}` or `{"bytes": base64}` for names and lines that aren't UTF-8). */
