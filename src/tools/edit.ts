@@ -64,6 +64,15 @@ const encode = (text: string, bom: boolean) => {
   return bom ? Buffer.concat([BOM, body]) : body;
 };
 
+/**
+ * The line ending a file uses: CRLF when its text has one, else LF. The model only writes \n, so without this an edit
+ * to a CRLF file adds LF lines and the file ends up mixed (every line shows as changed in git).
+ */
+const lineEnd = (text: string) => (text.includes('\r\n') ? '\r\n' : '\n');
+
+/** `text` with each line end (a \n, or a \r\n already there) written as `eol`, so a CRLF is never doubled. */
+const asLineEnds = (text: string, eol: string) => (eol === '\n' ? text : text.replace(/\r?\n/g, eol));
+
 /** The path the edit tools read and write: the symlink-free one that writeAskReason checked. */
 const targetPath = (cwd: string, path: string) => {
   const abs = resolvePath(cwd, path);
@@ -275,7 +284,10 @@ export function renderDiff(
   after: string,
   maxLines = 60,
 ): { text: string; added: number; removed: number } {
-  const patch = structuredPatch(path, path, before, after, '', '', { context: 2 });
+  // Shown with LF: a CRLF file's \r would otherwise end every line of the diff.
+  const patch = structuredPatch(path, path, before.replace(/\r\n/g, '\n'), after.replace(/\r\n/g, '\n'), '', '', {
+    context: 2,
+  });
   const out: string[] = [];
   let added = 0;
   let removed = 0;
@@ -315,9 +327,10 @@ export function applyEdit(text: string, oldStr: string, newStr: string, replaceA
   if (oldStr === '') return { ok: false, error: 'old_string is empty. Use write_file to create a file.' };
   const count = text.split(oldStr).length - 1;
   if (count === 1 || (count > 1 && replaceAll)) {
+    const insert = asLineEnds(newStr, lineEnd(text));
     return {
       ok: true,
-      result: replaceAll ? text.split(oldStr).join(newStr) : text.replace(oldStr, () => newStr),
+      result: replaceAll ? text.split(oldStr).join(insert) : text.replace(oldStr, () => insert),
       fuzzy: false,
       count,
     };
@@ -350,12 +363,16 @@ export function applyEdit(text: string, oldStr: string, newStr: string, replaceA
   const i = hits[0];
   const actualIndent = lines[i].match(/^\s*/)![0];
   const givenIndent = oldStr.split('\n')[0].match(/^\s*/)![0];
+  // The lines are joined with \n, so a CRLF file needs only the \r on each inserted line.
+  const cr = lineEnd(text) === '\r\n' ? '\r' : '';
   // An empty new_string deletes the lines: "".split('\n') is one blank line, which would be re-indented into the file.
-  const body = newStr.replace(/\n$/, '');
+  const body = newStr.replace(/\r?\n$/, '');
   const newLines =
     body === ''
       ? []
-      : body.split('\n').map((l) => (l.startsWith(givenIndent) ? actualIndent + l.slice(givenIndent.length) : l));
+      : body
+          .split(/\r?\n/)
+          .map((l) => (l.startsWith(givenIndent) ? actualIndent + l.slice(givenIndent.length) : l) + cr);
   lines.splice(i, want.length, ...newLines);
   return { ok: true, result: lines.join('\n'), fuzzy: true, count: 1 };
 }
@@ -440,11 +457,14 @@ export function lazyPlaceholder(newText: string, oldText = ''): string | undefin
 /** Show the edited region with line numbers, so the next edit can be made without another read. */
 function echoRegion(result: string, newStr: string): string {
   if (!newStr.trim()) return '';
-  const at = result.indexOf(newStr);
-  const lines = newStr.replace(/\n$/, '').split('\n');
+  // Compared and shown with LF, so a CRLF file's edit is found and no stray \r reaches the output.
+  const text = result.replace(/\r\n/g, '\n');
+  const wanted = newStr.replace(/\r\n/g, '\n');
+  const at = text.indexOf(wanted);
+  const lines = wanted.replace(/\n$/, '').split('\n');
   if (at < 0 || lines.length > 15) return '';
-  const start = result.slice(0, at).split('\n').length - 1;
-  const all = result.split('\n');
+  const start = text.slice(0, at).split('\n').length - 1;
+  const all = text.split('\n');
   const from = Math.max(0, start - 1);
   const to = Math.min(all.length, start + lines.length + 1);
   return `\nLines ${from + 1}-${to} now read:\n${all
@@ -658,7 +678,9 @@ export const writeFileTool = defineTool({
         summary: 'placeholder rejected',
       };
     // The model doesn't see the BOM, so one it writes at the start would end up doubled.
-    const content = file.state === 'text' && file.bom ? a.content.replace(/^\uFEFF/, '') : a.content;
+    const bomless = file.state === 'text' && file.bom ? a.content.replace(/^\uFEFF/, '') : a.content;
+    // An existing CRLF file keeps its line endings; a new file is written as given.
+    const content = before !== null ? asLineEnds(bomless, lineEnd(before)) : bomless;
     const failed =
       file.state === 'text'
         ? await commit(abs, a.path, file.bytes, encode(content, file.bom))

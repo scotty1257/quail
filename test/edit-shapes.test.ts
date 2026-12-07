@@ -1,7 +1,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { editFileTool } from '../src/tools/edit';
+import { editFileTool, writeFileTool } from '../src/tools/edit';
 import { parseArgs, type ToolResult, toOllamaTool } from '../src/tools/registry';
 import { tempDir, toolCtx } from './helpers';
 
@@ -147,5 +147,79 @@ describe('edit_file for small models', () => {
     expect(r.isError).toBe(true);
     expect(r.output).toMatch(/placeholder/);
     expect(readFileSync(join(d, 'x.py'), 'utf8')).toBe('x = 1\n');
+  });
+
+  // #71: the model writes \n, so inserted lines must take the file's CRLF or the file ends up mixed.
+  it('inserts CRLF lines into a CRLF file on the exact path', async () => {
+    const d = tempDir('crlf-exact');
+    writeFileSync(join(d, 'a.txt'), 'a\r\nb\r\nc\r\n');
+    const r = await edit(d, { path: 'a.txt', old_string: 'b', new_string: 'X\nY' });
+    expect(r.isError).toBeFalsy();
+    expect(readFileSync(join(d, 'a.txt'), 'utf8')).toBe('a\r\nX\r\nY\r\nc\r\n');
+  });
+
+  it('inserts CRLF lines into a CRLF file on the indentation-blind path', async () => {
+    const d = tempDir('crlf-fuzzy');
+    writeFileSync(join(d, 'a.py'), 'a\r\n  b\r\n  c\r\nd\r\n');
+    const r = await edit(d, { path: 'a.py', old_string: 'b\nc', new_string: 'X\nY' });
+    expect(r.isError).toBeFalsy();
+    expect(readFileSync(join(d, 'a.py'), 'utf8')).toBe('a\r\n  X\r\n  Y\r\nd\r\n');
+  });
+
+  it('does not double the CR when old_string and new_string already use CRLF', async () => {
+    const d = tempDir('crlf-given');
+    writeFileSync(join(d, 'a.txt'), 'a\r\nb\r\nc\r\n');
+    const r = await edit(d, { path: 'a.txt', old_string: 'b\r\nc', new_string: 'X\r\nY' });
+    expect(r.isError).toBeFalsy();
+    expect(readFileSync(join(d, 'a.txt'), 'utf8')).toBe('a\r\nX\r\nY\r\n');
+  });
+
+  it('keeps LF lines in an LF file', async () => {
+    const d = tempDir('lf-edit');
+    writeFileSync(join(d, 'a.txt'), 'a\nb\n');
+    const r = await edit(d, { path: 'a.txt', old_string: 'b', new_string: 'X\nY' });
+    expect(r.isError).toBeFalsy();
+    expect(readFileSync(join(d, 'a.txt'), 'utf8')).toBe('a\nX\nY\n');
+  });
+
+  it('keeps the BOM and CRLF together in a BOM file', async () => {
+    const d = tempDir('crlf-bom');
+    const BOM = Buffer.from([0xef, 0xbb, 0xbf]);
+    writeFileSync(join(d, 'a.txt'), Buffer.concat([BOM, Buffer.from('a\r\nb\r\n')]));
+    const r = await edit(d, { path: 'a.txt', old_string: 'b', new_string: 'X\nY' });
+    expect(r.isError).toBeFalsy();
+    const want = Buffer.concat([BOM, Buffer.from('a\r\nX\r\nY\r\n')]);
+    expect(readFileSync(join(d, 'a.txt')).equals(want)).toBe(true);
+  });
+
+  describe('write_file line endings', () => {
+    const write = async (cwd: string, args: Record<string, unknown>) => {
+      const parsed = parseArgs(writeFileTool, args);
+      if (!parsed.ok) throw new Error(parsed.error);
+      return (await writeFileTool.run(parsed.args as never, toolCtx(cwd) as never)) as ToolResult;
+    };
+
+    it('writes CRLF over an existing CRLF file', async () => {
+      const d = tempDir('write-crlf');
+      writeFileSync(join(d, 'a.txt'), 'a\r\nb\r\n');
+      const r = await write(d, { path: 'a.txt', content: 'a\nb\nc\n' });
+      expect(r.isError).toBeFalsy();
+      expect(readFileSync(join(d, 'a.txt'), 'utf8')).toBe('a\r\nb\r\nc\r\n');
+    });
+
+    it('writes a new file exactly as given', async () => {
+      const d = tempDir('write-new');
+      const r = await write(d, { path: 'new.txt', content: 'a\nb\n' });
+      expect(r.isError).toBeFalsy();
+      expect(readFileSync(join(d, 'new.txt'), 'utf8')).toBe('a\nb\n');
+    });
+
+    it('keeps LF over an existing LF file', async () => {
+      const d = tempDir('write-lf');
+      writeFileSync(join(d, 'a.txt'), 'a\nb\n');
+      const r = await write(d, { path: 'a.txt', content: 'a\nc\n' });
+      expect(r.isError).toBeFalsy();
+      expect(readFileSync(join(d, 'a.txt'), 'utf8')).toBe('a\nc\n');
+    });
   });
 });
