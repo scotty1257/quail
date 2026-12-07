@@ -128,6 +128,8 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - Cancelling now also stops an Ollama request that is still waiting for the model to load.
 
 ### Fixed
+- `/rewind` no longer lists a file you kept as restored when its name has non-ASCII characters (`café.txt`).
+- A session left open past the checkpoint cleanup keeps taking checkpoints, instead of failing with a git error on every turn. Checkpoints from before the cleanup are gone.
 - An HTTP MCP server that restarts gets a new session on the next call, instead of failing every call until quail restarts. Its errors now name the server (`MCP server "docs": …`).
 - Ending a `--worktree` session keeps the worktree, and names the files, when the agent wrote only files git ignores (a built PDF, `data/`). Before, they were deleted along with the worktree under the message "no changes".
 - MCP servers started through a wrapper (`npx`, `uvx`, a shell script) now stop when quail quits. Before, only the wrapper was stopped and the real server kept running.
