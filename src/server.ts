@@ -60,11 +60,16 @@ function readBody(req: IncomingMessage): Promise<Record<string, unknown>> {
     req.on('end', () => {
       if (bytes > MAX_BODY_BYTES) return;
       const data = Buffer.concat(chunks).toString('utf8');
+      let parsed: unknown;
       try {
-        resolve(data ? (JSON.parse(data) as Record<string, unknown>) : {});
+        parsed = data ? JSON.parse(data) : {};
       } catch {
-        reject(new HttpError(400, 'The body is not valid JSON: check the quoting and commas.'));
+        return reject(new HttpError(400, 'The body is not valid JSON: check the quoting and commas.'));
       }
+      // Handlers read fields off it: `null`, an array or a string would throw or pass for an empty request.
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))
+        return reject(new HttpError(400, 'The body must be a JSON object, such as {"mode": "chat"}.'));
+      resolve(parsed as Record<string, unknown>);
     });
     req.on('error', reject);
   });
@@ -136,6 +141,9 @@ function refuse(req: IncomingMessage, port: number, tokenHash: Buffer): Refusal 
     };
   return undefined;
 }
+
+/** The modes a session can be created in. */
+const MODES: Mode[] = ['ask', 'chat', 'code'];
 
 /** The session's working directory, or why it's refused: it must exist and be `root` or inside it, after symlinks. */
 function sessionCwd(requested: unknown, root: string): { cwd: string } | Refusal {
@@ -227,9 +235,16 @@ export function startServer(config: Config, opts: ServeOptions): Promise<Server>
             error:
               'auto: true is off on this server: restart it with quail serve --auto to let sessions approve their own edits and commands.',
           });
+        // Fails closed: a mode, cwd or model it can't read is refused, never replaced by a default (an unknown mode
+        // used to become code, the one that can edit and run commands).
+        if (b.mode !== undefined && !MODES.includes(b.mode as Mode))
+          return json(res, 400, { error: `mode must be one of ${MODES.join(', ')}; leave it out for code.` });
+        for (const field of ['cwd', 'model'] as const)
+          if (b[field] !== undefined && typeof b[field] !== 'string')
+            return json(res, 400, { error: `${field} must be a string.` });
         const where = sessionCwd(b.cwd, root);
         if ('error' in where) return json(res, where.status, { error: where.error });
-        const mode = (['ask', 'chat', 'code'].includes(String(b.mode)) ? b.mode : 'code') as Mode;
+        const mode = (b.mode ?? 'code') as Mode;
         const s = createSession({
           config,
           mode,

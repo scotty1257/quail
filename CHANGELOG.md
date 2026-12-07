@@ -129,6 +129,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - Cancelling now also stops an Ollama request that is still waiting for the model to load.
 
 ### Fixed
+- `quail serve` refuses a request whose `mode` isn't `ask`, `chat` or `code` (an unknown mode used to create a code session), a body that isn't a JSON object, and a `cwd` or `model` that isn't a string.
 - Your message is saved before quail calls the model, so a turn that is killed or crashes keeps what you typed, and a session saved while a tool was running resumes without the dangling call that some servers reject.
 - `/sessions` and `/resume` search the text of your messages instead of their stored JSON, so `role` no longer matches every session and quoted words are found.
 - The facts compaction pins (task, constraints, decisions, files) and its summary survive `/resume` and `quail -c`. Sessions saved before this load without them, as before.

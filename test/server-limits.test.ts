@@ -153,3 +153,32 @@ describe('quail serve: what a session started', () => {
     await vi.waitFor(() => expect(alive(pid)).toBe(false), { timeout: 2000 });
   });
 });
+
+describe('the body of POST /sessions', () => {
+  const post = async (body: string) => {
+    const s = await start();
+    const r = await fetch(`${baseOf(s)}/sessions`, { method: 'POST', headers, body });
+    return { status: r.status, body: (await r.json()) as { error?: string; mode?: string } };
+  };
+
+  it('refuses a mode it does not know instead of making a code session', async () => {
+    const r = await post('{"mode":"Ask"}');
+    expect(r.status).toBe(400);
+    expect(r.body.error).toMatch(/ask.*chat.*code/);
+    expect((await post('{"mode":"ask"}')).body.mode).toBe('ask');
+    expect((await post('{}')).body.mode).toBe('code');
+  });
+
+  it('refuses a body that is not a JSON object', async () => {
+    for (const body of ['null', '[1,2]', '"hello"', '5']) {
+      const r = await post(body);
+      expect(r.status, body).toBe(400);
+      expect(r.body.error, body).toMatch(/JSON object/);
+    }
+  });
+
+  it('refuses a cwd or model of the wrong type', async () => {
+    expect((await post('{"mode":"chat","cwd":5}')).status).toBe(400);
+    expect((await post('{"mode":"chat","model":7}')).status).toBe(400);
+  });
+});

@@ -301,6 +301,10 @@ Tool calls that would need approval are declined, because there is nobody to ask
 approves its own edits and commands within the usual permission rules and the sandbox; the server allows that only
 when started with `quail serve --auto`.
 
+Limits: request bodies must be JSON objects under 5 MB, a session can run one turn at a time (a second gets 409),
+a server holds at most 32 sessions (then 429: `DELETE /sessions/:id` ones you're done with), and a session idle for
+30 minutes is dropped. `mode` must be `ask`, `chat` or `code` (default `code`).
+
 ### MCP servers
 
 quail can use tools from [MCP](https://modelcontextprotocol.io) servers, local (stdio) or remote (streamable HTTP). Add them to the config:
