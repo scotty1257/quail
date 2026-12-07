@@ -129,6 +129,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - Cancelling now also stops an Ollama request that is still waiting for the model to load.
 
 ### Fixed
+- An `@file` mention that doesn't exist leaves a note saying it wasn't found, instead of vanishing silently, and an image path followed by punctuation (`shot.png.`, `shot.png,`) attaches the image.
 - Leaving a `--worktree` session with a large ignored folder (a `node_modules`) lists the ignored files as it should, instead of keeping the worktree with no reason; when the check itself fails, the message says so and how to remove the worktree.
 - `quail serve` refuses a request whose `mode` isn't `ask`, `chat` or `code` (an unknown mode used to create a code session), a body that isn't a JSON object, and a `cwd` or `model` that isn't a string.
 - Your message is saved before quail calls the model, so a turn that is killed or crashes keeps what you typed, and a session saved while a tool was running resumes without the dangling call that some servers reject.
