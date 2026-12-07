@@ -129,6 +129,15 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - Cancelling now also stops an Ollama request that is still waiting for the model to load.
 
 ### Fixed
+- Git commands that throw away uncommitted work ask first, even in auto mode: `git checkout .`, `git checkout -f`, `git checkout HEAD <file>`, `git checkout -p`, `git restore <file>`, `git switch -f`, `git reset --merge`, `git stash drop` and `git stash clear`. Branch switches, `git restore --staged` and `git stash pop` run as before.
+- `npm -w pkg publish`, `pnpm -r publish` and other publishes with options before the subcommand ask first, as `npm publish` already did.
+- A command that times out because of a trailing `&` says to run it with `background=true` and read it with the jobs tool.
+- `edit_file` and `write_file` keep a CRLF file's line endings instead of adding LF lines.
+- Ordinary comments such as `# Keep the code path simple` are no longer refused as placeholders; `// ... existing code ...` still is.
+- Deleting lines with `edit_file` no longer leaves a line of spaces behind when the match ignored indentation.
+- `read_file` no longer counts a file's final newline as one more line.
+- `grep` shows the matches it found when some files can't be read, and names those files, instead of failing.
+- `grep` says when hidden folders and `.gitignore`'d files were skipped in a search with no matches, and `list_dir` says when it stopped at 300 matches.
 - Compaction no longer cuts away your request when an automatic check started the last turn: the kept history begins at your own message.
 - A `[compaction]` target at or above the trigger, or a `cooldownSteps` that isn't a whole number 0 or more, is reported and the default used, instead of compacting again and again without freeing anything.
 - An allow rule like `run_command(find*)` no longer covers `find -exec`, `-execdir`, `-ok`, `-okdir` or `-delete`, which run other programs or delete files. A rule that names the option itself (`run_command(find * -delete)`) still covers it.
