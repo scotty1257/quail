@@ -373,6 +373,7 @@ export class Session {
     this.turns = 0;
     this.summary = '';
     this.pinned = { task: '', constraints: [], decisions: [], files: [], progress: '' };
+    this.plan = [];
     this.sinceCompaction = Number.POSITIVE_INFINITY;
     this.lastPromptTokens = 0;
     this.prefix = undefined;

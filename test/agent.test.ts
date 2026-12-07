@@ -652,3 +652,15 @@ describe('small-model quality features', () => {
     expect(readFileSync(join(s.cwd, 'greet.py'), 'utf8')).toBe('def greet():\n    return "hello"\n');
   });
 });
+
+describe('clear', () => {
+  it('/clear drops the plan, so the next request shows none', async () => {
+    const s = await session('code');
+    s.plan = [{ text: 'refactor the parser', status: 'pending' }];
+    s.clear();
+    expect(s.plan).toEqual([]);
+    fake.script = [{ content: 'hi' }];
+    await collect(s.run('hello', { signal: sig(), approve: yes }));
+    expect(JSON.stringify(fake.requests.at(-1)!.messages)).not.toContain('refactor the parser');
+  });
+});
