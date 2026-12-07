@@ -129,6 +129,8 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - Cancelling now also stops an Ollama request that is still waiting for the model to load.
 
 ### Fixed
+- When Ollama's model process crashes or runs out of memory, quail says to pick a smaller model (`/model`) or lower `num_ctx`, instead of saying it can't reach Ollama.
+- A large paste cleared with esc comes back from history (up arrow) as the pasted text, not as its `[pasted #N]` placeholder.
 - Git commands that throw away uncommitted work ask first, even in auto mode: `git checkout .`, `git checkout -f`, `git checkout HEAD <file>`, `git checkout -p`, `git restore <file>`, `git switch -f`, `git reset --merge`, `git stash drop` and `git stash clear`. Branch switches, `git restore --staged` and `git stash pop` run as before.
 - `npm -w pkg publish`, `pnpm -r publish` and other publishes with options before the subcommand ask first, as `npm publish` already did.
 - A command that times out because of a trailing `&` says to run it with `background=true` and read it with the jobs tool.
