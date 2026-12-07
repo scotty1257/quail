@@ -264,8 +264,11 @@ export class ToolCallFilter {
   }
 }
 
-/** JSON.parse, or, when that fails, JSON.parse of the repaired text. Throws when both fail. */
-function parseNearJson(text: string): unknown {
+/**
+ * JSON.parse, or, when that fails, JSON.parse of the repaired text (see repairJson). Throws when both fail. Exported
+ * for the OpenAI-compatible backend, which reads streamed tool-call arguments the same way.
+ */
+export function parseNearJson(text: string): unknown {
   try {
     return JSON.parse(text);
   } catch {

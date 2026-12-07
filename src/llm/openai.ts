@@ -15,6 +15,7 @@ import {
   truncatedError,
 } from './backend';
 import type { RemoteModel } from './providers';
+import { parseNearJson } from './toolparse';
 
 /** OpenAI-compatible chat (OpenRouter, Nous Portal, vLLM, LM Studio, llama-server…) speaking quail's Ollama-shaped messages. */
 
@@ -262,6 +263,43 @@ function deltaSlot(
   return last;
 }
 
+/** `text` with the string and brackets it left open closed, so a stream that dropped the last `}` still parses. */
+function closeOpenBrackets(text: string): string {
+  const closers: string[] = [];
+  let inStr = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (inStr) {
+      if (c === '\\') i++;
+      else if (c === '"') inStr = false;
+    } else if (c === '"') inStr = true;
+    else if (c === '{') closers.push('}');
+    else if (c === '[') closers.push(']');
+    else if (c === '}' || c === ']') closers.pop();
+  }
+  return text + (inStr ? '"' : '') + closers.reverse().join('');
+}
+
+/**
+ * The arguments of a streamed tool call. Valid JSON is taken as it is; otherwise toolparse's near-JSON repair runs,
+ * first as written and then with the open brackets closed, since small models often drop the last brace. When
+ * neither gives an object the call gets `{}`, as before. Small models' tool calls go through this on every backend,
+ * so a bad brace is repaired here, not reported back as a missing required argument.
+ */
+function callArguments(raw: string): Record<string, unknown> {
+  if (!raw) return {};
+  try {
+    return JSON.parse(raw);
+  } catch {}
+  for (const text of [raw, closeOpenBrackets(raw)]) {
+    try {
+      const v = parseNearJson(text);
+      if (v && typeof v === 'object' && !Array.isArray(v)) return v as Record<string, unknown>;
+    } catch {}
+  }
+  return {};
+}
+
 export class OpenAIBackend implements Backend {
   readonly name: string = 'openai';
   readonly caps: Capabilities = { ...NO_CAPS };
@@ -443,13 +481,7 @@ export class OpenAIBackend implements Backend {
 
     const toolCalls: ToolCall[] = calls
       .filter((c) => c?.name)
-      .map((c) => {
-        let args: Record<string, unknown> = {};
-        try {
-          args = c.args ? JSON.parse(c.args) : {};
-        } catch {}
-        return { function: { name: c.name, arguments: args } };
-      });
+      .map((c) => ({ function: { name: c.name, arguments: callArguments(c.args) } }));
 
     const wallMs = Date.now() - started;
     const decodeTokens = timings?.predicted_n ?? usage.completion_tokens ?? 0;
