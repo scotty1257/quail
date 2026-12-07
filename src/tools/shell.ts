@@ -869,9 +869,21 @@ const foregroundGroups = new Set<number>();
 
 /**
  * The environment every run_command and background job gets: no colour, no pager, CI mode. CDPATH is cleared because
- * it would send a relative `cd` somewhere other than the folder classifyCommand resolved it to.
+ * it would send a relative `cd` somewhere other than the folder classifyCommand resolved it to. The editors are set to
+ * `false` because a command has no terminal: an editor (vi, say, for `git commit` without -m) waits forever on the
+ * pipe and the call only ends at its timeout. With `false` git fails at once, and its message says to use -m.
  */
-const COMMAND_ENV = { CI: '1', FORCE_COLOR: '0', NO_COLOR: '1', PAGER: 'cat', GIT_PAGER: 'cat', CDPATH: '' };
+const COMMAND_ENV = {
+  CI: '1',
+  FORCE_COLOR: '0',
+  NO_COLOR: '1',
+  PAGER: 'cat',
+  GIT_PAGER: 'cat',
+  CDPATH: '',
+  GIT_EDITOR: 'false',
+  VISUAL: 'false',
+  EDITOR: 'false',
+};
 
 /** Whether a sandboxed command's output shows quail's sandbox blocked a write (see sandboxDenial). */
 const sandboxBlockIn = (out: string, cwd: string, offline: boolean) =>
