@@ -1,14 +1,15 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiIndex } from '../src/apidocs/apiindex';
 import { missingMemberHints, relatedDocs } from '../src/apidocs/lookup';
 import { cleanXml, parseJsonDocs, parseMarkdownDocs, parseXmlDocs } from '../src/apidocs/parse';
 import { condenseOutput } from '../src/checks';
 import { DEFAULTS } from '../src/config';
 import { extractEditBlocks } from '../src/llm/toolparse';
+import type { LspClient } from '../src/lsp/client';
 import { buildRepoIndex, tagFile } from '../src/repomap';
-import { codeNavTool, locate } from '../src/tools/code';
+import { codeNavTool, locate, withWarmup } from '../src/tools/code';
 import { closestRegion, editFileTool, lazyPlaceholder, writeFileTool } from '../src/tools/edit';
 import { tempDir, toolCtx } from './helpers';
 
@@ -102,6 +103,42 @@ describe('code_nav with a qualified symbol and no path', () => {
     const out = await definition(project(), 'Nope.parse');
     expect(out).toMatch(/a\.ts:2: parse/);
     expect(out).toMatch(/b\.ts:2: parse/);
+  });
+});
+
+describe('code_nav warm-up', () => {
+  // Only the `started` time and object identity matter to withWarmup, so a plain object stands in for the client.
+  const client = (started = Date.now()) => ({ started }) as unknown as LspClient;
+  const isEmpty = (x: unknown[]) => x.length === 0;
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('answers an empty result at once from a server that has answered before', async () => {
+    const c = client();
+    expect(await withWarmup(c, async () => [{ uri: 'file:///a.ts' }], isEmpty)).toHaveLength(1);
+    const fn = vi.fn(async () => []);
+    const started = Date.now();
+    expect(await withWarmup(c, fn, isEmpty)).toEqual([]);
+    expect(Date.now() - started).toBeLessThan(500);
+    expect(fn).toHaveBeenCalledTimes(1);
+  });
+
+  it('retries a young server that has not answered yet, and only once', async () => {
+    vi.useFakeTimers();
+    const fn = vi.fn(async () => []);
+    const done = withWarmup(client(), fn, isEmpty);
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(await done).toEqual([]);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(fn).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not retry once the server is older than the warm-up window', async () => {
+    const fn = vi.fn(async () => []);
+    expect(await withWarmup(client(Date.now() - 31_000), fn, isEmpty)).toEqual([]);
+    expect(fn).toHaveBeenCalledTimes(1);
   });
 });
 

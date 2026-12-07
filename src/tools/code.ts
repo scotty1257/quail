@@ -104,14 +104,23 @@ function hoverText(r: unknown): string {
   return (Array.isArray(c) ? c.map(one).join('\n\n') : one(c)).trim();
 }
 
-/** Language servers return empty results while still indexing; retry a few times for young servers. */
-async function withWarmup<T>(client: LspClient, fn: () => Promise<T>, empty: (t: T) => boolean): Promise<T> {
-  let r = await fn();
-  for (let i = 0; i < 4 && empty(r) && Date.now() - client.started < 30000; i++) {
-    await new Promise((res) => setTimeout(res, 1500));
-    r = await fn();
+/** Servers that have given a non-empty answer, so an empty one from them means nothing was found. */
+const answered = new WeakSet<LspClient>();
+
+/**
+ * Language servers answer empty while they are still indexing, so an empty answer is retried once, and only until the
+ * server has given a non-empty answer: after that, empty means no references or definition. Retrying every empty
+ * answer four times made an honest "No references found" take 6 s.
+ */
+export async function withWarmup<T>(client: LspClient, fn: () => Promise<T>, empty: (t: T) => boolean): Promise<T> {
+  const r = await fn();
+  if (!empty(r)) {
+    answered.add(client);
+    return r;
   }
-  return r;
+  if (answered.has(client) || Date.now() - client.started >= 30000) return r;
+  await new Promise((res) => setTimeout(res, 1500));
+  return fn();
 }
 
 /** The member a symbol names and the class it is qualified by: `Parser.parse`, `Parser::parse`, `Parser#parse()`. */
