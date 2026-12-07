@@ -139,7 +139,9 @@ export function admitCall(
         strike: 'sent invalid tool arguments',
       },
     };
-  const label = tool.label?.(parsed.args as never) ?? '';
+  // Repaired before the label and the permission checks, so they see the arguments the tool will run with.
+  const args = tool.fixArgs ? tool.fixArgs(parsed.args as never) : parsed.args;
+  const label = tool.label?.(args as never) ?? '';
   if (allowedTools && !allowedTools.has(name))
     return {
       name,
@@ -149,7 +151,7 @@ export function admitCall(
         refused: 'unknown_tool',
       },
     };
-  if (repeats.stuck(name, parsed.args))
+  if (repeats.stuck(name, args))
     return {
       name,
       refusal: {
@@ -160,7 +162,7 @@ export function admitCall(
         strike: 'kept repeating the same call',
       },
     };
-  return { name, tool, args: parsed.args, label, ...calledAs };
+  return { name, tool, args, label, ...calledAs };
 }
 
 /**

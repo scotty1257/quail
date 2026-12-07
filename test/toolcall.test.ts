@@ -28,6 +28,16 @@ describe('admitCall', () => {
     expect(wrapped).toMatchObject({ name: 'read_file', tool: readFileTool });
   });
 
+  it('admits read_file with the line number split off the path, so the permission checks see the file', () => {
+    const r = admitCall(call('read_file', { path: 'src/app.ts:42' }), byName, undefined, new RepeatedCalls());
+    expect(r).toMatchObject({ args: { path: 'src/app.ts', offset: 32 }, label: 'src/app.ts' });
+  });
+
+  it('gives a deny rule the file name when read_file names a line in it', () => {
+    const r = admitCall(call('read_file', { path: 'secret.env:3' }), byName, undefined, new RepeatedCalls());
+    expect(r).toMatchObject({ args: { path: 'secret.env' } });
+  });
+
   it('refuses an unknown tool and lists the ones that exist', () => {
     const r = admitCall(call('nope', {}), byName, undefined, new RepeatedCalls());
     expect(r).toMatchObject({

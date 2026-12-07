@@ -77,6 +77,21 @@ const IGNORED = new Set([
 const REREAD_MAX_LINES = 200;
 const REREAD_MAX_CHARS = 8000;
 
+/** How many lines above a `path:line` location read_file starts, so the named line sits near the top of the output. */
+const LINES_ABOVE = 10;
+
+/**
+ * Turns a `path:line` or `path:line:column` location, as grep, compiler errors and tracebacks print it, into the file
+ * and an offset LINES_ABOVE lines before the line. An explicit offset wins, and a Windows drive path (`C:\x`) has no
+ * line suffix, so it is left alone. Pure, so the admission step can run it before the permission checks.
+ */
+export function splitLineSuffix<A extends { path: string; offset?: number }>(args: A): A {
+  if (args.offset !== undefined) return args;
+  const m = /^(.+?):(\d+)(?::\d+)?$/.exec(args.path);
+  if (!m) return args;
+  return { ...args, path: m[1], offset: Math.max(1, Number(m[2]) - LINES_ABOVE) };
+}
+
 export const readFileTool = defineTool({
   name: 'read_file',
   description: 'Read a text file. Returns numbered lines. Use offset/limit for big files.',
@@ -87,6 +102,7 @@ export const readFileTool = defineTool({
   }),
   risk: 'safe',
   outputHint: 'call read_file again with offset and limit for the omitted lines (line numbers are in the output).',
+  fixArgs: splitLineSuffix,
   label: (a) => rel(a.path),
   alwaysAsk: (a, ctx) => secretPathReason(resolvePath(ctx.cwd, a.path), ctx.cwd),
   async run({ path, offset = 1, limit = 400 }, ctx) {

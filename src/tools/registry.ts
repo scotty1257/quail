@@ -67,6 +67,10 @@ export interface ToolDef<S extends z.ZodObject = z.ZodObject> {
   description: string;
   schema: S;
   risk: Risk | ((args: z.infer<S>, ctx: ToolContext) => Risk);
+  /**
+   * Repairs arguments a model commonly gets wrong in a known way, before any permission check sees them. Pure: no I/O.
+   */
+  fixArgs?: (args: z.infer<S>) => z.infer<S>;
   /** Short human label for the call, e.g. the path or command. */
   label?: (args: z.infer<S>) => string;
   /** Something to show before asking for approval (a diff, the command…). */
