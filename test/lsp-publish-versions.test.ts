@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
-import { LspClient } from '../src/lsp/client';
+import { LspClient, QUIET_MS } from '../src/lsp/client';
 
 const fixture = fileURLToPath(new URL('./fixtures/fake-lsp-publish.mjs', import.meta.url));
 
@@ -41,8 +41,15 @@ describe('diagnostics after an edit', () => {
     expect((await client.diagnostics(file))?.map((d) => d.message)).toEqual(['error in v1']);
     writeFileSync(file, 'const GOOD = 1;\n');
     const started = Date.now();
-    expect(await client.diagnostics(file, 6000)).toEqual([]);
+    expect(await client.diagnostics(file, 6000, QUIET_MS)).toEqual([]);
     expect(Date.now() - started).toBeLessThan(2500);
+  }, 10_000);
+  it('without quietMs, a quiet file is "not checked", never called clean', async () => {
+    const { client, file } = open('quiet', 'const BAD = 1;\n');
+    await client.initialize();
+    await client.diagnostics(file);
+    writeFileSync(file, 'const GOOD = 1;\n');
+    expect(await client.diagnostics(file, 2000)).toBeUndefined();
   }, 10_000);
 
   it('returns the publish for the edited version', async () => {

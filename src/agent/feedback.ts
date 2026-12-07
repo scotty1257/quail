@@ -4,6 +4,7 @@ import { missingMemberHints } from '../apidocs/lookup';
 import { condenseOutput } from '../checks';
 import type { Config } from '../config';
 import { LspStartError, lspFor } from '../lsp';
+import { QUIET_MS } from '../lsp/client';
 import { formatDiagnostics } from '../lsp/diagnostics';
 import { hasTsConfig, highConfidenceErrors } from '../lsp/inferred';
 import { resolvePath } from '../pathutil';
@@ -67,7 +68,7 @@ async function editDiagnostics(
       new Promise<undefined>((r) => setTimeout(r, 8000)),
     ]);
     if (!client) return;
-    const diags = await client.diagnostics(abs, 6000);
+    const diags = await client.diagnostics(abs, 6000, QUIET_MS);
     // Not checked: the server hadn't reported on this text in time. Say nothing rather than guess.
     if (!diags) return;
     const all = diags.filter((d) => (d.severity ?? 1) === 1);

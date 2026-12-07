@@ -9,12 +9,13 @@ import { languageId, type ResolvedServer } from './servers';
 type Pending = { resolve: (v: unknown) => void; reject: (e: Error) => void; timer: NodeJS.Timeout };
 
 /**
- * How long a server that has published for a file before may stay silent after an edit before quail takes that as
- * "clean". Some servers publish only when there are errors, so a clean edit would otherwise wait the whole deadline
- * (6 s, or 14 s on a cold start) for a publish that never comes. Servers that report errors usually answer in well
- * under a second; a slower one shows as "not checked" rather than as errors from before the edit.
+ * How long a server that has published for a file before may stay silent after an edit before the edit's feedback
+ * takes that as "clean". Some servers publish only when there are errors, so a clean edit would otherwise wait the
+ * whole deadline (6 s, or 14 s on a cold start) for a publish that never comes. A slow server's errors are missed for
+ * that one edit, which is why only edit feedback opts in: code_nav's diagnostics action must not call a file clean
+ * because the server was slow.
  */
-const QUIET_MS = 1500;
+export const QUIET_MS = 1500;
 
 /**
  * One running language server and the JSON-RPC session with it: requests with timeouts, the documents it has open,
@@ -188,11 +189,11 @@ export class LspClient {
    * Diagnostics for a file's current text. Resolves to:
    * - the items the server published for this version (or for the file after the edit was sent, when it sends no
    *   version);
-   * - [] when the server has published for this file before and then stays quiet for QUIET_MS after the edit;
+   * - [] when `quietMs` is given and the server, having published for this file before, stays quiet that long;
    * - undefined ("not checked") when neither happens before `waitMs`. Never the items of an older version, which
    *   would show a small model errors its edit has already fixed.
    */
-  async diagnostics(path: string, waitMs = 6000): Promise<Diagnostic[] | undefined> {
+  async diagnostics(path: string, waitMs = 6000, quietMs?: number): Promise<Diagnostic[] | undefined> {
     const before = Date.now();
     const uri = this.sync(path);
     const key = normUri(uri);
@@ -213,9 +214,9 @@ export class LspClient {
       return d.version !== undefined && version !== undefined ? d.version >= version : d.at >= before;
     };
     // A server that has never published for this file may still be starting: it gets the whole deadline.
-    const knewFile = this.diags.has(key);
+    const knewFile = quietMs !== undefined && this.diags.has(key);
     const deadline = before + waitMs;
-    const quietEnd = before + QUIET_MS;
+    const quietEnd = before + (quietMs ?? 0);
     const quiet = () => knewFile && (this.diags.get(key)?.at ?? 0) < before;
     while (!fresh() && !this.dead && Date.now() < deadline) {
       if (quiet() && Date.now() >= quietEnd) break;
