@@ -98,4 +98,30 @@ describe('suggesting memories at the end of a chat', () => {
     expect(system).toMatch(/code, files, bugs, tools, configuration/);
     expect(system).toMatch(/keys or secrets/);
   });
+
+  // A stored user message starts with the <context> block (time, remembered facts, todos). Once that block was
+  // longer than the 1500-character cap, the transcript held only the block and the user's words never reached the model.
+  it('sees what the user typed after a long <context> block', async () => {
+    client.complete.mockResolvedValue('{"facts": []}');
+    const facts = Array.from({ length: 40 }, (_, i) => `- fact number ${i + 1} about something`).join('\n');
+    const context = `<context>\nCurrent time: now\nWhat you remember about the user:\n${facts}\n</context>`;
+    await memory.suggestMemories(config(), [
+      { role: 'user', content: `${context}\n\nI always want metric units, I am a nurse in Leeds.` },
+      { role: 'assistant', content: 'Noted.' },
+    ]);
+    const transcript = client.complete.mock.calls[0][1].messages[1].content as string;
+    expect(transcript).toContain('I always want metric units');
+    expect(transcript).not.toContain('fact number 3 ');
+  });
+
+  it('leaves harness messages in the user role out of the transcript', async () => {
+    client.complete.mockResolvedValue('{"facts": []}');
+    await memory.suggestMemories(config(), [
+      { role: 'user', content: '[automatic check] npm test failed: 3 tests broken' },
+      { role: 'user', content: 'I live in Leeds.' },
+    ]);
+    const transcript = client.complete.mock.calls[0][1].messages[1].content as string;
+    expect(transcript).not.toContain('automatic check');
+    expect(transcript).toContain('I live in Leeds.');
+  });
 });

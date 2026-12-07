@@ -1,4 +1,5 @@
 import type { Message } from 'ollama';
+import { isHarnessMessage, stripContext } from './attachments';
 import type { Config } from './config';
 import { embed, listModels } from './llm/client';
 import { remoteModel } from './llm/providers';
@@ -224,11 +225,21 @@ const suggestPrompt = (known: string) =>
     known,
   ].join('\n');
 
+/**
+ * A message's text for the transcript. The <context> block the harness puts in front of a user message can be longer
+ * than the cap, so it is stripped first; otherwise the cap would keep the block and cut off what the user typed.
+ */
+function transcriptText(m: Message): string {
+  const text = m.role === 'user' ? stripContext(m.content) : m.content;
+  return text.slice(0, 1500);
+}
+
 /** Look back over a conversation and propose facts worth remembering (the user approves them). */
 export async function suggestMemories(c: Config, messages: Message[]): Promise<string[]> {
   const transcript = messages
     .filter((m) => m.role === 'user' || (m.role === 'assistant' && m.content))
-    .map((m) => `${m.role === 'user' ? 'USER' : 'ASSISTANT'}: ${m.content.slice(0, 1500)}`)
+    .filter((m) => m.role !== 'user' || !isHarnessMessage(m.content))
+    .map((m) => `${m.role === 'user' ? 'USER' : 'ASSISTANT'}: ${transcriptText(m)}`)
     .join('\n')
     .slice(-12000);
   const known =
