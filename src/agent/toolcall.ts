@@ -29,12 +29,75 @@ export interface Refusal {
   strike?: string;
 }
 
+/**
+ * Names other harnesses give the same tools, mapped to quail's tool. Models fine-tuned on those harnesses' traces fall
+ * back to them, and a refusal costs a step and a strike towards the heavy-model handover, so quail runs the matching
+ * tool instead. Keys are lower-case; an alias only resolves when its target is in the caller's tool set.
+ */
+export const TOOL_ALIASES: Record<string, string> = {
+  bash: 'run_command',
+  shell: 'run_command',
+  sh: 'run_command',
+  exec: 'run_command',
+  execute: 'run_command',
+  execute_command: 'run_command',
+  run_shell_command: 'run_command',
+  run: 'run_command',
+  terminal: 'run_command',
+  command: 'run_command',
+  read: 'read_file',
+  cat: 'read_file',
+  view: 'read_file',
+  open: 'read_file',
+  open_file: 'read_file',
+  view_file: 'read_file',
+  readfile: 'read_file',
+  ls: 'list_dir',
+  list: 'list_dir',
+  list_files: 'list_dir',
+  list_directory: 'list_dir',
+  listdir: 'list_dir',
+  search: 'grep',
+  rg: 'grep',
+  ripgrep: 'grep',
+  grep_search: 'grep',
+  search_files: 'grep',
+  find_in_files: 'grep',
+  edit: 'edit_file',
+  str_replace: 'edit_file',
+  replace: 'edit_file',
+  apply_edit: 'edit_file',
+  replace_in_file: 'edit_file',
+  editfile: 'edit_file',
+  write: 'write_file',
+  create_file: 'write_file',
+  write_to_file: 'write_file',
+  create: 'write_file',
+  writefile: 'write_file',
+};
+
 /** A call that may go on to the permission checks, with its arguments parsed. */
 export interface Admitted {
   name: string;
   tool: ToolDef;
   args: Record<string, unknown>;
   label: string;
+  /** The name the model used, when it named another harness's tool and quail ran the tool it stands for. */
+  calledAs?: string;
+}
+
+/**
+ * The tool a call's name stands for: the name itself, the same name in another case, or an alias from TOOL_ALIASES.
+ * An alias counts only when its target is in `byName`, and the alias name is returned only for that case.
+ */
+function resolveToolName(name: string, byName: Map<string, ToolDef>): { name: string; calledAs?: string } {
+  if (name === CALL_TOOL || byName.has(name)) return { name };
+  const lower = name.toLowerCase();
+  const sameName = [...byName.keys()].find((k) => k.toLowerCase() === lower);
+  if (sameName) return { name: sameName };
+  const target = Object.hasOwn(TOOL_ALIASES, lower) ? TOOL_ALIASES[lower] : undefined;
+  if (target && byName.has(target)) return { name: target, calledAs: name };
+  return { name };
 }
 
 /**
@@ -47,7 +110,11 @@ export function admitCall(
   allowedTools: Set<string> | undefined,
   repeats: RepeatedCalls,
 ): Admitted | { name: string; refusal: Refusal } {
-  const { name, args: raw } = unwrapCall(call.function.name, call.function.arguments);
+  const unwrapped = unwrapCall(call.function.name, call.function.arguments);
+  const resolved = resolveToolName(unwrapped.name, byName);
+  const name = resolved.name;
+  const raw = unwrapped.args;
+  const calledAs = resolved.calledAs ? { calledAs: resolved.calledAs } : {};
   const tool = name === CALL_TOOL ? undefined : byName.get(name);
   if (!tool) {
     const available = [...byName.keys()].filter((n) => n !== CALL_TOOL).join(', ');
@@ -93,7 +160,7 @@ export function admitCall(
         strike: 'kept repeating the same call',
       },
     };
-  return { name, tool, args: parsed.args, label };
+  return { name, tool, args: parsed.args, label, ...calledAs };
 }
 
 /**

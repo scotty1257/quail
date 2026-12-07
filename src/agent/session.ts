@@ -1324,8 +1324,11 @@ export class Session {
   ): AsyncGenerator<AgentEvent, 'stop' | undefined> {
     const admitted = admitCall(call, state.byName, this.allowedTools, state.repeats);
     // The result answers the call as the model made it (call_tool stays call_tool in history).
-    const write = (content: string) =>
-      this.messages.push({ role: 'tool', content: normalizeText(content), tool_name: call.function.name });
+    const write = (content: string) => {
+      // Says which quail tool ran, so a model that called bash or Read learns the real name from the result.
+      const ran = 'calledAs' in admitted && admitted.calledAs ? `(ran as ${admitted.name})\n` : '';
+      this.messages.push({ role: 'tool', content: normalizeText(ran + content), tool_name: call.function.name });
+    };
     const answer = new CallAnswer(randomUUID(), admitted.name, write, state.outcomes);
     if ('refusal' in admitted) {
       const { refusal } = admitted;

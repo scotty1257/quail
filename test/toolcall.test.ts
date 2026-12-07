@@ -6,8 +6,13 @@ import { RepeatedCalls } from '../src/agent/repeats';
 import { admitCall, approvedPathFor, CallAnswer, runWithProgress } from '../src/agent/toolcall';
 import { readFileTool } from '../src/tools/fs';
 import type { ToolResult } from '../src/tools/registry';
+import { runCommandTool } from '../src/tools/shell';
 
 const byName = new Map([[readFileTool.name, readFileTool]]);
+const withShell = new Map([
+  [readFileTool.name, readFileTool],
+  [runCommandTool.name, runCommandTool],
+]);
 const call = (name: string, args: unknown) => ({ function: { name, arguments: args as Record<string, unknown> } });
 
 describe('admitCall', () => {
@@ -29,6 +34,40 @@ describe('admitCall', () => {
       name: 'nope',
       refusal: { history: 'Unknown tool "nope". Available: read_file.', refused: 'unknown_tool' },
     });
+  });
+
+  it('runs a call named after another harness tool as the quail tool it stands for, and says so', () => {
+    const r = admitCall(call('bash', { command: 'ls' }), withShell, undefined, new RepeatedCalls());
+    expect(r).toMatchObject({ name: 'run_command', calledAs: 'bash', args: { command: 'ls' } });
+  });
+
+  it('maps a Claude Code style name such as Read onto read_file', () => {
+    const r = admitCall(call('Read', { path: 'a.txt' }), withShell, undefined, new RepeatedCalls());
+    expect(r).toMatchObject({ name: 'read_file', calledAs: 'Read', args: { path: 'a.txt' } });
+  });
+
+  it('matches an exact tool name regardless of case, without calledAs', () => {
+    const r = admitCall(call('Read_File', { path: 'a.txt' }), byName, undefined, new RepeatedCalls());
+    expect(r).toMatchObject({ name: 'read_file' });
+    expect('calledAs' in r).toBe(false);
+  });
+
+  it('refuses an alias whose quail tool is not available here', () => {
+    const r = admitCall(call('bash', { command: 'ls' }), byName, undefined, new RepeatedCalls());
+    expect('refusal' in r && r.refusal).toMatchObject({
+      history: 'Unknown tool "bash". Available: read_file.',
+      refused: 'unknown_tool',
+    });
+  });
+
+  it('admits a real tool name with no calledAs', () => {
+    const r = admitCall(call('read_file', { path: 'a.txt' }), byName, undefined, new RepeatedCalls());
+    expect('calledAs' in r).toBe(false);
+  });
+
+  it('still refuses a name that is neither a tool nor an alias', () => {
+    const r = admitCall(call('frobnicate', {}), withShell, undefined, new RepeatedCalls());
+    expect('refusal' in r && r.refusal.refused).toBe('unknown_tool');
   });
 
   it('refuses bad arguments with the parse error, and counts it as a strike', () => {
