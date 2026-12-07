@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Session } from '../agent/session';
 import { type CustomCommand, loadCommands } from '../commands';
 import { modelCapabilities } from '../llm/client';
-import { mcpClients } from '../mcp';
+import { mcpClients, mcpSkipped } from '../mcp';
 import { saveMemory, suggestMemories } from '../memory';
 import { autoModeWarning } from '../startup';
 import { Approval } from './approval';
@@ -169,7 +169,12 @@ export function App({
   // biome-ignore lint/correctness/useExhaustiveDependencies: start-up runs once, see above
   useEffect(() => {
     if (session.messages.length) replay(session);
-    for (const [text, tone] of startupNotices(session, { oneShot, codeFromRepo, mcp: mcpClients() }))
+    for (const [text, tone] of startupNotices(session, {
+      oneShot,
+      codeFromRepo,
+      mcp: mcpClients(),
+      mcpSkipped: mcpSkipped(),
+    }))
       notice(text, tone);
     refreshStatus();
     if (initialPrompt) void runTurn(initialPrompt);

@@ -126,11 +126,17 @@ export function lastToolOutput(items: Item[]): { rendered: string } | { notice: 
 
 /**
  * The notices a session opens with: that code mode was picked because the folder is a git repo, that it was resumed, an untrusted project or risky auto mode, MCP servers that
- * didn't start, config problems, and the worktree it runs in. Ask mode (one-shot) skips the ones about the setup.
+ * didn't start or tools they had to skip, config problems, and the worktree it runs in. Ask mode (one-shot) skips the ones about the setup.
  */
 export function startupNotices(
   s: Session,
-  o: { oneShot?: boolean; codeFromRepo?: boolean; mcp: { name: string; alive: boolean; error?: string }[] },
+  o: {
+    oneShot?: boolean;
+    codeFromRepo?: boolean;
+    mcp: { name: string; alive: boolean; error?: string }[];
+    /** MCP tools left out because their name was taken (see collectMcpTools). */
+    mcpSkipped?: string[];
+  },
 ): [string, Tone][] {
   const out: [string, Tone][] = [];
   if (o.codeFromRepo)
@@ -141,6 +147,7 @@ export function startupNotices(
   if (autoWarning && !o.oneShot) out.push([autoWarning, 'warn']);
   for (const c of o.mcp)
     if (!c.alive) out.push([`MCP server ${c.name} didn't start: ${c.error ?? 'unknown error'} (/mcp)`, 'warn']);
+  for (const w of o.mcpSkipped ?? []) out.push([w, 'warn']);
   const issues = s.config.configIssues ?? [];
   if (issues.length && !o.oneShot)
     out.push([

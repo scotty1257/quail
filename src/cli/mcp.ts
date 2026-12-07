@@ -6,8 +6,9 @@ import { theme } from '../style';
 export async function startMcpServers(config: Config, interactive: boolean) {
   if (!Object.keys(config.mcp.servers).length) return;
   const { startMcp } = await import('../mcp');
-  const { failed } = await startMcp(config);
-  // The app shows failures as notices; elsewhere they go to stderr.
-  if (!interactive)
-    for (const f of failed) process.stderr.write(chalk.hex(theme.warn)(`quail: MCP server ${f.name}: ${f.error}\n`));
+  const { failed, warnings } = await startMcp(config);
+  // The app shows failures and skipped tools as notices; elsewhere they go to stderr.
+  if (interactive) return;
+  for (const f of failed) process.stderr.write(chalk.hex(theme.warn)(`quail: MCP server ${f.name}: ${f.error}\n`));
+  for (const w of warnings) process.stderr.write(chalk.hex(theme.warn)(`quail: ${w}\n`));
 }

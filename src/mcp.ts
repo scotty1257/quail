@@ -19,6 +19,11 @@ function runningClients(): McpClient[] {
   return mcpClients().filter((c) => c.alive);
 }
 
+/** The skipped-tool warnings so far, for the startup notices. */
+export function mcpSkipped(): string[] {
+  return [...skipped];
+}
+
 /**
  * Tools from the running servers that the model may be offered next to a mode's built-ins. `builtins` holds the
  * names of the built-in tools in that mode: an MCP tool with one of those names is skipped, not registered, because

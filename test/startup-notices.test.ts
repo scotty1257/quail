@@ -24,6 +24,12 @@ describe('startupNotices', () => {
     ]);
   });
 
+  it('names the MCP tools skipped because their name was taken', () => {
+    const skipped =
+      'MCP server "web": skipped its tool "search" because the name web_search is taken; rename the server in [mcp.servers.web] to use it.';
+    expect(startupNotices(session(), { mcp: [], mcpSkipped: [skipped] })).toEqual([[skipped, 'warn']]);
+  });
+
   it('lists what to know, in order', () => {
     const s = session({
       messages: [{ role: 'user', content: 'hi' }],
