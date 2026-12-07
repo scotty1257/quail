@@ -150,6 +150,57 @@ const DANGEROUS: [RegExp, string][] = [
   [/\bkill(all)?\b/, 'kills processes'],
 ];
 
+/**
+ * git's global options that take their value in the next word (`git -C dir push`, `git --git-dir x push`). Any other
+ * global option is one word (`--no-pager`, `--git-dir=x`, `-P`), so the word after it is the subcommand.
+ */
+const GIT_VALUE_OPTIONS = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--super-prefix']);
+
+/**
+ * The subcommand of a git command and the words after it, skipping git's global options. The DANGEROUS patterns need
+ * the subcommand right after `git`, so `git --no-pager push` slipped past them; this reads the words instead.
+ */
+function gitSubcommand(argv: string[]): { subcommand: string; args: string[] } | undefined {
+  if (argv[0] !== 'git') return;
+  let i = 1;
+  while (i < argv.length && argv[i].startsWith('-')) i += GIT_VALUE_OPTIONS.has(argv[i]) ? 2 : 1;
+  if (i >= argv.length) return;
+  return { subcommand: argv[i], args: argv.slice(i + 1) };
+}
+
+/** Whether a git command is one of the DANGEROUS git subcommands, with the same flags, however its global options sit. */
+function isDestructiveGit(argv: string[]): boolean {
+  const git = gitSubcommand(argv);
+  if (!git) return false;
+  const { subcommand, args } = git;
+  switch (subcommand) {
+    case 'push':
+    case 'rebase':
+      return true;
+    case 'reset':
+      return args.includes('--hard');
+    case 'clean':
+      return args.some((a) => /^-\w*f/.test(a) || a === '--force');
+    case 'checkout':
+      return args[0] === '--' && args.length > 1;
+    case 'branch':
+      return args.includes('-D');
+    default:
+      return false;
+  }
+}
+
+/**
+ * The danger of a command the DANGEROUS patterns can't see: a git subcommand behind global options, and `find -delete`
+ * (the same as `rm -rf`, but nothing in its words says `rm`). Reads each command's words, so the regexes stay a backstop.
+ */
+function argvDanger(line: ShellLine): string | undefined {
+  for (const { argv } of line.commands) {
+    if (isDestructiveGit(argv)) return 'destructive or outward git command';
+    if (argv[0] === 'find' && argv.includes('-delete')) return 'recursive/forced delete';
+  }
+}
+
 /** The programs DANGEROUS is about: with a variable among their words, quail can't rule a pattern out. */
 const DANGER_PROGRAMS = new Set([
   ...['rm', 'sudo', 'doas', 'git', 'curl', 'wget', 'mkfs', 'dd', 'shutdown', 'reboot', 'launchctl', 'diskutil'],
@@ -293,6 +344,7 @@ function classifyLine(cmd: string, cwd: string | undefined, root: string | undef
   const line = parseShellLine(cmd);
   const danger =
     DANGEROUS.find(([pattern]) => line.texts.some((text) => pattern.test(text)))?.[1] ??
+    argvDanger(line) ??
     unresolvedDanger(line) ??
     (cwd === undefined ? undefined : commandPathReason(line, cwd, root)) ??
     sensitiveTextReason(cmd) ??

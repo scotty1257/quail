@@ -365,3 +365,46 @@ describe('suggestRule for run_command', () => {
     expect(run(rules([rm]), 'rm build ~/.ssh/id_rsa')).toBeUndefined();
   });
 });
+
+describe('classifyCommand: git global options and find -delete', () => {
+  const danger = (command: string) => classifyCommand(command).danger;
+  const GIT = 'destructive or outward git command';
+  const DELETE = 'recursive/forced delete';
+
+  it.each([
+    'git --no-pager push origin main',
+    'git -C . push origin main',
+    'git -c x=y push',
+    'git --no-pager reset --hard',
+    'git -C sub reset --hard HEAD~1',
+    'git --git-dir=.git --work-tree=. clean -fd',
+    'git --no-pager branch -D old',
+    'git -c core.editor=true rebase main',
+    'git --git-dir x push',
+    'git --namespace x -c a=b reset --hard',
+  ])('%j is a destructive or outward git command', (command) => {
+    expect(danger(command)).toBe(GIT);
+  });
+
+  it.each(['find . -delete', "find . -name '*.o' -delete", 'find /tmp/x -type f -delete'])(
+    '%j is a recursive/forced delete',
+    (command) => {
+      expect(danger(command)).toBe(DELETE);
+    },
+  );
+
+  it.each([
+    'git --no-pager log',
+    'git -C . status',
+    'git --no-pager diff',
+    'find . -name x',
+    "find . -name '*-delete*'",
+  ])('%j has no danger', (command) => {
+    expect(danger(command)).toBeUndefined();
+  });
+
+  it('keeps the plain forms flagged', () => {
+    expect(danger('git push')).toBe(GIT);
+    expect(danger('rm -rf .')).toBe(DELETE);
+  });
+});
