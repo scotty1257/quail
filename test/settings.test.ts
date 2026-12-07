@@ -7,7 +7,7 @@ import { BUILTIN_AGENTS, loadAgents } from '../src/agents';
 import { expandMentions, shellContext, stripContext } from '../src/attachments';
 import { DEFAULTS } from '../src/config';
 import { decide, hookMatches, loadSettings, suggestRule, trustProject } from '../src/settings';
-import { planTool, stepsFromText } from '../src/tools/plan';
+import { numberedSteps, planTool, stepsFromText } from '../src/tools/plan';
 import { complete, fuzzyScore } from '../src/ui/complete';
 import { createWorktree, finishWorktree } from '../src/worktree';
 
@@ -159,6 +159,29 @@ describe('plans', () => {
     expect(
       stepsFromText('Goal: x\n\n1. **Read** the code\n2) Edit it\n- [ ] test\nnot a step').map((s) => s.text),
     ).toEqual(['Read the code', 'Edit it', 'test']);
+  });
+  it('takes only top-level items as steps, not the sub-bullets under them', () => {
+    expect(stepsFromText('1. Edit parser\n   - src/a.ts\n   - src/b.ts\n2. Add tests').map((s) => s.text)).toEqual([
+      'Edit parser',
+      'Add tests',
+    ]);
+    expect(stepsFromText('- a\n  - a1\n- b').map((s) => s.text)).toEqual(['a', 'b']);
+  });
+  it('recognises "Step 1:", bold and heading numbers', () => {
+    expect(stepsFromText('Step 1: read it\nStep 2: edit it').map((s) => s.text)).toEqual(['read it', 'edit it']);
+    expect(stepsFromText('**1. Read the code**\n**2. Edit it**').map((s) => s.text)).toEqual([
+      'Read the code',
+      'Edit it',
+    ]);
+    expect(stepsFromText('### 1. Read\n### 2. Edit').map((s) => s.text)).toEqual(['Read', 'Edit']);
+  });
+  it('numberedSteps keeps only the numbered top-level items', () => {
+    expect(numberedSteps('It is in:\n- settings.ts\n- config.ts').length).toBe(0);
+    expect(numberedSteps('1. Read\n   - a.ts\n2. Edit').map((s) => s.text)).toEqual(['Read', 'Edit']);
+  });
+  it('keeps the existing bullet and paren forms', () => {
+    expect(stepsFromText('1) one\n2) two').map((s) => s.text)).toEqual(['one', 'two']);
+    expect(stepsFromText('- [ ] one\n- [x] two').map((s) => s.text)).toEqual(['one', 'two']);
   });
   it('the plan tool validates step numbers', async () => {
     let plan = [] as { text: string; status: 'pending' | 'in_progress' | 'done' }[];

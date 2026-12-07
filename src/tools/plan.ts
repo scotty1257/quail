@@ -16,13 +16,46 @@ export function planProgress(steps: PlanStep[]): { done: number; total: number; 
   };
 }
 
-/** Pull steps out of a Markdown plan: numbered or bulleted lines (checkboxes allowed). */
+/**
+ * A list line: indent, optional heading hashes and bold markers, then a number ("1.", "1)", "Step 1:") or a bullet,
+ * then an optional checkbox. Group 2 is set only for numbered items.
+ */
+const LIST_LINE = /^(\s*)(?:#{1,6}\s+)?(?:\*\*)?(?:(\d+[.)]|step\s+\d+[:.)])|[-*+])\s+(?:\[[ xX>]\]\s+)?(.+)$/i;
+
+type ListItem = { text: string; indent: number; numbered: boolean };
+
+function listItems(text: string): ListItem[] {
+  return text.split('\n').flatMap((line) => {
+    const m = line.match(LIST_LINE);
+    const itemText = m?.[3].replace(/\*\*/g, '').trim();
+    if (!m || !itemText) return [];
+    return [{ text: itemText, indent: m[1].length, numbered: m[2] !== undefined }];
+  });
+}
+
+/** The items at the smallest indent: sub-bullets under a step are details, not steps. */
+function topLevelItems(items: ListItem[]): ListItem[] {
+  if (!items.length) return [];
+  const top = Math.min(...items.map((i) => i.indent));
+  return items.filter((i) => i.indent === top);
+}
+
+/** Pull steps out of a Markdown plan: the top-level list items, numbered or bulleted (checkboxes allowed). */
 export function stepsFromText(text: string): PlanStep[] {
-  const lines = text.split('\n');
-  const items = lines
-    .map((l) => l.match(/^\s{0,3}(?:\d+[.)]|[-*+])\s+(?:\[[ xX>]\]\s+)?(.+)$/)?.[1]?.trim())
-    .filter((x): x is string => !!x);
-  return items.slice(0, 20).map((text) => ({ text: text.replace(/\*\*/g, ''), status: 'pending' }));
+  return topLevelItems(listItems(text))
+    .slice(0, 20)
+    .map((i) => ({ text: i.text, status: 'pending' }));
+}
+
+/**
+ * The top-level items that carry a number ("1.", "1)", "Step 1:"). The plan-mode text fallback uses this, not
+ * stepsFromText: a plain bullet list is an answer, not a plan.
+ */
+export function numberedSteps(text: string): PlanStep[] {
+  return topLevelItems(listItems(text))
+    .filter((i) => i.numbered)
+    .slice(0, 20)
+    .map((i) => ({ text: i.text, status: 'pending' }));
 }
 
 /**
