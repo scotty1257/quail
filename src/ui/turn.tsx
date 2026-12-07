@@ -59,16 +59,13 @@ export function lastLine(tail: string): string | undefined {
     .at(-1);
 }
 
-/** The spinner's label: what the phase is, how much prompt the server is reading, or the turn's verb. */
-export function spinnerLabel(phase: Phase, reading: number, verb: string): string {
+/** The spinner's label: what the phase is, or the turn's verb while the server reads the prompt. */
+export function spinnerLabel(phase: Phase, verb: string): string {
   if (phase === 'thinking') return 'Thinking';
   if (phase === 'tool') return 'Working';
   if (phase === 'streaming') return 'Writing';
   if (phase === 'compacting') return 'Summarizing earlier conversation';
   if (phase === 'remembering') return 'Looking for things worth remembering';
-  // Reading a short prompt takes no time worth naming.
-  if (phase === 'waiting' && reading >= 1500)
-    return `Reading ${reading >= 10_000 ? Math.round(reading / 1000) : (reading / 1000).toFixed(1)}k tokens of prompt`;
   return verb;
 }
 
@@ -134,7 +131,6 @@ export function useTurn({
   // Rough size of what the model has produced this turn (chars/4), and tools run: shown while busy.
   const [turnOut, setTurnOut] = useState({ tokens: 0, tools: 0 });
   // Tokens the server must read before it can answer (set when a request starts, cleared by the first output).
-  const [reading, setReading] = useState(0);
   const [approval, setApproval] = useState<PendingApproval | null>(null);
   const [lastStats, setLastStats] = useState<{ tps: number; wall?: number } | null>(null);
   const [verb, setVerb] = useState(VERBS[0]);
@@ -209,10 +205,8 @@ export function useTurn({
         approve: (req) => new Promise((resolve) => setApproval({ req, resolve })),
         interactive: true,
       })) {
-        if (ev.type !== 'request' && ev.type !== 'checkpoint') setReading(0);
         switch (ev.type) {
           case 'request':
-            setReading(ev.newTokens);
             setPhase('waiting');
             break;
           case 'thinking':
@@ -333,7 +327,6 @@ export function useTurn({
       void s.checkpoints?.settle();
       setLiveText('');
       setLiveThinking('');
-      setReading(0);
       setRunningTool(null);
       setApproval(null);
       setBusy(false);
@@ -408,7 +401,7 @@ export function useTurn({
     runTurn,
     runBang,
     live: { liveText, liveThinking, runningTool },
-    status: { phase, reading, verb, turnStart, turnOut },
+    status: { phase, verb, turnStart, turnOut },
   };
 }
 
@@ -466,7 +459,6 @@ export function TurnView({
 /** The turn's state as the spinner line shows it. */
 export interface TurnStatusState {
   phase: Phase;
-  reading: number;
   verb: string;
   turnStart: number;
   turnOut: { tokens: number; tools: number };
@@ -492,7 +484,7 @@ export function TurnStatus({
       {busy && !waiting ? (
         <BusyLine
           frame={frame}
-          label={spinnerLabel(status.phase, status.reading, status.verb)}
+          label={spinnerLabel(status.phase, status.verb)}
           detail={busyDetail(elapsed, status.turnOut, status.phase)}
         />
       ) : null}

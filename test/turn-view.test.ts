@@ -4,16 +4,14 @@ import { busyDetail, clock, lastLine, spinnerLabel, thinkingTail, toolRisk } fro
 
 describe('spinnerLabel', () => {
   it('names the phase', () => {
-    expect(spinnerLabel('thinking', 0, 'Pecking')).toBe('Thinking');
-    expect(spinnerLabel('tool', 0, 'Pecking')).toBe('Working');
-    expect(spinnerLabel('streaming', 0, 'Pecking')).toBe('Writing');
-    expect(spinnerLabel('compacting', 0, 'Pecking')).toBe('Summarizing earlier conversation');
-    expect(spinnerLabel('remembering', 0, 'Pecking')).toBe('Looking for things worth remembering');
+    expect(spinnerLabel('thinking', 'Pecking')).toBe('Thinking');
+    expect(spinnerLabel('tool', 'Pecking')).toBe('Working');
+    expect(spinnerLabel('streaming', 'Pecking')).toBe('Writing');
+    expect(spinnerLabel('compacting', 'Pecking')).toBe('Summarizing earlier conversation');
+    expect(spinnerLabel('remembering', 'Pecking')).toBe('Looking for things worth remembering');
   });
-  it('says how much prompt is being read once it is worth waiting for, else the verb', () => {
-    expect(spinnerLabel('waiting', 1499, 'Pecking')).toBe('Pecking');
-    expect(spinnerLabel('waiting', 2500, 'Pecking')).toBe('Reading 2.5k tokens of prompt');
-    expect(spinnerLabel('waiting', 12_400, 'Pecking')).toBe('Reading 12k tokens of prompt');
+  it("shows the turn's verb while the prompt is read, never a token count", () => {
+    expect(spinnerLabel('waiting', 'Pecking')).toBe('Pecking');
   });
 });
 

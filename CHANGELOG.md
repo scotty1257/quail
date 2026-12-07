@@ -102,6 +102,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - A big model directing a small one: with `models.agent` set to a smaller model, the `task` tool tells the main model to give its subagents narrow jobs and check their reports, and each subagent's line names its model.
 
 ### Changed
+- The spinner no longer says how many tokens of prompt the model is reading; it shows the turn's word until the reply starts. `/perf` still has the numbers.
 - Read-only pipelines such as `git log --oneline | head -5`, and a read-only command that only quiets output (`ls -la 2>/dev/null`), now run without asking. A chain with `;`, `&&`, `||` or `&` still asks, and so does anything that writes a file, reads input, uses `~` or runs code.
 - Read-only commands such as `ls` and `git status` show in the transcript's safe colour, as they do in the approval prompt, and resumed sessions colour tool calls by their real risk.
 - The thinking router is safe to leave on: when a model's template re-reads the whole conversation each time thinking switches between steps (gpt-oss, for example), quail notices, remembers it for that model and keeps thinking fixed for just that model. It checks again after 30 days, and `quail doctor` lists the models it keeps fixed. If you set `[thinking] policy = "fixed"` only to protect gpt-oss, remove it to get routing back for your other models.
