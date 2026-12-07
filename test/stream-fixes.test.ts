@@ -387,3 +387,74 @@ describe('AGENT-11: a tool call written as text', () => {
     expect(done.message).toMatchObject({ content: 'Let me look.', tool_calls: [{ function: { name: 'read_file' } }] });
   });
 });
+
+/** A streamed reply of tool-call deltas, ended the way a server ends one: finish_reason 'tool_calls', then [DONE]. */
+function streamedToolCalls(deltas: object[]): Response {
+  const chunks = deltas.map((delta) => ({ choices: [{ delta }] }));
+  chunks.push({ choices: [{ delta: {}, finish_reason: 'tool_calls' } as never] });
+  const body = chunks.map((j) => `data: ${JSON.stringify(j)}\n\n`).join('') + 'data: [DONE]\n\n';
+  return new Response(body, { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
+}
+
+async function toolCallsFrom(deltas: object[]) {
+  vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(streamedToolCalls(deltas));
+  const { events, error } = await drain(new OpenAIBackend(remote('http://127.0.0.1:9')));
+  expect(error).toBeUndefined();
+  return events.at(-1);
+}
+
+describe('#45: streamed tool calls keep their arguments', () => {
+  it('joins argument pieces that arrive without an index to the call they continue', async () => {
+    const done = await toolCallsFrom([
+      { tool_calls: [{ id: 'c1', function: { name: 'read_file', arguments: '' } }] },
+      { tool_calls: [{ function: { arguments: '{"path":' } }] },
+      { tool_calls: [{ function: { arguments: '"a.ts"}' } }] },
+    ]);
+    expect(done).toMatchObject({
+      type: 'done',
+      toolCalls: [{ function: { name: 'read_file', arguments: { path: 'a.ts' } } }],
+    });
+  });
+
+  it('starts a new call when a delta without an index brings a new id, keeping both calls in order', async () => {
+    const done = await toolCallsFrom([
+      { tool_calls: [{ id: 'c1', function: { name: 'read_file', arguments: '{"path":"a"}' } }] },
+      { tool_calls: [{ id: 'c2', function: { name: 'grep', arguments: '{"pattern":"x"}' } }] },
+    ]);
+    expect(done).toMatchObject({
+      type: 'done',
+      toolCalls: [
+        { function: { name: 'read_file', arguments: { path: 'a' } } },
+        { function: { name: 'grep', arguments: { pattern: 'x' } } },
+      ],
+    });
+  });
+
+  it('does not repeat a name that a server sends again on every delta', async () => {
+    const done = await toolCallsFrom([
+      { tool_calls: [{ index: 0, id: 'a', function: { name: 'read_file', arguments: '{"path":' } }] },
+      { tool_calls: [{ index: 0, id: 'a', function: { name: 'read_file', arguments: '"a.ts"}' } }] },
+    ]);
+    expect(done).toMatchObject({
+      type: 'done',
+      toolCalls: [{ function: { name: 'read_file', arguments: { path: 'a.ts' } } }],
+    });
+  });
+
+  it('still assembles two interleaved calls that carry an index', async () => {
+    const done = await toolCallsFrom([
+      { tool_calls: [{ index: 0, id: 'a', function: { name: 'read_file', arguments: '' } }] },
+      { tool_calls: [{ index: 0, function: { arguments: '{"path":"a' } }] },
+      { tool_calls: [{ index: 1, id: 'b', function: { name: 'grep', arguments: '{"pattern":' } }] },
+      { tool_calls: [{ index: 0, function: { arguments: '.ts"}' } }] },
+      { tool_calls: [{ index: 1, function: { arguments: '"x"}' } }] },
+    ]);
+    expect(done).toMatchObject({
+      type: 'done',
+      toolCalls: [
+        { function: { name: 'read_file', arguments: { path: 'a.ts' } } },
+        { function: { name: 'grep', arguments: { pattern: 'x' } } },
+      ],
+    });
+  });
+});

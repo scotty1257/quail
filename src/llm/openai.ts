@@ -217,6 +217,22 @@ export interface LlamaTimings {
   draft_n_accepted?: number;
 }
 
+/**
+ * Which call a streamed tool-call delta belongs to. OpenAI sends `index` on every delta; some servers omit it, sending
+ * `id` and `name` once and then bare argument pieces, which continue the last call.
+ */
+function deltaSlot(
+  tc: { index?: number; id?: string; function?: { name?: string } },
+  calls: { id?: string }[],
+): number {
+  if (tc.index !== undefined) return tc.index;
+  const last = calls.length - 1;
+  if (last < 0) return 0;
+  if (tc.id && tc.id !== calls[last].id) return calls.length;
+  if (!tc.id && tc.function?.name) return calls.length;
+  return last;
+}
+
 export class OpenAIBackend implements Backend {
   readonly name: string = 'openai';
   readonly caps: Capabilities = { ...NO_CAPS };
@@ -335,10 +351,11 @@ export class OpenAIBackend implements Backend {
         }
       }
       for (const tc of d.tool_calls ?? []) {
-        const i = tc.index ?? calls.length;
+        const i = deltaSlot(tc, calls);
         calls[i] ??= { name: '', args: '' };
         if (tc.id) calls[i].id = tc.id;
-        if (tc.function?.name) calls[i].name += tc.function.name;
+        // Some servers repeat the whole name on every delta, so only append a name that isn't already the call's name.
+        if (tc.function?.name && calls[i].name !== tc.function.name) calls[i].name += tc.function.name;
         if (tc.function?.arguments) calls[i].args += tc.function.arguments;
       }
       if (d.tool_calls?.length) yield { type: 'progress' };
