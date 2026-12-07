@@ -180,4 +180,20 @@ describe('worktrees', () => {
     expect(r.removed).toBe(false);
     expect(r.message).toMatch(/git merge quail\/work/);
   });
+  it('keeps a worktree whose agent wrote files git ignores', () => {
+    const d = repo();
+    writeFileSync(join(d, '.gitignore'), '*.pdf\n');
+    execFileSync('git', ['add', '.gitignore'], { cwd: d, stdio: 'ignore' });
+    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'ignore pdf'], {
+      cwd: d,
+      stdio: 'ignore',
+    });
+    const w = createWorktree(d, 'pdf');
+    mkdirSync(join(w.path, 'output'));
+    writeFileSync(join(w.path, 'output', 'report.pdf'), '%PDF');
+    const r = finishWorktree(w);
+    expect(r.removed).toBe(false);
+    expect(r.message).toMatch(/report\.pdf/);
+    expect(existsSync(join(w.path, 'output', 'report.pdf'))).toBe(true);
+  });
 });

@@ -68,15 +68,43 @@ export function createWorktree(cwd: string, name = defaultWorktreeName()): Workt
   return { cwd: join(path, sub), path, branch, base, root };
 }
 
+/** How many names `finishWorktree` lists before saying "and N more". */
+const SHOWN_IGNORED = 5;
+
+/**
+ * Files in the worktree that git ignores, one path per entry. `--directory` is left out so each file is named.
+ * Removing the worktree deletes these for good, and `git status` never shows them, so `finishWorktree` checks
+ * them too. Split on NUL, not newline, so a name with a newline or leading space comes through intact.
+ */
+export function ignoredFiles(path: string): string[] {
+  const out = execFileSync('git', ['ls-files', '--others', '--ignored', '--exclude-standard', '-z'], {
+    cwd: path,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+    timeout: 30000,
+  });
+  return out.split('\0').filter(Boolean);
+}
+
 /** Remove the worktree if nothing happened in it; otherwise keep it and say how to merge. */
 export function finishWorktree(w: Worktree): { removed: boolean; message: string } {
   let dirty = '';
   let ahead = 0;
+  let ignored: string[];
   try {
     dirty = git(w.path, ['status', '--porcelain']);
     ahead = Number(git(w.path, ['rev-list', '--count', `${w.base}..HEAD`])) || 0;
+    ignored = ignoredFiles(w.path);
   } catch {
     return { removed: false, message: `worktree kept at ${w.path}` };
+  }
+  if (!dirty && !ahead && ignored.length) {
+    const shown = ignored.slice(0, SHOWN_IGNORED).join(', ');
+    const more = ignored.length - SHOWN_IGNORED;
+    return {
+      removed: false,
+      message: `worktree kept at ${w.path}: it has files git ignores (${shown}${more > 0 ? ` and ${more} more` : ''})\n  they aren't committed, so copy what you need out, then discard: git worktree remove --force ${w.path} && git branch -D ${w.branch}`,
+    };
   }
   if (!dirty && !ahead) {
     try {
