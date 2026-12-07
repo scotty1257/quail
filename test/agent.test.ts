@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -420,6 +420,26 @@ describe('checks and hooks', () => {
     });
     expect(fake.requests[1].messages.at(-1)!.content).toMatch(/no commands today/);
     expect(readFileSync(log, 'utf8')).toMatch(/write_file .*h\.txt/);
+  });
+
+  it('esc while a PreToolUse hook runs stops the call before it writes', async () => {
+    const s = await session('code', { hooks: [{ event: 'PreToolUse', command: 'sleep 5' }] });
+    s.auto = true;
+    fake.script = [call('write_file', { path: 'late.txt', content: 'x' }), { content: 'ok' }];
+    const ac = new AbortController();
+    setTimeout(() => ac.abort(), 300);
+    const started = Date.now();
+    await collect(s.run('go', { signal: ac.signal, approve: yes }));
+    expect(existsSync(join(s.cwd, 'late.txt'))).toBe(false);
+    expect(Date.now() - started).toBeLessThan(4000);
+  }, 15000);
+
+  it('a PreToolUse hook that finishes normally still lets the call run', async () => {
+    const s = await session('code', { hooks: [{ event: 'PreToolUse', command: 'true' }] });
+    s.auto = true;
+    fake.script = [call('write_file', { path: 'ok.txt', content: 'x' }), { content: 'ok' }];
+    await collect(s.run('go', { signal: sig(), approve: yes }));
+    expect(existsSync(join(s.cwd, 'ok.txt'))).toBe(true);
   });
 
   it('a Stop hook can send the model back once', async () => {

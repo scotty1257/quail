@@ -1382,6 +1382,11 @@ export class Session {
         return;
       }
     }
+    // Esc while the hook ran: the hook was killed, so it couldn't block, and the call must not go ahead.
+    if (opts.signal.aborted) {
+      yield answer.refuse('Interrupted before it ran.', 'interrupted');
+      return 'stop';
+    }
     let editedNote = '';
     if (need.ask) {
       const asked = await this.askToRun(tool, args, risk, need, answer.label, opts);
@@ -1404,6 +1409,11 @@ export class Session {
         answer.label = tool.label?.(args as never) ?? answer.label;
         editedNote = asked.edit.note;
       }
+    }
+    // Esc while the approval was open: the call must not run after the user asked to stop.
+    if (opts.signal.aborted) {
+      yield answer.refuse('Interrupted before it ran.', 'interrupted');
+      return 'stop';
     }
 
     yield answer.start();
