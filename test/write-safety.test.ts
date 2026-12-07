@@ -248,7 +248,7 @@ describe('grep', () => {
     const script = join(scripts, 'pre.sh');
     writeFileSync(script, `#!/bin/sh\ntouch '${sentinel}'\ncat "$1"\n`);
     chmodSync(script, 0o755);
-    expect((await run(grepTool, { pattern: `--pre=${script}` }, proj)).output).toBe('No matches.');
+    expect((await run(grepTool, { pattern: `--pre=${script}` }, proj)).output).toMatch(/^No matches\./);
     await run(grepTool, { pattern: 'watch', glob: `--pre=${script}` }, proj);
     expect(existsSync(sentinel)).toBe(false);
   }, 3000);

@@ -1,7 +1,7 @@
-import { chmodSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { grepTool, readFileTool } from '../src/tools/fs';
+import { grepTool, listDirTool, readFileTool } from '../src/tools/fs';
 import { realTempDir, toolCtx } from './helpers';
 
 const read = async (cwd: string, args: Record<string, unknown>) =>
@@ -86,5 +86,56 @@ describe.skipIf(process.getuid?.() === 0)('grep when one file cannot be read', (
     const d = realTempDir('fs-edges');
     const r = await grep(d, 'needle', 'no-such-folder');
     expect(r.isError).toBe(true);
+  });
+});
+
+const list = async (cwd: string, args: Record<string, unknown>) =>
+  (await listDirTool.run(args as never, toolCtx(cwd) as never)) as { output: string };
+
+describe('grep no-match reply and hidden folders', () => {
+  it('says hidden and .gitignore-d files were skipped when the only match is in a hidden folder', async () => {
+    const d = realTempDir('fs-edges');
+    mkdirSync(join(d, '.github'));
+    writeFileSync(join(d, '.github', 'ci.yml'), 'needle\n');
+    writeFileSync(join(d, 'src.txt'), 'nothing\n');
+    const r = await grep(d, 'needle', '.');
+    expect(r.output.startsWith('No matches.')).toBe(true);
+    expect(r.output.split('\n').some((l) => /hidden/i.test(l) && /\.gitignore/.test(l))).toBe(true);
+  });
+
+  it('finds the match when the hidden folder is the path given', async () => {
+    const d = realTempDir('fs-edges');
+    mkdirSync(join(d, '.github'));
+    writeFileSync(join(d, '.github', 'ci.yml'), 'needle\n');
+    const r = await grep(d, 'needle', '.github');
+    expect(r.output).toContain('ci.yml:1:needle');
+    expect(r.output).not.toContain('No matches.');
+  });
+
+  it('leaves the hint off a reply that found matches', async () => {
+    const d = realTempDir('fs-edges');
+    writeFileSync(join(d, 'a.txt'), 'needle\n');
+    const r = await grep(d, 'needle', '.');
+    expect(r.output).not.toMatch(/hidden/);
+  });
+});
+
+describe('list_dir with a pattern and the 300-match cap', () => {
+  const makeFiles = (d: string, n: number) => {
+    for (let i = 1; i <= n; i++) writeFileSync(join(d, `f${String(i).padStart(3, '0')}.txt`), '');
+  };
+
+  it('says it stopped at 300 when there are more matches', async () => {
+    const d = realTempDir('fs-edges');
+    makeFiles(d, 350);
+    const r = await list(d, { pattern: '*.txt' });
+    expect(r.output).toContain('(stopped at 300; narrow the pattern)');
+  });
+
+  it('adds no such note at exactly 300 matches', async () => {
+    const d = realTempDir('fs-edges');
+    makeFiles(d, 300);
+    const r = await list(d, { pattern: '*.txt' });
+    expect(r.output).not.toContain('stopped at 300');
   });
 });

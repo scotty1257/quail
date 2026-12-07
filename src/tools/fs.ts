@@ -60,6 +60,9 @@ function patternAskReason(root: string, pattern: string, cwd: string): string | 
   return firstGlob < 0 ? secretPathReason(base, cwd) : searchSecretReason(base, cwd);
 }
 
+/** How many matches a list_dir pattern shows before it says it stopped. */
+const LIST_MATCH_CAP = 300;
+
 const IGNORED = new Set([
   'node_modules',
   '.git',
@@ -178,12 +181,17 @@ export const listDirTool = defineTool({
         }
         if (blocked.test(join(root, f))) continue;
         out.push(f);
-        if (out.length >= 300) break;
+        // One past the cap, so a listing with exactly 300 matches isn't reported as cut short.
+        if (out.length > LIST_MATCH_CAP) break;
       }
+      const capped = out.length > LIST_MATCH_CAP;
+      if (capped) out.length = LIST_MATCH_CAP;
       const note =
         (outside
           ? `\n(${outside} matches left out: they lead outside ${displayPath(ctx.cwd, root)} through a symlink. List the link's target with path to see them.)`
-          : '') + blocked.note();
+          : '') +
+        (capped ? `\n(stopped at ${LIST_MATCH_CAP}; narrow the pattern)` : '') +
+        blocked.note();
       return { output: (out.sort().join('\n') || 'No matches.') + note, summary: `${out.length} matches` };
     }
     const lines: string[] = [];
@@ -308,12 +316,18 @@ async function searchWithRg(
   }
   // A file the deny or ask rules cover is left out of the note too, so its name doesn't leak.
   const skipped = unreadableNote(unreadable.filter((p) => !blocked.test(p)).map((p) => shownPath(ctx.cwd, p)));
-  if (!lines.length) return { output: `No matches.${skipped}${blocked.note()}`, summary: 'no matches' };
+  if (!lines.length) return { output: `No matches.\n${HIDDEN_NOTE}${skipped}${blocked.note()}`, summary: 'no matches' };
   return {
     output: truncate(lines.slice(0, 200).join('\n'), 15000) + skipped + blocked.note(),
     summary: `${lines.length} matches`,
   };
 }
+
+/**
+ * Put on a search that found nothing: rg skips hidden folders and .gitignore'd files unless they are the path given, so
+ * "No matches." alone reads as proof the text isn't in the project.
+ */
+const HIDDEN_NOTE = "Hidden folders and .gitignore'd files were skipped; give their path to search them.";
 
 /**
  * The files rg could not read, from its stderr, or undefined when stderr holds any other error. rg exits 2 both for a
