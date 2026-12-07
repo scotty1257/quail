@@ -373,6 +373,10 @@ export function applyEdit(text: string, oldStr: string, newStr: string, replaceA
       : body
           .split(/\r?\n/)
           .map((l) => (l.startsWith(givenIndent) ? actualIndent + l.slice(givenIndent.length) : l) + cr);
+  // The file's last line has no \r when the file doesn't end in a newline; the line replacing it mustn't gain one.
+  const last = newLines.length - 1;
+  if (cr && i + want.length === lines.length && !lines[lines.length - 1].endsWith('\r') && last >= 0)
+    newLines[last] = newLines[last].replace(/\r$/, '');
   lines.splice(i, want.length, ...newLines);
   return { ok: true, result: lines.join('\n'), fuzzy: true, count: 1 };
 }
@@ -430,12 +434,14 @@ const COMMENT = /^\s*(?:\/\/|#|\/\*|<!--|--|;|')\s*(.*?)\s*(?:\*\/|-->)?\s*$/;
  * code word, or the text must start with the dots that mark an elision.
  */
 function isElisionText(body: string): boolean {
-  if (!body || body.split(/\s+/).length > 6) return false;
+  if (!body) return false;
+  // Leading dots mark an elision at any length ("... rest of the existing implementation stays the same ...").
   if (/^(?:\.{3}|…)/.test(body))
     return /\b(?:existing|rest|unchanged|same|previous|remain|other|omitted|original|code|here)/i.test(body);
+  if (body.split(/\s+/).length > 6) return false;
   return (
     /^(?:the\s+)?(?:rest of|existing|unchanged|remaining|keep)\b/i.test(body) &&
-    /\b(?:code|implementation|methods?|unchanged|here|as before)\.?$/i.test(body)
+    /\b(?:code|implementation|methods?|file|unchanged|here|as before)\.?$/i.test(body)
   );
 }
 

@@ -1,7 +1,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { editFileTool, writeFileTool } from '../src/tools/edit';
+import { applyEdit, editFileTool, lazyPlaceholder, writeFileTool } from '../src/tools/edit';
 import { parseArgs, type ToolResult, toOllamaTool } from '../src/tools/registry';
 import { tempDir, toolCtx } from './helpers';
 
@@ -221,5 +221,17 @@ describe('edit_file for small models', () => {
       expect(r.isError).toBeFalsy();
       expect(readFileSync(join(d, 'a.txt'), 'utf8')).toBe('a\nc\n');
     });
+  });
+});
+
+describe('placeholder and CRLF edges', () => {
+  it('refuses a long elision comment that starts with dots, and "rest of the file"', () => {
+    expect(lazyPlaceholder('x = 1\n// ... rest of the existing implementation stays the same ...')).toBeDefined();
+    expect(lazyPlaceholder('x = 1\n// rest of the file')).toBeDefined();
+    expect(lazyPlaceholder('x = 1\n// Keep this file small')).toBeUndefined();
+  });
+  it('adds no stray \\r when a fuzzy edit replaces the last line of a CRLF file with no final newline', () => {
+    const r = applyEdit('a\r\n  b\r\n  c', 'b\nc', 'X\nY', false);
+    expect(r.ok && r.result).toBe('a\r\n  X\r\n  Y');
   });
 });
