@@ -114,11 +114,27 @@ async function withWarmup<T>(client: LspClient, fn: () => Promise<T>, empty: (t:
   return r;
 }
 
+/** The member a symbol names and the class it is qualified by: `Parser.parse`, `Parser::parse`, `Parser#parse()`. */
+export function splitSymbol(symbol: string): { name: string; container?: string } {
+  const parts = symbol.replace(/\(.*$/, '').split(/[.:#]/).filter(Boolean);
+  return { name: parts[parts.length - 1] ?? symbol, container: parts.length > 1 ? parts[parts.length - 2] : undefined };
+}
+
+/**
+ * The definitions that sit in `container` when there are any, otherwise all of them. `Parser.parse` means the method
+ * in `Parser`; a name no class of that name defines keeps the answer it always had.
+ */
+export function inContainer<T extends { container?: string }>(defs: T[], container?: string): T[] {
+  const own = container ? defs.filter((d) => d.container === container) : [];
+  return own.length ? own : defs;
+}
+
 async function fallbackDefinition(ctx: ToolContext, symbol: string, blocked: Blocked): Promise<string | undefined> {
   const idx = await prepareRepoIndex(ctx.cwd, () => projectFiles(ctx.cwd));
-  const name = symbol.replace(/\(.*$/, '').split(/[.:#]/).filter(Boolean).pop() ?? symbol;
-  const hits = idx?.defs.get(name)?.filter((h) => !blocked.test(resolvePath(ctx.cwd, h.file)));
-  if (!hits?.length) return undefined;
+  const { name, container } = splitSymbol(symbol);
+  const found = idx?.defs.get(name)?.filter((h) => !blocked.test(resolvePath(ctx.cwd, h.file)));
+  if (!found?.length) return undefined;
+  const hits = inContainer(found, container);
   return hits
     .slice(0, 10)
     .map((h) => `${h.file}:${h.line}: ${h.signature}`)
@@ -210,8 +226,9 @@ export const codeNavTool = defineTool({
     const blocked = blockedFiles(ctx, 'code_nav');
     if (!path) {
       const idx = await prepareRepoIndex(ctx.cwd, () => projectFiles(ctx.cwd));
-      const name = a.symbol.replace(/\(.*$/, '').split(/[.:#]/).filter(Boolean).pop()!;
-      const hit = idx?.defs.get(name)?.find((h) => !blocked.test(resolvePath(ctx.cwd, h.file)));
+      const { name, container } = splitSymbol(a.symbol);
+      const found = idx?.defs.get(name)?.filter((h) => !blocked.test(resolvePath(ctx.cwd, h.file))) ?? [];
+      const hit = inContainer(found, container)[0];
       if (!hit)
         return {
           output: `Couldn't find where ${a.symbol} is defined. Pass the path of a file that uses it.${blocked.note()}`,

@@ -97,6 +97,8 @@ export interface Def {
   line: number;
   depth: number;
   signature: string;
+  /** The name of the definition this one sits in (the class of a method), for `Class.member` lookups. */
+  container?: string;
 }
 
 interface FileTags {
@@ -156,14 +158,15 @@ function signatureOf(n: Node): string {
   return text.length > 140 ? `${text.slice(0, 137)}…` : text;
 }
 
-function walk(n: Node, depth: number, out: Def[], refs: Set<string>) {
+function walk(n: Node, depth: number, out: Def[], refs: Set<string>, container?: string) {
   for (const c of n.namedChildren) {
     if (!c) continue;
     if (DEFS.has(c.type)) {
       const name = nameOf(c);
       // Skip locals: only top-level definitions and members of top-level types.
-      if (name && depth <= 1) out.push({ name, line: c.startPosition.row + 1, depth, signature: signatureOf(c) });
-      walk(c, depth + 1, out, refs);
+      if (name && depth <= 1)
+        out.push({ name, line: c.startPosition.row + 1, depth, signature: signatureOf(c), container });
+      walk(c, depth + 1, out, refs, name ?? container);
       continue;
     }
     // `export const foo = (…) => …` and friends are definitions too.
@@ -190,7 +193,7 @@ function walk(n: Node, depth: number, out: Def[], refs: Set<string>) {
         c.type,
       );
     const inBody = BODY_FIELDS.some((f) => n.childForFieldName(f)?.id === c.id);
-    walk(c, wrapper || inBody ? depth : depth + 2, out, refs);
+    walk(c, wrapper || inBody ? depth : depth + 2, out, refs, container);
   }
 }
 
@@ -221,7 +224,7 @@ interface RankedFile {
 
 export interface RepoIndex {
   /** symbol name → where it's defined */
-  defs: Map<string, { file: string; line: number; signature: string }[]>;
+  defs: Map<string, { file: string; line: number; signature: string; container?: string }[]>;
   /** Files with definitions, most-used first, and the character budget the map was built for. */
   ranked: RankedFile[];
   budget: number;
@@ -252,10 +255,13 @@ export async function buildRepoIndex(cwd: string, files: string[], budget = 7000
     if (t) tags.set(f, t);
   }
 
-  const defs = new Map<string, { file: string; line: number; signature: string }[]>();
+  const defs = new Map<string, { file: string; line: number; signature: string; container?: string }[]>();
   for (const [file, t] of tags)
     for (const d of t.defs)
-      defs.set(d.name, [...(defs.get(d.name) ?? []), { file, line: d.line, signature: d.signature }]);
+      defs.set(d.name, [
+        ...(defs.get(d.name) ?? []),
+        { file, line: d.line, signature: d.signature, container: d.container },
+      ]);
 
   // Rank: a file matters when other files use what it defines. Names defined everywhere (run, init…) carry little signal.
   const score = new Map<string, number>();

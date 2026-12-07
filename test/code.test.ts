@@ -5,9 +5,10 @@ import { ApiIndex } from '../src/apidocs/apiindex';
 import { missingMemberHints, relatedDocs } from '../src/apidocs/lookup';
 import { cleanXml, parseJsonDocs, parseMarkdownDocs, parseXmlDocs } from '../src/apidocs/parse';
 import { condenseOutput } from '../src/checks';
+import { DEFAULTS } from '../src/config';
 import { extractEditBlocks } from '../src/llm/toolparse';
 import { buildRepoIndex, tagFile } from '../src/repomap';
-import { locate } from '../src/tools/code';
+import { codeNavTool, locate } from '../src/tools/code';
 import { closestRegion, editFileTool, lazyPlaceholder, writeFileTool } from '../src/tools/edit';
 import { tempDir, toolCtx } from './helpers';
 
@@ -55,6 +56,52 @@ describe('repo map (tree-sitter)', () => {
     expect(idx.defs.get('parseThing')).toEqual([
       { file: 'core.ts', line: 1, signature: 'function parseThing(s: string)' },
     ]);
+  });
+});
+
+describe('code_nav with a qualified symbol and no path', () => {
+  const A = 'export class Lexer {\n  parse(src: string) {\n    return src;\n  }\n}\n';
+  const B = 'export class Parser {\n  parse(src: string) {\n    return src;\n  }\n}\n';
+  const project = () => {
+    const d = tempDir('qualifier');
+    writeFileSync(join(d, 'a.ts'), A);
+    writeFileSync(join(d, 'b.ts'), B);
+    return d;
+  };
+  // No language server, so the answer comes from the repo map and the test does not depend on what is installed.
+  const definition = async (d: string, symbol: string) => {
+    const config = structuredClone(DEFAULTS);
+    config.lsp = { ts: 'off' };
+    const r = await codeNavTool.run({ action: 'definition', symbol } as never, toolCtx(d, config) as never);
+    return (r as { output: string }).output;
+  };
+
+  it('leaves the repo map text unchanged', async () => {
+    const idx = (await buildRepoIndex(project(), ['a.ts', 'b.ts']))!;
+    expect(idx.map).toBe(
+      'a.ts\n  1: class Lexer\n    2: parse(src: string)\nb.ts\n  1: class Parser\n    2: parse(src: string)',
+    );
+  });
+
+  it.each(['Parser.parse', 'Parser::parse', 'Parser#parse', 'Parser.parse()'])(
+    'finds the method in the named class (%s)',
+    async (symbol) => {
+      const out = await definition(project(), symbol);
+      expect(out).toMatch(/^b\.ts:2: parse/m);
+      expect(out).not.toContain('a.ts');
+    },
+  );
+
+  it('finds the method of the other class too', async () => {
+    const out = await definition(project(), 'Lexer.parse');
+    expect(out).toMatch(/^a\.ts:2: parse/m);
+    expect(out).not.toContain('b.ts');
+  });
+
+  it('falls back to every definition of the name when no class matches', async () => {
+    const out = await definition(project(), 'Nope.parse');
+    expect(out).toMatch(/a\.ts:2: parse/);
+    expect(out).toMatch(/b\.ts:2: parse/);
   });
 });
 
