@@ -1,0 +1,92 @@
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { Config } from '../src/config';
+import type { ToolContext, ToolResult } from '../src/tools/registry';
+import { cleanUrl, fetchUrlTool, readUrl } from '../src/tools/web';
+
+/** A readable article: well over the empty-page threshold once converted to text. */
+const ARTICLE = `<title>Quail</title><main><p>${'Quail are small ground-nesting birds. '.repeat(20)}</p></main>`;
+
+let server: Server;
+let base: string;
+
+beforeAll(async () => {
+  server = createServer((req, res) => {
+    if (req.url === '/page' || req.url === '/wiki/A_(b)') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end(ARTICLE);
+    } else {
+      res.writeHead(404, { 'Content-Type': 'text/plain' });
+      res.end('not found');
+    }
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+});
+afterAll(() => {
+  server.closeAllConnections();
+  server.close();
+});
+
+const ctx: ToolContext = { cwd: '/tmp', config: {} as Config, signal: new AbortController().signal };
+const runTool = async (url: string) => (await fetchUrlTool.run({ url }, ctx)) as ToolResult;
+
+describe('cleanUrl', () => {
+  it.each([
+    ['angle brackets', '<http://h/x>', 'http://h/x'],
+    ['double quotes', '"http://h/x"', 'http://h/x'],
+    ['single quotes', "'http://h/x'", 'http://h/x'],
+    ['backticks', '`http://h/x`', 'http://h/x'],
+    ['a trailing period', 'http://h/page.', 'http://h/page'],
+    ['a trailing comma', 'http://h/page,', 'http://h/page'],
+    ['a trailing semicolon', 'http://h/page;', 'http://h/page'],
+    ['a closing paren with no opening paren', 'http://h/x)', 'http://h/x'],
+    ['surrounding spaces', '  http://h/x  ', 'http://h/x'],
+    ['a wrapper and then a period', '<http://h/x>.', 'http://h/x'],
+    ['a quoted URL and then a period', '"http://h/x".', 'http://h/x'],
+  ])('strips %s', (_, raw, expected) => expect(cleanUrl(raw)).toBe(expected));
+
+  it.each([
+    ['a balanced paren pair', 'http://h/wiki/A_(b)'],
+    ['a plain URL', 'https://example.com/a?b=c&d=e'],
+  ])('keeps %s', (_, url) => expect(cleanUrl(url)).toBe(url));
+
+  it('keeps the ) of a balanced pair at the end of a wiki title, and drops the period after it', () => {
+    expect(cleanUrl('http://h/wiki/A_(b).')).toBe('http://h/wiki/A_(b)');
+  });
+});
+
+describe('fetch_url accepts a URL wrapped in <>, quotes or backticks, or followed by a period', () => {
+  it.each([
+    ['angle brackets', () => `<${base}/page>`],
+    ['double quotes', () => `"${base}/page"`],
+    ['backticks', () => `\`${base}/page\``],
+    ['a trailing period', () => `${base}/page.`],
+  ])('fetches the page with %s around the URL', async (_, url) => {
+    const r = await runTool(url());
+    expect(r.isError).toBeFalsy();
+    expect(r.output).toMatch(/Quail are small ground-nesting birds/);
+  });
+
+  it('keeps the ) of a balanced paren pair in the path', async () => {
+    const r = await runTool(`${base}/wiki/A_(b)`);
+    expect(r.isError).toBeFalsy();
+    expect(r.output).toMatch(/Quail are small ground-nesting birds/);
+  });
+
+  it('asks before fetching a wrapped local URL, as it would for the bare one', () => {
+    expect(fetchUrlTool.alwaysAsk?.({ url: `<${base}/page>` }, ctx)).toMatch(/local or private network address/);
+  });
+
+  it('still reports a wrapped URL that really is a 404 as a 404', async () => {
+    const r = await runTool(`<${base}/missing>`);
+    expect(r.isError).toBe(true);
+    expect(r.output).toMatch(/answered HTTP 404/);
+  });
+
+  it('readUrl keeps working on a cleaned URL', async () => {
+    const r = await readUrl(cleanUrl(`<${base}/page>`), ctx.signal, { privateApproved: true });
+    expect(r.output).toMatch(/Quail are small ground-nesting birds/);
+  });
+});

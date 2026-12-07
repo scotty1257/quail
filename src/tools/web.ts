@@ -395,13 +395,49 @@ export async function readUrl(url: string, signal: AbortSignal, opts: FetchOptio
   }
 }
 
+/** The wrappers a model puts around a URL it copied from prose, as [open, close] pairs. */
+const URL_WRAPPERS: [string, string][] = [
+  ['<', '>'],
+  ['"', '"'],
+  ["'", "'"],
+  ['`', '`'],
+];
+
+/**
+ * The URL a model meant, from the text it wrote. Small models copy URLs out of prose, so the string often carries
+ * what surrounds it: a matching pair of `<>`, quotes or backticks, or a trailing `.`, `,`, `;` or `)`. A `)` stays
+ * when the URL opens its own `(`, as in a Wikipedia title (`A_(b)`). Only what can't belong to the URL is removed.
+ */
+export function cleanUrl(raw: string): string {
+  let url = raw.trim();
+  for (;;) {
+    const next = stripTrailingPunctuation(stripWrapper(url));
+    if (next === url) return url;
+    url = next;
+  }
+}
+
+function stripWrapper(s: string): string {
+  const wrapper = URL_WRAPPERS.find(([open, close]) => s.length >= 2 && s.startsWith(open) && s.endsWith(close));
+  return wrapper ? s.slice(1, -1).trim() : s;
+}
+
+function stripTrailingPunctuation(s: string): string {
+  if (/[.,;]$/.test(s)) return s.slice(0, -1);
+  const unmatchedClose = s.endsWith(')') && s.split(')').length > s.split('(').length;
+  return unmatchedClose ? s.slice(0, -1) : s;
+}
+
 /** fetch_url accepts a bare host such as `example.com/page` and reads it over https. */
 const withScheme = (url: string) => (/^https?:\/\//i.test(url) ? url : `https://${url}`);
+
+/** The URL fetch_url fetches and checks: the model's text cleaned, with https added to a bare host. */
+const targetUrl = (raw: string) => withScheme(cleanUrl(raw));
 
 /** Why fetching this URL needs the user's OK even in auto mode, or undefined for a public URL. */
 function privateTargetReason(url: string): string | undefined {
   try {
-    return isPrivateHost(new URL(withScheme(url)).hostname) ? PRIVATE_TARGET : undefined;
+    return isPrivateHost(new URL(targetUrl(url)).hostname) ? PRIVATE_TARGET : undefined;
   } catch {
     return; // not a URL: run() fails on the same parse before touching the network
   }
@@ -416,6 +452,6 @@ export const fetchUrlTool = defineTool({
   alwaysAsk: (a) => privateTargetReason(a.url),
   async run({ url }, ctx) {
     // alwaysAsk made the user approve a local or private URL before run() is reached, so it may be fetched.
-    return readUrl(withScheme(url), ctx.signal, { privateApproved: true });
+    return readUrl(targetUrl(url), ctx.signal, { privateApproved: true });
   },
 });
