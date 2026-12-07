@@ -16,8 +16,20 @@ export interface Worktree {
   root: string;
 }
 
+/**
+ * Room for git's output. execFileSync's default is 1 MiB, which a worktree with a node_modules passes when its ignored
+ * files are listed (ENOBUFS), and the worktree was then kept with no reason given.
+ */
+const GIT_MAX_BUFFER = 256 * 1024 * 1024;
+
 const git = (cwd: string, args: string[]) =>
-  execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 30000 }).trim();
+  execFileSync('git', args, {
+    cwd,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+    timeout: 30000,
+    maxBuffer: GIT_MAX_BUFFER,
+  }).trim();
 
 function defaultWorktreeName(): string {
   const d = new Date();
@@ -82,6 +94,7 @@ export function ignoredFiles(path: string): string[] {
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'pipe'],
     timeout: 30000,
+    maxBuffer: GIT_MAX_BUFFER,
   });
   return out.split('\0').filter(Boolean);
 }
@@ -95,8 +108,12 @@ export function finishWorktree(w: Worktree): { removed: boolean; message: string
     dirty = git(w.path, ['status', '--porcelain']);
     ahead = Number(git(w.path, ['rev-list', '--count', `${w.base}..HEAD`])) || 0;
     ignored = ignoredFiles(w.path);
-  } catch {
-    return { removed: false, message: `worktree kept at ${w.path}` };
+  } catch (e) {
+    const why = (e as Error).message.split('\n')[0];
+    return {
+      removed: false,
+      message: `worktree kept at ${w.path}: couldn't check it for changes (${why})\n  look at it yourself, then discard it if nothing's needed: git worktree remove --force ${w.path} && git branch -D ${w.branch}`,
+    };
   }
   if (!dirty && !ahead && ignored.length) {
     const shown = ignored.slice(0, SHOWN_IGNORED).join(', ');

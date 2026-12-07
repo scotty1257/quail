@@ -258,6 +258,23 @@ describe('worktrees', () => {
     expect(r.message).toMatch(/report\.pdf/);
     expect(existsSync(join(w.path, 'output', 'report.pdf'))).toBe(true);
   });
+  it('names the ignored files even when their list is over a megabyte', { timeout: 60_000 }, () => {
+    const d = repo();
+    writeFileSync(join(d, '.gitignore'), 'node_modules/\n');
+    execFileSync('git', ['add', '.gitignore'], { cwd: d, stdio: 'ignore' });
+    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'ignore deps'], {
+      cwd: d,
+      stdio: 'ignore',
+    });
+    const w = createWorktree(d, 'deps');
+    const pkg = join(w.path, 'node_modules', 'some-package-with-a-long-name', 'dist', 'esm');
+    mkdirSync(pkg, { recursive: true });
+    // About 1.3 MB of names: past execFileSync's default 1 MiB buffer.
+    for (let i = 0; i < 16_000; i++) writeFileSync(join(pkg, `module-number-${String(i).padStart(6, '0')}.js`), '');
+    const r = finishWorktree(w);
+    expect(r.removed).toBe(false);
+    expect(r.message).toMatch(/files git ignores/);
+  });
 });
 
 describe('an allow rule and the find options that run or delete', () => {
