@@ -26,7 +26,7 @@ import {
   secretTextReason,
   sensitiveTextReason,
 } from './sensitive';
-import { serverHint, setupHints } from './setuphints';
+import { cdHint, serverHint, setupHints } from './setuphints';
 import { type Command, parseShellLine, type Redirect, type ShellLine } from './shellwords';
 
 // ── read-only commands ──────────────────────────────────────────────────────
@@ -1158,6 +1158,8 @@ export const runCommandTool = defineTool({
         body += hintsFor(out);
         const server = run.stoppedFor === 'timeout' ? serverHint(out) : undefined;
         if (server) body += `\n[hint: ${server}]`;
+        const cd = code === 0 && !stopped ? cdHint(command) : undefined;
+        if (cd) body += `\n[hint: ${cd}]`;
         if (offlineNote && code !== 0) body += offlineNote;
         const status = stopped ? `[${stopped}]` : `[exit ${code}]`;
         const lines = out.trim() ? out.trim().split('\n').length : 0;

@@ -1,7 +1,8 @@
+import { mkdirSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { DEFAULTS } from '../src/config';
 import type { ToolResult } from '../src/tools/registry';
-import { serverHint, setupHints } from '../src/tools/setuphints';
+import { cdHint, serverHint, setupHints } from '../src/tools/setuphints';
 import { runCommandTool } from '../src/tools/shell';
 import { realTempDir } from './helpers';
 
@@ -29,6 +30,56 @@ describe('run_command', () => {
     )) as ToolResult;
     expect(r.output).not.toContain('background=true');
   }, 15_000);
+});
+
+describe('run_command with a lone cd', () => {
+  it('says the folder change does not carry over when the cd succeeds', async () => {
+    const cwd = realTempDir('cd-ok');
+    mkdirSync(`${cwd}/src`);
+    const ctx = { cwd, config: structuredClone(DEFAULTS), signal: new AbortController().signal };
+    const r = (await runCommandTool.run({ command: 'cd src' }, ctx)) as ToolResult;
+    expect(r.output).toContain("doesn't carry over");
+    expect(r.output).toContain('cd src && ');
+  });
+
+  it('gives no cd hint when the cd fails', async () => {
+    const ctx = {
+      cwd: realTempDir('cd-missing'),
+      config: structuredClone(DEFAULTS),
+      signal: new AbortController().signal,
+    };
+    const r = (await runCommandTool.run({ command: 'cd missing' }, ctx)) as ToolResult;
+    expect(r.output).not.toContain("doesn't carry over");
+  });
+
+  it('gives no cd hint when the cd is followed by another command', async () => {
+    const cwd = realTempDir('cd-and');
+    mkdirSync(`${cwd}/src`);
+    const ctx = { cwd, config: structuredClone(DEFAULTS), signal: new AbortController().signal };
+    const r = (await runCommandTool.run({ command: 'cd src && ls' }, ctx)) as ToolResult;
+    expect(r.output).not.toContain("doesn't carry over");
+  });
+});
+
+describe('cdHint', () => {
+  it('names the cd so the model can put it in front of the next command', () => {
+    expect(cdHint('cd src')).toContain('cd src && ');
+    expect(cdHint('cd src')).toContain("doesn't carry over");
+  });
+
+  it('uses the folder without its quotes', () => {
+    expect(cdHint('cd "my dir"')).toContain("cd 'my dir' && ");
+    expect(cdHint('cd ~/src')).toContain('cd ~/src && ');
+  });
+
+  it.each([
+    ['a cd chained to another command', 'cd src && ls'],
+    ['a command that is not cd', 'ls'],
+    ['a bare cd', 'cd'],
+    ['a cd to an unresolved folder', 'cd $HOME'],
+  ])('returns undefined for %s', (_name, command) => {
+    expect(cdHint(command)).toBeUndefined();
+  });
 });
 
 describe('serverHint', () => {

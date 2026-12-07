@@ -7,6 +7,7 @@
 
 import { existsSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
+import { parseShellLine } from './shellwords';
 
 /**
  * A package name as npm writes it (`name`, `@scope/name`). It must start with a letter, digit or `@`, so text in
@@ -92,6 +93,22 @@ const SERVER_READY: RegExp[] = [
   /watching for file changes/i,
   /\bwaiting for (?:file )?changes/i,
 ];
+
+/**
+ * The hint for a foreground command that is only `cd <dir>`, or undefined for any other command. Each run_command
+ * starts in the project folder, so the model's next command would run in the wrong place; the hint shows the
+ * model to chain the cd in front of it. Only a lone cd gets it: `cd x && y` already does that, and a cd that
+ * is unresolved (`cd $HOME`) could go anywhere. The caller adds the `[hint: …]` wrapper and checks the exit code.
+ */
+export function cdHint(command: string): string | undefined {
+  const { statements } = parseShellLine(command);
+  if (statements.length !== 1) return undefined;
+  const [{ argv, unresolved }] = statements;
+  if (unresolved || argv.length !== 2 || argv[0] !== 'cd') return undefined;
+  // Quoted again when needed: argv has the quotes removed, and the hint must be a command line that works.
+  const dir = /^[\w./~-]+$/.test(argv[1]) ? argv[1] : `'${argv[1].replace(/'/g, "'\\''")}'`;
+  return `each run_command starts in the project folder, so this cd doesn't carry over to the next command. Put it in front: cd ${dir} && <command>.`;
+}
 
 /**
  * The hint for a foreground command that timed out while its output shows a server or watcher running, or
