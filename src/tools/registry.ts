@@ -53,6 +53,11 @@ export interface ToolResult {
   /** Optional rich detail (e.g. a colored diff) for the UI. */
   display?: string;
   isError?: boolean;
+  /**
+   * task: the subagent changed files (a successful edit_file or write_file), so the parent's turn counts as edited and
+   * its automatic check runs on them.
+   */
+  edited?: boolean;
   /** Don't show this result in the transcript. */
   hidden?: boolean;
   /**

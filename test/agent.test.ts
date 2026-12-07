@@ -575,6 +575,48 @@ describe('subagents', () => {
     const end = evs.find((e) => e.type === 'tool_end' && e.name === 'task') as { result: { output: string } };
     expect(end.result.output).toBe('[explore agent report]\nFound it in a.ts:3.');
   });
+
+  it("a general subagent's edits are checked when the parent finishes", async () => {
+    const s = await session('code', {
+      checks: { verify: 'test -f ok.txt', afterEdit: '', maxRounds: 2, auto: 'off', lspDiagnostics: false },
+    });
+    s.auto = true;
+    fake.responder = (r) =>
+      r.messages.at(-1)!.content.startsWith('[report]')
+        ? { content: '{"conclusion":"wrote x.txt","evidence":[],"files":["x.txt"]}' }
+        : undefined;
+    fake.script = [
+      call('task', { task: 'write x.txt', agent: 'general' }),
+      call('write_file', { path: 'x.txt', content: 'x' }),
+      { content: 'wrote it' },
+      { content: 'done' },
+      call('write_file', { path: 'ok.txt', content: 'k' }),
+      { content: 'really done' },
+    ];
+    const evs = await collect(s.run('go', { signal: sig(), approve: yes }));
+    const checks = evs.filter((e) => e.type === 'tool_end' && e.name === 'check');
+    expect(checks.map((c) => (c as { result: { isError?: boolean } }).result.isError)).toEqual([true, false]);
+    expect(s.messages.some((m) => m.role === 'user' && m.content.startsWith('[automatic check]'))).toBe(true);
+    expect(s.messages.at(-1)!.content).toBe('really done');
+  });
+
+  it('an explore subagent adds no check', async () => {
+    const s = await session('code', {
+      checks: { verify: 'test -f ok.txt', afterEdit: '', maxRounds: 2, auto: 'off', lspDiagnostics: false },
+    });
+    s.auto = true;
+    fake.responder = (r) =>
+      r.messages.at(-1)!.content.startsWith('[report]')
+        ? { content: '{"conclusion":"found it","evidence":[],"files":[]}' }
+        : undefined;
+    fake.script = [
+      call('task', { task: 'look', agent: 'explore' }),
+      { content: 'Found it in a.ts:3.' },
+      { content: 'ok' },
+    ];
+    const evs = await collect(s.run('go', { signal: sig(), approve: yes }));
+    expect(evs.some((e) => e.type === 'tool_end' && e.name === 'check')).toBe(false);
+  });
 });
 
 describe('background jobs', () => {

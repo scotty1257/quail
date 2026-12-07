@@ -3,6 +3,7 @@ import { type ToolResult, truncate } from '../tools/registry';
 import type { ApprovalAnswer, ApprovalRequest } from './events';
 import { renderReport } from './report';
 import type { Session } from './session';
+import { WRITE_TOOLS } from './toolcall';
 
 /**
  * Run a subagent to completion and turn what it found into the task tool's result. The child's progress is shown as
@@ -27,6 +28,7 @@ export async function runSubagent(
   const started = Date.now();
   let calls = 0;
   let errors = 0;
+  let edited = false;
   const who = child.model !== o.parentModel ? `${name} (${shortModel(child.model)})` : name;
   o.progress(`${who} agent starting…`);
   const input = child.brief ? `${child.brief}\n\nTask: ${o.task}` : o.task;
@@ -39,6 +41,7 @@ export async function runSubagent(
     if (ev.type === 'tool_end') {
       calls++;
       if (ev.result.isError) errors++;
+      if (WRITE_TOOLS.has(ev.name) && !ev.result.isError) edited = true;
     }
   }
   const last = [...child.messages]
@@ -55,5 +58,6 @@ export async function runSubagent(
     isError: !report,
     summary: `${child.model !== o.parentModel ? `${shortModel(child.model)} · ` : ''}${calls} tool call${calls === 1 ? '' : 's'}${errors ? ` (${errors} failed)` : ''} · ${secs}s`,
     display: report ? report.split('\n').slice(0, 6).join('\n') : undefined,
+    ...(edited && { edited: true }),
   };
 }

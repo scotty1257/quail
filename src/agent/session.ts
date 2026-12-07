@@ -1547,6 +1547,11 @@ export class Session {
       if (fed.notice) yield { type: 'notice', text: fed.notice };
       result = fed.result;
     }
+    // A subagent's edits get the same automatic check as the parent's own.
+    if (result.edited) {
+      this.turn.edited = true;
+      state.edited = true;
+    }
     const post =
       !opts.signal.aborted &&
       (await this.runHook('PostToolUse', opts.signal, {
