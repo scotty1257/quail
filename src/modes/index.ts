@@ -40,6 +40,18 @@ function webTools(c: Config): ToolDef[] {
   return searchProvider(c) ? [webSearchTool, fetchUrlTool] : [fetchUrlTool];
 }
 
+/**
+ * What tainted the conversation, when automatic search must not run: grounding builds its query from the recent
+ * messages, and a fast model can copy part of a secret the conversation read into that query, which then leaves the
+ * machine without the human being asked (the web tools would ask, see egress.ts). Scans the messages added since the
+ * last look, and honours `[permissions] askNetworkAfterSecrets = false` the same way the approvals do.
+ */
+function groundingTaint(s: Session): string | undefined {
+  if (s.config.permissions.askNetworkAfterSecrets === false) return undefined;
+  s.egress.scan(s.messages, s.cwd);
+  return s.egress.taint;
+}
+
 function toolsFor(mode: Mode, c: Config): ToolDef[] {
   switch (mode) {
     case 'ask':
@@ -343,6 +355,14 @@ export function createSession(o: {
     // 'auto': the model calls web_search itself when it needs facts, as with any other tool.
     // 'always': search before every answer that isn't chit-chat.
     if (s.grounding !== 'always') return context;
+    const taint = groundingTaint(s);
+    if (taint) {
+      yield {
+        type: 'notice',
+        text: `Skipped the automatic web search: this conversation ${taint}, and searching could send part of it out. /clear starts fresh.`,
+      };
+      return context;
+    }
     const grounded = yield* groundTurn(s.config, input, s.messages, s.grounding, signal);
     return [context, grounded].filter(Boolean).join('\n\n');
   }

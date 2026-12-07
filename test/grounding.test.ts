@@ -1,13 +1,20 @@
-import { describe, expect, it, vi } from 'vitest';
+import { join } from 'node:path';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { AgentEvent } from '../src/agent/session';
+import { FakeOllama } from './fake-ollama';
+import { realTempDir } from './helpers';
 
-vi.mock('../src/llm/client', () => ({ complete: async () => '{"search":true,"query":"q"}' }));
+vi.mock('../src/llm/client', async (orig) => ({
+  ...(await orig<typeof import('../src/llm/client')>()),
+  complete: async () => '{"search":true,"query":"q"}',
+}));
 vi.mock('../src/tools/web', async (orig) => ({
   ...(await orig<typeof import('../src/tools/web')>()),
   searchProvider: () => 'duckduckgo',
-  search: async () => [
+  search: vi.fn(async () => [
     { title: 'Broken', url: 'http://[not a url', snippet: 'bad' },
     { title: 'Good', url: 'https://good.example/page', snippet: 'good snippet' },
-  ],
+  ]),
   fetchReadable: async () => ({ title: 'Good', text: 'page text' }),
 }));
 
@@ -26,5 +33,67 @@ describe('groundTurn', () => {
     expect(labels).toContain('good.example');
     expect(step.value).toContain('https://good.example/page');
     expect(step.value).not.toContain('Broken');
+  });
+});
+
+/** A chat session with grounding on ('always'), a fake model server, and the search stub above. */
+const fake = new FakeOllama();
+
+beforeAll(async () => {
+  const data = realTempDir('grounding-data');
+  vi.stubEnv('QUAIL_DATA_DIR', data);
+  vi.stubEnv('QUAIL_DB', join(data, 't.db'));
+  await fake.start();
+});
+afterAll(() => {
+  fake.close();
+  vi.unstubAllEnvs();
+});
+
+beforeEach(async () => {
+  fake.reset();
+  const { search } = await import('../src/tools/web');
+  vi.mocked(search).mockClear();
+});
+
+async function chatTurn(tainted: boolean): Promise<AgentEvent[]> {
+  const { createSession } = await import('../src/modes');
+  const config = {
+    ...structuredClone(DEFAULTS),
+    host: fake.host,
+    grounding: 'always' as const,
+    checkpoints: false,
+    models: { ...DEFAULTS.models, chat: 'small', fast: 'small' },
+  };
+  const s = createSession({ config, mode: 'chat', cwd: realTempDir('grounding-project'), model: 'small' });
+  if (tainted) s.egress.note('read ~/.zshrc (a secret file)');
+  fake.script = [{ content: 'done' }];
+  const events: AgentEvent[] = [];
+  for await (const ev of s.run('what is new in the news today?', {
+    signal: new AbortController().signal,
+    approve: async () => 'yes' as const,
+  })) {
+    events.push(ev);
+  }
+  return events;
+}
+
+const noticesOf = (events: AgentEvent[]) => events.flatMap((ev) => (ev.type === 'notice' ? [ev.text] : []));
+
+describe('automatic web search after the conversation read a secret', () => {
+  it('is skipped when the conversation is tainted, with a notice saying why', async () => {
+    const events = await chatTurn(true);
+    const { search } = await import('../src/tools/web');
+    expect(vi.mocked(search)).not.toHaveBeenCalled();
+    const notices = noticesOf(events);
+    expect(notices).toContainEqual(expect.stringContaining('automatic web search'));
+    expect(notices).toContainEqual(expect.stringContaining('read ~/.zshrc (a secret file)'));
+  });
+
+  it('still searches when the conversation is untainted', async () => {
+    const events = await chatTurn(false);
+    const { search } = await import('../src/tools/web');
+    expect(vi.mocked(search)).toHaveBeenCalled();
+    expect(noticesOf(events).some((t) => t.includes('automatic web search'))).toBe(false);
   });
 });
