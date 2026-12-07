@@ -109,6 +109,32 @@ describe('resumeSession', () => {
     const chat = resumeSession(current, { id: 'efgh5678', mode: 'chat', model: 'small', title: null, messages: [] });
     expect(chat.planMode).toBe(false); // plan mode is for code mode
   });
+
+  it('carries the pinned facts and summary the session was saved with', async () => {
+    const { createSession } = await import('../src/modes');
+    const { resumeSession } = await import('../src/ui/lifecycle');
+    const config = { ...structuredClone(DEFAULTS), checkpoints: false };
+    const cwd = mkdtempSync(join(tmpdir(), 'quail-startup-proj-'));
+    const current = createSession({ config, mode: 'code', cwd, model: 'small' });
+    const pinned = {
+      task: 'add tabs',
+      constraints: ['use tabs'],
+      decisions: ['keep the API'],
+      files: [],
+      progress: '',
+    };
+    const next = resumeSession(current, {
+      id: 'pinned12',
+      mode: 'code',
+      model: 'small',
+      title: 'pinned',
+      messages: [{ role: 'user', content: 'hi' }],
+      pinned,
+      summary: 'Task: add tabs',
+    });
+    expect(next.pinned).toEqual(pinned);
+    expect(next.summary).toBe('Task: add tabs');
+  });
 });
 
 describe('startMode', () => {

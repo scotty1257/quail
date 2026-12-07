@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import type { Message } from 'ollama';
+import type { PinnedFacts } from '../agent/compaction';
 import type { AgentEvent } from '../agent/session';
 import { Session } from '../agent/session';
 import { type AgentDef, loadAgents, taskTool } from '../agents';
@@ -294,6 +295,9 @@ export function createSession(o: {
   rules?: Partial<Rules>;
   /** The egress taint saved with a resumed session (see SessionInit.egress). */
   egress?: string | null;
+  /** The pinned facts and summary saved with a resumed session (see SessionInit.pinned). */
+  pinned?: PinnedFacts;
+  summary?: string;
 }): Session {
   const prompt = o.mode === 'ask' ? askPrompt : o.mode === 'chat' ? chatPrompt : codePrompt;
   // Build the code-mode prompt once per session (repo map + git calls are not free).
@@ -391,6 +395,8 @@ export function createSession(o: {
     beforeTurn,
     rules: o.rules,
     egress: o.egress,
+    pinned: o.pinned,
+    summary: o.summary,
     makeAgent: (parent, name) => {
       const def = agents.find((a) => a.name === name);
       return def ? createAgentSession(parent, def) : undefined;

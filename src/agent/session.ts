@@ -114,6 +114,9 @@ export interface SessionInit {
    * saved before quail kept it.
    */
   egress?: string | null;
+  /** The pinned facts and summary a saved session carried (see saveSession); absent for one saved before they were kept. */
+  pinned?: PinnedFacts;
+  summary?: string;
   /** Subagents: don't persist, don't run turn-level hooks or verify. */
   ephemeral?: boolean;
   /** Extra permission rules from the command line. */
@@ -221,6 +224,8 @@ export class Session {
     this.tools = o.tools;
     this.messages = o.messages ?? [];
     this.title = o.title ?? null;
+    if (o.pinned) this.pinned = o.pinned;
+    if (o.summary) this.summary = o.summary;
     this.buildSystem = o.systemPrompt;
     this.beforeTurn = o.beforeTurn;
     this.makeAgent = o.makeAgent;
@@ -349,6 +354,7 @@ export class Session {
         { id: this.id, mode: this.mode, model: this.model, title: this.title, cwd: this.cwd },
         this.messages,
         this.egress.taint ?? '',
+        { pinned: this.pinned, summary: this.summary },
       );
     } catch {
       // Persistence is best-effort; never break the conversation over it.

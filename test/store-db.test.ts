@@ -105,3 +105,49 @@ describe('searching sessions matches the text of messages, not their JSON', () =
     expect(store.searchSessions('parser').map((s) => s.id)).toEqual(['uuuu9999']);
   });
 });
+
+describe('pinned facts and summary are saved with the session', () => {
+  const pinned = { task: 'add tabs', constraints: ['use tabs'], decisions: ['keep the API'], files: [], progress: '' };
+  it('loads back the pinned facts and summary it was saved with', () => {
+    store.getDb(tempDb());
+    store.saveSession(
+      { id: 'pppp1010', mode: 'code', model: 'm', title: 'pinned', cwd: '/x' },
+      [{ role: 'user', content: 'hi' }],
+      '',
+      { pinned, summary: 'Task: add tabs' },
+    );
+    const row = store.loadSession('pppp1010');
+    expect(row?.pinned).toEqual(pinned);
+    expect(row?.summary).toBe('Task: add tabs');
+  });
+
+  it('loads a session saved without them (before this was kept) with no pinned facts', () => {
+    store.getDb(tempDb());
+    store.saveSession({ id: 'qqqq1111', mode: 'chat', model: 'm', title: 'old', cwd: '/x' }, []);
+    const row = store.loadSession('qqqq1111');
+    expect(row?.pinned).toBeUndefined();
+    expect(row?.summary).toBeUndefined();
+  });
+
+  it('loads undefined pinned facts when the stored JSON is damaged', () => {
+    store.getDb(tempDb());
+    store.saveSession({ id: 'rrrr1212', mode: 'chat', model: 'm', title: 'bad', cwd: '/x' }, [], '', { pinned });
+    store.getDb().prepare(`UPDATE sessions SET pinned = '{not json' WHERE id = ?`).run('rrrr1212');
+    expect(store.loadSession('rrrr1212')?.pinned).toBeUndefined();
+  });
+
+  it('opens a database made before the pinned column existed, and loads its sessions', () => {
+    const path = tempDb();
+    const old = new DatabaseSync(path);
+    old.exec(`CREATE TABLE sessions (id TEXT PRIMARY KEY, mode TEXT NOT NULL, model TEXT NOT NULL, title TEXT,
+      cwd TEXT NOT NULL, created INTEGER NOT NULL, updated INTEGER NOT NULL, messages TEXT NOT NULL DEFAULT '[]',
+      egress TEXT)`);
+    old.exec(`INSERT INTO sessions VALUES ('oldd0001', 'chat', 'm', 't', '/x', 1, 1, '[]', NULL)`);
+    old.close();
+    store.closeDb();
+    store.getDb(path);
+    const row = store.loadSession('oldd0001');
+    expect(row?.title).toBe('t');
+    expect(row?.pinned).toBeUndefined();
+  });
+});

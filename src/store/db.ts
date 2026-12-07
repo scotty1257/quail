@@ -1,6 +1,7 @@
 import { closeSync, openSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { Message } from 'ollama';
+import type { PinnedFacts } from '../agent/compaction';
 import { dbPath } from '../paths';
 import { ensurePrivateDir, PRIVATE_FILE_MODE } from '../privatefs';
 
@@ -69,6 +70,9 @@ function initSchema(handle: DB): void {
     addColumn(handle, 'memories', 'embedding', 'BLOB');
     // The egress guard's taint; NULL for sessions saved before it was kept.
     addColumn(handle, 'sessions', 'egress', 'TEXT');
+    // Compaction's pinned facts (JSON) and the summary rendered from them; NULL for sessions saved before they were kept.
+    addColumn(handle, 'sessions', 'pinned', 'TEXT');
+    addColumn(handle, 'sessions', 'summary', 'TEXT');
     handle.exec('COMMIT');
   } catch (e) {
     if (handle.isTransaction) handle.exec('ROLLBACK');
@@ -124,20 +128,39 @@ export interface SessionRow {
   updated: number;
 }
 
-/** Save a session, or update a saved one. The mode is updated too: /code and /chat move a conversation between modes. */
 /**
  * Save a session, or update a saved one. The mode is updated too: /code and /chat move a conversation between modes.
  * `egress` is the egress guard's taint ('' when it read nothing), restored on /resume (see src/agent/egress.ts).
+ * `kept` is what compaction carried forward (the pinned facts and the summary rendered from them). Without it the
+ * saved row has none, which is how a session saved before this was kept looks too.
  */
-export function saveSession(s: Omit<SessionRow, 'created' | 'updated'>, messages: Message[], egress = '') {
+export function saveSession(
+  s: Omit<SessionRow, 'created' | 'updated'>,
+  messages: Message[],
+  egress = '',
+  kept: SavedKept = {},
+) {
   const now = Date.now();
   getDb()
     .prepare(
-      `INSERT INTO sessions (id, mode, model, title, cwd, created, updated, messages, egress) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO sessions (id, mode, model, title, cwd, created, updated, messages, egress, pinned, summary) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(id) DO UPDATE SET mode = excluded.mode, model = excluded.model, title = COALESCE(excluded.title, sessions.title),
-         updated = excluded.updated, messages = excluded.messages, egress = excluded.egress`,
+         updated = excluded.updated, messages = excluded.messages, egress = excluded.egress,
+         pinned = excluded.pinned, summary = excluded.summary`,
     )
-    .run(s.id, s.mode, s.model, s.title, s.cwd, now, now, JSON.stringify(messages.map(stripImages)), egress);
+    .run(
+      s.id,
+      s.mode,
+      s.model,
+      s.title,
+      s.cwd,
+      now,
+      now,
+      JSON.stringify(messages.map(stripImages)),
+      egress,
+      kept.pinned ? JSON.stringify(kept.pinned) : null,
+      kept.summary || null,
+    );
 }
 
 function stripImages(m: Message): Message {
@@ -160,14 +183,42 @@ export function listSessions(mode?: string, limit = 15): SessionRow[] {
  */
 const ID_PREFIX = 'substr(id, 1, length(?)) = ?';
 
-export function loadSession(
-  idPrefix: string,
-): (SessionRow & { messages: Message[]; egress: string | null }) | undefined {
+export function loadSession(idPrefix: string):
+  | (SessionRow &
+      SavedKept & {
+        messages: Message[];
+        egress: string | null;
+      })
+  | undefined {
   const row = getDb()
     .prepare(`SELECT * FROM sessions WHERE ${ID_PREFIX} ORDER BY updated DESC LIMIT 1`)
-    .get(idPrefix, idPrefix) as (SessionRow & { messages: string; egress?: string | null }) | undefined;
+    .get(idPrefix, idPrefix) as
+    | (SessionRow & { messages: string; egress?: string | null; pinned?: string | null; summary?: string | null })
+    | undefined;
   if (!row) return;
-  return { ...row, messages: JSON.parse(row.messages), egress: row.egress ?? null };
+  return {
+    ...row,
+    messages: JSON.parse(row.messages),
+    egress: row.egress ?? null,
+    pinned: parsePinnedJson(row.pinned),
+    summary: row.summary ?? undefined,
+  };
+}
+
+/** What compaction carried forward, as a saved session has it. */
+interface SavedKept {
+  pinned?: PinnedFacts;
+  summary?: string;
+}
+
+/** The stored pinned facts; NULL or damaged JSON gives undefined, so the session starts with none. */
+function parsePinnedJson(raw: string | null | undefined): PinnedFacts | undefined {
+  if (!raw) return undefined;
+  try {
+    return JSON.parse(raw) as PinnedFacts;
+  } catch {
+    return undefined;
+  }
 }
 
 /**

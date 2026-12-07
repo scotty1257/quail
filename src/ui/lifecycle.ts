@@ -1,3 +1,4 @@
+import type { PinnedFacts } from '../agent/compaction';
 import type { Session } from '../agent/session';
 import { type Mode, routeModel } from '../config';
 import { createSession } from '../modes';
@@ -23,6 +24,9 @@ export interface SavedSession {
   messages: Session['messages'];
   /** The egress taint saved with it: '' for none, null when saved before quail kept it. */
   egress?: string | null;
+  /** The pinned facts compaction carried forward, and the summary rendered from them; absent before they were kept. */
+  pinned?: PinnedFacts;
+  summary?: string;
 }
 
 /**
@@ -41,6 +45,8 @@ export function resumeSession(current: Session, saved: SavedSession): Session {
     messages: saved.messages,
     title: saved.title,
     egress: saved.egress ?? null,
+    pinned: saved.pinned,
+    summary: saved.summary,
     rules: current.cliRules,
   });
   next.auto = current.auto;
