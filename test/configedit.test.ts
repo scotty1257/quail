@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, statSync } from 'node:fs';
+import { mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parse } from 'smol-toml';
@@ -34,6 +34,30 @@ describe('setTomlString', () => {
   it('quotes values safely', () => {
     expect(parse(setTomlString('', 'models', 'chat', 'a"b\\c'))).toEqual({ models: { chat: 'a"b\\c' } });
   });
+  it('keeps a comment that has quotes in it, after the replaced value', () => {
+    expect(setTomlString('[models]\ncode = "old"  # the "fast" one\n', 'models', 'code', 'new:1b')).toBe(
+      '[models]\ncode = "new:1b"  # the "fast" one\n',
+    );
+  });
+  it('finds the end of a quoted value that contains an escaped quote', () => {
+    const out = setTomlString('[models]\ncode = "a \\" b"  # note\n', 'models', 'code', 'new:1b');
+    expect(out).toBe('[models]\ncode = "new:1b"  # note\n');
+  });
+  it('keeps the comment after an unquoted value', () => {
+    expect(setTomlString('[models]\ncode = 5 # five\n', 'models', 'code', 'new:1b')).toBe(
+      '[models]\ncode = "new:1b" # five\n',
+    );
+  });
+  it('replaces a key written with quotes around its name', () => {
+    const out = setTomlString('[models]\n"code" = "a"\n', 'models', 'code', 'new:1b');
+    expect(parse(out)).toEqual({ models: { code: 'new:1b' } });
+  });
+  it('refuses an inline table rather than write a file quail cannot read', () => {
+    expect(() => setTomlString('models = { code = "a" }\n', 'models', 'code', 'new:1b')).toThrow(/by hand/);
+  });
+  it('refuses dotted keys rather than write a file quail cannot read', () => {
+    expect(() => setTomlString('models.code = "a"\n', 'models', 'code', 'new:1b')).toThrow(/by hand/);
+  });
 });
 
 describe('saveModelChoice', () => {
@@ -47,5 +71,12 @@ describe('saveModelChoice', () => {
     } finally {
       process.umask(umask);
     }
+  });
+  it('leaves the file alone when the edit cannot be made safely', () => {
+    const p = join(mkdtempSync(join(tmpdir(), 'quail-configedit-')), 'config.toml');
+    const before = 'models = { code = "a" }\n';
+    writeFileSync(p, before);
+    expect(() => saveModelChoice(p, 'code', 'new:1b')).toThrow(/by hand/);
+    expect(readFileSync(p, 'utf8')).toBe(before);
   });
 });
