@@ -1106,6 +1106,7 @@ export class Session {
         this.nextStep = 'retry';
         return 'again';
       }
+      if (!opts.signal.aborted) yield { type: 'notice', text: await this.emptyReplyNotice() };
     }
     if (this.ephemeral || opts.signal.aborted) return 'done';
     // Small models often write the plan as text instead of calling exit_plan: offer it for approval anyway.
@@ -1213,6 +1214,27 @@ export class Session {
     this.messages.push({ role: 'user', content: r.message });
     this.nextStep = 'check';
     return 'again';
+  }
+
+  /**
+   * The notice for an empty reply that ended the turn without a retry on another model. It names the setting or
+   * command that would change that, because the turn would otherwise just stop.
+   */
+  private async emptyReplyNotice(): Promise<string> {
+    const heavy = this.config.models.heavy;
+    const again = `${this.model} sent an empty reply. Send your message again, or try another model with /model.`;
+    if (!heavy) return `${again} Set models.heavy to let quail retry on a bigger model.`;
+    if (heavy === this.model) return again;
+    const remote = remoteModel(heavy);
+    if (remote && !remote.apiKey)
+      return `${this.model} sent an empty reply, and the heavy model ${heavy} needs an API key, which isn't set, so quail couldn't retry on it. Run quail setup ${remote.provider}, or send your message again.`;
+    if (remote) return again;
+    const installed = await listModels(this.config.host).then(
+      (ms) => ms.some((m) => m.name === heavy),
+      () => false,
+    );
+    if (installed) return again;
+    return `${this.model} sent an empty reply, and the heavy model ${heavy} isn't installed, so quail couldn't retry on it. Run ollama pull ${heavy}, or send your message again.`;
   }
 
   /**

@@ -176,6 +176,25 @@ describe('agent loop', () => {
     const evs = await collect(s.run('hi', { signal: new AbortController().signal, approve: async () => 'yes' }));
     expect(evs.some((e) => e.type === 'escalated')).toBe(true);
     expect(s.messages.at(-1)).toMatchObject({ content: 'here you go' });
+    expect(evs.some((e) => e.type === 'notice' && /empty reply/.test(e.text))).toBe(false);
+  });
+
+  it('says why the turn ended on an empty reply when no heavy model is set', async () => {
+    const s = await session('chat', { escalateAfter: 3 });
+    (s as unknown as { config: Config }).config.models.heavy = '';
+    fake.script = [{ content: '' }];
+    const evs = await collect(s.run('hi', { signal: new AbortController().signal, approve: async () => 'yes' }));
+    const notice = evs.find((e) => e.type === 'notice' && /empty reply/.test(e.text));
+    expect(notice).toMatchObject({ type: 'notice', text: expect.stringContaining('models.heavy') });
+  });
+
+  it('says how to install the heavy model when an empty reply can not be retried on it', async () => {
+    const s = await session('chat', { escalateAfter: 3 });
+    (s as unknown as { config: Config }).config.models.heavy = 'not-pulled';
+    fake.script = [{ content: '' }];
+    const evs = await collect(s.run('hi', { signal: new AbortController().signal, approve: async () => 'yes' }));
+    const notice = evs.find((e) => e.type === 'notice' && /empty reply/.test(e.text));
+    expect(notice).toMatchObject({ type: 'notice', text: expect.stringContaining('ollama pull not-pulled') });
   });
 
   it('stops repeated identical calls', async () => {
