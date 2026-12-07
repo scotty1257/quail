@@ -111,6 +111,34 @@ export function cdHint(command: string): string | undefined {
 }
 
 /**
+ * Whether a command has a statement run in the background with a bare `&` (`sleep 9 & echo hi`, `npm run dev &`).
+ * `&&`, `&>`, `>&`, `<&` and `|&` are not background runs. Quotes and escapes are skipped, so `echo '&'` is not one.
+ * The parser splits statements on `&` and doesn't keep the separator, so this scans the text itself.
+ */
+export function hasBackgroundAmpersand(command: string): boolean {
+  let quote: '"' | "'" | undefined;
+  for (let i = 0; i < command.length; i++) {
+    const c = command[i];
+    if (quote) {
+      if (c === quote) quote = undefined;
+      else if (c === '\\' && quote === '"') i++;
+      continue;
+    }
+    if (c === '\\') i++;
+    else if (c === '"' || c === "'") quote = c;
+    else if (c === '&' && isBackgroundAt(command, i)) return true;
+  }
+  return false;
+}
+
+/** Whether the `&` at `i` (outside quotes) is a background operator rather than part of a redirect or `&&`. */
+function isBackgroundAt(command: string, i: number): boolean {
+  const before = command[i - 1];
+  const after = command[i + 1];
+  return ![after, before].some((c) => c === '&' || c === '>' || c === '<' || c === '|');
+}
+
+/**
  * The hint for a foreground command that timed out while its output shows a server or watcher running, or
  * undefined for any other output. The caller adds the `[hint: …]` wrapper. It only runs after a timeout, so a
  * build that finishes normally never gets it.

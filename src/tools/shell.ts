@@ -26,7 +26,7 @@ import {
   secretTextReason,
   sensitiveTextReason,
 } from './sensitive';
-import { cdHint, serverHint, setupHints } from './setuphints';
+import { cdHint, hasBackgroundAmpersand, serverHint, setupHints } from './setuphints';
 import { type Command, parseShellLine, type Redirect, type ShellLine } from './shellwords';
 
 // ── read-only commands ──────────────────────────────────────────────────────
@@ -230,6 +230,10 @@ function isDestructiveGit(argv: string[]): boolean {
       return false;
   }
 }
+
+/** The hint for a foreground command that timed out with a `&` in it: the backgrounded part holds the output open. */
+const AMPERSAND_HINT =
+  'A command ending in & keeps running and holds the output open, so quail waited for the timeout. Run it with background=true and read it with the jobs tool.';
 
 /** The package managers whose `publish` uploads a package, whatever options come before it. */
 const PACKAGE_MANAGERS = new Set(['npm', 'pnpm', 'yarn']);
@@ -1204,6 +1208,8 @@ export const runCommandTool = defineTool({
         body += hintsFor(out);
         const server = run.stoppedFor === 'timeout' ? serverHint(out) : undefined;
         if (server) body += `\n[hint: ${server}]`;
+        // The command's own `&` kept the output pipe open, so the wait was for the timeout, not for the command.
+        if (run.stoppedFor === 'timeout' && hasBackgroundAmpersand(command)) body += `\n[hint: ${AMPERSAND_HINT}]`;
         const cd = code === 0 && !stopped ? cdHint(command) : undefined;
         if (cd) body += `\n[hint: ${cd}]`;
         if (offlineNote && code !== 0) body += offlineNote;
