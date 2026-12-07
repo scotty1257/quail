@@ -252,6 +252,48 @@ describe('agent loop', () => {
 const yes = async () => 'yes' as const;
 const sig = () => new AbortController().signal;
 
+describe('a reply cut off at the token limit', () => {
+  const cutOff = (calls: { function: { name: string; arguments: Record<string, unknown> } }[]) => ({
+    tool_calls: calls,
+    doneReason: 'length',
+  });
+
+  it('does not run the cut-off call, tells the model to write in parts, and notices the human', async () => {
+    const s = await session('code');
+    fake.script = [
+      cutOff([{ function: { name: 'write_file', arguments: { path: 'big.txt', content: 'x' } } }]),
+      { content: 'ok' },
+    ];
+    const evs = await collect(s.run('make big.txt', { signal: sig(), approve: yes }));
+    expect(existsSync(join(s.cwd, 'big.txt'))).toBe(false);
+    expect(fake.requests[1].messages.at(-1)!.content).toContain('cut off');
+    expect(fake.requests[1].messages.at(-1)!.content).toContain('edit_file');
+    const notice = evs.find((e) => e.type === 'notice' && /token limit/.test(e.text));
+    expect(notice).toMatchObject({ type: 'notice', text: expect.stringContaining('watchdog.maxTokens') });
+  });
+
+  it('runs the calls before the cut-off one, and not the cut-off one', async () => {
+    const s = await session('code');
+    fake.script = [
+      cutOff([
+        { function: { name: 'write_file', arguments: { path: 'first.txt', content: 'a' } } },
+        { function: { name: 'write_file', arguments: { path: 'big.txt', content: 'x' } } },
+      ]),
+      { content: 'ok' },
+    ];
+    await collect(s.run('make two files', { signal: sig(), approve: yes }));
+    expect(readFileSync(join(s.cwd, 'first.txt'), 'utf8')).toBe('a');
+    expect(existsSync(join(s.cwd, 'big.txt'))).toBe(false);
+  });
+
+  it('runs a call from a reply that ended normally', async () => {
+    const s = await session('code');
+    fake.script = [call('write_file', { path: 'big.txt', content: 'x' }), { content: 'ok' }];
+    await collect(s.run('make big.txt', { signal: sig(), approve: yes }));
+    expect(readFileSync(join(s.cwd, 'big.txt'), 'utf8')).toBe('x');
+  });
+});
+
 describe('plan mode', () => {
   it('refuses edits, then switches to auto with the approved plan', async () => {
     const s = await session('code');

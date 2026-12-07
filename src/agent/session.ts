@@ -782,7 +782,7 @@ export class Session {
         }
 
         const ranTask = calls.some((c) => c.function.name === 'task');
-        if ((yield* this.runToolCalls(calls, state, opts)) === 'stop') return;
+        if ((yield* this.runToolCalls(calls, state, opts, answered.cutOffAt)) === 'stop') return;
         state.endStep();
         // A subagent's requests have since displaced this conversation from the server's cache.
         if (ranTask) state.lastThink = undefined;
@@ -836,7 +836,7 @@ export class Session {
     state: TurnState,
     step: number,
     opts: TurnOptions,
-  ): AsyncGenerator<AgentEvent, { reply?: Message } | 'retry' | 'stop'> {
+  ): AsyncGenerator<AgentEvent, { reply?: Message; cutOffAt?: number } | 'retry' | 'stop'> {
     const reasoning = reasoningReplay(this.config, this.model);
     const req = buildRequest({ prefix: this.frozenPrefix, history: this.messages, reasoning });
     const stepThink = state.noThinkOnce
@@ -855,6 +855,7 @@ export class Session {
     const watch = new Watchdog(limits.requestSec, opts.signal);
     const started = Date.now();
     let reply: Message | undefined;
+    let cutOffAt: number | undefined;
     let failed: 'cut_off' | 'bad_tool_call' | Error | undefined;
     try {
       for await (const ev of chatStream(this.config.host, {
@@ -896,6 +897,10 @@ export class Session {
             break;
           }
           reply = m;
+          // A reply that hit the decode cap while writing tool calls: only its last call can be cut off (see
+          // cutOffCall). The cap is the number the model is told about, so it is only known when one is set.
+          const hitCap = ev.stats.metrics.doneReason === 'length' && limits.maxTokens > 0;
+          cutOffAt = hitCap && m.tool_calls?.length ? limits.maxTokens : undefined;
           yield* this.acceptReply(m, ev.stats, req, { state, step, stepThink, reasoning, reloadCause: reload?.cause });
         } else if (ev.type === 'progress') watch.progress('');
         else {
@@ -940,7 +945,7 @@ export class Session {
     state.partial = '';
     state.cutOffRetried = false; // the step finished: a cut-off at a later step gets its own retry
     state.badToolCallRetried = false;
-    return { reply };
+    return { reply, cutOffAt };
   }
 
   /**
@@ -1305,15 +1310,48 @@ export class Session {
     return false;
   }
 
-  /** Run one step's tool calls in order. 'stop' ends the turn: the user said no, or cancelled. */
+  /**
+   * Run one step's tool calls in order. 'stop' ends the turn: the user said no, or cancelled. `cutOffAt` is the token
+   * limit when the reply ran out of tokens, in which case its last call is the one that was cut off.
+   */
   private async *runToolCalls(
     calls: ToolCall[],
     state: TurnState,
     opts: TurnOptions,
+    cutOffAt?: number,
   ): AsyncGenerator<AgentEvent, 'stop' | undefined> {
     state.stepFailed = false;
-    for (const call of calls) if ((yield* this.runToolCall(call, state, opts)) === 'stop') return 'stop';
+    const runnable = cutOffAt === undefined ? calls : calls.slice(0, -1);
+    for (const call of runnable) if ((yield* this.runToolCall(call, state, opts)) === 'stop') return 'stop';
+    if (cutOffAt !== undefined) yield* this.cutOffCall(calls[calls.length - 1], cutOffAt, state);
     yield* this.handOver(state, opts.signal);
+  }
+
+  /**
+   * The last call of a reply that hit its token limit mid-arguments. Its arguments never finished, so they are not
+   * parsed (the backend hands over `{}`), and running it would fail with "path is required", which is wrong and sends
+   * the model back to the same long call. Instead it gets a result that says it was cut off, so the model writes the
+   * content in parts, and the human is told which setting raises the limit.
+   */
+  private *cutOffCall(call: ToolCall, limit: number, state: TurnState): Generator<AgentEvent> {
+    const name = call.function.name;
+    const answer = new CallAnswer(
+      randomUUID(),
+      name,
+      (content) => {
+        this.messages.push({ role: 'tool', content: normalizeText(content), tool_name: name });
+      },
+      state.outcomes,
+    );
+    const text = `This call was cut off: your reply reached its ${limit}-token limit before the arguments were complete, so it didn't run. Write long content in smaller parts: create the file with the first part, then add the rest with edit_file.`;
+    state.stepFailed = true;
+    answer.outcome({ ok: false });
+    answer.answer(text);
+    yield answer.end({ output: text, isError: true, summary: 'cut off at the token limit' });
+    yield {
+      type: 'notice',
+      text: `The model's reply hit the ${limit}-token limit in the middle of a ${name} call, so it wasn't run. Raise watchdog.maxTokens if this keeps happening.`,
+    };
   }
 
   /**
