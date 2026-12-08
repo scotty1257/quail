@@ -1,8 +1,8 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { SLASH_COMMANDS } from '../src/ui/slash';
-import { buildInventory, type Entry, renderMarkdown } from './parity/inventory';
+import { buildInventory, type Entry, renderMarkdown, WEB_SEARCH_ENV } from './parity/inventory';
 
 /**
  * The parity inventory is generated from the code, and committed. This test fails when the two drift apart, so the
@@ -18,6 +18,9 @@ const WAITS_FOR_IDLE_COUNT = 12;
 const SLASH_COUNT = 36;
 const ALIAS_COUNT = 4;
 const CLASSIFICATIONS = ['native', 'engine-only', 'terminal-only', 'not-yet-mapped'];
+
+// A search key exported in the shell would add a web search tool and change the inventory.
+for (const key of WEB_SEARCH_ENV) vi.stubEnv(key, undefined);
 
 if (process.env.UPDATE_PARITY === '1') {
   const entries = buildInventory();

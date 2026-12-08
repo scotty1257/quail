@@ -57,44 +57,35 @@ void allEventTypesListed;
 export const ANSWER_NAMES = ['yes', 'always', 'project', 'no', 'feedback', 'edit'] as const;
 type AnswerName = (typeof ANSWER_NAMES)[number];
 
-/** One sample per name, so a name that isn't an ApprovalAnswer fails to compile. */
-const ANSWER_SAMPLES: Record<AnswerName, ApprovalAnswer> = {
-  yes: 'yes',
-  always: 'always',
-  project: 'project',
-  no: 'no',
-  feedback: { feedback: '' },
-  edit: { edit: {} },
-};
-void ANSWER_SAMPLES;
+/** The name of each ApprovalAnswer shape: a string answer itself, an object answer its one key. */
+type AnswerShapeName<A> = A extends string ? A : keyof A;
+type MissingAnswer = Exclude<AnswerShapeName<ApprovalAnswer>, AnswerName>;
+type ExtraAnswer = Exclude<AnswerName, AnswerShapeName<ApprovalAnswer>>;
+/** Fails to compile when ApprovalAnswer gains a shape this list doesn't name, or loses one it does. */
+const answerNamesExact: [MissingAnswer, ExtraAnswer] extends [never, never] ? true : never = true;
+void answerNamesExact;
 
 /** Modes whose tool lists the inventory records. */
 const MODES: Mode[] = ['code', 'chat', 'ask'];
 
-/** Environment variables that add a web search provider; the inventory is built with none of them set. */
-const WEB_SEARCH_ENV = ['OLLAMA_API_KEY', 'BRAVE_API_KEY', 'FIRECRAWL_API_KEY'];
+/** Environment variables that add a web search provider: the caller unsets them so the tool lists are the defaults. */
+export const WEB_SEARCH_ENV = ['OLLAMA_API_KEY', 'BRAVE_API_KEY', 'FIRECRAWL_API_KEY'];
 
 const CLASSIFICATION_OVERRIDES: Record<string, Classification> = {
   'flag:--inline': 'terminal-only',
 };
 
 /**
- * Runs `build` as a macOS run with no web search keys, since the tool list depends on both: the reminders tool is
- * darwin-only, and a web search key in the environment adds a search tool. Restores both afterwards.
+ * Runs `build` as a macOS run, since the reminders tool is darwin-only and the inventory must be the same on Linux CI.
+ * The web search keys are the caller's to unset (vi.stubEnv in the test).
  */
-function asMacWithoutSearchKeys<T>(build: () => T): T {
+function asMac<T>(build: () => T): T {
   const platform = Object.getOwnPropertyDescriptor(process, 'platform');
-  const saved = WEB_SEARCH_ENV.map((k) => [k, process.env[k]] as const);
   Object.defineProperty(process, 'platform', { value: 'darwin' });
-  for (const k of WEB_SEARCH_ENV) delete process.env[k];
   try {
     return build();
   } finally {
     if (platform) Object.defineProperty(process, 'platform', platform);
-    for (const [k, v] of saved) {
-      if (v === undefined) delete process.env[k];
-      else process.env[k] = v;
-    }
   }
 }
 
@@ -127,7 +118,7 @@ function sortById(entries: Entry[]): Entry[] {
 
 /** Every entry, sorted by id. Pure apart from reading the code: no timestamps, no paths. */
 export function buildInventory(): Entry[] {
-  const tools = asMacWithoutSearchKeys(toolEntries);
+  const tools = asMac(toolEntries);
   return sortById([
     ...slashEntries(),
     ...Object.keys(COMMANDS).map((name) => entry(`cli:${name}`, 'cli', name)),
