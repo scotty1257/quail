@@ -77,6 +77,22 @@ describe('the settings panel', () => {
     app.unmount();
   });
 
+  it('toggles a restart setting back on the second enter, though the running config keeps its old value', async () => {
+    const path = tempConfig('[ui]\nfullscreen = true\n');
+    const { stdin, app } = await mount(path);
+    const at = CONFIG_FIELDS.findIndex((f) => f.key === 'ui.fullscreen');
+    for (let i = 0; i < at; i++) {
+      stdin.write(DOWN);
+      await wait(10);
+    }
+    stdin.write(ENTER);
+    await wait(80);
+    stdin.write(ENTER);
+    await wait(80);
+    expect(readFileSync(path, 'utf8')).toMatch(/\[ui\][^[]*fullscreen = true/);
+    app.unmount();
+  });
+
   it('calls onClose on escape', async () => {
     const { stdin, app, onClose } = await mount(tempConfig('[ui]\nfullscreen = true\n'));
     stdin.write(ESC);

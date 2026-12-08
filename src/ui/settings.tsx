@@ -30,13 +30,20 @@ export function SettingsPanel({
   onClose: () => void;
 }) {
   const [state, setState] = useState<PageState>({ cursor: 0 });
+  // What this page saved, by key. A setting that takes effect at the next start stays as it was in the running config,
+  // so the page shows (and cycles from) the value it wrote, not the one the session still runs with.
+  const [saved, setSaved] = useState<ReadonlyMap<string, TomlScalar>>(new Map());
+  const current = (f: ConfigField) => (saved.has(f.key) ? (saved.get(f.key) as TomlScalar) : fieldValue(config, f));
 
   useInput((input, key) => {
-    const result = pageKey(state, toPageKey(input, key), CONFIG_FIELDS, (f) => fieldValue(config, f));
+    const result = pageKey(state, toPageKey(input, key), CONFIG_FIELDS, current);
     if (result.close) return onClose();
     let next = result.state;
     if (result.save) {
-      next = { ...next, message: saveSetting(path, config, result.save.field, result.save.value, onApplied) };
+      const { field, value } = result.save;
+      const message = saveSetting(path, config, field, value, onApplied);
+      if (message?.tone === 'ok') setSaved((m) => new Map(m).set(field.key, value));
+      next = { ...next, message };
     }
     setState(next);
   });
@@ -59,7 +66,7 @@ export function SettingsPanel({
             row={row}
             selected={i === cursor}
             draft={i === cursor ? state.draft : undefined}
-            config={config}
+            current={current}
           />
         ))}
       </Box>
@@ -117,13 +124,13 @@ function SettingsRow({
   row,
   selected,
   draft,
-  config,
+  current,
 }: {
   row: PageRow;
   selected: boolean;
   /** The text being typed, when this row's field is being edited. */
   draft?: string;
-  config: Config;
+  current: (f: ConfigField) => TomlScalar;
 }) {
   if ('heading' in row) {
     return (
@@ -137,7 +144,7 @@ function SettingsRow({
     <Text>
       <Text color={selected ? theme.accent : theme.faint}>{selected ? '❯ ' : '  '}</Text>
       <Text color={selected ? theme.cream : theme.text}>{field.label.padEnd(LABEL_WIDTH)}</Text>
-      <FieldValue field={field} value={fieldValue(config, field)} draft={draft} />
+      <FieldValue field={field} value={current(field)} draft={draft} />
     </Text>
   );
 }
