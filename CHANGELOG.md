@@ -131,6 +131,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - Cancelling now also stops an Ollama request that is still waiting for the model to load.
 
 ### Fixed
+- A command wrapped as `sh -c 'cd <folder> && …'` (or `bash -c`) into a folder of the project no longer asks in auto mode, the same as when it's written without `sh -c`. Everything inside the quotes gets the usual checks.
 - A dev server's log that a command writes to a temp folder and reads back on the same line (`npm run dev > /tmp/vite.log 2>&1 & sleep 3; cat /tmp/vite.log`) no longer counts as reading a file outside the project, so the rest of the session no longer asks before every network command. Reading any other file outside the project, an appended log, or one read through a pipe still does.
 - In auto mode, `rm -rf` and `rm -f` of project files no longer ask when `/rewind` can bring them back, or when they are build output such as `node_modules` or `dist`. Small models delete their own work this way when they backtrack, and every one used to stop for a prompt. A gitignored file, a database or log, a file made since the turn started, a glob, a path outside the project, or any delete with `checkpoints = false` still asks.
 - A shell command wider than the terminal no longer shows as `●Run  c` on a broken line: the dot and the tool name keep their place, and the command is cut short with "…".
