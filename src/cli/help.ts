@@ -27,6 +27,7 @@ ${chalk.bold('Usage')}
   quail models nvidia [words]    NVIDIA NIM models: context, vision, tool calling
   quail memory [list|add|rm]     manage long-term memory
   quail sessions [list|search|rm|prune]  list, search, delete or prune saved sessions
+  quail settings                 change settings with the arrow keys (the /settings page)
   quail config                   create/show the config file
   quail config list|get|set      list, read or change a setting (quail config set maxSteps 60)
   quail doctor                   check Ollama, models, config, git, sandbox and terminal

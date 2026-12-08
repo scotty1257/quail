@@ -11,6 +11,7 @@ import { modelsCommand } from './models';
 import { profileCommand } from './profile';
 import { serveCommand } from './serve';
 import { sessionsCommand } from './sessions';
+import { settingsCommand } from './settings';
 import { setupCommand } from './setup';
 import { shellInitCommand } from './shell-init';
 import { statsCommand } from './stats';
@@ -25,6 +26,7 @@ export const COMMANDS: Readonly<Record<string, Command>> = {
   memory: memoryCommand,
   memories: memoryCommand,
   config: configCommand,
+  settings: settingsCommand,
   help: () => console.log(HELP),
   cmd: cmdCommand,
   'shell-init': shellInitCommand,
