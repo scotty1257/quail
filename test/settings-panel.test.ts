@@ -1,0 +1,87 @@
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { PassThrough } from 'node:stream';
+import { render } from 'ink';
+import { createElement } from 'react';
+import { describe, expect, it, vi } from 'vitest';
+import { DEFAULTS } from '../src/config';
+import { CONFIG_FIELDS } from '../src/configfields';
+import { SettingsPanel } from '../src/ui/settings';
+
+/** A terminal Ink can read keys from and draw to. */
+function terminal() {
+  const stdin = new PassThrough() as unknown as NodeJS.ReadStream;
+  stdin.isTTY = true;
+  stdin.setRawMode = () => stdin;
+  stdin.ref = () => stdin;
+  stdin.unref = () => stdin;
+  const stdout = new PassThrough() as unknown as NodeJS.WriteStream;
+  stdout.columns = 160;
+  stdout.rows = 60;
+  let all = '';
+  const write = stdout.write.bind(stdout);
+  stdout.write = ((chunk: string) => {
+    all += String(chunk);
+    return write(chunk);
+  }) as typeof stdout.write;
+  return { stdin, stdout, text: () => all };
+}
+
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+const DOWN = '\u001B[B';
+const ENTER = '\r';
+const ESC = '\u001B';
+
+function tempConfig(text: string): string {
+  const path = join(mkdtempSync(join(tmpdir(), 'quail-settings-panel-')), 'config.toml');
+  writeFileSync(path, text);
+  return path;
+}
+
+async function mount(path: string, onClose = vi.fn()) {
+  const t = terminal();
+  const config = structuredClone(DEFAULTS);
+  const app = render(createElement(SettingsPanel, { config, path, height: 40, onClose }), {
+    stdin: t.stdin,
+    stdout: t.stdout,
+    debug: true,
+    patchConsole: false,
+  });
+  await wait(50);
+  return { ...t, app, onClose };
+}
+
+describe('the settings panel', () => {
+  it('draws the title and the Models heading on the first frame', async () => {
+    const { text, app } = await mount(tempConfig('[ui]\nfullscreen = true\n'));
+    expect(text()).toContain('Settings');
+    expect(text()).toContain('Models');
+    app.unmount();
+  });
+
+  it('turns a bool setting off in config.toml on enter and says when it takes effect', async () => {
+    const path = tempConfig('[ui]\nfullscreen = true\n');
+    const { stdin, text, app, onClose } = await mount(path);
+    const at = CONFIG_FIELDS.findIndex((f) => f.key === 'ui.fullscreen');
+    for (let i = 0; i < at; i++) {
+      stdin.write(DOWN);
+      await wait(10);
+    }
+    stdin.write(ENTER);
+    await wait(80);
+    expect(readFileSync(path, 'utf8')).toMatch(/\[ui\][^[]*fullscreen = false/);
+    expect(text()).toContain('Takes effect next time quail starts');
+    expect(onClose).not.toHaveBeenCalled();
+    app.unmount();
+  });
+
+  it('calls onClose on escape', async () => {
+    const { stdin, app, onClose } = await mount(tempConfig('[ui]\nfullscreen = true\n'));
+    stdin.write(ESC);
+    await wait(80);
+    expect(onClose).toHaveBeenCalledTimes(1);
+    app.unmount();
+  });
+});

@@ -32,6 +32,7 @@ function fakeHost(cwd: string, session: Partial<Session> = {}) {
     setPicker: vi.fn(),
     setConflict: vi.fn(),
     setConnect: vi.fn(),
+    openSettings: vi.fn(),
     requestExit: vi.fn(async () => {}),
     showLastOutput: vi.fn(),
     toggleAuto: vi.fn(),

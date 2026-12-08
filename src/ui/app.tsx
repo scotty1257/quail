@@ -5,6 +5,7 @@ import { type CustomCommand, loadCommands } from '../commands';
 import { modelCapabilities } from '../llm/client';
 import { mcpClients, mcpSkipped } from '../mcp';
 import { saveMemory, suggestMemories } from '../memory';
+import { configPath } from '../paths';
 import { autoModeWarning } from '../startup';
 import { Approval } from './approval';
 import { useTerminalChrome } from './chrome';
@@ -26,6 +27,8 @@ import { exitSteps } from './lifecycle';
 import { createPathCache } from './mentionpaths';
 import { mentionCandidates, prepareMessage } from './mentions';
 import { ScrollHint, useViewport, ViewportFrame } from './scroll';
+import { SettingsPanel } from './settings';
+import { applyLive } from './settingspage';
 import { helpList, type Picker, runSlash, type SlashHost } from './slash';
 import { StatusBar, useStatusLine } from './statusbar';
 import { theme } from './theme';
@@ -78,6 +81,8 @@ export function App({
   };
   // /connect <provider>: asking for an API key.
   const [connect, setConnect] = useState<{ provider: string } | null>(null);
+  // /settings: the settings page, open in place of the input until esc or ctrl+c closes it.
+  const [settings, setSettings] = useState(false);
   const [review, setReview] = useState<string[] | null>(null);
   const [, setInputValue] = useState('');
   const [suggesting, setSuggesting] = useState(false);
@@ -218,6 +223,7 @@ export function App({
     setPicker,
     setConflict,
     setConnect,
+    openSettings: () => setSettings(true),
     requestExit,
     showLastOutput,
     toggleAuto,
@@ -331,9 +337,10 @@ export function App({
     review: !!review,
     connect: !!connect,
     closeConnect: () => setConnect(null),
-    picker: !!picker || !!conflict,
+    picker: !!picker || !!conflict || settings,
     closePicker: () => {
       setPicker(null);
+      setSettings(false);
       if (conflict) answerConflict(conflict, 'cancel');
     },
     dictating,
@@ -371,6 +378,15 @@ export function App({
             setConnect(null);
             if (saved) notice(saved, 'ok');
           }}
+        />
+      ) : null}
+      {settings ? (
+        <SettingsPanel
+          config={session.config}
+          path={configPath()}
+          height={Math.max(6, (rows || 24) - 12)}
+          onApplied={(field, value) => applyLive(session, field, value)}
+          onClose={() => setSettings(false)}
         />
       ) : null}
       {approval ? (
@@ -432,7 +448,7 @@ export function App({
       {!oneShot && !review ? (
         <Box flexDirection="column">
           <TextInput
-            active={!approval && !picker && !conflict && !connect && phase !== 'remembering'}
+            active={!approval && !picker && !conflict && !connect && !settings && phase !== 'remembering'}
             onSubmit={submit}
             onChange={setInputValue}
             history={history.current}

@@ -22,6 +22,7 @@ function fakeHost(over: Partial<SlashHost> = {}, session: Partial<Session> = {})
     setPicker: vi.fn(),
     setConflict: vi.fn(),
     setConnect: vi.fn(),
+    openSettings: vi.fn(),
     requestExit: vi.fn(async () => {}),
     showLastOutput: vi.fn(),
     toggleAuto: vi.fn(),
@@ -41,6 +42,12 @@ function fakeHost(over: Partial<SlashHost> = {}, session: Partial<Session> = {})
 }
 
 describe('the slash-command registry', () => {
+  it('/settings opens the settings page', async () => {
+    const host = fakeHost();
+    await runSlash('/settings', host);
+    expect(host.openSettings).toHaveBeenCalledTimes(1);
+  });
+
   it('lists every built-in in /help, in table order, with its help line', async () => {
     const host = fakeHost();
     await runSlash('/help', host);

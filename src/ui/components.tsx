@@ -88,7 +88,7 @@ const bannerMode = (mode: string) => ({ ask: 'ask', chat: 'assistant', code: 'co
 // ── transcript items ────────────────────────────────────────────────────────
 
 /** A filled panel with an accent bar down its left edge (opencode style) in place of a ruled box. */
-function Panel({
+export function Panel({
   bar,
   bg = theme.panel,
   children,

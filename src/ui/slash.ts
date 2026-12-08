@@ -62,6 +62,8 @@ export interface SlashContext {
   /** Ask before overwriting changes made outside quail (/undo, /rewind); nothing is written until a choice. */
   setConflict: (c: ConflictPrompt | null) => void;
   setConnect: (c: { provider: string }) => void;
+  /** Open the settings page (/settings). */
+  openSettings: () => void;
   requestExit: () => Promise<void>;
   showLastOutput: () => void;
   toggleAuto: () => void;
@@ -151,6 +153,11 @@ export const SLASH_COMMANDS: SlashCommand[] = [
   { name: '/memory', help: 'list what quail remembers (/memory forget <id>)', aliases: ['/memories'], run: cmdMemory },
   { name: '/todos', help: 'show open todos', run: cmdTodos },
   { name: '/config', help: 'show config file locations', run: cmdConfig },
+  {
+    name: '/settings',
+    help: 'change settings (models, approvals, interface, voice…) and save them to config.toml',
+    run: (c) => c.openSettings(),
+  },
   { name: '/doctor', help: 'check Ollama, models, config, git, sandbox and terminal', run: cmdDoctor },
   { name: '/exit', help: 'quit', aliases: ['/quit'], run: cmdExit },
 ];
@@ -925,6 +932,7 @@ function cmdConfig(ctx: SlashContext) {
     [
       `- Config: \`${tildify(configPath())}\``,
       `- Persona: \`${tildify(personaPath())}\` _(free-form notes on how quail should talk to you)_`,
+      `- Change settings: \`/settings\``,
       `- Custom commands: \`${tildify(commandsDir())}/*.md\` and \`.quail/commands/*.md\``,
       `- Web search: ${searchProvider(s.config) ?? 'not configured — run `quail setup search`'}`,
       `- Grounding: ${s.grounding} · escalation after ${s.escalateAfter || 'never'} failures → \`${s.config.models.heavy}\``,
