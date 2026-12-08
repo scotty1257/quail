@@ -16,6 +16,19 @@ await build({
   logLevel: 'warning',
 });
 
+// The desktop helper the Mac app spawns: protocol frames on stdout only (see src/desktop/main.ts).
+await build({
+  entryPoints: ['src/desktop/main.ts'],
+  outfile: 'dist/desktop-helper.js',
+  bundle: true,
+  platform: 'node',
+  format: 'esm',
+  target: 'node22',
+  packages: 'external',
+  sourcemap: 'linked',
+  logLevel: 'warning',
+});
+
 // The launcher (see scripts/launcher.mjs for why it is a separate module).
 writeFileSync('dist/quail.js', launcher('./app.js'));
 chmodSync('dist/quail.js', 0o755);
