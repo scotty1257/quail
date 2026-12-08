@@ -40,12 +40,13 @@ export function Approval({
   const [feedback, setFeedback] = useState(false);
   // run_command: change the command before running it.
   const [editing, setEditing] = useState(false);
-  const canEdit = req.tool.name === 'run_command' && typeof req.args.command === 'string' && !req.sandboxBlocked;
   const verb = toolVerb[req.tool.name] ?? req.tool.name;
   const isPlan = req.tool.name === 'exit_plan';
   const blocked = req.sandboxBlocked;
   // The answers offered here are the same ones the Mac helper offers (src/interaction/approvals.ts).
   const options = approvalChoices(req);
+  // The e key opens the editor only when the list offers it, so the rule lives in one place.
+  const canEdit = options.some((o) => o.answer === 'edit');
 
   const choose = (k: number) => {
     const a = options[k].answer;
