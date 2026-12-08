@@ -10,13 +10,13 @@ export async function openRouterCheck(): Promise<Check> {
       status: 'ok',
       detail: 'not connected (optional) — quail setup openrouter to use hosted models',
     };
-  const { checkOpenRouterKey } = await import('../llm/openrouter');
+  const { checkOpenRouterKey, creditNote } = await import('../llm/openrouter');
   const r = await checkOpenRouterKey(or.apiKey);
   return r.ok
     ? {
         name: 'OpenRouter',
         status: 'ok',
-        detail: `key accepted${r.label ? ` (${r.label})` : ''}${typeof r.remaining === 'number' ? ` · $${r.remaining.toFixed(2)} credit left` : ''}`,
+        detail: `key accepted${r.label ? ` (${r.label})` : ''}${creditNote(r.remaining)}`,
       }
     : { name: 'OpenRouter', status: 'fail', detail: r.error, fix: 'quail setup openrouter (paste a new key)' };
 }

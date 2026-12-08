@@ -80,10 +80,39 @@ export async function checkOpenRouterKey(
     if (res.status === 401 || res.status === 403) return { ok: false, error: 'OpenRouter rejected this key' };
     if (!res.ok) return { ok: false, error: `OpenRouter answered HTTP ${res.status}` };
     const d = ((await res.json()) as { data?: { label?: string; limit_remaining?: number | null } }).data ?? {};
-    return { ok: true, label: d.label, remaining: d.limit_remaining };
+    const balance = await accountBalance(key, fetchImpl);
+    const cap = typeof d.limit_remaining === 'number' ? d.limit_remaining : undefined;
+    const remaining = balance === undefined ? d.limit_remaining : Math.min(balance, cap ?? balance);
+    return { ok: true, label: d.label, remaining };
   } catch (e) {
     return { ok: false, error: `couldn't reach OpenRouter: ${(e as Error).message}` };
   }
+}
+
+/**
+ * The account's unspent credit, or undefined when OpenRouter doesn't say. The key's limit_remaining is only its
+ * spending cap: a free-tier account with a $50 cap has $50 "remaining" and $0 to spend, and paid models answer 402.
+ */
+async function accountBalance(key: string, fetchImpl: typeof fetch): Promise<number | undefined> {
+  try {
+    const res = await fetchImpl(`${OPENROUTER_API}/credits`, {
+      headers: { Authorization: `Bearer ${key}` },
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (!res.ok) return undefined;
+    const d = ((await res.json()) as { data?: { total_credits?: unknown; total_usage?: unknown } }).data ?? {};
+    if (typeof d.total_credits !== 'number' || typeof d.total_usage !== 'number') return undefined;
+    return Math.max(0, d.total_credits - d.total_usage);
+  } catch {
+    return undefined;
+  }
+}
+
+/** The credit part of a key-check line: what is left, or, at zero, what that means and where to add more. */
+export function creditNote(remaining: number | null | undefined): string {
+  if (typeof remaining !== 'number') return '';
+  if (remaining < 0.005) return ' · no credit: only :free models run (add credit at openrouter.ai/settings/credits)';
+  return ` · $${remaining.toFixed(2)} credit left`;
 }
 
 const price = (n: number) => (n === 0 ? 'free' : n < 0.1 ? `$${n.toFixed(3)}` : `$${n.toFixed(2)}`);

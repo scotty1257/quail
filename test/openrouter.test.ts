@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { maskKey, saveKey, storedKey } from '../src/credentials';
-import { checkOpenRouterKey, modelHint, parseCatalog, sortForPicker } from '../src/llm/openrouter';
+import { checkOpenRouterKey, creditNote, modelHint, parseCatalog, sortForPicker } from '../src/llm/openrouter';
 
 const catalog = {
   data: [
@@ -58,6 +58,31 @@ describe('OpenRouter key check', () => {
       label: 'quail',
       remaining: 4.5,
     });
+  });
+  it("reports the account's credit, not the key's spending cap", async () => {
+    // Measured: a free-tier account with a $50 cap on its key showed "$50.00 credit left" and then got 402 on a paid model.
+    const routes = (async (url: string) =>
+      new Response(
+        JSON.stringify(
+          url.endsWith('/credits')
+            ? { data: { total_credits: 0, total_usage: 0.000229 } }
+            : { data: { label: 'k', limit_remaining: 49.999771 } },
+        ),
+      )) as unknown as typeof fetch;
+    expect(await checkOpenRouterKey('k', routes)).toMatchObject({ ok: true, remaining: 0 });
+  });
+  it("falls back to the key's cap when the credits endpoint doesn't answer", async () => {
+    const routes = (async (url: string) =>
+      url.endsWith('/credits')
+        ? new Response('', { status: 500 })
+        : new Response(JSON.stringify({ data: { limit_remaining: 7 } }))) as unknown as typeof fetch;
+    expect(await checkOpenRouterKey('k', routes)).toMatchObject({ ok: true, remaining: 7 });
+  });
+  it('says what no credit means and where to add it', () => {
+    expect(creditNote(4.5)).toBe(' · $4.50 credit left');
+    expect(creditNote(0)).toBe(' · no credit: only :free models run (add credit at openrouter.ai/settings/credits)');
+    expect(creditNote(null)).toBe('');
+    expect(creditNote(undefined)).toBe('');
   });
   it('rejects a bad key', async () => {
     expect(await checkOpenRouterKey('k', fake(401, {}))).toEqual({ ok: false, error: 'OpenRouter rejected this key' });

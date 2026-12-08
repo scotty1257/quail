@@ -53,11 +53,10 @@ export async function verifyKey(provider: string, key: string): Promise<{ ok: bo
     return r.ok ? { ok: true, detail: 'key accepted' } : { ok: false, detail: r.error };
   }
   if (provider !== 'openrouter') return { ok: true, detail: 'saved (not checked: no key endpoint for this provider)' };
-  const { checkOpenRouterKey } = await import('./llm/openrouter');
+  const { checkOpenRouterKey, creditNote } = await import('./llm/openrouter');
   const r = await checkOpenRouterKey(key);
   if (!r.ok) return { ok: false, detail: r.error };
-  const credit = typeof r.remaining === 'number' ? ` · $${r.remaining.toFixed(2)} credit left` : '';
-  return { ok: true, detail: `key accepted${r.label ? ` (${r.label})` : ''}${credit}` };
+  return { ok: true, detail: `key accepted${r.label ? ` (${r.label})` : ''}${creditNote(r.remaining)}` };
 }
 
 /** `quail setup <provider> [--remove]`: ask for the key, check it, save it. */
