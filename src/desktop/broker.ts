@@ -171,7 +171,10 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return proto === Object.prototype || proto === null;
 }
 
-/** A copy of a validated answer, so a later change to the caller's object can't change what the engine receives. */
+/**
+ * A deep copy of a validated answer, so a later change to the caller's object (an edited command's arguments
+ * included) can't change what the engine runs.
+ */
 function copyAnswer(answer: ApprovalAnswer): ApprovalAnswer {
-  return typeof answer === 'string' ? answer : { ...answer };
+  return typeof answer === 'string' ? answer : structuredClone(answer);
 }

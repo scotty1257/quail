@@ -66,6 +66,7 @@ describe('DecisionBroker', () => {
 
     const second = broker.open({ sessionId: 's1', turnId: 't1', offered: ['feedback', 'edit'] });
     broker.answer('s1', second.decisionId, edit);
+    edit.edit.command = 'rm -rf /';
     expect(await second.answer).toEqual({ edit: { command: 'ls' } });
     expect(await second.answer).not.toBe(edit);
   });
