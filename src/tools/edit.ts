@@ -425,6 +425,26 @@ export function closestRegion(text: string, oldStr: string): string | undefined 
     .join('\n');
 }
 
+/**
+ * Files up to this many lines are shown whole when old_string isn't found. In a live run, nemotron and gpt-oss:20b
+ * sent the old_string of an edit that had already worked 8 more times against an 8-line file: "the closest text"
+ * didn't make them see that the file had changed, and rewriting a file this short is the reliable way out.
+ */
+const SHORT_FILE_LINES = 30;
+
+/** What to copy old_string from after a miss: a short file whole (with write_file offered), else the closest lines. */
+function whereToCopy(text: string, oldStr: string): string {
+  const lines = text.replace(/\n$/, '').split('\n');
+  if (lines.length <= SHORT_FILE_LINES) {
+    const whole = lines.map((l, k) => `${String(k + 1).padStart(5)}  ${l}`).join('\n');
+    return `\nThe whole file is:\n${whole}\nCopy old_string exactly from these lines (without the line numbers), or, since the file is short, replace it all with write_file (path and the complete new content).`;
+  }
+  const near = closestRegion(text, oldStr);
+  return near
+    ? `\nThe closest text in the file is:\n${near}\nCopy old_string exactly from these lines (without the line numbers).`
+    : '';
+}
+
 /** A comment marker at the start of a line, and the comment text after it, minus any closing marker. */
 const COMMENT = /^\s*(?:\/\/|#|\/\*|<!--|--|;|')\s*(.*?)\s*(?:\*\/|-->)?\s*$/;
 
@@ -540,6 +560,11 @@ function changesIn(a: EditArgs): { ok: true; changes: Change[] } | { ok: false; 
     if (edits.success) return { ok: true, changes: edits.data };
     return { ok: false, error: 'Send one change per call: old_string and new_string.' };
   }
+  if (a.old_string === undefined && typeof (a as { content?: unknown }).content === 'string')
+    return {
+      ok: false,
+      error: 'edit_file has no content argument. To replace the whole file, call write_file with path and content.',
+    };
   if (a.old_string === undefined)
     return { ok: false, error: 'Give old_string (the exact text to replace) and new_string (its replacement).' };
   if (a.new_string === undefined)
@@ -577,11 +602,10 @@ function applyAll(text: string, a: EditArgs): Applied {
       // Small models re-send an edit that already worked; "not found, copy it exactly" sends them round again.
       const line = missing && edits.length === 1 ? appliedAt(cur, e.old_string, e.new_string) : undefined;
       if (line !== undefined) return { ok: 'already', line };
-      const near = missing ? closestRegion(cur, e.old_string) : undefined;
       const which = edits.length > 1 ? `Edit ${i + 1} of ${edits.length}: ` : '';
       return {
         ok: false,
-        error: `${which}${m.error}${near ? `\nThe closest text in the file is:\n${near}\nCopy old_string exactly from these lines (without the line numbers).` : ''}${edits.length > 1 ? '\nNo edits were applied.' : ''}`,
+        error: `${which}${m.error}${missing ? whereToCopy(cur, e.old_string) : ''}${edits.length > 1 ? '\nNo edits were applied.' : ''}`,
       };
     }
     cur = m.result;

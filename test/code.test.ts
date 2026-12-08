@@ -255,7 +255,8 @@ describe('edits for small models', () => {
       { path: 'a.js', old_string: 'const total = price * quantity;', new_string: 'x' } as never,
       toolCtx(d) as never,
     )) as { output: string };
-    expect(r.output).toMatch(/closest text in the file is:\n[\s\S]*2 {4}const total = price \* qty;/);
+    // A file this short is shown whole (see edit-shapes.test.ts).
+    expect(r.output).toMatch(/whole file is:\n[\s\S]*2 {4}const total = price \* qty;/);
   });
 
   it('rejects placeholder code and whole-file rewrites', async () => {

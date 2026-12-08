@@ -100,6 +100,37 @@ describe('edit_file for small models', () => {
     expect(r.output).toMatch(/old_string not found/);
   });
 
+  it('shows a short file whole and offers write_file when old_string is gone', async () => {
+    // Live run: after one edit replaced `declare module 'x';`, nemotron and gpt-oss:20b sent that old text 8 more times.
+    const d = tempDir('short-file');
+    const text = "declare module 'x' {\n  export type Db = {\n    open(path: string): Db;\n}\n";
+    writeFileSync(join(d, 'x.d.ts'), text);
+    const r = await edit(d, { path: 'x.d.ts', old_string: "declare module 'x';", new_string: "declare module 'x' {}" });
+    expect(r.isError).toBe(true);
+    expect(r.output).toContain(
+      "The whole file is:\n    1  declare module 'x' {\n    2    export type Db = {\n    3      open(path: string): Db;\n    4  }\n",
+    );
+    expect(r.output).toMatch(/replace it all with write_file/);
+  });
+
+  it('shows only the closest lines of a long file, without offering write_file', async () => {
+    const d = tempDir('long-file');
+    const lines = Array.from({ length: 40 }, (_, i) => `const v${i} = ${i};`);
+    writeFileSync(join(d, 'a.js'), `${lines.join('\n')}\n`);
+    const r = await edit(d, { path: 'a.js', old_string: 'const v20 = 200;', new_string: 'const v20 = 2000;' });
+    expect(r.output).toMatch(/closest text in the file is:\n[\s\S]*21 {2}const v20 = 20;/);
+    expect(r.output).not.toMatch(/write_file/);
+  });
+
+  it("points an edit_file call that sends content (write_file's shape) to write_file", async () => {
+    const d = tempDir('content-shape');
+    writeFileSync(join(d, 'a.js'), 'old\n');
+    const r = await edit(d, { path: 'a.js', content: 'new\n' });
+    expect(r.isError).toBe(true);
+    expect(r.output).toMatch(/edit_file has no content argument\. To replace the whole file, call write_file/);
+    expect(readFileSync(join(d, 'a.js'), 'utf8')).toBe('old\n');
+  });
+
   it('does not call a short new_string that occurs by chance an applied edit', async () => {
     const d = tempDir('chance');
     writeFileSync(join(d, 'a.js'), 'const a = 2;\n');
