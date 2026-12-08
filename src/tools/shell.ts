@@ -377,6 +377,18 @@ const HIDING: [RegExp, string][] = [
 ];
 
 /**
+ * The inner command of a line that is exactly `sh -c '<inner>'` or `bash -c '<inner>'`, else undefined. Single quotes
+ * pass `<inner>` to the shell unchanged, so the wrapper runs exactly what `<inner>` says. Only that plain shape is
+ * trusted: double quotes, a backslash, a newline or a control character could change the text before it runs, and
+ * anything before `sh` or after the closing quote means the line is more than one command.
+ */
+export function shellWrapped(cmd: string): string | undefined {
+  return SHELL_WRAPPED.exec(cmd)?.[1];
+}
+
+const SHELL_WRAPPED = /^[ \t]*(?:sh|bash)[ \t]+-c[ \t]+'([^'\\\n\x00-\x1f\x7f]*)'[ \t]*$/;
+
+/**
  * Whether a command may run without asking (`safe`), and why it needs a human even in auto mode (`danger`).
  * Safe means a line the reader can see through (not opaque for a reason a quiet redirect can't explain), whose
  * statements are all in READ_ONLY and are joined only by pipes: `git log --oneline | head -5` and
@@ -394,6 +406,8 @@ const HIDING: [RegExp, string][] = [
  * rest goes through every layer from that folder, with path rules still judged against the project at `cwd`.
  */
 export function classifyCommand(cmd: string, cwd?: string, o: DeleteOptions = {}): { safe: boolean; danger?: string } {
+  const inner = cwd === undefined ? undefined : shellWrapped(cmd);
+  if (inner !== undefined && cwd !== undefined && leadingCd(inner, cwd)) return classifyCommand(inner, cwd, o);
   const start = cwd === undefined ? undefined : leadingCd(cmd, cwd);
   return start ? classifyLine(start.rest, start.cwd, cwd, o) : classifyLine(cmd, cwd, cwd, o);
 }
