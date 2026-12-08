@@ -178,4 +178,15 @@ describe('FrameTransport writing', () => {
     expect(transport.send(LOG)).toBe(false);
     expect(transport.close()).toBe(closing);
   });
+
+  it('treats an output error (EPIPE after the app quits) as the app going away, without throwing', () => {
+    const input = new PassThrough();
+    const output = new PassThrough();
+    const onClose = vi.fn();
+    const onError = vi.fn();
+    const transport = new FrameTransport({ input, output, onFrame: () => {}, onError, onClose });
+    output.emit('error', Object.assign(new Error('write EPIPE'), { code: 'EPIPE' }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(transport.send({ kind: 'log', level: 'info', text: 'hi' })).toBe(false);
+  });
 });

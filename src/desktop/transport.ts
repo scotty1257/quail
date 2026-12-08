@@ -57,6 +57,9 @@ export class FrameTransport {
     this.input.on('data', this.handleData);
     this.input.on('end', this.handleInputEnd);
     this.input.on('error', this.handleInputEnd);
+    // A write to a pipe the app has closed fails with EPIPE. Unhandled, that error would crash the helper; it means
+    // the app is gone, the same as the input ending.
+    this.output.on('error', this.handleOutputError);
   }
 
   /** Frames waiting behind the output; zero once every frame has been handed to the output. */
@@ -125,6 +128,16 @@ export class FrameTransport {
     this.output.end();
     resolve();
   }
+
+  /** The output failed (the app closed its end): stop writing, drop the queue and report the app as gone. */
+  private readonly handleOutputError = (): void => {
+    this.outgoing.length = 0;
+    this.waitingForDrain = false;
+    this.closing ??= Promise.resolve();
+    this.resolveClose?.();
+    this.resolveClose = undefined;
+    this.handleInputEnd();
+  };
 
   private readonly handleDrain = (): void => {
     this.waitingForDrain = false;
