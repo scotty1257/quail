@@ -629,6 +629,8 @@ export class Session {
       plan: this.plan,
       setPlan: (p) => (this.plan = p),
       readBlocked: (tool, abs) => readBlocked(this.settings.rules, tool, abs, this.cwd, approved),
+      // Without checkpoints nothing can bring a deleted file back, so `rm -rf` keeps asking (see classifyCommand).
+      deleteRecoverable: this.checkpoints ? (paths) => this.checkpoints?.canRestore(paths) ?? false : undefined,
       // Reminders may be appended to a stored tool result, hence startsWith.
       inContext: (tool, output) => {
         const text = normalizeText(output);
