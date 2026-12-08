@@ -28,6 +28,7 @@ ${chalk.bold('Usage')}
   quail memory [list|add|rm]     manage long-term memory
   quail sessions [list|search|rm|prune]  list, search, delete or prune saved sessions
   quail config                   create/show the config file
+  quail config list|get|set      list, read or change a setting (quail config set maxSteps 60)
   quail doctor                   check Ollama, models, config, git, sandbox and terminal
   quail trust                    trust this project: settings.toml, shell in .quail/commands, its language servers
   quail setup search             set up web search for grounding
