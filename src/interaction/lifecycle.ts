@@ -1,0 +1,163 @@
+import type { PinnedFacts } from '../agent/compaction';
+import type { Session } from '../agent/session';
+import { type Mode, routeModel } from '../config';
+import { createSession } from '../modes';
+
+/**
+ * What /exit (or /quit, or a second ctrl+c) does. A running turn is aborted first so quail leaves at once instead of
+ * waiting for the model to finish. The offer to remember facts from a chat needs another model call, so it is only
+ * made when nothing was running: someone who quits mid-turn wants out now.
+ */
+export function exitSteps(o: { busy: boolean; mode: Mode; userTurns: number }): {
+  abortTurn: boolean;
+  offerMemories: boolean;
+} {
+  return { abortTurn: o.busy, offerMemories: !o.busy && o.mode === 'chat' && o.userTurns >= 2 };
+}
+
+/** A saved session as /resume loads it (the parts that make a Session). */
+export interface SavedSession {
+  id: string;
+  mode: string;
+  model: string;
+  title: string | null;
+  messages: Session['messages'];
+  /** The egress taint saved with it: '' for none, null when saved before quail kept it. */
+  egress?: string | null;
+  /** The pinned facts compaction carried forward, and the summary rendered from them; absent before they were kept. */
+  pinned?: PinnedFacts;
+  summary?: string;
+}
+
+/**
+ * The session /resume switches to: the saved conversation, with this run's choices kept. The --allow and --deny
+ * rules, auto mode, plan mode (code mode only) and the think setting were picked for this run, not for the session
+ * on disk, so resuming another conversation mustn't reset them.
+ */
+export function resumeSession(current: Session, saved: SavedSession): Session {
+  const mode: Mode = saved.mode === 'code' || saved.mode === 'ask' ? saved.mode : 'chat';
+  const next = createSession({
+    config: current.config,
+    mode,
+    cwd: current.cwd,
+    model: saved.model,
+    id: saved.id,
+    messages: saved.messages,
+    title: saved.title,
+    egress: saved.egress ?? null,
+    pinned: saved.pinned,
+    summary: saved.summary,
+    rules: current.cliRules,
+  });
+  next.auto = current.auto;
+  next.think = current.think;
+  next.planMode = mode === 'code' && current.planMode;
+  next.worktree = current.worktree;
+  return next;
+}
+
+/**
+ * The session /code or /chat switches to: this conversation (same id, title and messages) in the other mode, so it
+ * gets that mode's system prompt and tools. Like /resume it keeps this run's rules, auto, think and worktree, and
+ * also what this conversation built up: tools answered "always", checkpoints and compaction facts. Plan mode and the
+ * task plan carry over only into code mode. The model follows the new mode's default from config, unless this one was
+ * picked by hand (/model, /heavy, -m or a resumed session's model), which the person meant to keep.
+ */
+export function switchMode(current: Session, mode: 'chat' | 'code'): Session {
+  const modeDefault = routeModel(current.config, current.config.models[current.mode]);
+  const model = current.model === modeDefault ? current.config.models[mode] : current.model;
+  const next = createSession({
+    config: current.config,
+    mode,
+    cwd: current.cwd,
+    model,
+    id: current.id,
+    messages: current.messages,
+    title: current.title,
+    rules: current.cliRules,
+  });
+  next.auto = current.auto;
+  next.think = current.think;
+  next.planMode = mode === 'code' && current.planMode;
+  next.worktree = current.worktree;
+  next.summary = current.summary;
+  next.pinned = current.pinned;
+  next.egress = current.egress; // the same conversation, so the same taint
+  next.allowed = current.allowed; // shared, as with subagents: an "always" answered later counts in both
+  if (mode === 'code') next.plan = current.plan; // chat has no plan tool to keep it up to date
+  next.checkpoints = current.checkpoints ?? next.checkpoints; // so /rewind reaches turns from before a round trip
+  return next;
+}
+
+export type CloseStepKind =
+  | 'stopInput'
+  | 'denyPending'
+  | 'abortTurn'
+  | 'offerMemories'
+  | 'save'
+  | 'stopOwnedProcesses'
+  | 'finishWorktree'
+  | 'closeStore'
+  | 'acknowledge';
+
+export interface CloseStep {
+  kind: CloseStepKind;
+  reason: string;
+}
+
+export interface ClosePlan {
+  steps: CloseStep[];
+  /** True when the worktree has uncommitted changes, so it is left on disk for the person to look at. */
+  retainWorktree: boolean;
+}
+
+/**
+ * The order both clients (the terminal and the Mac app) follow when a session closes. It is data, so a test pins the
+ * order and neither client can drift from it. It only describes this session's resources, never another window's.
+ * Input stops first so nothing new is typed in; a pending approval is answered no before the turn is aborted, so
+ * nothing runs after the window closes; the memory offer is only planned when exitSteps allows it, so a quit mid-turn
+ * never starts a model call.
+ */
+export function closePlan(o: {
+  busy: boolean;
+  pendingDecision: boolean;
+  mode: Mode;
+  userTurns: number;
+  hasJobs: boolean;
+  worktree?: { clean: boolean };
+}): ClosePlan {
+  const exit = exitSteps({ busy: o.busy, mode: o.mode, userTurns: o.userTurns });
+  const steps: CloseStep[] = [
+    { kind: 'stopInput', reason: 'Keyboard and mouse input stops, so nothing new is typed in.' },
+  ];
+  if (o.pendingDecision) {
+    steps.push({
+      kind: 'denyPending',
+      reason: 'A pending approval is answered no, so nothing runs after the window closes.',
+    });
+  }
+  if (exit.abortTurn) {
+    steps.push({ kind: 'abortTurn', reason: 'The running turn is aborted, so the session leaves at once.' });
+  }
+  if (exit.offerMemories) {
+    steps.push({ kind: 'offerMemories', reason: 'Facts from this chat are offered for memory before quitting.' });
+  }
+  steps.push({ kind: 'save', reason: 'The conversation is saved so /resume can pick it up.' });
+  steps.push({ kind: 'stopOwnedProcesses', reason: stopReason(o.hasJobs) });
+  if (o.worktree) {
+    const reason = o.worktree.clean
+      ? 'The worktree has no changes, so it is removed.'
+      : 'The worktree is kept with uncommitted changes, so they are not lost.';
+    steps.push({ kind: 'finishWorktree', reason });
+  }
+  steps.push({ kind: 'closeStore', reason: 'The session database is closed.' });
+  steps.push({ kind: 'acknowledge', reason: 'The session reports that it has closed.' });
+  return { steps, retainWorktree: o.worktree !== undefined && !o.worktree.clean };
+}
+
+/** Why the owned-process step runs: background jobs are named when there are any, otherwise the usual suspects. */
+function stopReason(hasJobs: boolean): string {
+  return hasJobs
+    ? 'Background jobs this session started are stopped.'
+    : 'MCP servers, language servers and voice started by this session are stopped.';
+}
