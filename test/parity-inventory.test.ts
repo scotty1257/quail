@@ -1,0 +1,72 @@
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { SLASH_COMMANDS } from '../src/ui/slash';
+import { buildInventory, type Entry, renderMarkdown } from './parity/inventory';
+
+/**
+ * The parity inventory is generated from the code, and committed. This test fails when the two drift apart, so the
+ * Mac app's list of what it must cover can't fall behind a command, flag, event, answer, tool or setting added later.
+ * `npm run parity` sets UPDATE_PARITY=1 to rewrite docs/parity before the comparison.
+ */
+const PARITY_DIR = join(__dirname, '..', 'docs', 'parity');
+const JSON_PATH = join(PARITY_DIR, 'inventory.json');
+const MD_PATH = join(PARITY_DIR, 'inventory.md');
+
+/** Slash commands with `waitsForIdle` set, counted in src/ui/slash.ts. Change this when a command gains or loses it. */
+const WAITS_FOR_IDLE_COUNT = 12;
+const SLASH_COUNT = 36;
+const ALIAS_COUNT = 4;
+const CLASSIFICATIONS = ['native', 'engine-only', 'terminal-only', 'not-yet-mapped'];
+
+if (process.env.UPDATE_PARITY === '1') {
+  const entries = buildInventory();
+  mkdirSync(PARITY_DIR, { recursive: true });
+  writeFileSync(JSON_PATH, `${JSON.stringify(entries, null, 2)}\n`);
+  writeFileSync(MD_PATH, renderMarkdown(entries));
+}
+
+const committed = JSON.parse(readFileSync(JSON_PATH, 'utf8')) as Entry[];
+const entries = buildInventory();
+
+describe('parity inventory', () => {
+  it('matches the committed docs/parity/inventory.json (run npm run parity after changing the code)', () => {
+    expect(committed).toEqual(entries);
+  });
+
+  it('matches the committed docs/parity/inventory.md', () => {
+    expect(readFileSync(MD_PATH, 'utf8')).toBe(renderMarkdown(entries));
+  });
+
+  it('lists every slash command and alias', () => {
+    expect(SLASH_COMMANDS).toHaveLength(SLASH_COUNT);
+    expect(entries.filter((e) => e.kind === 'slash')).toHaveLength(SLASH_COUNT);
+    expect(entries.filter((e) => e.kind === 'alias')).toHaveLength(ALIAS_COUNT);
+  });
+
+  it('counts the slash commands that wait for an idle session', () => {
+    expect(SLASH_COMMANDS.filter((c) => c.waitsForIdle)).toHaveLength(WAITS_FOR_IDLE_COUNT);
+  });
+
+  it('has unique ids', () => {
+    const ids = entries.map((e) => e.id);
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  it('never lists an alias under a command name', () => {
+    const names = new Set(SLASH_COMMANDS.map((c) => c.name));
+    for (const alias of SLASH_COMMANDS.flatMap((c) => c.aliases ?? [])) {
+      expect(names.has(alias)).toBe(false);
+    }
+  });
+
+  it('gives every entry a known classification', () => {
+    for (const e of entries) expect(CLASSIFICATIONS).toContain(e.classification);
+  });
+
+  it('gives every native entry a destination', () => {
+    for (const e of entries.filter((x) => x.classification === 'native')) {
+      expect(e.destination, e.id).not.toBe('');
+    }
+  });
+});

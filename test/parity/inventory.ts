@@ -1,0 +1,182 @@
+import type { AgentEvent, ApprovalAnswer } from '../../src/agent/events';
+import { OPTIONS } from '../../src/cli/args';
+import { COMMANDS, SESSION_COMMANDS } from '../../src/cli/commands';
+import { DEFAULTS, type Mode } from '../../src/config';
+import { CONFIG_FIELDS } from '../../src/configfields';
+import { toolsFor } from '../../src/modes';
+import { SLASH_COMMANDS } from '../../src/ui/slash';
+
+/**
+ * The parity inventory: every user-facing capability quail has, generated from the code. The Mac app must cover each
+ * one or say why it doesn't, so the list has to come from the code rather than from memory. See the test that
+ * compares this output with docs/parity/inventory.json.
+ */
+
+export const KINDS = ['slash', 'alias', 'cli', 'session-command', 'flag', 'event', 'answer', 'tool', 'config'] as const;
+export type Kind = (typeof KINDS)[number];
+
+export const CLASSIFICATIONS = ['native', 'engine-only', 'terminal-only', 'not-yet-mapped'] as const;
+export type Classification = (typeof CLASSIFICATIONS)[number];
+
+export interface Entry {
+  id: string;
+  kind: Kind;
+  label: string;
+  classification: Classification;
+  destination: string;
+  scenario: string;
+  test: string;
+}
+
+/**
+ * The AgentEvent `type` strings. `satisfies` checks each one exists; the check below fails to compile when the union
+ * gains a type this list doesn't name.
+ */
+export const EVENT_TYPES = [
+  'thinking',
+  'text',
+  'assistant',
+  'tool_start',
+  'tool_end',
+  'compacting',
+  'compacted',
+  'escalated',
+  'checkpoint',
+  'tool_progress',
+  'plan',
+  'mode',
+  'notice',
+  'request',
+] as const satisfies readonly AgentEvent['type'][];
+
+type MissingEvent = Exclude<AgentEvent['type'], (typeof EVENT_TYPES)[number]>;
+const allEventTypesListed: MissingEvent extends never ? true : never = true;
+void allEventTypesListed;
+
+/** The ApprovalAnswer names: a string answer is its own name, and the two object shapes are `feedback` and `edit`. */
+export const ANSWER_NAMES = ['yes', 'always', 'project', 'no', 'feedback', 'edit'] as const;
+type AnswerName = (typeof ANSWER_NAMES)[number];
+
+/** One sample per name, so a name that isn't an ApprovalAnswer fails to compile. */
+const ANSWER_SAMPLES: Record<AnswerName, ApprovalAnswer> = {
+  yes: 'yes',
+  always: 'always',
+  project: 'project',
+  no: 'no',
+  feedback: { feedback: '' },
+  edit: { edit: {} },
+};
+void ANSWER_SAMPLES;
+
+/** Modes whose tool lists the inventory records. */
+const MODES: Mode[] = ['code', 'chat', 'ask'];
+
+/** Environment variables that add a web search provider; the inventory is built with none of them set. */
+const WEB_SEARCH_ENV = ['OLLAMA_API_KEY', 'BRAVE_API_KEY', 'FIRECRAWL_API_KEY'];
+
+const CLASSIFICATION_OVERRIDES: Record<string, Classification> = {
+  'flag:--inline': 'terminal-only',
+};
+
+/**
+ * Runs `build` as a macOS run with no web search keys, since the tool list depends on both: the reminders tool is
+ * darwin-only, and a web search key in the environment adds a search tool. Restores both afterwards.
+ */
+function asMacWithoutSearchKeys<T>(build: () => T): T {
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform');
+  const saved = WEB_SEARCH_ENV.map((k) => [k, process.env[k]] as const);
+  Object.defineProperty(process, 'platform', { value: 'darwin' });
+  for (const k of WEB_SEARCH_ENV) delete process.env[k];
+  try {
+    return build();
+  } finally {
+    if (platform) Object.defineProperty(process, 'platform', platform);
+    for (const [k, v] of saved) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  }
+}
+
+function entry(id: string, kind: Kind, label: string, classification: Classification = 'not-yet-mapped'): Entry {
+  return {
+    id,
+    kind,
+    label,
+    classification: CLASSIFICATION_OVERRIDES[id] ?? classification,
+    destination: '',
+    scenario: '',
+    test: '',
+  };
+}
+
+function slashEntries(): Entry[] {
+  return SLASH_COMMANDS.flatMap((c) => [
+    entry(`slash:${c.name}`, 'slash', c.help),
+    ...(c.aliases ?? []).map((a) => entry(`alias:${a}`, 'alias', `alias of ${c.name}`)),
+  ]);
+}
+
+function toolEntries(): Entry[] {
+  return MODES.flatMap((mode) => toolsFor(mode, DEFAULTS).map((t) => entry(`tool:${mode}:${t.name}`, 'tool', t.name)));
+}
+
+function sortById(entries: Entry[]): Entry[] {
+  return [...entries].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+}
+
+/** Every entry, sorted by id. Pure apart from reading the code: no timestamps, no paths. */
+export function buildInventory(): Entry[] {
+  const tools = asMacWithoutSearchKeys(toolEntries);
+  return sortById([
+    ...slashEntries(),
+    ...Object.keys(COMMANDS).map((name) => entry(`cli:${name}`, 'cli', name)),
+    ...SESSION_COMMANDS.map((name) => entry(`session-command:${name}`, 'session-command', name)),
+    ...Object.keys(OPTIONS).map((name) => entry(`flag:--${name}`, 'flag', `--${name}`)),
+    ...EVENT_TYPES.map((t) => entry(`event:${t}`, 'event', t, 'engine-only')),
+    ...ANSWER_NAMES.map((n) => entry(`answer:${n}`, 'answer', n, 'engine-only')),
+    ...tools,
+    ...CONFIG_FIELDS.map((f) => entry(`config:${f.key}`, 'config', f.key)),
+  ]);
+}
+
+const CLASSIFICATION_MEANING: Record<Classification, string> = {
+  native: 'The Mac app does this.',
+  'engine-only': 'Part of the engine the Mac app reuses; nothing to show as a separate feature.',
+  'terminal-only': 'Only meaningful in the terminal, so the Mac app leaves it out.',
+  'not-yet-mapped': 'Nothing decided yet; the Mac app must cover it or say why not.',
+};
+
+/** A label as a table cell: `|` would end the cell early. */
+const cell = (s: string) => s.replace(/\|/g, '\\|');
+
+/** The committed Markdown view of the inventory. Generated, so the output must not depend on anything but the entries. */
+export function renderMarkdown(entries: Entry[]): string {
+  const lines = [
+    '# Parity inventory',
+    '',
+    'Generated by `npm run parity` from the code. Do not edit by hand: `npm test` fails when this file and the code',
+    'disagree.',
+    '',
+    'Every user-facing command, flag, agent event, approval answer, mode tool and setting quail has, so the native Mac',
+    'app can be checked against the whole list. Mode tool lists are built with the default config on macOS and no web',
+    'search keys set, so they show the default tools.',
+    '',
+    'Classifications:',
+    '',
+    ...CLASSIFICATIONS.map((c) => `- \`${c}\`: ${CLASSIFICATION_MEANING[c]}`),
+    '',
+  ];
+  for (const classification of CLASSIFICATIONS) {
+    const rows = entries.filter((e) => e.classification === classification);
+    lines.push(`## ${classification}`, '');
+    if (rows.length === 0) {
+      lines.push('_None._', '');
+      continue;
+    }
+    lines.push('| ID | Kind | Label | Destination |', '| --- | --- | --- | --- |');
+    for (const e of rows) lines.push(`| ${cell(e.id)} | ${e.kind} | ${cell(e.label)} | ${cell(e.destination)} |`);
+    lines.push('');
+  }
+  return `${lines.join('\n')}\n`;
+}

@@ -53,7 +53,7 @@ function groundingTaint(s: Session): string | undefined {
   return s.egress.taint;
 }
 
-function toolsFor(mode: Mode, c: Config): ToolDef[] {
+export function toolsFor(mode: Mode, c: Config): ToolDef[] {
   switch (mode) {
     case 'ask':
       return [...webTools(c), calculateTool, nowTool, ...locationTools];

@@ -42,7 +42,7 @@ export const COMMANDS: Readonly<Record<string, Command>> = {
 };
 
 /** The subcommands that start a session; any other first word is the start of a chat prompt. */
-const SESSION_COMMANDS = ['chat', 'code', 'ask', 'today'] as const;
+export const SESSION_COMMANDS = ['chat', 'code', 'ask', 'today'] as const;
 
 /** The command run for `quail <sub>`, or undefined when `sub` starts a session or a prompt. */
 export function commandFor(sub: string | undefined): Command | undefined {

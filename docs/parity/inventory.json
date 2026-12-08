@@ -1,0 +1,1784 @@
+[
+  {
+    "id": "alias:/?",
+    "kind": "alias",
+    "label": "alias of /help",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "alias:/hooks",
+    "kind": "alias",
+    "label": "alias of /permissions",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "alias:/memories",
+    "kind": "alias",
+    "label": "alias of /memory",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "alias:/quit",
+    "kind": "alias",
+    "label": "alias of /exit",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "answer:always",
+    "kind": "answer",
+    "label": "always",
+    "classification": "engine-only",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "answer:edit",
+    "kind": "answer",
+    "label": "edit",
+    "classification": "engine-only",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "answer:feedback",
+    "kind": "answer",
+    "label": "feedback",
+    "classification": "engine-only",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "answer:no",
+    "kind": "answer",
+    "label": "no",
+    "classification": "engine-only",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "answer:project",
+    "kind": "answer",
+    "label": "project",
+    "classification": "engine-only",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "answer:yes",
+    "kind": "answer",
+    "label": "yes",
+    "classification": "engine-only",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "cli:bench",
+    "kind": "cli",
+    "label": "bench",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "cli:cmd",
+    "kind": "cli",
+    "label": "cmd",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "cli:config",
+    "kind": "cli",
+    "label": "config",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "cli:doctor",
+    "kind": "cli",
+    "label": "doctor",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "cli:eval",
+    "kind": "cli",
+    "label": "eval",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "cli:help",
+    "kind": "cli",
+    "label": "help",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "cli:memories",
+    "kind": "cli",
+    "label": "memories",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "cli:memory",
+    "kind": "cli",
+    "label": "memory",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "cli:models",
+    "kind": "cli",
+    "label": "models",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "cli:profile",
+    "kind": "cli",
+    "label": "profile",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "cli:serve",
+    "kind": "cli",
+    "label": "serve",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "cli:sessions",
+    "kind": "cli",
+    "label": "sessions",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "cli:settings",
+    "kind": "cli",
+    "label": "settings",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "cli:setup",
+    "kind": "cli",
+    "label": "setup",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "cli:shell-init",
+    "kind": "cli",
+    "label": "shell-init",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "cli:stats",
+    "kind": "cli",
+    "label": "stats",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "cli:trust",
+    "kind": "cli",
+    "label": "trust",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "config:assistantName",
+    "kind": "config",
+    "label": "assistantName",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "config:autoApprove",
+    "kind": "config",
+    "label": "autoApprove",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "config:autoApproveNetwork",
+    "kind": "config",
+    "label": "autoApproveNetwork",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "config:checkpointDays",
+    "kind": "config",
+    "label": "checkpointDays",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "config:checkpoints",
+    "kind": "config",
+    "label": "checkpoints",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "config:escalateAfter",
+    "kind": "config",
+    "label": "escalateAfter",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "config:grounding",
+    "kind": "config",
+    "label": "grounding",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "config:location",
+    "kind": "config",
+    "label": "location",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "config:maxSteps",
+    "kind": "config",
+    "label": "maxSteps",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "config:models.agent",
+    "kind": "config",
+    "label": "models.agent",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "config:models.ask",
+    "kind": "config",
+    "label": "models.ask",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "config:models.chat",
+    "kind": "config",
+    "label": "models.chat",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "config:models.code",
+    "kind": "config",
+    "label": "models.code",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "config:models.fast",
+    "kind": "config",
+    "label": "models.fast",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "config:models.heavy",
+    "kind": "config",
+    "label": "models.heavy",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "config:permissions.askNetworkAfterSecrets",
+    "kind": "config",
+    "label": "permissions.askNetworkAfterSecrets",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "config:sandbox",
+    "kind": "config",
+    "label": "sandbox",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "config:startOllama",
+    "kind": "config",
+    "label": "startOllama",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "config:telemetry",
+    "kind": "config",
+    "label": "telemetry",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "config:telemetryDays",
+    "kind": "config",
+    "label": "telemetryDays",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "config:theme.accent",
+    "kind": "config",
+    "label": "theme.accent",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "config:theme.accent2",
+    "kind": "config",
+    "label": "theme.accent2",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "config:think.ask",
+    "kind": "config",
+    "label": "think.ask",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "config:think.chat",
+    "kind": "config",
+    "label": "think.chat",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "config:think.code",
+    "kind": "config",
+    "label": "think.code",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "config:tools.surface",
+    "kind": "config",
+    "label": "tools.surface",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "config:ui.background",
+    "kind": "config",
+    "label": "ui.background",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "config:ui.fullscreen",
+    "kind": "config",
+    "label": "ui.fullscreen",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "config:ui.links",
+    "kind": "config",
+    "label": "ui.links",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "config:ui.mouse",
+    "kind": "config",
+    "label": "ui.mouse",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "config:ui.notify",
+    "kind": "config",
+    "label": "ui.notify",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "config:ui.notifyAfter",
+    "kind": "config",
+    "label": "ui.notifyAfter",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "config:ui.notifyStyle",
+    "kind": "config",
+    "label": "ui.notifyStyle",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "config:userName",
+    "kind": "config",
+    "label": "userName",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "config:voice.input",
+    "kind": "config",
+    "label": "voice.input",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "config:voice.name",
+    "kind": "config",
+    "label": "voice.name",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "config:voice.rate",
+    "kind": "config",
+    "label": "voice.rate",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "config:voice.speak",
+    "kind": "config",
+    "label": "voice.speak",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "config:warmup",
+    "kind": "config",
+    "label": "warmup",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "config:web.provider",
+    "kind": "config",
+    "label": "web.provider",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "config:web.searxngUrl",
+    "kind": "config",
+    "label": "web.searxngUrl",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "event:assistant",
+    "kind": "event",
+    "label": "assistant",
+    "classification": "engine-only",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "event:checkpoint",
+    "kind": "event",
+    "label": "checkpoint",
+    "classification": "engine-only",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "event:compacted",
+    "kind": "event",
+    "label": "compacted",
+    "classification": "engine-only",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "event:compacting",
+    "kind": "event",
+    "label": "compacting",
+    "classification": "engine-only",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "event:escalated",
+    "kind": "event",
+    "label": "escalated",
+    "classification": "engine-only",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "event:mode",
+    "kind": "event",
+    "label": "mode",
+    "classification": "engine-only",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "event:notice",
+    "kind": "event",
+    "label": "notice",
+    "classification": "engine-only",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "event:plan",
+    "kind": "event",
+    "label": "plan",
+    "classification": "engine-only",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "event:request",
+    "kind": "event",
+    "label": "request",
+    "classification": "engine-only",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "event:text",
+    "kind": "event",
+    "label": "text",
+    "classification": "engine-only",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "event:thinking",
+    "kind": "event",
+    "label": "thinking",
+    "classification": "engine-only",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "event:tool_end",
+    "kind": "event",
+    "label": "tool_end",
+    "classification": "engine-only",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "event:tool_progress",
+    "kind": "event",
+    "label": "tool_progress",
+    "classification": "engine-only",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "event:tool_start",
+    "kind": "event",
+    "label": "tool_start",
+    "classification": "engine-only",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "flag:--allow",
+    "kind": "flag",
+    "label": "--allow",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "flag:--auto",
+    "kind": "flag",
+    "label": "--auto",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "flag:--continue",
+    "kind": "flag",
+    "label": "--continue",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "flag:--ctx",
+    "kind": "flag",
+    "label": "--ctx",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "flag:--days",
+    "kind": "flag",
+    "label": "--days",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "flag:--deny",
+    "kind": "flag",
+    "label": "--deny",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "flag:--depths",
+    "kind": "flag",
+    "label": "--depths",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "flag:--fixtures",
+    "kind": "flag",
+    "label": "--fixtures",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "flag:--help",
+    "kind": "flag",
+    "label": "--help",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "flag:--id",
+    "kind": "flag",
+    "label": "--id",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "flag:--inline",
+    "kind": "flag",
+    "label": "--inline",
+    "classification": "terminal-only",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "flag:--keep-alive",
+    "kind": "flag",
+    "label": "--keep-alive",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "flag:--kv",
+    "kind": "flag",
+    "label": "--kv",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "flag:--label",
+    "kind": "flag",
+    "label": "--label",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "flag:--metric",
+    "kind": "flag",
+    "label": "--metric",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "flag:--model",
+    "kind": "flag",
+    "label": "--model",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "flag:--models",
+    "kind": "flag",
+    "label": "--models",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "flag:--no-draft",
+    "kind": "flag",
+    "label": "--no-draft",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "flag:--no-think",
+    "kind": "flag",
+    "label": "--no-think",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "flag:--out",
+    "kind": "flag",
+    "label": "--out",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "flag:--output-format",
+    "kind": "flag",
+    "label": "--output-format",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "flag:--parallel",
+    "kind": "flag",
+    "label": "--parallel",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "flag:--plan",
+    "kind": "flag",
+    "label": "--plan",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "flag:--print",
+    "kind": "flag",
+    "label": "--print",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "flag:--raw",
+    "kind": "flag",
+    "label": "--raw",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "flag:--reasoning",
+    "kind": "flag",
+    "label": "--reasoning",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "flag:--record",
+    "kind": "flag",
+    "label": "--record",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "flag:--refresh",
+    "kind": "flag",
+    "label": "--refresh",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "flag:--remove",
+    "kind": "flag",
+    "label": "--remove",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "flag:--resume",
+    "kind": "flag",
+    "label": "--resume",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "flag:--runs",
+    "kind": "flag",
+    "label": "--runs",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "flag:--suggest",
+    "kind": "flag",
+    "label": "--suggest",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "flag:--suite",
+    "kind": "flag",
+    "label": "--suite",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "flag:--tasks",
+    "kind": "flag",
+    "label": "--tasks",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "flag:--think",
+    "kind": "flag",
+    "label": "--think",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "flag:--token",
+    "kind": "flag",
+    "label": "--token",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "flag:--url",
+    "kind": "flag",
+    "label": "--url",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "flag:--version",
+    "kind": "flag",
+    "label": "--version",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "flag:--worktree",
+    "kind": "flag",
+    "label": "--worktree",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "session-command:ask",
+    "kind": "session-command",
+    "label": "ask",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "session-command:chat",
+    "kind": "session-command",
+    "label": "chat",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "session-command:code",
+    "kind": "session-command",
+    "label": "code",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "session-command:today",
+    "kind": "session-command",
+    "label": "today",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "slash:/agents",
+    "kind": "slash",
+    "label": "list subagents (add your own in .quail/agents/)",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "slash:/auto",
+    "kind": "slash",
+    "label": "toggle auto mode (approve edits & commands)",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "slash:/chat",
+    "kind": "slash",
+    "label": "switch this conversation to chat mode (the personal assistant)",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "slash:/clear",
+    "kind": "slash",
+    "label": "start a fresh conversation",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "slash:/code",
+    "kind": "slash",
+    "label": "switch this conversation to code mode (edit files, run commands)",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "slash:/compact",
+    "kind": "slash",
+    "label": "summarize the conversation to free context",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "slash:/config",
+    "kind": "slash",
+    "label": "show config file locations",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "slash:/connect",
+    "kind": "slash",
+    "label": "connect a hosted provider: /connect openrouter or /connect nvidia (paste your API key)",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "slash:/context",
+    "kind": "slash",
+    "label": "where the context goes: prompt, tools, messages, results",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "slash:/copy",
+    "kind": "slash",
+    "label": "copy the last answer (/copy code · /copy <n> · /copy list)",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "slash:/diff",
+    "kind": "slash",
+    "label": "what changed this session (/diff turn: last turn · /diff git: vs. HEAD)",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "slash:/doctor",
+    "kind": "slash",
+    "label": "check Ollama, models, config, git, sandbox and terminal",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "slash:/exit",
+    "kind": "slash",
+    "label": "quit",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "slash:/export",
+    "kind": "slash",
+    "label": "save this conversation as Markdown",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "slash:/heavy",
+    "kind": "slash",
+    "label": "toggle the heavy model for hard problems",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "slash:/help",
+    "kind": "slash",
+    "label": "show commands and shortcuts",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "slash:/jobs",
+    "kind": "slash",
+    "label": "background commands: /jobs, /jobs kill <n>, /jobs <n> (output)",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "slash:/mcp",
+    "kind": "slash",
+    "label": "MCP servers and their tools",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "slash:/memory",
+    "kind": "slash",
+    "label": "list what quail remembers (/memory forget <id>)",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "slash:/model",
+    "kind": "slash",
+    "label": "switch model (no argument: pick from a list, hosted ones included); /model save makes it the default",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "slash:/output",
+    "kind": "slash",
+    "label": "the last tool's whole output",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "slash:/perf",
+    "kind": "slash",
+    "label": "cache reuse, prefill and decode for this session",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "slash:/permissions",
+    "kind": "slash",
+    "label": "show permission rules, hooks and checks",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "slash:/plan",
+    "kind": "slash",
+    "label": "toggle plan mode (read-only, then approve a plan); /plan show | clear",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "slash:/rename",
+    "kind": "slash",
+    "label": "name this session: /rename <title>",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "slash:/resume",
+    "kind": "slash",
+    "label": "resume an earlier session",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "slash:/retry",
+    "kind": "slash",
+    "label": "run your last message again (undoing that turn first)",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "slash:/rewind",
+    "kind": "slash",
+    "label": "restore files + conversation to an earlier turn",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "slash:/say",
+    "kind": "slash",
+    "label": "read answers aloud (macOS say): /say, /say stop",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "slash:/sessions",
+    "kind": "slash",
+    "label": "search past sessions: /sessions <words>",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "slash:/settings",
+    "kind": "slash",
+    "label": "change settings (models, approvals, interface, voice…) and save them to config.toml",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "slash:/think",
+    "kind": "slash",
+    "label": "toggle thinking",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "slash:/todos",
+    "kind": "slash",
+    "label": "show open todos",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "slash:/trust",
+    "kind": "slash",
+    "label": "trust this project: .quail/settings.toml, shell in .quail/commands, its own language servers",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "slash:/undo",
+    "kind": "slash",
+    "label": "revert the last file change",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "slash:/web",
+    "kind": "slash",
+    "label": "web grounding: off → auto → always",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "tool:ask:calculate",
+    "kind": "tool",
+    "label": "calculate",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "tool:ask:fetch_url",
+    "kind": "tool",
+    "label": "fetch_url",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "tool:ask:location",
+    "kind": "tool",
+    "label": "location",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "tool:ask:now",
+    "kind": "tool",
+    "label": "now",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "tool:ask:places",
+    "kind": "tool",
+    "label": "places",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "tool:ask:route",
+    "kind": "tool",
+    "label": "route",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "tool:ask:weather",
+    "kind": "tool",
+    "label": "weather",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "tool:ask:web_search",
+    "kind": "tool",
+    "label": "web_search",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "tool:chat:calculate",
+    "kind": "tool",
+    "label": "calculate",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "tool:chat:fetch_url",
+    "kind": "tool",
+    "label": "fetch_url",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "tool:chat:grep",
+    "kind": "tool",
+    "label": "grep",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "tool:chat:list_dir",
+    "kind": "tool",
+    "label": "list_dir",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "tool:chat:location",
+    "kind": "tool",
+    "label": "location",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "tool:chat:memory",
+    "kind": "tool",
+    "label": "memory",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "tool:chat:notes",
+    "kind": "tool",
+    "label": "notes",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "tool:chat:now",
+    "kind": "tool",
+    "label": "now",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "tool:chat:places",
+    "kind": "tool",
+    "label": "places",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "tool:chat:read_file",
+    "kind": "tool",
+    "label": "read_file",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "tool:chat:reminders",
+    "kind": "tool",
+    "label": "reminders",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "tool:chat:route",
+    "kind": "tool",
+    "label": "route",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "tool:chat:run_command",
+    "kind": "tool",
+    "label": "run_command",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "tool:chat:todos",
+    "kind": "tool",
+    "label": "todos",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "tool:chat:weather",
+    "kind": "tool",
+    "label": "weather",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "tool:chat:web_search",
+    "kind": "tool",
+    "label": "web_search",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "tool:code:calculate",
+    "kind": "tool",
+    "label": "calculate",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "tool:code:code_nav",
+    "kind": "tool",
+    "label": "code_nav",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "tool:code:edit_file",
+    "kind": "tool",
+    "label": "edit_file",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "tool:code:exit_plan",
+    "kind": "tool",
+    "label": "exit_plan",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "tool:code:fetch_url",
+    "kind": "tool",
+    "label": "fetch_url",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "tool:code:grep",
+    "kind": "tool",
+    "label": "grep",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "tool:code:jobs",
+    "kind": "tool",
+    "label": "jobs",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "tool:code:list_dir",
+    "kind": "tool",
+    "label": "list_dir",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "tool:code:plan",
+    "kind": "tool",
+    "label": "plan",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "tool:code:read_file",
+    "kind": "tool",
+    "label": "read_file",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "tool:code:run_command",
+    "kind": "tool",
+    "label": "run_command",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "tool:code:web_search",
+    "kind": "tool",
+    "label": "web_search",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "tool:code:write_file",
+    "kind": "tool",
+    "label": "write_file",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  }
+]

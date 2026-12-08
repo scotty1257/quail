@@ -1,7 +1,7 @@
 import { parseArgs } from 'node:util';
 
 /** Every flag quail accepts, for every subcommand: parseArgs rejects anything not listed. */
-const OPTIONS = {
+export const OPTIONS = {
   plan: { type: 'boolean' },
   worktree: { type: 'boolean', short: 'w' },
   allow: { type: 'string', multiple: true },
