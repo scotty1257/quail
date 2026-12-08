@@ -35,7 +35,8 @@ jobs:
       - name: Start llama-server (Qwen3-0.6B)
         run: |
           llama-server -hf ggml-org/Qwen3-0.6B-GGUF -c 16384 --jinja --port 8089 --no-webui > llama.log 2>&1 &
-          curl -s --retry 90 --retry-connrefused --retry-delay 2 --retry-all-errors -o /dev/null http://127.0.0.1:8089/health
+          # -f: /health answers 503 while the model downloads and loads, which can take longer than a few minutes.
+          curl -sf --retry 300 --retry-connrefused --retry-delay 2 --retry-all-errors -o /dev/null http://127.0.0.1:8089/health || { tail -20 llama.log; exit 1; }
       - name: quail bench verify
         run: |
           mkdir -p "$RUNNER_TEMP/cfg/quail"
