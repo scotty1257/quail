@@ -104,14 +104,17 @@ function isOptional(dir, name) {
   return Object.hasOwn(readPackageJson(dir).optionalDependencies ?? {}, name);
 }
 
-/** The folder `name` resolves to from `fromDir`, searching each node_modules up to the filesystem root. */
+/**
+ * The folder `name` resolves to from `fromDir`, searching each node_modules up to the repo root. It stops there: a
+ * node_modules in a folder above the checkout isn't part of this install, and copying it would land outside the bundle.
+ */
 function resolvePackageDir(name, fromDir) {
   let dir = fromDir;
   for (;;) {
     const candidate = join(dir, 'node_modules', name);
     if (existsSync(join(candidate, 'package.json'))) return candidate;
     const parent = dirname(dir);
-    if (parent === dir) return undefined;
+    if (dir === repo.replace(/\/$/, '') || parent === dir) return undefined;
     dir = parent;
   }
 }
