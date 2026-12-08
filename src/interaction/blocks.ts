@@ -1,0 +1,85 @@
+import type { AgentEvent } from '../agent/events';
+import type { PlanStep, Risk } from '../tools/registry';
+
+/**
+ * One row of the transcript, as both the terminal and the Mac app draw it. Plain data, so a client can render it
+ * with any toolkit. `id` is `${turnId}:${seq}` for the frame that created the block, which keeps it stable as the
+ * block changes while the turn streams.
+ */
+export type Block =
+  | { id: string; kind: 'user'; turnId: string; text: string }
+  | { id: string; kind: 'assistant'; turnId: string; text: string; streaming: boolean; toolCalls: string[] }
+  | { id: string; kind: 'thinking'; turnId: string; text: string; streaming: boolean }
+  | {
+      id: string;
+      kind: 'tool';
+      turnId: string;
+      callId: string;
+      name: string;
+      label: string;
+      risk?: Risk;
+      state: 'running' | 'done' | 'error';
+      progress?: string;
+      ms?: number;
+      summary?: string;
+    }
+  | { id: string; kind: 'plan'; turnId: string; steps: PlanStep[] }
+  | { id: string; kind: 'notice'; turnId: string; text: string; ends: boolean }
+  | { id: string; kind: 'compaction'; turnId: string; state: 'running' | 'done'; before?: number }
+  | { id: string; kind: 'escalation'; turnId: string; from: string; to: string; reason: string }
+  | {
+      id: string;
+      kind: 'approval';
+      turnId: string;
+      decisionId: string;
+      tool: string;
+      label: string;
+      risk: Risk;
+      preview?: string;
+      choices: string[];
+      answer?: string;
+    };
+
+/** Controller lines: what the session decided, which agent events alone don't say. */
+export type ControllerLine =
+  | { kind: 'turn.started'; turnId: string; input: string }
+  | { kind: 'turn.ended'; turnId: string; outcome: 'done' | 'interrupted' | 'error' }
+  | {
+      kind: 'approval.requested';
+      decisionId: string;
+      tool: string;
+      label: string;
+      risk: Risk;
+      preview?: string;
+      choices: string[];
+    }
+  | { kind: 'approval.answered'; decisionId: string; answer: string };
+
+/** One line of a replay stream. `seq` numbers the lines in order, so a missing or repeated one can be spotted. */
+export type Frame = { seq: number; event: AgentEvent } | { seq: number; controller: ControllerLine };
+
+/** The whole transcript as the reducer folds it. Immutable: every change returns a new state. */
+export interface TranscriptState {
+  blocks: Block[];
+  /** The turn the newest frames belong to; null before the first turn starts. */
+  turnId: string | null;
+  /** The seq of the last frame applied. */
+  lastSeq: number;
+  /** A frame was skipped, so some blocks may be missing; the reducer still applies what follows. */
+  gapDetected: boolean;
+  mode: { planMode: boolean; auto: boolean } | null;
+  outcome: 'done' | 'interrupted' | 'error' | null;
+  /** How many user messages had harness context (`<context>` and similar) hidden from their text. */
+  hiddenDropped: number;
+}
+
+/** The starting point for `replay`: no blocks, no turn, nothing seen. */
+export const EMPTY_TRANSCRIPT: TranscriptState = {
+  blocks: [],
+  turnId: null,
+  lastSeq: 0,
+  gapDetected: false,
+  mode: null,
+  outcome: null,
+  hiddenDropped: 0,
+};

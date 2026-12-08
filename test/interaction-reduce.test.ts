@@ -1,0 +1,191 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { describe, expect, it } from 'vitest';
+import type { Block, Frame, TranscriptState } from '../src/interaction/blocks';
+import { reduce, replay } from '../src/interaction/reduce';
+
+const STREAMS = fileURLToPath(new URL('./fixtures/desktop/v1/streams/', import.meta.url));
+
+function load(name: string): Frame[] {
+  return readFileSync(`${STREAMS}${name}.jsonl`, 'utf8')
+    .split('\n')
+    .filter((line) => line.trim() !== '')
+    .map((line) => JSON.parse(line) as Frame);
+}
+
+/** One `[kind, key]` pair per block: the text for messages, `name:state` for tools, and so on. */
+function summarise(state: TranscriptState): Array<[string, string | number]> {
+  return state.blocks.map(pairFor);
+}
+
+function pairFor(b: Block): [string, string | number] {
+  switch (b.kind) {
+    case 'user':
+    case 'assistant':
+    case 'thinking':
+    case 'notice':
+      return [b.kind, b.text];
+    case 'tool':
+      return ['tool', `${b.name}:${b.state}`];
+    case 'plan':
+      return ['plan', b.steps.length];
+    case 'compaction':
+      return ['compaction', `${b.state}:${b.before ?? ''}`];
+    case 'escalation':
+      return ['escalation', `${b.from}>${b.to}`];
+    case 'approval':
+      return ['approval', `${b.tool}:${b.answer ?? ''}`];
+  }
+}
+
+/** Freezes every nested object, so a reducer that mutates its input throws in strict mode. */
+function deepFreeze<T>(value: T): T {
+  if (value && typeof value === 'object' && !Object.isFrozen(value)) {
+    Object.freeze(value);
+    for (const key of Object.keys(value)) deepFreeze((value as Record<string, unknown>)[key]);
+  }
+  return value;
+}
+
+const EXPECTED: Record<string, Array<[string, string | number]>> = {
+  'text-commit': [
+    ['user', 'Summarise src/parser.ts in one sentence.'],
+    ['assistant', 'The parser turns tokens into a syntax tree.'],
+  ],
+  'tool-read': [
+    ['user', 'What does src/parser.ts export?'],
+    ['assistant', "I'll read the file first."],
+    ['tool', 'read_file:done'],
+    ['assistant', 'It exports parse.'],
+  ],
+  'edit-approval': [
+    ['user', 'Rename parse to parseSource in src/parser.ts.'],
+    ['assistant', "I'll rename it."],
+    ['tool', 'edit_file:done'],
+    ['approval', 'edit_file:yes'],
+    ['assistant', 'Renamed parse to parseSource.'],
+  ],
+  plan: [
+    ['user', 'Plan the parser refactor.'],
+    ['plan', 3],
+    ['assistant', 'Step one is done; the tokenizer is next.'],
+  ],
+  compaction: [
+    ['user', 'Keep going.'],
+    ['compaction', 'done:42'],
+    ['assistant', 'Picking up where we left off: the parser is ready.'],
+  ],
+  escalation: [
+    ['user', 'Explain the grammar in docs/grammar.md.'],
+    ['escalation', 'ornith-1.5:9b>gpt-oss:20b'],
+    ['assistant', 'The grammar has three rules.'],
+  ],
+  interrupt: [
+    ['user', 'Write a long essay on parsers.'],
+    ['assistant', 'Parsers are programs that '],
+  ],
+  'watchdog-discard': [
+    ['user', "List the parser's error cases."],
+    ['notice', 'The model started repeating itself — retrying without thinking'],
+    ['assistant', 'The parser reports three error cases: unbalanced braces, bad tokens and an empty input.'],
+  ],
+};
+
+describe('transcript reducer over the desktop stream fixtures', () => {
+  it('has an expectation for every committed stream', () => {
+    const names = readdirSync(STREAMS)
+      .filter((f) => f.endsWith('.jsonl'))
+      .map((f) => f.replace(/\.jsonl$/, ''))
+      .sort();
+    expect(Object.keys(EXPECTED).sort()).toEqual(names);
+  });
+
+  for (const name of Object.keys(EXPECTED)) {
+    it(`${name} folds into the expected blocks`, () => {
+      expect(summarise(replay(load(name)))).toEqual(EXPECTED[name]);
+    });
+
+    it(`${name} has unique block ids and no repeated adjacent assistant text`, () => {
+      const state = replay(load(name));
+      const ids = state.blocks.map((b) => b.id);
+      expect(new Set(ids).size).toBe(ids.length);
+      state.blocks.forEach((b, i) => {
+        const prev = state.blocks[i - 1];
+        if (b.kind === 'assistant' && prev?.kind === 'assistant') expect(b.text).not.toBe(prev.text);
+      });
+    });
+
+    it(`${name} ends with no streaming block`, () => {
+      const state = replay(load(name));
+      for (const b of state.blocks) {
+        if (b.kind === 'assistant' || b.kind === 'thinking') expect(b.streaming).toBe(false);
+      }
+    });
+  }
+
+  it('watchdog discard drops the abandoned text and keeps only the retry', () => {
+    const state = replay(load('watchdog-discard'));
+    const assistants = state.blocks.filter((b) => b.kind === 'assistant');
+    expect(assistants).toHaveLength(1);
+    expect(assistants[0]?.text).toBe(
+      'The parser reports three error cases: unbalanced braces, bad tokens and an empty input.',
+    );
+    const noticeAt = state.blocks.findIndex((b) => b.kind === 'notice');
+    expect(noticeAt).toBeGreaterThanOrEqual(0);
+    expect(noticeAt).toBeLessThan(state.blocks.indexOf(assistants[0] as Block));
+  });
+
+  it('interrupt keeps the partial text, not streaming, with outcome interrupted', () => {
+    const state = replay(load('interrupt'));
+    expect(state.outcome).toBe('interrupted');
+    const last = state.blocks[state.blocks.length - 1];
+    expect(last).toMatchObject({ kind: 'assistant', text: 'Parsers are programs that ', streaming: false });
+  });
+
+  it('a fixture that finishes records the outcome done', () => {
+    expect(replay(load('text-commit')).outcome).toBe('done');
+  });
+});
+
+describe('transcript reducer rules', () => {
+  it('ignores a duplicate frame', () => {
+    const frames = load('text-commit');
+    const once = replay(frames);
+    expect(reduce(once, frames[frames.length - 1] as Frame)).toBe(once);
+    expect(replay([...frames, frames[frames.length - 1] as Frame])).toEqual(once);
+  });
+
+  it('flags a skipped frame as a gap but still applies the frames after it', () => {
+    const frames = load('text-commit');
+    expect(replay(frames).gapDetected).toBe(false);
+    const gapped = replay(frames.filter((f) => f.seq !== 3));
+    expect(gapped.gapDetected).toBe(true);
+    expect(gapped.lastSeq).toBe(7);
+    expect(summarise(gapped)).toEqual(EXPECTED['text-commit']);
+  });
+
+  it('drops the context block from a user message and counts it', () => {
+    const frame: Frame = {
+      seq: 1,
+      controller: { kind: 'turn.started', turnId: 't1', input: '<context>\nnow: x\n</context>\n\nhello' },
+    };
+    const state = replay([frame]);
+    expect(state.blocks[0]).toMatchObject({ kind: 'user', text: 'hello' });
+    expect(state.hiddenDropped).toBe(1);
+  });
+
+  it('does not mutate its input, even when the input is deeply frozen', () => {
+    const frames = load('edit-approval');
+    const before = replay(frames.slice(0, 5));
+    const snapshot = JSON.stringify(before);
+    const frozen = deepFreeze(structuredClone(before));
+    const after = reduce(frozen, frames[5] as Frame);
+    expect(after).not.toBe(frozen);
+    expect(JSON.stringify(frozen)).toBe(snapshot);
+  });
+
+  it('never throws on a frame it does not know', () => {
+    const odd = { seq: 1, event: { type: 'future-kind' } } as unknown as Frame;
+    expect(() => replay([odd])).not.toThrow();
+  });
+});

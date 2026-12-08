@@ -1,0 +1,276 @@
+import type { Message } from 'ollama';
+import type { AgentEvent } from '../agent/events';
+import { stripContext } from '../attachments';
+import type { Block, ControllerLine, Frame, TranscriptState } from './blocks';
+import { EMPTY_TRANSCRIPT } from './blocks';
+
+/**
+ * Folds one replay frame into the transcript. Both clients draw the same rows from this, so a turn looks the same in
+ * the terminal and the Mac app. Pure: the input is never changed, and a frame the reducer can't read is skipped
+ * rather than thrown, because a stream from a newer quail should still show what it can.
+ *
+ * A frame at or below `lastSeq` is a repeat (a reconnect replays the tail), so it is ignored. A skipped seq is
+ * recorded as a gap, and the frames after it still apply, so the reader sees the rest of the turn.
+ */
+export function reduce(state: TranscriptState, frame: Frame): TranscriptState {
+  if (frame.seq <= state.lastSeq) return state;
+  const gap = frame.seq !== state.lastSeq + 1;
+  const applied =
+    'controller' in frame ? applyController(state, frame.seq, frame.controller) : applyEvent(state, frame);
+  return { ...applied, lastSeq: frame.seq, gapDetected: state.gapDetected || gap };
+}
+
+/**
+ * Folds a whole stream from an empty transcript. Used by the tests and by a client that opens a finished turn, so
+ * both clients build the same blocks from the same frames.
+ */
+export function replay(frames: Frame[]): TranscriptState {
+  return frames.reduce((state, frame) => reduce(state, frame), EMPTY_TRANSCRIPT);
+}
+
+function turnOf(state: TranscriptState): string {
+  return state.turnId ?? 't0';
+}
+
+function idFor(turnId: string, seq: number): string {
+  return `${turnId}:${seq}`;
+}
+
+function withBlocks(state: TranscriptState, blocks: Block[]): TranscriptState {
+  return { ...state, blocks };
+}
+
+function append(state: TranscriptState, block: Block): TranscriptState {
+  return withBlocks(state, [...state.blocks, block]);
+}
+
+function findLastIndex(blocks: Block[], matches: (b: Block) => boolean): number {
+  for (let i = blocks.length - 1; i >= 0; i--) {
+    if (matches(blocks[i] as Block)) return i;
+  }
+  return -1;
+}
+
+/** A streaming assistant or thinking block: the only kinds whose text is still arriving. */
+function isStreaming(b: Block): boolean {
+  return (b.kind === 'assistant' || b.kind === 'thinking') && b.streaming;
+}
+
+function stopStreaming(b: Block): Block {
+  return (b.kind === 'assistant' || b.kind === 'thinking') && b.streaming ? { ...b, streaming: false } : b;
+}
+
+function closeStreamingThinking(blocks: Block[]): Block[] {
+  return blocks.map((b) => (b.kind === 'thinking' ? stopStreaming(b) : b));
+}
+
+function applyController(state: TranscriptState, seq: number, line: ControllerLine): TranscriptState {
+  switch (line.kind) {
+    case 'turn.started':
+      return startTurn(state, seq, line);
+    case 'turn.ended':
+      return { ...state, outcome: line.outcome, blocks: state.blocks.map(stopStreaming) };
+    case 'approval.requested':
+      return append(state, {
+        id: idFor(turnOf(state), seq),
+        kind: 'approval',
+        turnId: turnOf(state),
+        decisionId: line.decisionId,
+        tool: line.tool,
+        label: line.label,
+        risk: line.risk,
+        preview: line.preview,
+        choices: line.choices,
+      });
+    case 'approval.answered':
+      return answerApproval(state, line.decisionId, line.answer);
+    default:
+      return state;
+  }
+}
+
+/**
+ * The user's words are shown without the harness context in front of them. `hiddenDropped` counts those messages, so
+ * the UI can say that some context was left out.
+ */
+function startTurn(state: TranscriptState, seq: number, line: { turnId: string; input: string }): TranscriptState {
+  const text = stripContext(line.input);
+  const user: Block = { id: idFor(line.turnId, seq), kind: 'user', turnId: line.turnId, text };
+  return {
+    ...state,
+    turnId: line.turnId,
+    outcome: null,
+    blocks: [...state.blocks, user],
+    hiddenDropped: state.hiddenDropped + (text === line.input ? 0 : 1),
+  };
+}
+
+function answerApproval(state: TranscriptState, decisionId: string, answer: string): TranscriptState {
+  const at = findLastIndex(state.blocks, (b) => b.kind === 'approval' && b.decisionId === decisionId);
+  const approval = state.blocks[at];
+  if (approval?.kind !== 'approval') return state;
+  return withBlocks(state, state.blocks.with(at, { ...approval, answer }));
+}
+
+function applyEvent(state: TranscriptState, frame: { seq: number; event: AgentEvent }): TranscriptState {
+  const event = frame.event;
+  const turn = turnOf(state);
+  const id = idFor(turn, frame.seq);
+  switch (event?.type) {
+    case 'request':
+    case 'checkpoint':
+      return state;
+    case 'mode':
+      return { ...state, mode: { planMode: event.planMode, auto: event.auto } };
+    case 'thinking':
+      return appendThinking(state, id, event.text);
+    case 'text':
+      return appendText(state, id, event.text);
+    case 'assistant':
+      return finishAssistant(state, id, event.message);
+    case 'notice':
+      return addNotice(state, id, event);
+    case 'tool_start':
+      return append(state, {
+        id,
+        kind: 'tool',
+        turnId: turn,
+        callId: event.id,
+        name: event.name,
+        label: event.label,
+        risk: event.risk,
+        state: 'running',
+      });
+    case 'tool_progress':
+      return setToolProgress(state, event.id, event.text);
+    case 'tool_end':
+      return endTool(state, event.id, event);
+    case 'plan':
+      return setPlan(state, id, event.steps);
+    case 'compacting':
+      return append(state, { id, kind: 'compaction', turnId: turn, state: 'running' });
+    case 'compacted':
+      return finishCompaction(state, event.before);
+    case 'escalated':
+      return append(state, {
+        id,
+        kind: 'escalation',
+        turnId: turn,
+        from: event.from,
+        to: event.to,
+        reason: event.reason,
+      });
+    default:
+      return state;
+  }
+}
+
+/** Thinking streams into one block. It stays open until the text or the final reply starts. */
+function appendThinking(state: TranscriptState, id: string, text: string): TranscriptState {
+  const turn = turnOf(state);
+  const last = state.blocks[state.blocks.length - 1];
+  if (last?.kind === 'thinking' && last.streaming && last.turnId === turn) {
+    return withBlocks(state, state.blocks.with(-1, { ...last, text: last.text + text }));
+  }
+  return append(state, { id, kind: 'thinking', turnId: turn, text, streaming: true });
+}
+
+/**
+ * Streamed text goes into one open assistant block. The final assistant event replaces that draft, so the reader
+ * never sees the answer twice.
+ */
+function appendText(state: TranscriptState, id: string, text: string): TranscriptState {
+  const turn = turnOf(state);
+  const blocks = closeStreamingThinking(state.blocks);
+  const at = findLastIndex(blocks, (b) => b.kind === 'assistant' && b.streaming && b.turnId === turn);
+  const draft = blocks[at];
+  if (draft?.kind === 'assistant') return withBlocks(state, blocks.with(at, { ...draft, text: draft.text + text }));
+  return withBlocks(state, [...blocks, { id, kind: 'assistant', turnId: turn, text, streaming: true, toolCalls: [] }]);
+}
+
+/**
+ * The model's final message for a step. It replaces the streamed draft (if there was one) with the complete text and
+ * the names of the tools it called. Without a draft, a reply that only calls tools still gets a block, so the calls
+ * are visible.
+ */
+function finishAssistant(state: TranscriptState, id: string, message: Message) {
+  const turn = turnOf(state);
+  const content = message?.content ?? '';
+  const toolCalls = (message?.tool_calls ?? []).flatMap((c) => (c.function?.name ? [c.function.name] : []));
+  const blocks = closeStreamingThinking(state.blocks);
+  const at = findLastIndex(blocks, (b) => b.kind === 'assistant' && b.streaming && b.turnId === turn);
+  const draft = blocks[at];
+  if (draft?.kind === 'assistant') {
+    return withBlocks(state, blocks.with(at, { ...draft, text: content, streaming: false, toolCalls }));
+  }
+  if (!content && toolCalls.length === 0) return withBlocks(state, blocks);
+  return withBlocks(state, [
+    ...blocks,
+    { id, kind: 'assistant', turnId: turn, text: content, streaming: false, toolCalls },
+  ]);
+}
+
+/**
+ * A notice that discards means the step is being redone, so the text streamed for it is dropped (a watchdog
+ * retry). The notice stays, so the reader sees why the text vanished.
+ */
+function addNotice(state: TranscriptState, id: string, event: { text: string; discard?: boolean; ends?: true }) {
+  const turn = turnOf(state);
+  if (event.discard) {
+    const kept = state.blocks.filter((b) => !(isStreaming(b) && b.turnId === turn));
+    return withBlocks(state, [...kept, { id, kind: 'notice', turnId: turn, text: event.text, ends: false }]);
+  }
+  return append(state, { id, kind: 'notice', turnId: turn, text: event.text, ends: event.ends === true });
+}
+
+function setToolProgress(state: TranscriptState, callId: string, progress: string): TranscriptState {
+  const at = findLastIndex(state.blocks, (b) => b.kind === 'tool' && b.callId === callId);
+  const tool = state.blocks[at];
+  if (tool?.kind !== 'tool') return state;
+  return withBlocks(state, state.blocks.with(at, { ...tool, progress }));
+}
+
+/**
+ * A hidden result leaves no row, so the transcript matches what the user was meant to see. Progress is cleared once
+ * the tool has finished, because the summary replaces it.
+ */
+function endTool(
+  state: TranscriptState,
+  callId: string,
+  end: { result: { isError?: boolean; hidden?: boolean; summary?: string }; ms: number },
+): TranscriptState {
+  const at = findLastIndex(state.blocks, (b) => b.kind === 'tool' && b.callId === callId);
+  const tool = state.blocks[at];
+  if (tool?.kind !== 'tool') return state;
+  if (end.result?.hidden)
+    return withBlocks(
+      state,
+      state.blocks.filter((_, i) => i !== at),
+    );
+  return withBlocks(
+    state,
+    state.blocks.with(at, {
+      ...tool,
+      state: end.result?.isError ? 'error' : 'done',
+      ms: end.ms,
+      summary: end.result?.summary,
+      progress: undefined,
+    }),
+  );
+}
+
+/** The plan is one block per turn: a new plan from the model replaces the steps rather than adding a second list. */
+function setPlan(state: TranscriptState, id: string, steps: Extract<Block, { kind: 'plan' }>['steps']) {
+  const turn = turnOf(state);
+  const at = findLastIndex(state.blocks, (b) => b.kind === 'plan' && b.turnId === turn);
+  const plan = state.blocks[at];
+  if (plan?.kind === 'plan') return withBlocks(state, state.blocks.with(at, { ...plan, steps }));
+  return append(state, { id, kind: 'plan', turnId: turn, steps });
+}
+
+function finishCompaction(state: TranscriptState, before: number): TranscriptState {
+  const at = findLastIndex(state.blocks, (b) => b.kind === 'compaction' && b.state === 'running');
+  const compaction = state.blocks[at];
+  if (compaction?.kind !== 'compaction') return state;
+  return withBlocks(state, state.blocks.with(at, { ...compaction, state: 'done', before }));
+}
