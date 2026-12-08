@@ -1,6 +1,6 @@
 import { accessSync, constants, existsSync, realpathSync, statSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { dirname, join, relative, resolve } from 'node:path';
+import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { z } from 'zod';
 import { realRoot, realTarget, within } from '../pathutil';
 import {
@@ -133,10 +133,15 @@ const isReadOnly = ([program, ...args]: string[]) => READ_ONLY.get(program)?.(ar
 /** Whether one command's words only read (`tail -8`, `grep x`): what the session's rerun prefixes let through. */
 export const isReadOnlyCommand = (argv: string[]) => isReadOnly(argv);
 
+/**
+ * `rm` with a recursive or forced option. Options may come after the files (`rm x -rf`), but not past the end of the
+ * command. recoverableDelete can explain it away for files quail can restore.
+ */
+const RM_FORCED = /\brm\s(?:[^;&|\n]*\s)?-(?:-recursive|-force|\w*[rRf])/;
+
 /** Patterns that always need a human, even in auto mode. */
 const DANGEROUS: [RegExp, string][] = [
-  // Options may come after the files (`rm x -rf`), but not past the end of the command.
-  [/\brm\s(?:[^;&|\n]*\s)?-(?:-recursive|-force|\w*[rRf])/, 'recursive/forced delete'],
+  [RM_FORCED, 'recursive/forced delete'],
   [/\b(sudo|doas)\b/, 'sudo'],
   [
     /\bgit\s+(push|reset\s+--hard|clean\s+-\w*f|checkout\s+--\s|branch\s+-D|rebase)/,
@@ -388,16 +393,99 @@ const HIDING: [RegExp, string][] = [
  * With `cwd`, a leading plain `cd` into the project (`cd sub && npm test`) is read as where the rest runs, and the
  * rest goes through every layer from that folder, with path rules still judged against the project at `cwd`.
  */
-export function classifyCommand(cmd: string, cwd?: string): { safe: boolean; danger?: string } {
+export function classifyCommand(cmd: string, cwd?: string, o: DeleteOptions = {}): { safe: boolean; danger?: string } {
   const start = cwd === undefined ? undefined : leadingCd(cmd, cwd);
-  return start ? classifyLine(start.rest, start.cwd, cwd) : classifyLine(cmd, cwd, cwd);
+  return start ? classifyLine(start.rest, start.cwd, cwd, o) : classifyLine(cmd, cwd, cwd, o);
+}
+
+/** What classifyCommand needs to know about checkpoints: whether a delete can be undone (see ToolContext). */
+export interface DeleteOptions {
+  deleteRecoverable?: (paths: string[]) => boolean;
+}
+
+/** Names that are never deleted automatically, whatever the checkpoints say: git's history and quail's own state. */
+const PROTECTED_NAMES = new Set(['.git', '.quail']);
+
+/** The words an rm command deletes: its arguments that aren't options, and everything after a literal `--`. */
+function rmOperands(args: string[]): string[] {
+  const dashes = args.indexOf('--');
+  const options = dashes === -1 ? args : args.slice(0, dashes);
+  const after = dashes === -1 ? [] : args.slice(dashes + 1);
+  return [...options.filter((a) => !a.startsWith('-')), ...after];
+}
+
+/** Plain operand characters: no glob, `~`, `$`, quote, space or backslash, so quail knows exactly which path it names. */
+const PLAIN_OPERAND = /^[A-Za-z0-9._/@%+,:=-]+$/;
+
+/**
+ * The real path an rm operand (relative to `cwd`) deletes, inside the project at `root`, or undefined when it can't be
+ * worked out, names the project itself, or is a folder `.git`/`.quail`. A symlink is followed, so one that leads out
+ * of the project is refused. A name that doesn't exist yet resolves through its parent folder.
+ */
+function deletedPath(operand: string, cwd: string, root: string): string | undefined {
+  if (!PLAIN_OPERAND.test(operand) || operand.split('/').includes('..')) return;
+  const abs = resolve(cwd, operand);
+  const real = existsSync(abs) ? realTarget(abs) : parentRealPath(abs);
+  if (real === undefined) return;
+  const top = realRoot(root);
+  if (!within(top, real) || real === top) return;
+  if (
+    relative(top, real)
+      .split(sep)
+      .some((name) => PROTECTED_NAMES.has(name))
+  )
+    return;
+  return real;
+}
+
+/** The real path of a path that doesn't exist: its parent's real path, then its own name. */
+function parentRealPath(abs: string): string | undefined {
+  const parent = realTarget(dirname(abs));
+  return parent === undefined ? undefined : join(parent, basename(abs));
+}
+
+/**
+ * Whether every `rm` in the line deletes only project files that `recoverable` says can be undone, so its RM_FORCED
+ * danger can be left out. It must be a plain `rm` the line states itself: a wrapper (`sh -c`, `xargs`, `sudo`,
+ * `find -exec`, `command`) that holds an `rm -rf` keeps the danger, and so does a line quail can't read in full,
+ * a glob, a variable, or a path that leads outside the project through a symlink or `..`.
+ */
+function recoverableDelete(
+  line: ShellLine,
+  cwd: string,
+  root: string,
+  recoverable: (paths: string[]) => boolean,
+): boolean {
+  if (line.opaqueOther) return false;
+  const forced = line.commands.filter((c) => RM_FORCED.test(c.raw) || RM_FORCED.test(c.argv.join(' ')));
+  if (!forced.length || forced.some((c) => c.argv[0] !== 'rm')) return false;
+  const paths: string[] = [];
+  for (const { argv, unresolved } of line.commands) {
+    if (argv[0] !== 'rm') continue;
+    const operands = rmOperands(argv.slice(1));
+    if (unresolved || !operands.length) return false;
+    for (const operand of operands) {
+      const real = deletedPath(operand, cwd, root);
+      if (real === undefined) return false;
+      paths.push(real);
+    }
+  }
+  return recoverable(paths);
 }
 
 /** classifyCommand for `cmd` run in `cwd`, inside the project at `root`. */
-function classifyLine(cmd: string, cwd: string | undefined, root: string | undefined) {
+function classifyLine(cmd: string, cwd: string | undefined, root: string | undefined, o: DeleteOptions) {
   const line = parseShellLine(cmd);
+  // Only the RM_FORCED pattern is skipped, and only when every rm in the line is a recoverable project delete.
+  const rmExplained =
+    !!o.deleteRecoverable &&
+    cwd !== undefined &&
+    root !== undefined &&
+    recoverableDelete(line, cwd, root, o.deleteRecoverable);
   const danger =
-    DANGEROUS.find(([pattern]) => line.texts.some((text) => pattern.test(text)))?.[1] ??
+    DANGEROUS.find(
+      ([pattern]) => !(rmExplained && pattern === RM_FORCED) && line.texts.some((text) => pattern.test(text)),
+    )?.[1] ??
     argvDanger(line) ??
     unresolvedDanger(line) ??
     (cwd === undefined ? undefined : commandPathReason(line, cwd, root)) ??
@@ -1173,7 +1261,7 @@ export const runCommandTool = defineTool({
   }),
   // A replay has no tool context (src/ui/transcript.ts), so fall back to judging the words alone.
   risk: (a, ctx) => (classifyCommand(a.command, ctx?.cwd).safe ? 'safe' : 'exec'),
-  alwaysAsk: (a, ctx) => classifyCommand(a.command, ctx.cwd).danger,
+  alwaysAsk: (a, ctx) => classifyCommand(a.command, ctx.cwd, { deleteRecoverable: ctx.deleteRecoverable }).danger,
   label: (a) => (a.background ? `${a.command} &` : a.command),
   async run({ command, timeout_sec = 120, background }, ctx) {
     const sandboxed = !!ctx.sandbox && canSandbox;

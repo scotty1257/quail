@@ -27,6 +27,11 @@ export interface ToolContext {
    * failed one gets the note saying why and how to let it out.
    */
   offline?: Offline;
+  /**
+   * Whether deleting these absolute real paths (inside the project) can be undone, by /rewind or because they are
+   * build output. Unset when checkpoints are off, and then `rm -r`/`rm -f` always asks.
+   */
+  deleteRecoverable?: (paths: string[]) => boolean;
   /** The session's plan (the plan tool reads and updates it). */
   plan?: PlanStep[];
   setPlan?: (steps: PlanStep[]) => void;
