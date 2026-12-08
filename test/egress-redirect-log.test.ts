@@ -51,6 +51,7 @@ describe('a log the same line writes and reads back', () => {
     ['the path is not spelled the same', () => `npm test > ${out}/vite.log; cat ${out}/./vite.log`],
     ['a folder change in front', () => `cd ${out} && npm test > vite.log; cat vite.log`],
     ['the writer nested in sh -c', () => `sh -c 'npm test > ${out}/vite.log'; cat ${out}/vite.log`],
+    ['a pipe runs the reader alongside the writer', () => `npm test > ${out}/vite.log | cat ${out}/vite.log`],
   ])('still taints: %s', (_, line) => {
     expect(taintOf(line())).toMatch(OUTSIDE);
   });

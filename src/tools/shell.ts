@@ -751,12 +751,14 @@ export function commandReadTaint(
  * The file a line's first statement writes its output to with a plain `>` or `&>`, when a later statement runs after
  * it (`npm run dev > /tmp/vite.log 2>&1 & sleep 3; cat /tmp/vite.log`), or undefined. Such a log holds only what that
  * line's own command printed, so reading it back doesn't reach outside the project. Anything that could make the
- * writer something else gives undefined: a second writer or an append, a read of the file on the line, a writer
- * nested in another command (`sh -c '… > x'`), a folder change or a variable that moves folders, a file name quail
- * can't read exactly, or a line it can't parse.
+ * writer something else gives undefined: a second writer or an append, a read of the file on the line, a pipe, a
+ * writer nested in another command (`sh -c '… > x'`), a folder change or a variable that moves folders, a file name
+ * quail can't read exactly, or a line it can't parse.
  */
 function outputLog(line: ShellLine): string | undefined {
   if (line.statements.length < 2) return;
+  // A pipe starts the reader alongside the writer, so it can read the old file before the `>` empties it.
+  if (line.connectors.includes('|')) return;
   if (line.texts.some((text) => FOLDER_VARIABLE.test(text))) return;
   if (line.commands.some((c) => FOLDER_CHANGERS.has(programName(c.argv[0] ?? '')))) return;
   // One command per statement: a writer nested in another command isn't the statement's own output.
