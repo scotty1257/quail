@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import type { Block, Frame, TranscriptState } from '../src/interaction/blocks';
+import { type Block, EMPTY_TRANSCRIPT, type Frame, type TranscriptState } from '../src/interaction/blocks';
 import { reduce, replay } from '../src/interaction/reduce';
 
 const STREAMS = fileURLToPath(new URL('./fixtures/desktop/v1/streams/', import.meta.url));
@@ -187,5 +187,11 @@ describe('transcript reducer rules', () => {
   it('never throws on a frame it does not know', () => {
     const odd = { seq: 1, event: { type: 'future-kind' } } as unknown as Frame;
     expect(() => replay([odd])).not.toThrow();
+  });
+
+  it('skips a controller frame with no body instead of throwing', () => {
+    const state = reduce(EMPTY_TRANSCRIPT, { seq: 1, controller: undefined } as unknown as Frame);
+    expect(state.blocks).toEqual([]);
+    expect(state.lastSeq).toBe(1);
   });
 });

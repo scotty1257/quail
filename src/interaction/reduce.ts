@@ -64,8 +64,8 @@ function closeStreamingThinking(blocks: Block[]): Block[] {
   return blocks.map((b) => (b.kind === 'thinking' ? stopStreaming(b) : b));
 }
 
-function applyController(state: TranscriptState, seq: number, line: ControllerLine): TranscriptState {
-  switch (line.kind) {
+function applyController(state: TranscriptState, seq: number, line: ControllerLine | undefined): TranscriptState {
+  switch (line?.kind) {
     case 'turn.started':
       return startTurn(state, seq, line);
     case 'turn.ended':
