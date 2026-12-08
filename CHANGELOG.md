@@ -131,6 +131,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - Cancelling now also stops an Ollama request that is still waiting for the model to load.
 
 ### Fixed
+- A shell command wider than the terminal no longer shows as `●Run  c` on a broken line: the dot and the tool name keep their place, and the command is cut short with "…".
 - `quail doctor` and `quail setup openrouter` report the credit your OpenRouter account has, not the spending limit on the key. A free-tier account with a $50 key limit used to show "$50.00 credit left" and then get a 402 on any paid model; it now says "no credit: only :free models run" and where to add credit.
 - When `edit_file` can't find `old_string` in a file of 30 lines or fewer, the error now shows the whole file and offers `write_file` to replace it, instead of only the closest lines. Small models used to send the text an earlier edit had already replaced, again and again, until the turn ended. An `edit_file` call that sends `content` (the `write_file` shape) is now told to use `write_file`.
 - Commands quail runs no longer inherit `NODE_ENV=production` from quail itself. With it, `npm install` silently skipped every devDependency, so a project's `npm run dev` or `npm run build` failed with `vite: command not found` (or the same for `vue-tsc`, `jest` and so on), and no model could work out why. The same goes for hooks, checks, background jobs, language servers and MCP servers. A `NODE_ENV` you set yourself is still passed on.
