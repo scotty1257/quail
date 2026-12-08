@@ -1,0 +1,200 @@
+import { z } from 'zod';
+import { errorSchema } from './errors';
+import { agentEventSchema, controllerSchema } from './events';
+import { type Method, methodSchemas } from './intents';
+import { CAPABILITIES, MAX_FRAME_BYTES, PROTOCOL } from './version';
+
+const count = z.number().int().nonnegative();
+const extensionsSchema = z.record(z.string(), z.unknown());
+const requestId = z.string().min(1).max(64);
+
+const helloFrame = z.strictObject({
+  kind: z.literal('hello'),
+  protocol: z.strictObject({ major: count, minor: count }),
+  client: z.strictObject({ name: z.string(), version: z.string() }),
+  requires: z.array(z.string()),
+  extensions: extensionsSchema.optional(),
+});
+
+/**
+ * One request shape per method, so a request's params are checked against the schema of the method it names. The
+ * major version is not checked here: decodeFrame reports a mismatch as `incompatible`, not `invalid`.
+ */
+function requestFor<M extends Method>(method: M) {
+  return z.strictObject({
+    kind: z.literal('request'),
+    requestId,
+    method: z.literal(method),
+    params: methodSchemas[method],
+    extensions: extensionsSchema.optional(),
+  });
+}
+
+const requestFrame = z.discriminatedUnion('method', [
+  requestFor('session.open'),
+  requestFor('session.snapshot'),
+  requestFor('session.close'),
+  requestFor('turn.submit'),
+  requestFor('turn.interrupt'),
+  requestFor('queue.recall'),
+  requestFor('decision.answer'),
+  requestFor('command.list'),
+  requestFor('command.invoke'),
+]);
+
+const readyFrame = z.strictObject({
+  kind: z.literal('ready'),
+  protocol: z.strictObject({ major: count, minor: count }),
+  engine: z.strictObject({ version: z.string() }),
+  capabilities: z.array(z.string()),
+  limits: z.strictObject({ maxFrameBytes: count }),
+  extensions: extensionsSchema.optional(),
+});
+
+const rejectFrame = z.strictObject({
+  kind: z.literal('reject'),
+  error: z.strictObject({ code: z.literal('incompatible'), message: z.string() }),
+  extensions: extensionsSchema.optional(),
+});
+
+const replyFrame = z.discriminatedUnion('ok', [
+  z.strictObject({
+    kind: z.literal('reply'),
+    requestId,
+    ok: z.literal(true),
+    result: z.record(z.string(), z.unknown()),
+    extensions: extensionsSchema.optional(),
+  }),
+  z.strictObject({
+    kind: z.literal('reply'),
+    requestId,
+    ok: z.literal(false),
+    error: errorSchema,
+    extensions: extensionsSchema.optional(),
+  }),
+]);
+
+/**
+ * An event frame carries one body: an AgentEvent (`event`) or a session-level change (`controller`). The refinement
+ * rejects a frame with both or neither.
+ */
+const eventFrame = z
+  .strictObject({
+    kind: z.literal('event'),
+    sessionId: z.string().min(1),
+    seq: z.number().int().min(1),
+    turnId: z.string().optional(),
+    extensions: extensionsSchema.optional(),
+    event: agentEventSchema.optional(),
+    controller: controllerSchema.optional(),
+  })
+  .refine((frame) => (frame.event === undefined) !== (frame.controller === undefined), {
+    message: 'an event frame carries exactly one of event or controller',
+  });
+
+const logFrame = z.strictObject({
+  kind: z.literal('log'),
+  level: z.enum(['debug', 'info', 'warn', 'error']),
+  text: z.string(),
+  extensions: extensionsSchema.optional(),
+});
+
+/** Each frame schema by its `kind`. decodeFrame picks the schema from the kind, so errors name the real problem. */
+const framesByKind = {
+  hello: helloFrame,
+  request: requestFrame,
+  ready: readyFrame,
+  reject: rejectFrame,
+  reply: replyFrame,
+  event: eventFrame,
+  log: logFrame,
+};
+
+/** Every frame, in either direction. */
+export const frameSchema = z.union([
+  framesByKind.hello,
+  framesByKind.request,
+  framesByKind.ready,
+  framesByKind.reject,
+  framesByKind.reply,
+  framesByKind.event,
+  framesByKind.log,
+]);
+
+export type Frame = z.infer<typeof frameSchema>;
+
+/** The result of decoding one line: the frame, or why it was refused. */
+export type DecodeResult =
+  | { ok: true; frame: Frame }
+  | { ok: false; code: 'tooLarge' | 'invalid' | 'incompatible'; message: string };
+
+/** Keeps messages to one short line; the Swift app shows them as they are. */
+const MAX_MESSAGE_CHARS = 200;
+
+/**
+ * Decodes one line of the stdio protocol. Never throws: the helper and the app both call it on untrusted bytes, and a
+ * malformed frame is an answer, not a crash. A hello from another major, or one that requires a capability the helper
+ * lacks, is `incompatible` even though its shape is valid, so the user is told to update rather than to fix a bug.
+ */
+export function decodeFrame(line: string): DecodeResult {
+  try {
+    return decodeOrExplain(line);
+  } catch {
+    return invalid('The frame could not be read.');
+  }
+}
+
+function decodeOrExplain(line: string): DecodeResult {
+  if (new TextEncoder().encode(line).byteLength > MAX_FRAME_BYTES) {
+    return { ok: false, code: 'tooLarge', message: `A frame may be at most ${MAX_FRAME_BYTES} bytes.` };
+  }
+  let json: unknown;
+  try {
+    json = JSON.parse(line);
+  } catch {
+    return invalid('The frame is not valid JSON.');
+  }
+  const kind = kindOf(json);
+  if (kind === undefined) return invalid('Every frame is a JSON object with a "kind".');
+  if (!Object.hasOwn(framesByKind, kind)) return invalid(`Unknown frame kind "${kind}".`);
+
+  const parsed = framesByKind[kind as keyof typeof framesByKind].safeParse(json);
+  if (!parsed.success) return invalid(describeFirstIssue(parsed.error.issues));
+  const frame = parsed.data;
+  if (frame.kind === 'hello') {
+    const incompatibility = helloIncompatibility(frame);
+    if (incompatibility !== undefined) return { ok: false, code: 'incompatible', message: incompatibility };
+  }
+  return { ok: true, frame };
+}
+
+function invalid(message: string): DecodeResult {
+  return { ok: false, code: 'invalid', message: message.slice(0, MAX_MESSAGE_CHARS) };
+}
+
+/** The `kind` of a JSON object, or undefined for anything else (an array, null, a number, a missing kind). */
+function kindOf(json: unknown): string | undefined {
+  if (typeof json !== 'object' || json === null || Array.isArray(json)) return undefined;
+  const kind = (json as { kind?: unknown }).kind;
+  return typeof kind === 'string' ? kind : undefined;
+}
+
+/** The path and the rule of the first issue, on one line: "params.cwd: must be an absolute path". */
+function describeFirstIssue(issues: readonly { path: readonly PropertyKey[]; message: string }[]): string {
+  const issue = issues[0];
+  if (issue === undefined) return 'The frame does not match the protocol.';
+  const where = issue.path.map(String).join('.');
+  return where === '' ? issue.message : `${where}: ${issue.message}`;
+}
+
+/** The reason a hello can't be served, or undefined when it can. */
+function helloIncompatibility(hello: { protocol: { major: number }; requires: string[] }): string | undefined {
+  if (hello.protocol.major !== PROTOCOL.major) {
+    return `This app speaks desktop protocol ${hello.protocol.major}; the bundled engine speaks ${PROTOCOL.major}. Reinstall Quail.app so they match.`;
+  }
+  const missing = hello.requires.find((capability) => !(CAPABILITIES as readonly string[]).includes(capability));
+  if (missing !== undefined) {
+    return `The app needs the engine capability "${missing}", which this engine lacks. Update Quail so the app and the engine match.`;
+  }
+  return undefined;
+}

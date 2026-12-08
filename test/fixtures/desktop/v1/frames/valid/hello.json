@@ -1,0 +1,1 @@
+{"kind":"hello","protocol":{"major":1,"minor":0},"client":{"name":"Quail.app","version":"1.0.0"},"requires":["session","turn"]}

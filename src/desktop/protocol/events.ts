@@ -1,0 +1,152 @@
+import { z } from 'zod';
+import type { AgentEvent } from '../../agent/events';
+import { answerSchema, modeSchema } from './intents';
+
+const count = z.number().int().nonnegative();
+const riskSchema = z.enum(['safe', 'network', 'write', 'exec']);
+const thinkSchema = z.union([z.boolean(), z.enum(['low', 'medium', 'high'])]);
+const choiceSchema = z.enum(['yes', 'always', 'project', 'no', 'feedback', 'edit']);
+
+const planStepSchema = z.strictObject({
+  text: z.string(),
+  status: z.enum(['pending', 'in_progress', 'done']),
+});
+
+/*
+ * The engine-shaped payloads below are loose: the protocol checks the fields the app and the transcript read, and
+ * lets the rest through, so an engine that adds a field doesn't break the protocol.
+ */
+
+/** A chat message from the engine. */
+const messageSchema = z.looseObject({ role: z.string(), content: z.string() });
+
+/** What the engine reports for one model request (llm/backend.ts RequestMetrics). */
+const requestMetricsSchema = z.looseObject({
+  backend: z.string(),
+  promptTokens: count,
+  cachedTokens: count,
+  cachedEstimated: z.boolean(),
+  evaluatedTokens: count,
+  prefillMs: z.number(),
+  decodeTokens: count,
+  decodeMs: z.number(),
+  reasoningTokens: count,
+  loadMs: z.number(),
+  reloaded: z.boolean(),
+  wallMs: z.number(),
+  ttftMs: z.number(),
+});
+
+/** The request stats the engine attaches to an assistant message (llm/client.ts Stats). */
+const statsSchema = z.looseObject({
+  promptTokens: count,
+  evalTokens: count,
+  tokensPerSec: z.number(),
+  seconds: z.number(),
+  metrics: requestMetricsSchema,
+  recoveredCalls: count,
+});
+
+/** What a tool returned to the model (tools/registry.ts ToolResult). */
+const toolResultSchema = z.looseObject({ output: z.string(), summary: z.string().optional() });
+
+/**
+ * One schema per AgentEvent type. The `satisfies` clause is the compile-time check: adding a type to AgentEvent without
+ * a schema here fails `tsc`, and so does a schema for a type that no longer exists.
+ */
+const agentEventSchemas = {
+  thinking: z.strictObject({ type: z.literal('thinking'), text: z.string() }),
+  text: z.strictObject({ type: z.literal('text'), text: z.string() }),
+  assistant: z.strictObject({ type: z.literal('assistant'), message: messageSchema, stats: statsSchema }),
+  tool_start: z.strictObject({
+    type: z.literal('tool_start'),
+    id: z.string(),
+    name: z.string(),
+    label: z.string(),
+    risk: riskSchema.optional(),
+  }),
+  tool_end: z.strictObject({
+    type: z.literal('tool_end'),
+    id: z.string(),
+    name: z.string(),
+    label: z.string(),
+    result: toolResultSchema,
+    ms: z.number(),
+    risk: riskSchema.optional(),
+  }),
+  compacting: z.strictObject({ type: z.literal('compacting') }),
+  compacted: z.strictObject({ type: z.literal('compacted'), before: count }),
+  escalated: z.strictObject({
+    type: z.literal('escalated'),
+    from: z.string(),
+    to: z.string(),
+    reason: z.string(),
+  }),
+  checkpoint: z.strictObject({ type: z.literal('checkpoint') }),
+  tool_progress: z.strictObject({ type: z.literal('tool_progress'), id: z.string(), text: z.string() }),
+  plan: z.strictObject({ type: z.literal('plan'), steps: z.array(planStepSchema) }),
+  mode: z.strictObject({ type: z.literal('mode'), planMode: z.boolean(), auto: z.boolean() }),
+  notice: z.strictObject({
+    type: z.literal('notice'),
+    text: z.string(),
+    discard: z.boolean().optional(),
+    ends: z.literal(true).optional(),
+  }),
+  request: z.strictObject({ type: z.literal('request'), promptTokens: count, newTokens: count }),
+} satisfies Record<AgentEvent['type'], z.ZodType>;
+
+/** The body of an `event` frame: exactly one AgentEvent, as the engine emits it. */
+export const agentEventSchema = z.discriminatedUnion('type', [
+  agentEventSchemas.thinking,
+  agentEventSchemas.text,
+  agentEventSchemas.assistant,
+  agentEventSchemas.tool_start,
+  agentEventSchemas.tool_end,
+  agentEventSchemas.compacting,
+  agentEventSchemas.compacted,
+  agentEventSchemas.escalated,
+  agentEventSchemas.checkpoint,
+  agentEventSchemas.tool_progress,
+  agentEventSchemas.plan,
+  agentEventSchemas.mode,
+  agentEventSchemas.notice,
+  agentEventSchemas.request,
+]);
+
+/**
+ * The body of an `event` frame that is a session-level change rather than a transcript event: turn boundaries,
+ * approvals, the queue, the status line and session lifecycle.
+ */
+export const controllerSchema = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('turn.started'), turnId: z.string(), input: z.string() }),
+  z.strictObject({
+    kind: z.literal('turn.ended'),
+    turnId: z.string(),
+    outcome: z.enum(['done', 'interrupted', 'error']),
+  }),
+  z.strictObject({
+    kind: z.literal('approval.requested'),
+    decisionId: z.string(),
+    tool: z.string(),
+    label: z.string(),
+    risk: riskSchema,
+    preview: z.string().optional(),
+    reason: z.string().optional(),
+    rule: z.string().optional(),
+    agent: z.string().optional(),
+    choices: z.array(choiceSchema),
+  }),
+  z.strictObject({ kind: z.literal('approval.answered'), decisionId: z.string(), answer: answerSchema }),
+  z.strictObject({ kind: z.literal('approval.expired'), decisionId: z.string() }),
+  z.strictObject({ kind: z.literal('queue.updated'), items: z.array(z.string()) }),
+  z.strictObject({
+    kind: z.literal('status.changed'),
+    mode: modeSchema,
+    auto: z.boolean(),
+    planMode: z.boolean(),
+    model: z.string(),
+    think: thinkSchema,
+  }),
+  z.strictObject({ kind: z.literal('session.saved'), sessionId: z.string() }),
+  z.strictObject({ kind: z.literal('session.closed'), sessionId: z.string(), outcome: z.string() }),
+]);

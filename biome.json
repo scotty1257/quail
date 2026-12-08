@@ -6,7 +6,16 @@
     "useIgnoreFile": true
   },
   "files": {
-    "includes": ["src/**", "test/**", "scripts/**", "*.json", "!!.claude", "!!bench", "!package-lock.json"]
+    "includes": [
+      "src/**",
+      "test/**",
+      "scripts/**",
+      "*.json",
+      "!!.claude",
+      "!!bench",
+      "!!test/fixtures/desktop",
+      "!package-lock.json"
+    ]
   },
   "formatter": {
     "enabled": true,

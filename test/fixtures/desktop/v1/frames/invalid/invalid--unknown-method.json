@@ -1,0 +1,1 @@
+{"kind":"request","requestId":"r1","method":"shell.run","params":{"command":"ls"}}

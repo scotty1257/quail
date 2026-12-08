@@ -1,0 +1,1 @@
+{"kind":"request","requestId":"r4","method":"decision.answer","params":{"sessionId":"s1","decisionId":"d1","answer":"maybe"}}

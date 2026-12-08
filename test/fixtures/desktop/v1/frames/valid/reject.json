@@ -1,0 +1,1 @@
+{"kind":"reject","error":{"code":"incompatible","message":"This app speaks desktop protocol 1; the bundled engine speaks 2. Reinstall Quail.app so they match."}}

@@ -1,0 +1,181 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { decodeFrame, LineSplitter, MAX_FRAME_BYTES, methodSchemas } from '../src/desktop/protocol';
+
+const ROOT = join(__dirname, 'fixtures', 'desktop', 'v1');
+const FRAMES = join(ROOT, 'frames');
+const STREAMS = join(ROOT, 'streams');
+const encoder = new TextEncoder();
+
+function fixtureFiles(dir: string): Array<{ name: string; text: string }> {
+  return readdirSync(dir)
+    .filter((name) => name.endsWith('.json') || name.endsWith('.jsonl'))
+    .sort()
+    .map((name) => ({ name, text: readFileSync(join(dir, name), 'utf8') }));
+}
+
+/** A text event whose JSON line is exactly `bytes` bytes long, newline excluded. */
+function paddedEventLine(bytes: number): string {
+  const base = JSON.stringify({ kind: 'event', sessionId: 's1', seq: 1, event: { type: 'text', text: '' } });
+  const pad = bytes - Buffer.byteLength(base, 'utf8');
+  return JSON.stringify({ kind: 'event', sessionId: 's1', seq: 1, event: { type: 'text', text: 'a'.repeat(pad) } });
+}
+
+describe('valid and invalid frame fixtures', () => {
+  const valid = fixtureFiles(join(FRAMES, 'valid'));
+  const invalid = fixtureFiles(join(FRAMES, 'invalid'));
+
+  it('has every valid frame fixture', () => {
+    expect(valid.map((f) => f.name)).toEqual([
+      'event-approval-requested.json',
+      'event-tool-start.json',
+      'event-turn-ended.json',
+      'hello.json',
+      'log.json',
+      'ready.json',
+      'reject.json',
+      'reply-error-stale.json',
+      'reply-ok.json',
+      'request-decision-answer.json',
+      'request-session-open.json',
+      'request-turn-interrupt.json',
+      'request-turn-submit.json',
+    ]);
+  });
+
+  it.each(valid)('decodes $name', ({ text }) => {
+    const result = decodeFrame(text.trimEnd());
+    expect(result.ok, JSON.stringify(result)).toBe(true);
+  });
+
+  it.each(invalid)('rejects $name with the code in its file name', ({ name, text }) => {
+    const expected = name.split('--')[0];
+    const result = decodeFrame(text.trimEnd());
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.code).toBe(expected);
+  });
+});
+
+describe('stream fixtures ride the protocol', () => {
+  const streams = fixtureFiles(STREAMS);
+
+  it('has the replay fixtures', () => {
+    expect(streams.length).toBeGreaterThan(0);
+  });
+
+  it.each(streams)('every line of $name decodes as an event frame', ({ text }) => {
+    for (const line of text.split('\n').filter((l) => l.trim() !== '')) {
+      const wrapped = JSON.stringify({ kind: 'event', sessionId: 's1', ...JSON.parse(line) });
+      const result = decodeFrame(wrapped);
+      expect(result.ok, wrapped).toBe(true);
+    }
+  });
+});
+
+describe('request params are checked against their method', () => {
+  it('rejects a valid method name with another method’s params', () => {
+    const line = JSON.stringify({
+      kind: 'request',
+      requestId: 'r1',
+      method: 'session.close',
+      params: { sessionId: 's1', text: 'hi' },
+    });
+    expect(decodeFrame(line).ok).toBe(false);
+  });
+
+  it('has a params schema for each of the nine methods', () => {
+    expect(Object.keys(methodSchemas).sort()).toEqual(
+      [
+        'command.invoke',
+        'command.list',
+        'decision.answer',
+        'queue.recall',
+        'session.close',
+        'session.open',
+        'session.snapshot',
+        'turn.interrupt',
+        'turn.submit',
+      ].sort(),
+    );
+  });
+});
+
+describe('size limit', () => {
+  it('accepts a frame of exactly MAX_FRAME_BYTES bytes', () => {
+    const line = paddedEventLine(MAX_FRAME_BYTES);
+    expect(Buffer.byteLength(line, 'utf8')).toBe(MAX_FRAME_BYTES);
+    expect(decodeFrame(line).ok).toBe(true);
+  });
+
+  it('refuses a frame one byte over with tooLarge', () => {
+    const line = paddedEventLine(MAX_FRAME_BYTES + 1);
+    expect(Buffer.byteLength(line, 'utf8')).toBe(MAX_FRAME_BYTES + 1);
+    const result = decodeFrame(line);
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.code).toBe('tooLarge');
+  });
+});
+
+describe('LineSplitter', () => {
+  const frame = JSON.stringify({ kind: 'log', level: 'info', text: 'café 🐦' });
+
+  it('yields one line when a multibyte frame is split at every byte offset', () => {
+    const bytes = encoder.encode(`${frame}\n`);
+    for (let cut = 1; cut < bytes.length; cut++) {
+      const splitter = new LineSplitter();
+      const out = [...splitter.push(bytes.subarray(0, cut)), ...splitter.push(bytes.subarray(cut))];
+      expect(out, `cut at ${cut}`).toEqual([{ line: frame }]);
+    }
+  });
+
+  it('yields two lines from two frames in one chunk', () => {
+    const splitter = new LineSplitter();
+    const out = splitter.push(encoder.encode(`${frame}\n${frame}\n`));
+    expect(out).toEqual([{ line: frame }, { line: frame }]);
+  });
+
+  it('skips empty lines and strips a trailing carriage return', () => {
+    const splitter = new LineSplitter();
+    expect(splitter.push(encoder.encode(`\n${frame}\r\n\n`))).toEqual([{ line: frame }]);
+  });
+
+  it('emits one tooLarge for an oversized line and recovers at the next newline', () => {
+    const splitter = new LineSplitter();
+    const big = splitter.push(new Uint8Array(MAX_FRAME_BYTES + 10).fill(0x61));
+    expect(big).toEqual([{ error: 'tooLarge' }]);
+    const next = splitter.push(encoder.encode(`\nstill junk\n${frame}\n`));
+    expect(next).toEqual([{ line: 'still junk' }, { line: frame }]);
+  });
+
+  it('flushes a final line that has no newline on end()', () => {
+    const splitter = new LineSplitter();
+    expect(splitter.push(encoder.encode(frame))).toEqual([]);
+    expect(splitter.end()).toEqual([{ line: frame }]);
+  });
+});
+
+describe('decodeFrame never throws', () => {
+  it.each(['', '{', 'null', '[]', '"x"', '{"kind":"event"}'])('returns a failure for %j', (input) => {
+    expect(() => decodeFrame(input)).not.toThrow();
+    expect(decodeFrame(input).ok).toBe(false);
+  });
+});
+
+describe('hello compatibility', () => {
+  it('reports a major mismatch as incompatible, naming both majors', () => {
+    const line = JSON.stringify({
+      kind: 'hello',
+      protocol: { major: 2, minor: 0 },
+      client: { name: 'app', version: '1' },
+      requires: [],
+    });
+    const result = decodeFrame(line);
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.code).toBe('incompatible');
+      expect(result.message).toContain('speaks desktop protocol 2');
+      expect(result.message).toContain('speaks 1');
+    }
+  });
+});
