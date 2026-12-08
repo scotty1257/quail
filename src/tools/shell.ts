@@ -706,7 +706,8 @@ function environmentTaint(line: ShellLine, cmd: string): string | undefined {
  * (`cat ~/notes/*`). Program names and `/dev/…` don't count. A leading `cd` into the project is followed as
  * classifyCommand does. `scratch` is this session's scratch folder (see readTaintReason). A word that is exactly the
  * file the line first writes with a here-doc (heredocScript), or a file `owns` says this conversation wrote, doesn't
- * count as outside the project; a secret or an environment file still does.
+ * count as outside the project; a secret or an environment file still does. A log that the line's first command writes
+ * with `>` and a later statement reads back counts as the line's own too (outputLog).
  */
 export function commandReadTaint(
   cmd: string,
@@ -724,7 +725,17 @@ export function commandReadTaint(
   if (env) return `ran a command that reads environment variables (${env}), where API keys often are`;
   // Matched on the whole line: a leading `cd … &&` would make the write conditional.
   const script = heredocScript(cmd);
-  if (!script) return wordsReadTaint(line, here, cwd, { scratch, owns });
+  if (!script) {
+    // A log the line's own first command writes with `>` is that command's output (outputLog). A leading `cd` makes
+    // the line's writer and reader depend on the folder, so only a line without one may count it.
+    const log = start ? undefined : outputLog(line);
+    if (!log) return wordsReadTaint(line, here, cwd, { scratch, owns });
+    return wordsReadTaint(line, here, cwd, {
+      scratch,
+      owns,
+      script: { word: log, mine: (real) => ownsScript(real, log, here) },
+    });
+  }
   // The first line and the body run before or while the file is written (an unquoted body's `$(cat PATH)` sees the
   // old file), and even a quoted body is the script that runs next (`sh /tmp/x.sh` after `cat /etc/hosts` in it), so
   // their words get the full check and only the lines after the terminator may count the script as the line's own.
@@ -734,6 +745,42 @@ export function commandReadTaint(
     wordsReadTaint(writing, here, cwd, { scratch, owns }) ??
     wordsReadTaint(parseShellLine(script.after), here, cwd, { scratch, owns, script: { word: script.path, mine } })
   );
+}
+
+/**
+ * The file a line's first statement writes its output to with a plain `>` or `&>`, when a later statement runs after
+ * it (`npm run dev > /tmp/vite.log 2>&1 & sleep 3; cat /tmp/vite.log`), or undefined. Such a log holds only what that
+ * line's own command printed, so reading it back doesn't reach outside the project. Anything that could make the
+ * writer something else gives undefined: a second writer or an append, a read of the file on the line, a writer
+ * nested in another command (`sh -c '… > x'`), a folder change or a variable that moves folders, a file name quail
+ * can't read exactly, or a line it can't parse.
+ */
+function outputLog(line: ShellLine): string | undefined {
+  if (line.statements.length < 2) return;
+  if (line.texts.some((text) => FOLDER_VARIABLE.test(text))) return;
+  if (line.commands.some((c) => FOLDER_CHANGERS.has(programName(c.argv[0] ?? '')))) return;
+  // One command per statement: a writer nested in another command isn't the statement's own output.
+  if (new Set(line.commands.map((c) => c.invocation)).size !== line.statements.length) return;
+  if (line.redirects.some((r) => r.operator === '>>' || r.operator === '&>>')) return;
+  const writers = line.redirects.filter((r) => (r.operator === '>' && (r.fd ?? '1') === '1') || r.operator === '&>');
+  if (writers.length !== 1) return;
+  const [writer] = writers;
+  const { target, unresolved } = writer;
+  if (unresolved || !/^[A-Za-z0-9._/-]+$/.test(target)) return;
+  if (line.redirects.some((r) => r.operator === '<' && r.target === target)) return;
+  if (!line.statements[0].raw.includes('>')) return;
+  // The quiet forms that a later statement may keep: `2>&1` and `>/dev/null`.
+  const writesLater = line.statements.slice(1).some((s) => s.raw.replace(/2>&1|>\/dev\/null/g, '').includes('>'));
+  if (writesLater) return;
+  // Every plain `>` to a file makes the parser call the line opaque, so that flag can't tell the writer from a real
+  // opaque part (a substitution, a group). Take the writer out of the whole line and parse what is left.
+  const operator = writer.operator === '&>' ? '&>' : '>';
+  const escaped = target.replace(/\./g, '\\.');
+  // texts[0] is the whole line as written. The target must end at a blank or a separator: a stray `\r` ends a word for
+  // quail but not for the shell, so there the writer stays in and the line stays opaque.
+  const writerAt = new RegExp(`(^|[^0-9&])(${operator})[ \\t]*${escaped}(?=[ \\t\\n;&|]|$)`);
+  const bare = line.texts[0].replace(writerAt, '$1 ');
+  return parseShellLine(bare).opaqueOther ? undefined : target;
 }
 
 /** What wordsReadTaint needs besides the line. */
