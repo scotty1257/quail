@@ -1,0 +1,344 @@
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import type { AgentEvent } from '../src/agent/session';
+import { type Config, DEFAULTS } from '../src/config';
+import { projectEvent, SessionHost } from '../src/desktop/host';
+import { decodeFrame, type Frame } from '../src/desktop/protocol/frames';
+import { COMMAND_DESCRIPTORS } from '../src/interaction/commands';
+import { FakeOllama } from './fake-ollama';
+
+type RequestFrame = Extract<Frame, { kind: 'request' }>;
+type ReplyFrame = Extract<Frame, { kind: 'reply' }>;
+type EventFrame = Extract<Frame, { kind: 'event' }>;
+type Controller = NonNullable<EventFrame['controller']>;
+
+const fake = new FakeOllama();
+const TIMEOUT_MS = 15_000;
+
+let frames: Frame[] = [];
+let host: SessionHost;
+let nextRequest = 0;
+
+beforeAll(async () => {
+  process.env.QUAIL_DATA_DIR = mkdtempSync(join(tmpdir(), 'quail-test-'));
+  process.env.QUAIL_DB = join(process.env.QUAIL_DATA_DIR, 't.db');
+  await fake.start();
+});
+
+afterEach(async () => {
+  await host.closeAll();
+});
+
+beforeEach(() => {
+  fake.reset();
+  frames = [];
+  host = newHost();
+});
+
+function testConfig(): Config {
+  const models = Object.fromEntries(Object.keys(DEFAULTS.models).map((k) => [k, 'small'])) as Config['models'];
+  return { ...structuredClone(DEFAULTS), host: fake.host, grounding: 'off', checkpoints: false, models };
+}
+
+function newHost(): SessionHost {
+  return new SessionHost({ config: testConfig(), send: (f) => frames.push(f) });
+}
+
+function request<M extends RequestFrame['method']>(
+  method: M,
+  params: Extract<RequestFrame, { method: M }>['params'],
+): RequestFrame {
+  nextRequest += 1;
+  return { kind: 'request', requestId: `r${nextRequest}`, method, params } as RequestFrame;
+}
+
+function replyFor(requestId: string): ReplyFrame {
+  const reply = frames.find((f): f is ReplyFrame => f.kind === 'reply' && f.requestId === requestId);
+  if (!reply) throw new Error(`no reply for ${requestId}`);
+  return reply;
+}
+
+function controllers<K extends Controller['kind']>(kind: K): Extract<Controller, { kind: K }>[] {
+  return frames.flatMap((f) =>
+    f.kind === 'event' && f.controller?.kind === kind ? [f.controller as Extract<Controller, { kind: K }>] : [],
+  );
+}
+
+/** Polls the frames until `pick` returns something, so a test can wait for a turn to reach a point. */
+async function waitFor<T>(pick: () => T | undefined, what: string): Promise<T> {
+  const deadline = Date.now() + TIMEOUT_MS;
+  for (;;) {
+    const found = pick();
+    if (found !== undefined) return found;
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
+    await new Promise((r) => setTimeout(r, 5));
+  }
+}
+
+const waitForController = (kind: Controller['kind']) =>
+  waitFor(() => controllers(kind)[0], `a ${kind} controller frame`);
+
+const waitForApprovals = (count: number) =>
+  waitFor(
+    () => (controllers('approval.requested').length >= count ? controllers('approval.requested') : undefined),
+    `${count} approval request(s)`,
+  );
+
+async function openSession(
+  cwd: string,
+  params: { mode?: 'code' | 'chat' | 'ask'; resume?: string; continue?: boolean } = {},
+) {
+  const open = request('session.open', { cwd, ...params });
+  await host.handle(open);
+  const reply = replyFor(open.requestId);
+  if (!reply.ok) throw new Error(`open failed: ${reply.error.code} ${reply.error.message}`);
+  return reply.result as { sessionId: string; mode: string; model: string; title: string | null };
+}
+
+async function submit(sessionId: string, text: string) {
+  const sub = request('turn.submit', { sessionId, text });
+  await host.handle(sub);
+  return replyFor(sub.requestId);
+}
+
+async function answer(sessionId: string, decisionId: string, answerValue: unknown) {
+  const req = request('decision.answer', { sessionId, decisionId, answer: answerValue } as never);
+  await host.handle(req);
+  return replyFor(req.requestId);
+}
+
+function projectDir(): string {
+  return mkdtempSync(join(tmpdir(), 'quail-desktop-proj-'));
+}
+
+const call = (name: string, args: Record<string, unknown>) => ({
+  tool_calls: [{ function: { name, arguments: args } }],
+});
+
+/** A code-mode project with a.txt, and the script for one edit: read, edit to v2, then finish. */
+function editScript() {
+  fake.script = [
+    call('read_file', { path: 'a.txt' }),
+    call('edit_file', { path: 'a.txt', old_string: 'v1', new_string: 'v2' }),
+    { content: 'done' },
+  ];
+}
+
+function codeProject(): string {
+  const dir = projectDir();
+  writeFileSync(join(dir, 'a.txt'), 'v1\n');
+  return dir;
+}
+
+describe('session host', () => {
+  it('streams a text turn with the reply first, contiguous seq and frames the app can decode', async () => {
+    const cwd = projectDir();
+    fake.script = [{ content: 'Hello there.' }];
+    const { sessionId, mode } = await openSession(cwd, { mode: 'chat' });
+    expect(mode).toBe('chat');
+
+    const sub = request('turn.submit', { sessionId, text: 'hi' });
+    await host.handle(sub);
+    const ended = await waitForController('turn.ended');
+
+    const submitAt = frames.findIndex((f) => f.kind === 'reply' && f.requestId === sub.requestId);
+    const startedAt = frames.findIndex((f) => f.kind === 'event' && f.controller?.kind === 'turn.started');
+    expect(submitAt).toBeGreaterThanOrEqual(0);
+    expect(submitAt).toBeLessThan(startedAt);
+
+    const seqs = frames.flatMap((f) => (f.kind === 'event' ? [f.seq] : []));
+    expect(seqs).toEqual(seqs.map((_, i) => i + 1));
+
+    const assistant = frames.some(
+      (f) => f.kind === 'event' && f.event?.type === 'assistant' && f.event.message.content === 'Hello there.',
+    );
+    expect(assistant).toBe(true);
+    expect(ended).toEqual({ kind: 'turn.ended', turnId: 't1', outcome: 'done' });
+    for (const f of frames) expect(decodeFrame(JSON.stringify(f)).ok).toBe(true);
+  });
+
+  it('denies an edit with no and changes it with yes, one approval per turn', async () => {
+    const cwd = codeProject();
+    const file = join(cwd, 'a.txt');
+    const { sessionId } = await openSession(cwd, { mode: 'code' });
+
+    editScript();
+    await submit(sessionId, 'change it');
+    const first = await waitForApprovals(1);
+    expect(first[0].tool).toBe('edit_file');
+    expect(first[0].choices).toEqual(expect.arrayContaining(['yes', 'no']));
+    expect((await answer(sessionId, first[0].decisionId, 'no')).ok).toBe(true);
+    await waitForController('turn.ended');
+    expect(readFileSync(file).equals(Buffer.from('v1\n'))).toBe(true);
+
+    frames = [];
+    editScript();
+    await submit(sessionId, 'again');
+    const second = await waitForApprovals(1);
+    expect((await answer(sessionId, second[0].decisionId, 'yes')).ok).toBe(true);
+    await waitForController('turn.ended');
+    expect(readFileSync(file).equals(Buffer.from('v2\n'))).toBe(true);
+  });
+
+  it('refuses an answer that was not offered as invalid and keeps the turn waiting', async () => {
+    // A write outside the project carries a reason, and a reason takes away the project-wide rule, so 'project' is
+    // not offered.
+    const root = projectDir();
+    const cwd = join(root, 'project');
+    mkdirSync(cwd);
+    writeFileSync(join(root, 'outside.txt'), 'v1\n');
+    const { sessionId } = await openSession(cwd, { mode: 'code' });
+
+    fake.script = [
+      call('edit_file', { path: '../outside.txt', old_string: 'v1', new_string: 'v2' }),
+      { content: 'done' },
+    ];
+    await submit(sessionId, 'change it');
+    const [req] = await waitForApprovals(1);
+    expect(req.choices).not.toContain('project');
+
+    const refused = await answer(sessionId, req.decisionId, 'project');
+    expect(refused.ok).toBe(false);
+    if (!refused.ok) expect(refused.error.code).toBe('invalid');
+    expect(controllers('turn.ended')).toEqual([]);
+
+    expect((await answer(sessionId, req.decisionId, 'no')).ok).toBe(true);
+    await waitForController('turn.ended');
+  });
+
+  it('ends an interrupted turn and answers a late decision as stale, leaving the file alone', async () => {
+    const cwd = codeProject();
+    const file = join(cwd, 'a.txt');
+    const { sessionId } = await openSession(cwd, { mode: 'code' });
+
+    editScript();
+    await submit(sessionId, 'change it');
+    const [req] = await waitForApprovals(1);
+
+    const interrupt = request('turn.interrupt', { sessionId });
+    await host.handle(interrupt);
+    expect(replyFor(interrupt.requestId)).toMatchObject({ ok: true, result: { interrupted: true } });
+
+    const ended = await waitForController('turn.ended');
+    expect(ended).toMatchObject({ outcome: 'interrupted' });
+
+    const late = await answer(sessionId, req.decisionId, 'yes');
+    expect(late.ok).toBe(false);
+    if (!late.ok) expect(late.error.code).toBe('stale');
+    expect(readFileSync(file).equals(Buffer.from('v1\n'))).toBe(true);
+  });
+
+  it('answers a second turn.submit while one waits on an approval with busy', async () => {
+    const cwd = codeProject();
+    const { sessionId } = await openSession(cwd, { mode: 'code' });
+
+    editScript();
+    await submit(sessionId, 'change it');
+    const [req] = await waitForApprovals(1);
+
+    const second = await submit(sessionId, 'another');
+    expect(second.ok).toBe(false);
+    if (!second.ok) expect(second.error.code).toBe('busy');
+
+    await answer(sessionId, req.decisionId, 'no');
+    await waitForController('turn.ended');
+  });
+
+  it('refuses a second open as busy, an unknown session as notFound, and queue.recall as unavailable', async () => {
+    const cwd = projectDir();
+    const { sessionId } = await openSession(cwd, { mode: 'chat' });
+
+    const again = request('session.open', { cwd, mode: 'chat' });
+    await host.handle(again);
+    const busy = replyFor(again.requestId);
+    expect(busy.ok).toBe(false);
+    if (!busy.ok) expect(busy.error.code).toBe('busy');
+
+    const unknown = request('session.snapshot', { sessionId: 'nope' });
+    await host.handle(unknown);
+    const notFound = replyFor(unknown.requestId);
+    expect(notFound.ok).toBe(false);
+    if (!notFound.ok) expect(notFound.error.code).toBe('notFound');
+
+    const recall = request('queue.recall', { sessionId });
+    await host.handle(recall);
+    const unavailable = replyFor(recall.requestId);
+    expect(unavailable.ok).toBe(false);
+    if (!unavailable.ok) expect(unavailable.error.code).toBe('unavailable');
+  });
+
+  it('resumes a closed session by id in a fresh host, with the same id and mode', async () => {
+    const cwd = projectDir();
+    fake.script = [{ content: 'Noted.' }];
+    const { sessionId } = await openSession(cwd, { mode: 'chat' });
+    await submit(sessionId, 'remember the blue door');
+    await waitForController('turn.ended');
+
+    const close = request('session.close', { sessionId });
+    await host.handle(close);
+    expect(replyFor(close.requestId)).toMatchObject({ ok: true, result: { closed: true } });
+
+    host = newHost();
+    const resumed = await openSession(cwd, { resume: sessionId });
+    expect(resumed.sessionId).toBe(sessionId);
+    expect(resumed.mode).toBe('chat');
+
+    const snap = request('session.snapshot', { sessionId });
+    await host.handle(snap);
+    expect(replyFor(snap.requestId)).toMatchObject({ ok: true, result: { sessionId, busy: false } });
+  });
+
+  it('projects a long tool output to 16384 characters, flagged truncated, and drops display', () => {
+    const event: AgentEvent = {
+      type: 'tool_end',
+      id: 'x',
+      name: 'read_file',
+      label: 'Read',
+      ms: 1,
+      result: { output: 'a'.repeat(20_000), display: '\u001b[32mcoloured\u001b[0m' },
+    };
+    const projected = projectEvent(event);
+    if (projected.type !== 'tool_end') throw new Error('expected a tool_end');
+    expect(projected.result.output).toHaveLength(16_384);
+    expect(projected.result).toMatchObject({ truncated: true });
+    expect('display' in projected.result).toBe(false);
+  });
+
+  it('leaves a short tool output and every other event unchanged', () => {
+    const short: AgentEvent = {
+      type: 'tool_end',
+      id: 'y',
+      name: 'read_file',
+      label: 'Read',
+      ms: 1,
+      result: { output: 'hi' },
+    };
+    expect(projectEvent(short)).toEqual(short);
+    const text: AgentEvent = { type: 'text', text: 'hello' };
+    expect(projectEvent(text)).toBe(text);
+  });
+
+  it('serves command.list from the shared descriptors', async () => {
+    const list = request('command.list', {});
+    await host.handle(list);
+    const reply = replyFor(list.requestId);
+    expect(reply.ok).toBe(true);
+    if (!reply.ok) return;
+    const names = (reply.result.commands as { name: string }[]).map((c) => c.name);
+    expect(names).toEqual(COMMAND_DESCRIPTORS.map((d) => d.name));
+  });
+
+  it('refuses a cwd that is not an existing directory with notFound', async () => {
+    const file = join(projectDir(), 'plain.txt');
+    writeFileSync(file, 'x');
+    for (const cwd of [join(tmpdir(), 'quail-no-such-dir-xyz'), file]) {
+      const open = request('session.open', { cwd, mode: 'chat' });
+      await host.handle(open);
+      const reply = replyFor(open.requestId);
+      expect(reply.ok).toBe(false);
+      if (!reply.ok) expect(reply.error.code).toBe('notFound');
+    }
+  });
+});
