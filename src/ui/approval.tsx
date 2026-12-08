@@ -3,6 +3,7 @@ import { useRef, useState } from 'react';
 import wrapAnsi from 'wrap-ansi';
 import { rerunQuestion } from '../agent/rerun';
 import type { ApprovalAnswer, ApprovalRequest } from '../agent/session';
+import { approvalChoices } from '../interaction/approvals';
 import { TextInput } from './input';
 import { detab, renderMarkdown } from './markdown';
 import { riskColor, theme, toolVerb } from './theme';
@@ -43,38 +44,8 @@ export function Approval({
   const verb = toolVerb[req.tool.name] ?? req.tool.name;
   const isPlan = req.tool.name === 'exit_plan';
   const blocked = req.sandboxBlocked;
-  const options: { label: string; answer: ApprovalAnswer | 'feedback' | 'edit' }[] = blocked
-    ? [
-        { label: 'Yes', answer: 'yes' },
-        ...(blocked.prefix
-          ? [
-              {
-                label: `Yes, and don't ask again for commands starting \`${blocked.prefix}\` this session`,
-                answer: 'always' as const,
-              },
-            ]
-          : []),
-        { label: 'No, tell quail what to do instead', answer: 'feedback' },
-      ]
-    : isPlan
-      ? [
-          { label: 'Yes, and auto-approve edits', answer: 'always' },
-          { label: 'Yes, but ask before each edit and command', answer: 'yes' },
-          { label: 'No, keep planning — tell quail what to change', answer: 'feedback' },
-        ]
-      : [
-          { label: 'Yes', answer: 'yes' },
-          ...(canEdit ? [{ label: 'Edit the command first', answer: 'edit' as const }] : []),
-          ...(req.reason
-            ? []
-            : [
-                { label: `Yes, and don't ask again for ${verb.toLowerCase()} this session`, answer: 'always' as const },
-              ]),
-          ...(req.rule && !req.reason
-            ? [{ label: `Yes, and always allow ${req.rule} in this project`, answer: 'project' as const }]
-            : []),
-          { label: 'No, tell quail what to do instead', answer: 'feedback' },
-        ];
+  // The answers offered here are the same ones the Mac helper offers (src/interaction/approvals.ts).
+  const options = approvalChoices(req);
 
   const choose = (k: number) => {
     const a = options[k].answer;

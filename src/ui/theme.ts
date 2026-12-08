@@ -31,30 +31,7 @@ export const riskColor: Record<Risk, string> = {
   exec: '#f0abfc',
 };
 
-export const toolVerb: Record<string, string> = {
-  read_file: 'Read',
-  list_dir: 'List',
-  grep: 'Search',
-  edit_file: 'Edit',
-  write_file: 'Write',
-  run_command: 'Run',
-  web_search: 'Web search',
-  fetch_url: 'Fetch',
-  memory: 'Memory',
-  notes: 'Notes',
-  todos: 'Todos',
-  now: 'Clock',
-  plan: 'Plan',
-  exit_plan: 'Plan',
-  task: 'Agent',
-  jobs: 'Jobs',
-  check: 'Check',
-  calculate: 'Calculate',
-  location: 'Locate',
-  places: 'Places',
-  route: 'Route',
-  weather: 'Weather',
-};
+export { toolVerb } from '../interaction/approvals';
 
 export const SPINNER = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
 
