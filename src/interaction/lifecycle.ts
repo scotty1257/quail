@@ -155,9 +155,10 @@ export function closePlan(o: {
   return { steps, retainWorktree: o.worktree !== undefined && !o.worktree.clean };
 }
 
-/** Why the owned-process step runs: background jobs are named when there are any, otherwise the usual suspects. */
+/** Why the owned-process step runs. Background jobs are named first when there are any: they are what a person loses. */
 function stopReason(hasJobs: boolean): string {
+  const others = 'MCP servers, language servers and voice started by this session are stopped.';
   return hasJobs
-    ? 'Background jobs this session started are stopped.'
-    : 'MCP servers, language servers and voice started by this session are stopped.';
+    ? `Background jobs this session started are stopped, and its ${others[0].toLowerCase()}${others.slice(1)}`
+    : others;
 }
