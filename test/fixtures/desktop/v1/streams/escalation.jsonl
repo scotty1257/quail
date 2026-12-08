@@ -1,0 +1,8 @@
+{"seq":1,"controller":{"kind":"turn.started","turnId":"t1","input":"Explain the grammar in docs/grammar.md."}}
+{"seq":2,"event":{"type":"request","promptTokens":2100,"newTokens":400}}
+{"seq":3,"event":{"type":"escalated","from":"ornith-1.5:9b","to":"gpt-oss:20b","reason":"the small model gave up twice on this task"}}
+{"seq":4,"event":{"type":"request","promptTokens":2200,"newTokens":2200}}
+{"seq":5,"event":{"type":"text","text":"The grammar has "}}
+{"seq":6,"event":{"type":"text","text":"three rules."}}
+{"seq":7,"event":{"type":"assistant","message":{"role":"assistant","content":"The grammar has three rules."},"stats":{"promptTokens":1840,"evalTokens":64,"tokensPerSec":40,"seconds":1.6,"metrics":{"backend":"ollama","promptTokens":1840,"cachedTokens":1792,"cachedEstimated":false,"evaluatedTokens":48,"prefillMs":310,"decodeTokens":64,"decodeMs":1600,"reasoningTokens":0,"loadMs":0,"reloaded":false,"wallMs":2100,"ttftMs":340,"doneReason":"stop"},"recoveredCalls":0}}}
+{"seq":8,"controller":{"kind":"turn.ended","turnId":"t1","outcome":"done"}}

@@ -1,0 +1,12 @@
+{"seq":1,"controller":{"kind":"turn.started","turnId":"t1","input":"Rename parse to parseSource in src/parser.ts."}}
+{"seq":2,"event":{"type":"request","promptTokens":1300,"newTokens":200}}
+{"seq":3,"event":{"type":"assistant","message":{"role":"assistant","content":"I'll rename it.","tool_calls":[{"function":{"name":"edit_file","arguments":{"path":"src/parser.ts","old_string":"function parse(","new_string":"function parseSource("}}}]},"stats":{"promptTokens":1840,"evalTokens":64,"tokensPerSec":40,"seconds":1.6,"metrics":{"backend":"ollama","promptTokens":1840,"cachedTokens":1792,"cachedEstimated":false,"evaluatedTokens":48,"prefillMs":310,"decodeTokens":64,"decodeMs":1600,"reasoningTokens":0,"loadMs":0,"reloaded":false,"wallMs":2100,"ttftMs":340,"doneReason":"stop"},"recoveredCalls":0}}}
+{"seq":4,"event":{"type":"tool_start","id":"e1","name":"edit_file","label":"src/parser.ts","risk":"write"}}
+{"seq":5,"controller":{"kind":"approval.requested","decisionId":"d1","tool":"edit_file","label":"src/parser.ts","risk":"write","preview":"--- a/src/parser.ts\n+++ b/src/parser.ts\n@@ -1,3 +1,3 @@\n-export function parse(source: string) {\n+export function parseSource(source: string) {\n   return tokenize(source);\n }","choices":["yes","no","feedback"]}}
+{"seq":6,"controller":{"kind":"approval.answered","decisionId":"d1","answer":"yes"}}
+{"seq":7,"event":{"type":"tool_end","id":"e1","name":"edit_file","label":"src/parser.ts","ms":14,"risk":"write","result":{"output":"Edited src/parser.ts (1 replacement).","summary":"edited src/parser.ts"}}}
+{"seq":8,"event":{"type":"request","promptTokens":1520,"newTokens":120}}
+{"seq":9,"event":{"type":"text","text":"Renamed "}}
+{"seq":10,"event":{"type":"text","text":"parse to parseSource."}}
+{"seq":11,"event":{"type":"assistant","message":{"role":"assistant","content":"Renamed parse to parseSource."},"stats":{"promptTokens":1840,"evalTokens":64,"tokensPerSec":40,"seconds":1.6,"metrics":{"backend":"ollama","promptTokens":1840,"cachedTokens":1792,"cachedEstimated":false,"evaluatedTokens":48,"prefillMs":310,"decodeTokens":64,"decodeMs":1600,"reasoningTokens":0,"loadMs":0,"reloaded":false,"wallMs":2100,"ttftMs":340,"doneReason":"stop"},"recoveredCalls":0}}}
+{"seq":12,"controller":{"kind":"turn.ended","turnId":"t1","outcome":"done"}}

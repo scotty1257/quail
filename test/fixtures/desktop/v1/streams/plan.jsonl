@@ -1,0 +1,8 @@
+{"seq":1,"controller":{"kind":"turn.started","turnId":"t1","input":"Plan the parser refactor."}}
+{"seq":2,"event":{"type":"mode","planMode":true,"auto":false}}
+{"seq":3,"event":{"type":"request","promptTokens":1000,"newTokens":150}}
+{"seq":4,"event":{"type":"plan","steps":[{"text":"Read src/parser.ts","status":"done"},{"text":"Extract the tokenizer","status":"in_progress"},{"text":"Update the tests","status":"pending"}]}}
+{"seq":5,"event":{"type":"text","text":"Step one is done; "}}
+{"seq":6,"event":{"type":"text","text":"the tokenizer is next."}}
+{"seq":7,"event":{"type":"assistant","message":{"role":"assistant","content":"Step one is done; the tokenizer is next."},"stats":{"promptTokens":1840,"evalTokens":64,"tokensPerSec":40,"seconds":1.6,"metrics":{"backend":"ollama","promptTokens":1840,"cachedTokens":1792,"cachedEstimated":false,"evaluatedTokens":48,"prefillMs":310,"decodeTokens":64,"decodeMs":1600,"reasoningTokens":0,"loadMs":0,"reloaded":false,"wallMs":2100,"ttftMs":340,"doneReason":"stop"},"recoveredCalls":0}}}
+{"seq":8,"controller":{"kind":"turn.ended","turnId":"t1","outcome":"done"}}

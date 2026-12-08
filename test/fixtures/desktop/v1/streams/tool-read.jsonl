@@ -1,0 +1,10 @@
+{"seq":1,"controller":{"kind":"turn.started","turnId":"t1","input":"What does src/parser.ts export?"}}
+{"seq":2,"event":{"type":"request","promptTokens":1200,"newTokens":180}}
+{"seq":3,"event":{"type":"text","text":"I'll read the file first."}}
+{"seq":4,"event":{"type":"assistant","message":{"role":"assistant","content":"I'll read the file first.","tool_calls":[{"function":{"name":"read_file","arguments":{"path":"src/parser.ts"}}}]},"stats":{"promptTokens":1840,"evalTokens":64,"tokensPerSec":40,"seconds":1.6,"metrics":{"backend":"ollama","promptTokens":1840,"cachedTokens":1792,"cachedEstimated":false,"evaluatedTokens":48,"prefillMs":310,"decodeTokens":64,"decodeMs":1600,"reasoningTokens":0,"loadMs":0,"reloaded":false,"wallMs":2100,"ttftMs":340,"doneReason":"stop"},"recoveredCalls":0}}}
+{"seq":5,"event":{"type":"tool_start","id":"c1","name":"read_file","label":"src/parser.ts","risk":"safe"}}
+{"seq":6,"event":{"type":"tool_end","id":"c1","name":"read_file","label":"src/parser.ts","ms":8,"risk":"safe","result":{"output":"export function parse(source: string): Node {\n  return tokenize(source);\n}","summary":"read 3 lines"}}}
+{"seq":7,"event":{"type":"request","promptTokens":1420,"newTokens":96}}
+{"seq":8,"event":{"type":"text","text":"It exports parse."}}
+{"seq":9,"event":{"type":"assistant","message":{"role":"assistant","content":"It exports parse."},"stats":{"promptTokens":1840,"evalTokens":64,"tokensPerSec":40,"seconds":1.6,"metrics":{"backend":"ollama","promptTokens":1840,"cachedTokens":1792,"cachedEstimated":false,"evaluatedTokens":48,"prefillMs":310,"decodeTokens":64,"decodeMs":1600,"reasoningTokens":0,"loadMs":0,"reloaded":false,"wallMs":2100,"ttftMs":340,"doneReason":"stop"},"recoveredCalls":0}}}
+{"seq":10,"controller":{"kind":"turn.ended","turnId":"t1","outcome":"done"}}

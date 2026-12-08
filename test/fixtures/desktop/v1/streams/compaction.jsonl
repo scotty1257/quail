@@ -1,0 +1,8 @@
+{"seq":1,"controller":{"kind":"turn.started","turnId":"t1","input":"Keep going."}}
+{"seq":2,"event":{"type":"compacting"}}
+{"seq":3,"event":{"type":"compacted","before":42}}
+{"seq":4,"event":{"type":"request","promptTokens":900,"newTokens":900}}
+{"seq":5,"event":{"type":"text","text":"Picking up where we left off: "}}
+{"seq":6,"event":{"type":"text","text":"the parser is ready."}}
+{"seq":7,"event":{"type":"assistant","message":{"role":"assistant","content":"Picking up where we left off: the parser is ready."},"stats":{"promptTokens":1840,"evalTokens":64,"tokensPerSec":40,"seconds":1.6,"metrics":{"backend":"ollama","promptTokens":1840,"cachedTokens":1792,"cachedEstimated":false,"evaluatedTokens":48,"prefillMs":310,"decodeTokens":64,"decodeMs":1600,"reasoningTokens":0,"loadMs":0,"reloaded":false,"wallMs":2100,"ttftMs":340,"doneReason":"stop"},"recoveredCalls":0}}}
+{"seq":8,"controller":{"kind":"turn.ended","turnId":"t1","outcome":"done"}}

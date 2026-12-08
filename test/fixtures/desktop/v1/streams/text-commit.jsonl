@@ -1,0 +1,7 @@
+{"seq":1,"controller":{"kind":"turn.started","turnId":"t1","input":"Summarise src/parser.ts in one sentence."}}
+{"seq":2,"event":{"type":"request","promptTokens":1840,"newTokens":212}}
+{"seq":3,"event":{"type":"text","text":"The parser "}}
+{"seq":4,"event":{"type":"text","text":"turns tokens into "}}
+{"seq":5,"event":{"type":"text","text":"a syntax tree."}}
+{"seq":6,"event":{"type":"assistant","message":{"role":"assistant","content":"The parser turns tokens into a syntax tree."},"stats":{"promptTokens":1840,"evalTokens":64,"tokensPerSec":40,"seconds":1.6,"metrics":{"backend":"ollama","promptTokens":1840,"cachedTokens":1792,"cachedEstimated":false,"evaluatedTokens":48,"prefillMs":310,"decodeTokens":64,"decodeMs":1600,"reasoningTokens":0,"loadMs":0,"reloaded":false,"wallMs":2100,"ttftMs":340,"doneReason":"stop"},"recoveredCalls":0}}}
+{"seq":7,"controller":{"kind":"turn.ended","turnId":"t1","outcome":"done"}}

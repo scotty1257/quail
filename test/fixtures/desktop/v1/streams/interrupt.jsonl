@@ -1,0 +1,5 @@
+{"seq":1,"controller":{"kind":"turn.started","turnId":"t1","input":"Write a long essay on parsers."}}
+{"seq":2,"event":{"type":"request","promptTokens":1000,"newTokens":120}}
+{"seq":3,"event":{"type":"text","text":"Parsers are "}}
+{"seq":4,"event":{"type":"text","text":"programs that "}}
+{"seq":5,"controller":{"kind":"turn.ended","turnId":"t1","outcome":"interrupted"}}
