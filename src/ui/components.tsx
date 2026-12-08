@@ -235,10 +235,13 @@ export function ToolLine({
   return (
     <Box flexDirection="column" marginBottom={running ? 0 : 1}>
       <Box>
-        <Text color={color}>{dot} </Text>
-        <Text bold color={theme.cream}>
-          {running ? shimmer(verb, frame, theme.cream, color) : verb}
-        </Text>
+        {/* The dot and verb must not shrink: a long label would otherwise squeeze the dot's space onto a new line. */}
+        <Box flexShrink={0}>
+          <Text color={color}>{dot} </Text>
+          <Text bold color={theme.cream}>
+            {running ? shimmer(verb, frame, theme.cream, color) : verb}
+          </Text>
+        </Box>
         {label ? (
           <Box flexShrink={1} marginLeft={1}>
             <Text color={theme.muted} wrap="truncate-middle">
