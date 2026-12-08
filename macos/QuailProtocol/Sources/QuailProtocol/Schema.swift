@@ -1,0 +1,115 @@
+/// A small schema language, one for one with the zod schemas in src/desktop/protocol. Each object is a list of fields,
+/// and a field is a name, the rule its value must meet, and whether it may be absent. Keeping the rules this close to
+/// zod is what lets the app refuse exactly what the helper refuses; a change to one side should be made to both.
+struct Field: Sendable {
+    let name: String
+    let rule: Rule
+    let optional: Bool
+}
+
+func req(_ name: String, _ rule: Rule) -> Field {
+    Field(name: name, rule: rule, optional: false)
+}
+
+func opt(_ name: String, _ rule: Rule) -> Field {
+    Field(name: name, rule: rule, optional: true)
+}
+
+/// The value rules. `count` and `sequence` are the protocol's integers: JSON numbers with no fraction, so 1.5 and a
+/// boolean are refused just as zod's `z.number().int()` refuses them.
+indirect enum Rule: Sendable {
+    case string
+    case nonEmptyString
+    /// A request id: one to 64 UTF-16 code units, the same length zod measures.
+    case requestId
+    case bool
+    /// The literal `true`, as zod's `z.literal(true)`.
+    case trueValue
+    case record
+    case count
+    case sequence
+    case number
+    case literal(String)
+    case oneOf([String])
+    case absolutePath
+    case array(Rule)
+    /// An object with exactly these fields and no others (zod's strictObject).
+    case strict([Field])
+    /// An object with at least these fields; extra keys are allowed (zod's looseObject).
+    case loose([Field])
+    case anyOf([Rule])
+    case agentEvent
+    case controllerEvent
+}
+
+/// Whether `value` meets `rule`. Only the rules the protocol uses are handled; the engine-shaped payloads are checked
+/// by the same function, so there is one place that defines what a value may be.
+func satisfies(_ value: JSONValue, _ rule: Rule) -> Bool {
+    switch rule {
+    case .string:
+        return value.stringValue != nil
+    case .nonEmptyString:
+        return !(value.stringValue ?? "").isEmpty
+    case .requestId:
+        let length = value.stringValue?.utf16.count ?? 0
+        return (1...64).contains(length)
+    case .bool:
+        return value.boolValue != nil
+    case .trueValue:
+        return value == .bool(true)
+    case .record:
+        return value.objectValue != nil
+    case .count:
+        return (wholeNumber(value) ?? -1) >= 0
+    case .sequence:
+        return (wholeNumber(value) ?? 0) >= 1
+    case .number:
+        return value.numberValue != nil
+    case .literal(let expected):
+        return value.stringValue == expected
+    case .oneOf(let allowed):
+        guard let text = value.stringValue else { return false }
+        return allowed.contains(text)
+    case .absolutePath:
+        return value.stringValue?.hasPrefix("/") ?? false
+    case .array(let itemRule):
+        return value.arrayValue?.allSatisfy { satisfies($0, itemRule) } ?? false
+    case .strict(let fields):
+        return value.objectValue.map { matchesObject($0, fields, strict: true) } ?? false
+    case .loose(let fields):
+        return value.objectValue.map { matchesObject($0, fields, strict: false) } ?? false
+    case .anyOf(let rules):
+        return rules.contains { satisfies(value, $0) }
+    case .agentEvent:
+        return value.objectValue.map(isAgentEvent) ?? false
+    case .controllerEvent:
+        return value.objectValue.map(isControllerEvent) ?? false
+    }
+}
+
+/// Whether an object has the listed keys, and no others when `optional` lists every allowed one. Used on its own for
+/// the key set and by `matchesObject` for the whole shape.
+func requireKeys(_ object: [String: JSONValue], required: [String], optional: [String]) -> Bool {
+    let keys = Set(object.keys)
+    let requiredSet = Set(required)
+    return requiredSet.isSubset(of: keys) && keys.isSubset(of: requiredSet.union(optional))
+}
+
+/// Whether `object` meets the fields. Strict objects reject any key not listed; loose ones ignore extra keys.
+func matchesObject(_ object: [String: JSONValue], _ fields: [Field], strict: Bool) -> Bool {
+    let required = fields.filter { !$0.optional }.map(\.name)
+    let optional = fields.filter(\.optional).map(\.name)
+    if strict {
+        guard requireKeys(object, required: required, optional: optional) else { return false }
+    } else {
+        guard required.allSatisfy({ object[$0] != nil }) else { return false }
+    }
+    return fields.allSatisfy { field in object[field.name].map { satisfies($0, field.rule) } ?? true }
+}
+
+/// The number as a whole number, or nil when it has a fraction. JSON has one number type, so `1.0` is whole as it is
+/// in JavaScript, where Number.isInteger accepts it.
+func wholeNumber(_ value: JSONValue) -> Double? {
+    guard let number = value.numberValue, number.rounded() == number else { return nil }
+    return number
+}

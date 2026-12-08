@@ -1,0 +1,32 @@
+/// One decoded line of the stdio protocol, in either direction. Mirrors the `Frame` union in
+/// src/desktop/protocol/frames.ts; a field here is a field the TypeScript schema accepts.
+public enum Frame: Equatable, Sendable {
+    case hello(major: Int, minor: Int, clientName: String, clientVersion: String, requires: [String])
+    case request(requestId: String, method: String, params: [String: JSONValue])
+    case ready(major: Int, minor: Int, engineVersion: String, capabilities: [String], maxFrameBytes: Int)
+    case reject(message: String)
+    /// A reply carries `result` when `ok` is true and `error` when it is false.
+    case reply(requestId: String, ok: Bool, result: [String: JSONValue]?, error: ReplyError?)
+    case event(sessionId: String, seq: Int, turnId: String?, body: EventBody)
+    case log(level: String, text: String)
+}
+
+/// The error of a failed reply: a code from `ProtocolErrorCode` and the sentence the app shows.
+public struct ReplyError: Equatable, Sendable {
+    public let code: ProtocolErrorCode
+    public let message: String
+
+    public init(code: ProtocolErrorCode, message: String) {
+        self.code = code
+        self.message = message
+    }
+}
+
+/// The body of an `event` frame: exactly one of an engine event or a session-level change. `fields` is the whole body
+/// object, discriminator included, so typed models added later can read any field the schema allows.
+public enum EventBody: Equatable, Sendable {
+    /// An AgentEvent; `type` is one of the fourteen engine event types.
+    case event(type: String, fields: [String: JSONValue])
+    /// A controller change; `kind` is one of the nine session-level kinds (turn, approval, queue, status, session).
+    case controller(kind: String, fields: [String: JSONValue])
+}

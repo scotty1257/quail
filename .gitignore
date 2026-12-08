@@ -4,3 +4,4 @@ dist
 .claude/*.local.md
 .claude/settings.local.json
 .claude/worktrees/
+macos/**/.build/
