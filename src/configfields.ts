@@ -415,14 +415,17 @@ export function cycleField(field: ConfigField, current: string | boolean, dir: 1
 }
 
 /**
- * Write the value to the config file at `path` and set it on `config` in place. The value is checked first, and a
- * value that can't be saved throws with nothing written and `config` unchanged.
+ * Write the value to the config file at `path`, and for a setting that applies now, set it on `config` in place. The
+ * value is checked first, and a value that can't be saved throws with nothing written and `config` unchanged.
  */
 export function saveField(path: string, config: Config, field: ConfigField, value: TomlScalar): void {
   const error = validateValue(field, value);
   if (error) throw new Error(error);
   const { table, name } = splitKey(field.key);
   saveConfigValue(path, table, name, value);
+  // A restart setting stays as it was in memory: some are read mid-session (tools.surface, think), and changing them
+  // there would change the cached prompt prefix of the running session.
+  if (field.applies !== 'now') return;
   const scope = table === undefined ? config : config[table as keyof Config];
   (scope as unknown as Record<string, TomlScalar>)[name] = value;
 }

@@ -103,12 +103,20 @@ describe('cycleField', () => {
 });
 
 describe('saveField', () => {
-  it('writes a section key and sets it on the config', () => {
+  it('writes a section key, and leaves a restart setting alone in the running config', () => {
     const p = tempFile('[ui]\nfullscreen = true\n');
     const config = structuredClone(DEFAULTS);
     saveField(p, config, field('ui.mouse'), true);
     expect(readFileSync(p, 'utf8')).toBe('[ui]\nfullscreen = true\nmouse = true\n');
-    expect(config.ui.mouse).toBe(true);
+    // A restart setting read mid-session (tools.surface, think) would otherwise change the cached prompt prefix.
+    expect(config.ui.mouse).toBe(DEFAULTS.ui.mouse);
+  });
+  it('sets a setting that applies now on the running config too', () => {
+    const p = tempFile('');
+    const config = structuredClone(DEFAULTS);
+    saveField(p, config, field('voice.speak'), true);
+    expect(readFileSync(p, 'utf8')).toBe('[voice]\nspeak = true\n');
+    expect(config.voice.speak).toBe(true);
   });
   it('writes a top-level key and sets it on the config', () => {
     const p = tempFile('maxSteps = 30\n');
