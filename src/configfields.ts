@@ -50,7 +50,7 @@ export const CONFIG_FIELDS: ConfigField[] = [
     key: 'models.ask',
     section: 'Models',
     label: 'Ask model',
-    help: 'The model that answers questions about the project.',
+    help: 'The model for one-shot answers (quail ask).',
     kind: 'text',
     applies: 'restart',
   },
@@ -66,7 +66,7 @@ export const CONFIG_FIELDS: ConfigField[] = [
     key: 'models.agent',
     section: 'Models',
     label: 'Subagent model',
-    help: 'The model subagents run on.',
+    help: "The model subagents run on. Empty uses the session's own model, so nothing has to swap in.",
     kind: 'text',
     applies: 'restart',
   },
@@ -74,7 +74,7 @@ export const CONFIG_FIELDS: ConfigField[] = [
     key: 'models.fast',
     section: 'Models',
     label: 'Fast model',
-    help: 'A quick model for small background jobs.',
+    help: 'A quick model for titles, summaries and web grounding.',
     kind: 'text',
     applies: 'restart',
   },
@@ -482,6 +482,7 @@ function textError(field: ConfigField, value: TomlScalar): string | undefined {
   if ((field.key === 'theme.accent' || field.key === 'theme.accent2') && !/^#[0-9a-fA-F]{6}$/.test(value)) {
     return 'Use a colour like #b794f6.';
   }
-  if (field.key.startsWith('models.') && value.trim() === '') return 'Name a model, such as qwen3.5:4b.';
+  if (field.key.startsWith('models.') && field.key !== 'models.agent' && value.trim() === '')
+    return 'Name a model, such as qwen3.5:4b.';
   return undefined;
 }

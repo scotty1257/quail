@@ -75,6 +75,9 @@ describe('parseFieldInput', () => {
       error: 'Name a model, such as qwen3.5:4b.',
     });
   });
+  it("accepts an empty subagent model, which means the session's own model", () => {
+    expect(parseFieldInput(field('models.agent'), '')).toEqual({ ok: true, value: '' });
+  });
   it('accepts an empty value for other text fields', () => {
     expect(parseFieldInput(field('userName'), '')).toEqual({ ok: true, value: '' });
   });
