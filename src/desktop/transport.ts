@@ -1,4 +1,4 @@
-import type { Readable, Writable } from 'node:stream';
+import { finished, type Readable, type Writable } from 'node:stream';
 import { decodeFrame, type Frame, LineSplitter, MAX_FRAME_BYTES, type SplitResult } from './protocol';
 
 /**
@@ -91,8 +91,8 @@ export class FrameTransport {
   }
 
   /**
-   * Stops reading, writes what is queued, then ends the output. Resolves once the last frame has been handed to the
-   * output and the output has been ended; later calls return the same promise.
+   * Stops reading, writes what is queued, then ends the output. Resolves once the output has finished writing the
+   * last frame (or failed); later calls return the same promise.
    */
   close(): Promise<void> {
     if (this.closing !== undefined) return this.closing;
@@ -125,8 +125,10 @@ export class FrameTransport {
     if (this.resolveClose === undefined) return;
     const resolve = this.resolveClose;
     this.resolveClose = undefined;
+    // Resolve once the output has written everything (or failed), not when it was merely handed the last frame: on
+    // macOS a pipe write is asynchronous, and the helper exits right after close() resolves.
+    finished(this.output, () => resolve());
     this.output.end();
-    resolve();
   }
 
   /** The output failed (the app closed its end): stop writing, drop the queue and report the app as gone. */

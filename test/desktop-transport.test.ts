@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events';
-import { PassThrough, type Writable } from 'node:stream';
+import { PassThrough, Writable } from 'node:stream';
 import { describe, expect, it, vi } from 'vitest';
 import type { Frame } from '../src/desktop/protocol';
 import { FrameTransport, type TransportError } from '../src/desktop/transport';
@@ -22,8 +22,10 @@ class FakeOutput extends EventEmitter {
     this.written.push(chunk);
     return this.accept;
   });
+  // A real Writable emits finish once end() has flushed; close() waits for it.
   end = vi.fn(() => {
     this.ended = true;
+    this.emit('finish');
   });
 }
 
@@ -188,5 +190,34 @@ describe('FrameTransport writing', () => {
     output.emit('error', Object.assign(new Error('write EPIPE'), { code: 'EPIPE' }));
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(transport.send({ kind: 'log', level: 'info', text: 'hi' })).toBe(false);
+  });
+
+  it('resolves close() only once the last frame has been written, so an exit right after cannot drop it', async () => {
+    // On macOS a pipe write is asynchronous: the helper sends reject and exits, and the app must still read reject.
+    const written: string[] = [];
+    const output = new Writable({
+      write(chunk, _encoding, callback) {
+        setTimeout(() => {
+          written.push(chunk.toString());
+          callback();
+        }, 40);
+      },
+    });
+    const transport = new FrameTransport({
+      input: new PassThrough(),
+      output,
+      onFrame: () => {},
+      onError: () => {},
+      onClose: () => {},
+    });
+    transport.send({ kind: 'log', level: 'info', text: 'last words' });
+    let closed = false;
+    const closing = transport.close().then(() => {
+      closed = true;
+    });
+    await new Promise((r) => setTimeout(r, 5));
+    expect(closed).toBe(false);
+    await closing;
+    expect(written).toHaveLength(1);
   });
 });
