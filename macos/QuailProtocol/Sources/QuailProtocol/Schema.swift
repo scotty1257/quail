@@ -107,9 +107,12 @@ func matchesObject(_ object: [String: JSONValue], _ fields: [Field], strict: Boo
     return fields.allSatisfy { field in object[field.name].map { satisfies($0, field.rule) } ?? true }
 }
 
-/// The number as a whole number, or nil when it has a fraction. JSON has one number type, so `1.0` is whole as it is
-/// in JavaScript, where Number.isInteger accepts it.
+/// The largest integer a double holds exactly (2^53 - 1). zod's `.int()` refuses anything beyond it.
+let maxSafeInteger: Double = 9_007_199_254_740_991
+
+/// The number as a whole number, or nil when it has a fraction or lies outside the safe-integer range. JSON has one
+/// number type, so `1.0` is whole as it is in JavaScript, where Number.isSafeInteger accepts it.
 func wholeNumber(_ value: JSONValue) -> Double? {
-    guard let number = value.numberValue, number.rounded() == number else { return nil }
+    guard let number = value.numberValue, number.rounded() == number, abs(number) <= maxSafeInteger else { return nil }
     return number
 }

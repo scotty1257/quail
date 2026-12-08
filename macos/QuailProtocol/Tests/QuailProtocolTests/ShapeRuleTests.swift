@@ -27,6 +27,16 @@ struct ShapeRuleTests {
         #expect(decodes(event(seq: "1")))
     }
 
+    /// zod's `.int()` accepts only safe integers (up to 2^53 - 1), so a larger whole number is refused there too.
+    @Test(arguments: ["9007199254740992", "1e300", "-9007199254740992"])
+    func seqBeyondTheSafeIntegerRangeIsInvalid(_ seq: String) {
+        #expect(code(event(seq: seq)) == .invalid)
+    }
+
+    @Test func theLargestSafeIntegerDecodesAsSeq() {
+        #expect(decodes(event(seq: "9007199254740991")))
+    }
+
     @Test(arguments: [
         #"{"kind":"log","level":"info","text":"x","extra":1}"#,
         #"{"kind":"log","level":"info","text":"x","extensions":[]}"#,
