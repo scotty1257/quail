@@ -5,6 +5,8 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 ## [Unreleased]
 
 ### Added
+- `/settings` (or `quail settings` from the shell) is a settings page: models, approvals, the agent's limits, web search, the interface, voice and housekeeping, changed with the arrow keys and saved to `config.toml` at once with your comments kept. Each change says whether it applies now or the next time quail starts.
+- `quail config list`, `quail config get <key>` and `quail config set <key> <value>` read and change the same settings from a script (`quail config set ui.mouse on`). A value that doesn't fit is refused with what to use instead, and a near miss such as `mouse` suggests `ui.mouse`.
 - `startup_timeout` (seconds) under `[mcp.servers.<name>]` gives a slow MCP server longer to start. A server that misses the 10 s wait now says which setting to raise.
 - `quail stats` has a `repair` line per model counting the calls quail ran after fixing their shape (`bash→run_command ×4, file_path→path ×2, command array ×1, path:line ×3`), so you can see which habits a model leans on.
 - A tool call that uses another agent tool's name, such as `bash`, `Read`, `ls` or `str_replace`, now runs the matching quail tool (`run_command`, `read_file`, `list_dir`, `edit_file`) instead of being refused as an unknown tool. The result starts with `(ran as run_command)` so the model learns the real name. Plan mode and subagents still get only their own tools.

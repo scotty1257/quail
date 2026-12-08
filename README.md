@@ -42,11 +42,12 @@ Requires Node 22.13+ and a running Ollama.
 | `quail -c` | Continue the newest conversation in this directory, in the mode it was last in (`quail code -c` / `quail chat -c` look in one mode only) |
 | `quail models` | List models and which role each one plays |
 | `quail memory [list\|add\|rm]` | Manage what quail remembers |
-| `quail config` | Create the config file and print its path |
+| `quail settings` | Change settings with the arrow keys: models, approvals, interface, voice (the same page as `/settings`) |
+| `quail config [list\|get\|set]` | Create the config file and print its path; `list`, `get <key>` and `set <key> <value>` read and change settings from a script (`quail config set maxSteps 60`) |
 | `quail doctor` | Check Ollama, your models, the config, MCP servers, git, the sandbox, the terminal and disk use |
 | `quail sessions [list\|search\|rm\|prune]` | List, find, delete or prune saved sessions |
 
-**In the app:** `/help`, `/code`, `/chat`, `/model`, `/heavy [on|off]`, `/think [on|off]`, `/auto [on|off]`, `/plan [on|off]`, `/agents`, `/jobs`, `/permissions`, `/trust`, `/web`, `/retry`, `/rewind`, `/undo`, `/diff [turn|git]`, `/clear`, `/compact`, `/context`, `/perf`, `/resume`, `/sessions <search>`, `/rename <title>`, `/copy [code|<n>|list]`, `/export`, `/memory`, `/todos`, `/say`, `/mcp`, `/doctor`, `/config`, plus your own commands.
+**In the app:** `/help`, `/code`, `/chat`, `/model`, `/heavy [on|off]`, `/think [on|off]`, `/auto [on|off]`, `/plan [on|off]`, `/agents`, `/jobs`, `/permissions`, `/trust`, `/web`, `/retry`, `/rewind`, `/undo`, `/diff [turn|git]`, `/clear`, `/compact`, `/context`, `/perf`, `/resume`, `/sessions <search>`, `/rename <title>`, `/copy [code|<n>|list]`, `/export`, `/memory`, `/todos`, `/say`, `/mcp`, `/doctor`, `/config`, `/settings`, plus your own commands.
 
 - `/code` and `/chat` move the conversation you're in to the other mode. Code mode reads, edits and runs things in this folder (asking before risky actions); chat mode is the personal assistant and has no file-editing tools. Messages, title, `--allow`/`--deny` rules, tools you answered "always" to, checkpoints, auto and think carry over; the model switches to that mode's default from `[models]` unless you picked one with `/model`, `/heavy` or `-m`. The status bar shows which mode you're in.
 - Type `/` to list every command; ↑/↓ scroll the list, and typing filters it by name or description (`/key` finds `/connect`).
@@ -378,7 +379,7 @@ A passing run can still be a messy one, so on coding tasks quail also checks eac
 
 ## Config
 
-`~/.config/quail/config.toml`. Every key is optional:
+`~/.config/quail/config.toml`. Every key is optional. `/settings` (or `quail settings` from the shell) changes the common ones with the arrow keys: enter or space toggles a switch or steps through the choices, ←/→ steps either way, and enter edits a name or a number. Each change is saved to the file at once, with your comments kept, and the page says whether it applies now or the next time quail starts. Settings that would change the model's prompt or tool list wait for the next start, so a running session keeps its cache.
 
 ```toml
 userName = "Scott"
