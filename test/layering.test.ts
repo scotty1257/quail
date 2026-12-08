@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, normalize } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
@@ -76,5 +76,68 @@ describe('module layering', () => {
 
   it('keeps src/pathutil.ts below the tools', () => {
     expect(importsOf('pathutil.ts').filter((m) => !m.startsWith('node:'))).toEqual([]);
+  });
+
+  describe('UI-free layers', () => {
+    /** The UI packages the helper and the shared logic must never load. */
+    const UI_PACKAGES = ['ink', 'react', 'react-dom'];
+
+    /** Every .ts and .tsx file under a folder of src, as paths relative to src/; [] when the folder does not exist. */
+    const sourcesUnder = (dir: string) => {
+      if (!existsSync(join(SRC, dir))) return [];
+      return readdirSync(join(SRC, dir), { recursive: true, encoding: 'utf8' })
+        .filter((f) => /\.tsx?$/.test(f))
+        .map((f) => `${dir}/${f}`);
+    };
+
+    /**
+     * Every module a source file loads, as written: static `from '…'`, side-effect `import '…'` and dynamic
+     * `import('…')`, relative or bare. Regex-based, so a specifier inside a comment also counts; that errs on the side
+     * of failing.
+     */
+    const allImportsOf = (file: string) => {
+      const text = readFileSync(join(SRC, file), 'utf8');
+      const specifiers = [
+        /\bfrom\s+['"]([^'"]+)['"]/g,
+        /^\s*import\s+['"]([^'"]+)['"]/gm,
+        /\bimport\(\s*['"]([^'"]+)['"]\s*\)/g,
+      ].flatMap((re) => [...text.matchAll(re)].map((m) => m[1]));
+      return specifiers;
+    };
+
+    /** The path under src/ a relative specifier loads, or null for a bare package name. */
+    const resolveLocal = (file: string, spec: string) =>
+      spec.startsWith('.') ? normalize(join(dirname(file), spec)).replace(/\\/g, '/') : null;
+
+    /** Whether a file under src/interaction or src/desktop loads the Ink UI, directly or through a bare package. */
+    const loadsUi = (file: string, spec: string) => {
+      const target = resolveLocal(file, spec);
+      if (target !== null) return target.startsWith('ui/') || /^interactive(\.tsx?)?$/.test(target);
+      return UI_PACKAGES.some((pkg) => spec === pkg || spec.startsWith(`${pkg}/`));
+    };
+
+    /** Whether a file loads anything under src/cli/. */
+    const loadsCli = (file: string, spec: string) => {
+      const target = resolveLocal(file, spec);
+      return target !== null && (target === 'cli' || target.startsWith('cli/'));
+    };
+
+    /** One "<file> imports <specifier>" line per import the predicate flags, across every file in the folders. */
+    const offendersIn = (dirs: string[], forbidden: (file: string, spec: string) => boolean) =>
+      dirs.flatMap((dir) =>
+        sourcesUnder(dir).flatMap((file) =>
+          allImportsOf(file)
+            .filter((spec) => forbidden(file, spec))
+            .map((spec) => `src/${file} imports ${spec}`),
+        ),
+      );
+
+    it('keeps src/interaction and src/desktop off the Ink UI: no src/ui, interactive.tsx, ink or react', () => {
+      expect(offendersIn(['interaction', 'desktop'], loadsUi)).toEqual([]);
+    });
+
+    it('keeps src/desktop off the terminal CLI: nothing under src/desktop imports src/cli', () => {
+      expect(offendersIn(['desktop'], loadsCli)).toEqual([]);
+    });
   });
 });
