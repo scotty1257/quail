@@ -1,6 +1,7 @@
 import chalk from 'chalk';
 import { Box, Text, useApp, useInput, usePaste } from 'ink';
 import { useEffect, useRef, useState } from 'react';
+import { expandPastes, PASTE_CHIP, pasteChip } from '../interaction/input';
 import type { VoiceConfig } from '../voice/dictate';
 import type { Completion } from './complete';
 import { useTicker } from './components';
@@ -56,17 +57,10 @@ export interface InputProps {
   onDictating?: (on: boolean) => void;
 }
 
-/** A paste this big shows as a chip in the input; the full text is sent. */
-const PASTE_LINES = 8;
-const PASTE_CHARS = 800;
 /** Suggestion rows shown at once; the list scrolls to keep the selected one in view. */
 const SUGGESTION_ROWS = 8;
-const PASTE_CHIP = /\[pasted #(\d+) · \d+ lines?\]/g;
 
-/** Put pasted text back where its chips are. */
-export function expandPastes(text: string, pastes: Map<number, string>): string {
-  return text.replace(PASTE_CHIP, (m, id: string) => pastes.get(Number(id)) ?? m);
-}
+export { expandPastes } from '../interaction/input';
 
 /**
  * Reverse history search: the `skip`-th newest distinct entry containing `query` (any case).
@@ -180,11 +174,12 @@ export function TextInput({
   usePaste(
     (raw) => {
       const text = raw.replace(/\r\n?/g, '\n');
-      const lines = text.split('\n').length;
-      if (lines < PASTE_LINES && text.length < PASTE_CHARS) return insert(text);
-      const id = ++pasteId.current;
+      const id = pasteId.current + 1;
+      const chip = pasteChip(text, id);
+      if (chip === undefined) return insert(text);
+      pasteId.current = id;
       pastes.current.set(id, text);
-      insert(`[pasted #${id} · ${lines} line${lines === 1 ? '' : 's'}]`);
+      insert(chip);
     },
     { isActive: active && !search },
   );

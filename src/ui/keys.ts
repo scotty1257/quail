@@ -1,25 +1,13 @@
 import { useInput } from 'ink';
 import { type RefObject, useState } from 'react';
+import { routeInput } from '../interaction/input';
 import { stopSpeaking } from '../voice';
 import type { Followup } from './followups';
 import { appendHistory } from './history';
 import type { PendingApproval, Phase } from './turn';
 import { type ScrollMove, scrollMove } from './viewport';
 
-/** Where a submitted line goes: nowhere (blank), the shell (`!cmd`), a slash command, or the model. */
-export type InputRoute = { kind: 'empty' } | { kind: 'shell'; cmd: string } | { kind: 'slash' } | { kind: 'message' };
-
-/**
- * Route a submitted line. `!` runs a shell command; `/word` is a command unless it is `//…` or looks like a path
- * (`/usr/bin/x`, a second slash in the first word), which goes to the model as text.
- */
-export function routeInput(value: string): InputRoute {
-  const v = value.trim();
-  if (!v) return { kind: 'empty' };
-  if (v.startsWith('!')) return { kind: 'shell', cmd: v.slice(1).trim() };
-  if (v.startsWith('/') && !v.startsWith('//') && !/^\/[^\s]*\//.test(v.split(/\s/)[0])) return { kind: 'slash' };
-  return { kind: 'message' };
-}
+export { type InputRoute, routeInput } from '../interaction/input';
 
 /**
  * shift+tab in code mode cycles ask first → auto → plan → ask first. Returns the next auto and plan flags, or
