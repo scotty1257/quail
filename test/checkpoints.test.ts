@@ -1,6 +1,6 @@
 import { closeSync, existsSync, ftruncateSync, mkdirSync, mkdtempSync, openSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { Checkpoints } from '../src/checkpoints';
 
@@ -91,5 +91,88 @@ describe('checkpoints: a repository removed while the session is open', () => {
     const cp = await cps.snapshot('second', 1);
     expect(cp).toBeDefined();
     expect(cps.takeWarning()).toBeUndefined();
+  });
+});
+
+describe('checkpoints: whether deleting a path can be undone', () => {
+  it('answers false for a project file before any snapshot, since /rewind has nothing to restore', () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'quail-cp-restore-'));
+    writeFileSync(join(cwd, 'a.txt'), 'one');
+    expect(new Checkpoints(cwd).canRestore([join(cwd, 'a.txt')])).toBe(false);
+  });
+
+  it('answers true after a snapshot for a tracked file and for a folder of ordinary files', async () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'quail-cp-restore-'));
+    writeFileSync(join(cwd, 'a.txt'), 'one');
+    mkdirSync(join(cwd, 'src'));
+    writeFileSync(join(cwd, 'src', 'a.ts'), 'a');
+    writeFileSync(join(cwd, 'src', 'b.ts'), 'b');
+    const cps = new Checkpoints(cwd);
+    await cps.snapshot('t', 0);
+    expect(cps.canRestore([join(cwd, 'a.txt')])).toBe(true);
+    expect(cps.canRestore([join(cwd, 'src')])).toBe(true);
+  });
+
+  it('answers true for a path that does not exist, with or without a snapshot', async () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'quail-cp-restore-'));
+    writeFileSync(join(cwd, 'a.txt'), 'one');
+    const cps = new Checkpoints(cwd);
+    expect(cps.canRestore([join(cwd, 'gone.txt')])).toBe(true);
+    await cps.snapshot('t', 0);
+    expect(cps.canRestore([join(cwd, 'gone.txt')])).toBe(true);
+  });
+
+  it('answers false for a file the project ignores, and for a folder that contains one', async () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'quail-cp-restore-'));
+    writeFileSync(join(cwd, '.gitignore'), 'secret.txt\n');
+    writeFileSync(join(cwd, 'secret.txt'), 'x');
+    mkdirSync(join(cwd, 'box'));
+    writeFileSync(join(cwd, 'box', 'secret.txt'), 'x');
+    const cps = new Checkpoints(cwd);
+    await cps.snapshot('t', 0);
+    expect(cps.canRestore([join(cwd, 'secret.txt')])).toBe(false);
+    expect(cps.canRestore([join(cwd, 'box')])).toBe(false);
+  });
+
+  it('answers false for files the snapshot always leaves out, like databases and logs', async () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'quail-cp-restore-'));
+    writeFileSync(join(cwd, 'data.db'), 'x');
+    writeFileSync(join(cwd, 'app.log'), 'x');
+    const cps = new Checkpoints(cwd);
+    await cps.snapshot('t', 0);
+    expect(cps.canRestore([join(cwd, 'data.db')])).toBe(false);
+    expect(cps.canRestore([join(cwd, 'app.log')])).toBe(false);
+  });
+
+  it('answers true for build and dependency folders even before any snapshot, and false for .git', () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'quail-cp-restore-'));
+    mkdirSync(join(cwd, 'node_modules', 'x'), { recursive: true });
+    writeFileSync(join(cwd, 'node_modules', 'x', 'index.js'), 'x');
+    mkdirSync(join(cwd, 'dist'));
+    writeFileSync(join(cwd, 'dist', 'out.js'), 'x');
+    mkdirSync(join(cwd, '.git'));
+    const cps = new Checkpoints(cwd);
+    expect(cps.canRestore([join(cwd, 'node_modules', 'x', 'index.js')])).toBe(true);
+    expect(cps.canRestore([join(cwd, 'dist')])).toBe(true);
+    expect(cps.canRestore([join(cwd, '.git')])).toBe(false);
+  });
+
+  it('answers false for a path outside the project and for the project root itself', async () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'quail-cp-restore-'));
+    writeFileSync(join(cwd, 'a.txt'), 'one');
+    const cps = new Checkpoints(cwd);
+    await cps.snapshot('t', 0);
+    expect(cps.canRestore([dirname(cwd)])).toBe(false);
+    expect(cps.canRestore([cwd])).toBe(false);
+  });
+
+  it('answers false when any one path in the list cannot be undone', async () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'quail-cp-restore-'));
+    writeFileSync(join(cwd, '.gitignore'), 'secret.txt\n');
+    writeFileSync(join(cwd, 'tracked.txt'), 'x');
+    writeFileSync(join(cwd, 'secret.txt'), 'x');
+    const cps = new Checkpoints(cwd);
+    await cps.snapshot('t', 0);
+    expect(cps.canRestore([join(cwd, 'tracked.txt'), join(cwd, 'secret.txt')])).toBe(false);
   });
 });

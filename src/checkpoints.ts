@@ -1,4 +1,4 @@
-import { execFile, spawn } from 'node:child_process';
+import { execFile, execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, realpathSync, statSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
@@ -65,6 +65,9 @@ const EXCLUDES = [
   '*.mp3',
   '*.wav',
 ];
+
+/** Build and dependency folders from EXCLUDES: regenerable, so deleting them loses nothing worth a rewind. */
+const REGENERABLE_FOLDERS = EXCLUDES.filter((e) => e.endsWith('/') && e !== '.git/').map((e) => e.slice(0, -1));
 
 /** A new file bigger than this is left out of snapshots: one would bloat the shadow repository on every turn. */
 const MAX_SNAPSHOT_FILE_BYTES = 50 * 1024 * 1024;
@@ -228,6 +231,51 @@ export class Checkpoints {
     } catch (e) {
       this.fail(e);
       return;
+    }
+  }
+
+  /**
+   * Whether deleting these paths (files or folders in the project) could be undone: they don't exist, they are build
+   * output, or /rewind holds them. Auto mode lets `rm -rf` run unasked only when this is true, so it fails closed. It
+   * is synchronous because the shell's approval check is synchronous, and it asks git directly rather than queueing.
+   */
+  canRestore(paths: string[]): boolean {
+    if (!this.eligible || paths.length === 0) return false;
+    const inProject: string[] = [];
+    for (const abs of paths) {
+      const rel = projectPath(this.cwd, abs);
+      if (rel === undefined) return false;
+      if (!existsSync(abs) || isRegenerable(rel)) continue;
+      inProject.push(rel);
+    }
+    return inProject.length === 0 || this.snapshotHolds(inProject);
+  }
+
+  /**
+   * True when every path is in /rewind's reach: some snapshot exists and git lists no untracked file under them. Such a
+   * file is either ignored or was never staged, so no snapshot holds it.
+   */
+  private snapshotHolds(relPaths: string[]): boolean {
+    if (!this.ready || this.failed || this.list.length === 0) return false;
+    try {
+      const out = execFileSync(
+        'git',
+        [
+          ...UNSIGNED,
+          `--git-dir=${this.gitDir}`,
+          `--work-tree=${this.cwd}`,
+          '--literal-pathspecs',
+          'ls-files',
+          '--others',
+          '-z',
+          '--',
+          ...relPaths,
+        ],
+        { cwd: this.cwd, timeout: 5000, encoding: 'utf8' },
+      );
+      return out === '';
+    } catch {
+      return false;
     }
   }
 
@@ -424,6 +472,11 @@ function projectPath(cwd: string, abs: string): string | undefined {
     if (rel && !rel.startsWith('..') && !isAbsolute(rel)) return rel.split(sep).join('/');
   }
   return undefined;
+}
+
+/** Whether any segment of the project-relative path is a regenerable build or dependency folder. */
+function isRegenerable(rel: string): boolean {
+  return rel.split('/').some((segment) => REGENERABLE_FOLDERS.includes(segment));
 }
 
 /** `f` over `items`, at most `limit` at a time, results in order. */
