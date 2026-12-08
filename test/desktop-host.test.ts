@@ -1,8 +1,8 @@
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import type { AgentEvent } from '../src/agent/session';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { type AgentEvent, type ApprovalRequest, Session } from '../src/agent/session';
 import { type Config, DEFAULTS } from '../src/config';
 import { projectEvent, SessionHost } from '../src/desktop/host';
 import { decodeFrame, type Frame } from '../src/desktop/protocol/frames';
@@ -228,6 +228,30 @@ describe('session host', () => {
     expect(late.ok).toBe(false);
     if (!late.ok) expect(late.error.code).toBe('stale');
     expect(readFileSync(file).equals(Buffer.from('v1\n'))).toBe(true);
+  });
+
+  it('answers no without asking the app when the engine asks for approval after an interrupt', async () => {
+    // Some engine paths (automatic checks, plans, subagents) can reach approve after the signal fired. The app must
+    // not be shown a fresh prompt for a turn the user already stopped, or a click could still run the tool.
+    const asked: unknown[] = [];
+    vi.spyOn(Session.prototype, 'run').mockImplementation(async function* (_text, opts) {
+      await new Promise<void>((resolve) => opts.signal.addEventListener('abort', () => resolve(), { once: true }));
+      const req = { tool: { name: 'run_command' }, label: 'rm -rf build', args: {}, risk: 'exec' } as ApprovalRequest;
+      asked.push(await opts.approve(req));
+      yield { type: 'notice', text: 'stopped' } as AgentEvent;
+    });
+    try {
+      const { sessionId } = await openSession(projectDir(), { mode: 'code' });
+      expect((await submit(sessionId, 'build')).ok).toBe(true);
+      await waitForController('turn.started');
+      await host.handle(request('turn.interrupt', { sessionId }));
+      const ended = await waitForController('turn.ended');
+      expect(ended).toMatchObject({ outcome: 'interrupted' });
+      expect(asked).toEqual(['no']);
+      expect(controllers('approval.requested')).toEqual([]);
+    } finally {
+      vi.restoreAllMocks();
+    }
   });
 
   it('answers a second turn.submit while one waits on an approval with busy', async () => {

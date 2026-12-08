@@ -220,7 +220,7 @@ export class SessionHost {
     try {
       const events = live.session.run(text, {
         signal: turn.controller.signal,
-        approve: (req) => this.approve(live, turnId, req),
+        approve: (req) => this.approve(live, turn, req),
         interactive: true,
       });
       for await (const event of events) this.emitEvent(live, turnId, projectEvent(event));
@@ -236,8 +236,13 @@ export class SessionHost {
   /**
    * The engine's approval hook. Offers exactly the terminal's answers, and returns only what the broker accepts from
    * them. An interrupt or a deadline settles it 'no' inside the broker, so this never waits forever.
+   *
+   * Once the turn is interrupted it answers 'no' without asking: some engine paths (automatic checks, plans,
+   * subagents) can still reach here, and a fresh prompt for a turn the user stopped could be clicked through.
    */
-  private async approve(live: Live, turnId: string, req: ApprovalRequest): Promise<ApprovalAnswer> {
+  private async approve(live: Live, turn: RunningTurn, req: ApprovalRequest): Promise<ApprovalAnswer> {
+    if (turn.controller.signal.aborted) return 'no';
+    const { turnId } = turn;
     const choices = acceptedAnswers(req);
     const { decisionId, answer } = this.broker.open({ sessionId: live.session.id, turnId, offered: choices });
     this.emitController(live, turnId, {
