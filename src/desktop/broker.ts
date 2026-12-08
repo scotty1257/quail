@@ -1,0 +1,177 @@
+import { randomUUID } from 'node:crypto';
+import type { ApprovalAnswer } from '../agent/events';
+import type { ChoiceAnswer } from '../interaction/approvals';
+
+/**
+ * The answers a decision can settle with: the ones the engine offers, plus 'no', which is also the answer a decision
+ * gets when nobody answers it.
+ */
+export type AnswerName = ChoiceAnswer | 'no';
+
+export interface BrokerOptions {
+  /** How long a decision waits for the app before it is answered 'no'. Default 30_000. */
+  deadlineMs?: number;
+  /** Makes decision ids; default crypto.randomUUID. Injected in tests. */
+  newId?: () => string;
+  /** Told when a decision expired, so the app can retire its sheet. */
+  onExpired?: (d: { sessionId: string; decisionId: string }) => void;
+}
+
+export type AnswerResult = { ok: true } | { ok: false; code: 'stale' | 'invalid'; message: string };
+
+interface PendingDecision {
+  sessionId: string;
+  offered: ReadonlySet<AnswerName>;
+  timer: ReturnType<typeof setTimeout>;
+  resolve: (answer: ApprovalAnswer) => void;
+}
+
+const PLAIN_ANSWERS: ReadonlySet<string> = new Set(['yes', 'always', 'project', 'no']);
+const DEFAULT_DEADLINE_MS = 30_000;
+
+const STALE: AnswerResult = {
+  ok: false,
+  code: 'stale',
+  message: 'That decision was already answered or has expired.',
+};
+const NOT_OFFERED: AnswerResult = {
+  ok: false,
+  code: 'invalid',
+  message: 'That answer was not offered for this decision.',
+};
+const MALFORMED: AnswerResult = { ok: false, code: 'invalid', message: 'That answer is not a valid choice.' };
+
+/**
+ * The only gate between a click in the Mac app and a tool running. It fails closed: an answer that is stale, malformed
+ * or not offered is rejected and never resolves the decision, and a decision nobody answers resolves 'no'. A client
+ * can't widen a grant by changing a string, because the answer must be one the engine offered for that decision. A
+ * double click can't approve twice, because a settled decision is forgotten and its id answers stale. A late answer
+ * after Stop can't run anything, because cancelAll settles the session's decisions 'no' first.
+ */
+export class DecisionBroker {
+  private readonly deadlineMs: number;
+  private readonly newId: () => string;
+  private readonly onExpired: (d: { sessionId: string; decisionId: string }) => void;
+  // Only open decisions are kept. A settled id is no longer here, so it answers stale like any unknown id and this map
+  // never grows past the decisions that are waiting.
+  private readonly pendingById = new Map<string, PendingDecision>();
+
+  constructor(o: BrokerOptions = {}) {
+    this.deadlineMs = o.deadlineMs ?? DEFAULT_DEADLINE_MS;
+    this.newId = o.newId ?? randomUUID;
+    this.onExpired = o.onExpired ?? (() => {});
+  }
+
+  /**
+   * Open a decision; `answer` resolves exactly once, with the client's answer or 'no'. `turnId` is for the caller's
+   * own bookkeeping; the broker keys decisions by id and session only.
+   */
+  open(o: { sessionId: string; turnId: string; offered: readonly AnswerName[] }): {
+    decisionId: string;
+    answer: Promise<ApprovalAnswer>;
+  } {
+    const decisionId = this.newId();
+    if (this.pendingById.has(decisionId)) {
+      throw new Error(`decision id ${decisionId} is already pending`);
+    }
+    let resolve!: (answer: ApprovalAnswer) => void;
+    const answer = new Promise<ApprovalAnswer>((r) => {
+      resolve = r;
+    });
+    const timer = setTimeout(() => this.expire(decisionId), this.deadlineMs);
+    timer.unref?.();
+    this.pendingById.set(decisionId, {
+      sessionId: o.sessionId,
+      offered: new Set(o.offered),
+      timer,
+      resolve,
+    });
+    return { decisionId, answer };
+  }
+
+  /**
+   * The client's answer. Never throws: anything it can't read is invalid, so a hostile or broken message leaves the
+   * decision pending for the real answer.
+   */
+  answer(sessionId: string, decisionId: string, answer: unknown): AnswerResult {
+    try {
+      return this.settleWith(sessionId, decisionId, answer);
+    } catch {
+      return MALFORMED;
+    }
+  }
+
+  /**
+   * Resolve every pending decision of a session 'no', for an interrupt, a close or a lost pipe. Returns how many. The
+   * timers are cleared, and onExpired is not called: the caller is the one that ended these decisions.
+   */
+  cancelAll(sessionId: string): number {
+    let count = 0;
+    for (const [decisionId, pending] of this.pendingById) {
+      if (pending.sessionId !== sessionId) continue;
+      this.settle(decisionId, pending, 'no');
+      count++;
+    }
+    return count;
+  }
+
+  /** Ids still waiting for a session, for a snapshot. */
+  pending(sessionId: string): string[] {
+    const ids: string[] = [];
+    for (const [decisionId, pending] of this.pendingById) {
+      if (pending.sessionId === sessionId) ids.push(decisionId);
+    }
+    return ids;
+  }
+
+  private settleWith(sessionId: string, decisionId: string, answer: unknown): AnswerResult {
+    const pending = this.pendingById.get(decisionId);
+    if (!pending || pending.sessionId !== sessionId) return STALE;
+    const name = answerName(answer);
+    if (name === undefined) return MALFORMED;
+    if (!pending.offered.has(name)) return NOT_OFFERED;
+    this.settle(decisionId, pending, copyAnswer(answer as ApprovalAnswer));
+    return { ok: true };
+  }
+
+  private expire(decisionId: string): void {
+    const pending = this.pendingById.get(decisionId);
+    if (!pending) return;
+    this.settle(decisionId, pending, 'no');
+    this.onExpired({ sessionId: pending.sessionId, decisionId });
+  }
+
+  /** Forget a decision, clear its timer and resolve it. Called once per decision, so the answer is final. */
+  private settle(decisionId: string, pending: PendingDecision, answer: ApprovalAnswer): void {
+    clearTimeout(pending.timer);
+    this.pendingById.delete(decisionId);
+    pending.resolve(answer);
+  }
+}
+
+/**
+ * The name of an answer from the wire, or undefined when it isn't a well-formed ApprovalAnswer. An object answer must
+ * have exactly one own key, so a message can't smuggle a second field past the check.
+ */
+export function answerName(answer: unknown): AnswerName | undefined {
+  if (typeof answer === 'string') return PLAIN_ANSWERS.has(answer) ? (answer as AnswerName) : undefined;
+  if (!isPlainObject(answer)) return undefined;
+  const keys = Object.keys(answer);
+  if (keys.length !== 1) return undefined;
+  const [key] = keys;
+  const value = answer[key];
+  if (key === 'feedback' && typeof value === 'string') return 'feedback';
+  if (key === 'edit' && isPlainObject(value)) return 'edit';
+  return undefined;
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+/** A copy of a validated answer, so a later change to the caller's object can't change what the engine receives. */
+function copyAnswer(answer: ApprovalAnswer): ApprovalAnswer {
+  return typeof answer === 'string' ? answer : { ...answer };
+}
