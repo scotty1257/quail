@@ -1,0 +1,295 @@
+/**
+ * The slash-command catalogue as plain data. The Mac app reads it to build its command list and help without loading
+ * the Ink TUI, so this module imports nothing: the TUI builds SLASH_COMMANDS from it and pairs each entry with its
+ * handler. Keep it free of UI and runtime imports, or the app would load them too.
+ */
+
+/**
+ * What a command takes after its name. `none` takes no argument, `words` takes keyword subcommands or on/off
+ * (`/jobs kill 2`, `/plan show`), `text` takes free text (`/rename <title>`, `/model <id>`), and `path` takes a file
+ * path (`/export [path]`).
+ */
+export type CommandArgs = 'none' | 'words' | 'text' | 'path';
+
+/** Where a command sits in the Mac app's menus and inspectors, so related commands group together. */
+export type CommandCategory =
+  | 'help'
+  | 'conversation'
+  | 'model'
+  | 'permissions'
+  | 'inspect'
+  | 'restore'
+  | 'output'
+  | 'sessions'
+  | 'personal'
+  | 'setup';
+
+/** One built-in slash command, described without any code that runs it. */
+export interface CommandDescriptor {
+  /** Stable key for the command: `slash:` plus its name. */
+  id: string;
+  name: string;
+  /** Other typed names that run the command; `[]` when there are none. */
+  aliases: readonly string[];
+  /** The line /help shows for it. */
+  help: string;
+  /** It changes the conversation or files under the agent's feet, so it waits until quail is idle. */
+  waitsForIdle: boolean;
+  category: CommandCategory;
+  args: CommandArgs;
+  /** Where the native Mac app offers this command. */
+  destination: string;
+}
+
+/** Builds a descriptor, filling `id` from the name so the two can't drift apart. */
+function command(
+  name: string,
+  fields: Omit<CommandDescriptor, 'id' | 'name' | 'aliases' | 'waitsForIdle'> &
+    Partial<Pick<CommandDescriptor, 'aliases' | 'waitsForIdle'>>,
+): CommandDescriptor {
+  return { id: `slash:${name}`, name, aliases: [], waitsForIdle: false, ...fields };
+}
+
+/**
+ * The built-in commands in the order /help lists them. The TUI's SLASH_COMMANDS is built from this list, so the order
+ * and the help text here are what users see.
+ */
+export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = [
+  command('/help', {
+    aliases: ['/?'],
+    help: 'show commands and shortcuts',
+    category: 'help',
+    args: 'none',
+    destination: 'Help → Quail Commands',
+  }),
+  command('/code', {
+    help: 'switch this conversation to code mode (edit files, run commands)',
+    waitsForIdle: true,
+    category: 'conversation',
+    args: 'none',
+    destination: 'Conversation → Mode',
+  }),
+  command('/chat', {
+    help: 'switch this conversation to chat mode (the personal assistant)',
+    waitsForIdle: true,
+    category: 'conversation',
+    args: 'none',
+    destination: 'Conversation → Mode',
+  }),
+  command('/model', {
+    help: 'switch model (no argument: pick from a list, hosted ones included); /model save makes it the default',
+    waitsForIdle: true,
+    category: 'model',
+    args: 'text',
+    destination: 'Model button → Models & Providers',
+  }),
+  command('/connect', {
+    help: 'connect a hosted provider: /connect openrouter or /connect nvidia (paste your API key)',
+    category: 'model',
+    args: 'words',
+    destination: 'Model button → Models & Providers',
+  }),
+  command('/heavy', {
+    help: 'toggle the heavy model for hard problems',
+    waitsForIdle: true,
+    category: 'model',
+    args: 'words',
+    destination: 'Model button → Models & Providers',
+  }),
+  command('/think', {
+    help: 'toggle thinking',
+    category: 'model',
+    args: 'words',
+    destination: 'Model button → Models & Providers',
+  }),
+  command('/output', {
+    help: "the last tool's whole output",
+    category: 'output',
+    args: 'none',
+    destination: 'Tool row disclosure',
+  }),
+  command('/auto', {
+    help: 'toggle auto mode (approve edits & commands)',
+    category: 'permissions',
+    args: 'words',
+    destination: 'Permission-mode picker',
+  }),
+  command('/plan', {
+    help: 'toggle plan mode (read-only, then approve a plan); /plan show | clear',
+    category: 'permissions',
+    args: 'words',
+    destination: 'Permission-mode picker',
+  }),
+  command('/agents', {
+    help: 'list subagents (add your own in .quail/agents/)',
+    category: 'inspect',
+    args: 'none',
+    destination: 'Session inspector → Agents',
+  }),
+  command('/mcp', {
+    help: 'MCP servers and their tools',
+    category: 'inspect',
+    args: 'none',
+    destination: 'Session inspector → Tool Servers',
+  }),
+  command('/jobs', {
+    help: 'background commands: /jobs, /jobs kill <n>, /jobs <n> (output)',
+    category: 'inspect',
+    args: 'words',
+    destination: 'Session inspector → Jobs',
+  }),
+  command('/permissions', {
+    aliases: ['/hooks'],
+    help: 'show permission rules, hooks and checks',
+    category: 'permissions',
+    args: 'none',
+    destination: 'Project → Permissions & Trust',
+  }),
+  command('/trust', {
+    help: 'trust this project: .quail/settings.toml, shell in .quail/commands, its own language servers',
+    category: 'permissions',
+    args: 'none',
+    destination: 'Project → Permissions & Trust',
+  }),
+  command('/web', {
+    help: 'web grounding: off → auto → always',
+    category: 'model',
+    args: 'words',
+    destination: 'Grounding menu',
+  }),
+  command('/say', {
+    help: 'read answers aloud (macOS say): /say, /say stop',
+    category: 'model',
+    args: 'words',
+    destination: 'Speech menu',
+  }),
+  command('/retry', {
+    help: 'run your last message again (undoing that turn first)',
+    waitsForIdle: true,
+    category: 'restore',
+    args: 'none',
+    destination: 'Conversation → Restore',
+  }),
+  command('/rewind', {
+    help: 'restore files + conversation to an earlier turn',
+    waitsForIdle: true,
+    category: 'restore',
+    args: 'none',
+    destination: 'Conversation → Restore',
+  }),
+  command('/undo', {
+    help: 'revert the last file change',
+    waitsForIdle: true,
+    category: 'restore',
+    args: 'none',
+    destination: 'Conversation → Restore',
+  }),
+  command('/diff', {
+    help: 'what changed this session (/diff turn: last turn · /diff git: vs. HEAD)',
+    category: 'inspect',
+    args: 'words',
+    destination: 'Changes inspector',
+  }),
+  command('/clear', {
+    help: 'start a fresh conversation',
+    waitsForIdle: true,
+    category: 'conversation',
+    args: 'none',
+    destination: 'Conversation menu',
+  }),
+  command('/compact', {
+    help: 'summarize the conversation to free context',
+    waitsForIdle: true,
+    category: 'conversation',
+    args: 'none',
+    destination: 'Conversation menu',
+  }),
+  command('/perf', {
+    help: 'cache reuse, prefill and decode for this session',
+    category: 'inspect',
+    args: 'none',
+    destination: 'Context & Performance popover',
+  }),
+  command('/context', {
+    help: 'where the context goes: prompt, tools, messages, results',
+    category: 'inspect',
+    args: 'none',
+    destination: 'Context & Performance popover',
+  }),
+  command('/resume', {
+    help: 'resume an earlier session',
+    waitsForIdle: true,
+    category: 'sessions',
+    args: 'words',
+    destination: 'Session browser',
+  }),
+  command('/sessions', {
+    help: 'search past sessions: /sessions <words>',
+    waitsForIdle: true,
+    category: 'sessions',
+    args: 'text',
+    destination: 'Session browser',
+  }),
+  command('/rename', {
+    help: 'name this session: /rename <title>',
+    category: 'conversation',
+    args: 'text',
+    destination: 'Editable title',
+  }),
+  command('/copy', {
+    help: 'copy the last answer (/copy code · /copy <n> · /copy list)',
+    category: 'output',
+    args: 'words',
+    destination: 'Transcript context menu → Copy',
+  }),
+  command('/export', {
+    help: 'save this conversation as Markdown',
+    waitsForIdle: true,
+    category: 'output',
+    args: 'path',
+    destination: 'File → Export Conversation',
+  }),
+  command('/memory', {
+    aliases: ['/memories'],
+    help: 'list what quail remembers (/memory forget <id>)',
+    category: 'personal',
+    args: 'words',
+    destination: 'Personal inspector',
+  }),
+  command('/todos', {
+    help: 'show open todos',
+    category: 'personal',
+    args: 'none',
+    destination: 'Personal inspector',
+  }),
+  command('/config', {
+    help: 'show config file locations',
+    category: 'setup',
+    args: 'none',
+    destination: 'Settings → Files',
+  }),
+  command('/settings', {
+    help: 'change settings (models, approvals, interface, voice…) and save them to config.toml',
+    category: 'setup',
+    args: 'none',
+    destination: 'Quail → Settings',
+  }),
+  command('/doctor', {
+    help: 'check Ollama, models, config, git, sandbox and terminal',
+    category: 'setup',
+    args: 'none',
+    destination: 'Help → Diagnostics',
+  }),
+  command('/exit', {
+    aliases: ['/quit'],
+    help: 'quit',
+    category: 'conversation',
+    args: 'none',
+    destination: 'File → Close Conversation',
+  }),
+];
+
+/** The descriptor a typed word runs, matched by its name or an alias; undefined for anything else. */
+export function descriptorFor(word: string): CommandDescriptor | undefined {
+  return COMMAND_DESCRIPTORS.find((d) => d.name === word || d.aliases.includes(word));
+}

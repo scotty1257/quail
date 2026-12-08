@@ -10,6 +10,7 @@ import { ensureConfigFile } from '../config';
 import { saveModelChoice } from '../configedit';
 import { doctorMarkdown, runDoctor } from '../doctor';
 import { type Conflict, sameConflicts } from '../fileside';
+import { COMMAND_DESCRIPTORS } from '../interaction/commands';
 import { listModels, makeRoomFor, modelCapabilities } from '../llm/client';
 import { isRemote, KEY_PAGES, listProviders, remoteModel } from '../llm/providers';
 import { mcpReport } from '../mcp';
@@ -95,72 +96,61 @@ export interface SlashCommand {
   run: (c: SlashContext) => void | Promise<void>;
 }
 
-/** The built-in commands, in the order /help lists them. */
-export const SLASH_COMMANDS: SlashCommand[] = [
-  { name: '/help', help: 'show commands and shortcuts', aliases: ['/?'], run: cmdHelp },
-  {
-    name: '/code',
-    help: 'switch this conversation to code mode (edit files, run commands)',
-    waitsForIdle: true,
-    run: cmdSwitchMode,
-  },
-  {
-    name: '/chat',
-    help: 'switch this conversation to chat mode (the personal assistant)',
-    waitsForIdle: true,
-    run: cmdSwitchMode,
-  },
-  {
-    name: '/model',
-    help: 'switch model (no argument: pick from a list, hosted ones included); /model save makes it the default',
-    waitsForIdle: true,
-    run: cmdModel,
-  },
-  {
-    name: '/connect',
-    help: 'connect a hosted provider: /connect openrouter or /connect nvidia (paste your API key)',
-    run: cmdConnect,
-  },
-  { name: '/heavy', help: 'toggle the heavy model for hard problems', waitsForIdle: true, run: cmdHeavy },
-  { name: '/think', help: 'toggle thinking', run: cmdThink },
-  { name: '/output', help: "the last tool's whole output", run: cmdOutput },
-  { name: '/auto', help: 'toggle auto mode (approve edits & commands)', run: cmdAuto },
-  { name: '/plan', help: 'toggle plan mode (read-only, then approve a plan); /plan show | clear', run: cmdPlan },
-  { name: '/agents', help: 'list subagents (add your own in .quail/agents/)', run: cmdAgents },
-  { name: '/mcp', help: 'MCP servers and their tools', run: cmdMcp },
-  { name: '/jobs', help: 'background commands: /jobs, /jobs kill <n>, /jobs <n> (output)', run: cmdJobs },
-  { name: '/permissions', help: 'show permission rules, hooks and checks', aliases: ['/hooks'], run: cmdPermissions },
-  {
-    name: '/trust',
-    help: 'trust this project: .quail/settings.toml, shell in .quail/commands, its own language servers',
-    run: cmdTrust,
-  },
-  { name: '/web', help: 'web grounding: off → auto → always', run: cmdWeb },
-  { name: '/say', help: 'read answers aloud (macOS say): /say, /say stop', run: cmdSay },
-  { name: '/retry', help: 'run your last message again (undoing that turn first)', waitsForIdle: true, run: cmdRetry },
-  { name: '/rewind', help: 'restore files + conversation to an earlier turn', waitsForIdle: true, run: cmdRewind },
-  { name: '/undo', help: 'revert the last file change', waitsForIdle: true, run: cmdUndo },
-  { name: '/diff', help: 'what changed this session (/diff turn: last turn · /diff git: vs. HEAD)', run: cmdDiff },
-  { name: '/clear', help: 'start a fresh conversation', waitsForIdle: true, run: cmdClear },
-  { name: '/compact', help: 'summarize the conversation to free context', waitsForIdle: true, run: cmdCompact },
-  { name: '/perf', help: 'cache reuse, prefill and decode for this session', run: cmdPerf },
-  { name: '/context', help: 'where the context goes: prompt, tools, messages, results', run: cmdContext },
-  { name: '/resume', help: 'resume an earlier session', waitsForIdle: true, run: cmdResume },
-  { name: '/sessions', help: 'search past sessions: /sessions <words>', waitsForIdle: true, run: cmdResume },
-  { name: '/rename', help: 'name this session: /rename <title>', run: cmdRename },
-  { name: '/copy', help: 'copy the last answer (/copy code · /copy <n> · /copy list)', run: cmdCopy },
-  { name: '/export', help: 'save this conversation as Markdown', waitsForIdle: true, run: cmdExport },
-  { name: '/memory', help: 'list what quail remembers (/memory forget <id>)', aliases: ['/memories'], run: cmdMemory },
-  { name: '/todos', help: 'show open todos', run: cmdTodos },
-  { name: '/config', help: 'show config file locations', run: cmdConfig },
-  {
-    name: '/settings',
-    help: 'change settings (models, approvals, interface, voice…) and save them to config.toml',
-    run: (c) => c.openSettings(),
-  },
-  { name: '/doctor', help: 'check Ollama, models, config, git, sandbox and terminal', run: cmdDoctor },
-  { name: '/exit', help: 'quit', aliases: ['/quit'], run: cmdExit },
-];
+/** The handler for each built-in command, by name. The metadata (names, help, aliases) lives in src/interaction. */
+const HANDLERS: Record<string, SlashCommand['run']> = {
+  '/help': cmdHelp,
+  '/code': cmdSwitchMode,
+  '/chat': cmdSwitchMode,
+  '/model': cmdModel,
+  '/connect': cmdConnect,
+  '/heavy': cmdHeavy,
+  '/think': cmdThink,
+  '/output': cmdOutput,
+  '/auto': cmdAuto,
+  '/plan': cmdPlan,
+  '/agents': cmdAgents,
+  '/mcp': cmdMcp,
+  '/jobs': cmdJobs,
+  '/permissions': cmdPermissions,
+  '/trust': cmdTrust,
+  '/web': cmdWeb,
+  '/say': cmdSay,
+  '/retry': cmdRetry,
+  '/rewind': cmdRewind,
+  '/undo': cmdUndo,
+  '/diff': cmdDiff,
+  '/clear': cmdClear,
+  '/compact': cmdCompact,
+  '/perf': cmdPerf,
+  '/context': cmdContext,
+  '/resume': cmdResume,
+  '/sessions': cmdResume,
+  '/rename': cmdRename,
+  '/copy': cmdCopy,
+  '/export': cmdExport,
+  '/memory': cmdMemory,
+  '/todos': cmdTodos,
+  '/config': cmdConfig,
+  '/settings': (c) => c.openSettings(),
+  '/doctor': cmdDoctor,
+  '/exit': cmdExit,
+};
+
+/** The handler for a catalogue command. Every catalogue entry needs one, so a gap fails at load, not when typed. */
+function handlerFor(name: string): SlashCommand['run'] {
+  const run = HANDLERS[name];
+  if (!run) throw new Error(`no handler for ${name}`);
+  return run;
+}
+
+/** The built-in commands, in the order /help lists them: the catalogue's metadata paired with each handler. */
+export const SLASH_COMMANDS: SlashCommand[] = COMMAND_DESCRIPTORS.map((d) => ({
+  name: d.name,
+  help: d.help,
+  ...(d.aliases.length ? { aliases: [...d.aliases] } : {}),
+  ...(d.waitsForIdle ? { waitsForIdle: true } : {}),
+  run: handlerFor(d.name),
+}));
 
 /**
  * What an `on`/`off` argument asks for: '' toggles, 'on' and 'off' name the state, and any other word is undefined so
