@@ -1,0 +1,487 @@
+import type { Config } from './config';
+import { saveConfigValue, type TomlScalar } from './configedit';
+
+export type FieldKind = 'bool' | 'choice' | 'number' | 'text';
+
+export interface ConfigField {
+  /** Dotted path in Config, also the TOML location: 'maxSteps' (top level) or 'ui.mouse' ([ui] mouse). */
+  key: string;
+  /** Heading the settings page groups by. */
+  section: string;
+  /** Short, sentence case. */
+  label: string;
+  /** One line, plain English, says what it does. */
+  help: string;
+  kind: FieldKind;
+  /** For 'choice'. */
+  choices?: string[];
+  /** For 'number'. */
+  min?: number;
+  max?: number;
+  integer?: boolean;
+  /** 'now': the running session picks it up when the config object changes; 'restart': next time quail starts. */
+  applies: 'now' | 'restart';
+}
+
+/**
+ * The list the settings page edits, in the order it shows them. Anything that changes the system prompt or the
+ * tool list (names, tools.surface, think) must be 'restart', so a running session's cached prompt prefix stays
+ * byte-identical (CLAUDE.md "The cache prefix is sacred"). 'now' is only for values the session reads each time it
+ * uses them.
+ */
+export const CONFIG_FIELDS: ConfigField[] = [
+  {
+    key: 'models.code',
+    section: 'Models',
+    label: 'Code model',
+    help: 'The model that edits and runs code.',
+    kind: 'text',
+    applies: 'restart',
+  },
+  {
+    key: 'models.chat',
+    section: 'Models',
+    label: 'Chat model',
+    help: 'The model for chat mode.',
+    kind: 'text',
+    applies: 'restart',
+  },
+  {
+    key: 'models.ask',
+    section: 'Models',
+    label: 'Ask model',
+    help: 'The model that answers questions about the project.',
+    kind: 'text',
+    applies: 'restart',
+  },
+  {
+    key: 'models.heavy',
+    section: 'Models',
+    label: 'Heavy model (escalation)',
+    help: 'The bigger model a struggling turn is handed to.',
+    kind: 'text',
+    applies: 'restart',
+  },
+  {
+    key: 'models.agent',
+    section: 'Models',
+    label: 'Subagent model',
+    help: 'The model subagents run on.',
+    kind: 'text',
+    applies: 'restart',
+  },
+  {
+    key: 'models.fast',
+    section: 'Models',
+    label: 'Fast model',
+    help: 'A quick model for small background jobs.',
+    kind: 'text',
+    applies: 'restart',
+  },
+  {
+    key: 'autoApprove',
+    section: 'Approvals',
+    label: 'Start code mode in auto mode',
+    help: 'Code mode starts with edits and commands approved without asking.',
+    kind: 'bool',
+    applies: 'restart',
+  },
+  {
+    key: 'autoApproveNetwork',
+    section: 'Approvals',
+    label: 'Run web tools without asking',
+    help: 'Web search and page fetches run without an approval prompt.',
+    kind: 'bool',
+    applies: 'now',
+  },
+  {
+    key: 'sandbox',
+    section: 'Approvals',
+    label: 'Sandbox auto-run commands',
+    help: 'Auto-approved commands run in a sandbox that only writes inside the project.',
+    kind: 'bool',
+    applies: 'now',
+  },
+  {
+    key: 'checkpoints',
+    section: 'Approvals',
+    label: 'Checkpoints for /rewind',
+    help: 'Snapshot the project before each code turn so /rewind can restore it.',
+    kind: 'bool',
+    applies: 'restart',
+  },
+  {
+    key: 'permissions.askNetworkAfterSecrets',
+    section: 'Approvals',
+    label: 'Ask before network calls after secrets',
+    help: 'After a secret or an outside file is read, network calls ask first, even in auto mode.',
+    kind: 'bool',
+    applies: 'restart',
+  },
+  {
+    key: 'maxSteps',
+    section: 'Agent',
+    label: 'Max steps per turn',
+    help: 'How many model steps one turn may take before quail stops it.',
+    kind: 'number',
+    min: 1,
+    max: 1000,
+    integer: true,
+    applies: 'now',
+  },
+  {
+    key: 'escalateAfter',
+    section: 'Agent',
+    label: 'Escalate after failures (0 = never)',
+    help: 'Failures in one turn before it is handed to the heavy model.',
+    kind: 'number',
+    min: 0,
+    max: 20,
+    integer: true,
+    applies: 'now',
+  },
+  {
+    key: 'grounding',
+    section: 'Agent',
+    label: 'Web grounding for ask and chat',
+    help: 'Whether ask and chat answers are checked against a web search: off, auto for factual questions, or always.',
+    kind: 'choice',
+    choices: ['off', 'auto', 'always'],
+    applies: 'now',
+  },
+  {
+    key: 'think.code',
+    section: 'Agent',
+    label: 'Thinking in code mode',
+    help: 'Let the code model reason before it answers.',
+    kind: 'bool',
+    applies: 'restart',
+  },
+  {
+    key: 'think.chat',
+    section: 'Agent',
+    label: 'Thinking in chat mode',
+    help: 'Let the chat model reason before it answers.',
+    kind: 'bool',
+    applies: 'restart',
+  },
+  {
+    key: 'think.ask',
+    section: 'Agent',
+    label: 'Thinking in ask mode',
+    help: 'Let the ask model reason before it answers.',
+    kind: 'bool',
+    applies: 'restart',
+  },
+  {
+    key: 'tools.surface',
+    section: 'Agent',
+    label: 'Tool list shown to the model',
+    help: 'core shows a short tool list plus a search for the rest; all shows every tool up front.',
+    kind: 'choice',
+    choices: ['core', 'all'],
+    applies: 'restart',
+  },
+  {
+    key: 'web.provider',
+    section: 'Web',
+    label: 'Search provider',
+    help: 'Which service web search uses; none turns web search off.',
+    kind: 'choice',
+    choices: ['auto', 'ollama', 'brave', 'firecrawl', 'searxng', 'duckduckgo', 'none'],
+    applies: 'restart',
+  },
+  {
+    key: 'web.searxngUrl',
+    section: 'Web',
+    label: 'SearXNG URL',
+    help: 'The address of your SearXNG server, used when the provider is searxng.',
+    kind: 'text',
+    applies: 'restart',
+  },
+  {
+    key: 'ui.fullscreen',
+    section: 'Interface',
+    label: 'Fullscreen',
+    help: 'Draw in the terminal’s alternate screen with a scrollable transcript.',
+    kind: 'bool',
+    applies: 'restart',
+  },
+  {
+    key: 'ui.mouse',
+    section: 'Interface',
+    label: 'Mouse wheel scrolling',
+    help: 'The mouse wheel scrolls the transcript in fullscreen (hold Option or Shift to select text).',
+    kind: 'bool',
+    applies: 'restart',
+  },
+  {
+    key: 'ui.notify',
+    section: 'Interface',
+    label: 'Notify when a long turn ends',
+    help: 'Ring the bell and update the terminal title when a long turn finishes.',
+    kind: 'bool',
+    applies: 'restart',
+  },
+  {
+    key: 'ui.notifyAfter',
+    section: 'Interface',
+    label: 'Notify after (seconds)',
+    help: 'Turns shorter than this do not notify. 0 notifies every time.',
+    kind: 'number',
+    min: 0,
+    max: 3600,
+    integer: true,
+    applies: 'restart',
+  },
+  {
+    key: 'ui.notifyStyle',
+    section: 'Interface',
+    label: 'Notification style',
+    help: 'bell rings the terminal, system posts a notification, both does each.',
+    kind: 'choice',
+    choices: ['bell', 'system', 'both'],
+    applies: 'restart',
+  },
+  {
+    key: 'ui.links',
+    section: 'Interface',
+    label: 'Clickable links',
+    help: 'Make links in answers clickable: auto detects the terminal, on and off force it.',
+    kind: 'choice',
+    choices: ['auto', 'on', 'off'],
+    applies: 'restart',
+  },
+  {
+    key: 'ui.background',
+    section: 'Interface',
+    label: 'Terminal background',
+    help: 'Whether quail picks colours for a dark or a light terminal.',
+    kind: 'choice',
+    choices: ['auto', 'dark', 'light'],
+    applies: 'restart',
+  },
+  {
+    key: 'theme.accent',
+    section: 'Interface',
+    label: 'Accent colour',
+    help: 'The main highlight colour, as #rrggbb.',
+    kind: 'text',
+    applies: 'restart',
+  },
+  {
+    key: 'theme.accent2',
+    section: 'Interface',
+    label: 'Second accent colour',
+    help: 'The second highlight colour, as #rrggbb.',
+    kind: 'text',
+    applies: 'restart',
+  },
+  {
+    key: 'voice.speak',
+    section: 'Voice',
+    label: 'Read answers aloud',
+    help: 'Speak each answer with the system voice (macOS say).',
+    kind: 'bool',
+    applies: 'now',
+  },
+  {
+    key: 'voice.input',
+    section: 'Voice',
+    label: 'Voice input (ctrl+t)',
+    help: 'Press ctrl+t in the prompt to dictate with whisper.cpp.',
+    kind: 'bool',
+    applies: 'restart',
+  },
+  {
+    key: 'voice.name',
+    section: 'Voice',
+    label: 'Voice name',
+    help: 'A macOS voice name for say, such as Samantha. Empty uses the system voice.',
+    kind: 'text',
+    applies: 'restart',
+  },
+  {
+    key: 'voice.rate',
+    section: 'Voice',
+    label: 'Speaking rate (0 = default)',
+    help: 'Words per minute for spoken answers.',
+    kind: 'number',
+    min: 0,
+    max: 500,
+    integer: true,
+    applies: 'restart',
+  },
+  {
+    key: 'userName',
+    section: 'You',
+    label: 'Your name',
+    help: 'How the assistant addresses you.',
+    kind: 'text',
+    applies: 'restart',
+  },
+  {
+    key: 'assistantName',
+    section: 'You',
+    label: 'Assistant name',
+    help: 'The name the assistant uses for itself.',
+    kind: 'text',
+    applies: 'restart',
+  },
+  {
+    key: 'location',
+    section: 'You',
+    label: 'Weather location',
+    help: 'The city quail uses for the weather in quail today. Empty skips it.',
+    kind: 'text',
+    applies: 'restart',
+  },
+  {
+    key: 'warmup',
+    section: 'Housekeeping',
+    label: 'Load the model at startup',
+    help: 'Load the model in the background when quail starts, so the first answer is quicker.',
+    kind: 'bool',
+    applies: 'restart',
+  },
+  {
+    key: 'startOllama',
+    section: 'Housekeeping',
+    label: 'Start Ollama if it is not running',
+    help: 'Start ollama serve when quail finds the local server stopped.',
+    kind: 'bool',
+    applies: 'restart',
+  },
+  {
+    key: 'telemetry',
+    section: 'Housekeeping',
+    label: 'Local performance log',
+    help: 'Record per-request timings in a local log. Nothing leaves this machine.',
+    kind: 'bool',
+    applies: 'restart',
+  },
+  {
+    key: 'telemetryDays',
+    section: 'Housekeeping',
+    label: 'Keep the log (days, 0 = forever)',
+    help: 'Performance log entries older than this are deleted.',
+    kind: 'number',
+    min: 0,
+    max: 3650,
+    integer: true,
+    applies: 'restart',
+  },
+  {
+    key: 'checkpointDays',
+    section: 'Housekeeping',
+    label: 'Keep checkpoints (days, 0 = forever)',
+    help: 'Checkpoints of projects untouched for this long are deleted.',
+    kind: 'number',
+    min: 0,
+    max: 3650,
+    integer: true,
+    applies: 'restart',
+  },
+];
+
+/** The value of a field in `config`, read by its dotted key path. */
+export function fieldValue(config: Config, field: ConfigField): TomlScalar {
+  const { table, name } = splitKey(field.key);
+  const scope = table === undefined ? config : config[table as keyof Config];
+  return (scope as unknown as Record<string, TomlScalar>)[name];
+}
+
+/**
+ * The value for what the user typed, or an error sentence to show. The typed text is trimmed, and then it is held
+ * to the same rules saveField applies.
+ */
+export function parseFieldInput(
+  field: ConfigField,
+  input: string,
+): { ok: true; value: TomlScalar } | { ok: false; error: string } {
+  const value = typedValue(field, input.trim());
+  const error = validateValue(field, value);
+  return error ? { ok: false, error } : { ok: true, value };
+}
+
+/** The next value when the user presses enter or space, or ←/→, on a bool or choice field. Other kinds are returned as they are. */
+export function cycleField(field: ConfigField, current: string | boolean, dir: 1 | -1 = 1): TomlScalar {
+  if (field.kind === 'bool') return !current;
+  if (field.kind !== 'choice' || !field.choices) return current;
+  const choices = field.choices;
+  const at = choices.indexOf(String(current));
+  if (at < 0) return choices[0];
+  return choices[(at + dir + choices.length) % choices.length];
+}
+
+/**
+ * Write the value to the config file at `path` and set it on `config` in place. The value is checked first, and a
+ * value that can't be saved throws with nothing written and `config` unchanged.
+ */
+export function saveField(path: string, config: Config, field: ConfigField, value: TomlScalar): void {
+  const error = validateValue(field, value);
+  if (error) throw new Error(error);
+  const { table, name } = splitKey(field.key);
+  saveConfigValue(path, table, name, value);
+  const scope = table === undefined ? config : config[table as keyof Config];
+  (scope as unknown as Record<string, TomlScalar>)[name] = value;
+}
+
+/** Splits a dotted key at its first dot: 'ui.mouse' is ['ui', 'mouse'], 'maxSteps' has no table. */
+function splitKey(key: string): { table: string | undefined; name: string } {
+  const dot = key.indexOf('.');
+  if (dot < 0) return { table: undefined, name: key };
+  return { table: key.slice(0, dot), name: key.slice(dot + 1) };
+}
+
+/** The value the typed text stands for. Text that doesn't fit the kind comes back as a value validation rejects. */
+function typedValue(field: ConfigField, text: string): TomlScalar {
+  if (field.kind === 'bool') return parseBool(text) ?? text;
+  if (field.kind === 'number') return text === '' ? Number.NaN : Number(text);
+  return text;
+}
+
+function parseBool(text: string): boolean | undefined {
+  const word = text.toLowerCase();
+  if (['true', 'on', 'yes'].includes(word)) return true;
+  if (['false', 'off', 'no'].includes(word)) return false;
+  return undefined;
+}
+
+/** The sentence to show when `value` doesn't fit `field`, or undefined when it does. */
+function validateValue(field: ConfigField, value: TomlScalar): string | undefined {
+  switch (field.kind) {
+    case 'bool':
+      return typeof value === 'boolean' ? undefined : 'Use on or off.';
+    case 'choice':
+      return typeof value === 'string' && field.choices?.includes(value)
+        ? undefined
+        : `Use one of: ${field.choices?.join(', ')}.`;
+    case 'number':
+      return numberError(field, value);
+    case 'text':
+      return textError(field, value);
+  }
+}
+
+function numberError(field: ConfigField, value: TomlScalar): string | undefined {
+  const outside =
+    typeof value !== 'number' ||
+    !Number.isFinite(value) ||
+    (field.integer === true && !Number.isInteger(value)) ||
+    (field.min !== undefined && value < field.min) ||
+    (field.max !== undefined && value > field.max);
+  if (!outside) return undefined;
+  const whole = field.integer ? 'whole number' : 'number';
+  if (field.min === undefined || field.max === undefined) return `Use a ${whole}.`;
+  return `Use a ${whole} from ${field.min} to ${field.max}.`;
+}
+
+function textError(field: ConfigField, value: TomlScalar): string | undefined {
+  if (typeof value !== 'string') return 'Use text.';
+  if ((field.key === 'theme.accent' || field.key === 'theme.accent2') && !/^#[0-9a-fA-F]{6}$/.test(value)) {
+    return 'Use a colour like #b794f6.';
+  }
+  if (field.key.startsWith('models.') && value.trim() === '') return 'Name a model, such as qwen3.5:4b.';
+  return undefined;
+}

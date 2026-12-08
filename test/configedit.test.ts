@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parse } from 'smol-toml';
 import { describe, expect, it } from 'vitest';
-import { saveModelChoice, setTomlString } from '../src/configedit';
+import { saveModelChoice, setTomlString, setTomlValue } from '../src/configedit';
 
 describe('setTomlString', () => {
   it('replaces an existing key and keeps comments around it', () => {
@@ -78,5 +78,51 @@ describe('saveModelChoice', () => {
     writeFileSync(p, before);
     expect(() => saveModelChoice(p, 'code', 'new:1b')).toThrow(/by hand/);
     expect(readFileSync(p, 'utf8')).toBe(before);
+  });
+});
+
+describe('setTomlValue', () => {
+  it('replaces a top-level boolean and keeps its trailing comment', () => {
+    const text = 'autoApprove = true      # start code mode\n\n[models]\nchat = "c"\n';
+    const out = setTomlValue(text, undefined, 'autoApprove', false);
+    expect(out).toBe('autoApprove = false      # start code mode\n\n[models]\nchat = "c"\n');
+    expect(parse(out)).toMatchObject({ autoApprove: false, models: { chat: 'c' } });
+  });
+  it('uncomments a commented template line in the top section', () => {
+    const out = setTomlValue('# maxSteps = 30\n\n[models]\nchat = "c"\n', undefined, 'maxSteps', 60);
+    expect(out).toBe('maxSteps = 60\n\n[models]\nchat = "c"\n');
+  });
+  it('uncomments a commented line in a table and keeps its comment at the same spacing', () => {
+    const out = setTomlValue('[ui]\n# notifyAfter = 20    # seconds a turn must take\n', 'ui', 'notifyAfter', 30);
+    expect(out).toBe('[ui]\nnotifyAfter = 30    # seconds a turn must take\n');
+    expect(parse(out)).toEqual({ ui: { notifyAfter: 30 } });
+  });
+  it('adds a number to an existing table', () => {
+    const out = setTomlValue('[ui]\nfullscreen = true\n', 'ui', 'notifyAfter', 30);
+    expect(out).toBe('[ui]\nfullscreen = true\nnotifyAfter = 30\n');
+    expect(parse(out)).toEqual({ ui: { fullscreen: true, notifyAfter: 30 } });
+  });
+  it('creates a missing table at the end of the file', () => {
+    expect(setTomlValue('host = "x"\n', 'voice', 'rate', 120)).toBe('host = "x"\n\n[voice]\nrate = 120\n');
+    expect(setTomlValue('', 'ui', 'mouse', true)).toBe('[ui]\nmouse = true\n');
+  });
+  it('adds a top-level key after the last top-level key, before the first table', () => {
+    const out = setTomlValue('# top\nhost = "x"\n# note\n[models]\nchat = "c"\n', undefined, 'maxSteps', 60);
+    expect(out).toBe('# top\nhost = "x"\nmaxSteps = 60\n# note\n[models]\nchat = "c"\n');
+    expect(parse(out)).toEqual({ host: 'x', maxSteps: 60, models: { chat: 'c' } });
+  });
+  it('adds a top-level key to a file that starts with a [models] header, before the header', () => {
+    const out = setTomlValue('[models]\nchat = "c"\n', undefined, 'maxSteps', 60);
+    expect(out).toBe('maxSteps = 60\n[models]\nchat = "c"\n');
+    expect(parse(out)).toEqual({ maxSteps: 60, models: { chat: 'c' } });
+  });
+  it('writes strings and booleans that read back exactly', () => {
+    const out = setTomlValue('', 'web', 'searxngUrl', 'http://h:8080/s"x');
+    expect(parse(out)).toEqual({ web: { searxngUrl: 'http://h:8080/s"x' } });
+    expect(parse(setTomlValue('', 'ui', 'mouse', false))).toEqual({ ui: { mouse: false } });
+  });
+  it('throws rather than write NaN or Infinity', () => {
+    expect(() => setTomlValue('', 'ui', 'notifyAfter', Number.NaN)).toThrow(/finite/);
+    expect(() => setTomlValue('', 'ui', 'notifyAfter', Number.POSITIVE_INFINITY)).toThrow(/finite/);
   });
 });

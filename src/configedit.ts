@@ -2,6 +2,15 @@ import { existsSync, readFileSync } from 'node:fs';
 import { parse } from 'smol-toml';
 import { writePrivateFile } from './privatefs';
 
+/** A value config.toml can hold: the settings page writes booleans, whole and fractional numbers, and strings. */
+export type TomlScalar = string | number | boolean;
+
+/** A line-range of the file that belongs to one table: `[start, end)`. */
+interface Region {
+  start: number;
+  end: number;
+}
+
 /**
  * Set `key = "value"` in a TOML `[table]`, editing the text so comments and layout survive: an existing
  * (uncommented) key in that table is replaced, otherwise the line is added at the end of the table, and the
@@ -12,52 +21,169 @@ import { writePrivateFile } from './privatefs';
  * instead of writing a file quail can't load. Callers must write the file only after this returns.
  */
 export function setTomlString(text: string, table: string, key: string, value: string): string {
-  const out = editTomlString(text, table, key, value);
+  return writeScalar(text, table, key, value, false);
+}
+
+/**
+ * Set any scalar at `[table] key`, or at the top level when `table` is undefined. Booleans and numbers are
+ * written bare (`maxSteps = 60`), so a value read back by the loader has the type it had in the file.
+ *
+ * Placement, in order: an uncommented `key` line in the table has its value replaced, the comment after it kept;
+ * else the first commented-out `# key = …` line (the generated config template has one per setting) is
+ * uncommented; else the key is added. A top-level key goes after the last top-level key line, before the first
+ * table header (at the top of the file when there are none). The result must parse and read back exactly
+ * `value`, or this throws and the caller writes nothing.
+ */
+export function setTomlValue(text: string, table: string | undefined, key: string, value: TomlScalar): string {
+  return writeScalar(text, table, key, value, true);
+}
+
+/**
+ * setTomlValue with the commented-line rule switchable. setTomlString keeps its older behaviour (a `# key` line is
+ * left alone and the key is added) because its callers and tests depend on it.
+ */
+function writeScalar(
+  text: string,
+  table: string | undefined,
+  key: string,
+  value: TomlScalar,
+  uncommentTemplate: boolean,
+): string {
+  const where = table === undefined ? key : `[${table}] ${key}`;
+  if (typeof value === 'number' && !Number.isFinite(value)) {
+    throw new Error(`Couldn't write ${value} to ${where}: use a finite number.`);
+  }
+  const out = editTomlValue(text, table, key, value, uncommentTemplate);
   if (out === undefined || !readsBack(out, table, key, value)) {
-    throw new Error(`Couldn't update config.toml safely; set [${table}] ${key} = "${value}" by hand.`);
+    throw new Error(`Couldn't update config.toml safely; set ${where} by hand.`);
   }
   return out;
 }
 
 /**
  * The text-level edit, or undefined when the line can't be edited safely (a quoted value that never closes on
- * its line). Kept separate so setTomlString can check every outcome, including the ones it builds itself, in
+ * its line). Kept separate so setTomlValue can check every outcome, including the ones it builds itself, in
  * one place.
  */
-function editTomlString(text: string, table: string, key: string, value: string): string | undefined {
-  const line = `${key} = ${JSON.stringify(value)}`;
+function editTomlValue(
+  text: string,
+  table: string | undefined,
+  key: string,
+  value: TomlScalar,
+  uncommentTemplate: boolean,
+): string | undefined {
   const lines = text.split('\n');
-  const header = (l: string) => /^\s*\[\s*([^\]\s]+)\s*\]\s*(#.*)?$/.exec(l)?.[1];
-  const start = lines.findIndex((l) => header(l) === table);
-  if (start < 0) {
-    const body = text.replace(/\n*$/, '');
-    return `${body}${body ? '\n\n' : ''}[${table}]\n${line}\n`;
-  }
-  let end = lines.length;
-  for (let i = start + 1; i < lines.length; i++) {
-    if (header(lines[i]) !== undefined || /^\s*\[\[/.test(lines[i])) {
-      end = i;
-      break;
-    }
-  }
-  // The key may be bare or in double quotes (`"code" = …`); both are the same key in TOML.
+  const line = `${key} = ${tomlLiteral(value)}`;
+  if (table === undefined)
+    return editRegion(lines, topLevelRegion(lines), key, value, { top: true, uncommentTemplate });
+  const region = tableRegion(lines, table);
+  return region
+    ? editRegion(lines, region, key, value, { top: false, uncommentTemplate })
+    : appendTable(text, table, line);
+}
+
+/** How a scalar is written in TOML: strings as JSON (a valid TOML basic string), booleans and numbers bare. */
+function tomlLiteral(value: TomlScalar): string {
+  return typeof value === 'string' ? JSON.stringify(value) : String(value);
+}
+
+/** The table header name on a `[name]` line, or undefined for any other line (including `[[array]]`). */
+function headerName(line: string): string | undefined {
+  return /^\s*\[\s*([^\]\s]+)\s*\]\s*(#.*)?$/.exec(line)?.[1];
+}
+
+/** True for any table header, `[name]` or `[[name]]`: the line that ends the region above it. */
+function isHeader(line: string): boolean {
+  return headerName(line) !== undefined || /^\s*\[\[/.test(line);
+}
+
+/** The lines before the first table header: where top-level keys live. */
+function topLevelRegion(lines: string[]): Region {
+  const firstHeader = lines.findIndex(isHeader);
+  return { start: 0, end: firstHeader < 0 ? lines.length : firstHeader };
+}
+
+/** The lines under `[table]`, or undefined when the file has no such header. */
+function tableRegion(lines: string[], table: string): Region | undefined {
+  const head = lines.findIndex((l) => headerName(l) === table);
+  if (head < 0) return undefined;
+  const next = lines.findIndex((l, i) => i > head && isHeader(l));
+  return { start: head + 1, end: next < 0 ? lines.length : next };
+}
+
+/**
+ * Edit `key` inside one region: replace a live assignment, else uncomment the first `# key = …` line (when
+ * `uncommentTemplate` is set), else insert a new line. `top` says the region is the top level, where a new key goes
+ * after the last key line rather than after the last non-blank line.
+ */
+function editRegion(
+  lines: string[],
+  region: Region,
+  key: string,
+  value: TomlScalar,
+  options: { top: boolean; uncommentTemplate: boolean },
+): string | undefined {
   const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const keyPrefix = new RegExp(`^\\s*(?:${escaped}|"${escaped}")\\s*=\\s*`);
-  for (let i = start + 1; i < end; i++) {
-    const prefix = keyPrefix.exec(lines[i]);
-    if (!prefix) continue;
-    const rest = lines[i].slice(prefix[0].length);
-    const stop = valueEnd(rest);
-    if (stop < 0) return undefined;
-    // Only the value is replaced: the key, its spacing and everything after the value stay as written.
-    lines[i] = prefix[0] + JSON.stringify(value) + rest.slice(stop);
-    return lines.join('\n');
+  // The key may be bare or in double quotes (`"code" = …`); both are the same key in TOML.
+  const live = new RegExp(`^\\s*(?:${escaped}|"${escaped}")\\s*=\\s*`);
+  const commented = new RegExp(`^\\s*#\\s*${escaped}\\s*=\\s*`);
+  const liveAt = findLine(lines, region, (l) => live.test(l));
+  if (liveAt >= 0) return replaceValue(lines, liveAt, live, value);
+  const commentedAt = options.uncommentTemplate ? findLine(lines, region, (l) => commented.test(l)) : -1;
+  if (commentedAt >= 0) return uncomment(lines, commentedAt, commented, key, value);
+  lines.splice(insertionPoint(lines, region, options.top), 0, `${key} = ${tomlLiteral(value)}`);
+  return lines.join('\n');
+}
+
+function findLine(lines: string[], region: Region, test: (line: string) => boolean): number {
+  for (let i = region.start; i < region.end; i++) {
+    if (test(lines[i])) return i;
+  }
+  return -1;
+}
+
+/** Replace only the value of an assignment: the key, its spacing and everything after the value stay as written. */
+function replaceValue(lines: string[], at: number, prefix: RegExp, value: TomlScalar): string | undefined {
+  const head = prefix.exec(lines[at]) as RegExpExecArray;
+  const rest = lines[at].slice(head[0].length);
+  const stop = valueEnd(rest);
+  if (stop < 0) return undefined;
+  lines[at] = head[0] + tomlLiteral(value) + rest.slice(stop);
+  return lines.join('\n');
+}
+
+/**
+ * Turn `# key = old    # note` into `key = new    # note`. The template's commented lines hold one value and an
+ * optional trailing comment, so the value is the text up to a comment; the comment is kept with its spacing.
+ */
+function uncomment(lines: string[], at: number, prefix: RegExp, key: string, value: TomlScalar): string {
+  const head = prefix.exec(lines[at]) as RegExpExecArray;
+  const rest = lines[at].slice(head[0].length);
+  const comment = /(\s+#.*)$/.exec(rest);
+  lines[at] = `${key} = ${tomlLiteral(value)}${comment ? comment[1] : ''}`;
+  return lines.join('\n');
+}
+
+/** Where a new key goes in its region (see editRegion). */
+function insertionPoint(lines: string[], region: Region, top: boolean): number {
+  if (top) {
+    let last = region.start - 1;
+    for (let i = region.start; i < region.end; i++) {
+      const trimmed = lines[i].trim();
+      if (trimmed && !trimmed.startsWith('#')) last = i;
+    }
+    return last + 1;
   }
   // After the table's last non-blank line.
-  let at = end;
-  while (at > start + 1 && !lines[at - 1].trim()) at--;
-  lines.splice(at, 0, line);
-  return lines.join('\n');
+  let at = region.end;
+  while (at > region.start && !lines[at - 1].trim()) at--;
+  return at;
+}
+
+/** Add `[table]` with `line` at the end of the file, after a blank line when the file has text. */
+function appendTable(text: string, table: string, line: string): string {
+  const body = text.replace(/\n*$/, '');
+  return `${body}${body ? '\n\n' : ''}[${table}]\n${line}\n`;
 }
 
 /**
@@ -78,15 +204,17 @@ function valueEnd(s: string): number {
     const close = s.indexOf("'", 1);
     return close < 0 ? -1 : close + 1;
   }
-  const comment = /\s#/.exec(s);
+  // The whitespace before a comment is part of the comment's spacing, so the cut starts at the first space.
+  const comment = /\s+#/.exec(s);
   return comment ? comment.index : s.length;
 }
 
-/** True when `text` parses and `[table] key` holds exactly `value`, the same check config.ts's loader implies. */
-function readsBack(text: string, table: string, key: string, value: string): boolean {
+/** True when `text` parses and `key` (in `table`, or at the top level) holds exactly `value`. */
+function readsBack(text: string, table: string | undefined, key: string, value: TomlScalar): boolean {
   try {
-    const parsed = parse(text);
-    return (parsed[table] as Record<string, unknown> | undefined)?.[key] === value;
+    const parsed = parse(text) as Record<string, unknown>;
+    const scope = table === undefined ? parsed : (parsed[table] as Record<string, unknown> | undefined);
+    return scope?.[key] === value;
   } catch {
     return false;
   }
@@ -98,6 +226,14 @@ function readsBack(text: string, table: string, key: string, value: string): boo
  * When setTomlString throws, nothing is written.
  */
 export function saveModelChoice(path: string, role: string, model: string) {
+  saveConfigValue(path, 'models', role, model);
+}
+
+/**
+ * Write any scalar to config.toml at `[table] key` (or the top level when `table` is undefined), with the same
+ * privacy and atomicity as saveModelChoice. When setTomlValue throws, nothing is written.
+ */
+export function saveConfigValue(path: string, table: string | undefined, key: string, value: TomlScalar) {
   const text = existsSync(path) ? readFileSync(path, 'utf8') : '';
-  writePrivateFile(path, setTomlString(text, 'models', role, model));
+  writePrivateFile(path, setTomlValue(text, table, key, value));
 }
