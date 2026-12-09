@@ -47,6 +47,13 @@ copyFileSync(join(binDir, 'Quail'), join(contents, 'MacOS', 'Quail'));
 chmodSync(join(contents, 'MacOS', 'Quail'), 0o755);
 writeFileSync(join(contents, 'Info.plist'), infoPlist(pkg.version));
 
+step('Drawing the icon (scripts/mac-app-icon.swift)');
+const iconset = join(repo, 'dist', 'AppIcon.iconset');
+rmSync(iconset, { recursive: true, force: true });
+run('swift', [join(repo, 'scripts', 'mac-app-icon.swift'), iconset], { env: swiftEnv });
+run('iconutil', ['-c', 'icns', iconset, '-o', join(resources, 'AppIcon.icns')]);
+rmSync(iconset, { recursive: true, force: true });
+
 if (bundleNode) {
   step('Staging a self-contained engine (scripts/bundle-helper.mjs)');
   run('node', [join(repo, 'scripts', 'bundle-helper.mjs'), '--node', bundleNode], { cwd: repo });
@@ -74,6 +81,7 @@ function infoPlist(version) {
     CFBundleDisplayName: 'Quail',
     CFBundleIdentifier: 'dev.quail.Quail',
     CFBundleExecutable: 'Quail',
+    CFBundleIconFile: 'AppIcon',
     CFBundlePackageType: 'APPL',
     CFBundleShortVersionString: version,
     CFBundleVersion: version,
