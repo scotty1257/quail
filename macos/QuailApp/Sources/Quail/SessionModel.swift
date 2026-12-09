@@ -69,7 +69,9 @@ final class SessionModel {
     var folderName: String { folder?.lastPathComponent ?? "" }
 
     /// Starts a helper for `folder` and opens a conversation in it.
-    func open(folder: URL, mode: String) async {
+    /// Opens `folder` in `mode`, continuing its latest saved conversation when `continueLast` is set (the engine starts
+    /// a new one when there is none).
+    func open(folder: URL, mode: String, continueLast: Bool = false) async {
         self.folder = folder
         self.mode = mode
         phase = .connecting
@@ -95,7 +97,8 @@ final class SessionModel {
             let ready = try await connection.start(clientName: "Quail", clientVersion: AppInfo.version)
             engineVersion = ready.engineVersion
             let reply = try await connection.request(
-                "session.open", ["cwd": .string(folder.path), "mode": .string(mode)])
+                "session.open",
+                ["cwd": .string(folder.path), "mode": .string(mode), "continue": .bool(continueLast)])
             switch reply {
             case .ok(let result):
                 sessionId = result["sessionId"]?.stringValue

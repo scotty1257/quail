@@ -150,7 +150,7 @@ struct SessionWindow: View {
 
     private func openTarget() async {
         guard let target, model.phase == .launcher else { return }
-        await model.open(folder: target.folder, mode: target.mode)
+        await model.open(folder: target.folder, mode: target.mode, continueLast: target.continueLast)
     }
 }
 

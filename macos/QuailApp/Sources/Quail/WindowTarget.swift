@@ -3,16 +3,49 @@ import Foundation
 /// What a conversation window shows: a folder in a mode. Windows are identified by it, so opening a folder that is
 /// already open in that mode brings its window forward instead of starting a second engine, and the windows that were
 /// open come back when the app relaunches.
+///
+/// `continueLast` asks for the folder's latest saved conversation instead of a new one. It isn't part of the window's
+/// identity: continuing a folder whose window is open brings that window forward.
 struct SessionTarget: Codable, Hashable, Sendable {
     var path: String
     var mode: String
+    var continueLast = false
 
-    init(folder: URL, mode: String) {
-        path = folder.standardizedFileURL.path
+    init(folder: URL, mode: String, continueLast: Bool = false) {
+        path = Self.canonicalPath(folder)
         self.mode = mode
+        self.continueLast = continueLast
     }
 
     var folder: URL { URL(fileURLWithPath: path, isDirectory: true) }
+
+    /// The folder as the terminal records it: `cd x && quail` saves the real path (/private/tmp, not /tmp), and
+    /// continuing looks sessions up by that path. A folder that can't be resolved keeps its standardized path.
+    static func canonicalPath(_ folder: URL) -> String {
+        let standardized = folder.standardizedFileURL.path
+        guard let resolved = realpath(standardized, nil) else { return standardized }
+        defer { free(resolved) }
+        return String(cString: resolved)
+    }
+
+    static func == (a: SessionTarget, b: SessionTarget) -> Bool {
+        a.path == b.path && a.mode == b.mode
+    }
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(path)
+        hasher.combine(mode)
+    }
+
+    private enum CodingKeys: String, CodingKey { case path, mode, continueLast }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        path = try c.decode(String.self, forKey: .path)
+        mode = try c.decode(String.self, forKey: .mode)
+        // Stored before continuing existed.
+        continueLast = try c.decodeIfPresent(Bool.self, forKey: .continueLast) ?? false
+    }
 }
 
 /// The words in a window's title bar.
@@ -89,9 +122,17 @@ enum RecentTargets {
             .filter { FileManager.default.fileExists(atPath: $0.path) }
     }
 
+    /// Records a folder as opened. The list remembers folders, not how they were opened, so it drops `continueLast`.
     static func add(_ target: SessionTarget) {
+        var target = target
+        target.continueLast = false
         let current = decode(UserDefaults.standard.string(forKey: key) ?? "")
         UserDefaults.standard.set(encode(adding(target, to: current)), forKey: key)
+    }
+
+    static func remove(_ target: SessionTarget) {
+        let current = decode(UserDefaults.standard.string(forKey: key) ?? "")
+        UserDefaults.standard.set(encode(current.filter { $0.path != target.path }), forKey: key)
     }
 
     static func clear() {

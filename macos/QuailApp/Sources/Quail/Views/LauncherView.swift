@@ -83,12 +83,7 @@ struct LauncherView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 List(recent, id: \.self) { target in
-                    Button {
-                        onOpen(target)
-                    } label: {
-                        RecentRow(target: target)
-                    }
-                    .buttonStyle(.plain)
+                    RecentRow(target: target, onOpen: onOpen)
                 }
                 .listStyle(.sidebar)
             }
@@ -101,10 +96,35 @@ struct LauncherView: View {
     }
 }
 
+/// A recent folder. Clicking starts a new conversation; Continue (shown on hover, and in the context menu) picks up
+/// the folder's latest saved one, as `quail -c` does in the terminal.
 private struct RecentRow: View {
     let target: SessionTarget
+    let onOpen: (SessionTarget) -> Void
+    @State private var hovering = false
 
     var body: some View {
+        Button {
+            onOpen(target)
+        } label: {
+            label
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .contextMenu {
+            Button("New Conversation") { onOpen(target) }
+            Button("Continue Last Conversation") { onOpen(continuing) }
+            Divider()
+            Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([target.folder]) }
+            Button("Remove from Recents") { RecentTargets.remove(target) }
+        }
+    }
+
+    private var continuing: SessionTarget {
+        SessionTarget(folder: target.folder, mode: target.mode, continueLast: true)
+    }
+
+    private var label: some View {
         HStack(spacing: 10) {
             Image(nsImage: NSWorkspace.shared.icon(forFile: target.path))
                 .resizable()
@@ -126,6 +146,11 @@ private struct RecentRow: View {
                     .truncationMode(.head)
             }
             Spacer(minLength: 0)
+            if hovering {
+                Button("Continue") { onOpen(continuing) }
+                    .controlSize(.small)
+                    .help("Pick up the latest conversation in this folder")
+            }
         }
         .padding(.vertical, 4)
         .contentShape(Rectangle())

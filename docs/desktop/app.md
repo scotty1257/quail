@@ -45,8 +45,11 @@ When the engine wants to change a file or run a command, a bar above the compose
 it is and the diff, with exactly the answers the terminal would offer. Return never allows: click **Allow once** (or
 press ⌘Return), and Escape declines.
 
-Not in this version yet: resuming a saved session, slash commands, images, and editing a proposed command. Settings
-live in config.toml, shared with the terminal; Quail ▸ Settings… (⌘,) shows where it is and opens it.
+Hover over a recent folder and click **Continue** (or use its context menu) to pick up the folder's latest saved
+conversation, as `quail -c` does; the window shows it as it was, with tool output from before marked as earlier.
+
+Not in this version yet: choosing an older saved session, slash commands, images, and editing a proposed command.
+Settings live in config.toml, shared with the terminal; Quail ▸ Settings… (⌘,) shows where it is and opens it.
 
 ## Developing it
 

@@ -81,3 +81,28 @@ struct QuitAndOpenTests {
         #expect(requests.take().isEmpty)
     }
 }
+
+struct ContinueTargetTests {
+    @Test func continuingIsTheSameWindowAsANewConversation() {
+        let folder = URL(fileURLWithPath: "/tmp/quail-continue-test")
+        let fresh = SessionTarget(folder: folder, mode: "code")
+        let continuing = SessionTarget(folder: folder, mode: "code", continueLast: true)
+        #expect(fresh == continuing)
+        #expect(Set([fresh, continuing]).count == 1)
+    }
+
+    @Test func targetsStoredBeforeContinueExistedStillDecode() throws {
+        let old = #"[{"path":"/p","mode":"code"}]"#
+        let decoded = RecentTargets.decode(old)
+        #expect(decoded.count == 1)
+        #expect(decoded.first?.continueLast == false)
+    }
+
+    @Test func aFolderIsNamedByItsRealPathAsTheTerminalRecordsIt() throws {
+        // /tmp is a link to /private/tmp on macOS; a session started there with `cd /tmp/x && quail` saves the real path.
+        let dir = URL(fileURLWithPath: "/tmp").appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        #expect(SessionTarget(folder: dir, mode: "code").path == "/private/tmp/\(dir.lastPathComponent)")
+    }
+}
