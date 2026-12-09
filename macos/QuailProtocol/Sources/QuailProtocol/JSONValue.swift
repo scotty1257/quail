@@ -56,27 +56,27 @@ public indirect enum JSONValue: Equatable, Sendable {
         return values
     }
 
-    var stringValue: String? {
+    public var stringValue: String? {
         if case .string(let text) = self { return text }
         return nil
     }
 
-    var boolValue: Bool? {
+    public var boolValue: Bool? {
         if case .bool(let flag) = self { return flag }
         return nil
     }
 
-    var numberValue: Double? {
+    public var numberValue: Double? {
         if case .number(let number) = self { return number }
         return nil
     }
 
-    var arrayValue: [JSONValue]? {
+    public var arrayValue: [JSONValue]? {
         if case .array(let items) = self { return items }
         return nil
     }
 
-    var objectValue: [String: JSONValue]? {
+    public var objectValue: [String: JSONValue]? {
         if case .object(let members) = self { return members }
         return nil
     }
