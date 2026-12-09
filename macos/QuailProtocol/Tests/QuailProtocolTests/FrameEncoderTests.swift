@@ -29,6 +29,7 @@ struct FrameEncoderTests {
         ("session.snapshot", ["sessionId": .string("s1")]),
         ("session.close", ["sessionId": .string("s1")]),
         ("turn.interrupt", ["sessionId": .string("s1")]),
+        ("session.setAuto", ["sessionId": .string("s1"), "auto": .bool(false)]),
         ("queue.recall", ["sessionId": .string("s1")]),
         ("turn.submit", ["sessionId": .string("s1"), "text": .string("hi \"there\"\nnext line é 🐦 a/b")]),
         ("decision.answer", ["sessionId": .string("s1"), "decisionId": .string("d1"), "answer": .string("yes")]),

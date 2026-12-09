@@ -109,6 +109,17 @@ async function answer(sessionId: string, decisionId: string, answerValue: unknow
   return replyFor(req.requestId);
 }
 
+async function setAuto(sessionId: string, auto: boolean) {
+  const req = request('session.setAuto', { sessionId, auto });
+  await host.handle(req);
+  return replyFor(req.requestId);
+}
+
+/** The mode events sent to the app, in order. */
+function modeEvents() {
+  return frames.flatMap((f) => (f.kind === 'event' && f.event?.type === 'mode' ? [f.event] : []));
+}
+
 function projectDir(): string {
   return mkdtempSync(join(tmpdir(), 'quail-desktop-proj-'));
 }
@@ -305,6 +316,44 @@ describe('session host', () => {
 
     host = new SessionHost({ config: { ...testConfig(), autoApprove: true }, send: (f) => frames.push(f) });
     expect(await openSession(projectDir(), { mode: 'chat' })).toMatchObject({ auto: false });
+  });
+
+  it('turns auto mode off on request, so the next edit asks for approval', async () => {
+    host = new SessionHost({ config: { ...testConfig(), autoApprove: true }, send: (f) => frames.push(f) });
+    const cwd = codeProject();
+    const { sessionId } = await openSession(cwd, { mode: 'code' });
+
+    const off = await setAuto(sessionId, false);
+    expect(off).toMatchObject({ ok: true, result: { auto: false, planMode: false } });
+    // The app follows auto mode through mode events, as it does when the engine changes it.
+    expect(modeEvents().at(-1)).toEqual({ type: 'mode', planMode: false, auto: false });
+
+    editScript();
+    await submit(sessionId, 'change it');
+    const [req] = await waitForApprovals(1);
+    expect(req.tool).toBe('edit_file');
+    await answer(sessionId, req.decisionId, 'no');
+    await waitForController('turn.ended');
+    expect(readFileSync(join(cwd, 'a.txt'), 'utf8')).toBe('v1\n');
+  });
+
+  it('refuses to change auto mode while an approval waits, so the switch never answers it', async () => {
+    // The terminal allows the waiting request when auto goes on; a switch in the app must not run a tool by itself.
+    const cwd = codeProject();
+    const { sessionId } = await openSession(cwd, { mode: 'code' });
+    editScript();
+    await submit(sessionId, 'change it');
+    const [req] = await waitForApprovals(1);
+
+    const on = await setAuto(sessionId, true);
+    expect(on.ok).toBe(false);
+    if (!on.ok) expect(on.error.code).toBe('busy');
+    expect(modeEvents()).toEqual([]);
+    expect(controllers('approval.answered')).toEqual([]);
+    expect(readFileSync(join(cwd, 'a.txt'), 'utf8')).toBe('v1\n');
+
+    await answer(sessionId, req.decisionId, 'no');
+    await waitForController('turn.ended');
   });
 
   it('resumes a closed session by id in a fresh host, with the same id and mode', async () => {

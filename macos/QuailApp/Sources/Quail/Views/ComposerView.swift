@@ -71,7 +71,7 @@ struct StatusLine: View {
                     .padding(.horizontal, 6)
                     .padding(.vertical, 1)
                     .background(.orange.opacity(0.15), in: Capsule())
-                    .help("Auto mode: edits and safe commands run without asking. Set autoApprove = false in config.toml to be asked first.")
+                    .help("Auto mode: edits and safe commands run without asking. Turn it off with the toolbar switch or Conversation ▸ Auto Mode.")
             }
             if model.planMode { Text("Plan mode") }
             Spacer()

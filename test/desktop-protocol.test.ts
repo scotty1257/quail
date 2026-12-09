@@ -84,7 +84,15 @@ describe('request params are checked against their method', () => {
     expect(decodeFrame(line).ok).toBe(false);
   });
 
-  it('has a params schema for each of the nine methods', () => {
+  it('decodes session.setAuto with a boolean and rejects anything else', () => {
+    const line = (params: unknown) =>
+      JSON.stringify({ kind: 'request', requestId: 'r1', method: 'session.setAuto', params });
+    expect(decodeFrame(line({ sessionId: 's1', auto: false })).ok).toBe(true);
+    expect(decodeFrame(line({ sessionId: 's1', auto: 'false' })).ok).toBe(false);
+    expect(decodeFrame(line({ sessionId: 's1', auto: true, planMode: true })).ok).toBe(false);
+  });
+
+  it('has a params schema for each of the ten methods', () => {
     expect(Object.keys(methodSchemas).sort()).toEqual(
       [
         'command.invoke',
@@ -93,6 +101,7 @@ describe('request params are checked against their method', () => {
         'queue.recall',
         'session.close',
         'session.open',
+        'session.setAuto',
         'session.snapshot',
         'turn.interrupt',
         'turn.submit',

@@ -4,6 +4,7 @@ import { type Config, type Mode, routeModel } from '../config';
 import { acceptedAnswers } from '../interaction/approvals';
 import { COMMAND_DESCRIPTORS } from '../interaction/commands';
 import { createSession } from '../modes';
+import { autoModeWarning } from '../startup';
 import * as store from '../store/db';
 import type { ToolResult } from '../tools/registry';
 import { DecisionBroker } from './broker';
@@ -133,6 +134,8 @@ export class SessionHost {
         return this.submit(live, frame.params.text);
       case 'turn.interrupt':
         return this.interrupt(live);
+      case 'session.setAuto':
+        return this.setAuto(live, frame.params.auto);
       case 'decision.answer':
         return this.decide(live.session.id, frame.params);
       case 'queue.recall':
@@ -208,6 +211,24 @@ export class SessionHost {
     turn.controller.abort();
     this.broker.cancelAll(live.session.id);
     return ok({ interrupted: true });
+  }
+
+  /**
+   * Turns auto mode on or off, as shift+tab does in the terminal, and tells the app with a mode event. Refused while
+   * an approval waits: the terminal allows the waiting request when auto goes on, and a switch in the app must never
+   * answer an approval by itself. The reply carries the terminal's sandbox warning when auto goes on.
+   */
+  private setAuto(live: Live, auto: boolean): Served {
+    const { session } = live;
+    if (this.broker.pending(session.id).length > 0) {
+      return busy('An approval is waiting. Answer it, then change auto mode.');
+    }
+    session.auto = auto;
+    if (auto) session.planMode = false;
+    const warning = autoModeWarning(session);
+    return ok({ auto: session.auto, planMode: session.planMode, ...(warning ? { warning } : {}) }, () =>
+      this.emitEvent(live, live.turn?.turnId, { type: 'mode', planMode: session.planMode, auto: session.auto }),
+    );
   }
 
   private decide(sessionId: string, params: { decisionId: string; answer: unknown }): Served {

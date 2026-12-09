@@ -42,6 +42,8 @@ export const methodSchemas = {
     images: z.array(z.string()).optional(),
   }),
   'turn.interrupt': z.strictObject({ sessionId }),
+  /** Auto mode on or off, the terminal's shift+tab. */
+  'session.setAuto': z.strictObject({ sessionId, auto: z.boolean() }),
   'queue.recall': z.strictObject({ sessionId }),
   'decision.answer': z.strictObject({ sessionId, decisionId, answer: answerSchema }),
   'command.list': z.strictObject({}),

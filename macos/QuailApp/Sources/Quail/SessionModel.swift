@@ -147,6 +147,28 @@ final class SessionModel {
         NSWorkspace.shared.activateFileViewerSelecting([folder])
     }
 
+    /// Whether auto mode can be switched now: the engine refuses while an approval waits, so the switch never answers
+    /// one by itself.
+    var canSetAuto: Bool { phase == .open && pendingDecision == nil }
+
+    /// Turns auto mode on or off, the terminal's shift+tab. The window follows the engine's mode event, so a refused
+    /// request leaves the switch as it was and says why.
+    func setAuto(_ on: Bool) async {
+        guard canSetAuto, let connection, let sessionId else { return }
+        do {
+            let reply = try await connection.request(
+                "session.setAuto", ["sessionId": .string(sessionId), "auto": .bool(on)])
+            switch reply {
+            case .ok(let result):
+                if let warning = result["warning"]?.stringValue { banner(warning) }
+            case .error(_, let message):
+                banner(message)
+            }
+        } catch {
+            banner(Self.describe(error, stderr: ""))
+        }
+    }
+
     func interrupt() async {
         guard busy, let connection, let sessionId else { return }
         _ = try? await connection.request("turn.interrupt", ["sessionId": .string(sessionId)])

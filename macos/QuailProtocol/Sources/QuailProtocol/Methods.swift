@@ -10,7 +10,7 @@ enum Methods {
 
     private static let sessionId = req("sessionId", .nonEmptyString)
 
-    /// The params fields of each method. The keys are the nine method names a request may carry.
+    /// The params fields of each method. The keys are the ten method names a request may carry.
     static let paramFields: [String: [Field]] = [
         "session.open": [
             req("cwd", .absolutePath),
@@ -23,6 +23,7 @@ enum Methods {
         "session.close": [sessionId],
         "turn.submit": [sessionId, req("text", .string), opt("images", .array(.string))],
         "turn.interrupt": [sessionId],
+        "session.setAuto": [sessionId, req("auto", .bool)],
         "queue.recall": [sessionId],
         "decision.answer": [sessionId, req("decisionId", .nonEmptyString), req("answer", answer)],
         "command.list": [],

@@ -30,6 +30,11 @@ Recent bring that window forward rather than start a second engine on the folder
 new line, and **Stop** (⌘.) interrupts a turn. The Conversation menu holds Stop, Allow Once (⌘Return), Decline and
 Reveal in Finder (⇧⌘R).
 
+The bolt in the toolbar (and Conversation ▸ Auto Mode) switches auto mode, as shift+tab does in the terminal. With
+`autoApprove = true`, code mode opens with it on, and an orange **Auto** badge stays in the status line while it is.
+The switch is disabled while an approval waits: the engine refuses the change then, so turning auto on can't answer
+the waiting request.
+
 When the app is in the background it bounces the Dock icon and posts a notification when a window needs an approval,
 finishes a reply, hits an error or loses its engine; the Dock badge counts the approvals waiting. Notifications need
 the bundled app (`swift run Quail` can't post them).

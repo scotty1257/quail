@@ -45,6 +45,16 @@ struct AppCommands: Commands {
 
             Divider()
 
+            Toggle(
+                "Auto Mode",
+                isOn: Binding(
+                    get: { session?.auto == true },
+                    set: { on in Task { await session?.setAuto(on) } })
+            )
+            .disabled(session?.canSetAuto != true)
+
+            Divider()
+
             Button("Reveal in Finder") { session?.revealInFinder() }
                 .keyboardShortcut("r", modifiers: [.command, .shift])
                 .disabled(session?.folder == nil)

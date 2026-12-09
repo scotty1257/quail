@@ -96,6 +96,7 @@ struct SessionWindow: View {
     private var toolbar: some ToolbarContent {
         if model.phase == .open {
             ToolbarItemGroup(placement: .primaryAction) {
+                AutoModeToggle(model: model)
                 if model.busy {
                     ProgressView().controlSize(.small).help("Working…")
                 }
@@ -119,6 +120,25 @@ struct SessionWindow: View {
     private func openTarget() async {
         guard let target, model.phase == .launcher else { return }
         await model.open(folder: target.folder, mode: target.mode)
+    }
+}
+
+/// The toolbar switch for auto mode. It reads the engine's state rather than keeping its own, so it shows what the
+/// engine will do even when a request to change it is refused.
+struct AutoModeToggle: View {
+    let model: SessionModel
+
+    var body: some View {
+        Toggle(isOn: Binding(get: { model.auto }, set: { on in Task { await model.setAuto(on) } })) {
+            Label("Auto", systemImage: model.auto ? "bolt.fill" : "bolt")
+        }
+        .toggleStyle(.button)
+        .tint(.orange)
+        .disabled(!model.canSetAuto)
+        .help(
+            model.auto
+                ? "Auto mode is on: edits and safe commands run without asking. Click to be asked first."
+                : "Auto mode is off: Quail asks before it changes anything. Click to let edits and safe commands run.")
     }
 }
 
