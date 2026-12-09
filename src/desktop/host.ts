@@ -3,6 +3,7 @@ import type { AgentEvent, ApprovalAnswer, ApprovalRequest, Session } from '../ag
 import { type Config, type Mode, routeModel } from '../config';
 import { acceptedAnswers } from '../interaction/approvals';
 import { COMMAND_DESCRIPTORS } from '../interaction/commands';
+import { replayFrames } from '../interaction/replay';
 import { createSession } from '../modes';
 import { autoModeWarning } from '../startup';
 import * as store from '../store/db';
@@ -167,16 +168,27 @@ export class SessionHost {
       pinned: resumed?.pinned,
       summary: resumed?.summary,
     });
-    this.live = { session, seq: 0, turns: 0 };
+    const live: Live = { session, seq: 0, turns: 0 };
+    this.live = live;
     // auto and planMode go with the reply because the app has to show auto mode from the start: with autoApprove
     // set, code mode edits files without an approval. Later changes arrive as `mode` events.
-    return ok({
+    const reply = {
       sessionId: session.id,
       mode: session.mode,
       model: session.model,
       title: session.title,
       auto: session.auto,
       planMode: session.planMode,
+    };
+    if (!resumed) return ok(reply);
+    // The earlier conversation follows the reply as event frames, so the app window shows it. They go after the
+    // reply, which the app needs first to know the session id.
+    return ok({ ...reply, resumed: true }, () => {
+      for (const item of replayFrames(session.messages, session.tools)) {
+        // replayFrames only emits turn lines, which read the same under the protocol's Controller type; its
+        // approval lines are never in a replay, so the wider ControllerLine choices type never reaches the app.
+        this.sendEvent(live, item.body as { event: AgentEvent } | { controller: Controller }, item.turnId);
+      }
     });
   }
 

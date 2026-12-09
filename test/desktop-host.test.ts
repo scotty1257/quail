@@ -6,7 +6,9 @@ import { type AgentEvent, type ApprovalRequest, Session } from '../src/agent/ses
 import { type Config, DEFAULTS } from '../src/config';
 import { projectEvent, SessionHost } from '../src/desktop/host';
 import { decodeFrame, type Frame } from '../src/desktop/protocol/frames';
+import type { Frame as ReplayFrame } from '../src/interaction/blocks';
 import { COMMAND_DESCRIPTORS } from '../src/interaction/commands';
+import { replay } from '../src/interaction/reduce';
 import { FakeOllama } from './fake-ollama';
 
 type RequestFrame = Extract<Frame, { kind: 'request' }>;
@@ -375,6 +377,36 @@ describe('session host', () => {
     const snap = request('session.snapshot', { sessionId });
     await host.handle(snap);
     expect(replyFor(snap.requestId)).toMatchObject({ ok: true, result: { sessionId, busy: false } });
+  });
+
+  it('sends the saved conversation after the open reply, so a resumed session shows its earlier turns', async () => {
+    const cwd = projectDir();
+    fake.script = [{ content: 'Hello there.' }];
+    const { sessionId } = await openSession(cwd, { mode: 'chat' });
+    await submit(sessionId, 'hi');
+    await waitForController('turn.ended');
+    const close = request('session.close', { sessionId });
+    await host.handle(close);
+
+    host = newHost();
+    const open = request('session.open', { cwd, resume: sessionId });
+    await host.handle(open);
+    const at = frames.findIndex((f) => f.kind === 'reply' && f.requestId === open.requestId);
+    const after = frames.slice(at + 1).filter((f): f is EventFrame => f.kind === 'event');
+
+    const started = after.flatMap((f) => (f.controller?.kind === 'turn.started' ? [f.controller] : []));
+    expect(started).toHaveLength(1);
+    expect(started[0]).toMatchObject({ kind: 'turn.started', input: expect.stringContaining('hi') });
+    const shown = replay(
+      after.map(
+        (f) =>
+          ({ seq: f.seq, ...(f.event ? { event: f.event } : { controller: f.controller }) }) as unknown as ReplayFrame,
+      ),
+    );
+    expect(shown.blocks.map((b) => [b.kind, b.kind === 'user' || b.kind === 'assistant' ? b.text : ''])).toEqual([
+      ['user', 'hi'],
+      ['assistant', 'Hello there.'],
+    ]);
   });
 
   it('projects a long tool output to 16384 characters, flagged truncated, and drops display', () => {

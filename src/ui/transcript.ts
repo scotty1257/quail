@@ -2,8 +2,9 @@ import chalk from 'chalk';
 import { useCallback, useState } from 'react';
 import type { Session } from '../agent/session';
 import { isHarnessMessage, stripContext } from '../attachments';
+import { replayedCall } from '../interaction/replay';
 import { autoModeWarning } from '../startup';
-import type { Risk, ToolDef, ToolResult } from '../tools/registry';
+import type { Risk, ToolResult } from '../tools/registry';
 import { tildify } from '../util/format';
 import type { Tone } from './components';
 import { truncateEnd } from './graphemes';
@@ -38,21 +39,6 @@ export type NewItem = DistributiveOmit<Item, 'id'>;
 let nextId = 1;
 
 /**
- * A stored call's risk, decided as the session decided it when it ran (run_command's comes from the command). A tool
- * that no longer exists, or arguments its risk function can't read, show as exec.
- */
-function replayedRisk(tool: ToolDef | undefined, args: Record<string, unknown>): Risk {
-  if (!tool) return 'exec';
-  if (typeof tool.risk === 'string') return tool.risk;
-  try {
-    // The risk functions read only the arguments; a replay has no live tool context to give them.
-    return tool.risk(args as never, undefined as never);
-  } catch {
-    return 'exec';
-  }
-}
-
-/**
  * A stored conversation as transcript items, for /resume, /retry and /rewind. Harness messages show as a one-line
  * notice, user messages without their injected context, and tool calls as lines whose output isn't kept.
  */
@@ -67,23 +53,12 @@ export function replayItems(s: Pick<Session, 'messages' | 'tools'>, width: numbe
       if (m.content.trim())
         out.push({ kind: 'md', rendered: renderMarkdown(m.content, width), first: true, source: m.content, width });
       for (const raw of m.tool_calls ?? []) {
-        // call_tool(name, arguments) stands for the tool it runs.
-        const a = raw.function.arguments as { name?: unknown; arguments?: unknown };
-        const call =
-          raw.function.name === 'call_tool' && typeof a?.name === 'string'
-            ? { function: { name: a.name, arguments: (a.arguments ?? {}) as Record<string, unknown> } }
-            : raw;
-        const tool = byName.get(call.function.name);
-        let label = '';
-        try {
-          label = tool?.label?.(call.function.arguments as never) ?? '';
-        } catch {}
-        const risk = replayedRisk(tool, call.function.arguments);
+        const call = replayedCall(raw, byName);
         out.push({
           kind: 'tool',
-          name: call.function.name,
-          label,
-          risk,
+          name: call.name,
+          label: call.label,
+          risk: call.risk,
           result: { output: '', summary: 'earlier' },
           ms: 0,
         });
