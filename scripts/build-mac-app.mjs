@@ -45,7 +45,9 @@ mkdirSync(join(contents, 'MacOS'), { recursive: true });
 mkdirSync(resources, { recursive: true });
 copyFileSync(join(binDir, 'Quail'), join(contents, 'MacOS', 'Quail'));
 chmodSync(join(contents, 'MacOS', 'Quail'), 0o755);
-writeFileSync(join(contents, 'Info.plist'), infoPlist(pkg.version));
+// Written as JSON and converted by plutil, so nested entries (the folder document type) need no XML writer.
+writeFileSync(join(contents, 'Info.plist'), JSON.stringify(infoPlist(pkg.version), null, 2));
+run('plutil', ['-convert', 'xml1', join(contents, 'Info.plist')]);
 
 step('Drawing the icon (scripts/mac-app-icon.swift)');
 const iconset = join(repo, 'dist', 'AppIcon.iconset');
@@ -74,9 +76,13 @@ run('codesign', ['--force', '--deep', '--sign', '-', app]);
 
 console.log(`\nBuilt ${app}\nOpen it with: open "${app}"`);
 
-/** The bundle's Info.plist. The identifier is a placeholder until the owner picks one (issue #118). */
+/**
+ * The bundle's Info.plist. The identifier is a placeholder until the owner picks one (issue #118). Folders are a
+ * document type so a folder dropped on the Dock icon, Open With and `open -a Quail <folder>` reach the app; the rank is
+ * Alternate so Quail is offered for folders but never becomes their default app.
+ */
 function infoPlist(version) {
-  const entries = {
+  return {
     CFBundleName: 'Quail',
     CFBundleDisplayName: 'Quail',
     CFBundleIdentifier: 'dev.quail.Quail',
@@ -88,22 +94,15 @@ function infoPlist(version) {
     LSMinimumSystemVersion: '14.0',
     NSHighResolutionCapable: true,
     NSPrincipalClass: 'NSApplication',
+    CFBundleDocumentTypes: [
+      {
+        CFBundleTypeName: 'Folder',
+        CFBundleTypeRole: 'Viewer',
+        LSHandlerRank: 'Alternate',
+        LSItemContentTypes: ['public.folder'],
+      },
+    ],
   };
-  const body = Object.entries(entries)
-    .map(([key, value]) =>
-      typeof value === 'boolean'
-        ? `\t<key>${key}</key>\n\t<${value}/>`
-        : `\t<key>${key}</key>\n\t<string>${value}</string>`,
-    )
-    .join('\n');
-  return `<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-${body}
-</dict>
-</plist>
-`;
 }
 
 function step(text) {

@@ -16,6 +16,9 @@ struct QuailApp: App {
         }
         .defaultSize(width: 880, height: 720)
         .windowToolbarStyle(.unified)
+        // Folders macOS hands the app go through AppDelegate and OpenRequests; left to itself, SwiftUI would also open
+        // an empty window for each.
+        .handlesExternalEvents(matching: [])
         .commands { AppCommands() }
 
         Settings {
@@ -26,11 +29,28 @@ struct QuailApp: App {
 
 /// Makes the app a regular, focused app even when it runs as a bare executable (`swift run Quail`), which macOS
 /// otherwise treats as a background tool with no Dock icon and no key window.
+///
+/// It also asks before quitting mid-turn, and takes the folders macOS hands the app (the Dock, Open With).
+@MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApplication.shared.setActivationPolicy(.regular)
         NSApplication.shared.activate()
         Attention.shared.prepare()
+    }
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        OpenRequests.shared.add(urls)
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let prompt = QuitPrompt.text(working: SessionModel.workingCount) else { return .terminateNow }
+        let alert = NSAlert()
+        alert.messageText = prompt.title
+        alert.informativeText = prompt.detail
+        alert.addButton(withTitle: "Quit")
+        alert.addButton(withTitle: "Cancel")
+        return alert.runModal() == .alertFirstButtonReturn ? .terminateNow : .terminateCancel
     }
 }
 
@@ -62,6 +82,8 @@ struct SessionWindow: View {
             .focusedSceneValue(\.session, model)
             .toolbar { toolbar }
             .task(id: target) { await openTarget() }
+            .onAppear(perform: openRequested)
+            .onChange(of: OpenRequests.shared.pending) { openRequested() }
             .onDisappear { Task { await model.close() } }
     }
 
@@ -115,6 +137,15 @@ struct SessionWindow: View {
     private func open(_ chosen: SessionTarget) {
         openWindow(value: chosen)
         dismiss()
+    }
+
+    /// Opens the folders macOS handed the app, then closes this window if it was only the launcher, so dropping a
+    /// folder on the Dock icon of a closed app leaves that folder's window and no launcher beside it.
+    private func openRequested() {
+        let targets = OpenRequests.shared.take()
+        guard !targets.isEmpty else { return }
+        for next in targets { openWindow(value: next) }
+        if target == nil, model.phase == .launcher { dismiss() }
     }
 
     private func openTarget() async {

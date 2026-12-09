@@ -98,3 +98,44 @@ enum RecentTargets {
         UserDefaults.standard.removeObject(forKey: key)
     }
 }
+
+/// What ⌘Q asks when turns are still running, as Terminal asks about running processes. Nil when nothing runs.
+enum QuitPrompt {
+    static func text(working: Int) -> (title: String, detail: String)? {
+        guard working > 0 else { return nil }
+        let windows = working == 1 ? "1 window" : "\(working) windows"
+        return (
+            "Quail is still working in \(windows).",
+            "Quitting stops the work in progress. Each conversation is saved up to the point where it stops."
+        )
+    }
+}
+
+/// Folders handed to the app by the Dock, Open With or `open -a Quail`, waiting for a window to open them. The app
+/// delegate can't open a SwiftUI window itself, so it queues them here and the first window to look takes them all.
+@MainActor @Observable
+final class OpenRequests {
+    static let shared = OpenRequests()
+
+    private(set) var pending: [SessionTarget] = []
+
+    /// Queues the folders among `urls` (a dropped file is ignored), each for Code mode.
+    func add(_ urls: [URL]) {
+        pending += Self.folderTargets(urls)
+    }
+
+    /// The queued targets, emptying the queue so only one window opens them.
+    func take() -> [SessionTarget] {
+        defer { pending = [] }
+        return pending
+    }
+
+    nonisolated static func folderTargets(_ urls: [URL]) -> [SessionTarget] {
+        urls.filter { url in
+            var isDirectory: ObjCBool = false
+            return url.isFileURL && FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory)
+                && isDirectory.boolValue
+        }
+        .map { SessionTarget(folder: $0, mode: "code") }
+    }
+}

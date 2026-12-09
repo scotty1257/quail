@@ -24,16 +24,18 @@ The build script uses `/Applications/Xcode.app` even when `xcode-select` points 
 ## Using it
 
 A new window offers a mode (Code, Chat or Ask), **Open Folder…** (⌘O), **New Chat** (in your home folder) and the
-folders you opened recently; you can also drop a folder on it. A conversation window is named after its folder, with
-the mode and model under the name, and the app keeps one window per folder and mode: File ▸ Open Folder… and Open
-Recent bring that window forward rather than start a second engine on the folder. Return sends, Shift-Return starts a
-new line, and **Stop** (⌘.) interrupts a turn. The Conversation menu holds Stop, Allow Once (⌘Return), Decline and
-Reveal in Finder (⇧⌘R).
+folders you opened recently; you can also drop a folder on it, on the Dock icon, or pick Quail in Finder's Open With. A
+conversation window is named after its folder, with the mode and model under the name, and the app keeps one window per
+folder and mode: File ▸ Open Folder… and Open Recent bring that window forward rather than start a second engine on the
+folder. Return sends, Shift-Return starts a new line, and **Stop** (⌘.) interrupts a turn. The Conversation menu holds
+Stop, Allow Once (⌘Return), Decline and Reveal in Finder (⇧⌘R).
 
 The bolt in the toolbar (and Conversation ▸ Auto Mode) switches auto mode, as shift+tab does in the terminal. With
 `autoApprove = true`, code mode opens with it on, and an orange **Auto** badge stays in the status line while it is.
 The switch is disabled while an approval waits: the engine refuses the change then, so turning auto on can't answer
 the waiting request.
+
+Quitting while a turn runs asks first; each conversation is saved up to where it stops.
 
 When the app is in the background it bounces the Dock icon and posts a notification when a window needs an approval,
 finishes a reply, hits an error or loses its engine; the Dock badge counts the approvals waiting. Notifications need

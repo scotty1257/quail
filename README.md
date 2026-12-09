@@ -586,7 +586,7 @@ code = "llama/ornith"
 ## Mac app (early)
 
 `npm run mac:app` builds `dist/Quail.app`, a native Mac front end to the same engine (it needs Xcode). Open a folder in
-Code, Chat or Ask mode (⌘O, Open Recent, or drop a folder on the start window), type, and answer approvals in a bar
+Code, Chat or Ask mode (⌘O, Open Recent, or drop a folder on the window or the Dock icon), type, and answer approvals in a bar
 that offers exactly the terminal's choices; Return never allows, Escape declines, ⌘Return allows once, and an orange
 **Auto** badge says when edits run without asking. Replies render Markdown. In the background it bounces the Dock
 icon and notifies you when it needs an approval or has finished. It uses your usual `config.toml` (Quail ▸ Settings…

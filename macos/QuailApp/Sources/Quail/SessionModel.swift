@@ -25,7 +25,9 @@ final class SessionModel {
     var phase: Phase = .launcher
     var transcript: TranscriptState = .empty
     /// A turn is running (from turn.submit until turn.ended).
-    var busy = false
+    var busy = false {
+        didSet { Self.track(self, in: &Self.working, busy && !closing) }
+    }
     var draft = ""
     /// Warnings and errors to show above the composer; the newest last.
     var banners: [String] = []
@@ -196,6 +198,7 @@ final class SessionModel {
         }
         await connection.stop()
         pump?.cancel()
+        Self.working.remove(ObjectIdentifier(self))
         Self.waiting.remove(ObjectIdentifier(self))
         Attention.shared.setWaitingApprovals(Self.waiting.count)
     }
@@ -264,9 +267,18 @@ final class SessionModel {
     private static var waiting = Set<ObjectIdentifier>()
 
     private func updateWaiting() {
-        let id = ObjectIdentifier(self)
-        if pendingDecision != nil { Self.waiting.insert(id) } else { Self.waiting.remove(id) }
+        Self.track(self, in: &Self.waiting, pendingDecision != nil)
         Attention.shared.setWaitingApprovals(Self.waiting.count)
+    }
+
+    /// Windows with a turn running, across the app, for the question on quit.
+    private static var working = Set<ObjectIdentifier>()
+
+    /// How many windows have a turn running.
+    static var workingCount: Int { working.count }
+
+    private static func track(_ model: SessionModel, in set: inout Set<ObjectIdentifier>, _ member: Bool) {
+        if member { set.insert(ObjectIdentifier(model)) } else { set.remove(ObjectIdentifier(model)) }
     }
 
     private func banner(_ text: String) {

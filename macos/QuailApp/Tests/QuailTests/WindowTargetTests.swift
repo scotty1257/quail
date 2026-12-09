@@ -52,3 +52,32 @@ struct WindowTargetTests {
         #expect(RecentTargets.decode("") == [])
     }
 }
+
+struct QuitAndOpenTests {
+    @Test func quitAsksOnlyWhileSomethingRunsAndCountsTheWindows() {
+        #expect(QuitPrompt.text(working: 0) == nil)
+        #expect(QuitPrompt.text(working: 1)?.title == "Quail is still working in 1 window.")
+        #expect(QuitPrompt.text(working: 3)?.title == "Quail is still working in 3 windows.")
+    }
+
+    @Test func onlyFoldersHandedToTheAppBecomeCodeWindows() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("notes.txt")
+        try Data("x".utf8).write(to: file)
+
+        let targets = OpenRequests.folderTargets([
+            file, dir, dir.appendingPathComponent("missing"), URL(string: "https://example.com")!,
+        ])
+        #expect(targets == [SessionTarget(folder: dir, mode: "code")])
+    }
+
+    @MainActor @Test func theQueueIsTakenOnceSoOnlyOneWindowOpensEachFolder() throws {
+        let dir = FileManager.default.temporaryDirectory
+        let requests = OpenRequests()
+        requests.add([dir])
+        #expect(requests.take().count == 1)
+        #expect(requests.take().isEmpty)
+    }
+}
