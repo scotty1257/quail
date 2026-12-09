@@ -5,6 +5,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 ## [Unreleased]
 
 ### Added
+- An early native Mac app: `npm run mac:app` builds `dist/Quail.app` (Xcode required). Each window opens a folder in Code, Chat or Ask mode with its own engine, streams the reply with tool rows, and asks before changing anything in a decision bar with the same choices as the terminal. An **Auto** badge shows when your config lets edits run without asking. See docs/desktop/app.md for what it can't do yet.
 - `/settings` (or `quail settings` from the shell) is a settings page: models, approvals, the agent's limits, web search, the interface, voice and housekeeping, changed with the arrow keys and saved to `config.toml` at once with your comments kept. Each change says whether it applies now or the next time quail starts.
 - `quail config list`, `quail config get <key>` and `quail config set <key> <value>` read and change the same settings from a script (`quail config set ui.mouse on`). A value that doesn't fit is refused with what to use instead, and a near miss such as `mouse` suggests `ui.mouse`.
 - `startup_timeout` (seconds) under `[mcp.servers.<name>]` gives a slow MCP server longer to start. A server that misses the 10 s wait now says which setting to raise.

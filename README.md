@@ -583,6 +583,14 @@ code = "llama/ornith"
 - `write_file` won't overwrite an existing file longer than `edits.maxRewriteLines` (40 by default).
 - Aider-style `<<<<<<< SEARCH / ======= / >>>>>>> REPLACE` blocks written as text are applied as edits.
 
+## Mac app (early)
+
+`npm run mac:app` builds `dist/Quail.app`, a native Mac front end to the same engine (it needs Xcode). Open a folder in
+Code, Chat or Ask mode, type, and answer approvals in a bar that offers exactly the terminal's choices; Return never
+allows, Escape declines, and an orange **Auto** badge says when edits run without asking. It uses your usual
+`config.toml`, keys and sessions. This first version has no resume, slash commands, images or settings yet; see
+[docs/desktop/app.md](docs/desktop/app.md).
+
 ## Develop
 
 ```sh
