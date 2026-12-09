@@ -1,0 +1,246 @@
+import Foundation
+import Observation
+import QuailClient
+import QuailProtocol
+import QuailStore
+
+/// One window's conversation: its helper process, its transcript and what the user can do next.
+///
+/// Every window runs its own helper, so a stuck or crashed engine takes down one conversation, never the app. Each
+/// failure (no engine, a silent or incompatible engine, an engine that exits) becomes a `phase` the window shows with
+/// what to do next, instead of a hang.
+@MainActor
+@Observable
+final class SessionModel {
+    enum Phase: Equatable {
+        /// Choosing a folder and a mode.
+        case launcher
+        case connecting
+        case open
+        /// Something went wrong; the text says what and what to do next.
+        case failed(String)
+    }
+
+    var phase: Phase = .launcher
+    var transcript: TranscriptState = .empty
+    /// A turn is running (from turn.submit until turn.ended).
+    var busy = false
+    var draft = ""
+    /// Warnings and errors to show above the composer; the newest last.
+    var banners: [String] = []
+
+    private(set) var folder: URL?
+    private(set) var mode = "code"
+    private(set) var model = ""
+    private(set) var title: String?
+    private(set) var engineVersion = ""
+
+    private var sessionId: String?
+    private var connection: HelperConnection?
+    private var pump: Task<Void, Never>?
+    private var closing = false
+
+    /// The approval the engine is waiting on: the newest approval block with no answer yet.
+    var pendingDecision: PendingDecision? {
+        guard busy else { return nil }
+        for block in transcript.blocks.reversed() {
+            if case .approval(let decisionId, let tool, let label, let risk, let preview, let choices, let answer) =
+                block.kind
+            {
+                guard answer == nil else { return nil }
+                return PendingDecision(
+                    decisionId: decisionId, tool: tool, label: label, risk: risk, preview: preview, choices: choices)
+            }
+        }
+        return nil
+    }
+
+    var folderName: String { folder?.lastPathComponent ?? "" }
+
+    /// Starts a helper for `folder` and opens a conversation in it.
+    func open(folder: URL, mode: String) async {
+        self.folder = folder
+        self.mode = mode
+        phase = .connecting
+        transcript = .empty
+        banners = []
+        RecentFolders.add(folder)
+
+        let launch: HelperLaunch
+        do {
+            launch = try HelperLocator.launch(cwd: folder)
+        } catch {
+            phase = .failed(error.localizedDescription)
+            return
+        }
+        let connection = HelperConnection(launch: launch)
+        self.connection = connection
+        pump = Task { [weak self] in
+            for await message in connection.messages {
+                self?.apply(message)
+            }
+        }
+        do {
+            let ready = try await connection.start(clientName: "Quail", clientVersion: AppInfo.version)
+            engineVersion = ready.engineVersion
+            let reply = try await connection.request(
+                "session.open", ["cwd": .string(folder.path), "mode": .string(mode)])
+            switch reply {
+            case .ok(let result):
+                sessionId = result["sessionId"]?.stringValue
+                model = result["model"]?.stringValue ?? ""
+                title = result["title"]?.stringValue
+                phase = .open
+            case .error(_, let message):
+                await fail(message, connection)
+            }
+        } catch {
+            await fail(Self.describe(error, stderr: await connection.recentStderr()), connection)
+        }
+    }
+
+    /// Sends the draft as a new turn. The draft is cleared only once the engine has taken it, so nothing typed is lost.
+    func send() async {
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, !busy, let connection, let sessionId else { return }
+        busy = true
+        do {
+            let reply = try await connection.request(
+                "turn.submit", ["sessionId": .string(sessionId), "text": .string(text)])
+            switch reply {
+            case .ok:
+                if draft.trimmingCharacters(in: .whitespacesAndNewlines) == text { draft = "" }
+            case .error(_, let message):
+                busy = false
+                banner(message)
+            }
+        } catch {
+            busy = false
+            banner(Self.describe(error, stderr: ""))
+        }
+    }
+
+    func interrupt() async {
+        guard busy, let connection, let sessionId else { return }
+        _ = try? await connection.request("turn.interrupt", ["sessionId": .string(sessionId)])
+    }
+
+    /// Answers the pending decision. A refused answer (stale or not offered) is shown, never retried.
+    func answer(_ decision: PendingDecision, with answer: JSONValue) async {
+        guard let connection, let sessionId else { return }
+        do {
+            let reply = try await connection.request(
+                "decision.answer",
+                ["sessionId": .string(sessionId), "decisionId": .string(decision.decisionId), "answer": answer])
+            if case .error(_, let message) = reply { banner(message) }
+        } catch {
+            banner(Self.describe(error, stderr: ""))
+        }
+    }
+
+    /// Saves and closes the conversation, then stops the helper. Called when the window closes.
+    func close() async {
+        closing = true
+        guard let connection else { return }
+        if let sessionId {
+            _ = try? await connection.request("session.close", ["sessionId": .string(sessionId)], timeout: .seconds(10))
+        }
+        await connection.stop()
+        pump?.cancel()
+    }
+
+    /// Back to the launcher after a failure.
+    func reset() async {
+        await close()
+        closing = false
+        connection = nil
+        sessionId = nil
+        busy = false
+        phase = .launcher
+    }
+
+    func dismissBanner(at index: Int) {
+        guard banners.indices.contains(index) else { return }
+        banners.remove(at: index)
+    }
+
+    /// Shows `text` and stops the helper. `closing` is set first, so the helper's exit doesn't replace the reason.
+    private func fail(_ text: String, _ connection: HelperConnection) async {
+        closing = true
+        phase = .failed(text)
+        await connection.stop()
+    }
+
+    private func apply(_ message: HelperMessage) {
+        switch message {
+        case .event(let frame):
+            guard frame.sessionId == sessionId || sessionId == nil else { return }
+            transcript = reduce(transcript, seq: frame.seq, body: frame.body)
+            if case .controller(let kind, _) = frame.body {
+                if kind == "turn.started" { busy = true }
+                if kind == "turn.ended" { busy = false }
+            }
+        case .log(let level, let text):
+            if level == "warn" || level == "error" { banner(text) }
+        case .exited(let code):
+            busy = false
+            guard !closing else { return }
+            phase = .failed("The engine stopped unexpectedly (exit code \(code)). Your conversation was saved up to the last finished turn.")
+        }
+    }
+
+    private func banner(_ text: String) {
+        banners.append(text)
+        if banners.count > 4 { banners.removeFirst(banners.count - 4) }
+    }
+
+    private static func describe(_ error: Error, stderr: String) -> String {
+        let detail = stderr.split(separator: "\n").suffix(3).joined(separator: "\n")
+        let base: String
+        switch error as? ClientError {
+        case .launchFailed(let why): base = "Quail couldn't start its engine: \(why)"
+        case .handshakeTimedOut: base = "The engine didn't answer within 15 seconds. Check that Node works, then try again."
+        case .incompatible(let why): base = why
+        case .exited(let code): base = "The engine stopped (exit code \(code))."
+        case .requestTimedOut: base = "The engine didn't answer in time. Try again."
+        case .encodingFailed(let why): base = "Quail couldn't send that: \(why)"
+        case .notConnected: base = "The engine isn't running. Open the folder again."
+        case nil: base = error.localizedDescription
+        }
+        return detail.isEmpty ? base : "\(base)\n\n\(detail)"
+    }
+}
+
+/// An approval the engine is waiting on, with the answers it offered.
+struct PendingDecision: Equatable {
+    let decisionId: String
+    let tool: String
+    let label: String
+    let risk: Risk
+    let preview: String?
+    let choices: [String]
+}
+
+enum AppInfo {
+    static var version: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
+    }
+}
+
+/// The folders opened recently, newest first, for the launcher.
+enum RecentFolders {
+    private static let key = "recentFolders"
+
+    static func all() -> [URL] {
+        (UserDefaults.standard.stringArray(forKey: key) ?? [])
+            .map { URL(fileURLWithPath: $0) }
+            .filter { FileManager.default.fileExists(atPath: $0.path) }
+    }
+
+    static func add(_ folder: URL) {
+        var paths = UserDefaults.standard.stringArray(forKey: key) ?? []
+        paths.removeAll { $0 == folder.path }
+        paths.insert(folder.path, at: 0)
+        UserDefaults.standard.set(Array(paths.prefix(8)), forKey: key)
+    }
+}

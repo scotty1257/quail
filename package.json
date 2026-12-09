@@ -10,6 +10,7 @@
     "format": "biome format --write .",
     "lint": "biome lint .",
     "check": "biome check . && tsc --noEmit && vitest run",
+    "mac:app": "node scripts/build-mac-app.mjs",
     "parity": "UPDATE_PARITY=1 vitest run test/parity-inventory.test.ts",
     "fix": "biome check --write ."
   },

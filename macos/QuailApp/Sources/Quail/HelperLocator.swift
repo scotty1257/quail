@@ -1,0 +1,56 @@
+import Foundation
+import QuailClient
+
+/// Finds the engine the app runs, and the environment to run it in.
+///
+/// A Finder-launched app has no developer PATH, so the engine's location is fixed when the app is built
+/// (scripts/build-mac-app.mjs), in one of two layouts:
+/// - a release build carries its own Node and node_modules in `Contents/Resources/helper`, started by `run.sh`;
+/// - a development build carries `Contents/Resources/helper.json`, naming the Node and the `dist/desktop-helper.js`
+///   of the checkout it was built from.
+/// `QUAIL_HELPER_NODE` and `QUAIL_HELPER_SCRIPT` override both, for `swift run` during development.
+enum HelperLocator {
+    struct NotFound: Error, LocalizedError {
+        let detail: String
+        var errorDescription: String? {
+            "Quail can't find its engine (\(detail)). Rebuild the app with `node scripts/build-mac-app.mjs`."
+        }
+    }
+
+    static func launch(cwd: URL) throws -> HelperLaunch {
+        let environment = helperEnvironment()
+        let (executable, arguments) = try locate(environment: ProcessInfo.processInfo.environment)
+        return HelperLaunch(executable: executable, arguments: arguments, environment: environment, currentDirectory: cwd)
+    }
+
+    private static func locate(environment: [String: String]) throws -> (URL, [String]) {
+        if let node = environment["QUAIL_HELPER_NODE"], let script = environment["QUAIL_HELPER_SCRIPT"] {
+            return (URL(fileURLWithPath: node), [script])
+        }
+        let resources = Bundle.main.resourceURL ?? Bundle.main.bundleURL
+        let runScript = resources.appendingPathComponent("helper/run.sh")
+        if FileManager.default.isExecutableFile(atPath: runScript.path) {
+            return (runScript, [])
+        }
+        let manifest = resources.appendingPathComponent("helper.json")
+        guard let data = try? Data(contentsOf: manifest),
+            let json = try? JSONSerialization.jsonObject(with: data) as? [String: String],
+            let node = json["node"], let script = json["script"]
+        else {
+            throw NotFound(detail: "no helper in \(resources.path)")
+        }
+        guard FileManager.default.isExecutableFile(atPath: node) else { throw NotFound(detail: "no Node at \(node)") }
+        guard FileManager.default.fileExists(atPath: script) else { throw NotFound(detail: "no helper at \(script)") }
+        return (URL(fileURLWithPath: node), [script])
+    }
+
+    /// The app's environment with the usual tool folders added to PATH. Launched from Finder, PATH is only the system
+    /// folders, and the engine runs git, rg and the project's own tools through it.
+    private static func helperEnvironment() -> [String: String] {
+        var environment = ProcessInfo.processInfo.environment
+        let extra = ["/opt/homebrew/bin", "/usr/local/bin", "\(NSHomeDirectory())/.local/bin"]
+        let current = (environment["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin").split(separator: ":").map(String.init)
+        environment["PATH"] = (extra.filter { !current.contains($0) } + current).joined(separator: ":")
+        return environment
+    }
+}
