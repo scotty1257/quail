@@ -1,0 +1,54 @@
+import Foundation
+import Testing
+
+@testable import Quail
+
+struct WindowTargetTests {
+    @Test func aTargetNamesTheStandardizedFolderSoTheSameFolderIsOneWindow() {
+        let a = SessionTarget(folder: URL(fileURLWithPath: "/tmp/project/./"), mode: "code")
+        let b = SessionTarget(folder: URL(fileURLWithPath: "/tmp/project"), mode: "code")
+        #expect(a == b)
+        #expect(a != SessionTarget(folder: URL(fileURLWithPath: "/tmp/project"), mode: "chat"))
+    }
+
+    @Test func theTitleIsTheFolderAndTheSubtitleTheModeAndModel() {
+        #expect(WindowText.title(folder: URL(fileURLWithPath: "/Users/me/demo-project")) == "demo-project")
+        #expect(WindowText.title(folder: nil) == "Quail")
+        #expect(WindowText.subtitle(mode: "code", model: "ornith-1.5:9b") == "Code · ornith-1.5:9b")
+        #expect(WindowText.subtitle(mode: "ask", model: "") == "Ask")
+    }
+
+    @Test func theConfigFileIsFoundAsTheEngineFindsIt() {
+        let home = "/Users/me"
+        #expect(QuailPaths.configFile(environment: [:], home: home).path == "/Users/me/.config/quail/config.toml")
+        #expect(
+            QuailPaths.configFile(environment: ["XDG_CONFIG_HOME": "/x"], home: home).path == "/x/quail/config.toml")
+        #expect(
+            QuailPaths.configFile(environment: ["QUAIL_CONFIG_DIR": "/q", "XDG_CONFIG_HOME": "/x"], home: home).path
+                == "/q/config.toml")
+        // Empty means unset, as with the engine's `||`.
+        #expect(
+            QuailPaths.configFile(environment: ["QUAIL_CONFIG_DIR": "", "XDG_CONFIG_HOME": ""], home: home).path
+                == "/Users/me/.config/quail/config.toml")
+    }
+
+    @Test func recentTargetsPutTheNewestFirstListEachFolderOnceAndKeepEight() {
+        let folders = (0..<10).map { SessionTarget(folder: URL(fileURLWithPath: "/p\($0)"), mode: "code") }
+        var recent: [SessionTarget] = []
+        for target in folders { recent = RecentTargets.adding(target, to: recent) }
+        #expect(recent.count == RecentTargets.limit)
+        #expect(recent.first?.path == "/p9")
+
+        let chat = SessionTarget(folder: URL(fileURLWithPath: "/p3"), mode: "chat")
+        recent = RecentTargets.adding(chat, to: recent)
+        #expect(recent.first == chat)
+        #expect(recent.filter { $0.path == "/p3" }.count == 1)
+    }
+
+    @Test func recentTargetsSurviveEncodingAndIgnoreGarbage() {
+        let targets = [SessionTarget(folder: URL(fileURLWithPath: "/a b/é"), mode: "ask")]
+        #expect(RecentTargets.decode(RecentTargets.encode(targets)) == targets)
+        #expect(RecentTargets.decode("not json") == [])
+        #expect(RecentTargets.decode("") == [])
+    }
+}

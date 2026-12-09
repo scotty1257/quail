@@ -24,13 +24,22 @@ The build script uses `/Applications/Xcode.app` even when `xcode-select` points 
 ## Using it
 
 A new window offers a mode (Code, Chat or Ask), **Open Folder…** (⌘O), **New Chat** (in your home folder) and the
-folders you opened recently. Return sends, Shift-Return starts a new line, and **Stop** (⌘.) interrupts a turn.
+folders you opened recently; you can also drop a folder on it. A conversation window is named after its folder, with
+the mode and model under the name, and the app keeps one window per folder and mode: File ▸ Open Folder… and Open
+Recent bring that window forward rather than start a second engine on the folder. Return sends, Shift-Return starts a
+new line, and **Stop** (⌘.) interrupts a turn. The Conversation menu holds Stop, Allow Once (⌘Return), Decline and
+Reveal in Finder (⇧⌘R).
+
+When the app is in the background it bounces the Dock icon and posts a notification when a window needs an approval,
+finishes a reply, hits an error or loses its engine; the Dock badge counts the approvals waiting. Notifications need
+the bundled app (`swift run Quail` can't post them).
 
 When the engine wants to change a file or run a command, a bar above the composer shows what it wants to do, how risky
 it is and the diff, with exactly the answers the terminal would offer. Return never allows: click **Allow once** (or
 press ⌘Return), and Escape declines.
 
-Not in this version yet: resuming a saved session, slash commands, images, editing a proposed command, and settings.
+Not in this version yet: resuming a saved session, slash commands, images, and editing a proposed command. Settings
+live in config.toml, shared with the terminal; Quail ▸ Settings… (⌘,) shows where it is and opens it.
 
 ## Developing it
 

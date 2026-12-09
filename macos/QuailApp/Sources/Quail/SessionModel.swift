@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Observation
 import QuailClient
@@ -72,7 +73,7 @@ final class SessionModel {
         phase = .connecting
         transcript = .empty
         banners = []
-        RecentFolders.add(folder)
+        RecentTargets.add(SessionTarget(folder: folder, mode: mode))
 
         let launch: HelperLaunch
         do {
@@ -130,6 +131,22 @@ final class SessionModel {
         }
     }
 
+    /// Allows the pending decision once, from the Conversation menu (⌘↩).
+    func allowOnce() async {
+        guard let decision = pendingDecision, decision.choices.contains("yes") else { return }
+        await answer(decision, with: .string("yes"))
+    }
+
+    func decline() async {
+        guard let decision = pendingDecision else { return }
+        await answer(decision, with: .string("no"))
+    }
+
+    func revealInFinder() {
+        guard let folder else { return }
+        NSWorkspace.shared.activateFileViewerSelecting([folder])
+    }
+
     func interrupt() async {
         guard busy, let connection, let sessionId else { return }
         _ = try? await connection.request("turn.interrupt", ["sessionId": .string(sessionId)])
@@ -157,6 +174,8 @@ final class SessionModel {
         }
         await connection.stop()
         pump?.cancel()
+        Self.waiting.remove(ObjectIdentifier(self))
+        Attention.shared.setWaitingApprovals(Self.waiting.count)
     }
 
     /// Back to the launcher after a failure.
@@ -186,17 +205,46 @@ final class SessionModel {
         case .event(let frame):
             guard frame.sessionId == sessionId || sessionId == nil else { return }
             transcript = reduce(transcript, seq: frame.seq, body: frame.body)
-            if case .controller(let kind, _) = frame.body {
+            if case .controller(let kind, let fields) = frame.body {
                 if kind == "turn.started" { busy = true }
                 if kind == "turn.ended" { busy = false }
+                callAttention(kind: kind, fields: fields)
             }
+            updateWaiting()
         case .log(let level, let text):
             if level == "warn" || level == "error" { banner(text) }
         case .exited(let code):
             busy = false
+            updateWaiting()
             guard !closing else { return }
+            Attention.shared.handle(.engineStopped(folder: folderName))
             phase = .failed("The engine stopped unexpectedly (exit code \(code)). Your conversation was saved up to the last finished turn.")
         }
+    }
+
+    /// Tells the user when the window needs them and the app is in the background (Attention decides whether).
+    private func callAttention(kind: String, fields: [String: JSONValue]) {
+        switch kind {
+        case "approval.requested":
+            let tool = fields["tool"]?.stringValue ?? ""
+            let label = fields["label"]?.stringValue ?? ""
+            Attention.shared.handle(
+                .approvalRequested(folder: folderName, verb: DecisionText.verb(tool), label: label))
+        case "turn.ended":
+            Attention.shared.handle(
+                .turnFinished(folder: folderName, outcome: fields["outcome"]?.stringValue ?? "done"))
+        default:
+            break
+        }
+    }
+
+    /// Windows with an approval waiting, across the app, for the Dock badge.
+    private static var waiting = Set<ObjectIdentifier>()
+
+    private func updateWaiting() {
+        let id = ObjectIdentifier(self)
+        if pendingDecision != nil { Self.waiting.insert(id) } else { Self.waiting.remove(id) }
+        Attention.shared.setWaitingApprovals(Self.waiting.count)
     }
 
     private func banner(_ text: String) {
@@ -234,23 +282,5 @@ struct PendingDecision: Equatable {
 enum AppInfo {
     static var version: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
-    }
-}
-
-/// The folders opened recently, newest first, for the launcher.
-enum RecentFolders {
-    private static let key = "recentFolders"
-
-    static func all() -> [URL] {
-        (UserDefaults.standard.stringArray(forKey: key) ?? [])
-            .map { URL(fileURLWithPath: $0) }
-            .filter { FileManager.default.fileExists(atPath: $0.path) }
-    }
-
-    static func add(_ folder: URL) {
-        var paths = UserDefaults.standard.stringArray(forKey: key) ?? []
-        paths.removeAll { $0 == folder.path }
-        paths.insert(folder.path, at: 0)
-        UserDefaults.standard.set(Array(paths.prefix(8)), forKey: key)
     }
 }

@@ -38,7 +38,7 @@ struct ComposerView: View {
                 } label: {
                     Label("Stop", systemImage: "stop.fill")
                 }
-                .keyboardShortcut(".", modifiers: .command)
+                .help("Stop this turn (⌘.)")
                 .controlSize(.large)
             } else {
                 Button {
@@ -57,13 +57,13 @@ struct ComposerView: View {
     }
 }
 
-/// Mode, model, folder and what the engine is doing, in one quiet line.
+/// Auto and plan mode, and what the engine is doing, in one quiet line. The folder, mode and model are in the title
+/// bar.
 struct StatusLine: View {
     let model: SessionModel
 
     var body: some View {
         HStack(spacing: 14) {
-            Text(model.mode.capitalized).fontWeight(.medium)
             if model.auto {
                 Text("Auto")
                     .fontWeight(.semibold)
@@ -74,12 +74,8 @@ struct StatusLine: View {
                     .help("Auto mode: edits and safe commands run without asking. Set autoApprove = false in config.toml to be asked first.")
             }
             if model.planMode { Text("Plan mode") }
-            Text(model.model).font(.system(.caption, design: .monospaced))
             Spacer()
             Text(state)
-            if let folder = model.folder {
-                Text(folder.path).lineLimit(1).truncationMode(.head).frame(maxWidth: 260, alignment: .trailing)
-            }
         }
         .font(.caption)
         .foregroundStyle(.secondary)

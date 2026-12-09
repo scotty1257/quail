@@ -4,8 +4,8 @@ import SwiftUI
 /// The one place the user answers an approval: what the engine wants to do, how risky it is, the preview, and
 /// exactly the answers the engine offered.
 ///
-/// Return never allows: an approval must be a deliberate click (or ⌘Return), so a Return meant for the composer can't
-/// run a command. Escape declines.
+/// Return never allows: an approval must be a deliberate click (or Conversation ▸ Allow Once, ⌘Return), so a Return
+/// meant for the composer can't run a command. Escape declines.
 struct DecisionBar: View {
     let decision: PendingDecision
     let onAnswer: (JSONValue) -> Void
@@ -60,8 +60,8 @@ struct DecisionBar: View {
             Button(choice.title) { askingFeedback = true }
         case "yes":
             Button(choice.title) { onAnswer(.string("yes")) }
-                .keyboardShortcut(.return, modifiers: .command)
                 .buttonStyle(.borderedProminent)
+                .help("Allow once (⌘Return)")
         default:
             Button(choice.title) { onAnswer(.string(choice.answer)) }
         }

@@ -24,7 +24,9 @@ let package = Package(
         .target(name: "QuailClient", dependencies: ["QuailProtocol"]),
         .executableTarget(name: "Quail", dependencies: ["QuailStore", "QuailClient", "QuailProtocol"]),
         .testTarget(name: "QuailStoreTests", dependencies: ["QuailStore", "QuailProtocol"], swiftSettings: testSettings),
-        .testTarget(name: "QuailClientTests", dependencies: ["QuailClient", "QuailProtocol"], swiftSettings: testSettings),
+        .testTarget(
+            name: "QuailClientTests", dependencies: ["QuailClient", "QuailProtocol"], exclude: ["Stubs"],
+            swiftSettings: testSettings),
         .testTarget(name: "QuailTests", dependencies: ["Quail", "QuailProtocol"], swiftSettings: testSettings),
     ]
 )

@@ -23,6 +23,15 @@ enum HelperLocator {
         return HelperLaunch(executable: executable, arguments: arguments, environment: environment, currentDirectory: cwd)
     }
 
+    /// Which engine the app runs, in words, for Settings.
+    static func describe() -> String {
+        guard let (executable, arguments) = try? locate(environment: ProcessInfo.processInfo.environment) else {
+            return "No engine found. Rebuild the app with npm run mac:app."
+        }
+        if arguments.isEmpty { return "The engine bundled in the app" }
+        return "\(arguments[0]) with \(executable.path)"
+    }
+
     private static func locate(environment: [String: String]) throws -> (URL, [String]) {
         if let node = environment["QUAIL_HELPER_NODE"], let script = environment["QUAIL_HELPER_SCRIPT"] {
             return (URL(fileURLWithPath: node), [script])

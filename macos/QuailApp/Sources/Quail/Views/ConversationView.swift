@@ -78,8 +78,7 @@ struct BlockRow: View {
                 .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
         case .assistant(let text, let streaming, _):
             if !text.isEmpty || streaming {
-                Text(markdown(text) + (streaming ? AttributedString(" ▍") : AttributedString()))
-                    .textSelection(.enabled)
+                MarkdownText(text: text, streaming: streaming)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
         case .thinking(let text, let streaming):
@@ -119,11 +118,6 @@ struct BlockRow: View {
             )
             .font(.callout).foregroundStyle(.secondary)
         }
-    }
-
-    private func markdown(_ text: String) -> AttributedString {
-        let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        return (try? AttributedString(markdown: text, options: options)) ?? AttributedString(text)
     }
 
     private func planSymbol(_ status: PlanStatus) -> String {

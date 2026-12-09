@@ -2,15 +2,25 @@ import AppKit
 import SwiftUI
 
 /// The Mac app: one window per conversation, each with its own engine process.
+///
+/// A conversation window is identified by its `SessionTarget` (folder and mode), so File ▸ Open Folder… brings an
+/// open folder's window forward rather than starting a second engine on it, and macOS restores the windows that were
+/// open at quit. A window with no target is the launcher.
 @main
 struct QuailApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
     var body: some Scene {
-        WindowGroup("Quail", id: "session") {
-            SessionWindow()
+        WindowGroup("Quail", id: "session", for: SessionTarget.self) { $target in
+            SessionWindow(target: $target)
         }
         .defaultSize(width: 880, height: 720)
+        .windowToolbarStyle(.unified)
+        .commands { AppCommands() }
+
+        Settings {
+            SettingsView()
+        }
     }
 }
 
@@ -20,37 +30,108 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApplication.shared.setActivationPolicy(.regular)
         NSApplication.shared.activate()
-    }
-
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
-        true
+        Attention.shared.prepare()
     }
 }
 
-/// One window: the launcher until a folder is open, then the conversation.
+/// The scene value the menus act on: the conversation in the key window.
+struct FocusedSessionKey: FocusedValueKey {
+    typealias Value = SessionModel
+}
+
+extension FocusedValues {
+    var session: SessionModel? {
+        get { self[FocusedSessionKey.self] }
+        set { self[FocusedSessionKey.self] = newValue }
+    }
+}
+
+/// One window: the launcher until it has a target, then that folder's conversation.
 struct SessionWindow: View {
+    @Binding var target: SessionTarget?
     @State private var model = SessionModel()
+    @Environment(\.openWindow) private var openWindow
+    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        Group {
-            switch model.phase {
-            case .launcher:
-                LauncherView(model: model)
-            case .connecting:
-                VStack(spacing: 12) {
-                    ProgressView()
-                    Text("Starting the engine for \(model.folderName)…").foregroundStyle(.secondary)
+        content
+            .frame(minWidth: 560, minHeight: 420)
+            .navigationTitle(WindowText.title(folder: target?.folder))
+            .navigationSubtitle(target.map { WindowText.subtitle(mode: $0.mode, model: model.model) } ?? "")
+            .modifier(FolderProxyIcon(folder: target?.folder))
+            .focusedSceneValue(\.session, model)
+            .toolbar { toolbar }
+            .task(id: target) { await openTarget() }
+            .onDisappear { Task { await model.close() } }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        switch model.phase {
+        case .launcher:
+            if target == nil {
+                LauncherView(onOpen: open)
+            } else {
+                Color.clear
+            }
+        case .connecting:
+            VStack(spacing: 12) {
+                ProgressView()
+                Text("Starting the engine for \(model.folderName)…").foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        case .open:
+            ConversationView(model: model)
+        case .failed(let message):
+            FailureView(message: message) {
+                Task {
+                    await model.reset()
+                    target = nil
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            case .open:
-                ConversationView(model: model)
-            case .failed(let message):
-                FailureView(message: message) { Task { await model.reset() } }
             }
         }
-        .frame(minWidth: 560, minHeight: 420)
-        .navigationTitle(model.phase == .launcher ? "Quail" : model.folderName)
-        .onDisappear { Task { await model.close() } }
+    }
+
+    @ToolbarContentBuilder
+    private var toolbar: some ToolbarContent {
+        if model.phase == .open {
+            ToolbarItemGroup(placement: .primaryAction) {
+                if model.busy {
+                    ProgressView().controlSize(.small).help("Working…")
+                }
+                Button {
+                    model.revealInFinder()
+                } label: {
+                    Label("Reveal in Finder", systemImage: "folder")
+                }
+                .help("Show this folder in the Finder")
+            }
+        }
+    }
+
+    /// The launcher hands a folder to its own window (or to the window already showing it) and closes itself, as
+    /// Xcode's welcome window does.
+    private func open(_ chosen: SessionTarget) {
+        openWindow(value: chosen)
+        dismiss()
+    }
+
+    private func openTarget() async {
+        guard let target, model.phase == .launcher else { return }
+        await model.open(folder: target.folder, mode: target.mode)
+    }
+}
+
+/// The folder's icon in the title bar, which can be dragged and ⌘-clicked for its path, as a document window's is.
+private struct FolderProxyIcon: ViewModifier {
+    let folder: URL?
+
+    func body(content: Content) -> some View {
+        if let folder {
+            content.navigationDocument(folder)
+        } else {
+            content
+        }
     }
 }
 
