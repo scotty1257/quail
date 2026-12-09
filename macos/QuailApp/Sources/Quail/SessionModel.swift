@@ -34,6 +34,14 @@ final class SessionModel {
     private(set) var model = ""
     private(set) var title: String?
     private(set) var engineVersion = ""
+    /// Auto and plan mode as the session opened; a `mode` event in the transcript takes over once one arrives.
+    private var openedAuto = false
+    private var openedPlanMode = false
+
+    /// Edits and safe commands run without asking. The window must always show this: with autoApprove in the config,
+    /// code mode starts in auto mode and the approval bar never appears for an edit.
+    var auto: Bool { transcript.mode?.auto ?? openedAuto }
+    var planMode: Bool { transcript.mode?.planMode ?? openedPlanMode }
 
     private var sessionId: String?
     private var connection: HelperConnection?
@@ -90,6 +98,8 @@ final class SessionModel {
                 sessionId = result["sessionId"]?.stringValue
                 model = result["model"]?.stringValue ?? ""
                 title = result["title"]?.stringValue
+                openedAuto = result["auto"]?.boolValue ?? false
+                openedPlanMode = result["planMode"]?.boolValue ?? false
                 phase = .open
             case .error(_, let message):
                 await fail(message, connection)

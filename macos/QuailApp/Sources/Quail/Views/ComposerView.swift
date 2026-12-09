@@ -64,8 +64,17 @@ struct StatusLine: View {
     var body: some View {
         HStack(spacing: 14) {
             Text(model.mode.capitalized).fontWeight(.medium)
+            if model.auto {
+                Text("Auto")
+                    .fontWeight(.semibold)
+                    .foregroundStyle(.orange)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 1)
+                    .background(.orange.opacity(0.15), in: Capsule())
+                    .help("Auto mode: edits and safe commands run without asking. Set autoApprove = false in config.toml to be asked first.")
+            }
+            if model.planMode { Text("Plan mode") }
             Text(model.model).font(.system(.caption, design: .monospaced))
-            if let mode = model.transcript.mode, mode.planMode { Text("Plan mode") }
             Spacer()
             Text(state)
             if let folder = model.folder {

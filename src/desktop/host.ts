@@ -165,7 +165,16 @@ export class SessionHost {
       summary: resumed?.summary,
     });
     this.live = { session, seq: 0, turns: 0 };
-    return ok({ sessionId: session.id, mode: session.mode, model: session.model, title: session.title });
+    // auto and planMode go with the reply because the app has to show auto mode from the start: with autoApprove
+    // set, code mode edits files without an approval. Later changes arrive as `mode` events.
+    return ok({
+      sessionId: session.id,
+      mode: session.mode,
+      model: session.model,
+      title: session.title,
+      auto: session.auto,
+      planMode: session.planMode,
+    });
   }
 
   private snapshot(live: Live): Served {
@@ -175,6 +184,8 @@ export class SessionHost {
       mode: session.mode,
       model: session.model,
       title: session.title,
+      auto: session.auto,
+      planMode: session.planMode,
       busy: live.turn !== undefined,
       pendingDecisions: this.broker.pending(session.id),
     });

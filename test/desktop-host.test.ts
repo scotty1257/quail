@@ -293,6 +293,20 @@ describe('session host', () => {
     if (!unavailable.ok) expect(unavailable.error.code).toBe('unavailable');
   });
 
+  it('tells the app whether edits run without asking (auto mode) when it opens and in a snapshot', async () => {
+    // The app must show auto mode: with autoApprove set, code mode edits files without an approval bar.
+    host = new SessionHost({ config: { ...testConfig(), autoApprove: true }, send: (f) => frames.push(f) });
+    const code = await openSession(codeProject(), { mode: 'code' });
+    expect(code).toMatchObject({ auto: true, planMode: false });
+    const snap = request('session.snapshot', { sessionId: code.sessionId });
+    await host.handle(snap);
+    expect(replyFor(snap.requestId)).toMatchObject({ ok: true, result: { auto: true, planMode: false } });
+    await host.closeAll();
+
+    host = new SessionHost({ config: { ...testConfig(), autoApprove: true }, send: (f) => frames.push(f) });
+    expect(await openSession(projectDir(), { mode: 'chat' })).toMatchObject({ auto: false });
+  });
+
   it('resumes a closed session by id in a fresh host, with the same id and mode', async () => {
     const cwd = projectDir();
     fake.script = [{ content: 'Noted.' }];
