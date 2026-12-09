@@ -1,0 +1,31 @@
+{
+  "blocks": [
+    {
+      "id": "t1:1",
+      "kind": "user",
+      "text": "Keep going.",
+      "turnId": "t1"
+    },
+    {
+      "before": 42,
+      "id": "t1:2",
+      "kind": "compaction",
+      "state": "done",
+      "turnId": "t1"
+    },
+    {
+      "id": "t1:5",
+      "kind": "assistant",
+      "streaming": false,
+      "text": "Picking up where we left off: the parser is ready.",
+      "toolCalls": [],
+      "turnId": "t1"
+    }
+  ],
+  "gapDetected": false,
+  "hiddenDropped": 0,
+  "lastSeq": 8,
+  "mode": null,
+  "outcome": "done",
+  "turnId": "t1"
+}

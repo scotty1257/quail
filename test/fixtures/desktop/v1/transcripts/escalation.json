@@ -1,0 +1,32 @@
+{
+  "blocks": [
+    {
+      "id": "t1:1",
+      "kind": "user",
+      "text": "Explain the grammar in docs/grammar.md.",
+      "turnId": "t1"
+    },
+    {
+      "from": "ornith-1.5:9b",
+      "id": "t1:3",
+      "kind": "escalation",
+      "reason": "the small model gave up twice on this task",
+      "to": "gpt-oss:20b",
+      "turnId": "t1"
+    },
+    {
+      "id": "t1:5",
+      "kind": "assistant",
+      "streaming": false,
+      "text": "The grammar has three rules.",
+      "toolCalls": [],
+      "turnId": "t1"
+    }
+  ],
+  "gapDetected": false,
+  "hiddenDropped": 0,
+  "lastSeq": 8,
+  "mode": null,
+  "outcome": "done",
+  "turnId": "t1"
+}

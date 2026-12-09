@@ -1,0 +1,46 @@
+{
+  "blocks": [
+    {
+      "id": "t1:1",
+      "kind": "user",
+      "text": "Plan the parser refactor.",
+      "turnId": "t1"
+    },
+    {
+      "id": "t1:4",
+      "kind": "plan",
+      "steps": [
+        {
+          "status": "done",
+          "text": "Read src/parser.ts"
+        },
+        {
+          "status": "in_progress",
+          "text": "Extract the tokenizer"
+        },
+        {
+          "status": "pending",
+          "text": "Update the tests"
+        }
+      ],
+      "turnId": "t1"
+    },
+    {
+      "id": "t1:5",
+      "kind": "assistant",
+      "streaming": false,
+      "text": "Step one is done; the tokenizer is next.",
+      "toolCalls": [],
+      "turnId": "t1"
+    }
+  ],
+  "gapDetected": false,
+  "hiddenDropped": 0,
+  "lastSeq": 8,
+  "mode": {
+    "auto": false,
+    "planMode": true
+  },
+  "outcome": "done",
+  "turnId": "t1"
+}

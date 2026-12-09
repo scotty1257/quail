@@ -1,0 +1,24 @@
+{
+  "blocks": [
+    {
+      "id": "t1:1",
+      "kind": "user",
+      "text": "Summarise src/parser.ts in one sentence.",
+      "turnId": "t1"
+    },
+    {
+      "id": "t1:3",
+      "kind": "assistant",
+      "streaming": false,
+      "text": "The parser turns tokens into a syntax tree.",
+      "toolCalls": [],
+      "turnId": "t1"
+    }
+  ],
+  "gapDetected": false,
+  "hiddenDropped": 0,
+  "lastSeq": 7,
+  "mode": null,
+  "outcome": "done",
+  "turnId": "t1"
+}

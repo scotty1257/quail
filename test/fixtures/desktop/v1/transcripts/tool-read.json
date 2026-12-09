@@ -1,0 +1,46 @@
+{
+  "blocks": [
+    {
+      "id": "t1:1",
+      "kind": "user",
+      "text": "What does src/parser.ts export?",
+      "turnId": "t1"
+    },
+    {
+      "id": "t1:3",
+      "kind": "assistant",
+      "streaming": false,
+      "text": "I'll read the file first.",
+      "toolCalls": [
+        "read_file"
+      ],
+      "turnId": "t1"
+    },
+    {
+      "callId": "c1",
+      "id": "t1:5",
+      "kind": "tool",
+      "label": "src/parser.ts",
+      "ms": 8,
+      "name": "read_file",
+      "risk": "safe",
+      "state": "done",
+      "summary": "read 3 lines",
+      "turnId": "t1"
+    },
+    {
+      "id": "t1:8",
+      "kind": "assistant",
+      "streaming": false,
+      "text": "It exports parse.",
+      "toolCalls": [],
+      "turnId": "t1"
+    }
+  ],
+  "gapDetected": false,
+  "hiddenDropped": 0,
+  "lastSeq": 10,
+  "mode": null,
+  "outcome": "done",
+  "turnId": "t1"
+}

@@ -1,0 +1,31 @@
+{
+  "blocks": [
+    {
+      "id": "t1:1",
+      "kind": "user",
+      "text": "List the parser's error cases.",
+      "turnId": "t1"
+    },
+    {
+      "ends": false,
+      "id": "t1:6",
+      "kind": "notice",
+      "text": "The model started repeating itself — retrying without thinking",
+      "turnId": "t1"
+    },
+    {
+      "id": "t1:8",
+      "kind": "assistant",
+      "streaming": false,
+      "text": "The parser reports three error cases: unbalanced braces, bad tokens and an empty input.",
+      "toolCalls": [],
+      "turnId": "t1"
+    }
+  ],
+  "gapDetected": false,
+  "hiddenDropped": 0,
+  "lastSeq": 12,
+  "mode": null,
+  "outcome": "done",
+  "turnId": "t1"
+}
