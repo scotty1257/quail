@@ -312,6 +312,9 @@ public actor HelperConnection {
             continuation.resume(returning: .ok(result ?? [:]))
         } else if let error {
             continuation.resume(returning: .error(code: error.code, message: error.message))
+        } else {
+            // The decoder never produces this, but a continuation left unresumed would hang its caller until timeout.
+            continuation.resume(returning: .error(code: .invalid, message: "The helper refused the request without a reason."))
         }
     }
 
