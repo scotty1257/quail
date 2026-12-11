@@ -5,6 +5,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 ## [Unreleased]
 
 ### Added
+- Run a skill yourself by typing `/<skill-name> [what to do]`. Skills appear in /help and tab completion marked "(skill)". If a project skill changed since you trusted the project, typing it says to read the file and run /trust. `quail doctor` names any skill hidden by a built-in or custom command of the same name.
 - quail finds skills: Agent Skills folders holding a `SKILL.md` (a `name` and `description`, then instructions) in `~/.config/quail/skills/` and, once you `/trust` the project, in `.quail/skills/`. A Claude Code skill can be copied in as it is. `quail doctor` shows how many loaded, any it skipped and why, and project skills waiting for `/trust`; editing a project skill needs `/trust` again, and the startup notice names the file that changed.
 - quail now runs on llama.cpp's `llama-server` by default: every mode uses `local/ornith-35b`, the Ornith-1.5-35B-A3B model, which was the fastest setup measured on this Mac (6.8 s per bench task). Set the GGUF file, port and server arguments in the new `[local]` table. Model names like `qwen3.5:4b` still run on Ollama.
 - When llama-server isn't running, quail starts it in the background, waits for it to load, and starts it again if it stops during a turn. It keeps running after quail exits, so the next session starts warm. Its output goes to `llama-server.log` in the data folder. Set `[local] start = false` to run the server yourself.
