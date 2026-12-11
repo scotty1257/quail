@@ -5,6 +5,7 @@ import { mcpChecks } from './doctor/mcp';
 import { modelChecks, thinkingCheck } from './doctor/models';
 import { nvidiaCheck, openRouterCheck } from './doctor/providers';
 import { configChecks, dataDirCheck, nodeCheck } from './doctor/setup';
+import { skillsCheck } from './doctor/skills';
 import { gitCheck, sandboxChecks, terminalCheck, webSearchCheck } from './doctor/system';
 import { voiceCheck } from './doctor/voice';
 
@@ -13,10 +14,10 @@ import { voiceCheck } from './doctor/voice';
  * src/doctor/; this one runs them in order and renders the report.
  */
 
-/** Everything quail depends on, checked in order. Never throws. */
+/** Everything quail depends on, checked in order; `cwd` is the project whose skills count. Never throws. */
 export async function runDoctor(
   config: Config,
-  o: { tty?: { isTTY?: boolean; columns?: number } } = {},
+  o: { tty?: { isTTY?: boolean; columns?: number }; cwd?: string } = {},
 ): Promise<Check[]> {
   return [
     nodeCheck(),
@@ -28,6 +29,7 @@ export async function runDoctor(
     await openRouterCheck(),
     await nvidiaCheck(),
     ...(await mcpChecks(config)),
+    skillsCheck(o.cwd ?? process.cwd()),
     gitCheck(),
     ...sandboxChecks(config),
     webSearchCheck(config),

@@ -1,0 +1,31 @@
+import { relative } from 'node:path';
+import { scanSkills } from '../skills';
+import type { Check } from './check';
+
+/**
+ * The skills quail loads for `cwd`: how many from the user's folder and the project's, the folders it skipped and
+ * why, and project skills waiting for /trust. Having no skills is fine; the line warns only about something to fix.
+ */
+export function skillsCheck(cwd: string): Check {
+  const { skills, skipped, waiting } = scanSkills(cwd);
+  const shown = (file: string) => {
+    const rel = relative(cwd, file);
+    return rel.startsWith('..') ? file : rel;
+  };
+  const project = skills.filter((s) => s.source === 'project').length;
+  const parts = [
+    skills.length ? `${skills.length} loaded (${skills.length - project} user, ${project} project)` : 'none',
+  ];
+  const fixes: string[] = [];
+  if (skipped.length) {
+    parts.push(`skipped ${skipped.map((s) => `${s.folder} (${s.reason})`).join(', ')}`);
+    fixes.push(`Fix the SKILL.md of ${skipped.map((s) => shown(s.file)).join(', ')}`);
+  }
+  if (waiting.length) {
+    const one = waiting.length === 1;
+    parts.push(`${waiting.map(shown).join(', ')} ${one ? 'waits' : 'wait'} for /trust`);
+    fixes.push(`Read ${one ? 'it' : 'them'}, then run /trust (or \`quail trust\`) to load project skills`);
+  }
+  if (!fixes.length) return { name: 'Skills', status: 'ok', detail: parts[0] };
+  return { name: 'Skills', status: 'warn', detail: parts.join('; '), fix: fixes.join('. ') };
+}

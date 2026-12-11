@@ -564,7 +564,7 @@ function cmdRename(ctx: SlashContext) {
 
 async function cmdDoctor(ctx: SlashContext) {
   const { s, md, stdout } = ctx;
-  md(doctorMarkdown(await runDoctor(s.config, { tty: stdout })));
+  md(doctorMarkdown(await runDoctor(s.config, { tty: stdout, cwd: s.cwd })));
 }
 
 function cmdContext(ctx: SlashContext) {

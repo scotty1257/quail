@@ -93,9 +93,22 @@ function readText(p: string): string | undefined {
   }
 }
 
+/** Where a project's skills live, relative to the project: `<this>/<name>/SKILL.md`. */
+export const PROJECT_SKILLS = '.quail/skills';
+
+/** The names in a directory, sorted; none when it is missing or unreadable. */
+function sortedNames(dir: string): string[] {
+  try {
+    return readdirSync(dir).sort();
+  } catch {
+    return [];
+  }
+}
+
 /**
- * What /trust covers in `cwd`, as it is on disk now: `.quail/settings.toml` and every project command file with a
- * shell expansion (`` !`…` ``). Changing, adding or removing any of them changes the hash, so it needs /trust again.
+ * What /trust covers in `cwd`, as it is on disk now: `.quail/settings.toml`, every project command file with a
+ * shell expansion (`` !`…` ``) and every project skill's SKILL.md (a skill steers the model as much as a command does).
+ * Changing, adding or removing any of them changes the hash, so it needs /trust again.
  */
 export function trustFiles(cwd: string): TrustFile[] {
   const files: TrustFile[] = [];
@@ -110,6 +123,11 @@ export function trustFiles(cwd: string): TrustFile[] {
   for (const name of names) {
     const text = readText(join(cwd, '.quail', 'commands', name));
     if (text?.includes('!`')) files.push({ path: `.quail/commands/${name}`, text });
+  }
+  for (const name of sortedNames(join(cwd, PROJECT_SKILLS))) {
+    const path = `${PROJECT_SKILLS}/${name}/SKILL.md`;
+    const text = readText(join(cwd, path));
+    if (text !== undefined) files.push({ path, text });
   }
   return files;
 }
@@ -272,13 +290,13 @@ export function trustedSummary(files: string[], cwd: string): string {
   const parts: string[] = [];
   if (files.length)
     parts.push(
-      `Trusted ${files.join(', ')} as they are now: hooks, checks, allow rules and command shell are on until one of them changes.`,
+      `Trusted ${files.join(', ')} as they are now: hooks, checks, allow rules, command shell and project skills are on until one of them changes.`,
     );
   if (files.includes(SETTINGS_FILE)) parts.push(SCRIPTS_CAVEAT);
   if (servers.length)
     parts.push(`quail can start the project's own language servers (${listed(cwd, servers)}) until they change.`);
   if (!parts.length)
-    return 'Trusted this project. It has no .quail/settings.toml, project commands that run shell, or language servers of its own yet.';
+    return 'Trusted this project. It has no .quail/settings.toml, project commands that run shell, skills or language servers of its own yet.';
   return parts.join(' ');
 }
 
@@ -363,7 +381,7 @@ export function loadSettings(config: Config, cwd: string, extra: Partial<Rules> 
  */
 function trustNeeds(cwd: string, files: TrustFile[], trusted: boolean): string[] {
   const needs: string[] = [];
-  const shell = files.filter((f) => f.path !== SETTINGS_FILE).map((f) => f.path);
+  const shell = files.filter((f) => f.path.startsWith('.quail/commands/')).map((f) => f.path);
   if (shell.length && !trusted) needs.push(`${shell.join(', ')} ${shell.length === 1 ? 'runs' : 'run'} shell commands`);
   const servers = allProjectServerBinaries(cwd).filter((b) => !isServerTrusted(cwd, b));
   if (servers.length) {

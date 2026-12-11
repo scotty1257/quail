@@ -28,6 +28,9 @@ export const commandsDir = () => join(configDir(), 'commands');
 /** User-level custom agents (`*.md`). */
 export const agentsDir = () => join(configDir(), 'agents');
 
+/** User-level skills: one folder per skill, holding its `SKILL.md` and any files it uses. */
+export const skillsDir = () => join(configDir(), 'skills');
+
 /** API keys saved with `quail setup <provider>` or /connect. */
 export const credentialsPath = () => join(configDir(), 'credentials.json');
 

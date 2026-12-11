@@ -61,9 +61,11 @@ describe('doctor', () => {
   it('reports an unreachable server and config issues without throwing', async () => {
     noHostedKeys();
     const config = { ...onOllama(), configIssues: [{ path: 'ui.mosue', message: 'unknown setting' }] };
-    const checks = await runDoctor(config, { tty: { isTTY: true, columns: 100 } });
+    const cwd = mkdtempSync(join(tmpdir(), 'quail-doctor-proj-'));
+    const checks = await runDoctor(config, { tty: { isTTY: true, columns: 100 }, cwd });
     const by = Object.fromEntries(checks.map((c) => [c.name, c]));
     expect(by['Node.js'].status).toBe('ok');
+    expect(by.Skills).toEqual({ name: 'Skills', status: 'ok', detail: 'none' });
     expect(by.Ollama.status).toBe('fail');
     expect(by.Ollama.fix).toContain('ollama serve');
     expect(by.Terminal.status).toBe('ok');
