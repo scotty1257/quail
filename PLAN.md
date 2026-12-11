@@ -42,10 +42,17 @@ Paths:
 - Data: `~/.local/share/quail/quail.db`
 - Per project: `QUAIL.md` / `AGENTS.md` / `CLAUDE.md`
 
-## 3. Models (based on what's in `ollama list` on this 24 GB Mac)
+## 3. Models (measured on the 48 GB Mac, 2026-12-11)
 
 | Role | Default | Why |
 |---|---|---|
+| ask, chat, code, heavy, fast | `local/ornith-35b`: Ornith-1.5-35B-A3B Q4_K_M on llama-server | 6.8 s per live bench task, 10/10, 86 tok/s (docs/performance.md, "48 GB Mac"). One server holds one model, so every role shares it and nothing swaps. |
+| embeddings | off (`embed = ""`) | The old default was an Ollama model. Memory recalls by keyword; set `models.embed` to turn semantic search back on. |
+
+The server is configured in `[local]` and started by quail (src/llamastart.ts). Bare model names still go to Ollama;
+`<provider>/<id>` goes to a provider. Switch models with `/model <name>` in the REPL and `-m` on the CLI.
+
+---|---|---|
 | ask (fast) | `qwen3.5:4b` | Quick and good general knowledge. Use thinking off for speed and on with `/think`. |
 | assistant | `nemotron-3.5-bolt:e4b` or `qwen3.5:4b` | Benchmark both in Phase 5 and pick one. |
 | code (fast) | `hf.co/saidutta69/lfm2.5-2.6b-fable5-coding-agent-heretic:Q4_K_M` | Small and tuned for agent work. Check that its tool calling works. |
@@ -433,16 +440,16 @@ Mac (CLAUDE.md). The engine and model were chosen by measurement (docs/performan
 with Ornith-1.5-35B-A3B, 6.8 s per live task against 21.9 s for the 9B and 11.7 s on MLX. Ollama stays as an option
 for bare model names but stops being the default.
 
-1. [ ] **A local OpenAI-compatible server needs no API key.** A provider whose `baseUrl` is on this machine
+1. [x] **A local OpenAI-compatible server needs no API key.** A provider whose `baseUrl` is on this machine
    (localhost, 127.0.0.1, ::1) runs without a key; `listProviders` shows it ready. Found running mlx_lm.server.
-2. [ ] **`quail bench` exits non-zero when a run fails.** A backend error printed ✗ and exited 0.
-3. [ ] **llama-server is the default backend.** A `[local]` config table (GGUF path, port, server args, `start`)
+2. [x] **`quail bench` exits non-zero when a run fails.** A backend error printed ✗ and exited 0.
+3. [x] **llama-server is the default backend.** A `[local]` config table (GGUF path, port, server args, `start`)
    defines a built-in `local` provider of kind llama-server; every mode's default model is `local/…`. When the
    server isn't running, quail starts it in the background from that table (logs in the data folder) and waits for
    `/health`, as `startOllama` does for Ollama; it restarts it when it stops mid-turn. `quail doctor` checks
    llama-server, the model file and the server instead of Ollama for local models. Semantic memory's embedding
    model is off by default (it was an Ollama model).
-4. [ ] **Docs.** README's setup and models sections, PLAN §3, CHANGELOG.
+4. [x] **Docs.** README's setup and models sections, PLAN §3, CHANGELOG.
 
 ## 6. Testing
 

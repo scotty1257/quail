@@ -5,6 +5,9 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 ## [Unreleased]
 
 ### Added
+- quail now runs on llama.cpp's `llama-server` by default: every mode uses `local/ornith-35b`, the Ornith-1.5-35B-A3B model, which was the fastest setup measured on this Mac (6.8 s per bench task). Set the GGUF file, port and server arguments in the new `[local]` table. Model names like `qwen3.5:4b` still run on Ollama.
+- When llama-server isn't running, quail starts it in the background, waits for it to load, and starts it again if it stops during a turn. It keeps running after quail exits, so the next session starts warm. Its output goes to `llama-server.log` in the data folder. Set `[local] start = false` to run the server yourself.
+- `quail doctor` checks llama-server, the model file and the server for local models, and no longer reports Ollama when no model uses it. `quail models` and `quail eval` work without Ollama when no model uses it.
 - `npm run build:all` (or `./scripts/build-all.mjs`) builds everything in one command: the `quail` CLI, the desktop helper and, when Xcode is installed, `dist/Quail.app`. It installs dependencies first when they're missing or out of date, and it runs the full check first if you pass `--check`. Pass `--no-mac` to skip the app or `--bundle-node <node>` for a self-contained one. Without Xcode it skips the app, says why and builds the rest.
 - An early native Mac app: `npm run mac:app` builds `dist/Quail.app` (Xcode required). Each window opens a folder in Code, Chat or Ask mode with its own engine, streams the reply with tool rows, and asks before changing anything in a decision bar with the same choices as the terminal. An **Auto** badge shows when your config lets edits run without asking. See docs/desktop/app.md for what it can't do yet.
 - The Mac app behaves more like a Mac app. Each window's title bar names the folder, with the mode and model under it and a folder icon you can drag or ⌘-click. File ▸ Open Folder… (⌘O) and Open Recent bring an open folder's window forward instead of starting a second engine on it. A Conversation menu has Stop (⌘.), Allow Once (⌘↩), Decline and Reveal in Finder (⇧⌘R), each enabled only when it can act. Quail ▸ Settings… (⌘,) shows and opens your config.toml. You can drop a folder on the start window, and the app has its own icon.
@@ -112,6 +115,8 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - A big model directing a small one: with `models.agent` set to a smaller model, the `task` tool tells the main model to give its subagents narrow jobs and check their reports, and each subagent's line names its model.
 
 ### Changed
+- Semantic memory is off by default, because its embedding model was an Ollama model. Memory still recalls by keyword. Set `models.embed` (for example `embeddinggemma`) to turn it back on.
+- The heavy model now defaults to the same model as every other mode, so escalating to it changes nothing. The `gpt-oss:20b` context and keep-alive defaults are gone.
 - The spinner no longer says how many tokens of prompt the model is reading; it shows the turn's word until the reply starts. `/perf` still has the numbers.
 - Read-only pipelines such as `git log --oneline | head -5`, and a read-only command that only quiets output (`ls -la 2>/dev/null`), now run without asking. A chain with `;`, `&&`, `||` or `&` still asks, and so does anything that writes a file, reads input, uses `~` or runs code.
 - Read-only commands such as `ls` and `git status` show in the transcript's safe colour, as they do in the approval prompt, and resumed sessions colour tool calls by their real risk.

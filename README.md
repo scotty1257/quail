@@ -1,11 +1,11 @@
 # quail
 
-A terminal harness for small local LLMs running on [Ollama](https://ollama.com). It has three modes: ask questions, write code, and talk to a personal assistant that remembers you.
+A terminal harness for local LLMs, built for one Mac: it runs Ornith-1.5-35B-A3B on llama.cpp's `llama-server` by default ([Ollama](https://ollama.com) and hosted models still work). It has three modes: ask questions, write code, and talk to a personal assistant that remembers you.
 
 ```
 ╭──────────────────────────────────────────────────────╮
 │     ╭╮    quail v0.1.0                               │
-│    ▟◉▶    code · qwen3.5:4b                          │
+│    ▟◉▶    code · local/ornith-35b                    │
 │   ▟██▛    ~/repos/my-app                             │
 │    ╹╹     shift+tab: auto mode · /help for commands  │
 ╰──────────────────────────────────────────────────────╯
@@ -19,7 +19,15 @@ npm run build
 npm link          # puts `quail` on your PATH (undo with: npm unlink -g quail)
 ```
 
-Requires Node 22.13+ and a running Ollama.
+Requires Node 22.13+, llama.cpp and the model file:
+
+```sh
+brew install llama.cpp
+uvx --from huggingface_hub hf download ornith-ai/Ornith-1.5-35B-A3B-GGUF Ornith-1.5-35B-Q4_K_M.gguf \
+  --local-dir ~/models/ornith-35b-gguf
+```
+
+quail starts `llama-server` itself when it isn't running (see [Local server](#local-server-llama-server)).
 
 ## Use
 
@@ -44,7 +52,7 @@ Requires Node 22.13+ and a running Ollama.
 | `quail memory [list\|add\|rm]` | Manage what quail remembers |
 | `quail settings` | Change settings with the arrow keys: models, approvals, interface, voice (the same page as `/settings`) |
 | `quail config [list\|get\|set]` | Create the config file and print its path; `list`, `get <key>` and `set <key> <value>` read and change settings from a script (`quail config set maxSteps 60`) |
-| `quail doctor` | Check Ollama, your models, the config, MCP servers, git, the sandbox, the terminal and disk use |
+| `quail doctor` | Check the local server (or Ollama), your models, the config, MCP servers, git, the sandbox, the terminal and disk use |
 | `quail sessions [list\|search\|rm\|prune]` | List, find, delete or prune saved sessions |
 
 **In the app:** `/help`, `/code`, `/chat`, `/model`, `/heavy [on|off]`, `/think [on|off]`, `/auto [on|off]`, `/plan [on|off]`, `/agents`, `/jobs`, `/permissions`, `/trust`, `/web`, `/retry`, `/rewind`, `/undo`, `/diff [turn|git]`, `/clear`, `/compact`, `/context`, `/perf`, `/resume`, `/sessions <search>`, `/rename <title>`, `/copy [code|<n>|list]`, `/export`, `/memory`, `/todos`, `/say`, `/mcp`, `/doctor`, `/config`, `/settings`, plus your own commands.
@@ -384,9 +392,8 @@ A passing run can still be a messy one, so on coding tasks quail also checks eac
 ```toml
 userName = "Scott"
 [models]
-chat  = "qwen3.5:4b"
-code  = "qwen3.5:4b"
-heavy = "gpt-oss:20b"
+chat  = "local/ornith-35b"
+code  = "local/ornith-35b"
 [think]
 code = true
 [context]
@@ -399,7 +406,7 @@ Other settings worth knowing:
 
 | Setting | Default | |
 |---|---|---|
-| `startOllama` | `true` | Start `ollama serve` when the local server isn't running (also if it stops mid-session) |
+| `startOllama` | `true` | Start `ollama serve` when it isn't running (also if it stops mid-session); only for Ollama model names |
 | `ui.notify`, `ui.notifyAfter` | `true`, `20` | Working/idle in the terminal title; the bell after a turn of 20 s or more |
 | `ui.notifyStyle` | `"bell"` | `"system"` for a macOS notification with the start of the answer, or `"both"` |
 | `ui.links` | `"auto"` | Clickable file paths in terminals that support them (`"on"`, `"off"`) |
@@ -411,6 +418,32 @@ Other settings worth knowing:
 | `checks.lspDiagnostics` | `true` | Check each edited file with its language server and return the errors with the edit result |
 | `tools.surface` | `"core"` | `"core"` declares each mode's core tools and leaves the rest for `tool_search`/`call_tool`; `"all"` declares every tool up front (more for a small model to choose from) |
 | `tools.maxOutputTokens` | `4000` | Token cap per tool result; longer output keeps its head and tail and the rest is saved to a scratch file |
+
+### Local server: llama-server
+
+Every mode defaults to `local/ornith-35b`, which goes to llama.cpp's `llama-server` on this machine. The part after
+`local/` is only a label: the server holds one model. The `[local]` table says which model and how to run it:
+
+```toml
+[local]
+model = "~/models/ornith-35b-gguf/Ornith-1.5-35B-Q4_K_M.gguf"   # ~ is expanded
+port  = 8080                                                    # on 127.0.0.1
+args  = ["-c", "131072", "-np", "1", "-fa", "on", "--jinja", "-ngl", "99"]
+start = true
+```
+
+When the server isn't running, quail starts it in the background, waits up to 180 s for it to load, and starts it
+again if it stops during a turn. It keeps running after quail exits, so the next session starts with a warm cache. Its
+output goes to `~/.local/share/quail/llama-server.log`. Set `start = false` to run the server yourself. Only your own
+config.toml can set `[local]`; a project's `.quail/settings.toml` can't. A `[providers.local]` of your own replaces
+the built-in provider, and quail won't start it. `quail doctor` checks `llama-server`, the model file and the server.
+
+Model names without a `provider/` prefix (`qwen3.5:4b`) still go to Ollama. Semantic memory is off by default,
+because its embedding model was an Ollama one; memory still recalls by keyword. Set `models.embed` (for example
+`embeddinggemma`) to turn it back on.
+
+Why this model and server: on this Mac, Ornith-1.5-35B-A3B on llama-server finished the bench's live tasks in 6.8 s
+each, against 21.9 s for the 9B and 11.7 s on MLX ([docs/performance.md](docs/performance.md)).
 
 ### Hosted models (OpenRouter, NVIDIA NIM, Nous Research)
 
