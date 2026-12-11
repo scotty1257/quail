@@ -1,7 +1,9 @@
-import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { chmodSync, mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { loadCommands } from '../src/commands';
 import { DEFAULTS } from '../src/config';
 import { skillsCheck } from '../src/doctor/skills';
 import { skillsDir } from '../src/paths';
@@ -206,8 +208,106 @@ describe('project skills and trust', () => {
   it("don't say they run shell in the startup notice, and /trust names them", () => {
     const cwd = temp('quail-skills-proj-');
     writeSkill(projectSkills(cwd), 'deploy', skill('Deploys the app'));
-    expect(loadSettings(structuredClone(DEFAULTS), cwd).untrusted ?? '').not.toContain('shell');
+    expect(loadSettings(structuredClone(DEFAULTS), cwd).untrusted ?? '').not.toContain('shell commands');
     expect(trustedSummary(trustProject(cwd), cwd)).toContain('skills');
+  });
+
+  it('wait for /trust in the startup notice, which names a SKILL.md that changed since /trust', () => {
+    const cwd = temp('quail-skills-proj-');
+    writeSkill(projectSkills(cwd), 'deploy', skill('Deploys the app'));
+    writeSkill(projectSkills(cwd), 'review', skill('Reviews'));
+    const before = loadSettings(structuredClone(DEFAULTS), cwd).untrusted ?? '';
+    expect(before).toContain('project skills deploy, review in .quail/skills/');
+    expect(before).toContain('/trust');
+    expect(before).not.toContain('changed');
+
+    trustProject(cwd);
+    expect(loadSettings(structuredClone(DEFAULTS), cwd).untrusted).toBeUndefined();
+    writeSkill(projectSkills(cwd), 'deploy', skill('Deploys the app', 'Changed.'));
+    const after = loadSettings(structuredClone(DEFAULTS), cwd).untrusted ?? '';
+    expect(after).toContain('.quail/skills/deploy/SKILL.md changed since you last trusted this project');
+    expect(after).not.toContain('review/SKILL.md changed');
+    expect(after).toContain('trust this project again');
+  });
+});
+
+/** Makes a FIFO at `path`: opening one for reading blocks until a writer comes, unless quail opens it non-blocking. */
+const fifo = (path: string) => execFileSync('mkfifo', [path]);
+
+describe('project files that are not small regular files', () => {
+  it('a SKILL.md that is a FIFO or a symlink to /dev/zero is hashed, never read, and skipped once trusted', () => {
+    const cwd = temp('quail-skills-proj-');
+    mkdirSync(join(projectSkills(cwd), 'pipe'), { recursive: true });
+    fifo(join(projectSkills(cwd), 'pipe', 'SKILL.md'));
+    mkdirSync(join(projectSkills(cwd), 'zero'), { recursive: true });
+    symlinkSync('/dev/zero', join(projectSkills(cwd), 'zero', 'SKILL.md'));
+    const started = Date.now();
+    const files = trustFiles(cwd);
+    expect(files.map((f) => [f.path, f.problem])).toEqual([
+      ['.quail/skills/pipe/SKILL.md', "it isn't a regular file"],
+      ['.quail/skills/zero/SKILL.md', 'it points outside the project'],
+    ]);
+    expect(scanSkills(cwd).waiting).toHaveLength(2);
+    trustProject(cwd);
+    const scan = scanSkills(cwd);
+    expect(Date.now() - started).toBeLessThan(5000);
+    expect(scan.skills).toEqual([]);
+    expect(scan.skipped.map((s) => [s.folder, s.reason])).toEqual([
+      ['pipe', "it isn't a regular file"],
+      ['zero', 'it points outside the project'],
+    ]);
+  });
+
+  it('a user SKILL.md that is a FIFO is skipped without blocking', () => {
+    mkdirSync(join(skillsDir(), 'pipe'), { recursive: true });
+    fifo(join(skillsDir(), 'pipe', 'SKILL.md'));
+    expect(scanSkills(temp('quail-skills-proj-')).skipped).toMatchObject([
+      { folder: 'pipe', reason: "it isn't a regular file" },
+    ]);
+  });
+
+  it('an oversized project SKILL.md is not read, but growing it still needs /trust again', () => {
+    const cwd = temp('quail-skills-proj-');
+    const dir = writeSkill(projectSkills(cwd), 'huge', skill('Big', 'x'.repeat(300 * 1024)));
+    const [file] = trustFiles(cwd);
+    expect(file.problem).toContain('256 KB');
+    expect(file.text.length).toBeLessThan(100);
+    trustProject(cwd);
+    expect(scanSkills(cwd).skipped).toMatchObject([{ folder: 'huge', reason: expect.stringContaining('256 KB') }]);
+    writeFileSync(join(dir, 'SKILL.md'), skill('Big', 'y'.repeat(400 * 1024)));
+    expect(isProjectTrusted(cwd)).toBe(false);
+  });
+
+  it('a settings.toml or command file symlinked to /dev/zero is not read', () => {
+    const cwd = temp('quail-skills-proj-');
+    mkdirSync(join(cwd, '.quail', 'commands'), { recursive: true });
+    symlinkSync('/dev/zero', join(cwd, '.quail', 'settings.toml'));
+    symlinkSync('/dev/zero', join(cwd, '.quail', 'commands', 'zero.md'));
+    writeFileSync(join(cwd, '.quail', 'commands', 'fine.md'), 'Say hi.\n');
+    expect(trustFiles(cwd).map((f) => [f.path, f.problem])).toEqual([
+      ['.quail/settings.toml', "it isn't a regular file"],
+      ['.quail/commands/zero.md', "it isn't a regular file"],
+    ]);
+    expect(loadSettings(structuredClone(DEFAULTS), cwd).untrusted).toContain("it isn't a regular file");
+    expect(loadCommands(cwd).map((c) => c.name)).toContain('/fine');
+    expect(loadCommands(cwd).map((c) => c.name)).not.toContain('/zero');
+  });
+
+  it('a project skill whose folder or SKILL.md points outside the project is skipped', () => {
+    const cwd = temp('quail-skills-proj-');
+    const elsewhere = writeSkill(temp('quail-skills-elsewhere-'), 'away', skill('Lives elsewhere'));
+    mkdirSync(projectSkills(cwd), { recursive: true });
+    symlinkSync(elsewhere, join(projectSkills(cwd), 'away'));
+    mkdirSync(join(projectSkills(cwd), 'linked'));
+    symlinkSync(join(elsewhere, 'SKILL.md'), join(projectSkills(cwd), 'linked', 'SKILL.md'));
+    writeSkill(projectSkills(cwd), 'inside', skill('Stays home'));
+    trustProject(cwd);
+    const scan = scanSkills(cwd);
+    expect(scan.skills.map((s) => s.name)).toEqual(['inside']);
+    expect(scan.skipped.map((s) => [s.folder, s.reason])).toEqual([
+      ['away', 'it points outside the project'],
+      ['linked', 'it points outside the project'],
+    ]);
   });
 });
 

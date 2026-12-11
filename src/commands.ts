@@ -1,9 +1,10 @@
 import { execFile } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
 import { basename, join, relative } from 'node:path';
 import { promisify } from 'node:util';
 import { commandsDir } from './paths';
-import { isProjectTrusted, trustFiles } from './settings';
+import { isProjectTrusted, MAX_TRUST_FILE, trustFiles } from './settings';
+import { readSmallFile } from './util/smallfile';
 
 /**
  * Custom slash commands: Markdown prompt templates in ~/.config/quail/commands/*.md
@@ -45,12 +46,10 @@ export interface CustomCommand {
 }
 
 function parse(file: string, source: CustomCommand['source']): CustomCommand | undefined {
-  let raw: string;
-  try {
-    raw = readFileSync(file, 'utf8');
-  } catch {
-    return;
-  }
+  // Capped like /trust's read: a project can ship a command file that is a symlink to /dev/zero.
+  const found = readSmallFile(file, MAX_TRUST_FILE);
+  if (!found || !('text' in found)) return;
+  const raw = found.text;
   let text = raw;
   const meta: Record<string, string> = {};
   const fm = text.match(/^---\n([\s\S]*?)\n---\n?/);

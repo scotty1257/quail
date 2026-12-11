@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { parse } from 'smol-toml';
@@ -11,6 +11,7 @@ import { realRoot, realTarget, resolvePath, within } from './pathutil';
 import { writePrivateFile } from './privatefs';
 import { canSandbox, type Offline, sandboxRootProblem, spawnSandboxed } from './sandbox';
 import { parseShellLine } from './tools/shellwords';
+import { readSmallFile } from './util/smallfile';
 
 /**
  * Effective per-project settings: the user's config plus the project's `.quail/settings.toml`,
@@ -82,16 +83,14 @@ const MAX_TRUSTED = 20;
 /** A file whose exact content /trust vouches for, by its path in the project (`.quail/settings.toml`). */
 export interface TrustFile {
   path: string;
+  /** The file's text, or a fixed placeholder when it wasn't read (see `problem`), so changing it still changes the hash. */
   text: string;
+  /** Why the file wasn't read (not a regular file, too big, outside the project): it is then never used. */
+  problem?: string;
 }
 
-function readText(p: string): string | undefined {
-  try {
-    return readFileSync(p, 'utf8');
-  } catch {
-    return undefined;
-  }
-}
+/** The most quail reads of a project file that /trust covers: a cloned repo can ship a symlink to /dev/zero. */
+export const MAX_TRUST_FILE = 256 * 1024;
 
 /** Where a project's skills live, relative to the project: `<this>/<name>/SKILL.md`. */
 export const PROJECT_SKILLS = '.quail/skills';
@@ -106,28 +105,42 @@ function sortedNames(dir: string): string[] {
 }
 
 /**
+ * A project file as /trust sees it, read only when it is a regular file of at most MAX_TRUST_FILE bytes. Anything
+ * else gets a placeholder naming the problem and size, so it is hashed (adding or growing it needs /trust again) but
+ * never read or used. Undefined when the file doesn't exist.
+ */
+function trustFile(cwd: string, path: string, root = realPath(cwd)): TrustFile | undefined {
+  const abs = join(cwd, path);
+  const outside = (p: string) => !within(root, realPath(p));
+  if (path.startsWith(`${PROJECT_SKILLS}/`) && (outside(dirname(abs)) || outside(abs))) {
+    if (!existsSync(abs)) return undefined;
+    return { path, text: '\0skipped:outside', problem: 'it points outside the project' };
+  }
+  const found = readSmallFile(abs, MAX_TRUST_FILE);
+  if (!found) return undefined;
+  if ('text' in found) return { path, text: found.text };
+  return { path, text: `\0skipped:${found.problem}:${found.size}`, problem: found.problem };
+}
+
+/**
  * What /trust covers in `cwd`, as it is on disk now: `.quail/settings.toml`, every project command file with a
  * shell expansion (`` !`…` ``) and every project skill's SKILL.md (a skill steers the model as much as a command does).
- * Changing, adding or removing any of them changes the hash, so it needs /trust again.
+ * Changing, adding or removing any of them changes the hash, so it needs /trust again. A command file quail can't
+ * read safely counts too, since it can't tell whether it runs shell.
  */
 export function trustFiles(cwd: string): TrustFile[] {
   const files: TrustFile[] = [];
-  const settings = readText(projectSettingsPath(cwd));
-  if (settings !== undefined) files.push({ path: SETTINGS_FILE, text: settings });
-  let names: string[] = [];
-  try {
-    names = readdirSync(join(cwd, '.quail', 'commands'))
-      .filter((f) => f.endsWith('.md'))
-      .sort();
-  } catch {}
-  for (const name of names) {
-    const text = readText(join(cwd, '.quail', 'commands', name));
-    if (text?.includes('!`')) files.push({ path: `.quail/commands/${name}`, text });
+  const settings = trustFile(cwd, SETTINGS_FILE);
+  if (settings) files.push(settings);
+  const commands = sortedNames(join(cwd, '.quail', 'commands')).filter((f) => f.endsWith('.md'));
+  for (const name of commands) {
+    const file = trustFile(cwd, `.quail/commands/${name}`);
+    if (file && (file.problem || file.text.includes('!`'))) files.push(file);
   }
+  const root = realPath(cwd);
   for (const name of sortedNames(join(cwd, PROJECT_SKILLS))) {
-    const path = `${PROJECT_SKILLS}/${name}/SKILL.md`;
-    const text = readText(join(cwd, path));
-    if (text !== undefined) files.push({ path, text });
+    const file = trustFile(cwd, `${PROJECT_SKILLS}/${name}/SKILL.md`, root);
+    if (file) files.push(file);
   }
   return files;
 }
@@ -144,6 +157,8 @@ interface TrustRecord {
   hashes: string[];
   roots: string[];
   servers: string[];
+  /** Each file's hash at the last /trust, by path, so the notice can name what changed since. */
+  files: Record<string, string>;
 }
 
 const git = (cwd: string, args: string[]) =>
@@ -206,9 +221,27 @@ function readTrust(): { projects: Record<string, TrustRecord>; old: boolean } {
   const projects = isRecord(raw) && raw.version === 2 && isRecord(raw.projects) ? raw.projects : {};
   const record = (v: unknown): TrustRecord =>
     isRecord(v)
-      ? { hashes: strs(v.hashes), roots: strs(v.roots), servers: strs(v.servers) }
-      : { hashes: strs(v), roots: [], servers: [] };
+      ? { hashes: strs(v.hashes), roots: strs(v.roots), servers: strs(v.servers), files: fileHashes(v.files) }
+      : { hashes: strs(v), roots: [], servers: [], files: {} };
   return { projects: Object.fromEntries(Object.entries(projects).map(([k, v]) => [k, record(v)])), old: false };
+}
+
+/** The per-file hashes of a trust record, keeping only well-formed entries. */
+function fileHashes(v: unknown): Record<string, string> {
+  if (!isRecord(v)) return {};
+  return Object.fromEntries(Object.entries(v).filter((e): e is [string, string] => typeof e[1] === 'string'));
+}
+
+/**
+ * The trust files added, changed or removed since this project directory was last trusted, by path; none when it
+ * was never trusted here or the record predates per-file hashes.
+ */
+function changedSinceTrust(cwd: string, files: TrustFile[]): string[] {
+  const before = readTrust().projects[trustPlace(cwd).key]?.files ?? {};
+  if (!Object.keys(before).length) return [];
+  const now = Object.fromEntries(files.map((f) => [f.path, hash(f.text)]));
+  const paths = [...new Set([...Object.keys(before), ...Object.keys(now)])].sort();
+  return paths.filter((p) => before[p] !== now[p]);
 }
 
 function writeTrust(projects: Record<string, TrustRecord>) {
@@ -260,7 +293,7 @@ export function trustProject(cwd: string): string[] {
   const files = trustFiles(cwd);
   const { projects } = readTrust();
   const { key, root } = trustPlace(cwd);
-  const rec = projects[key] ?? { hashes: [], roots: [], servers: [] };
+  const rec = projects[key] ?? { hashes: [], roots: [], servers: [], files: {} };
   const h = trustHash(files);
   const add = (list: string[], items: string[], max: number) =>
     [...list.filter((x) => !items.includes(x)), ...items].slice(-max);
@@ -271,6 +304,7 @@ export function trustProject(cwd: string): string[] {
     hashes: add(rec.hashes, [h], MAX_TRUSTED),
     roots: add(rec.roots, root ? [root] : [], MAX_TRUSTED),
     servers: add(rec.servers, servers, MAX_SERVERS),
+    files: Object.fromEntries(files.map((f) => [f.path, hash(f.text)])),
   };
   writeTrust(projects);
   return files.map((f) => f.path);
@@ -340,14 +374,24 @@ export function loadSettings(config: Config, cwd: string, extra: Partial<Rules> 
   const out: Settings = { rules, hooks, checks, key, trusted };
   const needsTrust = trustNeeds(cwd, files, trusted);
   const untrusted = () => {
-    if (needsTrust.length) out.untrusted = untrustedNotice(needsTrust, trusted);
+    if (!needsTrust.length) return out;
+    const changed = trusted ? [] : changedSinceTrust(cwd, files);
+    const needs = changed.length
+      ? [...needsTrust, `${changed.join(', ')} changed since you last trusted this project`]
+      : needsTrust;
+    out.untrusted = untrustedNotice(needs, trusted || changed.length > 0);
     return out;
   };
 
-  const text = files.find((f) => f.path === SETTINGS_FILE)?.text;
-  if (text === undefined) return untrusted();
+  const settings = files.find((f) => f.path === SETTINGS_FILE);
+  if (settings === undefined) return untrusted();
   const p = projectSettingsPath(cwd);
   out.projectFile = p;
+  if (settings.problem) {
+    out.untrusted = `quail ignored ${p}: ${settings.problem}. Make it a regular file of at most 256 KB.`;
+    return out;
+  }
+  const text = settings.text;
   let proj: Record<string, unknown>;
   try {
     proj = parse(text) as Record<string, unknown>;
@@ -376,13 +420,18 @@ export function loadSettings(config: Config, cwd: string, extra: Partial<Rules> 
 
 /**
  * What in the project waits for /trust, apart from settings.toml (loadSettings adds that once it has parsed it):
- * command files that run shell, and the project's own language servers, which also wait when they are new or changed
+ * command files that run shell, project skills, and the project's own language servers, which also wait when they are new or changed
  * since the last /trust.
  */
 function trustNeeds(cwd: string, files: TrustFile[], trusted: boolean): string[] {
   const needs: string[] = [];
   const shell = files.filter((f) => f.path.startsWith('.quail/commands/')).map((f) => f.path);
   if (shell.length && !trusted) needs.push(`${shell.join(', ')} ${shell.length === 1 ? 'runs' : 'run'} shell commands`);
+  const skills = files.filter((f) => f.path.startsWith(`${PROJECT_SKILLS}/`)).map((f) => f.path.split('/')[2]);
+  if (skills.length && !trusted)
+    needs.push(
+      `${skills.length === 1 ? 'project skill' : 'project skills'} ${skills.join(', ')} in ${PROJECT_SKILLS}/`,
+    );
   const servers = allProjectServerBinaries(cwd).filter((b) => !isServerTrusted(cwd, b));
   if (servers.length) {
     const one = servers.length === 1;

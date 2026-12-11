@@ -1,7 +1,8 @@
-import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { skillsDir } from './paths';
-import { isProjectTrusted, PROJECT_SKILLS, trustFiles } from './settings';
+import { isProjectTrusted, MAX_TRUST_FILE, PROJECT_SKILLS, trustFiles } from './settings';
+import { readSmallFile } from './util/smallfile';
 
 /**
  * Skills in the Agent Skills format Claude Code uses: a folder holding `SKILL.md`, which starts with YAML frontmatter
@@ -46,8 +47,8 @@ export interface SkillScan {
 
 /** Agent Skills names: lowercase letters, digits and hyphens, not starting with a hyphen. */
 const NAME = /^[a-z0-9][a-z0-9-]{0,63}$/;
-/** A SKILL.md bigger than this is skipped: it would not fit a small model's context anyway. */
-const MAX_BYTES = 256 * 1024;
+/** A SKILL.md bigger than this (256 KB) is skipped: it would not fit a small model's context anyway. */
+const MAX_BYTES = MAX_TRUST_FILE;
 const MAX_DESCRIPTION = 200;
 
 /**
@@ -97,28 +98,11 @@ function oneLine(text: string): string {
 /** A folder's SKILL.md read, or why it couldn't be; undefined when the folder holds no SKILL.md (not a skill). */
 type Found = { text: string } | { reason: string } | undefined;
 
-/** Reads a user skill's SKILL.md from disk. */
+/** Reads a user skill's SKILL.md from disk, never past MAX_BYTES (a symlink to /dev/zero would read forever). */
 function readUserSkill(file: string): Found {
-  try {
-    const st = statSync(file);
-    if (!st.isFile()) return undefined;
-    if (st.size > MAX_BYTES) return { reason: "it's over 256 KB" };
-    return { text: readFileSync(file, 'utf8') };
-  } catch (e) {
-    const code = (e as NodeJS.ErrnoException).code;
-    if (code === 'ENOENT' || code === 'ENOTDIR') return undefined;
-    return { reason: `couldn't read it: ${(e as Error).message}` };
-  }
-}
-
-/** Whether a folder holds a SKILL.md file, whether or not it can be read. */
-function hasSkillFile(file: string): boolean {
-  try {
-    return statSync(file).isFile();
-  } catch (e) {
-    const code = (e as NodeJS.ErrnoException).code;
-    return code !== 'ENOENT' && code !== 'ENOTDIR';
-  }
+  const found = readSmallFile(file, MAX_BYTES);
+  if (!found) return undefined;
+  return 'text' in found ? { text: found.text } : { reason: found.problem };
 }
 
 /** The skill a SKILL.md describes, or why it is skipped. */
@@ -182,17 +166,17 @@ export function scanSkills(cwd: string): SkillScan {
   const root = join(cwd, PROJECT_SKILLS);
   const files = trustFiles(cwd);
   if (isProjectTrusted(cwd, files)) {
-    const trusted = new Map(files.map((f) => [f.path, f.text]));
+    const trusted = new Map(files.map((f) => [f.path, f]));
     const read = (file: string, folder: string): Found => {
-      const text = trusted.get(`${PROJECT_SKILLS}/${folder}/SKILL.md`);
-      if (text !== undefined) return { text };
-      return hasSkillFile(file) ? { reason: "couldn't read it" } : undefined;
+      const found = trusted.get(`${PROJECT_SKILLS}/${folder}/SKILL.md`);
+      if (found) return found.problem ? { reason: found.problem } : { text: found.text };
+      return existsSync(file) ? { reason: "couldn't read it" } : undefined;
     };
     collect(root, 'project', read, byName, skipped);
   } else {
     for (const folder of folders(root)) {
       const file = join(root, folder, 'SKILL.md');
-      if (hasSkillFile(file)) waiting.push(file);
+      if (existsSync(file)) waiting.push(file);
     }
   }
   const skills = [...byName.values()].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
