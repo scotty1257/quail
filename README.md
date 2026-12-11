@@ -286,6 +286,36 @@ Review this diff for bugs and risky changes. Focus: $ARGUMENTS
 
 A project command's shell parts stay off until you trust the project with `/trust` or `quail trust`; the rest of the prompt still works. Trust covers the exact command files, so changing, adding or removing one asks again. Commands in your own config directory need no project trust.
 
+### Skills
+
+A skill is a folder holding a `SKILL.md`, in the same format as Claude Code's skills, so you can copy one in as it is:
+
+```markdown
+---
+name: release
+description: Cut a release: bump the version, update CHANGELOG.md, tag it
+---
+1. Read CHANGELOG.md and decide the next version from the Unreleased section.
+2. Run scripts/bump.sh <version> (it's in this skill's folder).
+…
+```
+
+quail reads skills from `~/.config/quail/skills/<name>/SKILL.md` and, once you trust the project with `/trust`, from
+`.quail/skills/<name>/SKILL.md`. Other files in the folder (scripts, references) belong to the skill.
+
+- **The model uses them on its own.** In code and chat mode it sees each skill's name and description, and before a
+  task that matches one it loads the instructions with the `skill` tool, which can also read the skill's other
+  files. Only the names and descriptions are always in its prompt; the list is read when the session starts, so a
+  new skill appears in the next session.
+- **You can run one yourself:** `/release 2.1.0`. Skills appear in `/help` and tab completion marked "(skill)". A
+  built-in or custom command with the same name wins; `quail doctor` says when one hides a skill.
+- **Trust.** A project's skills stay off until you trust the project, and changing, adding or removing a project
+  `SKILL.md` needs `/trust` again. Only `SKILL.md` is covered by trust, not the skill's other files. Reading a secret
+  file (such as a `.env`) through a skill counts as reading a secret, so later network calls ask first.
+- **Limits.** A `name` is lowercase letters, digits and dashes; a description is cut to one line of 200 characters;
+  a `SKILL.md` over 256 KB is skipped. `quail doctor` lists skipped skills and why. Benchmarks and `quail eval` don't
+  load your skills, so their results stay comparable.
+
 ### Local API: `quail serve`
 
 `quail serve [port]` starts an HTTP API on 127.0.0.1 (default port 4317) and prints a token. Start it in the directory
