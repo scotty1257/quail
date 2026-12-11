@@ -45,7 +45,7 @@ async function noteEmbedResult(c: Config, ok: boolean) {
 }
 
 async function embedOne(c: Config, text: string): Promise<number[] | undefined> {
-  if (embedPaused()) return;
+  if (!c.models.embed || embedPaused()) return; // no embedding model set: keyword recall only
   const v = await embed(c.host, c.models.embed, [text]);
   await noteEmbedResult(c, !!v);
   return v?.[0];
@@ -166,7 +166,7 @@ export async function saveMemory(c: Config, text: string): Promise<number> {
 /** Embed any memories saved before the embedding model was available. */
 export async function backfillEmbeddings(c: Config) {
   const missing = store.memoriesWithEmbeddings().filter((m) => !m.embedding);
-  if (!missing.length || embedPaused()) return;
+  if (!c.models.embed || !missing.length || embedPaused()) return;
   const vecs = await embed(
     c.host,
     c.models.embed,

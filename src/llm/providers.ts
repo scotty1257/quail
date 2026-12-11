@@ -2,9 +2,9 @@ import { storedKey } from '../credentials';
 import { isLocalHost } from '../util/http';
 
 /**
- * Hosted, OpenAI-compatible providers. A model named `<provider>/<model>` (e.g.
- * `openrouter/nousresearch/hermes-4-405b` or `nous/Hermes-4-70B`) is sent to that
- * provider; every other model name goes to Ollama as before.
+ * OpenAI-compatible providers, hosted or on this machine. A model named `<provider>/<model>` (e.g.
+ * `local/ornith-35b` or `openrouter/nousresearch/hermes-4-405b`) is sent to that provider; every other model name
+ * goes to Ollama.
  */
 export interface Provider {
   /** "openai" (default): any OpenAI-compatible API. "llama-server": llama.cpp's server, with exact cache counters. */
@@ -23,7 +23,20 @@ export interface Provider {
   body?: Record<string, unknown>;
 }
 
+/** The port quail's own llama-server listens on unless `[local] port` says otherwise. */
+export const DEFAULT_LOCAL_PORT = 8080;
+
+/** The base URL of quail's own llama-server on `port` (always this machine: quail starts it). */
+export const localBaseUrl = (port: number) => `http://127.0.0.1:${port}/v1`;
+
+/**
+ * The built-in `local` provider: the llama-server quail starts from the `[local]` table (src/llamastart.ts). A user's
+ * own `[providers.local]` replaces it whole (loadConfig).
+ */
+export const localProvider = (port: number): Provider => ({ kind: 'llama-server', baseUrl: localBaseUrl(port) });
+
 export const DEFAULT_PROVIDERS: Record<string, Provider> = {
+  local: localProvider(DEFAULT_LOCAL_PORT),
   openrouter: {
     baseUrl: 'https://openrouter.ai/api/v1',
     apiKeyEnv: 'OPENROUTER_API_KEY',

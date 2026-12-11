@@ -46,3 +46,18 @@ export function missingTools(tasks: Task[], tools: Tools = SYSTEM_TOOLS): string
     );
   return missing;
 }
+
+/**
+ * The Ollama models among `models` that aren't pulled (`local/…` and hosted ones are never checked). `installed` asks
+ * Ollama and is only called when some model is an Ollama name, so evals of `local/…` models run without Ollama.
+ */
+export async function unpulledModels(
+  models: string[],
+  isRemote: (model: string) => boolean,
+  installed: () => Promise<string[]>,
+): Promise<string[]> {
+  const ollama = models.filter((m) => !isRemote(m));
+  if (!ollama.length) return [];
+  const names = await installed();
+  return ollama.filter((m) => !names.includes(m));
+}

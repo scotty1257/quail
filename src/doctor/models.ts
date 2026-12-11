@@ -1,5 +1,6 @@
 import { thinkToggleMarked } from '../agent/think';
 import type { Config } from '../config';
+import { managedLocal } from '../llamastart';
 import { allCalibrations } from '../llm/calibration';
 import { listModels } from '../llm/client';
 import { missingKey, remoteModel } from '../llm/providers';
@@ -7,13 +8,29 @@ import { gb, memoryBudget, modelFit } from '../memfit';
 import type { Check } from './check';
 
 /**
- * The model server and the models each role uses: whether Ollama answers, whether each local model is pulled and fits
- * the GPU, and whether each hosted model's provider has a key.
+ * The model server and the models each role uses: whether Ollama answers, whether each Ollama model is pulled and
+ * fits the GPU, and whether each hosted model's provider has a key. Ollama is only checked when a role uses it, and
+ * quail's own llama-server is checked in ./local.ts.
  */
 export async function modelChecks(config: Config): Promise<Check[]> {
   const out: Check[] = [];
   const add = (c: Check) => out.push(c);
-  const local = Object.entries(config.models).filter(([, m]) => m && !remoteModel(m));
+  const ollama = Object.entries(config.models).filter(([, m]) => m && !remoteModel(m));
+  if (ollama.length) await ollamaChecks(config, ollama, add);
+  for (const [role, m] of Object.entries(config.models)) {
+    const r = m && !managedLocal(config, m) ? remoteModel(m) : undefined;
+    if (r)
+      add(
+        !missingKey(r)
+          ? { name: `Provider ${r.provider}`, status: 'ok', detail: `${role}: ${m}` }
+          : { name: `Provider ${r.provider}`, status: 'fail', detail: `no API key (${role}: ${m})`, fix: r.keyHint },
+      );
+  }
+  return out;
+}
+
+/** Whether Ollama answers, and whether each role's Ollama model (`ollama`: role → model pairs) is pulled and fits. */
+async function ollamaChecks(config: Config, ollama: [string, string][], add: (c: Check) => void) {
   let installed: Set<string> | undefined;
   const sizes = new Map<string, number>();
   const started = Date.now();
@@ -41,14 +58,14 @@ export async function modelChecks(config: Config): Promise<Check[]> {
   } catch (e) {
     add({
       name: 'Ollama',
-      status: local.length ? 'fail' : 'warn',
+      status: 'fail',
       detail: `${config.host}: ${(e as Error).message.split('\n')[0]}`,
       fix: 'Start it with `ollama serve` (or open the Ollama app), or set host in the config',
     });
   }
   if (installed) {
     const byModel = new Map<string, string[]>();
-    for (const [role, m] of local) byModel.set(m, [...(byModel.get(m) ?? []), role]);
+    for (const [role, m] of ollama) byModel.set(m, [...(byModel.get(m) ?? []), role]);
     for (const [m, roles] of byModel) {
       const ok = installed.has(m) || installed.has(`${m}:latest`) || installed.has(m.replace(/:latest$/, ''));
       const size = sizes.get(m) ?? sizes.get(`${m}:latest`);
@@ -76,16 +93,6 @@ export async function modelChecks(config: Config): Promise<Check[]> {
       );
     }
   }
-  for (const [role, m] of Object.entries(config.models)) {
-    const r = m ? remoteModel(m) : undefined;
-    if (r)
-      add(
-        !missingKey(r)
-          ? { name: `Provider ${r.provider}`, status: 'ok', detail: `${role}: ${m}` }
-          : { name: `Provider ${r.provider}`, status: 'fail', detail: `no API key (${role}: ${m})`, fix: r.keyHint },
-      );
-  }
-  return out;
 }
 
 /**

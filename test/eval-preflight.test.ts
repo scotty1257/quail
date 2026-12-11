@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { missingTools, nodeStripsTypes } from '../src/eval/preflight';
+import { describe, expect, it, vi } from 'vitest';
+import { missingTools, nodeStripsTypes, unpulledModels } from '../src/eval/preflight';
 import { SUITES } from '../src/eval/suites';
 import type { Task } from '../src/eval/task';
 
@@ -50,5 +50,21 @@ describe('nodeStripsTypes', () => {
     expect(nodeStripsTypes('v23.5.0', undefined)).toBe(false);
     expect(nodeStripsTypes('v23.6.0', undefined)).toBe(true);
     expect(nodeStripsTypes('v24.0.0', undefined)).toBe(true);
+  });
+});
+
+describe('unpulledModels', () => {
+  const remote = (m: string) => m.includes('/');
+
+  it("doesn't ask Ollama when every model runs elsewhere", async () => {
+    const installed = vi.fn(async () => [] as string[]);
+    expect(await unpulledModels(['local/ornith-35b', 'openrouter/x/y'], remote, installed)).toEqual([]);
+    expect(installed).not.toHaveBeenCalled();
+  });
+
+  it('names the Ollama models that are not pulled', async () => {
+    expect(await unpulledModels(['local/m', 'qwen3.5:4b', 'small'], remote, async () => ['small'])).toEqual([
+      'qwen3.5:4b',
+    ]);
   });
 });

@@ -306,6 +306,33 @@
     "test": ""
   },
   {
+    "id": "config:local.model",
+    "kind": "config",
+    "label": "local.model",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "config:local.port",
+    "kind": "config",
+    "label": "local.port",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "config:local.start",
+    "kind": "config",
+    "label": "local.start",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
     "id": "config:location",
     "kind": "config",
     "label": "location",

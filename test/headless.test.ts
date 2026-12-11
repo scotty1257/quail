@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { chmodSync, lstatSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
@@ -39,8 +39,25 @@ afterAll(async () => {
   fake.close();
 });
 
-/** Run quail against the fake Ollama with only the variables below: nothing from the developer's shell. */
+/**
+ * A config that sends every role to the fake's model and never starts llama-server: the default `local/…` models
+ * would reach a real server on this machine. `top` goes before the tables (top-level keys such as maxSteps).
+ */
+const testConfig = (top = '') =>
+  `${top}[models]\nask = "small"\nchat = "small"\ncode = "small"\nheavy = "small"\nfast = "small"\n[local]\nstart = false\n`;
+
+/** Write `text` as the config in `home`. */
+function writeConfig(home: string, text: string) {
+  mkdirSync(join(home, '.config', 'quail'), { recursive: true });
+  writeFileSync(join(home, '.config', 'quail', 'config.toml'), text);
+}
+
+/**
+ * Run quail against the fake Ollama with only the variables below: nothing from the developer's shell. A home with
+ * no config gets testConfig().
+ */
 async function quail(home: string, cwd: string, args: string[], stdin = '') {
+  if (!existsSync(join(home, '.config', 'quail', 'config.toml'))) writeConfig(home, testConfig());
   const env = {
     PATH: process.env.PATH ?? '/usr/bin:/bin',
     HOME: home,
@@ -95,8 +112,7 @@ describe('quail -p', () => {
 describe('quail -p when quail stops the turn early', () => {
   it('exits 1 and says why when the step limit ends the run', async () => {
     const { home, cwd } = dirs();
-    mkdirSync(join(home, '.config', 'quail'), { recursive: true });
-    writeFileSync(join(home, '.config', 'quail', 'config.toml'), 'maxSteps = 2\n');
+    writeConfig(home, testConfig('maxSteps = 2\n'));
     writeFileSync(join(cwd, 'a.txt'), 'alpha\n');
     const read = { tool_calls: [{ function: { name: 'read_file', arguments: { path: 'a.txt' } } }] };
     fake.script = [read, read, { content: 'never reached' }];
@@ -160,8 +176,6 @@ describe('quail with a mistyped subcommand', () => {
 
   it('still runs a lone word that is no near miss', async () => {
     const { home, cwd } = dirs();
-    mkdirSync(join(home, '.config', 'quail'), { recursive: true });
-    writeFileSync(join(home, '.config', 'quail', 'config.toml'), '[models]\nchat = "small"\n');
     fake.script = [{ content: 'hi back' }];
 
     const { stdout } = await quail(home, cwd, ['hello']);

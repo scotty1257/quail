@@ -1,5 +1,6 @@
 import type { Config } from './config';
 import type { Check, CheckStatus } from './doctor/check';
+import { localChecks } from './doctor/local';
 import { mcpChecks } from './doctor/mcp';
 import { modelChecks, thinkingCheck } from './doctor/models';
 import { nvidiaCheck, openRouterCheck } from './doctor/providers';
@@ -21,6 +22,7 @@ export async function runDoctor(
     nodeCheck(),
     ...configChecks(config),
     dataDirCheck(),
+    ...(await localChecks(config)),
     ...(await modelChecks(config)),
     ...[thinkingCheck()].filter((c) => c !== undefined),
     await openRouterCheck(),

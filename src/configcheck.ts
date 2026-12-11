@@ -35,10 +35,14 @@ const RANGES: Record<string, [number, number]> = {
   'ui.notifyAfter': [0, 86_400],
   'voice.maxSeconds': [1, 600],
   maxSteps: [1, 10_000],
+  'local.port': [1, 65_535],
 };
 
 /** Numbers that count something, so 2.5 steps is as wrong as -2. */
-const WHOLE_NUMBERS = new Set(['compaction.cooldownSteps']);
+const WHOLE_NUMBERS = new Set(['compaction.cooldownSteps', 'local.port']);
+
+/** Lists that become command-line arguments, so every item must be a string. */
+const STRING_LISTS = new Set(['local.args']);
 
 function distance(a: string, b: string): number {
   const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]);
@@ -167,6 +171,8 @@ export function validateConfig(raw: Record<string, unknown>, defaults: Record<st
         issues.push({ path, message: 'must be a list of strings' });
       return;
     }
+    if (STRING_LISTS.has(path) && (v as unknown[]).some((x) => typeof x !== 'string'))
+      return drop(obj, key, path, 'a list of strings', v);
     const allowed = ENUMS[path];
     if (allowed && !allowed.includes(v as string)) {
       issues.push({

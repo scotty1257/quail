@@ -1,0 +1,189 @@
+import type { ChildProcess, SpawnOptions } from 'node:child_process';
+import { EventEmitter } from 'node:events';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { homedir, tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { DEFAULTS, type LocalServer } from '../src/config';
+import {
+  ensureLlamaServer,
+  expandHome,
+  findLlamaServer,
+  llamaLogPath,
+  llamaServerArgv,
+  managedLocal,
+} from '../src/llamastart';
+import { localProvider } from '../src/llm/providers';
+
+const servers: Server[] = [];
+afterEach(() => {
+  for (const s of servers.splice(0)) s.close();
+});
+
+/** A port nothing listens on (taken from the OS, then released). */
+async function freePort(): Promise<number> {
+  const s = createServer();
+  await new Promise<void>((r) => s.listen(0, '127.0.0.1', r));
+  const { port } = s.address() as AddressInfo;
+  await new Promise((r) => s.close(r));
+  return port;
+}
+
+/** A stand-in llama-server on `port`: /health answers 503 (loading) `loading` times, then 200. */
+async function healthServer(port: number, loading = 0) {
+  let calls = 0;
+  const s = createServer((req, res) => {
+    if (req.url !== '/health') return res.writeHead(404).end();
+    calls++;
+    res.writeHead(calls <= loading ? 503 : 200).end(calls <= loading ? '{"error":{}}' : '{"status":"ok"}');
+  });
+  servers.push(s);
+  await new Promise<void>((r) => s.listen(port, '127.0.0.1', r));
+}
+
+/** [local] with a model file in a temp folder (created unless `missing`). */
+function local(port: number, missing = false): LocalServer {
+  const dir = mkdtempSync(join(tmpdir(), 'quail-gguf-'));
+  const model = join(dir, 'model.gguf');
+  if (!missing) writeFileSync(model, 'gguf');
+  return { ...DEFAULTS.local, model, port };
+}
+
+/** A spawn that records its call and, instead of running anything, brings up a fake server on the port. */
+function fakeSpawn(port: number, loading = 2) {
+  const calls: { bin: string; args: string[]; opts: SpawnOptions }[] = [];
+  const spawn = (bin: string, args: string[], opts: SpawnOptions) => {
+    calls.push({ bin, args, opts });
+    void healthServer(port, loading);
+    return Object.assign(new EventEmitter(), { unref() {} }) as unknown as ChildProcess;
+  };
+  return { calls, spawn };
+}
+
+describe('the [local] llama-server command line', () => {
+  it('expands ~, binds to this machine only, and adds [local] args', () => {
+    expect(expandHome('~/models/m.gguf')).toBe(join(homedir(), 'models/m.gguf'));
+    expect(expandHome('/abs/m.gguf')).toBe('/abs/m.gguf');
+    expect(llamaServerArgv({ ...DEFAULTS.local, model: '~/m.gguf', port: 8090 })).toEqual([
+      '-m',
+      join(homedir(), 'm.gguf'),
+      '--host',
+      '127.0.0.1',
+      '--port',
+      '8090',
+      ...['-c', '131072', '-np', '1', '-fa', 'on', '--jinja', '-ngl', '99'],
+    ]);
+  });
+
+  it('finds the binary on PATH', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'quail-bin-'));
+    writeFileSync(join(dir, 'llama-server'), '');
+    const old = process.env.PATH;
+    try {
+      process.env.PATH = dir;
+      expect(findLlamaServer([])).toBe(join(dir, 'llama-server'));
+      process.env.PATH = tmpdir();
+      expect(findLlamaServer([])).toBeUndefined();
+    } finally {
+      process.env.PATH = old;
+    }
+  });
+});
+
+describe('which models quail starts llama-server for', () => {
+  const config = () => structuredClone(DEFAULTS);
+
+  it('local/… models on the built-in provider at [local] port', () => {
+    expect(managedLocal(config(), 'local/ornith-35b')).toEqual(DEFAULTS.local);
+    expect(managedLocal(config(), 'qwen3.5:4b')).toBeUndefined();
+    expect(managedLocal(config(), 'openrouter/x/y')).toBeUndefined();
+    const moved = config();
+    moved.local.port = 8090;
+    moved.providers.local = localProvider(8090);
+    expect(managedLocal(moved, 'local/m')?.port).toBe(8090);
+  });
+
+  it("not the user's own [providers.local]", () => {
+    const own = config();
+    own.providers.local = { baseUrl: 'http://127.0.0.1:8081/v1' };
+    expect(managedLocal(own, 'local/m')).toBeUndefined();
+  });
+});
+
+describe('starting llama-server', () => {
+  it('spawns it detached with the [local] argv, logs to the data folder, and waits for /health', async () => {
+    const port = await freePort();
+    const { calls, spawn } = fakeSpawn(port, 2);
+    const lines: string[] = [];
+    const l = local(port);
+    await ensureLlamaServer(l, {
+      findBin: () => '/opt/bin/llama-server',
+      spawn,
+      pollMs: 20,
+      log: (s) => lines.push(s),
+    });
+    expect(calls).toHaveLength(1);
+    expect(calls[0].bin).toBe('/opt/bin/llama-server');
+    expect(calls[0].args).toEqual(llamaServerArgv(l));
+    expect(calls[0].opts.detached).toBe(true);
+    // Output goes to the log (a file descriptor), not to quail's terminal.
+    expect(calls[0].opts.stdio).toEqual(['ignore', expect.any(Number), expect.any(Number)]);
+    expect(llamaLogPath().startsWith(process.env.QUAIL_DATA_DIR!)).toBe(true);
+    expect(readFileSync(llamaLogPath(), 'utf8')).toContain('quail started llama-server');
+    expect(lines[0]).toMatch(/^Starting llama-server with model\.gguf on port \d+/);
+    expect(lines.at(-1)).toMatch(/llama-server is ready/);
+  });
+
+  it('leaves a running server alone, and waits for one that is still loading', async () => {
+    const port = await freePort();
+    await healthServer(port, 2);
+    const { calls, spawn } = fakeSpawn(port);
+    await ensureLlamaServer(local(port), { findBin: () => '/opt/bin/llama-server', spawn, pollMs: 20 });
+    await ensureLlamaServer(local(port), { findBin: () => '/opt/bin/llama-server', spawn, pollMs: 20 });
+    expect(calls).toHaveLength(0);
+  });
+
+  it('says to install llama.cpp when llama-server is not on PATH', async () => {
+    const port = await freePort();
+    await expect(ensureLlamaServer(local(port), { findBin: () => undefined })).rejects.toThrow(
+      /brew install llama\.cpp/,
+    );
+  });
+
+  it('names [local] model when the model file is missing', async () => {
+    const port = await freePort();
+    const { calls, spawn } = fakeSpawn(port);
+    await expect(
+      ensureLlamaServer(local(port, true), { findBin: () => '/opt/bin/llama-server', spawn }),
+    ).rejects.toThrow(/model\.gguf doesn't exist.*\[local\] model/);
+    expect(calls).toHaveLength(0);
+  });
+
+  it('shows the end of the log when the server stops while starting', async () => {
+    const port = await freePort();
+    const dir = mkdtempSync(join(tmpdir(), 'quail-fake-llama-'));
+    const script = join(dir, 'llama-server');
+    writeFileSync(script, '#!/bin/sh\necho "loading model"\necho "main: error: failed to load model" >&2\nexit 1\n');
+    chmodSync(script, 0o755);
+    const err = await ensureLlamaServer(local(port), { findBin: () => script, pollMs: 50, timeoutMs: 10_000 }).catch(
+      (e: Error) => e,
+    );
+    expect(err).toBeInstanceOf(Error);
+    const message = (err as Error).message;
+    expect(message).toContain('stopped while starting (exit code 1)');
+    expect(message).toContain(llamaLogPath());
+    expect(message).toContain('failed to load model');
+    expect(message).not.toContain('quail started llama-server');
+  });
+
+  it('gives up after the timeout, pointing at the log', async () => {
+    const port = await freePort();
+    const spawn = () => Object.assign(new EventEmitter(), { unref() {} }) as unknown as ChildProcess;
+    mkdirSync(process.env.QUAIL_DATA_DIR!, { recursive: true });
+    await expect(
+      ensureLlamaServer(local(port), { findBin: () => '/opt/bin/llama-server', spawn, pollMs: 20, timeoutMs: 200 }),
+    ).rejects.toThrow(/didn't become ready within 0 s.*llama-server\.log/);
+  });
+});

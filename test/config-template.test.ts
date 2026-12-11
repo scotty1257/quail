@@ -17,11 +17,25 @@ describe('CONFIG_TEMPLATE', () => {
   });
 });
 
-describe('the default heavy model', () => {
-  // qwen3.8:27b-mlx (18 GB) ran out of memory on a 24 GB Mac, whose GPU gets about 16 GB.
-  it('fits on a 24 GB Mac', () => {
-    expect(DEFAULTS.models.heavy).toBe('gpt-oss:20b');
-    expect(CONFIG_TEMPLATE).toContain('# heavy = "gpt-oss:20b"');
-    expect(CONFIG_TEMPLATE).not.toContain('qwen3.8');
+describe('the default models', () => {
+  // One llama-server holds one model: every role on it means nothing swaps, and escalation to heavy is a no-op.
+  it('all run on the local llama-server, with semantic memory off', () => {
+    for (const role of ['ask', 'chat', 'code', 'heavy', 'fast'] as const)
+      expect(DEFAULTS.models[role]).toBe('local/ornith-35b');
+    expect(DEFAULTS.models.embed).toBe('');
+    expect(CONFIG_TEMPLATE).toContain('# heavy = "local/ornith-35b"');
+    expect(CONFIG_TEMPLATE).toContain('[local]');
+    // The old default heavy model's overrides served only it.
+    expect(DEFAULTS.context).toEqual({ default: 131072 });
+    expect(DEFAULTS.keepAlive).toEqual({ default: '30m' });
+  });
+
+  it('has a [local] example for each default, uncommented as-is', () => {
+    const table = CONFIG_TEMPLATE.slice(CONFIG_TEMPLATE.indexOf('\n[local]') + 1);
+    const lines = table
+      .split('\n')
+      .slice(1, 5)
+      .map((l) => l.replace(/^# /, '').replace(/\s+#.*$/, ''));
+    expect(parse(lines.join('\n'))).toEqual(DEFAULTS.local);
   });
 });

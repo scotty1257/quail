@@ -3,6 +3,7 @@ import type { Session } from '../agent/session';
 import { type Config, routeModel } from '../config';
 import { type OutputFormat, runHeadless } from '../headless';
 import { runInteractive } from '../interactive';
+import { managedLocal } from '../llamastart';
 import { listModels, OllamaUnavailable } from '../llm/client';
 import { missingKey, remoteModel } from '../llm/providers';
 import { killAllLsp } from '../lsp';
@@ -154,10 +155,18 @@ async function readStdin(): Promise<string> {
 }
 
 /**
- * Make sure the model can run before the session starts: a hosted one needs its key; a local one needs the server
- * (started if it's down and config startOllama allows) and the model installed (offered as a pull at a terminal).
+ * Make sure the model can run before the session starts: a `local/…` one needs quail's llama-server (started if it's
+ * down and `[local] start` allows); a hosted one needs its key; an Ollama one needs the server (started if it's down
+ * and config startOllama allows) and the model installed (offered as a pull at a terminal).
  */
 async function checkModel(config: Config, model: string) {
+  const local = managedLocal(config, model);
+  if (local?.start) {
+    const { ensureLlamaServer } = await import('../llamastart');
+    const log = (s: string) => process.stderr.write(chalk.hex(theme.faint)(`  ${s}\n`));
+    await ensureLlamaServer(local, { log }).catch((e: Error) => fail(e.message));
+    return;
+  }
   const remote = remoteModel(model);
   if (remote) {
     if (missingKey(remote)) fail(`No API key for ${remote.provider}. Set it with ${chalk.bold(remote.keyHint)}`);

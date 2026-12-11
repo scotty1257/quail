@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { parse } from 'smol-toml';
 import { type ConfigIssue, validateConfig } from './configcheck';
-import { DEFAULT_PROVIDERS, type Provider, setProviders } from './llm/providers';
+import { DEFAULT_LOCAL_PORT, DEFAULT_PROVIDERS, localProvider, type Provider, setProviders } from './llm/providers';
 import type { McpServerConfig } from './mcp/transport';
 import { configPath, personaPath } from './paths';
 import { writePrivateFile } from './privatefs';
@@ -38,6 +38,13 @@ export interface Config {
   checkpoints: boolean;
   /** Start `ollama serve` when the (local) server isn't running. */
   startOllama: boolean;
+  /**
+   * quail's own llama-server, behind the built-in `local` provider (`local/<name>` models; the name is only a label,
+   * the server holds one model). model: the GGUF file (`~` is the home folder); port: where it listens on 127.0.0.1;
+   * args: extra llama-server arguments; start: start it in the background when it isn't running (src/llamastart.ts).
+   * Only the user's config sets this: project settings never read it, so a repo can't choose what quail runs.
+   */
+  local: LocalServer;
   /** Run auto-approved shell commands in a macOS sandbox that only allows writes inside the project. */
   sandbox: boolean;
   /** Load the model in the background at startup. */
@@ -141,6 +148,14 @@ export interface Config {
   providers: Record<string, Provider>;
 }
 
+/** The `[local]` table (Config.local). */
+export interface LocalServer {
+  model: string;
+  port: number;
+  args: string[];
+  start: boolean;
+}
+
 export type HookEvent = 'PreToolUse' | 'PostToolUse' | 'UserPromptSubmit' | 'Stop';
 export interface Hook {
   event: HookEvent;
@@ -189,19 +204,21 @@ export const DEFAULTS: Config = {
   userName: '',
   assistantName: 'quail',
   models: {
-    ask: 'qwen3.5:4b',
-    chat: 'qwen3.5:4b',
-    code: 'qwen3.5:4b',
-    heavy: 'gpt-oss:20b',
-    fast: 'qwen3.5:4b',
-    embed: 'embeddinggemma',
+    // One server holds one model, so every role uses it: nothing swaps, and escalation to heavy is a no-op.
+    ask: 'local/ornith-35b',
+    chat: 'local/ornith-35b',
+    code: 'local/ornith-35b',
+    heavy: 'local/ornith-35b',
+    fast: 'local/ornith-35b',
+    // Semantic memory is off until an embedding model is set (keyword recall still works).
+    embed: '',
     agent: '',
   },
   think: { ask: false, chat: false, code: true },
   thinking: { policy: 'router' },
   watchdog: { requestSec: 300, maxTokens: 8192 },
-  context: { default: 131072, 'gpt-oss:20b': 32768 },
-  keepAlive: { default: '30m', 'gpt-oss:20b': '3m' },
+  context: { default: 131072 },
+  keepAlive: { default: '30m' },
   temperature: { ask: 0.6, chat: 0.7, code: 0.2 },
   autoApprove: false,
   autoApproveNetwork: true,
@@ -211,6 +228,14 @@ export const DEFAULTS: Config = {
   checkpoints: true,
   sandbox: true,
   startOllama: true,
+  local: {
+    model: '~/models/ornith-35b-gguf/Ornith-1.5-35B-Q4_K_M.gguf',
+    port: DEFAULT_LOCAL_PORT,
+    // The setup measured on the 48 GB Mac (docs/performance.md): a 128k window, one slot so the whole cache serves
+    // the one conversation, flash attention, the model's own chat template (tool calls need it), all layers on the GPU.
+    args: ['-c', '131072', '-np', '1', '-fa', 'on', '--jinja', '-ngl', '99'],
+    start: true,
+  },
   warmup: true,
   telemetry: true,
   telemetryDays: 90,
@@ -350,6 +375,7 @@ export function loadConfig(): Config {
       const { raw, skipped } = parseConfigText(readFileSync(path, 'utf8'));
       const issues = [...skipped, ...validateConfig(raw, DEFAULTS as unknown as Record<string, unknown>)];
       config = merge(defaults(), raw);
+      applyLocalProvider(config, raw);
       if (issues.length) config.configIssues = issues;
     } catch (e) {
       throw new Error(`Could not parse ${path}: ${explainTomlError((e as Error).message)}`);
@@ -358,6 +384,19 @@ export function loadConfig(): Config {
   config.host = normalizeHost(config.host);
   setProviders(config.providers);
   return config;
+}
+
+/**
+ * The `local` provider follows `[local] port`, unless the user defined `[providers.local]`: then theirs is used as
+ * written, not merged over the built-in one (whose `kind = "llama-server"` would otherwise stick to, say, an MLX
+ * server).
+ */
+function applyLocalProvider(config: Config, raw: Record<string, unknown>) {
+  const own = isObj(raw.providers) ? raw.providers.local : undefined;
+  config.providers = {
+    ...config.providers,
+    local: isObj(own) ? (own as unknown as Provider) : localProvider(config.local.port),
+  };
 }
 
 /**
@@ -418,7 +457,7 @@ export const CONFIG_TEMPLATE = `# quail configuration — every key is optional;
 # checkpoints = true       # snapshot the project each code turn (/rewind)
 # checkpointDays = 30      # delete checkpoints of projects untouched this long (0 = never)
 # sandbox = true           # auto-mode commands can only write inside the project
-# startOllama = true       # start "ollama serve" when the local server is not running
+# startOllama = true       # start "ollama serve" when Ollama is not running (bare model names like qwen3.5:4b)
 # warmup = true            # load the model in the background at startup
 # profile = ""            # performance profile pinning model build, template, num_ctx, KV cache (quail profile)
 # telemetry = true         # per-request cache/prefill/decode stats in ~/.local/share/quail/telemetry (local only; /perf)
@@ -426,14 +465,20 @@ export const CONFIG_TEMPLATE = `# quail configuration — every key is optional;
 # location = ""            # city for weather in "quail today"
 # statusLine = ""          # shell command; its first line shows in the status bar (session JSON on stdin)
 
-[models]
-# ask   = "qwen3.5:4b"
-# chat  = "qwen3.5:4b"
-# code  = "qwen3.5:4b"
-# heavy = "gpt-oss:20b"       # /heavy in code or chat (13 GB; fits a 24 GB Mac)
-# fast  = "qwen3.5:4b"        # summaries, titles, grounding, shell commands
-# embed = "embeddinggemma"    # semantic memory (ollama pull embeddinggemma)
+[models]                      # "local/…" runs on the llama-server in [local]; a bare name like "qwen3.5:4b" on Ollama
+# ask   = "local/ornith-35b"
+# chat  = "local/ornith-35b"
+# code  = "local/ornith-35b"
+# heavy = "local/ornith-35b"  # /heavy and escalation (the same model: one llama-server holds one model)
+# fast  = "local/ornith-35b"  # summaries, titles, grounding, shell commands
+# embed = ""                  # semantic memory, off when empty (e.g. "embeddinggemma" after ollama pull embeddinggemma)
 # agent = ""                  # subagents (empty = current model, avoids swapping models)
+
+[local]                       # quail's own llama-server for local/… models (only this file can set it)
+# model = "~/models/ornith-35b-gguf/Ornith-1.5-35B-Q4_K_M.gguf"   # the GGUF file
+# port = 8080                 # on 127.0.0.1
+# args = ["-c", "131072", "-np", "1", "-fa", "on", "--jinja", "-ngl", "99"]   # extra llama-server arguments
+# start = true                # start llama-server in the background when it isn't running (brew install llama.cpp)
 
 [think]
 # ask = false
@@ -456,7 +501,7 @@ export const CONFIG_TEMPLATE = `# quail configuration — every key is optional;
 
 [context]                      # num_ctx per model
 # default = 131072
-# "gpt-oss:20b" = 32768
+# "gpt-oss:20b" = 32768        # an Ollama model with a smaller window
 
 [web]
 # provider = "auto"   # auto | ollama (OLLAMA_API_KEY) | brave (BRAVE_API_KEY) | firecrawl (FIRECRAWL_API_KEY) | searxng | duckduckgo (no key) | none
@@ -546,10 +591,12 @@ export const CONFIG_TEMPLATE = `# quail configuration — every key is optional;
 # baseUrl = "https://integrate.api.nvidia.com/v1"
 # apiKeyEnv = "NVIDIA_API_KEY"
 # models = ["nvidia/nemotron-3.5-bolt-e4b"]   # use as nvidia/nvidia/nemotron-3.5-bolt-e4b
-# [providers.local]                # any other OpenAI-compatible server: llama.cpp, vLLM, LM Studio…
-# baseUrl = "http://localhost:8080/v1"
-# apiKey = "none"
-# body = { cache_prompt = true }   # extra request fields (llama.cpp: reuse the cached prompt prefix)
+# [providers.mlx]                  # any other OpenAI-compatible server: MLX, vLLM, LM Studio… (use as mlx/<model>)
+# baseUrl = "http://localhost:8081/v1"
+# body = { cache_prompt = true }   # extra request fields
+# [providers.local]                # your own server in place of quail's [local] one (quail won't start it)
+# kind = "llama-server"
+# baseUrl = "http://gpu-box.lan:8080/v1"
 # [context]                        # set the real window so ctx % and compaction are right
 # "openrouter/nousresearch/hermes-4-405b" = 131072
 

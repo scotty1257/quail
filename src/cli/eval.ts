@@ -16,10 +16,10 @@ import {
   suggestModels,
   summarize,
 } from '../eval';
-import { missingTools } from '../eval/preflight';
+import { missingTools, unpulledModels } from '../eval/preflight';
 import { SUITE_NAMES, SUITES } from '../eval/suites';
 import { listModels } from '../llm/client';
-import { remoteModel } from '../llm/providers';
+import { isRemote } from '../llm/providers';
 import { theme } from '../style';
 import type { CliArgs } from './args';
 import { fail } from './fail';
@@ -73,19 +73,15 @@ export async function evalCommand(config: Config, { rest, values }: CliArgs) {
     fail(`No tasks in suite "${values.suite}": use code, assistant, ask, live, ${SUITE_NAMES.join(' or ')}`);
   const needed = missingTools(tasks);
   if (needed.length) fail(needed.join('\n  '));
-  let installed;
-  try {
-    installed = (await listModels(config.host)).map((m) => m.name);
-  } catch (e) {
-    fail((e as Error).message);
-  }
   const models = values.models
     ? values.models
         .split(',')
         .map((m) => m.trim())
         .filter(Boolean)
     : [...new Set([config.models.ask, config.models.chat, config.models.code])];
-  const missing = models.filter((m) => !installed.includes(m) && !remoteModel(m));
+  const missing = await unpulledModels(models, isRemote, async () =>
+    (await listModels(config.host)).map((m) => m.name),
+  ).catch((e: Error) => fail(e.message));
   if (missing.length) fail(`Not installed: ${missing.join(', ')}`);
   // Isolated database: evals never touch your real memories or todos.
   const { mkdtempSync } = await import('node:fs');

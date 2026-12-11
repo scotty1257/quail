@@ -33,7 +33,8 @@ export class FakeOpenAI {
     return `${body.tools ? `<tools>${JSON.stringify(body.tools)}</tools>` : ''}${msgs}<|assistant|>`;
   }
 
-  async start() {
+  /** Listen on `port` (0: any free one; a test that stops and restarts the server passes its old port). */
+  async start(port = 0) {
     this.server = createServer((req, res) => {
       let raw = '';
       req.on('data', (c) => (raw += c));
@@ -145,7 +146,7 @@ export class FakeOpenAI {
         res.end(r.sseEnd === 'done-no-newline' ? 'data: [DONE]' : 'data: [DONE]\n\n');
       });
     });
-    await new Promise<void>((ok) => this.server!.listen(0, '127.0.0.1', ok));
+    await new Promise<void>((ok) => this.server!.listen(port, '127.0.0.1', ok));
     this.base = `http://127.0.0.1:${(this.server!.address() as AddressInfo).port}`;
     return this;
   }

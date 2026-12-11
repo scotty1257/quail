@@ -14,7 +14,12 @@ const { DEFAULTS } = await import('../src/config');
 const store = await import('../src/store/db');
 const memory = await import('../src/memory');
 
-const config = (userName = '') => ({ ...structuredClone(DEFAULTS), userName });
+// An embedding model set, as semantic memory needs (the default is none).
+const config = (userName = '') => {
+  const c = { ...structuredClone(DEFAULTS), userName };
+  c.models.embed = 'embeddinggemma';
+  return c;
+};
 
 beforeEach(() => {
   store.closeDb();
@@ -195,5 +200,19 @@ describe('telling two facts apart when a symbol changes their meaning', () => {
     const first = await memory.saveMemory(c, 'Lives in Porto.');
     expect(await memory.saveMemory(c, 'lives in porto')).toBe(first);
     expect(client.complete).not.toHaveBeenCalled();
+  });
+});
+
+describe('with no embedding model set (the default)', () => {
+  it('saves and recalls by keyword without asking any server or saying anything', async () => {
+    client.complete.mockResolvedValue('NONE');
+    const c = { ...structuredClone(DEFAULTS) };
+    expect(c.models.embed).toBe('');
+    const id = await memory.saveMemory(c, 'The user deploys with fly.io.');
+    expect(id).toBeGreaterThan(0);
+    await memory.backfillEmbeddings(c);
+    expect((await memory.recall(c, 'fly.io')).map((m) => m.text)).toContain('The user deploys with fly.io.');
+    expect(client.embed).not.toHaveBeenCalled();
+    expect(client.listModels).not.toHaveBeenCalled();
   });
 });

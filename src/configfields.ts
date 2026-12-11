@@ -79,6 +79,33 @@ export const CONFIG_FIELDS: ConfigField[] = [
     applies: 'restart',
   },
   {
+    key: 'local.model',
+    section: 'Local server',
+    label: 'Model file',
+    help: 'The GGUF file llama-server loads for local/… models. ~ is your home folder.',
+    kind: 'text',
+    applies: 'restart',
+  },
+  {
+    key: 'local.port',
+    section: 'Local server',
+    label: 'Port',
+    help: 'The port llama-server listens on, on this machine.',
+    kind: 'number',
+    min: 1,
+    max: 65535,
+    integer: true,
+    applies: 'restart',
+  },
+  {
+    key: 'local.start',
+    section: 'Local server',
+    label: 'Start llama-server if it is not running',
+    help: 'Start llama-server in the background when a local/… model needs it. It keeps running after quail exits.',
+    kind: 'bool',
+    applies: 'restart',
+  },
+  {
     key: 'autoApprove',
     section: 'Approvals',
     label: 'Start code mode in auto mode',
@@ -348,7 +375,7 @@ export const CONFIG_FIELDS: ConfigField[] = [
     key: 'startOllama',
     section: 'Housekeeping',
     label: 'Start Ollama if it is not running',
-    help: 'Start ollama serve when quail finds the local server stopped.',
+    help: 'Start ollama serve when an Ollama model (a bare name like qwen3.5:4b) needs it.',
     kind: 'bool',
     applies: 'restart',
   },
@@ -486,6 +513,7 @@ function textError(field: ConfigField, value: TomlScalar): string | undefined {
     return 'Use a colour like #b794f6.';
   }
   if (field.key.startsWith('models.') && field.key !== 'models.agent' && value.trim() === '')
-    return 'Name a model, such as qwen3.5:4b.';
+    return 'Name a model, such as local/ornith-35b.';
+  if (field.key === 'local.model' && value.trim() === '') return 'Name a GGUF file, such as ~/models/model.gguf.';
   return undefined;
 }

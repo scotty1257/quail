@@ -15,6 +15,27 @@ function noHostedKeys() {
   vi.stubEnv('QUAIL_CONFIG_DIR', '/nonexistent-quail-config');
 }
 
+/**
+ * The defaults with nothing reachable: Ollama and quail's llama-server on port 9, where nothing listens, so no test
+ * reaches a server running on this machine.
+ */
+function offline() {
+  const config = { ...structuredClone(DEFAULTS), host: 'http://127.0.0.1:9', configIssues: [] };
+  config.local.port = 9;
+  config.providers = {
+    ...config.providers,
+    local: { kind: 'llama-server' as const, baseUrl: 'http://127.0.0.1:9/v1' },
+  };
+  return config;
+}
+
+/** offline(), with every role on an Ollama model. */
+function onOllama() {
+  const config = offline();
+  for (const role of ['ask', 'chat', 'code', 'heavy', 'fast'] as const) config.models[role] = 'qwen3.5:4b';
+  return config;
+}
+
 describe('doctor', () => {
   it('reports a rejected NVIDIA key with how to fix it', async () => {
     noHostedKeys();
@@ -29,7 +50,7 @@ describe('doctor', () => {
         throw new Error('offline');
       }),
     );
-    const config = { ...structuredClone(DEFAULTS), host: 'http://127.0.0.1:9', configIssues: [] };
+    const config = offline();
     const by = Object.fromEntries(
       (await runDoctor(config, { tty: { isTTY: true, columns: 100 } })).map((c) => [c.name, c]),
     );
@@ -39,11 +60,7 @@ describe('doctor', () => {
 
   it('reports an unreachable server and config issues without throwing', async () => {
     noHostedKeys();
-    const config = {
-      ...structuredClone(DEFAULTS),
-      host: 'http://127.0.0.1:9',
-      configIssues: [{ path: 'ui.mosue', message: 'unknown setting' }],
-    };
+    const config = { ...onOllama(), configIssues: [{ path: 'ui.mosue', message: 'unknown setting' }] };
     const checks = await runDoctor(config, { tty: { isTTY: true, columns: 100 } });
     const by = Object.fromEntries(checks.map((c) => [c.name, c]));
     expect(by['Node.js'].status).toBe('ok');
@@ -87,8 +104,7 @@ describe('thinking check', () => {
       detail: 'kept fixed for gpt-oss:20b (its template re-reads the prompt when thinking switches)',
     });
     noHostedKeys();
-    const config = { ...structuredClone(DEFAULTS), host: 'http://127.0.0.1:9', configIssues: [] };
-    const checks = await runDoctor(config, { tty: { isTTY: true, columns: 100 } });
+    const checks = await runDoctor(offline(), { tty: { isTTY: true, columns: 100 } });
     expect(checks.find((c) => c.name === 'Thinking')?.detail).toContain('gpt-oss:20b');
   });
 });
@@ -104,7 +120,7 @@ describe('the model check', () => {
       return t;
     }) as typeof setTimeout);
     try {
-      await modelChecks({ ...structuredClone(DEFAULTS), host: 'http://127.0.0.1:9', configIssues: [] });
+      await modelChecks(onOllama());
     } finally {
       spy.mockRestore();
     }
@@ -119,7 +135,7 @@ describe('the model check', () => {
     vi.stubEnv('OPENROUTER_API_KEY', '');
     setProviders({ ...DEFAULT_PROVIDERS, mlx: { baseUrl: 'http://127.0.0.1:8081/v1' } });
     try {
-      const config = { ...structuredClone(DEFAULTS), host: 'http://127.0.0.1:9', configIssues: [] };
+      const config = onOllama();
       config.models.heavy = 'mlx/m';
       config.models.fast = 'openrouter/x/y';
       const checks = await modelChecks(config);
@@ -129,5 +145,88 @@ describe('the model check', () => {
       setProviders(DEFAULT_PROVIDERS);
       vi.unstubAllEnvs();
     }
+  });
+});
+
+describe("the check on quail's own llama-server", () => {
+  /** A stand-in llama-server: /health answers `status`. */
+  async function healthServer(status: number) {
+    const { createServer } = await import('node:http');
+    const server = createServer((_req, res) => {
+      res.statusCode = status;
+      res.end(status === 200 ? '{"status":"ok"}' : '{"error":{"message":"Loading model"}}');
+    });
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    return { server, port: (server.address() as { port: number }).port };
+  }
+
+  /** The defaults with [local] on `port` and its model file in a temp folder (created when `exists`). */
+  function localConfig(port: number, exists = true) {
+    const dir = mkdtempSync(join(tmpdir(), 'quail-gguf-'));
+    const model = join(dir, 'model.gguf');
+    if (exists) writeFileSync(model, 'x'.repeat(2000));
+    const config = offline();
+    config.local = { ...config.local, port, model };
+    config.providers = { ...config.providers, local: { kind: 'llama-server', baseUrl: `http://127.0.0.1:${port}/v1` } };
+    return config;
+  }
+
+  it('passes a running server, its binary and its model file, naming the roles that use it', async () => {
+    const { localChecks } = await import('../src/doctor/local');
+    const { server, port } = await healthServer(200);
+    try {
+      const by = Object.fromEntries(
+        (await localChecks(localConfig(port), { findBin: () => '/opt/bin/llama-server' })).map((c) => [c.name, c]),
+      );
+      expect(by['llama-server']).toMatchObject({ status: 'ok', detail: '/opt/bin/llama-server' });
+      expect(by['Local model'].status).toBe('ok');
+      expect(by['Local server']).toMatchObject({ status: 'ok', detail: expect.stringMatching(/running.*code/) });
+    } finally {
+      server.close();
+    }
+  });
+
+  it('is fine with a stopped server that quail will start, and with one still loading', async () => {
+    const { localChecks } = await import('../src/doctor/local');
+    const stopped = await localChecks(localConfig(9), { findBin: () => '/opt/bin/llama-server' });
+    expect(stopped.find((c) => c.name === 'Local server')).toMatchObject({
+      status: 'ok',
+      detail: expect.stringContaining('quail starts it'),
+    });
+    const { server, port } = await healthServer(503);
+    try {
+      const loading = await localChecks(localConfig(port), { findBin: () => '/opt/bin/llama-server' });
+      expect(loading.find((c) => c.name === 'Local server')?.detail).toContain('loading');
+    } finally {
+      server.close();
+    }
+  });
+
+  it('fails a missing binary or model file with the fix, and a stopped server quail may not start', async () => {
+    const { localChecks } = await import('../src/doctor/local');
+    const by = Object.fromEntries(
+      (await localChecks(localConfig(9, false), { findBin: () => undefined })).map((c) => [c.name, c]),
+    );
+    expect(by['llama-server']).toMatchObject({
+      status: 'fail',
+      fix: expect.stringContaining('brew install llama.cpp'),
+    });
+    expect(by['Local model']).toMatchObject({ status: 'fail', fix: expect.stringContaining('[local] model') });
+    const manual = localConfig(9);
+    manual.local.start = false;
+    const checks = await localChecks(manual, { findBin: () => undefined });
+    // Not starting it, quail needs neither the binary nor the file: only the server.
+    expect(checks.map((c) => c.name)).toEqual(['Local server']);
+    expect(checks[0]).toMatchObject({ status: 'fail', fix: expect.stringContaining('[local] start = true') });
+  });
+
+  it('checks nothing local when no role uses it, and leaves Ollama out when no role uses that', async () => {
+    const { localChecks } = await import('../src/doctor/local');
+    expect(await localChecks(onOllama())).toEqual([]);
+    noHostedKeys();
+    const checks = await runDoctor(offline(), { tty: { isTTY: true, columns: 100 } });
+    expect(checks.map((c) => c.name)).not.toContain('Ollama');
+    expect(checks.map((c) => c.name)).toContain('Local server');
+    expect(checks.map((c) => c.name)).not.toContain('Provider local');
   });
 });

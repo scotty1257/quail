@@ -1,5 +1,7 @@
+import { basename } from 'node:path';
 import chalk from 'chalk';
 import type { Config } from '../config';
+import { managedLocal } from '../llamastart';
 import { listModels } from '../llm/client';
 import { listProviders, remoteModel } from '../llm/providers';
 import { fitHint, modelFit } from '../memfit';
@@ -59,16 +61,20 @@ async function catalogModelsCommand(
   );
 }
 
-/** `quail models`: installed models (size, quantisation, fit), the hosted providers, and which role uses which. */
+/**
+ * `quail models`: installed Ollama models (size, quantisation, fit), the providers (quail's own llama-server first),
+ * and which role uses which. Ollama not answering only stops it when a role uses an Ollama model.
+ */
 async function localModelsCommand(config: Config) {
-  let models;
+  const roles = new Map<string, string[]>();
+  for (const [role, name] of Object.entries(config.models)) roles.set(name, [...(roles.get(name) ?? []), role]);
+  const usesOllama = [...roles.keys()].some((n) => n && !remoteModel(n));
+  let models: Awaited<ReturnType<typeof listModels>> = [];
   try {
     models = await listModels(config.host);
   } catch (e) {
-    fail((e as Error).message);
+    if (usesOllama) fail((e as Error).message);
   }
-  const roles = new Map<string, string[]>();
-  for (const [role, name] of Object.entries(config.models)) roles.set(name, [...(roles.get(name) ?? []), role]);
   const w = Math.max(...models.map((m) => m.name.length), 10);
   console.log();
   for (const m of models.sort((a, b) => a.name.localeCompare(b.name))) {
@@ -83,7 +89,11 @@ async function localModelsCommand(config: Config) {
   }
   for (const p of listProviders()) {
     const status = p.ready ? chalk.hex(theme.ok)('✓ ready') : chalk.hex(theme.faint)(`no key — ${p.keyHint}`);
-    console.log(`\n  ${chalk.hex(theme.cream).bold(p.name)}  ${status}`);
+    const server =
+      p.name === 'local' && managedLocal(config, 'local/x')
+        ? chalk.hex(theme.faint)(`  llama-server on port ${config.local.port} · ${basename(config.local.model)}`)
+        : '';
+    console.log(`\n  ${chalk.hex(theme.cream).bold(p.name)}  ${status}${server}`);
     const used = [...roles.keys()].filter((n) => n.startsWith(`${p.name}/`) && !p.models.includes(n));
     for (const m of [...p.models, ...used]) {
       const r = roles.get(m);

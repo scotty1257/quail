@@ -83,6 +83,7 @@ import {
   type ReasoningReplay,
 } from './request';
 import { matchesRerunPrefix, RERUN_DECLINED, RERUN_NOTE, rerunPrefix } from './rerun';
+import { restartableServer } from './restart';
 import { projectPath, stuckNote } from './stuck';
 import { runSubagent } from './subagent';
 import { observeThinkToggle, routeThinking, storedToggleUnsafe } from './think';
@@ -967,9 +968,13 @@ export class Session {
     }
     if (failed) {
       state.serverRestarted = true;
-      yield { type: 'notice', text: 'Lost the connection to Ollama — restarting it and trying again', discard: true };
-      const { startOllama } = await import('../ollamastart');
-      if (!(await startOllama(this.config.host))) throw failed;
+      const server = restartableServer(this.config, this.model)!;
+      yield {
+        type: 'notice',
+        text: `Lost the connection to ${server.name} — restarting it and trying again`,
+        discard: true,
+      };
+      await server.restart(failed);
       state.partial = '';
       this.nextStep = 'retry';
       return 'retry';
@@ -1008,8 +1013,7 @@ export class Session {
       !state.serverRestarted &&
       e instanceof BackendError &&
       e.kind === 'unavailable' &&
-      this.config.startOllama &&
-      !remoteModel(this.model);
+      restartableServer(this.config, this.model) !== undefined;
     if (!restartable) throw e;
     return e;
   }
