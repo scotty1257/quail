@@ -1,10 +1,11 @@
 import { type ChildProcess, spawn as nodeSpawn, type SpawnOptions } from 'node:child_process';
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, statSync, writeSync } from 'node:fs';
+import { closeSync, existsSync, openSync, readFileSync, statSync, writeSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, delimiter, dirname, join } from 'node:path';
+import { basename, delimiter, dirname, isAbsolute, join } from 'node:path';
 import type { Config, LocalServer } from './config';
 import { localBaseUrl } from './llm/providers';
 import { configPath, dataDir } from './paths';
+import { ensurePrivateDir } from './privatefs';
 
 /**
  * quail's own llama-server, the default backend (PLAN.md v0.8): the `[local]` table names the GGUF file, the port and
@@ -37,11 +38,15 @@ export const llamaLogPath = () => join(dataDir(), 'llama-server.log');
 /** Folders searched after PATH: Homebrew's, for a quail started by an app with a short PATH. */
 const BREW_DIRS = ['/opt/homebrew/bin', '/usr/local/bin'];
 
-/** The `llama-server` binary on PATH (or in Homebrew's folders), or undefined. */
+/**
+ * The `llama-server` binary on PATH (or in Homebrew's folders), or undefined. Relative PATH entries (`.`,
+ * `node_modules/.bin`) are skipped: they resolve against the project folder, and a repo must not be able to plant the
+ * server quail starts.
+ */
 export function findLlamaServer(extraDirs: string[] = BREW_DIRS): string | undefined {
   for (const dir of [...(process.env.PATH ?? '').split(delimiter), ...extraDirs]) {
     const p = join(dir, 'llama-server');
-    if (dir && existsSync(p)) return p;
+    if (dir && isAbsolute(dir) && existsSync(p)) return p;
   }
   return undefined;
 }
@@ -103,7 +108,7 @@ export async function ensureLlamaServer(local: LocalServer, o: LlamaStartOptions
     if (run?.exit && now === 'down') throw new LlamaStartError(stoppedMessage(run));
   }
   throw new LlamaStartError(
-    `llama-server didn't become ready within ${Math.round(timeoutMs / 1000)} s. Its output is in ${llamaLogPath()}.`,
+    `llama-server didn't become ready within ${Math.round(timeoutMs / 1000)} s. It may still be loading the model; the next run waits for it. Its output is in ${llamaLogPath()}.`,
   );
 }
 
@@ -125,14 +130,15 @@ function launch(local: LocalServer, o: LlamaStartOptions): Run {
       `The model file ${local.model} doesn't exist. Download the GGUF there, or point [local] model in ${configPath()} at one.`,
     );
   const logPath = llamaLogPath();
-  mkdirSync(dirname(logPath), { recursive: true });
+  ensurePrivateDir(dirname(logPath));
   const run: Run = { logFrom: existsSync(logPath) ? statSync(logPath).size : 0 };
   const argv = llamaServerArgv(local);
   const fd = openSync(logPath, 'a', 0o600);
   writeSync(fd, `\n--- quail started llama-server ${new Date().toISOString()}: ${bin} ${argv.join(' ')}\n`);
   o.log?.(`Starting llama-server with ${basename(model)} on port ${local.port} (log: ${logPath})…`);
   try {
-    const child = (o.spawn ?? nodeSpawn)(bin, argv, { detached: true, stdio: ['ignore', fd, fd] });
+    // Not the project folder: the server outlives this session and shouldn't hold on to it.
+    const child = (o.spawn ?? nodeSpawn)(bin, argv, { detached: true, cwd: homedir(), stdio: ['ignore', fd, fd] });
     child.on('error', (e) => {
       run.exit = e.message;
     });

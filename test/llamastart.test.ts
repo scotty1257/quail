@@ -90,6 +90,24 @@ describe('the [local] llama-server command line', () => {
       process.env.PATH = old;
     }
   });
+
+  it('skips relative PATH entries, so a project cannot plant the binary', () => {
+    const project = mkdtempSync(join(tmpdir(), 'quail-proj-'));
+    mkdirSync(join(project, 'node_modules', '.bin'), { recursive: true });
+    for (const p of [join(project, 'llama-server'), join(project, 'node_modules', '.bin', 'llama-server')]) {
+      writeFileSync(p, '#!/bin/sh\n');
+      chmodSync(p, 0o755);
+    }
+    const old = { path: process.env.PATH, cwd: process.cwd() };
+    try {
+      process.chdir(project);
+      process.env.PATH = ['.', 'node_modules/.bin'].join(':');
+      expect(findLlamaServer([])).toBeUndefined();
+    } finally {
+      process.chdir(old.cwd);
+      process.env.PATH = old.path;
+    }
+  });
 });
 
 describe('which models quail starts llama-server for', () => {
@@ -128,6 +146,7 @@ describe('starting llama-server', () => {
     expect(calls[0].bin).toBe('/opt/bin/llama-server');
     expect(calls[0].args).toEqual(llamaServerArgv(l));
     expect(calls[0].opts.detached).toBe(true);
+    expect(calls[0].opts.cwd).toBe(homedir());
     // Output goes to the log (a file descriptor), not to quail's terminal.
     expect(calls[0].opts.stdio).toEqual(['ignore', expect.any(Number), expect.any(Number)]);
     expect(llamaLogPath().startsWith(process.env.QUAIL_DATA_DIR!)).toBe(true);
@@ -184,6 +203,6 @@ describe('starting llama-server', () => {
     mkdirSync(process.env.QUAIL_DATA_DIR!, { recursive: true });
     await expect(
       ensureLlamaServer(local(port), { findBin: () => '/opt/bin/llama-server', spawn, pollMs: 20, timeoutMs: 200 }),
-    ).rejects.toThrow(/didn't become ready within 0 s.*llama-server\.log/);
+    ).rejects.toThrow(/didn't become ready within 0 s.*still be loading.*llama-server\.log/);
   });
 });
