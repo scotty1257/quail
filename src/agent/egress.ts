@@ -6,6 +6,7 @@ import { realTarget, resolvePath } from '../pathutil';
 import type { Risk, ToolDef } from '../tools/registry';
 import { readTaintReason } from '../tools/sensitive';
 import { commandNetworkReason, commandReadTaint, commandRunsCode } from '../tools/shell';
+import { SKILL_TOOL } from '../tools/skill';
 import { unwrapCall } from './request';
 
 /**
@@ -128,7 +129,7 @@ export interface TaintContext {
    * The tool, when quail knows it. A tool it doesn't know (an MCP tool in a saved conversation whose server isn't
    * connected now) is treated like an MCP tool: its path-like arguments are checked.
    */
-  tool?: Pick<ToolDef, 'sendsOut' | 'readsFiles'>;
+  tool?: Pick<ToolDef, 'sendsOut' | 'readsFiles' | 'readTaint'>;
   /** Whether this conversation wrote the file at a real path itself and nothing changed it since (EgressGuard.owns). */
   owns?: (real: string) => boolean;
 }
@@ -153,6 +154,10 @@ export function callTaint(name: string, args: Record<string, unknown>, c: TaintC
     const read = readTaintReason(resolvePath(cwd, path), cwd, { search: reader.search, scratch, owns: own });
     return read && `${reader.verb} ${read}`;
   }
+  if (c.tool?.readTaint) return c.tool.readTaint(args, cwd);
+  // A skill file read in a saved conversation whose skill tool isn't here now: quail can't see what it was (fails closed).
+  if (name === SKILL_TOOL && !c.tool && typeof args.file === 'string' && args.file.trim())
+    return `read ${args.file} through the skill tool, which quail can't check now`;
   if (c.tool?.readsFiles) return `used ${name}, a tool that reads files quail can't check`;
   if (c.tool && !c.tool.sendsOut) return;
   for (const value of Object.values(args)) {

@@ -167,18 +167,30 @@ export interface ReadTaintOptions {
  * (fails closed).
  */
 export function readTaintReason(abs: string, cwd: string, o: ReadTaintOptions = {}): string | undefined {
+  const secret = secretReadReason(abs, cwd, o.search);
+  if (secret) return secret;
   const shown = displayPath(cwd, abs);
-  const real = realTarget(abs);
-  if (real === undefined) return `${shown} (a path quail can't follow)`;
-  if (o.search ? searchSecretReason(abs, cwd) : secretPathReason(abs, cwd))
-    return `${shown} (${o.search ? 'a folder that holds secrets' : 'a secret file'})`;
-  const name = basename(real);
-  if (ENV_FILE.test(name) && !ENV_EXAMPLE.test(name)) return `${shown} (an environment file)`;
+  const real = realTarget(abs) as string; // secretReadReason returned a reason when it couldn't be followed
   const root = realRoot(cwd);
   const inProject = within(root, real) || (o.lexical !== false && dependencyByName(abs, [resolve(cwd), root]));
   const inScratch = o.scratch !== undefined && within(realTarget(o.scratch) ?? o.scratch, real);
   if (inProject || inScratch || (!o.search && o.owns?.(real))) return;
   return `${shown} (${o.search ? 'a folder' : 'a file'} outside the project)`;
+}
+
+/**
+ * The part of readTaintReason that holds wherever the path is, inside the project or not: a path quail can't follow,
+ * a secret location (by its real path), or an environment file. The skill tool uses it alone, since reading a skill's
+ * files outside the project is allowed but reading a secret through it is not.
+ */
+export function secretReadReason(abs: string, cwd: string, search = false): string | undefined {
+  const shown = displayPath(cwd, abs);
+  const real = realTarget(abs);
+  if (real === undefined) return `${shown} (a path quail can't follow)`;
+  if (search ? searchSecretReason(abs, cwd) : secretPathReason(abs, cwd))
+    return `${shown} (${search ? 'a folder that holds secrets' : 'a secret file'})`;
+  const name = basename(real);
+  if (ENV_FILE.test(name) && !ENV_EXAMPLE.test(name)) return `${shown} (an environment file)`;
 }
 
 /** Like secretPathReason, and also when a secret location is inside the folder being searched. */

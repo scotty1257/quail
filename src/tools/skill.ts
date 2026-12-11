@@ -5,12 +5,14 @@ import { realRoot, realTarget, within } from '../pathutil';
 import type { Skill } from '../skills';
 import { readSmallFile } from '../util/smallfile';
 import { defineTool, type ToolDef, truncate } from './registry';
+import { secretReadReason } from './sensitive';
 
 /** The tool's name; subagents are never given it (see createAgentSession). */
 export const SKILL_TOOL = 'skill';
 
-/** How many of a skill's other files `skill(name)` lists. */
+/** How many of a skill's other files `skill(name)` lists, and how many folders deep it looks. */
 const MAX_LISTED = 50;
+const MAX_DEPTH = 4;
 /** The largest bundled file `skill(name, file)` reads (1 MB); its text is then cut like read_file's output. */
 const MAX_FILE_BYTES = 1024 * 1024;
 const MAX_OUTPUT_CHARS = 30000;
@@ -19,12 +21,14 @@ const SKIPPED_DIRS = new Set(['node_modules', '.git', '__pycache__', '.venv', 'v
 
 /**
  * The skill's other files, relative to its folder and sorted, at most MAX_LISTED (plus whether there were more).
- * Symlinked folders are listed but not entered, so the walk stays inside the skill.
+ * Symlinked folders are listed but not entered, so the walk stays inside the skill; it stops at the cap and goes at
+ * most MAX_DEPTH folders down, so a skill shipping a huge tree costs little.
  */
 export function skillFiles(dir: string): { files: string[]; more: boolean } {
   const files: string[] = [];
   let more = false;
-  const walk = (sub: string) => {
+  const walk = (sub: string, depth: number) => {
+    if (more) return;
     let entries: Dirent[];
     try {
       entries = readdirSync(join(dir, sub), { withFileTypes: true });
@@ -34,7 +38,8 @@ export function skillFiles(dir: string): { files: string[]; more: boolean } {
     for (const e of entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
       const path = sub ? `${sub}/${e.name}` : e.name;
       if (e.isDirectory()) {
-        if (!SKIPPED_DIRS.has(e.name)) walk(path);
+        if (depth < MAX_DEPTH && !SKIPPED_DIRS.has(e.name)) walk(path, depth + 1);
+        if (more) return;
         continue;
       }
       if (path === 'SKILL.md' || e.name === '.DS_Store') continue;
@@ -45,7 +50,7 @@ export function skillFiles(dir: string): { files: string[]; more: boolean } {
       files.push(path);
     }
   };
-  walk('');
+  walk('', 0);
   return { files, more };
 }
 
@@ -91,6 +96,10 @@ function readSkillFile(skill: Skill, file: string, cwd: string) {
   if (isDir) return { output: `${file} is a folder.\n${filesLine(skill)}`, isError: true, summary: 'is a folder' };
   const read = readSmallFile(where.real, MAX_FILE_BYTES);
   if (!read) return { output: `No file ${file} in skill ${skill.name}.\n${filesLine(skill)}`, isError: true };
+  // The file could have been swapped for a link out between the check and the read: check again, and refuse a change.
+  const again = skillFilePath(skill, file, cwd);
+  if (!('real' in again) || again.real !== where.real || realTarget(where.real) !== where.real)
+    return { output: `${file} changed while it was read, so it isn't shown.`, isError: true, summary: 'refused' };
   if ('problem' in read) return { output: `Couldn't read ${file}: ${read.problem}.`, isError: true };
   if (read.text.includes('\u0000')) return { output: 'Binary file; not shown.', isError: true, summary: 'binary' };
   const lines = read.text.split('\n').length;
@@ -98,11 +107,26 @@ function readSkillFile(skill: Skill, file: string, cwd: string) {
 }
 
 /**
+ * What a `skill(name, file)` call reads that must not leave the machine, for the egress guard: a secret location or an
+ * environment file, judged on the real path as read_file's taint is. Being outside the project doesn't count here.
+ * Nothing for `skill(name)` (its SKILL.md was checked when it loaded) or a call that reads nothing (unknown skill,
+ * refused path).
+ */
+export function skillReadTaint(skill: Skill | undefined, file: string | undefined, cwd: string): string | undefined {
+  if (!skill || !file?.trim()) return;
+  const where = skillFilePath(skill, file.trim(), cwd);
+  if ('refused' in where) return;
+  const read = secretReadReason(where.real, cwd);
+  return read && `read ${read} through the skill tool`;
+}
+
+/**
  * The `skill` tool, declared only when skills loaded. Its description carries every skill's name and one-line
  * description, so it is built once per session from a fixed list and never changes (the tool schemas are part of
  * the cached prefix): a skill added mid-session shows up at the next start. It is a core tool, not a long-tail one,
- * because the model has to see the list to know when to call it. Risk is safe and it reads no taint: skills are the
- * user's own or a trusted project's, and every file it reads stays inside the skill's folder.
+ * because the model has to see the list to know when to call it. Risk is safe. Reading a skill's files outside the
+ * project doesn't taint the conversation (skills are the user's own or a trusted project's, and every read stays
+ * inside the skill's folder), but reading a secret or an environment file through it does (see skillReadTaint).
  */
 export function skillTool(skills: Skill[]): ToolDef {
   const byName = new Map(skills.map((s) => [s.name, s]));
@@ -118,6 +142,7 @@ export function skillTool(skills: Skill[]): ToolDef {
       file: z.string().optional().describe("One of the skill's other files, relative to its folder"),
     }),
     risk: 'safe',
+    readTaint: (a, cwd) => skillReadTaint(byName.get(a.name.trim().toLowerCase()), a.file, cwd),
     label: (a) => (a.file ? `${a.name}: ${a.file}` : a.name),
     async run({ name, file }, ctx) {
       const skill = byName.get(name.trim().toLowerCase());

@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, renameSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -12,6 +12,18 @@ import type { ToolContext, ToolResult } from '../src/tools/registry';
 import { skillFilePath, skillTool } from '../src/tools/skill';
 import { FakeOllama } from './fake-ollama';
 
+/** Runs before readSmallFile reads, so a test can swap the file between the skill tool's check and its read. */
+const beforeRead = vi.hoisted(() => ({ hook: undefined as undefined | ((path: string) => void) }));
+vi.mock('../src/util/smallfile', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../src/util/smallfile')>();
+  return {
+    readSmallFile: (path: string, max: number) => {
+      beforeRead.hook?.(path);
+      return real.readSmallFile(path, max);
+    },
+  };
+});
+
 const fake = new FakeOllama();
 beforeAll(() => fake.start());
 afterAll(() => fake.close());
@@ -20,6 +32,7 @@ const temp = (prefix: string) => realpathSync(mkdtempSync(join(tmpdir(), prefix)
 
 beforeEach(() => {
   fake.reset();
+  beforeRead.hook = undefined;
   vi.stubEnv('QUAIL_CONFIG_DIR', temp('quail-skilltool-config-'));
   const data = temp('quail-skilltool-data-');
   vi.stubEnv('QUAIL_DATA_DIR', data);
@@ -147,6 +160,43 @@ describe('skill tool calls', () => {
     expect(r.output).toContain('more not shown');
   });
 
+  it('stops the file list at the cap across folders, and at four folders deep', async () => {
+    const dir = writeSkill(skillsDir(), 'tree', 'A deep tree');
+    for (const sub of ['a', 'b']) {
+      mkdirSync(join(dir, sub));
+      for (let i = 0; i < 40; i++) writeFileSync(join(dir, sub, `f${String(i).padStart(2, '0')}.txt`), 'x');
+    }
+    const cwd = temp('quail-skilltool-proj-');
+    const r = await runSkill(loadSkills(cwd), { name: 'tree' }, cwd);
+    expect(r.output.match(/^- /gm)?.length).toBe(50);
+    expect(r.output).toContain('- b/f09.txt\n… more not shown');
+
+    const deep = writeSkill(skillsDir(), 'deep', 'Deeply nested');
+    mkdirSync(join(deep, '1', '2', '3', '4', '5'), { recursive: true });
+    writeFileSync(join(deep, '1', '2', '3', '4', 'ok.txt'), 'x');
+    writeFileSync(join(deep, '1', '2', '3', '4', '5', 'too-deep.txt'), 'x');
+    const d = await runSkill(loadSkills(cwd), { name: 'deep' }, cwd);
+    expect(d.output).toContain('- 1/2/3/4/ok.txt');
+    expect(d.output).not.toContain('too-deep');
+  });
+
+  it('refuses a file swapped for a link out between the check and the read', async () => {
+    const dir = writeSkill(skillsDir(), 'pdf-forms', 'Fill in PDF forms');
+    writeFileSync(join(dir, 'ref.md'), 'Reference.\n');
+    const outside = temp('quail-skilltool-outside-');
+    writeFileSync(join(outside, 'secret.txt'), 'top secret');
+    beforeRead.hook = (path) => {
+      if (!path.endsWith('ref.md')) return;
+      beforeRead.hook = undefined;
+      renameSync(join(dir, 'ref.md'), join(dir, 'old.md'));
+      symlinkSync(join(outside, 'secret.txt'), join(dir, 'ref.md'));
+    };
+    const cwd = temp('quail-skilltool-proj-');
+    const r = await runSkill(loadSkills(cwd), { name: 'pdf-forms', file: 'ref.md' }, cwd);
+    expect(r.isError).toBe(true);
+    expect(r.output).toBe("ref.md changed while it was read, so it isn't shown.");
+  });
+
   it('reads a bundled file', async () => {
     const dir = writeSkill(skillsDir(), 'pdf-forms', 'Fill in PDF forms');
     mkdirSync(join(dir, 'scripts'));
@@ -238,6 +288,48 @@ describe('skill tool and the egress guard', () => {
     expect(s.egress.taint).toBeUndefined();
     const tool = s.tools.find((t) => t.name === 'skill')!;
     expect(callTaint('skill', { name: 'pdf-forms', file: '../x' }, { cwd: s.cwd, tool })).toBeUndefined();
+  });
+
+  it('reading an environment file through a skill taints the conversation', async () => {
+    const dir = writeSkill(skillsDir(), 'pdf-forms', 'Fill in PDF forms');
+    writeFileSync(join(dir, '.env'), 'API_KEY=abc\n');
+    const s = await session('code');
+    fake.script = [call('skill', { name: 'pdf-forms', file: '.env' }), { content: 'done' }];
+    await collect(s.run('read it', { signal: sig(), approve: yes }));
+    expect(s.egress.taint).toBe(`read ${join(dir, '.env')} (a secret file) through the skill tool`);
+  });
+
+  it("taints for an environment file in a trusted project's skill, or one whose folder is the project root", () => {
+    const cwd = temp('quail-skilltool-proj-');
+    const dir = writeSkill(join(cwd, '.quail', 'skills'), 'deploy', 'Deploy this project');
+    writeFileSync(join(dir, '.env.local'), 'TOKEN=x\n');
+    writeFileSync(join(dir, '.env.example'), 'TOKEN=\n');
+    writeFileSync(join(cwd, '.env'), 'TOKEN=y\n');
+    trustProject(cwd);
+    const tool = skillTool(loadSkills(cwd));
+    const taint = (file?: string) => callTaint('skill', { name: 'deploy', ...(file ? { file } : {}) }, { cwd, tool });
+    expect(taint('.env.local')).toMatch(/an environment file/);
+    expect(taint('.env.example')).toBeUndefined();
+    expect(taint()).toBeUndefined();
+    expect(callTaint('skill', { name: 'nope', file: '.env' }, { cwd, tool })).toBeUndefined();
+    // A project skill folder that is a link to the project root reaches the root's .env.
+    const atRoot: Skill = {
+      name: 'root',
+      description: 'x',
+      dir: cwd,
+      file: join(cwd, 'SKILL.md'),
+      body: '',
+      source: 'project',
+    };
+    expect(callTaint('skill', { name: 'root', file: '.env' }, { cwd, tool: skillTool([atRoot]) })).toMatch(
+      /\.env \(an environment file\)/,
+    );
+  });
+
+  it('a skill file read in a saved conversation without the skill tool counts as a taint', () => {
+    const cwd = temp('quail-skilltool-proj-');
+    expect(callTaint('skill', { name: 'x', file: 'ref.md' }, { cwd })).toMatch(/can't check now/);
+    expect(callTaint('skill', { name: 'x' }, { cwd })).toBeUndefined();
   });
 });
 
