@@ -300,6 +300,11 @@ export function createSession(o: {
   /** The pinned facts and summary saved with a resumed session (see SessionInit.pinned). */
   pinned?: PinnedFacts;
   summary?: string;
+  /**
+   * Load the user's and the project's skills (default true). Bench and eval pass false: their tool list must not depend
+   * on ~/.config/quail/skills, so runs stay reproducible and comparable with earlier ones.
+   */
+  skills?: boolean;
 }): Session {
   const prompt = o.mode === 'ask' ? askPrompt : o.mode === 'chat' ? chatPrompt : codePrompt;
   // Build the code-mode prompt once per session (repo map + git calls are not free).
@@ -377,7 +382,7 @@ export function createSession(o: {
   const tools = toolsFor(o.mode, o.config);
   if (o.mode === 'code' && hasApiDocs(o.config, o.cwd)) tools.splice(4, 0, apiDocsTool);
   // Skills are listed in the skill tool's description, part of the cached prefix: read once here, fixed for the session.
-  const skills = o.mode === 'code' || o.mode === 'chat' ? loadSkills(o.cwd) : [];
+  const skills = o.skills !== false && (o.mode === 'code' || o.mode === 'chat') ? loadSkills(o.cwd) : [];
   if (skills.length) tools.splice(tools.indexOf(runCommandTool) + 1, 0, skillTool(skills));
   if (agents.length)
     tools.splice(

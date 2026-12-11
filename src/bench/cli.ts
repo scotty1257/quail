@@ -195,7 +195,15 @@ async function runSubcommand(sub: string, positionals: string[], run: BenchRun) 
         if (!row) fail(`no session matching ${id}`);
         const mode = (row.mode === 'ask' || row.mode === 'chat' ? row.mode : 'code') as Fixture['mode'];
         const cwd = row.cwd && existsSync(row.cwd) ? row.cwd : process.cwd();
-        const s = createSession({ config, mode, cwd, model: row.model, id: row.id, messages: row.messages });
+        const s = createSession({
+          config,
+          mode,
+          cwd,
+          model: row.model,
+          id: row.id,
+          messages: row.messages,
+          skills: false,
+        });
         const f = sessionFixture(s, `session-${row.id.slice(0, 8)}`, `session:${row.id}`);
         say(`${chalk.hex(theme.ok)('✔')} ${row.title ?? row.id} → ${saveFixture(userFixturesDir(), f)}`);
       }

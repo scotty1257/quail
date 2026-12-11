@@ -371,7 +371,7 @@ async function runTask(
 
   const mode = suiteMode[task.suite];
   const cfg: Config = { ...config, maxSteps: 15, escalateAfter: 0, grounding: 'off', checkpoints: false };
-  const s = createSession({ config: cfg, mode, cwd: dir, model });
+  const s = createSession({ config: cfg, mode, cwd: dir, model, skills: false });
   s.auto = true;
   s.seed = run;
   s.think = mode === 'code' ? config.think.code : false;

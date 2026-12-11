@@ -240,3 +240,37 @@ describe('skill tool and the egress guard', () => {
     expect(callTaint('skill', { name: 'pdf-forms', file: '../x' }, { cwd: s.cwd, tool })).toBeUndefined();
   });
 });
+
+describe('skill tool in bench and eval', () => {
+  const benchConfig = (): Config => ({
+    ...structuredClone(DEFAULTS),
+    host: fake.host,
+    grounding: 'off',
+    models: { ...DEFAULTS.models, code: 'small', fast: 'small' },
+    checks: { ...DEFAULTS.checks, auto: 'off', lspDiagnostics: false },
+  });
+  const declared = () => fake.requests.flatMap((r) => (r.tools ?? []).map((t) => t.function.name));
+
+  it("a live bench session doesn't declare it, even with a user skill present", async () => {
+    writeSkill(skillsDir(), 'pdf-forms', 'Fill in PDF forms');
+    const { runLive } = await import('../src/bench/live');
+    fake.script = [{ content: 'Done.' }];
+    const task = { id: 't1', suite: 'code' as const, prompt: 'say done', check: () => true };
+    await runLive(benchConfig(), [task], {
+      model: 'small',
+      configure: (c) => ({ ...c, checks: { ...c.checks, auto: 'off' } }),
+    });
+    expect(declared()).toContain('read_file');
+    expect(declared()).not.toContain('skill');
+  });
+
+  it("an eval session doesn't declare it, even with a user skill present", async () => {
+    writeSkill(skillsDir(), 'pdf-forms', 'Fill in PDF forms');
+    const { runEval } = await import('../src/eval');
+    fake.script = [{ content: 'Done.' }];
+    const task = { id: 't1', suite: 'code' as const, prompt: 'say done', check: () => true };
+    await runEval(benchConfig(), ['small'], [task], () => {}, 1);
+    expect(declared()).toContain('read_file');
+    expect(declared()).not.toContain('skill');
+  });
+});
