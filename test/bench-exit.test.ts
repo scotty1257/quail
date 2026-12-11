@@ -2,8 +2,10 @@ import { existsSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { type BenchArgs, benchCommand } from '../src/bench/cli';
+import { type BenchArgs, benchCommand, stoppedTasks } from '../src/bench/cli';
 import { type Fixture, saveFixture } from '../src/bench/fixture';
+import { TIMED_OUT } from '../src/bench/live';
+import type { LiveTaskResult } from '../src/bench/result';
 import { type Config, DEFAULTS } from '../src/config';
 import { FakeOllama } from './fake-ollama';
 
@@ -61,11 +63,10 @@ const modelMissing = { error: { status: 404, message: 'model "small" not found, 
 describe('quail bench exit code', () => {
   it('exits 1 and prints the message, not a stack, when the backend fails a forced replay', async () => {
     fake.responder = () => modelMissing;
-    await bench('forced', { fixtures: fixturesDir() });
+    // Rejecting would hand the error to main().catch in src/cli.tsx, which prints its whole stack.
+    await expect(bench('forced', { fixtures: fixturesDir() })).resolves.toBeUndefined();
     expect(process.exitCode).toBe(1);
-    const out = errors.join('\n');
-    expect(out).toContain('not found');
-    expect(out).not.toMatch(/^\s+at /m);
+    expect(errors.join('\n')).toContain('not found');
   });
 
   it('exits 1 when a live task stopped on a backend error, and still saves the result', async () => {
@@ -86,5 +87,14 @@ describe('quail bench exit code', () => {
   it('exits 0 after a forced replay that worked', async () => {
     await bench('forced', { fixtures: fixturesDir() });
     expect(process.exitCode).toBeUndefined();
+  });
+});
+
+describe('stoppedTasks', () => {
+  const task = (error?: string) => ({ task: 't', pass: false, error }) as LiveTaskResult;
+
+  it('counts a task that stopped on an error, not one that timed out or simply failed', () => {
+    const stopped = task('No API key for mlx.');
+    expect(stoppedTasks([task(TIMED_OUT), task(), stopped])).toEqual([stopped]);
   });
 });

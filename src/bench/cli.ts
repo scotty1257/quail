@@ -8,7 +8,7 @@ import { dataDir } from '../paths';
 import { theme } from '../style';
 import { type Fixture, loadFixtures, repoBenchDir, saveFixture, userFixturesDir } from './fixture';
 import { type ReplayOptions, runForced } from './forced';
-import { liveTotals, runLive, sessionFixture } from './live';
+import { liveTotals, runLive, sessionFixture, TIMED_OUT } from './live';
 import { formatCompare, formatResult } from './report';
 import { type BenchResult, benchHeader, type LiveTaskResult } from './result';
 import { LIVE_TASKS } from './tasks';
@@ -238,8 +238,8 @@ function finish(result: BenchResult, out?: string) {
  * Live tasks the bench couldn't run: they stopped on an error (no API key, server down, model missing). A task the
  * model got wrong or ran out of time on is a measurement, not a failure of the bench, so it doesn't count.
  */
-function stoppedTasks(tasks: LiveTaskResult[]): LiveTaskResult[] {
-  return tasks.filter((t) => t.error && t.error !== 'timed out');
+export function stoppedTasks(tasks: LiveTaskResult[]): LiveTaskResult[] {
+  return tasks.filter((t) => t.error && t.error !== TIMED_OUT);
 }
 
 /** Prefix verification: every request of each fixture must extend the one before it. */

@@ -22,6 +22,9 @@ export interface LiveOptions {
 }
 
 /** Live mode: real tools against a scratch project at temperature 0. Measures success and time per task. */
+/** The error a live task records when it runs past its time limit: the model was slow, the bench still measured. */
+export const TIMED_OUT = 'timed out';
+
 export async function runLive(
   config: Config,
   tasks: Task[],
@@ -71,7 +74,7 @@ export async function runLive(
         }
       }
     } catch (e) {
-      error = ac.signal.aborted ? 'timed out' : (e as Error).message;
+      error = ac.signal.aborted ? TIMED_OUT : (e as Error).message;
     } finally {
       clearTimeout(timer);
       off();
