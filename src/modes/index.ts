@@ -17,6 +17,7 @@ import { mcpTools } from '../mcp';
 import { projectFiles, sh } from '../project';
 import { prepareRepoIndex, repoIndexSettled, repoMapText } from '../repomap';
 import { decide, type Rules } from '../settings';
+import { loadSkills } from '../skills';
 import { allMemories, listTodos } from '../store/db';
 import { calculateTool } from '../tools/calc';
 import { apiDocsTool, codeNavTool } from '../tools/code';
@@ -27,6 +28,7 @@ import { memoryTool, notesTool, nowTool, todosTool } from '../tools/personal';
 import { exitPlanTool, planTool } from '../tools/plan';
 import type { ToolDef } from '../tools/registry';
 import { jobsTool, runCommandTool } from '../tools/shell';
+import { SKILL_TOOL, skillTool } from '../tools/skill';
 import { fetchUrlTool, searchProvider, webSearchTool } from '../tools/web';
 
 export { projectFiles };
@@ -374,6 +376,9 @@ export function createSession(o: {
   const agents = o.mode === 'code' ? loadAgents(o.cwd) : [];
   const tools = toolsFor(o.mode, o.config);
   if (o.mode === 'code' && hasApiDocs(o.config, o.cwd)) tools.splice(4, 0, apiDocsTool);
+  // Skills are listed in the skill tool's description, part of the cached prefix: read once here, fixed for the session.
+  const skills = o.mode === 'code' || o.mode === 'chat' ? loadSkills(o.cwd) : [];
+  if (skills.length) tools.splice(tools.indexOf(runCommandTool) + 1, 0, skillTool(skills));
   if (agents.length)
     tools.splice(
       tools.indexOf(runCommandTool) + 1,
@@ -418,7 +423,9 @@ export function createSession(o: {
  */
 function createAgentSession(parent: Session, def: AgentDef): Session {
   const docs = hasApiDocs(parent.config, parent.cwd);
-  const allowed = def.tools.filter((n) => n !== 'task' && n !== 'exit_plan' && (docs || n !== 'api_docs'));
+  const allowed = def.tools.filter(
+    (n) => n !== 'task' && n !== 'exit_plan' && n !== SKILL_TOOL && (docs || n !== 'api_docs'),
+  );
   const child = new Session({
     config: parent.config,
     mode: 'code',
