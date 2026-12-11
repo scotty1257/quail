@@ -1,10 +1,13 @@
 import { relative } from 'node:path';
+import { loadCommands } from '../commands';
+import { hiddenSkills } from '../skillcommand';
 import { scanSkills } from '../skills';
 import type { Check } from './check';
 
 /**
  * The skills quail loads for `cwd`: how many from the user's folder and the project's, the folders it skipped and
- * why, and project skills waiting for /trust. Having no skills is fine; the line warns only about something to fix.
+ * why, project skills waiting for /trust, and skills a built-in or custom command hides from being typed as `/name`.
+ * Having no skills is fine; the line warns only about something to fix.
  */
 export function skillsCheck(cwd: string): Check {
   const { skills, skipped, waiting } = scanSkills(cwd);
@@ -25,6 +28,18 @@ export function skillsCheck(cwd: string): Check {
     const one = waiting.length === 1;
     parts.push(`${waiting.map(shown).join(', ')} ${one ? 'waits' : 'wait'} for /trust`);
     fixes.push(`Read ${one ? 'it' : 'them'}, then run /trust (or \`quail trust\`) to load project skills`);
+  }
+  const hidden = hiddenSkills(skills, loadCommands(cwd));
+  if (hidden.length) {
+    const clash = hidden.map(
+      ({ skill, by }) =>
+        `/${skill.name} is hidden by the ${by === 'built-in' ? 'built-in' : 'custom command'} /${skill.name}`,
+    );
+    parts.push(clash.join(', '));
+    const one = hidden.length === 1;
+    fixes.push(
+      `Rename ${one ? 'that skill' : 'those skills'} (name: in SKILL.md) to type ${one ? 'it' : 'them'} as /name`,
+    );
   }
   if (!fixes.length) return { name: 'Skills', status: 'ok', detail: parts[0] };
   return { name: 'Skills', status: 'warn', detail: parts.join('; '), fix: fixes.join('. ') };

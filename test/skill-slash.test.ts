@@ -1,0 +1,213 @@
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Session } from '../src/agent/session';
+import { loadCommands } from '../src/commands';
+import { skillsCheck } from '../src/doctor/skills';
+import { commandsDir, skillsDir } from '../src/paths';
+import { hiddenSkills, skillMessage } from '../src/skillcommand';
+import { loadSkills, type Skill } from '../src/skills';
+import { rankCommands } from '../src/ui/complete';
+import { BUILTIN, helpList, runSlash, type SlashHost } from '../src/ui/slash';
+
+const temp = (prefix: string) => mkdtempSync(join(tmpdir(), prefix));
+
+beforeEach(() => {
+  vi.stubEnv('QUAIL_CONFIG_DIR', temp('quail-skillslash-config-'));
+  vi.stubEnv('QUAIL_DATA_DIR', temp('quail-skillslash-data-'));
+});
+afterEach(() => vi.unstubAllEnvs());
+
+/** Writes a user skill `<config>/skills/<name>/SKILL.md` and returns its folder. */
+function userSkill(name: string, description: string, body = 'Check the release notes.'): string {
+  const dir = join(skillsDir(), name);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'SKILL.md'), `---\nname: ${name}\ndescription: ${description}\n---\n${body}\n`);
+  return dir;
+}
+
+/** Writes a user custom command `<config>/commands/<name>.md`. */
+function userCommand(name: string, body: string) {
+  mkdirSync(commandsDir(), { recursive: true });
+  writeFileSync(join(commandsDir(), `${name}.md`), body);
+}
+
+const fakeSkill = (name: string, over: Partial<Skill> = {}): Skill => ({
+  name,
+  description: `${name} things`,
+  dir: `/skills/${name}`,
+  file: `/skills/${name}/SKILL.md`,
+  body: 'Do it.',
+  source: 'user',
+  ...over,
+});
+
+/** A host whose every action is a spy, around a bare session in an empty temp folder. */
+function fakeHost(over: Partial<SlashHost> = {}): SlashHost {
+  const s = { cwd: temp('quail-skillslash-proj-'), think: false, mode: 'code', messages: [] } as unknown as Session;
+  return {
+    s,
+    busy: false,
+    commands: helpList([], []),
+    notice: vi.fn(),
+    md: vi.fn(),
+    push: vi.fn(),
+    reset: vi.fn(),
+    replay: vi.fn(),
+    setPicker: vi.fn(),
+    setConflict: vi.fn(),
+    setConnect: vi.fn(),
+    openSettings: vi.fn(),
+    requestExit: vi.fn(async () => {}),
+    showLastOutput: vi.fn(),
+    toggleAuto: vi.fn(),
+    setPlanMode: vi.fn(),
+    rerender: vi.fn(),
+    setBusy: vi.fn(),
+    setPhase: vi.fn(),
+    drainQueue: vi.fn(),
+    enqueue: vi.fn(),
+    runTurn: vi.fn(async () => {}),
+    submitMessage: vi.fn(async () => {}),
+    stdout: process.stdout,
+    switchSession: vi.fn(),
+    ...over,
+  };
+}
+
+describe('skillMessage', () => {
+  it("carries the skill's instructions, its folder and the arguments", () => {
+    const text = skillMessage(fakeSkill('release', { body: 'Bump the version.' }), 'v2.1 please');
+    expect(text.split('\n')[0]).toBe('Use the release skill for this: v2.1 please');
+    expect(text).toContain('/skills/release');
+    expect(text).toContain('Bump the version.');
+    expect(text).toContain('<skill name="release" folder="/skills/release">');
+  });
+
+  it('asks for the skill as it stands when there are no arguments', () => {
+    const text = skillMessage(fakeSkill('release'), '');
+    expect(text.split('\n')[0]).toBe('Use the release skill.');
+    expect(text).toContain('Do it.');
+  });
+
+  it('keeps multi-line arguments as typed', () => {
+    const text = skillMessage(fakeSkill('release'), 'first\nsecond');
+    expect(text).toContain('first\nsecond');
+  });
+});
+
+describe('typing /<skill-name>', () => {
+  it('sends the expanded skill as the message while the transcript shows what was typed', async () => {
+    const dir = userSkill('release', 'Cut a release', 'Bump the version.');
+    const host = fakeHost();
+    await runSlash('/release v2.1', host);
+    const [text, opts] = vi.mocked(host.runTurn).mock.calls[0];
+    expect(text).toContain('Bump the version.');
+    expect(text).toContain(dir);
+    expect(text).toContain('v2.1');
+    expect(opts).toEqual(expect.objectContaining({ display: '/release v2.1', typed: '/release v2.1' }));
+  });
+
+  it('works without arguments, and case-insensitively', async () => {
+    userSkill('release', 'Cut a release');
+    const host = fakeHost();
+    await runSlash('/Release', host);
+    expect(host.runTurn).toHaveBeenCalledWith(
+      expect.stringContaining('Use the release skill.'),
+      expect.objectContaining({ display: '/Release' }),
+    );
+  });
+
+  it('queues the skill while busy', async () => {
+    userSkill('release', 'Cut a release');
+    const host = fakeHost({ busy: true });
+    await runSlash('/release', host);
+    expect(host.enqueue).toHaveBeenCalledWith(expect.objectContaining({ display: '/release' }));
+    expect(host.runTurn).not.toHaveBeenCalled();
+  });
+
+  it('a built-in command wins over a skill of the same name', async () => {
+    userSkill('help', 'My help');
+    const host = fakeHost();
+    await runSlash('/help', host);
+    expect(host.md).toHaveBeenCalled();
+    expect(host.runTurn).not.toHaveBeenCalled();
+  });
+
+  it('a built-in alias wins over a skill of the same name', async () => {
+    userSkill('quit', 'My quit');
+    const host = fakeHost();
+    await runSlash('/quit', host);
+    expect(host.requestExit).toHaveBeenCalled();
+    expect(host.runTurn).not.toHaveBeenCalled();
+  });
+
+  it('a custom command wins over a skill of the same name', async () => {
+    userSkill('release', 'Cut a release', 'Skill body.');
+    userCommand('release', 'Command body.');
+    const host = fakeHost();
+    await runSlash('/release', host);
+    expect(host.runTurn).toHaveBeenCalledWith('Command body.', expect.anything());
+  });
+});
+
+describe('hiddenSkills', () => {
+  it('names the built-in or custom command each hidden skill loses to', () => {
+    const skills = [fakeSkill('help'), fakeSkill('exit'), fakeSkill('release'), fakeSkill('fine')];
+    const commands = [{ name: '/release', description: 'r', body: 'x', source: 'user' as const }];
+    expect(hiddenSkills(skills, commands)).toEqual([
+      { skill: skills[0], by: 'built-in' },
+      { skill: skills[1], by: 'built-in' },
+      { skill: skills[2], by: 'command' },
+    ]);
+  });
+
+  it('counts a built-in alias as a clash', () => {
+    expect(hiddenSkills([fakeSkill('quit')], [])).toHaveLength(1);
+  });
+});
+
+describe('the Skills doctor line', () => {
+  it('reports a skill hidden by a built-in or a custom command', () => {
+    const cwd = temp('quail-skillslash-proj-');
+    userSkill('help', 'My help');
+    userSkill('release', 'Cut a release');
+    userSkill('fine', 'Fine');
+    userCommand('release', 'Command body.');
+    const c = skillsCheck(cwd);
+    expect(c.status).toBe('warn');
+    expect(c.detail).toContain('3 loaded');
+    expect(c.detail).toContain('/help is hidden by the built-in /help');
+    expect(c.detail).toContain('/release is hidden by the custom command /release');
+    expect(c.detail).not.toContain('/fine');
+    expect(c.fix).toContain('Rename');
+  });
+});
+
+describe('/help and autocomplete', () => {
+  it('lists skills after custom commands, marked as skills, leaving out hidden ones', () => {
+    const list = helpList(
+      [{ name: '/greet', description: 'say hi', body: 'x', source: 'project' }],
+      [fakeSkill('help'), fakeSkill('greet'), fakeSkill('release', { description: 'Cut a release' })],
+    );
+    expect(list.slice(0, BUILTIN.length)).toEqual(BUILTIN);
+    expect(list.slice(BUILTIN.length)).toEqual([
+      ['/greet', 'say hi (project)'],
+      ['/release', 'Cut a release (skill)'],
+    ]);
+  });
+
+  it('/help shows a loaded skill with its description', async () => {
+    userSkill('release', 'Cut a release');
+    const cwd = temp('quail-skillslash-proj-');
+    const host = fakeHost({ commands: helpList(loadCommands(cwd), loadSkills(cwd)) });
+    await runSlash('/help', host);
+    expect(vi.mocked(host.md).mock.calls[0][0]).toContain('`/release` — Cut a release (skill)');
+  });
+
+  it('the completer offers a skill for its prefix', () => {
+    const list = helpList([], [fakeSkill('release', { description: 'Cut a release' })]);
+    expect(rankCommands('/rel', list)).toContainEqual(['/release', 'Cut a release (skill)']);
+  });
+});

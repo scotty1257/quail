@@ -15,10 +15,12 @@ import { listModels, makeRoomFor, modelCapabilities } from '../llm/client';
 import { isRemote, KEY_PAGES, listProviders, missingKey, remoteModel } from '../llm/providers';
 import { mcpReport } from '../mcp';
 import { fitHint } from '../memfit';
-import { commandsDir, configPath, personaPath } from '../paths';
+import { commandsDir, configPath, personaPath, skillsDir } from '../paths';
 import { resolvePath } from '../pathutil';
 import { contextReport, perfReport } from '../perf';
 import { runShell, trustedSummary, trustProject } from '../settings';
+import { skillMessage, skillSlashName, slashSkills } from '../skillcommand';
+import { loadSkills, type Skill } from '../skills';
 import * as store from '../store/db';
 import { type UndoConflict, undoLast, undoOverwrite } from '../tools/edit';
 import { renderPlan } from '../tools/plan';
@@ -52,7 +54,7 @@ export interface SlashContext {
   /** The trimmed arguments split on whitespace. */
   rest: string[];
   busy: boolean;
-  /** Every command for /help: the built-ins, then the custom ones that don't shadow one. */
+  /** Every command for /help: the built-ins, then the custom ones and skills that don't shadow one. */
   commands: [string, string][];
   notice: Transcript['notice'];
   md: Transcript['md'];
@@ -178,19 +180,24 @@ export function findCommand(cmd: string): SlashCommand | undefined {
   return SLASH_COMMANDS.find((c) => c.name === cmd || c.aliases?.includes(cmd));
 }
 
-/** Every command /help and the completer list: the built-ins, then each custom command that doesn't shadow one. */
-export function helpList(custom: CustomCommand[]): [string, string][] {
+/**
+ * Every command /help and the completer list: the built-ins, then each custom command that doesn't shadow one, then
+ * each skill that neither a built-in nor a custom command hides, marked `(skill)`.
+ */
+export function helpList(custom: CustomCommand[], skills: Skill[] = []): [string, string][] {
   return [
     ...BUILTIN,
     ...custom
       .filter((c) => !findCommand(c.name))
       .map((c) => [c.name, `${c.description} (${c.source})`] as [string, string]),
+    ...slashSkills(skills, custom).map((k) => [skillSlashName(k), `${k.description} (skill)`] as [string, string]),
   ];
 }
 
 /**
  * Run a typed slash command. A custom command (a Markdown prompt) is read again from disk so it runs as it is now,
- * since its trust is checked against that text, and becomes a turn (queued while busy). A built-in that would change
+ * since its trust is checked against that text, and becomes a turn (queued while busy). A skill no built-in or custom
+ * command hides does the same: its SKILL.md is read again and sent with the arguments. A built-in that would change
  * things under a running turn waits; an unknown word says so.
  */
 export async function runSlash(line: string, host: SlashHost): Promise<void> {
@@ -210,6 +217,13 @@ export async function runSlash(line: string, host: SlashHost): Promise<void> {
     else void host.runTurn(run.text, run);
     return;
   }
+  const skill = slashSkill(cmd, s.cwd);
+  if (skill) {
+    const run = { text: skillMessage(skill, args), display: line, typed: line };
+    if (busy) host.enqueue(run);
+    else void host.runTurn(run.text, run);
+    return;
+  }
 
   const command = findCommand(cmd);
   if (busy && command?.waitsForIdle) {
@@ -223,6 +237,12 @@ export async function runSlash(line: string, host: SlashHost): Promise<void> {
   await command.run({ ...host, cmd, args, arg, rest });
 }
 
+/** The skill a typed word runs, unless a built-in or custom command takes its name. */
+function slashSkill(cmd: string, cwd: string): Skill | undefined {
+  const word = cmd.toLowerCase();
+  return slashSkills(loadSkills(cwd), loadCommands(cwd)).find((k) => skillSlashName(k) === word);
+}
+
 function cmdHelp(ctx: SlashContext) {
   const { md, commands } = ctx;
   md(
@@ -231,6 +251,7 @@ function cmdHelp(ctx: SlashContext) {
       ...commands.map(([name, d]) => `- \`${name}\` — ${d}`),
       '',
       `_Add your own: Markdown prompts in \`${tildify(commandsDir())}/\` or \`.quail/commands/\` (use \`$ARGUMENTS\` and \`!\\\`shell\\\`\`)._`,
+      `_Skills: a folder holding a \`SKILL.md\` in \`${tildify(skillsDir())}/\` or \`.quail/skills/\`; run one as \`/name [request]\`._`,
       '',
       '**Shortcuts**',
       '- `enter` send · `shift+enter`, `alt+enter`, `ctrl+j` or `\\` + `enter` newline',

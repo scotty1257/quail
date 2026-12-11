@@ -6,6 +6,7 @@ import { modelCapabilities } from '../llm/client';
 import { mcpClients, mcpSkipped } from '../mcp';
 import { saveMemory, suggestMemories } from '../memory';
 import { configPath } from '../paths';
+import { loadSkills } from '../skills';
 import { autoModeWarning } from '../startup';
 import { Approval } from './approval';
 import { useTerminalChrome } from './chrome';
@@ -155,7 +156,8 @@ export function App({
   };
   const exiting = useRef(false);
   const custom = useMemo<CustomCommand[]>(() => loadCommands(session.cwd), [session.cwd]);
-  const commands = useMemo(() => helpList(custom), [custom]);
+  const skills = useMemo(() => loadSkills(session.cwd), [session.cwd]);
+  const commands = useMemo(() => helpList(custom, skills), [custom, skills]);
 
   const frame = useTicker(120, busy || !modelReady); // each tick redraws the frame: ~8 fps is smooth enough
 
