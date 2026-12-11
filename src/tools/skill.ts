@@ -94,7 +94,8 @@ function readSkillFile(skill: Skill, file: string, cwd: string) {
     isDir = statSync(where.real).isDirectory();
   } catch {}
   if (isDir) return { output: `${file} is a folder.\n${filesLine(skill)}`, isError: true, summary: 'is a folder' };
-  const read = readSmallFile(where.real, MAX_FILE_BYTES);
+  // The checked real path has no symlink in it; O_NOFOLLOW refuses one put in its last part since.
+  const read = readSmallFile(where.real, MAX_FILE_BYTES, { noFollow: true });
   if (!read) return { output: `No file ${file} in skill ${skill.name}.\n${filesLine(skill)}`, isError: true };
   // The file could have been swapped for a link out between the check and the read: check again, and refuse a change.
   const again = skillFilePath(skill, file, cwd);
@@ -109,11 +110,20 @@ function readSkillFile(skill: Skill, file: string, cwd: string) {
 /**
  * What a `skill(name, file)` call reads that must not leave the machine, for the egress guard: a secret location or an
  * environment file, judged on the real path as read_file's taint is. Being outside the project doesn't count here.
- * Nothing for `skill(name)` (its SKILL.md was checked when it loaded) or a call that reads nothing (unknown skill,
- * refused path).
+ * The arguments are raw (a saved conversation is scanned too): a call whose name or file isn't a string never ran, so
+ * it reads nothing. Nothing either for `skill(name)` (its SKILL.md was checked when it loaded) or a refused path. A file
+ * read through a skill this session doesn't have (deleted since a saved conversation) counts: quail can't see what it
+ * was, so it fails closed.
  */
-export function skillReadTaint(skill: Skill | undefined, file: string | undefined, cwd: string): string | undefined {
-  if (!skill || !file?.trim()) return;
+export function skillReadTaint(
+  byName: ReadonlyMap<string, Skill>,
+  args: Record<string, unknown>,
+  cwd: string,
+): string | undefined {
+  const { name, file } = args;
+  if (typeof name !== 'string' || typeof file !== 'string' || !file.trim()) return;
+  const skill = byName.get(name.trim().toLowerCase());
+  if (!skill) return `read ${file} through the skill tool, which quail can't check now`;
   const where = skillFilePath(skill, file.trim(), cwd);
   if ('refused' in where) return;
   const read = secretReadReason(where.real, cwd);
@@ -142,7 +152,7 @@ export function skillTool(skills: Skill[]): ToolDef {
       file: z.string().optional().describe("One of the skill's other files, relative to its folder"),
     }),
     risk: 'safe',
-    readTaint: (a, cwd) => skillReadTaint(byName.get(a.name.trim().toLowerCase()), a.file, cwd),
+    readTaint: (args, cwd) => skillReadTaint(byName, args, cwd),
     label: (a) => (a.file ? `${a.name}: ${a.file}` : a.name),
     async run({ name, file }, ctx) {
       const skill = byName.get(name.trim().toLowerCase());

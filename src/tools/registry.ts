@@ -94,9 +94,10 @@ export interface ToolDef<S extends z.ZodObject = z.ZodObject> {
   readsFiles?: boolean;
   /**
    * What this call reads that must not leave the machine, for the egress guard (a phrase after "this conversation",
-   * as callTaint returns). For a tool that reads files by its own rules rather than by a `path` (skill).
+   * as callTaint returns). For a tool that reads files by its own rules rather than by a `path` (skill). The arguments
+   * are raw: the egress guard also scans calls in a saved conversation that never passed validation.
    */
-  readTaint?: (args: z.infer<S>, cwd: string) => string | undefined;
+  readTaint?: (args: Record<string, unknown>, cwd: string) => string | undefined;
   /** Returns a reason when the call must be confirmed even in auto mode. */
   alwaysAsk?: (args: z.infer<S>, ctx: ToolContext) => string | undefined;
   run: (args: z.infer<S>, ctx: ToolContext) => Promise<ToolResult | string>;

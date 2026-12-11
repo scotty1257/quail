@@ -17,9 +17,9 @@ const beforeRead = vi.hoisted(() => ({ hook: undefined as undefined | ((path: st
 vi.mock('../src/util/smallfile', async (importOriginal) => {
   const real = await importOriginal<typeof import('../src/util/smallfile')>();
   return {
-    readSmallFile: (path: string, max: number) => {
-      beforeRead.hook?.(path);
-      return real.readSmallFile(path, max);
+    readSmallFile: (...args: Parameters<typeof real.readSmallFile>) => {
+      beforeRead.hook?.(args[0]);
+      return real.readSmallFile(...args);
     },
   };
 });
@@ -197,6 +197,16 @@ describe('skill tool calls', () => {
     expect(r.output).toBe("ref.md changed while it was read, so it isn't shown.");
   });
 
+  it('readSmallFile with noFollow refuses a symlink as the last part', async () => {
+    const { readSmallFile } = await vi.importActual<typeof import('../src/util/smallfile')>('../src/util/smallfile');
+    const dir = temp('quail-skilltool-nofollow-');
+    writeFileSync(join(dir, 'real.txt'), 'x');
+    symlinkSync(join(dir, 'real.txt'), join(dir, 'link.txt'));
+    expect(readSmallFile(join(dir, 'link.txt'), 100)).toEqual({ text: 'x' });
+    expect(readSmallFile(join(dir, 'link.txt'), 100, { noFollow: true })).toMatchObject({ problem: /couldn't read/ });
+    expect(readSmallFile(join(dir, 'real.txt'), 100, { noFollow: true })).toEqual({ text: 'x' });
+  });
+
   it('reads a bundled file', async () => {
     const dir = writeSkill(skillsDir(), 'pdf-forms', 'Fill in PDF forms');
     mkdirSync(join(dir, 'scripts'));
@@ -311,7 +321,7 @@ describe('skill tool and the egress guard', () => {
     expect(taint('.env.local')).toMatch(/an environment file/);
     expect(taint('.env.example')).toBeUndefined();
     expect(taint()).toBeUndefined();
-    expect(callTaint('skill', { name: 'nope', file: '.env' }, { cwd, tool })).toBeUndefined();
+    expect(callTaint('skill', { name: 'deploy', file: '../../../.env' }, { cwd, tool })).toBeUndefined(); // refused
     // A project skill folder that is a link to the project root reaches the root's .env.
     const atRoot: Skill = {
       name: 'root',
@@ -324,6 +334,22 @@ describe('skill tool and the egress guard', () => {
     expect(callTaint('skill', { name: 'root', file: '.env' }, { cwd, tool: skillTool([atRoot]) })).toMatch(
       /\.env \(an environment file\)/,
     );
+  });
+
+  it('a file read through a skill this session lacks counts as a taint', () => {
+    const cwd = temp('quail-skilltool-proj-');
+    const tool = skillTool([]);
+    expect(callTaint('skill', { name: 'deleted', file: '.env' }, { cwd, tool })).toMatch(/can't check now/);
+    expect(callTaint('skill', { name: 'deleted' }, { cwd, tool })).toBeUndefined();
+  });
+
+  it("doesn't throw on a malformed skill call in a saved conversation", () => {
+    writeSkill(skillsDir(), 's', 'A skill');
+    const cwd = temp('quail-skilltool-proj-');
+    const tool = skillTool(loadSkills(cwd));
+    const shapes: unknown[] = [{ file: '.env' }, { name: 's', file: 5 }, { name: 5, file: '.env' }, 'not json', {}];
+    for (const args of shapes)
+      expect(callTaint('skill', args as Record<string, unknown>, { cwd, tool }), JSON.stringify(args)).toBeUndefined();
   });
 
   it('a skill file read in a saved conversation without the skill tool counts as a taint', () => {

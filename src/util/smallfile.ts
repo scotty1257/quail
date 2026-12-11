@@ -8,12 +8,14 @@ export type SmallFile = { text: string } | { problem: string; size: number };
  * cloned repo ships (settings, commands, skills) are read at startup, and git can store a symlink to /dev/zero or a
  * FIFO: a plain readFileSync would then read forever or block. The file is opened non-blocking and checked with
  * fstat on the same descriptor, so it can't be swapped between the check and the read. At most `max + 1` bytes are
- * read, so a file that grows after the check still can't be read past the cap.
+ * read, so a file that grows after the check still can't be read past the cap. `noFollow` refuses a path whose last
+ * part is a symlink (ELOOP comes back as a problem), for a caller that checked the path's real location.
  */
-export function readSmallFile(path: string, max: number): SmallFile | undefined {
+export function readSmallFile(path: string, max: number, o: { noFollow?: boolean } = {}): SmallFile | undefined {
   let fd: number;
+  const noFollow = o.noFollow ? (constants.O_NOFOLLOW ?? 0) : 0;
   try {
-    fd = openSync(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+    fd = openSync(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0) | noFollow);
   } catch (e) {
     const code = (e as NodeJS.ErrnoException).code;
     if (code === 'ENOENT' || code === 'ENOTDIR') return undefined;

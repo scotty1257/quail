@@ -155,7 +155,8 @@ export function callTaint(name: string, args: Record<string, unknown>, c: TaintC
     return read && `${reader.verb} ${read}`;
   }
   if (c.tool?.readTaint) return c.tool.readTaint(args, cwd);
-  // A skill file read in a saved conversation whose skill tool isn't here now: quail can't see what it was (fails closed).
+  // A skill file read in a saved conversation whose skill tool isn't here now: quail can't see what it was
+  // (fails closed).
   if (name === SKILL_TOOL && !c.tool && typeof args.file === 'string' && args.file.trim())
     return `read ${args.file} through the skill tool, which quail can't check now`;
   if (c.tool?.readsFiles) return `used ${name}, a tool that reads files quail can't check`;

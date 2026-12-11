@@ -167,10 +167,10 @@ export interface ReadTaintOptions {
  * (fails closed).
  */
 export function readTaintReason(abs: string, cwd: string, o: ReadTaintOptions = {}): string | undefined {
-  const secret = secretReadReason(abs, cwd, o.search);
-  if (secret) return secret;
+  const real = realTarget(abs);
+  const secret = secretReason(abs, real, cwd, o.search);
+  if (secret || real === undefined) return secret;
   const shown = displayPath(cwd, abs);
-  const real = realTarget(abs) as string; // secretReadReason returned a reason when it couldn't be followed
   const root = realRoot(cwd);
   const inProject = within(root, real) || (o.lexical !== false && dependencyByName(abs, [resolve(cwd), root]));
   const inScratch = o.scratch !== undefined && within(realTarget(o.scratch) ?? o.scratch, real);
@@ -184,8 +184,12 @@ export function readTaintReason(abs: string, cwd: string, o: ReadTaintOptions = 
  * files outside the project is allowed but reading a secret through it is not.
  */
 export function secretReadReason(abs: string, cwd: string, search = false): string | undefined {
+  return secretReason(abs, realTarget(abs), cwd, search);
+}
+
+/** secretReadReason for a path already resolved to `real` once, so a path that changes can't be judged twice. */
+function secretReason(abs: string, real: string | undefined, cwd: string, search = false): string | undefined {
   const shown = displayPath(cwd, abs);
-  const real = realTarget(abs);
   if (real === undefined) return `${shown} (a path quail can't follow)`;
   if (search ? searchSecretReason(abs, cwd) : secretPathReason(abs, cwd))
     return `${shown} (${search ? 'a folder that holds secrets' : 'a secret file'})`;
