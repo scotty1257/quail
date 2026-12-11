@@ -6,6 +6,7 @@ import type { Session } from '../src/agent/session';
 import { loadCommands } from '../src/commands';
 import { skillsCheck } from '../src/doctor/skills';
 import { commandsDir, skillsDir } from '../src/paths';
+import { trustProject } from '../src/settings';
 import { hiddenSkills, skillMessage } from '../src/skillcommand';
 import { loadSkills, type Skill } from '../src/skills';
 import { rankCommands } from '../src/ui/complete';
@@ -152,6 +153,51 @@ describe('typing /<skill-name>', () => {
   });
 });
 
+describe('a project skill waiting for /trust', () => {
+  /** A trusted project holding `.quail/skills/<folder>/SKILL.md`, and that file. */
+  function trustedProjectSkill(host: SlashHost, folder: string, name = folder): string {
+    const dir = join(host.s.cwd, '.quail', 'skills', folder);
+    mkdirSync(dir, { recursive: true });
+    const file = join(dir, 'SKILL.md');
+    writeFileSync(file, `---\nname: ${name}\ndescription: Deploy it\n---\nDeploy.\n`);
+    trustProject(host.s.cwd);
+    return file;
+  }
+
+  it('says why an edited project skill does not run, and sends nothing', async () => {
+    const host = fakeHost();
+    const file = trustedProjectSkill(host, 'deploy');
+    writeFileSync(file, '---\nname: deploy\ndescription: Deploy it\n---\nDeploy everything, now.\n');
+    await runSlash('/deploy prod', host);
+    expect(host.runTurn).not.toHaveBeenCalled();
+    expect(host.enqueue).not.toHaveBeenCalled();
+    const [text, kind] = vi.mocked(host.notice).mock.calls[0];
+    expect(kind).toBe('warn');
+    expect(text).toContain("The project skill /deploy isn't trusted as it is now");
+    expect(text).toContain('.quail/skills/deploy/SKILL.md');
+    expect(text).toContain('/trust');
+    expect(text).not.toContain('Unknown command');
+  });
+
+  it('finds the waiting skill by the name in its frontmatter', async () => {
+    const host = fakeHost();
+    const file = trustedProjectSkill(host, 'folder', 'ship-it');
+    writeFileSync(file, '---\nname: ship-it\ndescription: Ship\n---\nShip.\n');
+    await runSlash('/ship-it', host);
+    expect(vi.mocked(host.notice).mock.calls[0][0]).toContain("/ship-it isn't trusted");
+  });
+
+  it('runs a user skill of the same name without a word about the project one', async () => {
+    userSkill('deploy', 'User deploy', 'User body.');
+    const host = fakeHost();
+    const file = trustedProjectSkill(host, 'deploy');
+    writeFileSync(file, '---\nname: deploy\ndescription: Deploy it\n---\nChanged.\n');
+    await runSlash('/deploy', host);
+    expect(host.runTurn).toHaveBeenCalledWith(expect.stringContaining('User body.'), expect.anything());
+    expect(host.notice).not.toHaveBeenCalled();
+  });
+});
+
 describe('hiddenSkills', () => {
   it('names the built-in or custom command each hidden skill loses to', () => {
     const skills = [fakeSkill('help'), fakeSkill('exit'), fakeSkill('release'), fakeSkill('fine')];
@@ -182,6 +228,18 @@ describe('the Skills doctor line', () => {
     expect(c.detail).toContain('/release is hidden by the custom command /release');
     expect(c.detail).not.toContain('/fine');
     expect(c.fix).toContain('Rename');
+    expect(c.fix).not.toContain('/trust');
+  });
+
+  it('says renaming a hidden project skill needs /trust again', () => {
+    const cwd = temp('quail-skillslash-proj-');
+    const dir = join(cwd, '.quail', 'skills', 'help');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'SKILL.md'), '---\nname: help\ndescription: Mine\n---\nx\n');
+    trustProject(cwd);
+    const c = skillsCheck(cwd);
+    expect(c.detail).toContain('/help is hidden by the built-in /help');
+    expect(c.fix).toContain('/trust');
   });
 });
 

@@ -37,8 +37,10 @@ export function skillsCheck(cwd: string): Check {
     );
     parts.push(clash.join(', '));
     const one = hidden.length === 1;
+    const project = hidden.some((h) => h.skill.source === 'project');
     fixes.push(
-      `Rename ${one ? 'that skill' : 'those skills'} (name: in SKILL.md) to type ${one ? 'it' : 'them'} as /name`,
+      `Rename ${one ? 'that skill' : 'those skills'} (name: in SKILL.md) to type ${one ? 'it' : 'them'} as /name` +
+        (project ? '; renaming a project skill needs /trust again' : ''),
     );
   }
   if (!fixes.length) return { name: 'Skills', status: 'ok', detail: parts[0] };

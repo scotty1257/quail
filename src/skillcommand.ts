@@ -1,6 +1,9 @@
+import { basename, dirname, relative } from 'node:path';
 import type { CustomCommand } from './commands';
 import { descriptorFor } from './interaction/commands';
-import type { Skill } from './skills';
+import { MAX_TRUST_FILE } from './settings';
+import { parseFrontmatter, type Skill } from './skills';
+import { readSmallFile } from './util/smallfile';
 
 /**
  * Running a skill yourself as `/<skill-name> [request]`. The typed line becomes one user message that carries the
@@ -49,4 +52,27 @@ export function hiddenSkills(skills: Skill[], commands: Pick<CustomCommand, 'nam
 export function slashSkills(skills: Skill[], commands: Pick<CustomCommand, 'name'>[]): Skill[] {
   const hidden = new Set(hiddenSkills(skills, commands).map((h) => h.skill));
   return skills.filter((s) => !hidden.has(s));
+}
+
+/**
+ * Why a typed word that names a project skill waiting for /trust (new, edited, or the project never trusted) doesn't
+ * run it; undefined when no waiting skill has that name. `waiting` is scanSkills' list of SKILL.md files. The file is
+ * read only for its name, never sent: without this the user would see "Unknown command" for a skill /help listed
+ * before the edit.
+ */
+export function waitingSkillNotice(cmd: string, waiting: string[], cwd: string): string | undefined {
+  const word = cmd.toLowerCase();
+  const file = waiting.find((f) => `/${basename(dirname(f))}` === word || `/${frontmatterName(f)}` === word);
+  if (!file) return undefined;
+  return [
+    `The project skill ${word} isn't trusted as it is now:`,
+    `read ${relative(cwd, file)}, then run /trust (or \`quail trust\`) to use it.`,
+  ].join(' ');
+}
+
+/** The `name:` a SKILL.md's frontmatter gives, if it can be read. */
+function frontmatterName(file: string): string | undefined {
+  const found = readSmallFile(file, MAX_TRUST_FILE);
+  if (!found || !('text' in found)) return undefined;
+  return parseFrontmatter(found.text).meta.name?.trim() || undefined;
 }

@@ -19,8 +19,8 @@ import { commandsDir, configPath, personaPath, skillsDir } from '../paths';
 import { resolvePath } from '../pathutil';
 import { contextReport, perfReport } from '../perf';
 import { runShell, trustedSummary, trustProject } from '../settings';
-import { skillMessage, skillSlashName, slashSkills } from '../skillcommand';
-import { loadSkills, type Skill } from '../skills';
+import { skillMessage, skillSlashName, slashSkills, waitingSkillNotice } from '../skillcommand';
+import { loadSkills, type Skill, scanSkills } from '../skills';
 import * as store from '../store/db';
 import { type UndoConflict, undoLast, undoOverwrite } from '../tools/edit';
 import { renderPlan } from '../tools/plan';
@@ -231,7 +231,7 @@ export async function runSlash(line: string, host: SlashHost): Promise<void> {
     return;
   }
   if (!command) {
-    notice(`Unknown command ${cmd} — try /help`, 'warn');
+    notice(waitingSkillNotice(cmd, scanSkills(s.cwd).waiting, s.cwd) ?? `Unknown command ${cmd} — try /help`, 'warn');
     return;
   }
   await command.run({ ...host, cmd, args, arg, rest });
