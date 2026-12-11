@@ -3,13 +3,14 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import chalk from 'chalk';
 import { type Config, keepAlive, numCtx, reasoningReplay, requestCtx } from '../config';
+import { BackendError } from '../llm/backend';
 import { dataDir } from '../paths';
 import { theme } from '../style';
 import { type Fixture, loadFixtures, repoBenchDir, saveFixture, userFixturesDir } from './fixture';
 import { type ReplayOptions, runForced } from './forced';
 import { liveTotals, runLive, sessionFixture } from './live';
 import { formatCompare, formatResult } from './report';
-import { type BenchResult, benchHeader } from './result';
+import { type BenchResult, benchHeader, type LiveTaskResult } from './result';
 import { LIVE_TASKS } from './tasks';
 
 const BENCH_HELP = `quail bench — measure what actually costs time in an agent loop
@@ -50,6 +51,12 @@ const say = (s: string) => console.log(`  ${s}`);
 function fail(msg: string): never {
   console.error(chalk.hex(theme.err)(`quail bench: ${msg}`));
   process.exit(1);
+}
+
+/** Say why the run failed and set exit code 1, without exiting, so the caller's cleanup still runs. */
+function failed(msg: string) {
+  console.error(chalk.hex(theme.err)(`quail bench: ${msg}`));
+  process.exitCode = 1;
 }
 
 function resultsPath(label: string) {
@@ -106,7 +113,18 @@ export async function benchCommand(config: Config, positionals: string[], a: Ben
   };
 
   const run: BenchRun = { config, model, a, settings, replay, replayThinking };
+  try {
+    await runSubcommand(sub, positionals, run);
+  } catch (e) {
+    // The server or provider said no (no key, not running, model missing): its message already says what to do, and
+    // a stack would bury it. Anything else is a bug in quail, so it keeps its stack (the CLI entry prints it).
+    if (!(e instanceof BackendError)) throw e;
+    failed(e.message);
+  }
+}
 
+async function runSubcommand(sub: string, positionals: string[], run: BenchRun) {
+  const { config, model, a, settings, replay } = run;
   switch (sub) {
     case 'help':
     case '--help':
@@ -209,6 +227,19 @@ function finish(result: BenchResult, out?: string) {
   writeFileSync(file, JSON.stringify(result, null, 1) + '\n');
   console.log('\n' + formatResult(result));
   console.log(dim(`\n  saved ${file}\n`));
+  const stopped = stoppedTasks(result.live?.tasks ?? []);
+  if (stopped.length)
+    failed(
+      `${stopped.length} of ${result.live!.tasks.length} live task(s) stopped on an error, so they measured nothing: ${stopped[0].error}`,
+    );
+}
+
+/**
+ * Live tasks the bench couldn't run: they stopped on an error (no API key, server down, model missing). A task the
+ * model got wrong or ran out of time on is a measurement, not a failure of the bench, so it doesn't count.
+ */
+function stoppedTasks(tasks: LiveTaskResult[]): LiveTaskResult[] {
+  return tasks.filter((t) => t.error && t.error !== 'timed out');
 }
 
 /** Prefix verification: every request of each fixture must extend the one before it. */
