@@ -20,7 +20,7 @@ import { BackendError, type RequestMetrics, type Think } from '../llm/backend';
 import { calibration } from '../llm/calibration';
 import { chatStream, listModels, loadedModelsWithin, makeRoomFor, type Stats } from '../llm/client';
 import { lastModelUse, type ModelUse, modelsUsed, modelsUsedSince } from '../llm/modeluse';
-import { remoteModel } from '../llm/providers';
+import { missingKey, remoteModel } from '../llm/providers';
 import { stopLspIn } from '../lsp';
 import { canSandbox, type Offline, pathRunsFromWritable, sandboxRootProblem } from '../sandbox';
 import { loadSettings, type Rules, readBlocked, runHooks, type Settings, saveRule, suggestRule } from '../settings';
@@ -1284,7 +1284,7 @@ export class Session {
     if (!heavy) return `${again} Set models.heavy to let quail retry on a bigger model.`;
     if (heavy === this.model) return again;
     const remote = remoteModel(heavy);
-    if (remote && !remote.apiKey)
+    if (remote && missingKey(remote))
       return `${this.model} sent an empty reply, and the heavy model ${heavy} needs an API key, which isn't set, so quail couldn't retry on it. Run quail setup ${remote.provider}, or send your message again.`;
     if (remote) return again;
     const installed = await listModels(this.config.host).then(
@@ -1318,7 +1318,7 @@ export class Session {
     if (state.refusedHandover !== undefined && this.promptEstimate(heavy) >= state.refusedHandover) return;
     const remote = remoteModel(heavy);
     const installed = remote
-      ? !!remote.apiKey
+      ? !missingKey(remote)
       : await listModels(this.config.host).then(
           (ms) => ms.some((m) => m.name === heavy),
           () => false,

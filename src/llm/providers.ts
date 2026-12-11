@@ -1,4 +1,5 @@
 import { storedKey } from '../credentials';
+import { isLocalHost } from '../util/http';
 
 /**
  * Hosted, OpenAI-compatible providers. A model named `<provider>/<model>` (e.g.
@@ -87,6 +88,14 @@ export function remoteModel(model: string): RemoteModel | undefined {
   };
 }
 
+/**
+ * Whether a request to this provider would be refused for want of a key. llama.cpp's server and any server on this
+ * machine (e.g. `mlx_lm.server` on 127.0.0.1) run without one; a hosted provider needs one.
+ */
+export function missingKey(r: RemoteModel): boolean {
+  return !r.apiKey && r.kind !== 'llama-server' && !isLocalHost(r.baseUrl);
+}
+
 export const isRemote = (model: string) => remoteModel(model) !== undefined;
 
 /** Every configured provider, whether its key is set, and its picker models (prefixed). */
@@ -97,7 +106,7 @@ export function listProviders(): { name: string; ready: boolean; keyHint: string
       const r = remoteModel(`${name}/x`)!;
       return {
         name,
-        ready: !!r.apiKey || r.kind === 'llama-server',
+        ready: !missingKey(r),
         keyHint: r.keyHint,
         models: (p.models ?? []).map((m) => `${name}/${m}`),
       };

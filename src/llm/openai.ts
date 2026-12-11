@@ -14,7 +14,7 @@ import {
   timeoutPhase,
   truncatedError,
 } from './backend';
-import type { RemoteModel } from './providers';
+import { missingKey, type RemoteModel } from './providers';
 import { parseNearJson } from './toolparse';
 
 /** OpenAI-compatible chat (OpenRouter, Nous Portal, vLLM, LM Studio, llama-server…) speaking quail's Ollama-shaped messages. */
@@ -39,7 +39,7 @@ class RemoteError extends BackendError {
 }
 
 function headers(r: RemoteModel): Record<string, string> {
-  if (!r.apiKey && r.kind !== 'llama-server')
+  if (missingKey(r))
     throw new BackendError(`No API key for ${r.provider}. Set one with \`${r.keyHint}\` (see quail models).`, 'auth');
   return {
     'Content-Type': 'application/json',

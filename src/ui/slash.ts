@@ -12,7 +12,7 @@ import { doctorMarkdown, runDoctor } from '../doctor';
 import { type Conflict, sameConflicts } from '../fileside';
 import { COMMAND_DESCRIPTORS } from '../interaction/commands';
 import { listModels, makeRoomFor, modelCapabilities } from '../llm/client';
-import { isRemote, KEY_PAGES, listProviders, remoteModel } from '../llm/providers';
+import { isRemote, KEY_PAGES, listProviders, missingKey, remoteModel } from '../llm/providers';
 import { mcpReport } from '../mcp';
 import { fitHint } from '../memfit';
 import { commandsDir, configPath, personaPath } from '../paths';
@@ -432,7 +432,7 @@ async function cmdModel(ctx: SlashContext) {
   if (arg) {
     s.model = arg;
     const r = remoteModel(arg);
-    if (r && !r.apiKey)
+    if (r && missingKey(r))
       notice(`Model → ${arg}, but ${r.provider} isn't connected yet — /connect ${r.provider} to add your key`, 'warn');
     else notice(`Model → ${arg}`, 'ok');
   } else {

@@ -111,4 +111,23 @@ describe('the model check', () => {
     expect(timers.length).toBeGreaterThan(0);
     for (const t of timers) expect(t.hasRef()).toBe(false);
   });
+
+  it('passes a provider on this machine that has no key, and still fails a hosted one', async () => {
+    const { modelChecks } = await import('../src/doctor/models');
+    const { DEFAULT_PROVIDERS, setProviders } = await import('../src/llm/providers');
+    vi.stubEnv('QUAIL_CONFIG_DIR', '/nonexistent-quail-config');
+    vi.stubEnv('OPENROUTER_API_KEY', '');
+    setProviders({ ...DEFAULT_PROVIDERS, mlx: { baseUrl: 'http://127.0.0.1:8081/v1' } });
+    try {
+      const config = { ...structuredClone(DEFAULTS), host: 'http://127.0.0.1:9', configIssues: [] };
+      config.models.heavy = 'mlx/m';
+      config.models.fast = 'openrouter/x/y';
+      const checks = await modelChecks(config);
+      expect(checks.find((c) => c.name === 'Provider mlx')?.status).toBe('ok');
+      expect(checks.find((c) => c.name === 'Provider openrouter')?.status).toBe('fail');
+    } finally {
+      setProviders(DEFAULT_PROVIDERS);
+      vi.unstubAllEnvs();
+    }
+  });
 });

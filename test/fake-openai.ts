@@ -1,4 +1,4 @@
-import { createServer, type Server } from 'node:http';
+import { createServer, type IncomingHttpHeaders, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { Reply } from './fake-ollama';
 
@@ -10,6 +10,8 @@ import type { Reply } from './fake-ollama';
 export class FakeOpenAI {
   script: Reply[] = [];
   requests: Record<string, unknown>[] = [];
+  /** The headers of each chat request, in order (to check what auth was sent). */
+  headers: IncomingHttpHeaders[] = [];
   aborted = 0;
   base = '';
   private server?: Server;
@@ -53,6 +55,7 @@ export class FakeOpenAI {
         }
         if (req.url !== '/v1/chat/completions') return json(404, { error: { message: 'not found' } });
         this.requests.push(body);
+        this.headers.push(req.headers);
         const r = this.script.shift() ?? { content: 'done' };
         if (r.error) return json(r.error.status, { error: { message: r.error.message } });
         res.on('close', () => {
@@ -150,6 +153,7 @@ export class FakeOpenAI {
   reset() {
     this.script = [];
     this.requests = [];
+    this.headers = [];
     this.aborted = 0;
     this.lastPrompt = '';
   }

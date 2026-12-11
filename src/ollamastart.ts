@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
 import { listModels } from './llm/client';
+import { isLocalHost } from './util/http';
 
 /** The `ollama` binary: on PATH, or inside the macOS app. */
 function findOllama(): string | undefined {
@@ -13,15 +14,8 @@ function findOllama(): string | undefined {
   return existsSync(app) ? app : undefined;
 }
 
-/** Only a server on this machine can be started from here. */
-export function isLocalHost(host: string): boolean {
-  try {
-    const u = new URL(host.includes('://') ? host : `http://${host}`);
-    return ['127.0.0.1', 'localhost', '::1', '[::1]', '0.0.0.0'].includes(u.hostname);
-  } catch {
-    return false;
-  }
-}
+// Only a server on this machine can be started from here; re-exported for existing callers.
+export { isLocalHost };
 
 /**
  * Start `ollama serve` in the background for `host` (bound to its address and port) and wait until it answers.

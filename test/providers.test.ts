@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { chatStream, type StreamEvent } from '../src/llm/client';
 import { ThinkSplitter, toOpenAIMessages } from '../src/llm/openai';
-import { DEFAULT_PROVIDERS, remoteModel, setProviders } from '../src/llm/providers';
+import { DEFAULT_PROVIDERS, listProviders, missingKey, remoteModel, setProviders } from '../src/llm/providers';
+import { FakeOpenAI } from './fake-openai';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -265,5 +266,50 @@ describe('chatStream with a hosted model', () => {
       for await (const _ of chatStream('h', { model: 'openrouter/x/y', messages: [], numCtx: 1 }));
     };
     await expect(run()).rejects.toThrow(/quail setup openrouter \(or export OPENROUTER_API_KEY/);
+  });
+});
+
+describe('a provider on this machine', () => {
+  it('needs no key, while a hosted one still does', () => {
+    vi.stubEnv('QUAIL_CONFIG_DIR', '/nonexistent-quail-config'); // never a key saved on this machine
+    vi.stubEnv('OPENROUTER_API_KEY', '');
+    setProviders({
+      ...DEFAULT_PROVIDERS,
+      mlx: { baseUrl: 'http://127.0.0.1:8081/v1' },
+      lan: { baseUrl: 'http://gpu-box.lan:8000/v1' },
+    });
+    expect(missingKey(remoteModel('mlx/m')!)).toBe(false);
+    expect(missingKey(remoteModel('lan/m')!)).toBe(true);
+    expect(missingKey(remoteModel('openrouter/x/y')!)).toBe(true);
+    const ready = Object.fromEntries(listProviders().map((p) => [p.name, p.ready]));
+    expect(ready).toMatchObject({ mlx: true, lan: false, openrouter: false });
+  });
+
+  it('is sent requests without an Authorization header when no key is set, and with one when it is', async () => {
+    vi.stubEnv('QUAIL_CONFIG_DIR', '/nonexistent-quail-config');
+    const fake = await new FakeOpenAI('openai').start();
+    try {
+      setProviders({ ...DEFAULT_PROVIDERS, mlx: { baseUrl: `${fake.base}/v1` } });
+      const run = async () => {
+        let text = '';
+        for await (const ev of chatStream('h', {
+          model: 'mlx/m',
+          messages: [{ role: 'user', content: 'hi' }],
+          numCtx: 1,
+        }))
+          if (ev.type === 'text') text += ev.text;
+        return text;
+      };
+      fake.script = [{ content: 'hello' }];
+      expect(await run()).toBe('hello');
+      expect(fake.headers[0].authorization).toBeUndefined();
+
+      setProviders({ ...DEFAULT_PROVIDERS, mlx: { baseUrl: `${fake.base}/v1`, apiKey: 'secret' } });
+      fake.script = [{ content: 'again' }];
+      expect(await run()).toBe('again');
+      expect(fake.headers[1].authorization).toBe('Bearer secret');
+    } finally {
+      fake.close();
+    }
   });
 });

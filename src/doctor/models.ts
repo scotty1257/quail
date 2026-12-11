@@ -2,7 +2,7 @@ import { thinkToggleMarked } from '../agent/think';
 import type { Config } from '../config';
 import { allCalibrations } from '../llm/calibration';
 import { listModels } from '../llm/client';
-import { remoteModel } from '../llm/providers';
+import { missingKey, remoteModel } from '../llm/providers';
 import { gb, memoryBudget, modelFit } from '../memfit';
 import type { Check } from './check';
 
@@ -80,7 +80,7 @@ export async function modelChecks(config: Config): Promise<Check[]> {
     const r = m ? remoteModel(m) : undefined;
     if (r)
       add(
-        r.apiKey
+        !missingKey(r)
           ? { name: `Provider ${r.provider}`, status: 'ok', detail: `${role}: ${m}` }
           : { name: `Provider ${r.provider}`, status: 'fail', detail: `no API key (${role}: ${m})`, fix: r.keyHint },
       );

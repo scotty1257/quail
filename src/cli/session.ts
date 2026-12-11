@@ -4,7 +4,7 @@ import { type Config, routeModel } from '../config';
 import { type OutputFormat, runHeadless } from '../headless';
 import { runInteractive } from '../interactive';
 import { listModels, OllamaUnavailable } from '../llm/client';
-import { remoteModel } from '../llm/providers';
+import { missingKey, remoteModel } from '../llm/providers';
 import { killAllLsp } from '../lsp';
 import { stopMcp } from '../mcp';
 import { createSession } from '../modes';
@@ -160,7 +160,7 @@ async function readStdin(): Promise<string> {
 async function checkModel(config: Config, model: string) {
   const remote = remoteModel(model);
   if (remote) {
-    if (!remote.apiKey) fail(`No API key for ${remote.provider}. Set it with ${chalk.bold(remote.keyHint)}`);
+    if (missingKey(remote)) fail(`No API key for ${remote.provider}. Set it with ${chalk.bold(remote.keyHint)}`);
     return;
   }
   let models;
