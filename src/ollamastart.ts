@@ -14,9 +14,6 @@ function findOllama(): string | undefined {
   return existsSync(app) ? app : undefined;
 }
 
-// Only a server on this machine can be started from here; re-exported for existing callers.
-export { isLocalHost };
-
 /**
  * Start `ollama serve` in the background for `host` (bound to its address and port) and wait until it answers.
  * It keeps running after quail exits, as if you had started it yourself. Returns false when it can't.

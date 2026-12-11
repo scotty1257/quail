@@ -82,7 +82,7 @@ async function localModelsCommand(config: Config) {
     );
   }
   for (const p of listProviders()) {
-    const status = p.ready ? chalk.hex(theme.ok)('✓ key set') : chalk.hex(theme.faint)(`no key — ${p.keyHint}`);
+    const status = p.ready ? chalk.hex(theme.ok)('✓ ready') : chalk.hex(theme.faint)(`no key — ${p.keyHint}`);
     console.log(`\n  ${chalk.hex(theme.cream).bold(p.name)}  ${status}`);
     const used = [...roles.keys()].filter((n) => n.startsWith(`${p.name}/`) && !p.models.includes(n));
     for (const m of [...p.models, ...used]) {

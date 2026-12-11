@@ -21,10 +21,10 @@ export interface LiveOptions {
   configure?: (c: Config) => Config;
 }
 
-/** Live mode: real tools against a scratch project at temperature 0. Measures success and time per task. */
 /** The error a live task records when it runs past its time limit: the model was slow, the bench still measured. */
 export const TIMED_OUT = 'timed out';
 
+/** Live mode: real tools against a scratch project at temperature 0. Measures success and time per task. */
 export async function runLive(
   config: Config,
   tasks: Task[],

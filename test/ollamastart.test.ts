@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { isLocalHost, startOllama } from '../src/ollamastart';
+import { startOllama } from '../src/ollamastart';
+import { isLocalHost } from '../src/util/http';
 
 describe('startOllama', () => {
   it('only starts servers on this machine', async () => {
