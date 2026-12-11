@@ -1,9 +1,14 @@
 # quail
 
-A terminal harness for **small local models** (2–9B, through Ollama, llama-server or OpenRouter). Small models are
-the design constraint: few tools per mode, flat schemas, forgiving tool-call parsing, and a human approving risky
-actions. A change that helps a frontier model but confuses a 4B one is the wrong change. The principles are in
-PLAN.md §1.
+A terminal harness for **local models**, run through llama.cpp's `llama-server` (Ollama and OpenRouter still work).
+The model it is built for is **Ornith-1.5-35B-A3B** (Q4_K_M), chosen by measurement (docs/performance.md, "48 GB
+Mac"). Local models are still the design constraint: few tools per mode, flat schemas, forgiving tool-call parsing,
+and a human approving risky actions. A change that helps a frontier model but confuses the local one is the wrong
+change. The principles are in PLAN.md §1.
+
+**quail has one user: its author, on one 48 GB Apple-silicon Mac.** Optimise for that setup. Don't spend effort on
+other hardware, other operating systems, easier setup for newcomers, backwards compatibility or migration paths.
+Breaking changes are fine. "The user" in these docs means the author.
 
 ## Definition of done
 
@@ -63,8 +68,9 @@ quail is built **lead-led and subagent-produced**:
   test/global-setup.ts fails the run if anything under ~/.config/quail or ~/.local/share/quail changed. A quail
   session running in another terminal writes there too, so close it before `npm run check`. Directories come from
   the functions in `src/paths.ts`, read when called; never cache one in a module-level constant.
-- **The development Mac has 24 GB.** Models over about 14 GB don't fit on the GPU; `ornith-1.5:9b` is the model for
-  live checks.
+- **The development Mac has 48 GB.** macOS gives the GPU about 36 GB by default, so models up to roughly 30 GB fit
+  with room for context. Live checks run Ornith-1.5-35B-A3B on llama-server (`~/models/ornith-35b-gguf/`). The
+  measurements in docs/performance.md before its "48 GB Mac" section were taken on the earlier 24 GB machine.
 
 ## Where things are
 

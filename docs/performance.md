@@ -108,6 +108,33 @@ RESULTS_PHASE3
 
 RESULTS_PHASE5
 
+## 48 GB Mac: engine and model (2026-12-11)
+
+quail moved to a 48 GB Apple-silicon Mac (about 36 GB available to the GPU). `quail bench run`, the 13 forced
+fixtures and the 10 live tasks at temperature 0, on two engines and two sizes of Ornith-1.5. llama.cpp `llama-server`
+(Homebrew) ran with `-c 131072 -np 1 -fa on --jinja -ngl 99`; `mlx_lm.server` 0.32.2 used its defaults with
+`--max-tokens 8192`. Results are in `bench/results/48gb/`.
+
+| Ornith-1.5 | 9B llama-server (Q4_K_M) | 9B MLX (OptiQ 4-bit) | **35B-A3B llama-server (Q4_K_M)** | 35B-A3B MLX (OptiQ 4-bit) |
+|---|---|---|---|---|
+| Live tasks passed | 10/10 | 10/10 | **10/10** | 10/10 |
+| **Wall-clock per task** | 21.9 s | 38.7 s | **6.8 s** | 11.7 s |
+| Forced replay prefill (73 requests) | 52.2 s | 37.4 s | 39.9 s | 29.7 s |
+| Live: prompt tokens from cache | 92% | 76% | 90% | 74% |
+| Decode | 45 tok/s | 38 tok/s | 86 tok/s | 62 tok/s |
+| Live requests / reasoning tokens | 60 / 766 | 48 / 7,662 | 41 / 166 | 43 / 1,395 |
+
+- **Engine: llama-server.** MLX prefills about 25–30% faster on identical requests (forced replay), but in a live
+  loop it reuses less of the previous request (74–76% against 90–92%) and decodes more slowly, so each task takes
+  1.7× as long. MLX also needs a placeholder API key in quail today.
+- **Model: Ornith-1.5-35B-A3B.** Only about 3B parameters are active per token, so it decodes almost twice as fast
+  as the 9B, reasons far less and finishes in fewer steps: 3.2× faster per task at the same pass rate. The Q4_K_M
+  file is 21.7 GB and fits with a 128k context.
+- The 9B's forced replay is slower here (52 s) than the 24 GB figure above (35 s). That figure was Ollama's build
+  of the model, a different quantisation, so the two aren't comparable; later comparisons use this table.
+- MLX's extra reasoning wasn't a cap quail sends to llama-server: the `thinkingBudget` capability is declared but
+  nothing uses it. The difference is the engine and the quantisation's greedy path.
+
 ## Open questions from the plan, answered here
 
 | Question | Answer on this machine |

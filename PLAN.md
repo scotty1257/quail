@@ -428,6 +428,22 @@ GPU or runs `npm run check` while an eval arm runs. That sets the order:
 Not in v0.7: a different edit format, best-of-n, an LLM judge, a retrieval corpus (reasons under v0.6), and
 run_command failures (mostly real test failures, the model doing its job).
 
+**v0.8: llama-server by default, on the 48 GB Mac** (planned 2026-12-11). quail is a personal tool on one 48 GB
+Mac (CLAUDE.md). The engine and model were chosen by measurement (docs/performance.md, "48 GB Mac"): llama-server
+with Ornith-1.5-35B-A3B, 6.8 s per live task against 21.9 s for the 9B and 11.7 s on MLX. Ollama stays as an option
+for bare model names but stops being the default.
+
+1. [ ] **A local OpenAI-compatible server needs no API key.** A provider whose `baseUrl` is on this machine
+   (localhost, 127.0.0.1, ::1) runs without a key; `listProviders` shows it ready. Found running mlx_lm.server.
+2. [ ] **`quail bench` exits non-zero when a run fails.** A backend error printed ✗ and exited 0.
+3. [ ] **llama-server is the default backend.** A `[local]` config table (GGUF path, port, server args, `start`)
+   defines a built-in `local` provider of kind llama-server; every mode's default model is `local/…`. When the
+   server isn't running, quail starts it in the background from that table (logs in the data folder) and waits for
+   `/health`, as `startOllama` does for Ollama; it restarts it when it stops mid-turn. `quail doctor` checks
+   llama-server, the model file and the server instead of Ollama for local models. Semantic memory's embedding
+   model is off by default (it was an Ollama model).
+4. [ ] **Docs.** README's setup and models sections, PLAN §3, CHANGELOG.
+
 ## 6. Testing
 
 - Unit tests: tool schema generation, tool-call parsing (including malformed and prose-wrapped JSON), SEARCH/REPLACE application, context budgeting.
