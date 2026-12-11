@@ -1,4 +1,4 @@
-import { closeSync, constants, fstatSync, openSync, readFileSync } from 'node:fs';
+import { closeSync, constants, fstatSync, openSync, readSync } from 'node:fs';
 
 /** What reading a small text file found: its text, or why it wasn't read (with its size, so a change shows). */
 export type SmallFile = { text: string } | { problem: string; size: number };
@@ -7,7 +7,8 @@ export type SmallFile = { text: string } | { problem: string; size: number };
  * Reads a text file only when it is a regular file of at most `max` bytes; undefined when it doesn't exist. Files a
  * cloned repo ships (settings, commands, skills) are read at startup, and git can store a symlink to /dev/zero or a
  * FIFO: a plain readFileSync would then read forever or block. The file is opened non-blocking and checked with
- * fstat on the same descriptor, so it can't be swapped between the check and the read.
+ * fstat on the same descriptor, so it can't be swapped between the check and the read. At most `max + 1` bytes are
+ * read, so a file that grows after the check still can't be read past the cap.
  */
 export function readSmallFile(path: string, max: number): SmallFile | undefined {
   let fd: number;
@@ -16,18 +17,32 @@ export function readSmallFile(path: string, max: number): SmallFile | undefined 
   } catch (e) {
     const code = (e as NodeJS.ErrnoException).code;
     if (code === 'ENOENT' || code === 'ENOTDIR') return undefined;
-    return { problem: `couldn't read it: ${(e as Error).message}`, size: 0 };
+    // The code, not the message: the message holds the absolute path, which would make the /trust hash differ
+    // between two checkouts of the same repo.
+    return { problem: `couldn't read it (${code ?? 'error'})`, size: 0 };
   }
   try {
     const st = fstatSync(fd);
     if (!st.isFile()) return { problem: "it isn't a regular file", size: st.size };
     if (st.size > max) return { problem: `it's over ${Math.round(max / 1024)} KB`, size: st.size };
-    const buf = readFileSync(fd);
+    const buf = readUpTo(fd, max + 1);
     if (buf.length > max) return { problem: `it's over ${Math.round(max / 1024)} KB`, size: buf.length };
     return { text: buf.toString('utf8') };
   } catch (e) {
-    return { problem: `couldn't read it: ${(e as Error).message}`, size: 0 };
+    return { problem: `couldn't read it (${(e as NodeJS.ErrnoException).code ?? 'error'})`, size: 0 };
   } finally {
     closeSync(fd);
   }
+}
+
+/** Up to `limit` bytes from the start of `fd`, stopping early at end of file. */
+function readUpTo(fd: number, limit: number): Buffer {
+  const buf = Buffer.alloc(limit);
+  let got = 0;
+  while (got < limit) {
+    const n = readSync(fd, buf, got, limit - got, null);
+    if (n === 0) break;
+    got += n;
+  }
+  return buf.subarray(0, got);
 }
