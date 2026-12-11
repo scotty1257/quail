@@ -12,7 +12,8 @@
     "check": "biome check . && tsc --noEmit && vitest run",
     "mac:app": "node scripts/build-mac-app.mjs",
     "parity": "UPDATE_PARITY=1 vitest run test/parity-inventory.test.ts",
-    "fix": "biome check --write ."
+    "fix": "biome check --write .",
+    "build:all": "node scripts/build-all.mjs"
   },
   "license": "MIT",
   "type": "module",

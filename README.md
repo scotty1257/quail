@@ -597,6 +597,9 @@ no slash commands or images yet; see [docs/desktop/app.md](docs/desktop/app.md).
 
 ```sh
 npm run build      # esbuild → dist/quail.js
+npm run build:all  # every artifact: the CLI, the desktop helper and, with Xcode, dist/Quail.app
+                   #   --check runs `npm run check` first, --no-mac skips the app,
+                   #   --bundle-node <node> makes a self-contained app; installs dependencies when they're stale
 npm run typecheck
 npm test
 ```
