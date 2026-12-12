@@ -82,6 +82,7 @@ Classifications:
 | cli:shell-init | cli | shell-init |  |
 | cli:stats | cli | stats |  |
 | cli:trust | cli | trust |  |
+| cli:web | cli | web |  |
 | config:assistantName | config | assistantName |  |
 | config:autoApprove | config | autoApprove |  |
 | config:autoApproveNetwork | config | autoApproveNetwork |  |

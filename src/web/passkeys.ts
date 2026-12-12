@@ -1,0 +1,147 @@
+import { createHash, randomBytes } from 'node:crypto';
+import { getDb } from '../store/db';
+
+type DB = ReturnType<typeof getDb>;
+
+/** A registered passkey: the credential the browser holds, and which of the owner's devices it is. */
+export interface Passkey {
+  id: string;
+  publicKey: Uint8Array;
+  counter: number;
+  transports: string[];
+  device: string;
+}
+
+/** How long a sign-in lasts without use; each use slides it forward. */
+export const SESSION_DAYS = 30;
+const DAY_MS = 24 * 60 * 60_000;
+
+/** The schema is created on first use, per database handle (the tests swap databases between cases). */
+const ready = new WeakSet<DB>();
+
+function db(): DB {
+  const handle = getDb();
+  if (ready.has(handle)) return handle;
+  handle.exec(`
+    CREATE TABLE IF NOT EXISTS web_passkeys (
+      id TEXT PRIMARY KEY, public_key BLOB NOT NULL, counter INTEGER NOT NULL, transports TEXT NOT NULL,
+      device TEXT NOT NULL, created INTEGER NOT NULL, last_used INTEGER);
+    CREATE TABLE IF NOT EXISTS web_sessions (
+      hash TEXT PRIMARY KEY, device TEXT NOT NULL, created INTEGER NOT NULL, expires INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS web_enrolments (hash TEXT PRIMARY KEY, expires INTEGER NOT NULL, used INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS web_device_tokens (hash TEXT PRIMARY KEY, device TEXT NOT NULL, created INTEGER NOT NULL);
+  `);
+  ready.add(handle);
+  return handle;
+}
+
+/**
+ * Secrets are stored as their SHA-256 only: a copy of the database (a backup, a volume snapshot) can't sign anyone
+ * in. They are 32 random bytes, so a plain hash is enough; a slow hash is for guessable passwords.
+ */
+export function hashSecret(secret: string): string {
+  return createHash('sha256').update(secret).digest('hex');
+}
+
+/** A new random secret, URL-safe. */
+export function newSecret(): string {
+  return randomBytes(32).toString('base64url');
+}
+
+export function savePasskey(p: Passkey, now: number): void {
+  db()
+    .prepare(
+      'INSERT INTO web_passkeys (id, public_key, counter, transports, device, created) VALUES (?, ?, ?, ?, ?, ?)',
+    )
+    .run(p.id, p.publicKey, p.counter, JSON.stringify(p.transports), p.device, now);
+}
+
+export function passkeyById(id: string): Passkey | undefined {
+  const row = db().prepare('SELECT * FROM web_passkeys WHERE id = ?').get(id) as
+    | { id: string; public_key: Uint8Array; counter: number; transports: string; device: string }
+    | undefined;
+  if (!row) return undefined;
+  return {
+    id: row.id,
+    publicKey: new Uint8Array(row.public_key),
+    counter: row.counter,
+    transports: JSON.parse(row.transports),
+    device: row.device,
+  };
+}
+
+export function passkeyUsed(id: string, counter: number, now: number): void {
+  db().prepare('UPDATE web_passkeys SET counter = ?, last_used = ? WHERE id = ?').run(counter, now, id);
+}
+
+/** Stores a one-time enrolment token (as its hash) that is good until `expires`. */
+export function saveEnrolment(token: string, expires: number): void {
+  db().prepare('INSERT INTO web_enrolments (hash, expires, used) VALUES (?, ?, 0)').run(hashSecret(token), expires);
+}
+
+/** Whether an enrolment token is live: issued, unused and unexpired. */
+export function enrolmentLive(token: string, now: number): boolean {
+  if (!token) return false;
+  const row = db().prepare('SELECT expires, used FROM web_enrolments WHERE hash = ?').get(hashSecret(token)) as
+    | { expires: number; used: number }
+    | undefined;
+  return row !== undefined && row.used === 0 && row.expires > now;
+}
+
+/** Spends an enrolment token. True only for the one call that spent a live token, so two racing registrations can't both use it. */
+export function spendEnrolment(token: string, now: number): boolean {
+  return (
+    db()
+      .prepare('UPDATE web_enrolments SET used = 1 WHERE hash = ? AND used = 0 AND expires > ?')
+      .run(hashSecret(token), now).changes === 1
+  );
+}
+
+/** Starts a signed-in session for `device`; returns the cookie value (the database keeps only its hash). */
+export function startSession(device: string, now: number): string {
+  const id = newSecret();
+  db()
+    .prepare('INSERT INTO web_sessions (hash, device, created, expires) VALUES (?, ?, ?, ?)')
+    .run(hashSecret(id), device, now, now + SESSION_DAYS * DAY_MS);
+  return id;
+}
+
+/**
+ * The device a session cookie belongs to, or undefined when it is unknown or expired. A live session's expiry slides
+ * forward, at most once an hour so a busy page doesn't write on every request.
+ */
+export function sessionDevice(id: string, now: number): string | undefined {
+  const hash = hashSecret(id);
+  const row = db().prepare('SELECT device, expires FROM web_sessions WHERE hash = ?').get(hash) as
+    | { device: string; expires: number }
+    | undefined;
+  if (!row || row.expires <= now) return undefined;
+  const fresh = now + SESSION_DAYS * DAY_MS;
+  if (fresh - row.expires > 60 * 60_000) {
+    db().prepare('UPDATE web_sessions SET expires = ? WHERE hash = ?').run(fresh, hash);
+  }
+  return row.device;
+}
+
+export function endSession(id: string): void {
+  db().prepare('DELETE FROM web_sessions WHERE hash = ?').run(hashSecret(id));
+}
+
+/**
+ * A bearer token for a machine without a browser (the Mac's memory sync). Shown once; the database keeps its hash.
+ * Issued only from the server's own command line (`quail web token <device>`).
+ */
+export function issueDeviceToken(device: string, now = Date.now()): string {
+  const token = newSecret();
+  db()
+    .prepare('INSERT INTO web_device_tokens (hash, device, created) VALUES (?, ?, ?)')
+    .run(hashSecret(token), device, now);
+  return token;
+}
+
+export function deviceForToken(token: string): string | undefined {
+  const row = db().prepare('SELECT device FROM web_device_tokens WHERE hash = ?').get(hashSecret(token)) as
+    | { device: string }
+    | undefined;
+  return row?.device;
+}

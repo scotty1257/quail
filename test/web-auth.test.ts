@@ -1,0 +1,275 @@
+import { createHash, generateKeyPairSync, type KeyObject, randomBytes, sign } from 'node:crypto';
+import { mkdtempSync } from 'node:fs';
+import { createServer, request as httpRequest, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { isoCBOR } from '@simplewebauthn/server/helpers';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import * as store from '../src/store/db';
+import { type AuthOptions, enrolmentLink, handleAuth, principalOf } from '../src/web/auth';
+import { issueDeviceToken } from '../src/web/passkeys';
+
+const ORIGIN = 'https://quail.example';
+const RP_ID = 'quail.example';
+
+let clock = Date.now();
+let opts: AuthOptions;
+let server: Server;
+let port = 0;
+
+beforeEach(async () => {
+  const data = mkdtempSync(join(tmpdir(), 'quail-auth-'));
+  vi.stubEnv('QUAIL_DATA_DIR', data);
+  vi.stubEnv('QUAIL_DB', join(data, 't.db'));
+  store.closeDb();
+  clock = Date.now();
+  opts = {
+    origin: ORIGIN,
+    rpId: RP_ID,
+    now: () => clock,
+    addressOf: (req) => String(req.headers['x-test-address'] ?? 'local'),
+  };
+  server = createServer(async (req, res) => {
+    if (await handleAuth(req, res, opts)) return;
+    const who = principalOf(req, opts);
+    res.writeHead(who ? 200 : 401, { 'Content-Type': 'application/json' }).end(JSON.stringify(who ?? null));
+  });
+  await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
+  port = (server.address() as AddressInfo).port;
+});
+afterEach(() => new Promise<void>((ok) => server.close(() => ok())));
+
+interface Reply {
+  status: number;
+  body: Record<string, unknown>;
+  cookie?: string;
+}
+
+/** A request with the browser's Origin (or another), a JSON body and an optional cookie. */
+function call(path: string, body: unknown = {}, o: { origin?: string; cookie?: string; from?: string } = {}) {
+  return new Promise<Reply>((resolve, reject) => {
+    const payload = JSON.stringify(body);
+    const req = httpRequest(
+      {
+        host: '127.0.0.1',
+        port,
+        path,
+        method: path.startsWith('/auth/') ? 'POST' : 'GET',
+        headers: {
+          origin: o.origin ?? ORIGIN,
+          'content-type': 'application/json',
+          ...(o.cookie ? { cookie: o.cookie } : {}),
+          ...(o.from ? { 'x-test-address': o.from } : {}),
+        },
+      },
+      (res) => {
+        let text = '';
+        res.on('data', (c) => (text += c));
+        res.on('end', () => {
+          const setCookie = res.headers['set-cookie']?.[0];
+          resolve({ status: res.statusCode ?? 0, body: text ? JSON.parse(text) : {}, cookie: setCookie });
+        });
+      },
+    );
+    req.on('error', reject);
+    req.end(path.startsWith('/auth/') ? payload : undefined);
+  });
+}
+
+const b64url = (b: Uint8Array) => Buffer.from(b).toString('base64url');
+const sha256 = (b: Uint8Array | string) => createHash('sha256').update(b).digest();
+
+/** A passkey on a fake authenticator: a P-256 key, a credential id and a signature counter. */
+class Authenticator {
+  readonly id = randomBytes(16);
+  private readonly key: KeyObject;
+  private readonly publicJwk: { x: string; y: string };
+  counter = 0;
+
+  constructor() {
+    const pair = generateKeyPairSync('ec', { namedCurve: 'P-256' });
+    this.key = pair.privateKey;
+    this.publicJwk = pair.publicKey.export({ format: 'jwk' }) as { x: string; y: string };
+  }
+
+  private authData(withCredential: boolean): Buffer {
+    const flags = 0x01 | 0x04 | (withCredential ? 0x40 : 0);
+    const count = Buffer.alloc(4);
+    count.writeUInt32BE(this.counter);
+    const head = Buffer.concat([sha256(RP_ID), Buffer.from([flags]), count]);
+    if (!withCredential) return head;
+    const cose = isoCBOR.encode(
+      new Map<number, number | Uint8Array>([
+        [1, 2],
+        [3, -7],
+        [-1, 1],
+        [-2, Buffer.from(this.publicJwk.x, 'base64url')],
+        [-3, Buffer.from(this.publicJwk.y, 'base64url')],
+      ]),
+    );
+    const len = Buffer.alloc(2);
+    len.writeUInt16BE(this.id.length);
+    return Buffer.concat([head, Buffer.alloc(16), len, this.id, Buffer.from(cose)]);
+  }
+
+  register(challenge: string, origin = ORIGIN) {
+    const clientData = Buffer.from(JSON.stringify({ type: 'webauthn.create', challenge, origin, crossOrigin: false }));
+    const attestation = isoCBOR.encode(
+      new Map<string, unknown>([
+        ['fmt', 'none'],
+        ['attStmt', new Map()],
+        ['authData', this.authData(true)],
+      ]) as never,
+    );
+    return {
+      id: b64url(this.id),
+      rawId: b64url(this.id),
+      type: 'public-key',
+      response: {
+        clientDataJSON: b64url(clientData),
+        attestationObject: b64url(attestation),
+        transports: ['internal'],
+      },
+      clientExtensionResults: {},
+    };
+  }
+
+  /** An assertion for `challenge`; the counter goes up first, as a real authenticator's does. */
+  assert(challenge: string, origin = ORIGIN) {
+    this.counter += 1;
+    const clientData = Buffer.from(JSON.stringify({ type: 'webauthn.get', challenge, origin, crossOrigin: false }));
+    const authData = this.authData(false);
+    const signature = sign('sha256', Buffer.concat([authData, sha256(clientData)]), this.key);
+    return {
+      id: b64url(this.id),
+      rawId: b64url(this.id),
+      type: 'public-key',
+      response: {
+        clientDataJSON: b64url(clientData),
+        authenticatorData: b64url(authData),
+        signature: b64url(signature),
+      },
+      clientExtensionResults: {},
+    };
+  }
+}
+
+const tokenOf = (link: string) => link.slice(link.indexOf('#') + 1);
+
+async function enrol(device: Authenticator, token = tokenOf(enrolmentLink(opts))): Promise<Reply> {
+  const options = await call('/auth/register/options', { token, device: 'laptop' });
+  if (options.status !== 200) return options;
+  const challenge = String(options.body.challenge);
+  return call('/auth/register/verify', { token, response: device.register(challenge) });
+}
+
+async function login(device: Authenticator, from?: string): Promise<Reply> {
+  const options = await call('/auth/login/options', {}, { from });
+  if (options.status !== 200) return options;
+  return call('/auth/login/verify', { response: device.assert(String(options.body.challenge)) }, { from });
+}
+
+const cookieValue = (setCookie: string | undefined) => setCookie?.split(';')[0] ?? '';
+
+describe('passkey sign-in', () => {
+  it('registers with a live enrolment token', async () => {
+    const link = enrolmentLink(opts);
+    expect(link).toMatch(/^https:\/\/quail\.example\/enroll#[\w-]{20,}$/);
+    const done = await enrol(new Authenticator(), tokenOf(link));
+    expect(done.status).toBe(200);
+    expect(done.body).toMatchObject({ device: 'laptop' });
+  });
+
+  it('refuses registration without one, with a spent one and with an expired one', async () => {
+    expect((await enrol(new Authenticator(), '')).status).toBe(403);
+    expect((await enrol(new Authenticator(), 'made-up-token-that-was-never-issued')).status).toBe(403);
+    const token = tokenOf(enrolmentLink(opts));
+    expect((await enrol(new Authenticator(), token)).status).toBe(200);
+    expect((await enrol(new Authenticator(), token)).status).toBe(403);
+    const late = tokenOf(enrolmentLink(opts));
+    clock += 11 * 60_000;
+    expect((await enrol(new Authenticator(), late)).status).toBe(403);
+  });
+
+  it('logs in and sets a __Host- cookie', async () => {
+    const device = new Authenticator();
+    await enrol(device);
+    const done = await login(device);
+    expect(done.status).toBe(200);
+    expect(done.cookie).toMatch(/^__Host-quail=[\w-]{20,}; /);
+    for (const attr of ['HttpOnly', 'Secure', 'SameSite=Strict', 'Path=/']) expect(done.cookie).toContain(attr);
+    const me = await call('/me', {}, { cookie: cookieValue(done.cookie) });
+    expect(me).toMatchObject({ status: 200, body: { device: 'laptop' } });
+    const out = await call('/auth/logout', {}, { cookie: cookieValue(done.cookie) });
+    expect(out.status).toBe(200);
+    expect((await call('/me', {}, { cookie: cookieValue(done.cookie) })).status).toBe(401);
+  });
+
+  it('refuses a replayed assertion (counter or challenge reuse)', async () => {
+    const device = new Authenticator();
+    await enrol(device);
+    const options = await call('/auth/login/options');
+    const assertion = device.assert(String(options.body.challenge));
+    expect((await call('/auth/login/verify', { response: assertion })).status).toBe(200);
+    expect((await call('/auth/login/verify', { response: assertion })).status).toBe(401);
+    // A fresh challenge signed with a counter that went backwards is a cloned key.
+    const again = await call('/auth/login/options');
+    device.counter -= 1;
+    expect((await call('/auth/login/verify', { response: device.assert(String(again.body.challenge)) })).status).toBe(
+      401,
+    );
+  });
+
+  it('refuses a wrong origin', async () => {
+    const options = await call('/auth/login/options', {}, { origin: 'https://evil.example' });
+    expect(options.status).toBe(403);
+    const device = new Authenticator();
+    await enrol(device);
+    const fresh = await call('/auth/login/options');
+    const signedElsewhere = device.assert(String(fresh.body.challenge), 'https://evil.example');
+    expect((await call('/auth/login/verify', { response: signedElsewhere })).status).toBe(401);
+  });
+
+  it('an expired or unknown cookie is nobody', async () => {
+    const device = new Authenticator();
+    await enrol(device);
+    const done = await login(device);
+    expect((await call('/me', {}, { cookie: '__Host-quail=not-a-session' })).status).toBe(401);
+    expect((await call('/me', {}, { cookie: 'garbage' })).status).toBe(401);
+    clock += 31 * 24 * 60 * 60_000;
+    expect((await call('/me', {}, { cookie: cookieValue(done.cookie) })).status).toBe(401);
+  });
+
+  it('a device token signs in a machine that has no browser', async () => {
+    const token = issueDeviceToken('mac');
+    const who = await new Promise<number>((resolve) => {
+      httpRequest({ host: '127.0.0.1', port, path: '/me', headers: { authorization: `Bearer ${token}` } }, (res) =>
+        resolve(res.statusCode ?? 0),
+      ).end();
+    });
+    expect(who).toBe(200);
+  });
+
+  it('the eleventh attempt in a minute is 429', async () => {
+    for (let i = 0; i < 10; i++) expect((await call('/auth/login/options', {}, { from: '10.0.0.1' })).status).toBe(200);
+    expect((await call('/auth/login/options', {}, { from: '10.0.0.1' })).status).toBe(429);
+    expect((await call('/auth/login/options', {}, { from: '10.0.0.2' })).status).toBe(200);
+    clock += 61_000;
+    expect((await call('/auth/login/options', {}, { from: '10.0.0.1' })).status).toBe(200);
+  });
+});
+
+describe('the web.origin setting', () => {
+  it('takes an https origin and refuses anything else', async () => {
+    const { authOptionsFor } = await import('../src/cli/web');
+    expect(authOptionsFor('https://quail.example')).toEqual({ origin: 'https://quail.example', rpId: 'quail.example' });
+    expect(authOptionsFor('https://quail.example/')).toEqual({
+      origin: 'https://quail.example',
+      rpId: 'quail.example',
+    });
+    for (const bad of ['', 'http://quail.example', 'https://quail.example/app', 'quail.example']) {
+      expect(typeof authOptionsFor(bad), bad).toBe('string');
+    }
+  });
+});

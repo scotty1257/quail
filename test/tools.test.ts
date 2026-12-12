@@ -53,7 +53,7 @@ describe('duckduckgo', () => {
     try {
       expect(searchProvider(structuredClone(DEFAULTS))).toBe('duckduckgo');
       expect(
-        searchProvider({ ...structuredClone(DEFAULTS), web: { provider: 'none', searxngUrl: '' } }),
+        searchProvider({ ...structuredClone(DEFAULTS), web: { provider: 'none', searxngUrl: '', origin: '' } }),
       ).toBeUndefined();
     } finally {
       vi.unstubAllEnvs();

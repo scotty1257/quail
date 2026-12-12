@@ -69,6 +69,8 @@ export interface Config {
   web: {
     provider: 'auto' | 'ollama' | 'brave' | 'firecrawl' | 'searxng' | 'duckduckgo' | 'none';
     searxngUrl: string;
+    /** quail web: the address the browser uses, https://host (passkeys are bound to its host name). */
+    origin: string;
   };
   theme: { accent: string; accent2: string };
   /**
@@ -252,7 +254,7 @@ export const DEFAULTS: Config = {
   compaction: { trigger: 0.78, target: 0.35, cooldownSteps: 4 },
   reasoning: { replay: { default: 'drop' } },
   location: '',
-  web: { provider: 'auto', searxngUrl: '' },
+  web: { provider: 'auto', searxngUrl: '', origin: '' },
   theme: { accent: '#b794f6', accent2: '#e879f9' },
   ui: {
     fullscreen: true,
@@ -518,6 +520,7 @@ export const CONFIG_TEMPLATE = `# quail configuration — every key is optional;
 # provider = "auto"   # auto | ollama (OLLAMA_API_KEY) | brave (BRAVE_API_KEY) | firecrawl (FIRECRAWL_API_KEY) | searxng | duckduckgo (no key) | none
 #                     # auto picks the first that is set up, falling back to duckduckgo
 # searxngUrl = "http://localhost:8080"
+# origin = "https://quail.example"   # quail web: the address you open it at; passkeys only work there
 
 [memory]
 # capture = "auto"    # auto (remember facts about you as you talk; /memory undo) | ask (review when a chat ends) | off

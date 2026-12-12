@@ -17,6 +17,7 @@ import { setupCommand } from './setup';
 import { shellInitCommand } from './shell-init';
 import { statsCommand } from './stats';
 import { trustCommand } from './trust';
+import { webCommand } from './web';
 
 /** A subcommand that runs and returns, without a session: it gets the loaded config and the parsed arguments. */
 export type Command = (config: Config, args: CliArgs) => unknown;
@@ -41,6 +42,7 @@ export const COMMANDS: Readonly<Record<string, Command>> = {
   sessions: sessionsCommand,
   doctor: doctorCommand,
   trust: trustCommand,
+  web: webCommand,
 };
 
 /** The subcommands that start a session; any other first word is the start of a chat prompt. */
