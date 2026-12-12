@@ -74,7 +74,8 @@ or config key shows up there. Don't edit it by hand.
 
 ## Intentionally left out
 
-- A web front end: the seam is kept (docs/web-seam.md), nothing is built.
-- Other operating systems and other hardware: quail is built for one 48 GB Apple-silicon Mac.
+- Other operating systems and other hardware: quail is built for one 48 GB Apple-silicon Mac. The one exception is
+  `quail web` in a Linux container on Fly.io (docs/web-seam.md), for the same single owner.
+- Accounts for anyone but the owner: `quail web` signs in one person with a passkey.
 - Publishing to npm, notarizing the Mac app, migrations and backwards compatibility.
 - Exact token counting in the agent loop: budgets use calibrated estimates (docs/performance.md 4.1).

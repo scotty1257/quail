@@ -10,6 +10,10 @@ change. The principles are in PLAN.md §1.
 other hardware, other operating systems, easier setup for newcomers, backwards compatibility or migration paths.
 Breaking changes are fine. "The user" in these docs means the author.
 
+One deliberate second target: **`quail web`**, the same engine in a Linux container on Fly.io, on a remote model
+(OpenRouter), serving the author's browser over a WebSocket. Its memory database is the home the Mac syncs to.
+Nothing else about other platforms changes: the cloud engine is for one person too.
+
 ## Definition of done
 
 A change is done when every one of these holds:
@@ -50,7 +54,9 @@ quail is built **lead-led and subagent-produced**:
 - **Dependencies.** Prefer Node built-ins (`node:sqlite`, `node:http`, `fetch`). A new dependency needs its reason in
   the commit body.
 - **Security-sensitive code** (`src/tools/shell.ts`, `src/tools/classify.ts`, `src/settings.ts`, `src/tools/fs.ts`, `src/tools/edit.ts`,
-  `src/server.ts`) fails closed: when a command, path or request can't be analysed, it asks the human.
+  `src/server.ts`, `src/web/**`, `src/desktop/hub.ts`, `src/desktop/data.ts`, `src/workspace.ts`) fails closed: when a
+  command, path or request can't be analysed, it asks the human; an unreadable cookie, origin, path or frame is a
+  refusal, never a default.
 
 ## Gotchas
 
