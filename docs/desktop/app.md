@@ -45,8 +45,11 @@ brings back the windows that were open, and each one resumes its own conversatio
 window whose conversation had no turns yet, or was deleted, starts a new one in the same folder.
 
 When the app is in the background it bounces the Dock icon and posts a notification when a window needs an approval,
-finishes a reply, hits an error or loses its engine; the Dock badge counts the approvals waiting. Notifications need
-the bundled app (`swift run Quail` can't post them).
+finishes a reply, hits an error or loses its engine; the Dock badge counts the approvals waiting. A notification
+names the folder, never the file or command. `notify = false` under `[ui]` turns notifications off (the Dock still
+bounces), and a reply quicker than `notifyAfter` seconds isn't notified; `notifyStyle` applies to the terminal only.
+Quail ▸ Settings… shows whether macOS allows Quail's notifications. Notifications need the bundled app (`swift run
+Quail` can't post them).
 
 When the engine wants to change a file or run a command, a card above the message box shows what it wants to do, how
 risky it is and the diff, with exactly the answers the terminal would offer: declining on the left, allowing on the

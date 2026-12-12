@@ -334,6 +334,17 @@ describe('session host', () => {
     expect(await openSession(projectDir(), { mode: 'chat' })).toMatchObject({ auto: false });
   });
 
+  it("tells the app the config's notify settings when it opens", async () => {
+    const config = testConfig();
+    host = new SessionHost({
+      config: { ...config, ui: { ...config.ui, notify: false, notifyAfter: 45 } },
+      send: (f) => frames.push(f),
+    });
+    expect(await openSession(projectDir(), { mode: 'chat' })).toMatchObject({
+      notify: { on: false, afterSeconds: 45 },
+    });
+  });
+
   it('turns auto mode off on request, so the next edit asks for approval', async () => {
     host = new SessionHost({ config: { ...testConfig(), autoApprove: true }, send: (f) => frames.push(f) });
     const cwd = codeProject();

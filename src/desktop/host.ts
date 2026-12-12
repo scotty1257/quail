@@ -178,6 +178,8 @@ export class SessionHost {
       title: session.title,
       auto: session.auto,
       planMode: session.planMode,
+      // The app posts its own notifications; these say when it should (see the app's NotifyPrefs).
+      notify: { on: this.config.ui.notify, afterSeconds: this.config.ui.notifyAfter },
     };
     if (!resumed) return ok(reply);
     // The earlier conversation follows the reply as event frames, so the app window shows it. They go after the

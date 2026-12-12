@@ -288,6 +288,17 @@ enum DecisionText {
         }
     }
 
+    /// What an approval wants, without naming the file or command: for a notification, which others may see.
+    static func object(_ verb: String) -> String {
+        switch verb {
+        case "Edit": "edit a file"
+        case "Write": "write a file"
+        case "Run": "run a command"
+        case "Approve plan": "start on a plan"
+        default: "use a tool"
+        }
+    }
+
     static func risk(_ risk: Risk) -> String {
         switch risk {
         case .safe: "Read only"

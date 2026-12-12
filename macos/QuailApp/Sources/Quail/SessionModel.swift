@@ -50,6 +50,9 @@ final class SessionModel {
     var planMode: Bool { transcript.mode?.planMode ?? openedPlanMode }
 
     private(set) var sessionId: String?
+    /// `[ui]` notify settings from the engine, and when the running turn started (for notifyAfter).
+    private var notifyPrefs = NotifyPrefs(on: true, afterSeconds: 20)
+    private var turnStarted: Date?
     /// The exact text of each command the engine offered for editing, by decision (the label may decorate it).
     private var editableCommands: [String: String] = [:]
     private var connection: HelperConnection?
@@ -120,6 +123,7 @@ final class SessionModel {
                 title = result["title"]?.stringValue
                 openedAuto = result["auto"]?.boolValue ?? false
                 openedPlanMode = result["planMode"]?.boolValue ?? false
+                notifyPrefs = NotifyPrefs(reply: result)
                 phase = .open
             case .error(_, let message):
                 await fail(message, connection)
@@ -248,7 +252,10 @@ final class SessionModel {
             guard frame.sessionId == sessionId || sessionId == nil else { return }
             transcript = reduce(transcript, seq: frame.seq, body: frame.body)
             if case .controller(let kind, let fields) = frame.body {
-                if kind == "turn.started" { busy = true }
+                if kind == "turn.started" {
+                    busy = true
+                    turnStarted = Date()
+                }
                 if kind == "turn.ended" { busy = false }
                 if kind == "approval.expired", let id = fields["decisionId"]?.stringValue { expiredDecisions.insert(id) }
                 if kind == "approval.requested", let id = fields["decisionId"]?.stringValue,
@@ -265,7 +272,7 @@ final class SessionModel {
             busy = false
             updateWaiting()
             guard !closing else { return }
-            Attention.shared.handle(.engineStopped(folder: folderName))
+            Attention.shared.handle(.engineStopped(folder: folderName), prefs: notifyPrefs)
             phase = .failed("The engine stopped unexpectedly (exit code \(code)). Your conversation was saved up to the last finished turn.")
         }
     }
@@ -275,12 +282,16 @@ final class SessionModel {
         switch kind {
         case "approval.requested":
             let tool = fields["tool"]?.stringValue ?? ""
-            let label = fields["label"]?.stringValue ?? ""
+            let decisionId = fields["decisionId"]?.stringValue ?? ""
             Attention.shared.handle(
-                .approvalRequested(folder: folderName, verb: DecisionText.verb(tool), label: label))
+                .approvalRequested(folder: folderName, verb: DecisionText.verb(tool), decisionId: decisionId),
+                prefs: notifyPrefs)
         case "turn.ended":
             Attention.shared.handle(
-                .turnFinished(folder: folderName, outcome: fields["outcome"]?.stringValue ?? "done"))
+                .turnFinished(
+                    folder: folderName, outcome: fields["outcome"]?.stringValue ?? "done",
+                    seconds: turnStarted.map { Date().timeIntervalSince($0) } ?? .infinity),
+                prefs: notifyPrefs)
         default:
             break
         }

@@ -6,6 +6,7 @@ import UniformTypeIdentifiers
 /// that file rather than keeping a second copy of them.
 struct SettingsView: View {
     @AppStorage(RecentTargets.key) private var recentStore = ""
+    @State private var notificationStatus = "…"
     private let configFile = QuailPaths.configFile
 
     var body: some View {
@@ -38,12 +39,25 @@ struct SettingsView: View {
                 LabeledContent("Runs", value: HelperLocator.describe())
             }
 
+            Section {
+                LabeledContent("Notifications", value: notificationStatus)
+            } footer: {
+                Text(
+                    "Quail notifies you when a window in the background needs an approval or finishes a reply. Set "
+                        + "notify = false under [ui] in config.toml to turn that off, and notifyAfter for how long a "
+                        + "reply must take to be worth a notification."
+                )
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
+
             Section("Recent folders") {
                 Button("Clear Recent Folders") { RecentTargets.clear() }
                     .disabled(RecentTargets.decode(recentStore).isEmpty)
             }
         }
         .formStyle(.grouped)
+        .task { notificationStatus = await Attention.shared.permissionText() }
         .frame(width: 540)
         .fixedSize(horizontal: false, vertical: true)
     }
