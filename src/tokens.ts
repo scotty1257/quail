@@ -1,5 +1,4 @@
 import { createHash } from 'node:crypto';
-import type { Backend } from './llm/backend';
 import { blend, type ContentKind, calibration, updateCalibration } from './llm/calibration';
 
 /**
