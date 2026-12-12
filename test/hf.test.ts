@@ -1,16 +1,40 @@
 import { readFileSync } from 'node:fs';
 import { createServer, type IncomingHttpHeaders, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   cardSummary,
   groupQuants,
   isProjector,
+  isSafeRepoPath,
   licenseFromTags,
   modelDetails,
   parseQuantName,
   searchModels,
 } from '../src/hf';
+import { displayText } from '../src/util/text';
+
+/** A repo whose strings carry terminal escapes and whose file list tries to climb out of the download folder. */
+const EVIL = {
+  id: 'evil/escape-GGUF\x1b[2J',
+  author: 'evil\x1b]0;pwned\x07',
+  pipeline_tag: 'text-generation\n',
+  tags: ['gguf', 'license:mit\x1b[31m'],
+  cardData: { license: ['mit', 'apache-2.0'], base_model: { name: 'x' } },
+  gguf: { architecture: 'llama\x9b31m', total: '7B', context_length: 4096 },
+  siblings: [
+    { rfilename: 'ok-Q4_K_M.gguf', size: 4e9 },
+    { rfilename: 'bad\x1b[2J-Q4_K_M.gguf', size: 1 },
+    { rfilename: '../up-Q4_K_M.gguf', size: 1 },
+    { rfilename: '/abs-Q4_K_M.gguf', size: 1 },
+    { rfilename: 'win\\path-Q4_K_M.gguf', size: 1 },
+    { rfilename: 'a//b-Q4_K_M.gguf', size: 1 },
+    { rfilename: './dot-Q5_K_M.gguf', size: 1 },
+    { rfilename: 'sub/../x-Q6_K.gguf', size: 1 },
+    { rfilename: 'C1\x85-Q8_0.gguf', size: 1 },
+    { rfilename: 7, size: 1 },
+  ],
+};
 
 const fixture = (name: string) => readFileSync(new URL(`./fixtures/hf/${name}`, import.meta.url), 'utf8');
 const GB = 1e9;
@@ -31,8 +55,36 @@ beforeAll(async () => {
       res.writeHead(status, { 'Content-Type': type });
       res.end(body);
     };
+    const odd: Record<string, string> = {
+      html: '<html><body>Proxy login</body></html>',
+      object: '{"error":"nope"}',
+      noid: '[{"downloads":1}]',
+    };
     const routes: Record<string, () => void> = {
-      '/api/models': () => send(200, fixture('search.json')),
+      '/api/models': () => send(200, odd[url.searchParams.get('search') ?? ''] ?? fixture('search.json')),
+      '/api/models/odd/shape-GGUF': () => send(200, '{"downloads":1}'),
+      '/api/models/proxy/page-GGUF': () => send(200, '<html>Sign in to the proxy</html>', 'text/html'),
+      '/api/models/stall/body-GGUF': () => {
+        // Headers and half the JSON, then nothing: the timeout has to cover reading the body too.
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.write('{"id":"stall/body-GGUF","sibl');
+      },
+      '/api/models/evil/escape-GGUF': () => send(200, JSON.stringify(EVIL)),
+      '/evil/escape-GGUF/raw/main/README.md': () =>
+        send(
+          200,
+          '# T\n\nGood \x1b[31mred\x1b[0m \x1b]8;;http://x\x07link\x1b]8;;\x07 and\x9b2J line\x07.\n',
+          'text/plain',
+        ),
+      '/api/models/endless/readme-GGUF': () => send(200, JSON.stringify({ id: 'endless/readme-GGUF', siblings: [] })),
+      '/endless/readme-GGUF/raw/main/README.md': () => {
+        // A README that never ends: the reader must stop at its cap rather than wait for the timeout.
+        res.writeHead(200, { 'Content-Type': 'text/plain' });
+        res.write('Short summary here.\n\n');
+        const chunk = 'x'.repeat(64 * 1024);
+        const timer = setInterval(() => res.write(chunk), 1);
+        res.on('close', () => clearInterval(timer));
+      },
       '/api/models/ornith-ai/Ornith-1.5-35B-A3B-GGUF': () => send(200, fixture('ornith-35b.json')),
       '/ornith-ai/Ornith-1.5-35B-A3B-GGUF/raw/main/README.md': () =>
         send(200, fixture('ornith-35b-README.md'), 'text/plain'),
@@ -54,6 +106,8 @@ afterAll(() => {
   server.closeAllConnections();
   server.close();
 });
+// Every test starts with no token, so a key exported in the developer's shell can't change a result.
+beforeEach(() => vi.stubEnv('HF_TOKEN', ''));
 afterEach(() => vi.unstubAllEnvs());
 
 describe('parseQuantName', () => {
@@ -115,6 +169,47 @@ describe('groupQuants', () => {
     expect(quants.map((q) => q.name)).toEqual(['Q6_K']);
   });
 
+  it('gives two groups with the same quant different names', () => {
+    const names = groupQuants(
+      [
+        { path: 'M-Q4_K_M.gguf', size: GB },
+        { path: 'imatrix/M-Q4_K_M.gguf', size: 2 * GB },
+      ],
+      RAM,
+    ).map((q) => q.name);
+    expect(names).toEqual(['Q4_K_M (M-Q4_K_M)', 'Q4_K_M (imatrix/M-Q4_K_M)']);
+  });
+
+  it('treats a missing or zero size as unknown, never as fitting', () => {
+    const quants = groupQuants(
+      [{ path: 'M-Q4_K_M.gguf', size: 0 }, { path: 'M-Q5_K_M.gguf' }, { path: 'M-Q6_K.gguf', size: GB }],
+      RAM,
+    );
+    expect(quants.map((q) => [q.name, q.size, q.fit])).toEqual([
+      ['Q6_K', GB, 'ok'],
+      ['Q4_K_M', undefined, 'unknown'],
+      ['Q5_K_M', undefined, 'unknown'],
+    ]);
+  });
+
+  it('marks a split model with missing shards incomplete', () => {
+    const quants = groupQuants(
+      [
+        { path: 'Q8_0/M-Q8_0-00001-of-00003.gguf', size: GB },
+        { path: 'Q8_0/M-Q8_0-00003-of-00003.gguf', size: GB },
+        { path: 'M-Q4_K_M-00001-of-00002.gguf', size: GB },
+        { path: 'M-Q4_K_M-00002-of-00002.gguf', size: GB },
+        { path: 'M-Q6_K.gguf', size: GB },
+      ],
+      RAM,
+    );
+    expect(Object.fromEntries(quants.map((q) => [q.name, q.complete]))).toEqual({
+      Q6_K: true,
+      Q4_K_M: true,
+      Q8_0: false,
+    });
+  });
+
   it('names a file with no quantisation in it after the file', () => {
     expect(groupQuants([{ path: 'ggml-model.gguf', size: GB }], RAM)[0].name).toBe('ggml-model');
   });
@@ -148,6 +243,19 @@ describe('cardSummary', () => {
 
   it('returns an empty string when the card has no prose', () => {
     expect(cardSummary('---\nlicense: mit\n---\n# Title\n\n![img](a.png)\n')).toBe('');
+  });
+});
+
+describe('isSafeRepoPath', () => {
+  it.each(['a.gguf', 'Q8_0/a-00001-of-00002.gguf'])('accepts %s', (p) => expect(isSafeRepoPath(p)).toBe(true));
+  it.each(['', '/a', 'a/../b', './a', 'a//b', 'a\\b', 'a\x1bb', 'a\x85b', 'a/', 7])('refuses %s', (p) =>
+    expect(isSafeRepoPath(p)).toBe(false),
+  );
+});
+
+describe('displayText', () => {
+  it('strips terminal escapes, C0 and C1 controls and newlines', () => {
+    expect(displayText('a\x1b[31mb\x1b]8;;http://x\x07c\x1b]8;;\x07\x9b2Jd\x85e\nf\tg\x00h')).toBe('abcde f gh');
   });
 });
 
@@ -194,6 +302,14 @@ describe('searchModels', () => {
     expect(lastHeaders.authorization).toBe('Bearer hf_test');
   });
 
+  it.each([
+    ['html', /^Hugging Face sent an unexpected reply/],
+    ['object', /^Hugging Face sent an unexpected reply/],
+    ['noid', /^Hugging Face sent an unexpected reply/],
+  ])('says a %s reply is unexpected', async (query, message) => {
+    await expect(searchModels(query, { baseUrl: base })).rejects.toThrow(message);
+  });
+
   it('says plainly when Hugging Face is unreachable', async () => {
     await expect(searchModels('x', { baseUrl: 'http://127.0.0.1:1' })).rejects.toThrow(/^Couldn't reach Hugging Face/);
   });
@@ -201,7 +317,6 @@ describe('searchModels', () => {
 
 describe('modelDetails', () => {
   it('reads the GGUF metadata, card summary, quants and projector', async () => {
-    vi.stubEnv('HF_TOKEN', '');
     const d = await modelDetails('ornith-ai/Ornith-1.5-35B-A3B-GGUF', { baseUrl: base, ram: RAM });
     expect(new URL(lastUrl, 'http://x').pathname).toBe('/ornith-ai/Ornith-1.5-35B-A3B-GGUF/raw/main/README.md');
     expect(d).toMatchObject({
@@ -271,7 +386,44 @@ describe('modelDetails', () => {
     );
   });
 
-  it('refuses a name that is not owner/name', async () => {
-    await expect(modelDetails('../etc/passwd', { baseUrl: base })).rejects.toThrow(/isn't a Hugging Face model name/);
+  it('gives up when the body stalls after the headers', async () => {
+    await expect(modelDetails('stall/body-GGUF', { baseUrl: base, timeoutMs: 200 })).rejects.toThrow(
+      /^Couldn't reach Hugging Face: no answer within/,
+    );
   });
+
+  it('says a page that is not JSON, or JSON without an id, is unexpected', async () => {
+    await expect(modelDetails('proxy/page-GGUF', { baseUrl: base })).rejects.toThrow(
+      /^Hugging Face sent an unexpected reply/,
+    );
+    await expect(modelDetails('odd/shape-GGUF', { baseUrl: base })).rejects.toThrow(
+      /^Hugging Face sent an unexpected reply/,
+    );
+  });
+
+  it('stops reading a README that never ends', async () => {
+    const d = await modelDetails('endless/readme-GGUF', { baseUrl: base, timeoutMs: 5000 });
+    expect(d.summary).toBe('Short summary here.');
+  });
+
+  it('strips escapes from every string and drops unsafe file paths', async () => {
+    const d = await modelDetails('evil/escape-GGUF', { baseUrl: base, ram: RAM });
+    expect(d.id).toBe('evil/escape-GGUF');
+    expect(d.author).toBe('evil');
+    expect(d.pipelineTag).toBe('text-generation');
+    expect(d.license).toBe('mit');
+    expect(d.baseModel).toBeUndefined();
+    expect(d.architecture).toBe('llama');
+    expect(d.parameters).toBeUndefined();
+    expect(d.contextLength).toBe(4096);
+    expect(d.summary).toBe('Good red link and line.');
+    expect(d.quants.flatMap((q) => q.files.map((f) => f.path))).toEqual(['ok-Q4_K_M.gguf']);
+  });
+
+  it.each(['../etc/passwd', 'a/b/c', 'owner/', '/name', 'owner/..', './name', 'own er/name'])(
+    'refuses %s as a model name',
+    async (repo) => {
+      await expect(modelDetails(repo, { baseUrl: base })).rejects.toThrow(/isn't a Hugging Face model name/);
+    },
+  );
 });
