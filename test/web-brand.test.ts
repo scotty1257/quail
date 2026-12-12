@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { Connection } from '../web/src/connection';
 import { applyFrame, type Conversations, emptyConversation } from '../web/src/store';
-import { BrandCard, SUGGESTIONS, Suggestions, TAGLINE } from '../web/src/views/Brand';
+import { BrandCard, SUGGESTIONS, Suggestions } from '../web/src/views/Brand';
 import { Conversation } from '../web/src/views/Conversation';
 
 const html = (el: Parameters<typeof renderToStaticMarkup>[0]) => renderToStaticMarkup(el);
@@ -11,20 +11,28 @@ const count = (out: string, needle: string | RegExp) =>
   typeof needle === 'string' ? out.split(needle).length - 1 : (out.match(needle) ?? []).length;
 
 describe('the brand card', () => {
-  const card = html(createElement(BrandCard, { tagline: TAGLINE }));
+  const facts = { version: '0.4.0', mode: 'code', model: 'qwen3-coder', cwd: '/srv/projects/parser' };
+  const card = html(createElement(BrandCard, facts));
 
   it('holds the bird, the wordmark, the egg and the ground strip once each', () => {
     expect(count(card, 'class="pixel-sprite"')).toBe(1);
     expect(count(card, 'class="pixel-wordmark"')).toBe(1);
     expect(count(card, '<canvas class="pixel-egg"')).toBe(1);
     expect(count(card, 'class="step-gradient"')).toBe(1);
-    expect(card).toContain(TAGLINE);
     expect(card).toContain('class="brand-card scale-4"');
     expect(card).not.toContain('style=');
   });
 
-  it('leaves the tagline out when there is none', () => {
-    expect(html(createElement(BrandCard))).not.toContain('brand-tagline');
+  it('shows the version, mode, model and folder the terminal card shows', () => {
+    expect(card).toContain('<span class="brand-version">v0.4.0</span>');
+    expect(card).toMatch(/<strong class="brand-mode">code<\/strong>/);
+    expect(card).toContain('<span class="brand-model">qwen3-coder</span>');
+    expect(card).toContain('<p class="brand-cwd"><bdi>/srv/projects/parser</bdi></p>');
+  });
+
+  it('leaves out what it does not know', () => {
+    const bare = html(createElement(BrandCard));
+    for (const cls of ['brand-status', 'brand-cwd', 'brand-version', 'brand-tagline']) expect(bare).not.toContain(cls);
   });
 });
 
@@ -53,8 +61,9 @@ describe('the conversation page', () => {
   };
 
   it('greets an empty conversation with the card, a line and the prompts', () => {
-    const out = page(emptyConversation());
+    const out = page(emptyConversation({ mode: 'ask' }));
     expect(out).toContain('class="brand-card scale-4"');
+    expect(out).toContain('<strong class="brand-mode">ask</strong>');
     expect(out).toContain('Ask quail something, or type / for commands.');
     for (const text of SUGGESTIONS) expect(out).toContain(text);
   });

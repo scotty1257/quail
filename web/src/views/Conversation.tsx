@@ -6,7 +6,7 @@ import { Markdown } from '../markdown';
 import type { Route } from '../router';
 import type { Conversations } from '../store';
 import { surfaceAction } from '../surface';
-import { BrandCard, Suggestions, TAGLINE } from './Brand';
+import { BrandCard, Suggestions } from './Brand';
 import { BusyLine } from './BusyLine';
 import { Composer } from './Composer';
 import { PromptDialog } from './PromptDialog';
@@ -89,7 +89,12 @@ export function Conversation({
         <div className="scroller-body">
           {blocks.length === 0 && (
             <section className="welcome">
-              <BrandCard tagline={TAGLINE} />
+              <BrandCard
+                version={connection.engineVersion}
+                mode={state.status.mode}
+                model={state.status.model || undefined}
+                cwd={state.status.cwd}
+              />
               <p className="empty">Ask quail something, or type / for commands.</p>
               <Suggestions onPick={setDraft} />
             </section>

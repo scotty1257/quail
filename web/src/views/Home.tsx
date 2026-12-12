@@ -1,6 +1,6 @@
 import { type ReactNode, useState } from 'react';
 import { setDraft } from '../draft';
-import { BrandCard, Suggestions, TAGLINE } from './Brand';
+import { Suggestions } from './Brand';
 import {
   ErrorLine,
   folderName,
@@ -66,7 +66,6 @@ export function HomePage({
   };
   return (
     <Page title="New conversation">
-      <BrandCard tagline={TAGLINE} />
       <form
         className="start"
         onSubmit={(e) => {

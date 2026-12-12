@@ -4,9 +4,6 @@ import { Sprite } from '../pixel/Sprite';
 import { StepGradient } from '../pixel/StepGradient';
 import { Wordmark } from '../pixel/Wordmark';
 
-/** What quail says it is, under the wordmark and on Home. */
-export const TAGLINE = 'A coding and chat agent that asks before it acts.';
-
 /** Prompts worth trying first. Choosing one leaves its text in the composer; the owner sends it. */
 export const SUGGESTIONS = [
   'what did we work on last week?',
@@ -17,17 +14,42 @@ export const SUGGESTIONS = [
 
 /**
  * The bird, the wordmark and the spinning egg on one pixel grid, standing on a strip of the twilight bands. This is
- * the terminal's header card redrawn for a browser. Decorative: the page's own heading names it.
+ * the terminal's header card redrawn for a browser, with the same facts beside the wordmark: version, then mode and
+ * model, then the folder. Each is left out when unknown. Decorative: the page's own heading names it.
  */
-export function BrandCard({ tagline }: { tagline?: string }): ReactNode {
+export function BrandCard({
+  version,
+  mode,
+  model,
+  cwd,
+}: {
+  version?: string;
+  mode?: string;
+  model?: string;
+  cwd?: string;
+}): ReactNode {
   return (
     <div className="brand-card scale-4">
       <div className="brand-art" aria-hidden="true">
         <Sprite />
       </div>
       <div className="brand-words">
-        <Wordmark />
-        {tagline && <p className="brand-tagline">{tagline}</p>}
+        <div className="brand-title">
+          <Wordmark />
+          {version && <span className="brand-version">v{version}</span>}
+        </div>
+        {(mode || model) && (
+          <p className="brand-status">
+            {mode && <strong className="brand-mode">{mode}</strong>}
+            {mode && model && <span aria-hidden="true"> · </span>}
+            {model && <span className="brand-model">{model}</span>}
+          </p>
+        )}
+        {cwd && (
+          <p className="brand-cwd">
+            <bdi>{cwd}</bdi>
+          </p>
+        )}
       </div>
       <div className="brand-egg" aria-hidden="true">
         <Egg />

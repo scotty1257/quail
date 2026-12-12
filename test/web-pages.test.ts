@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { parseRoute, routePath } from '../web/src/router';
 import { ApproveView, approveDevice, pendingDevice } from '../web/src/views/Approve';
-import { SUGGESTIONS, TAGLINE } from '../web/src/views/Brand';
+import { SUGGESTIONS } from '../web/src/views/Brand';
 import { HealthPage } from '../web/src/views/Health';
 import { HomePage } from '../web/src/views/Home';
 import { MemoryPage, MemoryView, memoryActions } from '../web/src/views/Memory';
@@ -111,9 +111,9 @@ describe('labels, loading and empty states', () => {
     expect(loading(createElement(HealthPage, { request: never }))).toBe('Running checks…');
   });
 
-  it('shows the tagline and the four suggestions on Home, disabled while it loads', () => {
+  it('opens Home on its form, with the four suggestions, disabled while it loads', () => {
     const home = html(createElement(HomePage, { request: never, onStart: async () => {} }));
-    expect(home).toContain(TAGLINE);
+    expect(home).not.toContain('brand-card');
     for (const text of SUGGESTIONS)
       expect(home).toMatch(
         new RegExp(`<button[^>]*disabled=""[^>]*>.*?${text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`),

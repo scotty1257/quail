@@ -126,8 +126,8 @@ describe('the browser stylesheet', () => {
       expectContrast(theme, ['text'], ['surface-active'], 4.5);
     });
 
-    it('reads text at 4.5:1 on all three header card colours', () => {
-      expectContrast(theme, ['text'], ['card-1', 'card-2', 'card-3'], 4.5);
+    it('reads text and muted text at 4.5:1 on all three header card colours', () => {
+      expectContrast(theme, ['text', 'text-muted'], ['card-1', 'card-2', 'card-3'], 4.5);
     });
 
     it('draws control borders and the focus ring at 3:1 against the surfaces behind them', () => {

@@ -1642,11 +1642,38 @@ details[open] > .tool-row .tool-caret {
   gap: calc(var(--px) * var(--scale) * 2);
   padding-bottom: calc(var(--px) * var(--scale) * 3);
 }
-.brand-tagline {
+.brand-title {
+  display: flex;
+  align-items: flex-end;
+  gap: calc(var(--px) * var(--scale) * 2);
+}
+/* The wordmark's last two art-pixel rows are descenders, so the version is lifted onto the letters' baseline. */
+.brand-version {
+  margin-bottom: calc(var(--px) * var(--scale) * 2);
+  font-family: var(--mono);
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+}
+.brand-status,
+.brand-cwd {
   margin: var(--space-0);
   font-family: var(--mono);
   font-size: var(--text-sm);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.brand-status {
   color: var(--text);
+}
+.brand-mode {
+  font-weight: var(--weight-bold);
+}
+/* Cut from the start, as the terminal's card does: the folder's own name is the part worth keeping. */
+.brand-cwd {
+  color: var(--text-muted);
+  direction: rtl;
+  text-align: left;
 }
 .brand-art,
 .brand-egg {
@@ -1733,7 +1760,6 @@ details[open] > .tool-row .tool-caret {
   width: min(var(--measure), 100%);
   margin: var(--space-3) auto var(--space-0);
 }
-.page > .brand-card,
 .page > .suggestions {
   margin-bottom: var(--space-4);
 }
