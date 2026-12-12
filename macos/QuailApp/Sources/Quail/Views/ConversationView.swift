@@ -39,7 +39,7 @@ struct TranscriptView: View {
     @State private var atEnd = true
 
     var body: some View {
-        let rows = TranscriptLayout.rows(model.transcript.blocks, pendingId: model.pendingDecision?.decisionId)
+        let rows = model.layout.rows(model.transcript, pendingId: model.pendingDecision?.decisionId)
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 16) {

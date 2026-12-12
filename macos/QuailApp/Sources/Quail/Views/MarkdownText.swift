@@ -8,7 +8,8 @@ struct MarkdownText: View {
     let streaming: Bool
 
     var body: some View {
-        let blocks = Markdown.blocks(text)
+        // A streaming reply changes each token, so caching it would only churn the cache.
+        let blocks = streaming ? Markdown.blocks(text) : MarkdownCache.shared.blocks(text)
         VStack(alignment: .leading, spacing: 10) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { index, block in
                 BlockView(block: block, cursor: streaming && index == blocks.count - 1)

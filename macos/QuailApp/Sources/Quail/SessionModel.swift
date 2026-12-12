@@ -50,6 +50,8 @@ final class SessionModel {
     var planMode: Bool { transcript.mode?.planMode ?? openedPlanMode }
 
     private(set) var sessionId: String?
+    /// The transcript's rows, kept between redraws that don't change the transcript (see LayoutMemo).
+    @ObservationIgnored let layout = LayoutMemo()
     /// `[ui]` notify settings from the engine, and when the running turn started (for notifyAfter).
     private var notifyPrefs = NotifyPrefs(on: true, afterSeconds: 20)
     private var turnStarted: Date?

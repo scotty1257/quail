@@ -204,3 +204,22 @@ enum DiffPreview {
 extension String {
     fileprivate var capitalizedFirst: String { prefix(1).uppercased() + dropFirst() }
 }
+
+/// The transcript's rows, worked out again only when the transcript changes (a new frame, `lastSeq`) or the pending
+/// approval does. Anything else that redraws the window, such as each keystroke in the message box, gets the rows it
+/// already has: laying out a long conversation per keystroke made typing lag.
+final class LayoutMemo {
+    private var key: (seq: Int, count: Int, pendingId: String?)?
+    private var cached: [TranscriptRow] = []
+    /// How many times the rows were worked out, for tests.
+    private(set) var computed = 0
+
+    func rows(_ transcript: TranscriptState, pendingId: String?) -> [TranscriptRow] {
+        let now = (seq: transcript.lastSeq, count: transcript.blocks.count, pendingId: pendingId)
+        if let key, key.seq == now.seq, key.count == now.count, key.pendingId == now.pendingId { return cached }
+        key = now
+        cached = TranscriptLayout.rows(transcript.blocks, pendingId: pendingId)
+        computed += 1
+        return cached
+    }
+}

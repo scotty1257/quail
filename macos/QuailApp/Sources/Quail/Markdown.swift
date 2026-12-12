@@ -193,3 +193,35 @@ enum Markdown {
         }
     }
 }
+
+/// Parsed replies by their text, so a finished reply is parsed once rather than each time its view is drawn. Only the
+/// streaming reply's text changes, so per token only that one is parsed again. Holds at most `limit` replies, dropping
+/// the least recently used.
+@MainActor
+final class MarkdownCache {
+    static let shared = MarkdownCache(limit: 400)
+
+    private let limit: Int
+    private var entries: [String: [MarkdownBlock]] = [:]
+    private var order: [String] = []
+    /// How many texts were parsed, for tests.
+    private(set) var parsed = 0
+
+    init(limit: Int) {
+        self.limit = limit
+    }
+
+    func blocks(_ text: String) -> [MarkdownBlock] {
+        if let hit = entries[text] {
+            if let at = order.firstIndex(of: text) { order.remove(at: at) }
+            order.append(text)
+            return hit
+        }
+        let blocks = Markdown.blocks(text)
+        parsed += 1
+        entries[text] = blocks
+        order.append(text)
+        if order.count > limit { entries[order.removeFirst()] = nil }
+        return blocks
+    }
+}

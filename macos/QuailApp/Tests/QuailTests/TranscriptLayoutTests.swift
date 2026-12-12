@@ -117,3 +117,36 @@ struct ApprovalLineTests {
             ToolText.approvalLine(tool: "run_command", label: "ls", answer: nil, expired: false) == "Run ls: waiting for you")
     }
 }
+
+/// Typing in the message box redraws the window; the transcript's rows and its replies' Markdown must not be worked
+/// out again each keystroke, only when the transcript itself changes.
+struct TranscriptMemoTests {
+    @Test func rowsAreWorkedOutOncePerTranscriptChange() {
+        var transcript = TranscriptState.empty
+        transcript.blocks = [reply("a", "Hi."), tool("b", "read_file", "a.py")]
+        transcript.lastSeq = 4
+        let memo = LayoutMemo()
+        let first = memo.rows(transcript, pendingId: nil)
+        #expect(memo.rows(transcript, pendingId: nil) == first)
+        #expect(memo.computed == 1)
+        transcript.lastSeq = 5
+        transcript.blocks.append(reply("c", "Done."))
+        #expect(memo.rows(transcript, pendingId: nil).count == 3)
+        #expect(memo.computed == 2)
+        _ = memo.rows(transcript, pendingId: "d-x")
+        #expect(memo.computed == 3)
+    }
+
+    @MainActor @Test func aRepliesMarkdownIsParsedOnceForTheSameText() {
+        let cache = MarkdownCache(limit: 2)
+        let text = "# Title\n\nSome **text**."
+        #expect(cache.blocks(text) == Markdown.blocks(text))
+        _ = cache.blocks(text)
+        #expect(cache.parsed == 1)
+        _ = cache.blocks("other")
+        _ = cache.blocks("third")
+        _ = cache.blocks(text)
+        // The oldest entry made room, so the first text was parsed again: the cache stays small.
+        #expect(cache.parsed == 4)
+    }
+}
