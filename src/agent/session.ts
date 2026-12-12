@@ -3,7 +3,7 @@ import { join, resolve } from 'node:path';
 import type { Message, Tool, ToolCall } from 'ollama';
 import { isHarnessMessage, stripContext } from '../attachments';
 import type { Checkpoints } from '../checkpoints';
-import { autoVerify, detectBuild, detectTest } from '../checks';
+import { autoVerify } from '../checks';
 import { todayString } from '../clock';
 import {
   type Config,
@@ -22,7 +22,7 @@ import { chatStream, listModels, loadedModelsWithin, makeRoomFor, modelSeesImage
 import { lastModelUse, type ModelUse, modelsUsed, modelsUsedSince } from '../llm/modeluse';
 import { missingKey, remoteModel } from '../llm/providers';
 import { stopLspIn } from '../lsp';
-import { canSandbox, type Offline, pathRunsFromWritable, sandboxRootProblem } from '../sandbox';
+import { canSandbox, pathRunsFromWritable } from '../sandbox';
 import { loadSettings, type Rules, readBlocked, runHooks, type Settings, saveRule, suggestRule } from '../settings';
 import { saveSession } from '../store/db';
 import { SessionPerf, type StepType, setTelemetry } from '../telemetry';
@@ -60,16 +60,8 @@ import {
   withSummary,
 } from './compaction';
 import { continuation } from './continuation';
-import {
-  callTaint,
-  EgressGuard,
-  egressReason,
-  localServicePorts,
-  offlineNote,
-  outputTaint,
-  type TaintContext,
-  UNKNOWN_COMPACTED,
-} from './egress';
+import { callTaint, EgressGuard, egressReason, outputTaint, UNKNOWN_COMPACTED } from './egress';
+import { EgressPolicy } from './egresspolicy';
 import type { AgentEvent, ApprovalAnswer, ApprovalRequest } from './events';
 import { editFeedback, runVerify } from './feedback';
 import { announcesNextStep, CONTINUE_MESSAGE, FINISH_CHECK_MESSAGE } from './finishnudges';
@@ -90,6 +82,7 @@ import { projectPath, stuckNote } from './stuck';
 import { runSubagent } from './subagent';
 import { observeThinkToggle, routeThinking, storedToggleUnsafe } from './think';
 import { admitCall, approvedPathFor, CallAnswer, runWithProgress, WRITE_TOOLS } from './toolcall';
+import { abortableDelay, type StepFailure, stepFailure } from './turn';
 import { TurnState } from './turnstate';
 import { type Trip, Watchdog } from './watchdog';
 
@@ -173,6 +166,8 @@ export class Session {
   unsandboxed: string[][] = [];
   /** Whether this conversation has read a secret or a file outside the project (shared with its subagents). */
   egress = new EgressGuard();
+  /** The egress guard's rules for this session's calls, commands and checks (see egresspolicy.ts). */
+  private policy = new EgressPolicy(this);
   /** Web grounding for ask/chat. */
   grounding: Config['grounding'];
   /** Escalate to the heavy model when the turn keeps failing. */
@@ -585,7 +580,7 @@ export class Session {
     t: ToolDef,
     args: Record<string, unknown>,
     risk: Risk,
-    taint = this.callEgress(t, args),
+    taint = this.policy.callEgress(t, args),
     recovered = false,
   ): Approval {
     return approvalFor(t, args, risk, {
@@ -597,70 +592,9 @@ export class Session {
       allowed: this.allowed,
       autoApproveNetwork: this.config.autoApproveNetwork,
       egress: taint,
-      egressExempt: taint ? this.egressExempt() : undefined,
-      egressOffline: taint ? this.canRunOffline() : undefined,
+      egressExempt: taint ? this.policy.egressExempt() : undefined,
+      egressOffline: taint ? this.policy.canRunOffline() : undefined,
     });
-  }
-
-  /** What a call is judged under: the conversation's taint, or else what this call reads itself (`curl -d @../x`). */
-  private callEgress(t: ToolDef, args: Record<string, unknown>): string | undefined {
-    if (!this.guardOn()) return undefined;
-    return this.egressTaint() ?? callTaint(t.name, args, this.taintContext(t));
-  }
-
-  /** Where callTaint looks: the project, this session's own scratch folder, the tool, and the files it wrote. */
-  private taintContext(tool: ToolDef): TaintContext {
-    return { cwd: this.cwd, scratch: join(scratchRoot(), this.id), tool, owns: this.egress.owns };
-  }
-
-  /**
-   * The project's test and build commands (configured or detected), which keep running unasked after a taint
-   * because the sandbox runs them with the network off. None where it can't: they ask like any other script.
-   */
-  private egressExempt(): string[] {
-    if (!this.canRunOffline()) return [];
-    const { afterEdit, verify } = this.settings.checks;
-    const found = [afterEdit, verify, detectBuild(this.cwd), detectTest(this.cwd)];
-    // The detected npm test runs with --silent; the model usually types it without.
-    if (found.includes('npm test --silent')) found.push('npm test', 'npm run test');
-    return found.filter((c): c is string => !!c).map((c) => c.trim());
-  }
-
-  /** How a command that runs unasked is cut off from the network once the conversation is tainted (`taint`). */
-  private offline(taint = this.guardOn() ? this.egressTaint() : undefined): Offline | undefined {
-    return taint ? { note: offlineNote(taint), localPorts: localServicePorts(this.config) } : undefined;
-  }
-
-  /** The egress guard is on (`[permissions] askNetworkAfterSecrets`). */
-  private guardOn(): boolean {
-    return this.config.permissions.askNetworkAfterSecrets !== false;
-  }
-
-  /** The sandbox can run a command with the network off here: on, available, and in a real project folder. */
-  private canRunOffline(): boolean {
-    return this.config.sandbox && canSandbox && !sandboxRootProblem(this.cwd);
-  }
-
-  /**
-   * How a configured or detected check runs. Before a taint, as before (`sandboxed`). After one it runs in the
-   * sandbox with the network off, in every mode, since the code it runs may have been edited to send the secret; where
-   * the sandbox can't do that it is skipped, never run online.
-   */
-  private checkRun(command: string, sandboxed: boolean): { sandbox: boolean; offline?: Offline; skip?: string } {
-    const offline = this.offline();
-    if (!offline) return { sandbox: sandboxed };
-    if (this.canRunOffline()) return { sandbox: true, offline };
-    return {
-      sandbox: false,
-      skip: `Skipped the check \`${command}\`: this conversation ${this.egressTaint()}, and the sandbox can't cut the check off from the network here. Run it yourself, start over with /clear, or set [permissions] askNetworkAfterSecrets = false.`,
-    };
-  }
-
-  /** What tainted this conversation, when the egress guard is on; scans messages added since the last look first. */
-  private egressTaint(): string | undefined {
-    if (this.config.permissions.askNetworkAfterSecrets === false) return undefined;
-    this.egress.scan(this.messages, this.cwd);
-    return this.egress.taint;
   }
 
   /** The context tools run with. `approved` is a path the user just approved this call to read (see readBlocked). */
@@ -973,7 +907,7 @@ export class Session {
     const started = Date.now();
     let reply: Message | undefined;
     let cutOffAt: number | undefined;
-    let failed: 'cut_off' | 'bad_tool_call' | 'hosted_busy' | Error | undefined;
+    let failed: StepFailure | undefined;
     try {
       for await (const ev of chatStream(this.config.host, {
         model: this.model,
@@ -1028,7 +962,7 @@ export class Session {
         }
       }
     } catch (e) {
-      if (!watch.tripped || opts.signal.aborted) failed = this.retryable(e, state, opts.signal);
+      if (!watch.tripped || opts.signal.aborted) failed = stepFailure(e, state, opts.signal, this.config, this.model);
     } finally {
       watch.stop();
     }
@@ -1078,50 +1012,6 @@ export class Session {
     state.badToolCallRetried = false;
     state.hostedRetried = false;
     return { reply, cutOffAt };
-  }
-
-  /**
-   * Whether `e` is a hosted provider saying it is busy: a 429 (rate limit) or a 5xx from a provider model, which a
-   * short wait often clears. A local server quail runs is handled by restarting it instead.
-   */
-  private hostedBusy(e: unknown): boolean {
-    if (!(e instanceof BackendError) || !remoteModel(this.model)) return false;
-    if (restartableServer(this.config, this.model)) return false;
-    return e.kind === 'rate_limit' || (e.kind === 'server' && (e.status ?? 0) >= 500);
-  }
-
-  /**
-   * A request that failed without the watchdog tripping, worth one more try: 'cut_off' (a reply cut off mid-stream is
-   * redone once; what streamed of it is discarded), or the error from a local server that stopped (crash, update,
-   * someone quit the app), which is started again. 'bad_tool_call' is the server's tool-call parser rejecting what the
-   * model wrote (Ollama's "XML syntax error … unexpected EOF"): a fresh sample usually comes out well-formed, so it is
-   * redone once, and a second rejection ends the turn with what to do. 'hosted_busy' is a provider's 429 or 5xx,
-   * asked once more after hostedRetryMs. Anything else is rethrown.
-   */
-  private retryable(
-    e: unknown,
-    state: TurnState,
-    signal: AbortSignal,
-  ): 'cut_off' | 'bad_tool_call' | 'hosted_busy' | Error {
-    if (e instanceof BackendError && e.kind === 'truncated' && !signal.aborted && !state.cutOffRetried)
-      return 'cut_off';
-    if (e instanceof BackendError && e.kind === 'bad_tool_call' && !signal.aborted) {
-      if (!state.badToolCallRetried) return 'bad_tool_call';
-      throw new BackendError(
-        `${this.model} wrote a tool call the server couldn't read, twice in a row (${e.message}). Try again, or switch to another model with /model.`,
-        'bad_tool_call',
-        e.status,
-      );
-    }
-    if (this.hostedBusy(e) && !signal.aborted && !state.hostedRetried) return 'hosted_busy';
-    const restartable =
-      !signal.aborted &&
-      !state.serverRestarted &&
-      e instanceof BackendError &&
-      e.kind === 'unavailable' &&
-      restartableServer(this.config, this.model) !== undefined;
-    if (!restartable) throw e;
-    return e;
   }
 
   /**
@@ -1351,7 +1241,7 @@ export class Session {
     }
     if (!verify || !this.turn.edited || state.verifyRounds >= this.settings.checks.maxRounds) return 'passed';
     this.turn.edited = false;
-    const run = this.checkRun(
+    const run = this.policy.checkRun(
       verify,
       detected ? this.autoChecks.sandboxed(verify, this.config.sandbox) : this.sandboxesProjectCommands(),
     );
@@ -1567,7 +1457,7 @@ export class Session {
       );
       return;
     }
-    const taint = this.callEgress(tool, args);
+    const taint = this.policy.callEgress(tool, args);
     let need = this.needsApproval(tool, args, risk, taint, this.textCalls.has(call));
     const outside = risk === 'exec' && this.runsOutsideSandbox(name, args);
     // An unsandboxed command has the network: after a taint it asks, as any exec call does where nothing cuts it off.
@@ -1635,7 +1525,7 @@ export class Session {
       // Commands that ran without a human looking at them are sandboxed.
       sandbox: risk === 'exec' && !need.ask && this.config.sandbox && !outside,
       // After a taint, the sandbox also cuts the network off (the call's own read counts: `cat ../x > y`).
-      offline: this.offline(taint),
+      offline: this.policy.offline(taint),
       spawnAgent: (agent, task, signal, progress) =>
         this.runAgent(agent, task, signal, progress, opts.approve, opts.interactive),
     };
@@ -1650,7 +1540,7 @@ export class Session {
       result = r.result;
       stopAfter = r.stop;
     }
-    this.egress.note(callTaint(name, args, this.taintContext(tool)));
+    this.egress.note(callTaint(name, args, this.policy.taintContext(tool)));
     if (!result.isError) this.egress.note(outputTaint(name, result.output, this.cwd));
     if (!result.isError) this.egress.wrote(name, args, this.cwd);
     state.repeats.ran(
@@ -1671,7 +1561,7 @@ export class Session {
         checks: this.settings.checks,
         path: args.path,
         signal: opts.signal,
-        ...this.checkRun(this.settings.checks.afterEdit ?? '', this.sandboxesProjectCommands()),
+        ...this.policy.checkRun(this.settings.checks.afterEdit ?? '', this.sandboxesProjectCommands()),
       });
       if (fed.notice) yield { type: 'notice', text: fed.notice };
       result = fed.result;
@@ -1857,7 +1747,7 @@ export class Session {
       ...payload,
       signal,
       sandbox: this.sandboxesProjectCommands(),
-      offline: this.offline(),
+      offline: this.policy.offline(),
     });
   }
 
@@ -1891,18 +1781,4 @@ export class Session {
       if (m.role === 'user') return;
     }
   }
-}
-
-/** Waits `ms`, or less when `signal` aborts (the step then sees the abort as usual). */
-function abortableDelay(ms: number, signal: AbortSignal): Promise<void> {
-  return new Promise((resolve) => {
-    if (signal.aborted) return resolve();
-    const done = () => {
-      clearTimeout(timer);
-      signal.removeEventListener('abort', done);
-      resolve();
-    };
-    const timer = setTimeout(done, ms);
-    signal.addEventListener('abort', done, { once: true });
-  });
 }
