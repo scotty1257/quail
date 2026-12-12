@@ -13,7 +13,6 @@ export function FlowText({ text, frame }: { text: string; frame: number }) {
           ch === ' ' ? (
             ' '
           ) : (
-            // biome-ignore lint/suspicious/noArrayIndexKey: the characters are positional and never reorder.
             <span key={i} className={`tw-${bandIndex(flowT(i, n, frame))}`}>
               {ch}
             </span>
