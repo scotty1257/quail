@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import type { Rules } from '../src/settings';
-import { attachmentChips, mentionCandidates, prepareMessage } from '../src/ui/mentions';
+import { attachmentChips, mentionCandidates, noVisionNotice, prepareMessage } from '../src/ui/mentions';
 
 const noRules: Rules = { allow: [], deny: [], ask: [] };
 
@@ -54,5 +54,14 @@ describe('mentionCandidates', () => {
   it('returns the same empty array every time, so the completer memo holds', () => {
     const paths = () => [];
     expect(mentionCandidates('x', '/p', paths)).toBe(mentionCandidates('y', '/p', paths));
+  });
+});
+
+describe('noVisionNotice', () => {
+  it("tells a local model's user to add its projector, and anyone else to switch models", () => {
+    expect(noVisionNotice('local/ornith-35b-gguf')).toMatch(
+      /local\/ornith-35b-gguf can't see images: put its vision projector \(mmproj-….gguf\) in the model's folder.*restart llama-server/,
+    );
+    expect(noVisionNotice('small')).toMatch(/small can't see images: switch with \/model/);
   });
 });

@@ -92,8 +92,24 @@ async function modelsCheck(config: Config, roles: string[]): Promise<Check> {
         ? `Use one of ${models.map((m) => m.id).join(', ')} (local/<name>), or put the GGUF in ${folder}`
         : `Put the GGUF in ${folder}: a file there is local/<file name>, a folder of one is local/<folder name>`,
     };
-  return { name: 'Local models', status: 'ok', detail: `${folder} · ${models.map(describe).join(', ')}` };
+  const detail = `${folder} · ${models.map(describe).join(', ')}`;
+  // The router reads the folder when it starts: a projector put there since is on disk but not in use.
+  const unseen = models.filter((m) => m.projector && m.vision === false).map((m) => m.id);
+  if (unseen.length)
+    return {
+      name: 'Local models',
+      status: 'warn',
+      detail,
+      fix: `${unseen.join(', ')} has a vision projector the running server didn't load: restart llama-server (pkill llama-server; quail starts it again) so it can see images`,
+    };
+  return { name: 'Local models', status: 'ok', detail };
 }
 
-/** `ornith-35b-gguf (loaded)`: a model and, when the server has it in memory or is loading it, that. */
-const describe = (m: LocalModel) => (m.status === 'unloaded' ? m.id : `${m.id} (${m.status})`);
+/**
+ * `ornith-35b-gguf (loaded, vision)`: a model and, when the server has it in memory or is loading it, that, and
+ * whether it can see images.
+ */
+const describe = (m: LocalModel) => {
+  const notes = [m.status === 'unloaded' ? '' : m.status, m.vision ? 'vision' : ''].filter(Boolean);
+  return notes.length ? `${m.id} (${notes.join(', ')})` : m.id;
+};

@@ -271,3 +271,38 @@ describe('quail started by its launcher', () => {
     expect(fake.requests.at(-1)?.messages.find((m) => m.role === 'tool')?.content).toMatch(/node_env=\[\]/);
   }, 60_000);
 });
+
+describe('quail -p with an image in the prompt', () => {
+  /** A file with a PNG's first bytes: quail sends it as is and never decodes it. */
+  const png = (cwd: string) => writeFileSync(join(cwd, 'shot.png'), Buffer.from('89504e470d0a1a0a', 'hex'));
+  const lastUser = () =>
+    fake.requests
+      .at(-1)
+      ?.messages.filter((m) => m.role === 'user')
+      .at(-1);
+
+  it('attaches it when the model can see images', async () => {
+    const { home, cwd } = dirs();
+    png(cwd);
+    fake.capabilities = ['completion', 'tools', 'vision'];
+    fake.script = [{ content: 'it says QUAIL 42' }];
+
+    const { stdout } = await headless(home, cwd, 'what does @shot.png say?');
+
+    expect(stdout).toContain('QUAIL 42');
+    expect(lastUser()?.images).toEqual([Buffer.from('89504e470d0a1a0a', 'hex').toString('base64')]);
+    expect(lastUser()?.content).toContain('[image: shot.png]');
+    fake.capabilities = ['completion', 'tools', 'thinking'];
+  }, 60_000);
+
+  it('leaves the path in the prompt for a model that cannot', async () => {
+    const { home, cwd } = dirs();
+    png(cwd);
+    fake.script = [{ content: 'ok' }];
+
+    await headless(home, cwd, 'what does @shot.png say?');
+
+    expect(lastUser()?.images).toBeUndefined();
+    expect(lastUser()?.content).toContain('@shot.png');
+  }, 60_000);
+});

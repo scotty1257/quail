@@ -242,6 +242,47 @@ describe("the check on quail's own llama-server", () => {
     });
   });
 
+  it('says which local models can see images, from the projector in their folder', async () => {
+    const { localChecks } = await import('../src/doctor/local');
+    const config = localConfig(9);
+    writeFileSync(join(config.local.models, 'ornith-35b-gguf', 'mmproj-Ornith-1.5-35B-BF16.gguf'), 'x');
+    const by = Object.fromEntries(
+      (await localChecks(config, { findBin: () => '/opt/bin/llama-server' })).map((c) => [c.name, c]),
+    );
+    expect(by['Local models']).toMatchObject({
+      status: 'ok',
+      detail: expect.stringMatching(/ornith-35b-gguf \(vision\), Other-9B$/),
+    });
+  });
+
+  it('warns when the running server started before a projector was added, saying to restart it', async () => {
+    const { localChecks } = await import('../src/doctor/local');
+    const { FakeOpenAI } = await import('./fake-openai');
+    const f = new FakeOpenAI('llama');
+    f.routerModels = [{ id: 'ornith-35b-gguf', status: 'loaded' }];
+    await f.start();
+    try {
+      const config = localConfig(Number(new URL(f.base).port));
+      writeFileSync(join(config.local.models, 'ornith-35b-gguf', 'mmproj-F16.gguf'), 'x');
+      const by = Object.fromEntries(
+        (await localChecks(config, { findBin: () => '/opt/bin/llama-server' })).map((c) => [c.name, c]),
+      );
+      expect(by['Local models']).toMatchObject({
+        status: 'warn',
+        detail: expect.stringContaining('ornith-35b-gguf (loaded)'),
+        fix: expect.stringMatching(/ornith-35b-gguf has a vision projector .*restart llama-server/),
+      });
+      f.routerModels = [{ id: 'ornith-35b-gguf', status: 'loaded', vision: true }];
+      const after = await localChecks(config, { findBin: () => '/opt/bin/llama-server' });
+      expect(after.find((c) => c.name === 'Local models')).toMatchObject({
+        status: 'ok',
+        detail: expect.stringContaining('ornith-35b-gguf (loaded, vision)'),
+      });
+    } finally {
+      f.close();
+    }
+  });
+
   it('fails a single-model llama-server on the port, saying to stop it', async () => {
     const { localChecks } = await import('../src/doctor/local');
     const { FakeOpenAI } = await import('./fake-openai');

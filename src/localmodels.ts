@@ -18,6 +18,11 @@ import {
  * holding a GGUF is the folder's name (`~/models/ornith-35b-gguf/Ornith-1.5-35B-Q4_K_M.gguf` is `ornith-35b-gguf`).
  * Vision projectors (any name with `mmproj` in it), later parts of a split model (`-00002-of-00003`) and folders without a GGUF (MLX
  * models) are not models.
+ *
+ * Vision: the router attaches the projector in a model's folder by itself (b12977 starts the model's server with
+ * `--mmproj <folder>/mmproj-….gguf`, and lists the model in /v1/models with `architecture.input_modalities`
+ * ["text", "image"]), so quail passes no `--mmproj` or `--models-preset`. It reads the folder once, when it starts:
+ * a projector added later needs a restart of the router.
  */
 
 /** Whether the router has the model in memory, is loading it, or has it on disk only. */
@@ -31,6 +36,13 @@ export interface LocalModel {
   path?: string;
   /** Bytes on disk, every part of a split model counted. */
   size?: number;
+  /** The vision projector (mmproj) in the model's folder, on disk. */
+  projector?: string;
+  /**
+   * Whether the model can see images: the running router's word, else whether its folder has a projector (which the
+   * router attaches when it starts). False beside a `projector` means the router started before it was added.
+   */
+  vision?: boolean;
 }
 
 /** A split model's part number and count, from `-00001-of-00003.gguf`. */
@@ -62,6 +74,18 @@ function modelFile(dir: string, name: string): { path: string; size: number } {
     return !!m && f.slice(0, m.index) === stem && m[2] === split[2];
   });
   return { path, size: parts.reduce((n, f) => n + fileSize(join(dir, f)), 0) };
+}
+
+/** The first vision projector in a model's folder, if it has one. */
+function projectorIn(dir: string): string | undefined {
+  try {
+    const name = readdirSync(dir)
+      .filter((f) => isGguf(f) && isProjector(f))
+      .sort()[0];
+    return name ? join(dir, name) : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** The model GGUFs in `dir` (projectors and later split parts left out), sorted. */
@@ -99,7 +123,15 @@ export function scanModelsDir(dir: string): LocalModel[] {
       continue;
     }
     const first = modelGgufs(full)[0];
-    if (first) out.push({ id: name, status: 'unloaded', ...modelFile(full, first) });
+    if (!first) continue;
+    // Only a folder's projector: the router pairs a model with the mmproj beside it, not one at the top level.
+    const projector = projectorIn(full);
+    out.push({
+      id: name,
+      status: 'unloaded',
+      ...modelFile(full, first),
+      ...(projector ? { projector, vision: true } : {}),
+    });
   }
   return out.sort((a, b) => a.id.localeCompare(b.id));
 }
@@ -122,6 +154,9 @@ function statusOf(e: RouterEntry): LocalModelStatus {
   return v === 'loaded' || v === 'loading' ? v : 'unloaded';
 }
 
+/** Whether the router says the model takes images (undefined from a build that doesn't list modalities). */
+const routerVision = (e: RouterEntry): boolean | undefined => e.architecture?.input_modalities?.includes('image');
+
 /** The `--model` path the router starts a model's server with. */
 function argPath(e: RouterEntry): string | undefined {
   const args = e.status?.args ?? [];
@@ -140,9 +175,18 @@ export async function listLocalModels(config: Config, o: { timeoutMs?: number } 
   if (!listed) return scanned;
   const onDisk = new Map(scanned.map((m) => [m.id, m]));
   return listed.map((e) => {
-    const path = argPath(e) ?? onDisk.get(e.id)?.path;
-    const size = onDisk.get(e.id)?.size ?? (path && existsSync(path) ? fileSize(path) : undefined);
-    return { id: e.id, status: statusOf(e), ...(path ? { path } : {}), ...(size !== undefined ? { size } : {}) };
+    const disk = onDisk.get(e.id);
+    const path = argPath(e) ?? disk?.path;
+    const size = disk?.size ?? (path && existsSync(path) ? fileSize(path) : undefined);
+    const vision = routerVision(e) ?? disk?.vision;
+    return {
+      id: e.id,
+      status: statusOf(e),
+      ...(path ? { path } : {}),
+      ...(size !== undefined ? { size } : {}),
+      ...(disk?.projector ? { projector: disk.projector } : {}),
+      ...(vision !== undefined ? { vision } : {}),
+    };
   });
 }
 

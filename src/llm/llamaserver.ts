@@ -12,6 +12,15 @@ export interface LlamaProps {
   build_info?: string;
   model_path?: string;
   total_slots?: number;
+  /** What the model takes besides text: `vision` when the server has a projector (`--mmproj`) for it. */
+  modalities?: { vision?: boolean; audio?: boolean };
+}
+
+/** One entry of /v1/models, as much as hasVision reads. A router gives each a `status`. */
+interface ListedModel {
+  id?: string;
+  status?: unknown;
+  architecture?: { input_modalities?: string[] };
 }
 
 /**
@@ -30,6 +39,8 @@ export class LlamaServerBackend extends OpenAIBackend {
   override readonly caps: Capabilities;
   /** /props per model id ('' for none): models on one router have their own template. */
   private propsCache = new Map<string, Promise<LlamaProps | undefined>>();
+  /** Model ids hasVision found can see images. */
+  private seeing = new Set<string>();
 
   constructor(remote: RemoteModel, extra: Partial<Capabilities> = {}) {
     super(remote);
@@ -147,6 +158,35 @@ export class LlamaServerBackend extends OpenAIBackend {
       this.propsCache.set(id, p);
     }
     return p;
+  }
+
+  /**
+   * Whether `model` can see images, or undefined when the server can't say. A router answers from /v1/models
+   * (`architecture.input_modalities`), which doesn't load the model: its /props?model= would, unloading the one in
+   * use. A single-model server answers from /props (`modalities.vision`). A yes is remembered; a no is asked again,
+   * since a router restarted after a projector was added to the model's folder then says yes.
+   */
+  async hasVision(model?: string): Promise<boolean | undefined> {
+    const id = this.modelId(model);
+    if (this.seeing.has(id)) return true;
+    const get = async <T>(path: string): Promise<T | undefined> => {
+      try {
+        const res = await fetch(`${this.root}${path}`, {
+          headers: this.authHeaders(),
+          signal: AbortSignal.timeout(5000),
+        });
+        return res.ok ? ((await res.json()) as T) : undefined;
+      } catch {
+        return undefined;
+      }
+    };
+    const list = (await get<{ data?: ListedModel[] }>('/v1/models'))?.data;
+    const router = Array.isArray(list) && list.length > 0 && list.every((m) => m?.status);
+    const vision = router
+      ? list.find((m) => m.id === id)?.architecture?.input_modalities?.includes('image')
+      : (await get<LlamaProps>('/props'))?.modalities?.vision;
+    if (vision) this.seeing.add(id);
+    return vision;
   }
 
   async templateHash(model?: string): Promise<string | undefined> {

@@ -34,6 +34,8 @@ export function modelsFolderPath(local: LocalServer): string {
 export interface ModelListEntry {
   id: string;
   status?: { value?: string; args?: string[]; failed?: boolean };
+  /** A router's word on what the model takes: "image" among the inputs when it has a vision projector. */
+  architecture?: { input_modalities?: string[] };
 }
 
 /**
@@ -120,7 +122,8 @@ export async function llamaHealth(port: number, timeoutMs = 2000): Promise<Llama
  * so asking for another unloads it first. The router passes the model arguments in `[local] args` (`-c`, `-np`,
  * `-fa`, `--jinja`, `-ngl`) on to the server it starts for each model, which it shows in `/v1/models` as
  * `--ctx-size 131072 --parallel 1 --flash-attn on --jinja --n-gpu-layers 99`; `--host` and `--port` stay its own (each
- * model's server gets a free port on 127.0.0.1).
+ * model's server gets a free port on 127.0.0.1). No `--mmproj` and no `--models-preset`: the router gives a model the
+ * vision projector in its folder by itself (src/localmodels.ts).
  */
 export function llamaServerArgv(local: LocalServer): string[] {
   return [

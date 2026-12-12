@@ -1,6 +1,8 @@
 import chalk from 'chalk';
 import type { AgentEvent, Session } from './agent/session';
+import { extractImages } from './attachments';
 import { fail } from './cli/fail';
+import { modelCapabilities } from './llm/client';
 import { tightenPermissions } from './privatefs';
 import { shutdown, signalExitCode } from './shutdown';
 import { autoModeWarning } from './startup';
@@ -25,6 +27,17 @@ export async function runHeadless(session: Session, prompt: string, format: Outp
   } finally {
     shutdown.run();
   }
+}
+
+/**
+ * The prompt with the images it names (`@shot.png`, a dragged-in path) attached, as the UI attaches them, when the
+ * model can see images. For a model that can't, the prompt goes as written: the path stays for its tools to read.
+ */
+async function withImages(session: Session, prompt: string): Promise<{ text: string; images?: string[] }> {
+  const att = extractImages(prompt, session.cwd);
+  if (!att.images.length) return { text: prompt };
+  const caps = await modelCapabilities(session.config.host, session.model);
+  return caps.includes('vision') ? { text: att.text, images: att.images } : { text: prompt };
 }
 
 /** A JSON-friendly view of an agent event for --output-format stream-json. */
@@ -127,7 +140,9 @@ async function headless(session: Session, prompt: string, format: OutputFormat =
       auto: session.auto,
     });
   try {
-    for await (const ev of session.run(prompt, {
+    const { text, images } = await withImages(session, prompt);
+    for await (const ev of session.run(text, {
+      images,
       signal: ac.signal,
       // Headless can't ask: auto mode approves (except dangerous calls); otherwise only safe tools run.
       // A plan from --plan is printed, not approved.

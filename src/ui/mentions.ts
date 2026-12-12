@@ -36,3 +36,13 @@ const NO_PATHS: string[] = [];
 export function mentionCandidates(value: string, cwd: string, paths: (cwd: string) => string[]): string[] {
   return value.includes('@') ? paths(cwd) : NO_PATHS;
 }
+
+/**
+ * Why an image can't go to `model`, and what to do. A `local/…` model on llama-server sees images once its folder has
+ * the vision projector, which the server loads when it starts; for any other model, pick one that can.
+ */
+export function noVisionNotice(model: string): string {
+  if (model.startsWith('local/'))
+    return `${model} can't see images: put its vision projector (mmproj-….gguf) in the model's folder under [local] models, then restart llama-server (pkill llama-server; quail starts it again)`;
+  return `${model} can't see images: switch with /model to one marked “vision” (e.g. qwen3.5:4b)`;
+}

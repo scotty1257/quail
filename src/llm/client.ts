@@ -213,8 +213,20 @@ export async function listModels(host: string): Promise<ModelInfo[]> {
   }
 }
 
+/**
+ * What `model` can do, as Ollama names it: 'completion', 'tools', 'vision'. A hosted model is assumed to do all
+ * three (the provider rejects what it can't). A model on llama-server sees images only with a vision projector, which
+ * the server reports (LlamaServerBackend.hasVision); when it can't say (not running yet), vision is assumed and the
+ * server's own error reaches the user.
+ */
 export async function modelCapabilities(host: string, model: string): Promise<string[]> {
-  if (remoteModel(model)) return ['completion', 'tools', 'vision']; // unknown up front; the provider rejects what it can't do
+  const remote = remoteModel(model);
+  if (remote?.kind === 'llama-server') {
+    const { backend } = backendFor(host, model);
+    const vision = await (backend as LlamaServerBackend).hasVision(model);
+    return ['completion', 'tools', ...(vision === false ? [] : ['vision'])];
+  }
+  if (remote) return ['completion', 'tools', 'vision'];
   try {
     const res = (await ollamaClient(host).show({ model })) as unknown as { capabilities?: string[] };
     return res.capabilities ?? [];

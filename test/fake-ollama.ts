@@ -33,7 +33,14 @@ export type Reply = {
 
 export interface FakeRequest {
   model: string;
-  messages: { role: string; content: string; thinking?: string; tool_calls?: unknown[]; tool_name?: string }[];
+  messages: {
+    role: string;
+    content: string;
+    thinking?: string;
+    tool_calls?: unknown[];
+    tool_name?: string;
+    images?: unknown[];
+  }[];
   tools?: { function: { name: string } }[];
   think?: boolean | string;
   options?: Record<string, unknown>;
@@ -67,6 +74,8 @@ export class FakeOllama {
   ps: string[] | 'error' = [];
   /** /api/ps requests served. */
   psCalls = 0;
+  /** What /api/show reports each model can do. */
+  capabilities = ['completion', 'tools', 'thinking'];
   private server?: Server;
   /** The previous prompt per model: each loaded model has its own KV cache, so a model switched to starts cold. */
   private lastPrompt = new Map<string, string>();
@@ -92,7 +101,7 @@ export class FakeOllama {
           return res.end(
             JSON.stringify({
               template: `template for ${j.model}`,
-              capabilities: ['completion', 'tools', 'thinking'],
+              capabilities: this.capabilities,
               parameters: 'num_ctx 8192',
               details: {},
             }),
@@ -181,6 +190,7 @@ export class FakeOllama {
     this.thinkInTemplate = false;
     this.ps = [];
     this.psCalls = 0;
+    this.capabilities = ['completion', 'tools', 'thinking'];
   }
 
   close() {

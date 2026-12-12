@@ -26,7 +26,7 @@ import { isLiveItem, useItemRenderer } from './items';
 import { nextMode, usePromptKeys } from './keys';
 import { exitSteps } from './lifecycle';
 import { createPathCache } from './mentionpaths';
-import { mentionCandidates, prepareMessage } from './mentions';
+import { mentionCandidates, noVisionNotice, prepareMessage } from './mentions';
 import { ScrollHint, useViewport, ViewportFrame } from './scroll';
 import { SettingsPanel } from './settings';
 import { applyLive } from './settingspage';
@@ -281,7 +281,7 @@ export function App({
     if (images) {
       const caps = await modelCapabilities(s.config.host, s.model);
       if (!caps.includes('vision')) {
-        notice(`${s.model} can't see images — switch with /model to one marked “vision” (e.g. qwen3.5:4b)`, 'warn');
+        notice(noVisionNotice(s.model), 'warn');
         return;
       }
     }

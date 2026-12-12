@@ -17,9 +17,15 @@ export class FakeOpenAI {
   /**
    * Set to act as llama-server's router (`--models-dir`): /v1/models lists these with their load status, POST
    * /models/load loads one (unloading the rest, as `--models-max 1` does), /tokenize and /apply-template need a
-   * `model` field and /props a `?model=` query, and chat refuses a model that isn't listed.
+   * `model` field and /props a `?model=` query, and chat refuses a model that isn't listed. `vision` gives an entry
+   * `architecture.input_modalities` with "image" (the router lists it for a model whose folder has an mmproj) and its
+   * /props `modalities.vision`.
    */
-  routerModels?: { id: string; status: string; path?: string; failed?: boolean }[];
+  routerModels?: { id: string; status: string; path?: string; failed?: boolean; vision?: boolean }[];
+  /** Router: the ids /props was asked about (`?model=`); on the real router each loads that model. */
+  propsAsked: string[] = [];
+  /** Not a router: what /props says in `modalities.vision` (left out when unset, as an older build does). */
+  vision?: boolean;
   /** Router: the models POST /models/load was asked for, in order. */
   loads: string[] = [];
   /** Router: how long a load takes. */
@@ -83,6 +89,7 @@ export class FakeOpenAI {
               chat_template: '{{ messages }}',
               build_info: 'b9999-fake',
               total_slots: 1,
+              ...(this.vision !== undefined ? { modalities: { vision: this.vision, audio: false } } : {}),
             });
         }
         if (req.url !== '/v1/chat/completions') return json(404, { error: { message: 'not found' } });
@@ -200,6 +207,7 @@ export class FakeOpenAI {
             ...(m.failed ? { failed: true, exit_code: 1 } : {}),
             args: ['llama-server', '--port', '0', ...(m.path ? ['--model', m.path] : [])],
           },
+          architecture: { input_modalities: m.vision ? ['text', 'image'] : ['text'], output_modalities: ['text'] },
         })),
       });
     if (url.pathname === '/models/load') {
@@ -218,6 +226,7 @@ export class FakeOpenAI {
     if (url.pathname === '/props' && !url.searchParams.get('model'))
       return json(200, { role: 'router', max_instances: 1, default_generation_settings: { params: null, n_ctx: 0 } });
     const named = url.pathname === '/props' ? url.searchParams.get('model') : body.model;
+    if (url.pathname === '/props' && typeof named === 'string') this.propsAsked.push(named);
     // Each model's own server has its own chat template.
     if (url.pathname === '/props' && models.some((m) => m.id === named))
       return json(200, {
@@ -225,6 +234,7 @@ export class FakeOpenAI {
         chat_template: `{{ messages }} {# ${named} #}`,
         build_info: 'b9999-fake',
         total_slots: 1,
+        modalities: { vision: !!models.find((m) => m.id === named)?.vision, audio: false },
       });
     if (url.pathname === '/tokenize' || url.pathname === '/apply-template' || url.pathname === '/v1/chat/completions') {
       if (!named) return error(400, 'model name is missing from the request');
@@ -240,6 +250,7 @@ export class FakeOpenAI {
     this.aborted = 0;
     this.lastPrompt = '';
     this.loads = [];
+    this.propsAsked = [];
   }
 
   close() {
