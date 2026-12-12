@@ -200,18 +200,27 @@ const MATCH_LISTERS = new Set(['grep', 'code_nav']);
 /** The path at the start of a `path:line:` match line. */
 const MATCH_PATH = /^([^:\n]+):\d+[:-]/gm;
 
+/**
+ * The path at the start of a line of command output that looks like a search match: `path:line:text` from `grep -rn`
+ * or `rg`, and `path:text` from `grep -r`. A line such as `Error: …` matches too, but names no secret file, so it
+ * changes nothing.
+ */
+const COMMAND_MATCH_PATH = /^([^:\n]+):(?:\d+[:-])?/gm;
+
 /** At most this many distinct matched files are checked, so a huge result can't stall the step. */
 const MAX_MATCH_FILES = 500;
 
 /**
  * What a search's own output showed, beyond the folder it was asked to search: a match from a secret file or an
  * environment file (`.env:API_KEY=…`) puts that secret in front of the model as surely as reading the file would.
- * callTaint judges the call's path argument; this reads the files the matches came from.
+ * callTaint judges the call's path argument; this reads the files the matches came from. For run_command it reads
+ * the output's `path:` lines, so `grep -r KEY .` over a project with a `.env` counts as reading it.
  */
 export function outputTaint(name: string, output: string, cwd: string): string | undefined {
-  if (!MATCH_LISTERS.has(name)) return;
+  const pattern = MATCH_LISTERS.has(name) ? MATCH_PATH : name === 'run_command' ? COMMAND_MATCH_PATH : undefined;
+  if (!pattern) return;
   const seen = new Set<string>();
-  for (const m of output.matchAll(MATCH_PATH)) {
+  for (const m of output.matchAll(pattern)) {
     const path = m[1].trim();
     if (seen.has(path)) continue;
     if (seen.size >= MAX_MATCH_FILES) break;

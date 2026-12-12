@@ -134,6 +134,24 @@ describe('network calls after a secret read', () => {
     expect(sent).toBe(0);
   });
 
+  it('ask after a recursive grep run as a command shows a match from an environment file', async () => {
+    // The command reads the project, which is allowed; only its output shows it read .env (with or without -n).
+    writeFileSync(join(project, '.env'), 'API_KEY=sk-live-789\n');
+    for (const command of ['grep -r API_KEY .', 'grep -rn API_KEY .']) {
+      const s = await session();
+      const asked = await turn(s, [call('run_command', { command }), send], 'no');
+      expect(netAsks(asked), command).toHaveLength(1);
+      expect(netAsks(asked)[0].reason).toMatch(/\.env \(an environment file\)/);
+    }
+    expect(sent).toBe(0);
+  });
+
+  it('run without asking after a command whose output only looks like path: text', async () => {
+    const s = await session();
+    const asked = await turn(s, [call('run_command', { command: 'echo "Error: nothing here"' }), send]);
+    expect(netAsks(asked)).toEqual([]);
+  });
+
   it('run without asking after a grep that matched only ordinary files', async () => {
     writeFileSync(join(project, '.env'), 'API_KEY=sk-live-123\n');
     const s = await session();
