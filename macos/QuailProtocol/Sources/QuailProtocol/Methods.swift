@@ -54,5 +54,8 @@ enum Methods {
         "stats.get": [opt("days", .count)],
         "models.list": [],
         "files.complete": [sessionId, req("prefix", .string)],
+        "projects.list": [],
+        "projects.clone": [req("url", .nonEmptyString), opt("name", .nonEmptyString)],
+        "projects.remove": [req("name", .nonEmptyString)],
     ]
 }

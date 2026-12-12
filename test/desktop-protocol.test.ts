@@ -48,6 +48,7 @@ describe('valid and invalid frame fixtures', () => {
       'request-decision-answer.json',
       'request-files-complete.json',
       'request-memory-edit.json',
+      'request-projects-clone.json',
       'request-prompt-answer.json',
       'request-session-attach.json',
       'request-session-live.json',
@@ -108,7 +109,7 @@ describe('request params are checked against their method', () => {
   });
 
   it('has a params schema for each method, the hub and data methods included', () => {
-    expect(Object.keys(methodSchemas)).toHaveLength(32);
+    expect(Object.keys(methodSchemas)).toHaveLength(35);
     expect(Object.keys(methodSchemas)).toEqual(
       expect.arrayContaining(['session.attach', 'config.set', 'files.complete']),
     );

@@ -63,6 +63,9 @@ const requestFrame = z.discriminatedUnion('method', [
   requestFor('stats.get'),
   requestFor('models.list'),
   requestFor('files.complete'),
+  requestFor('projects.list'),
+  requestFor('projects.clone'),
+  requestFor('projects.remove'),
 ]);
 
 const readyFrame = z.strictObject({

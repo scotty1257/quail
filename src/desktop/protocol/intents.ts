@@ -98,6 +98,9 @@ function dataMethodSchemas() {
     'stats.get': z.strictObject({ days: z.number().int().min(1).max(365).optional() }),
     'models.list': z.strictObject({}),
     'files.complete': z.strictObject({ sessionId, prefix: z.string().max(500) }),
+    'projects.list': z.strictObject({}),
+    'projects.clone': z.strictObject({ url: z.string().min(1).max(2000), name: z.string().min(1).max(64).optional() }),
+    'projects.remove': z.strictObject({ name: z.string().min(1).max(64) }),
   };
 }
 

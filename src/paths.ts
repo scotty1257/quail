@@ -56,3 +56,6 @@ export const historyPath = () => join(dataDir(), 'history.jsonl');
 
 /** Speech-to-text models for voice input (whisper.cpp ggml files). */
 export const voiceDir = () => join(dataDir(), 'voice');
+
+/** The repositories `quail web` clones to work on: QUAIL_PROJECTS_DIR, else projects in the data directory. */
+export const projectsDir = () => process.env.QUAIL_PROJECTS_DIR || join(dataDir(), 'projects');

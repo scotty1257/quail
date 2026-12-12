@@ -1,0 +1,168 @@
+import { execFile, execFileSync } from 'node:child_process';
+import { lstatSync, mkdirSync, readdirSync, realpathSync, rmSync, statSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { promisify } from 'node:util';
+import { projectsDir } from './paths';
+
+const run = promisify(execFile);
+
+/** A project folder name: lowercase letters, digits, dot, dash and underscore, at most 64, never starting with a dot. */
+const NAME = /^[a-z0-9_-][a-z0-9._-]{0,63}$/;
+
+/** A clone of a big repository over a slow link still finishes; a hung one doesn't hold the server forever. */
+const CLONE_TIMEOUT_MS = 10 * 60_000;
+
+/**
+ * The folder name for a clone: `wanted` when it is a valid name, else one made from the URL's last path segment
+ * (lowercased, `.git` dropped, other characters turned into dashes). Undefined means refuse: a name that could climb
+ * out of the projects folder or hide in it never reaches the filesystem.
+ */
+export function projectName(url: string, wanted?: string): string | undefined {
+  if (wanted !== undefined) return NAME.test(wanted) ? wanted : undefined;
+  const last = url.replace(/\/+$/, '').split('/').pop() ?? '';
+  const derived = decodeURIComponentSafe(last)
+    .replace(/\.git$/i, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]+/g, '-')
+    .replace(/^[-.]+|-+$/g, '');
+  return NAME.test(derived) ? derived : undefined;
+}
+
+/**
+ * Clones a repository into the projects folder so a code-mode conversation can work in it. Only https URLs are
+ * cloned, without credentials in them: git gets a token from the credential helper the server image configures, so
+ * the token never sits in a URL, a remote or the model's context. The URL goes to git as an argument after `--`,
+ * never through a shell, and git may use no other transport even if the server redirects. `allowFileUrls` is for the
+ * tests, which clone a local bare repository.
+ */
+export async function cloneProject(
+  url: string,
+  name?: string,
+  signal?: AbortSignal,
+  o: { allowFileUrls?: boolean } = {},
+): Promise<{ name: string; path: string }> {
+  const refusal = urlRefusal(url, o.allowFileUrls === true);
+  if (refusal) throw new Error(refusal);
+  const folder = projectName(url, name);
+  if (!folder) throw new Error('Choose a project name of letters, digits, dots, dashes or underscores.');
+  const root = projectsDir();
+  const path = join(root, folder);
+  if (exists(path)) throw new Error(`A project called ${folder} already exists. Remove it or choose another name.`);
+  mkdirSync(root, { recursive: true });
+  const allowed = o.allowFileUrls ? ['-c', 'protocol.file.allow=always'] : [];
+  await run(
+    'git',
+    [
+      '-c',
+      'protocol.allow=never',
+      '-c',
+      'protocol.https.allow=always',
+      ...allowed,
+      'clone',
+      '--quiet',
+      '--',
+      url,
+      path,
+    ],
+    { signal, timeout: CLONE_TIMEOUT_MS, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } },
+  );
+  return { name: folder, path };
+}
+
+/** The cloned projects, by name, with their branch, whether they have uncommitted changes, and when they changed. */
+export function listProjects(): { name: string; path: string; branch: string; dirty: boolean; updated: number }[] {
+  const root = projectsDir();
+  let names: string[];
+  try {
+    names = readdirSync(root, { withFileTypes: true })
+      .filter((e) => e.isDirectory() && NAME.test(e.name))
+      .map((e) => e.name)
+      .sort();
+  } catch {
+    return [];
+  }
+  return names.map((name) => {
+    const path = join(root, name);
+    return {
+      name,
+      path,
+      branch: gitOut(path, ['rev-parse', '--abbrev-ref', 'HEAD']) || '?',
+      dirty: isDirty(path),
+      updated: statSync(path).mtimeMs,
+    };
+  });
+}
+
+/**
+ * Deletes a cloned project. Refuses a name that isn't one, a folder that is a symlink or resolves anywhere but
+ * directly inside the projects folder, and a project a conversation is using (`inUse`, from the hub, called with the
+ * project's real path). False when there was no such project.
+ */
+export async function removeProject(name: string, inUse: (path: string) => boolean = () => false): Promise<boolean> {
+  if (!NAME.test(name)) throw new Error(`${name} is not a project name.`);
+  mkdirSync(projectsDir(), { recursive: true });
+  const root = realpathSync(projectsDir());
+  const path = join(root, name);
+  let link: boolean;
+  try {
+    link = lstatSync(path).isSymbolicLink();
+  } catch {
+    return false;
+  }
+  if (link || dirname(realpathSync(path)) !== root) {
+    throw new Error(`${name} points outside the projects folder, so quail won't delete it. Remove it by hand.`);
+  }
+  if (inUse(path)) throw new Error(`A conversation is open in ${name}. Close it, then remove the project.`);
+  rmSync(path, { recursive: true, force: true });
+  return true;
+}
+
+/** Why a URL can't be cloned, or undefined when it can. Anything that doesn't parse as a URL is refused. */
+function urlRefusal(url: string, allowFile: boolean): string | undefined {
+  const refuse = 'Only https:// repository URLs can be cloned, without a name or token in them.';
+  if (url.startsWith('-')) return refuse;
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return refuse;
+  }
+  if (parsed.username || parsed.password) return refuse;
+  if (parsed.protocol === 'https:' && parsed.hostname) return undefined;
+  if (allowFile && parsed.protocol === 'file:') return undefined;
+  return refuse;
+}
+
+function gitOut(cwd: string, args: string[]): string {
+  try {
+    return execFileSync('git', args, {
+      cwd,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+      timeout: 5000,
+    }).trim();
+  } catch {
+    return '';
+  }
+}
+
+function isDirty(cwd: string): boolean {
+  return gitOut(cwd, ['status', '--porcelain']) !== '';
+}
+
+function exists(path: string): boolean {
+  try {
+    lstatSync(path);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function decodeURIComponentSafe(text: string): string {
+  try {
+    return decodeURIComponent(text);
+  } catch {
+    return text;
+  }
+}

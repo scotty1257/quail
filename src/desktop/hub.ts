@@ -158,6 +158,7 @@ export class SessionHub {
       cwdOf: (sessionId) =>
         client.following.has(sessionId) ? this.conversations.get(sessionId)?.host.info()?.cwd : undefined,
       isLive: (sessionId) => this.conversations.has(sessionId),
+      liveCwds: () => this.live().map((c) => c.cwd),
     };
   }
 

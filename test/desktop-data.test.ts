@@ -173,6 +173,22 @@ describe('files.complete', () => {
   });
 });
 
+describe('projects', () => {
+  it('lists cloned projects, refuses a URL that is not https, and keeps a project a conversation uses', async () => {
+    const projects = join(mkdtempSync(join(tmpdir(), 'quail-data-ws-')), 'projects');
+    vi.stubEnv('QUAIL_PROJECTS_DIR', projects);
+    mkdirSync(join(projects, 'site'), { recursive: true });
+    expect(((await result('projects.list')).projects as { name: string }[]).map((p) => p.name)).toEqual(['site']);
+    const ssh = await call('projects.clone', { url: 'git@github.com:me/x.git' });
+    expect(ssh.ok === false && ssh.error.code).toBe('invalid');
+    ctx.liveCwds = () => [realpathSync(join(projects, 'site'))];
+    const busy = await call('projects.remove', { name: 'site' });
+    expect(busy.ok === false && busy.error.code).toBe('busy');
+    ctx.liveCwds = () => [];
+    expect(await result('projects.remove', { name: 'site' })).toEqual({ removed: true });
+  });
+});
+
 describe('through the hub', () => {
   it('serves a data method to a client', async () => {
     const hub = new SessionHub({ config: testConfig(), roots: [project] });

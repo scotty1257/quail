@@ -1,3 +1,4 @@
+import { realpathSync } from 'node:fs';
 import type { Config } from '../config';
 import type { TomlScalar } from '../configedit';
 import { CONFIG_FIELDS, type ConfigField, fieldValue, saveField } from '../configfields';
@@ -23,6 +24,8 @@ import {
   restoreRecord,
 } from '../store/memory';
 import { readTelemetry } from '../telemetry';
+import { isInside } from '../tools/fs';
+import { cloneProject, listProjects, removeProject } from '../workspace';
 import type { ErrorCode } from './protocol/errors';
 import type { Frame } from './protocol/frames';
 
@@ -49,6 +52,9 @@ export const DATA_METHODS = [
   'stats.get',
   'models.list',
   'files.complete',
+  'projects.list',
+  'projects.clone',
+  'projects.remove',
 ] as const;
 
 export type DataMethod = (typeof DATA_METHODS)[number];
@@ -66,6 +72,8 @@ export interface DataContext {
   cwdOf(sessionId: string): string | undefined;
   /** Whether a conversation is running now: a running one can't be deleted from under its clients. */
   isLive(sessionId: string): boolean;
+  /** The real folders of the running conversations: a project one of them uses can't be removed. */
+  liveCwds?: () => string[];
   /** Replaces the doctor's checks (the tests: the real ones probe the machine). */
   doctor?: () => Promise<Check[]>;
 }
@@ -139,6 +147,12 @@ async function dispatch(ctx: DataContext, frame: DataRequest): Promise<DataResul
     }
     case 'models.list':
       return ok({ models: await listModels(ctx.config.host).catch(() => []) });
+    case 'projects.list':
+      return ok({ projects: listProjects() });
+    case 'projects.clone':
+      return projectsClone(frame.params.url, frame.params.name);
+    case 'projects.remove':
+      return projectsRemove(ctx, frame.params.name);
     case 'files.complete': {
       const cwd = ctx.cwdOf(frame.params.sessionId);
       if (cwd === undefined) return failure('notFound', 'No open conversation has that session id.');
@@ -166,6 +180,38 @@ function sessionsDelete(ctx: DataContext, ids: string[]): DataResult {
   const missing = ids.find((id) => store.loadSession(id)?.id !== id);
   if (missing) return failure('notFound', `No saved conversation has the id ${missing}.`);
   return ok({ deleted: store.deleteSessions(ids).deleted });
+}
+
+async function projectsClone(url: string, name: string | undefined): Promise<DataResult> {
+  try {
+    return ok({ project: await cloneProject(url, name) });
+  } catch (e) {
+    return failure('invalid', firstLine(e));
+  }
+}
+
+async function projectsRemove(ctx: DataContext, name: string): Promise<DataResult> {
+  const live = new Set((ctx.liveCwds?.() ?? []).map(realOrSelf));
+  try {
+    const removed = await removeProject(name, (path) => [...live].some((cwd) => isInside(path, cwd)));
+    return removed ? ok({ removed: true }) : failure('notFound', `There is no project called ${name}.`);
+  } catch (e) {
+    const message = firstLine(e);
+    return failure(/conversation is open/.test(message) ? 'busy' : 'untrusted', message);
+  }
+}
+
+/** A git error's first line: the rest is git's progress noise and paths the page doesn't need. */
+function firstLine(e: unknown): string {
+  return (e instanceof Error ? e.message : String(e)).split('\n')[0];
+}
+
+function realOrSelf(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    return path;
+  }
 }
 
 function memoryList(params: { kind?: string; query?: string; entity?: number }): MemoryRecord[] {
