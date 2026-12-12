@@ -451,6 +451,28 @@ for bare model names but stops being the default.
    model is off by default (it was an Ollama model).
 4. [x] **Docs.** README's setup and models sections, PLAN §3, CHANGELOG.
 
+**Remediation for 0.4.0 (2026-12-11/12): done.** An audit of the whole app found leaks, data-loss paths, unsafe
+defaults and docs that described features that didn't exist. Fixed and landed on main, with tests (CHANGELOG
+0.4.0 has the user-facing list):
+- [x] Release truth: one version (0.4.0) everywhere, nothing machine-specific in `npm pack`, no npm publish.
+- [x] Data loss: `/rewind` never reverts the user's own edits, survives `/resume`, restores ignored files quail
+  wrote, reports partial failures; a corrupt `quail.db` is moved aside; memory updates are atomic.
+- [x] Terminal safety and UI: OSC/C1 stripping, scrollback kept on inline resize, contrast, screen-reader output,
+  live accent colours, picker digits, a narrow status bar.
+- [x] Security defaults: stdio MCP and language servers get a minimal environment (`inheritEnv` opts in);
+  project agents and instructions need `/trust`; text-recovered tool calls always ask; keyed telemetry hashes;
+  grep taint; scrubbed checkpoint git; private-redirect pinning.
+- [x] Mac app: relaunch resumes conversations, edit a proposed command, notifications follow `ui.notify`,
+  transcript memoised, network risk named, capability check, VoiceOver announcements, engine log in Settings.
+- [x] Architecture: `classify.ts` out of `shell.ts`, `turn.ts` and `egresspolicy.ts` out of `session.ts`, slash
+  handlers in `src/ui/slash/`, agent-loop retries (busy providers, lost servers during summaries), docs/architecture.md.
+- Decided against, with reasons recorded: exact token counting in the loop (docs/performance.md 4.1), per-message
+  serialization caches (4.6), a separate reminder message (`Session.writeReminder`).
+
+**Next: capability work** (not started; the owner's order): the coding-ability levers still open in v0.6/v0.7
+above, and screen control and the model picker beyond what shipped. A web front end and public distribution stay
+out until the owner decides otherwise (docs/web-seam.md).
+
 ## 6. Testing
 
 - Unit tests: tool schema generation, tool-call parsing (including malformed and prose-wrapped JSON), SEARCH/REPLACE application, context budgeting.
