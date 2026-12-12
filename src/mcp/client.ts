@@ -174,13 +174,18 @@ export class McpClient {
     return all.filter((r) => typeof r?.uri === 'string').map((r) => ({ ...r, name: r.name ?? r.uri }));
   }
 
+  /**
+   * The resource templates. Templates are optional: many servers that declare resources answer this list with
+   * method-not-found, which means they have none, not that something broke.
+   */
   private async listTemplates(timeoutMs: number, signal?: AbortSignal) {
-    const all = await this.listAll<McpResourceTemplate>(
-      'resources/templates/list',
-      'resourceTemplates',
-      timeoutMs,
-      signal,
-    );
+    let all: McpResourceTemplate[];
+    try {
+      all = await this.listAll<McpResourceTemplate>('resources/templates/list', 'resourceTemplates', timeoutMs, signal);
+    } catch (e) {
+      if ((e as RpcError).code === METHOD_NOT_FOUND) return [];
+      throw e;
+    }
     return all.filter((t) => typeof t?.uriTemplate === 'string').map((t) => ({ ...t, name: t.name ?? t.uriTemplate }));
   }
 
@@ -225,14 +230,20 @@ export class McpClient {
   ): Promise<{ resources: McpResource[]; templates: McpResourceTemplate[]; error?: string }> {
     const cached = () => ({ resources: this.resources, templates: this.resourceTemplates });
     if (!this.alive) return { ...cached(), error: `not running${this.error ? ` (${this.error})` : ''}` };
+    let error: string | undefined;
     try {
       this.resources = await this.listResources(READ_TIMEOUT_MS, signal);
-      this.resourceTemplates = await this.listTemplates(READ_TIMEOUT_MS, signal);
-      return cached();
     } catch (e) {
       if ((e as Error).name === 'AbortError') throw e;
-      return { ...cached(), error: (e as Error).message };
+      error = (e as Error).message;
     }
+    // A failed template list keeps the last templates and doesn't mark the resources' refresh as failed.
+    try {
+      this.resourceTemplates = await this.listTemplates(READ_TIMEOUT_MS, signal);
+    } catch (e) {
+      if ((e as Error).name === 'AbortError') throw e;
+    }
+    return error ? { ...cached(), error } : cached();
   }
 
   /**
@@ -411,7 +422,7 @@ export class McpClient {
     if (!p) return;
     clearTimeout(p.timer);
     this.pending.delete(msg.id as number);
-    if (msg.error) p.reject(new Error(msg.error.message ?? `error ${msg.error.code}`));
+    if (msg.error) p.reject(rpcError(msg.error));
     else p.resolve(msg.result);
   }
 }
@@ -432,6 +443,16 @@ function callResult(r: CallReply): ToolResult {
     isError: !!r.isError,
     summary: r.isError ? first.slice(0, 80) || 'error' : `${output.split('\n').length} lines`,
   };
+}
+
+/** A rejection carrying the JSON-RPC error code, so a caller can tell method-not-found from a failure. */
+type RpcError = Error & { code?: number };
+
+/** JSON-RPC's code for a method the server doesn't have. */
+const METHOD_NOT_FOUND = -32601;
+
+function rpcError(e: { message?: string; code?: number }): RpcError {
+  return Object.assign(new Error(e.message ?? `error ${e.code}`), { code: e.code });
 }
 
 /** A resources/read reply as a tool result. */

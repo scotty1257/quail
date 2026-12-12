@@ -138,7 +138,11 @@ export async function expandPromptCommand(
   const parsed = parsePromptArgs(command.prompt, args, command.name);
   if ('error' in parsed) return parsed;
   try {
-    return { text: await command.server.getPrompt(command.prompt.name, parsed.args, signal) };
+    const text = await command.server.getPrompt(command.prompt.name, parsed.args, signal);
+    // An empty turn would send the model nothing to answer.
+    if (!text.trim())
+      return { error: `MCP server "${command.server.name}" returned an empty prompt for ${command.prompt.name}.` };
+    return { text };
   } catch (e) {
     return {
       error: `MCP server "${command.server.name}" couldn't give the prompt ${command.prompt.name}: ${(e as Error).message}`,

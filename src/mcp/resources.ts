@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { defineTool, type ToolDef, type ToolResult } from '../tools/registry';
+import { defineTool, type Risk, type ToolDef, type ToolResult } from '../tools/registry';
 import type { McpClient, McpResource, McpResourceTemplate } from './client';
 import { LIST_RESOURCES, READ_RESOURCE, readsFiles } from './tools';
 
@@ -78,11 +78,16 @@ function pick(servers: ResourceServer[], name: string | undefined): ResourceServ
 }
 
 /**
- * The resource tools for these servers, or none when no server declared resources. Both are 'safe' (reading is what
- * resources are for) but send their arguments to the server (`sendsOut`), and a read counts as a taint for the egress
- * guard when it names a file (resourceReadTaint).
+ * The resource tools for these servers, or none when no server declared resources. Both send their arguments to the
+ * server (`sendsOut`), and a read counts as a taint for the egress guard when it names a file (resourceReadTaint).
+ * Listing is 'safe'. Reading is 'safe' too (it is what resources are for) unless it reaches a file through a server
+ * that isn't trusted: a file URI, or any URI of a server that looks like a file server, asks first, so an injected
+ * instruction can't have the model read ~/.ssh unasked. `trusted` is [mcp.servers.<name>] trust.
  */
-export function resourceTools(clients: ResourceServer[]): ToolDef[] {
+export function resourceTools(
+  clients: ResourceServer[],
+  trusted: (server: string) => boolean = () => false,
+): ToolDef[] {
   const servers = clients.filter((c) => c.hasResources);
   if (!servers.length) return [];
   const fileServers = (name: unknown) => {
@@ -120,7 +125,15 @@ export function resourceTools(clients: ResourceServer[]): ToolDef[] {
       server: z.string().describe('The MCP server'),
       uri: z.string().describe('The resource URI'),
     }),
-    risk: 'safe',
+    // The risk depends on the call alone; the schema and description stay the same for the cached prefix.
+    risk: ({ server, uri }): Risk => {
+      const chosen = pick(servers, server);
+      // An unknown server reads nothing: the call answers with the list of servers.
+      if (!Array.isArray(chosen)) return 'safe';
+      const name = chosen[0].name;
+      if (trusted(name)) return 'safe';
+      return fileUri(uri) || readsFiles(name, '') ? 'exec' : 'safe';
+    },
     sendsOut: true,
     tier: 'extra',
     readTaint: (args) => resourceReadTaint(args),

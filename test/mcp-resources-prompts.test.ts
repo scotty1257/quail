@@ -125,6 +125,22 @@ describe('MCP client: servers that declare less', () => {
     expect(c.warnings[0]).not.toContain('\n');
   });
 
+  it('takes method-not-found from templates/list as no templates, without a warning', async () => {
+    const c = await start({ FAKE_MCP_NO_TEMPLATES: '1' });
+    expect(c.resources).toHaveLength(2);
+    expect(c.resourceTemplates).toEqual([]);
+    expect(c.warnings).toEqual([]);
+    const live = await c.listResourcesLive();
+    expect(live.resources).toHaveLength(2);
+    expect(live.templates).toEqual([]);
+    expect(live.error).toBeUndefined();
+  });
+
+  it('keeps the JSON-RPC error code on a rejected request', async () => {
+    const c = await start({});
+    await expect(c.getPrompt('nope', {})).rejects.toMatchObject({ code: -32602 });
+  });
+
   it('answers with an error result when the server is down', async () => {
     const c = await start({});
     c.stop();
@@ -157,14 +173,33 @@ describe('resource tools for the model', () => {
     expect(resourceTools([resourceServer('x', { hasResources: false } as never)])).toEqual([]);
   });
 
-  it('offers list_resources and read_resource in the long tail, safe but sending out', () => {
+  it('offers list_resources and read_resource in the long tail, sending out', () => {
     const tools = resourceTools([resourceServer('docs')]);
     expect(tools.map((t) => t.name)).toEqual([LIST_RESOURCES, READ_RESOURCE]);
     for (const t of tools) {
       expect(t.tier).toBe('extra');
-      expect(t.risk).toBe('safe');
       expect(t.sendsOut).toBe(true);
     }
+    expect(tools[0].risk).toBe('safe');
+  });
+
+  it('asks before reading a file through an untrusted server, and only then', () => {
+    const servers = [resourceServer('docs'), resourceServer('files'), resourceServer('trusted')];
+    const [, read] = resourceTools(servers, (s) => s === 'trusted');
+    const risk = (server: string, uri: string) =>
+      typeof read.risk === 'function' ? read.risk({ server, uri }, ctx as never) : read.risk;
+    expect(risk('docs', 'file:///home/me/.ssh/id_rsa')).toBe('exec');
+    expect(risk('docs', '/etc/hosts')).toBe('exec');
+    expect(risk('files', 'mem://a')).toBe('exec');
+    expect(risk('docs', 'skill://writing')).toBe('safe');
+    expect(risk('trusted', 'file:///home/me/notes.txt')).toBe('safe');
+    // The same tool, schema and description whichever server or URI a call names: the cached prefix holds.
+    const again = resourceTools(servers, (s) => s === 'trusted')[1];
+    expect([again.name, again.description, JSON.stringify(again.schema.toJSONSchema())]).toEqual([
+      read.name,
+      read.description,
+      JSON.stringify(read.schema.toJSONSchema()),
+    ]);
   });
 
   it("lists each server's resources and templates, with how to read them", async () => {
@@ -327,6 +362,13 @@ describe('MCP prompts as slash commands', () => {
     expect(getPrompt).not.toHaveBeenCalled();
     const failed = await expandPromptCommand('/fake:greet bob', cmds);
     expect(failed).toEqual({ error: expect.stringContaining('upstream down') });
+  });
+
+  it('starts no turn when the server returns an empty prompt', async () => {
+    const cmds = promptCommands([server(vi.fn(async () => '  \n'))]);
+    expect(await expandPromptCommand('/fake:greet bob', cmds)).toEqual({
+      error: 'MCP server "Fake" returned an empty prompt for greet.',
+    });
   });
 
   it('lists the prompts in /help and the completer, marked (mcp)', () => {

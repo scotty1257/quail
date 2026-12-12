@@ -3,6 +3,7 @@
 // FAKE_MCP_CAPS: a comma-separated capability list in place of "tools,resources,prompts". Resources and prompts are
 // listed whether declared or not, so a test can tell the client didn't ask.
 // FAKE_MCP_RESOURCES_FAIL=1: resources/list answers with an error.
+// FAKE_MCP_NO_TEMPLATES=1: resources/templates/list answers method-not-found, as many servers do.
 import { createInterface } from 'node:readline';
 
 const send = (m) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...m }) + '\n');
@@ -70,7 +71,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
       });
     return send({ id: msg.id, result: { resources: [{ uri: 'mem://logo', name: 'logo', mimeType: 'image/png' }] } });
   }
-  if (msg.method === 'resources/templates/list')
+  if (msg.method === 'resources/templates/list' && !process.env.FAKE_MCP_NO_TEMPLATES)
     return send({
       id: msg.id,
       result: { resourceTemplates: [{ uriTemplate: 'note://{id}', name: 'note', description: 'A note by its id' }] },

@@ -36,7 +36,7 @@ export function mcpTools(builtins: Set<string> = new Set()): ToolDef[] {
   const running = runningClients();
   const { defs, warnings } = collectMcpTools(running, (s) => trusted.has(s), builtins);
   for (const w of warnings) skipped.add(w);
-  return [...defs, ...resourceTools(running)];
+  return [...defs, ...resourceTools(running, (s) => trusted.has(s))];
 }
 
 /** The /<server>:<prompt> commands of the running servers, for /help, the completer and typed commands. */
