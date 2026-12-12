@@ -300,8 +300,15 @@ description: Cut a release: bump the version, update CHANGELOG.md, tag it
 …
 ```
 
-quail reads skills from `~/.config/quail/skills/<name>/SKILL.md` and, once you trust the project with `/trust`, from
-`.quail/skills/<name>/SKILL.md`. Other files in the folder (scripts, references) belong to the skill.
+quail reads skills (`<folder>/<name>/SKILL.md`) from these folders, in order:
+
+- yours: `~/.config/quail/skills`, `~/.claude/skills`, `~/.agents/skills`
+- the project's, once you trust it with `/trust`: `.quail/skills`, `.claude/skills`, `.agents/skills`
+
+So skills installed for Claude Code or other agents work as they are. When two of your folders (or two of the
+project's) hold a skill with the same name, the earlier folder wins; a project skill replaces one of yours with the
+same name. A skill linked into more than one folder counts once, and folders whose names start with `.` are ignored.
+Other files in a skill's folder (scripts, references) belong to the skill.
 
 - **The model uses them on its own.** In code and chat mode it sees each skill's name and description, and before a
   task that matches one it loads the instructions with the `skill` tool, which can also read the skill's other
@@ -310,7 +317,7 @@ quail reads skills from `~/.config/quail/skills/<name>/SKILL.md` and, once you t
 - **You can run one yourself:** `/release 2.1.0`. Skills appear in `/help` and tab completion marked "(skill)". A
   built-in or custom command with the same name wins; `quail doctor` says when one hides a skill.
 - **Trust.** A project's skills stay off until you trust the project, and changing, adding or removing a project
-  `SKILL.md` needs `/trust` again. Only `SKILL.md` is covered by trust, not the skill's other files. Reading a secret
+  `SKILL.md` in any of its three folders needs `/trust` again. Only `SKILL.md` is covered by trust, not the skill's other files. Reading a secret
   file (such as a `.env`) through a skill counts as reading a secret, so later network calls ask first.
 - **Limits.** A `name` is lowercase letters, digits and dashes; a description is cut to one line of 200 characters;
   a `SKILL.md` over 256 KB is skipped. `quail doctor` lists skipped skills and why. Benchmarks and `quail eval` don't
