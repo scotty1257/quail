@@ -4,9 +4,15 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 
 ## [Unreleased]
 
+### Added
+- `INK_SCREEN_READER=true quail` gives screen-reader output: a plain-text header and no egg, spinner or twinkle glyphs.
+- Accent colours changed in `/settings` show at once instead of at the next start.
+- Pickers number their first nine rows, showing the digit that picks each one.
+
 ### Security
 - `/trust` now covers every file in a project skill's folder (its scripts, references and assets), not only `SKILL.md`: changing one needs `/trust` again, and the startup notice and `quail doctor` name the file that changed (#150).
 - Project instructions (`QUAIL.md`, `AGENTS.md`, `CLAUDE.md`, `.quail/instructions.md`) reach the model only once you `/trust` the project, and changing one needs `/trust` again; one a `read_file` deny rule covers is never included. Projects you trusted before need `/trust` once more.
+- Tool output, file names and model text can no longer write your clipboard, plant hyperlinks or retitle the terminal: the transcript strips every terminal OSC sequence and 8-bit control from them, keeping colours.
 
 ### Fixed
 - `/rewind` no longer reverts a file you saved in your editor while a turn was running. Only what quail's own tool calls changed counts as quail's; anything else changed during the turn, or a file quail made that you edited afterwards, shows in the conflict dialog first (#105).
@@ -17,6 +23,11 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - A process a command starts with `&` partway through (`npm run dev > log &; sleep 3; cat log`) is stopped when the command ends, instead of outliving quail and holding its port; the model is told to use `background=true` for a server (#109).
 - A damaged `quail.db` no longer stops quail from starting: it is moved aside as `quail.db.corrupt-<time>`, a new one is made, and a notice (and `quail doctor`) says where the old sessions and memories are.
 - Updating a memory now replaces the old fact in one step, so a failed write can no longer lose it.
+- A slash command, `!` command or message that hits a bug now shows "That failed: …" instead of crashing the session.
+- Pressing esc to leave ctrl+r history search no longer interrupts a running turn.
+- In inline mode, resizing the terminal no longer wipes the scrollback from before quail started. `ui.preserveScrollback = false` restores the old full wipe, which avoids a repeated transcript.
+- On a narrow terminal the status bar shortens a long model name instead of hiding the approval badge or the context reading.
+- Dim hint text is easier to read (at least 3:1 contrast on every background, dark and light), and a failed tool call's row starts with ✗ rather than being told apart by colour alone.
 
 ## [0.4.0] - 2026-12-11
 
