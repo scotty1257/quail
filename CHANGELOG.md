@@ -151,6 +151,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - Cancelling now also stops an Ollama request that is still waiting for the model to load.
 
 ### Fixed
+- When the model starts a later plan step without marking the earlier ones done, those steps are now ticked off, so the plan no longer shows finished work as undone.
 - A provider running on your own machine (for example `mlx_lm.server` at `http://127.0.0.1:8081/v1`) no longer needs a placeholder `apiKey`: quail sends no key unless you set one. `quail models` now says "✓ ready" for it instead of "✓ key set".
 - `quail bench` exits with code 1 when the backend fails (no API key, server not running, model missing), so scripts can tell. The error is one line instead of a stack trace. A live task the model gets wrong, or one that times out, still exits 0, because the bench still measured it.
 - A command wrapped as `sh -c 'cd <folder> && …'` (or `bash -c`) into a folder of the project no longer asks in auto mode, the same as when it's written without `sh -c`. Everything inside the quotes gets the usual checks.
