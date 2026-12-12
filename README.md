@@ -243,7 +243,9 @@ Each memory has a kind (identity, preference, relationship, routine, goal, proje
 cloned onto the server), memory, settings and health. You sign in with a passkey; `quail web enroll`, run on the
 server, prints a one-time link that adds a device. Try it on the Mac with `quail web --origin http://localhost:4318`;
 anywhere else the address must be https. Set `web.origin` and `web.port` under `[web]`, or pass `--origin` and
-`--port`. docs/web/browser-contract.md lists what the browser does and what stays in the terminal.
+`--port`. docs/web/browser-contract.md lists what the browser does and what stays in the terminal. To change the
+model, click its name under the composer: the list holds every model quail can reach (all of OpenRouter, in the
+cloud) with a search box, and `/model save` keeps the choice for that mode.
 
 To run it on Fly.io with a remote model, follow docs/web/deploy.md: the image keeps everything on one volume, and in
 the cloud `quail doctor` checks the volume, the address and the passkeys.

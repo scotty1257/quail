@@ -12,6 +12,8 @@ client behind `quail web` (React, in `web/`). This page records where each attac
 | Desktop protocol | `src/desktop` | the JSON-lines protocol the Mac app speaks to its helper (`protocol/`), the session host, the approval broker, the session hub that runs many conversations (`hub.ts`) and the pages' data methods (`data.ts`) |
 | Terminal UI | `src/ui` | Ink and React |
 | Mac app | `macos/` | SwiftUI; talks only to the desktop helper |
+| Web server | `src/web` | passkeys, sessions and device tokens (`auth.ts`, `passkeys.ts`), the socket (`wschannel.ts`), memory sync and device links (`api.ts`) |
+| Browser client | `web/` | React; imports only `src/interaction` and `src/desktop/protocol` (`test/web-build.test.ts`) |
 
 `src/interaction` and `src/desktop` must not import Ink, React or anything in `src/ui`, and hold no `.tsx` files.
 `test/layering.test.ts` fails if they do.
@@ -28,3 +30,14 @@ The hub fails closed: a conversation runs only in a folder inside its roots afte
 acts only on conversations it opened or attached to, and an approval is answered once whichever tab answers it.
 Settings that widen what runs without a person (auto-approval, the sandbox, permissions, `local.*`) can't be changed
 from a browser.
+
+Two kinds of sign-in reach the server. A passkey sign-in (the session cookie) may do anything: open the socket,
+approve a device, sign devices out. A device token (`quail remote login`, `quail web token`) only syncs memory
+through `/api/memory/*`. An open socket checks its sign-in before each request and every 30 seconds.
+
+## Memory sync
+
+The cloud's database is home and decides the order. The Mac pushes the journal events it hasn't sent, then pulls
+everything after its cursor (`src/memory/sync.ts`); each memory takes its latest event's record in the server's
+order, so both sides settle the same way and the losing change stays in the history.
+

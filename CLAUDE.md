@@ -81,5 +81,7 @@ quail is built **lead-led and subagent-produced**:
 ## Where things are
 
 - PLAN.md: the roadmap and the current work list. Read it before starting an item.
+- docs/web/deploy.md: deploying `quail web` to Fly.io (app `quail-web`, https://quail.fly). Try it locally with
+  `quail web --origin http://localhost:4318`.
 - docs/performance.md: cache reuse, prefill and the bench methodology. Read it before touching request building,
   compaction or a backend.

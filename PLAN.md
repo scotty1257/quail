@@ -469,9 +469,29 @@ defaults and docs that described features that didn't exist. Fixed and landed on
 - Decided against, with reasons recorded: exact token counting in the loop (docs/performance.md 4.1), per-message
   serialization caches (4.6), a separate reminder message (`Session.writeReminder`).
 
+- [x] quail on the web and a memory that knows you (2026-12-12): memory saved as you talk,
+  with kinds, people, history, undo, episodes and a profile; one engine process serving many conversations to many
+  clients (the hub); `quail web` with passkeys, the browser client and every terminal feature mapped
+  (docs/web/browser-contract.md); deployed to Fly.io at https://quail.fly (docs/web/deploy.md); the Mac's memory
+  syncs with it (`quail remote login`).
+- [ ] Deferred from that work's final review (small, none urgent):
+  - `src/web/api.ts` reads a POST body (up to 4 MiB) before checking who sent it; check first, except the two
+    device-link steps that have no sign-in.
+  - `/api/device/start` caps waiting links at 5 with no per-address limit, so anyone can keep `quail remote login`
+    blocked; add the auth rate limiter.
+  - A device link may take an existing device's name; revoking one then signs out both. Refuse a name in use.
+  - `quail remote login` accepts plain http for addresses other than localhost.
+  - Episodes sync by each device's clock; a Mac clock running ahead can skip cloud episodes. Let the server order
+    them, as it does events.
+  - `looksSecret` checks an episode's title and summary but not its topics.
+  - Undo on the web Memory page reverses only the cloud's own changes; say so on the page, or take an origin.
+  - A client that disconnects while its open or reopen is in flight joins after detach and keeps the conversation
+    from closing when idle; no WebSocket ping, so a dead phone socket does the same.
+  - The auth `attempts` and `challenges` maps are never pruned; hub `inFlight` entries leak when `host.handle` throws.
+  - Deploy check not yet run live: `fly deploy` during a running turn saves the conversation (the test covers it).
+
 **Next: capability work** (not started; the owner's order): the coding-ability levers still open in v0.6/v0.7
-above, and screen control and the model picker beyond what shipped. A web front end and public distribution stay
-out until the owner decides otherwise (docs/web-seam.md).
+above, and screen control beyond what shipped. Public distribution stays out until the owner decides otherwise.
 
 ## 6. Testing
 
