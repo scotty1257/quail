@@ -1,5 +1,16 @@
 import { type ReactNode, useState } from 'react';
-import { ErrorLine, folderName, Page, type Request, shortDate, useLoad } from './page';
+import {
+  ErrorLine,
+  folderName,
+  InlineField,
+  LoadError,
+  Loading,
+  Page,
+  type Request,
+  shortDate,
+  useLoad,
+  usePending,
+} from './page';
 import type { SessionRow } from './Sessions';
 
 interface Live {
@@ -45,13 +56,14 @@ export function HomePage({
     };
   }, []);
   const data = loaded.data;
+  const [starting, run] = usePending();
   const start = (today = false) => {
     const cwd = (today ? undefined : project) || data?.roots[0];
     if (!cwd) return setError('The server has no folder to work in. Check QUAIL_PROJECTS_DIR.');
-    onStart(today ? { cwd, mode: 'chat', today } : { cwd, mode }).catch((e: Error) => setError(e.message));
+    run(() => onStart(today ? { cwd, mode: 'chat', today } : { cwd, mode })).catch((e: Error) => setError(e.message));
   };
   return (
-    <Page title="quail">
+    <Page title="New conversation">
       <form
         className="start"
         onSubmit={(e) => {
@@ -59,27 +71,33 @@ export function HomePage({
           start();
         }}
       >
-        <select value={mode} onChange={(e) => setMode(e.target.value as typeof mode)} aria-label="Mode">
-          <option value="chat">Chat</option>
-          <option value="code">Code</option>
-          <option value="ask">Ask</option>
-        </select>
-        <select value={project} onChange={(e) => setProject(e.target.value)} aria-label="Project">
-          <option value="">No project</option>
-          {data?.projects.map((p) => (
-            <option key={p.path} value={p.path}>
-              {p.name}
-            </option>
-          ))}
-        </select>
-        <button type="submit" className="primary" disabled={!data}>
-          Start a conversation
+        <InlineField label="Mode">
+          <select value={mode} onChange={(e) => setMode(e.target.value as typeof mode)}>
+            <option value="chat">Chat</option>
+            <option value="code">Code</option>
+            <option value="ask">Ask</option>
+          </select>
+        </InlineField>
+        <InlineField label="Project">
+          <select value={project} onChange={(e) => setProject(e.target.value)}>
+            <option value="">No project</option>
+            {data?.projects.map((p) => (
+              <option key={p.path} value={p.path}>
+                {p.name}
+              </option>
+            ))}
+          </select>
+        </InlineField>
+        <button type="submit" className="primary" disabled={!data || starting}>
+          {starting ? 'Starting…' : 'Start a conversation'}
         </button>
-        <button type="button" disabled={!data} onClick={() => start(true)}>
+        <button type="button" disabled={!data || starting} onClick={() => start(true)}>
           Today's briefing
         </button>
       </form>
-      <ErrorLine text={error ?? loaded.error} onDismiss={() => setError(undefined)} />
+      <ErrorLine text={error} onDismiss={() => setError(undefined)} />
+      <LoadError what="conversations" error={loaded.error} onRetry={loaded.reload} />
+      {!data && !loaded.error && <Loading text="Loading conversations…" />}
       {data && data.live.length > 0 && (
         <section className="settings-section">
           <h2>Running now</h2>

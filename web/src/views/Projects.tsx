@@ -1,5 +1,5 @@
 import { type ReactNode, useState } from 'react';
-import { ErrorLine, Page, type Request, useLoad } from './page';
+import { ErrorLine, InlineField, LoadError, Loading, Page, type Request, useLoad, usePending } from './page';
 
 interface ProjectRow {
   name: string;
@@ -13,6 +13,53 @@ export function cloneParams(url: string, name: string): { url: string; name?: st
   return name.trim() ? { url: url.trim(), name: name.trim() } : { url: url.trim() };
 }
 
+/** One cloned repository: open it in code mode, or remove the clone after asking. */
+function ProjectItem({
+  project,
+  onOpen,
+  onRemove,
+}: {
+  project: ProjectRow;
+  onOpen: () => Promise<void>;
+  onRemove: () => Promise<void>;
+}) {
+  const [confirming, setConfirming] = useState(false);
+  const [opening, runOpen] = usePending();
+  const [removing, runRemove] = usePending();
+  const open = () => void runOpen(onOpen);
+  return (
+    <li className="session">
+      <button type="button" className="link session-title" disabled={opening} onClick={open}>
+        {project.name}
+      </button>
+      <p className="muted">
+        {project.branch}
+        {project.dirty && <span className="badge">Uncommitted changes</span>}
+      </p>
+      {confirming ? (
+        <div className="row-actions">
+          <span>Remove the clone from the server?</span>
+          <button type="button" className="quiet" onClick={() => setConfirming(false)}>
+            Keep it
+          </button>
+          <button type="button" className="deny" disabled={removing} onClick={() => void runRemove(onRemove)}>
+            {removing ? 'Removing…' : 'Remove'}
+          </button>
+        </div>
+      ) : (
+        <div className="row-actions">
+          <button type="button" className="quiet" disabled={opening} onClick={open}>
+            {opening ? 'Opening…' : 'Open in code mode'}
+          </button>
+          <button type="button" className="quiet danger" onClick={() => setConfirming(true)}>
+            Remove
+          </button>
+        </div>
+      )}
+    </li>
+  );
+}
+
 /** The repositories cloned on the server: clone by URL, open one in code mode, remove (which asks first). */
 export function ProjectsPage({
   request,
@@ -24,7 +71,6 @@ export function ProjectsPage({
   const [url, setUrl] = useState('');
   const [name, setName] = useState('');
   const [cloning, setCloning] = useState(false);
-  const [confirm, setConfirm] = useState<string>();
   const [error, setError] = useState<string>();
   const projects = useLoad(async () => (await request('projects.list', {})).projects as ProjectRow[], []);
   const fail = (e: Error) => setError(e.message);
@@ -44,60 +90,28 @@ export function ProjectsPage({
             .finally(() => setCloning(false));
         }}
       >
-        <input
-          value={url}
-          onChange={(e) => setUrl(e.target.value)}
-          placeholder="https://github.com/you/repo.git"
-          aria-label="Repository address"
-        />
-        <input
-          className="short"
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          placeholder="Folder name (optional)"
-          aria-label="Folder name"
-        />
+        <InlineField label="Repository address">
+          <input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://github.com/you/repo.git" />
+        </InlineField>
+        <InlineField label="Folder name (optional)">
+          <input className="short" value={name} onChange={(e) => setName(e.target.value)} placeholder="repo-2" />
+        </InlineField>
         <button type="submit" className="primary" disabled={!url.trim() || cloning}>
           {cloning ? 'Cloning…' : 'Clone'}
         </button>
       </form>
-      <ErrorLine text={error ?? projects.error} onDismiss={() => setError(undefined)} />
+      <ErrorLine text={error} onDismiss={() => setError(undefined)} />
+      <LoadError what="projects" error={projects.error} onRetry={projects.reload} />
+      {!projects.data && !projects.error && <Loading text="Loading projects…" />}
       {projects.data?.length === 0 && <p className="empty">No projects yet. Clone a repository to work on it.</p>}
       <ul className="session-list">
         {projects.data?.map((p) => (
-          <li key={p.name} className="session">
-            <button type="button" className="link session-title" onClick={() => void onOpen(p.path).catch(fail)}>
-              {p.name}
-            </button>
-            <p className="muted">
-              {p.branch}
-              {p.dirty && <span className="badge">Uncommitted changes</span>}
-            </p>
-            {confirm === p.name ? (
-              <div className="row-actions">
-                <span>Delete the clone from the server?</span>
-                <button type="button" className="quiet" onClick={() => setConfirm(undefined)}>
-                  Keep it
-                </button>
-                <button
-                  type="button"
-                  className="deny"
-                  onClick={() => request('projects.remove', { name: p.name }).then(projects.reload, fail)}
-                >
-                  Delete
-                </button>
-              </div>
-            ) : (
-              <div className="row-actions">
-                <button type="button" className="quiet" onClick={() => void onOpen(p.path).catch(fail)}>
-                  Open in code mode
-                </button>
-                <button type="button" className="quiet danger" onClick={() => setConfirm(p.name)}>
-                  Remove
-                </button>
-              </div>
-            )}
-          </li>
+          <ProjectItem
+            key={p.name}
+            project={p}
+            onOpen={() => onOpen(p.path).catch(fail)}
+            onRemove={() => request('projects.remove', { name: p.name }).then(projects.reload, fail)}
+          />
         ))}
       </ul>
     </Page>

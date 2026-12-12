@@ -32,8 +32,9 @@ export interface ConnectionOptions {
   url: string;
   socket?: (url: string) => WebSocketLike;
   /**
-   * Asked after a socket closed without ever opening: a browser can't read the upgrade's 401, so the page asks the
-   * server whether its sign-in still holds (GET /auth/me). False means signed out, and reconnecting stops.
+   * Whether the sign-in holds (GET /auth/me). Asked before the first socket, so a signed-out visit never opens one the
+   * server refuses (the browser logs that refusal as an error), and again after a socket closed without ever opening,
+   * since a browser can't read the upgrade's 401. False means signed out, and connecting stops.
    */
   probeSignedIn?: () => Promise<boolean>;
   /** setTimeout by default; the tests run the retries at once and record the delays. */
@@ -80,9 +81,15 @@ export class Connection {
     this.o = o;
   }
 
+  /** Connect, asking first whether this browser is signed in. */
   connect(): void {
     this.stopped = false;
-    this.open();
+    if (!this.o.probeSignedIn) {
+      this.open();
+      return;
+    }
+    this.setState('connecting');
+    void this.openIfSignedIn();
   }
 
   /** Stop for good (signing out): no reconnect. */
@@ -197,13 +204,22 @@ export class Connection {
     this.setState('offline');
   }
 
-  private async afterRefusal(): Promise<void> {
+  /** Asks the probe; a probe that fails to answer at all lets the socket try, since the server checks it anyway. */
+  private async signedIn(): Promise<boolean> {
     const signedIn = await (this.o.probeSignedIn?.() ?? Promise.resolve(true)).catch(() => true);
     if (!signedIn) {
       this.stopped = true;
-      return this.setState('signedOut');
+      this.setState('signedOut');
     }
-    this.retry();
+    return signedIn;
+  }
+
+  private async openIfSignedIn(): Promise<void> {
+    if ((await this.signedIn()) && !this.stopped) this.open();
+  }
+
+  private async afterRefusal(): Promise<void> {
+    if (await this.signedIn()) this.retry();
   }
 
   private retry(): void {
@@ -219,6 +235,13 @@ export class Connection {
     this.state = state;
     for (const fn of this.stateListeners) fn(state);
   }
+}
+
+/** /auth/me's answer: signed in only when the server said so in a reply it could read. */
+export async function readSignedIn(res: Response): Promise<boolean> {
+  if (!res.ok) return false;
+  const body = (await res.json().catch(() => ({}))) as { signedIn?: unknown };
+  return body.signedIn === true;
 }
 
 function browserSocket(url: string): WebSocketLike {

@@ -1,5 +1,16 @@
 import { type ReactNode, useState } from 'react';
-import { ErrorLine, folderName, Page, type Request, shortDate, useLoad } from './page';
+import {
+  ErrorLine,
+  folderName,
+  InlineField,
+  LoadError,
+  Loading,
+  Page,
+  type Request,
+  shortDate,
+  useLoad,
+  usePending,
+} from './page';
 
 /** A saved conversation as sessions.list sends it. */
 export interface SessionRow {
@@ -24,9 +35,25 @@ export interface SessionActions {
   remove: (id: string) => Promise<void>;
 }
 
-/** The list of saved conversations: each opens at /c/<id>, with rename and delete (which asks first). */
-export function SessionList({ sessions, actions }: { sessions: SessionRow[]; actions: SessionActions }): ReactNode {
-  if (!sessions.length) return <p className="empty">No conversations match.</p>;
+/**
+ * The list of saved conversations: each opens at /c/<id>, with rename and delete (which asks first). An empty list
+ * says how to start one, or, for a search, that nothing matched it.
+ */
+export function SessionList({
+  sessions,
+  actions,
+  query = '',
+}: {
+  sessions: SessionRow[];
+  actions: SessionActions;
+  query?: string;
+}): ReactNode {
+  if (!sessions.length) {
+    const q = query.trim();
+    return (
+      <p className="empty">{q ? `No conversations match “${q}”.` : 'No conversations yet. Start one from New.'}</p>
+    );
+  }
   return (
     <ul className="session-list">
       {sessions.map((s) => (
@@ -39,6 +66,8 @@ export function SessionList({ sessions, actions }: { sessions: SessionRow[]; act
 function SessionItem({ session, actions }: { session: SessionRow; actions: SessionActions }) {
   const [mode, setMode] = useState<'view' | 'rename' | 'confirm'>('view');
   const [title, setTitle] = useState(session.title ?? '');
+  const [saving, runSave] = usePending();
+  const [deleting, runDelete] = usePending();
   return (
     <li className="session">
       {mode === 'rename' ? (
@@ -46,12 +75,14 @@ function SessionItem({ session, actions }: { session: SessionRow; actions: Sessi
           className="inline-form"
           onSubmit={(e) => {
             e.preventDefault();
-            if (title.trim()) void actions.rename(session.id, title.trim()).then(() => setMode('view'));
+            if (title.trim()) void runSave(() => actions.rename(session.id, title.trim())).then(() => setMode('view'));
           }}
         >
-          <input value={title} onChange={(e) => setTitle(e.target.value)} aria-label="Title" />
-          <button type="submit" className="primary">
-            Save
+          <InlineField label="Title">
+            <input value={title} onChange={(e) => setTitle(e.target.value)} />
+          </InlineField>
+          <button type="submit" className="primary" disabled={saving}>
+            {saving ? 'Saving…' : 'Save'}
           </button>
           <button type="button" className="quiet" onClick={() => setMode('view')}>
             Cancel
@@ -71,8 +102,13 @@ function SessionItem({ session, actions }: { session: SessionRow; actions: Sessi
           <button type="button" className="quiet" onClick={() => setMode('view')}>
             Keep it
           </button>
-          <button type="button" className="deny" onClick={() => void actions.remove(session.id)}>
-            Delete
+          <button
+            type="button"
+            className="deny"
+            disabled={deleting}
+            onClick={() => void runDelete(() => actions.remove(session.id))}
+          >
+            {deleting ? 'Deleting…' : 'Delete'}
           </button>
         </div>
       ) : (
@@ -91,9 +127,19 @@ function SessionItem({ session, actions }: { session: SessionRow; actions: Sessi
   );
 }
 
-/** The sessions page: search, then the list. Opening one resumes it (the conversation page attaches or reopens). */
-export function SessionsPage({ request }: { request: Request }): ReactNode {
-  const [query, setQuery] = useState('');
+/**
+ * The sessions page: search, then the list. Opening one resumes it (the conversation page attaches or reopens). The
+ * query comes from the address (?q=) and goes back to it through onQuery, so a refresh or Back keeps the search.
+ */
+export function SessionsPage({
+  request,
+  query,
+  onQuery,
+}: {
+  request: Request;
+  query: string;
+  onQuery: (query: string) => void;
+}): ReactNode {
   const [error, setError] = useState<string>();
   const found = useLoad(() => findSessions(request, query), [query]);
   const actions: SessionActions = {
@@ -104,16 +150,16 @@ export function SessionsPage({ request }: { request: Request }): ReactNode {
   };
   return (
     <Page title="Conversations">
-      <input
-        className="search"
-        type="search"
-        value={query}
-        onChange={(e) => setQuery(e.target.value)}
-        placeholder="Search your conversations"
-        aria-label="Search conversations"
-      />
-      <ErrorLine text={error ?? found.error} onDismiss={() => setError(undefined)} />
-      {found.data && <SessionList sessions={found.data} actions={actions} />}
+      <InlineField label="Search conversations">
+        <input className="search" type="search" value={query} onChange={(e) => onQuery(e.target.value)} />
+      </InlineField>
+      <ErrorLine text={error} onDismiss={() => setError(undefined)} />
+      <LoadError what="conversations" error={found.error} onRetry={found.reload} />
+      {found.data ? (
+        <SessionList sessions={found.data} actions={actions} query={query} />
+      ) : (
+        !found.error && <Loading text="Loading conversations…" />
+      )}
     </Page>
   );
 }

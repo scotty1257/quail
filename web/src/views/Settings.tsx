@@ -1,6 +1,6 @@
 import { type ReactNode, useState } from 'react';
 import type { FieldWithValue } from '../shapes';
-import { ErrorLine, Page, type Request, shortDate, useLoad } from './page';
+import { ErrorLine, LoadError, Loading, Page, type Request, shortDate, useLoad, usePending } from './page';
 
 export type { FieldWithValue } from '../shapes';
 
@@ -120,6 +120,19 @@ async function auth(path: string, body?: object): Promise<Record<string, unknown
   return reply;
 }
 
+/** A passkey or a signed-in device, with the button that revokes it; the button waits for the server. */
+function RevokeRow({ label, action, onRevoke }: { label: ReactNode; action: string; onRevoke: () => Promise<void> }) {
+  const [revoking, run] = usePending();
+  return (
+    <li className="row-between">
+      <span>{label}</span>
+      <button type="button" className="quiet danger" disabled={revoking} onClick={() => void run(onRevoke)}>
+        {revoking ? `${action}…` : action}
+      </button>
+    </li>
+  );
+}
+
 /** The settings page: the config fields, then the passkeys and signed-in devices with revoke. */
 export function SettingsPage({ request }: { request: Request }): ReactNode {
   const [error, setError] = useState<string>();
@@ -136,37 +149,47 @@ export function SettingsPage({ request }: { request: Request }): ReactNode {
     );
   return (
     <Page title="Settings">
-      <ErrorLine text={error ?? fields.error} onDismiss={() => setError(undefined)} />
-      {fields.data && <SettingsView fields={fields.data} onSet={onSet} />}
+      <ErrorLine text={error} onDismiss={() => setError(undefined)} />
+      <LoadError what="settings" error={fields.error} onRetry={fields.reload} />
+      {fields.data ? (
+        <SettingsView fields={fields.data} onSet={onSet} />
+      ) : (
+        !fields.error && <Loading text="Loading settings…" />
+      )}
       <section className="settings-section">
         <h2>Passkeys</h2>
+        <LoadError what="passkeys and devices" error={devices.error} onRetry={devices.reload} />
+        {!devices.data && !devices.error && <Loading text="Loading passkeys and devices…" />}
         <ul className="plain-list">
           {devices.data?.passkeys.map((p) => (
-            <li key={p.id} className="row-between">
-              <span>
-                {p.device} <span className="muted">added {shortDate(p.created)}</span>
-              </span>
-              <button type="button" className="quiet danger" onClick={() => void revoke({ passkey: p.id })}>
-                Remove
-              </button>
-            </li>
+            <RevokeRow
+              key={p.id}
+              label={
+                <>
+                  {p.device} <span className="muted">added {shortDate(p.created)}</span>
+                </>
+              }
+              action="Remove"
+              onRevoke={() => revoke({ passkey: p.id })}
+            />
           ))}
         </ul>
         <p className="field-help">To add a device, run quail web enroll on the server and open the link it prints.</p>
         <h2>Signed-in devices</h2>
         <ul className="plain-list">
           {devices.data?.devices.map((d) => (
-            <li key={d.device} className="row-between">
-              <span>
-                {d.device} {d.current && <span className="badge">This device</span>}
-              </span>
-              <button type="button" className="quiet danger" onClick={() => void revoke({ device: d.device })}>
-                Sign out
-              </button>
-            </li>
+            <RevokeRow
+              key={d.device}
+              label={
+                <>
+                  {d.device} {d.current && <span className="badge">This device</span>}
+                </>
+              }
+              action="Sign out"
+              onRevoke={() => revoke({ device: d.device })}
+            />
           ))}
         </ul>
-        <ErrorLine text={devices.error} />
       </section>
     </Page>
   );

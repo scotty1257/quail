@@ -1,4 +1,4 @@
-import { type ReactNode, useCallback, useEffect, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Connection } from '../connection';
 
 /** How a page asks the engine for something: Connection.request, or a fake in the tests. */
@@ -69,4 +69,66 @@ export function ErrorLine({ text, onDismiss }: { text?: string; onDismiss?: () =
       )}
     </p>
   );
+}
+
+/**
+ * A load that failed: what failed, the reason, and a Retry. Nothing when there is no error. The reason is the
+ * engine's own sentence, so this adds only what was being loaded.
+ */
+export function LoadError({ what, error, onRetry }: { what: string; error?: string; onRetry: () => void }) {
+  if (!error) return null;
+  return (
+    <p className="error" role="alert">
+      Couldn't load {what}: {error}{' '}
+      <button type="button" className="quiet" onClick={onRetry}>
+        Retry
+      </button>
+    </p>
+  );
+}
+
+/** The line a page shows while its data loads, naming what it is waiting for: "Loading conversations…". */
+export function Loading({ text }: { text: string }) {
+  return <p className="loading">{text}</p>;
+}
+
+/** A field with its name shown beside it, which stays visible while the owner types (a placeholder does not). */
+export function InlineField({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    // biome-ignore lint/a11y/noLabelWithoutControl: the control is `children`, wrapped by the label, which Biome can't see
+    <label className="field-inline">
+      <span className="field-label">{label}</span>
+      {children}
+    </label>
+  );
+}
+
+/** Runs an action and says it is pending: a promise of its result, or undefined when one was already running. */
+export type RunPending = <T>(action: () => Promise<T>) => Promise<T | undefined>;
+
+/**
+ * The logic behind usePending: while one action runs, a second press does nothing, so a double tap can't add a fact
+ * twice or delete twice. `busy` is checked synchronously because React's state would only change on the next render.
+ * A failure still clears pending and is rethrown for the caller to show.
+ */
+export function guardPending(busy: { current: boolean }, setPending: (pending: boolean) => void): RunPending {
+  return async (action) => {
+    if (busy.current) return undefined;
+    busy.current = true;
+    setPending(true);
+    try {
+      return await action();
+    } finally {
+      busy.current = false;
+      setPending(false);
+    }
+  };
+}
+
+/** [pending, run]: disable the control and change its label while `pending`, and start the action with run(). */
+export function usePending(): [boolean, RunPending] {
+  const [pending, setPending] = useState(false);
+  const busy = useRef(false);
+  const run = useMemo(() => guardPending(busy, setPending), []);
+  return [pending, run];
 }

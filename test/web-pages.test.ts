@@ -4,10 +4,14 @@ import { describe, expect, it } from 'vitest';
 import { parseRoute, routePath } from '../web/src/router';
 import { ApproveView, approveDevice, pendingDevice } from '../web/src/views/Approve';
 import { HealthPage } from '../web/src/views/Health';
-import { MemoryView } from '../web/src/views/Memory';
-import { cloneParams } from '../web/src/views/Projects';
-import { findSessions, SessionList } from '../web/src/views/Sessions';
-import { SettingsView } from '../web/src/views/Settings';
+import { HomePage } from '../web/src/views/Home';
+import { MemoryPage, MemoryView } from '../web/src/views/Memory';
+import { cloneParams, ProjectsPage } from '../web/src/views/Projects';
+import { PromptDialog } from '../web/src/views/PromptDialog';
+import { guardPending, LoadError } from '../web/src/views/page';
+import { findSessions, SessionList, SessionsPage } from '../web/src/views/Sessions';
+import { SettingsPage, SettingsView } from '../web/src/views/Settings';
+import { Enroll } from '../web/src/views/SignIn';
 import { creationOptions, credentialJSON, fromB64url, toB64url } from '../web/src/webauthn';
 
 const html = (el: Parameters<typeof renderToStaticMarkup>[0]) => renderToStaticMarkup(el);
@@ -33,6 +37,125 @@ describe('the router', () => {
     expect(parseRoute('/memory/')).toEqual({ page: 'memory' });
     expect(parseRoute('/c/../etc')).toEqual({ page: 'notFound' });
     expect(parseRoute('/nowhere')).toEqual({ page: 'notFound' });
+  });
+
+  it('keeps the search on Conversations and Memory in the address, so it survives a refresh and back', () => {
+    const cases: [string, ReturnType<typeof parseRoute>][] = [
+      ['/sessions?q=parser', { page: 'sessions', q: 'parser' }],
+      ['/memory?q=tea+time', { page: 'memory', q: 'tea time' }],
+      ['/sessions?q=50%25+%26+more', { page: 'sessions', q: '50% & more' }],
+    ];
+    for (const [path, route] of cases) {
+      expect(parseRoute(path)).toEqual(route);
+      expect(routePath(route)).toBe(path);
+    }
+    expect(parseRoute('/sessions?q=')).toEqual({ page: 'sessions' });
+    expect(routePath({ page: 'memory', q: '' })).toBe('/memory');
+    expect(parseRoute('/sessions/?q=x&other=1')).toEqual({ page: 'sessions', q: 'x' });
+    expect(parseRoute('/c/abc?q=x')).toEqual({ page: 'conversation', id: 'abc' });
+    expect(parseRoute('/settings?q=x')).toEqual({ page: 'settings' });
+  });
+});
+
+/** A request that never answers: the page stays in its loading state, which is what a static render shows. */
+const never = (() => new Promise(() => {})) as never;
+
+/** Every input, select and textarea in `out` sits inside a visible label. */
+function unlabelledFields(out: string): string[] {
+  const outside = out.replace(/<label class="field-inline">.*?<\/label>/gs, '');
+  return [...outside.matchAll(/<(input|select|textarea)\b[^>]*>/g)].map((m) => m[0]);
+}
+
+describe('labels, loading and empty states', () => {
+  it('every field on the data pages has a visible label, not just a placeholder', () => {
+    const pages = [
+      createElement(HomePage, { request: never, onStart: async () => {} }),
+      createElement(SessionsPage, { request: never, query: '', onQuery: () => {} }),
+      createElement(MemoryPage, { request: never, query: '', onQuery: () => {} }),
+      createElement(ProjectsPage, { request: never, onOpen: async () => {} }),
+      createElement(Enroll, { onSignedIn: () => {}, token: 'abc' }),
+    ];
+    for (const page of pages) expect(unlabelledFields(html(page))).toEqual([]);
+    const home = html(pages[0]);
+    expect(home).toContain('<span class="field-label">Mode</span>');
+    expect(home).toContain('<span class="field-label">Project</span>');
+    expect(html(pages[1])).toContain('<span class="field-label">Search conversations</span>');
+    expect(html(pages[2])).toContain('<span class="field-label">Add a fact</span>');
+    expect(html(pages[2])).toContain('<span class="field-label">Search memory</span>');
+    expect(html(pages[3])).toContain('<span class="field-label">Repository address</span>');
+    expect(html(pages[4])).toContain('<span class="field-label">Device name</span>');
+  });
+
+  it("a long pick's search box has a visible label", () => {
+    const items = Array.from({ length: 20 }, (_, i) => ({ value: `m${i}`, label: `Model ${i}` }));
+    const out = html(
+      createElement(PromptDialog, { prompt: { type: 'pick', title: 'Model', items } as never, onAnswer: () => {} }),
+    );
+    expect(unlabelledFields(out)).toEqual([]);
+  });
+
+  it('says what each page is loading', () => {
+    const loading = (el: Parameters<typeof html>[0]) => /<p class="loading">([^<]+)<\/p>/.exec(html(el))?.[1];
+    expect(loading(createElement(HomePage, { request: never, onStart: async () => {} }))).toBe(
+      'Loading conversations…',
+    );
+    expect(loading(createElement(SessionsPage, { request: never, query: '', onQuery: () => {} }))).toBe(
+      'Loading conversations…',
+    );
+    expect(loading(createElement(MemoryPage, { request: never, query: '', onQuery: () => {} }))).toBe(
+      'Loading memory…',
+    );
+    expect(loading(createElement(ProjectsPage, { request: never, onOpen: async () => {} }))).toBe('Loading projects…');
+    expect(loading(createElement(SettingsPage, { request: never }))).toBe('Loading settings…');
+    expect(loading(createElement(HealthPage, { request: never }))).toBe('Running checks…');
+  });
+
+  it('names the New page as the nav does', () => {
+    expect(html(createElement(HomePage, { request: never, onStart: async () => {} }))).toContain(
+      '<h1>New conversation</h1>',
+    );
+  });
+
+  it('an empty list says what belongs there, and an empty search says what found nothing', () => {
+    expect(html(createElement(SessionList, { sessions: [], actions: {} as never, query: '' }))).toContain(
+      'No conversations yet. Start one from New.',
+    );
+    expect(html(createElement(SessionList, { sessions: [], actions: {} as never, query: ' tea ' }))).toContain(
+      'No conversations match “tea”.',
+    );
+  });
+
+  it('a load error says what failed and offers to try again', () => {
+    const out = html(
+      createElement(LoadError, { what: 'conversations', error: 'The connection dropped.', onRetry() {} }),
+    );
+    expect(out).toContain('Couldn&#x27;t load conversations: The connection dropped.');
+    expect(out).toContain('>Retry</button>');
+    expect(html(createElement(LoadError, { what: 'x', onRetry() {} }))).toBe('');
+  });
+});
+
+describe('pending actions', () => {
+  it('shows pending while an action runs and ignores a second press until it is done', async () => {
+    const seen: boolean[] = [];
+    const run = guardPending({ current: false }, (p) => seen.push(p));
+    let finish = () => {};
+    let calls = 0;
+    const action = () =>
+      new Promise<void>((resolve) => {
+        calls += 1;
+        finish = resolve;
+      });
+    const first = run(action);
+    await run(action);
+    expect(calls).toBe(1);
+    finish();
+    await first;
+    expect(seen).toEqual([true, false]);
+    await expect(run(async () => Promise.reject(new Error('no')))).rejects.toThrow('no');
+    expect(seen.at(-1)).toBe(false);
+    void run(action);
+    expect(calls).toBe(2);
   });
 });
 

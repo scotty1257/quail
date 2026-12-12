@@ -1,5 +1,6 @@
 import { type ReactNode, useState } from 'react';
 import type { PromptRequest } from '../store';
+import { InlineField } from './page';
 
 type PickItem = PromptRequest['items'][number];
 
@@ -63,19 +64,20 @@ export function PromptDialog({
       ) : (
         <>
           {searchable && (
-            <input
-              type="search"
-              className="prompt-search"
-              placeholder={`Search: ${prompt.items.length} to choose from`}
-              aria-label={`Search ${prompt.title}: ${prompt.items.length} to choose from`}
-              value={query}
-              // biome-ignore lint/a11y/noAutofocus: the dialog opened because the owner asked to choose; typing is next
-              autoFocus
-              onChange={(e) => setQuery(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && shown[0]) onAnswer(shown[0].value);
-              }}
-            />
+            <InlineField label="Search">
+              <input
+                type="search"
+                className="prompt-search"
+                placeholder={`${prompt.items.length} to choose from`}
+                value={query}
+                // biome-ignore lint/a11y/noAutofocus: the dialog opened because the owner asked to choose; typing is next
+                autoFocus
+                onChange={(e) => setQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && shown[0]) onAnswer(shown[0].value);
+                }}
+              />
+            </InlineField>
           )}
           {searchable && shown.length === 0 && <p className="muted">Nothing matches {query}.</p>}
           <ul className="prompt-items">

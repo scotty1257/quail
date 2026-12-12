@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import './app.css';
 import { Attention } from './attention';
-import { Connection, type ConnectionState } from './connection';
+import { Connection, type ConnectionState, readSignedIn } from './connection';
 import { parseRoute, type Route, routePath } from './router';
 import { Conversations } from './store';
 import { ApprovePage } from './views/Approve';
@@ -20,7 +20,7 @@ function makeConnection(): Connection {
   const scheme = location.protocol === 'https:' ? 'wss' : 'ws';
   return new Connection({
     url: `${scheme}://${location.host}/ws`,
-    probeSignedIn: async () => (await fetch('/auth/me', { credentials: 'same-origin' })).ok,
+    probeSignedIn: async () => readSignedIn(await fetch('/auth/me', { credentials: 'same-origin' })),
   });
 }
 
@@ -73,7 +73,7 @@ const NAV: [Route['page'], string][] = [
 
 function App() {
   const [state, setState] = useState<ConnectionState>('connecting');
-  const [route, setRoute] = useState<Route>(parseRoute(location.pathname));
+  const [route, setRoute] = useState<Route>(parseRoute(location.pathname + location.search));
   const [error, setError] = useState<string>();
   useEffect(() => connection.onState(setState), []);
 
@@ -83,9 +83,15 @@ function App() {
     scrollTo(0, 0);
   }, []);
 
+  // A search updates the address in place as the owner types, so Back leaves the page rather than undoing letters.
+  const search = useCallback((next: Route) => {
+    history.replaceState(null, '', routePath(next));
+    setRoute(next);
+  }, []);
+
   // Links inside the app change the page without a reload; the server serves index.html for every path anyway.
   useEffect(() => {
-    const onPop = () => setRoute(parseRoute(location.pathname));
+    const onPop = () => setRoute(parseRoute(location.pathname + location.search));
     const onClick = (e: MouseEvent) => {
       const link = (e.target as HTMLElement).closest?.('a');
       const href = link?.getAttribute('href');
@@ -135,7 +141,7 @@ function App() {
           {error}
         </p>
       )}
-      <Body route={route} open={open} go={go} />
+      <Body route={route} open={open} go={go} search={search} />
     </div>
   );
 }
@@ -144,20 +150,22 @@ function Body({
   route,
   open,
   go,
+  search,
 }: {
   route: Route;
   open: (o: { cwd: string; mode: 'chat' | 'code' | 'ask'; today?: boolean }) => Promise<void>;
   go: (route: Route) => void;
+  search: (route: Route) => void;
 }) {
   switch (route.page) {
     case 'conversation':
       return <Conversation connection={connection} conversations={conversations} sessionId={route.id} onGo={go} />;
     case 'sessions':
-      return <SessionsPage request={request} />;
+      return <SessionsPage request={request} query={route.q ?? ''} onQuery={(q) => search({ page: 'sessions', q })} />;
     case 'projects':
       return <ProjectsPage request={request} onOpen={(cwd) => open({ cwd, mode: 'code' })} />;
     case 'memory':
-      return <MemoryPage request={request} />;
+      return <MemoryPage request={request} query={route.q ?? ''} onQuery={(q) => search({ page: 'memory', q })} />;
     case 'settings':
       return <SettingsPage request={request} />;
     case 'health':

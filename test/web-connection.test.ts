@@ -6,7 +6,7 @@ import { type Config, DEFAULTS } from '../src/config';
 import { SessionHub } from '../src/desktop/hub';
 import { CAPABILITIES, decodeFrame, type Frame, MAX_FRAME_BYTES, PROTOCOL } from '../src/desktop/protocol';
 import * as store from '../src/store/db';
-import { Connection, type ConnectionState, type WebSocketLike } from '../web/src/connection';
+import { Connection, type ConnectionState, readSignedIn, type WebSocketLike } from '../web/src/connection';
 import { applyFrame, type ConversationState, Conversations, emptyConversation } from '../web/src/store';
 import { FakeOllama } from './fake-ollama';
 
@@ -228,6 +228,48 @@ describe('Connection', () => {
     connection.connect();
     await waitFor(() => (states.at(-1) === 'signedOut' ? 1 : undefined), 'signed out');
     expect(delays).toEqual([1000, 2000, 4000, 8000, 16000, 30000, 30000]);
+  });
+});
+
+describe('signing in before the socket opens', () => {
+  it('asks /auth/me first, and a signed-out visit never opens a socket the server would refuse', async () => {
+    let sockets = 0;
+    const states: ConnectionState[] = [];
+    const connection = new Connection({
+      url: 'wss://quail.example/ws',
+      socket: () => {
+        sockets += 1;
+        return { onopen: null, onmessage: null, onclose: null, onerror: null, send() {}, close() {} };
+      },
+      probeSignedIn: async () => false,
+    });
+    connection.onState((s) => states.push(s));
+    connection.connect();
+    await waitFor(() => (states.at(-1) === 'signedOut' ? 1 : undefined), 'signed out');
+    expect(sockets).toBe(0);
+  });
+
+  it('opens the socket once the probe says signed in', async () => {
+    let sockets = 0;
+    const connection = new Connection({
+      url: 'wss://quail.example/ws',
+      socket: () => {
+        sockets += 1;
+        return { onopen: null, onmessage: null, onclose: null, onerror: null, send() {}, close() {} };
+      },
+      probeSignedIn: async () => true,
+    });
+    connection.connect();
+    await waitFor(() => (sockets === 1 ? 1 : undefined), 'a socket');
+  });
+
+  it("reads /auth/me's answer, and anything it can't read as signed out", async () => {
+    const reply = (body: string, status = 200) => new Response(body, { status });
+    expect(await readSignedIn(reply('{"signedIn":true,"device":"phone"}'))).toBe(true);
+    expect(await readSignedIn(reply('{"signedIn":false}'))).toBe(false);
+    expect(await readSignedIn(reply('{"signedIn":"yes"}'))).toBe(false);
+    expect(await readSignedIn(reply('not json'))).toBe(false);
+    expect(await readSignedIn(reply('{"signedIn":true}', 500))).toBe(false);
   });
 });
 

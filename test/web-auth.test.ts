@@ -283,18 +283,27 @@ describe('the web.origin setting', () => {
 });
 
 describe('/auth/me', () => {
-  it('says who is signed in, so a page can tell a refused socket from a dropped one', async () => {
-    const get = (cookie?: string) =>
-      new Promise<number>((resolve) => {
-        httpRequest({ host: '127.0.0.1', port, path: '/auth/me', headers: cookie ? { cookie } : {} }, (res) =>
-          resolve(res.statusCode ?? 0),
-        ).end();
-      });
-    expect(await get()).toBe(401);
+  const get = (cookie?: string) =>
+    new Promise<Reply>((resolve) => {
+      httpRequest({ host: '127.0.0.1', port, path: '/auth/me', headers: cookie ? { cookie } : {} }, (res) => {
+        let text = '';
+        res.on('data', (c) => (text += c));
+        res.on('end', () => resolve({ status: res.statusCode ?? 0, body: text ? JSON.parse(text) : {} }));
+      }).end();
+    });
+
+  it('says who is signed in with a 200 either way, so a signed-out visit logs no error', async () => {
+    expect(await get()).toEqual({ status: 200, body: { signedIn: false } });
     const device = new Authenticator();
     await enrol(device);
     const done = await login(device);
-    expect(await get(cookieValue(done.cookie))).toBe(200);
+    expect(await get(cookieValue(done.cookie))).toEqual({ status: 200, body: { signedIn: true, device: 'laptop' } });
+  });
+
+  it('treats a cookie it cannot read as signed out', async () => {
+    for (const cookie of ['quail_session=forged', 'quail_session=', 'garbage', `${'x'.repeat(5000)}=1`]) {
+      expect(await get(cookie), cookie).toEqual({ status: 200, body: { signedIn: false } });
+    }
   });
 });
 

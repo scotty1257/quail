@@ -1,7 +1,7 @@
 import { type ReactNode, useState } from 'react';
 import { Markdown } from '../markdown';
 import type { MemoryEvent, MemoryRecord, Profile } from '../shapes';
-import { ErrorLine, Page, type Request, shortDate, useLoad } from './page';
+import { ErrorLine, InlineField, LoadError, Loading, Page, type Request, shortDate, useLoad, usePending } from './page';
 
 /** The kinds in the order the page shows them, with the heading each gets. */
 const KINDS: [string, string][] = [
@@ -97,6 +97,8 @@ function Fact({ memory, actions }: { memory: MemoryRecord; actions: MemoryAction
   const [text, setText] = useState(memory.text);
   const [history, setHistory] = useState<MemoryEvent[]>();
   const [error, setError] = useState<string>();
+  const [saving, runSave] = usePending();
+  const [forgetting, runForget] = usePending();
   const run = (p: Promise<unknown>) => p.catch((e: Error) => setError(e.message));
   return (
     <li className="fact">
@@ -104,16 +106,19 @@ function Fact({ memory, actions }: { memory: MemoryRecord; actions: MemoryAction
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            if (text.trim()) void run(actions.edit(memory.uid, text.trim()).then(() => setEditing(false)));
+            if (text.trim())
+              void run(runSave(() => actions.edit(memory.uid, text.trim())).then(() => setEditing(false)));
           }}
         >
-          <textarea className="note-field" value={text} onChange={(e) => setText(e.target.value)} aria-label="Fact" />
+          <InlineField label="Fact">
+            <textarea className="note-field" value={text} onChange={(e) => setText(e.target.value)} />
+          </InlineField>
           <div className="row-actions">
             <button type="button" className="quiet" onClick={() => setEditing(false)}>
               Cancel
             </button>
-            <button type="submit" className="primary">
-              Save
+            <button type="submit" className="primary" disabled={saving}>
+              {saving ? 'Saving…' : 'Save'}
             </button>
           </div>
         </form>
@@ -145,8 +150,13 @@ function Fact({ memory, actions }: { memory: MemoryRecord; actions: MemoryAction
           >
             History
           </button>
-          <button type="button" className="quiet danger" onClick={() => void run(actions.forget(memory.uid))}>
-            Forget
+          <button
+            type="button"
+            className="quiet danger"
+            disabled={forgetting}
+            onClick={() => void run(runForget(() => actions.forget(memory.uid)))}
+          >
+            {forgetting ? 'Forgetting…' : 'Forget'}
           </button>
         </div>
       )}
@@ -171,10 +181,23 @@ interface MemoryData {
   episodes: { sessionId: string; title: string; summary: string; at: number }[];
 }
 
-/** The memory page: loads the profile, facts, people and past conversations, and wires the actions. */
-export function MemoryPage({ request }: { request: Request }): ReactNode {
-  const [query, setQuery] = useState('');
+/**
+ * The memory page: loads the profile, facts, people and past conversations, and wires the actions. The search query
+ * comes from the address (?q=) and goes back to it through onQuery, so a refresh or Back keeps it.
+ */
+export function MemoryPage({
+  request,
+  query,
+  onQuery,
+}: {
+  request: Request;
+  query: string;
+  onQuery: (query: string) => void;
+}): ReactNode {
   const [adding, setAdding] = useState('');
+  const [addPending, runAdd] = usePending();
+  const [undoPending, runUndo] = usePending();
+  const [rebuildPending, runRebuild] = usePending();
   const [notice, setNotice] = useState<string>();
   const [error, setError] = useState<string>();
   const loaded = useLoad<MemoryData>(async () => {
@@ -226,14 +249,21 @@ export function MemoryPage({ request }: { request: Request }): ReactNode {
         <>
           <button
             type="button"
+            disabled={undoPending}
             onClick={() =>
-              void act(request('memory.undo', {}).then((r) => setNotice(String(r.notice || 'Nothing to undo.'))))
+              void runUndo(() =>
+                act(request('memory.undo', {}).then((r) => setNotice(String(r.notice || 'Nothing to undo.')))),
+              )
             }
           >
-            Undo last change
+            {undoPending ? 'Undoing…' : 'Undo last change'}
           </button>
-          <button type="button" onClick={() => void act(request('memory.profile', { rebuild: true }))}>
-            Rebuild profile
+          <button
+            type="button"
+            disabled={rebuildPending}
+            onClick={() => void runRebuild(() => act(request('memory.profile', { rebuild: true })))}
+          >
+            {rebuildPending ? 'Rebuilding…' : 'Rebuild profile'}
           </button>
           <button type="button" className="quiet" onClick={exportAll} disabled={!data}>
             Export
@@ -242,37 +272,30 @@ export function MemoryPage({ request }: { request: Request }): ReactNode {
       }
     >
       {notice && <Markdown text={notice} />}
-      <ErrorLine text={error ?? loaded.error} onDismiss={() => setError(undefined)} />
+      <ErrorLine text={error} onDismiss={() => setError(undefined)} />
       <form
         className="inline-form"
         onSubmit={(e) => {
           e.preventDefault();
           if (!adding.trim()) return;
-          void act(request('memory.add', { text: adding.trim() }).then(() => setAdding('')));
+          void runAdd(() => act(request('memory.add', { text: adding.trim() }).then(() => setAdding(''))));
         }}
       >
-        <input
-          value={adding}
-          onChange={(e) => setAdding(e.target.value)}
-          placeholder="Add a fact quail should know"
-          aria-label="Add a fact"
-        />
-        <button type="submit" className="primary" disabled={!adding.trim()}>
-          Add
+        <InlineField label="Add a fact">
+          <input value={adding} onChange={(e) => setAdding(e.target.value)} placeholder="Prefers tea in the morning" />
+        </InlineField>
+        <button type="submit" className="primary" disabled={!adding.trim() || addPending}>
+          {addPending ? 'Adding…' : 'Add'}
         </button>
       </form>
-      <input
-        className="search"
-        type="search"
-        value={query}
-        onChange={(e) => setQuery(e.target.value)}
-        placeholder="Search what quail remembers"
-        aria-label="Search memory"
-      />
+      <InlineField label="Search memory">
+        <input className="search" type="search" value={query} onChange={(e) => onQuery(e.target.value)} />
+      </InlineField>
+      <LoadError what="memory" error={loaded.error} onRetry={loaded.reload} />
       {data ? (
         <MemoryView memories={data.memories} profile={data.profile} actions={actions} />
       ) : (
-        !loaded.error && <p className="empty">Loading…</p>
+        !loaded.error && <Loading text="Loading memory…" />
       )}
       {data && data.people.length > 0 && (
         <section className="kind">

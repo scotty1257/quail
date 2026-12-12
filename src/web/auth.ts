@@ -81,10 +81,12 @@ export function enrolmentLink(o: AuthOptions): string {
 export async function handleAuth(req: IncomingMessage, res: ServerResponse, o: AuthOptions): Promise<boolean> {
   const path = (req.url ?? '').split('?')[0];
   if (!path.startsWith('/auth/')) return false;
-  // Who am I: a same-origin GET (browsers send no Origin on it), answered from the cookie and nothing else.
+  // Who am I: a same-origin GET (browsers send no Origin on it), answered from the cookie and nothing else. Both
+  // answers are a 200 so a signed-out visit logs no failed request in the console; a missing, forged or unreadable
+  // cookie is signedIn: false, and nothing else is served on the strength of this answer.
   if (path === '/auth/me' && req.method === 'GET') {
     const who = passkeyPrincipal(req, o);
-    return answer(res, who ? 200 : 401, who ? { device: who.device } : { error: 'Not signed in.' });
+    return answer(res, 200, who ? { signedIn: true, device: who.device } : { signedIn: false });
   }
   if (path === '/auth/devices' && req.method === 'GET') {
     const who = passkeyPrincipal(req, o);

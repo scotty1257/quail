@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { Markdown } from '../markdown';
-import { Page, type Request, useLoad } from './page';
+import { LoadError, Loading, Page, type Request, useLoad } from './page';
 
 interface ModelRow {
   model: string;
@@ -26,10 +26,13 @@ export function HealthPage({ request, version }: { request: Request; version?: s
       {version && <p className="muted">quail {version}</p>}
       <section className="settings-section">
         <h2>Checks</h2>
-        {doctor.data ? <Markdown text={doctor.data} /> : <p className="empty">{doctor.error ?? 'Checking…'}</p>}
+        <LoadError what="the checks" error={doctor.error} onRetry={doctor.reload} />
+        {doctor.data ? <Markdown text={doctor.data} /> : !doctor.error && <Loading text="Running checks…" />}
       </section>
       <section className="settings-section">
         <h2>The last 7 days</h2>
+        <LoadError what="the usage numbers" error={stats.error} onRetry={stats.reload} />
+        {!stats.data && !stats.error && <Loading text="Loading usage…" />}
         {stats.data?.length ? (
           <div className="table-scroll">
             <table className="stats">
@@ -54,7 +57,7 @@ export function HealthPage({ request, version }: { request: Request; version?: s
             </table>
           </div>
         ) : (
-          <p className="empty">{stats.error ?? 'No requests in the last 7 days.'}</p>
+          stats.data && <p className="empty">No requests in the last 7 days.</p>
         )}
       </section>
     </Page>

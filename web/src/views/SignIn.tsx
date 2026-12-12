@@ -1,6 +1,6 @@
 import { type ReactNode, useState } from 'react';
 import { enrolPasskey, signInWithPasskey } from '../webauthn';
-import { ErrorLine } from './page';
+import { ErrorLine, InlineField, usePending } from './page';
 
 /** Sign in with a passkey this device holds. */
 export function SignIn({ onSignedIn }: { onSignedIn: () => void }): ReactNode {
@@ -33,10 +33,16 @@ export function SignIn({ onSignedIn }: { onSignedIn: () => void }): ReactNode {
  * Registers this device with the one-time link `quail web enroll` printed. The token is in the address's fragment,
  * which never reaches the server's logs; without one the page says how to get a link.
  */
-export function Enroll({ onSignedIn }: { onSignedIn: () => void }): ReactNode {
-  const token = location.hash.slice(1);
+export function Enroll({
+  onSignedIn,
+  token = location.hash.slice(1),
+}: {
+  onSignedIn: () => void;
+  token?: string;
+}): ReactNode {
   const [device, setDevice] = useState('');
   const [error, setError] = useState<string>();
+  const [creating, run] = usePending();
   if (!token) {
     return (
       <main className="home sign-in">
@@ -52,22 +58,23 @@ export function Enroll({ onSignedIn }: { onSignedIn: () => void }): ReactNode {
         className="inline-form"
         onSubmit={(e) => {
           e.preventDefault();
-          enrolPasskey(token, device.trim() || 'browser')
-            .then(() => {
+          run(async () => {
+            await enrolPasskey(token, device.trim() || 'browser');
+            return true;
+          })
+            .then((done) => {
+              if (!done) return;
               history.replaceState(null, '', '/');
               onSignedIn();
             })
             .catch((err: Error) => setError(err.message));
         }}
       >
-        <input
-          value={device}
-          onChange={(e) => setDevice(e.target.value)}
-          placeholder="Name this device, like iPhone"
-          aria-label="Device name"
-        />
-        <button type="submit" className="primary">
-          Create a passkey
+        <InlineField label="Device name">
+          <input value={device} onChange={(e) => setDevice(e.target.value)} placeholder="iPhone" />
+        </InlineField>
+        <button type="submit" className="primary" disabled={creating}>
+          {creating ? 'Creating…' : 'Create a passkey'}
         </button>
       </form>
       <ErrorLine text={error} />
