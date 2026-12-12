@@ -1313,6 +1313,10 @@ export const jobsTool = defineTool({
   },
 });
 
+/** Told to the model when a command ended with a process it started still running, which quail then stopped. */
+const LEFTOVER_NOTE =
+  'quail stopped a process this command left running in the background. To keep a server running, call run_command again with background=true';
+
 export const runCommandTool = defineTool({
   name: 'run_command',
   description:
@@ -1397,9 +1401,14 @@ export const runCommandTool = defineTool({
       });
       child.on('close', (code) => {
         if (pgid) foregroundGroups.delete(pgid);
+        // A process the script started with `&` partway through is still in the command's group: stop it, or it
+        // outlives the command and quail, holding a port the next turn's server needs (#109). A real server belongs
+        // in background=true, which runs as a job instead.
+        const leftover = !run.stoppedFor && !!pgid && stopProcessGroup(pgid);
         const stopped = run.stoppedFor ? stopLabel[run.stoppedFor] : '';
         // No truncation here: the session caps every tool result and keeps the full output in a scratch file.
         let body = out.trim() || '(no output)';
+        if (leftover) body += `\n[note: ${LEFTOVER_NOTE}]`;
         // Checked whatever the exit code: a pipe (`npm i -g x 2>&1 | tail`) hides a blocked command's failure.
         const offlineNote = sandboxed ? ctx.offline?.note : undefined;
         const blocked = sandboxed ? sandboxBlockIn(out, ctx.cwd, !!offlineNote) : undefined;
