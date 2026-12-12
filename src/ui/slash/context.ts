@@ -28,6 +28,9 @@ export interface SlashContext {
   md: Transcript['md'];
   push: Transcript['push'];
   reset: Transcript['reset'];
+  clear: Transcript['clear'];
+  /** Wipe the screen in a way Ink knows about, so its next frame repaints everything (see useTerminalChrome). */
+  clearScreen: () => void;
   replay: Transcript['replay'];
   setPicker: (p: Picker | null) => void;
   /** Open the /model picker: models, Find on Hugging Face, downloads. */

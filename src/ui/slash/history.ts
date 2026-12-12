@@ -109,7 +109,7 @@ export async function cmdDiff(ctx: SlashContext) {
 }
 
 export async function cmdRetry(ctx: SlashContext) {
-  const { s, notice, reset, replay, runTurn, submitMessage } = ctx;
+  const { s, notice, reset, clearScreen, replay, runTurn, submitMessage } = ctx;
   // The last message you typed (not a !shell run), and the turn it started.
   const at = s.messages.findLastIndex(
     (m) => m.role === 'user' && !m.content.startsWith('<user_shell') && !isHarnessMessage(m.content),
@@ -137,7 +137,7 @@ export async function cmdRetry(ctx: SlashContext) {
   s.truncate(at);
   s.lastPromptTokens = 0;
   s.save();
-  console.clear();
+  clearScreen();
   reset();
   setTimeout(() => {
     replay(s);
@@ -213,7 +213,7 @@ const plural = (n: number, thing: string) => `${n} ${thing}${n === 1 ? '' : 's'}
  * conversation is only touched once the files are back, so a failed restore leaves both as they were.
  */
 async function rewindTo(ctx: SlashContext, cps: Checkpoints, cp: Checkpoint, keep: string[] = []) {
-  const { s, notice, md, reset, replay } = ctx;
+  const { s, notice, md, reset, clearScreen, replay } = ctx;
   try {
     const kept = new Set(keep);
     const changed = (await cps.restore(cp, { keep })).filter((c) => !kept.has(c.split('\t').at(-1) ?? ''));
@@ -224,7 +224,7 @@ async function rewindTo(ctx: SlashContext, cps: Checkpoints, cp: Checkpoint, kee
       s.lastPromptTokens = 0;
     }
     s.save();
-    console.clear();
+    clearScreen();
     reset();
     setTimeout(() => {
       replay(s);

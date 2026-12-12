@@ -46,10 +46,10 @@ export function cmdExit(ctx: SlashContext) {
 }
 
 export function cmdClear(ctx: SlashContext) {
-  const { s, reset } = ctx;
+  const { s, clear, clearScreen } = ctx;
   s.clear();
-  console.clear();
-  reset();
+  clearScreen();
+  clear();
 }
 
 export function cmdSay(ctx: SlashContext) {

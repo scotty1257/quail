@@ -28,6 +28,8 @@ function fakeHost(cwd: string, session: Partial<Session> = {}) {
     md: vi.fn(),
     push: vi.fn(),
     reset: vi.fn(),
+    clear: vi.fn(),
+    clearScreen: vi.fn(),
     replay: vi.fn(),
     setPicker: vi.fn(),
     openModelBrowser: vi.fn(),

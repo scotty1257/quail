@@ -25,6 +25,8 @@ function fakeHost(over: Partial<SlashHost> = {}, session: Partial<Session> = {})
     md: vi.fn(),
     push: vi.fn(),
     reset: vi.fn(),
+    clear: vi.fn(),
+    clearScreen: vi.fn(),
     replay: vi.fn(),
     setPicker: vi.fn(),
     openModelBrowser: vi.fn(),
@@ -113,6 +115,18 @@ describe('the slash-command registry', () => {
       'warn',
     );
     expect(host.reset).not.toHaveBeenCalled();
+  });
+
+  it('/clear empties the transcript, banner and all, and clears the screen through Ink', async () => {
+    const clearSpy = vi.spyOn(console, 'clear').mockImplementation(() => {});
+    const host = fakeHost({}, { clear: vi.fn() } as Partial<Session>);
+    await runSlash('/clear', host);
+    expect(host.clearScreen).toHaveBeenCalledTimes(1);
+    expect(host.clear).toHaveBeenCalledTimes(1);
+    expect(host.reset).not.toHaveBeenCalled();
+    // Clearing behind Ink's back left the spinning egg repainted over a blank screen.
+    expect(clearSpy).not.toHaveBeenCalled();
+    clearSpy.mockRestore();
   });
 
   it('runs a built-in against the session and host it is given', async () => {

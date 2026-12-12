@@ -152,9 +152,11 @@ export function useTranscript(showBanner: boolean, width: number) {
   );
   /** Replay a stored conversation into the transcript. */
   const replay = useCallback((s: Session) => push(...replayItems(s, width)), [push, width]);
-  /** Start over with just the banner (/clear, and before a /retry, /rewind or /resume replays). */
+  /** Start over with just the banner (before a /retry, /rewind or /resume replays). */
   const reset = useCallback(() => setItems([{ id: nextId++, kind: 'banner' }]), []);
-  return { items, push, notice, md, replay, reset };
+  /** Empty the transcript, banner included (/clear). */
+  const clear = useCallback(() => setItems([]), []);
+  return { items, push, notice, md, replay, reset, clear };
 }
 
 /** The transcript's actions, as the slash commands and the turn loop use them. */

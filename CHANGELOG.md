@@ -7,6 +7,9 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 ### Added
 - When a project wants to run its own setup (hooks, checks, allow rules, command shell, instructions, agents, skills or language servers), quail now asks at startup whether to trust it, listing what it wants, instead of only warning. "Not now" is the default and esc picks it; trusting there loads project instructions and agents in the same session, with no restart. Ctrl+C quits. `quail ask`, `quail today` and `-p` runs never ask.
 
+### Fixed
+- `/clear` now leaves a completely blank screen. In fullscreen it used to wipe the banner's text but leave the spinning egg behind; the banner is gone too now. `/retry`, `/rewind` and `/resume` redraw the screen cleanly in fullscreen as well.
+
 ## [0.4.0] - 2026-12-11
 
 A local version marker, not a release: quail is personal for now and is not published to npm. `package.json` is the one place the version is written; `node scripts/sync-version.mjs --check` checks the README banner, this file and the MCP client against it.

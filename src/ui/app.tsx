@@ -78,7 +78,7 @@ export function App({
   const sessionRef = useRef(initialSession);
   const session = sessionRef.current;
 
-  const { items, push, notice, md, replay, reset } = useTranscript(showBanner, width);
+  const { items, push, notice, md, replay, reset, clear } = useTranscript(showBanner, width);
   const [picker, setPicker] = useState<Picker | null>(null);
   // /model: the model picker, with Find on Hugging Face and downloads.
   const [browser, setBrowser] = useState<ModelBrowser | null>(null);
@@ -126,7 +126,7 @@ export function App({
     onIdle: () => drainQueue(),
     exit,
   });
-  const { stdout, staticKey, reprint, redraw, finished, suspend } = useTerminalChrome({
+  const { stdout, staticKey, reprint, redraw, clearScreen, finished, suspend } = useTerminalChrome({
     cwd: session.cwd,
     ui: session.config.ui,
     enabled: !oneShot,
@@ -235,6 +235,8 @@ export function App({
     md,
     push,
     reset,
+    clear,
+    clearScreen,
     replay,
     setPicker,
     openModelBrowser: (b) => {

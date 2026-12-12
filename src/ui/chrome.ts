@@ -167,5 +167,12 @@ export function useTerminalChrome({
     if (!fullscreen) reprint(false);
   };
 
-  return { stdout, staticKey, reprint, redraw, finished, suspend };
+  /**
+   * Wipe the visible screen through Ink, so it repaints its whole frame afterwards. A bare `console.clear()` behind
+   * Ink's back left incremental rendering repainting only the rows that changed next, such as the banner's spinning
+   * egg, over an otherwise blank screen.
+   */
+  const clearScreen = () => writeAbove(CLEAR_SCREEN);
+
+  return { stdout, staticKey, reprint, redraw, clearScreen, finished, suspend };
 }

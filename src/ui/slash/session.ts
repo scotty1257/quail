@@ -30,7 +30,7 @@ export function cmdSwitchMode(ctx: SlashContext) {
 }
 
 export function cmdResume(ctx: SlashContext) {
-  const { s, cmd, arg, notice, reset, replay, setPicker, switchSession } = ctx;
+  const { s, cmd, arg, notice, reset, clearScreen, replay, setPicker, switchSession } = ctx;
   store.repairTitles(stripContext);
   const sessions = (cmd === '/sessions' && arg ? store.searchSessions(arg, 20) : store.listSessions(s.mode, 20)).filter(
     (x) => x.id !== s.id,
@@ -41,7 +41,7 @@ export function cmdResume(ctx: SlashContext) {
     if (!row) return notice('Session not found', 'error');
     const next = resumeSession(s, row);
     switchSession(next);
-    console.clear();
+    clearScreen();
     reset();
     setTimeout(() => {
       replay(next);
