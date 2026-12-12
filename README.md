@@ -434,8 +434,49 @@ The servers start with quail and each tool appears as `<server>_<tool>` (`notes_
 the long tail with the other extra tools, so they don't crowd the prompt; the model finds them with `tool_search`.
 Tools the server marks read-only (and not also destructive) run straight away; the rest ask first unless the server
 has `trust = true`. A tool whose name is already taken, by one of quail's own tools or another server's, is skipped
-with a warning; rename the server to use it. `/mcp` lists the servers and their tools, and `quail doctor` checks that
-each one starts.
+with a warning; rename the server to use it. `/mcp` lists the servers with their tools, resources and prompts, and
+`quail doctor` checks that each one starts.
+
+**Resources.** When a server offers resources (documents, records, files), the model gets two more long-tail tools:
+`list_resources` lists each server's resources and URI templates, and `read_resource` reads one by its URI. Listing
+and reading run without asking, except that reading a file (a `file:` URI, a bare path, or anything from a server that
+looks like a file server) asks first unless the server has `trust = true`. Such a read also counts as reading outside
+the project for the network-after-secrets guard.
+
+**Prompts.** Each prompt a server offers is a slash command, `/<server>:<prompt>`, listed in `/help` and the
+completer and run in the terminal, the Mac app and quail web. Give its arguments in order, or as `key=value` (quote a
+value with spaces or an `=`); the last argument takes the rest of the line. A missing required argument shows the
+usage, `/github:foo <owner> <repo> [state]`. The prompt's text becomes your message.
+
+#### Useful servers
+
+These four work with quail as written. The two browser servers overlap, so keep the one you use and set
+`enabled = false` on the other:
+
+```toml
+[mcp.servers.playwright]        # drive a browser through its accessibility snapshot (25 tools)
+command = "npx"
+args = ["-y", "@playwright/mcp@latest"]
+startup_timeout = 60            # the first run downloads the package
+
+[mcp.servers.chrome]            # Chrome DevTools: pages, console, network, performance traces, Lighthouse (37 tools)
+command = "npx"
+args = ["-y", "chrome-devtools-mcp@latest"]
+startup_timeout = 60
+
+[mcp.servers.github]            # GitHub's hosted server: repositories, issues, pull requests, Actions
+url = "https://api.githubcopilot.com/mcp/"
+headers = { Authorization = "Bearer $GITHUB_TOKEN", X-MCP-Toolsets = "repos,issues,pull_requests,actions" }
+
+[mcp.servers.context7]          # current library docs: resolve a library, then fetch its docs
+url = "https://mcp.context7.com/mcp"
+# headers = { CONTEXT7_API_KEY = "$CONTEXT7_API_KEY" }   # optional: higher rate limits
+```
+
+GitHub needs a token in `GITHUB_TOKEN` (`export GITHUB_TOKEN=$(gh auth token)` in your shell profile works); without
+it the server fails to start and says the variable isn't set. `X-MCP-Toolsets` keeps its tool count down; drop it for
+GitHub's defaults. Every tool these servers add is another name in `call_tool`'s description, which is part of the
+cached prompt, so turn off the servers you don't use.
 
 A stdio server does not see your environment. It gets `PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL`, `LANG`, `LC_*`,
 `TMPDIR` and `TERM`, plus what its `env` table names, so an API key exported in your shell reaches only the servers
