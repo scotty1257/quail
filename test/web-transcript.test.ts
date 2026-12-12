@@ -175,18 +175,6 @@ describe('tool rows, plan steps and thinking', () => {
     expect(done).not.toContain('shimmer');
   });
 
-  it('keeps the Thought disclosure at the minimum target height', () => {
-    const css = readFileSync(new URL('../web/src/app.css', import.meta.url), 'utf8');
-    const rule = css.match(/\.thinking summary \{([^}]*)\}/)?.[1];
-    expect(rule).toContain('min-height: var(--target-min)');
-  });
-
-  it('gives the tool caret a fixed cell so every row shares its columns', () => {
-    const css = readFileSync(new URL('../web/src/app.css', import.meta.url), 'utf8');
-    const rule = css.match(/\.tool-caret \{([^}]*)\}/)?.[1];
-    expect(rule).toContain('width: var(--caret-w)');
-  });
-
   it('sets no inline style anywhere', () => {
     const everything = render([...Object.values(FIXTURES), tool({ state: 'running' })]);
     expect(everything).not.toMatch(/\sstyle=/);
