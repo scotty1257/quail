@@ -76,7 +76,12 @@ function isPrivateV6(ip: string): boolean {
   // IPv4-mapped (::ffff:a.b.c.d), IPv4-compatible (::a.b.c.d, which covers :: and ::1, since both land in 0.0.0.0/8)
   // and NAT64 (64:ff9b::a.b.c.d) addresses carry an IPv4 address in their last 32 bits: judge that one.
   const embedsV4 = (zero(0, 5) && (g[5] === 0xffff || g[5] === 0)) || (g[0] === 0x64 && g[1] === 0xff9b && zero(2, 6));
-  if (embedsV4) return isPrivateV4([g[6] >> 8, g[6] & 255, g[7] >> 8, g[7] & 255].join('.'));
+  const v4 = (hi: number, lo: number) => [hi >> 8, hi & 255, lo >> 8, lo & 255].join('.');
+  if (embedsV4) return isPrivateV4(v4(g[6], g[7]));
+  // 6to4 (2002:AABB:CCDD::/48) routes to the IPv4 address AA.BB.CC.DD; Teredo (2001:0::/32) to its client's address,
+  // stored inverted in the last 32 bits. Either can reach a private address through a relay.
+  if (g[0] === 0x2002) return isPrivateV4(v4(g[1], g[2]));
+  if (g[0] === 0x2001 && g[1] === 0) return isPrivateV4(v4(g[6] ^ 0xffff, g[7] ^ 0xffff));
   return (
     (g[0] & 0xffc0) === 0xfe80 || // link-local fe80::/10
     (g[0] & 0xffc0) === 0xfec0 || // deprecated site-local fec0::/10, still routed on some LANs
@@ -125,12 +130,25 @@ export function isPrivateHost(hostname: string): boolean {
 /** The verdict on one hop of a fetch: allowed (and whether the chain is still in approved private space), or why not. */
 export type HopVerdict = { ok: true; inPrivate: boolean } | { ok: false; error: string };
 
+/** Whether a URL hostname is this machine itself: localhost, ::1 or 127.x. */
+function isLoopbackHost(host: string): boolean {
+  const h = host.toLowerCase().replace(/^\[|\]$/g, '');
+  return h === 'localhost' || h.endsWith('.localhost') || h === '::1' || (isIP(h) === 4 && h.startsWith('127.'));
+}
+
+/** Whether a redirect target is the place the user approved: the same host, or this machine under another name. */
+const sameApprovedPlace = (to: URL, approved: URL) =>
+  to.hostname === approved.hostname || (isLoopbackHost(to.hostname) && isLoopbackHost(approved.hostname));
+
 /**
  * Judge the next URL of a fetch: the first one, or where a redirect from `from` points. `inPrivate` says whether the
- * chain so far is inside local or private space the user approved. A private target is allowed only then. A public
- * target leaves that space, so a later redirect back into it is refused like a redirect from any public page.
+ * chain so far is inside local or private space the user approved, and `approved` is the URL they approved. A private
+ * target is allowed only then, and only on the approved host (or, from this machine, another name for it): the user
+ * approved localhost:3000, not whatever it redirects to, such as a cloud metadata service at 169.254.169.254 or a
+ * router at 10.0.0.1. A public target leaves private space, so a later redirect back into it is refused like a
+ * redirect from any public page.
  */
-export function checkHop(to: URL, inPrivate: boolean, from?: URL): HopVerdict {
+export function checkHop(to: URL, inPrivate: boolean, from?: URL, approved?: URL): HopVerdict {
   if (to.protocol !== 'http:' && to.protocol !== 'https:')
     return {
       ok: false,
@@ -145,6 +163,11 @@ export function checkHop(to: URL, inPrivate: boolean, from?: URL): HopVerdict {
       error: from
         ? `Refused: ${from.host} redirected to ${to.host}, a local or private network address. If the user wants that page, fetch ${to.href} directly so they can approve it.`
         : `Refused: ${to.host} is a local or private network address, and fetching it needs the user's approval.`,
+    };
+  if (isPrivate && from && approved && !sameApprovedPlace(to, approved))
+    return {
+      ok: false,
+      error: `Refused: ${from.host} redirected to ${to.host}, another local or private address than the ${approved.host} the user approved. If the user wants that page, fetch ${to.href} directly so they can approve it.`,
     };
   return { ok: true, inPrivate: isPrivate && inPrivate };
 }
@@ -294,10 +317,11 @@ export async function guardedFetch(
 ): Promise<Response> {
   const net = opts.net ?? systemNet;
   let to = new URL(url);
+  const approved = to;
   let from: URL | undefined;
   let inPrivate = opts.privateApproved;
   for (let redirects = 0; ; redirects++) {
-    const hop = checkHop(to, inPrivate, from);
+    const hop = checkHop(to, inPrivate, from, approved);
     if (!hop.ok) throw new FetchRefused(hop.error);
     inPrivate = hop.inPrivate;
     // Outside approved private space the connection goes to the address checked here, not one resolved later.

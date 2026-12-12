@@ -82,6 +82,13 @@ describe('isPrivateAddress (resolved addresses)', () => {
     ['93.184.216.34', false],
     ['2606:4700::1111', false],
     ['not an address', true],
+    // 6to4 (2002::/16) carries an IPv4 address in its second and third groups.
+    ['2002:a9fe:a9fe::1', true],
+    ['2002:7f00:1::', true],
+    ['2002:808:808::1', false],
+    // Teredo (2001:0::/32) carries the client's IPv4 address, inverted, in its last 32 bits: here 127.0.0.1.
+    ['2001:0:4136:e378:8000:63bf:80ff:fffe', true],
+    ['2001:0:4136:e378:8000:63bf:f7f7:f7f7', false],
   ])('%s → %s', (ip, expected) => expect(isPrivateAddress(ip)).toBe(expected));
 });
 
@@ -121,6 +128,21 @@ describe('checkHop', () => {
       inPrivate: false,
     });
     expect(checkHop(u('http://127.0.0.1/'), false, u('https://example.com/'))).toMatchObject({ ok: false });
+  });
+  it('keeps an approved private chain on the machine or host the user approved', () => {
+    const local = u('http://localhost:3000/');
+    expect(checkHop(u('http://[::1]:3001/x'), true, local, local)).toMatchObject({ ok: true, inPrivate: true });
+    expect(checkHop(u('http://localhost:3000/b'), true, local, local)).toMatchObject({ ok: true });
+    for (const elsewhere of [
+      'http://169.254.169.254/',
+      'http://10.0.0.5/',
+      'http://100.100.100.100/',
+      'http://nas.local/',
+    ])
+      expect(checkHop(u(elsewhere), true, local, local), elsewhere).toMatchObject({ ok: false });
+    const nas = u('http://nas.local/');
+    expect(checkHop(u('http://nas.local/login'), true, nas, nas)).toMatchObject({ ok: true });
+    expect(checkHop(u('http://127.0.0.1/'), true, nas, nas)).toMatchObject({ ok: false });
   });
   it('refuses a redirect to something other than http or https', () => {
     expect(checkHop(u('file:///etc/passwd'), true, u('http://localhost:3000/'))).toMatchObject({ ok: false });
@@ -209,6 +231,15 @@ describe('guarded fetching', () => {
       /local or private network address/,
     );
     expect(requested).toHaveLength(1);
+  });
+
+  it('refuses a redirect from an approved localhost page to cloud metadata, which needs its own approval', async () => {
+    const { net, requested } = testNet({});
+    const start = `http://127.0.0.1:${port}/to-metadata`;
+    await expect(guardedFetch(start, {}, { privateApproved: true, net })).rejects.toThrow(
+      /redirected to 169\.254\.169\.254.*fetch http:\/\/169\.254\.169\.254\/latest\/meta-data\/ directly/,
+    );
+    expect(requested).toEqual([start]);
   });
 
   it('refuses a hostname that resolves to a private address and names the address to ask for', async () => {
