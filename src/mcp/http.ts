@@ -141,12 +141,12 @@ export class HttpTransport implements McpTransport {
     if (sid) this.sessionId = sid;
     if (res.status === 202 || res.status === 204) return;
     if (!res.ok) {
-      const missing = this.missingEnv();
-      const auth =
-        res.status === 401 || res.status === 403
-          ? missing.length
-            ? ` (${missing.map((n) => `$${n}`).join(', ')} not set)`
-            : ' (check headers / token)'
+      // An unset $NAME leaves a header like `Bearer `: some servers call that 401, others (GitHub) a 400.
+      const missing = res.status >= 400 && res.status < 500 ? this.missingEnv() : [];
+      const auth = missing.length
+        ? ` (${missing.map((n) => `$${n}`).join(', ')} not set)`
+        : res.status === 401 || res.status === 403
+          ? ' (check headers / token)'
           : '';
       return fail(`HTTP ${res.status}${auth}: ${(await res.text().catch(() => '')).slice(0, 200)}`);
     }

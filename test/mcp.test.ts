@@ -148,6 +148,20 @@ describe('MCP over HTTP: failures', () => {
     ).rejects.toThrow(/\$QUAIL_NEVER_SET_TOKEN not set/);
     server.close();
   });
+
+  it('names unset header variables when the server rejects the empty value as a bad request', async () => {
+    // GitHub's hosted server answers `Bearer ` (an unset $GITHUB_TOKEN) with 400, not 401.
+    const server = createServer(async (req, res) => {
+      for await (const _ of req);
+      res.writeHead(400).end('bad request: Authorization header is badly formatted');
+    });
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`;
+    await expect(
+      new McpClient('c', { url, headers: { Authorization: 'Bearer $QUAIL_NEVER_SET_TOKEN' } }).start(5000),
+    ).rejects.toThrow(/HTTP 400 \(\$QUAIL_NEVER_SET_TOKEN not set\)/);
+    server.close();
+  });
 });
 
 describe('MCP over HTTP: broken and stuck connections', () => {
