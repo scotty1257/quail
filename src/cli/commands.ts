@@ -9,6 +9,7 @@ import { HELP } from './help';
 import { memoryCommand } from './memory';
 import { modelsCommand } from './models';
 import { profileCommand } from './profile';
+import { pullCommand } from './pull';
 import { serveCommand } from './serve';
 import { sessionsCommand } from './sessions';
 import { settingsCommand } from './settings';
@@ -23,6 +24,7 @@ export type Command = (config: Config, args: CliArgs) => unknown;
 /** The subcommands that don't start a session, by the name typed after `quail`. */
 export const COMMANDS: Readonly<Record<string, Command>> = {
   models: modelsCommand,
+  pull: pullCommand,
   memory: memoryCommand,
   memories: memoryCommand,
   config: configCommand,

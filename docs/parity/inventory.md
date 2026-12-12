@@ -67,6 +67,7 @@ _None._
 | cli:memory | cli | memory |  |
 | cli:models | cli | models |  |
 | cli:profile | cli | profile |  |
+| cli:pull | cli | pull |  |
 | cli:serve | cli | serve |  |
 | cli:sessions | cli | sessions |  |
 | cli:settings | cli | settings |  |
@@ -126,6 +127,7 @@ _None._
 | flag:--deny | flag | --deny |  |
 | flag:--depths | flag | --depths |  |
 | flag:--fixtures | flag | --fixtures |  |
+| flag:--force | flag | --force |  |
 | flag:--help | flag | --help |  |
 | flag:--id | flag | --id |  |
 | flag:--keep-alive | flag | --keep-alive |  |
@@ -155,6 +157,7 @@ _None._
 | flag:--token | flag | --token |  |
 | flag:--url | flag | --url |  |
 | flag:--version | flag | --version |  |
+| flag:--vision | flag | --vision |  |
 | flag:--worktree | flag | --worktree |  |
 | session-command:ask | session-command | ask |  |
 | session-command:chat | session-command | chat |  |

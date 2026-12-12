@@ -20,6 +20,8 @@ export const OPTIONS = {
   suggest: { type: 'boolean' },
   runs: { type: 'string' },
   remove: { type: 'boolean' },
+  force: { type: 'boolean' },
+  vision: { type: 'boolean' },
   refresh: { type: 'boolean' },
   raw: { type: 'boolean' },
   out: { type: 'string' },

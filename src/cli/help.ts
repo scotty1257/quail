@@ -25,6 +25,7 @@ ${chalk.bold('Usage')}
   quail models                   list local models and quail's defaults
   quail models openrouter [words]  OpenRouter models: context, price, tool calling
   quail models nvidia [words]    NVIDIA NIM models: context, vision, tool calling
+  quail pull <owner/repo> [quant]  download a GGUF from Hugging Face into ~/models (--vision adds the mmproj, --force)
   quail memory [list|add|rm]     manage long-term memory
   quail sessions [list|search|rm|prune]  list, search, delete or prune saved sessions
   quail settings                 change settings with the arrow keys (the /settings page)

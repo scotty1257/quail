@@ -180,6 +180,15 @@
     "test": ""
   },
   {
+    "id": "cli:pull",
+    "kind": "cli",
+    "label": "pull",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
     "id": "cli:serve",
     "kind": "cli",
     "label": "serve",
@@ -837,6 +846,15 @@
     "test": ""
   },
   {
+    "id": "flag:--force",
+    "kind": "flag",
+    "label": "--force",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
     "id": "flag:--help",
     "kind": "flag",
     "label": "--help",
@@ -1101,6 +1119,15 @@
     "id": "flag:--version",
     "kind": "flag",
     "label": "--version",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "flag:--vision",
+    "kind": "flag",
+    "label": "--vision",
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
