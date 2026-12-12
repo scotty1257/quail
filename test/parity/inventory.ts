@@ -87,6 +87,7 @@ const NATIVE: Record<string, { destination: string; test: string }> = {
   'answer:no': { destination: `${APPROVAL_CARD}: Decline (Escape)`, test: DECISION_TEST },
   'answer:always': { destination: `${APPROVAL_CARD}: Allow for this session`, test: DECISION_TEST },
   'answer:project': { destination: `${APPROVAL_CARD}: Always allow in this project`, test: DECISION_TEST },
+  'answer:edit': { destination: `${APPROVAL_CARD}: Edit command…, then Run edited command`, test: DECISION_TEST },
   'answer:feedback': { destination: `${APPROVAL_CARD}: Decline with feedback…`, test: DECISION_TEST },
   'slash:/auto': { destination: 'Auto switch under the message box; Conversation ▸ Auto Mode', test: HOST_TEST },
   'session-command:code': { destination: LAUNCHER_MODE, test: WINDOW_TEST },

@@ -296,6 +296,7 @@ export class SessionHost {
       label: req.label,
       risk: req.risk,
       ...optional({ preview: req.preview, reason: req.reason, rule: req.rule, agent: req.agent }),
+      ...(choices.includes('edit') && typeof req.args.command === 'string' ? { command: req.args.command } : {}),
       choices,
     });
     const settled = await answer;

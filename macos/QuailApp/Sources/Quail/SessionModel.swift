@@ -50,6 +50,8 @@ final class SessionModel {
     var planMode: Bool { transcript.mode?.planMode ?? openedPlanMode }
 
     private(set) var sessionId: String?
+    /// The exact text of each command the engine offered for editing, by decision (the label may decorate it).
+    private var editableCommands: [String: String] = [:]
     private var connection: HelperConnection?
     private var pump: Task<Void, Never>?
     private var closing = false
@@ -63,7 +65,8 @@ final class SessionModel {
             {
                 guard answer == nil else { return nil }
                 return PendingDecision(
-                    decisionId: decisionId, tool: tool, label: label, risk: risk, preview: preview, choices: choices)
+                    decisionId: decisionId, tool: tool, label: label, risk: risk, preview: preview, choices: choices,
+                    command: editableCommands[decisionId])
             }
         }
         return nil
@@ -248,6 +251,11 @@ final class SessionModel {
                 if kind == "turn.started" { busy = true }
                 if kind == "turn.ended" { busy = false }
                 if kind == "approval.expired", let id = fields["decisionId"]?.stringValue { expiredDecisions.insert(id) }
+                if kind == "approval.requested", let id = fields["decisionId"]?.stringValue,
+                    let command = fields["command"]?.stringValue
+                {
+                    editableCommands[id] = command
+                }
                 callAttention(kind: kind, fields: fields)
             }
             updateWaiting()
@@ -326,6 +334,11 @@ struct PendingDecision: Equatable {
     let risk: Risk
     let preview: String?
     let choices: [String]
+    /// The command to edit when `choices` offers "edit"; without it the card leaves Edit out.
+    var command: String? = nil
+
+    /// The answers the card can show: "edit" only when the engine sent the command to edit.
+    var shownChoices: [String] { command == nil ? choices.filter { $0 != "edit" } : choices }
 }
 
 enum AppInfo {

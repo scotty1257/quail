@@ -28,6 +28,7 @@ describe('valid and invalid frame fixtures', () => {
 
   it('has every valid frame fixture', () => {
     expect(valid.map((f) => f.name)).toEqual([
+      'event-approval-requested-command.json',
       'event-approval-requested.json',
       'event-tool-start.json',
       'event-turn-ended.json',

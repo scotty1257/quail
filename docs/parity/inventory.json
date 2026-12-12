@@ -48,10 +48,10 @@
     "id": "answer:edit",
     "kind": "answer",
     "label": "edit",
-    "classification": "engine-only",
-    "destination": "",
+    "classification": "native",
+    "destination": "Approval card above the message box (DecisionBar): Edit command…, then Run edited command",
     "scenario": "",
-    "test": ""
+    "test": "macos/QuailApp/Tests/QuailTests/DecisionTextTests.swift"
   },
   {
     "id": "answer:feedback",

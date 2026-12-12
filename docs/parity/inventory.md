@@ -19,6 +19,7 @@ Classifications:
 | ID | Kind | Label | Destination |
 | --- | --- | --- | --- |
 | answer:always | answer | always | Approval card above the message box (DecisionBar): Allow for this session |
+| answer:edit | answer | edit | Approval card above the message box (DecisionBar): Edit command…, then Run edited command |
 | answer:feedback | answer | feedback | Approval card above the message box (DecisionBar): Decline with feedback… |
 | answer:no | answer | no | Approval card above the message box (DecisionBar): Decline (Escape) |
 | answer:project | answer | project | Approval card above the message box (DecisionBar): Always allow in this project |
@@ -34,7 +35,6 @@ Classifications:
 
 | ID | Kind | Label | Destination |
 | --- | --- | --- | --- |
-| answer:edit | answer | edit |  |
 | event:assistant | event | assistant |  |
 | event:checkpoint | event | checkpoint |  |
 | event:compacted | event | compacted |  |

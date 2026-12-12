@@ -59,7 +59,10 @@ transcript follows new output while you are at its end; scroll up and it stays p
 Hover over a recent folder and click **Continue** (or use its context menu) to pick up the folder's latest saved
 conversation, as `quail -c` does; the window shows it as it was, with tool output from before marked as earlier.
 
-Not in this version yet: choosing an older saved session, slash commands, images, and editing a proposed command.
+For a command, **Edit command…** opens the command in a text field: change it and click **Run edited command**, or
+Cancel. Running it unchanged counts as Allow once.
+
+Not in this version yet: choosing an older saved session, slash commands and images.
 Settings live in config.toml, shared with the terminal; Quail ▸ Settings… (⌘,) shows where it is and opens it.
 
 ## Developing it

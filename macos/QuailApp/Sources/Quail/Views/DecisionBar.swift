@@ -13,6 +13,9 @@ struct DecisionCard: View {
     @State private var feedback = ""
     @State private var askingFeedback = false
     @FocusState private var feedbackFocused: Bool
+    @State private var editedCommand = ""
+    @State private var editingCommand = false
+    @FocusState private var commandFocused: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -56,7 +59,21 @@ struct DecisionCard: View {
 
     @ViewBuilder
     private var footer: some View {
-        if askingFeedback {
+        if editingCommand {
+            HStack(spacing: 8) {
+                TextField("Command", text: $editedCommand)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(.body, design: .monospaced))
+                    .focused($commandFocused)
+                    .onAppear { commandFocused = true }
+                Button("Cancel") { editingCommand = false }
+                    .keyboardShortcut(.cancelAction)
+                // Return stays off: running the edited command is a deliberate click, like Allow once.
+                Button("Run edited command", action: sendEdit)
+                    .buttonStyle(.borderedProminent)
+                    .disabled(DecisionText.editAnswer(original: decision.command ?? "", edited: editedCommand) == nil)
+            }
+        } else if askingFeedback {
             HStack(spacing: 8) {
                 TextField("What should it do instead?", text: $feedback)
                     .textFieldStyle(.roundedBorder)
@@ -70,7 +87,7 @@ struct DecisionCard: View {
                     .disabled(feedback.trimmingCharacters(in: .whitespaces).isEmpty)
             }
         } else {
-            let split = DecisionText.split(DecisionText.buttons(for: decision.choices))
+            let split = DecisionText.split(DecisionText.buttons(for: decision.shownChoices))
             // One row when it fits; in a narrow window the allow buttons get their own row rather than truncating
             // an answer the user has to read before clicking.
             ViewThatFits(in: .horizontal) {
@@ -103,6 +120,11 @@ struct DecisionCard: View {
                 .help("Decline (Esc)")
         case "feedback":
             Button(choice.title) { askingFeedback = true }
+        case "edit":
+            Button(choice.title) {
+                editedCommand = decision.command ?? ""
+                editingCommand = true
+            }
         case "yes":
             Button {
                 onAnswer(.string("yes"))
@@ -117,6 +139,11 @@ struct DecisionCard: View {
         default:
             Button(choice.title) { onAnswer(.string(choice.answer)) }
         }
+    }
+
+    private func sendEdit() {
+        guard let answer = DecisionText.editAnswer(original: decision.command ?? "", edited: editedCommand) else { return }
+        onAnswer(answer)
     }
 
     private func sendFeedback() {
@@ -209,8 +236,17 @@ enum DecisionText {
         let title: String
     }
 
-    /// One button per offered answer, in the order the engine offered them. `edit` needs an editor this version
-    /// doesn't have yet, so it is left out; every other offered answer is shown.
+    /// The answer for an edited command, as the terminal sends it: allow once when the text is unchanged, the new
+    /// command otherwise, and nothing for an empty one.
+    static func editAnswer(original: String, edited: String) -> JSONValue? {
+        let text = edited.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.isEmpty { return nil }
+        if text == original.trimmingCharacters(in: .whitespacesAndNewlines) { return .string("yes") }
+        return .object(["edit": .object(["command": .string(text)])])
+    }
+
+    /// One button per offered answer, in the order the engine offered them; an answer this version doesn't know is
+    /// left out rather than guessed at.
     static func buttons(for choices: [String]) -> [Choice] {
         choices.compactMap { answer in
             switch answer {
@@ -219,6 +255,7 @@ enum DecisionText {
             case "project": Choice(answer: answer, title: "Always allow in this project")
             case "no": Choice(answer: answer, title: "Decline")
             case "feedback": Choice(answer: answer, title: "Decline with feedback…")
+            case "edit": Choice(answer: answer, title: "Edit command…")
             default: nil
             }
         }

@@ -134,6 +134,8 @@ export const controllerSchema = z.discriminatedUnion('kind', [
     reason: z.string().optional(),
     rule: z.string().optional(),
     agent: z.string().optional(),
+    /** A command the user may edit before it runs ('edit' is offered): its exact text, which the label may decorate. */
+    command: z.string().optional(),
     choices: z.array(choiceSchema),
   }),
   z.strictObject({ kind: z.literal('approval.answered'), decisionId: z.string(), answer: answerSchema }),
