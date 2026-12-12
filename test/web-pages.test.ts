@@ -1,3 +1,4 @@
+import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
@@ -9,7 +10,7 @@ import { HomePage } from '../web/src/views/Home';
 import { MemoryPage, MemoryView, memoryActions } from '../web/src/views/Memory';
 import { cloneParams, ProjectsPage } from '../web/src/views/Projects';
 import { PromptDialog } from '../web/src/views/PromptDialog';
-import { guardPending, LoadError, saveAndClose } from '../web/src/views/page';
+import { ErrorLine, guardPending, LoadError, Loading, Page, saveAndClose } from '../web/src/views/page';
 import { findSessions, SessionList, SessionsPage, sessionActions } from '../web/src/views/Sessions';
 import { SettingsPage, SettingsView } from '../web/src/views/Settings';
 import { Enroll, SignIn } from '../web/src/views/SignIn';
@@ -96,7 +97,7 @@ describe('labels, loading and empty states', () => {
   });
 
   it('says what each page is loading', () => {
-    const loading = (el: Parameters<typeof html>[0]) => /<p class="loading">([^<]+)<\/p>/.exec(html(el))?.[1];
+    const loading = (el: Parameters<typeof html>[0]) => /role="progressbar" aria-label="([^"]+)"/.exec(html(el))?.[1];
     expect(loading(createElement(HomePage, { request: never, onStart: async () => {} }))).toBe(
       'Loading conversations…',
     );
@@ -134,8 +135,8 @@ describe('labels, loading and empty states', () => {
   });
 
   it('names the New page as the nav does', () => {
-    expect(html(createElement(HomePage, { request: never, onStart: async () => {} }))).toContain(
-      '<h1>New conversation</h1>',
+    expect(html(createElement(HomePage, { request: never, onStart: async () => {} }))).toMatch(
+      /<h1[^>]*>New conversation<\/h1>/,
     );
   });
 
@@ -153,8 +154,42 @@ describe('labels, loading and empty states', () => {
       createElement(LoadError, { what: 'conversations', error: 'The connection dropped.', onRetry() {} }),
     );
     expect(out).toContain('Couldn&#x27;t load conversations: The connection dropped.');
-    expect(out).toContain('>Retry</button>');
+    expect(out).toContain('Retry');
+    expect(out).toContain('<button');
+    expect(out).toContain('role="alert"');
     expect(html(createElement(LoadError, { what: 'x', onRetry() {} }))).toBe('');
+  });
+});
+
+type PageProps = Parameters<typeof Page>[0];
+
+describe('the page frame', () => {
+  it('says a page is not here, inside the frame', () => {
+    const out = html(
+      createElement(
+        Page,
+        { title: 'Not found' } as PageProps,
+        createElement(EmptyState, { title: 'There is no page here.' }),
+      ),
+    );
+    expect(out).toContain('There is no page here.');
+    expect(out).toMatch(/<h1[^>]*>Not found<\/h1>/);
+  });
+
+  it('is a reading column by default and a wider one on request', () => {
+    expect(html(createElement(Page, { title: 'T' } as PageProps, 'x'))).toContain('page-frame-form');
+    expect(html(createElement(Page, { title: 'T', width: 'wide' } as PageProps, 'x'))).toContain('page-frame-wide');
+  });
+
+  it('shows a dismissable error line, and nothing without text', () => {
+    const out = html(createElement(ErrorLine, { text: 'It broke', onDismiss() {} }));
+    expect(out).toContain('It broke');
+    expect(out).toContain('Dismiss');
+    expect(html(createElement(ErrorLine, {}))).toBe('');
+  });
+
+  it('names what it waits for with a status', () => {
+    expect(html(createElement(Loading, { text: 'Loading things…' }))).toContain('Loading things…');
   });
 });
 

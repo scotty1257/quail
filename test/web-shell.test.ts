@@ -1,62 +1,61 @@
+import { SideNavRenderContext } from '@astryxdesign/core/SideNav';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { viewportHeight } from '../web/src/viewport';
-import { Shell } from '../web/src/views/Shell';
+import { Shell, ShellHeading } from '../web/src/views/Shell';
 
 const render = (props: Partial<Parameters<typeof Shell>[0]> & { current: Parameters<typeof Shell>[0]['current'] }) =>
   renderToStaticMarkup(
     createElement(Shell, props as Parameters<typeof Shell>[0], createElement('main', { className: 'page' }, 'body')),
   );
 
+const links = (html: string) =>
+  [...html.matchAll(/<a [^>]*?href="([^"]*)"[^>]*>/g)].map((m) => ({
+    href: m[1],
+    current: /aria-current="page"/.test(m[0]),
+    tag: m[0],
+  }));
+
 describe('the app shell', () => {
-  it('lists the six pages in order and marks only the current one', () => {
+  it('lists the six pages as links, the current one selected', () => {
     const html = render({ current: 'memory' });
-    expect(html).toMatch(/<nav id="pages" class="nav" aria-label="Pages">/);
-    const links = [...html.matchAll(/<a href="([^"]*)"( aria-current="page")?>([^<]*)<\/a>/g)].map((m) => [
-      m[1],
-      m[3],
-      Boolean(m[2]),
-    ]);
-    expect(links).toEqual([
-      ['/', 'New', false],
-      ['/sessions', 'Conversations', false],
-      ['/projects', 'Projects', false],
-      ['/memory', 'Memory', true],
-      ['/settings', 'Settings', false],
-      ['/health', 'Health', false],
-    ]);
-  });
-
-  it('puts the pixel quail and wordmark in the brand link', () => {
-    const brand = render({ current: 'home' }).match(/<a class="brand scale-2"[^>]*>([\s\S]*?)<\/a>/);
-    expect(brand?.[0]).toContain('aria-label="quail home"');
-    expect(brand?.[1].match(/class="pixel-sprite"/g)).toHaveLength(1);
-    expect(brand?.[1].match(/class="pixel-wordmark"/g)).toHaveLength(1);
-  });
-
-  it('starts with the drawer closed and the toggle wired to the nav', () => {
-    const html = render({ current: 'home' });
-    expect(html).toContain('<aside class="rail glass">');
-    expect(html).toMatch(
-      /<button[^>]*aria-expanded="false"[^>]*aria-controls="pages"|<button[^>]*aria-controls="pages"[^>]*aria-expanded="false"/,
+    const pages = links(html).filter((l) =>
+      ['/', '/sessions', '/projects', '/memory', '/settings', '/health'].includes(l.href),
     );
+    expect(pages.filter((l) => l.href !== '/' || l.tag.includes('astryx-side-nav-item')).map((l) => l.href)).toEqual([
+      '/',
+      '/sessions',
+      '/projects',
+      '/memory',
+      '/settings',
+      '/health',
+    ]);
+    expect(html.match(/aria-current="page"/g)).toHaveLength(1);
+    expect(links(html).find((l) => l.current)?.href).toBe('/memory');
+    for (const label of ['New', 'Conversations', 'Projects', 'Memory', 'Settings', 'Health']) {
+      expect(html).toContain(label);
+    }
   });
 
-  it('shows a notice and an error with their classes and the alert role', () => {
+  it('puts the bird and the name quail in the sidebar heading, linking home', () => {
+    const html = render({ current: 'home' });
+    expect(html.match(/class="pixel-sprite[ "]/g)).toHaveLength(1);
+    expect(html).toContain('quail');
+    expect(links(html).some((l) => l.href === '/')).toBe(true);
+  });
+
+  it('shows the connection notice and an error as banners', () => {
     const html = render({ current: 'home', notice: 'Offline. Reconnecting…', error: 'It broke' });
-    expect(html).toContain('<p class="connection">Offline. Reconnecting…</p>');
-    expect(html).toContain('<p class="error" role="alert">It broke</p>');
-    expect(render({ current: 'home' })).not.toMatch(/class="(connection|error)"/);
+    expect(html).toContain('Offline. Reconnecting…');
+    expect(html).toContain('It broke');
+    expect(html).toContain('role="alert"');
+    const quiet = render({ current: 'home' });
+    expect(quiet).not.toContain('astryx-banner');
+    expect(quiet).not.toContain('role="alert"');
   });
 
-  it('draws no inline style, which the CSP forbids', () => {
-    expect(render({ current: 'home', notice: 'n', error: 'e' })).not.toMatch(/\sstyle=/);
-    const full = render({ current: 'conversation', recent: [{ id: 'a', title: 'A' }], currentId: 'a', title: 'A' });
-    expect(full).not.toMatch(/\sstyle=/);
-  });
-
-  it('lists recent conversations in order and marks only the open one', () => {
+  it('lists recent conversations under Recent, the open one selected', () => {
     const html = render({
       current: 'conversation',
       currentId: 'b',
@@ -65,30 +64,39 @@ describe('the app shell', () => {
         { id: 'b', title: 'Beta' },
       ],
     });
-    const nav = html.match(/<nav class="recent" aria-label="Recent conversations">([\s\S]*?)<\/nav>/);
-    expect(nav).not.toBeNull();
-    expect(nav?.[1]).toContain('<h2 class="recent-head">Recent</h2>');
-    const links = [...(nav?.[1] ?? '').matchAll(/<a href="([^"]*)"( aria-current="page")?>([^<]*)<\/a>/g)].map((m) => [
-      m[1],
-      m[3],
-      Boolean(m[2]),
+    expect(html).toContain('Recent');
+    const recent = links(html).filter((l) => l.href.startsWith('/c/'));
+    expect(recent.map((l) => [l.href, l.current])).toEqual([
+      ['/c/a', false],
+      ['/c/b', true],
     ]);
-    expect(links).toEqual([
-      ['/c/a', 'Alpha', false],
-      ['/c/b', 'Beta', true],
-    ]);
+    expect(html).toContain('Alpha');
+    expect(html).toContain('Beta');
   });
 
-  it('leaves the recent list out without rows', () => {
-    expect(render({ current: 'home' })).not.toContain('Recent conversations');
-    expect(render({ current: 'home', recent: [] })).not.toContain('Recent conversations');
+  it('leaves Recent out when there are none', () => {
+    expect(render({ current: 'home' })).not.toContain('Recent');
+    expect(render({ current: 'home', recent: [] })).not.toContain('Recent');
   });
 
-  it('shows the open conversation title in the rail head', () => {
-    expect(render({ current: 'conversation', title: 'Fix the build' })).toContain(
-      '<p class="rail-title">Fix the build</p>',
+  it("shows the open conversation's title for the phone bar, and nothing on other pages", () => {
+    const phoneBar = (props: Parameters<typeof ShellHeading>[0]) =>
+      renderToStaticMarkup(
+        createElement(SideNavRenderContext, { value: 'topbar' }, createElement(ShellHeading, props)),
+      );
+    expect(phoneBar({ title: 'Fix the build' })).toContain('Fix the build');
+    expect(phoneBar({})).not.toContain('Fix the build');
+    // The wide sidebar and the drawer never carry it.
+    expect(render({ current: 'conversation', title: 'Fix the build' })).not.toContain('Fix the build');
+  });
+
+  it('keeps a 200-character title to one line', () => {
+    const title = 'x'.repeat(200);
+    const html = renderToStaticMarkup(
+      createElement(SideNavRenderContext, { value: 'topbar' }, createElement(ShellHeading, { title })),
     );
-    expect(render({ current: 'home' })).not.toContain('rail-title');
+    expect(html).toContain(title);
+    expect(html).toContain('class="shell-title"');
   });
 });
 

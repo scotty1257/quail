@@ -1,3 +1,4 @@
+import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
 import './astryx.css';
@@ -15,6 +16,7 @@ import { HealthPage } from './views/Health';
 import { HomePage } from './views/Home';
 import { MemoryPage } from './views/Memory';
 import { ProjectsPage } from './views/Projects';
+import { Page } from './views/page';
 import { Root } from './views/Root';
 import { SessionsPage } from './views/Sessions';
 import { SettingsPage } from './views/Settings';
@@ -184,9 +186,9 @@ function Body({
       return <ApprovePage />;
     case 'notFound':
       return (
-        <main className="page">
-          <p className="empty">There is no page here.</p>
-        </main>
+        <Page title="Not found">
+          <EmptyState title="There is no page here." headingLevel={2} />
+        </Page>
       );
     default:
       return <HomePage request={request} onStart={open} />;

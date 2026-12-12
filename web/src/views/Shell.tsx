@@ -1,8 +1,10 @@
-import { type ReactNode, useEffect, useState } from 'react';
-import { Sprite } from '../pixel/Sprite';
-import { Wordmark } from '../pixel/Wordmark';
+import { AppShell } from '@astryxdesign/core/AppShell';
+import { Banner } from '@astryxdesign/core/Banner';
+import { SideNav, SideNavHeading, SideNavItem, SideNavSection, useSideNavRenderMode } from '@astryxdesign/core/SideNav';
+import type { ReactNode } from 'react';
 import type { RecentItem } from '../recent';
 import { type Route, routePath } from '../router';
+import { Bird } from './Bird';
 
 const NAV: [Route['page'], string][] = [
   ['home', 'New'],
@@ -14,8 +16,25 @@ const NAV: [Route['page'], string][] = [
 ];
 
 /**
- * The frame around every page: a rail on the left of a desktop window, a top bar with a drawer on a phone. The drawer
- * closes when the page changes and on Escape; on a desktop the toggle is hidden and the nav is always shown.
+ * The sidebar's heading: the bird and the name, linking home. SideNav draws its header in three places (the wide
+ * sidebar, the phone's top bar and the drawer), and only the phone bar has room to name the open conversation, so
+ * the title is added there alone. It sits in its own element so one long line truncates instead of widening the bar.
+ */
+export function ShellHeading({ title }: { title?: string }): ReactNode {
+  const heading = <SideNavHeading heading="quail" headingHref="/" icon={<Bird size="sm" />} />;
+  if (useSideNavRenderMode() !== 'topbar' || !title) return heading;
+  return (
+    <div className="shell-phone-head">
+      {heading}
+      <span className="shell-title">{title}</span>
+    </div>
+  );
+}
+
+/**
+ * The frame around every page: Astryx's AppShell with the pages in a sidebar on a desktop window, and on a phone a top
+ * bar (the name and the open conversation's title) with the same sidebar in its drawer. AppShell owns the drawer's
+ * open state, its Escape key and closing it when a link is followed.
  */
 export function Shell({
   current,
@@ -36,68 +55,37 @@ export function Shell({
   title?: string;
   children: ReactNode;
 }): ReactNode {
-  const [open, setOpen] = useState(false);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: a new page or conversation is the trigger, not a value read inside
-  useEffect(() => setOpen(false), [current, currentId]);
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false);
-    };
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  }, [open]);
-
-  return (
-    <div className="app">
-      <aside className={open ? 'rail glass open' : 'rail glass'}>
-        <div className="rail-head">
-          <a className="brand scale-2" href="/" aria-label="quail home">
-            <Sprite />
-            <Wordmark />
-          </a>
-          {title && <p className="rail-title">{title}</p>}
-          <button
-            type="button"
-            className="drawer-toggle quiet"
-            aria-expanded={open}
-            aria-controls="pages"
-            onClick={() => setOpen(!open)}
-          >
-            Menu
-          </button>
-        </div>
-        <nav id="pages" className="nav" aria-label="Pages">
-          {NAV.map(([page, label]) => (
-            <a key={page} href={routePath({ page } as Route)} aria-current={current === page ? 'page' : undefined}>
-              {label}
-            </a>
+  const nav = (
+    <SideNav header={<ShellHeading title={title} />}>
+      <SideNavSection title="Pages" isHeaderHidden>
+        {NAV.map(([page, label]) => (
+          <SideNavItem key={page} label={label} href={routePath({ page } as Route)} isSelected={current === page} />
+        ))}
+      </SideNavSection>
+      {recent && recent.length > 0 && (
+        <SideNavSection title="Recent">
+          {recent.map((c) => (
+            <SideNavItem
+              key={c.id}
+              label={c.title}
+              href={routePath({ page: 'conversation', id: c.id })}
+              isSelected={c.id === currentId}
+            />
           ))}
-        </nav>
-        {recent && recent.length > 0 && (
-          <nav className="recent" aria-label="Recent conversations">
-            <h2 className="recent-head">Recent</h2>
-            {recent.map((c) => (
-              <a
-                key={c.id}
-                href={routePath({ page: 'conversation', id: c.id })}
-                aria-current={c.id === currentId ? 'page' : undefined}
-              >
-                {c.title}
-              </a>
-            ))}
-          </nav>
-        )}
-      </aside>
-      <div className="main">
-        {notice && <p className="connection">{notice}</p>}
-        {error && (
-          <p className="error" role="alert">
-            {error}
-          </p>
-        )}
-        {children}
-      </div>
-    </div>
+        </SideNavSection>
+      )}
+    </SideNav>
+  );
+  const banners =
+    notice || error ? (
+      <>
+        {notice && <Banner status="info" title={notice} collapsible={false} />}
+        {error && <Banner status="error" title={error} role="alert" collapsible={false} />}
+      </>
+    ) : undefined;
+  return (
+    <AppShell height="fill" sideNav={nav} banner={banners} contentPadding={4}>
+      {children}
+    </AppShell>
   );
 }

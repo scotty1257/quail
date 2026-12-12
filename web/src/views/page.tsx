@@ -1,3 +1,7 @@
+import { Banner } from '@astryxdesign/core/Banner';
+import { Button } from '@astryxdesign/core/Button';
+import { Heading } from '@astryxdesign/core/Heading';
+import { Spinner } from '@astryxdesign/core/Spinner';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Connection } from '../connection';
 
@@ -33,16 +37,30 @@ export function useLoad<T>(load: () => Promise<T>, deps: unknown[]): Loaded<T> {
   return { data, error, reload: useCallback(() => setTick((t) => t + 1), []) };
 }
 
-/** A page's frame: its heading, any buttons beside it, and the body in the reading column. */
-export function Page({ title, actions, children }: { title: string; actions?: ReactNode; children: ReactNode }) {
+/**
+ * A page's frame: its heading, any buttons beside it, and the body, in a column left-aligned in the shell's content
+ * area. `form` (the default) is a reading width for lists and forms; `wide` gives tables and transcripts more room.
+ * The shell already is the page's main landmark, so this is a plain div.
+ */
+export function Page({
+  title,
+  actions,
+  width = 'form',
+  children,
+}: {
+  title: string;
+  actions?: ReactNode;
+  width?: 'form' | 'wide';
+  children: ReactNode;
+}) {
   return (
-    <main className="page">
+    <div className={`page-frame page-frame-${width}`}>
       <header className="page-head">
-        <h1>{title}</h1>
+        <Heading level={1}>{title}</Heading>
         {actions && <div className="page-actions">{actions}</div>}
       </header>
       {children}
-    </main>
+    </div>
   );
 }
 
@@ -60,14 +78,13 @@ export function shortDate(ms: number): string {
 export function ErrorLine({ text, onDismiss }: { text?: string; onDismiss?: () => void }) {
   if (!text) return null;
   return (
-    <p className="error" role="alert">
-      {text}{' '}
-      {onDismiss && (
-        <button type="button" className="quiet" onClick={onDismiss}>
-          Dismiss
-        </button>
-      )}
-    </p>
+    <Banner
+      status="error"
+      title={text}
+      role="alert"
+      collapsible={false}
+      endContent={onDismiss && <Button variant="ghost" size="sm" label="Dismiss" onClick={onDismiss} />}
+    />
   );
 }
 
@@ -78,18 +95,19 @@ export function ErrorLine({ text, onDismiss }: { text?: string; onDismiss?: () =
 export function LoadError({ what, error, onRetry }: { what: string; error?: string; onRetry: () => void }) {
   if (!error) return null;
   return (
-    <p className="error" role="alert">
-      Couldn't load {what}: {error}{' '}
-      <button type="button" className="quiet" onClick={onRetry}>
-        Retry
-      </button>
-    </p>
+    <Banner
+      status="error"
+      title={`Couldn't load ${what}: ${error}`}
+      role="alert"
+      collapsible={false}
+      endContent={<Button variant="ghost" size="sm" label="Retry" onClick={onRetry} />}
+    />
   );
 }
 
 /** The line a page shows while its data loads, naming what it is waiting for: "Loading conversations…". */
 export function Loading({ text }: { text: string }) {
-  return <p className="loading">{text}</p>;
+  return <Spinner label={text} aria-label={text} />;
 }
 
 /** A field with its name shown beside it, which stays visible while the owner types (a placeholder does not). */

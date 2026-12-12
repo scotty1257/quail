@@ -24,6 +24,75 @@
 
 /* == Frame == */
 
+/* The bird at 2x, 3x and 4x its 20 by 16 grid, always a whole multiple of the 40 by 32 base. */
+.bird-sm {
+  width: var(--spacing-10);
+  height: var(--spacing-8);
+}
+
+.bird-md {
+  width: calc(var(--spacing-10) * 3 / 2);
+  height: calc(var(--spacing-8) * 3 / 2);
+}
+
+.bird-lg {
+  width: calc(var(--spacing-10) * 2);
+  height: calc(var(--spacing-8) * 2);
+}
+
+/* The phone bar: the name, then the open conversation's title, cut with an ellipsis rather than widening the bar. */
+.shell-phone-head {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
+  min-width: 0;
+  flex: 1;
+}
+
+.shell-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-text-secondary);
+}
+
+/* A page: a column of at most one reading width (form) or two (wide), left-aligned in the main area. */
+.page-frame {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-4);
+  width: 100%;
+  min-width: 0;
+}
+
+.page-frame-form {
+  max-width: calc(var(--spacing-8) * 24);
+}
+
+.page-frame-wide {
+  max-width: calc(var(--spacing-8) * 36);
+}
+
+.page-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-3);
+}
+
+.page-head > :first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.page-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-2);
+}
+
 /* == Pages == */
 
 /* == Conversation == */
