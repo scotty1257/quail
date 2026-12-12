@@ -30,8 +30,9 @@ folder and mode: File ▸ Open Folder… and Open Recent bring that window forwa
 folder. Return sends, Shift-Return starts a new line, and **Stop** (⌘.) interrupts a turn. The Conversation menu holds
 Stop, Allow Once (⌘Return), Decline and Reveal in Finder (⇧⌘R).
 
-The bolt in the toolbar (and Conversation ▸ Auto Mode) switches auto mode, as shift+tab does in the terminal. With
-`autoApprove = true`, code mode opens with it on, and an orange **Auto** badge stays in the status line while it is.
+The switch under the message box (and Conversation ▸ Auto Mode) switches auto mode, as shift+tab does in the
+terminal: it reads **Ask first** when Quail asks before every change and an orange **Auto** when edits and safe
+commands run without asking. With `autoApprove = true`, code mode opens with it on.
 The switch is disabled while an approval waits: the engine refuses the change then, so turning auto on can't answer
 the waiting request.
 
@@ -41,9 +42,13 @@ When the app is in the background it bounces the Dock icon and posts a notificat
 finishes a reply, hits an error or loses its engine; the Dock badge counts the approvals waiting. Notifications need
 the bundled app (`swift run Quail` can't post them).
 
-When the engine wants to change a file or run a command, a bar above the composer shows what it wants to do, how risky
-it is and the diff, with exactly the answers the terminal would offer. Return never allows: click **Allow once** (or
-press ⌘Return), and Escape declines.
+When the engine wants to change a file or run a command, a card above the message box shows what it wants to do, how
+risky it is and the diff, with exactly the answers the terminal would offer: declining on the left, allowing on the
+right. Return never allows: click **Allow once** (or press ⌘Return), and Escape declines. The engine declines an
+approval nobody answers within 30 seconds, and the conversation then says it wasn't answered in time.
+
+In the conversation, a run of tool calls is one card, one line per call, with a shield on calls you approved. The
+transcript follows new output while you are at its end; scroll up and it stays put, with **Jump to latest** to go back.
 
 Hover over a recent folder and click **Continue** (or use its context menu) to pick up the folder's latest saved
 conversation, as `quail -c` does; the window shows it as it was, with tool output from before marked as earlier.

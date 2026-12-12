@@ -91,7 +91,7 @@ function infoPlist(version) {
     CFBundlePackageType: 'APPL',
     CFBundleShortVersionString: version,
     CFBundleVersion: version,
-    LSMinimumSystemVersion: '14.0',
+    LSMinimumSystemVersion: '26.0',
     NSHighResolutionCapable: true,
     NSPrincipalClass: 'NSApplication',
     CFBundleDocumentTypes: [

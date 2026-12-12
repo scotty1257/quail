@@ -37,7 +37,7 @@ public struct Block: Equatable, Sendable, Identifiable {
     public let turnId: String
     public var kind: BlockKind
 
-    init(id: String, turnId: String, kind: BlockKind) {
+    public init(id: String, turnId: String, kind: BlockKind) {
         self.id = id
         self.turnId = turnId
         self.kind = kind

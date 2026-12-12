@@ -119,6 +119,9 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - A big model directing a small one: with `models.agent` set to a smaller model, the `task` tool tells the main model to give its subagents narrow jobs and check their reports, and each subagent's line names its model.
 
 ### Changed
+- The Mac app has a new look. The start window explains each mode on a card and lists recent folders with a hover highlight. A conversation reads as question and answer: your messages sit on the right, and a run of tool calls is one compact card with an icon, a verb ("Edit hello.py"), a green and red line count, and a shield where you approved the call, instead of a second "allowed once" line. The approval card says what Quail wants to do, shows the diff with line numbers and red and green lines, and puts Allow once on the right as the main button. The message box floats at the bottom with the auto switch (**Auto** or **Ask first**) and what the engine is doing. A new conversation suggests a few ways to start, and an engine that fails to start offers Try Again.
+- The Mac app no longer jumps to the end while you scroll up to reread; **Jump to latest** takes you back down.
+- The Mac app now needs macOS 26.
 - The transcript and the typing box sit one column in from the left and two from the right, lined up with the header.
 - Semantic memory is off by default, because its embedding model was an Ollama model. Memory still recalls by keyword. Set `models.embed` (for example `embeddinggemma`) to turn it back on.
 - The heavy model now defaults to the same model as every other mode, so escalating to it changes nothing. The `gpt-oss:20b` context and keep-alive defaults are gone.
@@ -151,6 +154,9 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - Cancelling now also stops an Ollama request that is still waiting for the model to load.
 
 ### Fixed
+- The Mac app's approval preview now colours added and removed lines; before, every diff line was the same grey.
+- When an approval in the Mac app expires (the engine declines it after 30 seconds without an answer), the conversation says "not answered in time" instead of looking as if you declined it.
+- A recent folder whose parent shares the start of your home folder's name (`/Users/samuel` beside `/Users/sam`) no longer shows as `~uel`.
 - When the model starts a later plan step without marking the earlier ones done, those steps are now ticked off, so the plan no longer shows finished work as undone.
 - A provider running on your own machine (for example `mlx_lm.server` at `http://127.0.0.1:8081/v1`) no longer needs a placeholder `apiKey`: quail sends no key unless you set one. `quail models` now says "✓ ready" for it instead of "✓ key set".
 - `quail bench` exits with code 1 when the backend fails (no API key, server not running, model missing), so scripts can tell. The error is one line instead of a stack trace. A live task the model gets wrong, or one that times out, still exits 0, because the bench still measured it.

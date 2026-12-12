@@ -31,6 +31,9 @@ final class SessionModel {
     var draft = ""
     /// Warnings and errors to show above the composer; the newest last.
     var banners: [String] = []
+    /// Approvals the engine declined because nobody answered in time. The transcript records them as declined, and
+    /// without this the user would read that as their own answer.
+    private(set) var expiredDecisions: Set<String> = []
 
     private(set) var folder: URL?
     private(set) var mode = "code"
@@ -77,6 +80,7 @@ final class SessionModel {
         phase = .connecting
         transcript = .empty
         banners = []
+        expiredDecisions = []
         RecentTargets.add(SessionTarget(folder: folder, mode: mode))
 
         let launch: HelperLaunch
@@ -236,6 +240,7 @@ final class SessionModel {
             if case .controller(let kind, let fields) = frame.body {
                 if kind == "turn.started" { busy = true }
                 if kind == "turn.ended" { busy = false }
+                if kind == "approval.expired", let id = fields["decisionId"]?.stringValue { expiredDecisions.insert(id) }
                 callAttention(kind: kind, fields: fields)
             }
             updateWaiting()

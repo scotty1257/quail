@@ -33,17 +33,17 @@ private struct BlockView: View {
     var body: some View {
         switch block {
         case .paragraph(let text):
-            selectable(cursor ? text + " ▍" : text)
+            selectable(cursor ? text + " ▍" : text).lineSpacing(3)
         case .heading(let level, let text):
-            selectable(text).font(headingFont(level)).bold()
+            selectable(text).font(headingFont(level)).bold().padding(.top, 4)
         case .code(let language, let text, _):
             CodeBlockView(language: language, text: text)
         case .bullets(let items):
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(Array(items.enumerated()), id: \.offset) { _, item in
                     HStack(alignment: .firstTextBaseline) {
-                        Text("•")
-                        selectable(item)
+                        Text("•").foregroundStyle(.secondary)
+                        selectable(item).lineSpacing(2)
                     }
                 }
             }
@@ -51,14 +51,14 @@ private struct BlockView: View {
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(Array(items.enumerated()), id: \.offset) { index, item in
                     HStack(alignment: .firstTextBaseline) {
-                        Text("\(start + index).").monospacedDigit()
+                        Text("\(start + index).").monospacedDigit().foregroundStyle(.secondary)
                         selectable(item)
                     }
                 }
             }
         case .quote(let text):
             HStack(alignment: .top, spacing: 8) {
-                Rectangle().fill(Color.secondary.opacity(0.4)).frame(width: 3)
+                RoundedRectangle(cornerRadius: 1.5).fill(Color.accentColor.opacity(0.5)).frame(width: 3)
                 selectable(text).foregroundStyle(.secondary)
             }
         case .rule:
@@ -90,27 +90,37 @@ struct CodeBlockView: View {
     let language: String?
     let text: String
     @State private var copied = false
+    @State private var hovering = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text(language ?? "").font(.caption).foregroundStyle(.secondary)
+                Text(language ?? "code").font(.caption.weight(.medium)).foregroundStyle(.secondary)
                 Spacer()
                 Button(action: copy) {
-                    Label(copied ? "Copied" : "Copy", systemImage: "doc.on.doc")
+                    Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc")
+                        .contentTransition(.symbolEffect(.replace))
                 }
                 .buttonStyle(.borderless)
                 .font(.caption)
+                .opacity(hovering || copied ? 1 : 0.5)
             }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .background(.quaternary.opacity(0.4))
             ScrollView(.horizontal) {
                 Text(text)
                     .font(.system(.callout, design: .monospaced))
                     .textSelection(.enabled)
                     .fixedSize()
+                    .padding(12)
             }
+            .scrollIndicators(.automatic)
         }
-        .padding(10)
-        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
+        .background(.quaternary.opacity(0.3))
+        .clipShape(RoundedRectangle(cornerRadius: Theme.cardRadius))
+        .overlay(RoundedRectangle(cornerRadius: Theme.cardRadius).strokeBorder(.quaternary.opacity(0.6)))
+        .onHover { hovering = $0 }
     }
 
     private func copy() {

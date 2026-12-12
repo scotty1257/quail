@@ -97,18 +97,19 @@ struct SessionWindow: View {
                 Color.clear
             }
         case .connecting:
-            VStack(spacing: 12) {
-                ProgressView()
-                Text("Starting the engine for \(model.folderName)…").foregroundStyle(.secondary)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            ConnectingView(folder: model.folder, mode: model.mode)
         case .open:
             ConversationView(model: model)
         case .failed(let message):
-            FailureView(message: message) {
+            FailureView(folderName: model.folderName, message: message) {
                 Task {
                     await model.reset()
                     target = nil
+                }
+            } onRetry: {
+                Task {
+                    await model.reset()
+                    await openTarget()
                 }
             }
         }
@@ -117,11 +118,7 @@ struct SessionWindow: View {
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
         if model.phase == .open {
-            ToolbarItemGroup(placement: .primaryAction) {
-                AutoModeToggle(model: model)
-                if model.busy {
-                    ProgressView().controlSize(.small).help("Working…")
-                }
+            ToolbarItem(placement: .primaryAction) {
                 Button {
                     model.revealInFinder()
                 } label: {
@@ -154,25 +151,6 @@ struct SessionWindow: View {
     }
 }
 
-/// The toolbar switch for auto mode. It reads the engine's state rather than keeping its own, so it shows what the
-/// engine will do even when a request to change it is refused.
-struct AutoModeToggle: View {
-    let model: SessionModel
-
-    var body: some View {
-        Toggle(isOn: Binding(get: { model.auto }, set: { on in Task { await model.setAuto(on) } })) {
-            Label("Auto", systemImage: model.auto ? "bolt.fill" : "bolt")
-        }
-        .toggleStyle(.button)
-        .tint(.orange)
-        .disabled(!model.canSetAuto)
-        .help(
-            model.auto
-                ? "Auto mode is on: edits and safe commands run without asking. Click to be asked first."
-                : "Auto mode is off: Quail asks before it changes anything. Click to let edits and safe commands run.")
-    }
-}
-
 /// The folder's icon in the title bar, which can be dragged and ⌘-clicked for its path, as a document window's is.
 private struct FolderProxyIcon: ViewModifier {
     let folder: URL?
@@ -186,20 +164,61 @@ private struct FolderProxyIcon: ViewModifier {
     }
 }
 
+/// While the engine starts: the folder being opened, so a slow start reads as progress rather than a blank window.
+struct ConnectingView: View {
+    let folder: URL?
+    let mode: String
+
+    var body: some View {
+        VStack(spacing: 14) {
+            if let folder {
+                Image(nsImage: NSWorkspace.shared.icon(forFile: folder.path))
+                    .resizable()
+                    .frame(width: 64, height: 64)
+            }
+            Text("Opening \(folder?.lastPathComponent ?? "")").font(.title3.weight(.semibold))
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text("Starting the engine in \(WindowText.modeName(mode)) mode…").foregroundStyle(.secondary)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+/// Why a conversation couldn't open or stopped, with the engine's own words, and the ways on: try again or go back
+/// to the start window.
 struct FailureView: View {
+    let folderName: String
     let message: String
     let onBack: () -> Void
+    let onRetry: () -> Void
 
     var body: some View {
         VStack(spacing: 16) {
-            Image(systemName: "exclamationmark.triangle").font(.largeTitle).foregroundStyle(.orange)
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 36))
+                .foregroundStyle(.orange)
+            Text(folderName.isEmpty ? "Quail couldn't continue" : "Quail couldn't continue in \(folderName)")
+                .font(.title2.weight(.semibold))
             ScrollView {
-                Text(message).textSelection(.enabled).frame(maxWidth: 520, alignment: .leading)
+                Text(message)
+                    .font(.callout)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(14)
             }
-            .frame(maxHeight: 240)
-            Button("Back", action: onBack).keyboardShortcut(.defaultAction)
+            .frame(maxWidth: 560, maxHeight: 220)
+            .fixedSize(horizontal: false, vertical: true)
+            .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: Theme.cardRadius))
+            HStack(spacing: 10) {
+                Button("Back to Start", action: onBack)
+                Button("Try Again", action: onRetry)
+                    .keyboardShortcut(.defaultAction)
+            }
+            .controlSize(.large)
         }
-        .padding(32)
+        .padding(40)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }

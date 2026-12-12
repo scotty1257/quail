@@ -1,4 +1,4 @@
-// swift-tools-version: 6.0
+// swift-tools-version: 6.2
 import Foundation
 import PackageDescription
 
@@ -16,7 +16,7 @@ let testSettings: [SwiftSetting] =
 
 let package = Package(
     name: "QuailApp",
-    platforms: [.macOS(.v14)],
+    platforms: [.macOS(.v26)],
     products: [.executable(name: "Quail", targets: ["Quail"])],
     dependencies: [.package(path: "../QuailProtocol")],
     targets: [
