@@ -1,7 +1,7 @@
 {
   "name": "quail",
   "version": "0.4.0",
-  "description": "A beautiful terminal harness for small local LLMs via Ollama",
+  "description": "A personal terminal harness for local LLMs on llama-server (not published)",
   "scripts": {
     "build": "node scripts/build.mjs",
     "dev": "node scripts/build.mjs && node dist/quail.js",

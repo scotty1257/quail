@@ -13,13 +13,19 @@ A terminal harness for local LLMs, built for one Mac: it runs Ornith-1.5-35B-A3B
 
 ## Install
 
+quail is a personal tool built for one Apple-silicon Mac. It is not published to npm and there is no public release:
+you build it from a clone. It runs on macOS only.
+
 ```sh
+git clone https://github.com/scotty1257/quail.git
+cd quail
 npm install
 npm run build
 npm link          # puts `quail` on your PATH (undo with: npm unlink -g quail)
+quail doctor      # checks Node, llama-server, the model file and your config
 ```
 
-Requires Node 22.13+, llama.cpp and the model file:
+Requires Node 22.13+, llama.cpp and the model file (Xcode only if you build the Mac app):
 
 ```sh
 brew install llama.cpp
@@ -663,6 +669,8 @@ code = "llama/ornith"
 - Aider-style `<<<<<<< SEARCH / ======= / >>>>>>> REPLACE` blocks written as text are applied as edits.
 
 ## Mac app (early)
+
+A personal build for this Mac, not a release: it isn't signed or notarized, and you build it yourself. There is no web interface yet.
 
 `npm run mac:app` builds `dist/Quail.app`, a native Mac front end to the same engine (it needs Xcode). Open a folder in
 Code, Chat or Ask mode (⌘O, Open Recent, or drop a folder on the window or the Dock icon), type, and answer approvals on
