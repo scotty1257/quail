@@ -4,6 +4,7 @@ import chalk from 'chalk';
 import { marked, type Token, type Tokens } from 'marked';
 import stringWidth from 'string-width';
 import wrapAnsi from 'wrap-ansi';
+import { displaySafe } from '../util/text';
 import { gradient } from './gradient';
 import { expandTabs } from './graphemes';
 import { theme } from './theme';
@@ -98,9 +99,10 @@ function wrap(s: string, width: number, indent = '', firstIndent = indent): stri
 /**
  * Tabs, expanded. Ink measures a tab as zero columns but the terminal moves to the next tab stop, so a tab-indented
  * line is wider on screen than Ink thinks: the terminal wraps it into extra rows and the fullscreen view drifts off
- * the bottom. Everything shown in the transcript goes through this.
+ * the bottom. Everything shown in the transcript goes through this, so it also strips what would let untrusted text act
+ * on the terminal (see displaySafe).
  */
-export const detab = (s: string) => expandTabs(s);
+export const detab = (s: string) => expandTabs(displaySafe(s));
 
 /** Code blocks longer than this fold to their first lines until expanded (ctrl+o). */
 const CODE_FOLD = 12;

@@ -31,3 +31,21 @@ export function displayText(s: string): string {
     .replace(/[\t\n\r]/g, ' ')
     .replace(ANY_CONTROL, '');
 }
+
+// eslint-disable-next-line no-control-regex
+const OSC = /(?:\x1b\]|\x9d)[^\x07\x9c\x1b]*(?:\x07|\x9c|\x1b\\|$)/g;
+// eslint-disable-next-line no-control-regex
+const DEVICE_STRING = /(?:\x1b[PX^_]|[\x90\x98\x9e\x9f])[^\x9c\x1b]*(?:\x9c|\x1b\\|$)/g;
+// eslint-disable-next-line no-control-regex
+const C1_CONTROL = /[\x80-\x9f]/g;
+
+/**
+ * Untrusted text (tool output, model text, file names) made safe for the transcript, keeping its layout and colours.
+ * Ink passes OSC sequences through untouched, so a command's output could write the clipboard (OSC 52), plant a
+ * hyperlink (OSC 8) or retitle the terminal: every OSC goes, with device strings (DCS, APC, PM, SOS) and 8-bit C1
+ * controls. SGR colour stays; Ink drops other CSI itself. quail adds its own links after this, so they survive.
+ */
+export function displaySafe(s: string): string {
+  if (!/[\x1b\x80-\x9f]/.test(s)) return s;
+  return s.replace(OSC, '').replace(DEVICE_STRING, '').replace(C1_CONTROL, '');
+}
