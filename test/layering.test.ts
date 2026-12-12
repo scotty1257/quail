@@ -32,6 +32,25 @@ describe('module layering', () => {
     expect(importers.sort()).toEqual(UI_IMPORTERS);
   });
 
+  it('keeps the front-end-neutral layers (src/interaction, src/desktop) free of Ink, React and src/ui', () => {
+    // These are the seam a second front end (the Mac app today, a web page later) is built on: see docs/web-seam.md.
+    const layers = readdirSync(SRC, { recursive: true, encoding: 'utf8' }).filter(
+      (f) => /\.tsx?$/.test(f) && (f.startsWith('interaction/') || f.startsWith('desktop/')),
+    );
+    expect(layers.length).toBeGreaterThan(0);
+    for (const file of layers) {
+      expect(file, 'no .tsx in a neutral layer').toMatch(/\.ts$/);
+      expect(
+        importsOf(file).filter((m) => m === 'ink' || m === 'react' || m.startsWith('ink-')),
+        file,
+      ).toEqual([]);
+      expect(
+        localImportsOf(file).filter((m) => m.startsWith('ui/')),
+        file,
+      ).toEqual([]);
+    }
+  });
+
   it('runs hooks and checks through src/sandbox.ts, not the run_command tool', () => {
     const imports = importsOf('settings.ts');
     expect(imports).toContain('./sandbox');
