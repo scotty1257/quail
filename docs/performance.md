@@ -90,8 +90,9 @@ RESULTS_PHASE3
 
 ## Phase 4 — context
 
-- **4.1 Token accounting:** exact via `/tokenize` on llama-server; per-kind characters-per-token elsewhere,
-  calibrated from every request's reported prompt count, +15% headroom.
+- **4.1 Token accounting:** per-kind characters-per-token on every backend, calibrated from every request's reported
+  prompt count, +15% headroom. Budget decisions are synchronous, so they never wait on llama-server's `/tokenize`;
+  only `quail bench verify` tokenizes exactly. (An unused exact `TokenCounter` was removed in 0.4.0.)
 - **4.2 Effective context (`quail bench context`):** `ornith-1.5:9b`, f16 KV, Ollama: 4/4 facts (incl. a two-hop
   question) at 8k, 16k, 32k, 64k and 112k → budget **110,462 tokens**. Prefill cost grows faster than linearly
   (16k: 13.7 s, 64k: 75.5 s, 112k: 171 s) — a single full re-read late in a long session costs minutes, which is what

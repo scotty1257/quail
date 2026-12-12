@@ -56,37 +56,3 @@ export function calibrateTokens(model: string, chars: number, tokens: number) {
     };
   });
 }
-
-/** Counts tokens exactly when the backend can, estimating otherwise. Results are cached by content hash. */
-export class TokenCounter {
-  private cache = new Map<string, number>();
-  constructor(
-    private backend?: Backend,
-    private model?: string,
-  ) {}
-
-  get exact(): boolean {
-    return !!this.backend?.caps.tokenize && !!this.backend.tokenize;
-  }
-
-  async count(text: string): Promise<number> {
-    if (!text) return 0;
-    if (!this.exact) return estimateTokens(text, { model: this.model });
-    const key = shortHash(text, 24);
-    const hit = this.cache.get(key);
-    if (hit !== undefined) return hit;
-    try {
-      const n = (await this.backend!.tokenize!(text, this.model ?? '')).length;
-      if (this.cache.size > 2000) this.cache.delete(this.cache.keys().next().value!);
-      this.cache.set(key, n);
-      return n;
-    } catch {
-      return estimateTokens(text, { model: this.model });
-    }
-  }
-
-  /** Synchronous best guess (estimate, or the cached exact count). */
-  countSync(text: string): number {
-    return this.cache.get(shortHash(text, 24)) ?? estimateTokens(text, { model: this.model });
-  }
-}
