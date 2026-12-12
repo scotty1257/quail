@@ -80,6 +80,16 @@ describe('the status bar', () => {
     expect(out).toHaveLength(2);
     expect(out[1]).toContain('⚿ net asks');
   });
+  it('keeps the approval badge and the context reading at 80 and 60 columns, even with a long model name', () => {
+    const s = session({ auto: false, model: 'local/ornith-1.5-35b-a3b-q4_k_m' });
+    for (const columns of [80, 60])
+      for (const rows of [1, 2] as const) {
+        const out = bar(s, columns, { rows }).split('\n');
+        expect(out[1], `${columns}x${rows}`).toContain('ask first');
+        expect(out[1], `${columns}x${rows}`).toContain('34%');
+        for (const line of out) expect(line.length).toBeLessThanOrEqual(columns);
+      }
+  });
   it('still gives way to the quit prompt', () => {
     expect(bar(session(), 120, { exitArmed: true })).toContain('Press ctrl+c again to quit');
   });

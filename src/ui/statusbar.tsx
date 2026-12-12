@@ -9,7 +9,7 @@ import { duration, tildify } from '../util/format';
 import { compactTokens, fitGroups, GROUP_GAP } from './barlayout';
 import { meter } from './components';
 import { flow } from './gradient';
-import { displayWidth } from './graphemes';
+import { displayWidth, truncateEnd } from './graphemes';
 import { riskColor, spinner, theme } from './theme';
 
 /** Colour for the cache-reuse figure: green when most of the prompt was reused, red when little was. */
@@ -151,8 +151,9 @@ function group(key: string, priority: number, ...segs: (Seg | undefined | false)
 /**
  * The status bar's two rows of groups, empty ones left out. Row one is about the model: mode and approval, model,
  * thinking, web grounding, context and speed. Row two is about the session: cache reuse, the last turn's time,
- * tokens, plan progress, jobs and warnings. Priorities say what stays when the terminal narrows: warnings and the
- * mode stay longest, speed and token totals go first.
+ * tokens, plan progress, jobs and warnings. Priorities say what stays when the terminal narrows: warnings, the mode
+ * and approval badge and the context reading stay longest (the model name is cut to fit them, see `fitRow`), speed
+ * and token totals go first.
  */
 export function statusGroups(b: BarState): [BarGroup[], BarGroup[]] {
   const badge = badgeSeg(b.badge);
@@ -175,7 +176,7 @@ export function statusGroups(b: BarState): [BarGroup[], BarGroup[]] {
     ...group('web', 4, !!b.web && { text: `⌕ web ${b.web}`, color: theme.link }),
     ...group(
       'ctx',
-      7,
+      9.5,
       ctx && { text: 'ctx ', color: theme.faint },
       ctx && { text: meter(b.ctxPct) },
       ctx && { text: ` ${b.ctxPct}%`, color: contextColor(b.ctxPct) },
@@ -206,14 +207,33 @@ export function statusGroups(b: BarState): [BarGroup[], BarGroup[]] {
 /** Columns a group takes. */
 export const groupWidth = (grp: BarGroup) => grp.segs.reduce((a, s) => a + displayWidth(s.text), 0);
 
-/** The groups of one row that fit in `width` columns, in their order. */
+/** A model name cut shorter than this is left out instead. */
+const MIN_MODEL = 8;
+
+/**
+ * The groups of one row that fit in `width` columns, in their order. Before anything is dropped the model name is
+ * cut from the end to the room the higher-priority groups leave, so a long name doesn't push out the approval badge
+ * or the context reading on a narrow terminal.
+ */
 export function fitRow(groups: BarGroup[], width: number): BarGroup[] {
+  groups = groups.map((grp) => (grp.key === 'model' ? cutModel(grp, groups, width) : grp));
   const keep = fitGroups(
     groups.map(groupWidth),
     groups.map((grp) => grp.priority),
     width,
   );
   return groups.filter((_, i) => keep[i]);
+}
+
+/** The model group with its name cut to the room left by the groups that outrank it (unchanged if it fits). */
+function cutModel(model: BarGroup, groups: BarGroup[], width: number): BarGroup {
+  const above = groups.filter((g) => g.priority > model.priority && groupWidth(g) > 0);
+  const room = width - above.reduce((a, g) => a + groupWidth(g) + GROUP_GAP, 0);
+  const extra = groupWidth(model) - displayWidth(model.segs[0].text);
+  const nameRoom = room - extra;
+  if (groupWidth(model) <= room || nameRoom < MIN_MODEL) return model;
+  const [name, ...rest] = model.segs;
+  return { ...model, segs: [{ ...name, text: truncateEnd(name.text, nameRoom) }, ...rest] };
 }
 
 /** The narrowest the right-hand text (custom status line, folder) is squeezed to before groups make way for it. */
