@@ -4,6 +4,20 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 
 ## [Unreleased]
 
+### Security
+- `/trust` now covers every file in a project skill's folder (its scripts, references and assets), not only `SKILL.md`: changing one needs `/trust` again, and the startup notice and `quail doctor` name the file that changed (#150).
+- Project instructions (`QUAIL.md`, `AGENTS.md`, `CLAUDE.md`, `.quail/instructions.md`) reach the model only once you `/trust` the project, and changing one needs `/trust` again; one a `read_file` deny rule covers is never included. Projects you trusted before need `/trust` once more.
+
+### Fixed
+- `/rewind` no longer reverts a file you saved in your editor while a turn was running. Only what quail's own tool calls changed counts as quail's; anything else changed during the turn, or a file quail made that you edited afterwards, shows in the conflict dialog first (#105).
+- A `/rewind` that fails partway now names the files it restored and the ones it didn't, and how to take any file back from the copy saved just before the rewind; a file that turned into a folder stops the rewind before anything changes.
+- `/rewind` restores a gitignored file that quail's `write_file` or `edit_file` changed (and removes one it created), up to 50 MB. Other ignored files, such as build output a command wrote, are still not restored, and the README says so (#49).
+- A conversation you `/resume` (or continue with `quail -r` or `-c`) can still `/rewind` its earlier turns; files changed while it was closed show in the conflict dialog first (#42).
+- A long chat that outgrows the model's context drops its oldest turns (keeping any summary) and says so, instead of sending Ollama a request over `num_ctx` that it cuts silently, sometimes losing the system prompt (#16).
+- A process a command starts with `&` partway through (`npm run dev > log &; sleep 3; cat log`) is stopped when the command ends, instead of outliving quail and holding its port; the model is told to use `background=true` for a server (#109).
+- A damaged `quail.db` no longer stops quail from starting: it is moved aside as `quail.db.corrupt-<time>`, a new one is made, and a notice (and `quail doctor`) says where the old sessions and memories are.
+- Updating a memory now replaces the old fact in one step, so a failed write can no longer lose it.
+
 ## [0.4.0] - 2026-12-11
 
 A local version marker, not a release: quail is personal for now and is not published to npm. `package.json` is the one place the version is written; `node scripts/sync-version.mjs --check` checks the README banner, this file and the MCP client against it.
