@@ -10,8 +10,8 @@ interface ModelRow {
   decodeTps: number;
 }
 
-/** quail doctor and quail stats, for the engine this page talks to. */
-export function HealthPage({ request }: { request: Request }): ReactNode {
+/** quail doctor and quail stats, for the engine this page talks to, with its version. */
+export function HealthPage({ request, version }: { request: Request; version?: string }): ReactNode {
   const doctor = useLoad(async () => String((await request('doctor.run', {})).markdown ?? ''), []);
   const stats = useLoad(async () => (await request('stats.get', { days: 7 })).models as ModelRow[], []);
   return (
@@ -23,6 +23,7 @@ export function HealthPage({ request }: { request: Request }): ReactNode {
         </button>
       }
     >
+      {version && <p className="muted">quail {version}</p>}
       <section className="settings-section">
         <h2>Checks</h2>
         {doctor.data ? <Markdown text={doctor.data} /> : <p className="empty">{doctor.error ?? 'Checking…'}</p>}

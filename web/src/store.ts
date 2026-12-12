@@ -21,6 +21,8 @@ export interface StatusLine {
   contextUsed?: number;
   /** The conversation's folder, which a notification names by its last part. */
   cwd?: string;
+  /** ui.notify: whether the owner wants to hear when quail needs them. */
+  notify?: boolean;
   /** ui.notifyAfter: a reply slower than this many seconds is worth a notification. */
   notifyAfter?: number;
 }
@@ -37,6 +39,8 @@ export interface ConversationState {
   queue: string[];
   /** Markdown slash commands printed, newest last; display only. */
   outputs: string[];
+  /** The newest tool result in full, which /output shows. */
+  lastOutput?: { name: string; label: string; text: string };
   /** The last seq folded. */
   lastSeq: number;
 }
@@ -64,6 +68,10 @@ export function applyFrame(s: ConversationState, f: EventFrame): ConversationSta
   const base = s.lastSeq === 0 ? { ...s.transcript, lastSeq: f.seq - 1 } : s.transcript;
   const line = (f.event ? { seq: f.seq, event: f.event } : { seq: f.seq, controller: f.controller }) as ReplayFrame;
   const next: ConversationState = { ...s, transcript: reduce(base, line), lastSeq: f.seq };
+  if (f.event?.type === 'tool_end') {
+    const { name, label, result } = f.event;
+    return { ...next, lastOutput: { name, label, text: result.output } };
+  }
   if (f.event?.type === 'request') {
     return { ...next, status: { ...next.status, contextUsed: f.event.promptTokens } };
   }
@@ -103,10 +111,13 @@ function applyController(s: ConversationState, c: Controller): ConversationState
 }
 
 /** The status fields a session.open or session.attach reply carries. */
-/** The open reply's `notify: {on, afterSeconds}`; nothing when it is missing or malformed. */
-function notifyAfterFrom(notify: unknown): { notifyAfter?: number } {
-  const after = (notify as { afterSeconds?: unknown } | undefined)?.afterSeconds;
-  return typeof after === 'number' && after >= 0 ? { notifyAfter: after } : {};
+/** The open reply's `notify: {on, afterSeconds}`; nothing for a field that is missing or malformed. */
+function notifyAfterFrom(notify: unknown): { notify?: boolean; notifyAfter?: number } {
+  const n = notify as { on?: unknown; afterSeconds?: unknown } | undefined;
+  return {
+    ...(typeof n?.on === 'boolean' ? { notify: n.on } : {}),
+    ...(typeof n?.afterSeconds === 'number' && n.afterSeconds >= 0 ? { notifyAfter: n.afterSeconds } : {}),
+  };
 }
 
 function statusFrom(result: Record<string, unknown>): Partial<StatusLine> {

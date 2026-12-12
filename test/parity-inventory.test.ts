@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { SLASH_COMMANDS } from '../src/ui/slash';
-import { buildInventory, type Entry, renderMarkdown, WEB_SEARCH_ENV } from './parity/inventory';
+import { buildInventory, type Entry, renderMarkdown, WEB_SEARCH_ENV, WEB_STATUSES } from './parity/inventory';
 
 /**
  * The parity inventory is generated from the code, and committed. This test fails when the two drift apart, so the
@@ -89,6 +89,24 @@ describe('what the Mac app does natively', () => {
       expect(e.destination, e.id).not.toMatch(/^\s*$|TODO|TBD/);
       expect(e.test, e.id).not.toBe('');
       expect(existsSync(join(root, e.test.split('#')[0])), `${e.id}: ${e.test}`).toBe(true);
+    }
+  });
+});
+
+describe('what the browser does', () => {
+  it('no inventory id is unmapped for the web', () => {
+    const unmapped = entries.filter((e) => !WEB_STATUSES.includes(e.web?.status)).map((e) => e.id);
+    expect(unmapped).toEqual([]);
+  });
+
+  it('names a place in the web app and a test that exists for each native item, and a reason for the rest', () => {
+    const root = join(__dirname, '..');
+    for (const e of entries) {
+      if (e.web.status === 'native') {
+        expect(e.web.destination, e.id).toMatch(/\S/);
+        expect(existsSync(join(root, e.web.test ?? '')), `${e.id}: ${e.web.test}`).toBe(true);
+      }
+      if (e.web.status === 'not-in-browser') expect(e.web.reason, e.id).toMatch(/\S/);
     }
   });
 });

@@ -18,6 +18,20 @@ export type Kind = (typeof KINDS)[number];
 export const CLASSIFICATIONS = ['native', 'engine-only', 'terminal-only', 'not-yet-mapped'] as const;
 export type Classification = (typeof CLASSIFICATIONS)[number];
 
+/** Where the browser stands on an id: it does it, it is the engine's, or it can't and says why. */
+export const WEB_STATUSES = ['native', 'engine-only', 'not-in-browser'] as const;
+export type WebStatus = (typeof WEB_STATUSES)[number];
+
+export interface WebMapping {
+  status: WebStatus;
+  /** For native: the place in the web app. */
+  destination?: string;
+  /** For native: the test that covers it. */
+  test?: string;
+  /** For not-in-browser: why, in one line; docs/web/browser-contract.md says what to do instead. */
+  reason?: string;
+}
+
 export interface Entry {
   id: string;
   kind: Kind;
@@ -26,6 +40,8 @@ export interface Entry {
   destination: string;
   scenario: string;
   test: string;
+  /** The browser's side of parity (quail web). */
+  web: WebMapping;
 }
 
 /**
@@ -97,6 +113,159 @@ const NATIVE: Record<string, { destination: string; test: string }> = {
   'slash:/config': { destination: 'Quail ▸ Settings… (⌘,) shows config.toml and opens it', test: WINDOW_TEST },
 };
 
+const T = {
+  transcript: 'test/web-transcript.test.ts',
+  approval: 'test/web-approval.test.ts',
+  pages: 'test/web-pages.test.ts',
+  commands: 'test/web-contract.test.ts',
+  connection: 'test/web-connection.test.ts',
+  server: 'test/web-server.test.ts',
+};
+
+const COMPOSER = 'Type it in the composer; the hub runs it and shows its output';
+const native = (destination: string, test: string): WebMapping => ({ status: 'native', destination, test });
+const notInBrowser = (reason: string): WebMapping => ({ status: 'not-in-browser', reason });
+const ENGINE: WebMapping = { status: 'engine-only' };
+
+const LOCAL_SERVER = 'Runs or tunes the local llama-server on the Mac; the cloud engine uses a remote model.';
+const BENCH = 'Measures local models from the command line; nothing to measure from a browser.';
+const MAC_TOOL = 'A macOS tool; the cloud engine runs on Linux.';
+const TERMINAL_LOOK = 'How the terminal draws quail; the browser has its own look.';
+const SCRIPTING = 'For scripts and pipes: stdout and exit codes reach a shell, not a page.';
+const PROVIDER_KEY = 'Model keys on the cloud engine are server secrets, set by whoever runs it, never from a page.';
+
+/**
+ * The browser's mapping for ids that are not simply "the composer runs it" (slash commands), "the engine does it"
+ * (tools) or "the Settings page shows it" (config keys). Every not-in-browser id here is listed in
+ * docs/web/browser-contract.md.
+ */
+const WEB: Record<string, WebMapping> = {
+  'slash:/auto': native('Auto switch in the status line', T.transcript),
+  'slash:/sessions': native('Conversations page', T.pages),
+  'slash:/resume': native('Conversations page: open one to resume it', T.pages),
+  'slash:/settings': native('Settings page (the command opens it)', T.pages),
+  'slash:/memory': native('Memory page, and /memory in the composer', T.pages),
+  'slash:/doctor': native('Health page, and /doctor in the composer', T.pages),
+  'slash:/model': native('/model opens a pick list of models', T.approval),
+  'slash:/output': native("/output shows the last tool's full output under the transcript", T.commands),
+  'slash:/exit': native('/exit leaves the conversation for the home page', T.commands),
+  'slash:/say': notInBrowser('Reads answers aloud with macOS say, on the machine quail runs on.'),
+  'slash:/connect': notInBrowser(PROVIDER_KEY),
+  'cli:bench': notInBrowser(BENCH),
+  'cli:eval': notInBrowser(BENCH),
+  'cli:pull': notInBrowser(LOCAL_SERVER),
+  'cli:profile': notInBrowser(LOCAL_SERVER),
+  'cli:setup': notInBrowser(PROVIDER_KEY),
+  'cli:shell-init': notInBrowser('Installs a widget in your shell prompt, which a page does not own.'),
+  'cli:cmd': notInBrowser('Suggests a command for your shell prompt; the ?? widget from shell-init calls it.'),
+  'cli:serve': notInBrowser("A local HTTP API for scripts on the Mac; quail web is the browser's server."),
+  'cli:web': native('It is the server the browser talks to', T.server),
+  'cli:config': native('Settings page', T.pages),
+  'cli:settings': native('Settings page', T.pages),
+  'cli:doctor': native('Health page', T.pages),
+  'cli:stats': native('Health page: the last 7 days', T.pages),
+  'cli:sessions': native('Conversations page', T.pages),
+  'cli:memory': native('Memory page', T.pages),
+  'cli:memories': native('Memory page', T.pages),
+  'cli:models': native('/model lists the models the engine can use', T.approval),
+  'cli:help': native('/help, and the command list / opens in the composer', T.commands),
+  'cli:trust': native('/trust in the composer', T.commands),
+  'session-command:code': native('Home: Code', T.pages),
+  'session-command:chat': native('Home: Chat', T.pages),
+  'session-command:ask': native('Home: Ask', T.pages),
+  'session-command:today': native("Home: Today's briefing", T.commands),
+  'flag:--auto': native('Auto switch in the status line', T.transcript),
+  'flag:--plan': native('/plan in the composer', T.commands),
+  'flag:--model': native('/model in the composer', T.approval),
+  'flag:--think': native('/think in the composer', T.commands),
+  'flag:--no-think': native('/think in the composer', T.commands),
+  'flag:--continue': native('Home: Running now and Recent', T.pages),
+  'flag:--resume': native('Conversations page', T.pages),
+  'flag:--allow': native('/permissions in the composer', T.commands),
+  'flag:--deny': native('/permissions in the composer', T.commands),
+  'flag:--help': native('/help in the composer', T.commands),
+  'flag:--version': native('Health page: the checks name the version', T.pages),
+  'flag:--days': native('Health page: the last 7 days', T.pages),
+  'flag:--port': ENGINE,
+  'flag:--host': ENGINE,
+  'flag:--origin': ENGINE,
+  'flag:--token': ENGINE,
+  'flag:--print': notInBrowser(SCRIPTING),
+  'flag:--output-format': notInBrowser(SCRIPTING),
+  'flag:--inline': notInBrowser("Prints into the terminal's scrollback; the page draws its own transcript."),
+  'flag:--worktree': notInBrowser(
+    'Each project on the server is its own clone, so there is no checkout of yours to keep apart from.',
+  ),
+  'flag:--suite': notInBrowser(BENCH),
+  'flag:--runs': notInBrowser(BENCH),
+  'flag:--models': notInBrowser(BENCH),
+  'flag:--suggest': notInBrowser(BENCH),
+  'flag:--label': notInBrowser(BENCH),
+  'flag:--fixtures': notInBrowser(BENCH),
+  'flag:--reasoning': notInBrowser(BENCH),
+  'flag:--tasks': notInBrowser(BENCH),
+  'flag:--record': notInBrowser(BENCH),
+  'flag:--metric': notInBrowser(BENCH),
+  'flag:--depths': notInBrowser(BENCH),
+  'flag:--out': notInBrowser(BENCH),
+  'flag:--raw': notInBrowser('Prints the bare command for the shell widget (quail cmd).'),
+  'flag:--vision': notInBrowser(LOCAL_SERVER),
+  'flag:--refresh': native('/model fetches the current model list each time', T.approval),
+  'flag:--remove': notInBrowser(PROVIDER_KEY),
+  'flag:--url': notInBrowser(LOCAL_SERVER),
+  'flag:--id': notInBrowser(LOCAL_SERVER),
+  'flag:--ctx': notInBrowser(LOCAL_SERVER),
+  'flag:--kv': notInBrowser(LOCAL_SERVER),
+  'flag:--parallel': notInBrowser(LOCAL_SERVER),
+  'flag:--keep-alive': notInBrowser(LOCAL_SERVER),
+  'flag:--no-draft': notInBrowser(LOCAL_SERVER),
+  'event:checkpoint': ENGINE,
+  'event:request': native('Context use in the status line', T.connection),
+  'event:mode': native('Auto and plan in the status line', T.transcript),
+  'tool:chat:screen': notInBrowser(MAC_TOOL),
+  'tool:code:screen': notInBrowser(MAC_TOOL),
+  'tool:chat:reminders': notInBrowser(MAC_TOOL),
+  'config:local.models': notInBrowser(LOCAL_SERVER),
+  'config:local.port': notInBrowser(LOCAL_SERVER),
+  'config:local.start': notInBrowser(LOCAL_SERVER),
+  'config:warmup': notInBrowser(LOCAL_SERVER),
+  'config:startOllama': notInBrowser(LOCAL_SERVER),
+  'config:sandbox': notInBrowser('The macOS sandbox (sandbox-exec); the cloud engine is its own container.'),
+  'config:voice.input': notInBrowser("Voice input uses the Mac's microphone and speech recognition."),
+  'config:voice.speak': notInBrowser('Reads answers aloud with macOS say.'),
+  'config:voice.name': notInBrowser('A macOS say voice.'),
+  'config:voice.rate': notInBrowser('The macOS say speaking rate.'),
+  'config:theme.accent': notInBrowser(TERMINAL_LOOK),
+  'config:theme.accent2': notInBrowser(TERMINAL_LOOK),
+  'config:ui.background': notInBrowser(TERMINAL_LOOK),
+  'config:ui.fullscreen': notInBrowser(TERMINAL_LOOK),
+  'config:ui.mouse': notInBrowser(TERMINAL_LOOK),
+  'config:ui.preserveScrollback': notInBrowser(TERMINAL_LOOK),
+  'config:ui.links': notInBrowser(TERMINAL_LOOK),
+  'config:ui.notifyStyle': notInBrowser('How the terminal signals a finished turn (title or bell).'),
+};
+
+/** The browser's mapping for an id: the table above, else the rule for its kind. */
+function webMapping(id: string, kind: Kind): WebMapping {
+  if (WEB[id]) return WEB[id];
+  switch (kind) {
+    case 'slash':
+      return native(COMPOSER, T.commands);
+    case 'alias':
+      return native(`${COMPOSER} (an alias)`, T.commands);
+    case 'answer':
+      return native('Approval card in the transcript', T.approval);
+    case 'event':
+      return native('The transcript', T.transcript);
+    case 'tool':
+      return ENGINE;
+    case 'config':
+      return native('Settings page, generated from config.fields', T.pages);
+    default:
+      return { status: 'native', destination: '', test: '' };
+  }
+}
+
 /**
  * Runs `build` as a macOS run, since the reminders tool is darwin-only and the inventory must be the same on Linux CI.
  * The web search keys are the caller's to unset (vi.stubEnv in the test).
@@ -121,6 +290,7 @@ function entry(id: string, kind: Kind, label: string, classification: Classifica
     destination: native?.destination ?? '',
     scenario: '',
     test: native?.test ?? '',
+    web: webMapping(id, kind),
   };
 }
 
@@ -190,6 +360,25 @@ export function renderMarkdown(entries: Entry[]): string {
     }
     lines.push('| ID | Kind | Label | Destination |', '| --- | --- | --- | --- |');
     for (const e of rows) lines.push(`| ${cell(e.id)} | ${e.kind} | ${cell(e.label)} | ${cell(e.destination)} |`);
+    lines.push('');
+  }
+  lines.push(
+    '# In the browser',
+    '',
+    'The same list for `quail web`. `native` names the place in the web app, `engine-only` is the engine the page',
+    'talks to, and every `not-in-browser` id is explained in docs/web/browser-contract.md.',
+    '',
+  );
+  for (const status of WEB_STATUSES) {
+    const rows = entries.filter((e) => e.web.status === status);
+    lines.push(`## web: ${status}`, '');
+    if (rows.length === 0) {
+      lines.push('_None._', '');
+      continue;
+    }
+    lines.push('| ID | Kind | Where, or why not |', '| --- | --- | --- |');
+    for (const e of rows)
+      lines.push(`| ${cell(e.id)} | ${e.kind} | ${cell(e.web.destination ?? e.web.reason ?? '')} |`);
     lines.push('');
   }
   return `${lines.join('\n')}\n`;

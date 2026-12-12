@@ -245,3 +245,234 @@ Classifications:
 | tool:code:web_search | tool | web_search |  |
 | tool:code:write_file | tool | write_file |  |
 
+# In the browser
+
+The same list for `quail web`. `native` names the place in the web app, `engine-only` is the engine the page
+talks to, and every `not-in-browser` id is explained in docs/web/browser-contract.md.
+
+## web: native
+
+| ID | Kind | Where, or why not |
+| --- | --- | --- |
+| alias:/? | alias | Type it in the composer; the hub runs it and shows its output (an alias) |
+| alias:/hooks | alias | Type it in the composer; the hub runs it and shows its output (an alias) |
+| alias:/memories | alias | Type it in the composer; the hub runs it and shows its output (an alias) |
+| alias:/quit | alias | Type it in the composer; the hub runs it and shows its output (an alias) |
+| answer:always | answer | Approval card in the transcript |
+| answer:edit | answer | Approval card in the transcript |
+| answer:feedback | answer | Approval card in the transcript |
+| answer:no | answer | Approval card in the transcript |
+| answer:project | answer | Approval card in the transcript |
+| answer:yes | answer | Approval card in the transcript |
+| cli:config | cli | Settings page |
+| cli:doctor | cli | Health page |
+| cli:help | cli | /help, and the command list / opens in the composer |
+| cli:memories | cli | Memory page |
+| cli:memory | cli | Memory page |
+| cli:models | cli | /model lists the models the engine can use |
+| cli:sessions | cli | Conversations page |
+| cli:settings | cli | Settings page |
+| cli:stats | cli | Health page: the last 7 days |
+| cli:trust | cli | /trust in the composer |
+| cli:web | cli | It is the server the browser talks to |
+| config:assistantName | config | Settings page, generated from config.fields |
+| config:autoApprove | config | Settings page, generated from config.fields |
+| config:autoApproveNetwork | config | Settings page, generated from config.fields |
+| config:checkpointDays | config | Settings page, generated from config.fields |
+| config:checkpoints | config | Settings page, generated from config.fields |
+| config:escalateAfter | config | Settings page, generated from config.fields |
+| config:grounding | config | Settings page, generated from config.fields |
+| config:location | config | Settings page, generated from config.fields |
+| config:maxSteps | config | Settings page, generated from config.fields |
+| config:memory.capture | config | Settings page, generated from config.fields |
+| config:models.agent | config | Settings page, generated from config.fields |
+| config:models.ask | config | Settings page, generated from config.fields |
+| config:models.chat | config | Settings page, generated from config.fields |
+| config:models.code | config | Settings page, generated from config.fields |
+| config:models.fast | config | Settings page, generated from config.fields |
+| config:models.heavy | config | Settings page, generated from config.fields |
+| config:permissions.askNetworkAfterSecrets | config | Settings page, generated from config.fields |
+| config:telemetry | config | Settings page, generated from config.fields |
+| config:telemetryDays | config | Settings page, generated from config.fields |
+| config:think.ask | config | Settings page, generated from config.fields |
+| config:think.chat | config | Settings page, generated from config.fields |
+| config:think.code | config | Settings page, generated from config.fields |
+| config:tools.surface | config | Settings page, generated from config.fields |
+| config:ui.notify | config | Settings page, generated from config.fields |
+| config:ui.notifyAfter | config | Settings page, generated from config.fields |
+| config:userName | config | Settings page, generated from config.fields |
+| config:web.provider | config | Settings page, generated from config.fields |
+| config:web.searxngUrl | config | Settings page, generated from config.fields |
+| event:assistant | event | The transcript |
+| event:compacted | event | The transcript |
+| event:compacting | event | The transcript |
+| event:escalated | event | The transcript |
+| event:mode | event | Auto and plan in the status line |
+| event:notice | event | The transcript |
+| event:plan | event | The transcript |
+| event:request | event | Context use in the status line |
+| event:text | event | The transcript |
+| event:thinking | event | The transcript |
+| event:tool_end | event | The transcript |
+| event:tool_progress | event | The transcript |
+| event:tool_start | event | The transcript |
+| flag:--allow | flag | /permissions in the composer |
+| flag:--auto | flag | Auto switch in the status line |
+| flag:--continue | flag | Home: Running now and Recent |
+| flag:--days | flag | Health page: the last 7 days |
+| flag:--deny | flag | /permissions in the composer |
+| flag:--help | flag | /help in the composer |
+| flag:--model | flag | /model in the composer |
+| flag:--no-think | flag | /think in the composer |
+| flag:--plan | flag | /plan in the composer |
+| flag:--refresh | flag | /model fetches the current model list each time |
+| flag:--resume | flag | Conversations page |
+| flag:--think | flag | /think in the composer |
+| flag:--version | flag | Health page: the checks name the version |
+| session-command:ask | session-command | Home: Ask |
+| session-command:chat | session-command | Home: Chat |
+| session-command:code | session-command | Home: Code |
+| session-command:today | session-command | Home: Today's briefing |
+| slash:/agents | slash | Type it in the composer; the hub runs it and shows its output |
+| slash:/auto | slash | Auto switch in the status line |
+| slash:/chat | slash | Type it in the composer; the hub runs it and shows its output |
+| slash:/clear | slash | Type it in the composer; the hub runs it and shows its output |
+| slash:/code | slash | Type it in the composer; the hub runs it and shows its output |
+| slash:/compact | slash | Type it in the composer; the hub runs it and shows its output |
+| slash:/config | slash | Type it in the composer; the hub runs it and shows its output |
+| slash:/context | slash | Type it in the composer; the hub runs it and shows its output |
+| slash:/copy | slash | Type it in the composer; the hub runs it and shows its output |
+| slash:/diff | slash | Type it in the composer; the hub runs it and shows its output |
+| slash:/doctor | slash | Health page, and /doctor in the composer |
+| slash:/exit | slash | /exit leaves the conversation for the home page |
+| slash:/export | slash | Type it in the composer; the hub runs it and shows its output |
+| slash:/heavy | slash | Type it in the composer; the hub runs it and shows its output |
+| slash:/help | slash | Type it in the composer; the hub runs it and shows its output |
+| slash:/jobs | slash | Type it in the composer; the hub runs it and shows its output |
+| slash:/mcp | slash | Type it in the composer; the hub runs it and shows its output |
+| slash:/memory | slash | Memory page, and /memory in the composer |
+| slash:/model | slash | /model opens a pick list of models |
+| slash:/output | slash | /output shows the last tool's full output under the transcript |
+| slash:/perf | slash | Type it in the composer; the hub runs it and shows its output |
+| slash:/permissions | slash | Type it in the composer; the hub runs it and shows its output |
+| slash:/plan | slash | Type it in the composer; the hub runs it and shows its output |
+| slash:/rename | slash | Type it in the composer; the hub runs it and shows its output |
+| slash:/resume | slash | Conversations page: open one to resume it |
+| slash:/retry | slash | Type it in the composer; the hub runs it and shows its output |
+| slash:/rewind | slash | Type it in the composer; the hub runs it and shows its output |
+| slash:/sessions | slash | Conversations page |
+| slash:/settings | slash | Settings page (the command opens it) |
+| slash:/think | slash | Type it in the composer; the hub runs it and shows its output |
+| slash:/todos | slash | Type it in the composer; the hub runs it and shows its output |
+| slash:/trust | slash | Type it in the composer; the hub runs it and shows its output |
+| slash:/undo | slash | Type it in the composer; the hub runs it and shows its output |
+| slash:/web | slash | Type it in the composer; the hub runs it and shows its output |
+
+## web: engine-only
+
+| ID | Kind | Where, or why not |
+| --- | --- | --- |
+| event:checkpoint | event |  |
+| flag:--host | flag |  |
+| flag:--origin | flag |  |
+| flag:--port | flag |  |
+| flag:--token | flag |  |
+| tool:ask:calculate | tool |  |
+| tool:ask:fetch_url | tool |  |
+| tool:ask:location | tool |  |
+| tool:ask:now | tool |  |
+| tool:ask:places | tool |  |
+| tool:ask:route | tool |  |
+| tool:ask:weather | tool |  |
+| tool:ask:web_search | tool |  |
+| tool:chat:calculate | tool |  |
+| tool:chat:fetch_url | tool |  |
+| tool:chat:grep | tool |  |
+| tool:chat:list_dir | tool |  |
+| tool:chat:location | tool |  |
+| tool:chat:memory | tool |  |
+| tool:chat:notes | tool |  |
+| tool:chat:now | tool |  |
+| tool:chat:places | tool |  |
+| tool:chat:read_file | tool |  |
+| tool:chat:route | tool |  |
+| tool:chat:run_command | tool |  |
+| tool:chat:todos | tool |  |
+| tool:chat:weather | tool |  |
+| tool:chat:web_search | tool |  |
+| tool:code:calculate | tool |  |
+| tool:code:code_nav | tool |  |
+| tool:code:edit_file | tool |  |
+| tool:code:exit_plan | tool |  |
+| tool:code:fetch_url | tool |  |
+| tool:code:grep | tool |  |
+| tool:code:jobs | tool |  |
+| tool:code:list_dir | tool |  |
+| tool:code:plan | tool |  |
+| tool:code:read_file | tool |  |
+| tool:code:run_command | tool |  |
+| tool:code:web_search | tool |  |
+| tool:code:write_file | tool |  |
+
+## web: not-in-browser
+
+| ID | Kind | Where, or why not |
+| --- | --- | --- |
+| cli:bench | cli | Measures local models from the command line; nothing to measure from a browser. |
+| cli:cmd | cli | Suggests a command for your shell prompt; the ?? widget from shell-init calls it. |
+| cli:eval | cli | Measures local models from the command line; nothing to measure from a browser. |
+| cli:profile | cli | Runs or tunes the local llama-server on the Mac; the cloud engine uses a remote model. |
+| cli:pull | cli | Runs or tunes the local llama-server on the Mac; the cloud engine uses a remote model. |
+| cli:serve | cli | A local HTTP API for scripts on the Mac; quail web is the browser's server. |
+| cli:setup | cli | Model keys on the cloud engine are server secrets, set by whoever runs it, never from a page. |
+| cli:shell-init | cli | Installs a widget in your shell prompt, which a page does not own. |
+| config:local.models | config | Runs or tunes the local llama-server on the Mac; the cloud engine uses a remote model. |
+| config:local.port | config | Runs or tunes the local llama-server on the Mac; the cloud engine uses a remote model. |
+| config:local.start | config | Runs or tunes the local llama-server on the Mac; the cloud engine uses a remote model. |
+| config:sandbox | config | The macOS sandbox (sandbox-exec); the cloud engine is its own container. |
+| config:startOllama | config | Runs or tunes the local llama-server on the Mac; the cloud engine uses a remote model. |
+| config:theme.accent | config | How the terminal draws quail; the browser has its own look. |
+| config:theme.accent2 | config | How the terminal draws quail; the browser has its own look. |
+| config:ui.background | config | How the terminal draws quail; the browser has its own look. |
+| config:ui.fullscreen | config | How the terminal draws quail; the browser has its own look. |
+| config:ui.links | config | How the terminal draws quail; the browser has its own look. |
+| config:ui.mouse | config | How the terminal draws quail; the browser has its own look. |
+| config:ui.notifyStyle | config | How the terminal signals a finished turn (title or bell). |
+| config:ui.preserveScrollback | config | How the terminal draws quail; the browser has its own look. |
+| config:voice.input | config | Voice input uses the Mac's microphone and speech recognition. |
+| config:voice.name | config | A macOS say voice. |
+| config:voice.rate | config | The macOS say speaking rate. |
+| config:voice.speak | config | Reads answers aloud with macOS say. |
+| config:warmup | config | Runs or tunes the local llama-server on the Mac; the cloud engine uses a remote model. |
+| flag:--ctx | flag | Runs or tunes the local llama-server on the Mac; the cloud engine uses a remote model. |
+| flag:--depths | flag | Measures local models from the command line; nothing to measure from a browser. |
+| flag:--fixtures | flag | Measures local models from the command line; nothing to measure from a browser. |
+| flag:--id | flag | Runs or tunes the local llama-server on the Mac; the cloud engine uses a remote model. |
+| flag:--inline | flag | Prints into the terminal's scrollback; the page draws its own transcript. |
+| flag:--keep-alive | flag | Runs or tunes the local llama-server on the Mac; the cloud engine uses a remote model. |
+| flag:--kv | flag | Runs or tunes the local llama-server on the Mac; the cloud engine uses a remote model. |
+| flag:--label | flag | Measures local models from the command line; nothing to measure from a browser. |
+| flag:--metric | flag | Measures local models from the command line; nothing to measure from a browser. |
+| flag:--models | flag | Measures local models from the command line; nothing to measure from a browser. |
+| flag:--no-draft | flag | Runs or tunes the local llama-server on the Mac; the cloud engine uses a remote model. |
+| flag:--out | flag | Measures local models from the command line; nothing to measure from a browser. |
+| flag:--output-format | flag | For scripts and pipes: stdout and exit codes reach a shell, not a page. |
+| flag:--parallel | flag | Runs or tunes the local llama-server on the Mac; the cloud engine uses a remote model. |
+| flag:--print | flag | For scripts and pipes: stdout and exit codes reach a shell, not a page. |
+| flag:--raw | flag | Prints the bare command for the shell widget (quail cmd). |
+| flag:--reasoning | flag | Measures local models from the command line; nothing to measure from a browser. |
+| flag:--record | flag | Measures local models from the command line; nothing to measure from a browser. |
+| flag:--remove | flag | Model keys on the cloud engine are server secrets, set by whoever runs it, never from a page. |
+| flag:--runs | flag | Measures local models from the command line; nothing to measure from a browser. |
+| flag:--suggest | flag | Measures local models from the command line; nothing to measure from a browser. |
+| flag:--suite | flag | Measures local models from the command line; nothing to measure from a browser. |
+| flag:--tasks | flag | Measures local models from the command line; nothing to measure from a browser. |
+| flag:--url | flag | Runs or tunes the local llama-server on the Mac; the cloud engine uses a remote model. |
+| flag:--vision | flag | Runs or tunes the local llama-server on the Mac; the cloud engine uses a remote model. |
+| flag:--worktree | flag | Each project on the server is its own clone, so there is no checkout of yours to keep apart from. |
+| slash:/connect | slash | Model keys on the cloud engine are server secrets, set by whoever runs it, never from a page. |
+| slash:/say | slash | Reads answers aloud with macOS say, on the machine quail runs on. |
+| tool:chat:reminders | tool | A macOS tool; the cloud engine runs on Linux. |
+| tool:chat:screen | tool | A macOS tool; the cloud engine runs on Linux. |
+| tool:code:screen | tool | A macOS tool; the cloud engine runs on Linux. |
+

@@ -1,0 +1,27 @@
+# Browser contract
+
+`quail web` aims for complete parity with the terminal. Some features only make sense on the Mac quail runs on, or
+in a shell. This page lists each one, says why the browser leaves it out, and says what to do instead. Nothing here
+is allowed to drop a feature silently: every id the parity inventory marks `not-in-browser`
+(`web.status` in `docs/parity/inventory.json`) appears in the table exactly once, and `test/web-contract.test.ts`
+fails when one is missing or repeated.
+
+The browser talks to the cloud engine: Linux in a container on Fly.io, on a remote model. Everything else, every
+slash command typed in the composer, every page and every approval, is in the browser; the inventory names where.
+
+| Behaviour | Inventory ids | Why the browser leaves it out | Instead |
+|---|---|---|---|
+| The local llama-server: downloading, pinning and tuning models, and starting the server | `cli:pull` `cli:profile` `config:local.models` `config:local.port` `config:local.start` `config:startOllama` `config:warmup` `flag:--vision` `flag:--ctx` `flag:--kv` `flag:--parallel` `flag:--keep-alive` `flag:--no-draft` `flag:--url` `flag:--id` | They run or tune the local model server on the Mac. The cloud engine uses a remote model and has no local server. | Run `quail pull`, `quail profile` and the `local.*` settings on the Mac. In the browser, `/model` switches between the models the cloud engine can use. |
+| Benchmarks and evals | `cli:bench` `cli:eval` `flag:--suite` `flag:--runs` `flag:--models` `flag:--suggest` `flag:--label` `flag:--fixtures` `flag:--reasoning` `flag:--tasks` `flag:--record` `flag:--metric` `flag:--depths` `flag:--out` | They measure local models from the command line. There is nothing to measure from a page. | Run `quail bench` and `quail eval` on the Mac. The Health page shows the cloud engine's last week of requests. |
+| Model provider keys | `cli:setup` `flag:--remove` `slash:/connect` | On the cloud engine a model key is a server secret. A stolen session cookie must not be enough to swap it. | Set it on the server with `fly secrets set OPENROUTER_API_KEY=…`. On the Mac, `quail setup openrouter`. `/connect` in the browser says this too. |
+| macOS tools: screen control and Apple Reminders | `tool:chat:screen` `tool:code:screen` `tool:chat:reminders` | They drive macOS apps. The cloud engine runs on Linux, so the model doesn't get them there. | Use the terminal or the Mac app for them. Todos and notes work in the browser. |
+| The macOS sandbox | `config:sandbox` | It wraps commands in `sandbox-exec`, which is macOS only. The cloud engine is its own container, and every command still asks first. | Nothing to do: the container is the boundary on the server. |
+| Reading answers aloud | `slash:/say` `config:voice.speak` `config:voice.name` `config:voice.rate` | They use macOS `say`, on the machine quail runs on, not on your device. | Use your device's own screen reader or read-aloud. On the Mac, `/say` in the terminal. |
+| Voice input | `config:voice.input` | It uses the Mac's microphone and speech recognition. | Use your device's dictation in the composer. |
+| How the terminal draws quail | `config:theme.accent` `config:theme.accent2` `config:ui.background` `config:ui.fullscreen` `config:ui.links` `config:ui.mouse` `config:ui.preserveScrollback` | They set colours, the alternate screen, hyperlinks, mouse reporting and scrollback for a terminal. The page has its own look. | Nothing to do: the page always uses quail's twilight palette and scrolls natively. |
+| How the terminal signals a finished turn | `config:ui.notifyStyle` | It chooses between the terminal title and the bell. | The browser raises a notification while the tab is hidden, following `ui.notify` and `ui.notifyAfter`, and counts waiting approvals in the tab title. |
+| Printing into the terminal's scrollback | `flag:--inline` | It prints into the terminal's scrollback instead of a fullscreen view. The page draws its own transcript. | Nothing to do: the transcript is the page. |
+| Scripts, pipes and exit codes | `flag:--print` `flag:--output-format` | A pipe and an exit code reach a shell, not a page. | Run `quail -p … --output-format stream-json` in a shell. |
+| The shell widget | `cli:shell-init` `cli:cmd` `flag:--raw` | They put a `??` widget in your shell's prompt and print a bare command for it. A page does not own your shell. | Set it up with `eval "$(quail shell-init zsh)"` on the Mac. |
+| The local HTTP API | `cli:serve` | A local API on 127.0.0.1 for scripts on the Mac. | `quail web` is the browser's server. Scripts on the Mac keep using `quail serve`. |
+| Working in a git worktree | `flag:--worktree` | Each project on the server is its own clone, so there is no checkout of yours to keep apart from. | Clone the repository again under another name on the Projects page for a second working copy. |

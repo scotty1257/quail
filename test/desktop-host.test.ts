@@ -410,6 +410,21 @@ describe('session host', () => {
     expect(replyFor(snap.requestId)).toMatchObject({ ok: true, result: { cwd: dir } });
   });
 
+  it("opens today's briefing as a chat whose first turn is the briefing prompt, as quail today does", async () => {
+    host = new SessionHost({
+      config: testConfig(),
+      send: (f) => frames.push(f),
+      briefing: async () => 'BRIEFING DATA',
+    });
+    fake.script = [{ content: 'Good morning.' }];
+    const open = request('session.open', { cwd: projectDir(), today: true });
+    await host.handle(open);
+    expect(replyFor(open.requestId)).toMatchObject({ ok: true, result: { mode: 'chat' } });
+    const started = (await waitForController('turn.started')) as { input: string };
+    expect(started.input).toContain('BRIEFING DATA');
+    await waitForController('turn.ended');
+  });
+
   it("tells the app the config's notify settings when it opens", async () => {
     const config = testConfig();
     host = new SessionHost({

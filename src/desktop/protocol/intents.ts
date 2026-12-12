@@ -33,6 +33,8 @@ export const methodSchemas = {
     resume: z.string().min(1).optional(),
     continue: z.boolean().optional(),
     model: z.string().min(1).optional(),
+    /** 1.1: today's briefing, as `quail today`: a chat whose first turn is the briefing the engine gathers. */
+    today: z.boolean().optional(),
   }),
   'session.snapshot': z.strictObject({ sessionId }),
   'session.close': z.strictObject({ sessionId }),

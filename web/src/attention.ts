@@ -35,6 +35,8 @@ interface AttentionDeps {
   baseTitle: string;
   /** ui.notifyAfter, in milliseconds (per conversation when a function): a faster reply is not worth a notification. */
   notifyAfterMs: number | ((sessionId: string) => number);
+  /** ui.notify for a conversation; without it, every conversation notifies. */
+  wants?: (sessionId: string) => boolean;
 }
 
 /**
@@ -53,7 +55,7 @@ export class Attention {
     switch (line?.kind) {
       case 'approval.requested':
         this.waiting.add(`${f.sessionId}/${line.decisionId}`);
-        this.raise({ kind: 'approval', block: line }, cwd);
+        this.raise(f.sessionId, { kind: 'approval', block: line }, cwd);
         this.retitle();
         return;
       case 'approval.answered':
@@ -68,19 +70,20 @@ export class Attention {
         const began = this.started.get(f.sessionId);
         this.started.delete(f.sessionId);
         if (line.outcome === 'error') {
-          this.raise({ kind: 'error' }, cwd);
+          this.raise(f.sessionId, { kind: 'error' }, cwd);
           return;
         }
         const after = this.deps.notifyAfterMs;
         const limit = typeof after === 'number' ? after : after(f.sessionId);
         const slow = began !== undefined && this.deps.now() - began >= limit;
-        if (line.outcome === 'done' && slow) this.raise({ kind: 'done' }, cwd);
+        if (line.outcome === 'done' && slow) this.raise(f.sessionId, { kind: 'done' }, cwd);
         return;
       }
     }
   }
 
-  private raise(event: AttentionEvent, cwd: string): void {
+  private raise(sessionId: string, event: AttentionEvent, cwd: string): void {
+    if (this.deps.wants && !this.deps.wants(sessionId)) return;
     if (this.deps.hidden()) this.deps.notify(notificationFor(event, cwd));
   }
 

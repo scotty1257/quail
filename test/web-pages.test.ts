@@ -2,7 +2,9 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { parseRoute, routePath } from '../web/src/router';
+import { HealthPage } from '../web/src/views/Health';
 import { MemoryView } from '../web/src/views/Memory';
+import { cloneParams } from '../web/src/views/Projects';
 import { findSessions, SessionList } from '../web/src/views/Sessions';
 import { SettingsView } from '../web/src/views/Settings';
 import { creationOptions, credentialJSON, fromB64url, toB64url } from '../web/src/webauthn';
@@ -155,6 +157,23 @@ describe('the passkey ceremony in the page', () => {
       id: 'abc',
       rawId: 'AQI',
       response: { clientDataJSON: 'Aw', attestationObject: 'BA' },
+    });
+  });
+});
+
+describe('the health page', () => {
+  it('names the engine version, as quail --version does', () => {
+    const out = html(createElement(HealthPage, { request: (async () => ({})) as never, version: '0.42.0' }));
+    expect(out).toContain('quail 0.42.0');
+  });
+});
+
+describe('the projects page', () => {
+  it('clones with an optional name, so a second working copy can sit beside the first', () => {
+    expect(cloneParams(' https://github.com/me/site.git ', '')).toEqual({ url: 'https://github.com/me/site.git' });
+    expect(cloneParams('https://github.com/me/site.git', ' site-2 ')).toEqual({
+      url: 'https://github.com/me/site.git',
+      name: 'site-2',
     });
   });
 });

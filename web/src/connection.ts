@@ -64,6 +64,8 @@ export class Connection {
   private retryMs = FIRST_RETRY_MS;
   private nextId = 0;
   private stopped = false;
+  /** The engine's version, from the last ready frame. */
+  engineVersion?: string;
   private readonly pending = new Map<
     string,
     { resolve: (r: Record<string, unknown>) => void; reject: (e: Error) => void }
@@ -153,6 +155,7 @@ export class Connection {
       return;
     }
     if (frame.kind === 'ready') {
+      this.engineVersion = frame.engine.version;
       this.ready();
       return;
     }

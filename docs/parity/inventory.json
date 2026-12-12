@@ -6,7 +6,12 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Type it in the composer; the hub runs it and shows its output (an alias)",
+      "test": "test/web-contract.test.ts"
+    }
   },
   {
     "id": "alias:/hooks",
@@ -15,7 +20,12 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Type it in the composer; the hub runs it and shows its output (an alias)",
+      "test": "test/web-contract.test.ts"
+    }
   },
   {
     "id": "alias:/memories",
@@ -24,7 +34,12 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Type it in the composer; the hub runs it and shows its output (an alias)",
+      "test": "test/web-contract.test.ts"
+    }
   },
   {
     "id": "alias:/quit",
@@ -33,7 +48,12 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Type it in the composer; the hub runs it and shows its output (an alias)",
+      "test": "test/web-contract.test.ts"
+    }
   },
   {
     "id": "answer:always",
@@ -42,7 +62,12 @@
     "classification": "native",
     "destination": "Approval card above the message box (DecisionBar): Allow for this session",
     "scenario": "",
-    "test": "macos/QuailApp/Tests/QuailTests/DecisionTextTests.swift"
+    "test": "macos/QuailApp/Tests/QuailTests/DecisionTextTests.swift",
+    "web": {
+      "status": "native",
+      "destination": "Approval card in the transcript",
+      "test": "test/web-approval.test.ts"
+    }
   },
   {
     "id": "answer:edit",
@@ -51,7 +76,12 @@
     "classification": "native",
     "destination": "Approval card above the message box (DecisionBar): Edit command…, then Run edited command",
     "scenario": "",
-    "test": "macos/QuailApp/Tests/QuailTests/DecisionTextTests.swift"
+    "test": "macos/QuailApp/Tests/QuailTests/DecisionTextTests.swift",
+    "web": {
+      "status": "native",
+      "destination": "Approval card in the transcript",
+      "test": "test/web-approval.test.ts"
+    }
   },
   {
     "id": "answer:feedback",
@@ -60,7 +90,12 @@
     "classification": "native",
     "destination": "Approval card above the message box (DecisionBar): Decline with feedback…",
     "scenario": "",
-    "test": "macos/QuailApp/Tests/QuailTests/DecisionTextTests.swift"
+    "test": "macos/QuailApp/Tests/QuailTests/DecisionTextTests.swift",
+    "web": {
+      "status": "native",
+      "destination": "Approval card in the transcript",
+      "test": "test/web-approval.test.ts"
+    }
   },
   {
     "id": "answer:no",
@@ -69,7 +104,12 @@
     "classification": "native",
     "destination": "Approval card above the message box (DecisionBar): Decline (Escape)",
     "scenario": "",
-    "test": "macos/QuailApp/Tests/QuailTests/DecisionTextTests.swift"
+    "test": "macos/QuailApp/Tests/QuailTests/DecisionTextTests.swift",
+    "web": {
+      "status": "native",
+      "destination": "Approval card in the transcript",
+      "test": "test/web-approval.test.ts"
+    }
   },
   {
     "id": "answer:project",
@@ -78,7 +118,12 @@
     "classification": "native",
     "destination": "Approval card above the message box (DecisionBar): Always allow in this project",
     "scenario": "",
-    "test": "macos/QuailApp/Tests/QuailTests/DecisionTextTests.swift"
+    "test": "macos/QuailApp/Tests/QuailTests/DecisionTextTests.swift",
+    "web": {
+      "status": "native",
+      "destination": "Approval card in the transcript",
+      "test": "test/web-approval.test.ts"
+    }
   },
   {
     "id": "answer:yes",
@@ -87,7 +132,12 @@
     "classification": "native",
     "destination": "Approval card above the message box (DecisionBar): Allow once (⌘Return)",
     "scenario": "",
-    "test": "macos/QuailApp/Tests/QuailTests/DecisionTextTests.swift"
+    "test": "macos/QuailApp/Tests/QuailTests/DecisionTextTests.swift",
+    "web": {
+      "status": "native",
+      "destination": "Approval card in the transcript",
+      "test": "test/web-approval.test.ts"
+    }
   },
   {
     "id": "cli:bench",
@@ -96,7 +146,11 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "not-in-browser",
+      "reason": "Measures local models from the command line; nothing to measure from a browser."
+    }
   },
   {
     "id": "cli:cmd",
@@ -105,7 +159,11 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "not-in-browser",
+      "reason": "Suggests a command for your shell prompt; the ?? widget from shell-init calls it."
+    }
   },
   {
     "id": "cli:config",
@@ -114,7 +172,12 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Settings page",
+      "test": "test/web-pages.test.ts"
+    }
   },
   {
     "id": "cli:doctor",
@@ -123,7 +186,12 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Health page",
+      "test": "test/web-pages.test.ts"
+    }
   },
   {
     "id": "cli:eval",
@@ -132,7 +200,11 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "not-in-browser",
+      "reason": "Measures local models from the command line; nothing to measure from a browser."
+    }
   },
   {
     "id": "cli:help",
@@ -141,7 +213,12 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "/help, and the command list / opens in the composer",
+      "test": "test/web-contract.test.ts"
+    }
   },
   {
     "id": "cli:memories",
@@ -150,7 +227,12 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Memory page",
+      "test": "test/web-pages.test.ts"
+    }
   },
   {
     "id": "cli:memory",
@@ -159,7 +241,12 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Memory page",
+      "test": "test/web-pages.test.ts"
+    }
   },
   {
     "id": "cli:models",
@@ -168,7 +255,12 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "/model lists the models the engine can use",
+      "test": "test/web-approval.test.ts"
+    }
   },
   {
     "id": "cli:profile",
@@ -177,7 +269,11 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "not-in-browser",
+      "reason": "Runs or tunes the local llama-server on the Mac; the cloud engine uses a remote model."
+    }
   },
   {
     "id": "cli:pull",
@@ -186,7 +282,11 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "not-in-browser",
+      "reason": "Runs or tunes the local llama-server on the Mac; the cloud engine uses a remote model."
+    }
   },
   {
     "id": "cli:serve",
@@ -195,7 +295,11 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "not-in-browser",
+      "reason": "A local HTTP API for scripts on the Mac; quail web is the browser's server."
+    }
   },
   {
     "id": "cli:sessions",
@@ -204,7 +308,12 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Conversations page",
+      "test": "test/web-pages.test.ts"
+    }
   },
   {
     "id": "cli:settings",
@@ -213,7 +322,12 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Settings page",
+      "test": "test/web-pages.test.ts"
+    }
   },
   {
     "id": "cli:setup",
@@ -222,7 +336,11 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "not-in-browser",
+      "reason": "Model keys on the cloud engine are server secrets, set by whoever runs it, never from a page."
+    }
   },
   {
     "id": "cli:shell-init",
@@ -231,7 +349,11 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "not-in-browser",
+      "reason": "Installs a widget in your shell prompt, which a page does not own."
+    }
   },
   {
     "id": "cli:stats",
@@ -240,7 +362,12 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Health page: the last 7 days",
+      "test": "test/web-pages.test.ts"
+    }
   },
   {
     "id": "cli:trust",
@@ -249,7 +376,12 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "/trust in the composer",
+      "test": "test/web-contract.test.ts"
+    }
   },
   {
     "id": "cli:web",
@@ -258,7 +390,12 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "It is the server the browser talks to",
+      "test": "test/web-server.test.ts"
+    }
   },
   {
     "id": "config:assistantName",
@@ -267,7 +404,12 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Settings page, generated from config.fields",
+      "test": "test/web-pages.test.ts"
+    }
   },
   {
     "id": "config:autoApprove",
@@ -276,7 +418,12 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Settings page, generated from config.fields",
+      "test": "test/web-pages.test.ts"
+    }
   },
   {
     "id": "config:autoApproveNetwork",
@@ -285,7 +432,12 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Settings page, generated from config.fields",
+      "test": "test/web-pages.test.ts"
+    }
   },
   {
     "id": "config:checkpointDays",
@@ -294,7 +446,12 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Settings page, generated from config.fields",
+      "test": "test/web-pages.test.ts"
+    }
   },
   {
     "id": "config:checkpoints",
@@ -303,7 +460,12 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Settings page, generated from config.fields",
+      "test": "test/web-pages.test.ts"
+    }
   },
   {
     "id": "config:escalateAfter",
@@ -312,7 +474,12 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Settings page, generated from config.fields",
+      "test": "test/web-pages.test.ts"
+    }
   },
   {
     "id": "config:grounding",
@@ -321,7 +488,12 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Settings page, generated from config.fields",
+      "test": "test/web-pages.test.ts"
+    }
   },
   {
     "id": "config:local.models",
@@ -330,7 +502,11 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "not-in-browser",
+      "reason": "Runs or tunes the local llama-server on the Mac; the cloud engine uses a remote model."
+    }
   },
   {
     "id": "config:local.port",
@@ -339,7 +515,11 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "not-in-browser",
+      "reason": "Runs or tunes the local llama-server on the Mac; the cloud engine uses a remote model."
+    }
   },
   {
     "id": "config:local.start",
@@ -348,7 +528,11 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "not-in-browser",
+      "reason": "Runs or tunes the local llama-server on the Mac; the cloud engine uses a remote model."
+    }
   },
   {
     "id": "config:location",
@@ -357,7 +541,12 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Settings page, generated from config.fields",
+      "test": "test/web-pages.test.ts"
+    }
   },
   {
     "id": "config:maxSteps",
@@ -366,7 +555,12 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Settings page, generated from config.fields",
+      "test": "test/web-pages.test.ts"
+    }
   },
   {
     "id": "config:memory.capture",
@@ -375,7 +569,12 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Settings page, generated from config.fields",
+      "test": "test/web-pages.test.ts"
+    }
   },
   {
     "id": "config:models.agent",
@@ -384,7 +583,12 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Settings page, generated from config.fields",
+      "test": "test/web-pages.test.ts"
+    }
   },
   {
     "id": "config:models.ask",
@@ -393,7 +597,12 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Settings page, generated from config.fields",
+      "test": "test/web-pages.test.ts"
+    }
   },
   {
     "id": "config:models.chat",
@@ -402,7 +611,12 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Settings page, generated from config.fields",
+      "test": "test/web-pages.test.ts"
+    }
   },
   {
     "id": "config:models.code",
@@ -411,7 +625,12 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Settings page, generated from config.fields",
+      "test": "test/web-pages.test.ts"
+    }
   },
   {
     "id": "config:models.fast",
@@ -420,7 +639,12 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Settings page, generated from config.fields",
+      "test": "test/web-pages.test.ts"
+    }
   },
   {
     "id": "config:models.heavy",
@@ -429,7 +653,12 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Settings page, generated from config.fields",
+      "test": "test/web-pages.test.ts"
+    }
   },
   {
     "id": "config:permissions.askNetworkAfterSecrets",
@@ -438,7 +667,12 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Settings page, generated from config.fields",
+      "test": "test/web-pages.test.ts"
+    }
   },
   {
     "id": "config:sandbox",
@@ -447,7 +681,11 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "not-in-browser",
+      "reason": "The macOS sandbox (sandbox-exec); the cloud engine is its own container."
+    }
   },
   {
     "id": "config:startOllama",
@@ -456,7 +694,11 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "not-in-browser",
+      "reason": "Runs or tunes the local llama-server on the Mac; the cloud engine uses a remote model."
+    }
   },
   {
     "id": "config:telemetry",
@@ -465,7 +707,12 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Settings page, generated from config.fields",
+      "test": "test/web-pages.test.ts"
+    }
   },
   {
     "id": "config:telemetryDays",
@@ -474,7 +721,12 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Settings page, generated from config.fields",
+      "test": "test/web-pages.test.ts"
+    }
   },
   {
     "id": "config:theme.accent",
@@ -483,7 +735,11 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "not-in-browser",
+      "reason": "How the terminal draws quail; the browser has its own look."
+    }
   },
   {
     "id": "config:theme.accent2",
@@ -492,7 +748,11 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "not-in-browser",
+      "reason": "How the terminal draws quail; the browser has its own look."
+    }
   },
   {
     "id": "config:think.ask",
@@ -501,7 +761,12 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Settings page, generated from config.fields",
+      "test": "test/web-pages.test.ts"
+    }
   },
   {
     "id": "config:think.chat",
@@ -510,7 +775,12 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Settings page, generated from config.fields",
+      "test": "test/web-pages.test.ts"
+    }
   },
   {
     "id": "config:think.code",
@@ -519,7 +789,12 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Settings page, generated from config.fields",
+      "test": "test/web-pages.test.ts"
+    }
   },
   {
     "id": "config:tools.surface",
@@ -528,7 +803,12 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Settings page, generated from config.fields",
+      "test": "test/web-pages.test.ts"
+    }
   },
   {
     "id": "config:ui.background",
@@ -537,7 +817,11 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "not-in-browser",
+      "reason": "How the terminal draws quail; the browser has its own look."
+    }
   },
   {
     "id": "config:ui.fullscreen",
@@ -546,7 +830,11 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "not-in-browser",
+      "reason": "How the terminal draws quail; the browser has its own look."
+    }
   },
   {
     "id": "config:ui.links",
@@ -555,7 +843,11 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "not-in-browser",
+      "reason": "How the terminal draws quail; the browser has its own look."
+    }
   },
   {
     "id": "config:ui.mouse",
@@ -564,7 +856,11 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "not-in-browser",
+      "reason": "How the terminal draws quail; the browser has its own look."
+    }
   },
   {
     "id": "config:ui.notify",
@@ -573,7 +869,12 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Settings page, generated from config.fields",
+      "test": "test/web-pages.test.ts"
+    }
   },
   {
     "id": "config:ui.notifyAfter",
@@ -582,7 +883,12 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Settings page, generated from config.fields",
+      "test": "test/web-pages.test.ts"
+    }
   },
   {
     "id": "config:ui.notifyStyle",
@@ -591,7 +897,11 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "not-in-browser",
+      "reason": "How the terminal signals a finished turn (title or bell)."
+    }
   },
   {
     "id": "config:ui.preserveScrollback",
@@ -600,7 +910,11 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "not-in-browser",
+      "reason": "How the terminal draws quail; the browser has its own look."
+    }
   },
   {
     "id": "config:userName",
@@ -609,7 +923,12 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Settings page, generated from config.fields",
+      "test": "test/web-pages.test.ts"
+    }
   },
   {
     "id": "config:voice.input",
@@ -618,7 +937,11 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "not-in-browser",
+      "reason": "Voice input uses the Mac's microphone and speech recognition."
+    }
   },
   {
     "id": "config:voice.name",
@@ -627,7 +950,11 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "not-in-browser",
+      "reason": "A macOS say voice."
+    }
   },
   {
     "id": "config:voice.rate",
@@ -636,7 +963,11 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "not-in-browser",
+      "reason": "The macOS say speaking rate."
+    }
   },
   {
     "id": "config:voice.speak",
@@ -645,7 +976,11 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "not-in-browser",
+      "reason": "Reads answers aloud with macOS say."
+    }
   },
   {
     "id": "config:warmup",
@@ -654,7 +989,11 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "not-in-browser",
+      "reason": "Runs or tunes the local llama-server on the Mac; the cloud engine uses a remote model."
+    }
   },
   {
     "id": "config:web.provider",
@@ -663,7 +1002,12 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Settings page, generated from config.fields",
+      "test": "test/web-pages.test.ts"
+    }
   },
   {
     "id": "config:web.searxngUrl",
@@ -672,7 +1016,12 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Settings page, generated from config.fields",
+      "test": "test/web-pages.test.ts"
+    }
   },
   {
     "id": "event:assistant",
@@ -681,7 +1030,12 @@
     "classification": "engine-only",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "The transcript",
+      "test": "test/web-transcript.test.ts"
+    }
   },
   {
     "id": "event:checkpoint",
@@ -690,7 +1044,10 @@
     "classification": "engine-only",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "engine-only"
+    }
   },
   {
     "id": "event:compacted",
@@ -699,7 +1056,12 @@
     "classification": "engine-only",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "The transcript",
+      "test": "test/web-transcript.test.ts"
+    }
   },
   {
     "id": "event:compacting",
@@ -708,7 +1070,12 @@
     "classification": "engine-only",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "The transcript",
+      "test": "test/web-transcript.test.ts"
+    }
   },
   {
     "id": "event:escalated",
@@ -717,7 +1084,12 @@
     "classification": "engine-only",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "The transcript",
+      "test": "test/web-transcript.test.ts"
+    }
   },
   {
     "id": "event:mode",
@@ -726,7 +1098,12 @@
     "classification": "engine-only",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Auto and plan in the status line",
+      "test": "test/web-transcript.test.ts"
+    }
   },
   {
     "id": "event:notice",
@@ -735,7 +1112,12 @@
     "classification": "engine-only",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "The transcript",
+      "test": "test/web-transcript.test.ts"
+    }
   },
   {
     "id": "event:plan",
@@ -744,7 +1126,12 @@
     "classification": "engine-only",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "The transcript",
+      "test": "test/web-transcript.test.ts"
+    }
   },
   {
     "id": "event:request",
@@ -753,7 +1140,12 @@
     "classification": "engine-only",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Context use in the status line",
+      "test": "test/web-connection.test.ts"
+    }
   },
   {
     "id": "event:text",
@@ -762,7 +1154,12 @@
     "classification": "engine-only",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "The transcript",
+      "test": "test/web-transcript.test.ts"
+    }
   },
   {
     "id": "event:thinking",
@@ -771,7 +1168,12 @@
     "classification": "engine-only",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "The transcript",
+      "test": "test/web-transcript.test.ts"
+    }
   },
   {
     "id": "event:tool_end",
@@ -780,7 +1182,12 @@
     "classification": "engine-only",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "The transcript",
+      "test": "test/web-transcript.test.ts"
+    }
   },
   {
     "id": "event:tool_progress",
@@ -789,7 +1196,12 @@
     "classification": "engine-only",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "The transcript",
+      "test": "test/web-transcript.test.ts"
+    }
   },
   {
     "id": "event:tool_start",
@@ -798,7 +1210,12 @@
     "classification": "engine-only",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "The transcript",
+      "test": "test/web-transcript.test.ts"
+    }
   },
   {
     "id": "flag:--allow",
@@ -807,7 +1224,12 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "/permissions in the composer",
+      "test": "test/web-contract.test.ts"
+    }
   },
   {
     "id": "flag:--auto",
@@ -816,7 +1238,12 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Auto switch in the status line",
+      "test": "test/web-transcript.test.ts"
+    }
   },
   {
     "id": "flag:--continue",
@@ -825,7 +1252,12 @@
     "classification": "native",
     "destination": "Continue on a recent folder in the launcher",
     "scenario": "",
-    "test": "macos/QuailApp/Tests/QuailTests/WindowTargetTests.swift"
+    "test": "macos/QuailApp/Tests/QuailTests/WindowTargetTests.swift",
+    "web": {
+      "status": "native",
+      "destination": "Home: Running now and Recent",
+      "test": "test/web-pages.test.ts"
+    }
   },
   {
     "id": "flag:--ctx",
@@ -834,7 +1266,11 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "not-in-browser",
+      "reason": "Runs or tunes the local llama-server on the Mac; the cloud engine uses a remote model."
+    }
   },
   {
     "id": "flag:--days",
@@ -843,7 +1279,12 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Health page: the last 7 days",
+      "test": "test/web-pages.test.ts"
+    }
   },
   {
     "id": "flag:--deny",
@@ -852,7 +1293,12 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "/permissions in the composer",
+      "test": "test/web-contract.test.ts"
+    }
   },
   {
     "id": "flag:--depths",
@@ -861,7 +1307,11 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "not-in-browser",
+      "reason": "Measures local models from the command line; nothing to measure from a browser."
+    }
   },
   {
     "id": "flag:--fixtures",
@@ -870,7 +1320,11 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "not-in-browser",
+      "reason": "Measures local models from the command line; nothing to measure from a browser."
+    }
   },
   {
     "id": "flag:--help",
@@ -879,7 +1333,12 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "/help in the composer",
+      "test": "test/web-contract.test.ts"
+    }
   },
   {
     "id": "flag:--host",
@@ -888,7 +1347,10 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "engine-only"
+    }
   },
   {
     "id": "flag:--id",
@@ -897,7 +1359,11 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "not-in-browser",
+      "reason": "Runs or tunes the local llama-server on the Mac; the cloud engine uses a remote model."
+    }
   },
   {
     "id": "flag:--inline",
@@ -906,7 +1372,11 @@
     "classification": "terminal-only",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "not-in-browser",
+      "reason": "Prints into the terminal's scrollback; the page draws its own transcript."
+    }
   },
   {
     "id": "flag:--keep-alive",
@@ -915,7 +1385,11 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "not-in-browser",
+      "reason": "Runs or tunes the local llama-server on the Mac; the cloud engine uses a remote model."
+    }
   },
   {
     "id": "flag:--kv",
@@ -924,7 +1398,11 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "not-in-browser",
+      "reason": "Runs or tunes the local llama-server on the Mac; the cloud engine uses a remote model."
+    }
   },
   {
     "id": "flag:--label",
@@ -933,7 +1411,11 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "not-in-browser",
+      "reason": "Measures local models from the command line; nothing to measure from a browser."
+    }
   },
   {
     "id": "flag:--metric",
@@ -942,7 +1424,11 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "not-in-browser",
+      "reason": "Measures local models from the command line; nothing to measure from a browser."
+    }
   },
   {
     "id": "flag:--model",
@@ -951,7 +1437,12 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "/model in the composer",
+      "test": "test/web-approval.test.ts"
+    }
   },
   {
     "id": "flag:--models",
@@ -960,7 +1451,11 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "not-in-browser",
+      "reason": "Measures local models from the command line; nothing to measure from a browser."
+    }
   },
   {
     "id": "flag:--no-draft",
@@ -969,7 +1464,11 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "not-in-browser",
+      "reason": "Runs or tunes the local llama-server on the Mac; the cloud engine uses a remote model."
+    }
   },
   {
     "id": "flag:--no-think",
@@ -978,7 +1477,12 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "/think in the composer",
+      "test": "test/web-contract.test.ts"
+    }
   },
   {
     "id": "flag:--origin",
@@ -987,7 +1491,10 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "engine-only"
+    }
   },
   {
     "id": "flag:--out",
@@ -996,7 +1503,11 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "not-in-browser",
+      "reason": "Measures local models from the command line; nothing to measure from a browser."
+    }
   },
   {
     "id": "flag:--output-format",
@@ -1005,7 +1516,11 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "not-in-browser",
+      "reason": "For scripts and pipes: stdout and exit codes reach a shell, not a page."
+    }
   },
   {
     "id": "flag:--parallel",
@@ -1014,7 +1529,11 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "not-in-browser",
+      "reason": "Runs or tunes the local llama-server on the Mac; the cloud engine uses a remote model."
+    }
   },
   {
     "id": "flag:--plan",
@@ -1023,7 +1542,12 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "/plan in the composer",
+      "test": "test/web-contract.test.ts"
+    }
   },
   {
     "id": "flag:--port",
@@ -1032,7 +1556,10 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "engine-only"
+    }
   },
   {
     "id": "flag:--print",
@@ -1041,7 +1568,11 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "not-in-browser",
+      "reason": "For scripts and pipes: stdout and exit codes reach a shell, not a page."
+    }
   },
   {
     "id": "flag:--raw",
@@ -1050,7 +1581,11 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "not-in-browser",
+      "reason": "Prints the bare command for the shell widget (quail cmd)."
+    }
   },
   {
     "id": "flag:--reasoning",
@@ -1059,7 +1594,11 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "not-in-browser",
+      "reason": "Measures local models from the command line; nothing to measure from a browser."
+    }
   },
   {
     "id": "flag:--record",
@@ -1068,7 +1607,11 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "not-in-browser",
+      "reason": "Measures local models from the command line; nothing to measure from a browser."
+    }
   },
   {
     "id": "flag:--refresh",
@@ -1077,7 +1620,12 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "/model fetches the current model list each time",
+      "test": "test/web-approval.test.ts"
+    }
   },
   {
     "id": "flag:--remove",
@@ -1086,7 +1634,11 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "not-in-browser",
+      "reason": "Model keys on the cloud engine are server secrets, set by whoever runs it, never from a page."
+    }
   },
   {
     "id": "flag:--resume",
@@ -1095,7 +1647,12 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Conversations page",
+      "test": "test/web-pages.test.ts"
+    }
   },
   {
     "id": "flag:--runs",
@@ -1104,7 +1661,11 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "not-in-browser",
+      "reason": "Measures local models from the command line; nothing to measure from a browser."
+    }
   },
   {
     "id": "flag:--suggest",
@@ -1113,7 +1674,11 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "not-in-browser",
+      "reason": "Measures local models from the command line; nothing to measure from a browser."
+    }
   },
   {
     "id": "flag:--suite",
@@ -1122,7 +1687,11 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "not-in-browser",
+      "reason": "Measures local models from the command line; nothing to measure from a browser."
+    }
   },
   {
     "id": "flag:--tasks",
@@ -1131,7 +1700,11 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "not-in-browser",
+      "reason": "Measures local models from the command line; nothing to measure from a browser."
+    }
   },
   {
     "id": "flag:--think",
@@ -1140,7 +1713,12 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "/think in the composer",
+      "test": "test/web-contract.test.ts"
+    }
   },
   {
     "id": "flag:--token",
@@ -1149,7 +1727,10 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "engine-only"
+    }
   },
   {
     "id": "flag:--url",
@@ -1158,7 +1739,11 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "not-in-browser",
+      "reason": "Runs or tunes the local llama-server on the Mac; the cloud engine uses a remote model."
+    }
   },
   {
     "id": "flag:--version",
@@ -1167,7 +1752,12 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Health page: the checks name the version",
+      "test": "test/web-pages.test.ts"
+    }
   },
   {
     "id": "flag:--vision",
@@ -1176,7 +1766,11 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "not-in-browser",
+      "reason": "Runs or tunes the local llama-server on the Mac; the cloud engine uses a remote model."
+    }
   },
   {
     "id": "flag:--worktree",
@@ -1185,7 +1779,11 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "not-in-browser",
+      "reason": "Each project on the server is its own clone, so there is no checkout of yours to keep apart from."
+    }
   },
   {
     "id": "session-command:ask",
@@ -1194,7 +1792,12 @@
     "classification": "native",
     "destination": "Mode picker in a new window; one window per folder and mode",
     "scenario": "",
-    "test": "macos/QuailApp/Tests/QuailTests/WindowTargetTests.swift"
+    "test": "macos/QuailApp/Tests/QuailTests/WindowTargetTests.swift",
+    "web": {
+      "status": "native",
+      "destination": "Home: Ask",
+      "test": "test/web-pages.test.ts"
+    }
   },
   {
     "id": "session-command:chat",
@@ -1203,7 +1806,12 @@
     "classification": "native",
     "destination": "Mode picker in a new window; one window per folder and mode",
     "scenario": "",
-    "test": "macos/QuailApp/Tests/QuailTests/WindowTargetTests.swift"
+    "test": "macos/QuailApp/Tests/QuailTests/WindowTargetTests.swift",
+    "web": {
+      "status": "native",
+      "destination": "Home: Chat",
+      "test": "test/web-pages.test.ts"
+    }
   },
   {
     "id": "session-command:code",
@@ -1212,7 +1820,12 @@
     "classification": "native",
     "destination": "Mode picker in a new window; one window per folder and mode",
     "scenario": "",
-    "test": "macos/QuailApp/Tests/QuailTests/WindowTargetTests.swift"
+    "test": "macos/QuailApp/Tests/QuailTests/WindowTargetTests.swift",
+    "web": {
+      "status": "native",
+      "destination": "Home: Code",
+      "test": "test/web-pages.test.ts"
+    }
   },
   {
     "id": "session-command:today",
@@ -1221,7 +1834,12 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Home: Today's briefing",
+      "test": "test/web-contract.test.ts"
+    }
   },
   {
     "id": "slash:/agents",
@@ -1230,7 +1848,12 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Type it in the composer; the hub runs it and shows its output",
+      "test": "test/web-contract.test.ts"
+    }
   },
   {
     "id": "slash:/auto",
@@ -1239,7 +1862,12 @@
     "classification": "native",
     "destination": "Auto switch under the message box; Conversation ▸ Auto Mode",
     "scenario": "",
-    "test": "test/desktop-host.test.ts"
+    "test": "test/desktop-host.test.ts",
+    "web": {
+      "status": "native",
+      "destination": "Auto switch in the status line",
+      "test": "test/web-transcript.test.ts"
+    }
   },
   {
     "id": "slash:/chat",
@@ -1248,7 +1876,12 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Type it in the composer; the hub runs it and shows its output",
+      "test": "test/web-contract.test.ts"
+    }
   },
   {
     "id": "slash:/clear",
@@ -1257,7 +1890,12 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Type it in the composer; the hub runs it and shows its output",
+      "test": "test/web-contract.test.ts"
+    }
   },
   {
     "id": "slash:/code",
@@ -1266,7 +1904,12 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Type it in the composer; the hub runs it and shows its output",
+      "test": "test/web-contract.test.ts"
+    }
   },
   {
     "id": "slash:/compact",
@@ -1275,7 +1918,12 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Type it in the composer; the hub runs it and shows its output",
+      "test": "test/web-contract.test.ts"
+    }
   },
   {
     "id": "slash:/config",
@@ -1284,7 +1932,12 @@
     "classification": "native",
     "destination": "Quail ▸ Settings… (⌘,) shows config.toml and opens it",
     "scenario": "",
-    "test": "macos/QuailApp/Tests/QuailTests/WindowTargetTests.swift"
+    "test": "macos/QuailApp/Tests/QuailTests/WindowTargetTests.swift",
+    "web": {
+      "status": "native",
+      "destination": "Type it in the composer; the hub runs it and shows its output",
+      "test": "test/web-contract.test.ts"
+    }
   },
   {
     "id": "slash:/connect",
@@ -1293,7 +1946,11 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "not-in-browser",
+      "reason": "Model keys on the cloud engine are server secrets, set by whoever runs it, never from a page."
+    }
   },
   {
     "id": "slash:/context",
@@ -1302,7 +1959,12 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Type it in the composer; the hub runs it and shows its output",
+      "test": "test/web-contract.test.ts"
+    }
   },
   {
     "id": "slash:/copy",
@@ -1311,7 +1973,12 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Type it in the composer; the hub runs it and shows its output",
+      "test": "test/web-contract.test.ts"
+    }
   },
   {
     "id": "slash:/diff",
@@ -1320,7 +1987,12 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Type it in the composer; the hub runs it and shows its output",
+      "test": "test/web-contract.test.ts"
+    }
   },
   {
     "id": "slash:/doctor",
@@ -1329,7 +2001,12 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Health page, and /doctor in the composer",
+      "test": "test/web-pages.test.ts"
+    }
   },
   {
     "id": "slash:/exit",
@@ -1338,7 +2015,12 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "/exit leaves the conversation for the home page",
+      "test": "test/web-contract.test.ts"
+    }
   },
   {
     "id": "slash:/export",
@@ -1347,7 +2029,12 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Type it in the composer; the hub runs it and shows its output",
+      "test": "test/web-contract.test.ts"
+    }
   },
   {
     "id": "slash:/heavy",
@@ -1356,7 +2043,12 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Type it in the composer; the hub runs it and shows its output",
+      "test": "test/web-contract.test.ts"
+    }
   },
   {
     "id": "slash:/help",
@@ -1365,7 +2057,12 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Type it in the composer; the hub runs it and shows its output",
+      "test": "test/web-contract.test.ts"
+    }
   },
   {
     "id": "slash:/jobs",
@@ -1374,7 +2071,12 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Type it in the composer; the hub runs it and shows its output",
+      "test": "test/web-contract.test.ts"
+    }
   },
   {
     "id": "slash:/mcp",
@@ -1383,7 +2085,12 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Type it in the composer; the hub runs it and shows its output",
+      "test": "test/web-contract.test.ts"
+    }
   },
   {
     "id": "slash:/memory",
@@ -1392,7 +2099,12 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Memory page, and /memory in the composer",
+      "test": "test/web-pages.test.ts"
+    }
   },
   {
     "id": "slash:/model",
@@ -1401,7 +2113,12 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "/model opens a pick list of models",
+      "test": "test/web-approval.test.ts"
+    }
   },
   {
     "id": "slash:/output",
@@ -1410,7 +2127,12 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "/output shows the last tool's full output under the transcript",
+      "test": "test/web-contract.test.ts"
+    }
   },
   {
     "id": "slash:/perf",
@@ -1419,7 +2141,12 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Type it in the composer; the hub runs it and shows its output",
+      "test": "test/web-contract.test.ts"
+    }
   },
   {
     "id": "slash:/permissions",
@@ -1428,7 +2155,12 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Type it in the composer; the hub runs it and shows its output",
+      "test": "test/web-contract.test.ts"
+    }
   },
   {
     "id": "slash:/plan",
@@ -1437,7 +2169,12 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Type it in the composer; the hub runs it and shows its output",
+      "test": "test/web-contract.test.ts"
+    }
   },
   {
     "id": "slash:/rename",
@@ -1446,7 +2183,12 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Type it in the composer; the hub runs it and shows its output",
+      "test": "test/web-contract.test.ts"
+    }
   },
   {
     "id": "slash:/resume",
@@ -1455,7 +2197,12 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Conversations page: open one to resume it",
+      "test": "test/web-pages.test.ts"
+    }
   },
   {
     "id": "slash:/retry",
@@ -1464,7 +2211,12 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Type it in the composer; the hub runs it and shows its output",
+      "test": "test/web-contract.test.ts"
+    }
   },
   {
     "id": "slash:/rewind",
@@ -1473,7 +2225,12 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Type it in the composer; the hub runs it and shows its output",
+      "test": "test/web-contract.test.ts"
+    }
   },
   {
     "id": "slash:/say",
@@ -1482,7 +2239,11 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "not-in-browser",
+      "reason": "Reads answers aloud with macOS say, on the machine quail runs on."
+    }
   },
   {
     "id": "slash:/sessions",
@@ -1491,7 +2252,12 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Conversations page",
+      "test": "test/web-pages.test.ts"
+    }
   },
   {
     "id": "slash:/settings",
@@ -1500,7 +2266,12 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Settings page (the command opens it)",
+      "test": "test/web-pages.test.ts"
+    }
   },
   {
     "id": "slash:/think",
@@ -1509,7 +2280,12 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Type it in the composer; the hub runs it and shows its output",
+      "test": "test/web-contract.test.ts"
+    }
   },
   {
     "id": "slash:/todos",
@@ -1518,7 +2294,12 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Type it in the composer; the hub runs it and shows its output",
+      "test": "test/web-contract.test.ts"
+    }
   },
   {
     "id": "slash:/trust",
@@ -1527,7 +2308,12 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Type it in the composer; the hub runs it and shows its output",
+      "test": "test/web-contract.test.ts"
+    }
   },
   {
     "id": "slash:/undo",
@@ -1536,7 +2322,12 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Type it in the composer; the hub runs it and shows its output",
+      "test": "test/web-contract.test.ts"
+    }
   },
   {
     "id": "slash:/web",
@@ -1545,7 +2336,12 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Type it in the composer; the hub runs it and shows its output",
+      "test": "test/web-contract.test.ts"
+    }
   },
   {
     "id": "tool:ask:calculate",
@@ -1554,7 +2350,10 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "engine-only"
+    }
   },
   {
     "id": "tool:ask:fetch_url",
@@ -1563,7 +2362,10 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "engine-only"
+    }
   },
   {
     "id": "tool:ask:location",
@@ -1572,7 +2374,10 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "engine-only"
+    }
   },
   {
     "id": "tool:ask:now",
@@ -1581,7 +2386,10 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "engine-only"
+    }
   },
   {
     "id": "tool:ask:places",
@@ -1590,7 +2398,10 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "engine-only"
+    }
   },
   {
     "id": "tool:ask:route",
@@ -1599,7 +2410,10 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "engine-only"
+    }
   },
   {
     "id": "tool:ask:weather",
@@ -1608,7 +2422,10 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "engine-only"
+    }
   },
   {
     "id": "tool:ask:web_search",
@@ -1617,7 +2434,10 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "engine-only"
+    }
   },
   {
     "id": "tool:chat:calculate",
@@ -1626,7 +2446,10 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "engine-only"
+    }
   },
   {
     "id": "tool:chat:fetch_url",
@@ -1635,7 +2458,10 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "engine-only"
+    }
   },
   {
     "id": "tool:chat:grep",
@@ -1644,7 +2470,10 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "engine-only"
+    }
   },
   {
     "id": "tool:chat:list_dir",
@@ -1653,7 +2482,10 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "engine-only"
+    }
   },
   {
     "id": "tool:chat:location",
@@ -1662,7 +2494,10 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "engine-only"
+    }
   },
   {
     "id": "tool:chat:memory",
@@ -1671,7 +2506,10 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "engine-only"
+    }
   },
   {
     "id": "tool:chat:notes",
@@ -1680,7 +2518,10 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "engine-only"
+    }
   },
   {
     "id": "tool:chat:now",
@@ -1689,7 +2530,10 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "engine-only"
+    }
   },
   {
     "id": "tool:chat:places",
@@ -1698,7 +2542,10 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "engine-only"
+    }
   },
   {
     "id": "tool:chat:read_file",
@@ -1707,7 +2554,10 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "engine-only"
+    }
   },
   {
     "id": "tool:chat:reminders",
@@ -1716,7 +2566,11 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "not-in-browser",
+      "reason": "A macOS tool; the cloud engine runs on Linux."
+    }
   },
   {
     "id": "tool:chat:route",
@@ -1725,7 +2579,10 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "engine-only"
+    }
   },
   {
     "id": "tool:chat:run_command",
@@ -1734,7 +2591,10 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "engine-only"
+    }
   },
   {
     "id": "tool:chat:screen",
@@ -1743,7 +2603,11 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "not-in-browser",
+      "reason": "A macOS tool; the cloud engine runs on Linux."
+    }
   },
   {
     "id": "tool:chat:todos",
@@ -1752,7 +2616,10 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "engine-only"
+    }
   },
   {
     "id": "tool:chat:weather",
@@ -1761,7 +2628,10 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "engine-only"
+    }
   },
   {
     "id": "tool:chat:web_search",
@@ -1770,7 +2640,10 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "engine-only"
+    }
   },
   {
     "id": "tool:code:calculate",
@@ -1779,7 +2652,10 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "engine-only"
+    }
   },
   {
     "id": "tool:code:code_nav",
@@ -1788,7 +2664,10 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "engine-only"
+    }
   },
   {
     "id": "tool:code:edit_file",
@@ -1797,7 +2676,10 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "engine-only"
+    }
   },
   {
     "id": "tool:code:exit_plan",
@@ -1806,7 +2688,10 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "engine-only"
+    }
   },
   {
     "id": "tool:code:fetch_url",
@@ -1815,7 +2700,10 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "engine-only"
+    }
   },
   {
     "id": "tool:code:grep",
@@ -1824,7 +2712,10 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "engine-only"
+    }
   },
   {
     "id": "tool:code:jobs",
@@ -1833,7 +2724,10 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "engine-only"
+    }
   },
   {
     "id": "tool:code:list_dir",
@@ -1842,7 +2736,10 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "engine-only"
+    }
   },
   {
     "id": "tool:code:plan",
@@ -1851,7 +2748,10 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "engine-only"
+    }
   },
   {
     "id": "tool:code:read_file",
@@ -1860,7 +2760,10 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "engine-only"
+    }
   },
   {
     "id": "tool:code:run_command",
@@ -1869,7 +2772,10 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "engine-only"
+    }
   },
   {
     "id": "tool:code:screen",
@@ -1878,7 +2784,11 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "not-in-browser",
+      "reason": "A macOS tool; the cloud engine runs on Linux."
+    }
   },
   {
     "id": "tool:code:web_search",
@@ -1887,7 +2797,10 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "engine-only"
+    }
   },
   {
     "id": "tool:code:write_file",
@@ -1896,6 +2809,9 @@
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
-    "test": ""
+    "test": "",
+    "web": {
+      "status": "engine-only"
+    }
   }
 ]

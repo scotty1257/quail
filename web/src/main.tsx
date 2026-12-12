@@ -41,6 +41,7 @@ const attention = new Attention({
   },
   baseTitle: document.title,
   notifyAfterMs: (id) => (conversations.get(id)?.status.notifyAfter ?? NOTIFY_AFTER_S) * 1000,
+  wants: (id) => conversations.get(id)?.status.notify !== false,
 });
 connection.onEvent((f) => attention.onFrame(f, conversations.get(f.sessionId)?.status.cwd ?? ''));
 
@@ -106,7 +107,7 @@ function App() {
   }, [route]);
 
   const open = useCallback(
-    async (o: { cwd: string; mode: 'chat' | 'code' | 'ask' }) =>
+    async (o: { cwd: string; mode: 'chat' | 'code' | 'ask'; today?: boolean }) =>
       go({ page: 'conversation', id: await conversations.open(o) }),
     [go],
   );
@@ -133,7 +134,7 @@ function App() {
           {error}
         </p>
       )}
-      <Body route={route} open={open} />
+      <Body route={route} open={open} go={go} />
     </div>
   );
 }
@@ -141,13 +142,15 @@ function App() {
 function Body({
   route,
   open,
+  go,
 }: {
   route: Route;
-  open: (o: { cwd: string; mode: 'chat' | 'code' | 'ask' }) => Promise<void>;
+  open: (o: { cwd: string; mode: 'chat' | 'code' | 'ask'; today?: boolean }) => Promise<void>;
+  go: (route: Route) => void;
 }) {
   switch (route.page) {
     case 'conversation':
-      return <Conversation connection={connection} conversations={conversations} sessionId={route.id} />;
+      return <Conversation connection={connection} conversations={conversations} sessionId={route.id} onGo={go} />;
     case 'sessions':
       return <SessionsPage request={request} />;
     case 'projects':
@@ -157,7 +160,7 @@ function Body({
     case 'settings':
       return <SettingsPage request={request} />;
     case 'health':
-      return <HealthPage request={request} />;
+      return <HealthPage request={request} version={connection.engineVersion} />;
     case 'notFound':
       return (
         <main className="page">

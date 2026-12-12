@@ -150,6 +150,23 @@ describe('the attention tracker', () => {
     expect(shown.sent).toEqual([]);
   });
 
+  it('says nothing for a conversation whose owner turned ui.notify off', () => {
+    const sent: string[] = [];
+    const tracker = new Attention({
+      hidden: () => true,
+      now: () => 0,
+      notify: (n) => sent.push(n.body),
+      setTitle: () => {},
+      baseTitle: 'quail',
+      notifyAfterMs: 0,
+      wants: (id) => id !== 'quiet',
+    });
+    const approval = { kind: 'approval.requested', decisionId: 'd', tool: 'x', label: 'y', risk: 'exec', choices: [] };
+    tracker.onFrame({ kind: 'event', sessionId: 'quiet', seq: 1, controller: approval } as EventFrame, '/p/a');
+    tracker.onFrame({ kind: 'event', sessionId: 'loud', seq: 1, controller: approval } as EventFrame, '/p/b');
+    expect(sent).toEqual(['An approval is waiting in b.']);
+  });
+
   it('notifies for a finished reply only when it took longer than notifyAfter, and always for an error', () => {
     const t = setup(true);
     t.frame(1, { kind: 'turn.started', turnId: 'a', input: 'hi' });

@@ -19,6 +19,7 @@ enum Methods {
             opt("resume", .nonEmptyString),
             opt("continue", .bool),
             opt("model", .nonEmptyString),
+            opt("today", .bool),
         ],
         "session.snapshot": [sessionId],
         "session.close": [sessionId],

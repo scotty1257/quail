@@ -12,6 +12,7 @@ import { skillMessage, skillSlashName, slashSkills } from '../skillcommand';
 import { loadSkills } from '../skills';
 import { autoModeWarning } from '../startup';
 import * as store from '../store/db';
+import { briefingPrompt } from '../today';
 import type { ToolResult } from '../tools/registry';
 import { DecisionBroker } from './broker';
 import { isDataRequest } from './data';
@@ -34,6 +35,8 @@ export interface HostOptions {
   send: (frame: Frame) => void;
   /** Defaults to a broker with no deadline, whose expired decisions (when one is set) are reported as approval.expired. */
   broker?: DecisionBroker;
+  /** Builds today's briefing prompt (session.open with today). Defaults to quail today's; the tests pass their own. */
+  briefing?: (config: Config) => Promise<string>;
 }
 
 type ErrorBody = { code: ErrorCode; message: string };
@@ -92,12 +95,14 @@ export interface HostInfo {
 export class SessionHost {
   private readonly config: Config;
   private readonly send: (frame: Frame) => void;
+  private readonly briefing: (config: Config) => Promise<string>;
   private readonly broker: DecisionBroker;
   private live?: Live;
 
   constructor(o: HostOptions) {
     this.config = o.config;
     this.send = o.send;
+    this.briefing = o.briefing ?? briefingPrompt;
     this.broker =
       o.broker ??
       new DecisionBroker({
@@ -187,7 +192,7 @@ export class SessionHost {
     if (resumed === null)
       return failure('notFound', `No session matches ${params.resume}. Check the id and try again.`);
 
-    const mode: Mode = params.mode ?? savedMode(resumed?.mode) ?? 'chat';
+    const mode: Mode = params.today ? 'chat' : (params.mode ?? savedMode(resumed?.mode) ?? 'chat');
     const model = routeModel(this.config, params.model ?? resumed?.model ?? this.config.models[mode]);
     const session = createSession({
       config: this.config,
@@ -203,6 +208,8 @@ export class SessionHost {
     });
     const live: Live = { session, seq: 0, turns: 0, queue: [], prompts: new Map(), promptCount: 0 };
     this.live = live;
+    // The briefing answers from the data it gathers, so it does not search the web to ground its answer.
+    if (params.today) session.grounding = 'off';
     // auto and planMode go with the reply because the app has to show auto mode from the start: with autoApprove
     // set, code mode edits files without an approval. Later changes arrive as `mode` events.
     const reply = {
@@ -216,6 +223,7 @@ export class SessionHost {
       // The app posts its own notifications; these say when it should (see the app's NotifyPrefs).
       notify: { on: this.config.ui.notify, afterSeconds: this.config.ui.notifyAfter },
     };
+    if (params.today) return ok(reply, () => void this.startBriefing(live));
     if (!resumed) return ok(reply);
     // The earlier conversation follows the reply as event frames, so the app window shows it. They go after the
     // reply, which the app needs first to know the session id.
@@ -226,6 +234,18 @@ export class SessionHost {
         this.sendEvent(live, item.body as { event: AgentEvent } | { controller: Controller }, item.turnId);
       }
     });
+  }
+
+  /** Gathers today's data and runs the briefing as the conversation's first turn; a failure is a notice. */
+  private async startBriefing(live: Live): Promise<void> {
+    try {
+      this.startTurn(live, { text: await this.briefing(this.config) });
+    } catch (e) {
+      this.emitEvent(live, undefined, {
+        type: 'notice',
+        text: `Today's briefing could not gather its data: ${e instanceof Error ? e.message : String(e)}`,
+      });
+    }
   }
 
   private snapshot(live: Live): Served {

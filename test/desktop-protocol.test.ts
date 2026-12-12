@@ -52,6 +52,7 @@ describe('valid and invalid frame fixtures', () => {
       'request-prompt-answer.json',
       'request-session-attach.json',
       'request-session-live.json',
+      'request-session-open-today.json',
       'request-session-open.json',
       'request-sessions-list.json',
       'request-turn-interrupt.json',

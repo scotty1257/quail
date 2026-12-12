@@ -139,6 +139,13 @@ describe('Connection', () => {
     });
   });
 
+  it('keeps the engine version from the ready frame, for the Health page', async () => {
+    const { connection } = connect();
+    expect(connection.engineVersion).toBeUndefined();
+    await connection.request('session.live', {});
+    expect(connection.engineVersion).toBe('test');
+  });
+
   it('reconnect resumes without duplicate blocks', async () => {
     const whole = new Conversations(connect().connection);
     fake.script = [slowReply()];
@@ -283,5 +290,31 @@ describe('context use', () => {
       event: { type: 'request', promptTokens: 12000, newTokens: 300 },
     } as EventFrame);
     expect(s.status.contextUsed).toBe(12000);
+  });
+});
+
+describe('what a page keeps for commands', () => {
+  it('keeps the last tool output for /output', () => {
+    const s = applyFrame(emptyConversation(), {
+      kind: 'event',
+      sessionId: 's1',
+      seq: 1,
+      event: {
+        type: 'tool_end',
+        id: 'c1',
+        name: 'run_command',
+        label: 'npm test',
+        ms: 5,
+        result: { output: 'all 12 passed', summary: '12 passed' },
+      },
+    } as unknown as EventFrame);
+    expect(s.lastOutput).toEqual({ name: 'run_command', label: 'npm test', text: 'all 12 passed' });
+  });
+
+  it('keeps whether the owner wants notifications (ui.notify) from the open reply', async () => {
+    const { connection } = connect();
+    const conversations = new Conversations(connection);
+    const id = await conversations.open({ cwd: root, mode: 'chat' });
+    expect(conversations.get(id)?.status).toMatchObject({ notify: true, notifyAfter: 20 });
   });
 });

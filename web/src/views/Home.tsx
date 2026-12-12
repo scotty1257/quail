@@ -26,7 +26,7 @@ export function HomePage({
   onStart,
 }: {
   request: Request;
-  onStart: (o: { cwd: string; mode: 'chat' | 'code' | 'ask' }) => Promise<void>;
+  onStart: (o: { cwd: string; mode: 'chat' | 'code' | 'ask'; today?: boolean }) => Promise<void>;
 }): ReactNode {
   const [mode, setMode] = useState<'chat' | 'code' | 'ask'>('chat');
   const [project, setProject] = useState('');
@@ -45,10 +45,10 @@ export function HomePage({
     };
   }, []);
   const data = loaded.data;
-  const start = () => {
-    const cwd = project || data?.roots[0];
+  const start = (today = false) => {
+    const cwd = (today ? undefined : project) || data?.roots[0];
     if (!cwd) return setError('The server has no folder to work in. Check QUAIL_PROJECTS_DIR.');
-    onStart({ cwd, mode }).catch((e: Error) => setError(e.message));
+    onStart(today ? { cwd, mode: 'chat', today } : { cwd, mode }).catch((e: Error) => setError(e.message));
   };
   return (
     <Page title="quail">
@@ -74,6 +74,9 @@ export function HomePage({
         </select>
         <button type="submit" className="primary" disabled={!data}>
           Start a conversation
+        </button>
+        <button type="button" disabled={!data} onClick={() => start(true)}>
+          Today's briefing
         </button>
       </form>
       <ErrorLine text={error ?? loaded.error} onDismiss={() => setError(undefined)} />

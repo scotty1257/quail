@@ -8,6 +8,11 @@ interface ProjectRow {
   dirty: boolean;
 }
 
+/** projects.clone's params: the address, and a folder name only when one was given. */
+export function cloneParams(url: string, name: string): { url: string; name?: string } {
+  return name.trim() ? { url: url.trim(), name: name.trim() } : { url: url.trim() };
+}
+
 /** The repositories cloned on the server: clone by URL, open one in code mode, remove (which asks first). */
 export function ProjectsPage({
   request,
@@ -17,6 +22,7 @@ export function ProjectsPage({
   onOpen: (cwd: string) => Promise<void>;
 }): ReactNode {
   const [url, setUrl] = useState('');
+  const [name, setName] = useState('');
   const [cloning, setCloning] = useState(false);
   const [confirm, setConfirm] = useState<string>();
   const [error, setError] = useState<string>();
@@ -29,9 +35,10 @@ export function ProjectsPage({
         onSubmit={(e) => {
           e.preventDefault();
           setCloning(true);
-          request('projects.clone', { url: url.trim() })
+          request('projects.clone', cloneParams(url, name))
             .then(() => {
               setUrl('');
+              setName('');
               projects.reload();
             }, fail)
             .finally(() => setCloning(false));
@@ -42,6 +49,13 @@ export function ProjectsPage({
           onChange={(e) => setUrl(e.target.value)}
           placeholder="https://github.com/you/repo.git"
           aria-label="Repository address"
+        />
+        <input
+          className="short"
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          placeholder="Folder name (optional)"
+          aria-label="Folder name"
         />
         <button type="submit" className="primary" disabled={!url.trim() || cloning}>
           {cloning ? 'Cloning…' : 'Clone'}

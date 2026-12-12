@@ -2,7 +2,9 @@ import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } fro
 import { answerError } from '../approval';
 import type { Connection, EventFrame } from '../connection';
 import { Markdown } from '../markdown';
+import type { Route } from '../router';
 import type { Conversations } from '../store';
+import { surfaceAction } from '../surface';
 import { Composer } from './Composer';
 import { PromptDialog } from './PromptDialog';
 import { StatusBar } from './StatusBar';
@@ -19,13 +21,13 @@ export function Conversation({
   connection,
   conversations,
   sessionId,
-  onOpen,
+  onGo,
 }: {
   connection: Connection;
   conversations: Conversations;
   sessionId: string;
-  /** A command asked the page to show one of its own pages (settings, models…). */
-  onOpen?: (surface: string, arg?: string) => void;
+  /** A command asked for another page: /settings, or /exit for home. */
+  onGo?: (route: Route) => void;
 }): ReactNode {
   const state = useSyncExternalStore(
     (fn) => conversations.subscribe(fn),
@@ -34,6 +36,7 @@ export function Conversation({
   const [error, setError] = useState<string>();
   const [atEnd, setAtEnd] = useState(true);
   const scroller = useRef<HTMLDivElement>(null);
+  const [showOutput, setShowOutput] = useState(false);
 
   // Effects act once: a reconnect resends frames this page already saw, and a page opened later must not replay them.
   const effectSeq = useRef(conversations.get(sessionId)?.lastSeq ?? 0);
@@ -42,9 +45,14 @@ export function Conversation({
       connection.onEvent((f) => {
         if (f.sessionId !== sessionId || f.seq <= effectSeq.current) return;
         effectSeq.current = f.seq;
-        clientEffect(f, onOpen);
+        clientEffect(f, (surface, arg) => {
+          const action = surfaceAction(surface, arg);
+          if ('go' in action) onGo?.(action.go);
+          else if ('show' in action) setShowOutput(true);
+          else setError(action.error);
+        });
       }),
-    [connection, sessionId, onOpen],
+    [connection, sessionId, onGo],
   );
 
   const blocks = state?.transcript.blocks ?? [];
@@ -80,6 +88,23 @@ export function Conversation({
             <Markdown text={markdown} />
           </section>
         ))}
+        {showOutput && (
+          <section className="command-output" aria-label="Last tool output">
+            {state.lastOutput ? (
+              <>
+                <p className="muted">
+                  {state.lastOutput.name} {state.lastOutput.label}
+                </p>
+                <pre className="code">{state.lastOutput.text || '(no output)'}</pre>
+              </>
+            ) : (
+              <p className="muted">No tool has run in this conversation yet.</p>
+            )}
+            <button type="button" className="quiet" onClick={() => setShowOutput(false)}>
+              Close
+            </button>
+          </section>
+        )}
       </div>
       {!atEnd && (
         <button

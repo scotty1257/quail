@@ -827,3 +827,7 @@ input[type="checkbox"] {
 .status .flag.on {
   color: var(--warn);
 }
+.inline-form input.short {
+  flex: 0 1 12rem;
+  min-width: 8rem;
+}
