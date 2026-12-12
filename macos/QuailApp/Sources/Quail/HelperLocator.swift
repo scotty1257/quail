@@ -54,10 +54,15 @@ enum HelperLocator {
     }
 
     /// The app's environment with the usual tool folders added to PATH. Launched from Finder, PATH is only the system
-    /// folders, and the engine runs git, rg and the project's own tools through it.
-    private static func helperEnvironment() -> [String: String] {
-        var environment = ProcessInfo.processInfo.environment
-        let extra = ["/opt/homebrew/bin", "/usr/local/bin", "\(NSHomeDirectory())/.local/bin"]
+    /// folders, and the engine runs git, rg and the project's own tools through it. Colour is off (NO_COLOR,
+    /// FORCE_COLOR=0): the app shows tool output as plain text, so escape codes would only show up as noise.
+    static func helperEnvironment(
+        base: [String: String] = ProcessInfo.processInfo.environment, home: String = NSHomeDirectory()
+    ) -> [String: String] {
+        var environment = base
+        environment["NO_COLOR"] = "1"
+        environment["FORCE_COLOR"] = "0"
+        let extra = ["/opt/homebrew/bin", "/usr/local/bin", "\(home)/.local/bin"]
         let current = (environment["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin").split(separator: ":").map(String.init)
         environment["PATH"] = (extra.filter { !current.contains($0) } + current).joined(separator: ":")
         return environment

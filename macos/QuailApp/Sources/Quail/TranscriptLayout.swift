@@ -1,3 +1,4 @@
+import Foundation
 import QuailProtocol
 import QuailStore
 
@@ -172,9 +173,23 @@ struct DiffRow: Equatable {
 
 /// The engine's edit previews (src/tools/edit.ts `renderDiff`): a right-aligned line number, then "+", "-" or a space,
 /// then the line, with "⋮" between hunks. A preview that isn't one (a plan, a command) comes back as notes.
+/// Text with terminal escape sequences removed: colours (CSI), hyperlinks and titles (OSC) and other ESC sequences.
+/// A preview or tool output can carry them from a command; drawn as text they are noise, and a hyperlink's target is
+/// hidden from the reader.
+enum PlainText {
+    private static let escapes = try! NSRegularExpression(
+        pattern: "\u{1b}\\[[0-?]*[ -/]*[@-~]|\u{1b}\\][^\u{07}\u{1b}]*(?:\u{07}|\u{1b}\\\\)|\u{1b}[@-Z\\\\-_]")
+
+    static func strip(_ text: String) -> String {
+        guard text.contains("\u{1b}") else { return text }
+        let range = NSRange(text.startIndex..., in: text)
+        return escapes.stringByReplacingMatches(in: text, range: range, withTemplate: "")
+    }
+}
+
 enum DiffPreview {
     static func rows(_ text: String) -> [DiffRow] {
-        let lines = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        let lines = PlainText.strip(text).split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
         let parsed = lines.map(parse)
         let isDiff = parsed.contains { $0.kind == .added || $0.kind == .removed }
         return isDiff ? parsed : lines.map { DiffRow(kind: .note, number: nil, text: $0) }

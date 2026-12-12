@@ -22,7 +22,12 @@ final class SessionModel {
         case failed(String)
     }
 
-    var phase: Phase = .launcher
+    var phase: Phase = .launcher {
+        didSet {
+            // A failure replaces the conversation without moving focus, so VoiceOver would otherwise miss it.
+            if case .failed(let text) = phase, phase != oldValue { AccessibilityText.announce(AccessibilityText.failure(text)) }
+        }
+    }
     var transcript: TranscriptState = .empty
     /// A turn is running (from turn.submit until turn.ended).
     var busy = false {
@@ -285,6 +290,8 @@ final class SessionModel {
         case "approval.requested":
             let tool = fields["tool"]?.stringValue ?? ""
             let decisionId = fields["decisionId"]?.stringValue ?? ""
+            AccessibilityText.announce(
+                AccessibilityText.approval(verb: DecisionText.verb(tool), label: fields["label"]?.stringValue ?? ""))
             Attention.shared.handle(
                 .approvalRequested(folder: folderName, verb: DecisionText.verb(tool), decisionId: decisionId),
                 prefs: notifyPrefs)

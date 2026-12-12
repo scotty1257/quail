@@ -1,3 +1,4 @@
+import AppKit
 import QuailProtocol
 import SwiftUI
 
@@ -42,6 +43,8 @@ struct DecisionCard: View {
                 .foregroundStyle(tint)
                 .frame(width: 34, height: 34)
                 .background(tint.opacity(0.15), in: RoundedRectangle(cornerRadius: 9))
+                // The headline beside it says the same in words.
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(DecisionText.headline(decision.tool))
                     .font(.caption)
@@ -303,7 +306,8 @@ enum DecisionText {
         switch risk {
         case .safe: "Read only"
         case .write: "Changes files"
-        default: "Runs commands"
+        case .network: "Goes online"
+        case .exec: "Runs commands"
         }
     }
 
@@ -311,7 +315,26 @@ enum DecisionText {
         switch risk {
         case .safe: "eye"
         case .write: "pencil"
-        default: "exclamationmark.triangle.fill"
+        case .network: "network"
+        case .exec: "exclamationmark.triangle.fill"
         }
+    }
+}
+
+/// What VoiceOver announces: an approval that is waiting and a failure, which otherwise appear without focus moving.
+enum AccessibilityText {
+    static func approval(verb: String, label: String) -> String {
+        "Quail is waiting for you: \(verb) \(label)"
+    }
+
+    static func failure(_ message: String) -> String {
+        "Quail stopped: \(message)"
+    }
+
+    /// Posts `text` for VoiceOver to read now, interrupting less important speech.
+    @MainActor static func announce(_ text: String) {
+        NSAccessibility.post(
+            element: NSApp.mainWindow as Any, notification: .announcementRequested,
+            userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.high.rawValue])
     }
 }

@@ -7,6 +7,14 @@ import QuailProtocol
 /// deadline, a helper that dies fails its pending requests and ends `messages`, and a request that gets no reply times
 /// out. Stdout is read by one task in arrival order, so a reply, an event and the exit can't overtake each other.
 public actor HelperConnection {
+    /// What the app can't work without: sessions, turns and answering approvals.
+    public static let requiredCapabilities = ["session", "turn", "decision"]
+
+    /// The required capabilities a helper's `ready` didn't list.
+    public static func missing(from capabilities: [String]) -> [String] {
+        requiredCapabilities.filter { !capabilities.contains($0) }
+    }
+
     private enum State {
         case idle
         case starting
@@ -56,12 +64,14 @@ public actor HelperConnection {
 
     /// Spawns the helper, sends hello, and waits for ready. A reject throws `.incompatible`, an exit throws
     /// `.exited`, and a helper that is still silent at the deadline is killed and throws `.handshakeTimedOut`.
+    /// The hello names `requiredCapabilities`, so a helper that lacks one refuses at once rather than failing later.
     public func start(clientName: String, clientVersion: String) async throws -> ReadyInfo {
         guard state == .idle else {
             throw ClientError.launchFailed("The helper has already been started.")
         }
         state = .starting
-        let hello = FrameEncoder.hello(clientName: clientName, clientVersion: clientVersion)
+        let hello = FrameEncoder.hello(
+            clientName: clientName, clientVersion: clientVersion, requires: Self.requiredCapabilities)
         let (chunks, chunkSink) = AsyncStream.makeStream(of: Data.self)
         try spawn(onStdout: chunkSink)
         Task { await self.consumeStdout(chunks) }
@@ -261,6 +271,15 @@ public actor HelperConnection {
         maxFrameBytes: Int
     ) {
         guard handshake != nil else { return }
+        let missing = Self.missing(from: capabilities)
+        guard missing.isEmpty else {
+            failHandshake(ClientError.incompatible(
+                "The helper can't do what this app needs (\(missing.joined(separator: ", "))). "
+                    + "Rebuild Quail.app and the engine from the same checkout so they match."
+            ))
+            killProcess()
+            return
+        }
         guard major == ProtocolVersion.major else {
             failHandshake(ClientError.incompatible(
                 "The helper speaks desktop protocol \(major); this app speaks \(ProtocolVersion.major). "

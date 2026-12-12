@@ -15,7 +15,8 @@ enum Theme {
         switch risk {
         case .safe: .blue
         case .write: .orange
-        default: .red
+        case .network: .purple
+        case .exec: .red
         }
     }
 }
