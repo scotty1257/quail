@@ -273,3 +273,19 @@ describe('the web.origin setting', () => {
     }
   });
 });
+
+describe('/auth/me', () => {
+  it('says who is signed in, so a page can tell a refused socket from a dropped one', async () => {
+    const get = (cookie?: string) =>
+      new Promise<number>((resolve) => {
+        httpRequest({ host: '127.0.0.1', port, path: '/auth/me', headers: cookie ? { cookie } : {} }, (res) =>
+          resolve(res.statusCode ?? 0),
+        ).end();
+      });
+    expect(await get()).toBe(401);
+    const device = new Authenticator();
+    await enrol(device);
+    const done = await login(device);
+    expect(await get(cookieValue(done.cookie))).toBe(200);
+  });
+});

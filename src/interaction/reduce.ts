@@ -1,8 +1,8 @@
 import type { Message } from 'ollama';
 import type { AgentEvent } from '../agent/events';
-import { stripContext } from '../attachments';
 import type { Block, ControllerLine, Frame, TranscriptState } from './blocks';
 import { EMPTY_TRANSCRIPT } from './blocks';
+import { stripContext } from './strip';
 
 /**
  * Folds one replay frame into the transcript. Both clients draw the same rows from this, so a turn looks the same in

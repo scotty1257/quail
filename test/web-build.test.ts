@@ -1,0 +1,41 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import { dirname, join, normalize } from 'node:path';
+import { build } from 'esbuild';
+import { describe, expect, it } from 'vitest';
+// @ts-expect-error: a plain .mjs build script with no type declarations.
+import { webBuildOptions } from '../scripts/web-build.mjs';
+
+const ROOT = join(__dirname, '..');
+const WEB = join(ROOT, 'web', 'src');
+
+/** Packages the browser client may use: React to draw, zod through the protocol schemas, marked for Markdown. */
+const PACKAGES = new Set(['react', 'react-dom', 'react-dom/client', 'react/jsx-runtime', 'zod', 'marked']);
+
+describe('the browser client', () => {
+  it('bundles for the browser without Node built-ins', async () => {
+    const result = await build({ ...webBuildOptions(join(ROOT, 'dist', 'web')), write: false, logLevel: 'silent' });
+    const names = (result.outputFiles ?? []).map((f) => f.path.split('/').pop());
+    expect(names).toEqual(expect.arrayContaining(['app.js']));
+    expect(result.errors).toEqual([]);
+  });
+
+  it('imports only from src/interaction and src/desktop/protocol, and the packages it needs', () => {
+    const files = readdirSync(WEB, { recursive: true, encoding: 'utf8' }).filter((f) => /\.tsx?$/.test(f));
+    expect(files.length).toBeGreaterThan(0);
+    const stray: string[] = [];
+    for (const file of files) {
+      const text = readFileSync(join(WEB, file), 'utf8');
+      for (const [, spec] of text.matchAll(/(?:from |import\()'([^']+)'/g)) {
+        if (spec.startsWith('.')) {
+          const target = normalize(join('web/src', dirname(file), spec));
+          const allowed =
+            target.startsWith('web/src') ||
+            target.startsWith('src/interaction/') ||
+            target.startsWith('src/desktop/protocol');
+          if (!allowed) stray.push(`${file} → ${spec}`);
+        } else if (!PACKAGES.has(spec)) stray.push(`${file} → ${spec}`);
+      }
+    }
+    expect(stray).toEqual([]);
+  });
+});

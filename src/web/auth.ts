@@ -76,6 +76,11 @@ export function enrolmentLink(o: AuthOptions): string {
 export async function handleAuth(req: IncomingMessage, res: ServerResponse, o: AuthOptions): Promise<boolean> {
   const path = (req.url ?? '').split('?')[0];
   if (!path.startsWith('/auth/')) return false;
+  // Who am I: a same-origin GET (browsers send no Origin on it), answered from the cookie and nothing else.
+  if (path === '/auth/me' && req.method === 'GET') {
+    const who = principalOf(req, o);
+    return answer(res, who ? 200 : 401, who ?? { error: 'Not signed in.' });
+  }
   if (req.method !== 'POST') return answer(res, 405, { error: 'Use POST.' });
   if (req.headers.origin !== o.origin) return answer(res, 403, { error: 'This request came from another site.' });
   if (overLimit(o, addressOf(req, o))) {

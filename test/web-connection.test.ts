@@ -1,0 +1,275 @@
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { type Config, DEFAULTS } from '../src/config';
+import { SessionHub } from '../src/desktop/hub';
+import { CAPABILITIES, decodeFrame, type Frame, MAX_FRAME_BYTES, PROTOCOL } from '../src/desktop/protocol';
+import * as store from '../src/store/db';
+import { Connection, type ConnectionState, type WebSocketLike } from '../web/src/connection';
+import { applyFrame, type ConversationState, Conversations, emptyConversation } from '../web/src/store';
+import { FakeOllama } from './fake-ollama';
+
+type EventFrame = Extract<Frame, { kind: 'event' }>;
+
+const fake = new FakeOllama();
+let hub: SessionHub;
+let root = '';
+
+beforeAll(async () => {
+  await fake.start();
+});
+afterAll(() => fake.close());
+
+function testConfig(): Config {
+  const models = Object.fromEntries(Object.keys(DEFAULTS.models).map((k) => [k, 'small'])) as Config['models'];
+  return {
+    ...structuredClone(DEFAULTS),
+    host: fake.host,
+    grounding: 'off',
+    checkpoints: false,
+    models,
+    memory: { capture: 'off' },
+  };
+}
+
+beforeEach(() => {
+  const data = mkdtempSync(join(tmpdir(), 'quail-conn-'));
+  vi.stubEnv('QUAIL_DATA_DIR', data);
+  vi.stubEnv('QUAIL_DB', join(data, 't.db'));
+  store.closeDb();
+  fake.reset();
+  root = realpathSync(mkdtempSync(join(tmpdir(), 'quail-conn-root-')));
+  hub = new SessionHub({ config: testConfig(), roots: [root] });
+});
+afterEach(() => hub.closeAll());
+
+/**
+ * A socket wired straight into the hub, doing what src/web/wschannel.ts does on the server: hello gets ready,
+ * requests go to the hub. `drop()` is the network going away.
+ */
+class FakeSocket implements WebSocketLike {
+  onopen: (() => void) | null = null;
+  onmessage: ((ev: { data: unknown }) => void) | null = null;
+  onclose: ((ev: { code: number }) => void) | null = null;
+  onerror: (() => void) | null = null;
+  private conn = hub.attach({ send: (f) => this.deliver(f) });
+  private open = true;
+
+  constructor() {
+    setTimeout(() => this.onopen?.(), 0);
+  }
+
+  send(text: string): void {
+    const decoded = decodeFrame(text);
+    if (!decoded.ok) throw new Error(decoded.message);
+    const frame = decoded.frame;
+    if (frame.kind === 'hello') {
+      this.deliver({
+        kind: 'ready',
+        protocol: { major: PROTOCOL.major, minor: PROTOCOL.minor },
+        engine: { version: 'test' },
+        capabilities: [...CAPABILITIES],
+        limits: { maxFrameBytes: MAX_FRAME_BYTES },
+      });
+    } else if (frame.kind === 'request') void this.conn.handle(frame);
+  }
+
+  close(): void {
+    this.drop();
+  }
+
+  drop(): void {
+    if (!this.open) return;
+    this.open = false;
+    this.conn.detach();
+    setTimeout(() => this.onclose?.({ code: 1006 }), 0);
+  }
+
+  private deliver(frame: Frame): void {
+    if (!this.open) return;
+    const data = JSON.stringify(frame);
+    setTimeout(() => this.open && this.onmessage?.({ data }), 0);
+  }
+}
+
+function connect(schedule: (ms: number, fn: () => void) => void = (_ms, fn) => setTimeout(fn, 0)) {
+  const sockets: FakeSocket[] = [];
+  const states: ConnectionState[] = [];
+  const connection = new Connection({
+    url: 'wss://quail.example/ws',
+    socket: () => {
+      const s = new FakeSocket();
+      sockets.push(s);
+      return s;
+    },
+    schedule,
+  });
+  connection.onState((s) => states.push(s));
+  connection.connect();
+  return { connection, sockets, states };
+}
+
+async function waitFor<T>(pick: () => T | undefined, what: string): Promise<T> {
+  const deadline = Date.now() + 10_000;
+  for (;;) {
+    const found = pick();
+    if (found !== undefined) return found;
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
+    await new Promise((r) => setTimeout(r, 5));
+  }
+}
+
+function project(): string {
+  const dir = join(root, `p${Math.random().toString(36).slice(2)}`);
+  mkdirSync(dir);
+  return dir;
+}
+
+const slowReply = () => ({ content: 'one two three four five six seven eight nine ten', delayMs: 15 });
+const ended = (s: ConversationState | undefined) => (s?.transcript.outcome ? s : undefined);
+const shape = (s: ConversationState) => s.transcript.blocks.map((b) => ({ ...b, id: undefined }));
+
+describe('Connection', () => {
+  it('request resolves with its reply and rejects on an error reply', async () => {
+    const { connection } = connect();
+    expect(await connection.request('session.live', {})).toEqual({ sessions: [] });
+    await expect(connection.request('session.snapshot', { sessionId: 'nope' })).rejects.toMatchObject({
+      code: 'notFound',
+    });
+  });
+
+  it('reconnect resumes without duplicate blocks', async () => {
+    const whole = new Conversations(connect().connection);
+    fake.script = [slowReply()];
+    const one = await whole.open({ cwd: project(), mode: 'chat' });
+    await whole.submit(one, 'count');
+    const reference = await waitFor(() => ended(whole.get(one)), 'the reference run');
+
+    fake.script = [slowReply()];
+    const { connection, sockets, states } = connect();
+    const conversations = new Conversations(connection);
+    const id = await conversations.open({ cwd: project(), mode: 'chat' });
+    await conversations.submit(id, 'count');
+    await waitFor(
+      () => (conversations.get(id)?.transcript.blocks.some((b) => b.kind === 'assistant') ? 1 : undefined),
+      'text',
+    );
+    sockets[0].drop();
+    await waitFor(() => (sockets.length === 2 && states.at(-1) === 'ready' ? 1 : undefined), 'the reconnect');
+    const after = await waitFor(() => ended(conversations.get(id)), 'the turn to end');
+    expect(states).toContain('offline');
+    expect(shape(after)).toEqual(shape(reference));
+    const ids = after.transcript.blocks.map((b) => b.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(after.transcript.gapDetected).toBe(false);
+  });
+
+  it('reset clears and rebuilds', async () => {
+    hub = new SessionHub({ config: testConfig(), roots: [root], eventBuffer: 3 });
+    fake.script = [slowReply()];
+    let reconnect: (() => void) | undefined;
+    const { connection, sockets } = connect((_ms, fn) => {
+      reconnect = fn;
+    });
+    const conversations = new Conversations(connection);
+    const id = await conversations.open({ cwd: project(), mode: 'chat' });
+    await conversations.submit(id, 'count');
+    await waitFor(
+      () => (conversations.get(id)?.transcript.blocks.some((b) => b.kind === 'assistant') ? 1 : undefined),
+      'text',
+    );
+    sockets[0].drop();
+    // Let the turn finish while the client is away, so the hub's three frames no longer reach back to it.
+    await waitFor(() => (hub.live()[0]?.busy === false ? 1 : undefined), 'the turn to end on the server');
+    await waitFor(() => reconnect, 'the retry to be scheduled');
+    reconnect?.();
+    const after = await waitFor(
+      () => (conversations.resets(id) > 0 ? ended(conversations.get(id)) : undefined),
+      'the reset',
+    );
+    const kinds = after.transcript.blocks.map((b) => [b.kind, 'text' in b ? b.text : '']);
+    expect(kinds).toEqual([
+      ['user', 'count'],
+      ['assistant', 'one two three four five six seven eight nine ten'],
+    ]);
+  });
+
+  it('backs off from 1 s, doubling to 30 s, and says signed out when the server refuses', async () => {
+    const delays: number[] = [];
+    let signedIn = true;
+    const refused = (): WebSocketLike => {
+      const s: WebSocketLike = { onopen: null, onmessage: null, onclose: null, onerror: null, send() {}, close() {} };
+      setTimeout(() => s.onclose?.({ code: 1006 }), 0);
+      return s;
+    };
+    const states: ConnectionState[] = [];
+    const connection = new Connection({
+      url: 'wss://quail.example/ws',
+      socket: refused,
+      probeSignedIn: async () => signedIn,
+      schedule: (ms, fn) => {
+        delays.push(ms);
+        if (delays.length < 7) setTimeout(fn, 0);
+        else {
+          signedIn = false;
+          setTimeout(fn, 0);
+        }
+      },
+    });
+    connection.onState((s) => states.push(s));
+    connection.connect();
+    await waitFor(() => (states.at(-1) === 'signedOut' ? 1 : undefined), 'signed out');
+    expect(delays).toEqual([1000, 2000, 4000, 8000, 16000, 30000, 30000]);
+  });
+});
+
+describe('applyFrame', () => {
+  const fixtures = join(__dirname, 'fixtures', 'desktop', 'v1');
+  const names = readdirSync(join(fixtures, 'transcripts')).map((f) => f.replace(/\.json$/, ''));
+
+  it.each(names)('folds the %s stream to the golden transcript', (name) => {
+    const lines = readFileSync(join(fixtures, 'streams', `${name}.jsonl`), 'utf8')
+      .trim()
+      .split('\n');
+    let state = emptyConversation();
+    for (const line of lines) {
+      state = applyFrame(state, { kind: 'event', sessionId: 's1', ...JSON.parse(line) } as EventFrame);
+    }
+    const golden = JSON.parse(readFileSync(join(fixtures, 'transcripts', `${name}.json`), 'utf8'));
+    expect(JSON.parse(JSON.stringify(state.transcript.blocks))).toEqual(golden.blocks);
+  });
+
+  it('tracks approvals, prompts, the queue and the status line', () => {
+    let s = emptyConversation();
+    const at = (seq: number, controller: unknown) =>
+      ({ kind: 'event', sessionId: 's1', seq, controller }) as EventFrame;
+    s = applyFrame(
+      s,
+      at(1, {
+        kind: 'approval.requested',
+        decisionId: 'd1',
+        tool: 'edit_file',
+        label: 'a.txt',
+        risk: 'write',
+        choices: ['yes', 'no'],
+      }),
+    );
+    expect(s.pending.map((p) => p.decisionId)).toEqual(['d1']);
+    s = applyFrame(s, at(2, { kind: 'approval.answered', decisionId: 'd1', answer: 'yes' }));
+    expect(s.pending).toEqual([]);
+    s = applyFrame(s, at(3, { kind: 'prompt.requested', promptId: 'p1', type: 'pick', title: 'Model', items: [] }));
+    expect(s.prompt?.promptId).toBe('p1');
+    s = applyFrame(s, at(4, { kind: 'prompt.closed', promptId: 'p1' }));
+    expect(s.prompt).toBeUndefined();
+    s = applyFrame(s, at(5, { kind: 'queue.updated', items: ['next'] }));
+    expect(s.queue).toEqual(['next']);
+    s = applyFrame(
+      s,
+      at(6, { kind: 'status.changed', mode: 'code', auto: true, planMode: false, model: 'm', think: false }),
+    );
+    expect(s.status).toMatchObject({ mode: 'code', auto: true, model: 'm' });
+    const again = applyFrame(s, at(6, { kind: 'queue.updated', items: [] }));
+    expect(again).toBe(s);
+  });
+});

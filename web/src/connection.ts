@@ -1,0 +1,223 @@
+import type { z } from 'zod';
+import type { ErrorCode } from '../../src/desktop/protocol/errors';
+import type { Frame } from '../../src/desktop/protocol/frames';
+import type { Method, methodSchemas } from '../../src/desktop/protocol/intents';
+import { PROTOCOL } from '../../src/desktop/protocol/version';
+
+export type EventFrame = Extract<Frame, { kind: 'event' }>;
+export type MethodParams<M extends Method> = z.input<(typeof methodSchemas)[M]>;
+export type ConnectionState = 'connecting' | 'ready' | 'offline' | 'signedOut';
+
+/** The part of the browser's WebSocket the connection uses, so the tests can hand it a socket wired to a hub. */
+export interface WebSocketLike {
+  send(data: string): void;
+  close(): void;
+  onopen: (() => void) | null;
+  onmessage: ((ev: { data: unknown }) => void) | null;
+  onclose: ((ev: { code: number }) => void) | null;
+  onerror: (() => void) | null;
+}
+
+/** A failed request: the protocol's error code and its sentence, shown to the owner as it is. */
+export class RequestError extends Error {
+  constructor(
+    readonly code: ErrorCode | 'offline',
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+export interface ConnectionOptions {
+  url: string;
+  socket?: (url: string) => WebSocketLike;
+  /**
+   * Asked after a socket closed without ever opening: a browser can't read the upgrade's 401, so the page asks the
+   * server whether its sign-in still holds (GET /auth/me). False means signed out, and reconnecting stops.
+   */
+  probeSignedIn?: () => Promise<boolean>;
+  /** setTimeout by default; the tests run the retries at once and record the delays. */
+  schedule?: (ms: number, fn: () => void) => void;
+}
+
+/** What a client following a conversation does when the socket comes back. */
+export interface Follower {
+  /** The last seq this client has folded for the conversation. */
+  lastSeq(): number;
+  /** The attach reply: a snapshot, with `reset: true` when the frames that follow are a replay to fold from empty. */
+  attached(result: Record<string, unknown>): void;
+}
+
+const FIRST_RETRY_MS = 1000;
+const MAX_RETRY_MS = 30_000;
+
+/**
+ * The browser's one connection to quail web: the desktop protocol over a WebSocket. It says hello, sends requests and
+ * matches replies by id, hands event frames to listeners, and when the socket drops it reconnects with backoff
+ * (1 s doubling to 30 s) and re-attaches every conversation it follows from the last frame it folded, so a turn that
+ * ran while the phone slept shows up complete.
+ */
+export class Connection {
+  private readonly o: ConnectionOptions;
+  private socket?: WebSocketLike;
+  private state: ConnectionState = 'offline';
+  private retryMs = FIRST_RETRY_MS;
+  private nextId = 0;
+  private stopped = false;
+  private readonly pending = new Map<
+    string,
+    { resolve: (r: Record<string, unknown>) => void; reject: (e: Error) => void }
+  >();
+  /** Requests made before the socket was ready, sent once it is. */
+  private readonly queued: string[] = [];
+  private readonly eventListeners = new Set<(frame: EventFrame) => void>();
+  private readonly stateListeners = new Set<(state: ConnectionState) => void>();
+  private readonly followers = new Map<string, Follower>();
+
+  constructor(o: ConnectionOptions) {
+    this.o = o;
+  }
+
+  connect(): void {
+    this.stopped = false;
+    this.open();
+  }
+
+  /** Stop for good (signing out): no reconnect. */
+  close(): void {
+    this.stopped = true;
+    this.socket?.close();
+  }
+
+  request<M extends Method>(method: M, params: MethodParams<M>): Promise<Record<string, unknown>> {
+    this.nextId += 1;
+    const requestId = `r${this.nextId}`;
+    const text = JSON.stringify({ kind: 'request', requestId, method, params });
+    return new Promise((resolve, reject) => {
+      this.pending.set(requestId, { resolve, reject });
+      if (this.state === 'ready') this.socket?.send(text);
+      else this.queued.push(text);
+    });
+  }
+
+  onEvent(fn: (frame: EventFrame) => void): () => void {
+    this.eventListeners.add(fn);
+    return () => this.eventListeners.delete(fn);
+  }
+
+  onState(fn: (state: ConnectionState) => void): () => void {
+    this.stateListeners.add(fn);
+    fn(this.state);
+    return () => this.stateListeners.delete(fn);
+  }
+
+  /** Follow a conversation: after every reconnect it is attached again from `lastSeq()`. */
+  follow(sessionId: string, follower: Follower): () => void {
+    this.followers.set(sessionId, follower);
+    return () => this.followers.delete(sessionId);
+  }
+
+  private open(): void {
+    this.setState('connecting');
+    const socket = (this.o.socket ?? browserSocket)(this.o.url);
+    this.socket = socket;
+    let opened = false;
+    socket.onopen = () => {
+      opened = true;
+      socket.send(
+        JSON.stringify({
+          kind: 'hello',
+          protocol: { major: PROTOCOL.major, minor: PROTOCOL.minor },
+          client: { name: 'quail web', version: '1' },
+          requires: ['hub'],
+        }),
+      );
+    };
+    socket.onmessage = (ev) => this.receive(String(ev.data));
+    socket.onerror = () => {};
+    socket.onclose = () => {
+      if (this.socket !== socket) return;
+      this.socket = undefined;
+      this.lost();
+      if (this.stopped) return;
+      if (opened) return this.retry();
+      void this.afterRefusal();
+    };
+  }
+
+  private receive(text: string): void {
+    let frame: Frame;
+    try {
+      frame = JSON.parse(text) as Frame;
+    } catch {
+      return;
+    }
+    if (frame.kind === 'ready') {
+      this.ready();
+      return;
+    }
+    if (frame.kind === 'reply') {
+      const waiting = this.pending.get(frame.requestId);
+      if (!waiting) return;
+      this.pending.delete(frame.requestId);
+      if (frame.ok) waiting.resolve(frame.result);
+      else waiting.reject(new RequestError(frame.error.code, frame.error.message));
+      return;
+    }
+    if (frame.kind === 'event') for (const fn of this.eventListeners) fn(frame);
+    if (frame.kind === 'reject') {
+      this.stopped = true;
+      this.setState('offline');
+    }
+  }
+
+  private ready(): void {
+    this.retryMs = FIRST_RETRY_MS;
+    this.setState('ready');
+    for (const text of this.queued.splice(0)) this.socket?.send(text);
+    for (const [sessionId, follower] of this.followers) {
+      this.request('session.attach', { sessionId, afterSeq: follower.lastSeq() }).then(
+        (result) => follower.attached(result),
+        () => this.followers.delete(sessionId),
+      );
+    }
+  }
+
+  /**
+   * The socket went away. Requests in flight are failed: their replies may be lost, and the hub keeps running what
+   * they started, so the page shows the error and the attach brings back what happened.
+   */
+  private lost(): void {
+    for (const [, waiting] of this.pending) waiting.reject(new RequestError('offline', 'The connection dropped.'));
+    this.pending.clear();
+    this.queued.length = 0;
+    this.setState('offline');
+  }
+
+  private async afterRefusal(): Promise<void> {
+    const signedIn = await (this.o.probeSignedIn?.() ?? Promise.resolve(true)).catch(() => true);
+    if (!signedIn) {
+      this.stopped = true;
+      return this.setState('signedOut');
+    }
+    this.retry();
+  }
+
+  private retry(): void {
+    const wait = this.retryMs;
+    this.retryMs = Math.min(this.retryMs * 2, MAX_RETRY_MS);
+    (this.o.schedule ?? ((ms, fn) => void setTimeout(fn, ms)))(wait, () => {
+      if (!this.stopped) this.open();
+    });
+  }
+
+  private setState(state: ConnectionState): void {
+    if (this.state === state) return;
+    this.state = state;
+    for (const fn of this.stateListeners) fn(state);
+  }
+}
+
+function browserSocket(url: string): WebSocketLike {
+  return new (globalThis as unknown as { WebSocket: new (url: string) => WebSocketLike }).WebSocket(url);
+}
