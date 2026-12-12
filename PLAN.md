@@ -474,6 +474,11 @@ defaults and docs that described features that didn't exist. Fixed and landed on
   clients (the hub); `quail web` with passkeys, the browser client and every terminal feature mapped
   (docs/web/browser-contract.md); deployed to Fly.io at https://quail.fly (docs/web/deploy.md); the Mac's memory
   syncs with it (`quail remote login`).
+- [x] quail web looks like quail (2026-12-12): the bird, wordmark, egg, palette and motion maths moved to `src/art/`,
+  which the terminal and the browser both import; a stepped twilight, a light theme and pixel-frosted glass in the
+  one tokenised stylesheet; a left rail, a phone drawer, a terminal-style composer, expandable tool rows and code
+  blocks with syntax colour. `src/web/**` and the CSP are unchanged. `npm run icon` regenerates `web/icon.svg`
+  from the sprite.
 - [ ] Deferred from that work's final review (small, none urgent):
   - `src/web/api.ts` reads a POST body (up to 4 MiB) before checking who sent it; check first, except the two
     device-link steps that have no sign-in.
