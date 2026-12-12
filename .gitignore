@@ -6,3 +6,5 @@ dist
 .claude/worktrees/
 macos/**/.build/
 *.tgz
+# /export writes conversations here by default
+/quail-20*.md
