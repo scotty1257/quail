@@ -58,6 +58,15 @@ function mime(b64: string): string {
   return 'image/png';
 }
 
+/** A message's text and images as OpenAI content parts, each image a base64 data URL. */
+function withImages(text: string, images: (string | Uint8Array)[]): unknown[] {
+  const encoded = images.map((i) => (typeof i === 'string' ? i : Buffer.from(i).toString('base64')));
+  return [
+    { type: 'text', text },
+    ...encoded.map((b) => ({ type: 'image_url', image_url: { url: `data:${mime(b)};base64,${b}` } })),
+  ];
+}
+
 /**
  * Ollama messages → OpenAI messages. Ollama has no tool-call ids, so we assign them and pair tool results in order.
  * Arguments are serialized in the order the model produced them: templates render them in that order, so
@@ -91,16 +100,12 @@ export function toOpenAIMessages(msgs: Message[], o: { reasoning?: boolean } = {
         });
       out.push(msg);
     } else if (m.role === 'tool') {
-      out.push({ role: 'tool', tool_call_id: pending.shift() ?? `call_${n++}`, content: m.content });
+      // A screenshot result carries its image as content parts: llama-server accepts image_url parts in a tool
+      // message (checked live), so the image stays next to the call that took it.
+      const content = m.images?.length ? withImages(m.content, m.images) : m.content;
+      out.push({ role: 'tool', tool_call_id: pending.shift() ?? `call_${n++}`, content });
     } else if (m.images?.length) {
-      const imgs = m.images.map((i) => (typeof i === 'string' ? i : Buffer.from(i).toString('base64')));
-      out.push({
-        role: m.role,
-        content: [
-          { type: 'text', text: m.content },
-          ...imgs.map((b) => ({ type: 'image_url', image_url: { url: `data:${mime(b)};base64,${b}` } })),
-        ],
-      });
+      out.push({ role: m.role, content: withImages(m.content, m.images) });
     } else out.push({ role: m.role, content: m.content });
   }
   return out;

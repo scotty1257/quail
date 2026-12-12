@@ -13,6 +13,7 @@ const titles: Record<string, string> = {
   edit_file: 'Edit file',
   write_file: 'Write file',
   run_command: 'Run command',
+  screen: 'Screen:',
   web_search: 'Search the web',
   fetch_url: 'Fetch URL',
   exit_plan: 'Ready to implement?',

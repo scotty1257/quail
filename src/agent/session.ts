@@ -18,7 +18,7 @@ import {
 } from '../config';
 import { BackendError, type RequestMetrics, type Think } from '../llm/backend';
 import { calibration } from '../llm/calibration';
-import { chatStream, listModels, loadedModelsWithin, makeRoomFor, type Stats } from '../llm/client';
+import { chatStream, listModels, loadedModelsWithin, makeRoomFor, modelSeesImages, type Stats } from '../llm/client';
 import { lastModelUse, type ModelUse, modelsUsed, modelsUsedSince } from '../llm/modeluse';
 import { missingKey, remoteModel } from '../llm/providers';
 import { stopLspIn } from '../lsp';
@@ -39,6 +39,7 @@ import {
   type ToolResult,
   toOllamaTool,
 } from '../tools/registry';
+import { pruneScreenshots } from '../tools/screen';
 import { killJobsIn, runCommandTool, takeJobNotices } from '../tools/shell';
 import { normalizeText } from '../util/text';
 import { type Approval, approvalFor } from './approval';
@@ -660,6 +661,7 @@ export class Session {
       plan: this.plan,
       setPlan: (p) => (this.plan = p),
       readBlocked: (tool, abs) => readBlocked(this.settings.rules, tool, abs, this.cwd, approved),
+      canSeeImages: () => modelSeesImages(this.config.host, this.model),
       // Without checkpoints nothing can bring a deleted file back, so `rm -rf` keeps asking (see classifyCommand).
       deleteRecoverable: this.checkpoints ? (paths) => this.checkpoints?.canRestore(paths) ?? false : undefined,
       // Reminders may be appended to a stored tool result, hence startsWith.
@@ -1454,10 +1456,14 @@ export class Session {
   ): AsyncGenerator<AgentEvent, 'stop' | undefined> {
     const admitted = admitCall(call, state.byName, this.allowedTools, state.repeats);
     // The result answers the call as the model made it (call_tool stays call_tool in history).
-    const write = (content: string) => {
+    const write = (content: string, images?: string[]) => {
       // Says which quail tool ran, so a model that called bash or Read learns the real name from the result.
       const ran = 'calledAs' in admitted && admitted.calledAs ? `(ran as ${admitted.name})\n` : '';
-      this.messages.push({ role: 'tool', content: normalizeText(ran + content), tool_name: call.function.name });
+      const message: Message = { role: 'tool', content: normalizeText(ran + content), tool_name: call.function.name };
+      if (images?.length) message.images = images;
+      this.messages.push(message);
+      // Old screenshots leave once a few have collected (see MAX_SCREENSHOTS): on purpose, so not a prefix break.
+      if (images?.length && pruneScreenshots(this.messages)) this.recorder.markRewritten();
     };
     const answer = new CallAnswer(randomUUID(), admitted.name, write, state.outcomes);
     if ('repairs' in admitted && admitted.repairs) answer.repairs = admitted.repairs;
@@ -1635,8 +1641,9 @@ export class Session {
       outcome.stuckNudge = true;
       result = { ...result, output: `${result.output}\n\n${stuckNote(stuck)}` };
     }
-    answer.answer(editedNote + result.output);
-    yield answer.end(result, Date.now() - started);
+    answer.answer(editedNote + result.output, result.images);
+    // The transcript shows the text; the image went to the model only.
+    yield answer.end(result.images ? { ...result, images: undefined } : result, Date.now() - started);
     if (name === 'plan' && !result.isError) yield { type: 'plan', steps: this.plan };
     if (opts.signal.aborted || stopAfter) return 'stop';
     if (result.isError) this.strike(state, name === 'run_command' ? 'commands kept failing' : `${name} kept failing`);

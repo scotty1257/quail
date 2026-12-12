@@ -701,6 +701,8 @@ func focus(_ options: [String: String]) -> Never {
     ?? apps.first { $0.bundleIdentifier?.lowercased() == wanted.lowercased() }
     ?? apps.first { $0.localizedName?.lowercased() == wanted.lowercased() }
   guard let app = match else { fail("no running app matches \(wanted); list apps first", code: "gone") }
+  // Bringing quail's own terminal forward would put the model's next keys into its own conversation.
+  requireNotSelf(Int(app.processIdentifier))
   app.unhide()
   app.activate(options: [.activateAllWindows])
   if AXIsProcessTrusted() {

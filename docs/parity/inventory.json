@@ -1692,6 +1692,15 @@
     "test": ""
   },
   {
+    "id": "tool:chat:screen",
+    "kind": "tool",
+    "label": "screen",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
     "id": "tool:chat:todos",
     "kind": "tool",
     "label": "todos",
@@ -1812,6 +1821,15 @@
     "id": "tool:code:run_command",
     "kind": "tool",
     "label": "run_command",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "tool:code:screen",
+    "kind": "tool",
+    "label": "screen",
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",

@@ -38,14 +38,16 @@ export function approvalFor(
   if (rule === 'deny') return { ask: false, deny: 'a deny rule in your permissions' };
   const reason = t.alwaysAsk?.(args as never, s.ctx);
   if (reason) return { ask: true, reason };
-  if (s.egress && (sendsOut(t, args, risk, s.egressExempt) || (risk === 'exec' && s.egressOffline === false)))
+  // Desktop input (the screen tool) runs no code, so whether the sandbox can cut the network off doesn't matter to it.
+  const runsCode = risk === 'exec' && !t.desktopInput;
+  if (s.egress && (sendsOut(t, args, risk, s.egressExempt) || (runsCode && s.egressOffline === false)))
     return { ask: true, reason: egressReason(s.egress) };
   if (rule === 'ask') return { ask: true, reason: 'an "ask" rule in your permissions' };
   if (risk === 'safe' || rule === 'allow') return { ask: false };
   if (risk === 'network') return { ask: !s.autoApproveNetwork && !s.allowed.has(t.name) };
   const autoRun = s.auto || s.allowed.has(t.name);
   // An unasked command runs in the sandbox, which can't protect anything when the project is the home folder.
-  const rootProblem = autoRun && risk === 'exec' && s.ctx.config.sandbox && canSandbox && sandboxRootProblem(s.cwd);
+  const rootProblem = autoRun && runsCode && s.ctx.config.sandbox && canSandbox && sandboxRootProblem(s.cwd);
   if (rootProblem) return { ask: true, reason: rootProblem };
   return { ask: !autoRun };
 }

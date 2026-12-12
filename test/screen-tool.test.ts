@@ -1,0 +1,558 @@
+import { chmodSync, existsSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { Message } from 'ollama';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { approvalFor } from '../src/agent/approval';
+import { callTaint } from '../src/agent/egress';
+import type { AgentEvent } from '../src/agent/session';
+import { type Config, DEFAULTS } from '../src/config';
+import { modelCapabilities, modelSeesImages } from '../src/llm/client';
+import { toOpenAIMessages } from '../src/llm/openai';
+import { DEFAULT_PROVIDERS, setProviders } from '../src/llm/providers';
+import type { ScreenElement } from '../src/screen';
+import { type ToolContext, type ToolDef, type ToolResult, toOllamaTool } from '../src/tools/registry';
+import {
+  elementLine,
+  findApp,
+  formatLook,
+  isQuailTerminal,
+  LOOK_MAX_CHARS,
+  MAX_SCREENSHOTS,
+  pruneScreenshots,
+  roleName,
+  SCREENSHOT_REMOVED,
+  screenTool,
+} from '../src/tools/screen';
+import { FakeOllama } from './fake-ollama';
+
+const temp = (prefix: string) => realpathSync(mkdtempSync(join(tmpdir(), prefix)));
+
+const APPS = {
+  apps: [
+    { name: 'Terminal', bundleId: 'com.apple.Terminal', pid: 400, frontmost: true },
+    { name: 'TextEdit', bundleId: 'com.apple.TextEdit', pid: 501, frontmost: false },
+    { name: 'Finder', bundleId: 'com.apple.finder', pid: 300, frontmost: false },
+  ],
+};
+const bounds = { x: 0, y: 0, w: 10, h: 10 };
+const TREE = {
+  pid: 501,
+  window: 77,
+  snapshot: 'snap1',
+  truncated: false,
+  elements: [
+    { n: 1, depth: 0, role: 'AXWindow', title: 'Untitled', bounds },
+    { n: 2, depth: 1, role: 'AXButton', title: 'Save', bounds },
+    { n: 3, depth: 1, role: 'AXTextField', description: 'Name', value: 'Ada', bounds },
+  ],
+};
+/** A 1x1 PNG. */
+const PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
+  'base64',
+);
+
+/**
+ * A stand-in helper: a Node script that appends its argv to calls.jsonl and answers from responses.json in its
+ * folder (by command), so a test can change an answer between calls. `screenshot` writes the PNG to --out and answers
+ * with that path.
+ */
+function fakeHelper(responses: Record<string, unknown> = {}) {
+  const dir = temp('quail-screentool-');
+  const path = join(dir, 'helper');
+  const calls = join(dir, 'calls.jsonl');
+  const answers = join(dir, 'responses.json');
+  const set = (r: Record<string, unknown>) =>
+    writeFileSync(
+      answers,
+      JSON.stringify({
+        apps: APPS,
+        windows: { windows: [{ id: 77, pid: 501, app: 'TextEdit', title: 'Untitled', bounds }] },
+        tree: TREE,
+        screenshot: { width: 640, height: 400, scale: 0.5, origin: { x: 100, y: 50 } },
+        focus: { ok: true, frontmost: true },
+        ...r,
+      }),
+    );
+  set(responses);
+  writeFileSync(
+    path,
+    [
+      `#!${process.execPath}`,
+      'const fs = require("node:fs");',
+      'const argv = process.argv.slice(2);',
+      `fs.appendFileSync(${JSON.stringify(calls)}, JSON.stringify(argv) + "\\n");`,
+      `const answers = JSON.parse(fs.readFileSync(${JSON.stringify(answers)}, "utf8"));`,
+      'let out = answers[argv[0]] ?? { ok: true };',
+      'if (argv[0] === "screenshot" && !out.error) {',
+      '  const file = argv[argv.indexOf("--out") + 1];',
+      `  fs.writeFileSync(file, Buffer.from(${JSON.stringify(PNG.toString('base64'))}, "base64"));`,
+      '  out = { ...out, path: file };',
+      '}',
+      'process.stdout.write(JSON.stringify(out));',
+    ].join('\n'),
+  );
+  chmodSync(path, 0o755);
+  vi.stubEnv('QUAIL_SCREEN_HELPER', path);
+  const argvs = () =>
+    existsSync(calls)
+      ? readFileSync(calls, 'utf8')
+          .trim()
+          .split('\n')
+          .map((l) => JSON.parse(l) as string[])
+      : [];
+  return { set, argvs, last: () => argvs().at(-1) ?? [] };
+}
+
+const sig = () => new AbortController().signal;
+const ctx = (vision = false) =>
+  ({ cwd: tmpdir(), signal: sig(), config: DEFAULTS, canSeeImages: async () => vision }) as unknown as ToolContext;
+
+async function run(t: ToolDef, args: Record<string, unknown>, vision = false): Promise<ToolResult> {
+  const out = await t.run(args, ctx(vision));
+  return typeof out === 'string' ? { output: out } : out;
+}
+
+const optionOf = (argv: string[], name: string) => argv[argv.indexOf(`--${name}`) + 1];
+
+beforeEach(() => {
+  vi.stubEnv('QUAIL_DATA_DIR', temp('quail-screentool-data-'));
+  // The terminal running the tests must not decide which app counts as quail's own.
+  vi.stubEnv('TERM_PROGRAM', '');
+  vi.stubEnv('__CFBundleIdentifier', '');
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
+
+describe('screen look', () => {
+  it("reads the named app's tree with this session's numbering and lists elements as lines", async () => {
+    const h = fakeHelper();
+    const t = screenTool({ session: 'sess-a' });
+    const r = await run(t, { action: 'look', app: 'TextEdit' });
+    const argv = h.last();
+    expect(argv[0]).toBe('tree');
+    expect(optionOf(argv, 'pid')).toBe('501');
+    expect(optionOf(argv, 'max')).toBe('150');
+    expect(optionOf(argv, 'state')).toMatch(/sess-a\.json$/);
+    expect(r.output.split('\n')).toEqual([
+      'TextEdit window "Untitled" (act on these numbers with click, element):',
+      '1 window "Untitled"',
+      ' 2 button "Save"',
+      ' 3 text field "Name" = "Ada"',
+    ]);
+    expect(r.isError).toBeFalsy();
+  });
+
+  it('reads the front app when none is named, and finds apps by bundle id or part of the name', async () => {
+    const h = fakeHelper();
+    await run(screenTool(), { action: 'look' });
+    expect(optionOf(h.last(), 'pid')).toBe('400');
+    expect(findApp(APPS.apps, 'com.apple.textedit')?.pid).toBe(501);
+    expect(findApp(APPS.apps, 'text')?.pid).toBe(501);
+    expect(findApp(APPS.apps, 'e')).toBeUndefined(); // several match
+  });
+
+  it('says which apps are running when the named one is not', async () => {
+    fakeHelper();
+    const r = await run(screenTool(), { action: 'look', app: 'Pages' });
+    expect(r.isError).toBe(true);
+    expect(r.output).toMatch(/No running app matches "Pages"; running apps: Terminal, TextEdit, Finder/);
+  });
+
+  it('formats roles, placeholders and states compactly', () => {
+    const e = (o: Partial<ScreenElement>): ScreenElement => ({ n: 4, depth: 0, role: 'AXButton', bounds, ...o });
+    expect(roleName('AXPopUpButton')).toBe('pop up button');
+    expect(elementLine(e({ role: 'AXTextField', label: 'Search' }))).toBe('4 text field (placeholder "Search")');
+    expect(elementLine(e({ title: 'OK', enabled: false, focused: true }))).toBe('4 button "OK" (disabled) (focused)');
+    expect(elementLine(e({ role: 'AXTextArea', value: 'x'.repeat(300) }))).toBe(`4 text area = "${'x'.repeat(100)}…"`);
+  });
+
+  it(`caps the output at ${LOOK_MAX_CHARS} characters and says how much was left out`, () => {
+    const elements = Array.from({ length: 150 }, (_, i) => ({
+      n: i + 1,
+      depth: 1,
+      role: 'AXStaticText',
+      value: `line ${i} ${'y'.repeat(60)}`,
+      bounds,
+    }));
+    const out = formatLook(APPS.apps[1], { ...TREE, elements, truncated: true });
+    expect(out.length).toBeLessThanOrEqual(LOOK_MAX_CHARS + 100);
+    expect(out).toMatch(/… \d+ more elements not shown; take a screenshot to see the rest$/);
+  });
+});
+
+describe('screen actions', () => {
+  it('lists apps with the front one marked', async () => {
+    fakeHelper();
+    const r = await run(screenTool(), { action: 'apps' });
+    expect(r.output).toBe(
+      'Terminal (com.apple.Terminal) [front]\nTextEdit (com.apple.TextEdit)\nFinder (com.apple.finder)',
+    );
+  });
+
+  it('clicks an element of the last look through its snapshot', async () => {
+    const h = fakeHelper();
+    const t = screenTool({ session: 'sess-b' });
+    await run(t, { action: 'look', app: 'TextEdit' });
+    const r = await run(t, { action: 'click', element: 2 });
+    const argv = h.last();
+    expect(argv.slice(0, 5)).toEqual(['click', '--element', '2', '--snapshot', 'snap1']);
+    expect(optionOf(argv, 'state')).toMatch(/sess-b\.json$/);
+    expect(r.output).toMatch(/Clicked element 2 in TextEdit/);
+  });
+
+  it('refuses an element number before any look, and one meant for another app', async () => {
+    const h = fakeHelper();
+    const t = screenTool();
+    expect((await run(t, { action: 'click', element: 2 })).output).toMatch(/Look again/);
+    await run(t, { action: 'look', app: 'TextEdit' });
+    const r = await run(t, { action: 'click', element: 2, app: 'Finder' });
+    expect(r.output).toMatch(/last look, which was at TextEdit/);
+    expect(h.argvs().some((a) => a[0] === 'click')).toBe(false);
+  });
+
+  it('maps x and y through the last screenshot, and refuses them without one', async () => {
+    const h = fakeHelper();
+    const t = screenTool();
+    const before = await run(t, { action: 'click', x: 20, y: 10 });
+    expect(before.isError).toBe(true);
+    expect(before.output).toMatch(/no screenshot yet/);
+    await run(t, { action: 'screenshot', app: 'TextEdit' }, true);
+    await run(t, { action: 'click', x: 20, y: 10 });
+    expect(h.last()).toEqual(['click', '--x', '110', '--y', '55', '--pid', '501', '--bundle', 'com.apple.TextEdit']);
+    const outside = await run(t, { action: 'click', x: 700, y: 10 });
+    expect(outside.output).toMatch(/outside the screenshot \(640x400 pixels\)/);
+  });
+
+  it('types, presses keys and scrolls in the app of the last look', async () => {
+    const h = fakeHelper();
+    const t = screenTool();
+    expect((await run(t, { action: 'type', text: 'hi' })).output).toMatch(/say which app/i);
+    await run(t, { action: 'look', app: 'TextEdit' });
+    const target = ['--pid', '501', '--bundle', 'com.apple.TextEdit'];
+    await run(t, { action: 'type', text: 'hello' });
+    expect(h.last()).toEqual(['type', '--text', 'hello', ...target]);
+    await run(t, { action: 'key', keys: 'cmd+s' });
+    expect(h.last()).toEqual(['key', '--combo', 'cmd+s', ...target]);
+    await run(t, { action: 'scroll', dy: 3 });
+    expect(h.last()).toEqual(['scroll', '--dy', '3', ...target]);
+    await run(t, { action: 'type', text: 'x', app: 'Finder' });
+    expect(h.last()).toEqual(['type', '--text', 'x', '--pid', '300', '--bundle', 'com.apple.finder']);
+  });
+
+  it('checks a key combo before anything reaches the helper', async () => {
+    const h = fakeHelper();
+    const t = screenTool();
+    await run(t, { action: 'look', app: 'TextEdit' });
+    const n = h.argvs().length;
+    const r = await run(t, { action: 'key', keys: 'hyper+s' });
+    expect(r.isError).toBe(true);
+    expect(r.output).toMatch(/hyper in hyper\+s isn't a modifier/i);
+    expect(h.argvs().length).toBe(n);
+  });
+
+  it('focuses an app by its bundle id', async () => {
+    const h = fakeHelper();
+    const r = await run(screenTool(), { action: 'focus', app: 'textedit' });
+    expect(h.last()).toEqual(['focus', '--app', 'com.apple.TextEdit']);
+    expect(r.output).toBe('TextEdit is in front.');
+  });
+});
+
+describe('screen errors', () => {
+  it('turns helper errors into results that say what to do next', async () => {
+    const h = fakeHelper();
+    const t = screenTool();
+    await run(t, { action: 'look', app: 'TextEdit' });
+    h.set({ type: { error: "TextEdit isn't in front; focus it first", code: 'focus' } });
+    expect((await run(t, { action: 'type', text: 'a' })).output).toBe(
+      'TextEdit isn\'t in front; focus it first. Call screen with action focus and app "TextEdit" first, then try again.',
+    );
+    h.set({
+      click: { error: 'snapshot snap1 is out of date (the latest is snap2); read the tree again', code: 'gone' },
+    });
+    expect((await run(t, { action: 'click', element: 2 })).output).toMatch(/out of date.*\. Look again to get fresh/);
+    h.set({ focus: { error: "Terminal is running quail itself; quail won't send it clicks or keys", code: 'self' } });
+    const self = await run(t, { action: 'focus', app: 'Terminal' });
+    expect(self.isError).toBe(true);
+    expect(self.output).toMatch(/quail never acts on its own terminal/);
+    h.set({ tree: { error: 'quail needs the Accessibility permission', code: 'accessibility' } });
+    expect((await run(t, { action: 'look' })).output).toMatch(/Tell the user; you cannot turn this on yourself/);
+  });
+
+  it("never focuses or sends input to quail's own terminal, even where the helper can't tell", async () => {
+    const h = fakeHelper();
+    vi.stubEnv('TERM_PROGRAM', 'Apple_Terminal');
+    const t = screenTool();
+    const focus = await run(t, { action: 'focus', app: 'Terminal' });
+    expect(focus).toMatchObject({ isError: true, summary: 'self' });
+    expect(focus.output).toMatch(/Terminal is running quail itself.*quail never acts on its own terminal/);
+    await run(t, { action: 'look' }); // reading the front app (the terminal) is fine
+    expect((await run(t, { action: 'type', text: 'rm -rf ~' })).summary).toBe('self');
+    expect((await run(t, { action: 'click', element: 2 })).summary).toBe('self');
+    expect(h.argvs().map((a) => a[0])).toEqual(['apps', 'apps', 'tree']);
+  });
+
+  it('recognises the terminal by bundle id, TERM_PROGRAM or name', () => {
+    const app = (name: string, bundleId: string) => ({ name, bundleId, pid: 1, frontmost: false });
+    expect(isQuailTerminal(app('Rex', 'com.superlogical.rex'), { TERM_PROGRAM: 'rex' })).toBe(true);
+    expect(isQuailTerminal(app('iTerm2', 'com.googlecode.iterm2'), { TERM_PROGRAM: 'iTerm.app' })).toBe(true);
+    expect(
+      isQuailTerminal(app('Ghostty', 'com.mitchellh.ghostty'), { __CFBundleIdentifier: 'com.mitchellh.ghostty' }),
+    ).toBe(true);
+    expect(isQuailTerminal(app('TextEdit', 'com.apple.TextEdit'), { TERM_PROGRAM: 'Apple_Terminal' })).toBe(false);
+    expect(isQuailTerminal(app('TextEdit', 'com.apple.TextEdit'), {})).toBe(false);
+  });
+
+  it('says the tool needs a Mac when the helper is missing off macOS', async () => {
+    vi.stubEnv('QUAIL_SCREEN_HELPER', '');
+    const platform = vi.spyOn(process, 'platform', 'get').mockReturnValue('linux');
+    try {
+      const r = await run(screenTool(), { action: 'apps' });
+      expect(r).toMatchObject({ isError: true, output: 'The screen tool works only on a Mac.' });
+    } finally {
+      platform.mockRestore();
+    }
+  });
+});
+
+describe('screen screenshots', () => {
+  it('returns the image, deletes the file and remembers the mapping', async () => {
+    const h = fakeHelper();
+    const r = await run(screenTool(), { action: 'screenshot', app: 'TextEdit' }, true);
+    const argv = h.last();
+    expect(argv[0]).toBe('screenshot');
+    expect(optionOf(argv, 'window')).toBe('77');
+    expect(r.images).toEqual([PNG.toString('base64')]);
+    expect(existsSync(optionOf(argv, 'out'))).toBe(false);
+    expect(r.output).toMatch(/Screenshot of TextEdit window "Untitled", 640x400 pixels/);
+  });
+
+  it("answers in words when the model can't see images, without taking one", async () => {
+    const h = fakeHelper();
+    const r = await run(screenTool(), { action: 'screenshot', app: 'TextEdit' }, false);
+    expect(r).toMatchObject({ isError: true, output: "This model can't see images: use look instead." });
+    expect(r.images).toBeUndefined();
+    expect(h.argvs().some((a) => a[0] === 'screenshot')).toBe(false);
+  });
+
+  it(`keeps images until more than ${MAX_SCREENSHOTS} collect, then only the newest`, () => {
+    const shot = (i: number): Message => ({
+      role: 'tool',
+      content: `shot ${i}`,
+      tool_name: 'screen',
+      images: [`img${i}`],
+    });
+    const messages: Message[] = [{ role: 'user', content: 'go', images: ['pasted'] }, shot(1), shot(2), shot(3)];
+    expect(pruneScreenshots(messages)).toBe(false);
+    messages.push(shot(4));
+    expect(pruneScreenshots(messages)).toBe(true);
+    expect(messages.map((m) => m.images)).toEqual([['pasted'], undefined, undefined, undefined, ['img4']]);
+    expect(messages[1].content).toBe(`shot 1\n${SCREENSHOT_REMOVED}`);
+    expect(messages[4].content).toBe('shot 4');
+  });
+
+  it("counts a llama-server that can't say whether it sees images as blind, where pasting assumes it can", async () => {
+    // Nothing listens on port 9: /v1/models and /props both fail.
+    setProviders({ ...DEFAULT_PROVIDERS, blind: { kind: 'llama-server', baseUrl: 'http://127.0.0.1:9/v1' } as never });
+    try {
+      expect(await modelSeesImages('http://127.0.0.1:9', 'blind/m')).toBe(false);
+      expect(await modelCapabilities('http://127.0.0.1:9', 'blind/m')).toContain('vision');
+    } finally {
+      setProviders(DEFAULT_PROVIDERS);
+    }
+  });
+
+  it('sends a tool result with images as content parts to OpenAI-style servers', () => {
+    const b64 = PNG.toString('base64');
+    const out = toOpenAIMessages([
+      {
+        role: 'assistant',
+        content: '',
+        tool_calls: [{ function: { name: 'screen', arguments: { action: 'screenshot' } } }],
+      },
+      { role: 'tool', content: 'Screenshot of TextEdit', tool_name: 'screen', images: [b64] },
+      { role: 'tool', content: 'plain', tool_name: 'screen' },
+    ]);
+    expect(out[1]).toEqual({
+      role: 'tool',
+      tool_call_id: 'call_0',
+      content: [
+        { type: 'text', text: 'Screenshot of TextEdit' },
+        { type: 'image_url', image_url: { url: `data:image/png;base64,${b64}` } },
+      ],
+    });
+    expect((out[2] as { content: unknown }).content).toBe('plain');
+  });
+});
+
+describe('screen risk, labels and taint', () => {
+  it('reads safely and acts at exec risk', () => {
+    const t = screenTool();
+    const risk = (action: string) => (t.risk as (a: unknown, c: ToolContext) => string)({ action }, ctx());
+    expect(['apps', 'look', 'screenshot'].map(risk)).toEqual(['safe', 'safe', 'safe']);
+    expect(['click', 'type', 'key', 'scroll', 'focus'].map(risk)).toEqual(['exec', 'exec', 'exec', 'exec', 'exec']);
+  });
+
+  it('labels each action with exactly what will happen', async () => {
+    fakeHelper();
+    const t = screenTool();
+    const label = (a: Record<string, unknown>) => t.label?.(a as never);
+    expect(label({ action: 'type', text: 'hello', app: 'TextEdit' })).toBe('type "hello" into TextEdit');
+    await run(t, { action: 'look', app: 'TextEdit' });
+    expect(label({ action: 'click', element: 2 })).toBe('click element 2 (button "Save") in TextEdit');
+    expect(label({ action: 'type', text: 'hello' })).toBe('type "hello" into TextEdit');
+    expect(label({ action: 'key', keys: 'cmd+s' })).toBe('press cmd+s in TextEdit');
+    expect(label({ action: 'scroll', dy: -5 })).toBe('scroll up 5 lines in TextEdit');
+    expect(label({ action: 'focus', app: 'Safari' })).toBe('bring Safari to the front');
+  });
+
+  it('taints the conversation on every read, live and in a saved conversation', () => {
+    const t = screenTool();
+    const c = { cwd: tmpdir(), tool: t };
+    expect(callTaint('screen', { action: 'look' }, c)).toBe('looked at the screen (screen look)');
+    expect(callTaint('screen', { action: 'screenshot' }, c)).toMatch(/looked at the screen/);
+    expect(callTaint('screen', { action: 'apps' }, c)).toMatch(/looked at the screen/);
+    expect(callTaint('screen', { action: 'type', text: 'x' }, c)).toBeUndefined();
+    expect(callTaint('screen', { action: 'look' }, { cwd: tmpdir() })).toMatch(/looked at the screen/);
+  });
+
+  it('asks before acting unless in auto mode, where the sandbox limits of commands do not apply', () => {
+    const t = screenTool();
+    const home = temp('quail-screentool-home-');
+    vi.stubEnv('HOME', home);
+    const decide = (auto: boolean, egress?: string) =>
+      approvalFor(t, { action: 'click', element: 2 }, 'exec', {
+        rules: { allow: [], ask: [], deny: [] } as never,
+        cwd: home,
+        ctx: { ...ctx(), config: { ...DEFAULTS, sandbox: true } } as ToolContext,
+        auto,
+        allowed: new Set(),
+        egress,
+        egressOffline: false,
+      });
+    expect(decide(false)).toEqual({ ask: true });
+    expect(decide(true)).toEqual({ ask: false });
+    expect(decide(true, 'looked at the screen (screen look)')).toEqual({ ask: false });
+    expect(
+      approvalFor(t, { action: 'look' }, 'safe', {
+        rules: { allow: [], ask: [], deny: [] } as never,
+        cwd: home,
+        ctx: ctx(),
+        auto: false,
+        allowed: new Set(),
+      }),
+    ).toEqual({ ask: false });
+  });
+});
+
+describe('screen tool declaration', () => {
+  it('has the same schema bytes in every session, whatever the platform', () => {
+    const bytes = () => JSON.stringify(toOllamaTool(screenTool()));
+    const first = bytes();
+    const platform = vi.spyOn(process, 'platform', 'get').mockReturnValue('linux');
+    try {
+      expect(bytes()).toBe(first);
+    } finally {
+      platform.mockRestore();
+    }
+    const declared = JSON.parse(first);
+    expect(Object.keys(declared.function.parameters.properties)).toEqual([
+      'action',
+      'app',
+      'element',
+      'x',
+      'y',
+      'text',
+      'keys',
+      'dy',
+    ]);
+    expect(declared.function.parameters.required).toEqual(['action']);
+    expect(declared.function.description.length).toBeLessThan(300);
+  });
+});
+
+describe('screen in a session', () => {
+  const fake = new FakeOllama();
+  beforeAll(() => fake.start());
+  afterAll(() => fake.close());
+  beforeEach(() => {
+    fake.reset();
+    vi.stubEnv('QUAIL_CONFIG_DIR', temp('quail-screentool-config-'));
+    const data = temp('quail-screentool-sdata-');
+    vi.stubEnv('QUAIL_DATA_DIR', data);
+    vi.stubEnv('QUAIL_DB', join(data, 't.db'));
+  });
+
+  async function session(mode: 'chat' | 'code') {
+    const { createSession } = await import('../src/modes');
+    const config: Config = {
+      ...structuredClone(DEFAULTS),
+      host: fake.host,
+      grounding: 'off',
+      checkpoints: false,
+      checks: { ...DEFAULTS.checks, auto: 'off', lspDiagnostics: false },
+      models: { ...DEFAULTS.models, code: 'small', chat: 'small', ask: 'small', fast: 'small', agent: 'small' },
+    };
+    return createSession({ config, mode, cwd: temp('quail-screentool-proj-'), model: 'small' });
+  }
+  const call = (args: Record<string, unknown>) => ({ tool_calls: [{ function: { name: 'screen', arguments: args } }] });
+  async function collect(gen: AsyncGenerator<AgentEvent>) {
+    const evs: AgentEvent[] = [];
+    for await (const e of gen) evs.push(e);
+    return evs;
+  }
+
+  it('is declared in chat and code mode, not ask', async () => {
+    expect((await session('chat')).tools.map((t) => t.name)).toContain('screen');
+    expect((await session('code')).tools.map((t) => t.name)).toContain('screen');
+    const { toolsFor } = await import('../src/modes');
+    expect(toolsFor('ask', DEFAULTS).map((t) => t.name)).not.toContain('screen');
+  });
+
+  it('sends screenshots to a vision model and drops old ones once too many collect', async () => {
+    fakeHelper();
+    fake.capabilities = ['completion', 'tools', 'vision'];
+    const s = await session('chat');
+    const shots = MAX_SCREENSHOTS + 1;
+    // A typed character between shots, as in real use: the repeat guard stops identical calls with nothing between.
+    fake.script = [
+      ...Array.from({ length: shots }, (_, i) => [
+        call({ action: 'screenshot', app: 'TextEdit' }),
+        call({ action: 'type', app: 'TextEdit', text: String(i) }),
+      ]).flat(),
+      { content: 'done' },
+    ];
+    const events = await collect(s.run('look at TextEdit', { signal: sig(), approve: async () => 'yes' as const }));
+    const last = fake.requests.at(-1)!;
+    const results = last.messages.filter((m) => m.role === 'tool' && m.content.startsWith('Screenshot'));
+    expect(results.map((m) => m.images?.length ?? 0)).toEqual([0, 0, 0, 1]);
+    expect(results[0].content).toContain(SCREENSHOT_REMOVED);
+    // The transcript never carries the image.
+    const ends = events.filter((e) => e.type === 'tool_end') as { result: ToolResult }[];
+    expect(ends.every((e) => e.result.images === undefined)).toBe(true);
+    // A request before the pruning saw every image so far.
+    const before = fake.requests[2 * MAX_SCREENSHOTS - 1].messages;
+    expect(before.filter((m) => m.images?.length).length).toBe(MAX_SCREENSHOTS);
+  });
+
+  it("tells a model that can't see images to use look", async () => {
+    fakeHelper();
+    const s = await session('chat');
+    fake.script = [call({ action: 'screenshot', app: 'TextEdit' }), { content: 'ok' }];
+    await collect(s.run('look', { signal: sig(), approve: async () => 'yes' as const }));
+    const result = fake.requests[1].messages.at(-1)!;
+    expect(result.content).toBe("This model can't see images: use look instead.");
+    expect(result.images).toBeUndefined();
+  });
+
+  it('taints the conversation after a look, so later network calls ask', async () => {
+    fakeHelper();
+    const s = await session('chat');
+    fake.script = [call({ action: 'look', app: 'TextEdit' }), { content: 'ok' }];
+    await collect(s.run('look', { signal: sig(), approve: async () => 'yes' as const }));
+    expect(s.egress.taint).toBe('looked at the screen (screen look)');
+  });
+});

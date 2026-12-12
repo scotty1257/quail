@@ -4,6 +4,7 @@ import type { Message } from 'ollama';
 import type { Config } from '../config';
 import { realTarget, resolvePath } from '../pathutil';
 import type { Risk, ToolDef } from '../tools/registry';
+import { SCREEN_TOOL, screenReadTaint } from '../tools/screen';
 import { readTaintReason } from '../tools/sensitive';
 import { commandNetworkReason, commandReadTaint, commandRunsCode } from '../tools/shell';
 import { SKILL_TOOL } from '../tools/skill';
@@ -159,6 +160,8 @@ export function callTaint(name: string, args: Record<string, unknown>, c: TaintC
   // (fails closed).
   if (name === SKILL_TOOL && !c.tool && typeof args.file === 'string' && args.file.trim())
     return `read ${args.file} through the skill tool, which quail can't check now`;
+  // A screen read in a saved conversation opened where the screen tool isn't declared (ask mode) still counts.
+  if (name === SCREEN_TOOL && !c.tool) return screenReadTaint(args);
   if (c.tool?.readsFiles) return `used ${name}, a tool that reads files quail can't check`;
   if (c.tool && !c.tool.sendsOut) return;
   for (const value of Object.values(args)) {

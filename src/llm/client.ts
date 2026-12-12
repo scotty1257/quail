@@ -235,6 +235,17 @@ export async function modelCapabilities(host: string, model: string): Promise<st
   }
 }
 
+/**
+ * Whether `model` can see images, for a tool that would send one (a screenshot). Unlike modelCapabilities it fails
+ * closed: a llama-server that can't say (LlamaServerBackend.hasVision undefined) counts as no, so a screenshot is never
+ * sent to a model that may be blind; the tool then answers in words.
+ */
+export async function modelSeesImages(host: string, model: string): Promise<boolean> {
+  const { backend, id } = backendFor(host, model);
+  if (backend instanceof LlamaServerBackend) return (await backend.hasVision(id)) === true;
+  return (await modelCapabilities(host, model)).includes('vision');
+}
+
 /** Ask Ollama to unload a model now (frees memory before loading a big one). */
 export async function unload(host: string, model: string): Promise<void> {
   if (remoteModel(model)) return;

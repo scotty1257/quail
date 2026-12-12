@@ -220,6 +220,7 @@ _None._
 | tool:chat:reminders | tool | reminders |  |
 | tool:chat:route | tool | route |  |
 | tool:chat:run_command | tool | run_command |  |
+| tool:chat:screen | tool | screen |  |
 | tool:chat:todos | tool | todos |  |
 | tool:chat:weather | tool | weather |  |
 | tool:chat:web_search | tool | web_search |  |
@@ -234,6 +235,7 @@ _None._
 | tool:code:plan | tool | plan |  |
 | tool:code:read_file | tool | read_file |  |
 | tool:code:run_command | tool | run_command |  |
+| tool:code:screen | tool | screen |  |
 | tool:code:web_search | tool | web_search |  |
 | tool:code:write_file | tool | write_file |  |
 

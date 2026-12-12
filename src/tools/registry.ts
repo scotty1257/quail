@@ -48,6 +48,8 @@ export interface ToolContext {
   inContext?: (tool: string, output: string) => boolean;
   /** True when deny or ask rules cover this file for this tool, so a search leaves it out of what it shows. */
   readBlocked?: (tool: string, abs: string) => boolean;
+  /** Whether the session's current model can see images (the screen tool's screenshot answers in words when not). */
+  canSeeImages?: () => Promise<boolean>;
 }
 
 export interface ToolResult {
@@ -70,6 +72,8 @@ export interface ToolResult {
    * command again outside the sandbox; the model never sees this field, only the hint in `output`.
    */
   sandboxBlocked?: { path?: string };
+  /** Base64 PNGs for the model to see with the result (screen screenshot); kept off the transcript and saved sessions. */
+  images?: string[];
 }
 
 export interface ToolDef<S extends z.ZodObject = z.ZodObject> {
@@ -90,6 +94,11 @@ export interface ToolDef<S extends z.ZodObject = z.ZodObject> {
    * local one quail can't see into). The egress guard (src/agent/egress.ts) asks about it once a secret was read.
    */
   sendsOut?: boolean;
+  /**
+   * The tool's exec calls act on the desktop (clicks, keys) rather than run code, so the sandbox's limits don't apply:
+   * an unsandboxable project folder and a missing offline sandbox after a taint don't make them ask in auto mode.
+   */
+  desktopInput?: boolean;
   /** The tool reads files quail can't check (an MCP file server): the egress guard counts every call as a taint. */
   readsFiles?: boolean;
   /**

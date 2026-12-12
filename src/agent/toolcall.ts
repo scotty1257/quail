@@ -201,13 +201,13 @@ export class CallAnswer {
     readonly id: string,
     /** The tool as the model meant it (unwrapped from call_tool). */
     readonly name: string,
-    private readonly write: (content: string) => void,
+    private readonly write: (content: string, images?: string[]) => void,
     private readonly outcomes: ToolOutcome[],
   ) {}
 
-  /** Write the tool result the model reads. */
-  answer(content: string) {
-    this.write(content);
+  /** Write the tool result the model reads, with any images it should see alongside (a screenshot). */
+  answer(content: string, images?: string[]) {
+    this.write(content, images);
   }
 
   /** How the call ended, for telemetry (classified before checks and hooks add to the text). */

@@ -27,6 +27,7 @@ import { locationTools } from '../tools/location';
 import { memoryTool, notesTool, nowTool, todosTool } from '../tools/personal';
 import { exitPlanTool, planTool } from '../tools/plan';
 import type { ToolDef } from '../tools/registry';
+import { screenTool } from '../tools/screen';
 import { jobsTool, runCommandTool } from '../tools/shell';
 import { SKILL_TOOL, skillTool } from '../tools/skill';
 import { fetchUrlTool, searchProvider, webSearchTool } from '../tools/web';
@@ -73,6 +74,7 @@ export function toolsFor(mode: Mode, c: Config): ToolDef[] {
         listDirTool,
         grepTool,
         runCommandTool,
+        screenTool(),
       ];
       return [...mcpTools(namesOf(builtins)), ...builtins];
     }
@@ -88,7 +90,7 @@ export function toolsFor(mode: Mode, c: Config): ToolDef[] {
         runCommandTool,
         planTool,
         exitPlanTool,
-        ...[jobsTool, ...webTools(c), calculateTool].map(extra),
+        ...[jobsTool, ...webTools(c), calculateTool, screenTool()].map(extra),
       ];
       return [...builtins, ...mcpTools(namesOf(builtins))];
     }
@@ -99,6 +101,19 @@ export function toolsFor(mode: Mode, c: Config): ToolDef[] {
 const namesOf = (tools: ToolDef[]) => new Set(tools.map((t) => t.name));
 
 // ── system prompts ──────────────────────────────────────────────────────────
+
+/**
+ * How to drive an app with the screen tool, for chat and code mode. Fixed text (part of the cached prefix). Written for
+ * small models: the tree first because it is cheap and exact, a screenshot only when the tree lacks something, and a
+ * look after every action because input can silently miss.
+ */
+export const SCREEN_GUIDE = [
+  '- screen: see and use the apps on the Mac when the user asks you to.',
+  '  1. look at the app first. Act on the element numbers it lists: click with element, never guess coordinates.',
+  '  2. focus the app before you type, press keys or scroll; the user approves each action.',
+  '  3. Take a screenshot only when look lacks what you need (a picture, a canvas, an unlabelled control).',
+  '  4. After each action, look again to check it worked. Element numbers change after every look.',
+].join('\n');
 
 const webLine = (c: Config) =>
   searchProvider(c)
@@ -136,6 +151,7 @@ function chatPrompt(s: Session): string {
     '- calculate: any arithmetic, conversions or percentages — never do math in your head.',
     "- read_file / list_dir / grep: look at files on the user's computer when they ask about them (paths are relative to where quail started, ~ works).",
     '- run_command: run a shell command when it is the best way to answer (the user approves each one).',
+    SCREEN_GUIDE,
     '- Chain tools freely: search, then read pages, then calculate, before you answer.',
     '- now: the current time.',
     'Chat has no file-editing tools. When asked to build or change code, tell the user to type /code to switch this conversation to code mode.',
@@ -260,6 +276,7 @@ export function codePrompt(s: Session): string {
   return [
     `You are ${s.config.assistantName}, an expert software engineer working in the user's project through tools. You can read, search, edit files and run commands.`,
     howToWork(docs),
+    `## Apps on screen\n${SCREEN_GUIDE}`,
     // Everything above is the same for every project and session; what follows is this project's. Servers can
     // then reuse the shared part of the prompt across sessions.
     [
