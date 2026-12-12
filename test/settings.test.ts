@@ -197,7 +197,7 @@ describe('plans', () => {
     const r = (await planTool.run({ done: 5 }, { ...ctx, plan })) as { output: string; isError?: boolean };
     expect(r.isError).toBe(true);
     await planTool.run({ start: 2 }, { ...ctx, plan });
-    expect(plan.map((p) => p.status)).toEqual(['pending', 'in_progress']);
+    expect(plan.map((p) => p.status)).toEqual(['done', 'in_progress']);
   });
 });
 

@@ -60,7 +60,8 @@ export function numberedSteps(text: string): PlanStep[] {
 
 /**
  * A plan the harness keeps outside the model's head. Small models lose the thread after a few
- * tool calls; quail re-shows the plan on every step and the model just ticks steps off.
+ * tool calls; quail re-shows the plan on every step and the model just ticks steps off. start=N also ticks every
+ * earlier step, because models often skip the done calls when they move on.
  */
 export const planTool = defineTool({
   name: 'plan',
@@ -91,7 +92,13 @@ export const planTool = defineTool({
       };
     if (done) plan[done - 1].status = 'done';
     if (start) {
-      for (const s of plan) if (s.status === 'in_progress') s.status = 'pending';
+      // Local models often start step N without ever calling done for the steps before it. Moving on means those are
+      // finished, so tick them; otherwise the plan shows ○ ○ ▸ ○ and the model reads its own work as undone.
+      // Going back to an earlier step leaves later done steps alone.
+      plan.forEach((s, i) => {
+        if (i < start - 1) s.status = 'done';
+        else if (s.status === 'in_progress') s.status = 'pending';
+      });
       plan[start - 1].status = 'in_progress';
     } else if (done) {
       // Moving on: the next pending step becomes current.
