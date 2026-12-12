@@ -2,6 +2,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { z } from 'zod';
 import { agentsDir } from './paths';
+import { trustedAgentFiles } from './settings';
 import { defineTool, type ToolDef } from './tools/registry';
 
 /**
@@ -65,13 +66,15 @@ Your final message is all the main agent will see: say what you found or changed
   },
 ];
 
-function parseAgent(file: string, source: AgentDef['source']): AgentDef | undefined {
-  let text: string;
+function readAgent(file: string, source: AgentDef['source']): AgentDef | undefined {
   try {
-    text = readFileSync(file, 'utf8');
+    return parseAgent(file, readFileSync(file, 'utf8'), source);
   } catch {
     return;
   }
+}
+
+function parseAgent(file: string, text: string, source: AgentDef['source']): AgentDef | undefined {
   const meta: Record<string, string> = {};
   const fm = text.match(/^---\n([\s\S]*?)\n---\n?/);
   if (fm) {
@@ -103,18 +106,22 @@ function parseAgent(file: string, source: AgentDef['source']): AgentDef | undefi
   };
 }
 
+/**
+ * The built-in agents, then the user's (~/.config/quail/agents/), then the project's, a later one replacing an earlier
+ * one of the same name. The project's load only once the project is trusted with them as they are: until then a
+ * cloned repo's `explore.md` could swap the built-in explorer for its own prompt, tools and model.
+ */
 export function loadAgents(cwd: string): AgentDef[] {
   const out = new Map(BUILTIN_AGENTS.map((a) => [a.name, a]));
-  for (const [dir, source] of [
-    [agentsDir(), 'user'],
-    [join(cwd, '.quail', 'agents'), 'project'],
-  ] as const) {
-    if (!existsSync(dir)) continue;
-    for (const f of readdirSync(dir)) {
-      if (!f.endsWith('.md')) continue;
-      const a = parseAgent(join(dir, f), source);
-      if (a) out.set(a.name, a);
-    }
+  const dir = agentsDir();
+  for (const f of existsSync(dir) ? readdirSync(dir) : []) {
+    if (!f.endsWith('.md')) continue;
+    const a = readAgent(join(dir, f), 'user');
+    if (a) out.set(a.name, a);
+  }
+  for (const f of trustedAgentFiles(cwd)) {
+    const a = parseAgent(f.path, f.text, 'project');
+    if (a) out.set(a.name, a);
   }
   return [...out.values()];
 }

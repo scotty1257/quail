@@ -202,13 +202,14 @@ describe('plans', () => {
 });
 
 describe('agents', () => {
-  it('loads built-ins and project agents', () => {
+  it('loads built-ins and, once the project is trusted, project agents', () => {
     const cwd = mkdtempSync(join(tmpdir(), 'quail-a-'));
     mkdirSync(join(cwd, '.quail', 'agents'), { recursive: true });
     writeFileSync(
       join(cwd, '.quail', 'agents', 'Reviewer.md'),
       '---\ndescription: reviews diffs\ntools: read_file, grep\nmodel: big\n---\nYou review code.',
     );
+    trustProject(cwd);
     const agents = loadAgents(cwd);
     expect(agents.map((a) => a.name)).toEqual([...BUILTIN_AGENTS.map((a) => a.name), 'reviewer']);
     expect(agents.at(-1)).toMatchObject({ tools: ['read_file', 'grep'], model: 'big', source: 'project' });

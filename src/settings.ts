@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { parse } from 'smol-toml';
 import type { Checks, Config, Hook, HookEvent } from './config';
 import { allProjectServerBinaries, realPath } from './lspfind';
@@ -82,6 +82,8 @@ const SETTINGS_FILE = '.quail/settings.toml';
  * so they are part of what /trust covers and stay out of the prompt until the project is trusted with them.
  */
 export const PROJECT_INSTRUCTION_FILES = ['QUAIL.md', 'AGENTS.md', 'CLAUDE.md', '.quail/instructions.md'];
+/** Where a project keeps its own subagents (see src/agents.ts). */
+export const PROJECT_AGENTS_DIR = '.quail/agents';
 /** Hashes kept per project directory, so switching between a few versions (branches) doesn't ask every time. */
 const MAX_TRUSTED = 20;
 
@@ -171,6 +173,12 @@ export function trustFiles(cwd: string): TrustFile[] {
   }
   for (const path of PROJECT_INSTRUCTION_FILES) {
     const file = trustFile(cwd, path);
+    if (file) files.push(file);
+  }
+  // A project agent's prompt, tools and model steer a subagent completely, and one named `explore` or `general`
+  // replaces the built-in, so every agent file needs /trust.
+  for (const name of sortedNames(join(cwd, PROJECT_AGENTS_DIR)).filter((f) => f.endsWith('.md'))) {
+    const file = trustFile(cwd, `${PROJECT_AGENTS_DIR}/${name}`);
     if (file) files.push(file);
   }
   const root = realPath(cwd);
@@ -350,6 +358,16 @@ export function trustedInstructions(cwd: string): { path: string; text: string }
   return files.filter((f) => PROJECT_INSTRUCTION_FILES.includes(f.path) && !f.problem);
 }
 
+/**
+ * The project's agent files (`.quail/agents/*.md`) to load, by path: none until the project is trusted with them as
+ * they are, and the text that trust was checked against.
+ */
+export function trustedAgentFiles(cwd: string): { path: string; text: string }[] {
+  const files = trustFiles(cwd);
+  if (!isProjectTrusted(cwd, files)) return [];
+  return files.filter((f) => f.path.startsWith(`${PROJECT_AGENTS_DIR}/`) && !f.problem);
+}
+
 /** Whether the user trusted this project directory with exactly these files (default: as they are on disk now). */
 export function isProjectTrusted(cwd: string, files: TrustFile[] = trustFiles(cwd)): boolean {
   return trustedRecord(cwd, files) !== undefined;
@@ -519,6 +537,11 @@ function trustNeeds(cwd: string, files: TrustFile[], trusted: boolean): string[]
   const needs: string[] = [];
   const instructions = files.filter((f) => PROJECT_INSTRUCTION_FILES.includes(f.path)).map((f) => f.path);
   if (instructions.length && !trusted) needs.push(`project instructions ${instructions.join(', ')}`);
+  const agents = files.filter((f) => f.path.startsWith(`${PROJECT_AGENTS_DIR}/`)).map((f) => basename(f.path, '.md'));
+  if (agents.length && !trusted)
+    needs.push(
+      `${agents.length === 1 ? 'project agent' : 'project agents'} ${agents.join(', ')} in ${PROJECT_AGENTS_DIR}/`,
+    );
   const shell = files.filter((f) => f.path.startsWith('.quail/commands/')).map((f) => f.path);
   if (shell.length && !trusted) needs.push(`${shell.join(', ')} ${shell.length === 1 ? 'runs' : 'run'} shell commands`);
   for (const dir of trusted ? [] : PROJECT_SKILL_DIRS) {

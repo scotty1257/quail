@@ -144,6 +144,8 @@ You are a careful reviewer. …
 
 Subagents use the session's current model, so nothing has to swap in. To use a different one, set `models.agent` or `model:` in the agent file.
 
+A project's own agents (`.quail/agents/`) load only once you `/trust` the project, and changing one needs `/trust` again: until then a cloned repository can't replace `explore` or `general` with its own prompt, tools or model, and its agents don't appear in `/agents`.
+
 **A big model directing a small one.** Point `models.agent` at a small, fast model and the main model plans while the small one does the legwork. The `task` tool then tells the main model that its subagents are smaller: give them narrow, concrete jobs, split big jobs into several, check what comes back. Each subagent's line in the transcript shows which model ran it. Both models have to fit in GPU memory together, or Ollama swaps them on every handoff, so give each one a context that fits:
 
 ```toml
@@ -323,7 +325,7 @@ Other files in a skill's folder (scripts, references) belong to the skill.
 - **You can run one yourself:** `/release 2.1.0`. Skills appear in `/help` and tab completion marked "(skill)". A
   built-in or custom command with the same name wins; `quail doctor` says when one hides a skill.
 - **Trust.** A project's skills stay off until you trust the project, and changing, adding or removing a project
-  `SKILL.md` in any of its three folders needs `/trust` again. Only `SKILL.md` is covered by trust, not the skill's other files. Reading a secret
+  `SKILL.md`, or any other file in a skill's folder (its scripts, references and assets), needs `/trust` again. Reading a secret
   file (such as a `.env`) through a skill counts as reading a secret, so later network calls ask first.
 - **Limits.** A `name` is lowercase letters, digits and dashes; a description is cut to one line of 200 characters;
   a `SKILL.md` over 256 KB is skipped. `quail doctor` lists skipped skills and why. Benchmarks and `quail eval` don't
