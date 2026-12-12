@@ -1,6 +1,13 @@
 import { existsSync } from 'node:fs';
 import type { Config } from '../config';
-import { expandHome, findLlamaServer, llamaHealth, managedLocal } from '../llamastart';
+import {
+  findLlamaServer,
+  llamaHealth,
+  managedLocal,
+  modelsFolderPath,
+  readModelList,
+  singleModelMessage,
+} from '../llamastart';
 import { type LocalModel, listLocalModels, missingLocalModel } from '../localmodels';
 import type { Check } from './check';
 
@@ -17,8 +24,19 @@ export async function localChecks(config: Config, o: { findBin?: () => string | 
   if (!roles.length) return [];
   const { local } = config;
   const out: Check[] = [];
-  if (local.start) out.push(binaryCheck((o.findBin ?? findLlamaServer)()), await modelsCheck(config, roles));
   const url = `http://127.0.0.1:${local.port}`;
+  const list = await readModelList(local.port);
+  if (list && 'single' in list) {
+    if (local.start) out.push(binaryCheck((o.findBin ?? findLlamaServer)()));
+    out.push({
+      name: 'Local server',
+      status: 'fail',
+      detail: `${url} · serves one model (${list.single}), not the folder in [local] models`,
+      fix: singleModelMessage(local.port, list.single).replace(/^.*: stop it/, 'Stop it'),
+    });
+    return out;
+  }
+  if (local.start) out.push(binaryCheck((o.findBin ?? findLlamaServer)()), await modelsCheck(config, roles));
   const health = await llamaHealth(local.port);
   const used = roles.join(', ');
   if (health === 'ok') out.push({ name: 'Local server', status: 'ok', detail: `${url} · running · ${used}` });
@@ -55,7 +73,7 @@ function binaryCheck(bin: string | undefined): Check {
 async function modelsCheck(config: Config, roles: string[]): Promise<Check> {
   const folder = config.local.models;
   const models = await listLocalModels(config);
-  if (!models.length && !existsSync(expandHome(folder)))
+  if (!models.length && !existsSync(modelsFolderPath(config.local)))
     return {
       name: 'Local models',
       status: 'fail',

@@ -22,6 +22,49 @@ export function expandHome(p: string): string {
 }
 
 /**
+ * The `[local] models` folder as an absolute path. `~` is the home folder, and so is the base of a relative path:
+ * the server runs from the home folder (launch), so this is the folder it reads, and the scan must read the same.
+ */
+export function modelsFolderPath(local: LocalServer): string {
+  const p = expandHome(local.models);
+  return isAbsolute(p) ? p : join(homedir(), p);
+}
+
+/** One entry of llama-server's `/v1/models`. A router gives each a `status`; a `-m` server lists its model without. */
+export interface ModelListEntry {
+  id: string;
+  status?: { value?: string; args?: string[]; failed?: boolean };
+}
+
+/**
+ * What answers `/v1/models` on `port`: a router's entries, the one model of a server started with `-m` (its id, which
+ * is the file path unless it was given an alias), or undefined when nothing answers as llama-server does.
+ */
+export async function readModelList(
+  port: number,
+  timeoutMs = 2000,
+): Promise<{ router: ModelListEntry[] } | { single: string } | undefined> {
+  try {
+    const res = await fetch(`http://127.0.0.1:${port}/v1/models`, { signal: AbortSignal.timeout(timeoutMs) });
+    if (!res.ok) return undefined;
+    const data = ((await res.json()) as { data?: unknown }).data;
+    if (!Array.isArray(data)) return undefined;
+    const entries = data.filter((m): m is ModelListEntry => typeof m?.id === 'string');
+    if (entries.length && entries.every((m) => m.status)) return { router: entries };
+    return entries.length ? { single: entries[0].id } : { router: [] };
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Why a `-m` llama-server on the port can't stand in for quail's: it answers every `local/<name>` with its one model,
+ * whatever the name says, so a switch to another model would silently not happen.
+ */
+export const singleModelMessage = (port: number, model: string) =>
+  `llama-server on port ${port} serves one model (${model}), not the folder in [local] models: stop it (pkill llama-server) so quail starts one that serves every model.`;
+
+/**
  * The `[local]` server a model runs on: set for a `local/…` model while `local` is still quail's built-in provider at
  * `[local] port`, undefined for every other model and for a user's own `[providers.local]` (their server, not
  * quail's to start).
@@ -82,7 +125,7 @@ export async function llamaHealth(port: number, timeoutMs = 2000): Promise<Llama
 export function llamaServerArgv(local: LocalServer): string[] {
   return [
     '--models-dir',
-    expandHome(local.models),
+    modelsFolderPath(local),
     '--models-max',
     '1',
     '--host',
@@ -112,10 +155,17 @@ export interface LlamaStartOptions {
  * Make sure `[local]`'s llama-server answers, starting it when nothing does, and wait until it is ready. A server
  * that is already loading (another quail started it) is waited for, not started twice. Throws a LlamaStartError
  * naming the fix: llama-server not installed, the models folder missing, the server stopping (with the end of its
- * log), or no answer in time. Ready means the router listens; the model itself loads on the first request that
- * names it (or loadLocalModel).
+ * log), a single-model server (`-m`) on the port, or no answer in time. Ready means the router listens; the model
+ * itself loads on the first request that names it (or loadLocalModel).
  */
 export async function ensureLlamaServer(local: LocalServer, o: LlamaStartOptions = {}): Promise<void> {
+  await waitForLlamaServer(local, o);
+  const list = await readModelList(local.port);
+  if (list && 'single' in list) throw new LlamaStartError(singleModelMessage(local.port, list.single));
+}
+
+/** ensureLlamaServer up to the server answering /health. */
+async function waitForLlamaServer(local: LocalServer, o: LlamaStartOptions): Promise<void> {
   const health = await llamaHealth(local.port);
   if (health === 'ok') return;
   const started = Date.now();
@@ -148,7 +198,7 @@ function launch(local: LocalServer, o: LlamaStartOptions): Run {
     throw new LlamaStartError(
       "llama-server isn't installed (not on PATH). Install it with `brew install llama.cpp`, or set [local] start = false and run a server yourself.",
     );
-  const folder = expandHome(local.models);
+  const folder = modelsFolderPath(local);
   if (!existsSync(folder))
     throw new LlamaStartError(
       `The models folder ${local.models} doesn't exist. Put your GGUF models there, or point [local] models in ${configPath()} at the folder that has them.`,

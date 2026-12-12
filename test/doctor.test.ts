@@ -242,6 +242,28 @@ describe("the check on quail's own llama-server", () => {
     });
   });
 
+  it('fails a single-model llama-server on the port, saying to stop it', async () => {
+    const { localChecks } = await import('../src/doctor/local');
+    const { FakeOpenAI } = await import('./fake-openai');
+    const f = new FakeOpenAI('llama');
+    f.singleModel = '/models/Ornith-1.5-35B-Q4_K_M.gguf';
+    await f.start();
+    try {
+      const port = Number(new URL(f.base).port);
+      const by = Object.fromEntries(
+        (await localChecks(localConfig(port), { findBin: () => '/opt/bin/llama-server' })).map((c) => [c.name, c]),
+      );
+      expect(by['Local server']).toMatchObject({
+        status: 'fail',
+        detail: expect.stringContaining('serves one model (/models/Ornith-1.5-35B-Q4_K_M.gguf)'),
+        fix: expect.stringContaining('pkill llama-server'),
+      });
+      expect(by['Local models']).toBeUndefined();
+    } finally {
+      f.close();
+    }
+  });
+
   it('checks nothing local when no role uses it, and leaves Ollama out when no role uses that', async () => {
     const { localChecks } = await import('../src/doctor/local');
     expect(await localChecks(onOllama())).toEqual([]);

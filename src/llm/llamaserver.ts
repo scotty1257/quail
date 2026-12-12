@@ -126,15 +126,24 @@ export class LlamaServerBackend extends OpenAIBackend {
     return j.prompt;
   }
 
-  /** What /props says for `model`. On a router this loads the model when it isn't loaded, as any request does. */
+  /**
+   * What /props says for `model`, cached per model once it answers. On a router this loads the model when it isn't
+   * loaded, as any request does.
+   */
   props(model?: string): Promise<LlamaProps | undefined> {
     const id = this.modelId(model);
     let p = this.propsCache.get(id);
     if (!p) {
       const query = id ? `?model=${encodeURIComponent(id)}` : '';
-      p = fetch(`${this.root}/props${query}`, { headers: this.authHeaders() })
+      // Generous: on a router this loads the model, about a minute for the 35B from a cold disk.
+      p = fetch(`${this.root}/props${query}`, { headers: this.authHeaders(), signal: AbortSignal.timeout(120_000) })
         .then((r) => (r.ok ? (r.json() as Promise<LlamaProps>) : undefined))
-        .catch(() => undefined);
+        .catch(() => undefined)
+        .then((props) => {
+          // A failure (still loading, the server down) is asked again next time, not remembered.
+          if (!props) this.propsCache.delete(id);
+          return props;
+        });
       this.propsCache.set(id, p);
     }
     return p;

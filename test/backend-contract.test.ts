@@ -265,6 +265,7 @@ describe("llama-server's router (one server for a folder of models)", () => {
     const b = new LlamaServerBackend(remote(f.base, 'llama-server'));
     expect((await b.props('small'))?.chat_template).toBeDefined();
     expect((await b.props('big'))?.chat_template).toBeDefined();
+    expect(await b.templateHash('small')).not.toBe(await b.templateHash('big'));
     expect((await b.props())?.chat_template).toBeUndefined(); // the router's own /props: no model, no template
   });
 
@@ -273,6 +274,26 @@ describe("llama-server's router (one server for a folder of models)", () => {
     f.script = [{ content: 'ok' }];
     for await (const _ of b.chat({ model: 'small', messages: [{ role: 'user', content: 'q' }] }));
     expect(f.requests.at(-1)).toMatchObject({ model: 'small' });
+  });
+});
+
+describe('/props that fails', () => {
+  it('is asked again next time, not remembered as missing', async () => {
+    let calls = 0;
+    const server = createServer((_req, res) => {
+      calls++;
+      if (calls === 1) return res.writeHead(503).end('{"error":{"message":"Loading model"}}');
+      res.writeHead(200, { 'Content-Type': 'application/json' }).end('{"chat_template":"x"}');
+    });
+    await new Promise<void>((done) => server.listen(0, '127.0.0.1', () => done()));
+    try {
+      const { port } = server.address() as { port: number };
+      const b = new LlamaServerBackend(remote(`http://127.0.0.1:${port}`, 'llama-server'));
+      expect(await b.templateHash('m')).toBeUndefined();
+      expect(await b.templateHash('m')).toMatch(/^[0-9a-f]{12}$/);
+    } finally {
+      server.close();
+    }
   });
 });
 

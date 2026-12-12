@@ -1,8 +1,9 @@
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { homedir, tmpdir } from 'node:os';
+import { basename, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { type Config, DEFAULTS } from '../src/config';
+import { ensureLlamaServer, llamaServerArgv, modelsFolderPath } from '../src/llamastart';
 import { localProvider } from '../src/llm/providers';
 import { listLocalModels, loadLocalModel, scanModelsDir, warmLocalModel } from '../src/localmodels';
 import { FakeOpenAI } from './fake-openai';
@@ -28,6 +29,10 @@ function modelsFolder(): string {
   file('ornith-35b-gguf/mmproj-F16.gguf', 5);
   file('Big-00001-of-00002.gguf', 7);
   file('Big-00002-of-00002.gguf', 8);
+  // A different model whose name starts like the split one: not one of its parts.
+  file('Bigger-00002-of-00002.gguf', 100);
+  // A projector named after its model, not starting with mmproj.
+  file('Top-mmproj-F16.gguf', 2);
   file('ornith-9b-mlx/model-00001-of-00002.safetensors', 4);
   file('ornith-9b-mlx/config.json', 1);
   file('.cache/stray.gguf', 1);
@@ -120,10 +125,28 @@ describe('loadLocalModel', () => {
     );
   });
 
+  it('says so when the model is unloaded while it loads', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'quail-models-'));
+    const { f, port } = await router(dir, { b: 'unloaded' });
+    f.loadOutcome = 'unloaded';
+    await expect(loadLocalModel(config(port, dir).local, 'b', { pollMs: 10 })).rejects.toThrow(
+      /b was unloaded while loading \(another quail may have switched models\)/,
+    );
+  });
+
+  it('says where to look when the load takes too long', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'quail-models-'));
+    const { f, port } = await router(dir, { b: 'unloaded' });
+    f.loadDelayMs = 10_000;
+    await expect(loadLocalModel(config(port, dir).local, 'b', { pollMs: 10, timeoutMs: 100 })).rejects.toThrow(
+      /b didn't finish loading within 0 s\. Check .*llama-server\.log/,
+    );
+  });
+
   it('gives up when the load fails', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'quail-models-'));
     const { f, port } = await router(dir, { b: 'unloaded' });
-    f.loadFails = true;
+    f.loadOutcome = 'failed';
     await expect(loadLocalModel(config(port, dir).local, 'b', { pollMs: 10 })).rejects.toThrow(
       /couldn't load b.*llama-server\.log/,
     );
@@ -148,15 +171,44 @@ describe('the startup warmup', () => {
   });
 });
 
-describe('a single-model llama-server on the port', () => {
-  it('counts as no router: the folder is read, and there is nothing to load', async () => {
-    const dir = modelsFolder();
+describe('a single-model llama-server on the port (started with -m)', () => {
+  /** A server answering like `llama-server -m <file>`: one model, no load status. */
+  async function single() {
     const f = new FakeOpenAI('llama');
+    f.singleModel = '/models/Ornith-1.5-35B-Q4_K_M.gguf';
     await f.start();
     fakes.push(f);
-    const port = Number(new URL(f.base).port);
-    // The fake without routerModels answers /v1/models with 404; a real one lists its file without a status.
-    expect((await listLocalModels(config(port, dir))).map((m) => m.id)).toContain('ornith-35b-gguf');
-    await loadLocalModel(config(port, dir).local, 'ornith-35b-gguf', { pollMs: 10 });
+    return Number(new URL(f.base).port);
+  }
+  const message =
+    /llama-server on port \d+ serves one model \(\/models\/Ornith-1\.5-35B-Q4_K_M\.gguf\), not the folder in \[local\] models: stop it \(pkill llama-server\) so quail starts one that serves every model/;
+
+  it('is reported by listLocalModels, not hidden by reading the folder', async () => {
+    const port = await single();
+    await expect(listLocalModels(config(port, modelsFolder()))).rejects.toThrow(message);
+  });
+
+  it('is reported by loadLocalModel', async () => {
+    const port = await single();
+    await expect(loadLocalModel(config(port, modelsFolder()).local, 'ornith-35b-gguf')).rejects.toThrow(message);
+  });
+
+  it("stops ensureLlamaServer, which would otherwise take it for quail's server", async () => {
+    const port = await single();
+    // findBin: no binary, so nothing real could be started if the check let it through.
+    await expect(ensureLlamaServer(config(port, modelsFolder()).local, { findBin: () => undefined })).rejects.toThrow(
+      message,
+    );
+  });
+});
+
+describe('a relative [local] models', () => {
+  it('is read from the home folder, as the server started from there reads it', async () => {
+    const dir = mkdtempSync(join(homedir(), 'quail-rel-models-'));
+    writeFileSync(join(dir, 'A.gguf'), 'x');
+    const rel = basename(dir);
+    expect(modelsFolderPath({ ...DEFAULTS.local, models: rel })).toBe(dir);
+    expect(llamaServerArgv({ ...DEFAULTS.local, models: rel }).slice(0, 2)).toEqual(['--models-dir', dir]);
+    expect((await listLocalModels(config(9, rel))).map((m) => m.id)).toEqual(['A']);
   });
 });

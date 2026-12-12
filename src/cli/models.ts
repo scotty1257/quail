@@ -87,7 +87,13 @@ async function localModelsCommand(config: Config) {
       )}${r ? chalk.hex(theme.accent2)(r.join(', ')) : ''}${fitHint(m.size) ? chalk.hex(modelFit(m.size) === 'too-big' ? theme.warn : theme.faint)(`  ${fitHint(m.size)}`) : ''}`,
     );
   }
-  const local = managedLocal(config, 'local/x') ? await listLocalModels(config) : [];
+  // A single-model server on the port is reported, and its folder isn't listed: it wouldn't serve those models.
+  const local = managedLocal(config, 'local/x')
+    ? await listLocalModels(config).catch((e: Error) => {
+        console.log(chalk.hex(theme.warn)(`  ▲ ${e.message}`));
+        return [];
+      })
+    : [];
   for (const p of listProviders()) {
     const status = p.ready ? chalk.hex(theme.ok)('✓ ready') : chalk.hex(theme.faint)(`no key — ${p.keyHint}`);
     const server =

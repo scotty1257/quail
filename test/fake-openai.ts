@@ -24,8 +24,16 @@ export class FakeOpenAI {
   loads: string[] = [];
   /** Router: how long a load takes. */
   loadDelayMs = 20;
-  /** Router: loads fail (the child exits), as a broken GGUF does. */
-  loadFails = false;
+  /**
+   * Router: how a load ends. 'failed': the model's server exits, as with a broken GGUF. 'unloaded': it goes back to
+   * unloaded without failing, as when another client asks for a different model meanwhile.
+   */
+  loadOutcome: 'loaded' | 'failed' | 'unloaded' = 'loaded';
+  /**
+   * Set to act as a llama-server started with `-m`: /v1/models lists this one model, without the `status` a router
+   * gives each entry.
+   */
+  singleModel?: string;
   private server?: Server;
   private lastPrompt = '';
 
@@ -55,6 +63,12 @@ export class FakeOpenAI {
         const json = (status: number, j: unknown) =>
           res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(j));
         const url = new URL(req.url ?? '/', 'http://x');
+        if (url.pathname === '/health') return json(200, { status: 'ok' });
+        if (this.singleModel && url.pathname === '/v1/models')
+          return json(200, {
+            object: 'list',
+            data: [{ id: this.singleModel, object: 'model', owned_by: 'llamacpp', meta: { n_ctx_train: 262144 } }],
+          });
         if (this.routerModels) {
           const routed = this.routerAnswer(url, body, json);
           if (routed !== undefined) return routed;
@@ -196,14 +210,22 @@ export class FakeOpenAI {
       for (const other of models) if (other.status === 'loaded') other.status = 'unloaded';
       m.status = 'loading';
       setTimeout(() => {
-        m.status = this.loadFails ? 'unloaded' : 'loaded';
-        m.failed = this.loadFails;
+        m.status = this.loadOutcome === 'loaded' ? 'loaded' : 'unloaded';
+        m.failed = this.loadOutcome === 'failed';
       }, this.loadDelayMs);
       return json(200, { success: true });
     }
     if (url.pathname === '/props' && !url.searchParams.get('model'))
       return json(200, { role: 'router', max_instances: 1, default_generation_settings: { params: null, n_ctx: 0 } });
     const named = url.pathname === '/props' ? url.searchParams.get('model') : body.model;
+    // Each model's own server has its own chat template.
+    if (url.pathname === '/props' && models.some((m) => m.id === named))
+      return json(200, {
+        default_generation_settings: { n_ctx: 8192 },
+        chat_template: `{{ messages }} {# ${named} #}`,
+        build_info: 'b9999-fake',
+        total_slots: 1,
+      });
     if (url.pathname === '/tokenize' || url.pathname === '/apply-template' || url.pathname === '/v1/chat/completions') {
       if (!named) return error(400, 'model name is missing from the request');
       if (!models.some((m) => m.id === named)) return error(400, `model '${named}' not found`);
