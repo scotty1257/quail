@@ -12,12 +12,68 @@ async function afterOneTurn() {
   const cps = new Checkpoints(cwd);
   const cp = (await cps.snapshot('first turn', 0))!;
   // quail edits both files and creates one, then the turn ends.
-  writeFileSync(join(cwd, 'a.txt'), 'a1\n');
-  writeFileSync(join(cwd, 'b.txt'), 'b1\n');
-  writeFileSync(join(cwd, 'new.txt'), 'n1\n');
+  await byQuail(cps, () => {
+    writeFileSync(join(cwd, 'a.txt'), 'a1\n');
+    writeFileSync(join(cwd, 'b.txt'), 'b1\n');
+    writeFileSync(join(cwd, 'new.txt'), 'n1\n');
+  });
   await cps.settle();
   return { cwd, cps, cp };
 }
+
+/** Writes made by one of quail's tool calls (a file tool or run_command), bracketed the way the session does it. */
+async function byQuail(cps: Checkpoints, write: () => void) {
+  const mark = await cps.beginTool();
+  write();
+  await cps.endTool(mark);
+}
+
+describe('/rewind and files saved while a turn runs (#105)', () => {
+  it("flags a file the user saved during the turn and leaves quail's own edits to restore silently", async () => {
+    const cwd = tempDir('rewind-midturn');
+    writeFileSync(join(cwd, 'a.txt'), 'a0\n');
+    writeFileSync(join(cwd, 'b.txt'), 'b0\n');
+    const cps = new Checkpoints(cwd);
+    const cp = (await cps.snapshot('turn', 0))!;
+    await byQuail(cps, () => writeFileSync(join(cwd, 'a.txt'), 'a1\n'));
+    writeFileSync(join(cwd, 'b.txt'), 'saved in my editor\n'); // the user, while the model is still working
+    await cps.settle();
+    const plan = await cps.planRestore(cp);
+    expect(plan.conflicts).toEqual(['b.txt']);
+    await cps.restore(cp, { keep: plan.conflicts });
+    expect(readFileSync(join(cwd, 'a.txt'), 'utf8')).toBe('a0\n');
+    expect(readFileSync(join(cwd, 'b.txt'), 'utf8')).toBe('saved in my editor\n');
+  });
+
+  it('flags a file a command generated that the user then changed, before the turn ended', async () => {
+    const cwd = tempDir('rewind-midturn-cmd');
+    writeFileSync(join(cwd, 'a.txt'), 'a0\n');
+    writeFileSync(join(cwd, 'gen.txt'), 'g0\n');
+    const cps = new Checkpoints(cwd);
+    const cp = (await cps.snapshot('turn', 0))!;
+    await byQuail(cps, () => writeFileSync(join(cwd, 'a.txt'), 'a1\n')); // edit_file
+    await byQuail(cps, () => writeFileSync(join(cwd, 'gen.txt'), 'g1\n')); // run_command regenerates it
+    writeFileSync(join(cwd, 'gen.txt'), 'hand-tuned\n'); // the user, mid-turn
+    await cps.settle();
+    expect((await cps.planRestore(cp)).conflicts).toEqual(['gen.txt']);
+  });
+
+  it("counts a file created and one deleted by a command as quail's", async () => {
+    const cwd = tempDir('rewind-midturn-del');
+    writeFileSync(join(cwd, 'old.txt'), 'o\n');
+    const cps = new Checkpoints(cwd);
+    const cp = (await cps.snapshot('turn', 0))!;
+    await byQuail(cps, () => {
+      rmSync(join(cwd, 'old.txt'));
+      mkdirSync(join(cwd, 'src'));
+      writeFileSync(join(cwd, 'src', 'made.txt'), 'm\n');
+    });
+    await cps.settle();
+    const plan = await cps.planRestore(cp);
+    expect(plan.conflicts).toEqual([]);
+    expect(plan.changed.length).toBe(2);
+  });
+});
 
 describe('rewindConflicts', () => {
   it('keeps the files a rewind would change that were also changed outside quail', () => {
@@ -51,7 +107,7 @@ describe('/rewind conflicts', () => {
     const { cwd, cps, cp } = await afterOneTurn();
     writeFileSync(join(cwd, 'b.txt'), 'between turns\n'); // the user, before the next message
     await cps.snapshot('second turn', 2);
-    writeFileSync(join(cwd, 'a.txt'), 'a2\n'); // quail, during it
+    await byQuail(cps, () => writeFileSync(join(cwd, 'a.txt'), 'a2\n')); // quail, during it
     await cps.settle();
     expect((await cps.planRestore(cp)).conflicts).toEqual(['b.txt']);
     expect((await cps.planRestore(cps.list[1])).conflicts).toEqual([]);

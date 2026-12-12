@@ -100,8 +100,10 @@ describe('/rewind with a conflict', () => {
     writeFileSync(join(cwd, 'b.txt'), 'b0\n');
     const cps = new Checkpoints(cwd);
     const cp = (await cps.snapshot('first turn', 1))!;
+    const mark = await cps.beginTool(); // quail's edits, as the session brackets a tool call
     writeFileSync(join(cwd, 'a.txt'), 'a1\n');
     writeFileSync(join(cwd, 'b.txt'), 'b1\n');
+    await cps.endTool(mark);
     await cps.settle();
     writeFileSync(join(cwd, 'a.txt'), 'mine\n'); // the user's editor, after the turn
     const host = fakeHost(cwd, {
@@ -177,8 +179,10 @@ describe('/undo and later rewinds', () => {
     writeFileSync(join(cwd, 'bar.txt'), 'bar0\n');
     const cps = new Checkpoints(cwd);
     const cp = (await cps.snapshot('turn', 0))!;
+    const mark = await cps.beginTool();
     await editFileTool.run({ path: 'bar.txt', old_string: 'bar0', new_string: 'bar1' } as never, toolCtx(cwd) as never);
     await editFileTool.run({ path: 'foo.txt', old_string: 'foo0', new_string: 'foo1' } as never, toolCtx(cwd) as never);
+    await cps.endTool(mark);
     await cps.settle();
     writeFileSync(join(cwd, 'foo.txt'), 'mine\n'); // the user's editor, after the turn
     await runSlash('/undo', fakeHost(cwd, { checkpoints: cps })); // foo.txt: asks, nothing written

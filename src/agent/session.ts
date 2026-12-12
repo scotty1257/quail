@@ -1511,6 +1511,10 @@ export class Session {
       return 'stop';
     }
 
+    // What this call changes on disk is quail's; anything else changed during the turn is the user's, and /rewind
+    // asks before overwriting it (#105). The bracket closes after the edit checks and hooks, which may format files.
+    const changesFiles = risk === 'write' || risk === 'exec' || name === 'task';
+    const mark = changesFiles ? await this.checkpoints?.beginTool() : undefined;
     yield answer.start();
     const started = Date.now();
     const ctx: ToolContext = {
@@ -1570,6 +1574,7 @@ export class Session {
       for (const w of post.warnings) yield { type: 'notice', text: w };
       if (post.block) result = { ...result, output: `${result.output}\n\n[hook feedback]\n${post.block}` };
     }
+    if (changesFiles) await this.checkpoints?.endTool(mark);
     // Every tool result has a token cap; the full output goes to a scratch file the model can read.
     const capped = capOutput(result.output, {
       tool: name,

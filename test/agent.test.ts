@@ -247,6 +247,22 @@ describe('agent loop', () => {
     expect(readFileSync(join(s.cwd, 'keep.txt'), 'utf8')).toBe('v1');
     expect(() => readFileSync(join(s.cwd, 'new.txt'))).toThrow();
   });
+
+  it("counts the turn's tool writes as quail's, so a rewind restores them without asking (#105)", async () => {
+    const s = await session('code', { checkpoints: true });
+    writeFileSync(join(s.cwd, 'keep.txt'), 'v1');
+    fake.script = [
+      call('write_file', { path: 'keep.txt', content: 'v2' }),
+      call('run_command', { command: 'echo made > made.txt' }),
+      { content: 'ok' },
+    ];
+    s.auto = true;
+    await collect(s.run('change things', { signal: new AbortController().signal, approve: async () => 'yes' }));
+    await s.checkpoints!.settle();
+    const plan = await s.checkpoints!.planRestore(s.checkpoints!.list[0]);
+    expect(plan.changed.length).toBe(2);
+    expect(plan.conflicts).toEqual([]);
+  });
 });
 
 const yes = async () => 'yes' as const;

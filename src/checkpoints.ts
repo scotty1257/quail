@@ -90,6 +90,12 @@ export class Checkpoints {
   /** The tree the last turn left behind (or the checkpoint a rewind restored); undefined while a turn runs. */
   private settled?: string;
   /**
+   * While a turn runs: the work tree as quail's own tool calls left it, built from the turn's checkpoint one tool call
+   * at a time (beginTool/endTool). settle() keeps this rather than the whole disk, so a file the user saved while the
+   * turn ran counts as theirs and a rewind asks before overwriting it (#105).
+   */
+  private turnTree?: string;
+  /**
    * The git work in progress. Every public step queues behind it: most of them stage (`git add -A`), and two at once
    * fight over the shadow index's lock. settle() runs in the background after a turn, so /diff or /rewind straight
    * after it would otherwise fail.
@@ -213,6 +219,7 @@ export class Checkpoints {
     if (this.ready === undefined || existsSync(join(this.gitDir, 'HEAD'))) return;
     this.ready = undefined;
     this.settled = undefined;
+    this.turnTree = undefined;
     this.list = [];
   }
 
@@ -226,12 +233,70 @@ export class Checkpoints {
       const { stdout } = await this.git(['rev-parse', 'HEAD']);
       const cp: Checkpoint = { sha: stdout.trim(), label, messageCount, time: Date.now(), settled: this.settled };
       this.settled = undefined; // the turn starts: quail's edits are measured from this snapshot until it settles
+      this.turnTree = (await this.git(['rev-parse', `${cp.sha}^{tree}`])).stdout.trim();
       this.list.push(cp);
       return cp;
     } catch (e) {
+      this.turnTree = undefined;
       this.fail(e);
       return;
     }
+  }
+
+  /**
+   * Call before a tool call that can change files (a file tool, run_command, a subagent) and hand the result to
+   * endTool afterwards: what changed on disk in between is counted as quail's. Undefined when there is no turn to
+   * attribute to, and endTool then does nothing.
+   */
+  beginTool(): Promise<string | undefined> {
+    return this.exclusive(async () => {
+      if (!this.ready || !this.turnTree) return;
+      try {
+        await this.stage();
+        return (await this.git(['write-tree'])).stdout.trim();
+      } catch {
+        return; // unattributed: the call's changes look like the user's, so a rewind asks about them
+      }
+    });
+  }
+
+  /**
+   * Count the paths that changed since beginTool as quail's, at the content they had when the call finished. A file
+   * the user changes later in the turn then differs from that record and is a conflict. A failure leaves the paths
+   * unattributed, which only means a question at rewind time, never an overwrite.
+   */
+  endTool(before: string | undefined): Promise<void> {
+    return this.exclusive(async () => {
+      const base = this.turnTree;
+      if (!before || !base || !this.ready) return;
+      const env = { GIT_INDEX_FILE: join(this.gitDir, `turn-index-${process.pid}`) };
+      try {
+        await this.stage();
+        const after = (await this.git(['write-tree'])).stdout.trim();
+        if (after === before) return;
+        const paths = await this.names(['diff', before, after]);
+        const entries = new Map<string, string>();
+        for (const chunk of chunks(paths)) {
+          const { stdout } = await this.git(['--literal-pathspecs', 'ls-tree', '-z', '-r', after, '--', ...chunk]);
+          for (const rec of stdout.split('\0')) {
+            const m = /^(\d+) \w+ ([0-9a-f]+)\t(.*)$/s.exec(rec);
+            if (m) entries.set(m[3], `${m[1]},${m[2]},${m[3]}`);
+          }
+        }
+        await this.git(['read-tree', base], 20000, env);
+        const gone = paths.filter((p) => !entries.has(p));
+        for (const chunk of chunks(gone))
+          await this.git(['update-index', '--force-remove', '--', ...chunk], 20000, env);
+        for (const chunk of chunks([...entries.values()]))
+          await this.git(['update-index', '--add', ...chunk.flatMap((c) => ['--cacheinfo', c])], 20000, env);
+        const tree = (await this.git(['write-tree'], 20000, env)).stdout.trim();
+        if (this.turnTree === base) this.turnTree = tree;
+      } catch {
+        // keep the old record: these paths look like the user's, so a rewind asks rather than overwrites
+      } finally {
+        await rm(env.GIT_INDEX_FILE, { force: true }).catch(() => {});
+      }
+    });
   }
 
   /**
@@ -304,13 +369,20 @@ export class Checkpoints {
   }
 
   /**
-   * Note the work tree as quail left it at the end of a turn. Whatever differs from this later was changed by someone
-   * else (an editor, a formatter, git), and a rewind asks before overwriting it. Runs in the background; every other
-   * git step here waits for it, so two never race for the shadow index.
+   * Note the work tree as quail left it at the end of a turn: the turn's checkpoint plus what quail's own tool calls
+   * changed (beginTool/endTool). Whatever differs from this later, or was changed during the turn by anything but a
+   * tool call, was someone else's (an editor, a formatter, git), and a rewind asks before overwriting it. Runs in the
+   * background; every other git step here waits for it, so two never race for the shadow index.
    */
   settle(): Promise<void> {
     return this.exclusive(async () => {
       if (!this.ready) return;
+      const turn = this.turnTree;
+      this.turnTree = undefined;
+      if (turn) {
+        this.settled = turn;
+        return;
+      }
       try {
         await this.stage();
         this.settled = (await this.git(['write-tree'])).stdout.trim();

@@ -713,7 +713,7 @@ async function cmdRetry(ctx: SlashContext) {
       const { conflicts } = await s.checkpoints!.planRestore(cp);
       if (conflicts.length)
         return notice(
-          `Didn't retry: ${plural(conflicts.length, 'file')} changed outside quail since the turn (${conflicts.slice(0, 5).join(', ')}${conflicts.length > 5 ? ', …' : ''}), and retrying would overwrite them. /rewind shows what would be lost and can keep them.`,
+          `Didn't retry: ${plural(conflicts.length, 'file')} changed outside quail during or since the turn (${conflicts.slice(0, 5).join(', ')}${conflicts.length > 5 ? ', …' : ''}), and retrying would overwrite them. /rewind shows what would be lost and can keep them.`,
           'warn',
         );
       changed = await s.checkpoints!.restore(cp);
@@ -762,7 +762,7 @@ async function cmdRewind(ctx: SlashContext) {
       }
       const n = shown.length;
       setConflict({
-        title: `${plural(n, 'file')} changed outside quail since, and rewinding to before “${cp.label}” would overwrite ${n === 1 ? 'it' : 'them'}`,
+        title: `${plural(n, 'file')} changed outside quail during or since that turn, and rewinding to before “${cp.label}” would overwrite ${n === 1 ? 'it' : 'them'}`,
         preview: renderConflicts(shown, s.cwd),
         options: conflictOptions({
           cancel: 'Cancel — leave the files and the conversation as they are',
