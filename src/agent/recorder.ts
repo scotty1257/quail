@@ -2,9 +2,10 @@ import type { Message, Tool } from 'ollama';
 import type { Think } from '../llm/backend';
 import { backendFor, type Stats } from '../llm/client';
 import { fromMetrics, record, type SessionPerf, type StepType, type TelemetryRecord } from '../telemetry';
-import { calibrateTokens, estimateTokens, shortHash } from '../tokens';
+import { calibrateTokens, estimateTokens } from '../tokens';
 import { CALL_TOOL } from '../tools/meta';
 import { parseArgs, type ToolDef } from '../tools/registry';
+import { requestHash } from '../util/hash';
 import type { ToolOutcome } from './failures';
 import { unwrapCall } from './request';
 import { resolveToolName } from './toolcall';
@@ -135,7 +136,7 @@ export class RequestRecorder {
       model: c.model,
       mode: c.mode,
       templateHash: this.templateHashes.get(c.model),
-      requestHash: shortHash(system + toolsJson + ser.join('\n')),
+      requestHash: requestHash(system + toolsJson + ser.join('\n')),
       ownPromptTokens: estimateTokens(system + toolsJson + ser.join(''), { model: c.model, headroom: 0 }),
       think: think ?? c.think,
       ...(watchdog ? { watchdog } : {}),

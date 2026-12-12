@@ -672,7 +672,9 @@ to re-reading the prompt (prefill), not to writing the answer. quail is built so
 
 The status line shows how much of the session came from the cache (⚡ 96%), each turn's stats line shows its cached
 share and prefill time, and `/perf` breaks it down. Everything is also logged locally, one JSON line per request
-(`~/.local/share/quail/telemetry/`, `telemetry = false` to turn off); `quail stats` summarizes it per model.
+(`~/.local/share/quail/telemetry/`, `telemetry = false` to turn off); `quail stats` summarizes it per model. The log holds counts, timings and hashes, not your prompts; each request's
+hash is an HMAC under a random key kept in `~/.local/share/quail/telemetry.key` (readable only by you), so a shared
+telemetry file can't be checked against a guessed prompt.
 
 If the model has to reload in the middle of a turn because another program is using Ollama with a different model
 (an eval, another chat app), quail says so once per session and names that model: each step reloads while both run.
