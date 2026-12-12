@@ -19,5 +19,7 @@ process.env.XDG_CONFIG_HOME = config;
 process.env.XDG_DATA_HOME = data;
 process.env.QUAIL_CONFIG_DIR = join(config, 'quail');
 process.env.QUAIL_DATA_DIR = join(data, 'quail');
+// No test builds the real Swift screen helper (seconds of swiftc per test file): a test that wants one stubs this.
+process.env.QUAIL_SCREEN_HELPER = join(home, 'no-screen-helper');
 delete process.env.QUAIL_DB;
 delete process.env.QUAIL_PROFILES_DIR;

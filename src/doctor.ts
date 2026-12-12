@@ -4,6 +4,7 @@ import { localChecks } from './doctor/local';
 import { mcpChecks } from './doctor/mcp';
 import { modelChecks, thinkingCheck } from './doctor/models';
 import { nvidiaCheck, openRouterCheck } from './doctor/providers';
+import { screenCheck } from './doctor/screen';
 import { configChecks, dataDirCheck, nodeCheck } from './doctor/setup';
 import { skillsCheck } from './doctor/skills';
 import { gitCheck, sandboxChecks, terminalCheck, webSearchCheck } from './doctor/system';
@@ -34,6 +35,7 @@ export async function runDoctor(
     ...sandboxChecks(config),
     webSearchCheck(config),
     voiceCheck(config),
+    await screenCheck(),
     terminalCheck(config, o.tty ?? process.stdout),
   ];
 }

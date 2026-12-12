@@ -1,4 +1,4 @@
-import { chmodSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, writeFileSync } from 'node:fs';
 import { build } from 'esbuild';
 import { launcher } from './launcher.mjs';
 
@@ -28,6 +28,9 @@ await build({
   sourcemap: 'linked',
   logLevel: 'warning',
 });
+
+// The screen helper's Swift source, compiled on first use (src/screen/index.ts looks for it beside the bundle).
+copyFileSync('src/screen/helper.swift', 'dist/screen-helper.swift');
 
 // The launcher (see scripts/launcher.mjs for why it is a separate module).
 writeFileSync('dist/quail.js', launcher('./app.js'));
