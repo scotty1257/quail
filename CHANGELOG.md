@@ -4,6 +4,14 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-11
+
+A local version marker, not a release: quail is personal for now and is not published to npm. `package.json` is the one place the version is written; `node scripts/sync-version.mjs --check` checks the README banner, this file and the MCP client against it.
+
+### Fixed
+- `npm pack` no longer puts the Mac app, its `helper.json` (with absolute paths from this machine), the desktop helper or source maps in the tarball; it ships only the CLI and rebuilds it first.
+- The MCP client announces quail's real version to servers instead of a hard-coded `0.4`, and the README banner shows the current version instead of v0.1.0.
+
 ### Added
 - Skills installed for Claude Code or other agents now work in quail: it reads `~/.claude/skills` and `~/.agents/skills` as well as `~/.config/quail/skills`, and, once you /trust a project, its `.claude/skills` and `.agents/skills` as well as `.quail/skills`. When two folders hold different skills with the same name, the earlier folder wins and `quail doctor` says which one it skipped; a skill linked into several folders counts once.
 - In code and chat mode the model uses your skills on its own: it sees each skill's name and one-line description and, before a task that matches, loads the instructions (and any file the skill bundles) with the new `skill` tool. Only the names and descriptions stay in its prompt. Reading a secret file such as a `.env` through a skill counts as reading a secret, so later network calls ask first. Benchmarks and `quail eval` don't load your skills.

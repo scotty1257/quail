@@ -1,4 +1,5 @@
 import type { ToolResult } from '../tools/registry';
+import { QUAIL_VERSION } from '../version';
 import { HttpTransport } from './http';
 import { StdioTransport } from './stdio';
 import { type McpServerConfig, type McpTransport, PROTOCOL, type TransportEvents } from './transport';
@@ -99,7 +100,7 @@ export class McpClient {
       : undefined;
     const init = (await this.request(
       'initialize',
-      { protocolVersion: PROTOCOL, capabilities: {}, clientInfo: { name: 'quail', version: '0.4' } },
+      { protocolVersion: PROTOCOL, capabilities: {}, clientInfo: { name: 'quail', version: QUAIL_VERSION } },
       timeoutMs,
       undefined,
       why,

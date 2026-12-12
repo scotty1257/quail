@@ -4,7 +4,7 @@ A terminal harness for local LLMs, built for one Mac: it runs Ornith-1.5-35B-A3B
 
 ```
 ╭──────────────────────────────────────────────────────╮
-│     ╭╮    quail v0.1.0                               │
+│     ╭╮    quail v0.4.0                               │
 │    ▟◉▶    code · local/ornith-35b-gguf               │
 │   ▟██▛    ~/repos/my-app                             │
 │    ╹╹     shift+tab: auto mode · /help for commands  │
