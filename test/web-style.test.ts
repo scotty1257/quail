@@ -19,6 +19,44 @@ function tokens(): Record<string, string> {
   return Object.fromEntries(Object.entries(raw).map(([k, v]) => [k, resolve(v)]));
 }
 
+/** Every rule as its selectors and declarations, innermost blocks only, in file order. */
+function parseRules(css: string): { selectors: string[]; body: string }[] {
+  return [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(([, sel, body]) => ({
+    selectors: sel
+      .replace(/^[\s\S]*\{/, '')
+      .split(',')
+      .map((x) => x.trim()),
+    body,
+  }));
+}
+
+/** The text of each @media block whose query matches. */
+function mediaBlocks(query: RegExp): string[] {
+  return [...CSS.matchAll(/@media([^{]*)\{([\s\S]*?)\n\}/g)].filter(([, q]) => query.test(q)).map(([, , b]) => b);
+}
+
+/**
+ * The value a plain button with these classes and states gets for a property from the control layer: highest
+ * specificity wins, then the later rule. Only `button.class:state` selectors, which is all the layer uses.
+ */
+function buttonValue(classes: string[], states: string[], property: string): string | undefined {
+  const layer = CSS.match(/@layer base \{([\s\S]*?)\n\}/)?.[1] ?? '';
+  let best: { weight: number; value: string } | undefined;
+  for (const rule of parseRules(layer)) {
+    const value = rule.body.match(new RegExp(`(?:^|[;\\s])${property}:\\s*([^;]+);`))?.[1].trim();
+    if (!value) continue;
+    for (const selector of rule.selectors) {
+      const m = selector.match(/^button((?:\.[\w-]+)*)((?::[\w-]+)*)$/);
+      if (!m) continue;
+      const need = { cls: m[1].split('.').filter(Boolean), pseudo: m[2].split(':').filter(Boolean) };
+      if (!need.cls.every((c) => classes.includes(c)) || !need.pseudo.every((p) => states.includes(p))) continue;
+      const weight = need.cls.length + need.pseudo.length;
+      if (!best || weight >= best.weight) best = { weight, value };
+    }
+  }
+  return best?.value;
+}
+
 /** WCAG contrast between two #rrggbb colours. */
 function contrast(a: string, b: string): number {
   const lum = (hex: string) => {
@@ -35,6 +73,8 @@ function contrast(a: string, b: string): number {
 /** Fails with every pair below the floor, so one run names them all. */
 function expectContrast(fgs: string[], bgs: string[], floor: number): void {
   const t = tokens();
+  // A token that isn't a plain #rrggbb would give NaN, and NaN < floor is false: check the shape first.
+  for (const name of [...fgs, ...bgs]) expect(t[name], `--${name}`).toMatch(/^#[0-9a-f]{6}$/i);
   const low = fgs.flatMap((fg) =>
     bgs.map((bg) => ({ pair: `${fg} on ${bg}`, ratio: contrast(t[fg], t[bg]) })).filter((p) => p.ratio < floor),
   );
@@ -75,7 +115,14 @@ describe('the browser stylesheet', () => {
   });
 
   it('keeps body text at 16px on every viewport', () => {
-    for (const [, block] of CSS.matchAll(/@media[^{]*\{([\s\S]*?)\n\}/g)) expect(block).not.toMatch(/\bbody\s*\{/);
+    expect(tokens()['text-md']).toBe('1rem');
+    expect(rules).toMatch(/body \{[^}]*font-size: var\(--text-md\);/);
+    for (const block of mediaBlocks(/./)) {
+      for (const rule of parseRules(block)) {
+        const page = rule.selectors.some((x) => ['html', ':root', 'body'].includes(x));
+        if (page) expect(rule.body, rule.selectors.join(', ')).not.toMatch(/font-size|--text-/);
+      }
+    }
   });
 
   it('has exactly three radii', () => {
@@ -87,12 +134,48 @@ describe('the browser stylesheet', () => {
   });
 
   it('stops every animation and transition under reduced motion', () => {
-    const reduced = CSS.match(/@media \(prefers-reduced-motion: reduce\) \{([\s\S]*?)\n\}/)?.[1] ?? '';
+    const reduced = mediaBlocks(/prefers-reduced-motion: reduce/).join('\n');
     expect(reduced).toMatch(/--duration-fast:\s*0ms/);
-    for (const [, name] of CSS.matchAll(/^([^\n{]+)\{[^}]*\banimation:/gm)) {
-      expect(reduced, `${name.trim()} keeps animating`).toContain(name.trim().split(',').pop()?.trim());
-    }
+    const stopped = new Set(
+      parseRules(reduced)
+        .filter((r) => /animation:\s*none/.test(r.body))
+        .flatMap((r) => r.selectors),
+    );
+    const animated = parseRules(CSS)
+      .filter((r) => /\banimation:\s*(?!none)/.test(r.body))
+      .flatMap((r) => r.selectors);
+    expect(animated.length).toBeGreaterThan(0);
+    expect(animated.filter((x) => !stopped.has(x))).toEqual([]);
     expect(rules).not.toMatch(/transition:\s*all/);
+  });
+
+  it('never fades a control on hover or press, and draws no gradient text', () => {
+    const fading = parseRules(rules).filter(
+      (r) => r.selectors.some((x) => /:(hover|active)/.test(x)) && /\bopacity:/.test(r.body),
+    );
+    expect(fading.map((r) => r.selectors.join(', '))).toEqual([]);
+    expect(CSS).not.toMatch(/background-clip:\s*text/);
+  });
+
+  it('rings the composer for its textarea only, not again around Send or Stop', () => {
+    expect(CSS).not.toMatch(/\.composer:focus-within/);
+    const ring = parseRules(rules).find((r) => r.selectors.includes('.composer:has(textarea:focus)'));
+    expect(ring?.body).toMatch(/outline: var\(--ring\) solid var\(--accent\)/);
+  });
+
+  it('shows a quiet destructive button in danger text, borderless until hovered', () => {
+    const quietDanger = ['quiet', 'danger'];
+    expect(buttonValue(quietDanger, ['enabled'], 'color')).toBe('var(--danger)');
+    expect(buttonValue(quietDanger, ['enabled'], 'border-color')).toBe('transparent');
+    for (const states of [
+      ['enabled', 'hover'],
+      ['enabled', 'hover', 'active'],
+    ]) {
+      expect(buttonValue(quietDanger, states, 'color'), states.join(':')).toBe('var(--danger-text)');
+      expect(buttonValue(quietDanger, states, 'background'), states.join(':')).toBe('var(--danger-surface)');
+    }
+    expect(buttonValue(quietDanger, ['disabled'], 'color')).toBe('var(--disabled-text)');
+    expect(buttonValue(['quiet'], ['enabled'], 'color')).toBe('var(--text-muted)');
   });
 
   it('has a description and a theme colour that matches the background', () => {

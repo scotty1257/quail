@@ -85,6 +85,7 @@
   /* Sizes. A target is 24px at least, 44px for the main touch controls on a phone. */
   --target-min: 1.5rem;
   --target-touch: 2.75rem;
+  --control-height: var(--target-touch);
   --measure: 72ch;
   --label-measure: 32ch;
   --field-min: 12rem;
@@ -257,6 +258,20 @@ a:active {
   }
   button.quiet:enabled:active {
     background: var(--surface-active);
+  }
+  /* A quiet destructive action (Forget, Delete, Sign out): danger text, no border until you point at it. */
+  button.quiet.danger:enabled {
+    border-color: transparent;
+    color: var(--danger);
+  }
+  button.quiet.danger:enabled:hover {
+    background: var(--danger-surface);
+    color: var(--danger-text);
+  }
+  button.quiet.danger:enabled:active {
+    background: var(--danger-surface);
+    border-color: var(--danger-text);
+    color: var(--danger-text);
   }
   button.link:enabled:hover {
     background: none;
@@ -706,8 +721,11 @@ a:active {
 .composer:hover {
   border-color: var(--border-hover);
 }
-/* The textarea draws no outline of its own, so the whole composer carries the focus ring. */
-.composer:focus-within {
+/*
+ * The textarea draws no outline of its own, so the composer carries its ring. Only the textarea's focus: the
+ * Image, Send and Stop buttons draw their own ring, and two at once would read as one control.
+ */
+.composer:has(textarea:focus) {
   border-color: var(--accent);
   outline: var(--ring) solid var(--accent);
   outline-offset: var(--space-0);
@@ -981,6 +999,22 @@ a:active {
 .start > .field-inline {
   flex: 1 1 var(--field-min);
 }
+/* A form row shares one control height, so fields and buttons line up along the bottom. */
+.inline-form input,
+.inline-form select,
+.start select {
+  height: var(--control-height);
+}
+.inline-form > button:not(.link),
+.start > button:not(.link) {
+  min-height: var(--control-height);
+  flex: none;
+  white-space: nowrap;
+}
+/* Two short selects and two buttons: one line from about 768px wide, wrapping below that. */
+.start > .field-inline {
+  flex-basis: var(--field-min-short);
+}
 .inline-form > input {
   flex: 1;
   min-width: var(--field-min);
@@ -1012,6 +1046,11 @@ a:active {
 .plain-list li {
   padding: var(--space-2) var(--space-0);
   overflow-wrap: anywhere;
+}
+/* A title, then its details on their own line underneath. */
+.plain-list li > a + .muted {
+  display: block;
+  margin-top: var(--space-1);
 }
 .row-between {
   display: flex;
@@ -1132,10 +1171,25 @@ a:active {
     min-height: var(--target-touch);
     padding: var(--space-1);
   }
-  .inline-form button,
-  .start select,
-  .start button {
-    flex: 1;
+  .inline-form > button:not(.link),
+  .start > button:not(.link) {
+    flex: 1 1 auto;
+  }
+  /*
+   * In a conversation the transcript needs the height: one compact row of 24px links (from about 360px wide),
+   * wrapping to a second only on the narrowest phones.
+   */
+  .app:has(.conversation) .nav {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-evenly;
+    gap: var(--space-0);
+    padding: var(--space-1) var(--space-2);
+  }
+  .app:has(.conversation) .nav a {
+    min-height: var(--target-min);
+    padding: var(--space-0) var(--space-1);
+    font-size: var(--text-xs);
   }
   .tool {
     grid-template-columns: auto minmax(0, 1fr);
