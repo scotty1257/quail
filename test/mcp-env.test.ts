@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { StdioTransport } from '../src/mcp/stdio';
 import type { McpServerConfig } from '../src/mcp/transport';
-import { serverEnv } from '../src/util/childenv';
+import { languageServerEnv, serverEnv } from '../src/util/childenv';
 
 /** Start a "server" that writes the environment it was given to a file and exits; resolve with that env and why it closed. */
 async function envSeenBy(cfg: Partial<McpServerConfig>): Promise<{ env: Record<string, string>; closed: string }> {
@@ -66,5 +66,26 @@ describe('serverEnv (also used for language servers)', () => {
     const env = serverEnv();
     expect(env.AWS_SECRET).toBeUndefined();
     expect(env.TERM).toBe('xterm-256color');
+  });
+});
+
+describe('languageServerEnv', () => {
+  it('adds the toolchain locations language servers need, still without keys or tokens', () => {
+    vi.stubEnv('DOTNET_ROOT', '/opt/homebrew/opt/dotnet/libexec');
+    vi.stubEnv('JAVA_HOME', '/Library/Java/Home');
+    vi.stubEnv('GOPATH', '/Users/me/go');
+    vi.stubEnv('VIRTUAL_ENV', '/p/.venv');
+    vi.stubEnv('RUSTUP_TOOLCHAIN', 'stable');
+    vi.stubEnv('GITHUB_TOKEN', 'ghp_secret');
+    vi.stubEnv('GOPROXY_TOKEN', 'secret');
+    const env = languageServerEnv();
+    expect(env.DOTNET_ROOT).toBe('/opt/homebrew/opt/dotnet/libexec');
+    expect(env.JAVA_HOME).toBe('/Library/Java/Home');
+    expect(env.GOPATH).toBe('/Users/me/go');
+    expect(env.VIRTUAL_ENV).toBe('/p/.venv');
+    expect(env.RUSTUP_TOOLCHAIN).toBe('stable');
+    expect(env.GITHUB_TOKEN).toBeUndefined();
+    expect(env.GOPROXY_TOKEN).toBeUndefined();
+    expect(serverEnv().DOTNET_ROOT).toBeUndefined();
   });
 });

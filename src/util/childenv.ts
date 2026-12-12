@@ -40,3 +40,31 @@ export function serverEnv(extra: Record<string, string> = {}): NodeJS.ProcessEnv
   for (const [k, v] of Object.entries(extra)) env[k] = expandEnvRefs(v);
   return env;
 }
+
+/**
+ * Where toolchains live, which language servers need to start (csharp-ls needs DOTNET_ROOT with Homebrew's dotnet,
+ * jdtls JAVA_HOME, gopls GOPATH and GOFLAGS, pyright VIRTUAL_ENV). Locations and flags, never credentials.
+ */
+const TOOLCHAIN_VARS = [
+  'DOTNET_ROOT',
+  'JAVA_HOME',
+  'GOPATH',
+  'GOROOT',
+  'GOFLAGS',
+  'GOBIN',
+  'CARGO_HOME',
+  'RUSTUP_HOME',
+  'RUSTUP_TOOLCHAIN',
+  'VIRTUAL_ENV',
+  'CONDA_PREFIX',
+  'PYENV_ROOT',
+  'NVM_DIR',
+  'NODE_PATH',
+];
+
+/** The environment for a language server: serverEnv plus the TOOLCHAIN_VARS that are set. */
+export function languageServerEnv(): NodeJS.ProcessEnv {
+  const env = serverEnv();
+  for (const k of TOOLCHAIN_VARS) if (process.env[k] !== undefined) env[k] = process.env[k];
+  return env;
+}
