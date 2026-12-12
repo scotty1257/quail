@@ -428,14 +428,38 @@ const SCRIPTS_CAVEAT =
 
 const listed = (cwd: string, paths: string[]) => paths.map((p) => relative(cwd, p) || p).join(', ');
 
+/** Trusted files as a reader wants them: one entry per skill folder (`skill name (N files)`), other files by path. */
+function trustedNames(files: string[]): string[] {
+  const skills = new Map<string, number>();
+  const names: string[] = [];
+  for (const f of files) {
+    const dir = PROJECT_SKILL_DIRS.find((d) => f.startsWith(`${d}/`));
+    const skill = dir && f.slice(dir.length + 1).split('/')[0];
+    if (!skill) {
+      names.push(f);
+      continue;
+    }
+    if (!skills.has(skill)) names.push(`\0${skill}`);
+    skills.set(skill, (skills.get(skill) ?? 0) + 1);
+  }
+  return names.map((n) => {
+    if (!n.startsWith('\0')) return n;
+    const count = skills.get(n.slice(1)) ?? 1;
+    return `skill ${n.slice(1)}${count > 1 ? ` (${count} files)` : ''}`;
+  });
+}
+
 /** What /trust and `quail trust` say they turned on, given the files trustProject returned. */
 export function trustedSummary(files: string[], cwd: string): string {
   const servers = allProjectServerBinaries(cwd);
   const parts: string[] = [];
   if (files.length)
     parts.push(
-      `Trusted ${files.join(', ')} as they are now: hooks, checks, allow rules, command shell and project skills are on until one of them changes.`,
+      `Trusted ${trustedNames(files).join(', ')} as they are now: hooks, checks, allow rules, command shell and project skills are on until one of them changes.`,
     );
+  // The system prompt is frozen for the cache and agents load with the session, so these wait for a new one.
+  if (files.some((f) => PROJECT_INSTRUCTION_FILES.includes(f) || f.startsWith(`${PROJECT_AGENTS_DIR}/`)))
+    parts.push('Project instructions and agents take effect in a new session (restart quail).');
   if (files.includes(SETTINGS_FILE)) parts.push(SCRIPTS_CAVEAT);
   if (servers.length)
     parts.push(`quail can start the project's own language servers (${listed(cwd, servers)}) until they change.`);

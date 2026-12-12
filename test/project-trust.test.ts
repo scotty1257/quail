@@ -179,6 +179,21 @@ describe('trust is tied to the project', () => {
     expect(trustedSummary(trustProject(cmds), cmds)).not.toContain('scripts they call');
   });
 
+  it('names a skill once rather than every file in its folder, and says instructions and agents start next session', () => {
+    const files: Record<string, string> = {
+      'CLAUDE.md': 'Use tabs.',
+      '.quail/agents/rev.md': '---\ndescription: r\n---\nReview.',
+    };
+    for (let i = 0; i < 30; i++) files[`.quail/skills/big/ref-${i}.md`] = `ref ${i}`;
+    files['.quail/skills/big/SKILL.md'] = '---\nname: big\ndescription: d\n---\nbody';
+    const dir = project(files);
+    const said = trustedSummary(trustProject(dir), dir);
+    expect(said).toContain('skill big (31 files)');
+    expect(said).not.toContain('ref-12.md');
+    expect(said).toMatch(/CLAUDE\.md/);
+    expect(said).toMatch(/instructions and agents .*new session/i);
+  });
+
   it('survives a corrupt trusted.json', () => {
     const dir = project({ '.quail/settings.toml': HOOKED });
     for (const junk of ['{not json', 'null', '42', '{"version":2,"projects":{"x":"nope"}}']) {
