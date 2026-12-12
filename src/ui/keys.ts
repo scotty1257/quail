@@ -40,6 +40,22 @@ export function guarded(run: () => Promise<void> | void, report: (message: strin
 }
 
 /**
+ * What esc does at the prompt level. The input box's own modes (dictation, ctrl+r history search), an approval and a
+ * picker take esc first, so it only interrupts a running turn when none of them is open; idle, it stops reading aloud.
+ */
+export function escapeAction(o: {
+  busy: boolean;
+  approval: boolean;
+  picker: boolean;
+  dictating: boolean;
+  searching: boolean;
+}): 'abort' | 'stop-speaking' | 'none' {
+  if (o.dictating || o.searching) return 'none';
+  if (!o.busy) return 'stop-speaking';
+  return o.approval || o.picker ? 'none' : 'abort';
+}
+
+/**
  * The prompt's submit handler and the global keys. `submit` records the line in history and routes it; the keys are
  * shift+tab (modes), ctrl+o (fold), ctrl+z (suspend), ctrl+l (redraw), the fullscreen scroll keys, esc (interrupt,
  * or stop reading aloud; while dictating it is the input box's) and ctrl+c (cancel, close, or twice to quit). `exitArmed` is true for two seconds after
@@ -61,6 +77,8 @@ export function usePromptKeys(o: {
   closePicker: () => void;
   /** Push-to-talk is recording or transcribing: esc cancels that, not the turn. */
   dictating?: boolean;
+  /** ctrl+r history search is open in the input box: esc closes it, not the turn. */
+  searching?: boolean;
   history: RefObject<string[]>;
   enqueue: (f: Followup) => void;
   scroll: { at: number; toBottom: () => void; move: (m: ScrollMove) => void; page: () => number };
@@ -115,11 +133,17 @@ export function usePromptKeys(o: {
         if (m) return o.scroll.move(m);
         if (key.return && o.scroll.at > 0) o.scroll.toBottom();
       }
-      if (key.escape && o.dictating) return;
-      if (key.escape && !o.busy) stopSpeaking();
-      if (key.escape && o.busy && !o.approval && !o.picker) {
-        o.abortRef.current?.abort();
-        return;
+      if (key.escape) {
+        const act = escapeAction({
+          busy: o.busy,
+          approval: !!o.approval,
+          picker: o.picker,
+          dictating: !!o.dictating,
+          searching: !!o.searching,
+        });
+        if (act === 'stop-speaking') stopSpeaking();
+        if (act === 'abort') return void o.abortRef.current?.abort();
+        if (act === 'none' && (o.dictating || o.searching)) return;
       }
       if (key.ctrl && input === 'c') {
         if (o.phase === 'remembering') return o.exit();

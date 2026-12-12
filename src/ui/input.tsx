@@ -55,6 +55,8 @@ export interface InputProps {
   voice?: VoiceConfig;
   /** Called when dictation starts and stops, so esc and enter don't also interrupt or send. */
   onDictating?: (on: boolean) => void;
+  /** Told when ctrl+r history search opens and closes, so esc there closes the search instead of interrupting. */
+  onSearching?: (on: boolean) => void;
 }
 
 /** Suggestion rows shown at once; the list scrolls to keep the selected one in view. */
@@ -97,6 +99,7 @@ export function TextInput({
   borderColor,
   voice,
   onDictating,
+  onSearching,
 }: InputProps) {
   const { suspendTerminal } = useApp();
   const [value, setValueRaw] = useState(initialValue);
@@ -167,6 +170,8 @@ export function TextInput({
   });
   const dictating = dictation.state.kind !== 'idle';
   useEffect(() => onDictating?.(dictating), [dictating, onDictating]);
+  const searching = search !== null;
+  useEffect(() => onSearching?.(searching), [searching, onSearching]);
   const spin = useTicker(120, dictation.state.kind === 'transcribing');
 
   const pastes = useRef(new Map<number, string>());

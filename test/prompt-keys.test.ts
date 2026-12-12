@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { guarded, nextMode, routeInput } from '../src/ui/keys';
+import { escapeAction, guarded, nextMode, routeInput } from '../src/ui/keys';
 
 describe('routeInput', () => {
   it('ignores a blank line', () => {
@@ -60,5 +60,23 @@ describe('guarded', () => {
     );
     await new Promise((r) => setTimeout(r, 0));
     expect(said).toEqual([]);
+  });
+});
+
+describe('escapeAction', () => {
+  const busy = { busy: true, approval: false, picker: false, dictating: false, searching: false };
+  it('interrupts a running turn', () => {
+    expect(escapeAction(busy)).toBe('abort');
+  });
+  it('only closes ctrl+r history search, leaving the running turn alone', () => {
+    expect(escapeAction({ ...busy, searching: true })).toBe('none');
+  });
+  it('leaves esc to dictation, an approval or a picker', () => {
+    expect(escapeAction({ ...busy, dictating: true })).toBe('none');
+    expect(escapeAction({ ...busy, approval: true })).toBe('none');
+    expect(escapeAction({ ...busy, picker: true })).toBe('none');
+  });
+  it('stops reading aloud when idle', () => {
+    expect(escapeAction({ ...busy, busy: false })).toBe('stop-speaking');
   });
 });
