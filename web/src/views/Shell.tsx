@@ -1,6 +1,7 @@
 import { type ReactNode, useEffect, useState } from 'react';
 import { Sprite } from '../pixel/Sprite';
 import { Wordmark } from '../pixel/Wordmark';
+import type { RecentItem } from '../recent';
 import { type Route, routePath } from '../router';
 
 const NAV: [Route['page'], string][] = [
@@ -20,16 +21,24 @@ export function Shell({
   current,
   notice,
   error,
+  recent,
+  currentId,
+  title,
   children,
 }: {
   current: Route['page'];
   notice?: string;
   error?: string;
+  /** The conversations listed under the pages, and the id of the open one among them. */
+  recent?: RecentItem[];
+  currentId?: string;
+  /** The open conversation's title, shown in the top bar on a phone. */
+  title?: string;
   children: ReactNode;
 }): ReactNode {
   const [open, setOpen] = useState(false);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: a new page is the trigger, not a value read inside
-  useEffect(() => setOpen(false), [current]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new page or conversation is the trigger, not a value read inside
+  useEffect(() => setOpen(false), [current, currentId]);
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
@@ -47,6 +56,7 @@ export function Shell({
             <Sprite />
             <Wordmark />
           </a>
+          {title && <p className="rail-title">{title}</p>}
           <button
             type="button"
             className="drawer-toggle quiet"
@@ -64,6 +74,20 @@ export function Shell({
             </a>
           ))}
         </nav>
+        {recent && recent.length > 0 && (
+          <nav className="recent" aria-label="Recent conversations">
+            <h2 className="recent-head">Recent</h2>
+            {recent.map((c) => (
+              <a
+                key={c.id}
+                href={routePath({ page: 'conversation', id: c.id })}
+                aria-current={c.id === currentId ? 'page' : undefined}
+              >
+                {c.title}
+              </a>
+            ))}
+          </nav>
+        )}
       </aside>
       <div className="main">
         {notice && <p className="connection">{notice}</p>}

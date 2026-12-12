@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { viewportHeight } from '../web/src/viewport';
 import { Shell } from '../web/src/views/Shell';
 
-const render = (props: { current: Parameters<typeof Shell>[0]['current']; notice?: string; error?: string }) =>
+const render = (props: Partial<Parameters<typeof Shell>[0]> & { current: Parameters<typeof Shell>[0]['current'] }) =>
   renderToStaticMarkup(
     createElement(Shell, props as Parameters<typeof Shell>[0], createElement('main', { className: 'page' }, 'body')),
   );
@@ -52,6 +52,43 @@ describe('the app shell', () => {
 
   it('draws no inline style, which the CSP forbids', () => {
     expect(render({ current: 'home', notice: 'n', error: 'e' })).not.toMatch(/\sstyle=/);
+    const full = render({ current: 'conversation', recent: [{ id: 'a', title: 'A' }], currentId: 'a', title: 'A' });
+    expect(full).not.toMatch(/\sstyle=/);
+  });
+
+  it('lists recent conversations in order and marks only the open one', () => {
+    const html = render({
+      current: 'conversation',
+      currentId: 'b',
+      recent: [
+        { id: 'a', title: 'Alpha' },
+        { id: 'b', title: 'Beta' },
+      ],
+    });
+    const nav = html.match(/<nav class="recent" aria-label="Recent conversations">([\s\S]*?)<\/nav>/);
+    expect(nav).not.toBeNull();
+    expect(nav?.[1]).toContain('<h2 class="recent-head">Recent</h2>');
+    const links = [...(nav?.[1] ?? '').matchAll(/<a href="([^"]*)"( aria-current="page")?>([^<]*)<\/a>/g)].map((m) => [
+      m[1],
+      m[3],
+      Boolean(m[2]),
+    ]);
+    expect(links).toEqual([
+      ['/c/a', 'Alpha', false],
+      ['/c/b', 'Beta', true],
+    ]);
+  });
+
+  it('leaves the recent list out without rows', () => {
+    expect(render({ current: 'home' })).not.toContain('Recent conversations');
+    expect(render({ current: 'home', recent: [] })).not.toContain('Recent conversations');
+  });
+
+  it('shows the open conversation title in the rail head', () => {
+    expect(render({ current: 'conversation', title: 'Fix the build' })).toContain(
+      '<p class="rail-title">Fix the build</p>',
+    );
+    expect(render({ current: 'home' })).not.toContain('rail-title');
   });
 });
 

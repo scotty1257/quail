@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
 import './app.css';
 import { Attention } from './attention';
 import { Connection, type ConnectionState, readSignedIn } from './connection';
+import { loadRecent, recentItems } from './recent';
 import { parseRoute, type Route, routePath } from './router';
 import { Conversations } from './store';
 import { applyTheme, readTheme } from './theme';
@@ -71,6 +72,25 @@ function App() {
   const [error, setError] = useState<string>();
   useEffect(() => connection.onState(setState), []);
 
+  // The rail's list. The open conversation's live title is read from the store so a rename shows at once.
+  const openId = route.page === 'conversation' ? route.id : undefined;
+  const liveTitle = useSyncExternalStore(
+    (fn) => conversations.subscribe(fn),
+    () => (openId ? conversations.get(openId)?.status.title : undefined),
+  );
+  const [saved, setSaved] = useState<{ id: string; title: string | null }[]>([]);
+  const loads = useRef(0);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new page, conversation or title is the trigger
+  useEffect(() => {
+    if (state !== 'ready') return;
+    const mine = ++loads.current;
+    loadRecent(request)
+      .then((rows) => {
+        if (mine === loads.current) setSaved(rows);
+      })
+      .catch(() => {});
+  }, [state, route.page, openId, liveTitle]);
+
   const go = useCallback((next: Route) => {
     history.pushState(null, '', routePath(next));
     setRoute(next);
@@ -121,7 +141,14 @@ function App() {
   if (state === 'signedOut') return <SignIn onSignedIn={signedIn} />;
 
   return (
-    <Shell current={route.page} notice={STATE_TEXT[state] || undefined} error={error}>
+    <Shell
+      current={route.page}
+      notice={STATE_TEXT[state] || undefined}
+      error={error}
+      recent={recentItems(saved, openId ? { id: openId, title: liveTitle } : undefined)}
+      currentId={openId}
+      title={openId ? liveTitle?.trim() || 'Untitled conversation' : undefined}
+    >
       <Body route={route} open={open} go={go} search={search} />
     </Shell>
   );
