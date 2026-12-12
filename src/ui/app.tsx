@@ -25,7 +25,7 @@ import { Header } from './header';
 import { loadHistory } from './history';
 import { TextInput } from './input';
 import { isLiveItem, useItemRenderer } from './items';
-import { nextMode, usePromptKeys } from './keys';
+import { guarded, nextMode, usePromptKeys } from './keys';
 import { exitSteps } from './lifecycle';
 import { createPathCache } from './mentionpaths';
 import { mentionCandidates, prepareMessage } from './mentions';
@@ -152,7 +152,11 @@ export function App({
   const drainQueue = () => {
     if (!queue.current.length) return;
     setTimeout(() => {
-      drainNext(queue.current, { turn: (text, opts) => void runTurn(text, opts), shell: (cmd) => void runBang(cmd) });
+      const failed = (message: string) => notice(`That failed: ${message}`, 'error');
+      drainNext(queue.current, {
+        turn: (text, opts) => guarded(() => runTurn(text, opts), failed),
+        shell: (cmd) => guarded(() => runBang(cmd), failed),
+      });
       setQueued(queue.current.labels());
     }, 0);
   };
@@ -360,6 +364,7 @@ export function App({
     runBang,
     runSlash: (line) => runSlash(line, slashHost()),
     submitMessage,
+    failed: (message) => notice(`That failed: ${message}`, 'error'),
   });
 
   const turnView = (

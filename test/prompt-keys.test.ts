@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { nextMode, routeInput } from '../src/ui/keys';
+import { guarded, nextMode, routeInput } from '../src/ui/keys';
 
 describe('routeInput', () => {
   it('ignores a blank line', () => {
@@ -30,5 +30,35 @@ describe('nextMode', () => {
   it('toggles auto outside code mode and while an approval is showing', () => {
     expect(nextMode({ mode: 'chat', auto: false, planMode: false }, false)).toBe('toggle-auto');
     expect(nextMode(code(true, false), true)).toBe('toggle-auto');
+  });
+});
+
+describe('guarded', () => {
+  it('turns a command that throws or rejects into an error notice instead of an unhandled crash', async () => {
+    const said: string[] = [];
+    guarded(
+      () => {
+        throw new Error('boom');
+      },
+      (t) => said.push(t),
+    );
+    guarded(
+      async () => {
+        throw new Error('later');
+      },
+      (t) => said.push(t),
+    );
+    await new Promise((r) => setTimeout(r, 0));
+    expect(said).toEqual(['boom', 'later']);
+  });
+
+  it('says nothing when the command succeeds', async () => {
+    const said: string[] = [];
+    guarded(
+      async () => {},
+      (t) => said.push(t),
+    );
+    await new Promise((r) => setTimeout(r, 0));
+    expect(said).toEqual([]);
   });
 });

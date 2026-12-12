@@ -25,6 +25,21 @@ export function nextMode(
 }
 
 /**
+ * Run a typed command (a slash command, `!` shell, a message) so that a bug in it can't take the session down: a
+ * throw or a rejected promise becomes `report(message)`, an error notice, and the prompt stays usable. Approvals and
+ * the busy gate are the command's own business; this only catches what escapes it.
+ */
+export function guarded(run: () => Promise<void> | void, report: (message: string) => void): void {
+  const fail = (e: unknown) => report(e instanceof Error ? e.message : String(e));
+  try {
+    const p = run();
+    if (p) p.catch(fail);
+  } catch (e) {
+    fail(e);
+  }
+}
+
+/**
  * The prompt's submit handler and the global keys. `submit` records the line in history and routes it; the keys are
  * shift+tab (modes), ctrl+o (fold), ctrl+z (suspend), ctrl+l (redraw), the fullscreen scroll keys, esc (interrupt,
  * or stop reading aloud; while dictating it is the input box's) and ctrl+c (cancel, close, or twice to quit). `exitArmed` is true for two seconds after
@@ -58,6 +73,8 @@ export function usePromptKeys(o: {
   runBang: (cmd: string) => Promise<void>;
   runSlash: (line: string) => Promise<void>;
   submitMessage: (text: string, typed?: string) => Promise<void>;
+  /** Shows a command's failure as an error notice (see guarded). */
+  failed: (message: string) => void;
 }) {
   const [exitArmed, setExitArmed] = useState(false);
 
@@ -72,14 +89,14 @@ export function usePromptKeys(o: {
       if (!o.oneShot) appendHistory(v);
     }
     if (route.kind === 'shell') {
-      if (!o.busy) return void o.runBang(route.cmd);
+      if (!o.busy) return guarded(() => o.runBang(route.cmd), o.failed);
       // A shell command typed while busy waits its turn and still runs in the shell.
       if (route.cmd) o.enqueue({ text: route.cmd, typed: typed?.trim() ?? v, shell: true });
       return;
     }
     // A command's arguments arrive as typed, trailing whitespace and all.
-    if (route.kind === 'slash') void o.runSlash(value.trimStart());
-    else void o.submitMessage(v, typed?.trim());
+    if (route.kind === 'slash') guarded(() => o.runSlash(value.trimStart()), o.failed);
+    else guarded(() => o.submitMessage(v, typed?.trim()), o.failed);
   };
 
   useInput(
