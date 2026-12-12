@@ -192,6 +192,8 @@
   --cursor-gap: 0.5ch;
   /* A plan step's checkbox. */
   --step-box: 0.75rem;
+  /* The tool caret's cell: one character, so rows that open and rows that don't share their columns. */
+  --caret-w: 1ch;
   --ease: cubic-bezier(0.2, 0, 0, 1);
 
   color-scheme: dark;
@@ -711,6 +713,8 @@ summary.tool-row {
   display: none;
 }
 .tool-caret {
+  width: var(--caret-w);
+  text-align: center;
   color: var(--text-faint);
   transition: transform var(--duration-fast) var(--ease);
 }
@@ -745,6 +749,7 @@ details[open] > .tool-row .tool-caret {
 @media (max-width: 720px) {
   .tool-row {
     grid-template-columns: auto auto auto minmax(0, 1fr);
+    row-gap: var(--space-0);
   }
   .tool-detail {
     grid-column: 3 / -1;
@@ -1746,6 +1751,11 @@ details[open] > .tool-row .tool-caret {
 @media (max-width: 720px) {
   .brand-card {
     --scale: 3;
+  }
+  /* The model's name ends this line: wrap it rather than cut it. */
+  .brand-status {
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 }
 
