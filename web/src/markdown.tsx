@@ -1,5 +1,6 @@
 import { lexer, type Token, type Tokens } from 'marked';
 import { Fragment, type ReactNode } from 'react';
+import { CodeBlock } from './views/CodeBlock';
 
 /**
  * The link targets a page that can run commands may open: http, https and mailto. Everything else (javascript:,
@@ -41,11 +42,7 @@ function block(t: Token, key: number): ReactNode {
     case 'paragraph':
       return <p key={key}>{inline(t.tokens)}</p>;
     case 'code':
-      return (
-        <pre key={key} className="code">
-          <code data-lang={t.lang || undefined}>{t.text}</code>
-        </pre>
-      );
+      return <CodeBlock key={key} text={t.text} lang={t.lang || undefined} />;
     case 'blockquote':
       return <blockquote key={key}>{blocks(t.tokens ?? [])}</blockquote>;
     case 'list':

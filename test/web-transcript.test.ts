@@ -86,6 +86,80 @@ describe('the transcript', () => {
   });
 });
 
+type LastOutput = { name: string; label: string; text: string };
+const renderWith = (blocks: Block[], lastOutput?: LastOutput) =>
+  renderToStaticMarkup(createElement(Transcript, { blocks, onAnswer: () => {}, lastOutput }));
+const tool = (over: Record<string, unknown>) => ({ ...FIXTURES.tool, ...over }) as Block;
+const count = (haystack: string, needle: string) => haystack.split(needle).length - 1;
+
+describe('tool rows, plan steps and thinking', () => {
+  it('draws a tool as an expandable row with a pixel status square and its words', () => {
+    const out = render([FIXTURES.tool]);
+    expect(out).toMatch(/<details class="tool tool-done" data-kind="tool"><summary class="tool-row">/);
+    expect(out).toContain('px-status px-status-done');
+    expect(out).toContain('<span class="sr-only">Done</span>');
+    expect(render([tool({ state: 'running' })])).toContain('px-status-running');
+    expect(render([tool({ state: 'running' })])).toContain('>Running<');
+    expect(render([tool({ state: 'error' })])).toContain('px-status-error');
+    expect(render([tool({ state: 'error' })])).toContain('>Failed<');
+  });
+
+  it('shimmers the name of a running tool and says it once to a screen reader', () => {
+    const out = render([tool({ state: 'running', ms: undefined, progress: 'reading' })]);
+    expect(out).toMatch(/<span class="tool-name"><span class="shimmer">/);
+    expect(count(out, '<span class="sr-only">read_file</span>')).toBe(1);
+    expect(render([FIXTURES.tool])).toContain('<span class="tool-name">read_file</span>');
+  });
+
+  it('expands to the full name and label and the summary', () => {
+    const more = render([FIXTURES.tool]).match(/<pre class="code tool-more">([\s\S]*?)<\/pre>/)?.[1];
+    expect(more).toBe('read_file src/parser.ts\nread 3 lines');
+  });
+
+  it('adds the last output to the last tool row when its name and label match', () => {
+    const second = tool({ id: 'd2', callId: 'c2', label: 'src/lexer.ts' });
+    const output = { name: 'read_file', label: 'src/lexer.ts', text: 'LEXER BODY' };
+    const out = renderWith([FIXTURES.tool, second], output);
+    expect(count(out, 'LEXER BODY')).toBe(1);
+    expect(out).toContain('read 3 lines\n\nLEXER BODY</pre>');
+    // The same output offered for the first row, or for a different label, is not shown.
+    expect(renderWith([FIXTURES.tool, second], { ...output, label: 'src/parser.ts' })).not.toContain('LEXER BODY');
+    expect(renderWith([FIXTURES.tool, second], { ...output, name: 'grep' })).not.toContain('LEXER BODY');
+    expect(renderWith([FIXTURES.tool], output)).not.toContain('LEXER BODY');
+  });
+
+  it('hides the plan step state in words for a screen reader', () => {
+    const out = render([
+      {
+        ...FIXTURES.plan,
+        steps: [
+          { text: 'a', status: 'done' },
+          { text: 'b', status: 'in_progress' },
+          { text: 'c', status: 'pending' },
+        ],
+      } as Block,
+    ]);
+    expect(out).toContain('<span class="sr-only">Done: </span>a');
+    expect(out).toContain('<span class="sr-only">In progress: </span>b');
+    expect(out).toContain('<span class="sr-only">To do: </span>c');
+  });
+
+  it('twinkles while thinking and settles to a still star when done', () => {
+    const live = render([FIXTURES.thinking]);
+    expect(live).toContain('class="twinkle"');
+    expect(live).toContain('class="shimmer"');
+    expect(live).toContain('Thinking');
+    const done = render([{ ...FIXTURES.thinking, streaming: false } as Block]);
+    expect(done).toContain('<span class="twinkle" aria-hidden="true">✻</span> Thought');
+    expect(done).not.toContain('shimmer');
+  });
+
+  it('sets no inline style anywhere', () => {
+    const everything = render([...Object.values(FIXTURES), tool({ state: 'running' })]);
+    expect(everything).not.toMatch(/\sstyle=/);
+  });
+});
+
 describe('the status bar', () => {
   it('shows mode, model, auto, plan mode and context use', () => {
     const out = renderToStaticMarkup(

@@ -1,7 +1,9 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
+import { highlight } from '../web/src/highlight';
 import { Markdown, safeHref } from '../web/src/markdown';
+import { tokenRanges } from '../web/src/views/CodeBlock';
 
 const html = (text: string) => renderToStaticMarkup(createElement(Markdown, { text }));
 
@@ -74,5 +76,20 @@ describe('renderMarkdown', () => {
     ]) {
       expect(safeHref(bad), bad).toBeUndefined();
     }
+  });
+
+  it('wraps a fence with its language, a Copy button and the code as one plain text node', () => {
+    const out = html('```ts\nconst x = 1 < 2;\n```');
+    expect(out).toContain('<span class="code-lang">ts</span>');
+    expect(out).toMatch(/<button[^>]*class="quiet copy"[^>]*>Copy<\/button>/);
+    expect(out).toMatch(/<code[^>]*>const x = 1 &lt; 2;<\/code>/);
+    expect(html('```\nplain\n```')).toContain('<span class="code-lang">text</span>');
+  });
+
+  it('finds the offsets of the tokens to colour', () => {
+    expect(tokenRanges(highlight('const x = 1;', 'ts'))).toEqual([
+      { kind: 'keyword', start: 0, end: 5 },
+      { kind: 'number', start: 10, end: 11 },
+    ]);
   });
 });

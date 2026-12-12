@@ -545,12 +545,15 @@ a:active {
   min-width: 0;
 }
 
-/* Your words sit in a filled panel; quail's answer is plain text on the page, as in the terminal. */
+/* Your words sit in a filled panel with a lavender left edge; quail's answer is plain text on the page. */
 .user-text {
   margin: var(--space-0);
   padding: var(--space-3) var(--space-4);
-  border-radius: var(--radius-container);
+  border-radius: var(--radius-control);
   background: var(--surface);
+  box-shadow: inset var(--ring) 0 0 var(--accent);
+  font-family: var(--mono);
+  font-size: var(--text-sm);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -569,12 +572,20 @@ a:active {
 }
 
 .thinking summary {
-  color: var(--text-faint);
+  color: var(--text-muted);
   cursor: pointer;
+  font-family: var(--mono);
   font-size: var(--text-sm);
+  list-style: none;
+}
+.thinking summary::-webkit-details-marker {
+  display: none;
 }
 .thinking summary:hover {
-  color: var(--text-muted);
+  color: var(--text);
+}
+.thinking .twinkle {
+  color: var(--tw-4);
 }
 .thinking p {
   color: var(--text-muted);
@@ -582,37 +593,51 @@ a:active {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   margin: var(--space-2) var(--space-0) var(--space-0);
+  padding-left: var(--space-4);
+  border-left: var(--ring) solid var(--divider);
 }
 
 .notice {
   margin: var(--space-0);
   color: var(--text-muted);
+  font-family: var(--mono);
   font-size: var(--text-sm);
   padding-left: var(--space-4);
   border-left: var(--ring) solid var(--divider);
 }
 
-/* A run of tool calls: one panel, one line per call. */
+/* A run of tool calls: one sunken panel, one mono line per call, each opening to its full text. */
 .tools {
   background: var(--surface-sunken);
   border-radius: var(--radius-container);
   padding: var(--space-2) var(--space-0);
 }
-.tool {
+.tool-row {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  grid-template-columns: auto auto auto minmax(0, 1fr) auto auto;
   gap: var(--space-3);
   align-items: baseline;
   padding: var(--space-1) var(--space-4);
-  font-size: var(--text-sm);
-}
-.tool-name,
-.tool-label {
   font-family: var(--mono);
   font-size: var(--text-sm);
+  cursor: pointer;
+  list-style: none;
+}
+.tool-row::-webkit-details-marker {
+  display: none;
+}
+.tool-caret {
+  color: var(--text-faint);
+  transition: transform var(--duration-fast) var(--ease);
+}
+details[open] > .tool-row .tool-caret {
+  transform: rotate(90deg);
 }
 .tool-name {
-  color: var(--accent);
+  color: var(--text);
+}
+.tool-running .tool-name {
+  --shimmer-bright: var(--status-running);
 }
 .tool-label {
   min-width: 0;
@@ -625,11 +650,22 @@ a:active {
   color: var(--text-faint);
   white-space: nowrap;
 }
-.tool-running .tool-detail {
-  color: var(--info);
-}
 .tool-error .tool-detail {
   color: var(--danger);
+}
+.tool-more {
+  margin: var(--space-0) var(--space-4) var(--space-1);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 720px) {
+  .tool-row {
+    grid-template-columns: auto auto auto minmax(0, 1fr);
+  }
+  .tool-detail,
+  .tool-time {
+    display: none;
+  }
 }
 
 .plan {
@@ -638,26 +674,33 @@ a:active {
   padding: var(--space-3) var(--space-4);
   border-radius: var(--radius-container);
   background: var(--surface-sunken);
+  font-family: var(--mono);
+  font-size: var(--text-sm);
 }
 .step {
   overflow-wrap: anywhere;
 }
+/* A pixel checkbox: empty, half filled while in progress, filled when done. */
 .step::before {
+  content: "";
   display: inline-block;
-  width: var(--marker);
-  color: var(--text-faint);
-  content: "○";
+  width: var(--space-3);
+  height: var(--space-3);
+  margin-right: var(--space-3);
+  border: var(--ring) solid var(--text-faint);
+  border-radius: var(--radius-pixel);
+  vertical-align: baseline;
 }
 .step-in_progress::before {
-  content: "◐";
-  color: var(--accent);
+  border-color: var(--accent);
+  background: linear-gradient(90deg, var(--accent) 50%, transparent 50%);
 }
 .step-done {
   color: var(--text-muted);
 }
 .step-done::before {
-  content: "●";
-  color: var(--ok);
+  border-color: var(--ok);
+  background: var(--ok);
 }
 
 /* An approval waits for you: the one row that asks. Its edge takes the risk's colour. */
@@ -745,8 +788,13 @@ a:active {
 .md blockquote {
   margin: var(--space-0);
   padding-left: var(--space-4);
-  border-left: var(--ring) solid var(--accent);
+  border-left: var(--ring) solid var(--border);
   color: var(--text-muted);
+}
+.md hr {
+  border: 0;
+  border-top: var(--line) solid var(--divider);
+  margin: var(--space-4) var(--space-0);
 }
 .code {
   margin: var(--space-3) var(--space-0);
@@ -774,6 +822,64 @@ a:active {
   padding: var(--space-1) var(--space-3);
   text-align: left;
   border-bottom: var(--line) solid var(--divider);
+}
+
+/* A fenced code block: its language and Copy above the code, one sunken panel. */
+.code-block {
+  margin: var(--space-3) var(--space-0);
+  background: var(--surface-sunken);
+  border-radius: var(--radius-container);
+  overflow: hidden;
+}
+.code-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-1) var(--space-2) var(--space-1) var(--space-4);
+  border-bottom: var(--line) solid var(--surface);
+}
+.code-lang {
+  font-family: var(--mono);
+  font-size: var(--text-xs);
+  color: var(--text-faint);
+}
+.code-head .copy {
+  min-height: var(--target-min);
+  padding: var(--space-0) var(--space-2);
+  font-size: var(--text-xs);
+}
+.code-block > .code {
+  margin: var(--space-0);
+  border-radius: var(--radius-pixel);
+}
+::highlight(tok-keyword) {
+  color: var(--syn-keyword);
+}
+::highlight(tok-string) {
+  color: var(--syn-string);
+}
+::highlight(tok-number) {
+  color: var(--syn-number);
+}
+::highlight(tok-comment) {
+  color: var(--syn-comment);
+}
+::highlight(tok-added) {
+  color: var(--ok);
+}
+::highlight(tok-removed) {
+  color: var(--danger);
+}
+::highlight(tok-meta) {
+  color: var(--text-muted);
+}
+
+.busy-line {
+  margin: var(--space-0);
+  font-family: var(--mono);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-bold);
 }
 
 .command-output {

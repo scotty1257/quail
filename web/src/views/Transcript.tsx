@@ -1,9 +1,21 @@
 import type { ReactNode } from 'react';
+import { FRAME_MS } from '../../../src/art/motion';
 import type { Block } from '../../../src/interaction/blocks';
 import { Markdown } from '../markdown';
+import { useFrame } from '../pixel/frame';
+import { PixelStatus } from '../pixel/PixelStatus';
+import { Shimmer } from '../pixel/Shimmer';
+import { Twinkle } from '../pixel/Twinkle';
 import { type Answer, ApprovalCard } from './ApprovalCard';
 
 type ToolBlock = Extract<Block, { kind: 'tool' }>;
+
+/** The newest tool result in full, as the store keeps it. The last tool row it belongs to can expand to show it. */
+export interface LastOutput {
+  name: string;
+  label: string;
+  text: string;
+}
 
 export type { Answer } from './ApprovalCard';
 
@@ -24,10 +36,13 @@ export function groupBlocks(blocks: Block[]): (Block | ToolBlock[])[] {
 export function Transcript({
   blocks,
   onAnswer,
+  lastOutput,
 }: {
   blocks: Block[];
   onAnswer: (decisionId: string, answer: Answer) => void;
+  lastOutput?: LastOutput;
 }): ReactNode {
+  const lastToolId = blocks.findLast((b) => b.kind === 'tool')?.id;
   const waiting = blocks.findLast((b) => b.kind === 'approval' && b.answer === undefined)?.id;
   return (
     <ol className="transcript">
@@ -35,7 +50,7 @@ export function Transcript({
         Array.isArray(g) ? (
           <li key={g[0].id} className="tools">
             {g.map((b) => (
-              <ToolLine key={b.id} block={b} />
+              <ToolLine key={b.id} block={b} output={b.id === lastToolId ? lastOutput : undefined} />
             ))}
           </li>
         ) : (
@@ -45,6 +60,32 @@ export function Transcript({
         ),
       )}
     </ol>
+  );
+}
+
+const STEP_WORDS = { done: 'Done', in_progress: 'In progress', pending: 'To do' } as const;
+
+/** The thinking row's title: a twinkling star and a shimmering word while it streams, still words once it is done. */
+function ThinkingSummary({ streaming }: { streaming: boolean }): ReactNode {
+  return streaming ? (
+    <LiveThinking />
+  ) : (
+    <>
+      <span className="twinkle" aria-hidden="true">
+        ✻
+      </span>{' '}
+      Thought
+    </>
+  );
+}
+
+/** Split out so a finished thought never subscribes to the page clock. */
+function LiveThinking(): ReactNode {
+  const frame = useFrame(FRAME_MS, true);
+  return (
+    <>
+      <Twinkle frame={frame} /> <Shimmer text="Thinking" frame={frame} />
+    </>
   );
 }
 
@@ -69,7 +110,9 @@ function BlockView({
     case 'thinking':
       return (
         <details className="thinking" open={block.streaming}>
-          <summary>{block.streaming ? 'Thinking' : 'Thought'}</summary>
+          <summary>
+            <ThinkingSummary streaming={block.streaming} />
+          </summary>
           <p>{block.text}</p>
         </details>
       );
@@ -78,6 +121,7 @@ function BlockView({
         <ul className="plan" aria-label="Plan">
           {block.steps.map((step, i) => (
             <li key={i} className={`step step-${step.status}`}>
+              <span className="sr-only">{STEP_WORDS[step.status]}: </span>
               {step.text}
             </li>
           ))}
@@ -106,14 +150,32 @@ function BlockView({
   }
 }
 
-function ToolLine({ block }: { block: ToolBlock }): ReactNode {
+/** What a tool row shows when opened: the full call, what it reported, and the newest result when it is this one. */
+function toolMore(block: ToolBlock, detail: string | undefined, output: LastOutput | undefined): string {
+  const lines = [`${block.name} ${block.label}`];
+  if (detail) lines.push(detail);
+  const mine = output && output.name === block.name && output.label === block.label;
+  return mine ? `${lines.join('\n')}\n\n${output.text}` : lines.join('\n');
+}
+
+function ToolLine({ block, output }: { block: ToolBlock; output?: LastOutput }): ReactNode {
+  const running = block.state === 'running';
+  const frame = useFrame(FRAME_MS, running);
   const time = block.ms === undefined ? '' : block.ms < 1000 ? `${block.ms} ms` : `${(block.ms / 1000).toFixed(1)} s`;
+  const detail = running ? (block.progress ?? 'running') : block.summary;
   return (
-    <div className={`tool tool-${block.state}`} data-kind="tool">
-      <span className="tool-name">{block.name}</span>
-      <span className="tool-label">{block.label}</span>
-      <span className="tool-detail">{block.state === 'running' ? (block.progress ?? 'running') : block.summary}</span>
-      {time && <span className="tool-time">{time}</span>}
-    </div>
+    <details className={`tool tool-${block.state}`} data-kind="tool">
+      <summary className="tool-row">
+        <span className="tool-caret" aria-hidden="true">
+          ▸
+        </span>
+        <PixelStatus state={block.state} />
+        <span className="tool-name">{running ? <Shimmer text={block.name} frame={frame} /> : block.name}</span>
+        <span className="tool-label">{block.label}</span>
+        <span className="tool-detail">{detail}</span>
+        {time && <span className="tool-time">{time}</span>}
+      </summary>
+      <pre className="code tool-more">{toolMore(block, detail, output)}</pre>
+    </details>
   );
 }
