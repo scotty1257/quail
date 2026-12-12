@@ -4,6 +4,7 @@ import type { Message } from 'ollama';
 import type { PinnedFacts } from '../agent/compaction';
 import { dbPath } from '../paths';
 import { ensurePrivateDir, PRIVATE_FILE_MODE } from '../privatefs';
+import * as journal from './memory';
 
 // node:sqlite prints an ExperimentalWarning on some Node versions; keep the TUI clean.
 const emit = process.emitWarning;
@@ -75,6 +76,8 @@ function initSchema(handle: DB): void {
     addColumn(handle, 'sessions', 'summary', 'TEXT');
     // The session's /rewind checkpoints (JSON), so a resumed conversation can still rewind its earlier turns (#42).
     addColumn(handle, 'sessions', 'checkpoints', 'TEXT');
+    // Kinds, sources, soft deletes and the memory journal (src/store/memory.ts); adopts rows from before it.
+    journal.migrateMemorySchema(handle, addColumn);
     handle.exec('COMMIT');
   } catch (e) {
     if (handle.isTransaction) handle.exec('ROLLBACK');
@@ -387,9 +390,9 @@ export interface Memory {
   created: number;
 }
 
+/** Save a memory the owner typed. Returns its local id. */
 export function addMemory(text: string): number {
-  const r = getDb().prepare(`INSERT INTO memories (text, created) VALUES (?, ?)`).run(text.trim(), Date.now());
-  return Number(r.lastInsertRowid);
+  return journal.addRecord({ text, source: 'user' }).id;
 }
 
 export function setMemoryEmbedding(id: number, vec: number[]) {
@@ -398,9 +401,10 @@ export function setMemoryEmbedding(id: number, vec: number[]) {
     .run(new Uint8Array(new Float32Array(vec).buffer), id);
 }
 
+/** Active memories with their embeddings, newest first. */
 export function memoriesWithEmbeddings(): (Memory & { embedding: Float32Array | null })[] {
   const rows = getDb()
-    .prepare(`SELECT id, text, created, embedding FROM memories ORDER BY created DESC`)
+    .prepare(`SELECT id, text, created, embedding FROM memories WHERE status = 'active' ORDER BY created DESC`)
     .all() as unknown as (Memory & {
     embedding: Uint8Array | null;
   })[];
@@ -417,35 +421,36 @@ export function memoriesWithEmbeddings(): (Memory & { embedding: Float32Array | 
 /** The text of one memory, note or todo, so an approval prompt can name what a delete will remove. */
 export function itemText(kind: 'memory' | 'note' | 'todo', id: number): string | undefined {
   const table = { memory: 'memories', note: 'notes', todo: 'todos' }[kind];
-  const row = getDb().prepare(`SELECT text FROM ${table} WHERE id = ?`).get(id) as { text: string } | undefined;
+  const active = kind === 'memory' ? ` AND status = 'active'` : '';
+  const row = getDb().prepare(`SELECT text FROM ${table} WHERE id = ?${active}`).get(id) as
+    | { text: string }
+    | undefined;
   return row?.text;
 }
 
 /**
  * Replace a memory with a new fact (and its embedding) in one transaction: if writing the new one fails, the old one is
- * still there, never neither. Returns the new id.
+ * still there, never neither. The old one is superseded, not deleted, so it stays in history. Returns the new id.
  */
 export function replaceMemory(oldId: number, text: string, embedding?: number[]): number {
-  const handle = getDb();
-  handle.exec('BEGIN IMMEDIATE');
-  try {
-    handle.prepare('DELETE FROM memories WHERE id = ?').run(oldId);
-    const id = addMemory(text);
-    if (embedding) setMemoryEmbedding(id, embedding);
-    handle.exec('COMMIT');
-    return id;
-  } catch (e) {
-    if (handle.isTransaction) handle.exec('ROLLBACK');
-    throw e;
-  }
+  const old = journal.recordById(oldId);
+  const next = old
+    ? journal.supersedeRecord(old.uid, { text, source: 'user' })
+    : journal.addRecord({ text, source: 'user' });
+  if (embedding) setMemoryEmbedding(next.id, embedding);
+  return next.id;
 }
 
+/** Forget a memory by its local id (a soft delete; see forgetRecord). */
 export function deleteMemory(id: number): boolean {
-  return getDb().prepare(`DELETE FROM memories WHERE id = ?`).run(id).changes > 0;
+  const r = journal.recordById(id);
+  return !!r && journal.forgetRecord(r.uid);
 }
 
 export function allMemories(limit = 200): Memory[] {
-  return getDb().prepare(`SELECT * FROM memories ORDER BY created DESC LIMIT ?`).all(limit) as unknown as Memory[];
+  return getDb()
+    .prepare(`SELECT id, text, created FROM memories WHERE status = 'active' ORDER BY created DESC, id DESC LIMIT ?`)
+    .all(limit) as unknown as Memory[];
 }
 
 export function searchMemories(q: string, limit = 8): Memory[] {
@@ -453,7 +458,8 @@ export function searchMemories(q: string, limit = 8): Memory[] {
   if (!fq) return [];
   return getDb()
     .prepare(
-      `SELECT m.* FROM memories_fts f JOIN memories m ON m.id = f.rowid WHERE memories_fts MATCH ? ORDER BY rank LIMIT ?`,
+      `SELECT m.id, m.text, m.created FROM memories_fts f JOIN memories m ON m.id = f.rowid
+       WHERE memories_fts MATCH ? AND m.status = 'active' ORDER BY rank LIMIT ?`,
     )
     .all(fq, limit) as unknown as Memory[];
 }
