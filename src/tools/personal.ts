@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { parseWhen } from '../apple';
 import { nowString } from '../clock';
 import { recall, saveMemory } from '../memory';
+import { searchEpisodes } from '../memory/episodes';
 import * as store from '../store/db';
 import { defineTool } from './registry';
 
@@ -33,7 +34,7 @@ export const nowTool = defineTool({
 export const memoryTool = defineTool({
   name: 'memory',
   description:
-    'Long-term memory about the user. action=save stores a lasting fact or preference (one short sentence). action=search finds saved facts. action=delete removes one by id.',
+    'Long-term memory about the user. action=save stores a lasting fact or preference (one short sentence). action=search finds saved facts and past conversations about the text. action=delete removes one by id.',
   schema: z.object({
     action: z.enum(['save', 'search', 'delete']),
     text: z.string().optional().describe('Fact to save, or search query'),
@@ -55,9 +56,15 @@ export const memoryTool = defineTool({
         : { output: `No memory #${id}.`, isError: true };
     }
     const hits = text ? await recall(ctx.config, text) : store.allMemories(20);
+    const past = text ? searchEpisodes(text, 3) : [];
+    const lines = hits.map((m) => `#${m.id} (${when(m.created)}): ${m.text}`);
+    if (past.length) {
+      lines.push('Past conversations:');
+      for (const e of past) lines.push(`${e.sessionId.slice(0, 8)} (${when(e.at)}): ${e.title} — ${e.summary}`);
+    }
     return {
-      output: hits.map((m) => `#${m.id} (${when(m.created)}): ${m.text}`).join('\n') || 'Nothing found.',
-      summary: `${hits.length} found`,
+      output: lines.join('\n') || 'Nothing found.',
+      summary: `${hits.length} found${past.length ? `, ${past.length} past conversation${past.length === 1 ? '' : 's'}` : ''}`,
     };
   },
 });

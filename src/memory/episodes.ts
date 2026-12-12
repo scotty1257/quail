@@ -1,0 +1,160 @@
+import type { Message } from 'ollama';
+import { isHarnessMessage, stripContext } from '../attachments';
+import type { Config } from '../config';
+import { ftsQuery, getDb } from '../store/db';
+import { completeFast } from '../util/llm';
+import { looksSecret } from './secret';
+
+/** What one conversation was about: one row per session, replaced as the session grows. */
+export interface Episode {
+  sessionId: string;
+  title: string;
+  summary: string;
+  topics: string[];
+  mode: string;
+  cwd: string;
+  at: number;
+}
+
+/** Fewer user turns than this is a quick question, not a conversation worth recalling. */
+const MIN_USER_TURNS = 3;
+
+const episodePrompt = [
+  'Summarise this conversation between a user and their assistant so the assistant can recall it later.',
+  'title: a few words naming what it was about.',
+  'summary: 2 to 4 sentences on what the user wanted and what was decided or done.',
+  'topics: up to 6 single lowercase words someone might search for.',
+  'Never include passwords, API keys, tokens or other secrets, nor where they are kept.',
+].join('\n');
+
+interface EpisodeSource {
+  id: string;
+  mode: string;
+  cwd: string;
+  messages: Message[];
+}
+
+const userTurns = (messages: Message[]) =>
+  messages.filter((m) => m.role === 'user' && !isHarnessMessage(m.content)).length;
+
+/**
+ * Summarise a conversation with the fast model and store it as the session's episode. Undefined (and nothing stored)
+ * for a session under three user turns, a reply that isn't an episode, or a summary that looks like it holds a secret.
+ */
+export async function summariseEpisode(c: Config, s: EpisodeSource): Promise<Episode | undefined> {
+  if (userTurns(s.messages) < MIN_USER_TURNS) return;
+  const transcript = s.messages
+    .filter((m) => (m.role === 'user' && !isHarnessMessage(m.content)) || (m.role === 'assistant' && m.content))
+    .map(
+      (m) =>
+        `${m.role === 'user' ? 'USER' : 'ASSISTANT'}: ${(m.role === 'user' ? stripContext(m.content) : m.content).slice(0, 1500)}`,
+    )
+    .join('\n')
+    .slice(-12000);
+  let raw: unknown;
+  try {
+    raw = await completeFast(c, {
+      temperature: 0.1,
+      format: {
+        type: 'object',
+        properties: {
+          title: { type: 'string' },
+          summary: { type: 'string' },
+          topics: { type: 'array', items: { type: 'string' } },
+        },
+        required: ['title', 'summary', 'topics'],
+      },
+      messages: [
+        { role: 'system', content: episodePrompt },
+        { role: 'user', content: transcript },
+      ],
+    });
+  } catch {
+    return;
+  }
+  const parsed = parseEpisode(raw);
+  if (!parsed) return;
+  if (looksSecret(`${parsed.title}\n${parsed.summary}`)) return;
+  const episode: Episode = { sessionId: s.id, mode: s.mode, cwd: s.cwd, at: Date.now(), ...parsed };
+  storeEpisode(episode);
+  return episode;
+}
+
+function parseEpisode(raw: unknown): Pick<Episode, 'title' | 'summary' | 'topics'> | undefined {
+  if (typeof raw !== 'string') return;
+  let j: { title?: unknown; summary?: unknown; topics?: unknown };
+  try {
+    j = JSON.parse(raw);
+  } catch {
+    return;
+  }
+  if (typeof j?.title !== 'string' || typeof j.summary !== 'string' || !j.title.trim() || !j.summary.trim()) return;
+  const topics = Array.isArray(j.topics)
+    ? j.topics.filter((t): t is string => typeof t === 'string' && !!t.trim()).map((t) => t.trim().toLowerCase())
+    : [];
+  return { title: j.title.trim().slice(0, 120), summary: j.summary.trim().slice(0, 1200), topics: topics.slice(0, 6) };
+}
+
+/** Store an episode, replacing the session's earlier one. Sync (D2) applies remote episodes through here too. */
+export function storeEpisode(e: Episode): void {
+  const db = getDb();
+  db.exec('SAVEPOINT episode');
+  try {
+    db.prepare('DELETE FROM episodes WHERE session_id = ?').run(e.sessionId);
+    db.prepare('DELETE FROM episodes_fts WHERE session_id = ?').run(e.sessionId);
+    db.prepare(
+      'INSERT INTO episodes (session_id, title, summary, topics, mode, cwd, at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    ).run(e.sessionId, e.title, e.summary, JSON.stringify(e.topics), e.mode, e.cwd, e.at);
+    db.prepare('INSERT INTO episodes_fts (session_id, title, summary, topics) VALUES (?, ?, ?, ?)').run(
+      e.sessionId,
+      e.title,
+      e.summary,
+      e.topics.join(' '),
+    );
+    db.exec('RELEASE episode');
+  } catch (err) {
+    db.exec('ROLLBACK TO episode; RELEASE episode');
+    throw err;
+  }
+}
+
+interface EpisodeRow {
+  session_id: string;
+  title: string;
+  summary: string;
+  topics: string;
+  mode: string;
+  cwd: string;
+  at: number;
+}
+
+const toEpisode = (r: EpisodeRow): Episode => ({
+  sessionId: r.session_id,
+  title: r.title,
+  summary: r.summary,
+  topics: JSON.parse(r.topics) as string[],
+  mode: r.mode,
+  cwd: r.cwd,
+  at: r.at,
+});
+
+/** Episodes matching free text in their title, summary or topics, best first. */
+export function searchEpisodes(q: string, limit = 3): Episode[] {
+  const fq = ftsQuery(q);
+  if (!fq) return [];
+  return (
+    getDb()
+      .prepare(
+        `SELECT e.* FROM episodes_fts f JOIN episodes e ON e.session_id = f.session_id
+         WHERE episodes_fts MATCH ? ORDER BY rank LIMIT ?`,
+      )
+      .all(fq, limit) as unknown as EpisodeRow[]
+  ).map(toEpisode);
+}
+
+/** The newest episodes first. */
+export function recentEpisodes(limit = 20): Episode[] {
+  return (getDb().prepare('SELECT * FROM episodes ORDER BY at DESC LIMIT ?').all(limit) as unknown as EpisodeRow[]).map(
+    toEpisode,
+  );
+}

@@ -160,7 +160,7 @@ export function closeDb() {
 }
 
 /** Turn free text into a forgiving FTS5 OR-query. */
-function ftsQuery(q: string): string {
+export function ftsQuery(q: string): string {
   const words = q.toLowerCase().match(/[\p{L}\p{N}]{2,}/gu) ?? [];
   return words.map((w) => `"${w}"*`).join(' OR ');
 }

@@ -1,27 +1,14 @@
 import type { Message } from 'ollama';
 import type { Config } from '../config';
-import { SECRETISH } from '../config';
 import { capturedUpto, type MemoryRecord, setCapturedUpto } from '../store/memory';
-import { secretTextReason } from '../tools/sensitive';
+import { summariseEpisode } from './episodes';
 import { saveMemory, suggestMemories } from './index';
+import { looksSecret } from './secret';
 
 /** How long after a turn ends capture waits, so a quick follow-up message cancels it instead of racing it. */
 const CAPTURE_DELAY_MS = 20_000;
 
-/** A credential named with its value: "password is …", "token: …". */
-const NAMED_SECRET =
-  /\b(password|passcode|passphrase|pin|api[ _-]?key|access[ _-]?key|secret|token|private key)\b\S*\s*(is|was|=|:)\s*\S/i;
-
-/**
- * Whether a fact holds a secret: a key-shaped string (the pattern that hides keys in config errors), a credential
- * named with its value, or a secret location (the paths the egress guard and the shell backstop watch). Such a fact
- * is never stored, because memories ride along in later prompts and, in the cloud, leave the machine.
- */
-export function looksSecret(text: string): boolean {
-  if (new RegExp(SECRETISH.source).test(text)) return true;
-  if (NAMED_SECRET.test(text)) return true;
-  return !!secretTextReason(text);
-}
+export { looksSecret };
 
 /** The parts of a session capture reads. */
 export interface CaptureSource {
@@ -47,6 +34,8 @@ export async function captureFromSession(c: Config, s: CaptureSource): Promise<M
     setCapturedUpto(s.id, total);
     return [];
   }
+  // What the conversation is about, replaced as it grows (src/memory/episodes.ts); a failure costs only the episode.
+  await summariseEpisode(c, s).catch(() => undefined);
   const facts = await suggestMemories(c, fresh);
   const saved: MemoryRecord[] = [];
   for (const fact of facts) {
