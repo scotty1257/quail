@@ -36,6 +36,7 @@ export { projectFiles };
 
 import { groundTurn } from '../grounding';
 import { memoriesForPrompt } from '../memory';
+import { profileForPrompt } from '../memory/profile';
 import type { Memory } from '../store/db';
 
 const extra = (t: ToolDef): ToolDef => ({ ...t, tier: 'extra' });
@@ -185,12 +186,15 @@ function repoMap(files: string[], maxEntries = 120): string {
 function chatContext(s: Session): string {
   const memories = (s.turn.memories as Memory[] | undefined) ?? allMemories(40);
   const todos = listTodos().slice(0, 10);
+  // With a profile, it says who the user is and the list holds what is relevant to this message; without one, the
+  // list is all there is.
+  const about = profileForPrompt('chat');
+  const heading = about ? 'Relevant memories:' : 'What you remember about the user:';
   return [
     '<context>',
     `Current time: ${nowString()}`,
-    memories.length
-      ? `What you remember about the user:\n${memories.map((m) => `- ${m.text} (#${m.id})`).join('\n')}`
-      : '',
+    about ? `About the user:\n${about}` : '',
+    memories.length ? `${heading}\n${memories.map((m) => `- ${m.text} (#${m.id})`).join('\n')}` : '',
     todos.length
       ? `Open todos:\n${todos.map((t) => `- #${t.id} ${t.text}${t.due ? ` (due ${t.due})` : ''}`).join('\n')}`
       : '',
@@ -363,6 +367,8 @@ export function createSession(o: {
         new Promise((r) => setTimeout(r, 15000)),
       ]);
       const blocks: string[] = [];
+      // No profile here: measured against the code fixtures it adds 2.6–6% to a task's prefill, over the 2% budget
+      // (docs/performance.md, "The profile in context"). Ask and chat carry it.
       const git = gitSnapshot(s.cwd);
       if (git) {
         s.gitBranch = git.branch;
@@ -385,7 +391,12 @@ export function createSession(o: {
     if (s.mode === 'chat') {
       s.turn.memories = await memoriesForPrompt(s.config, input);
       context = chatContext(s);
-    } else context = `<context>\nCurrent time: ${nowString()}\n</context>`;
+    } else {
+      const about = profileForPrompt(s.mode);
+      context = ['<context>', `Current time: ${nowString()}`, about ? `About the user:\n${about}` : '', '</context>']
+        .filter(Boolean)
+        .join('\n');
+    }
     // 'auto': the model calls web_search itself when it needs facts, as with any other tool.
     // 'always': search before every answer that isn't chit-chat.
     if (s.grounding !== 'always') return context;

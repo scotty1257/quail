@@ -226,6 +226,15 @@ export async function recall(c: Config, query: string, k = 8): Promise<store.Mem
 
 /** Memories to put in the system prompt: everything when there are few, otherwise relevant + recent. */
 export async function memoriesForPrompt(c: Config, userText: string): Promise<store.Memory[]> {
+  const chosen = await chooseForPrompt(c, userText);
+  // Use counts feed the Memory page (what quail actually leans on); a failure here must not cost the turn.
+  try {
+    journal.markUsed(chosen.flatMap((m) => journal.recordById(m.id)?.uid ?? []));
+  } catch {}
+  return chosen;
+}
+
+async function chooseForPrompt(c: Config, userText: string): Promise<store.Memory[]> {
   const all = store.allMemories(500);
   if (all.length <= 25) return all;
   const relevant = await recall(c, userText, 12);

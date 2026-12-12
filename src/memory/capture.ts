@@ -3,6 +3,7 @@ import type { Config } from '../config';
 import { capturedUpto, type MemoryRecord, setCapturedUpto } from '../store/memory';
 import { summariseEpisode } from './episodes';
 import { saveMemory, suggestMemories } from './index';
+import { profileIsStale, rebuildProfile } from './profile';
 import { looksSecret } from './secret';
 
 /** How long after a turn ends capture waits, so a quick follow-up message cancels it instead of racing it. */
@@ -65,6 +66,7 @@ export function scheduleCapture(c: Config, s: CaptureSource, onSaved: (saved: Me
     try {
       const saved = await captureFromSession(c, s);
       if (saved.length) onSaved(saved);
+      if (profileIsStale()) await rebuildProfile(c);
     } catch {}
   };
   const timer = setTimeout(run, CAPTURE_DELAY_MS);

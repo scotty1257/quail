@@ -141,6 +141,21 @@ fixtures and the 10 live tasks at temperature 0, on two engines and two sizes of
 - MLX's extra reasoning wasn't a cap quail sends to llama-server: the `thinkingBudget` capability is declared but
   nothing uses it. The difference is the engine and the quantisation's greedy path.
 
+### The profile in context (2026-12-12)
+
+The memory profile (src/memory/profile.ts) rides in the per-message `<context>` block, never the system prompt, so
+`quail bench verify` still passes on every fixture ("every request extends the previous one"). Its cost is the bytes
+it adds to user messages:
+
+- **Code mode: left out.** The slice code mode would get is at most 400 characters plus tags (about 105 tokens),
+  sent once per session. Across the 13 code fixtures a task's conversation is 16.6k characters on average, of which
+  9.8k is the system prompt and tool schemas: the block adds 2.6% of a task's prefill when that prefix is cold and
+  about 6% when it is already cached from the previous task. Both are over the 2% budget the plan set, so code mode
+  doesn't carry it (estimated from the fixtures, not a live before/after run: `quail bench run` isolates its
+  database, so it has no profile to send).
+- **Ask: 400 characters, chat: up to 1,500.** Both send a fresh `<context>` block every turn already; the profile
+  goes inside it.
+
 ## Open questions from the plan, answered here
 
 | Question | Answer on this machine |

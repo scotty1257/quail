@@ -34,6 +34,25 @@ async function session(mode: 'code' | 'chat', patch: Partial<Config> = {}) {
   return createSession({ config, mode, cwd, model: 'small' });
 }
 
+function testProfile() {
+  const sections = {
+    identity: 'Sam, a nurse.',
+    work: 'Writes TypeScript.',
+    preferences: 'Short answers.',
+    people: 'Pepper the beagle.',
+    routines: '',
+    goals: '',
+  };
+  return { sections, builtAt: Date.now(), fromEvents: 0 };
+}
+
+/** Remove a stored profile so the next test starts without one. */
+async function clearProfileAsync() {
+  const { getDb } = await import('../src/store/db');
+  getDb().exec('DELETE FROM memory_profile');
+}
+const clearProfile = () => clearProfileAsync();
+
 async function collect(gen: AsyncGenerator<AgentEvent>) {
   const evs: AgentEvent[] = [];
   for await (const e of gen) evs.push(e);
@@ -752,6 +771,58 @@ describe('small-model quality features', () => {
     expect(fake.requests[0].messages[0].content).toBe(fake.requests[1].messages[0].content);
     expect(fake.requests[0].messages[0].content).not.toMatch(/\d{1,2}:\d{2}/); // no clock in the system prompt
     expect(fake.requests[1].messages.at(-1)!.content).toMatch(/^<context>\nCurrent time:/);
+  });
+
+  it('chat context carries the profile and relevant memories', async () => {
+    const { storeProfile } = await import('../src/memory/profile');
+    const store = await import('../src/store/db');
+    store.addMemory('Has a beagle named Pepper.');
+    storeProfile(testProfile());
+    const s = await session('chat');
+    fake.script = [{ content: 'hi' }];
+    await collect(s.run('how is pepper', { signal: sig(), approve: yes }));
+    const sent = String(fake.requests[0].messages.at(-1)!.content);
+    expect(sent).toMatch(/^<context>\nCurrent time: .*\nAbout the user:\nIdentity: Sam, a nurse\./);
+    expect(sent).toMatch(/Relevant memories:\n- Has a beagle named Pepper\. \(#\d+\)/);
+    await clearProfile();
+  });
+
+  it('code context is unchanged when there is no profile', async () => {
+    await clearProfile();
+    const s = await session('code');
+    fake.script = [{ content: 'ok' }];
+    await collect(s.run('look around', { signal: sig(), approve: yes }));
+    expect(String(fake.requests[0].messages.at(-1)!.content)).not.toMatch(/About the user/);
+  });
+
+  it('each request still extends the one before with a profile present, and code mode leaves it out', async () => {
+    const { storeProfile } = await import('../src/memory/profile');
+    storeProfile(testProfile());
+    const s = await session('code');
+    fake.script = [call('list_files', {}), { content: 'one' }, { content: 'two' }];
+    await collect(s.run('first', { signal: sig(), approve: yes }));
+    await collect(s.run('second', { signal: sig(), approve: yes }));
+    for (const r of fake.requests) expect(JSON.stringify(r.messages)).not.toMatch(/About the user|about_user/);
+    expect(fake.requests[0].messages[0].content).toBe(fake.requests.at(-1)!.messages[0].content);
+    for (let i = 1; i < fake.requests.length; i++) {
+      const prev = fake.requests[i - 1].messages.map((m) => JSON.stringify(m));
+      const cur = fake.requests[i].messages.map((m) => JSON.stringify(m));
+      expect(cur.slice(0, prev.length)).toEqual(prev);
+    }
+    await clearProfile();
+  });
+
+  it('ask context carries the short profile', async () => {
+    const { storeProfile } = await import('../src/memory/profile');
+    storeProfile(testProfile());
+    const s = await session('ask' as 'code');
+    fake.script = [{ content: 'ok' }];
+    await collect(s.run('what is a monad', { signal: sig(), approve: yes }));
+    const sent = String(fake.requests[0].messages.at(-1)!.content);
+    expect(sent).toMatch(
+      /<context>\nCurrent time: .*\nAbout the user:\nIdentity: Sam, a nurse\.\nWork: Writes TypeScript\.\nPreferences: Short answers\.\n<\/context>/,
+    );
+    await clearProfile();
   });
 
   it('reports compiler errors right after an edit and runs the detected build before finishing', async () => {

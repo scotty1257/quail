@@ -96,6 +96,10 @@ export function migrateMemorySchema(handle: Handle, addColumn: (h: Handle, t: st
       mode TEXT NOT NULL, cwd TEXT NOT NULL, at INTEGER NOT NULL
     );
     CREATE VIRTUAL TABLE IF NOT EXISTS episodes_fts USING fts5(session_id UNINDEXED, title, summary, topics);
+    CREATE TABLE IF NOT EXISTS memory_profile (
+      id INTEGER PRIMARY KEY CHECK (id = 1), sections TEXT NOT NULL, built_at INTEGER NOT NULL,
+      from_events INTEGER NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS memory_capture (session_id TEXT PRIMARY KEY, upto INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS memory_entities (
       id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, kind TEXT NOT NULL
