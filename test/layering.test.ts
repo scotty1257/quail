@@ -51,6 +51,12 @@ describe('module layering', () => {
     }
   });
 
+  it('keeps shell command classification pure: no process handling, tool registry or UI', () => {
+    const imports = importsOf('tools/classify.ts');
+    expect(imports.filter((m) => /sandbox|registry|shell'?$|^ink|^react|\/ui\//.test(m))).toEqual([]);
+    expect(importsOf('tools/shell.ts')).toContain('./classify');
+  });
+
   it('runs hooks and checks through src/sandbox.ts, not the run_command tool', () => {
     const imports = importsOf('settings.ts');
     expect(imports).toContain('./sandbox');

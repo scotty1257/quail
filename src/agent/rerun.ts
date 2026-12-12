@@ -1,4 +1,4 @@
-import { commandRunsCode, isReadOnlyCommand } from '../tools/shell';
+import { commandRunsCode, isReadOnlyCommand } from '../tools/classify';
 import { parseShellLine, type ShellLine } from '../tools/shellwords';
 
 /**

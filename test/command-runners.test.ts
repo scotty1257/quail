@@ -3,7 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { DEFAULTS } from '../src/config';
-import { classifyCommand, runCommandTool } from '../src/tools/shell';
+import { classifyCommand } from '../src/tools/classify';
+import { runCommandTool } from '../src/tools/shell';
 
 // What small models run most on the live coding bench: test runners, often behind `cd <project> &&`. Auto mode must
 // run them unasked, and still ask when an interpreter is fed code or a `cd` leads somewhere quail can't follow.

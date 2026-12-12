@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { classifyCommand } from '../src/tools/shell';
+import { classifyCommand } from '../src/tools/classify';
 
 // Small models wrap `cd sub && npm install` in `sh -c '...'`. The same line unwrapped already runs unasked in auto
 // mode, so the wrapped one must too, and every case that would ask unwrapped must still ask.

@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { extractToolCalls } from '../src/llm/toolparse';
+import { classifyCommand } from '../src/tools/classify';
 import { applyEdit } from '../src/tools/edit';
 import { defineTool, parseArgs, toOllamaTool } from '../src/tools/registry';
-import { classifyCommand } from '../src/tools/shell';
 import { splitStable } from '../src/ui/markdown';
 
 const known = new Set(['read_file', 'grep']);

@@ -49,7 +49,7 @@ quail is built **lead-led and subagent-produced**:
   setting or key to change (`check FIRECRAWL_API_KEY`).
 - **Dependencies.** Prefer Node built-ins (`node:sqlite`, `node:http`, `fetch`). A new dependency needs its reason in
   the commit body.
-- **Security-sensitive code** (`src/tools/shell.ts`, `src/settings.ts`, `src/tools/fs.ts`, `src/tools/edit.ts`,
+- **Security-sensitive code** (`src/tools/shell.ts`, `src/tools/classify.ts`, `src/settings.ts`, `src/tools/fs.ts`, `src/tools/edit.ts`,
   `src/server.ts`) fails closed: when a command, path or request can't be analysed, it asks the human.
 
 ## Gotchas

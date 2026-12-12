@@ -2,7 +2,8 @@ import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
-import { classifyCommand, runCommandTool } from '../src/tools/shell';
+import { classifyCommand } from '../src/tools/classify';
+import { runCommandTool } from '../src/tools/shell';
 
 const RM_REASON = 'recursive/forced delete';
 

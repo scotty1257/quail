@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { decide, type Rules } from '../src/settings';
+import { classifyCommand } from '../src/tools/classify';
 import { sensitiveTextReason } from '../src/tools/sensitive';
-import { classifyCommand } from '../src/tools/shell';
 
 // The always-ask layer that protects auto mode: what makes run_command ask even when auto mode would run it.
 const asks = (command: string) => classifyCommand(command).danger;

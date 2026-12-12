@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { decide, type Rules, suggestRule } from '../src/settings';
-import { classifyCommand } from '../src/tools/shell';
+import { classifyCommand } from '../src/tools/classify';
 
 const safe = (command: string) => classifyCommand(command).safe;
 const rules = (allow: string[] = [], deny: string[] = [], ask: string[] = []): Rules => ({ allow, deny, ask });

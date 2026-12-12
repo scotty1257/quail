@@ -3,10 +3,10 @@ import { closeSync, fstatSync, openSync, readSync } from 'node:fs';
 import type { Message } from 'ollama';
 import type { Config } from '../config';
 import { realTarget, resolvePath } from '../pathutil';
+import { commandNetworkReason, commandReadTaint, commandRunsCode } from '../tools/classify';
 import type { Risk, ToolDef } from '../tools/registry';
 import { SCREEN_TOOL, screenReadTaint } from '../tools/screen';
 import { readTaintReason, secretReadReason } from '../tools/sensitive';
-import { commandNetworkReason, commandReadTaint, commandRunsCode } from '../tools/shell';
 import { SKILL_TOOL } from '../tools/skill';
 import { unwrapCall } from './request';
 

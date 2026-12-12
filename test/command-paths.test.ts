@@ -2,8 +2,9 @@ import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { classifyCommand } from '../src/tools/classify';
 import type { ToolContext } from '../src/tools/registry';
-import { classifyCommand, runCommandTool } from '../src/tools/shell';
+import { runCommandTool } from '../src/tools/shell';
 
 // A fake home with secrets in it, and a project inside it, so nothing here looks at the developer's machine.
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'quail-cmdpaths-')));

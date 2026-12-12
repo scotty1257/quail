@@ -6,9 +6,9 @@ import { approvalFor } from '../src/agent/approval';
 import { callTaint, EgressGuard, sendsOut, type TaintContext, userTaint } from '../src/agent/egress';
 import { DEFAULTS } from '../src/config';
 import { mcpToolDefs, readsFiles } from '../src/mcp/tools';
+import { commandNetworkReason, commandRunsCode } from '../src/tools/classify';
 import { scratchRoot } from '../src/tools/output';
 import { defineTool, type ToolDef } from '../src/tools/registry';
-import { commandNetworkReason, commandRunsCode } from '../src/tools/shell';
 import { realTempDir, stubHome, toolCtx } from './helpers';
 
 let home: string;
