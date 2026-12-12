@@ -7,12 +7,15 @@ export function StatusBar({
   context,
   approvalWaiting = false,
   onToggleAuto,
+  onPickModel,
 }: {
   status: StatusLine;
   /** An approval waits: switching auto on now would answer it by the back door, so the switch is off. */
   approvalWaiting?: boolean;
   /** Turns auto mode on or off; without it, auto shows only as a label. */
   onToggleAuto?: () => void;
+  /** Opens /model's picker; without it, the model shows only as a label. */
+  onPickModel?: () => void;
   /** Tokens in use, and the window when known. */
   context?: { used: number; limit?: number };
 }): ReactNode {
@@ -20,7 +23,13 @@ export function StatusBar({
   return (
     <footer className="status">
       <span className={`mode mode-${status.mode}`}>{status.mode}</span>
-      <span className="model">{status.model}</span>
+      {onPickModel ? (
+        <button type="button" className="model" title="Change the model (/model)" onClick={onPickModel}>
+          {status.model}
+        </button>
+      ) : (
+        <span className="model">{status.model}</span>
+      )}
       {onToggleAuto ? (
         <button
           type="button"

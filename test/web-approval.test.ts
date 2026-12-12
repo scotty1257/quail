@@ -7,7 +7,8 @@ import { Attention, attentionTitle, notificationFor } from '../web/src/attention
 import type { EventFrame } from '../web/src/connection';
 import { applyFrame, emptyConversation } from '../web/src/store';
 import { ApprovalCard } from '../web/src/views/ApprovalCard';
-import { PromptDialog } from '../web/src/views/PromptDialog';
+import { filterPickItems, PromptDialog } from '../web/src/views/PromptDialog';
+import { StatusBar } from '../web/src/views/StatusBar';
 
 type Approval = Extract<Block, { kind: 'approval' }>;
 
@@ -220,5 +221,50 @@ describe('the prompt dialog', () => {
     expect(html).toContain('+new');
     expect(html).toMatch(/<button[^>]*>Keep my files<\/button>/);
     expect(html).not.toContain('Cancel');
+  });
+});
+
+describe('a long pick list, such as every OpenRouter model', () => {
+  const models = [
+    { label: 'local/ornith-35b-gguf', value: 'local/ornith-35b-gguf', hint: 'loaded' },
+    {
+      label: 'openrouter/anthropic/claude-sonnet-5.5',
+      value: 'openrouter/anthropic/claude-sonnet-5.5',
+      hint: '1M ctx · tools',
+    },
+    { label: 'openrouter/qwen/qwen3-coder', value: 'openrouter/qwen/qwen3-coder', hint: '262k ctx · tools' },
+    ...Array.from({ length: 300 }, (_, i) => ({
+      label: `openrouter/vendor/model-${i}`,
+      value: `openrouter/vendor/model-${i}`,
+    })),
+  ];
+
+  it('filters by every word typed, in the name or its hint, and caps what it shows', () => {
+    expect(filterPickItems(models, 'sonnet').map((m) => m.value)).toEqual(['openrouter/anthropic/claude-sonnet-5.5']);
+    expect(filterPickItems(models, 'QWEN tools').map((m) => m.value)).toEqual(['openrouter/qwen/qwen3-coder']);
+    expect(filterPickItems(models, 'loaded')).toHaveLength(1);
+    expect(filterPickItems(models, '')).toHaveLength(50);
+    expect(filterPickItems(models, 'nothing like this')).toEqual([]);
+  });
+
+  it('has a search box when the list is long, and says how many there are', () => {
+    const html = renderToStaticMarkup(
+      createElement(PromptDialog, {
+        prompt: { kind: 'prompt.requested', promptId: 'm', type: 'pick', title: 'Model', items: models } as never,
+        onAnswer: () => {},
+      }),
+    );
+    expect(html).toMatch(/<input[^>]*type="search"/);
+    expect(html).toContain('303 to choose from');
+  });
+
+  it('the model name in the status bar opens the picker', () => {
+    const html = renderToStaticMarkup(
+      createElement(StatusBar, {
+        status: { mode: 'chat', model: 'openrouter/qwen/qwen3-coder', auto: false } as never,
+        onPickModel: () => {},
+      }),
+    );
+    expect(html).toMatch(/<button[^>]*title="Change the model[^"]*"[^>]*>openrouter\/qwen\/qwen3-coder<\/button>/);
   });
 });

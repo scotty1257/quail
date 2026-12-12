@@ -144,6 +144,11 @@ export function Conversation({
         status={state.status}
         context={state.status.contextUsed ? { used: state.status.contextUsed } : undefined}
         approvalWaiting={approvalWaiting}
+        onPickModel={() =>
+          void connection
+            .request('command.invoke', { sessionId, line: '/model' })
+            .catch((e: Error) => setError(e.message))
+        }
         onToggleAuto={() =>
           void connection
             .request('session.setAuto', { sessionId, auto: !state.status.auto })
