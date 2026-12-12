@@ -1,7 +1,7 @@
 import { execFile, execFileSync, spawn } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, lstatSync, realpathSync, statSync } from 'node:fs';
-import { rm } from 'node:fs/promises';
+import { rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { promisify } from 'node:util';
@@ -115,6 +115,12 @@ export class Checkpoints {
    * turn ran counts as theirs and a rewind asks before overwriting it (#105).
    */
   private turnTree?: string;
+  /**
+   * Paths the user changed during the running turn, outside quail's tool calls (seen by beginTool). Their entries in
+   * turnTree hold a marker blob no file has, so they stay conflicts at rewind time even if a later tool call edits the
+   * same file: rewinding would also throw away the user's part.
+   */
+  private userTouched = new Set<string>();
   /**
    * Files the project's .gitignore covers that quail's file tools wrote (adoptIgnored). Snapshots carry them from
    * then on, so /rewind brings them back; other ignored files are never snapshotted (#49).
@@ -331,6 +337,7 @@ export class Checkpoints {
       const cp: Checkpoint = { sha: stdout.trim(), label, messageCount, time: Date.now(), settled: this.settled };
       this.settled = undefined; // the turn starts: quail's edits are measured from this snapshot until it settles
       this.turnTree = (await this.git(['rev-parse', `${cp.sha}^{tree}`])).stdout.trim();
+      this.userTouched.clear();
       this.list.push(cp);
       return cp;
     } catch (e) {
@@ -350,11 +357,46 @@ export class Checkpoints {
       if (!this.ready || !this.turnTree) return;
       try {
         await this.stage();
-        return (await this.git(['write-tree'])).stdout.trim();
+        const before = (await this.git(['write-tree'])).stdout.trim();
+        await this.markUserChanges(before);
+        return before;
       } catch {
         return; // unattributed: the call's changes look like the user's, so a rewind asks about them
       }
     });
+  }
+
+  /**
+   * Record the paths that differ between quail's record of the turn and the disk `now` as the user's: something other
+   * than a tool call changed them. Their record entries become a marker blob, and endTool won't count them as quail's.
+   */
+  private async markUserChanges(now: string): Promise<void> {
+    const base = this.turnTree;
+    if (!base) return;
+    const fresh = (await this.names(['diff', base, now])).filter((p) => !this.userTouched.has(p));
+    if (!fresh.length) return;
+    const marker = await this.markerBlob();
+    const env = { GIT_INDEX_FILE: join(this.gitDir, `user-index-${process.pid}`) };
+    try {
+      await this.git(['read-tree', base], 20000, env);
+      for (const chunk of chunks(fresh.map((p) => `100644,${marker},${p}`)))
+        await this.git(['update-index', '--add', ...chunk.flatMap((c) => ['--cacheinfo', c])], 20000, env);
+      const tree = (await this.git(['write-tree'], 20000, env)).stdout.trim();
+      if (this.turnTree === base) {
+        this.turnTree = tree;
+        for (const p of fresh) this.userTouched.add(p);
+      }
+    } finally {
+      await rm(env.GIT_INDEX_FILE, { force: true }).catch(() => {});
+    }
+  }
+
+  /** A blob whose content no project file has, written once into the shadow repo (see userTouched). */
+  private async markerBlob(): Promise<string> {
+    const file = join(this.gitDir, 'user-change-marker');
+    if (!existsSync(file))
+      await writeFile(file, `quail: changed outside a tool call ${randomUUID()}\n`, { mode: 0o600 });
+    return (await this.git(['hash-object', '-w', '--', file])).stdout.trim();
   }
 
   /**
@@ -371,7 +413,9 @@ export class Checkpoints {
         await this.stage();
         const after = (await this.git(['write-tree'])).stdout.trim();
         if (after === before) return;
-        const paths = await this.names(['diff', before, after]);
+        // A path the user changed earlier in the turn stays theirs, whatever this call did to it.
+        const paths = (await this.names(['diff', before, after])).filter((p) => !this.userTouched.has(p));
+        if (!paths.length) return;
         const entries = new Map<string, string>();
         for (const chunk of chunks(paths)) {
           const { stdout } = await this.git(['--literal-pathspecs', 'ls-tree', '-z', '-r', after, '--', ...chunk]);
