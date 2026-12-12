@@ -85,6 +85,15 @@ export function dataDirCheck(): Check {
     );
     const total = diskUsage(dataDir());
     const big = parts.filter(([, n]) => n >= 1e6).sort((a, b) => b[1] - a[1]);
+    // Databases getDb set aside as damaged: their sessions and memories are only there now.
+    const damaged = readdirSync(dataDir()).filter((f) => f.startsWith('quail.db.corrupt-') && !/-(wal|shm)$/.test(f));
+    if (damaged.length)
+      return {
+        name: 'Data directory',
+        status: 'warn',
+        detail: `${dataDir()} · damaged database set aside: ${damaged.join(', ')}`,
+        fix: 'Sessions and memories from before are in that file; delete it once you no longer need them',
+      };
     return {
       name: 'Data directory',
       status: total > 2e9 ? 'warn' : 'ok',

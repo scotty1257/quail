@@ -1,4 +1,4 @@
-import { closeSync, openSync } from 'node:fs';
+import { closeSync, existsSync, openSync, renameSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { Message } from 'ollama';
 import type { PinnedFacts } from '../agent/compaction';
@@ -84,7 +84,11 @@ function initSchema(handle: DB): void {
 
 /**
  * The shared database handle, opened and initialised on first use. The handle is kept only once its schema is in
- * place: a failed open (another process held the lock past `busyMs`) is closed, and the next call tries again.
+ * place: a failed open (another process held the lock past `busyMs`) is closed, and the next call tries again. A
+ * file SQLite says is not a database, or is malformed, is set aside as `quail.db.corrupt-<time>` (with its -wal and
+ * -shm) and a fresh one is made, so a damaged file costs its contents but never every later session; takeDbRecovery
+ * holds the notice. Writes use WAL with synchronous=NORMAL, SQLite's default: a power cut can lose the last
+ * transactions, never corrupt the file.
  */
 export function getDb(path = dbPath(), busyMs = BUSY_TIMEOUT_MS): DB {
   if (db) return db;
@@ -94,6 +98,32 @@ export function getDb(path = dbPath(), busyMs = BUSY_TIMEOUT_MS): DB {
     ensurePrivateDir(dirname(path));
     closeSync(openSync(path, 'a', PRIVATE_FILE_MODE));
   }
+  try {
+    db = openWithSchema(path, busyMs);
+  } catch (e) {
+    if (path === ':memory:' || !isCorrupt(e)) throw e;
+    const backup = setAside(path);
+    closeSync(openSync(path, 'a', PRIVATE_FILE_MODE));
+    db = openWithSchema(path, busyMs);
+    recovery = `quail's database was damaged (${(e as Error).message}), so it was moved to ${backup} and a new one started. Saved sessions, memories, notes and todos from before are in that file, not in quail.`;
+  }
+  return db;
+}
+
+/** The notice for a database getDb set aside, once; undefined when nothing was recovered. */
+let recovery: string | undefined;
+
+/** The notice that getDb replaced a damaged database (see getDb), once; it opens the database first if needed. */
+export function takeDbRecovery(): string | undefined {
+  try {
+    getDb();
+  } catch {}
+  const r = recovery;
+  recovery = undefined;
+  return r;
+}
+
+function openWithSchema(path: string, busyMs: number): DB {
   const handle = new DatabaseSync(path, { timeout: busyMs });
   try {
     initSchema(handle);
@@ -101,8 +131,22 @@ export function getDb(path = dbPath(), busyMs = BUSY_TIMEOUT_MS): DB {
     handle.close();
     throw e;
   }
-  db = handle;
-  return db;
+  return handle;
+}
+
+/** SQLite's "not a database" and "malformed" errors, as opposed to a lock or a full disk. */
+function isCorrupt(e: unknown): boolean {
+  return /file is not a database|database disk image is malformed|SQLITE_(CORRUPT|NOTADB)/i.test(
+    `${(e as { code?: string }).code ?? ''} ${(e as Error).message ?? ''}`,
+  );
+}
+
+/** Rename the database and its WAL files to `<path>.corrupt-<time>`; returns the new database path. */
+function setAside(path: string): string {
+  const backup = `${path}.corrupt-${new Date().toISOString().replace(/[:.]/g, '-')}`;
+  for (const suffix of ['-wal', '-shm']) if (existsSync(path + suffix)) renameSync(path + suffix, backup + suffix);
+  renameSync(path, backup);
+  return backup;
 }
 
 /** Close the database, which also folds the write-ahead log back into it. getDb opens it again if needed. */
@@ -375,6 +419,25 @@ export function itemText(kind: 'memory' | 'note' | 'todo', id: number): string |
   const table = { memory: 'memories', note: 'notes', todo: 'todos' }[kind];
   const row = getDb().prepare(`SELECT text FROM ${table} WHERE id = ?`).get(id) as { text: string } | undefined;
   return row?.text;
+}
+
+/**
+ * Replace a memory with a new fact (and its embedding) in one transaction: if writing the new one fails, the old one is
+ * still there, never neither. Returns the new id.
+ */
+export function replaceMemory(oldId: number, text: string, embedding?: number[]): number {
+  const handle = getDb();
+  handle.exec('BEGIN IMMEDIATE');
+  try {
+    handle.prepare('DELETE FROM memories WHERE id = ?').run(oldId);
+    const id = addMemory(text);
+    if (embedding) setMemoryEmbedding(id, embedding);
+    handle.exec('COMMIT');
+    return id;
+  } catch (e) {
+    if (handle.isTransaction) handle.exec('ROLLBACK');
+    throw e;
+  }
 }
 
 export function deleteMemory(id: number): boolean {

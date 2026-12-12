@@ -4,6 +4,7 @@ import type { Session } from '../agent/session';
 import { isHarnessMessage, stripContext } from '../attachments';
 import { replayedCall } from '../interaction/replay';
 import { autoModeWarning } from '../startup';
+import { takeDbRecovery } from '../store/db';
 import type { Risk, ToolResult } from '../tools/registry';
 import { tildify } from '../util/format';
 import type { Tone } from './components';
@@ -117,6 +118,8 @@ export function startupNotices(
   if (o.codeFromRepo)
     out.push(['Code mode: this folder is a git repo. Type /chat for the personal assistant.', 'info']);
   if (s.messages.length) out.push([`Resumed “${s.title ?? 'session'}”`, 'ok']);
+  const recovered = takeDbRecovery();
+  if (recovered) out.push([recovered, 'warn']);
   if (s.settings.untrusted && !o.oneShot) out.push([s.settings.untrusted, 'warn']);
   const autoWarning = autoModeWarning(s);
   if (autoWarning && !o.oneShot) out.push([autoWarning, 'warn']);

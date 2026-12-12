@@ -157,7 +157,7 @@ export async function saveMemory(c: Config, text: string): Promise<number> {
   const v = await embedOne(c, text);
   const found = await findDuplicate(c, text, v);
   if (found?.relation === 'duplicate') return found.memory.id;
-  if (found?.relation === 'update') store.deleteMemory(found.memory.id);
+  if (found?.relation === 'update') return store.replaceMemory(found.memory.id, text, v);
   const id = store.addMemory(text);
   if (v) store.setMemoryEmbedding(id, v);
   return id;

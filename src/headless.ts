@@ -7,6 +7,7 @@ import { hasLocalProjector } from './localmodels';
 import { tightenPermissions } from './privatefs';
 import { shutdown, signalExitCode } from './shutdown';
 import { autoModeWarning } from './startup';
+import { takeDbRecovery } from './store/db';
 import { theme } from './style';
 
 /** How `-p` prints: the answer as text, one JSON object at the end, or one JSON event per line. */
@@ -21,6 +22,8 @@ export async function runHeadless(session: Session, prompt: string, format: Outp
   // The interactive path does this in housekeeping(); after the first run it only checks quail's two folders.
   tightenPermissions();
   if (session.settings.untrusted) process.stderr.write(chalk.hex(theme.warn)(`quail: ${session.settings.untrusted}\n`));
+  const recovered = takeDbRecovery();
+  if (recovered) process.stderr.write(chalk.hex(theme.warn)(`quail: ${recovered}\n`));
   const autoWarning = autoModeWarning(session);
   if (autoWarning) process.stderr.write(chalk.hex(theme.warn)(`quail: ${autoWarning}\n`));
   try {
