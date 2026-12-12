@@ -452,6 +452,36 @@ export class Session {
     return this.promptEstimate(model) <= this.budgetFor(model) * this.config.compaction.trigger;
   }
 
+  /**
+   * When the history is past the window and there is no tool output left to drop (a long chat), drop whole old turns
+   * so the next request fits: otherwise Ollama truncates it silently, and can cut the system prompt (#16). The pinned
+   * summary, if any, rides on the first kept message. One cache break, no model call. Returns the turns dropped (0
+   * when only the latest turn is left, which is always kept).
+   */
+  dropOldTurns(): number {
+    if (!this.messages.some((m) => m.role === 'user')) return 0;
+    const tokensOf = messageTokens(this.model, reasoningReplay(this.config, this.model));
+    const allowance = Math.max(
+      512,
+      Math.floor(this.contextBudget * this.config.compaction.target) -
+        estimateTokens(this.frozenPrefix.system, { model: this.model }) -
+        1500,
+    );
+    const cut = keepFrom(this.messages, allowance, tokensOf);
+    if (cut <= 0) return 0;
+    const turns = this.messages.slice(0, cut).filter((m) => m.role === 'user' && !isHarnessMessage(m.content)).length;
+    const tail = this.messages.slice(cut);
+    this.messages = this.summary ? keptTurns(tail, this.summary, tokensOf) : tail;
+    this.compactedAway += cut;
+    this.recorder.markRewritten();
+    this.lastReminder = '';
+    const prefix = estimateTokens(this.frozenPrefix.system + JSON.stringify(this.frozenPrefix.tools), {
+      model: this.model,
+    });
+    this.lastPromptTokens = prefix + this.messages.reduce((a, m) => a + tokensOf(m), 0);
+    return Math.max(1, turns);
+  }
+
   /** Replace tool output older than the last `keep` results with a one-line note. Returns tokens freed. */
   trimToolOutput(keep = 1): number {
     const { messages, freed } = dropOldToolOutput(this.messages, keep, (t) => estimateTokens(t, { model: this.model }));
@@ -798,8 +828,13 @@ export class Session {
           const before = this.contextUsage;
           if ((await this.compact(opts.signal)) === 'compacted') yield { type: 'compacted', before };
         } else if (compaction === 'trim') {
+          let dropped = 0;
           if (this.trimToolOutput()) yield { type: 'notice', text: 'Context nearly full — dropped older tool output' };
-          else if (!state.fullContextNoticed) {
+          else if ((dropped = this.dropOldTurns())) {
+            const turns = `${dropped} oldest turn${dropped === 1 ? '' : 's'}`;
+            const kept = this.summary ? ', keeping the summary of what came before' : '';
+            yield { type: 'notice', text: `Context full — dropped the ${turns}${kept}. /compact summarises instead.` };
+          } else if (!state.fullContextNoticed) {
             // Nothing left to drop, and a summary may not fit either: say so once instead of retrying in silence.
             state.fullContextNoticed = true;
             yield { type: 'notice', text: this.fullContextNotice() };

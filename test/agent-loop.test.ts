@@ -269,12 +269,31 @@ describe('escalating to a heavy model with a smaller context', () => {
 });
 
 describe('compaction past the window', () => {
+  it('in a chat with no tool output, drops whole old turns so the request fits num_ctx and keeps the summary (#16)', async () => {
+    const s = await session('chat', { context: { default: 8192 }, escalateAfter: 0 });
+    s.messages = history(6); // plain talk, far over 8192 tokens as the fake server counts them
+    s.summary = 'Task: plan the trip. Decisions: train, not plane.';
+    s.lastPromptTokens = 8000;
+    fake.script = [{ content: 'sure' }];
+    const evs = await collect(s.run('go on', { signal: sig(), approve: yes }));
+    const sent = fake.requests.at(-1)!;
+    const chars = sent.messages.reduce((a: number, m: { content: string }) => a + m.content.length, 0);
+    expect(chars / 4).toBeLessThan(8192);
+    expect(sent.messages[0].role).toBe('system');
+    expect(sent.messages.find((m: { role: string }) => m.role === 'user')!.content).toMatch(
+      /<conversation_summary>[\s\S]*train, not plane/,
+    );
+    expect(sent.messages.at(-1)!.content).toMatch(/go on/);
+    expect(notices(evs).some((t) => /dropped the \d+ oldest turns?/.test(t))).toBe(true);
+    expect(notices(evs).some((t) => /no old tool output left/.test(t))).toBe(false);
+  });
+
   it('says once that the context is full when there is no tool output left to drop', async () => {
     const s = await session('code', { context: { default: 8192 }, escalateAfter: 0 });
-    s.messages = history(2); // plain talk, about 10K tokens as the fake server counts them
     s.lastPromptTokens = 8000;
     fake.script = [call('read_file', { path: 'missing.txt' }), { content: 'done' }];
-    const evs = await collect(s.run('go on', { signal: sig(), approve: yes }));
+    // One turn, itself over the window: no older turn to drop either.
+    const evs = await collect(s.run(`go on ${words(4000)}`, { signal: sig(), approve: yes }));
     expect(fake.requests).toHaveLength(2);
     expect(fake.requests.some(isSummary)).toBe(false);
     expect(notices(evs).filter((t) => /no old tool output left/.test(t))).toEqual([
