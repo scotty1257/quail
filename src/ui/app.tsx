@@ -87,7 +87,6 @@ export function App({
   // /settings: the settings page, open in place of the input until esc or ctrl+c closes it.
   const [settings, setSettings] = useState(false);
   const [review, setReview] = useState<string[] | null>(null);
-  const [, setInputValue] = useState('');
   const [suggesting, setSuggesting] = useState(false);
   // ctrl+t push-to-talk is recording or transcribing in the prompt.
   const [dictating, setDictating] = useState(false);
@@ -466,7 +465,6 @@ export function App({
             <TextInput
               active={!approval && !picker && !conflict && !connect && !settings && phase !== 'remembering'}
               onSubmit={submit}
-              onChange={setInputValue}
               history={history.current}
               complete={completer}
               onSuggesting={setSuggesting}
