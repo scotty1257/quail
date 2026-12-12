@@ -4,7 +4,7 @@ import { constants, createReadStream, readFileSync } from 'node:fs';
 import { lstat, mkdir, open, readdir, rename, rm, stat, statfs } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { LocalServer } from './config';
-import { type HfFile, type HfQuant, modelDetails, parseQuantName } from './hf';
+import { closedConnection, type HfFile, type HfQuant, modelDetails, parseQuantName } from './hf';
 import { ensureLlamaServer, llamaHealth, modelsFolderPath, readModelList } from './llamastart';
 import { gb } from './memfit';
 import { writePrivateFile } from './privatefs';
@@ -504,7 +504,12 @@ async function download(
   try {
     let res: Response;
     try {
-      res = await fetch(url, { headers, signal, redirect: 'follow' });
+      res = await fetch(url, { headers, signal, redirect: 'follow' }).catch((err) =>
+        // A kept-alive connection closed under us (see closedConnection): the GET is safe to send once more.
+        closedConnection(err) && !signal.aborted
+          ? fetch(url, { headers, signal, redirect: 'follow' })
+          : Promise.reject(err),
+      );
     } catch (err) {
       throw downloadError(err, opts, stall.signal, stallMs);
     }

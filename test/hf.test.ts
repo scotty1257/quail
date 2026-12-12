@@ -427,3 +427,40 @@ describe('modelDetails', () => {
     },
   );
 });
+
+describe('a connection closed under a request', () => {
+  it('retries a GET once on a fresh connection', async () => {
+    vi.stubEnv('HF_TOKEN', '');
+    let calls = 0;
+    const server = createServer((req, res) => {
+      calls++;
+      if (calls === 1) {
+        req.socket.destroy();
+        return;
+      }
+      res.setHeader('content-type', 'application/json');
+      res.end('[{"id":"acme/Tiny-GGUF","downloads":1,"likes":0}]');
+    });
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    try {
+      const models = await searchModels('tiny', { baseUrl: base });
+      expect(models.map((m) => m.id)).toEqual(['acme/Tiny-GGUF']);
+      expect(calls).toBe(2);
+    } finally {
+      server.close();
+    }
+  });
+
+  it('gives up with a plain message when it closes twice', async () => {
+    vi.stubEnv('HF_TOKEN', '');
+    const server = createServer((req) => req.socket.destroy());
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    try {
+      await expect(searchModels('tiny', { baseUrl: base })).rejects.toThrow(/Couldn't reach Hugging Face/);
+    } finally {
+      server.close();
+    }
+  });
+});

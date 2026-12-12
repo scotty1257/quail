@@ -424,11 +424,25 @@ async function hfGet(path: string, opts: HfOptions): Promise<Response> {
   const signal = opts.signal
     ? AbortSignal.any([opts.signal, AbortSignal.timeout(timeoutMs)])
     : AbortSignal.timeout(timeoutMs);
+  const url = `${opts.baseUrl ?? DEFAULT_BASE_URL}${path}`;
   try {
-    return await fetch(`${opts.baseUrl ?? DEFAULT_BASE_URL}${path}`, { headers, signal });
+    return await fetch(url, { headers, signal });
   } catch (err) {
-    throw networkError(err, opts);
+    // A kept-alive connection the server already closed fails at once ("other side closed"); a GET is safe to repeat,
+    // so try once more on a fresh connection before giving up. Seen on Node 22 after an interrupted download.
+    if (!closedConnection(err) || signal.aborted) throw networkError(err, opts);
+    try {
+      return await fetch(url, { headers, signal });
+    } catch (again) {
+      throw networkError(again, opts);
+    }
   }
+}
+
+/** Whether a fetch failed because the connection was closed under it, rather than a timeout or a refusal. */
+export function closedConnection(err: unknown): boolean {
+  const cause = (err as { cause?: { code?: string; message?: string } }).cause;
+  return cause?.code === 'UND_ERR_SOCKET' || /other side closed|socket hang up|ECONNRESET/i.test(cause?.message ?? '');
 }
 
 /** A failed request or body read in plain English; the caller's own abort passes through unchanged. */
