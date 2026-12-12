@@ -16,18 +16,25 @@ Classifications:
 
 ## native
 
-_None._
+| ID | Kind | Label | Destination |
+| --- | --- | --- | --- |
+| answer:always | answer | always | Approval card above the message box (DecisionBar): Allow for this session |
+| answer:feedback | answer | feedback | Approval card above the message box (DecisionBar): Decline with feedback… |
+| answer:no | answer | no | Approval card above the message box (DecisionBar): Decline (Escape) |
+| answer:project | answer | project | Approval card above the message box (DecisionBar): Always allow in this project |
+| answer:yes | answer | yes | Approval card above the message box (DecisionBar): Allow once (⌘Return) |
+| flag:--continue | flag | --continue | Continue on a recent folder in the launcher |
+| session-command:ask | session-command | ask | Mode picker in a new window; one window per folder and mode |
+| session-command:chat | session-command | chat | Mode picker in a new window; one window per folder and mode |
+| session-command:code | session-command | code | Mode picker in a new window; one window per folder and mode |
+| slash:/auto | slash | toggle auto mode (approve edits & commands) | Auto switch under the message box; Conversation ▸ Auto Mode |
+| slash:/config | slash | show config file locations | Quail ▸ Settings… (⌘,) shows config.toml and opens it |
 
 ## engine-only
 
 | ID | Kind | Label | Destination |
 | --- | --- | --- | --- |
-| answer:always | answer | always |  |
 | answer:edit | answer | edit |  |
-| answer:feedback | answer | feedback |  |
-| answer:no | answer | no |  |
-| answer:project | answer | project |  |
-| answer:yes | answer | yes |  |
 | event:assistant | event | assistant |  |
 | event:checkpoint | event | checkpoint |  |
 | event:compacted | event | compacted |  |
@@ -122,7 +129,6 @@ _None._
 | config:web.searxngUrl | config | web.searxngUrl |  |
 | flag:--allow | flag | --allow |  |
 | flag:--auto | flag | --auto |  |
-| flag:--continue | flag | --continue |  |
 | flag:--ctx | flag | --ctx |  |
 | flag:--days | flag | --days |  |
 | flag:--deny | flag | --deny |  |
@@ -160,17 +166,12 @@ _None._
 | flag:--version | flag | --version |  |
 | flag:--vision | flag | --vision |  |
 | flag:--worktree | flag | --worktree |  |
-| session-command:ask | session-command | ask |  |
-| session-command:chat | session-command | chat |  |
-| session-command:code | session-command | code |  |
 | session-command:today | session-command | today |  |
 | slash:/agents | slash | list subagents (add your own in .quail/agents/) |  |
-| slash:/auto | slash | toggle auto mode (approve edits & commands) |  |
 | slash:/chat | slash | switch this conversation to chat mode (the personal assistant) |  |
 | slash:/clear | slash | start a fresh conversation |  |
 | slash:/code | slash | switch this conversation to code mode (edit files, run commands) |  |
 | slash:/compact | slash | summarize the conversation to free context |  |
-| slash:/config | slash | show config file locations |  |
 | slash:/connect | slash | connect a hosted provider: /connect openrouter or /connect nvidia (paste your API key) |  |
 | slash:/context | slash | where the context goes: prompt, tools, messages, results |  |
 | slash:/copy | slash | copy the last answer (/copy code · /copy <n> · /copy list) |  |

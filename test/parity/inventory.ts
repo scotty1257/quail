@@ -75,6 +75,27 @@ const CLASSIFICATION_OVERRIDES: Record<string, Classification> = {
   'flag:--inline': 'terminal-only',
 };
 
+const DECISION_TEST = 'macos/QuailApp/Tests/QuailTests/DecisionTextTests.swift';
+const WINDOW_TEST = 'macos/QuailApp/Tests/QuailTests/WindowTargetTests.swift';
+const HOST_TEST = 'test/desktop-host.test.ts';
+const APPROVAL_CARD = 'Approval card above the message box (DecisionBar)';
+const LAUNCHER_MODE = 'Mode picker in a new window; one window per folder and mode';
+
+/** What the Mac app does itself: where it is in the app, and the test that covers it. */
+const NATIVE: Record<string, { destination: string; test: string }> = {
+  'answer:yes': { destination: `${APPROVAL_CARD}: Allow once (⌘Return)`, test: DECISION_TEST },
+  'answer:no': { destination: `${APPROVAL_CARD}: Decline (Escape)`, test: DECISION_TEST },
+  'answer:always': { destination: `${APPROVAL_CARD}: Allow for this session`, test: DECISION_TEST },
+  'answer:project': { destination: `${APPROVAL_CARD}: Always allow in this project`, test: DECISION_TEST },
+  'answer:feedback': { destination: `${APPROVAL_CARD}: Decline with feedback…`, test: DECISION_TEST },
+  'slash:/auto': { destination: 'Auto switch under the message box; Conversation ▸ Auto Mode', test: HOST_TEST },
+  'session-command:code': { destination: LAUNCHER_MODE, test: WINDOW_TEST },
+  'session-command:chat': { destination: LAUNCHER_MODE, test: WINDOW_TEST },
+  'session-command:ask': { destination: LAUNCHER_MODE, test: WINDOW_TEST },
+  'flag:--continue': { destination: 'Continue on a recent folder in the launcher', test: WINDOW_TEST },
+  'slash:/config': { destination: 'Quail ▸ Settings… (⌘,) shows config.toml and opens it', test: WINDOW_TEST },
+};
+
 /**
  * Runs `build` as a macOS run, since the reminders tool is darwin-only and the inventory must be the same on Linux CI.
  * The web search keys are the caller's to unset (vi.stubEnv in the test).
@@ -90,14 +111,15 @@ function asMac<T>(build: () => T): T {
 }
 
 function entry(id: string, kind: Kind, label: string, classification: Classification = 'not-yet-mapped'): Entry {
+  const native = NATIVE[id];
   return {
     id,
     kind,
     label,
-    classification: CLASSIFICATION_OVERRIDES[id] ?? classification,
-    destination: '',
+    classification: native ? 'native' : (CLASSIFICATION_OVERRIDES[id] ?? classification),
+    destination: native?.destination ?? '',
     scenario: '',
-    test: '',
+    test: native?.test ?? '',
   };
 }
 

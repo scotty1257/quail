@@ -39,10 +39,10 @@
     "id": "answer:always",
     "kind": "answer",
     "label": "always",
-    "classification": "engine-only",
-    "destination": "",
+    "classification": "native",
+    "destination": "Approval card above the message box (DecisionBar): Allow for this session",
     "scenario": "",
-    "test": ""
+    "test": "macos/QuailApp/Tests/QuailTests/DecisionTextTests.swift"
   },
   {
     "id": "answer:edit",
@@ -57,37 +57,37 @@
     "id": "answer:feedback",
     "kind": "answer",
     "label": "feedback",
-    "classification": "engine-only",
-    "destination": "",
+    "classification": "native",
+    "destination": "Approval card above the message box (DecisionBar): Decline with feedback…",
     "scenario": "",
-    "test": ""
+    "test": "macos/QuailApp/Tests/QuailTests/DecisionTextTests.swift"
   },
   {
     "id": "answer:no",
     "kind": "answer",
     "label": "no",
-    "classification": "engine-only",
-    "destination": "",
+    "classification": "native",
+    "destination": "Approval card above the message box (DecisionBar): Decline (Escape)",
     "scenario": "",
-    "test": ""
+    "test": "macos/QuailApp/Tests/QuailTests/DecisionTextTests.swift"
   },
   {
     "id": "answer:project",
     "kind": "answer",
     "label": "project",
-    "classification": "engine-only",
-    "destination": "",
+    "classification": "native",
+    "destination": "Approval card above the message box (DecisionBar): Always allow in this project",
     "scenario": "",
-    "test": ""
+    "test": "macos/QuailApp/Tests/QuailTests/DecisionTextTests.swift"
   },
   {
     "id": "answer:yes",
     "kind": "answer",
     "label": "yes",
-    "classification": "engine-only",
-    "destination": "",
+    "classification": "native",
+    "destination": "Approval card above the message box (DecisionBar): Allow once (⌘Return)",
     "scenario": "",
-    "test": ""
+    "test": "macos/QuailApp/Tests/QuailTests/DecisionTextTests.swift"
   },
   {
     "id": "cli:bench",
@@ -804,10 +804,10 @@
     "id": "flag:--continue",
     "kind": "flag",
     "label": "--continue",
-    "classification": "not-yet-mapped",
-    "destination": "",
+    "classification": "native",
+    "destination": "Continue on a recent folder in the launcher",
     "scenario": "",
-    "test": ""
+    "test": "macos/QuailApp/Tests/QuailTests/WindowTargetTests.swift"
   },
   {
     "id": "flag:--ctx",
@@ -1155,28 +1155,28 @@
     "id": "session-command:ask",
     "kind": "session-command",
     "label": "ask",
-    "classification": "not-yet-mapped",
-    "destination": "",
+    "classification": "native",
+    "destination": "Mode picker in a new window; one window per folder and mode",
     "scenario": "",
-    "test": ""
+    "test": "macos/QuailApp/Tests/QuailTests/WindowTargetTests.swift"
   },
   {
     "id": "session-command:chat",
     "kind": "session-command",
     "label": "chat",
-    "classification": "not-yet-mapped",
-    "destination": "",
+    "classification": "native",
+    "destination": "Mode picker in a new window; one window per folder and mode",
     "scenario": "",
-    "test": ""
+    "test": "macos/QuailApp/Tests/QuailTests/WindowTargetTests.swift"
   },
   {
     "id": "session-command:code",
     "kind": "session-command",
     "label": "code",
-    "classification": "not-yet-mapped",
-    "destination": "",
+    "classification": "native",
+    "destination": "Mode picker in a new window; one window per folder and mode",
     "scenario": "",
-    "test": ""
+    "test": "macos/QuailApp/Tests/QuailTests/WindowTargetTests.swift"
   },
   {
     "id": "session-command:today",
@@ -1200,10 +1200,10 @@
     "id": "slash:/auto",
     "kind": "slash",
     "label": "toggle auto mode (approve edits & commands)",
-    "classification": "not-yet-mapped",
-    "destination": "",
+    "classification": "native",
+    "destination": "Auto switch under the message box; Conversation ▸ Auto Mode",
     "scenario": "",
-    "test": ""
+    "test": "test/desktop-host.test.ts"
   },
   {
     "id": "slash:/chat",
@@ -1245,10 +1245,10 @@
     "id": "slash:/config",
     "kind": "slash",
     "label": "show config file locations",
-    "classification": "not-yet-mapped",
-    "destination": "",
+    "classification": "native",
+    "destination": "Quail ▸ Settings… (⌘,) shows config.toml and opens it",
     "scenario": "",
-    "test": ""
+    "test": "macos/QuailApp/Tests/QuailTests/WindowTargetTests.swift"
   },
   {
     "id": "slash:/connect",

@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { SLASH_COMMANDS } from '../src/ui/slash';
@@ -70,6 +70,25 @@ describe('parity inventory', () => {
   it('gives every native entry a destination', () => {
     for (const e of entries.filter((x) => x.classification === 'native')) {
       expect(e.destination, e.id).not.toBe('');
+    }
+  });
+});
+
+describe('what the Mac app does natively', () => {
+  const native = entries.filter((e) => e.classification === 'native');
+
+  it('is recorded, so the inventory shows real coverage', () => {
+    expect(native.length).toBeGreaterThan(0);
+    for (const id of ['answer:yes', 'answer:no', 'slash:/auto', 'flag:--continue', 'session-command:code'])
+      expect(native.map((e) => e.id)).toContain(id);
+  });
+
+  it('names a place in the app and a test that exists for each item', () => {
+    const root = join(__dirname, '..');
+    for (const e of native) {
+      expect(e.destination, e.id).not.toMatch(/^\s*$|TODO|TBD/);
+      expect(e.test, e.id).not.toBe('');
+      expect(existsSync(join(root, e.test.split('#')[0])), `${e.id}: ${e.test}`).toBe(true);
     }
   });
 });
