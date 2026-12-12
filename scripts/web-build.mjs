@@ -3,8 +3,8 @@ import { join } from 'node:path';
 
 /**
  * The esbuild options for the browser client (web/ → dist/web/app.js and app.css). The client imports only
- * src/interaction, src/desktop/protocol and src/art (the dependency-free art and motion data) from the engine (test/web-build.test.ts holds it to that), so it bundles
- * for the browser with no Node built-ins.
+ * src/interaction, src/desktop/protocol and src/art (the dependency-free art and motion data) from the engine
+ * (test/web-build.test.ts holds it to that), so it bundles for the browser with no Node built-ins.
  */
 export function webBuildOptions(outdir) {
   return {

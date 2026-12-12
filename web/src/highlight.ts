@@ -106,11 +106,12 @@ const DEFINITIONS: Record<string, Definition> = {
   },
 };
 
+// biome-ignore format: one alias per word reads better packed
 const ALIASES: Record<string, string> = {
   typescript: 'ts', tsx: 'ts', js: 'ts', jsx: 'ts', javascript: 'ts', mjs: 'ts', rs: 'rust', 'c++': 'cpp', cc: 'cpp',
   kt: 'kotlin', py: 'python', sh: 'bash', zsh: 'bash', shell: 'bash', yml: 'yaml', rb: 'ruby', golang: 'go',
   patch: 'diff',
-}; // biome-ignore format: one alias per word reads better packed
+};
 
 /** The language names this file knows, after alias folding (e.g. 'typescript' → 'ts'). */
 export function knownLanguage(lang: string | undefined): string | undefined {

@@ -8,7 +8,10 @@ import { webBuildOptions } from '../scripts/web-build.mjs';
 const ROOT = join(__dirname, '..');
 const WEB = join(ROOT, 'web', 'src');
 
-/** Packages the browser client may use (src/art is dependency-free, so it adds none): React to draw, zod through the protocol schemas, marked for Markdown. */
+/**
+ * Packages the browser client may use (src/art is dependency-free, so it adds none): React to draw, zod through the
+ * protocol schemas, marked for Markdown.
+ */
 const PACKAGES = new Set(['react', 'react-dom', 'react-dom/client', 'react/jsx-runtime', 'zod', 'marked']);
 
 describe('the browser client', () => {
