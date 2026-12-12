@@ -9,7 +9,10 @@ import type { ChoiceAnswer } from '../interaction/approvals';
 export type AnswerName = ChoiceAnswer | 'no';
 
 export interface BrokerOptions {
-  /** How long a decision waits for the app before it is answered 'no'. Default 30_000. */
+  /**
+   * How long a decision waits for the app before it is answered 'no'. Unset by default: a person can step away and
+   * come back to an approval, and Stop, closing the window or losing the app still settle it 'no'.
+   */
   deadlineMs?: number;
   /** Makes decision ids; default crypto.randomUUID. Injected in tests. */
   newId?: () => string;
@@ -22,12 +25,11 @@ export type AnswerResult = { ok: true } | { ok: false; code: 'stale' | 'invalid'
 interface PendingDecision {
   sessionId: string;
   offered: ReadonlySet<AnswerName>;
-  timer: ReturnType<typeof setTimeout>;
+  timer?: ReturnType<typeof setTimeout>;
   resolve: (answer: ApprovalAnswer) => void;
 }
 
 const PLAIN_ANSWERS: ReadonlySet<string> = new Set(['yes', 'always', 'project', 'no']);
-const DEFAULT_DEADLINE_MS = 30_000;
 
 const STALE: AnswerResult = {
   ok: false,
@@ -43,13 +45,14 @@ const MALFORMED: AnswerResult = { ok: false, code: 'invalid', message: 'That ans
 
 /**
  * The only gate between a click in the Mac app and a tool running. It fails closed: an answer that is stale, malformed
- * or not offered is rejected and never resolves the decision, and a decision nobody answers resolves 'no'. A client
+ * or not offered is rejected and never resolves the decision, and a decision with a deadline that nobody answers in
+ * time resolves 'no'. A client
  * can't widen a grant by changing a string, because the answer must be one the engine offered for that decision. A
  * double click can't approve twice, because a settled decision is forgotten and its id answers stale. A late answer
  * after Stop can't run anything, because cancelAll settles the session's decisions 'no' first.
  */
 export class DecisionBroker {
-  private readonly deadlineMs: number;
+  private readonly deadlineMs: number | undefined;
   private readonly newId: () => string;
   private readonly onExpired: (d: { sessionId: string; decisionId: string }) => void;
   // Only open decisions are kept. A settled id is no longer here, so it answers stale like any unknown id and this map
@@ -57,7 +60,7 @@ export class DecisionBroker {
   private readonly pendingById = new Map<string, PendingDecision>();
 
   constructor(o: BrokerOptions = {}) {
-    this.deadlineMs = o.deadlineMs ?? DEFAULT_DEADLINE_MS;
+    this.deadlineMs = o.deadlineMs;
     this.newId = o.newId ?? randomUUID;
     this.onExpired = o.onExpired ?? (() => {});
   }
@@ -78,8 +81,9 @@ export class DecisionBroker {
     const answer = new Promise<ApprovalAnswer>((r) => {
       resolve = r;
     });
-    const timer = setTimeout(() => this.expire(decisionId), this.deadlineMs);
-    timer.unref?.();
+    const timer =
+      this.deadlineMs === undefined ? undefined : setTimeout(() => this.expire(decisionId), this.deadlineMs);
+    timer?.unref?.();
     this.pendingById.set(decisionId, {
       sessionId: o.sessionId,
       offered: new Set(o.offered),

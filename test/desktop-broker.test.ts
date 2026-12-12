@@ -160,19 +160,21 @@ describe('DecisionBroker', () => {
     expect(onExpired).not.toHaveBeenCalled();
   });
 
-  it('defaults to a 30 second deadline', async () => {
+  it('waits for an answer however long it takes when no deadline is set', async () => {
     vi.useFakeTimers();
-    const broker = new DecisionBroker();
-    const { answer } = broker.open({ sessionId: 's1', turnId: 't1', offered: ['yes', 'no'] });
-    vi.advanceTimersByTime(29_999);
+    const onExpired = vi.fn();
+    const broker = new DecisionBroker({ onExpired });
+    const { decisionId, answer } = broker.open({ sessionId: 's1', turnId: 't1', offered: ['yes', 'no'] });
     let settled = false;
     void answer.then(() => {
       settled = true;
     });
+    vi.advanceTimersByTime(24 * 60 * 60 * 1000);
     await Promise.resolve();
     expect(settled).toBe(false);
-    vi.advanceTimersByTime(1);
-    await expect(answer).resolves.toBe('no');
+    expect(onExpired).not.toHaveBeenCalled();
+    expect(broker.answer('s1', decisionId, 'yes')).toEqual({ ok: true });
+    await expect(answer).resolves.toBe('yes');
   });
 
   it('cancelAll resolves only that session’s decisions as no, and returns how many', async () => {

@@ -26,7 +26,7 @@ export interface HostOptions {
   config: Config;
   /** Every frame the host emits (replies and events). The caller hands them to the transport. */
   send: (frame: Frame) => void;
-  /** Defaults to a broker whose expired decisions are reported to the app as approval.expired. */
+  /** Defaults to a broker with no deadline, whose expired decisions (when one is set) are reported as approval.expired. */
   broker?: DecisionBroker;
 }
 
@@ -58,8 +58,7 @@ interface Live {
  * helper shares the engine without the terminal UI.
  *
  * Three facts keep an app's click from running a tool it didn't mean to allow. The host offers exactly the answers the
- * terminal offers for a request (acceptedAnswers), and the broker accepts only an offered answer, once, before its
- * deadline. And `interactive: true` is passed to run only while this host can take an answer, which is always the case
+ * terminal offers for a request (acceptedAnswers), and the broker accepts only an offered answer, once. And `interactive: true` is passed to run only while this host can take an answer, which is always the case
  * here: an approval is only ever asked of a live client.
  */
 export class SessionHost {
@@ -279,7 +278,8 @@ export class SessionHost {
 
   /**
    * The engine's approval hook. Offers exactly the terminal's answers, and returns only what the broker accepts from
-   * them. An interrupt or a deadline settles it 'no' inside the broker, so this never waits forever.
+   * them. An interrupt, a close or a lost app settles it 'no' inside the broker; otherwise it waits
+   * for the user, however long they take.
    *
    * Once the turn is interrupted it answers 'no' without asking: some engine paths (automatic checks, plans,
    * subagents) can still reach here, and a fresh prompt for a turn the user stopped could be clicked through.

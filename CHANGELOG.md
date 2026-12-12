@@ -155,7 +155,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 
 ### Fixed
 - The Mac app's approval preview now colours added and removed lines; before, every diff line was the same grey.
-- When an approval in the Mac app expires (the engine declines it after 30 seconds without an answer), the conversation says "not answered in time" instead of looking as if you declined it.
+- An approval in the Mac app now waits for you however long you take. Before, the engine declined it after 30 seconds without an answer, often before you had switched back to the window from its notification, and the conversation showed it as declined, as if you had said no.
 - A recent folder whose parent shares the start of your home folder's name (`/Users/samuel` beside `/Users/sam`) no longer shows as `~uel`.
 - When the model starts a later plan step without marking the earlier ones done, those steps are now ticked off, so the plan no longer shows finished work as undone.
 - A provider running on your own machine (for example `mlx_lm.server` at `http://127.0.0.1:8081/v1`) no longer needs a placeholder `apiKey`: quail sends no key unless you set one. `quail models` now says "✓ ready" for it instead of "✓ key set".
