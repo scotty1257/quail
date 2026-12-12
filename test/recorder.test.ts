@@ -109,6 +109,22 @@ describe('RequestRecorder', () => {
     expect(records[1].templateHash).toBe('abc123');
   });
 
+  it('survives a failed chat-template lookup: no unhandled rejection, and the records go on without a hash', async () => {
+    vi.spyOn(backendFor(HOST, 'small').backend, 'templateHash').mockRejectedValue(new Error('server went away'));
+    const unhandled = vi.fn();
+    process.on('unhandledRejection', unhandled);
+    try {
+      const { rec } = recorder();
+      rec.record([sys, user('a')], [], stats(100), reply, tools, 0);
+      await new Promise((r) => setTimeout(r, 10));
+      rec.record([sys, user('a'), reply, user('b')], [], stats(120), reply, tools, 1);
+      expect(unhandled).not.toHaveBeenCalled();
+      expect(records[1].templateHash).toBeUndefined();
+    } finally {
+      process.off('unhandledRejection', unhandled);
+    }
+  });
+
   it('counts tool calls that name no tool or fail their schema as parse failures', () => {
     vi.spyOn(backendFor(HOST, 'small').backend, 'templateHash').mockResolvedValue(undefined);
     const { rec } = recorder();

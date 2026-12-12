@@ -202,6 +202,10 @@ export class RequestRecorder {
     if (this.templateHashes.has(c.model) || !backend.templateHash) return;
     const model = c.model;
     this.templateHashes.set(model, undefined);
-    void backend.templateHash(id).then((h) => this.templateHashes.set(model, h));
+    // A failed lookup only leaves the hash off the records; it must never surface as an unhandled rejection.
+    void backend
+      .templateHash(id)
+      .then((h) => this.templateHashes.set(model, h))
+      .catch(() => undefined);
   }
 }
