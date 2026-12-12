@@ -125,6 +125,22 @@
   overflow-wrap: anywhere;
 }
 
+/* A row title that is an action (a button) reads like the other rows' links. */
+button.row-title {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--color-text-accent);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+button.row-title:disabled {
+  color: var(--color-text-disabled);
+  cursor: default;
+}
+
 /* == Conversation == */
 
 /* == Composer == */

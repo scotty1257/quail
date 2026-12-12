@@ -139,8 +139,9 @@ describe('labels, loading and empty states', () => {
     const first = home.indexOf(SUGGESTIONS[0]);
     expect(form).toBeGreaterThan(-1);
     expect(first).toBeGreaterThan(form);
-    expect(home.indexOf('</div>', first)).toBeGreaterThan(first);
-    expect(home.lastIndexOf('page-frame', first)).toBeGreaterThan(-1);
+    // The frame's closing tag is the last </div>, so the suggestions sit before it and after its opening tag.
+    expect(home.indexOf('page-frame')).toBeLessThan(first);
+    expect(home.lastIndexOf('</div>')).toBeGreaterThan(first);
   });
 
   it('sign-in pages keep their quail heading and add the bird and the egg', () => {
