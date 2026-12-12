@@ -113,6 +113,7 @@
   /* Layout. */
   --rail-width: 15rem;
   --viewport-height: 100dvh;
+  --bar-height: 3rem;
 
   /* Type: two families, six sizes, three weights. */
   --sans: system-ui, -apple-system, "SF Pro Text", sans-serif;
@@ -239,11 +240,14 @@
 
 * {
   box-sizing: border-box;
+  scrollbar-width: thin;
+  scrollbar-color: var(--surface-active) transparent;
 }
 html,
 body {
   margin: 0;
   height: 100%;
+  overflow: hidden;
   background: var(--bg);
   color: var(--text);
 }
@@ -263,13 +267,20 @@ b,
 th {
   font-weight: var(--weight-bold);
 }
-#root,
-.app {
+#root {
   height: 100%;
 }
+/* The rail and the main column; each view scrolls inside itself, never the window. */
 .app {
+  display: grid;
+  grid-template-columns: var(--rail-width) minmax(0, 1fr);
+  height: var(--viewport-height);
+}
+.main {
   display: flex;
   flex-direction: column;
+  min-width: 0;
+  min-height: 0;
 }
 a {
   color: var(--accent);
@@ -293,15 +304,18 @@ a:active {
  */
 @layer base {
   /*
-   * Buttons. Secondary is the default: a filled control with a visible border. Rules run from least to most
+   * Buttons. Secondary is the default: a ghost with a visible hairline. Rules run from least to most
    * specific; every variant colours only an enabled button, so a disabled one always reads as disabled.
    */
   button {
     font: inherit;
+    font-family: var(--mono);
+    font-size: var(--text-sm);
+    font-weight: var(--weight-medium);
     min-height: var(--target-min);
     min-width: var(--target-min);
     color: var(--text);
-    background: var(--surface);
+    background: transparent;
     border: var(--line) solid var(--border);
     border-radius: var(--radius-control);
     padding: var(--space-2) var(--space-4);
@@ -338,8 +352,7 @@ a:active {
   button:enabled:active {
     background: var(--surface-active);
   }
-  button.primary:enabled,
-  button.jump:enabled {
+  button.primary:enabled {
     background: var(--accent);
     border-color: var(--accent);
     color: var(--on-accent);
@@ -358,15 +371,18 @@ a:active {
   button.link:disabled {
     color: var(--disabled-text);
   }
-  button.primary:enabled:hover,
-  button.jump:enabled:hover {
+  /* Hovering lifts a primary button onto the terminal's hard shadow: a flat offset, no blur, and it snaps. */
+  button.primary:enabled:hover {
     background: var(--accent-hover);
     border-color: var(--accent-hover);
+    box-shadow: var(--pixel-shadow) var(--pixel-shadow) 0 var(--pixel-shadow-color);
+    transform: translate(calc(var(--pixel-shadow) * -1), calc(var(--pixel-shadow) * -1));
   }
-  button.primary:enabled:active,
-  button.jump:enabled:active {
+  button.primary:enabled:active {
     background: var(--accent-active);
     border-color: var(--accent-active);
+    box-shadow: none;
+    transform: none;
   }
   button.deny:enabled:hover,
   button.stop:enabled:hover,
@@ -448,15 +464,32 @@ a:active {
     color: var(--text-faint);
     opacity: 1;
   }
+  /* A pixel checkbox: a square frame, and a filled square inside it when checked. */
   input[type="checkbox"] {
-    accent-color: var(--accent);
+    appearance: none;
+    -webkit-appearance: none;
     width: var(--target-min);
     height: var(--target-min);
     margin: var(--space-0);
+    border: var(--ring) solid var(--border);
+    border-radius: var(--radius-pixel);
+    background: var(--surface-sunken);
     cursor: pointer;
   }
+  input[type="checkbox"]:hover {
+    border-color: var(--border-hover);
+  }
+  input[type="checkbox"]:checked {
+    border-color: var(--accent);
+    background: var(--accent);
+    box-shadow: inset 0 0 0 var(--edge) var(--surface-sunken);
+  }
   input[type="checkbox"]:disabled {
+    border-color: var(--disabled-border);
     cursor: default;
+  }
+  input[type="checkbox"]:disabled:checked {
+    background: var(--disabled-text);
   }
 }
 
@@ -481,6 +514,7 @@ a:active {
   margin: var(--space-0);
   padding: var(--space-2) var(--space-4);
   color: var(--text-muted);
+  font-family: var(--mono);
   font-size: var(--text-sm);
   background: var(--surface-sunken);
 }
@@ -491,6 +525,7 @@ a:active {
   border-radius: var(--radius-container);
   background: var(--danger-surface);
   color: var(--danger-text);
+  box-shadow: inset var(--edge) 0 0 var(--danger);
   overflow-wrap: anywhere;
 }
 
@@ -546,6 +581,8 @@ a:active {
 .empty,
 .loading {
   color: var(--text-faint);
+  font-family: var(--mono);
+  font-size: var(--text-sm);
   text-align: center;
   margin-top: var(--empty-offset);
 }
@@ -1236,24 +1273,67 @@ details[open] > .tool-row .tool-caret {
   }
 }
 
-/* The pages: a quiet nav on top, then the reading column. */
+/*
+ * The pages. On a desktop the rail is a flat column on the left; on a phone it becomes a glass top bar with the
+ * nav in a drawer under it. The 2px lavender bar on the current page is the design's mark for "selected".
+ */
+.rail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+  padding: var(--space-5) var(--space-3);
+  overflow-y: auto;
+}
+.rail-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+@media (min-width: 721px) {
+  /* Glass is for chrome that floats over content; the desktop rail sits beside it. */
+  .rail.glass {
+    background-color: var(--surface-sunken);
+    background-image: none;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    box-shadow: none;
+  }
+  .drawer-toggle {
+    display: none;
+  }
+}
+/*
+ * The wordmark (the brand's last child) sits with its baseline on the bird's feet: its two descender rows hang below
+ * the ground line. It is named by position, not by class, so it stays clear of the sprite rules further down.
+ */
+.brand {
+  display: flex;
+  align-items: flex-end;
+  gap: calc(var(--px) * var(--scale) * 3);
+  padding: var(--space-0) var(--space-3) calc(var(--px) * var(--scale) * 2);
+  text-decoration: none;
+}
+.brand > :last-child {
+  margin-bottom: calc(var(--px) * var(--scale) * -2);
+}
 .nav {
   display: flex;
-  flex-wrap: wrap;
+  flex-direction: column;
   gap: var(--space-1);
-  padding: var(--space-2) var(--space-4);
-  background: var(--surface-sunken);
+  padding: var(--space-0);
+  background: none;
 }
 .nav a {
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  justify-content: center;
+  justify-content: flex-start;
   min-height: var(--target-min);
-  padding: var(--space-1) var(--space-3);
+  padding: var(--space-2) var(--space-3);
   border-radius: var(--radius-control);
   color: var(--text-muted);
   text-decoration: none;
   white-space: nowrap;
+  font-family: var(--mono);
   font-size: var(--text-sm);
   transition:
     background-color var(--duration-fast) var(--ease),
@@ -1269,11 +1349,12 @@ details[open] > .tool-row .tool-caret {
 .nav a[aria-current="page"] {
   color: var(--text);
   background: var(--surface);
+  box-shadow: inset var(--ring) 0 0 var(--accent);
 }
 .page {
   flex: 1;
   overflow-y: auto;
-  padding: var(--space-6) var(--space-4) var(--space-12);
+  padding: var(--space-8) var(--space-6) var(--space-12);
 }
 .page > * {
   width: min(var(--measure), 100%);
@@ -1287,12 +1368,16 @@ details[open] > .tool-row .tool-caret {
   justify-content: space-between;
   gap: var(--space-3);
   margin-bottom: var(--space-5);
+  padding-bottom: var(--space-3);
+  border-bottom: var(--line) solid var(--divider);
 }
 .page-head h1 {
   margin: var(--space-0);
-  font-size: var(--text-xl);
+  font-family: var(--mono);
+  font-size: var(--text-lg);
+  font-weight: var(--weight-medium);
   line-height: var(--leading-tight);
-  letter-spacing: var(--tracking-tight);
+  letter-spacing: normal;
   overflow-wrap: anywhere;
 }
 .page-actions,
@@ -1320,6 +1405,7 @@ details[open] > .tool-row .tool-caret {
   border-radius: var(--radius-control);
   background: var(--surface);
   color: var(--text-muted);
+  font-family: var(--mono);
   font-size: var(--text-xs);
   vertical-align: middle;
 }
@@ -1376,8 +1462,10 @@ details[open] > .tool-row .tool-caret {
 .settings-section h2,
 .kind h2,
 .kind h3 {
-  font-size: var(--text-md);
-  color: var(--accent);
+  font-family: var(--mono);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  color: var(--text-muted);
   margin: var(--space-0) var(--space-0) var(--space-3);
 }
 .plain-list,
@@ -1451,7 +1539,8 @@ details[open] > .tool-row .tool-caret {
   gap: var(--space-3);
 }
 .profile dt {
-  color: var(--accent);
+  color: var(--text-muted);
+  font-family: var(--mono);
   font-size: var(--text-sm);
 }
 .profile dd {
@@ -1499,42 +1588,47 @@ details[open] > .tool-row .tool-caret {
   margin: var(--space-0) auto;
 }
 
-/* Phones: tighter gutters, a nav that shows every page, and 44px for the controls you tap most. */
-@media (max-width: 600px) {
-  .page {
-    padding: var(--space-4) var(--space-3) var(--space-8);
+/* Phones: the rail becomes a top bar over the content, its nav a drawer, and 44px for the controls you tap most. */
+@media (max-width: 720px) {
+  .app {
+    display: block;
   }
-  .scroller {
-    padding: var(--space-4) var(--space-3);
+  .main {
+    height: 100%;
+  }
+  .rail {
+    position: fixed;
+    inset: 0 0 auto 0;
+    z-index: 2;
+    gap: var(--space-0);
+    padding: env(safe-area-inset-top) var(--space-3) var(--space-0);
+  }
+  .rail-head {
+    height: var(--bar-height);
   }
   .nav {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    padding: var(--space-1) var(--space-3);
+    display: none;
+  }
+  .rail.open .nav {
+    display: flex;
+    padding-bottom: var(--space-3);
   }
   .nav a {
     min-height: var(--target-touch);
-    padding: var(--space-1);
+  }
+  .page {
+    padding-inline: var(--space-3);
+  }
+  .page,
+  .scroller {
+    padding-top: calc(var(--bar-height) + env(safe-area-inset-top) + var(--space-4));
+  }
+  .scroller {
+    padding-inline: var(--space-3);
   }
   .inline-form > button:not(.link),
   .start > button:not(.link) {
     flex: 1 1 auto;
-  }
-  /*
-   * In a conversation the transcript needs the height: one compact row of 24px links (from about 360px wide),
-   * wrapping to a second only on the narrowest phones.
-   */
-  .app:has(.conversation) .nav {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: space-evenly;
-    gap: var(--space-0);
-    padding: var(--space-1) var(--space-2);
-  }
-  .app:has(.conversation) .nav a {
-    min-height: var(--target-min);
-    padding: var(--space-0) var(--space-1);
-    font-size: var(--text-xs);
   }
   .tool {
     grid-template-columns: auto minmax(0, 1fr);
@@ -1544,7 +1638,7 @@ details[open] > .tool-row .tool-caret {
     display: none;
   }
 }
-@media (max-width: 600px), (pointer: coarse) {
+@media (max-width: 720px), (pointer: coarse) {
   button.primary,
   .composer button,
   .start button,

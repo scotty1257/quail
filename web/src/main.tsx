@@ -6,6 +6,7 @@ import { Connection, type ConnectionState, readSignedIn } from './connection';
 import { parseRoute, type Route, routePath } from './router';
 import { Conversations } from './store';
 import { applyTheme, readTheme } from './theme';
+import { trackViewport } from './viewport';
 import { ApprovePage } from './views/Approve';
 import { Conversation } from './views/Conversation';
 import { HealthPage } from './views/Health';
@@ -14,6 +15,7 @@ import { MemoryPage } from './views/Memory';
 import { ProjectsPage } from './views/Projects';
 import { SessionsPage } from './views/Sessions';
 import { SettingsPage } from './views/Settings';
+import { Shell } from './views/Shell';
 import { Enroll, SignIn } from './views/SignIn';
 
 /** The one connection the page keeps, to the server that served it. */
@@ -62,15 +64,6 @@ const STATE_TEXT: Record<ConnectionState, string> = {
   offline: 'Offline. Reconnecting…',
   signedOut: '',
 };
-
-const NAV: [Route['page'], string][] = [
-  ['home', 'New'],
-  ['sessions', 'Conversations'],
-  ['projects', 'Projects'],
-  ['memory', 'Memory'],
-  ['settings', 'Settings'],
-  ['health', 'Health'],
-];
 
 function App() {
   const [state, setState] = useState<ConnectionState>('connecting');
@@ -128,22 +121,9 @@ function App() {
   if (state === 'signedOut') return <SignIn onSignedIn={signedIn} />;
 
   return (
-    <div className="app">
-      <nav className="nav" aria-label="Pages">
-        {NAV.map(([page, label]) => (
-          <a key={page} href={routePath({ page } as Route)} aria-current={route.page === page ? 'page' : undefined}>
-            {label}
-          </a>
-        ))}
-      </nav>
-      {STATE_TEXT[state] && <p className="connection">{STATE_TEXT[state]}</p>}
-      {error && (
-        <p className="error" role="alert">
-          {error}
-        </p>
-      )}
+    <Shell current={route.page} notice={STATE_TEXT[state] || undefined} error={error}>
       <Body route={route} open={open} go={go} search={search} />
-    </div>
+    </Shell>
   );
 }
 
@@ -185,6 +165,7 @@ function Body({
 }
 
 connection.connect();
+trackViewport();
 try {
   applyTheme(readTheme(localStorage));
 } catch {

@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { bands } from '../src/art/colour';
 import { DARK_PALETTE, LIGHT_PALETTE, twilightStops } from '../src/art/palette';
+import { THEME_COLOR } from '../web/src/theme';
 
 const ROOT = join(__dirname, '..');
 const CSS = readFileSync(join(ROOT, 'web', 'src', 'app.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
@@ -284,8 +285,16 @@ describe('the browser stylesheet', () => {
     expect(buttonValue(['quiet'], ['enabled'], 'color')).toBe('var(--text-muted)');
   });
 
+  it('keeps the primary button on a hard pixel shadow with no blur, and the plain button a ghost', () => {
+    expect(buttonValue(['primary'], ['enabled', 'hover'], 'box-shadow')).toBe(
+      'var(--pixel-shadow) var(--pixel-shadow) 0 var(--pixel-shadow-color)',
+    );
+    expect(buttonValue([], [], 'background')).toBe('transparent');
+  });
+
   it('has a description and a theme colour that matches the background', () => {
     expect(HTML).toMatch(/<meta name="description" content="[^"]+"/);
     expect(HTML).toContain(`<meta name="theme-color" content="${tokens().bg}"`);
+    for (const theme of THEMES) expect(THEME_COLOR[theme], theme).toBe(tokens(theme).bg);
   });
 });
