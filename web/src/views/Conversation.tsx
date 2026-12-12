@@ -1,10 +1,13 @@
 import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { answerError } from '../approval';
 import type { Connection, EventFrame } from '../connection';
+import { setDraft } from '../draft';
 import { Markdown } from '../markdown';
 import type { Route } from '../router';
 import type { Conversations } from '../store';
 import { surfaceAction } from '../surface';
+import { BrandCard, Suggestions, TAGLINE } from './Brand';
+import { BusyLine } from './BusyLine';
 import { Composer } from './Composer';
 import { PromptDialog } from './PromptDialog';
 import { StatusBar } from './StatusBar';
@@ -31,6 +34,7 @@ export function Conversation({
 }): ReactNode {
   const state = useSyncExternalStore(
     (fn) => conversations.subscribe(fn),
+    () => conversations.get(sessionId),
     () => conversations.get(sessionId),
   );
   const [error, setError] = useState<string>();
@@ -69,6 +73,7 @@ export function Conversation({
       .catch((e: Error) =>
         setError(answerError(conversations.get(sessionId)?.transcript.blocks ?? [], decisionId, e.message)),
       );
+  const turns = blocks.filter((b) => b.kind === 'user').length;
   const approvalWaiting = blocks.some((b) => b.kind === 'approval' && b.answer === undefined);
 
   return (
@@ -82,8 +87,15 @@ export function Conversation({
         }}
       >
         <div className="scroller-body">
-          {blocks.length === 0 && <p className="empty">Ask quail something, or type / for commands.</p>}
-          <Transcript blocks={blocks} onAnswer={answer} />
+          {blocks.length === 0 && (
+            <section className="welcome">
+              <BrandCard tagline={TAGLINE} />
+              <p className="empty">Ask quail something, or type / for commands.</p>
+              <Suggestions onPick={setDraft} />
+            </section>
+          )}
+          <Transcript blocks={blocks} onAnswer={answer} lastOutput={state.lastOutput} />
+          {state.status.busy && !approvalWaiting && <BusyLine turn={turns} />}
           {state.outputs.map((markdown, i) => (
             <section key={i} className="command-output">
               <Markdown text={markdown} />

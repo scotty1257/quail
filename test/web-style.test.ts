@@ -126,6 +126,10 @@ describe('the browser stylesheet', () => {
       expectContrast(theme, ['text'], ['surface-active'], 4.5);
     });
 
+    it('reads text at 4.5:1 on all three header card colours', () => {
+      expectContrast(theme, ['text'], ['card-1', 'card-2', 'card-3'], 4.5);
+    });
+
     it('draws control borders and the focus ring at 3:1 against the surfaces behind them', () => {
       expectContrast(theme, ['border', 'border-hover', 'accent'], ['bg', 'surface-sunken', 'surface'], 3);
       expectContrast(theme, ['disabled-text'], ['disabled-surface', 'bg', 'surface'], 3);
@@ -181,6 +185,12 @@ describe('the browser stylesheet', () => {
       );
       expect(t.twilight.match(/#[0-9a-f]{6}/gi), theme).toHaveLength(10);
     }
+  });
+
+  it('steps the header card in five hard bands, never a smooth blend', () => {
+    const bands = declarations(rootBlock)['card-bands'];
+    const stops = [...bands.matchAll(/\)\s+(\d+)%?\s+(\d+)%/g)].map((m) => [Number(m[1]), Number(m[2])]);
+    expect(stops).toEqual([0, 20, 40, 60, 80].map((from) => [from, from + 20]));
   });
 
   it('colours each band and shimmer step from its token', () => {

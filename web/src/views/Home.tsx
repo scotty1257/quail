@@ -1,4 +1,6 @@
 import { type ReactNode, useState } from 'react';
+import { setDraft } from '../draft';
+import { BrandCard, Suggestions, TAGLINE } from './Brand';
 import {
   ErrorLine,
   folderName,
@@ -64,6 +66,7 @@ export function HomePage({
   };
   return (
     <Page title="New conversation">
+      <BrandCard tagline={TAGLINE} />
       <form
         className="start"
         onSubmit={(e) => {
@@ -98,6 +101,13 @@ export function HomePage({
       <ErrorLine text={error} onDismiss={() => setError(undefined)} />
       <LoadError what="conversations" error={loaded.error} onRetry={loaded.reload} />
       {!data && !loaded.error && <Loading text="Loading conversations…" />}
+      <Suggestions
+        disabled={!data || starting}
+        onPick={(text) => {
+          setDraft(text);
+          start();
+        }}
+      />
       {data && data.live.length > 0 && (
         <section className="settings-section">
           <h2>Running now</h2>

@@ -1,5 +1,6 @@
 import { type ReactNode, useState } from 'react';
 import { enrolPasskey, signInWithPasskey } from '../webauthn';
+import { BrandMark } from './Brand';
 import { ErrorLine, InlineField, usePending } from './page';
 
 /** Sign in with a passkey this device holds. */
@@ -8,7 +9,8 @@ export function SignIn({ onSignedIn }: { onSignedIn: () => void }): ReactNode {
   const [working, setWorking] = useState(false);
   return (
     <main className="home sign-in">
-      <h1>quail</h1>
+      <BrandMark />
+      <h1 className="sr-only">quail</h1>
       <button
         type="button"
         className="primary"
@@ -46,14 +48,16 @@ export function Enroll({
   if (!token) {
     return (
       <main className="home sign-in">
-        <h1>quail</h1>
+        <BrandMark />
+        <h1 className="sr-only">quail</h1>
         <p>This page needs a link from the server. Run quail web enroll there and open the link it prints.</p>
       </main>
     );
   }
   return (
     <main className="home sign-in">
-      <h1>quail</h1>
+      <BrandMark />
+      <h1 className="sr-only">quail</h1>
       <form
         className="inline-form"
         onSubmit={(e) => {

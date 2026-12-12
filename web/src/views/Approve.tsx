@@ -1,4 +1,5 @@
 import { type ReactNode, useEffect, useState } from 'react';
+import { BrandMark } from './Brand';
 import { ErrorLine } from './page';
 
 /** The device a `quail remote login` link is for, and the letters its terminal printed. */
@@ -34,6 +35,7 @@ export async function approveDevice(code: string, fetchFn: typeof fetch = fetch)
 export function ApproveView({ link, onApprove }: { link: PendingDevice; onApprove: () => void }): ReactNode {
   return (
     <main className="home sign-in">
+      <BrandMark />
       <h1>Link a device</h1>
       <p>
         <strong>{link.device}</strong> wants to sync memory with this quail. Approve it only if its terminal shows{' '}

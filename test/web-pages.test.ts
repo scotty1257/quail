@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { parseRoute, routePath } from '../web/src/router';
 import { ApproveView, approveDevice, pendingDevice } from '../web/src/views/Approve';
+import { SUGGESTIONS, TAGLINE } from '../web/src/views/Brand';
 import { HealthPage } from '../web/src/views/Health';
 import { HomePage } from '../web/src/views/Home';
 import { MemoryPage, MemoryView, memoryActions } from '../web/src/views/Memory';
@@ -11,7 +12,7 @@ import { PromptDialog } from '../web/src/views/PromptDialog';
 import { guardPending, LoadError, saveAndClose } from '../web/src/views/page';
 import { findSessions, SessionList, SessionsPage, sessionActions } from '../web/src/views/Sessions';
 import { SettingsPage, SettingsView } from '../web/src/views/Settings';
-import { Enroll } from '../web/src/views/SignIn';
+import { Enroll, SignIn } from '../web/src/views/SignIn';
 import { creationOptions, credentialJSON, fromB64url, toB64url } from '../web/src/webauthn';
 
 const html = (el: Parameters<typeof renderToStaticMarkup>[0]) => renderToStaticMarkup(el);
@@ -108,6 +109,28 @@ describe('labels, loading and empty states', () => {
     expect(loading(createElement(ProjectsPage, { request: never, onOpen: async () => {} }))).toBe('Loading projects…');
     expect(loading(createElement(SettingsPage, { request: never }))).toBe('Loading settings…');
     expect(loading(createElement(HealthPage, { request: never }))).toBe('Running checks…');
+  });
+
+  it('shows the tagline and the four suggestions on Home, disabled while it loads', () => {
+    const home = html(createElement(HomePage, { request: never, onStart: async () => {} }));
+    expect(home).toContain(TAGLINE);
+    for (const text of SUGGESTIONS)
+      expect(home).toMatch(
+        new RegExp(`<button[^>]*disabled=""[^>]*>.*?${text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`),
+      );
+  });
+
+  it('sign-in pages keep their quail heading and add the bird and the egg', () => {
+    const pages = [
+      createElement(Enroll, { onSignedIn: () => {}, token: 'abc' }),
+      createElement(SignIn, { onSignedIn: () => {} }),
+    ];
+    for (const page of pages) {
+      const out = html(page);
+      expect(out).toMatch(/<h1[^>]*>quail<\/h1>/);
+      expect(out.match(/class="pixel-sprite"/g)).toHaveLength(1);
+      expect(out.match(/class="pixel-egg"/g)).toHaveLength(1);
+    }
   });
 
   it('names the New page as the nav does', () => {

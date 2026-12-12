@@ -72,6 +72,15 @@
   --card-1: #231d3d;
   --card-2: #2c2347;
   --card-3: #3a2451;
+  /* The card in a browser: five hard bands from card 1 to card 3, the terminal's blend stepped. */
+  --card-bands: linear-gradient(
+    90deg,
+    var(--card-1) 0 20%,
+    color-mix(in srgb, var(--card-1), var(--card-2)) 20% 40%,
+    var(--card-2) 40% 60%,
+    color-mix(in srgb, var(--card-2), var(--card-3)) 60% 80%,
+    var(--card-3) 80% 100%
+  );
 
   /* Run state: a tool working, done or failed. */
   --status-running: #fdba74;
@@ -539,7 +548,9 @@ a:active {
 }
 .home h1 {
   margin: var(--space-0);
-  font-size: var(--text-2xl);
+  font-family: var(--mono);
+  font-weight: var(--weight-medium);
+  font-size: var(--text-lg);
   line-height: var(--leading-tight);
   letter-spacing: var(--tracking-tight);
   color: var(--text);
@@ -1588,6 +1599,120 @@ details[open] > .tool-row .tool-caret {
   margin: var(--space-0) auto;
 }
 
+/* The brand card: bird, wordmark and egg on one art-pixel grid, standing on a strip of the twilight bands. */
+.brand-card {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  gap: calc(var(--px) * var(--scale) * 4);
+  padding: calc(var(--px) * var(--scale) * 3) calc(var(--px) * var(--scale) * 4) calc(var(--px) * var(--scale) * 4);
+  background: var(--card-bands);
+  border-radius: var(--radius-pixel);
+  overflow: hidden;
+}
+.brand-words {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--px) * var(--scale) * 2);
+}
+.brand-tagline {
+  margin: var(--space-0);
+  font-family: var(--mono);
+  font-size: var(--text-sm);
+  color: var(--text);
+}
+.brand-art,
+.brand-egg {
+  flex: none;
+  display: flex;
+}
+/* The quiet mark on sign-in pages: the wordmark's descender rows hang below the bird's feet, as in the rail. */
+.brand-mark {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  gap: calc(var(--px) * var(--scale) * 4);
+}
+.brand-mark > :nth-child(2) {
+  margin-bottom: calc(var(--px) * var(--scale) * -2);
+}
+@media (max-width: 720px) {
+  .brand-card {
+    --scale: 3;
+  }
+}
+
+/* Suggested prompts: plain rows in one bordered list, not pills. */
+.suggestions {
+  list-style: none;
+  margin: var(--space-0);
+  padding: var(--space-0);
+  display: flex;
+  flex-direction: column;
+  border: var(--line) solid var(--divider);
+  border-radius: var(--radius-control);
+}
+.suggestions li + li {
+  border-top: var(--line) solid var(--divider);
+}
+.suggestion {
+  display: flex;
+  gap: var(--space-2);
+  width: 100%;
+  justify-content: flex-start;
+  min-height: var(--target-min);
+  padding: var(--space-2) var(--space-3);
+  border: var(--space-0);
+  border-radius: var(--radius-pixel);
+  background: transparent;
+  font-family: var(--mono);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-regular);
+  color: var(--text-muted);
+  text-align: left;
+}
+.suggestion:disabled {
+  color: var(--disabled-text);
+}
+.suggestion:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+.suggestion .prompt-glyph {
+  font-size: var(--text-sm);
+  line-height: inherit;
+}
+@media (max-width: 720px) {
+  .suggestion {
+    min-height: var(--target-touch);
+  }
+}
+
+/* The empty conversation: the card, one line and the suggestions in the transcript's own column. */
+.welcome {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  width: min(var(--measure), 100%);
+  margin: var(--space-0) auto;
+}
+.welcome .empty {
+  margin: var(--space-0);
+  padding: var(--space-0);
+  text-align: left;
+}
+/* The busy line keeps to the reading column, like the transcript above it. */
+.scroller-body > .busy-line {
+  width: min(var(--measure), 100%);
+  margin: var(--space-3) auto var(--space-0);
+}
+.page > .brand-card,
+.page > .suggestions {
+  margin-bottom: var(--space-4);
+}
+
 /* Phones: the rail becomes a top bar over the content, its nav a drawer, and 44px for the controls you tap most. */
 @media (max-width: 720px) {
   .app {
@@ -1792,4 +1917,15 @@ details[open] > .tool-row .tool-caret {
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
   }
+}
+/* The card's ground line: the ten bands stretch across its width, one art pixel tall. After the base rules above. */
+.brand-card > .step-gradient {
+  position: absolute;
+  inset: auto 0 0 0;
+  height: calc(var(--px) * var(--scale));
+}
+.brand-card > .step-gradient > * {
+  flex: 1;
+  width: auto;
+  height: 100%;
 }
