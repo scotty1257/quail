@@ -104,6 +104,11 @@ RESULTS_PHASE3
 - **4.5 Subagents:** share the parent's frozen prefix; structured report. Measured on Ollama (1 slot): the child
   reused 2,741 of 2,776 prompt tokens (~135 ms instead of ~2.5 s); the parent's resume re-processed its history
   after the shared prefix (1.3–2.1k tokens, 1.2–1.8 s on these short fixtures — it grows with history).
+- **4.6 Per-step bookkeeping is not worth caching (2026-12-11):** each step serializes the history for the
+  telemetry record, the prefix-break check, the request hash and the size estimate. Measured on this Mac with a
+  540 KB history (about 135k tokens, past the context budget): 0.3 ms to stringify every message and 0.3 ms to
+  estimate, about 1 ms with the HMAC. Prefill of the same request takes seconds, so caching by message would save
+  under 0.1% of a step and risks a stale entry when a message is rewritten (compaction, trimmed output, reminders).
 
 ## Phase 5 — speculative decoding
 
