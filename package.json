@@ -13,7 +13,8 @@
     "mac:app": "node scripts/build-mac-app.mjs",
     "parity": "UPDATE_PARITY=1 vitest run test/parity-inventory.test.ts",
     "fix": "biome check --write .",
-    "build:all": "node scripts/build-all.mjs"
+    "build:all": "node scripts/build-all.mjs",
+    "prepack": "npm run build"
   },
   "license": "MIT",
   "type": "module",
@@ -49,6 +50,7 @@
     "node": ">=22.13"
   },
   "files": [
-    "dist"
+    "dist/quail.js",
+    "dist/app.js"
   ]
 }
