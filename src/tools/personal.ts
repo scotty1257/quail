@@ -3,6 +3,7 @@ import { parseWhen } from '../apple';
 import { nowString } from '../clock';
 import { recall, saveMemory } from '../memory';
 import { searchEpisodes } from '../memory/episodes';
+import { looksSecret } from '../memory/secret';
 import * as store from '../store/db';
 import { defineTool } from './registry';
 
@@ -46,6 +47,13 @@ export const memoryTool = defineTool({
   async run({ action, text, id }, ctx) {
     if (action === 'save') {
       if (!text) return { output: 'text is required to save.', isError: true };
+      // Memory is resent with every conversation and synced to the cloud, so a secret never goes in it.
+      if (looksSecret(text)) {
+        return {
+          output: 'That looks like a password, key or token, which memory never keeps. Save where it is kept instead.',
+          isError: true,
+        };
+      }
       const saved = await saveMemory(ctx.config, text, { source: 'tool' });
       return { output: `Saved memory #${saved.id}.`, summary: 'saved' };
     }

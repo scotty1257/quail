@@ -97,3 +97,16 @@ describe('deleting personal data', () => {
     expect(decide(todosTool, { action: 'done', id: todo })).toEqual({ ask: false });
   });
 });
+
+describe('the memory tool', () => {
+  it('refuses to save what looks like a secret, so it never reaches memory or the cloud', async () => {
+    const before = store.allMemories(500).length;
+    const r = (await memoryTool.run(
+      { action: 'save', text: 'My GitHub token is ghp_abcdefghijklmnopqrstuvwxyz0123456789' },
+      ctx as never,
+    )) as ToolResult;
+    expect(r.isError).toBe(true);
+    expect(r.output).toMatch(/where it is kept/);
+    expect(store.allMemories(500).length).toBe(before);
+  });
+});
