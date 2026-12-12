@@ -5,6 +5,7 @@ import { Attention } from './attention';
 import { Connection, type ConnectionState, readSignedIn } from './connection';
 import { parseRoute, type Route, routePath } from './router';
 import { Conversations } from './store';
+import { applyTheme, readTheme } from './theme';
 import { ApprovePage } from './views/Approve';
 import { Conversation } from './views/Conversation';
 import { HealthPage } from './views/Health';
@@ -184,5 +185,10 @@ function Body({
 }
 
 connection.connect();
+try {
+  applyTheme(readTheme(localStorage));
+} catch {
+  applyTheme('dark');
+}
 const root = document.getElementById('root');
 if (root) createRoot(root).render(<App />);

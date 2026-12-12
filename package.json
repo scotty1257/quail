@@ -11,6 +11,7 @@
     "lint": "biome lint .",
     "check": "biome check . && tsc --noEmit && tsc --noEmit -p web && vitest run",
     "mac:app": "node scripts/build-mac-app.mjs",
+    "icon": "UPDATE_ICON=1 vitest run test/web-pixel.test.ts",
     "parity": "UPDATE_PARITY=1 vitest run test/parity-inventory.test.ts",
     "fix": "biome check --write .",
     "build:all": "node scripts/build-all.mjs",

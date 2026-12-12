@@ -1,5 +1,6 @@
 import { type ReactNode, useState } from 'react';
 import type { FieldWithValue } from '../shapes';
+import { setTheme, type Theme, useTheme } from '../theme';
 import { ErrorLine, LoadError, Loading, Page, type Request, shortDate, useLoad, usePending } from './page';
 
 export type { FieldWithValue } from '../shapes';
@@ -136,6 +137,7 @@ function RevokeRow({ label, action, onRevoke }: { label: ReactNode; action: stri
 /** The settings page: the config fields, then the passkeys and signed-in devices with revoke. */
 export function SettingsPage({ request }: { request: Request }): ReactNode {
   const [error, setError] = useState<string>();
+  const theme = useTheme();
   const fields = useLoad(async () => (await request('config.fields', {})).fields as FieldWithValue[], []);
   const devices = useLoad(async () => (await auth('/auth/devices')) as unknown as Devices, []);
   const revoke = (body: object) =>
@@ -150,6 +152,17 @@ export function SettingsPage({ request }: { request: Request }): ReactNode {
   return (
     <Page title="Settings">
       <ErrorLine text={error} onDismiss={() => setError(undefined)} />
+      <section className="settings-section">
+        <h2>Appearance</h2>
+        <div className="field">
+          <label htmlFor="field-theme">Theme</label>
+          <select id="field-theme" value={theme} onChange={(e) => setTheme(e.target.value as Theme)}>
+            <option value="dark">Dark</option>
+            <option value="light">Light</option>
+          </select>
+          <p className="field-help">Kept in this browser. The terminal has its own setting, ui.background.</p>
+        </div>
+      </section>
       <LoadError what="settings" error={fields.error} onRetry={fields.reload} />
       {fields.data ? (
         <SettingsView fields={fields.data} onSet={onSet} />

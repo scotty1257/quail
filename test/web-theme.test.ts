@@ -1,0 +1,78 @@
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { applyTheme, getTheme, readTheme, setTheme, subscribeTheme, THEME_COLOR } from '../web/src/theme';
+import { SettingsPage } from '../web/src/views/Settings';
+
+const storing = (value: string | null) => ({ getItem: () => value });
+const throwing = () => {
+  throw new Error('blocked');
+};
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe('readTheme', () => {
+  it('is dark unless light was stored', () => {
+    expect(readTheme(storing('light'))).toBe('light');
+    expect(readTheme(storing('dark'))).toBe('dark');
+    expect(readTheme(storing(null))).toBe('dark');
+    expect(readTheme(storing('purple'))).toBe('dark');
+    expect(readTheme({ getItem: throwing })).toBe('dark');
+    expect(readTheme(undefined)).toBe('dark');
+  });
+});
+
+describe('applyTheme', () => {
+  it('sets the data attribute and the theme-color meta', () => {
+    const meta = {
+      content: '',
+      setAttribute(k: string, v: string) {
+        if (k === 'content') this.content = v;
+      },
+    };
+    const doc = {
+      documentElement: { dataset: {} as Record<string, string> },
+      querySelector: (sel: string) => (sel === 'meta[name="theme-color"]' ? meta : null),
+    };
+    applyTheme('light', doc as unknown as Document);
+    expect(doc.documentElement.dataset.theme).toBe('light');
+    expect(meta.content).toBe(THEME_COLOR.light);
+    applyTheme('dark', doc as unknown as Document);
+    expect(meta.content).toBe(THEME_COLOR.dark);
+  });
+
+  it('does nothing without a document', () => {
+    expect(() => applyTheme('light')).not.toThrow();
+  });
+});
+
+describe('setTheme', () => {
+  it('stores, notifies and survives a storage that throws', () => {
+    const setItem = vi.fn();
+    vi.stubGlobal('localStorage', { getItem: () => null, setItem });
+    const seen: string[] = [];
+    const off = subscribeTheme(() => seen.push(getTheme()));
+    setTheme('light');
+    expect(setItem).toHaveBeenCalledWith('quail.theme', 'light');
+    expect(getTheme()).toBe('light');
+    vi.stubGlobal('localStorage', { getItem: throwing, setItem: throwing });
+    setTheme('dark');
+    expect(getTheme()).toBe('dark');
+    expect(seen).toEqual(['light', 'dark']);
+    off();
+    setTheme('light');
+    expect(seen).toHaveLength(2);
+    setTheme('dark');
+  });
+});
+
+describe('the settings page', () => {
+  it('has the Theme select with Dark and Light', () => {
+    const html = renderToStaticMarkup(createElement(SettingsPage, { request: (() => new Promise(() => {})) as never }));
+    expect(html).toContain('<label for="field-theme">Theme</label>');
+    expect(html).toContain('<option value="dark" selected="">Dark</option>');
+    expect(html).toContain('<option value="light">Light</option>');
+  });
+});
