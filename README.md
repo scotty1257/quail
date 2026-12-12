@@ -5,7 +5,7 @@ A terminal harness for local LLMs, built for one Mac: it runs Ornith-1.5-35B-A3B
 ```
 ╭──────────────────────────────────────────────────────╮
 │     ╭╮    quail v0.1.0                               │
-│    ▟◉▶    code · local/ornith-35b                    │
+│    ▟◉▶    code · local/ornith-35b-gguf               │
 │   ▟██▛    ~/repos/my-app                             │
 │    ╹╹     shift+tab: auto mode · /help for commands  │
 ╰──────────────────────────────────────────────────────╯
@@ -429,8 +429,8 @@ A passing run can still be a messy one, so on coding tasks quail also checks eac
 ```toml
 userName = "Scott"
 [models]
-chat  = "local/ornith-35b"
-code  = "local/ornith-35b"
+chat  = "local/ornith-35b-gguf"
+code  = "local/ornith-35b-gguf"
 [think]
 code = true
 [context]
@@ -458,22 +458,31 @@ Other settings worth knowing:
 
 ### Local server: llama-server
 
-Every mode defaults to `local/ornith-35b`, which goes to llama.cpp's `llama-server` on this machine. The part after
-`local/` is only a label: the server holds one model. The `[local]` table says which model and how to run it:
+Every mode defaults to `local/ornith-35b-gguf`, which goes to llama.cpp's `llama-server` on this machine. quail runs
+one server for a whole folder of models (llama.cpp's router mode, `--models-dir`), with one model in memory at a time.
+The `[local]` table says which folder and how to run it:
 
 ```toml
 [local]
-model = "~/models/ornith-35b-gguf/Ornith-1.5-35B-Q4_K_M.gguf"   # ~ is expanded
-port  = 8080                                                    # on 127.0.0.1
-args  = ["-c", "131072", "-np", "1", "-fa", "on", "--jinja", "-ngl", "99"]
-start = true
+models = "~/models"      # ~ is expanded; a relative folder is under your home folder
+port   = 8080            # on 127.0.0.1
+args   = ["-c", "131072", "-np", "1", "-fa", "on", "--jinja", "-ngl", "99"]   # for every model
+start  = true
 ```
 
-When the server isn't running, quail starts it in the background, waits up to 180 s for it to load, and starts it
-again if it stops during a turn. It keeps running after quail exits, so the next session starts with a warm cache. Its
-output goes to `~/.local/share/quail/llama-server.log`. Set `start = false` to run the server yourself. Only your own
-config.toml can set `[local]`; a project's `.quail/settings.toml` can't. A `[providers.local]` of your own replaces
-the built-in provider, and quail won't start it. `quail doctor` checks `llama-server`, the model file and the server.
+A model is `local/<name>`: `<name>` is the folder holding its GGUF (`~/models/ornith-35b-gguf/…gguf` is
+`local/ornith-35b-gguf`) or, for a GGUF at the top of the folder, its file name without `.gguf`. Vision projectors
+(`mmproj…`) and folders without a GGUF, such as MLX models, are skipped. Asking for a model that isn't loaded unloads
+the current one and waits while the new one loads (about 5 s for the 35B), and its prompt cache starts cold; so point
+every role at the same model unless you mean to switch.
+
+When the server isn't running, quail starts it in the background, waits up to 180 s for it, and starts it again if it
+stops during a turn. It keeps running after quail exits, so the next session starts with a warm cache. Its output goes
+to `~/.local/share/quail/llama-server.log`. A llama-server started with `-m` (one model) on the port is refused: stop
+it (`pkill llama-server`) so quail starts one for the folder. Set `start = false` to run the server yourself. Only
+your own config.toml can set `[local]`; a project's `.quail/settings.toml` can't. A `[providers.local]` of your own
+replaces the built-in provider, and quail won't start it. `quail doctor` and `quail models` list the folder's models
+and which one is loaded.
 
 Model names without a `provider/` prefix (`qwen3.5:4b`) still go to Ollama. Semantic memory is off by default,
 because its embedding model was an Ollama one; memory still recalls by keyword. Set `models.embed` (for example

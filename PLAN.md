@@ -46,7 +46,7 @@ Paths:
 
 | Role | Default | Why |
 |---|---|---|
-| ask, chat, code, heavy, fast | `local/ornith-35b`: Ornith-1.5-35B-A3B Q4_K_M on llama-server | 6.8 s per live bench task, 10/10, 86 tok/s (docs/performance.md, "48 GB Mac"). One server holds one model, so every role shares it and nothing swaps. |
+| ask, chat, code, heavy, fast | `local/ornith-35b-gguf`: Ornith-1.5-35B-A3B Q4_K_M on llama-server | 6.8 s per live bench task, 10/10, 86 tok/s (docs/performance.md, "48 GB Mac"). The router keeps one model in memory, so every role shares it and nothing swaps. |
 | embeddings | off (`embed = ""`) | The old default was an Ollama model. Memory recalls by keyword; set `models.embed` to turn semantic search back on. |
 
 The server is configured in `[local]` and started by quail (src/llamastart.ts). Bare model names still go to Ollama;
