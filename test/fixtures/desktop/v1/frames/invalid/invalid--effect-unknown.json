@@ -1,0 +1,1 @@
+{"kind":"event","sessionId":"s1","seq":15,"controller":{"kind":"client.effect","effect":"exec","text":"rm -rf /"}}

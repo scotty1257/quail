@@ -40,6 +40,8 @@ export const methodSchemas = {
     sessionId,
     text: z.string(),
     images: z.array(z.string()).optional(),
+    /** While a turn runs, queue the message to run after it instead of answering busy (1.1). */
+    queue: z.boolean().optional(),
   }),
   'turn.interrupt': z.strictObject({ sessionId }),
   /** Auto mode on or off, the terminal's shift+tab. */
@@ -48,6 +50,16 @@ export const methodSchemas = {
   'decision.answer': z.strictObject({ sessionId, decisionId, answer: answerSchema }),
   'command.list': z.strictObject({}),
   'command.invoke': z.strictObject({ sessionId, line: z.string() }),
+  /**
+   * Hub (1.1): follow a conversation the hub is running, from the frame after `afterSeq`. The reply is a snapshot;
+   * the missed frames follow it, or, when the hub no longer holds them, `reset: true` and a replay of the saved
+   * conversation.
+   */
+  'session.attach': z.strictObject({ sessionId, afterSeq: z.number().int().nonnegative() }),
+  /** Hub (1.1): the conversations running in the hub now. */
+  'session.live': z.strictObject({}),
+  /** Hub (1.1): the owner's answer to a prompt.requested; null cancels it. */
+  'prompt.answer': z.strictObject({ sessionId, promptId: z.string().min(1), value: z.string().nullable() }),
 } as const;
 
 /** The method names a request may carry. */

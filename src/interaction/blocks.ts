@@ -53,7 +53,9 @@ export type ControllerLine =
       preview?: string;
       choices: string[];
     }
-  | { kind: 'approval.answered'; decisionId: string; answer: string };
+  | { kind: 'approval.answered'; decisionId: string; answer: string }
+  /** The conversation was rewritten (/retry, /rewind): start over from the frames that follow. */
+  | { kind: 'transcript.reset' };
 
 /** One line of a replay stream. `seq` numbers the lines in order, so a missing or repeated one can be spotted. */
 export type Frame = { seq: number; event: AgentEvent } | { seq: number; controller: ControllerLine };

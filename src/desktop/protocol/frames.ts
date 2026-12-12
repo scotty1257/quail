@@ -41,6 +41,9 @@ const requestFrame = z.discriminatedUnion('method', [
   requestFor('decision.answer'),
   requestFor('command.list'),
   requestFor('command.invoke'),
+  requestFor('session.attach'),
+  requestFor('session.live'),
+  requestFor('prompt.answer'),
 ]);
 
 const readyFrame = z.strictObject({

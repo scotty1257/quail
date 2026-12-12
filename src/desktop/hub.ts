@@ -1,0 +1,326 @@
+import { realpathSync } from 'node:fs';
+import type { Config } from '../config';
+import * as store from '../store/db';
+import { isInside } from '../tools/fs';
+import { type HostInfo, SessionHost } from './host';
+import type { ErrorCode } from './protocol/errors';
+import type { Frame } from './protocol/frames';
+
+export type RequestFrame = Extract<Frame, { kind: 'request' }>;
+type EventFrame = Extract<Frame, { kind: 'event' }>;
+
+/** How long a conversation with no client attached and no turn running stays open before it is saved and closed. */
+export const IDLE_CLOSE_MS = 30 * 60_000;
+
+export interface HubOptions {
+  config: Config;
+  /** The folders a conversation may run in. A session's folder must be inside one after symlinks are resolved. */
+  roots: string[];
+  /** Event frames kept per conversation for clients that reconnect (default 5000). */
+  eventBuffer?: number;
+  /** Default IDLE_CLOSE_MS; the tests shorten it. */
+  idleCloseMs?: number;
+}
+
+/** Anything the hub can send frames to: a WebSocket, a test's array. */
+export interface HubClient {
+  send(frame: Frame): void;
+}
+
+/** One client's connection to the hub. */
+export interface HubConnection {
+  /** Serve one request. Always sends one reply for its requestId and never throws. */
+  handle(frame: RequestFrame): Promise<void>;
+  /** The client went away. Its conversations keep running. */
+  detach(): void;
+}
+
+/** One running conversation: its host, the clients watching it, and its recent frames. */
+interface Conversation {
+  host: SessionHost;
+  clients: Set<Client>;
+  /** The newest event frames, oldest first, at most eventBuffer of them. */
+  buffer: EventFrame[];
+  idleTimer?: NodeJS.Timeout;
+}
+
+interface Client {
+  id: number;
+  out: HubClient;
+  /** The conversations this client follows: it opened or attached to them. */
+  following: Set<string>;
+}
+
+/**
+ * The engine process behind `quail web`: it runs many conversations at once and lets clients come and go. Each
+ * conversation is a SessionHost whose frames the hub fans out to every client following it and keeps in a ring
+ * buffer, so a client that reconnects gets what it missed (or a replay, when it missed more than the buffer holds).
+ *
+ * Security: this is the gate between a browser and the engine. A conversation runs only in a folder inside the
+ * configured roots after symlinks are resolved, and a client can act only on a conversation it opened or attached to.
+ * An approval is still answered once (the host's broker), whichever client answers it.
+ */
+export class SessionHub {
+  private readonly config: Config;
+  private readonly roots: string[];
+  private readonly eventBuffer: number;
+  private readonly idleCloseMs: number;
+  private readonly conversations = new Map<string, Conversation>();
+  /** Opens in flight: their host has no session id until session.open has replied. */
+  private readonly opening = new Set<SessionHost>();
+  /**
+   * Requests a host is serving, by the id the hub gave them, with the client and the id it used. Two clients may both
+   * call a request "r1", so the hub renames each one on the way in and back on the way out.
+   */
+  private readonly inFlight = new Map<string, { client: Client; requestId: string }>();
+  private clientCount = 0;
+  /** Conversations being saved and closed for idleness; an attach waits for the save before reopening one. */
+  private readonly closing = new Map<string, Promise<void>>();
+
+  constructor(o: HubOptions) {
+    this.config = o.config;
+    this.roots = o.roots.map(resolvedRoot).filter((r): r is string => r !== undefined);
+    this.eventBuffer = o.eventBuffer ?? 5000;
+    this.idleCloseMs = o.idleCloseMs ?? IDLE_CLOSE_MS;
+  }
+
+  attach(out: HubClient): HubConnection {
+    this.clientCount += 1;
+    const client: Client = { id: this.clientCount, out, following: new Set() };
+    return {
+      handle: (frame) => this.handle(client, frame),
+      detach: () => this.detach(client),
+    };
+  }
+
+  /** Interrupt every turn, save every conversation and close them all (the server is stopping). */
+  async closeAll(): Promise<void> {
+    const all = [...this.conversations.values(), ...[...this.opening].map((host) => ({ host }) as Conversation)];
+    this.conversations.clear();
+    this.opening.clear();
+    for (const c of all) clearTimeout(c.idleTimer);
+    await Promise.all(all.map((c) => c.host.closeAll()));
+  }
+
+  /** The conversations running now, for session.live and the server's home page. */
+  live(): (HostInfo & { clients: number })[] {
+    return [...this.conversations.values()].flatMap((c) => {
+      const info = c.host.info();
+      return info ? [{ ...info, clients: c.clients.size }] : [];
+    });
+  }
+
+  private async handle(client: Client, frame: RequestFrame): Promise<void> {
+    try {
+      await this.route(client, frame);
+    } catch (e) {
+      reply(client, frame.requestId, 'unavailable', `The server could not finish that: ${messageOf(e)}`);
+    }
+  }
+
+  private async route(client: Client, frame: RequestFrame): Promise<void> {
+    switch (frame.method) {
+      case 'session.open':
+        return this.open(client, frame as Extract<RequestFrame, { method: 'session.open' }>);
+      case 'session.attach':
+        return this.attachTo(client, frame as Extract<RequestFrame, { method: 'session.attach' }>);
+      case 'session.live':
+        return send(client, { kind: 'reply', requestId: frame.requestId, ok: true, result: { sessions: this.live() } });
+      case 'command.list':
+        // Any host answers this the same way; a throwaway one keeps the list in one place.
+        return new SessionHost({ config: this.config, send: (f) => send(client, f) }).handle(frame);
+    }
+    const sessionId = frame.params.sessionId;
+    const conversation = this.conversations.get(sessionId);
+    if (!conversation || !client.following.has(sessionId)) {
+      return reply(
+        client,
+        frame.requestId,
+        'notFound',
+        'No open conversation has that session id. Open or attach to it first.',
+      );
+    }
+    await conversation.host.handle(this.renamed(client, frame));
+    if (frame.method === 'session.close') this.dropClosed(sessionId);
+  }
+
+  private async open(client: Client, frame: Extract<RequestFrame, { method: 'session.open' }>): Promise<void> {
+    const refusal = this.folderRefusal(frame.params.cwd);
+    if (refusal) return reply(client, frame.requestId, 'untrusted', refusal);
+    const host = this.newHost(client);
+    this.opening.add(host);
+    await host.handle(this.renamed(client, frame));
+    this.opening.delete(host);
+  }
+
+  /** The request under a name unique in the hub; the host's reply to it goes back to this client under its own id. */
+  private renamed<F extends RequestFrame>(client: Client, frame: F): F {
+    const requestId = `c${client.id}/${frame.requestId}`;
+    this.inFlight.set(requestId, { client, requestId: frame.requestId });
+    return { ...frame, requestId };
+  }
+
+  /**
+   * Builds a host whose frames go through the hub. The conversation is registered when session.open replies with
+   * its id; the frames a resumed open sends after that reply then reach the opener through the fan-out.
+   */
+  private newHost(opener: Client): SessionHost {
+    let conversation: Conversation | undefined;
+    const host = new SessionHost({
+      config: this.config,
+      send: (frame) => {
+        if (frame.kind === 'reply') {
+          if (!conversation && frame.ok && typeof frame.result.sessionId === 'string') {
+            const sessionId = frame.result.sessionId;
+            conversation = { host, clients: new Set([opener]), buffer: [] };
+            this.conversations.set(sessionId, conversation);
+            opener.following.add(sessionId);
+          }
+          return this.routeReply(frame);
+        }
+        if (conversation) this.fanOut(conversation, frame);
+      },
+    });
+    return host;
+  }
+
+  private routeReply(frame: Extract<Frame, { kind: 'reply' }>): void {
+    const target = this.inFlight.get(frame.requestId);
+    if (!target) return;
+    this.inFlight.delete(frame.requestId);
+    send(target.client, { ...frame, requestId: target.requestId });
+  }
+
+  private async attachTo(client: Client, frame: Extract<RequestFrame, { method: 'session.attach' }>): Promise<void> {
+    const { sessionId, afterSeq } = frame.params;
+    await this.closing.get(sessionId);
+    let conversation = this.conversations.get(sessionId);
+    let reopened = false;
+    if (!conversation) {
+      conversation = await this.reopen(sessionId);
+      reopened = conversation !== undefined;
+    }
+    if (!conversation) {
+      return reply(client, frame.requestId, 'notFound', 'No conversation has that session id. Check the link.');
+    }
+    const snapshot = conversation.host.snapshotResult() ?? {};
+    const missed = conversation.buffer.filter((f) => f.seq > afterSeq);
+    const oldest = conversation.buffer[0]?.seq ?? conversation.host.currentSeq() + 1;
+    // The client has every frame it needs when the buffer still starts at or before the first one it missed.
+    const reset = reopened || afterSeq + 1 < oldest;
+    conversation.clients.add(client);
+    client.following.add(sessionId);
+    clearTimeout(conversation.idleTimer);
+    conversation.idleTimer = undefined;
+    send(client, {
+      kind: 'reply',
+      requestId: frame.requestId,
+      ok: true,
+      result: reset ? { ...snapshot, reset: true } : snapshot,
+    });
+    // A reopened conversation's buffer holds its whole replay from seq 1. Otherwise a client that missed more than
+    // the buffer gets the saved conversation instead; a turn still streaming shows the rest of its text as it comes.
+    const frames = reopened ? conversation.buffer : reset ? conversation.host.replayForReset() : missed;
+    for (const f of frames) send(client, f);
+  }
+
+  /**
+   * Opens a saved conversation that isn't running (the server restarted, or it was closed for being idle), so a
+   * link to it still works. Its folder must still be inside the roots.
+   */
+  private async reopen(sessionId: string): Promise<Conversation | undefined> {
+    const saved = store.loadSession(sessionId);
+    if (!saved || this.folderRefusal(saved.cwd)) return undefined;
+    // Nobody is watching yet: the client that asked attaches once this returns, and gets the replay then.
+    const nobody: Client = { id: 0, out: { send: () => {} }, following: new Set() };
+    const host = this.newHost(nobody);
+    await host.handle(
+      this.renamed(nobody, {
+        kind: 'request',
+        requestId: `reopen-${sessionId}`,
+        method: 'session.open',
+        params: { cwd: saved.cwd, resume: sessionId },
+      }),
+    );
+    const conversation = this.conversations.get(sessionId);
+    if (!conversation) return undefined;
+    conversation.clients.clear();
+    host.notice('This conversation was reopened from its last save.');
+    return conversation;
+  }
+
+  /** Sends a host's event frame to every client following its conversation, and keeps it for reconnects. */
+  private fanOut(conversation: Conversation, frame: Frame): void {
+    if (frame.kind !== 'event') return;
+    conversation.buffer.push(frame);
+    if (conversation.buffer.length > this.eventBuffer) conversation.buffer.shift();
+    for (const client of conversation.clients) send(client, frame);
+  }
+
+  private detach(client: Client): void {
+    for (const sessionId of client.following) {
+      const conversation = this.conversations.get(sessionId);
+      if (!conversation) continue;
+      conversation.clients.delete(client);
+      if (conversation.clients.size === 0) this.scheduleIdleClose(sessionId, conversation);
+    }
+    client.following.clear();
+  }
+
+  /** A conversation nobody watches is saved and closed after a while; a running turn keeps it open until it ends. */
+  private scheduleIdleClose(sessionId: string, conversation: Conversation): void {
+    clearTimeout(conversation.idleTimer);
+    conversation.idleTimer = setTimeout(() => {
+      if (conversation.clients.size > 0) return;
+      if (conversation.host.info()?.busy) return this.scheduleIdleClose(sessionId, conversation);
+      this.conversations.delete(sessionId);
+      const closed = conversation.host.closeAll().finally(() => this.closing.delete(sessionId));
+      this.closing.set(sessionId, closed);
+    }, this.idleCloseMs);
+    conversation.idleTimer.unref();
+  }
+
+  private dropClosed(sessionId: string): void {
+    const conversation = this.conversations.get(sessionId);
+    if (!conversation || conversation.host.info() !== undefined) return;
+    clearTimeout(conversation.idleTimer);
+    this.conversations.delete(sessionId);
+    for (const client of conversation.clients) client.following.delete(sessionId);
+  }
+
+  /** Why a folder may not host a conversation, or undefined when it may. Fails closed on any path it can't resolve. */
+  private folderRefusal(cwd: string): string | undefined {
+    let real: string;
+    try {
+      real = realpathSync(cwd);
+    } catch {
+      return `The folder ${cwd} does not exist. Choose an existing folder.`;
+    }
+    if (this.roots.some((root) => isInside(root, real))) return undefined;
+    return `${cwd} is outside the folders quail web may use. Add it to web.roots in config.toml.`;
+  }
+}
+
+function resolvedRoot(root: string): string | undefined {
+  try {
+    return realpathSync(root);
+  } catch {
+    return undefined;
+  }
+}
+
+function send(client: Client, frame: Frame): void {
+  try {
+    client.out.send(frame);
+  } catch {
+    // A client that can't take a frame has gone; its socket's close detaches it.
+  }
+}
+
+function reply(client: Client, requestId: string, code: ErrorCode, message: string): void {
+  send(client, { kind: 'reply', requestId, ok: false, error: { code, message } });
+}
+
+function messageOf(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}

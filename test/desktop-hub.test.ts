@@ -1,0 +1,278 @@
+import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { type Config, DEFAULTS } from '../src/config';
+import { SessionHub } from '../src/desktop/hub';
+import { decodeFrame, type Frame } from '../src/desktop/protocol/frames';
+import type { Frame as ReplayFrame } from '../src/interaction/blocks';
+import { replay } from '../src/interaction/reduce';
+import { FakeOllama } from './fake-ollama';
+
+type RequestFrame = Extract<Frame, { kind: 'request' }>;
+type ReplyFrame = Extract<Frame, { kind: 'reply' }>;
+type EventFrame = Extract<Frame, { kind: 'event' }>;
+
+const fake = new FakeOllama();
+const TIMEOUT_MS = 15_000;
+let root = '';
+let hub: SessionHub;
+let nextRequest = 0;
+
+beforeAll(async () => {
+  process.env.QUAIL_DATA_DIR = mkdtempSync(join(tmpdir(), 'quail-hub-'));
+  process.env.QUAIL_DB = join(process.env.QUAIL_DATA_DIR, 't.db');
+  await fake.start();
+});
+afterAll(() => fake.close());
+
+function testConfig(): Config {
+  const models = Object.fromEntries(Object.keys(DEFAULTS.models).map((k) => [k, 'small'])) as Config['models'];
+  return {
+    ...structuredClone(DEFAULTS),
+    host: fake.host,
+    grounding: 'off',
+    checkpoints: false,
+    models,
+    memory: { capture: 'off' },
+  };
+}
+
+beforeEach(() => {
+  fake.reset();
+  root = realpathSync(mkdtempSync(join(tmpdir(), 'quail-hub-root-')));
+  hub = new SessionHub({ config: testConfig(), roots: [root] });
+});
+afterEach(async () => {
+  await hub.closeAll();
+});
+
+/** A client of the hub: the frames it received, and its connection. */
+function client() {
+  const frames: Frame[] = [];
+  const conn = hub.attach({ send: (f) => frames.push(f) });
+  const events = () => frames.filter((f): f is EventFrame => f.kind === 'event');
+  async function call(method: string, params: Record<string, unknown>): Promise<ReplyFrame> {
+    nextRequest += 1;
+    const frame = { kind: 'request', requestId: `r${nextRequest}`, method, params } as RequestFrame;
+    await conn.handle(frame);
+    const reply = frames.find((f): f is ReplyFrame => f.kind === 'reply' && f.requestId === frame.requestId);
+    if (!reply) throw new Error(`no reply for ${method}`);
+    return reply;
+  }
+  async function result(method: string, params: Record<string, unknown>) {
+    const reply = await call(method, params);
+    if (!reply.ok) throw new Error(`${method}: ${reply.error.code} ${reply.error.message}`);
+    return reply.result as Record<string, unknown>;
+  }
+  return { frames, conn, events, call, result };
+}
+
+async function waitFor<T>(pick: () => T | undefined, what: string): Promise<T> {
+  const deadline = Date.now() + TIMEOUT_MS;
+  for (;;) {
+    const found = pick();
+    if (found !== undefined) return found;
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
+    await new Promise((r) => setTimeout(r, 5));
+  }
+}
+
+const controllerOf = (events: EventFrame[], kind: string) =>
+  events.find((f) => f.controller?.kind === kind)?.controller as Record<string, unknown> | undefined;
+
+/** The transcript blocks a client draws from the event frames it holds. */
+const blocksOf = (events: EventFrame[]) =>
+  replay(
+    events.map(
+      (f) => ({ seq: f.seq, ...(f.event ? { event: f.event } : { controller: f.controller }) }) as ReplayFrame,
+    ),
+  ).blocks.map((b) => ({ ...b, id: undefined }));
+
+const slowReply = () => ({ content: 'one two three four five six seven eight', delayMs: 15 });
+
+function projectDir() {
+  const dir = join(root, `p${++nextRequest}`);
+  mkdirSync(dir);
+  return dir;
+}
+
+describe('the session hub', () => {
+  it('a turn survives its client leaving', async () => {
+    // An uninterrupted run, for comparison.
+    fake.script = [slowReply()];
+    const whole = client();
+    const one = (await whole.result('session.open', { cwd: projectDir(), mode: 'chat' })).sessionId as string;
+    await whole.result('turn.submit', { sessionId: one, text: 'count' });
+    await waitFor(() => controllerOf(whole.events(), 'turn.ended'), 'the first run to end');
+
+    fake.script = [slowReply()];
+    const a = client();
+    const sessionId = (await a.result('session.open', { cwd: projectDir(), mode: 'chat' })).sessionId as string;
+    await a.result('turn.submit', { sessionId, text: 'count' });
+    await waitFor(() => a.events().find((f) => f.event?.type === 'text'), 'the first streamed text');
+    a.conn.detach();
+    const seen = a.events();
+    const lastSeen = seen.at(-1)?.seq ?? 0;
+
+    const b = client();
+    await new Promise((r) => setTimeout(r, 40));
+    const attached = await b.result('session.attach', { sessionId, afterSeq: lastSeen });
+    expect(attached.reset).toBeUndefined();
+    await waitFor(() => controllerOf(b.events(), 'turn.ended'), 'the turn to end for the new client');
+    expect(b.events()[0].seq).toBe(lastSeen + 1);
+    expect(blocksOf([...seen, ...b.events()])).toEqual(blocksOf(whole.events()));
+    for (const f of b.frames) expect(decodeFrame(JSON.stringify(f)).ok).toBe(true);
+  });
+
+  it('a waiting approval is still waiting after reconnect', async () => {
+    const cwd = projectDir();
+    writeFileSync(join(cwd, 'a.txt'), 'v1\n');
+    fake.script = [
+      {
+        tool_calls: [
+          { function: { name: 'edit_file', arguments: { path: 'a.txt', old_string: 'v1', new_string: 'v2' } } },
+        ],
+      },
+      { content: 'done' },
+    ];
+    const a = client();
+    const sessionId = (await a.result('session.open', { cwd, mode: 'code' })).sessionId as string;
+    await a.result('turn.submit', { sessionId, text: 'edit it' });
+    const asked = await waitFor(() => controllerOf(a.events(), 'approval.requested'), 'the approval');
+    a.conn.detach();
+
+    const b = client();
+    const snap = await b.result('session.attach', { sessionId, afterSeq: a.events().at(-1)?.seq ?? 0 });
+    expect(snap.pendingDecisions).toEqual([asked.decisionId]);
+    expect((await b.call('decision.answer', { sessionId, decisionId: asked.decisionId, answer: 'yes' })).ok).toBe(true);
+    await waitFor(() => controllerOf(b.events(), 'turn.ended'), 'the turn to end');
+    expect(fake.requests.length).toBe(2);
+  });
+
+  it('attach after the buffer rolled over resets and replays', async () => {
+    hub = new SessionHub({ config: testConfig(), roots: [root], eventBuffer: 3 });
+    fake.script = [slowReply()];
+    const a = client();
+    const sessionId = (await a.result('session.open', { cwd: projectDir(), mode: 'chat' })).sessionId as string;
+    await a.result('turn.submit', { sessionId, text: 'count' });
+    await waitFor(() => controllerOf(a.events(), 'turn.ended'), 'the turn to end');
+    a.conn.detach();
+
+    const b = client();
+    const reply = await b.result('session.attach', { sessionId, afterSeq: 1 });
+    expect(reply.reset).toBe(true);
+    const blocks = blocksOf(b.events()).map((x) => [x.kind, 'text' in x ? x.text : '']);
+    expect(blocks).toContainEqual(['user', 'count']);
+    expect(blocks).toContainEqual(['assistant', 'one two three four five six seven eight']);
+  });
+
+  it('two clients see the same frames, and an approval is answered once', async () => {
+    const cwd = projectDir();
+    writeFileSync(join(cwd, 'a.txt'), 'v1\n');
+    fake.script = [
+      {
+        tool_calls: [
+          { function: { name: 'edit_file', arguments: { path: 'a.txt', old_string: 'v1', new_string: 'v2' } } },
+        ],
+      },
+      { content: 'done' },
+    ];
+    const a = client();
+    const b = client();
+    const sessionId = (await a.result('session.open', { cwd, mode: 'code' })).sessionId as string;
+    await b.result('session.attach', { sessionId, afterSeq: 0 });
+    await a.result('turn.submit', { sessionId, text: 'edit it' });
+    const asked = await waitFor(() => controllerOf(b.events(), 'approval.requested'), 'b to see the approval');
+    const first = await a.call('decision.answer', { sessionId, decisionId: asked.decisionId, answer: 'yes' });
+    const second = await b.call('decision.answer', { sessionId, decisionId: asked.decisionId, answer: 'no' });
+    expect(first.ok).toBe(true);
+    expect(second.ok === false && second.error.code).toBe('stale');
+    await waitFor(() => controllerOf(b.events(), 'turn.ended'), 'the turn to end');
+    expect(controllerOf(a.events(), 'approval.answered')).toMatchObject({ answer: 'yes' });
+    expect(controllerOf(b.events(), 'approval.answered')).toMatchObject({ answer: 'yes' });
+    expect(a.events().map((f) => f.seq)).toEqual(b.events().map((f) => f.seq));
+  });
+
+  it('saves and closes a conversation nobody has watched for a while, and a link to it still opens it', async () => {
+    hub = new SessionHub({ config: testConfig(), roots: [root], idleCloseMs: 30 });
+    fake.script = [{ content: 'Hello.' }];
+    const a = client();
+    const sessionId = (await a.result('session.open', { cwd: projectDir(), mode: 'chat' })).sessionId as string;
+    await a.result('turn.submit', { sessionId, text: 'hi' });
+    await waitFor(() => controllerOf(a.events(), 'turn.ended'), 'the turn to end');
+    a.conn.detach();
+    await waitFor(() => (hub.live().length === 0 ? true : undefined), 'the idle conversation to close');
+    const b = client();
+    expect((await b.result('session.attach', { sessionId, afterSeq: 0 })).sessionId).toBe(sessionId);
+  });
+
+  it('lists the conversations running in it', async () => {
+    const a = client();
+    const cwd = projectDir();
+    const sessionId = (await a.result('session.open', { cwd, mode: 'chat' })).sessionId as string;
+    const live = (await client().result('session.live', {})).sessions as Record<string, unknown>[];
+    expect(live).toEqual([expect.objectContaining({ sessionId, mode: 'chat', cwd, busy: false, clients: 1 })]);
+  });
+
+  it('command.invoke runs /context and emits command.output', async () => {
+    const a = client();
+    const sessionId = (await a.result('session.open', { cwd: projectDir(), mode: 'chat' })).sessionId as string;
+    expect(await a.result('command.invoke', { sessionId, line: '/context' })).toEqual({ ran: true });
+    const out = controllerOf(a.events(), 'command.output');
+    expect(String(out?.markdown)).toMatch(/context/i);
+  });
+
+  it('/model with no argument emits prompt.requested, and prompt.answer applies it', async () => {
+    const a = client();
+    const sessionId = (await a.result('session.open', { cwd: projectDir(), mode: 'chat' })).sessionId as string;
+    const invoked = a.result('command.invoke', { sessionId, line: '/model' });
+    const asked = await waitFor(() => controllerOf(a.events(), 'prompt.requested'), 'the model list');
+    expect(asked.kind).toBe('prompt.requested');
+    expect(asked).toMatchObject({ type: 'pick', title: 'Model' });
+    const items = asked.items as { value: string }[];
+    const chosen = items.find((i) => !i.value.startsWith('__connect:'))?.value ?? '';
+    await a.result('prompt.answer', { sessionId, promptId: asked.promptId, value: chosen });
+    await invoked;
+    expect(controllerOf(a.events(), 'prompt.closed')).toMatchObject({ promptId: asked.promptId });
+    const snap = await a.result('session.snapshot', { sessionId });
+    expect(chosen).not.toBe('');
+    expect(snap.model).toBe(chosen);
+  });
+
+  it('a cwd outside the roots is refused, including through a symlink', async () => {
+    const outside = mkdtempSync(join(tmpdir(), 'quail-hub-outside-'));
+    const a = client();
+    const direct = await a.call('session.open', { cwd: outside, mode: 'chat' });
+    expect(direct.ok === false && direct.error.code).toBe('untrusted');
+    const link = join(root, 'escape');
+    symlinkSync(outside, link);
+    const viaLink = await a.call('session.open', { cwd: link, mode: 'chat' });
+    expect(viaLink.ok === false && viaLink.error.code).toBe('untrusted');
+  });
+
+  it('refuses requests for a session the client has not attached to', async () => {
+    const a = client();
+    const sessionId = (await a.result('session.open', { cwd: projectDir(), mode: 'chat' })).sessionId as string;
+    const b = client();
+    const r = await b.call('turn.submit', { sessionId, text: 'hi' });
+    expect(r.ok === false && r.error.code).toBe('notFound');
+  });
+
+  it('reopens a saved conversation that is no longer running, with a notice', async () => {
+    fake.script = [{ content: 'Hello.' }];
+    const a = client();
+    const sessionId = (await a.result('session.open', { cwd: projectDir(), mode: 'chat' })).sessionId as string;
+    await a.result('turn.submit', { sessionId, text: 'hi' });
+    await waitFor(() => controllerOf(a.events(), 'turn.ended'), 'the turn to end');
+    await hub.closeAll(); // as a restart does
+    hub = new SessionHub({ config: testConfig(), roots: [root] });
+
+    const b = client();
+    const reply = await b.result('session.attach', { sessionId, afterSeq: 9 });
+    expect(reply.reset).toBe(true);
+    const blocks = blocksOf(b.events()).map((x) => [x.kind, 'text' in x ? x.text : '']);
+    expect(blocks).toContainEqual(['assistant', 'Hello.']);
+    expect(b.events().some((f) => f.event?.type === 'notice' && /last save/.test(f.event.text))).toBe(true);
+  });
+});

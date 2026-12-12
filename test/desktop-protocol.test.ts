@@ -30,17 +30,27 @@ describe('valid and invalid frame fixtures', () => {
     expect(valid.map((f) => f.name)).toEqual([
       'event-approval-requested-command.json',
       'event-approval-requested.json',
+      'event-client-effect.json',
+      'event-command-output.json',
+      'event-prompt-closed.json',
+      'event-prompt-requested.json',
       'event-tool-start.json',
+      'event-transcript-reset.json',
       'event-turn-ended.json',
       'hello.json',
       'log.json',
+      'ready-hub.json',
       'ready.json',
       'reject.json',
       'reply-error-stale.json',
       'reply-ok.json',
       'request-decision-answer.json',
+      'request-prompt-answer.json',
+      'request-session-attach.json',
+      'request-session-live.json',
       'request-session-open.json',
       'request-turn-interrupt.json',
+      'request-turn-submit-queued.json',
       'request-turn-submit.json',
     ]);
   });
@@ -93,14 +103,17 @@ describe('request params are checked against their method', () => {
     expect(decodeFrame(line({ sessionId: 's1', auto: true, planMode: true })).ok).toBe(false);
   });
 
-  it('has a params schema for each of the ten methods', () => {
+  it('has a params schema for each of the thirteen methods', () => {
     expect(Object.keys(methodSchemas).sort()).toEqual(
       [
         'command.invoke',
         'command.list',
+        'prompt.answer',
         'decision.answer',
         'queue.recall',
+        'session.attach',
         'session.close',
+        'session.live',
         'session.open',
         'session.setAuto',
         'session.snapshot',

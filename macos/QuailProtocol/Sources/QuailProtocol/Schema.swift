@@ -38,6 +38,8 @@ indirect enum Rule: Sendable {
     /// An object with at least these fields; extra keys are allowed (zod's looseObject).
     case loose([Field])
     case anyOf([Rule])
+    /// JSON null, as zod's `.nullable()` allows alongside another rule.
+    case null
     case agentEvent
     case controllerEvent
 }
@@ -80,6 +82,9 @@ func satisfies(_ value: JSONValue, _ rule: Rule) -> Bool {
         return value.objectValue.map { matchesObject($0, fields, strict: false) } ?? false
     case .anyOf(let rules):
         return rules.contains { satisfies(value, $0) }
+    case .null:
+        if case .null = value { return true }
+        return false
     case .agentEvent:
         return value.objectValue.map(isAgentEvent) ?? false
     case .controllerEvent:

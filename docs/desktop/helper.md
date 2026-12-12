@@ -39,3 +39,20 @@ Closing takes at most five seconds. After that the helper exits without waiting 
 hold the database open for longer than that.
 
 The helper never opens a listening socket. It talks only over its stdin and stdout.
+
+## Protocol 1.1
+
+1.1 adds to 1.0 without changing any 1.0 shape, so a 1.0 app keeps working.
+
+- `turn.submit` takes `queue: true`: while a turn runs, the message waits and runs when the turn ends, as in the
+  terminal. `queue.recall` gives the newest waiting message back. A `queue.updated` event lists what waits.
+- `command.invoke` runs a slash command. What it prints arrives as `command.output` (Markdown); a command that asks
+  (`/model` with no name, `/rewind`) sends `prompt.requested` and waits for `prompt.answer`, which accepts only an
+  offered value or `null` to cancel. Copy, save and "open settings" arrive as `client.effect`, because only the client
+  can do them. `/retry` and `/rewind` send `transcript.reset` before the rewritten conversation.
+- The capability `hub` belongs to the session hub behind `quail web` (`src/desktop/hub.ts`), not to this helper. The hub
+  runs many conversations in one process and keeps the last 5000 event frames of each. `session.attach` follows a
+  conversation from a given seq: the reply is a snapshot, and the missed frames follow it. When the hub no longer holds
+  them, the reply says `reset: true` and the saved conversation follows instead. `session.live` lists the running
+  conversations. The hub runs a conversation only in a folder inside its roots, after symlinks are resolved, and a
+  conversation nobody watches is saved and closed after 30 minutes.

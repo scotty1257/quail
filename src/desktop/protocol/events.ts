@@ -151,4 +151,30 @@ export const controllerSchema = z.discriminatedUnion('kind', [
   }),
   z.strictObject({ kind: z.literal('session.saved'), sessionId: z.string() }),
   z.strictObject({ kind: z.literal('session.closed'), sessionId: z.string(), outcome: z.string() }),
+  /** 1.1: a slash command asks the owner to choose (a list) or to decide (overwrite or not); prompt.answer replies. */
+  z.strictObject({
+    kind: z.literal('prompt.requested'),
+    promptId: z.string(),
+    type: z.enum(['pick', 'confirm']),
+    title: z.string(),
+    body: z.string().optional(),
+    /** A git-style diff of what a confirm would overwrite. */
+    patch: z.string().optional(),
+    items: z.array(z.strictObject({ label: z.string(), value: z.string(), hint: z.string().optional() })),
+  }),
+  /** 1.1: the prompt was answered (from any client) or withdrawn; clients close it. */
+  z.strictObject({ kind: z.literal('prompt.closed'), promptId: z.string() }),
+  /** 1.1: the conversation was rewritten (/retry, /rewind): clear the transcript and fold the frames that follow. */
+  z.strictObject({ kind: z.literal('transcript.reset') }),
+  /** 1.1: Markdown a slash command shows. Display only: it is not part of the conversation. */
+  z.strictObject({ kind: z.literal('command.output'), markdown: z.string() }),
+  /** 1.1: something only the client can do: copy text, save a file, open one of its own pages. */
+  z.strictObject({
+    kind: z.literal('client.effect'),
+    effect: z.enum(['copy', 'save', 'open']),
+    text: z.string().optional(),
+    name: z.string().optional(),
+    surface: z.string().optional(),
+    arg: z.string().optional(),
+  }),
 ]);

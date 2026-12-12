@@ -325,7 +325,7 @@ describe('session host', () => {
     await waitForController('turn.ended');
   });
 
-  it('refuses a second open as busy, an unknown session as notFound, and queue.recall as unavailable', async () => {
+  it('refuses a second open as busy, an unknown session as notFound, and session.live as unavailable', async () => {
     const cwd = projectDir();
     const { sessionId } = await openSession(cwd, { mode: 'chat' });
 
@@ -341,11 +341,41 @@ describe('session host', () => {
     expect(notFound.ok).toBe(false);
     if (!notFound.ok) expect(notFound.error.code).toBe('notFound');
 
-    const recall = request('queue.recall', { sessionId });
-    await host.handle(recall);
-    const unavailable = replyFor(recall.requestId);
+    const live = request('session.live', {});
+    await host.handle(live);
+    const unavailable = replyFor(live.requestId);
     expect(unavailable.ok).toBe(false);
     if (!unavailable.ok) expect(unavailable.error.code).toBe('unavailable');
+    expect(sessionId).toBeTruthy();
+  });
+
+  it('queues a message sent with queue while a turn runs, runs it next, and recall takes the newest back', async () => {
+    const cwd = projectDir();
+    const { sessionId } = await openSession(cwd, { mode: 'chat' });
+    fake.script = [{ content: 'one two three four five', delayMs: 20 }, { content: 'second' }];
+    await submit(sessionId, 'first');
+    for (const text of ['next', 'later']) {
+      const q = request('turn.submit', { sessionId, text, queue: true });
+      await host.handle(q);
+      expect(replyFor(q.requestId)).toMatchObject({ ok: true, result: { queued: true } });
+    }
+    const recall = request('queue.recall', { sessionId });
+    await host.handle(recall);
+    expect(replyFor(recall.requestId)).toMatchObject({ ok: true, result: { text: 'later' } });
+    await waitFor(() => (controllers('turn.ended').length >= 2 ? true : undefined), 'the queued turn to end');
+    expect(controllers('turn.started').map((c) => (c as { input: string }).input)).toEqual(['first', 'next']);
+    expect(controllers('queue.updated').at(-1)).toEqual({ kind: 'queue.updated', items: [] });
+  });
+
+  it('runs a slash command from command.invoke and sends its output as command.output', async () => {
+    const { sessionId } = await openSession(projectDir(), { mode: 'chat' });
+    const inv = request('command.invoke', { sessionId, line: '/help' });
+    await host.handle(inv);
+    expect(replyFor(inv.requestId)).toMatchObject({ ok: true, result: { ran: true } });
+    expect(String((controllers('command.output')[0] as { markdown: string }).markdown)).toMatch(/\/model/);
+    const unknown = request('command.invoke', { sessionId, line: '/no-such-thing' });
+    await host.handle(unknown);
+    expect(replyFor(unknown.requestId)).toMatchObject({ ok: false, error: { code: 'invalid' } });
   });
 
   it('tells the app whether edits run without asking (auto mode) when it opens and in a snapshot', async () => {

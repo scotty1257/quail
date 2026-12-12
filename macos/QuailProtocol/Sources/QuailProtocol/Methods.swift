@@ -10,7 +10,7 @@ enum Methods {
 
     private static let sessionId = req("sessionId", .nonEmptyString)
 
-    /// The params fields of each method. The keys are the ten method names a request may carry.
+    /// The params fields of each method. The keys are the thirteen method names a request may carry.
     static let paramFields: [String: [Field]] = [
         "session.open": [
             req("cwd", .absolutePath),
@@ -21,12 +21,16 @@ enum Methods {
         ],
         "session.snapshot": [sessionId],
         "session.close": [sessionId],
-        "turn.submit": [sessionId, req("text", .string), opt("images", .array(.string))],
+        "turn.submit": [sessionId, req("text", .string), opt("images", .array(.string)), opt("queue", .bool)],
         "turn.interrupt": [sessionId],
         "session.setAuto": [sessionId, req("auto", .bool)],
         "queue.recall": [sessionId],
         "decision.answer": [sessionId, req("decisionId", .nonEmptyString), req("answer", answer)],
         "command.list": [],
         "command.invoke": [sessionId, req("line", .string)],
+        // Hub (1.1): a client that comes back follows a running conversation from where it left off.
+        "session.attach": [sessionId, req("afterSeq", .count)],
+        "session.live": [],
+        "prompt.answer": [sessionId, req("promptId", .nonEmptyString), req("value", .anyOf([.string, .null]))],
     ]
 }

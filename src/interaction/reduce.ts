@@ -84,6 +84,8 @@ function applyController(state: TranscriptState, seq: number, line: ControllerLi
       });
     case 'approval.answered':
       return answerApproval(state, line.decisionId, line.answer);
+    case 'transcript.reset':
+      return EMPTY_TRANSCRIPT;
     default:
       return state;
   }

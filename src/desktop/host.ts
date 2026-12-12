@@ -1,11 +1,15 @@
 import { statSync } from 'node:fs';
 import type { AgentEvent, ApprovalAnswer, ApprovalRequest, Session } from '../agent/session';
+import { expandCommand, loadCommands, parseSlash } from '../commands';
 import { type Config, type Mode, routeModel } from '../config';
 import { acceptedAnswers } from '../interaction/approvals';
 import { COMMAND_DESCRIPTORS } from '../interaction/commands';
 import { replayFrames } from '../interaction/replay';
+import { type CommandHost, type PickItem, runCommand } from '../interaction/slash';
 import { cancelCapture, captureNotice, flushCapture, scheduleCapture } from '../memory/capture';
 import { createSession } from '../modes';
+import { skillMessage, skillSlashName, slashSkills } from '../skillcommand';
+import { loadSkills } from '../skills';
 import { autoModeWarning } from '../startup';
 import * as store from '../store/db';
 import type { ToolResult } from '../tools/registry';
@@ -51,6 +55,22 @@ interface Live {
   /** Turns started so far; the next turn is `t${turns + 1}`. */
   turns: number;
   turn?: RunningTurn;
+  /** Messages sent with `queue: true` while a turn ran, oldest first; each runs when the turn before it ends. */
+  queue: string[];
+  /** Prompts a slash command is waiting on (pick or confirm), by id, with the values they offered. */
+  prompts: Map<string, { offered: Set<string>; resolve: (value: string | undefined) => void }>;
+  /** Prompts asked so far; the next is `p${prompts + 1}`. */
+  promptCount: number;
+}
+
+/** What the session hub reads about the conversation a host serves. */
+export interface HostInfo {
+  sessionId: string;
+  mode: Mode;
+  model: string;
+  title: string | null;
+  cwd: string;
+  busy: boolean;
 }
 
 /**
@@ -124,6 +144,9 @@ export class SessionHost {
         })),
       });
     }
+    if (frame.method === 'session.live' || frame.method === 'session.attach') {
+      return failure('unavailable', 'Only the session hub (quail web) serves that.');
+    }
     const live = this.liveFor(frame.params.sessionId);
     if (!live) return notFound();
     switch (frame.method) {
@@ -132,7 +155,7 @@ export class SessionHost {
       case 'session.close':
         return this.close(live);
       case 'turn.submit':
-        return this.submit(live, frame.params.text);
+        return this.submit(live, frame.params.text, frame.params.queue);
       case 'turn.interrupt':
         return this.interrupt(live);
       case 'session.setAuto':
@@ -140,8 +163,11 @@ export class SessionHost {
       case 'decision.answer':
         return this.decide(live.session.id, frame.params);
       case 'queue.recall':
+        return this.recall(live);
       case 'command.invoke':
-        return unavailableYet();
+        return this.invoke(live, frame.params.line);
+      case 'prompt.answer':
+        return this.answerPrompt(live, frame.params.promptId, frame.params.value);
     }
   }
 
@@ -168,7 +194,7 @@ export class SessionHost {
       pinned: resumed?.pinned,
       summary: resumed?.summary,
     });
-    const live: Live = { session, seq: 0, turns: 0 };
+    const live: Live = { session, seq: 0, turns: 0, queue: [], prompts: new Map(), promptCount: 0 };
     this.live = live;
     // auto and planMode go with the reply because the app has to show auto mode from the start: with autoApprove
     // set, code mode edits files without an approval. Later changes arrive as `mode` events.
@@ -208,15 +234,240 @@ export class SessionHost {
     });
   }
 
-  private submit(live: Live, text: string): Served {
+  private submit(live: Live, text: string, queue = false): Served {
+    if (live.turn && queue) {
+      live.queue.push(text);
+      return ok({ queued: true }, () => this.queueChanged(live));
+    }
     if (live.turn) return busy('A turn is already running. Wait for it to finish, or interrupt it.');
-    live.turns += 1;
-    const turn: RunningTurn = { turnId: `t${live.turns}`, controller: new AbortController(), done: Promise.resolve() };
-    live.turn = turn;
+    const turn = this.newTurn(live);
     // The reply goes out before the turn starts, so the app always sees the turn's id before its first event.
     return ok({ turnId: turn.turnId }, () => {
       turn.done = this.runTurn(live, turn, text);
     });
+  }
+
+  private newTurn(live: Live): RunningTurn {
+    live.turns += 1;
+    const turn: RunningTurn = { turnId: `t${live.turns}`, controller: new AbortController(), done: Promise.resolve() };
+    live.turn = turn;
+    return turn;
+  }
+
+  /** Start a turn now, from the queue or a command (/retry); a message while one runs joins the queue. */
+  private startTurn(live: Live, text: string): void {
+    if (live.turn) {
+      live.queue.push(text);
+      this.queueChanged(live);
+      return;
+    }
+    const turn = this.newTurn(live);
+    turn.done = this.runTurn(live, turn, text);
+  }
+
+  /** The newest queued message comes back to the composer (the terminal's ↑ on a queued message). */
+  private recall(live: Live): Served {
+    const text = live.queue.pop();
+    if (text === undefined) return ok({ text: null });
+    return ok({ text }, () => this.queueChanged(live));
+  }
+
+  private queueChanged(live: Live): void {
+    this.emitController(live, live.turn?.turnId, { kind: 'queue.updated', items: [...live.queue] });
+  }
+
+  /**
+   * Run a slash command typed in a client. Built-ins run against a CommandHost made of protocol frames; a custom
+   * command or a skill becomes a turn, as in the terminal. The reply comes when the command is done, so a command
+   * that asks (prompt.requested) replies after the owner answers.
+   */
+  private async invoke(live: Live, line: string): Promise<Served> {
+    const { cmd, args } = parseSlash(line);
+    // /resume swaps the conversation for another; a client opens an earlier one itself (session.open with resume).
+    if (cmd === '/resume' || cmd === '/sessions')
+      return failure('unavailable', 'Open an earlier conversation from the Sessions page.');
+    const outcome = await runCommand(this.commandHost(live), line);
+    if (outcome === 'ran') return ok({ ran: true });
+    if (outcome === 'busy') return busy(`${cmd} has to wait until quail is done. Stop the turn first.`);
+    const cwd = live.session.cwd;
+    const custom = loadCommands(cwd).find((c) => c.name === cmd.toLowerCase());
+    const skill = custom
+      ? undefined
+      : slashSkills(loadSkills(cwd), loadCommands(cwd)).find((k) => skillSlashName(k) === cmd.toLowerCase());
+    if (!custom && !skill) return failure('invalid', `Unknown command ${cmd}. Type /help for the list.`);
+    let text: string;
+    if (custom) {
+      const expanded = await expandCommand(custom, args, cwd);
+      if (expanded.notice) this.emitEvent(live, undefined, { type: 'notice', text: expanded.notice });
+      text = expanded.text;
+    } else text = skillMessage(skill!, args);
+    this.startTurn(live, text);
+    return ok({ ran: true, turn: true });
+  }
+
+  /** Settle a waiting prompt with the owner's choice. Only an offered value is accepted; null cancels. */
+  private answerPrompt(live: Live, promptId: string, value: string | null): Served {
+    const prompt = live.prompts.get(promptId);
+    if (!prompt) return failure('stale', 'That question was already answered or withdrawn.');
+    if (value !== null && !prompt.offered.has(value)) return failure('invalid', 'That answer was not offered.');
+    live.prompts.delete(promptId);
+    prompt.resolve(value ?? undefined);
+    this.emitController(live, undefined, { kind: 'prompt.closed', promptId });
+    return ok({ accepted: true });
+  }
+
+  private ask(
+    live: Live,
+    p: { type: 'pick' | 'confirm'; title: string; body?: string; patch?: string; items: PickItem[] },
+  ): Promise<string | undefined> {
+    live.promptCount += 1;
+    const promptId = `p${live.promptCount}`;
+    return new Promise((resolve) => {
+      live.prompts.set(promptId, { offered: new Set(p.items.map((i) => i.value)), resolve });
+      this.emitController(live, undefined, {
+        kind: 'prompt.requested',
+        promptId,
+        type: p.type,
+        title: p.title,
+        ...optional({ body: p.body, patch: p.patch }),
+        items: p.items.map((i) => ({ label: i.label, value: i.value, ...optional({ hint: i.hint }) })),
+      });
+    });
+  }
+
+  /** Withdraw every waiting prompt (the conversation is closing): each resolves as cancelled. */
+  private withdrawPrompts(live: Live): void {
+    for (const [promptId, prompt] of live.prompts) {
+      prompt.resolve(undefined);
+      this.emitController(live, undefined, { kind: 'prompt.closed', promptId });
+    }
+    live.prompts.clear();
+  }
+
+  /** The front end a slash command sees in a client: everything goes out as frames to whoever is watching. */
+  private commandHost(live: Live): CommandHost {
+    const effect = (e: Omit<Extract<Controller, { kind: 'client.effect' }>, 'kind'>) =>
+      this.emitController(live, live.turn?.turnId, { kind: 'client.effect', ...e });
+    const say = (markdown: string) =>
+      this.emitController(live, live.turn?.turnId, { kind: 'command.output', markdown });
+    return {
+      session: () => live.session,
+      busy: () => live.turn !== undefined,
+      commands: () => COMMAND_DESCRIPTORS.map((d) => [d.name, d.help] as [string, string]),
+      say,
+      notice: (text) => this.emitEvent(live, live.turn?.turnId, { type: 'notice', text }),
+      pick: (p) => this.ask(live, { type: 'pick', ...p }),
+      confirm: (p) =>
+        this.ask(live, { type: 'confirm', title: p.title, body: p.body, patch: p.patch, items: p.choices }),
+      open: (surface, arg) => effect({ effect: 'open', surface, ...optional({ arg }) }),
+      replaceSession: (next) => {
+        live.session = next;
+        this.statusChanged(live);
+      },
+      resetTranscript: async (how = 'replay') => {
+        this.emitController(live, undefined, { kind: 'transcript.reset' });
+        if (how === 'replay') this.replayInto(live);
+      },
+      refresh: () => this.statusChanged(live),
+      submit: async (text) => this.startTurn(live, text),
+      setAuto: (on) => {
+        live.session.auto = on;
+        if (on) live.session.planMode = false;
+        this.emitEvent(live, live.turn?.turnId, {
+          type: 'mode',
+          planMode: live.session.planMode,
+          auto: live.session.auto,
+        });
+      },
+      setPlanMode: (on) => {
+        live.session.planMode = on;
+        this.emitEvent(live, live.turn?.turnId, { type: 'mode', planMode: on, auto: live.session.auto });
+      },
+      copy: (text) => {
+        effect({ effect: 'copy', text });
+        return true;
+      },
+      save: (name, text) => effect({ effect: 'save', name, text }),
+      diff: (patch) => say(`\`\`\`diff\n${patch}\n\`\`\``),
+      working: (_phase, run) => run(),
+      leave: async () => effect({ effect: 'open', surface: 'home' }),
+    };
+  }
+
+  private statusChanged(live: Live): void {
+    const { session } = live;
+    this.emitController(live, live.turn?.turnId, {
+      kind: 'status.changed',
+      mode: session.mode,
+      auto: session.auto,
+      planMode: session.planMode,
+      model: session.model,
+      think: session.think,
+    });
+  }
+
+  /** Send the saved conversation as event frames to every client, as an open with resume does. */
+  private replayInto(live: Live): void {
+    for (const item of replayFrames(live.session.messages, live.session.tools)) {
+      this.sendEvent(live, item.body as { event: AgentEvent } | { controller: Controller }, item.turnId);
+    }
+  }
+
+  /** The conversation this host serves, for the hub; undefined before session.open. */
+  info(): HostInfo | undefined {
+    const live = this.live;
+    if (!live) return;
+    const { session } = live;
+    return {
+      sessionId: session.id,
+      mode: session.mode,
+      model: session.model,
+      title: session.title,
+      cwd: session.cwd,
+      busy: live.turn !== undefined,
+    };
+  }
+
+  /** The seq of the newest event frame sent. */
+  currentSeq(): number {
+    return this.live?.seq ?? 0;
+  }
+
+  /** What session.snapshot replies, for the hub's session.attach. */
+  snapshotResult(): Record<string, unknown> | undefined {
+    const live = this.live;
+    if (!live) return;
+    const served = this.snapshot(live);
+    return served.ok ? served.result : undefined;
+  }
+
+  /**
+   * The saved conversation as event frames numbered to end at the current seq, for a client that missed more than
+   * the hub keeps. Numbering them below the live stream means the frames that follow still apply in order. When the
+   * replay is longer than the stream so far (it never is in practice: streamed text alone outnumbers it), its oldest
+   * lines are left out.
+   */
+  replayForReset(): EventFrame[] {
+    const live = this.live;
+    if (!live) return [];
+    const bodies = replayFrames(live.session.messages, live.session.tools).slice(-live.seq || undefined);
+    const first = live.seq - bodies.length + 1;
+    return bodies.map(
+      (item, i) =>
+        ({
+          kind: 'event',
+          sessionId: live.session.id,
+          seq: first + i,
+          ...(item.turnId === undefined ? {} : { turnId: item.turnId }),
+          ...(item.body as object),
+        }) as EventFrame,
+    );
+  }
+
+  /** Tell every client something about the conversation (the hub's "reopened from its last save"). */
+  notice(text: string): void {
+    const live = this.live;
+    if (live) this.emitEvent(live, undefined, { type: 'notice', text });
   }
 
   private interrupt(live: Live): Served {
@@ -283,6 +534,12 @@ export class SessionHost {
     scheduleCapture(live.session.config, live.session, (saved) =>
       this.emitEvent(live, undefined, { type: 'notice', text: captureNotice(saved.length) }),
     );
+    // The next queued message runs once this turn has ended, as in the terminal; an interrupt keeps the queue.
+    const next = outcome === 'interrupted' ? undefined : live.queue.shift();
+    if (next !== undefined && this.live === live) {
+      this.queueChanged(live);
+      this.startTurn(live, next);
+    }
   }
 
   /**
@@ -315,6 +572,8 @@ export class SessionHost {
 
   /** Stops a running turn, settles its decisions 'no', and waits for it to end, so the session can be saved. */
   private async retire(live: Live): Promise<void> {
+    live.queue = [];
+    this.withdrawPrompts(live);
     const running = live.turn;
     running?.controller.abort();
     this.broker.cancelAll(live.session.id);
@@ -422,8 +681,4 @@ function notFound(): Served {
 
 function busy(message: string): Served {
   return failure('busy', message);
-}
-
-function unavailableYet(): Served {
-  return failure('unavailable', 'Not available in this version of the helper yet.');
 }

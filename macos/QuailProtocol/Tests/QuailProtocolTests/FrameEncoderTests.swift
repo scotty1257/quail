@@ -19,7 +19,7 @@ struct FrameEncoderTests {
     @Test func helloRoundTrips() throws {
         let line = FrameEncoder.hello(clientName: "Quail.app", clientVersion: "0.1.0")
         let frame = try FrameDecoder.decode(line).get()
-        #expect(frame == .hello(major: 1, minor: 0, clientName: "Quail.app", clientVersion: "0.1.0", requires: []))
+        #expect(frame == .hello(major: 1, minor: 1, clientName: "Quail.app", clientVersion: "0.1.0", requires: []))
     }
 
     /// Every method's example params go out and come back equal: integers stay integers, booleans stay booleans,
@@ -36,6 +36,10 @@ struct FrameEncoderTests {
         ("decision.answer", ["sessionId": .string("s1"), "decisionId": .string("d1"), "answer": editAnswer]),
         ("command.list", [:]),
         ("command.invoke", ["sessionId": .string("s1"), "line": .string("/help")]),
+        ("session.attach", ["sessionId": .string("s1"), "afterSeq": .number(41)]),
+        ("session.live", [:]),
+        ("prompt.answer", ["sessionId": .string("s1"), "promptId": .string("p1"), "value": .null]),
+        ("turn.submit", ["sessionId": .string("s1"), "text": .string("later"), "queue": .bool(true)]),
     ] as [(String, [String: JSONValue])])
     func everyMethodRoundTripsItsParams(method: String, params: [String: JSONValue]) throws {
         let line = try FrameEncoder.request(requestId: "r1", method: method, params: params).get()

@@ -1,0 +1,1 @@
+{"kind":"event","sessionId":"s1","seq":12,"controller":{"kind":"prompt.requested","promptId":"p1","type":"pick","title":"Model","items":[{"label":"local/qwen","value":"local/qwen","hint":"loaded"},{"label":"Connect nvidia","value":"__connect:nvidia"}]}}

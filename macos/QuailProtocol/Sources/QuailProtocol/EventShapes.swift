@@ -79,6 +79,19 @@ let controllerFields: [String: [Field]] = [
     "session.closed": [
         req("kind", .literal("session.closed")), req("sessionId", .string), req("outcome", .string),
     ],
+    // 1.1: slash commands that ask, show, or need the client to act.
+    "prompt.requested": [
+        req("kind", .literal("prompt.requested")), req("promptId", .string), req("type", .oneOf(["pick", "confirm"])),
+        req("title", .string), opt("body", .string), opt("patch", .string),
+        req("items", .array(.strict([req("label", .string), req("value", .string), opt("hint", .string)]))),
+    ],
+    "prompt.closed": [req("kind", .literal("prompt.closed")), req("promptId", .string)],
+    "transcript.reset": [req("kind", .literal("transcript.reset"))],
+    "command.output": [req("kind", .literal("command.output")), req("markdown", .string)],
+    "client.effect": [
+        req("kind", .literal("client.effect")), req("effect", .oneOf(["copy", "save", "open"])), opt("text", .string),
+        opt("name", .string), opt("surface", .string), opt("arg", .string),
+    ],
 ]
 
 /// Whether an object is one of the fourteen engine events, with exactly the fields its type allows.
@@ -87,7 +100,7 @@ func isAgentEvent(_ object: [String: JSONValue]) -> Bool {
     return matchesObject(object, fields, strict: true)
 }
 
-/// Whether an object is one of the nine controller changes, with exactly the fields its kind allows.
+/// Whether an object is one of the fourteen controller changes, with exactly the fields its kind allows.
 func isControllerEvent(_ object: [String: JSONValue]) -> Bool {
     guard let kind = object["kind"]?.stringValue, let fields = controllerFields[kind] else { return false }
     return matchesObject(object, fields, strict: true)

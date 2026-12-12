@@ -4,7 +4,7 @@ import pkg from '../../package.json';
 import { loadConfig } from '../config';
 import { closeDb } from '../store/db';
 import { SessionHost } from './host';
-import { CAPABILITIES, type Frame, MAX_FRAME_BYTES, PROTOCOL } from './protocol';
+import { type Frame, HELPER_CAPABILITIES, MAX_FRAME_BYTES, PROTOCOL } from './protocol';
 import { FrameTransport } from './transport';
 
 /**
@@ -114,7 +114,7 @@ function readyFrame(): Frame {
     kind: 'ready',
     protocol: { major: PROTOCOL.major, minor: PROTOCOL.minor },
     engine: { version: pkg.version },
-    capabilities: [...CAPABILITIES],
+    capabilities: [...HELPER_CAPABILITIES],
     limits: { maxFrameBytes: MAX_FRAME_BYTES },
   };
 }
