@@ -83,11 +83,11 @@ export async function handleAuth(req: IncomingMessage, res: ServerResponse, o: A
   if (!path.startsWith('/auth/')) return false;
   // Who am I: a same-origin GET (browsers send no Origin on it), answered from the cookie and nothing else.
   if (path === '/auth/me' && req.method === 'GET') {
-    const who = principalOf(req, o);
-    return answer(res, who ? 200 : 401, who ?? { error: 'Not signed in.' });
+    const who = passkeyPrincipal(req, o);
+    return answer(res, who ? 200 : 401, who ? { device: who.device } : { error: 'Not signed in.' });
   }
   if (path === '/auth/devices' && req.method === 'GET') {
-    const who = principalOf(req, o);
+    const who = passkeyPrincipal(req, o);
     if (!who) return answer(res, 401, { error: 'Not signed in.' });
     const devices = signedInDevices(clock(o)).map((d) => ({ ...d, current: d.device === who.device }));
     return answer(res, 200, { passkeys: listPasskeys(), devices });
@@ -128,7 +128,7 @@ export async function handleAuth(req: IncomingMessage, res: ServerResponse, o: A
  * passkey is refused, so the owner can't lock themselves out from a browser.
  */
 function revoke(req: IncomingMessage, res: ServerResponse, o: AuthOptions, body: Record<string, unknown>) {
-  if (!principalOf(req, o)) return answer(res, 401, { error: 'Not signed in.' });
+  if (!passkeyPrincipal(req, o)) return answer(res, 401, { error: 'Sign in with your passkey to do that.' });
   if (typeof body.device === 'string' && body.device) {
     return answer(res, 200, { ended: revokeDevice(body.device) });
   }
@@ -149,19 +149,34 @@ function revoke(req: IncomingMessage, res: ServerResponse, o: AuthOptions, body:
  * Who is making the request: the device of a live session cookie, else of a device bearer token. Undefined means
  * nobody, and the caller refuses. A malformed cookie or header is nobody, never an error.
  */
-export function principalOf(req: IncomingMessage, o?: Pick<AuthOptions, 'now'>): { device: string } | undefined {
+export function principalOf(req: IncomingMessage, o?: Pick<AuthOptions, 'now'>): Principal | undefined {
   const now = o?.now?.() ?? Date.now();
   const cookie = cookieValue(req.headers.cookie, COOKIE);
   if (cookie && SECRET_SHAPE.test(cookie)) {
     const device = sessionDevice(cookie, now);
-    if (device) return { device };
+    if (device) return { device, via: 'passkey' };
   }
   const bearer = /^Bearer ([\w-]+)$/.exec(req.headers.authorization ?? '')?.[1];
   if (bearer && SECRET_SHAPE.test(bearer)) {
     const device = deviceForToken(bearer);
-    if (device) return { device };
+    if (device) return { device, via: 'token' };
   }
   return undefined;
+}
+
+/**
+ * Someone signed in. `passkey`: a browser with a session cookie, which may do anything. `token`: a device token from
+ * quail remote login or quail web token, which may only sync memory (the /api/memory routes).
+ */
+export interface Principal {
+  device: string;
+  via: 'passkey' | 'token';
+}
+
+/** Signed in with a passkey: what running the engine, approving a device or revoking one takes. */
+export function passkeyPrincipal(req: IncomingMessage, o?: Pick<AuthOptions, 'now'>): Principal | undefined {
+  const who = principalOf(req, o);
+  return who?.via === 'passkey' ? who : undefined;
 }
 
 async function registerOptions(res: ServerResponse, o: AuthOptions, body: Record<string, unknown>) {

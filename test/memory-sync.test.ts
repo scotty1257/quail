@@ -25,7 +25,7 @@ import {
   unsyncedEvents,
 } from '../src/store/memory';
 import { handleApi } from '../src/web/api';
-import { issueDeviceToken, revokeDevice } from '../src/web/passkeys';
+import { issueDeviceToken, revokeDevice, startSession } from '../src/web/passkeys';
 
 /** The test server answers to its own address, as the real one answers to web.origin. */
 const origin = () => `http://127.0.0.1:${port}`;
@@ -187,13 +187,13 @@ describe('one memory, synced', () => {
 describe('quail remote login', () => {
   it('a device link gives the Mac a token once the owner approves it in the browser', async () => {
     saveKey(REMOTE_KEY, undefined);
-    const browser = onServer(() => issueDeviceToken('phone'));
+    const browser = onServer(() => startSession('phone', Date.now()));
     const printed: string[] = [];
     const approve = async (line: string) => {
       printed.push(line);
       const code = /\/approve#([\w-]+)/.exec(line)?.[1];
       if (!code) return;
-      const headers = { authorization: `Bearer ${browser}`, origin: origin(), 'content-type': 'application/json' };
+      const headers = { cookie: `__Host-quail=${browser}`, origin: origin(), 'content-type': 'application/json' };
       const pending = await fetch(`${origin()}/api/device/pending?code=${code}`, { headers });
       expect(await pending.json()).toMatchObject({ device: 'studio mac' });
       const ok = await fetch(`${origin()}/api/device/approve`, {
@@ -292,5 +292,15 @@ describe('when sync runs', () => {
     expect(syncNotice({ signedOut: true }, remote)).toBe(
       'Memory sync: this Mac is signed out of https://quail.example. Run quail remote login https://quail.example.',
     );
+  });
+});
+
+describe('a device token only syncs memory', () => {
+  it('cannot approve another device or list what is waiting', async () => {
+    const token = onServer(() => issueDeviceToken('mac3'));
+    const headers = { authorization: `Bearer ${token}`, 'content-type': 'application/json' };
+    expect((await fetch(`${origin()}/api/device/pending?code=x`, { headers })).status).toBe(401);
+    const approve = await fetch(`${origin()}/api/device/approve`, { method: 'POST', headers, body: '{"code":"x"}' });
+    expect(approve.status).toBe(401);
   });
 });

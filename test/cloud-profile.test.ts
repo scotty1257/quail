@@ -11,7 +11,7 @@ import { DEFAULTS, loadConfig } from '../src/config';
 import { cloudChecks } from '../src/doctor/system';
 import { autoModeWarning } from '../src/startup';
 import * as store from '../src/store/db';
-import { issueDeviceToken, savePasskey } from '../src/web/passkeys';
+import { savePasskey, startSession } from '../src/web/passkeys';
 import { FakeOllama } from './fake-ollama';
 
 const temp = (name: string) => mkdtempSync(join(tmpdir(), `quail-cloud-${name}-`));
@@ -59,6 +59,13 @@ describe('the image', () => {
     const dockerfile = readFileSync(join(__dirname, '..', 'Dockerfile'), 'utf8');
     expect(dockerfile).toMatch(/QUAIL_DEVICE=cloud\b/);
     expect(dockerfile).toMatch(/QUAIL_CLOUD=1\b/);
+  });
+
+  it('gives git the GitHub token for github.com only, never for another host a clone names', () => {
+    const dockerfile = readFileSync(join(__dirname, '..', 'Dockerfile'), 'utf8');
+    expect(dockerfile).toMatch(/credential\.https:\/\/github\.com\.helper/);
+    expect(dockerfile).not.toMatch(/credential\.helper/);
+    expect(dockerfile).toContain('GITHUB_TOKEN');
   });
 });
 
@@ -150,7 +157,7 @@ describe('a deploy restarts the server', () => {
         'capture = "off"',
       ].join('\n'),
     );
-    const token = issueDeviceToken('test');
+    const session = startSession('test', Date.now());
     store.closeDb();
     fake.script = [{ content: 'never finishes', hang: true }];
 
@@ -176,7 +183,7 @@ describe('a deploy restarts the server', () => {
     );
 
     const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, {
-      headers: { authorization: `Bearer ${token}`, origin: 'https://quail.example', host: 'quail.example' },
+      headers: { cookie: `__Host-quail=${session}`, origin: 'https://quail.example', host: 'quail.example' },
     });
     const frames: Record<string, unknown>[] = [];
     ws.on('message', (m) => frames.push(JSON.parse(String(m))));

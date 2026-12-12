@@ -7,7 +7,7 @@ import type { Config } from '../config';
 import type { SessionHub } from '../desktop/hub';
 import { MAX_FRAME_BYTES } from '../desktop/protocol';
 import { handleApi } from './api';
-import { type AuthOptions, handleAuth, principalOf } from './auth';
+import { type AuthOptions, handleAuth, passkeyPrincipal } from './auth';
 import { serveSocket } from './wschannel';
 
 export interface WebOptions {
@@ -72,7 +72,8 @@ export async function startWebServer(_config: Config, o: WebOptions): Promise<Se
   server.on('upgrade', (req, socket, head) => {
     const refusal = upgradeRefusal(req, url, auth);
     if (refusal) return refuseUpgrade(socket, refusal);
-    wss.handleUpgrade(req, socket, head, (ws) => serveSocket(ws, o.hub));
+    // The sign-in is checked again while the socket is open: signing a device out, or its session expiring, ends it.
+    wss.handleUpgrade(req, socket, head, (ws) => serveSocket(ws, o.hub, () => !!passkeyPrincipal(req, auth)));
   });
   server.on('close', () => wss.close());
   return new Promise((ok, fail) => {
@@ -146,7 +147,7 @@ function upgradeRefusal(
   if ((req.url ?? '').split('?')[0] !== '/ws') return { status: 404, text: 'Not Found' };
   if (req.headers.host?.toLowerCase() !== url.host) return { status: 403, text: 'Forbidden' };
   if (req.headers.origin !== url.origin) return { status: 403, text: 'Forbidden' };
-  if (!principalOf(req, auth)) return { status: 401, text: 'Unauthorized' };
+  if (!passkeyPrincipal(req, auth)) return { status: 401, text: 'Unauthorized' };
   return undefined;
 }
 

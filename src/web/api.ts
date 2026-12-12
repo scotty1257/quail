@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { type Episode, episodesSince, storeEpisode } from '../memory/episodes';
 import { storedProfile } from '../memory/profile';
 import { applyEvent, eventsAfter, MEMORY_KINDS, type MemoryEvent } from '../store/memory';
-import { COOKIE, cookieValue, principalOf, readJson, SECRET_SHAPE } from './auth';
+import { COOKIE, cookieValue, passkeyPrincipal, principalOf, readJson, SECRET_SHAPE } from './auth';
 import { hashSecret, issueDeviceToken, newSecret } from './passkeys';
 
 export interface ApiOptions {
@@ -123,9 +123,14 @@ function route(
       const profile = storedProfile();
       return profile ? answer(res, 200, { ...profile }) : answer(res, 404, { error: 'No profile has been built yet.' });
     }
+    // A device token only syncs memory: linking another device takes the owner, signed in with a passkey.
     case 'GET /api/device/pending':
+      if (!passkeyPrincipal(req, o))
+        return answer(res, 401, { error: 'Sign in with your passkey to approve a device.' });
       return pendingLink(res, query.get('code') ?? '', now);
     case 'POST /api/device/approve':
+      if (!passkeyPrincipal(req, o))
+        return answer(res, 401, { error: 'Sign in with your passkey to approve a device.' });
       return approveLink(res, body, now);
     default:
       return answer(res, 404, { error: 'No such route.' });

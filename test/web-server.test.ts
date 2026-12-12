@@ -9,7 +9,7 @@ import { type Config, DEFAULTS } from '../src/config';
 import { SessionHub } from '../src/desktop/hub';
 import { MAX_FRAME_BYTES, PROTOCOL } from '../src/desktop/protocol';
 import * as store from '../src/store/db';
-import { startSession } from '../src/web/passkeys';
+import { issueDeviceToken, revokeDevice, startSession } from '../src/web/passkeys';
 import { startWebServer } from '../src/web/server';
 import { FakeOllama } from './fake-ollama';
 
@@ -119,6 +119,25 @@ describe('quail web', () => {
     await expect(connect({ origin: ORIGIN, cookie: '__Host-quail=not-a-real-session-id-xx' })).rejects.toThrow('401');
   });
 
+  it('a memory-sync token cannot open the socket: running the engine takes a passkey sign-in', async () => {
+    const token = issueDeviceToken('mac');
+    const refused = connect({ origin: ORIGIN, authorization: `Bearer ${token}` });
+    await expect(refused).rejects.toThrow('401');
+    // Should it ever open, close it so the test ends either way.
+    refused.then((ws) => ws.close()).catch(() => {});
+  });
+
+  it('signing a device out closes its open socket', async () => {
+    const ws = await connect({ origin: ORIGIN, cookie: signedInCookie() });
+    const closed = new Promise<number>((resolve) => ws.on('close', (code) => resolve(code)));
+    ws.send(hello);
+    revokeDevice('laptop');
+    ws.send(JSON.stringify({ kind: 'request', requestId: 'x', method: 'session.live', params: {} }));
+    const code = await Promise.race([closed, new Promise((r) => setTimeout(() => r('still open'), 2000))]);
+    if (code === 'still open') ws.close();
+    expect(code).toBe(1008);
+  });
+
   it('upgrade from another Origin is 403', async () => {
     await expect(connect({ origin: 'https://evil.example', cookie: signedInCookie() })).rejects.toThrow('403');
     await expect(connect({ cookie: signedInCookie() })).rejects.toThrow('403');
@@ -175,7 +194,9 @@ describe('quail web', () => {
     ws.send('{"kind":"nope"}');
     expect(ws.readyState).toBe(WebSocket.OPEN);
     ws.send('[]');
-    expect(await closed).toBe(1008);
+    const code = await Promise.race([closed, new Promise((r) => setTimeout(() => r('still open'), 2000))]);
+    if (code === 'still open') ws.close();
+    expect(code).toBe(1008);
   });
 
   it('static files never serve a path outside staticDir', async () => {
