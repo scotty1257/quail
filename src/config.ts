@@ -85,6 +85,8 @@ export interface Config {
     notifyStyle: 'bell' | 'system' | 'both';
     links: 'auto' | 'on' | 'off';
     background: 'auto' | 'dark' | 'light';
+    /** Inline mode: a resize clears only the screen, keeping the terminal's earlier scrollback (see resizeClear). */
+    preserveScrollback: boolean;
   };
   /**
    * Read answers aloud with macOS `say` (toggle with /say). name: a `say -v` voice (empty = system voice); rate: words
@@ -255,6 +257,7 @@ export const DEFAULTS: Config = {
     notifyStyle: 'bell',
     links: 'auto',
     background: 'auto',
+    preserveScrollback: true,
   },
   voice: {
     speak: false,
@@ -522,6 +525,7 @@ export const CONFIG_TEMPLATE = `# quail configuration — every key is optional;
 # notifyStyle = "bell" # bell | system (macOS notification with the answer) | both
 # links = "auto"       # clickable file paths: auto (known terminals) | on | off
 # background = "auto"  # auto (ask the terminal) | dark | light: picks a readable palette
+# preserveScrollback = true # inline mode: a resize keeps your earlier scrollback (false = wipe it, no repeated transcript)
 
 [voice]                        # macOS: read answers aloud (/say toggles it)
 # speak = false

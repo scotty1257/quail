@@ -251,6 +251,14 @@ export const CONFIG_FIELDS: ConfigField[] = [
     applies: 'restart',
   },
   {
+    key: 'ui.preserveScrollback',
+    section: 'Interface',
+    label: 'Keep scrollback on resize (inline)',
+    help: "Inline mode only: a resize clears the screen but keeps what the terminal held before quail. Off wipes the scrollback too, so the transcript isn't repeated.",
+    kind: 'bool',
+    applies: 'restart',
+  },
+  {
     key: 'ui.notifyAfter',
     section: 'Interface',
     label: 'Notify after (seconds)',

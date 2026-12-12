@@ -111,6 +111,7 @@ _None._
 | config:ui.notify | config | ui.notify |  |
 | config:ui.notifyAfter | config | ui.notifyAfter |  |
 | config:ui.notifyStyle | config | ui.notifyStyle |  |
+| config:ui.preserveScrollback | config | ui.preserveScrollback |  |
 | config:userName | config | userName |  |
 | config:voice.input | config | voice.input |  |
 | config:voice.name | config | voice.name |  |

@@ -576,6 +576,15 @@
     "test": ""
   },
   {
+    "id": "config:ui.preserveScrollback",
+    "kind": "config",
+    "label": "ui.preserveScrollback",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
     "id": "config:userName",
     "kind": "config",
     "label": "userName",

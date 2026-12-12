@@ -24,6 +24,15 @@ const CLEAR_SCREEN = '\x1b[2J\x1b[H';
 const CLEAR_ALL = '\x1b[2J\x1b[3J\x1b[H';
 
 /**
+ * What an inline-mode resize clears before the transcript is reprinted. Wiping the scrollback too (3J) also wiped
+ * whatever the terminal held before quail started, so by default only the screen is cleared
+ * (`ui.preserveScrollback`); the cost is that the reprinted transcript can appear again above in the scrollback.
+ */
+export function resizeClear(preserveScrollback: boolean): string {
+  return preserveScrollback ? CLEAR_SCREEN : CLEAR_ALL;
+}
+
+/**
  * Everything quail does to the terminal around the transcript: the window title (saved on start and put back on
  * exit, registered with the shutdown handler so a crash restores it too), the bell or system notification after a
  * long turn or when it stops to ask, redrawing after a resize, ctrl+l and ctrl+o, and ctrl+z suspend.
@@ -78,7 +87,8 @@ export function useTerminalChrome({
         lastCols = stdout.columns;
         // On the alternate screen Ink redraws the whole frame itself; only re-anchor the view.
         if (fullscreen) return onResize();
-        reprint(true);
+        stdout.write(resizeClear(ui.preserveScrollback));
+        setStaticKey((k) => k + 1);
       }, 80);
     };
     stdout.on('resize', resized);
