@@ -34,6 +34,10 @@ steps to run yourself, in order.
    fly secrets set OPENROUTER_API_KEY=sk-or-…
    ```
 
+   To clone and push private GitHub repositories, add a fine-grained token with contents read and write on the
+   repositories you want, and nothing else: `fly secrets set GITHUB_TOKEN=github_pat_…`. git hands it to
+   github.com only.
+
 4. Deploy, then point your domain at it:
 
    ```sh

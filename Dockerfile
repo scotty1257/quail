@@ -10,12 +10,16 @@ COPY . .
 RUN npm run build
 
 # Run: production dependencies, the built dist/ and the entry script, as a user that owns nothing but /data.
+# git gets the GITHUB_TOKEN secret for https://github.com only (a clone may name any https host), so a clone or push
+# of the owner's private repositories works without a token in any URL.
 FROM node:22-slim
 RUN apt-get update \
   && apt-get install -y --no-install-recommends git ripgrep ca-certificates \
   && rm -rf /var/lib/apt/lists/* \
   && useradd --create-home --home-dir /home/quail --shell /usr/sbin/nologin quail \
-  && mkdir /data && chown quail:quail /data
+  && mkdir /data && chown quail:quail /data \
+  && git config --system credential.https://github.com.helper \
+    '!f() { test "$1" = get && test -n "$GITHUB_TOKEN" && echo username=x-access-token && echo "password=$GITHUB_TOKEN"; }; f'
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --ignore-scripts && npm cache clean --force
