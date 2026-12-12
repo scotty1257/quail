@@ -12,6 +12,13 @@ export type Approval = { ask: boolean; reason?: string; deny?: string };
  * auto mode; then, once the conversation is tainted (`egress`, see egress.ts), a call that can send data out asks
  * the same way; then ask and allow rules; then the tool's risk with auto mode and "always allow" answers.
  */
+/**
+ * Why a recovered call asks. Text can carry a call quoted from a file or page the model read, so allow rules and auto
+ * mode don't cover it; a native call of the same tool would run as usual.
+ */
+export const RECOVERED_REASON =
+  'the model wrote this call as text instead of a real tool call, so it may come from something it read';
+
 export function approvalFor(
   t: ToolDef,
   args: Record<string, unknown>,
@@ -32,10 +39,13 @@ export function approvalFor(
      * every exec command counts as sending data out after a taint.
      */
     egressOffline?: boolean;
+    /** The model wrote this call as text and the parser recovered it: anything beyond a safe read asks. */
+    recovered?: boolean;
   },
 ): Approval {
   const rule = decide(s.rules, t.name, args, s.cwd);
   if (rule === 'deny') return { ask: false, deny: 'a deny rule in your permissions' };
+  if (s.recovered && risk !== 'safe') return { ask: true, reason: RECOVERED_REASON };
   const reason = t.alwaysAsk?.(args as never, s.ctx);
   if (reason) return { ask: true, reason };
   // Desktop input (the screen tool) runs no code, so whether the sandbox can cut the network off doesn't matter to it.

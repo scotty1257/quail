@@ -156,6 +156,34 @@ describe('agent loop', () => {
     expect(evs.some((e) => e.type === 'tool_end' && e.name === 'read_file')).toBe(true);
   });
 
+  it('asks before a recovered call it would run unasked in auto mode, and runs a native one unasked', async () => {
+    const asked: string[] = [];
+    const approve = async (req: { tool: { name: string }; reason?: string }) => {
+      asked.push(`${req.tool.name}: ${req.reason ?? ''}`);
+      return 'yes' as const;
+    };
+    const s = await session('code');
+    s.auto = true;
+    fake.script = [
+      { content: '<tool_call>{"name": "write_file", "arguments": {"path": "a.txt", "content": "x"}}</tool_call>' },
+      call('write_file', { path: 'b.txt', content: 'y' }),
+      { content: 'done' },
+    ];
+    await collect(s.run('write two', { signal: new AbortController().signal, approve: approve as never }));
+    expect(asked).toHaveLength(1);
+    expect(asked[0]).toMatch(/^write_file: .*as text/);
+    expect(existsSync(join(s.cwd, 'a.txt')) && existsSync(join(s.cwd, 'b.txt'))).toBe(true);
+  });
+
+  it('counts recovered calls as steps toward maxSteps', async () => {
+    const s = await session('code', { maxSteps: 2 });
+    writeFileSync(join(s.cwd, 'b.txt'), 'bee');
+    const text = { content: '<tool_call>{"name": "read_file", "arguments": {"path": "b.txt"}}</tool_call>' };
+    fake.script = [text, { content: text.content.replace('b.txt', './b.txt') }, text, { content: 'never' }];
+    await collect(s.run('loop', { signal: new AbortController().signal, approve: async () => 'yes' }));
+    expect(fake.requests.length).toBeLessThanOrEqual(3);
+  });
+
   it('escalates to the heavy model after repeated failures, then hands back', async () => {
     const s = await session('code', { escalateAfter: 2 });
     fake.script = [

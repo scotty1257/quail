@@ -158,6 +158,12 @@ export class Session {
   /** Tools the user said "always" to this session. */
   allowed = new Set<string>();
   /**
+   * Tool calls the model wrote as text, recovered by the parser rather than sent in the native field. Text can be
+   * quoted from a file or a web page the model just read, so such a call always asks before it changes anything
+   * (owner decision D3.3). Kept outside the message so the history sent back stays byte-identical.
+   */
+  private textCalls = new WeakSet<ToolCall>();
+  /**
    * Command prefixes the user said to run outside the sandbox this session ("don't ask again" on the rerun dialog):
    * a matching auto-run command runs unsandboxed from the start (see matchesRerunPrefix).
    */
@@ -577,8 +583,10 @@ export class Session {
     args: Record<string, unknown>,
     risk: Risk,
     taint = this.callEgress(t, args),
+    recovered = false,
   ): Approval {
     return approvalFor(t, args, risk, {
+      recovered,
       rules: this.settings.rules,
       cwd: this.cwd,
       ctx: this.ctx(new AbortController().signal),
@@ -952,6 +960,7 @@ export class Session {
       })) {
         if (ev.type === 'done') {
           const m = ev.message;
+          if (ev.stats.recoveredCalls) for (const c of m.tool_calls ?? []) this.textCalls.add(c);
           const reload = await this.reloadCause(ev.stats.metrics, step, prevUse, sentAt);
           if (reload?.notice) yield { type: 'notice', text: reload.notice };
           // Out of tokens while still thinking: nothing usable came back.
@@ -1499,7 +1508,7 @@ export class Session {
       return;
     }
     const taint = this.callEgress(tool, args);
-    let need = this.needsApproval(tool, args, risk, taint);
+    let need = this.needsApproval(tool, args, risk, taint, this.textCalls.has(call));
     const outside = risk === 'exec' && this.runsOutsideSandbox(name, args);
     // An unsandboxed command has the network: after a taint it asks, as any exec call does where nothing cuts it off.
     if (outside && taint && !need.ask && !need.deny) need = { ask: true, reason: egressReason(taint) };
