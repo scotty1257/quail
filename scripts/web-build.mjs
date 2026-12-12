@@ -4,7 +4,9 @@ import { join } from 'node:path';
 /**
  * The esbuild options for the browser client (web/ → dist/web/app.js and app.css). The client imports only
  * src/interaction, src/desktop/protocol and src/art (the dependency-free art and motion data) from the engine
- * (test/web-build.test.ts holds it to that), so it bundles for the browser with no Node built-ins.
+ * (test/web-build.test.ts holds it to that), so it bundles for the browser with no Node built-ins. It also bundles
+ * Astryx: its stylesheets are inlined into app.css, and the neutral theme's Figtree fonts (.woff2) are emitted
+ * beside it as files the stylesheet links to.
  */
 export function webBuildOptions(outdir) {
   return {
@@ -13,11 +15,11 @@ export function webBuildOptions(outdir) {
     bundle: true,
     platform: 'browser',
     format: 'esm',
-    target: ['es2022', 'safari16'],
+    target: ['es2022', 'safari17'],
     jsx: 'automatic',
     minify: true,
     sourcemap: 'linked',
-    loader: { '.css': 'css' },
+    loader: { '.css': 'css', '.woff2': 'file' },
     logLevel: 'warning',
   };
 }

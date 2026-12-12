@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
+import './astryx.css';
 import './app.css';
 import { Attention } from './attention';
 import { Connection, type ConnectionState, readSignedIn } from './connection';
@@ -14,6 +15,7 @@ import { HealthPage } from './views/Health';
 import { HomePage } from './views/Home';
 import { MemoryPage } from './views/Memory';
 import { ProjectsPage } from './views/Projects';
+import { Root } from './views/Root';
 import { SessionsPage } from './views/Sessions';
 import { SettingsPage } from './views/Settings';
 import { Shell } from './views/Shell';
@@ -199,4 +201,9 @@ try {
   applyTheme('dark');
 }
 const root = document.getElementById('root');
-if (root) createRoot(root).render(<App />);
+if (root)
+  createRoot(root).render(
+    <Root>
+      <App />
+    </Root>,
+  );

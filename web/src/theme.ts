@@ -5,8 +5,11 @@ export type Theme = 'dark' | 'light';
 
 const KEY = 'quail.theme';
 
-/** Each theme's page background, for `<meta name="theme-color">` so the browser's chrome matches the page. */
-export const THEME_COLOR: Record<Theme, string> = { dark: '#1a1625', light: '#fdfcff' };
+/**
+ * Each theme's page background, for `<meta name="theme-color">` so the browser's chrome matches the page: the neutral
+ * theme's --color-background-body (test/web-style.test.ts checks them against it).
+ */
+export const THEME_COLOR: Record<Theme, string> = { dark: '#1b1b1b', light: '#f1f1f1' };
 
 /** The stored theme. Anything but 'light' (missing, unknown, blocked storage) is dark, whatever the OS prefers. */
 export function readTheme(storage?: Pick<Storage, 'getItem'>): Theme {

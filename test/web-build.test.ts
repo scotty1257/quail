@@ -10,9 +10,11 @@ const WEB = join(ROOT, 'web', 'src');
 
 /**
  * Packages the browser client may use (src/art is dependency-free, so it adds none): React to draw, zod through the
- * protocol schemas, marked for Markdown.
+ * protocol schemas, marked for Markdown, and Astryx for the components and the neutral theme.
  */
 const PACKAGES = new Set(['react', 'react-dom', 'react-dom/client', 'react/jsx-runtime', 'zod', 'marked']);
+const isAllowedPackage = (spec: string) =>
+  PACKAGES.has(spec) || spec.startsWith('@astryxdesign/core/') || spec === '@astryxdesign/theme-neutral/built';
 
 describe('the browser client', () => {
   it('bundles for the browser without Node built-ins', async () => {
@@ -37,7 +39,7 @@ describe('the browser client', () => {
             target.startsWith('src/desktop/protocol') ||
             target.startsWith('src/art/');
           if (!allowed) stray.push(`${file} → ${spec}`);
-        } else if (!PACKAGES.has(spec)) stray.push(`${file} → ${spec}`);
+        } else if (!isAllowedPackage(spec)) stray.push(`${file} → ${spec}`);
       }
     }
     expect(stray).toEqual([]);

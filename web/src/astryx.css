@@ -1,0 +1,27 @@
+/*
+ * Astryx, then quail's accent on top of it. The order matters: fonts, the reset, the components, then the neutral
+ * theme's tokens; quail's own rules (app.css) load after all of them.
+ */
+@import "@astryxdesign/theme-neutral/fonts.css";
+@import "@astryxdesign/core/reset.css";
+@import "@astryxdesign/core/astryx.css";
+@import "@astryxdesign/theme-neutral/theme.css";
+
+/*
+ * quail's purple, light then dark: LIGHT_PALETTE.accent and DARK_PALETTE.accent from src/art/palette.ts. Astryx's
+ * primary buttons, links, focus ring and selected states all read these tokens, so re-pointing them is the whole
+ * theme change. text-accent is the darker (light) and lighter (dark) purple that reads at 4.5:1 as text.
+ */
+[data-astryx-theme] {
+  --color-accent: light-dark(#7c3aed, #b794f6);
+  --color-accent-muted: light-dark(#7c3aed24, #b794f633);
+  --color-on-accent: light-dark(#ffffff, #1a1625);
+  --color-text-accent: light-dark(#6d28d9, #c9aefa);
+  --color-icon-accent: light-dark(#7c3aed, #b794f6);
+}
+
+/* The selected page in the sidebar: a purple tint and purple text. */
+.astryx-side-nav-item[data-selected] {
+  background-color: var(--color-accent-muted);
+  color: var(--color-text-accent);
+}
