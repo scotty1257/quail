@@ -4,7 +4,7 @@ import { compactNotice } from '../agent/compaction';
 import type { Session } from '../agent/session';
 import { loadAgents } from '../agents';
 import { isHarnessMessage, stripContext, toMarkdown } from '../attachments';
-import type { Checkpoint, Checkpoints } from '../checkpoints';
+import { type Checkpoint, type Checkpoints, RestoreError } from '../checkpoints';
 import { type CustomCommand, expandCommand, loadCommands, parseSlash } from '../commands';
 import { ensureConfigFile } from '../config';
 import { saveModelChoice } from '../configedit';
@@ -833,7 +833,8 @@ async function rewindTo(ctx: SlashContext, cps: Checkpoints, cp: Checkpoint, kee
         );
     }, 0);
   } catch (e) {
-    notice(`Rewind failed: ${(e as Error).message}`, 'error');
+    // A RestoreError says itself what was and wasn't restored and where the pre-rewind files are.
+    notice(e instanceof RestoreError ? e.message : `Rewind failed: ${(e as Error).message}`, 'error');
   }
 }
 

@@ -1,7 +1,7 @@
-import { writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { Checkpoints } from '../src/checkpoints';
+import { Checkpoints, RestoreError } from '../src/checkpoints';
 import { MAX_DIFF_BYTES } from '../src/fileside';
 import { conflictPatch } from '../src/ui/conflict';
 import { tempDir } from './helpers';
@@ -92,5 +92,61 @@ describe('/rewind conflicts: failing closed', () => {
     expect(c.now).toMatchObject({ kind: 'large', size: MAX_DIFF_BYTES + 2 });
     expect(c.restored).toMatchObject({ kind: 'large', size: MAX_DIFF_BYTES + 1 });
     expect(conflictPatch(c)).toContain('too large to diff');
+  });
+});
+
+describe('/rewind that fails partway (P1.9)', () => {
+  /** quail changed a.txt and made new.txt; the user's edit to b.txt is kept, so the per-path restore runs. */
+  async function keepingB() {
+    const cwd = tempDir('rewind-partial');
+    writeFileSync(join(cwd, 'a.txt'), 'a0\n');
+    writeFileSync(join(cwd, 'b.txt'), 'b0\n');
+    const cps = new Checkpoints(cwd);
+    const cp = (await cps.snapshot('turn', 0))!;
+    const mark = await cps.beginTool();
+    writeFileSync(join(cwd, 'a.txt'), 'a1\n');
+    writeFileSync(join(cwd, 'new.txt'), 'n1\n');
+    await cps.endTool(mark);
+    await cps.settle();
+    writeFileSync(join(cwd, 'b.txt'), 'mine\n');
+    return { cwd, cps, cp };
+  }
+
+  it('stops at the first failure, names what was and was not restored, and points at the saved state', async () => {
+    const { cwd, cps, cp } = await keepingB();
+    const runner = cps as unknown as GitRunner;
+    const git = runner.git.bind(cps);
+    vi.spyOn(runner, 'git').mockImplementation(async (args, timeout) => {
+      if (args.includes('rm')) throw new Error('unlink failed');
+      return git(args, timeout);
+    });
+    const err = (await cps.restore(cp, { keep: ['b.txt'] }).catch((e) => e)) as RestoreError;
+    expect(err).toBeInstanceOf(RestoreError);
+    expect(err.restored).toEqual([]);
+    expect(err.notRestored.sort()).toEqual(['a.txt', 'new.txt']);
+    expect(err.before).toMatch(/^[0-9a-f]{40}$/);
+    expect(err.message).toMatch(/Not restored: .*a\.txt/);
+    expect(readFileSync(join(cwd, 'a.txt'), 'utf8')).toBe('a1\n'); // untouched: the restore stopped before it
+    expect(existsSync(join(cwd, 'new.txt'))).toBe(true);
+  });
+
+  it('changes nothing when a file to remove is no longer a plain file', async () => {
+    const { cwd, cps, cp } = await keepingB();
+    const runner = cps as unknown as GitRunner;
+    const git = runner.git.bind(cps);
+    // Between planning and removing, new.txt became a folder (a race with the user or a build).
+    vi.spyOn(runner, 'git').mockImplementation(async (args, timeout) => {
+      const out = await git(args, timeout);
+      if (args[0] === 'commit' && args.some((a) => a.startsWith('before rewind'))) {
+        rmSync(join(cwd, 'new.txt'));
+        mkdirSync(join(cwd, 'new.txt'));
+      }
+      return out;
+    });
+    const err = (await cps.restore(cp, { keep: ['b.txt'] }).catch((e) => e)) as RestoreError;
+    expect(err).toBeInstanceOf(RestoreError);
+    expect(err.restored).toEqual([]);
+    expect(err.message).toMatch(/new\.txt/);
+    expect(readFileSync(join(cwd, 'a.txt'), 'utf8')).toBe('a1\n');
   });
 });

@@ -1,6 +1,6 @@
 import { execFile, execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, realpathSync, statSync } from 'node:fs';
+import { existsSync, lstatSync, realpathSync, statSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, relative, sep } from 'node:path';
@@ -504,17 +504,47 @@ export class Checkpoints {
       '-m',
       `before rewind to ${cp.sha.slice(0, 8)}`,
     ]);
+    const before = (await this.git(['rev-parse', 'HEAD'])).stdout.trim();
     const keep = new Set(keepPaths);
-    if (!keep.size) await this.git(['reset', '--hard', '--quiet', cp.sha]);
-    else await this.restoreExcept(cp, keep);
+    const targets = changed.map((c) => c.split('\t').at(-1) ?? '').filter((p) => !keep.has(p));
+    try {
+      if (!keep.size) await this.git(['reset', '--hard', '--quiet', cp.sha]);
+      else await this.restoreExcept(cp, keep, before);
+    } catch (e) {
+      if (e instanceof RestoreError) throw e;
+      throw await this.partialFailure(cp, targets, before, e);
+    }
     // Kept files differ from the checkpoint, so measuring later changes from it keeps them flagged for a later rewind.
     this.settled = cp.sha;
+    this.turnTree = undefined;
     this.list = this.list.filter((c) => c.time <= cp.time);
     return changed;
   }
 
-  /** Put every changed path but `keep` back as `cp` has it: files created since are removed, the rest checked out. */
-  private async restoreExcept(cp: Checkpoint, keep: Set<string>) {
+  /**
+   * After a git step failed partway through a restore: which of `targets` now match the checkpoint and which don't,
+   * as an error that says so and how to get the pre-rewind files back. Never claims a full restore.
+   */
+  private async partialFailure(cp: Checkpoint, targets: string[], before: string, e: unknown): Promise<RestoreError> {
+    const why = ((e as { stderr?: string }).stderr || (e as Error).message || String(e)).trim().split('\n')[0];
+    let still: Set<string>;
+    try {
+      await this.stage();
+      still = new Set(await this.names(['diff', '--cached', cp.sha]));
+    } catch {
+      still = new Set(targets); // can't tell: say nothing was restored rather than claim too much
+    }
+    const restored = targets.filter((p) => !still.has(p));
+    const notRestored = targets.filter((p) => still.has(p));
+    return new RestoreError(why, restored, notRestored, before, this.gitDir);
+  }
+
+  /**
+   * Put every changed path but `keep` back as `cp` has it: files created since are removed, the rest checked out.
+   * Every file to remove is checked first, so a path that changed shape since the plan (a file that became a folder)
+   * stops the rewind before anything is touched.
+   */
+  private async restoreExcept(cp: Checkpoint, keep: Set<string>, before: string) {
     const { stdout } = await this.git(['diff', '--cached', '--name-status', '--no-renames', '-z', cp.sha]);
     const fields = stdout.split('\0').filter(Boolean);
     const added: string[] = [];
@@ -524,9 +554,55 @@ export class Checkpoints {
       if (keep.has(path)) continue;
       (status === 'A' ? added : back).push(path);
     }
+    const odd = added.filter((p) => {
+      try {
+        const st = lstatSync(join(this.cwd, p));
+        return !st.isFile() && !st.isSymbolicLink();
+      } catch {
+        return false; // already gone: nothing to remove
+      }
+    });
+    if (odd.length)
+      throw new RestoreError(
+        `${odd.join(', ')} ${odd.length === 1 ? 'is' : 'are'} no longer a plain file`,
+        [],
+        [...added, ...back],
+        before,
+        this.gitDir,
+        true,
+      );
     // --literal-pathspecs: a file named `*.txt` is that file, not every .txt file.
     for (const chunk of chunks(added)) await this.git(['--literal-pathspecs', 'rm', '-q', '-f', '--', ...chunk]);
     for (const chunk of chunks(back)) await this.git(['--literal-pathspecs', 'checkout', cp.sha, '--', ...chunk]);
+  }
+}
+
+/**
+ * A rewind that did not finish: which paths went back to the checkpoint, which didn't, and the shadow commit holding
+ * every file as it was just before the rewind started, so the user can take any of them back.
+ */
+export class RestoreError extends Error {
+  constructor(
+    why: string,
+    readonly restored: string[],
+    readonly notRestored: string[],
+    readonly before: string,
+    gitDir: string,
+    nothingChanged = false,
+  ) {
+    const list = (paths: string[]) => paths.slice(0, 10).join(', ') + (paths.length > 10 ? ', …' : '');
+    const head = nothingChanged
+      ? `Nothing was rewound: ${why}. Run /rewind again to see the files as they are now.`
+      : `Rewind stopped partway (${why}). ` +
+        (restored.length ? `Restored: ${list(restored)}. ` : 'No file was restored. ') +
+        (notRestored.length ? `Not restored: ${list(notRestored)}.` : '');
+    super(
+      nothingChanged
+        ? head
+        : `${head} Every file as it was before the rewind is saved; to take one back: ` +
+            `git --git-dir=${gitDir} --work-tree=. checkout ${before.slice(0, 12)} -- <path>`,
+    );
+    this.name = 'RestoreError';
   }
 }
 
