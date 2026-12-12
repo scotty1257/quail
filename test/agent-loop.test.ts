@@ -1,4 +1,5 @@
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -477,9 +478,18 @@ describe('checkpoints', () => {
     expect(readFileSync(join(cwd, 'a.txt'), 'utf8')).toBe('v1');
   });
 
+  /** Put a plain file where `cwd`'s checkpoint repository goes, so snapshots fail until unblock() removes it. */
+  function blockCheckpoints(cwd: string) {
+    const dir = join(process.env.QUAIL_DATA_DIR!, 'checkpoints');
+    mkdirSync(dir, { recursive: true });
+    const repo = join(dir, `${createHash('sha1').update(cwd).digest('hex').slice(0, 16)}.git`);
+    writeFileSync(repo, 'not a repository');
+    return () => rmSync(repo);
+  }
+
   it('says once when it cannot snapshot', async () => {
-    gitConfig('[[[ not a git config\n');
     const s = await session('code', { checkpoints: true });
+    blockCheckpoints(s.cwd);
     fake.script = [{ content: 'one' }, { content: 'two' }];
     const first = await collect(s.run('one', { signal: sig(), approve: yes }));
     const second = await collect(s.run('two', { signal: sig(), approve: yes }));
@@ -488,13 +498,13 @@ describe('checkpoints', () => {
   });
 
   it('starts snapshotting once the git problem is fixed, without a restart', async () => {
-    gitConfig('[[[ not a git config\n');
     const { Checkpoints } = await import('../src/checkpoints');
     const cwd = mkdtempSync(join(tmpdir(), 'quail-loop-proj-'));
     writeFileSync(join(cwd, 'a.txt'), 'v1');
+    const unblock = blockCheckpoints(cwd);
     const cps = new Checkpoints(cwd);
     expect(await cps.snapshot('before', 0)).toBeUndefined();
-    gitConfig('');
+    unblock();
     expect((await cps.snapshot('before', 1))?.sha).toMatch(/^[0-9a-f]{40}$/);
   });
 });

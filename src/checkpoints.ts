@@ -81,7 +81,27 @@ function literalPattern(path: string): string {
  * The shadow repository still reads the user's global git config. Signing would make every snapshot commit fail
  * when the key is locked or missing (--no-verify skips hooks, not signing), and a snapshot needs no signature.
  */
-const UNSIGNED = ['-c', 'commit.gpgsign=false', '-c', 'tag.gpgsign=false'];
+/**
+ * Options for every command on the shadow repository. Signing is off, and attributes come from the empty tree rather
+ * than the project's .gitattributes, so a project can't route its files through a filter, diff or merge driver.
+ */
+const UNSIGNED = [
+  '-c',
+  'commit.gpgsign=false',
+  '-c',
+  'tag.gpgsign=false',
+  // git's well-known empty tree: no attributes at all, so files are stored and restored byte for byte.
+  '--attr-source=4b825dc642cb6eb9a060e54bf8d69288fbee4904',
+];
+
+/**
+ * The environment for the shadow repository's git: quail's own, without the user's system and global git config.
+ * Those can define filters (git-lfs's clean and smudge), hooks (core.hooksPath), fsmonitor and line-ending rewrites,
+ * which would run programs on every snapshot and change what a rewind writes back.
+ */
+function shadowGitEnv(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
+  return { ...process.env, ...extra, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' };
+}
 
 export class Checkpoints {
   private gitDir: string;
@@ -121,8 +141,7 @@ export class Checkpoints {
       timeout,
       maxBuffer: 50_000_000,
       env: {
-        ...process.env,
-        ...env,
+        ...shadowGitEnv(env),
         GIT_AUTHOR_NAME: 'quail',
         GIT_AUTHOR_EMAIL: 'quail@localhost',
         GIT_COMMITTER_NAME: 'quail',
@@ -414,7 +433,7 @@ export class Checkpoints {
           '--',
           ...relPaths,
         ],
-        { cwd: this.cwd, timeout: 5000, encoding: 'utf8' },
+        { cwd: this.cwd, timeout: 5000, encoding: 'utf8', env: shadowGitEnv() },
       );
       return out === '';
     } catch {
@@ -727,7 +746,10 @@ function catBlobs(gitDir: string, oids: string[]): Promise<Map<string, Buffer>> 
   const out = new Map<string, Buffer>();
   if (!oids.length) return Promise.resolve(out);
   return new Promise((resolve, reject) => {
-    const child = spawn('git', [`--git-dir=${gitDir}`, 'cat-file', '--batch'], { stdio: ['pipe', 'pipe', 'pipe'] });
+    const child = spawn('git', [`--git-dir=${gitDir}`, 'cat-file', '--batch'], {
+      stdio: ['pipe', 'pipe', 'pipe'],
+      env: shadowGitEnv(),
+    });
     const parts: Buffer[] = [];
     let stderr = '';
     const timer = setTimeout(() => child.kill(), 60_000);
