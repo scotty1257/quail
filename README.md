@@ -329,6 +329,30 @@ Other files in a skill's folder (scripts, references) belong to the skill.
   a `SKILL.md` over 256 KB is skipped. `quail doctor` lists skipped skills and why. Benchmarks and `quail eval` don't
   load your skills, so their results stay comparable.
 
+### Screen control (macOS)
+
+In chat and code mode the model has a `screen` tool for working in your Mac apps:
+
+- `look` lists the controls of an app's front window as numbered lines, like `12 button "Save"`; `click` acts on one of
+  those numbers, or on a point in a screenshot.
+- `type`, `key` (such as `cmd+s`) and `scroll` act on the app the model last looked at or names; `focus` brings an app
+  to the front, and keys and clicks only reach the app in front. `apps` lists running apps.
+- `screenshot` sends an image of the window, to a local model that can see images (llama-server with a vision
+  projector, or an Ollama vision model). Any other model is told to use `look`. Once more than three screenshots
+  collect, the older ones are dropped from the conversation to keep prompts small.
+
+**Permissions.** Turn on Accessibility (to read and control apps) and Screen Recording (for screenshots) for the
+terminal app you run quail in, under System Settings → Privacy & Security, then restart that terminal. The first use
+builds a small helper with the Xcode command line tools (`xcode-select --install`). `quail doctor` checks all of this.
+
+**Approvals.** Looking, listing apps and screenshots run without asking, but count as reading something private, so
+later network calls ask first. Every click, keystroke, scroll and focus asks first like a shell command, and the
+dialog shows exactly what will happen (`type "hello" into TextEdit, then presses Return`). Auto mode runs them without
+asking, except that typing, keys and clicks in a terminal, an editor with a terminal (VS Code, Cursor, Windsurf, Zed),
+Script Editor, Automator or Shortcuts always ask, since there they amount to running commands. quail never focuses or
+sends input to the terminal it runs in, and refuses terminals altogether when it can't tell which one that is. The
+screen tool isn't available to `quail serve` clients.
+
 ### Local API: `quail serve`
 
 `quail serve [port]` starts an HTTP API on 127.0.0.1 (default port 4317) and prints a token. Start it in the directory
