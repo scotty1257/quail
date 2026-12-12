@@ -12,3 +12,31 @@ export function childEnv(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
   if ((globalThis as Record<symbol, unknown>)[LAUNCHER_NODE_ENV]) delete env.NODE_ENV;
   return { ...env, ...extra };
 }
+
+/** Variables a server quail starts needs to run at all; nothing here holds a key or a token. */
+const BASE_VARS = ['PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'LANG', 'TMPDIR', 'TERM'];
+
+/** `$NAME` in a configured value: read from quail's environment. */
+export const ENV_REF = /\$([A-Z_][A-Z0-9_]*)/g;
+
+/** `value` with each `$NAME` replaced by that variable from quail's environment (empty when unset). */
+export const expandEnvRefs = (value: string) => value.replace(ENV_REF, (_, n: string) => process.env[n] ?? '');
+
+/** The variables named by `$NAME` in `values` that are not set (names only: never a value). */
+export function missingEnvRefs(values: Iterable<string>): string[] {
+  const names = new Set([...values].flatMap((v) => [...v.matchAll(ENV_REF)].map((m) => m[1])));
+  return [...names].filter((n) => !process.env[n]);
+}
+
+/**
+ * The environment for an MCP or language server: only the BASE_VARS and LC_* from quail's own, plus `extra` with its
+ * `$NAME` references expanded. A server is third-party code; inheriting everything would hand it every API key and
+ * token exported in the shell. An MCP server that needs more names it in its `env` table, or sets `inheritEnv = true`.
+ */
+export function serverEnv(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {};
+  for (const [k, v] of Object.entries(process.env))
+    if (v !== undefined && (BASE_VARS.includes(k) || k.startsWith('LC_'))) env[k] = v;
+  for (const [k, v] of Object.entries(extra)) env[k] = expandEnvRefs(v);
+  return env;
+}

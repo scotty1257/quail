@@ -1,3 +1,4 @@
+import { expandEnvRefs, missingEnvRefs } from '../util/childenv';
 import {
   type McpServerConfig,
   type McpTransport,
@@ -8,9 +9,6 @@ import {
 
 /** How long a notification's POST (which nobody waits on) or the closing DELETE may stay open. */
 const FIRE_AND_FORGET_MS = 10_000;
-
-/** `$NAME` in a header value, read from the environment. */
-const ENV_REF = /\$([A-Z_][A-Z0-9_]*)/g;
 
 /** MCP over streamable HTTP: one POST per message; JSON or SSE replies; the session in Mcp-Session-Id. */
 export class HttpTransport implements McpTransport {
@@ -53,18 +51,11 @@ export class HttpTransport implements McpTransport {
 
   /** Environment variables named in `headers` that aren't set (reported with an auth failure). */
   private missingEnv(): string[] {
-    return [
-      ...new Set(Object.values(this.cfg.headers ?? {}).flatMap((v) => [...v.matchAll(ENV_REF)].map((m) => m[1]))),
-    ].filter((n) => !process.env[n]);
+    return missingEnvRefs(Object.values(this.cfg.headers ?? {}));
   }
 
   private headers(): Record<string, string> {
-    const extra = Object.fromEntries(
-      Object.entries(this.cfg.headers ?? {}).map(([k, v]) => [
-        k,
-        v.replace(ENV_REF, (_, n: string) => process.env[n] ?? ''),
-      ]),
-    );
+    const extra = Object.fromEntries(Object.entries(this.cfg.headers ?? {}).map(([k, v]) => [k, expandEnvRefs(v)]));
     return {
       'content-type': 'application/json',
       accept: 'application/json, text/event-stream',

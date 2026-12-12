@@ -9,7 +9,10 @@ export interface McpServerConfig {
   /** Extra HTTP headers, e.g. { Authorization = "Bearer …" }. Values like "$NAME" are read from the environment. */
   headers?: Record<string, string>;
   args?: string[];
+  /** stdio: variables for the server, on top of a minimal environment. Values like "$NAME" are read from quail's. */
   env?: Record<string, string>;
+  /** stdio: pass quail's whole environment (every exported key and token) instead of the minimal one. Default false. */
+  inheritEnv?: boolean;
   cwd?: string;
   /** false: keep it in the config but don't start it. */
   enabled?: boolean;

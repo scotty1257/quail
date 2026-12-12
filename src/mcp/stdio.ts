@@ -1,5 +1,5 @@
 import { type ChildProcessWithoutNullStreams, spawn } from 'node:child_process';
-import { childEnv } from '../util/childenv';
+import { childEnv, expandEnvRefs, missingEnvRefs, serverEnv } from '../util/childenv';
 import type { McpServerConfig, McpTransport, OutgoingMessage, TransportEvents } from './transport';
 
 /**
@@ -32,7 +32,7 @@ export class StdioTransport implements McpTransport {
   connect() {
     const child = spawn(this.cfg.command!, this.cfg.args ?? [], {
       cwd: this.cfg.cwd,
-      env: childEnv(this.cfg.env),
+      env: this.environment(),
       stdio: ['pipe', 'pipe', 'pipe'],
       detached: true,
     });
@@ -44,9 +44,26 @@ export class StdioTransport implements McpTransport {
     child.on('error', (e) => this.events.onClosed(`could not start \`${this.cfg.command}\`: ${e.message}`));
     child.on('exit', (code) =>
       this.events.onClosed(
-        `exited${code !== null ? ` with code ${code}` : ''}${this.stderr.trim() ? `: ${this.stderr.trim().split('\n').at(-1)}` : ''}`,
+        `exited${code !== null ? ` with code ${code}` : ''}${this.stderr.trim() ? `: ${this.stderr.trim().split('\n').at(-1)}` : ''}${this.unsetNote()}`,
       ),
     );
+  }
+
+  /**
+   * What the server runs with: a minimal environment plus its `env` table by default, or all of quail's with
+   * `inheritEnv = true` (see serverEnv).
+   */
+  private environment(): NodeJS.ProcessEnv {
+    const env = this.cfg.env ?? {};
+    if (!this.cfg.inheritEnv) return serverEnv(env);
+    return childEnv(Object.fromEntries(Object.entries(env).map(([k, v]) => [k, expandEnvRefs(v)])));
+  }
+
+  /** Names the `$NAME`s in the env table that weren't set, the likely reason a server that needs a token quit. */
+  private unsetNote(): string {
+    const missing = missingEnvRefs(Object.values(this.cfg.env ?? {}));
+    if (!missing.length) return '';
+    return ` (${missing.join(', ')} ${missing.length === 1 ? 'is' : 'are'} not set in quail's environment)`;
   }
 
   initialized() {}

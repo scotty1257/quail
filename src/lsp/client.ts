@@ -2,7 +2,7 @@ import { type ChildProcessWithoutNullStreams, spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { extname } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { childEnv } from '../util/childenv';
+import { serverEnv } from '../util/childenv';
 import { type Diagnostic, frame, type IncomingMessage, normUri, takeFrames } from './protocol';
 import { languageId, type ResolvedServer } from './servers';
 
@@ -42,7 +42,8 @@ export class LspClient {
     this.proc = spawn(server.command[0], server.command.slice(1), {
       cwd: root,
       stdio: ['pipe', 'pipe', 'pipe'],
-      env: childEnv(),
+      // A language server runs project code paths but needs no keys: the minimal environment (see serverEnv).
+      env: serverEnv(),
     });
     this.proc.stdout.on('data', (d: Buffer) => this.onData(d));
     this.proc.stderr.on('data', (d: Buffer) => (this.stderr = (this.stderr + d.toString()).slice(-4000)));

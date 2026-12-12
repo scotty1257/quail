@@ -389,7 +389,8 @@ quail can use tools from [MCP](https://modelcontextprotocol.io) servers, local (
 [mcp.servers.notes]
 command = "npx"
 args = ["-y", "@modelcontextprotocol/server-filesystem", "/Users/you/notes"]
-# env = { TOKEN_VAR = "…" }   # extra environment for the server
+# env = { GITHUB_TOKEN = "$GITHUB_TOKEN" }   # what the server needs from your environment ($NAME is read from it)
+# inheritEnv = true           # pass your whole environment, every exported key and token (default false)
 # trust = true                # run its tools without asking
 # enabled = false             # keep it here but don't start it
 # startup_timeout = 30        # seconds to answer at start (default 10), for a slow first npx download
@@ -405,6 +406,12 @@ Tools the server marks read-only (and not also destructive) run straight away; t
 has `trust = true`. A tool whose name is already taken, by one of quail's own tools or another server's, is skipped
 with a warning; rename the server to use it. `/mcp` lists the servers and their tools, and `quail doctor` checks that
 each one starts.
+
+A stdio server does not see your environment. It gets `PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL`, `LANG`, `LC_*`,
+`TMPDIR` and `TERM`, plus what its `env` table names, so an API key exported in your shell reaches only the servers
+you hand it to. If the server quits and a `$NAME` in its `env` isn't set, the error names the variable. Set
+`inheritEnv = true` for a server that needs the whole environment. Language servers quail starts for `code_nav` and
+edit checks get the same minimal environment.
 
 ### Health check: `quail doctor`
 
