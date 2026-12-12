@@ -248,7 +248,7 @@ model, click its name under the composer: the list holds every model quail can r
 cloud) with a search box, and `/model save` keeps the choice for that mode.
 
 The page is drawn from the terminal's own art: the pixel quail, the wordmark, the spinning egg and the twilight
-palette. It is dark by default; choose Light under Settings, Appearance, Theme. The choice is kept in that browser
+palette. The rail on the left lists your recent conversations (on a phone, open Menu). It is dark by default; choose Light under Settings, Appearance, Theme. The choice is kept in that browser
 and does not change the terminal's `ui.background`.
 
 To run it on Fly.io with a remote model, follow docs/web/deploy.md: the image keeps everything on one volume, and in
