@@ -112,6 +112,8 @@ export function startupNotices(
     mcp: { name: string; alive: boolean; error?: string }[];
     /** MCP tools left out because their name was taken (see collectMcpTools). */
     mcpSkipped?: string[];
+    /** What the start-up trust picker turned on, when the user trusted the project there. */
+    trusted?: string;
   },
 ): [string, Tone][] {
   const out: [string, Tone][] = [];
@@ -120,6 +122,7 @@ export function startupNotices(
   if (s.messages.length) out.push([`Resumed “${s.title ?? 'session'}”`, 'ok']);
   const recovered = takeDbRecovery();
   if (recovered) out.push([recovered, 'warn']);
+  if (o.trusted) out.push([o.trusted, 'ok']);
   if (s.settings.untrusted && !o.oneShot) out.push([s.settings.untrusted, 'warn']);
   const autoWarning = autoModeWarning(s);
   if (autoWarning && !o.oneShot) out.push([autoWarning, 'warn']);

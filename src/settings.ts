@@ -27,12 +27,26 @@ export interface Rules {
   ask: string[];
 }
 
+/** What in a project waits for trust, for the start-up picker to list one per line. */
+export interface TrustNeeds {
+  /** One entry per thing that stays off, in the words of the untrusted notice. */
+  needs: string[];
+  /** The project was trusted before and changed since (or its language servers did). */
+  again: boolean;
+  /** Said when settings.toml is among the needs: trust covers the hooks as written, not the scripts they call. */
+  caveat?: string;
+  /** Said once after trusted.json was in the old global format: why earlier trust no longer counts. */
+  note?: string;
+}
+
 export interface Settings {
   rules: Rules;
   hooks: Hook[];
   checks: Checks;
   /** The project wants trust-requiring things (settings, command shell) that stay off until /trust: what and why. */
   untrusted?: string;
+  /** The same as `untrusted`, as data for the start-up trust picker; unset when trusting wouldn't help (a parse error). */
+  trustNeeds?: TrustNeeds;
   /** The user trusted this project directory with its settings and command files as they are now (/trust). */
   trusted: boolean;
   projectFile?: string;
@@ -449,8 +463,11 @@ function trustedNames(files: string[]): string[] {
   });
 }
 
-/** What /trust and `quail trust` say they turned on, given the files trustProject returned. */
-export function trustedSummary(files: string[], cwd: string): string {
+/**
+ * What /trust and `quail trust` say they turned on, given the files trustProject returned. `beforeSession` is the
+ * start-up picker: the session isn't built yet, so instructions and agents load now and there is nothing to restart.
+ */
+export function trustedSummary(files: string[], cwd: string, o: { beforeSession?: boolean } = {}): string {
   const servers = allProjectServerBinaries(cwd);
   const parts: string[] = [];
   if (files.length)
@@ -458,7 +475,10 @@ export function trustedSummary(files: string[], cwd: string): string {
       `Trusted ${trustedNames(files).join(', ')} as they are now: hooks, checks, allow rules, command shell and project skills are on until one of them changes.`,
     );
   // The system prompt is frozen for the cache and agents load with the session, so these wait for a new one.
-  if (files.some((f) => PROJECT_INSTRUCTION_FILES.includes(f) || f.startsWith(`${PROJECT_AGENTS_DIR}/`)))
+  if (
+    !o.beforeSession &&
+    files.some((f) => PROJECT_INSTRUCTION_FILES.includes(f) || f.startsWith(`${PROJECT_AGENTS_DIR}/`))
+  )
     parts.push('Project instructions and agents take effect in a new session (restart quail).');
   if (files.includes(SETTINGS_FILE)) parts.push(SCRIPTS_CAVEAT);
   if (servers.length)
@@ -513,7 +533,11 @@ export function loadSettings(config: Config, cwd: string, extra: Partial<Rules> 
     const needs = changed.length
       ? [...needsTrust, `${changed.join(', ')} changed since you last trusted this project`]
       : needsTrust;
-    out.untrusted = untrustedNotice(needs, trusted || changed.length > 0);
+    const again = trusted || changed.length > 0;
+    const caveat = needs.includes(SETTINGS_NEED) ? SCRIPTS_CAVEAT : undefined;
+    const note = oldTrustNote();
+    out.untrusted = untrustedNotice(needs, again, caveat, note);
+    out.trustNeeds = { needs, again, caveat, note };
     return out;
   };
 
@@ -586,19 +610,23 @@ function trustNeeds(cwd: string, files: TrustFile[], trusted: boolean): string[]
 }
 
 /**
- * The startup notice for what waits for /trust. The first time it shows after trusted.json was in the old global
- * format, it says why earlier trust no longer counts, and the file is rewritten so that line shows once.
+ * The first time trust needs are reported after trusted.json was in the old global format: why earlier trust no
+ * longer counts. The file is rewritten so the line shows once.
  */
-function untrustedNotice(needs: string[], trusted: boolean): string {
+function oldTrustNote(): string | undefined {
+  if (!readTrust().old) return undefined;
+  try {
+    writeTrust({});
+  } catch {}
+  return 'quail now ties trust to each project; trust it again with /trust.';
+}
+
+/** The startup notice for what waits for /trust. */
+function untrustedNotice(needs: string[], again: boolean, caveat?: string, note?: string): string {
   const how = '/trust, or `quail trust` in a shell';
-  let text = `${needs.join('; and ')}. They stay off until you trust this project${trusted ? ' again' : ''}: ${how}.`;
-  if (needs.includes(SETTINGS_NEED)) text += ` ${SCRIPTS_CAVEAT}`;
-  if (readTrust().old) {
-    text += ' quail now ties trust to each project; trust it again with /trust.';
-    try {
-      writeTrust({});
-    } catch {}
-  }
+  let text = `${needs.join('; and ')}. They stay off until you trust this project${again ? ' again' : ''}: ${how}.`;
+  if (caveat) text += ` ${caveat}`;
+  if (note) text += ` ${note}`;
   return text;
 }
 

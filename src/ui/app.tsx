@@ -54,6 +54,8 @@ export interface AppProps {
   warm?: Promise<void>;
   /** Fill the terminal (alternate screen) with a scrollable transcript instead of printing into scrollback. */
   fullscreen?: boolean;
+  /** What the start-up trust picker turned on, said once the app opens. */
+  trustedNotice?: string;
   /** Called when /resume switches to another session, so the caller saves that one on the way out. */
   onSession?: (s: Session) => void;
 }
@@ -67,6 +69,7 @@ export function App({
   showBanner = true,
   warm,
   fullscreen = false,
+  trustedNotice,
   onSession,
 }: AppProps) {
   const { exit } = useApp();
@@ -191,6 +194,7 @@ export function App({
       codeFromRepo,
       mcp: mcpClients(),
       mcpSkipped: mcpSkipped(),
+      trusted: trustedNotice,
     }))
       notice(text, tone);
     refreshStatus();

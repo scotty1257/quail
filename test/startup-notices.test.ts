@@ -24,6 +24,12 @@ describe('startupNotices', () => {
     ]);
   });
 
+  it('says what the start-up trust picker turned on', () => {
+    expect(startupNotices(session(), { mcp: [], trusted: 'Trusted AGENTS.md as it is now.' })).toEqual([
+      ['Trusted AGENTS.md as it is now.', 'ok'],
+    ]);
+  });
+
   it('names the MCP tools skipped because their name was taken', () => {
     const skipped =
       'MCP server "web": skipped its tool "search" because the name web_search is taken; rename the server in [mcp.servers.web] to use it.';

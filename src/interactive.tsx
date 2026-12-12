@@ -3,14 +3,17 @@ import { render } from 'ink';
 import pkg from '../package.json';
 import type { Session } from './agent/session';
 import { fail } from './cli/fail';
-import { type Config, DEFAULTS, keepAlive, requestCtx } from './config';
+import { type Config, DEFAULTS, keepAlive, type Mode, requestCtx } from './config';
 import { loadedModels, warmup } from './llm/client';
 import { backfillEmbeddings } from './memory';
+import { loadSettings, type TrustNeeds, trustedSummary, trustProject } from './settings';
 import { shutdown } from './shutdown';
+import type { FrontEnd } from './startup';
 import { App } from './ui/app';
 import { inkOptions } from './ui/inkoptions';
 import { captureMouse, setMouseReporting } from './ui/mouse';
 import { applyLightPalette, setAccent, theme } from './ui/theme';
+import { shouldOfferTrust } from './ui/trustpicker';
 import type { Worktree } from './worktree';
 
 /** What the Ink front end needs besides the session. */
@@ -26,6 +29,8 @@ export interface InteractiveOptions {
   worktree?: Worktree;
   /** Plain `quail` chose code mode because the folder is a git repo; the app says so at start-up. */
   codeFromRepo?: boolean;
+  /** What the start-up trust picker turned on, when the user trusted the project there. */
+  trustedNotice?: string;
   /** Called when the app swaps to another session (/new, /resume), so the shutdown saves the right one. */
   onSession: (s: Session) => void;
 }
@@ -99,6 +104,7 @@ export async function runInteractive(session: Session, o: InteractiveOptions): P
       showBanner={interactive}
       warm={warm}
       fullscreen={fullscreen}
+      trustedNotice={o.trustedNotice}
       onSession={(s) => {
         current = s;
         o.onSession(s);
@@ -129,4 +135,34 @@ export async function runInteractive(session: Session, o: InteractiveOptions): P
   process.stdout.write('\n');
   // Don't wait on whatever is still open (a model stream /exit cut off, a slow MCP server): everything is saved.
   process.exit();
+}
+
+/**
+ * At a terminal, ask whether to trust a project that wants to run its own setup, before the session reads it.
+ * Returns what trusting turned on, for the app to say; undefined when nothing was trusted. Ctrl+C there quits.
+ */
+export async function offerTrust(
+  config: Config,
+  cwd: string,
+  o: { frontEnd: FrontEnd['kind']; mode: Mode; today: boolean },
+): Promise<string | undefined> {
+  let needs: TrustNeeds | undefined;
+  const offer = shouldOfferTrust({
+    ...o,
+    stdinTTY: !!process.stdin.isTTY,
+    stdoutTTY: !!process.stdout.isTTY,
+    trustNeeds: () => {
+      needs = loadSettings(config, cwd).trustNeeds;
+      return needs;
+    },
+  });
+  if (!offer || !needs) return undefined;
+  const { askTrust } = await import('./ui/trustdialog');
+  const choice = await askTrust(needs);
+  if (choice === 'quit') {
+    shutdown.run();
+    process.exit(130);
+  }
+  if (choice === 'not-now') return undefined;
+  return trustedSummary(trustProject(cwd), cwd, { beforeSession: true });
 }

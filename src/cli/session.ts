@@ -2,7 +2,7 @@ import chalk from 'chalk';
 import type { Session } from '../agent/session';
 import { type Config, routeModel } from '../config';
 import { type OutputFormat, runHeadless } from '../headless';
-import { runInteractive } from '../interactive';
+import { offerTrust, runInteractive } from '../interactive';
 import { managedLocal } from '../llamastart';
 import { listModels, OllamaUnavailable } from '../llm/client';
 import { missingKey, remoteModel } from '../llm/providers';
@@ -106,6 +106,8 @@ export async function sessionCommand(config: Config, { sub, positionals, values,
   if (config.profile) await (await import('../profile-cli')).enforceProfile(config);
   await checkModel(config, model);
   await startMcpServers(config, !headlessRun && mode !== 'ask' && !today);
+  // Before the session is built, so trusting here loads project instructions and agents in this session.
+  const trustedNotice = await offerTrust(config, cwd, { frontEnd: frontEnd.kind, mode, today });
 
   const session = createSession({
     config,
@@ -140,6 +142,7 @@ export async function sessionCommand(config: Config, { sub, positionals, values,
     inline: !!values.inline,
     worktree,
     codeFromRepo: fromRepo,
+    trustedNotice,
     onSession: (s) => {
       current = s;
     },
