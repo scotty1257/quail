@@ -302,6 +302,25 @@ describe('the browser stylesheet', () => {
     expect(buttonValue([], [], 'background')).toBe('transparent');
   });
 
+  it('makes the command palette opaque inside the dock, where glass cannot blur the page', () => {
+    const palette = parseRules(rules).find((r) => r.selectors.includes('.dock-panel .menu'));
+    expect(palette?.body).toMatch(/background-color:\s*var\(--glass-tint\)/);
+    expect(palette?.body).toMatch(/(?<!-webkit-)backdrop-filter:\s*none/);
+  });
+
+  it('keeps the composer placeholder on one line, clipped', () => {
+    const placeholder = parseRules(rules).find((r) => r.selectors.includes('.composer textarea:placeholder-shown'));
+    expect(placeholder?.body).toMatch(/white-space:\s*nowrap/);
+    expect(placeholder?.body).toMatch(/text-overflow:\s*ellipsis/);
+  });
+
+  it('hangs a wrapped plan step under its own text, not its checkbox', () => {
+    const step = parseRules(rules).find((r) => r.selectors.includes('.step'));
+    expect(step?.body).toMatch(/padding-left:/);
+    const box = parseRules(rules).find((r) => r.selectors.includes('.step::before'));
+    expect(box?.body).toMatch(/position:\s*absolute/);
+  });
+
   it('has a description and a theme colour that matches the background', () => {
     expect(HTML).toMatch(/<meta name="description" content="[^"]+"/);
     expect(HTML).toContain(`<meta name="theme-color" content="${tokens().bg}"`);

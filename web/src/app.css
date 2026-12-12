@@ -188,6 +188,10 @@
   /* The composer's block cursor: one character wide, a little taller than the text. */
   --cursor-w: 1ch;
   --cursor-h: 1.25em;
+  /* Half a cell between the cursor and the placeholder that follows it. */
+  --cursor-gap: 0.5ch;
+  /* A plan step's checkbox. */
+  --step-box: 0.75rem;
   --ease: cubic-bezier(0.2, 0, 0, 1);
 
   color-scheme: dark;
@@ -749,18 +753,21 @@ details[open] > .tool-row .tool-caret {
   font-size: var(--text-sm);
 }
 .step {
+  position: relative;
+  padding-left: calc(var(--step-box) + var(--space-3));
   overflow-wrap: anywhere;
 }
 /* A pixel checkbox: empty, half filled while in progress, filled when done. */
 .step::before {
   content: "";
-  display: inline-block;
-  width: var(--space-3);
-  height: var(--space-3);
-  margin-right: var(--space-3);
+  position: absolute;
+  left: var(--space-0);
+  top: calc((1lh - var(--step-box)) / 2);
+  box-sizing: border-box;
+  width: var(--step-box);
+  height: var(--step-box);
   border: var(--ring) solid var(--text-faint);
   border-radius: var(--radius-pixel);
-  vertical-align: baseline;
 }
 .step-in_progress::before {
   border-color: var(--accent);
@@ -1078,6 +1085,7 @@ details[open] > .tool-row .tool-caret {
   font-size: var(--text-md);
   color: var(--accent);
   line-height: var(--target-touch);
+  align-self: flex-start;
 }
 .composer-input {
   position: relative;
@@ -1105,6 +1113,13 @@ details[open] > .tool-row .tool-caret {
 }
 .composer textarea:focus {
   outline: none;
+}
+/* The placeholder starts one cell after the cursor, stays on one line and is clipped, however narrow the box. */
+.composer textarea:placeholder-shown {
+  padding-left: calc(var(--space-2) + var(--cursor-w) + var(--cursor-gap));
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 /* An empty box shows a block cursor on the first letter of the placeholder, as a terminal does over ghost text. */
 .block-cursor {
@@ -1163,6 +1178,12 @@ details[open] > .tool-row .tool-caret {
   border-radius: var(--radius-container);
   max-height: var(--overlay-max);
   overflow-y: auto;
+}
+/* Glass inside the dock's glass cannot see the page behind it, so the palette is opaque there (and keeps the dither). */
+.dock-panel .menu {
+  background-color: var(--glass-tint);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }
 .menu-item {
   padding: var(--space-1) var(--space-3);
@@ -1750,6 +1771,13 @@ details[open] > .tool-row .tool-caret {
   }
   .scroller {
     padding-inline: var(--space-3);
+  }
+  /* A notice at the top of the column sits below the bar, so the view needs no clearance of its own. */
+  .main:has(> .connection, > .error) {
+    padding-top: calc(var(--bar-height) + env(safe-area-inset-top));
+  }
+  .main:has(> .connection, > .error) :is(.page, .scroller) {
+    padding-top: var(--space-4);
   }
   .inline-form > button:not(.link),
   .start > button:not(.link) {
