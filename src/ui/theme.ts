@@ -1,4 +1,5 @@
 import chalk from 'chalk';
+import { SPINNER } from '../art/motion';
 import { applyLightPalette as applyLightStyle, theme } from '../style';
 import type { Risk } from '../tools/registry';
 
@@ -31,9 +32,8 @@ export const riskColor: Record<Risk, string> = {
   exec: '#f0abfc',
 };
 
+export { SPINNER, VERBS } from '../art/motion';
 export { toolVerb } from '../interaction/approvals';
-
-export const SPINNER = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
 
 /**
  * Whether a screen reader is in use: INK_SCREEN_READER=true, the switch Ink itself reads. quail then drops its
@@ -44,18 +44,3 @@ export const screenReader = () => process.env.INK_SCREEN_READER === 'true';
 
 /** One frame of the busy spinner; a plain ellipsis for a screen reader. */
 export const spinner = (frame: number) => (screenReader() ? '…' : SPINNER[frame % SPINNER.length]);
-
-export const VERBS = [
-  'Pecking',
-  'Foraging',
-  'Scratching around',
-  'Fluttering',
-  'Preening',
-  'Scurrying',
-  'Ruffling feathers',
-  'Nesting',
-  'Hatching ideas',
-  'Rustling through the brush',
-  'Strutting',
-  'Cooing',
-];

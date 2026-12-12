@@ -4,8 +4,8 @@ import { renderToString } from 'ink';
 import { createElement } from 'react';
 import stringWidth from 'string-width';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { EGG_H, EGG_W, eggAngle, eggPixels } from '../src/art/egg';
 import { BANNER_FULL, Banner } from '../src/ui/components';
-import { EGG_H, EGG_W, eggAngle, eggPixels } from '../src/ui/egg';
 import { bannerRows } from '../src/ui/quail';
 
 const silhouette = (g: (string | undefined)[][]) => g.map((row) => row.map((c) => (c ? '#' : '.')).join(''));

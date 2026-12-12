@@ -8,7 +8,7 @@ import { webBuildOptions } from '../scripts/web-build.mjs';
 const ROOT = join(__dirname, '..');
 const WEB = join(ROOT, 'web', 'src');
 
-/** Packages the browser client may use: React to draw, zod through the protocol schemas, marked for Markdown. */
+/** Packages the browser client may use (src/art is dependency-free, so it adds none): React to draw, zod through the protocol schemas, marked for Markdown. */
 const PACKAGES = new Set(['react', 'react-dom', 'react-dom/client', 'react/jsx-runtime', 'zod', 'marked']);
 
 describe('the browser client', () => {
@@ -19,7 +19,7 @@ describe('the browser client', () => {
     expect(result.errors).toEqual([]);
   });
 
-  it('imports only from src/interaction and src/desktop/protocol, and the packages it needs', () => {
+  it('imports only from src/interaction, src/desktop/protocol and src/art, and the packages it needs', () => {
     const files = readdirSync(WEB, { recursive: true, encoding: 'utf8' }).filter((f) => /\.tsx?$/.test(f));
     expect(files.length).toBeGreaterThan(0);
     const stray: string[] = [];
@@ -31,7 +31,8 @@ describe('the browser client', () => {
           const allowed =
             target.startsWith('web/src') ||
             target.startsWith('src/interaction/') ||
-            target.startsWith('src/desktop/protocol');
+            target.startsWith('src/desktop/protocol') ||
+            target.startsWith('src/art/');
           if (!allowed) stray.push(`${file} → ${spec}`);
         } else if (!PACKAGES.has(spec)) stray.push(`${file} → ${spec}`);
       }

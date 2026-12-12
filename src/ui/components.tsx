@@ -1,6 +1,7 @@
 import chalk from 'chalk';
 import { Box, Text, useInput } from 'ink';
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
+import { EGG_TICK_MS, TWINKLE } from '../art/motion';
 import { fileLink } from '../links';
 import type { Risk, ToolResult } from '../tools/registry';
 import { duration, tildify } from '../util/format';
@@ -29,9 +30,6 @@ export function useTicker(ms = 80, active = true) {
  * egg. The card itself stretches across the window; narrower than this, the egg is left out or the tip cut short.
  */
 export const BANNER_FULL = 90;
-
-/** How often the banner's egg turns a step: with EGG_FRAMES (egg.ts) that is one turn every seven seconds. */
-const EGG_TICK_MS = 110;
 
 /**
  * The header: a floating gradient card with the quail, the wordmark and a spinning egg (see quail.ts and egg.ts).
@@ -198,8 +196,6 @@ export function BusyLine({ frame, label, detail }: { frame: number; label: strin
     </Box>
   );
 }
-
-const TWINKLE = ['·', '✢', '✳', '✶', '✻', '✽', '✻', '✶', '✳', '✢'];
 
 /** Live thinking: a twinkling star, a shimmering label and the last few lines of the thought. */
 export function ThinkingLive({ frame, tail }: { frame: number; tail: string }) {

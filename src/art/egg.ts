@@ -1,4 +1,7 @@
-import { mix } from './gradient';
+import { mix } from './colour';
+import { EGG_DARK, EGG_LIGHT } from './palette';
+
+export { EGG_DARK, EGG_LIGHT };
 
 /**
  * A speckled quail egg drawn in 3D for the header card, spinning about its long axis.
@@ -169,17 +172,6 @@ function speckle(at: Vec, angle: number): number {
 }
 
 // ── colours ──
-
-/** Shell, blotch and the shadow tone they darken towards (a deep violet that sits in the card). */
-interface EggColours {
-  shell: string;
-  spot: string;
-  shade: string;
-  shine: string;
-}
-
-export const EGG_DARK: EggColours = { shell: '#f4e8d2', spot: '#5a3a26', shade: '#2e2242', shine: '#ffffff' };
-export const EGG_LIGHT: EggColours = { shell: '#efdcbc', spot: '#5c3a22', shade: '#7d6a96', shine: '#ffffff' };
 
 /**
  * The egg at a spin angle (radians) as an EGG_H × EGG_W grid of '#rrggbb', undefined where the card shows through.

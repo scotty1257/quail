@@ -1,6 +1,7 @@
 import { Box, Static, Text, useApp, useWindowSize } from 'ink';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Session } from '../agent/session';
+import { FRAME_MS } from '../art/motion';
 import { noVisionNotice } from '../attachments';
 import { type CustomCommand, loadCommands } from '../commands';
 import { createPathCache } from '../interaction/mentionpaths';
@@ -176,7 +177,7 @@ export function App({
   const skills = useMemo(() => loadSkills(session.cwd), [session.cwd]);
   const commands = useMemo(() => helpList(custom, skills), [custom, skills]);
 
-  const frame = useTicker(120, busy || !modelReady); // each tick redraws the frame: ~8 fps is smooth enough
+  const frame = useTicker(FRAME_MS, busy || !modelReady); // each tick redraws the frame: ~8 fps is smooth enough
 
   // Refresh the status line now and then (background jobs finish on their own).
   useTicker(2000, !busy && !oneShot);

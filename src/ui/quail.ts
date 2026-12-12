@@ -1,6 +1,7 @@
 import chalk from 'chalk';
 import stringWidth from 'string-width';
-import { EGG_W, eggAngle, eggPixels } from './egg';
+import { EGG_W, eggAngle, eggPixels } from '../art/egg';
+import { FEATHERS_DARK, FEATHERS_LIGHT, SPRITE, SPRITE_W, WORDMARK, WORDMARK_W } from '../art/sprite';
 import { colorAt, twilight } from './gradient';
 import { displayWidth, truncateEnd as fit, truncateStart as fitStart, graphemes } from './graphemes';
 import { look, theme } from './theme';
@@ -11,69 +12,6 @@ import { look, theme } from './theme';
  * Everything is drawn on a pixel canvas two pixels per character row and printed with half blocks (▀ ▄), so the
  * pixels come out roughly square. Text lines are laid over the card afterwards, a character per cell.
  */
-
-/** The quail, facing right: topknot, white brow, black throat, blue breast, streaked flank, scaled belly. */
-const SPRITE = [
-  '............kk......',
-  '...........kkkk.....',
-  '..........k.kkk.....',
-  '..........k.........',
-  '.........hhhhhh.....',
-  '........hwwwwwwh....',
-  '........hhhhhehhb...',
-  '........hhhwwfffbb..',
-  '......gggghwfffw....',
-  '....ggggggggwwwBB...',
-  '..ggzgggzggBBBBBBB..',
-  'tgggggzgggzBBBBBBB..',
-  '.tgzgggzggsSssSssB..',
-  '..ggggggssSssSssS...',
-  '....gggggsssSsss....',
-  '.......l....l.......',
-];
-const SPRITE_W = SPRITE[0].length;
-
-const FEATHERS_DARK: Record<string, string> = {
-  k: '#e879f9', // topknot
-  h: '#c4b5fd', // crown
-  w: '#f5f0ff', // brow and throat ring
-  e: '#1e1530', // eye
-  f: '#1e1530', // throat
-  b: '#fdba74', // beak
-  B: '#93a4f8', // breast
-  g: '#8b7fd8', // back and flank
-  z: '#e0d7ff', // flank streaks
-  s: '#f9c4d8', // belly
-  S: '#f472b6', // belly scales
-  t: '#6d5bd0', // tail
-  l: '#fdba74', // legs
-};
-const FEATHERS_LIGHT: Record<string, string> = {
-  k: '#c026d3',
-  h: '#a78bfa',
-  w: '#ffffff',
-  e: '#1e1530',
-  f: '#1e1530',
-  b: '#f97316',
-  B: '#6b7ff0',
-  g: '#7c6bd6',
-  z: '#ede9fe',
-  s: '#f9a8d4',
-  S: '#db2777',
-  t: '#5b4bb8',
-  l: '#f97316',
-};
-
-/** "quail" in a bold pixel font, ten pixels tall: ascenders on rows 0–2, x-height 3–7, the q's tail 8–9. */
-const GLYPHS: Record<string, string[]> = {
-  q: ['.....', '.....', '.....', '.####', '##.##', '##.##', '##.##', '.####', '...##', '...##'],
-  u: ['.....', '.....', '.....', '##.##', '##.##', '##.##', '##.##', '.####', '.....', '.....'],
-  a: ['.....', '.....', '.....', '.###.', '...##', '.####', '##.##', '.####', '.....', '.....'],
-  i: ['..', '##', '..', '##', '##', '##', '##', '##', '..', '..'],
-  l: ['##.', '##.', '##.', '##.', '##.', '##.', '##.', '.##', '...', '...'],
-};
-const WORDMARK = GLYPHS.q.map((_, y) => [...'quail'].map((ch) => GLYPHS[ch][y]).join('.'));
-const WORDMARK_W = WORDMARK[0].length;
 
 /** Card rows: a half-row edge, eight rows of content, a half-row edge. */
 const ROWS = 10;
