@@ -477,8 +477,8 @@ start  = true
 ```
 
 A model is `local/<name>`: `<name>` is the folder holding its GGUF (`~/models/ornith-35b-gguf/…gguf` is
-`local/ornith-35b-gguf`) or, for a GGUF at the top of the folder, its file name without `.gguf`. Vision projectors
-(`mmproj…`) and folders without a GGUF, such as MLX models, are skipped. Asking for a model that isn't loaded unloads
+`local/ornith-35b-gguf`) or, for a GGUF at the top of the folder, its file name without `.gguf`. Folders without a GGUF,
+such as MLX models, are skipped, and a vision projector (`mmproj…`) isn't a model of its own. Asking for a model that isn't loaded unloads
 the current one and waits while the new one loads (about 5 s for the 35B), and its prompt cache starts cold; so point
 every role at the same model unless you mean to switch.
 
@@ -489,6 +489,23 @@ it (`pkill llama-server`) so quail starts one for the folder. Set `start = false
 your own config.toml can set `[local]`; a project's `.quail/settings.toml` can't. A `[providers.local]` of your own
 replaces the built-in provider, and quail won't start it. `quail doctor` and `quail models` list the folder's models
 and which one is loaded.
+
+**Downloading models.** `quail pull <owner/repo> [quant]` downloads a GGUF from Hugging Face into its own folder in
+`[local] models`, named after the repo and the quant: `quail pull ornith-ai/Ornith-1.5-9B-GGUF` gives
+`~/models/ornith-1.5-9b-q4_k_m/`, ready as `local/ornith-1.5-9b-q4_k_m`. It picks Q4_K_M unless that's too big for
+this Mac (then the largest quant that fits), refuses a quant that's too big unless you add `--force`, checks disk
+space first, and checks every file against Hugging Face's sha256. ctrl+c stops it and keeps what it fetched; run the
+same command to resume (press ctrl+c twice to quit at once). `--vision` also fetches the model's vision projector.
+llama-server reads the folder only when it starts, so quail restarts its server after a pull when no model is loaded,
+and otherwise tells you to run `pkill llama-server` when you're done with the current one. Gated or private repos need
+`HF_TOKEN`.
+
+**Images.** A model sees images when its folder also holds its vision projector (`mmproj-….gguf`, from the model's
+Hugging Face repo, or `quail pull --vision`): llama-server loads it with the model. Restart llama-server after adding
+one. `@shot.png` in a prompt attaches the image, in the interactive prompt and with `quail -p`; a bare image path is
+left as text for the tools. An image that looks like a secret (outside the project, or under a secret-looking path)
+counts as reading one, as an attached file does, so later network calls ask first. `quail
+doctor` marks the models that can see images.
 
 Model names without a `provider/` prefix (`qwen3.5:4b`) still go to Ollama. Semantic memory is off by default,
 because its embedding model was an Ollama one; memory still recalls by keyword. Set `models.embed` (for example
