@@ -44,6 +44,8 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - The Mac app's notifications follow `ui.notify` and `ui.notifyAfter`, never show a file path or command, and Settings shows whether macOS allows them.
 - Typing in a long Mac app conversation no longer lags: the transcript isn't laid out or parsed again on every keystroke.
 - In the Mac app, a network call's approval says "Goes online" instead of "Runs commands", previews no longer show terminal escape codes, and VoiceOver announces waiting approvals and failures.
+- A hosted provider's rate limit (429) or server error (5xx) is tried once more after a few seconds instead of ending the turn.
+- A summary or subagent report no longer ends the turn when the local server stops; quail restarts a server it started, as it does for normal steps.
 
 ## [0.4.0] - 2026-12-11
 
