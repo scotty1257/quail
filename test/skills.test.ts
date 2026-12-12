@@ -510,6 +510,73 @@ describe("skills from other agents' folders", () => {
     expect(trustFiles(cwd).map((f) => f.path)).toEqual(['.quail/skills/deploy/SKILL.md']);
   });
 
+  it('drops a user skill symlinked into a second folder silently, since it is the same skill', () => {
+    const cwd = temp('quail-skills-proj-');
+    const real = writeSkill(agentsSkills(), 'pdf', skill('One copy'));
+    mkdirSync(claudeSkills(), { recursive: true });
+    symlinkSync(real, join(claudeSkills(), 'pdf'));
+    const scan = scanSkills(cwd);
+    expect(scan.skills.map((s) => [s.name, s.dir])).toEqual([['pdf', join(claudeSkills(), 'pdf')]]);
+    expect(scan.skipped).toEqual([]);
+    expect(skillsCheck(cwd).status).toBe('ok');
+  });
+
+  it('drops a project skill symlinked into a second project folder silently', () => {
+    const cwd = temp('quail-skills-proj-');
+    writeSkill(join(cwd, '.agents', 'skills'), 'deploy', skill('One copy'));
+    mkdirSync(join(cwd, '.claude', 'skills'), { recursive: true });
+    symlinkSync(join('..', '..', '.agents', 'skills', 'deploy'), join(cwd, '.claude', 'skills', 'deploy'));
+    trustProject(cwd);
+    const scan = scanSkills(cwd);
+    expect(scan.skills.map((s) => [s.name, s.source])).toEqual([['deploy', 'project']]);
+    expect(scan.skipped).toEqual([]);
+    expect(skillsCheck(cwd).status).toBe('ok');
+  });
+
+  it('still reports two different skills with the same name in different folders', () => {
+    const cwd = temp('quail-skills-proj-');
+    writeSkill(claudeSkills(), 'pdf', skill('Claude pdf'));
+    writeSkill(agentsSkills(), 'pdf', skill('Agents pdf'));
+    expect(scanSkills(cwd).skipped).toMatchObject([{ folder: 'pdf', reason: expect.stringContaining('already') }]);
+    expect(skillsCheck(cwd).status).toBe('warn');
+  });
+
+  it('treats ~/.claude/skills and ~/.agents/skills as user skills when quail runs from the home folder', () => {
+    const cwd = homedir();
+    writeSkill(claudeSkills(), 'from-claude', skill('Claude Code skill'));
+    writeSkill(agentsSkills(), 'from-agents', skill('Agents skill'));
+    writeSkill(join(cwd, '.quail', 'skills'), 'from-quail', skill('Project skill'));
+    expect(trustFiles(cwd).map((f) => f.path)).toEqual(['.quail/skills/from-quail/SKILL.md']);
+    const before = scanSkills(cwd);
+    expect(before.waiting).toEqual([join(cwd, '.quail', 'skills', 'from-quail', 'SKILL.md')]);
+    expect(before.skills.map((s) => [s.name, s.source])).toEqual([
+      ['from-agents', 'user'],
+      ['from-claude', 'user'],
+    ]);
+    trustProject(cwd);
+    const after = scanSkills(cwd);
+    expect(after.skipped).toEqual([]);
+    expect(after.skills.map((s) => [s.name, s.source])).toEqual([
+      ['from-agents', 'user'],
+      ['from-claude', 'user'],
+      ['from-quail', 'project'],
+    ]);
+  });
+
+  it('skips skills in a .claude folder that is itself a link out of the project', () => {
+    const cwd = temp('quail-skills-proj-');
+    const elsewhere = temp('quail-skills-elsewhere-');
+    writeSkill(join(elsewhere, 'skills'), 'away', skill('Lives elsewhere'));
+    symlinkSync(elsewhere, join(cwd, '.claude'));
+    expect(trustFiles(cwd).map((f) => [f.path, f.problem])).toEqual([
+      ['.claude/skills/away/SKILL.md', 'it points outside the project'],
+    ]);
+    trustProject(cwd);
+    const scan = scanSkills(cwd);
+    expect(scan.skills).toEqual([]);
+    expect(scan.skipped.map((s) => [s.folder, s.reason])).toEqual([['away', 'it points outside the project']]);
+  });
+
   it('names each project folder in the startup notice', () => {
     const cwd = temp('quail-skills-proj-');
     writeSkill(join(cwd, '.quail', 'skills'), 'a', skill('A'));

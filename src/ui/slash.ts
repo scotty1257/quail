@@ -245,17 +245,17 @@ function slashSkill(cmd: string, cwd: string): Skill | undefined {
 
 function cmdHelp(ctx: SlashContext) {
   const { md, commands } = ctx;
+  const userSkills = userSkillDirs()
+    .map((d) => `\`${tildify(d)}/\``)
+    .join(', ');
+  const projectSkills = PROJECT_SKILL_DIRS.map((d) => `\`${d}/\``).join(', ');
   md(
     [
       '**Commands**',
       ...commands.map(([name, d]) => `- \`${name}\` — ${d}`),
       '',
       `_Add your own: Markdown prompts in \`${tildify(commandsDir())}/\` or \`.quail/commands/\` (use \`$ARGUMENTS\` and \`!\\\`shell\\\`\`)._`,
-      `_Skills: a folder holding a \`SKILL.md\` in ${userSkillDirs()
-        .map((d) => `\`${tildify(d)}/\``)
-        .join(
-          ', ',
-        )}, or a project's ${PROJECT_SKILL_DIRS.map((d) => `\`${d}/\``).join(', ')}; run one as \`/name [request]\`._`,
+      `_Skills: a folder holding a \`SKILL.md\` in ${userSkills}, or a project's ${projectSkills}; run one as \`/name [request]\`._`,
       '',
       '**Shortcuts**',
       '- `enter` send · `shift+enter`, `alt+enter`, `ctrl+j` or `\\` + `enter` newline',

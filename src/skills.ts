@@ -1,7 +1,8 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
+import { realPath } from './lspfind';
 import { userSkillDirs } from './paths';
-import { isProjectTrusted, MAX_TRUST_FILE, PROJECT_SKILL_DIRS, skillFolders, trustFiles } from './settings';
+import { isProjectTrusted, MAX_TRUST_FILE, projectSkillDirs, skillFolders, trustFiles } from './settings';
 import { tildify } from './util/format';
 import { readSmallFile } from './util/smallfile';
 
@@ -121,10 +122,17 @@ function parseSkill(folder: string, dir: string, text: string, source: Skill['so
   return { name, description, dir, file: join(dir, 'SKILL.md'), body, source };
 }
 
+/** Where a skill name was first loaded from: its folder as shown to the user, and the skill folder's real path. */
+interface Seen {
+  label: string;
+  real: string;
+}
+
 /**
  * Reads every skill folder in `root` with `read`, adding what loads to `into` and what doesn't to `skipped`. `seen`
- * maps each name already loaded from this source's folders to the folder it came from (`label`, as shown to the
- * user), so a later folder never replaces an earlier one.
+ * maps each name already loaded from this source's folders to where it came from, so a later folder never replaces an
+ * earlier one. A later folder that is a link to the same skill (installers keep one copy in ~/.agents/skills and link
+ * it from ~/.claude/skills) is dropped silently: it is not a clash to fix.
  */
 function collect(
   root: string,
@@ -132,7 +140,7 @@ function collect(
   source: Skill['source'],
   read: (file: string, folder: string) => Found,
   into: Map<string, Skill>,
-  seen: Map<string, string>,
+  seen: Map<string, Seen>,
   skipped: SkippedSkill[],
 ) {
   for (const folder of skillFolders(root)) {
@@ -143,14 +151,20 @@ function collect(
     const skill = 'text' in found ? parseSkill(folder, dir, found.text, source) : found;
     if ('reason' in skill) {
       skipped.push({ folder, file, source, reason: skill.reason });
-    } else if (seen.get(skill.name) === label) {
-      skipped.push({ folder, file, source, reason: `another ${source} skill is already named "${skill.name}"` });
-    } else if (seen.has(skill.name)) {
-      const reason = `a skill named "${skill.name}" already loaded from ${seen.get(skill.name)}`;
-      skipped.push({ folder, file, source, reason });
     } else {
-      seen.set(skill.name, label);
-      into.set(skill.name, skill);
+      const first = seen.get(skill.name);
+      const real = realPath(dir);
+      if (!first) {
+        seen.set(skill.name, { label, real });
+        into.set(skill.name, skill);
+      } else if (first.real === real) {
+        // The same skill reached through a link: nothing to report.
+      } else if (first.label === label) {
+        skipped.push({ folder, file, source, reason: `another ${source} skill is already named "${skill.name}"` });
+      } else {
+        const reason = `a skill named "${skill.name}" already loaded from ${first.label}`;
+        skipped.push({ folder, file, source, reason });
+      }
     }
   }
 }
@@ -164,13 +178,13 @@ export function scanSkills(cwd: string): SkillScan {
   const byName = new Map<string, Skill>();
   const skipped: SkippedSkill[] = [];
   const waiting: string[] = [];
-  const userSeen = new Map<string, string>();
+  const userSeen = new Map<string, Seen>();
   for (const dir of userSkillDirs()) collect(dir, tildify(dir), 'user', readUserSkill, byName, userSeen, skipped);
 
   const files = trustFiles(cwd);
   const trusted = isProjectTrusted(cwd, files) ? new Map(files.map((f) => [f.path, f])) : undefined;
-  const projectSeen = new Map<string, string>();
-  for (const dir of PROJECT_SKILL_DIRS) {
+  const projectSeen = new Map<string, Seen>();
+  for (const dir of projectSkillDirs(cwd)) {
     const root = join(cwd, dir);
     if (!trusted) {
       for (const folder of skillFolders(root)) {

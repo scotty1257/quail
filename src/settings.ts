@@ -6,7 +6,7 @@ import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { parse } from 'smol-toml';
 import type { Checks, Config, Hook, HookEvent } from './config';
 import { allProjectServerBinaries, realPath } from './lspfind';
-import { dataDir } from './paths';
+import { dataDir, userSkillDirs } from './paths';
 import { realRoot, realTarget, resolvePath, within } from './pathutil';
 import { writePrivateFile } from './privatefs';
 import { canSandbox, type Offline, sandboxRootProblem, spawnSandboxed } from './sandbox';
@@ -104,6 +104,16 @@ export function projectSkillDir(path: string): string | undefined {
   return PROJECT_SKILL_DIRS.find((dir) => path.startsWith(`${dir}/`));
 }
 
+/**
+ * The PROJECT_SKILL_DIRS that hold project skills in `cwd`: all of them, except one that is really one of the user's
+ * skill folders (quail run from ~, where `.claude/skills` is ~/.claude/skills). Those skills load as the user's, so
+ * /trust neither covers nor loads them a second time as the project's.
+ */
+export function projectSkillDirs(cwd: string): string[] {
+  const user = new Set(userSkillDirs().map(realPath));
+  return PROJECT_SKILL_DIRS.filter((dir) => !user.has(realPath(join(cwd, dir))));
+}
+
 /** The names in a directory, sorted; none when it is missing or unreadable. */
 function sortedNames(dir: string): string[] {
   try {
@@ -155,7 +165,7 @@ export function trustFiles(cwd: string): TrustFile[] {
     if (file && (file.problem || file.text.includes('!`'))) files.push(file);
   }
   const root = realPath(cwd);
-  for (const dir of PROJECT_SKILL_DIRS) {
+  for (const dir of projectSkillDirs(cwd)) {
     for (const name of skillFolders(join(cwd, dir))) {
       const file = trustFile(cwd, `${dir}/${name}/SKILL.md`, root);
       if (file) files.push(file);
