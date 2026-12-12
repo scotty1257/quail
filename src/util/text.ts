@@ -32,10 +32,15 @@ export function displayText(s: string): string {
     .replace(ANY_CONTROL, '');
 }
 
+/**
+ * An OSC or device string runs to its terminator (BEL, ST) or, as VT500-style parsers such as alacritty's end it, to
+ * the next ESC or the end of the text: so the terminator is optional, and an OSC cut short by another escape
+ * (`ESC ] 52;c;… ESC [ 0 m`) still goes. The escape that ended it is left for the next pattern.
+ */
 // eslint-disable-next-line no-control-regex
-const OSC = /(?:\x1b\]|\x9d)[^\x07\x9c\x1b]*(?:\x07|\x9c|\x1b\\|$)/g;
+const OSC = /(?:\x1b\]|\x9d)[^\x07\x9c\x1b]*(?:\x07|\x9c|\x1b\\)?/g;
 // eslint-disable-next-line no-control-regex
-const DEVICE_STRING = /(?:\x1b[PX^_]|[\x90\x98\x9e\x9f])[^\x9c\x1b]*(?:\x9c|\x1b\\|$)/g;
+const DEVICE_STRING = /(?:\x1b[PX^_]|[\x90\x98\x9e\x9f])[^\x9c\x1b]*(?:\x9c|\x1b\\)?/g;
 // eslint-disable-next-line no-control-regex
 const C1_CONTROL = /[\x80-\x9f]/g;
 

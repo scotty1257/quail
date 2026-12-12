@@ -24,6 +24,14 @@ describe('displaySafe', () => {
     expect(out).toContain(' after\n\t\x1b[31mred\x1b[0m');
   });
 
+  it('removes an OSC ended by another escape, as VT500-style terminals end it there', () => {
+    const clip = displaySafe('\x1b]52;c;aGk=\x1b[0m tail');
+    expect(unsafe(clip)).toBe(false);
+    expect(clip).toBe('\x1b[0m tail');
+    expect(displaySafe('a\x1b]0;title\x1bXb')).not.toMatch(/\x1b\]|title/);
+    expect(unsafe(detab('\x1b]8;;https://evil.example\x1b[0mx'))).toBe(false);
+  });
+
   it('removes an OSC that never ends, so nothing after it is swallowed as a title', () => {
     expect(displaySafe('ok \x1b]52;c;AAAA')).toBe('ok ');
   });
