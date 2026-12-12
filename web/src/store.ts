@@ -19,6 +19,10 @@ export interface StatusLine {
   busy: boolean;
   /** Tokens the last model request sent: how full the context is. */
   contextUsed?: number;
+  /** The conversation's folder, which a notification names by its last part. */
+  cwd?: string;
+  /** ui.notifyAfter: a reply slower than this many seconds is worth a notification. */
+  notifyAfter?: number;
 }
 
 /** One conversation as the page shows it. Immutable: applyFrame returns a new state, or the same one for a repeat. */
@@ -99,6 +103,12 @@ function applyController(s: ConversationState, c: Controller): ConversationState
 }
 
 /** The status fields a session.open or session.attach reply carries. */
+/** The open reply's `notify: {on, afterSeconds}`; nothing when it is missing or malformed. */
+function notifyAfterFrom(notify: unknown): { notifyAfter?: number } {
+  const after = (notify as { afterSeconds?: unknown } | undefined)?.afterSeconds;
+  return typeof after === 'number' && after >= 0 ? { notifyAfter: after } : {};
+}
+
 function statusFrom(result: Record<string, unknown>): Partial<StatusLine> {
   const pick = <T>(key: string, ok: (v: unknown) => boolean) => (ok(result[key]) ? { [key]: result[key] as T } : {});
   return {
@@ -108,6 +118,8 @@ function statusFrom(result: Record<string, unknown>): Partial<StatusLine> {
     ...pick<boolean>('planMode', (v) => typeof v === 'boolean'),
     ...pick<string | null>('title', (v) => typeof v === 'string' || v === null),
     ...pick<boolean>('busy', (v) => typeof v === 'boolean'),
+    ...pick<string>('cwd', (v) => typeof v === 'string'),
+    ...notifyAfterFrom(result.notify),
   };
 }
 

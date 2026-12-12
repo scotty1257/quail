@@ -1,12 +1,11 @@
-import { type ReactNode, useState } from 'react';
+import type { ReactNode } from 'react';
 import type { Block } from '../../../src/interaction/blocks';
 import { Markdown } from '../markdown';
+import { type Answer, ApprovalCard } from './ApprovalCard';
 
 type ToolBlock = Extract<Block, { kind: 'tool' }>;
-type ApprovalBlock = Extract<Block, { kind: 'approval' }>;
 
-/** An approval answer as the protocol takes it: a verb, or a note for the model instead. */
-export type Answer = 'yes' | 'always' | 'project' | 'no' | { feedback: string };
+export type { Answer } from './ApprovalCard';
 
 /**
  * The transcript's rows with each run of tool calls folded into one group, as the Mac app draws them: a turn that
@@ -29,6 +28,7 @@ export function Transcript({
   blocks: Block[];
   onAnswer: (decisionId: string, answer: Answer) => void;
 }): ReactNode {
+  const waiting = blocks.findLast((b) => b.kind === 'approval' && b.answer === undefined)?.id;
   return (
     <ol className="transcript">
       {groupBlocks(blocks).map((g) =>
@@ -40,7 +40,7 @@ export function Transcript({
           </li>
         ) : (
           <li key={g.id} className={`row row-${g.kind}`} data-kind={g.kind}>
-            <BlockView block={g} onAnswer={onAnswer} />
+            <BlockView block={g} onAnswer={onAnswer} focused={g.id === waiting} />
           </li>
         ),
       )}
@@ -48,7 +48,15 @@ export function Transcript({
   );
 }
 
-function BlockView({ block, onAnswer }: { block: Block; onAnswer: (id: string, a: Answer) => void }): ReactNode {
+function BlockView({
+  block,
+  onAnswer,
+  focused,
+}: {
+  block: Block;
+  onAnswer: (id: string, a: Answer) => void;
+  focused: boolean;
+}): ReactNode {
   switch (block.kind) {
     case 'user':
       return <p className="user-text">{block.text}</p>;
@@ -92,7 +100,7 @@ function BlockView({ block, onAnswer }: { block: Block; onAnswer: (id: string, a
         </p>
       );
     case 'approval':
-      return <Approval block={block} onAnswer={onAnswer} />;
+      return <ApprovalCard block={block} onAnswer={onAnswer} autoFocus={focused} />;
     case 'tool':
       return <ToolLine block={block} />;
   }
@@ -107,70 +115,5 @@ function ToolLine({ block }: { block: ToolBlock }): ReactNode {
       <span className="tool-detail">{block.state === 'running' ? (block.progress ?? 'running') : block.summary}</span>
       {time && <span className="tool-time">{time}</span>}
     </div>
-  );
-}
-
-const CHOICE_TEXT: Record<string, string> = {
-  yes: 'Allow once',
-  always: 'Always allow',
-  project: 'Allow in this project',
-  no: 'Deny',
-};
-
-const ANSWER_TEXT: Record<string, string> = {
-  yes: 'Allowed',
-  always: 'Always allowed',
-  project: 'Allowed in this project',
-  no: 'Denied',
-};
-
-/**
- * An approval the agent is waiting on. Only the answers the engine offered are shown; once answered (here, in another
- * tab or on the Mac) the buttons give way to the answer.
- */
-function Approval({ block, onAnswer }: { block: ApprovalBlock; onAnswer: (id: string, a: Answer) => void }) {
-  const [note, setNote] = useState('');
-  const answered = block.answer !== undefined;
-  return (
-    <section className={`approval risk-${block.risk}`} aria-label={`Approve ${block.tool}`}>
-      <p className="approval-what">
-        <span className="tool-name">{block.tool}</span> {block.label}
-      </p>
-      {block.preview && <pre className="code approval-preview">{block.preview}</pre>}
-      {answered ? (
-        <p className="approval-answer">{ANSWER_TEXT[block.answer ?? ''] ?? 'Answered'}</p>
-      ) : (
-        <div className="approval-choices">
-          {block.choices
-            .filter((c) => c in CHOICE_TEXT)
-            .map((c) => (
-              <button
-                key={c}
-                type="button"
-                className={c === 'no' ? 'deny' : c === 'yes' ? 'primary' : undefined}
-                onClick={() => onAnswer(block.decisionId, c as Answer)}
-              >
-                {CHOICE_TEXT[c]}
-              </button>
-            ))}
-          {block.choices.includes('feedback') && (
-            <form
-              className="approval-note"
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (note.trim()) onAnswer(block.decisionId, { feedback: note.trim() });
-              }}
-            >
-              <input
-                value={note}
-                onChange={(e) => setNote(e.target.value)}
-                placeholder="Or tell it what to do instead"
-                aria-label="Tell it what to do instead"
-              />
-            </form>
-          )}
-        </div>
-      )}
-    </section>
   );
 }

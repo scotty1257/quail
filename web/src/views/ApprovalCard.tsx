@@ -1,0 +1,126 @@
+import { type ReactNode, useEffect, useState } from 'react';
+import type { Block } from '../../../src/interaction/blocks';
+import { answeredText, approvalButtons, approvalKey } from '../approval';
+
+type Approval = Extract<Block, { kind: 'approval' }>;
+
+/** An approval answer as decision.answer takes it. */
+export type Answer = 'yes' | 'always' | 'project' | 'no' | { feedback: string } | { edit: Record<string, unknown> };
+
+const RISK_TEXT: Record<string, string> = {
+  read: 'Reads',
+  write: 'Changes files',
+  exec: 'Runs a command',
+  network: 'Uses the network',
+};
+
+/** Whether a key press belongs to a text field the owner is typing in, where Escape should not decline. */
+function typingIn(target: EventTarget | null): boolean {
+  const el = target as HTMLElement | null;
+  return !!el && (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT') && !!(el as HTMLInputElement).value;
+}
+
+/**
+ * An approval the agent waits on: what it wants to do, why quail asks, and exactly the answers the engine offered,
+ * declining on the left. Enter never allows; Cmd/Ctrl+Enter allows once and Escape declines, for the newest waiting
+ * card (`autoFocus`). Answered here, in another tab or on the Mac, the buttons give way to the answer.
+ */
+export function ApprovalCard({
+  block,
+  onAnswer,
+  autoFocus,
+}: {
+  block: Approval;
+  onAnswer: (decisionId: string, answer: Answer) => void;
+  autoFocus: boolean;
+}): ReactNode {
+  const [open, setOpen] = useState<'edit' | 'feedback'>();
+  const [text, setText] = useState('');
+  const waiting = block.answer === undefined;
+
+  useEffect(() => {
+    if (!autoFocus || !waiting) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && (open || typingIn(e.target))) return;
+      const answer = approvalKey(e, block);
+      if (!answer) return;
+      e.preventDefault();
+      e.stopPropagation();
+      onAnswer(block.decisionId, answer);
+    };
+    addEventListener('keydown', onKey, true);
+    return () => removeEventListener('keydown', onKey, true);
+  }, [autoFocus, waiting, open, block, onAnswer]);
+
+  function choose(answer: string) {
+    if (answer === 'edit' || answer === 'feedback') {
+      setOpen(answer);
+      setText(answer === 'edit' ? (block.command ?? '') : '');
+      return;
+    }
+    onAnswer(block.decisionId, answer as Answer);
+  }
+
+  function sendText() {
+    const value = text.trim();
+    if (!value) return;
+    onAnswer(block.decisionId, open === 'edit' ? { edit: { command: value } } : { feedback: value });
+  }
+
+  return (
+    <section className={`approval risk-${block.risk}`} aria-label={`Approve ${block.tool}`}>
+      <p className="approval-what">
+        <span className="tool-name">{block.tool}</span> {block.label}
+      </p>
+      <p className="approval-why">
+        {RISK_TEXT[block.risk] ?? block.risk}
+        {block.reason && <>. quail asks because it {block.reason}</>}
+      </p>
+      {block.preview && <pre className="code approval-preview">{block.preview}</pre>}
+      {!waiting ? (
+        <p className="approval-answer">{answeredText(block.answer ?? '')}</p>
+      ) : open ? (
+        <form
+          className="approval-note"
+          onSubmit={(e) => {
+            e.preventDefault();
+            sendText();
+          }}
+        >
+          <textarea
+            value={text}
+            rows={open === 'edit' ? 2 : 1}
+            onChange={(e) => setText(e.target.value)}
+            aria-label={open === 'edit' ? 'The command to run' : 'What quail should do instead'}
+            placeholder={open === 'edit' ? '' : 'Tell quail what to do instead'}
+            className={open === 'edit' ? 'note-field code' : 'note-field'}
+          />
+          <div className="approval-choices">
+            <button type="button" className="quiet" onClick={() => setOpen(undefined)}>
+              Back
+            </button>
+            <button type="submit" className={open === 'edit' ? 'primary' : 'deny'} disabled={!text.trim()}>
+              {open === 'edit' ? 'Run the edited command' : 'Decline with this note'}
+            </button>
+          </div>
+        </form>
+      ) : (
+        <div className="approval-choices">
+          {approvalButtons(block).map((b) => (
+            <button
+              key={b.answer}
+              type="button"
+              className={
+                b.answer === 'no' || b.answer === 'feedback' ? 'deny' : b.answer === 'yes' ? 'primary' : undefined
+              }
+              onClick={() => choose(b.answer)}
+            >
+              {b.label}
+            </button>
+          ))}
+        </div>
+      )}
+      {waiting && !open && autoFocus && <p className="approval-keys">Ctrl+Enter allows once. Esc declines.</p>}
+    </section>
+  );
+}

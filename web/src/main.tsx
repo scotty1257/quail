@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import './app.css';
+import { Attention } from './attention';
 import { Connection, type ConnectionState } from './connection';
 import { Conversations } from './store';
 import { Conversation } from './views/Conversation';
@@ -16,6 +17,32 @@ function makeConnection(): Connection {
 
 const connection = makeConnection();
 const conversations = new Conversations(connection);
+
+/** The terminal's default for ui.notifyAfter, until a conversation's open reply says otherwise. */
+const NOTIFY_AFTER_S = 20;
+
+const attention = new Attention({
+  hidden: () => document.hidden,
+  now: () => Date.now(),
+  notify: ({ title, body }) => {
+    if ('Notification' in window && Notification.permission === 'granted') new Notification(title, { body });
+  },
+  setTitle: (title) => {
+    document.title = title;
+  },
+  baseTitle: document.title,
+  notifyAfterMs: (id) => (conversations.get(id)?.status.notifyAfter ?? NOTIFY_AFTER_S) * 1000,
+});
+connection.onEvent((f) => attention.onFrame(f, conversations.get(f.sessionId)?.status.cwd ?? ''));
+
+/** Browsers only let a page ask to notify from something the owner did, so ask on the first click. */
+addEventListener(
+  'pointerdown',
+  () => {
+    if ('Notification' in window && Notification.permission === 'default') void Notification.requestPermission();
+  },
+  { once: true },
+);
 
 const STATE_TEXT: Record<ConnectionState, string> = {
   connecting: 'Connecting…',

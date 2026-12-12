@@ -80,10 +80,15 @@ function applyController(state: TranscriptState, seq: number, line: ControllerLi
         label: line.label,
         risk: line.risk,
         preview: line.preview,
+        ...(line.reason ? { reason: line.reason } : {}),
+        ...(line.rule ? { rule: line.rule } : {}),
+        ...(line.command ? { command: line.command } : {}),
         choices: line.choices,
       });
     case 'approval.answered':
       return answerApproval(state, line.decisionId, line.answer);
+    case 'approval.expired':
+      return answerApproval(state, line.decisionId, 'expired');
     case 'transcript.reset':
       return EMPTY_TRANSCRIPT;
     default:

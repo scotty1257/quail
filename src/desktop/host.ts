@@ -207,6 +207,7 @@ export class SessionHost {
     // set, code mode edits files without an approval. Later changes arrive as `mode` events.
     const reply = {
       sessionId: session.id,
+      cwd: session.cwd,
       mode: session.mode,
       model: session.model,
       title: session.title,
@@ -231,6 +232,7 @@ export class SessionHost {
     const { session } = live;
     return ok({
       sessionId: session.id,
+      cwd: session.cwd,
       mode: session.mode,
       model: session.model,
       title: session.title,

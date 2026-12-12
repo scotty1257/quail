@@ -564,3 +564,39 @@ button.quiet {
 .composer textarea::placeholder {
   color: var(--faint);
 }
+
+.approval-why {
+  margin: -0.3rem 0 0.6rem;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+.approval-keys {
+  margin: 0.5rem 0 0;
+  color: var(--faint);
+  font-size: 0.8rem;
+}
+.note-field {
+  width: 100%;
+  font: inherit;
+  font-size: 0.9rem;
+  color: var(--cream);
+  background: var(--panel2);
+  border: 0;
+  border-radius: 8px;
+  padding: 0.45rem 0.7rem;
+  margin-bottom: 0.5rem;
+  resize: vertical;
+}
+.note-field.code {
+  font-family: var(--mono);
+}
+.status .flag {
+  font: inherit;
+  padding: 0 0.4rem;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--faint);
+}
+.status .flag.on {
+  color: var(--warn);
+}

@@ -1,8 +1,10 @@
 import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { answerError } from '../approval';
 import type { Connection, EventFrame } from '../connection';
 import { Markdown } from '../markdown';
-import type { Conversations, PromptRequest } from '../store';
+import type { Conversations } from '../store';
 import { Composer } from './Composer';
+import { PromptDialog } from './PromptDialog';
 import { StatusBar } from './StatusBar';
 import { type Answer, Transcript } from './Transcript';
 
@@ -56,7 +58,10 @@ export function Conversation({
   const answer = (decisionId: string, value: Answer) =>
     void connection
       .request('decision.answer', { sessionId, decisionId, answer: value })
-      .catch((e: Error) => setError(e.message));
+      .catch((e: Error) =>
+        setError(answerError(conversations.get(sessionId)?.transcript.blocks ?? [], decisionId, e.message)),
+      );
+  const approvalWaiting = blocks.some((b) => b.kind === 'approval' && b.answer === undefined);
 
   return (
     <main className="conversation">
@@ -93,7 +98,16 @@ export function Conversation({
           </button>
         </p>
       )}
-      {state.prompt && <Prompt connection={connection} sessionId={sessionId} prompt={state.prompt} />}
+      {state.prompt && (
+        <PromptDialog
+          prompt={state.prompt}
+          onAnswer={(value) =>
+            void connection
+              .request('prompt.answer', { sessionId, promptId: state.prompt?.promptId ?? '', value })
+              .catch(() => {})
+          }
+        />
+      )}
       <Composer
         connection={connection}
         sessionId={sessionId}
@@ -104,45 +118,14 @@ export function Conversation({
       <StatusBar
         status={state.status}
         context={state.status.contextUsed ? { used: state.status.contextUsed } : undefined}
+        approvalWaiting={approvalWaiting}
+        onToggleAuto={() =>
+          void connection
+            .request('session.setAuto', { sessionId, auto: !state.status.auto })
+            .catch((e: Error) => setError(e.message))
+        }
       />
     </main>
-  );
-}
-
-/**
- * A slash command's question: pick one of a list (/model) or decide (/rewind's overwrite). The answer goes to
- * whichever tab asked; every tab closes the question when prompt.closed arrives.
- */
-function Prompt({
-  connection,
-  sessionId,
-  prompt,
-}: {
-  connection: Connection;
-  sessionId: string;
-  prompt: PromptRequest;
-}) {
-  const reply = (value: string | null) =>
-    void connection.request('prompt.answer', { sessionId, promptId: prompt.promptId, value }).catch(() => {});
-  return (
-    <section className="prompt" role="dialog" aria-label={prompt.title}>
-      <h2>{prompt.title}</h2>
-      {prompt.body && <p>{prompt.body}</p>}
-      {prompt.patch && <pre className="code">{prompt.patch}</pre>}
-      <ul className="prompt-items">
-        {prompt.items.map((item) => (
-          <li key={item.value}>
-            <button type="button" onClick={() => reply(item.value)}>
-              <span>{item.label}</span>
-              {item.hint && <span className="menu-hint">{item.hint}</span>}
-            </button>
-          </li>
-        ))}
-      </ul>
-      <button type="button" className="quiet" onClick={() => reply(null)}>
-        Cancel
-      </button>
-    </section>
   );
 }
 

@@ -5,8 +5,14 @@ import type { StatusLine } from '../store';
 export function StatusBar({
   status,
   context,
+  approvalWaiting = false,
+  onToggleAuto,
 }: {
   status: StatusLine;
+  /** An approval waits: switching auto on now would answer it by the back door, so the switch is off. */
+  approvalWaiting?: boolean;
+  /** Turns auto mode on or off; without it, auto shows only as a label. */
+  onToggleAuto?: () => void;
   /** Tokens in use, and the window when known. */
   context?: { used: number; limit?: number };
 }): ReactNode {
@@ -15,7 +21,20 @@ export function StatusBar({
     <footer className="status">
       <span className={`mode mode-${status.mode}`}>{status.mode}</span>
       <span className="model">{status.model}</span>
-      {status.auto && <span className="flag flag-auto">auto</span>}
+      {onToggleAuto ? (
+        <button
+          type="button"
+          className={status.auto ? 'flag flag-auto on' : 'flag flag-auto'}
+          aria-pressed={status.auto}
+          disabled={approvalWaiting}
+          title={approvalWaiting ? 'Answer the waiting approval first' : 'Approve edits and commands without asking'}
+          onClick={onToggleAuto}
+        >
+          auto
+        </button>
+      ) : (
+        status.auto && <span className="flag flag-auto">auto</span>
+      )}
       {status.planMode && <span className="flag flag-plan">plan</span>}
       {context && (
         <span className="context" title={`${context.used.toLocaleString('en')} tokens sent with the last request`}>

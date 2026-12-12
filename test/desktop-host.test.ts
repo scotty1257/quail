@@ -402,6 +402,14 @@ describe('session host', () => {
     expect(await openSession(projectDir(), { mode: 'chat' })).toMatchObject({ auto: false });
   });
 
+  it("names the conversation's folder in a snapshot, so a page can say which project needs it", async () => {
+    const dir = projectDir();
+    const { sessionId } = await openSession(dir, { mode: 'chat' });
+    const snap = request('session.snapshot', { sessionId });
+    await host.handle(snap);
+    expect(replyFor(snap.requestId)).toMatchObject({ ok: true, result: { cwd: dir } });
+  });
+
   it("tells the app the config's notify settings when it opens", async () => {
     const config = testConfig();
     host = new SessionHost({

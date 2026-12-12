@@ -36,7 +36,14 @@ export type Block =
       label: string;
       risk: Risk;
       preview?: string;
+      /** Why quail asks even in auto mode (a dangerous command, a secret read). */
+      reason?: string;
+      /** The project rule "always allow in this project" would add. */
+      rule?: string;
+      /** The exact command, when the owner may edit it before it runs. */
+      command?: string;
       choices: string[];
+      /** The answer given, from any client; 'expired' when the approval timed out unanswered. */
       answer?: string;
     };
 
@@ -51,9 +58,13 @@ export type ControllerLine =
       label: string;
       risk: Risk;
       preview?: string;
+      reason?: string;
+      rule?: string;
+      command?: string;
       choices: string[];
     }
   | { kind: 'approval.answered'; decisionId: string; answer: string }
+  | { kind: 'approval.expired'; decisionId: string }
   /** The conversation was rewritten (/retry, /rewind): start over from the frames that follow. */
   | { kind: 'transcript.reset' };
 

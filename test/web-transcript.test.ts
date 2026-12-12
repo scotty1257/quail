@@ -75,7 +75,7 @@ describe('the transcript', () => {
   });
 
   it('offers the answers an approval allows, and shows the one given', () => {
-    expect(render([FIXTURES.approval])).toMatch(/<button[^>]*>Allow once<\/button>/);
+    expect(render([FIXTURES.approval])).toMatch(/<button[^>]*>Yes<\/button>/);
     const answered = render([{ ...FIXTURES.approval, answer: 'yes' } as Block]);
     expect(answered).not.toContain('<button');
     expect(answered).toContain('Allowed');
@@ -95,5 +95,18 @@ describe('the status bar', () => {
       }),
     );
     for (const text of ['code', 'ornith', 'auto', 'plan', '37%']) expect(out).toContain(text);
+  });
+
+  it('the auto switch is disabled while an approval waits', () => {
+    const bar = (approvalWaiting: boolean) =>
+      renderToStaticMarkup(
+        createElement(StatusBar, {
+          status: { mode: 'code', model: 'm', auto: false, planMode: false, busy: true },
+          approvalWaiting,
+          onToggleAuto: () => {},
+        }),
+      );
+    expect(bar(false)).toMatch(/<button[^>]*aria-pressed="false"[^>]*>auto<\/button>/);
+    expect(bar(true)).toMatch(/<button[^>]*disabled=""[^>]*>auto<\/button>/);
   });
 });

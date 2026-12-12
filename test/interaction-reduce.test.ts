@@ -194,4 +194,44 @@ describe('transcript reducer rules', () => {
     expect(state.blocks).toEqual([]);
     expect(state.lastSeq).toBe(1);
   });
+
+  it("keeps an approval request's reason, rule and editable command on its block", () => {
+    const state = replay([
+      { seq: 1, controller: { kind: 'turn.started', turnId: 't', input: 'go' } },
+      {
+        seq: 2,
+        controller: {
+          kind: 'approval.requested',
+          decisionId: 'd1',
+          tool: 'run_command',
+          label: 'rm -rf build',
+          risk: 'exec',
+          reason: 'deletes files',
+          rule: 'rm *',
+          command: 'rm -rf build',
+          choices: ['yes', 'edit', 'feedback', 'no'],
+        },
+      },
+    ] as Frame[]);
+    expect(state.blocks.at(-1)).toMatchObject({ reason: 'deletes files', rule: 'rm *', command: 'rm -rf build' });
+  });
+
+  it('marks an approval that timed out as expired, so no tab offers its buttons', () => {
+    const state = replay([
+      { seq: 1, controller: { kind: 'turn.started', turnId: 't', input: 'go' } },
+      {
+        seq: 2,
+        controller: {
+          kind: 'approval.requested',
+          decisionId: 'd1',
+          tool: 'edit_file',
+          label: 'a.ts',
+          risk: 'write',
+          choices: ['yes', 'no'],
+        },
+      },
+      { seq: 3, controller: { kind: 'approval.expired', decisionId: 'd1' } },
+    ] as Frame[]);
+    expect(state.blocks.at(-1)).toMatchObject({ kind: 'approval', answer: 'expired' });
+  });
 });
