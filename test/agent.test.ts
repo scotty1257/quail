@@ -239,8 +239,16 @@ describe('agent loop', () => {
       { content: 'ok' },
     ];
     s.auto = true;
-    await collect(s.run('change things', { signal: new AbortController().signal, approve: async () => 'yes' }));
-    expect(readFileSync(join(s.cwd, 'keep.txt'), 'utf8')).toBe('v2');
+    const evs = await collect(
+      s.run('change things', { signal: new AbortController().signal, approve: async () => 'yes' }),
+    );
+    // #123 failed once in CI with keep.txt still v1 and was never reproduced (32 runs under 4x CPU load, 50 in a row).
+    // If it comes back, the message says whether the edit ran, failed, or the turn ended first.
+    const ran = evs.flatMap((e) =>
+      e.type === 'tool_end' ? [`${e.name}: ${e.result.summary ?? e.result.output}`] : [],
+    );
+    const said = evs.flatMap((e) => (e.type === 'notice' ? [e.text] : []));
+    expect(readFileSync(join(s.cwd, 'keep.txt'), 'utf8'), JSON.stringify({ ran, said })).toBe('v2');
     const cp = s.checkpoints!.list[0];
     const changed = await s.checkpoints!.restore(cp);
     expect(changed.length).toBe(2);
