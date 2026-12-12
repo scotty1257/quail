@@ -19,6 +19,15 @@ export function terminalTitle(cwd: string, state: { busy: boolean; waiting: bool
   return `${mark}quail · ${project}${tail}`;
 }
 
+/**
+ * Where an alert goes for `ui.notifyStyle`: the terminal bell, a macOS notification, or both. Notifications exist
+ * only on macOS, so elsewhere `system` falls back to the bell rather than saying nothing.
+ */
+export function alertChannels(style: 'bell' | 'system' | 'both', platform: string): { bell: boolean; system: boolean } {
+  const system = style !== 'bell' && platform === 'darwin';
+  return { bell: style !== 'system' || !system, system };
+}
+
 /** Screen-clearing sequences: the visible screen (like a shell's ctrl+l), or the screen and the scrollback too. */
 const CLEAR_SCREEN = '\x1b[2J\x1b[H';
 const CLEAR_ALL = '\x1b[2J\x1b[3J\x1b[H';
@@ -118,8 +127,9 @@ export function useTerminalChrome({
 
   /** Ring the bell and/or post a system notification, as `ui.notifyStyle` says. */
   const alert = (title: string, subtitle: string, body: string) => {
-    if (ui.notifyStyle !== 'system') stdout.write('\x07');
-    if (ui.notifyStyle !== 'bell') notify(title, subtitle, body);
+    const to = alertChannels(ui.notifyStyle, process.platform);
+    if (to.bell) stdout.write('\x07');
+    if (to.system) notify(title, subtitle, body);
   };
   // A turn that has been running a while stops to ask: you have probably switched away, so say so. Once per request.
   // biome-ignore lint/correctness/useExhaustiveDependencies: alert once per approval request, not on every render

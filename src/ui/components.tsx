@@ -397,6 +397,15 @@ export interface SelectItem<T> {
   hint?: string;
 }
 
+/**
+ * The `1.`–`9.` before a picker row: typing that digit picks it, which works only while no filter is typed (digits
+ * then filter). Later rows get blanks so the labels line up; a filtered list gets nothing.
+ */
+export function digitPrefix(index: number, filter: string): string {
+  if (filter) return '';
+  return index < 9 ? `${index + 1}. ` : '   ';
+}
+
 /** Items whose label or hint contains every word of `filter` (any case), in their original order. */
 export function filterItems<T>(items: SelectItem<T>[], filter: string): SelectItem<T>[] {
   const words = filter.toLowerCase().split(/\s+/).filter(Boolean);
@@ -466,6 +475,7 @@ export function Select<T>({
         return (
           <Text key={idx}>
             <Text color={sel ? theme.accent : theme.faint}>{sel ? '❯ ' : '  '}</Text>
+            <Text color={theme.faint}>{digitPrefix(idx, filter)}</Text>
             <Text color={sel ? theme.cream : theme.text}>{it.label}</Text>
             {it.hint ? <Text color={theme.faint}> {it.hint}</Text> : null}
           </Text>
