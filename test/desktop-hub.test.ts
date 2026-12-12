@@ -289,7 +289,10 @@ describe('the session hub', () => {
 
     const b = client();
     const c = client();
-    await Promise.all([b.result('session.attach', { sessionId, afterSeq: 0 }), c.result('session.attach', { sessionId, afterSeq: 0 })]);
+    await Promise.all([
+      b.result('session.attach', { sessionId, afterSeq: 0 }),
+      c.result('session.attach', { sessionId, afterSeq: 0 }),
+    ]);
     expect(hub.live().filter((x) => x.sessionId === sessionId)).toEqual([expect.objectContaining({ clients: 2 })]);
   });
 
