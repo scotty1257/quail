@@ -1,9 +1,10 @@
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
+import { attachImageMentions, imageMentions, noVisionNotice } from '../src/attachments';
 import type { Rules } from '../src/settings';
-import { attachmentChips, mentionCandidates, noVisionNotice, prepareMessage } from '../src/ui/mentions';
+import { attachmentChips, mentionCandidates, prepareMessage } from '../src/ui/mentions';
 
 const noRules: Rules = { allow: [], deny: [], ask: [] };
 
@@ -62,6 +63,48 @@ describe('noVisionNotice', () => {
     expect(noVisionNotice('local/ornith-35b-gguf')).toMatch(
       /local\/ornith-35b-gguf can't see images: put its vision projector \(mmproj-….gguf\) in the model's folder.*restart llama-server/,
     );
+    const loadedWithout = noVisionNotice('local/ornith-35b-gguf', true);
+    expect(loadedWithout).toMatch(
+      /has a vision projector, but llama-server started before it was added: restart llama-server/,
+    );
+    expect(loadedWithout).not.toContain('put its vision projector');
     expect(noVisionNotice('small')).toMatch(/small can't see images: switch with \/model/);
+  });
+});
+
+describe('@image mentions for quail -p', () => {
+  const PNG = Buffer.from('89504e470d0a1a0a', 'hex');
+  function project() {
+    const cwd = mkdtempSync(join(tmpdir(), 'quail-img-'));
+    mkdirSync(join(cwd, 'assets', 'icons'), { recursive: true });
+    writeFileSync(join(cwd, 'assets', 'icons', 'logo.png'), PNG);
+    writeFileSync(join(cwd, 'shot.png'), PNG);
+    return cwd;
+  }
+
+  it('finds only @-prefixed image paths, without reading them', () => {
+    expect(imageMentions('optimise assets/icons/logo.png')).toEqual([]);
+    expect(imageMentions('what is in @shot.png, and @notes.md?')).toEqual(['shot.png']);
+  });
+
+  it('attaches each @image and keeps its path as written in the text', () => {
+    const cwd = project();
+    const r = attachImageMentions('compare @assets/icons/logo.png with @shot.png.', cwd, noRules);
+    expect(r.images).toEqual([PNG.toString('base64'), PNG.toString('base64')]);
+    expect(r.text).toBe('compare [image: assets/icons/logo.png] with [image: shot.png].');
+  });
+
+  it('leaves a path without @ alone', () => {
+    const cwd = project();
+    const r = attachImageMentions('optimise assets/icons/logo.png', cwd, noRules);
+    expect(r).toEqual({ text: 'optimise assets/icons/logo.png', images: [] });
+  });
+
+  it('skips an image a deny rule covers, saying so', () => {
+    const cwd = project();
+    const r = attachImageMentions('what is in @shot.png?', cwd, { ...noRules, deny: ['read_file(shot.png)'] });
+    expect(r.images).toEqual([]);
+    expect(r.text).toContain('@shot.png');
+    expect(r.text).toContain('<skipped path="shot.png">a deny rule in your permissions covers it</skipped>');
   });
 });

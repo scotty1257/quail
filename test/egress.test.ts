@@ -176,6 +176,11 @@ describe('userTaint: what the user brought in', () => {
     expect(userTaint(outside, project)).toBe('had ~/.zshrc (a secret file) attached');
   });
 
+  it('an @-attached image outside the project, not one inside it', () => {
+    expect(userTaint('what is in [image: shots/a.png]?', project)).toBeUndefined();
+    expect(userTaint('what is in [image: ../../elsewhere/a.png]?', project)).toMatch(/^had .*a\.png.* attached$/);
+  });
+
   it('a ! command that read a secret', () => {
     const msg = `<user_shell command=${JSON.stringify('cat ~/.zshrc')} exit="0">\nexport X=1\n</user_shell>`;
     expect(userTaint(msg, project)).toMatch(/^ran a command that reads secrets/);

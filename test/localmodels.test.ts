@@ -5,8 +5,9 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { type Config, DEFAULTS } from '../src/config';
 import { ensureLlamaServer, llamaServerArgv, modelsFolderPath } from '../src/llamastart';
 import { modelCapabilities } from '../src/llm/client';
+import { isRouterList } from '../src/llm/llamaserver';
 import { DEFAULT_PROVIDERS, localProvider, setProviders } from '../src/llm/providers';
-import { listLocalModels, loadLocalModel, scanModelsDir, warmLocalModel } from '../src/localmodels';
+import { hasLocalProjector, listLocalModels, loadLocalModel, scanModelsDir, warmLocalModel } from '../src/localmodels';
 import { FakeOpenAI } from './fake-openai';
 
 const fakes: FakeOpenAI[] = [];
@@ -129,6 +130,24 @@ describe('listLocalModels', () => {
       ['ornith-35b-gguf', 'unloaded', true],
       ['Top-Q4', 'unloaded', false],
     ]);
+  });
+});
+
+describe('hasLocalProjector', () => {
+  it("says whether a local model's folder holds a vision projector", () => {
+    const dir = modelsFolder();
+    const c = config(8080, dir);
+    expect(hasLocalProjector(c, 'local/ornith-35b-gguf')).toBe(true);
+    expect(hasLocalProjector(c, 'local/Top-Q4')).toBe(false);
+    expect(hasLocalProjector(c, 'small')).toBe(false);
+  });
+});
+
+describe('isRouterList', () => {
+  it('tells a router (every entry has a status) from a -m server and from an empty list', () => {
+    expect(isRouterList([{ status: { value: 'loaded' } }, { status: { value: 'unloaded' } }])).toBe(true);
+    expect(isRouterList([{}])).toBe(false);
+    expect(isRouterList([])).toBe(false);
   });
 });
 

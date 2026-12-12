@@ -170,7 +170,8 @@ export function callTaint(name: string, args: Record<string, unknown>, c: TaintC
 
 /**
  * What a user message brought in: files and folders attached with `@` (the `<attached_files>` block expandMentions
- * writes) and a command run with `!` (shellContext). The user chose them, but a secret in the context is just as easy
+ * writes), images (the `[image: <path>]` markers extractImages and attachImageMentions leave) and a command run with
+ * `!` (shellContext). The user chose them, but a secret in the context is just as easy
  * to send out afterwards.
  */
 export function userTaint(content: string, cwd: string): string | undefined {
@@ -182,6 +183,10 @@ export function userTaint(content: string, cwd: string): string | undefined {
     } catch {}
     const read = command === undefined ? 'ran a command quail could not read' : commandReadTaint(command, cwd);
     if (read) return read;
+  }
+  for (const m of content.matchAll(/\[image: ([^\]\n]+)\]/g)) {
+    const read = readTaintReason(resolvePath(cwd, m[1]), cwd);
+    if (read) return `had ${read} attached`;
   }
   const attached = content.match(/<attached_files>[\s\S]*<\/attached_files>/)?.[0];
   if (!attached) return;

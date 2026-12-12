@@ -100,10 +100,13 @@ async function modelsCheck(config: Config, roles: string[]): Promise<Check> {
       name: 'Local models',
       status: 'warn',
       detail,
-      fix: `${unseen.join(', ')} has a vision projector the running server didn't load: restart llama-server (pkill llama-server; quail starts it again) so it can see images`,
+      fix: `${listed(unseen)} ${unseen.length > 1 ? 'have vision projectors' : 'has a vision projector'} the running server didn't load: restart llama-server (pkill llama-server; quail starts it again) so ${unseen.length > 1 ? 'they' : 'it'} can see images`,
     };
   return { name: 'Local models', status: 'ok', detail };
 }
+
+/** `a`, `a and b`, `a, b and c`. */
+const listed = (xs: string[]) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}` : xs[0]);
 
 /**
  * `ornith-35b-gguf (loaded, vision)`: a model and, when the server has it in memory or is loading it, that, and

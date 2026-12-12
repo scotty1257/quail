@@ -295,14 +295,29 @@ describe('quail -p with an image in the prompt', () => {
     fake.capabilities = ['completion', 'tools', 'thinking'];
   }, 60_000);
 
-  it('leaves the path in the prompt for a model that cannot', async () => {
+  it('leaves the path in the prompt for a model that cannot, and says why on stderr', async () => {
     const { home, cwd } = dirs();
     png(cwd);
     fake.script = [{ content: 'ok' }];
 
-    await headless(home, cwd, 'what does @shot.png say?');
+    const { stderr } = await headless(home, cwd, 'what does @shot.png say?');
 
     expect(lastUser()?.images).toBeUndefined();
     expect(lastUser()?.content).toContain('@shot.png');
+    expect(stderr).toContain("small can't see images");
+  }, 60_000);
+
+  it('leaves an image path without @ for the tools, even for a model that can see', async () => {
+    const { home, cwd } = dirs();
+    mkdirSync(join(cwd, 'assets', 'icons'), { recursive: true });
+    writeFileSync(join(cwd, 'assets', 'icons', 'logo.png'), Buffer.from('89504e470d0a1a0a', 'hex'));
+    fake.capabilities = ['completion', 'tools', 'vision'];
+    fake.script = [{ content: 'ok' }];
+
+    await headless(home, cwd, 'optimise assets/icons/logo.png');
+
+    expect(lastUser()?.images).toBeUndefined();
+    expect(lastUser()?.content).toContain('optimise assets/icons/logo.png');
+    fake.capabilities = ['completion', 'tools', 'thinking'];
   }, 60_000);
 });

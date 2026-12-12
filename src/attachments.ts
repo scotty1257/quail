@@ -36,6 +36,51 @@ export function extractImages(text: string, cwd: string): { text: string; images
   return { text: out, images, names };
 }
 
+/** `@path` tokens in a message: the path, with a dragged-in path's escaped spaces and trailing punctuation undone. */
+const AT_TOKEN = /(^|\s)@((?:[^\s\\]|\\ )+)/g;
+const atPath = (raw: string) => raw.replace(/\\ /g, ' ').replace(TRAILING_PUNCT, '');
+
+/** The image paths a message names with `@` (`@shot.png`), as written. Nothing is read. */
+export function imageMentions(text: string): string[] {
+  return [...text.matchAll(AT_TOKEN)].map((m) => atPath(m[2])).filter((p) => IMAGE_RE.test(p));
+}
+
+/**
+ * Attach the images a message names with `@` (quail -p). Only `@` tokens: a bare path (`optimise
+ * assets/icons/logo.png`) is something to work on with the tools, not to look at. An attached one becomes `[image:
+ * <path as written>]`, so the model can still name it to its tools, and userTaint can tell what was read. Read rules
+ * apply as for @file mentions (expandMentions): a deny rule skips the image with a note; a secret or a file outside
+ * the project is attached, since the user named it, and taints the conversation for the egress guard.
+ */
+export function attachImageMentions(text: string, cwd: string, rules: Rules): { text: string; images: string[] } {
+  const images: string[] = [];
+  const skipped: string[] = [];
+  let out = text;
+  for (const m of text.matchAll(AT_TOKEN)) {
+    const path = atPath(m[2]);
+    if (!IMAGE_RE.test(path)) continue;
+    const p = resolvePath(cwd, path);
+    const rel = relative(cwd, p) || path;
+    if (decide(rules, 'read_file', { path: p }, cwd) === 'deny') {
+      skipped.push(skippedNote(rel, 'a deny rule in your permissions covers it'));
+      continue;
+    }
+    try {
+      const info = statSync(p);
+      if (!info.isFile()) skipped.push(skippedNote(rel, 'not a regular file'));
+      else if (info.size > 20_000_000) skipped.push(skippedNote(rel, 'it is over 20 MB'));
+      else {
+        images.push(readFileSync(p).toString('base64'));
+        out = out.replace(`@${m[2].replace(TRAILING_PUNCT, '')}`, `[image: ${path}]`);
+      }
+    } catch (e) {
+      skipped.push(skippedNote(rel, `couldn't read it (${(e as NodeJS.ErrnoException).code ?? 'error'})`));
+    }
+  }
+  if (skipped.length) out = `${out}\n\n<attached_files>\n${skipped.join('\n')}\n</attached_files>`;
+  return { text: out, images };
+}
+
 /** Render a conversation as Markdown for /export. */
 export function toMarkdown(title: string, model: string, messages: Message[]): string {
   const lines = [`# ${title}`, '', `_${new Date().toLocaleString()} · ${model}_`, ''];
@@ -203,4 +248,17 @@ export function stripContext(content: string): string {
       .replace(/^<hook_context>[\s\S]*?<\/hook_context>\n\n/, '');
   }
   return out;
+}
+
+/**
+ * Why an image can't go to `model`, and what to do. A `local/…` model on llama-server sees images once its folder has
+ * the vision projector, which the server loads when it starts: `hasProjector` says one is there already, so the
+ * server only needs a restart. For any other model, pick one that can.
+ */
+export function noVisionNotice(model: string, hasProjector = false): string {
+  if (model.startsWith('local/') && hasProjector)
+    return `${model} can't see images: its folder has a vision projector, but llama-server started before it was added: restart llama-server (pkill llama-server; quail starts it again)`;
+  if (model.startsWith('local/'))
+    return `${model} can't see images: put its vision projector (mmproj-….gguf) in the model's folder under [local] models, then restart llama-server (pkill llama-server; quail starts it again)`;
+  return `${model} can't see images: switch with /model to one marked “vision” (e.g. qwen3.5:4b)`;
 }

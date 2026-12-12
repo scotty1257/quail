@@ -16,6 +16,13 @@ export interface LlamaProps {
   modalities?: { vision?: boolean; audio?: boolean };
 }
 
+/**
+ * Whether a /v1/models list comes from a router (`--models-dir`), which gives every entry a `status`; a server
+ * started with `-m` lists its one model without. An empty list is neither.
+ */
+export const isRouterList = (entries: { status?: unknown }[]): boolean =>
+  entries.length > 0 && entries.every((m) => m?.status);
+
 /** One entry of /v1/models, as much as hasVision reads. A router gives each a `status`. */
 interface ListedModel {
   id?: string;
@@ -181,10 +188,10 @@ export class LlamaServerBackend extends OpenAIBackend {
       }
     };
     const list = (await get<{ data?: ListedModel[] }>('/v1/models'))?.data;
-    const router = Array.isArray(list) && list.length > 0 && list.every((m) => m?.status);
-    const vision = router
-      ? list.find((m) => m.id === id)?.architecture?.input_modalities?.includes('image')
-      : (await get<LlamaProps>('/props'))?.modalities?.vision;
+    const vision =
+      Array.isArray(list) && isRouterList(list)
+        ? list.find((m) => m.id === id)?.architecture?.input_modalities?.includes('image')
+        : (await get<LlamaProps>('/props'))?.modalities?.vision;
     if (vision) this.seeing.add(id);
     return vision;
   }

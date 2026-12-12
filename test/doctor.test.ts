@@ -270,7 +270,7 @@ describe("the check on quail's own llama-server", () => {
       expect(by['Local models']).toMatchObject({
         status: 'warn',
         detail: expect.stringContaining('ornith-35b-gguf (loaded)'),
-        fix: expect.stringMatching(/ornith-35b-gguf has a vision projector .*restart llama-server/),
+        fix: expect.stringMatching(/^ornith-35b-gguf has a vision projector .*restart llama-server/),
       });
       f.routerModels = [{ id: 'ornith-35b-gguf', status: 'loaded', vision: true }];
       const after = await localChecks(config, { findBin: () => '/opt/bin/llama-server' });
@@ -278,6 +278,30 @@ describe("the check on quail's own llama-server", () => {
         status: 'ok',
         detail: expect.stringContaining('ornith-35b-gguf (loaded, vision)'),
       });
+    } finally {
+      f.close();
+    }
+  });
+
+  it('names every model whose projector the running server missed, in the plural', async () => {
+    const { localChecks } = await import('../src/doctor/local');
+    const { FakeOpenAI } = await import('./fake-openai');
+    const f = new FakeOpenAI('llama');
+    f.routerModels = [
+      { id: 'ornith-35b-gguf', status: 'loaded' },
+      { id: 'ornith-9b-gguf', status: 'unloaded' },
+    ];
+    await f.start();
+    try {
+      const config = localConfig(Number(new URL(f.base).port));
+      writeFileSync(join(config.local.models, 'ornith-35b-gguf', 'mmproj-F16.gguf'), 'x');
+      mkdirSync(join(config.local.models, 'ornith-9b-gguf'));
+      writeFileSync(join(config.local.models, 'ornith-9b-gguf', 'Ornith-9B.gguf'), 'x');
+      writeFileSync(join(config.local.models, 'ornith-9b-gguf', 'mmproj-F16.gguf'), 'x');
+      const checks = await localChecks(config, { findBin: () => '/opt/bin/llama-server' });
+      expect(checks.find((c) => c.name === 'Local models')?.fix).toMatch(
+        /^ornith-35b-gguf and ornith-9b-gguf have vision projectors the running server didn't load/,
+      );
     } finally {
       f.close();
     }

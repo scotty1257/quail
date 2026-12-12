@@ -1,8 +1,10 @@
 import { Box, Static, Text, useApp, useWindowSize } from 'ink';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Session } from '../agent/session';
+import { noVisionNotice } from '../attachments';
 import { type CustomCommand, loadCommands } from '../commands';
 import { modelCapabilities } from '../llm/client';
+import { hasLocalProjector } from '../localmodels';
 import { mcpClients, mcpSkipped } from '../mcp';
 import { saveMemory, suggestMemories } from '../memory';
 import { configPath } from '../paths';
@@ -26,7 +28,7 @@ import { isLiveItem, useItemRenderer } from './items';
 import { nextMode, usePromptKeys } from './keys';
 import { exitSteps } from './lifecycle';
 import { createPathCache } from './mentionpaths';
-import { mentionCandidates, noVisionNotice, prepareMessage } from './mentions';
+import { mentionCandidates, prepareMessage } from './mentions';
 import { ScrollHint, useViewport, ViewportFrame } from './scroll';
 import { SettingsPanel } from './settings';
 import { applyLive } from './settingspage';
@@ -281,7 +283,7 @@ export function App({
     if (images) {
       const caps = await modelCapabilities(s.config.host, s.model);
       if (!caps.includes('vision')) {
-        notice(noVisionNotice(s.model), 'warn');
+        notice(noVisionNotice(s.model, hasLocalProjector(s.config, s.model)), 'warn');
         return;
       }
     }

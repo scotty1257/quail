@@ -3,6 +3,7 @@ import { closeSync, existsSync, openSync, readFileSync, statSync, writeSync } fr
 import { homedir } from 'node:os';
 import { delimiter, dirname, isAbsolute, join } from 'node:path';
 import type { Config, LocalServer } from './config';
+import { isRouterList } from './llm/llamaserver';
 import { localBaseUrl } from './llm/providers';
 import { configPath, dataDir } from './paths';
 import { ensurePrivateDir } from './privatefs';
@@ -52,7 +53,7 @@ export async function readModelList(
     const data = ((await res.json()) as { data?: unknown }).data;
     if (!Array.isArray(data)) return undefined;
     const entries = data.filter((m): m is ModelListEntry => typeof m?.id === 'string');
-    if (entries.length && entries.every((m) => m.status)) return { router: entries };
+    if (isRouterList(entries)) return { router: entries };
     return entries.length ? { single: entries[0].id } : { router: [] };
   } catch {
     return undefined;

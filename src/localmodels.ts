@@ -190,6 +190,16 @@ export async function listLocalModels(config: Config, o: { timeoutMs?: number } 
   });
 }
 
+/**
+ * Whether `local/<id>`'s folder in `[local] models` holds a vision projector: for saying, when the server reports no
+ * vision, that a restart is all it needs. False for any other model.
+ */
+export function hasLocalProjector(config: Config, model: string): boolean {
+  if (!managedLocal(config, model)) return false;
+  const id = model.slice('local/'.length);
+  return !!scanModelsDir(modelsFolderPath(config.local)).find((m) => m.id === id)?.projector;
+}
+
 /** Why `local/<id>` can't run: it isn't one of `models`. The message names the folder and what is in it. */
 export function missingLocalModel(id: string, models: LocalModel[], folder: string): string | undefined {
   if (models.some((m) => m.id === id)) return undefined;

@@ -1,8 +1,9 @@
 import chalk from 'chalk';
 import type { AgentEvent, Session } from './agent/session';
-import { extractImages } from './attachments';
+import { attachImageMentions, imageMentions, noVisionNotice } from './attachments';
 import { fail } from './cli/fail';
 import { modelCapabilities } from './llm/client';
+import { hasLocalProjector } from './localmodels';
 import { tightenPermissions } from './privatefs';
 import { shutdown, signalExitCode } from './shutdown';
 import { autoModeWarning } from './startup';
@@ -30,14 +31,20 @@ export async function runHeadless(session: Session, prompt: string, format: Outp
 }
 
 /**
- * The prompt with the images it names (`@shot.png`, a dragged-in path) attached, as the UI attaches them, when the
- * model can see images. For a model that can't, the prompt goes as written: the path stays for its tools to read.
+ * The prompt with the images it names with `@` (`@shot.png`) attached, when the model can see images; a bare path
+ * stays for the tools. Vision is checked before anything is read. For a model that can't see, the prompt goes as
+ * written (the path is still there for its tools) and stderr says why.
  */
 async function withImages(session: Session, prompt: string): Promise<{ text: string; images?: string[] }> {
-  const att = extractImages(prompt, session.cwd);
-  if (!att.images.length) return { text: prompt };
+  if (!imageMentions(prompt).length) return { text: prompt };
   const caps = await modelCapabilities(session.config.host, session.model);
-  return caps.includes('vision') ? { text: att.text, images: att.images } : { text: prompt };
+  if (!caps.includes('vision')) {
+    const notice = noVisionNotice(session.model, hasLocalProjector(session.config, session.model));
+    process.stderr.write(chalk.hex(theme.warn)(`quail: ${notice}\n`));
+    return { text: prompt };
+  }
+  const att = attachImageMentions(prompt, session.cwd, session.settings.rules);
+  return { text: att.text, ...(att.images.length ? { images: att.images } : {}) };
 }
 
 /** A JSON-friendly view of an agent event for --output-format stream-json. */
