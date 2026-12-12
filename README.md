@@ -373,7 +373,8 @@ curl -X POST http://127.0.0.1:4317/sessions \
 
 The token is random on each start unless you set one with `QUAIL_SERVE_TOKEN` (better: other processes can't read
 it) or `--token <t>`. The server refuses requests from browsers (any `Origin` header) and any `Host` other than
-127.0.0.1, localhost or [::1], so a web page can't reach it.
+127.0.0.1, localhost or [::1], so a web page can't reach it. Every route needs the token except `GET /health`, which
+answers `{"status":"ok","version":"…"}` and nothing more, so a script can check the server is up.
 
 Tool calls that would need approval are declined, because there is nobody to ask. A session created with `auto: true`
 approves its own edits and commands within the usual permission rules and the sandbox; the server allows that only

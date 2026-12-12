@@ -188,3 +188,24 @@ describe('the body of POST /sessions', () => {
     expect((await post('{"mode":"chat","model":7}')).status).toBe(400);
   });
 });
+
+describe('GET /health', () => {
+  it('answers without a token, with the version and nothing else', async () => {
+    const s = await start();
+    const r = await fetch(`${baseOf(s)}/health`);
+    expect(r.status).toBe(200);
+    const body = await r.json();
+    expect(body).toEqual({ status: 'ok', version: expect.stringMatching(/^\d+\.\d+\.\d+/) });
+  });
+
+  it('leaves every other route behind the token', async () => {
+    const s = await start();
+    expect((await fetch(`${baseOf(s)}/sessions`, { method: 'POST', body: '{}' })).status).toBe(401);
+    expect((await fetch(`${baseOf(s)}/health`, { method: 'POST' })).status).toBe(401);
+  });
+
+  it('still refuses a browser', async () => {
+    const s = await start();
+    expect((await fetch(`${baseOf(s)}/health`, { headers: { Origin: 'https://evil.example' } })).status).toBe(403);
+  });
+});

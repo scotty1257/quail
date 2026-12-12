@@ -7,6 +7,7 @@ import type { Session } from './agent/session';
 import type { Config, Mode } from './config';
 import { createSession } from './modes';
 import { isInside } from './tools/fs';
+import { QUAIL_VERSION } from './version';
 
 /** How `quail serve` was started: the token clients must send, and what their sessions may do. */
 export interface ServeOptions {
@@ -111,6 +112,14 @@ const hasBody = (req: IncomingMessage) =>
 const isJson = (req: IncomingMessage) => /^application\/json\s*(;|$)/i.test(req.headers['content-type'] ?? '');
 
 /**
+ * `GET /health`: whether the server is up, and its version. It answers without the token so a script or launchd can
+ * check on the server, and says nothing else; the Host and Origin checks still apply.
+ */
+function isHealthCheck(req: IncomingMessage): boolean {
+  return req.method === 'GET' && new URL(req.url ?? '/', 'http://localhost').pathname === '/health';
+}
+
+/**
  * The checks every request passes before routing, in order: Host (DNS rebinding), Origin (browsers), the token, and a
  * JSON content type (so a cross-origin `text/plain` "simple request" can never be parsed as a command).
  */
@@ -127,7 +136,7 @@ function refuse(req: IncomingMessage, port: number, tokenHash: Buffer): Refusal 
       error:
         'Requests from a browser are refused (they carry an Origin header): call the API from a local program such as curl or a script.',
     };
-  if (!tokenMatches(req.headers.authorization, tokenHash))
+  if (!isHealthCheck(req) && !tokenMatches(req.headers.authorization, tokenHash))
     return {
       status: 401,
       headers: { 'WWW-Authenticate': 'Bearer' },
@@ -220,6 +229,7 @@ export function startServer(config: Config, opts: ServeOptions): Promise<Server>
   const server = createServer(async (req, res) => {
     const refusal = refuse(req, (server.address() as AddressInfo).port, tokenHash);
     if (refusal) return json(res, refusal.status, { error: refusal.error }, refusal.headers);
+    if (isHealthCheck(req)) return json(res, 200, { status: 'ok', version: QUAIL_VERSION });
     const url = new URL(req.url ?? '/', 'http://localhost');
     const parts = url.pathname.split('/').filter(Boolean);
     try {
@@ -303,7 +313,7 @@ export function startServer(config: Config, opts: ServeOptions): Promise<Server>
         return;
       }
       json(res, 404, {
-        error: `No route for ${req.method} ${url.pathname}: the API has POST /sessions, GET and DELETE /sessions/:id, and POST /sessions/:id/messages.`,
+        error: `No route for ${req.method} ${url.pathname}: the API has GET /health, POST /sessions, GET and DELETE /sessions/:id, and POST /sessions/:id/messages.`,
       });
     } catch (e) {
       const status = e instanceof HttpError ? e.status : 400;
