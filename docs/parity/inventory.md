@@ -184,7 +184,7 @@ Classifications:
 | slash:/help | slash | show commands and shortcuts |  |
 | slash:/jobs | slash | background commands: /jobs, /jobs kill <n>, /jobs <n> (output) |  |
 | slash:/mcp | slash | MCP servers and their tools |  |
-| slash:/memory | slash | list what quail remembers (/memory forget <id>) |  |
+| slash:/memory | slash | what quail remembers (search · edit · forget · undo · history · profile · people) |  |
 | slash:/model | slash | switch model (no argument: pick from a list, hosted ones included); /model save makes it the default |  |
 | slash:/output | slash | the last tool's whole output |  |
 | slash:/perf | slash | cache reuse, prefill and decode for this session |  |

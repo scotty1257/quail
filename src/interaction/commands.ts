@@ -251,7 +251,7 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = [
   }),
   command('/memory', {
     aliases: ['/memories'],
-    help: 'list what quail remembers (/memory forget <id>)',
+    help: 'what quail remembers (search · edit · forget · undo · history · profile · people)',
     category: 'personal',
     args: 'words',
     destination: 'Personal inspector',

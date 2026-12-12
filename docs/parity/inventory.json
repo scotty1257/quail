@@ -1361,7 +1361,7 @@
   {
     "id": "slash:/memory",
     "kind": "slash",
-    "label": "list what quail remembers (/memory forget <id>)",
+    "label": "what quail remembers (search · edit · forget · undo · history · profile · people)",
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",

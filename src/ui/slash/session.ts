@@ -2,6 +2,7 @@
 import { writeFileSync } from 'node:fs';
 import { stripContext, toMarkdown } from '../../attachments';
 import { ensureConfigFile } from '../../config';
+import { runMemoryCommand } from '../../memory/commands';
 import { commandsDir, configPath, personaPath } from '../../paths';
 import { resolvePath } from '../../pathutil';
 import * as store from '../../store/db';
@@ -91,18 +92,12 @@ export function cmdExport(ctx: SlashContext) {
   }
 }
 
-export function cmdMemory(ctx: SlashContext) {
-  const { rest, notice, md } = ctx;
-  if (rest[0] === 'forget' && rest[1]) {
-    const ok = store.deleteMemory(Number(rest[1].replace('#', '')));
-    return notice(ok ? `Forgot #${rest[1]}` : `No memory ${rest[1]}`, ok ? 'ok' : 'error');
-  }
-  const mems = store.allMemories(50);
-  md(
-    mems.length
-      ? `**What I remember** _(\`/memory forget <id>\` to remove)_\n\n${mems.map((m) => `- ${m.text} \`#${m.id}\``).join('\n')}`
-      : "_No memories yet. Tell me about yourself and I'll remember what matters._",
-  );
+/** /memory and its subcommands (src/memory/commands.ts). */
+export async function cmdMemory(ctx: SlashContext) {
+  const { s, rest, notice, md } = ctx;
+  const r = await runMemoryCommand(s.config, rest);
+  if (r.markdown) md(r.markdown);
+  if (r.notice) notice(r.notice.text, r.notice.tone);
 }
 
 export function cmdTodos(ctx: SlashContext) {

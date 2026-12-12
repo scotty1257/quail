@@ -93,7 +93,8 @@ describe('quail memory rm', () => {
     }) as never);
     const err = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
     try {
-      expect(() => memoryCommand(DEFAULTS, { rest: ['rm'] } as never)).toThrow('exit 1');
+      // async since the shared /memory commands: the exit surfaces as a rejection.
+      await expect(memoryCommand(DEFAULTS, { rest: ['rm'] } as never)).rejects.toThrow('exit 1');
       expect(String(err.mock.calls[0]?.[0])).toMatch(/Usage: quail memory rm <id>/);
     } finally {
       exit.mockRestore();
