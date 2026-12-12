@@ -419,8 +419,25 @@ edit checks get the same minimal environment.
 ### Health check: `quail doctor`
 
 `quail doctor` (or `/doctor`) checks Node, the config file (unknown keys, wrong types, values out of range), the
-Ollama server, every model your roles use, hosted providers' keys, MCP servers, git, the sandbox, web search and the
-terminal, and says what to do about anything that's wrong.
+model server (llama-server, or Ollama for Ollama model names), every model your roles use, hosted providers' keys, MCP
+servers, skills, voice input, git, the sandbox, web search and the terminal, and says what to do about anything that's
+wrong. It is the first thing to run when something doesn't work.
+
+### Troubleshooting
+
+Run `quail doctor` first; it names most of these. The common ones:
+
+- **"llama-server isn't installed (not on PATH)".** `brew install llama.cpp`, or set `[local] start = false` and run a
+  server yourself.
+- **"The models folder … doesn't exist" or a `local/<name>` model that isn't found.** Put the GGUF in a folder under
+  `[local] models` (`~/models/ornith-35b-gguf/…gguf` is `local/ornith-35b-gguf`); `quail models` lists what it sees.
+- **"llama-server on port … serves one model".** Something else (often a server you started with `-m`) has the port:
+  `pkill llama-server`, or change `[local] port`.
+- **"llama-server stopped while starting".** The message ends with the server's last log lines; the whole log is
+  `llama-server.log` in the data folder. Too little memory for the context is the usual cause: lower `[context]`.
+- **A hosted model says the key is missing or rejected.** Export the variable the provider names (`OPENROUTER_API_KEY`,
+  `NVIDIA_API_KEY`, `NOUS_API_KEY`) or run `quail setup <provider>`; `quail doctor` checks the key.
+- **The Mac app shows "The engine stopped".** Quail ▸ Settings… shows the engine's last output.
 
 ### Choosing models: `quail eval`
 
@@ -484,8 +501,8 @@ Other settings worth knowing:
 | Setting | Default | |
 |---|---|---|
 | `startOllama` | `true` | Start `ollama serve` when it isn't running (also if it stops mid-session); only for Ollama model names |
-| `ui.notify`, `ui.notifyAfter` | `true`, `20` | Working/idle in the terminal title; the bell after a turn of 20 s or more |
-| `ui.notifyStyle` | `"bell"` | `"system"` for a macOS notification with the start of the answer, or `"both"` |
+| `ui.notify`, `ui.notifyAfter` | `true`, `20` | Working/idle in the terminal title; an alert when a turn of 20 s or more finishes, or stops to ask for an approval |
+| `ui.notifyStyle` | `"bell"` | `"system"` for a macOS notification with the start of the answer (or what the approval is for), or `"both"`; off macOS `"system"` rings the bell |
 | `ui.links` | `"auto"` | Clickable file paths in terminals that support them (`"on"`, `"off"`) |
 | `ui.background` | `"auto"` | `"light"` / `"dark"` to choose the palette yourself |
 | `ui.preserveScrollback` | `true` | inline mode: a resize keeps what your terminal held before quail (the transcript may then repeat above); `false` wipes the scrollback |
@@ -496,6 +513,21 @@ Other settings worth knowing:
 | `checks.lspDiagnostics` | `true` | Check each edited file with its language server and return the errors with the edit result |
 | `tools.surface` | `"core"` | `"core"` declares each mode's core tools and leaves the rest for `tool_search`/`call_tool`; `"all"` declares every tool up front (more for a small model to choose from) |
 | `tools.maxOutputTokens` | `4000` | Token cap per tool result; longer output keeps its head and tail and the rest is saved to a scratch file |
+
+### Environment variables
+
+| Variable | What it does |
+|---|---|
+| `QUAIL_CONFIG_DIR` | Where config.toml, keys, profiles, commands and agents live (default `~/.config/quail`) |
+| `QUAIL_DATA_DIR` | Where the database, history, telemetry, checkpoints and caches live (default `~/.local/share/quail`) |
+| `QUAIL_DB` | The SQLite database file (default `quail.db` in the data folder; `:memory:` works) |
+| `QUAIL_PROFILES_DIR` | Where `quail profile` keeps model profiles (default `profiles/` in the config folder) |
+| `QUAIL_TELEMETRY` | `0` turns off the local request log (`quail perf` and bench then have nothing to read) |
+| `QUAIL_SERVE_TOKEN` | The API token for `quail serve` instead of a random one each start |
+| `QUAIL_PROFILE_CHECK` | `0` skips checking that the running server matches the pinned profile (emergency override) |
+| `INK_SCREEN_READER` | `true` for screen-reader output: no header art, spinner or twinkle |
+
+Hooks get `QUAIL_TOOL`, `QUAIL_FILE`, `QUAIL_COMMAND` and `QUAIL_PROJECT_DIR` (see Permissions, checks and hooks).
 
 ### Local server: llama-server
 
@@ -613,8 +645,8 @@ apiKey = "..."
 - Tool results say what to do next when a small model is likely to go wrong. A missing file names the project files it probably meant. A grep pattern that isn't a valid regex is searched as plain text, and one with no matches is tried again ignoring case. A lone `cd` says it doesn't carry over to the next command, `python` points to `python3`, and a server that times out in the foreground points to `background=true`. Commands can't open an editor, so `git commit` without `-m` fails at once instead of hanging.
 - Edits that match except for indentation are applied anyway, and the replacement is re-indented to fit.
 - When the model repeats the same call over and over, quail steps in. If the reply is interrupted, quail records that in the conversation so the model doesn't pick it back up later.
-- When the context window is 75% full, older turns are summarized automatically.
-- When a turn keeps failing, the heavy model (`models.heavy`, gpt-oss:20b by default) takes over for that turn.
+- When 78% of the usable context is full, older turns are summarized automatically.
+- When a turn keeps failing, the heavy model (`models.heavy`) takes over for that turn. By default it is the same model as the others, so set it to a bigger one to use this.
 - Grounding answers in the web keeps factual answers honest.
 - The context window (`num_ctx`) and how long a model stays loaded (`keepAlive`) are set per model. For example, the heavy model unloads after 3 minutes so it doesn't keep 13 GB of memory tied up.
 
@@ -731,13 +763,16 @@ code = "llama/ornith"
 
 ## Mac app (early)
 
-A personal build for this Mac, not a release: it isn't signed or notarized, and you build it yourself. There is no web interface yet.
+A personal build for this Mac, not a release: macOS only, not signed or notarized, and you build it yourself with
+Xcode. There is no web interface, and none is planned for now.
 
 `npm run mac:app` builds `dist/Quail.app`, a native Mac front end to the same engine (it needs Xcode). Open a folder in
 Code, Chat or Ask mode (⌘O, Open Recent, or drop a folder on the window or the Dock icon), type, and answer approvals on
 a card that shows the diff and offers exactly the terminal's choices; Return never allows, Escape declines, ⌘Return
 allows once, and the switch under the message box reads **Auto** in orange when edits run without asking. Replies render Markdown. In the background it bounces the Dock
-icon and notifies you when it needs an approval or has finished. It uses your usual `config.toml` (Quail ▸ Settings…
+icon and notifies you when it needs an approval or has finished, following `ui.notify` and `ui.notifyAfter`; a
+notification names the folder, never the file or command. **Edit command…** on an approval card changes a proposed
+command before it runs, as `e` does in the terminal. When an engine fails, Quail ▸ Settings… shows its last output. It uses your usual `config.toml` (Quail ▸ Settings…
 opens it), keys and sessions. Hover over a recent folder and click Continue to pick up its last conversation. There are
 no slash commands or images yet, and it needs macOS 26; see [docs/desktop/app.md](docs/desktop/app.md).
 
