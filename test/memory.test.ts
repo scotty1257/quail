@@ -14,6 +14,13 @@ const { DEFAULTS } = await import('../src/config');
 const store = await import('../src/store/db');
 const memory = await import('../src/memory');
 
+/** saveMemory's local id: these cases predate it returning the whole record. */
+const saveId = async (...args: Parameters<typeof memory.saveMemory>) => (await memory.saveMemory(...args)).id;
+
+/** Whether the fast model was asked to compare facts (the dedup judge), as opposed to classifying one. */
+const askedToCompare = () =>
+  client.complete.mock.calls.some((call) => /maintain a list of facts/.test(String(call[1].messages[0].content)));
+
 // An embedding model set, as semantic memory needs (the default is none).
 const config = (userName = '') => {
   const c = { ...structuredClone(DEFAULTS), userName };
@@ -39,9 +46,9 @@ describe('a user name with regex characters', () => {
     client.embed.mockResolvedValue(undefined);
     client.listModels.mockResolvedValue([]);
     const c = config('Dr. (Bob');
-    const first = await memory.saveMemory(c, 'The user likes tea.');
-    expect(await memory.saveMemory(c, 'Dr. (Bob likes tea')).toBe(first);
-    expect(await memory.saveMemory(config('A+'), 'Aaa drinks water')).toBeGreaterThan(first);
+    const first = await saveId(c, 'The user likes tea.');
+    expect(await saveId(c, 'Dr. (Bob likes tea')).toBe(first);
+    expect(await saveId(config('A+'), 'Aaa drinks water')).toBeGreaterThan(first);
     expect(
       store
         .allMemories()
@@ -85,8 +92,8 @@ describe('embeddings of a different length', () => {
     client.complete.mockResolvedValue('{"match": 1, "relation": "update"}');
     const c = config();
     expect((await memory.recall(c, 'zzz')).map((m) => m.id)).toEqual([]);
-    await memory.saveMemory(c, 'Moved to Lisbon.');
-    expect(client.complete).not.toHaveBeenCalled();
+    await saveId(c, 'Moved to Lisbon.');
+    expect(askedToCompare()).toBe(false);
     expect(store.allMemories().map((m) => m.text)).toContain('Lives in Porto.');
   });
 });
@@ -135,9 +142,9 @@ describe('saving a fact when the fast model names a wrong candidate', () => {
   // Pepper is the closest existing fact to the new one and Porto the second (cosine 0.78 and 0.62).
   async function seedPepperAndPorto(c: ReturnType<typeof config>) {
     client.embed.mockResolvedValueOnce([[1, 0, 0]]);
-    const pepper = await memory.saveMemory(c, 'Has a beagle named Pepper.');
+    const pepper = await saveId(c, 'Has a beagle named Pepper.');
     client.embed.mockResolvedValueOnce([[0, 1, 0]]);
-    const porto = await memory.saveMemory(c, 'Lives in Porto.');
+    const porto = await saveId(c, 'Lives in Porto.');
     return { pepper, porto };
   }
 
@@ -146,7 +153,7 @@ describe('saving a fact when the fast model names a wrong candidate', () => {
     const { pepper, porto } = await seedPepperAndPorto(c);
     client.embed.mockResolvedValueOnce([[1, 0.8, 0]]);
     client.complete.mockResolvedValue('{"match": 9, "relation": "update"}');
-    const lisbon = await memory.saveMemory(c, 'Moved to Lisbon.');
+    const lisbon = await saveId(c, 'Moved to Lisbon.');
     expect(store.allMemories().map((m) => m.id)).toEqual(expect.arrayContaining([pepper, porto, lisbon]));
     expect(store.allMemories()).toHaveLength(3);
   });
@@ -156,7 +163,7 @@ describe('saving a fact when the fast model names a wrong candidate', () => {
     const { pepper } = await seedPepperAndPorto(c);
     client.embed.mockResolvedValueOnce([[1, 0.8, 0]]);
     client.complete.mockResolvedValue('{"match": 2, "relation": "update"}');
-    await memory.saveMemory(c, 'Moved to Lisbon.');
+    await saveId(c, 'Moved to Lisbon.');
     expect(store.allMemories().map((m) => m.text)).toEqual(
       expect.arrayContaining(['Has a beagle named Pepper.', 'Moved to Lisbon.']),
     );
@@ -167,10 +174,10 @@ describe('saving a fact when the fast model names a wrong candidate', () => {
   it('treats a lone candidate as the duplicate when the model answers index 0', async () => {
     const c = config();
     client.embed.mockResolvedValueOnce([[1, 0, 0]]);
-    const pepper = await memory.saveMemory(c, 'Has a beagle named Pepper.');
+    const pepper = await saveId(c, 'Has a beagle named Pepper.');
     client.embed.mockResolvedValueOnce([[1, 0, 0]]);
     client.complete.mockResolvedValue('{"match": 0, "relation": "duplicate"}');
-    expect(await memory.saveMemory(c, 'Has a dog called Pepper.')).toBe(pepper);
+    expect(await saveId(c, 'Has a dog called Pepper.')).toBe(pepper);
     expect(store.allMemories()).toHaveLength(1);
   });
 });
@@ -180,8 +187,8 @@ describe('telling two facts apart when a symbol changes their meaning', () => {
     client.embed.mockResolvedValue([[1, 0, 0]]);
     client.complete.mockResolvedValue('{"match": 1, "relation": "different"}');
     const c = config();
-    const first = await memory.saveMemory(c, 'Knows C.');
-    expect(await memory.saveMemory(c, 'Knows C#.')).not.toBe(first);
+    const first = await saveId(c, 'Knows C.');
+    expect(await saveId(c, 'Knows C#.')).not.toBe(first);
     expect(store.allMemories()).toHaveLength(2);
   });
 
@@ -189,17 +196,17 @@ describe('telling two facts apart when a symbol changes their meaning', () => {
     client.embed.mockResolvedValue([[1, 0, 0]]);
     client.complete.mockResolvedValue('{"match": 1, "relation": "different"}');
     const c = config();
-    const first = await memory.saveMemory(c, 'Weighs 75 kg.');
-    expect(await memory.saveMemory(c, 'Weighs 7.5 kg.')).not.toBe(first);
+    const first = await saveId(c, 'Weighs 75 kg.');
+    expect(await saveId(c, 'Weighs 7.5 kg.')).not.toBe(first);
     expect(store.allMemories()).toHaveLength(2);
   });
 
   it('still matches a fact that differs only by case and final punctuation', async () => {
     client.embed.mockResolvedValue([[1, 0, 0]]);
     const c = config();
-    const first = await memory.saveMemory(c, 'Lives in Porto.');
-    expect(await memory.saveMemory(c, 'lives in porto')).toBe(first);
-    expect(client.complete).not.toHaveBeenCalled();
+    const first = await saveId(c, 'Lives in Porto.');
+    expect(await saveId(c, 'lives in porto')).toBe(first);
+    expect(askedToCompare()).toBe(false);
   });
 });
 
@@ -208,7 +215,7 @@ describe('with no embedding model set (the default)', () => {
     client.complete.mockResolvedValue('NONE');
     const c = { ...structuredClone(DEFAULTS) };
     expect(c.models.embed).toBe('');
-    const id = await memory.saveMemory(c, 'The user deploys with fly.io.');
+    const id = await saveId(c, 'The user deploys with fly.io.');
     expect(id).toBeGreaterThan(0);
     await memory.backfillEmbeddings(c);
     expect((await memory.recall(c, 'fly.io')).map((m) => m.text)).toContain('The user deploys with fly.io.');

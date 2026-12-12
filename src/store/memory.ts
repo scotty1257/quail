@@ -91,6 +91,12 @@ export function migrateMemorySchema(handle: Handle, addColumn: (h: Handle, t: st
       reverts TEXT, reverted INTEGER NOT NULL DEFAULT 0
     );
     CREATE INDEX IF NOT EXISTS memory_events_memory ON memory_events(memory_uid, seq);
+    CREATE TABLE IF NOT EXISTS memory_entities (
+      id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, kind TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS memory_entity_links (
+      memory_uid TEXT NOT NULL, entity_id INTEGER NOT NULL, PRIMARY KEY (memory_uid, entity_id)
+    );
   `);
   const orphans = handle.prepare('SELECT id FROM memories WHERE uid IS NULL ORDER BY id').all() as { id: number }[];
   for (const { id } of orphans) {

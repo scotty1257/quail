@@ -1,10 +1,13 @@
 import type { Message } from 'ollama';
-import { isHarnessMessage, stripContext } from './attachments';
-import type { Config } from './config';
-import { embed, listModels } from './llm/client';
-import { remoteModel } from './llm/providers';
-import * as store from './store/db';
-import { completeFast } from './util/llm';
+import { isHarnessMessage, stripContext } from '../attachments';
+import type { Config } from '../config';
+import { embed, listModels } from '../llm/client';
+import { remoteModel } from '../llm/providers';
+import * as store from '../store/db';
+import type { MemoryRecord, MemorySource } from '../store/memory';
+import * as journal from '../store/memory';
+import { completeFast } from '../util/llm';
+import { classifyFact, linkEntities } from './classify';
 
 /** How long to wait before trying the embedding model again after a call failed for a passing reason. */
 const EMBED_RETRY_MS = 60_000;
@@ -152,15 +155,34 @@ async function findDuplicate(
   }
 }
 
-/** Save a fact. Skips duplicates; replaces a fact it updates. Returns the id that now holds it. */
-export async function saveMemory(c: Config, text: string): Promise<number> {
+/**
+ * Save a fact. A duplicate returns the memory that already says it; an update supersedes the fact it changes (the
+ * old one stays in history). A new fact is classified (kind, sensitivity, who it names) before it is saved.
+ */
+export async function saveMemory(
+  c: Config,
+  text: string,
+  opts: { source?: MemorySource; sessionId?: string } = {},
+): Promise<MemoryRecord> {
   const v = await embedOne(c, text);
   const found = await findDuplicate(c, text, v);
-  if (found?.relation === 'duplicate') return found.memory.id;
-  if (found?.relation === 'update') return store.replaceMemory(found.memory.id, text, v);
-  const id = store.addMemory(text);
-  if (v) store.setMemoryEmbedding(id, v);
-  return id;
+  if (found?.relation === 'duplicate') {
+    const existing = journal.recordById(found.memory.id);
+    if (existing) return existing;
+  }
+  const shape = await classifyFact(c, text);
+  const input = {
+    text,
+    kind: shape.kind,
+    sensitive: shape.sensitive,
+    source: opts.source ?? 'user',
+    sessionId: opts.sessionId,
+  };
+  const old = found?.relation === 'update' ? journal.recordById(found.memory.id) : undefined;
+  const record = old ? journal.supersedeRecord(old.uid, input) : journal.addRecord(input);
+  if (v) store.setMemoryEmbedding(record.id, v);
+  linkEntities(record.uid, shape.entities);
+  return record;
 }
 
 /** Embed any memories saved before the embedding model was available. */

@@ -45,8 +45,8 @@ export const memoryTool = defineTool({
   async run({ action, text, id }, ctx) {
     if (action === 'save') {
       if (!text) return { output: 'text is required to save.', isError: true };
-      const newId = await saveMemory(ctx.config, text);
-      return { output: `Saved memory #${newId}.`, summary: 'saved' };
+      const saved = await saveMemory(ctx.config, text, { source: 'tool' });
+      return { output: `Saved memory #${saved.id}.`, summary: 'saved' };
     }
     if (action === 'delete') {
       if (id === undefined) return { output: 'id is required to delete.', isError: true };
