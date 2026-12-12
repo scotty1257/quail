@@ -272,6 +272,14 @@ describe('the web.origin setting', () => {
       expect(typeof authOptionsFor(bad), bad).toBe('string');
     }
   });
+
+  it('takes http://localhost too, which browsers treat as secure, for trying it on the Mac', async () => {
+    const { authOptionsFor } = await import('../src/cli/web');
+    expect(authOptionsFor('http://localhost:4318')).toEqual({ origin: 'http://localhost:4318', rpId: 'localhost' });
+    for (const bad of ['http://127.0.0.1:4318', 'http://localhost.example', 'http://quail.localhost:4318']) {
+      expect(typeof authOptionsFor(bad), bad).toBe('string');
+    }
+  });
 });
 
 describe('/auth/me', () => {

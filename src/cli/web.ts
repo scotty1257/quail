@@ -9,7 +9,7 @@ import { fail } from './fail';
 
 /**
  * The passkey options for the configured address, or a sentence naming the setting to fix. The origin must be an
- * https URL with nothing after the host, because a passkey is bound to the host name and the browser sends exactly
+ * https URL (or http://localhost) with nothing after the host, because a passkey is bound to the host name and the browser sends exactly
  * this string as Origin.
  */
 export function authOptionsFor(origin: string): AuthOptions | string {
@@ -19,8 +19,11 @@ export function authOptionsFor(origin: string): AuthOptions | string {
   } catch {
     return 'Set web.origin in config.toml to the address you open quail web at, such as https://quail.example.';
   }
-  if (url.protocol !== 'https:' || url.origin !== origin.replace(/\/$/, '')) {
-    return `web.origin must be https://host with no path (it is ${origin}).`;
+  // Browsers treat http://localhost as a secure context (passkeys and __Host- cookies work there), so trying quail
+  // web on the Mac needs no certificate. Every other address must be https.
+  const secure = url.protocol === 'https:' || (url.protocol === 'http:' && url.hostname === 'localhost');
+  if (!secure || url.origin !== origin.replace(/\/$/, '')) {
+    return `web.origin must be https://host with no path, or http://localhost:port (it is ${origin}).`;
   }
   return { origin: url.origin, rpId: url.hostname };
 }
