@@ -62,10 +62,20 @@ describe('the router', () => {
 /** A request that never answers: the page stays in its loading state, which is what a static render shows. */
 const never = (() => new Promise(() => {})) as never;
 
-/** Every input, select and textarea in `out` sits inside a visible label. */
+/**
+ * Every input, select and textarea in `out` has a visible label: it sits inside `<label class="field-inline">`, or
+ * a `<label for="ID">` names its id (how Astryx fields are labelled), or `aria-labelledby` points at one. A bare
+ * `aria-label` does not count: it is read aloud but never seen.
+ */
 function unlabelledFields(out: string): string[] {
   const outside = out.replace(/<label class="field-inline">.*?<\/label>/gs, '');
-  return [...outside.matchAll(/<(input|select|textarea)\b[^>]*>/g)].map((m) => m[0]);
+  const labelled = new Set([...outside.matchAll(/<label\b[^>]*\bfor="([^"]+)"/g)].map((m) => m[1]));
+  return [...outside.matchAll(/<(input|select|textarea)\b[^>]*>/g)]
+    .map((m) => m[0])
+    .filter((tag) => {
+      const id = /\sid="([^"]+)"/.exec(tag)?.[1];
+      return !(id && labelled.has(id)) && !/\saria-labelledby="[^"]+"/.test(tag);
+    });
 }
 
 describe('labels, loading and empty states', () => {
@@ -79,12 +89,13 @@ describe('labels, loading and empty states', () => {
     ];
     for (const page of pages) expect(unlabelledFields(html(page))).toEqual([]);
     const home = html(pages[0]);
-    expect(home).toContain('<span class="field-label">Mode</span>');
-    expect(home).toContain('<span class="field-label">Project</span>');
-    expect(html(pages[1])).toContain('<span class="field-label">Search conversations</span>');
+    expect(home).toMatch(/>Mode<\/span><\/label>/);
+    expect(home).toMatch(/>Project<\/span><\/label>/);
+    expect(html(pages[1])).toMatch(/>Search conversations<\/span><\/label>/);
     expect(html(pages[2])).toContain('<span class="field-label">Add a fact</span>');
     expect(html(pages[2])).toContain('<span class="field-label">Search memory</span>');
-    expect(html(pages[3])).toContain('<span class="field-label">Repository address</span>');
+    expect(html(pages[3])).toMatch(/>Repository address<\/span><\/label>/);
+    expect(html(pages[3])).toMatch(/>Folder name \(optional\)<\/span><\/label>/);
     expect(html(pages[4])).toContain('<span class="field-label">Device name</span>');
   });
 
@@ -119,6 +130,17 @@ describe('labels, loading and empty states', () => {
       expect(home).toMatch(
         new RegExp(`<button[^>]*disabled=""[^>]*>.*?${text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`),
       );
+  });
+
+  it('shows the start form, then the suggestions, inside the one page frame', () => {
+    const home = html(createElement(HomePage, { request: never, onStart: async () => {} }));
+    expect(home.match(/class="page-frame /g)).toHaveLength(1);
+    const form = home.indexOf('Start a conversation');
+    const first = home.indexOf(SUGGESTIONS[0]);
+    expect(form).toBeGreaterThan(-1);
+    expect(first).toBeGreaterThan(form);
+    expect(home.indexOf('</div>', first)).toBeGreaterThan(first);
+    expect(home.lastIndexOf('page-frame', first)).toBeGreaterThan(-1);
   });
 
   it('sign-in pages keep their quail heading and add the bird and the egg', () => {

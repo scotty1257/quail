@@ -1,18 +1,12 @@
+import { Button } from '@astryxdesign/core/Button';
+import { Heading } from '@astryxdesign/core/Heading';
+import { List, ListItem } from '@astryxdesign/core/List';
+import { Selector } from '@astryxdesign/core/Selector';
+import { Text } from '@astryxdesign/core/Text';
 import { type ReactNode, useState } from 'react';
 import { setDraft } from '../draft';
 import { Suggestions } from './Brand';
-import {
-  ErrorLine,
-  folderName,
-  InlineField,
-  LoadError,
-  Loading,
-  Page,
-  type Request,
-  shortDate,
-  useLoad,
-  usePending,
-} from './page';
+import { ErrorLine, folderName, LoadError, Loading, Page, type Request, shortDate, useLoad, usePending } from './page';
 import type { SessionRow } from './Sessions';
 
 interface Live {
@@ -73,29 +67,39 @@ export function HomePage({
           start();
         }}
       >
-        <InlineField label="Mode">
-          <select value={mode} onChange={(e) => setMode(e.target.value as typeof mode)}>
-            <option value="chat">Chat</option>
-            <option value="code">Code</option>
-            <option value="ask">Ask</option>
-          </select>
-        </InlineField>
-        <InlineField label="Project">
-          <select value={project} onChange={(e) => setProject(e.target.value)}>
-            <option value="">No project</option>
-            {data?.projects.map((p) => (
-              <option key={p.path} value={p.path}>
-                {p.name}
-              </option>
-            ))}
-          </select>
-        </InlineField>
-        <button type="submit" className="primary" disabled={!data || starting}>
-          {starting ? 'Starting…' : 'Start a conversation'}
-        </button>
-        <button type="button" disabled={!data || starting} onClick={() => start(true)}>
-          Today's briefing
-        </button>
+        <Selector
+          label="Mode"
+          value={mode}
+          onChange={(v) => v && setMode(v as typeof mode)}
+          options={[
+            { value: 'chat', label: 'Chat' },
+            { value: 'code', label: 'Code' },
+            { value: 'ask', label: 'Ask' },
+          ]}
+        />
+        <Selector
+          label="Project"
+          value={project}
+          onChange={(v) => setProject(v ?? '')}
+          options={[
+            { value: '', label: 'No project' },
+            ...(data?.projects.map((p) => ({ value: p.path, label: p.name })) ?? []),
+          ]}
+        />
+        <div className="form-row">
+          <Button
+            type="submit"
+            variant="primary"
+            label={starting ? 'Starting…' : 'Start a conversation'}
+            isDisabled={!data || starting}
+          />
+          <Button
+            variant="secondary"
+            label="Today's briefing"
+            isDisabled={!data || starting}
+            onClick={() => start(true)}
+          />
+        </div>
       </form>
       <ErrorLine text={error} onDismiss={() => setError(undefined)} />
       <LoadError what="conversations" error={loaded.error} onRetry={loaded.reload} />
@@ -108,34 +112,42 @@ export function HomePage({
         }}
       />
       {data && data.live.length > 0 && (
-        <section className="settings-section">
-          <h2>Running now</h2>
-          <ul className="plain-list">
+        <section className="page-section">
+          <Heading level={2}>Running now</Heading>
+          <List>
             {data.live.map((l) => (
-              <li key={l.sessionId}>
-                <a href={`/c/${l.sessionId}`}>{l.title || 'Untitled conversation'}</a>{' '}
-                <span className="muted">
-                  {l.mode} in {folderName(l.cwd)}
-                  {l.busy ? ', working' : ''}
-                </span>
-              </li>
+              <ListItem
+                key={l.sessionId}
+                href={`/c/${l.sessionId}`}
+                label={l.title || 'Untitled conversation'}
+                description={
+                  <Text type="supporting">
+                    {l.mode} in {folderName(l.cwd)}
+                    {l.busy ? ', working' : ''}
+                  </Text>
+                }
+              />
             ))}
-          </ul>
+          </List>
         </section>
       )}
       {data && data.recent.length > 0 && (
-        <section className="settings-section">
-          <h2>Recent</h2>
-          <ul className="plain-list">
+        <section className="page-section">
+          <Heading level={2}>Recent</Heading>
+          <List>
             {data.recent.map((s) => (
-              <li key={s.id}>
-                <a href={`/c/${s.id}`}>{s.title || 'Untitled conversation'}</a>{' '}
-                <span className="muted">
-                  {s.mode} in {folderName(s.cwd)}, {shortDate(s.updated)}
-                </span>
-              </li>
+              <ListItem
+                key={s.id}
+                href={`/c/${s.id}`}
+                label={s.title || 'Untitled conversation'}
+                description={
+                  <Text type="supporting">
+                    {s.mode} in {folderName(s.cwd)}, {shortDate(s.updated)}
+                  </Text>
+                }
+              />
             ))}
-          </ul>
+          </List>
           <a href="/sessions">All conversations</a>
         </section>
       )}

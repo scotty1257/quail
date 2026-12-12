@@ -1,8 +1,11 @@
+import { Button } from '@astryxdesign/core/Button';
+import { List, ListItem } from '@astryxdesign/core/List';
+import { Text } from '@astryxdesign/core/Text';
+import { TextInput } from '@astryxdesign/core/TextInput';
 import { type ReactNode, useState } from 'react';
 import {
   ErrorLine,
   folderName,
-  InlineField,
   LoadError,
   Loading,
   Page,
@@ -71,15 +74,17 @@ export function SessionList({
   if (!sessions.length) {
     const q = query.trim();
     return (
-      <p className="empty">{q ? `No conversations match “${q}”.` : 'No conversations yet. Start one from New.'}</p>
+      <Text type="supporting">
+        {q ? `No conversations match “${q}”.` : 'No conversations yet. Start one from New.'}
+      </Text>
     );
   }
   return (
-    <ul className="session-list">
+    <List hasDividers>
       {sessions.map((s) => (
         <SessionItem key={s.id} session={s} actions={actions} />
       ))}
-    </ul>
+    </List>
   );
 }
 
@@ -88,68 +93,60 @@ function SessionItem({ session, actions }: { session: SessionRow; actions: Sessi
   const [title, setTitle] = useState(session.title ?? '');
   const [saving, runSave] = usePending();
   const [deleting, runDelete] = usePending();
+  const label =
+    mode === 'rename' ? (
+      <form
+        className="inline-form"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!title.trim()) return;
+          // A failure is on the page's error line already; the form stays open with the title.
+          saveAndClose(
+            runSave,
+            () => actions.rename(session.id, title.trim()),
+            () => setMode('view'),
+          ).catch(() => {});
+        }}
+      >
+        <TextInput label="Title" value={title} onChange={setTitle} />
+        <Button type="submit" variant="primary" label={saving ? 'Saving…' : 'Save'} isDisabled={saving} />
+        <Button variant="ghost" label="Cancel" onClick={() => setMode('view')} />
+      </form>
+    ) : (
+      <a className="row-title" href={`/c/${session.id}`}>
+        {session.title || 'Untitled conversation'}
+      </a>
+    );
   return (
-    <li className="session">
-      {mode === 'rename' ? (
-        <form
-          className="inline-form"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (!title.trim()) return;
-            // A failure is on the page's error line already; the form stays open with the title.
-            saveAndClose(
-              runSave,
-              () => actions.rename(session.id, title.trim()),
-              () => setMode('view'),
-            ).catch(() => {});
-          }}
-        >
-          <InlineField label="Title">
-            <input value={title} onChange={(e) => setTitle(e.target.value)} />
-          </InlineField>
-          <button type="submit" className="primary" disabled={saving}>
-            {saving ? 'Saving…' : 'Save'}
-          </button>
-          <button type="button" className="quiet" onClick={() => setMode('view')}>
-            Cancel
-          </button>
-        </form>
-      ) : (
-        <a className="session-title" href={`/c/${session.id}`}>
-          {session.title || 'Untitled conversation'}
-        </a>
-      )}
-      <p className="muted">
-        {session.mode} in {folderName(session.cwd)}, {shortDate(session.updated)}
-      </p>
-      {mode === 'confirm' ? (
-        <div className="row-actions">
-          <span>Delete this conversation for good?</span>
-          <button type="button" className="quiet" onClick={() => setMode('view')}>
-            Keep it
-          </button>
-          <button
-            type="button"
-            className="deny"
-            disabled={deleting}
-            onClick={() => runDelete(() => actions.remove(session.id)).catch(() => {})}
-          >
-            {deleting ? 'Deleting…' : 'Delete'}
-          </button>
-        </div>
-      ) : (
-        mode === 'view' && (
+    <ListItem
+      label={label}
+      description={
+        <Text type="supporting">
+          {session.mode} in {folderName(session.cwd)}, {shortDate(session.updated)}
+        </Text>
+      }
+      endContent={
+        mode === 'confirm' ? (
           <div className="row-actions">
-            <button type="button" className="quiet" onClick={() => setMode('rename')}>
-              Rename
-            </button>
-            <button type="button" className="quiet danger" onClick={() => setMode('confirm')}>
-              Delete
-            </button>
+            <Text type="supporting">Delete this conversation for good?</Text>
+            <Button variant="ghost" label="Keep it" onClick={() => setMode('view')} />
+            <Button
+              variant="destructive"
+              label={deleting ? 'Deleting…' : 'Delete'}
+              isDisabled={deleting}
+              onClick={() => runDelete(() => actions.remove(session.id)).catch(() => {})}
+            />
           </div>
+        ) : (
+          mode === 'view' && (
+            <div className="row-actions">
+              <Button variant="ghost" label="Rename" onClick={() => setMode('rename')} />
+              <Button variant="destructive" label="Delete" onClick={() => setMode('confirm')} />
+            </div>
+          )
         )
-      )}
-    </li>
+      }
+    />
   );
 }
 
@@ -170,10 +167,8 @@ export function SessionsPage({
   const found = useLoad(() => findSessions(request, query), [query]);
   const actions = sessionActions(request, found.reload, setError);
   return (
-    <Page title="Conversations">
-      <InlineField label="Search conversations">
-        <input className="search" type="search" value={query} onChange={(e) => onQuery(e.target.value)} />
-      </InlineField>
+    <Page title="Conversations" width="wide">
+      <TextInput type="search" label="Search conversations" value={query} onChange={onQuery} />
       <ErrorLine text={error} onDismiss={() => setError(undefined)} />
       <LoadError what="conversations" error={found.error} onRetry={found.reload} />
       {found.data ? (

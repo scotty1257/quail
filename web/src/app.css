@@ -95,6 +95,36 @@
 
 /* == Pages == */
 
+.page-section {
+  margin-block-start: var(--spacing-6);
+}
+
+.inline-form,
+.start {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--spacing-3);
+  margin-block-end: var(--spacing-4);
+}
+
+.start {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.form-row,
+.row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-2);
+}
+
+.row-title {
+  overflow-wrap: anywhere;
+}
+
 /* == Conversation == */
 
 /* == Composer == */
