@@ -236,13 +236,15 @@ export async function modelCapabilities(host: string, model: string): Promise<st
 }
 
 /**
- * Whether `model` can see images, for a tool that would send one (a screenshot). Unlike modelCapabilities it fails
- * closed: a llama-server that can't say (LlamaServerBackend.hasVision undefined) counts as no, so a screenshot is never
- * sent to a model that may be blind; the tool then answers in words.
+ * Whether `model` can see images, for a tool that would send one (a screenshot). It fails closed where
+ * modelCapabilities assumes yes: a llama-server that can't say (LlamaServerBackend.hasVision undefined) counts as no,
+ * and so does every hosted provider, whose answer quail can't check and which would get a picture of the user's
+ * screen. Only a llama-server with a projector and an Ollama model that lists `vision` get screenshots.
  */
 export async function modelSeesImages(host: string, model: string): Promise<boolean> {
-  const { backend, id } = backendFor(host, model);
+  const { backend, id, remote } = backendFor(host, model);
   if (backend instanceof LlamaServerBackend) return (await backend.hasVision(id)) === true;
+  if (remote) return false;
   return (await modelCapabilities(host, model)).includes('vision');
 }
 

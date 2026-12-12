@@ -274,8 +274,8 @@ describe('screen errors', () => {
       click: { error: 'snapshot snap1 is out of date (the latest is snap2); read the tree again', code: 'gone' },
     });
     expect((await run(t, { action: 'click', element: 2 })).output).toMatch(/out of date.*\. Look again to get fresh/);
-    h.set({ focus: { error: "Terminal is running quail itself; quail won't send it clicks or keys", code: 'self' } });
-    const self = await run(t, { action: 'focus', app: 'Terminal' });
+    h.set({ focus: { error: "Finder is running quail itself; quail won't send it clicks or keys", code: 'self' } });
+    const self = await run(t, { action: 'focus', app: 'Finder' });
     expect(self.isError).toBe(true);
     expect(self.output).toMatch(/quail never acts on its own terminal/);
     h.set({ tree: { error: 'quail needs the Accessibility permission', code: 'accessibility' } });
@@ -302,8 +302,31 @@ describe('screen errors', () => {
     expect(
       isQuailTerminal(app('Ghostty', 'com.mitchellh.ghostty'), { __CFBundleIdentifier: 'com.mitchellh.ghostty' }),
     ).toBe(true);
+    // Identified as Rex: another terminal isn't quail's own (it still always asks, see the approval tests).
+    expect(isQuailTerminal(app('Terminal', 'com.apple.Terminal'), { TERM_PROGRAM: 'rex' })).toBe(false);
     expect(isQuailTerminal(app('TextEdit', 'com.apple.TextEdit'), { TERM_PROGRAM: 'Apple_Terminal' })).toBe(false);
-    expect(isQuailTerminal(app('TextEdit', 'com.apple.TextEdit'), {})).toBe(false);
+  });
+
+  it("counts every terminal app as quail's own when it can't tell which one quail runs in", () => {
+    const app = (name: string, bundleId: string) => ({ name, bundleId, pid: 1, frontmost: false });
+    for (const env of [{}, { TERM_PROGRAM: 'tmux' }, { TERM_PROGRAM: 'screen' }]) {
+      expect(isQuailTerminal(app('Terminal', 'com.apple.Terminal'), env)).toBe(true);
+      expect(isQuailTerminal(app('Ghostty', 'com.mitchellh.ghostty'), env)).toBe(true);
+      expect(isQuailTerminal(app('Cursor', 'com.todesktop.230313mzl4w4u92'), env)).toBe(true);
+      expect(isQuailTerminal(app('TextEdit', 'com.apple.TextEdit'), env)).toBe(false);
+    }
+  });
+
+  it("refuses focus and input to any terminal app when quail's own can't be identified", async () => {
+    const h = fakeHelper();
+    const t = screenTool();
+    const r = await run(t, { action: 'focus', app: 'Terminal' });
+    expect(r).toMatchObject({ isError: true, summary: 'self' });
+    expect(r.output).toMatch(/can't tell which terminal it runs in/);
+    expect((await run(t, { action: 'type', app: 'Terminal', text: 'ls' })).summary).toBe('self');
+    expect(h.argvs().some((a) => a[0] === 'focus' || a[0] === 'type')).toBe(false);
+    // An ordinary app is unaffected.
+    expect((await run(t, { action: 'focus', app: 'TextEdit' })).output).toBe('TextEdit is in front.');
   });
 
   it('says the tool needs a Mac when the helper is missing off macOS', async () => {
@@ -365,6 +388,15 @@ describe('screen screenshots', () => {
     }
   });
 
+  it('sends screenshots only to llama-server and Ollama models, never to a hosted provider', async () => {
+    setProviders({ ...DEFAULT_PROVIDERS, hosted: { kind: 'openai', baseUrl: 'http://127.0.0.1:9/v1' } as never });
+    try {
+      expect(await modelSeesImages('http://127.0.0.1:9', 'hosted/some-vision-model')).toBe(false);
+    } finally {
+      setProviders(DEFAULT_PROVIDERS);
+    }
+  });
+
   it('sends a tool result with images as content parts to OpenAI-style servers', () => {
     const b64 = PNG.toString('base64');
     const out = toOpenAIMessages([
@@ -409,6 +441,22 @@ describe('screen risk, labels and taint', () => {
     expect(label({ action: 'focus', app: 'Safari' })).toBe('bring Safari to the front');
   });
 
+  it('shows the whole text to type up to 500 characters, with Return shown as ⏎', () => {
+    const t = screenTool();
+    const label = (a: Record<string, unknown>) => t.label?.(a as never);
+    const long = 'a'.repeat(620);
+    expect(label({ action: 'type', app: 'TextEdit', text: long })).toBe(
+      `type "${'a'.repeat(500)}… (+120 more characters)" into TextEdit`,
+    );
+    expect(label({ action: 'type', app: 'TextEdit', text: 'one\ntwo' })).toBe('type "one⏎two" into TextEdit');
+    expect(label({ action: 'type', app: 'TextEdit', text: 'ls -la\n' })).toBe(
+      'type "ls -la" into TextEdit, then presses Return',
+    );
+    expect(label({ action: 'type', app: 'TextEdit', text: 'x\r\n\n' })).toBe(
+      'type "x" into TextEdit, then presses Return 2 times',
+    );
+  });
+
   it('taints the conversation on every read, live and in a saved conversation', () => {
     const t = screenTool();
     const c = { cwd: tmpdir(), tool: t };
@@ -419,32 +467,67 @@ describe('screen risk, labels and taint', () => {
     expect(callTaint('screen', { action: 'look' }, { cwd: tmpdir() })).toMatch(/looked at the screen/);
   });
 
-  it('asks before acting unless in auto mode, where the sandbox limits of commands do not apply', () => {
-    const t = screenTool();
+  /** The approval for one call, with the screen tool's own state as it is now. */
+  function decide(t: ToolDef, args: Record<string, unknown>, o: { auto: boolean; offline: boolean; allow?: boolean }) {
     const home = temp('quail-screentool-home-');
-    vi.stubEnv('HOME', home);
-    const decide = (auto: boolean, egress?: string) =>
-      approvalFor(t, { action: 'click', element: 2 }, 'exec', {
-        rules: { allow: [], ask: [], deny: [] } as never,
-        cwd: home,
-        ctx: { ...ctx(), config: { ...DEFAULTS, sandbox: true } } as ToolContext,
-        auto,
-        allowed: new Set(),
-        egress,
-        egressOffline: false,
-      });
-    expect(decide(false)).toEqual({ ask: true });
-    expect(decide(true)).toEqual({ ask: false });
-    expect(decide(true, 'looked at the screen (screen look)')).toEqual({ ask: false });
-    expect(
-      approvalFor(t, { action: 'look' }, 'safe', {
-        rules: { allow: [], ask: [], deny: [] } as never,
-        cwd: home,
-        ctx: ctx(),
-        auto: false,
-        allowed: new Set(),
-      }),
-    ).toEqual({ ask: false });
+    return approvalFor(t, args, t.risk === 'safe' ? 'safe' : (t.risk as (a: unknown) => 'safe' | 'exec')(args), {
+      rules: { allow: [], ask: [], deny: [] },
+      cwd: home,
+      ctx: { ...ctx(), config: { ...DEFAULTS, sandbox: true } } as ToolContext,
+      auto: o.auto,
+      allowed: new Set(o.allow ? ['screen'] : []),
+      egress: 'looked at the screen (screen look)',
+      egressOffline: o.offline,
+    });
+  }
+
+  it('runs input to an ordinary app in auto mode, whether or not the sandbox can go offline', async () => {
+    fakeHelper();
+    const t = screenTool();
+    await run(t, { action: 'look', app: 'TextEdit' });
+    for (const offline of [true, false])
+      for (const args of [
+        { action: 'type', text: 'hello' },
+        { action: 'key', keys: 'cmd+s' },
+        { action: 'click', element: 2 },
+        { action: 'type', app: 'TextEdit', text: 'x' },
+      ]) {
+        expect(decide(t, args, { auto: true, offline })).toEqual({ ask: false });
+        expect(decide(t, args, { auto: false, offline })).toEqual({ ask: true });
+      }
+    expect(decide(t, { action: 'look' }, { auto: false, offline: false })).toEqual({ ask: false });
+  });
+
+  it('always asks before input to a terminal or an app that can run commands, even in auto mode', async () => {
+    fakeHelper();
+    const t = screenTool();
+    const apps = ['Terminal', 'iTerm2', 'Ghostty', 'WezTerm', 'Warp', 'Rex', 'kitty', 'Alacritty', 'Hyper', 'Tabby'];
+    const editors = ['Visual Studio Code', 'Code', 'Cursor', 'Windsurf', 'Zed'];
+    const scripting = ['Script Editor', 'Automator', 'Shortcuts', 'com.mitchellh.ghostty', 'term'];
+    for (const app of [...apps, ...editors, ...scripting])
+      for (const offline of [true, false])
+        for (const action of [
+          { action: 'type', text: 'ls' },
+          { action: 'key', keys: 'return' },
+          { action: 'click', element: 2 },
+        ]) {
+          const r = decide(t, { ...action, app }, { auto: true, offline, allow: true });
+          expect(r.ask, `${action.action} ${app}`).toBe(true);
+          expect(r.reason).toMatch(/can run commands/);
+        }
+  });
+
+  it('always asks when the last look was at a terminal, and when the target is unknown', async () => {
+    const h = fakeHelper();
+    const t = screenTool();
+    const unknown = decide(t, { action: 'type', text: 'ls' }, { auto: true, offline: true });
+    expect(unknown).toMatchObject({ ask: true, reason: expect.stringMatching(/can't tell which app/) });
+    h.set({ tree: { ...TREE, pid: 400 } });
+    await run(t, { action: 'look', app: 'Terminal' });
+    for (const offline of [true, false]) {
+      expect(decide(t, { action: 'type', text: 'ls' }, { auto: true, offline }).ask).toBe(true);
+      expect(decide(t, { action: 'click', element: 2 }, { auto: true, offline }).ask).toBe(true);
+    }
   });
 });
 
@@ -536,6 +619,32 @@ describe('screen in a session', () => {
     // A request before the pruning saw every image so far.
     const before = fake.requests[2 * MAX_SCREENSHOTS - 1].messages;
     expect(before.filter((m) => m.images?.length).length).toBe(MAX_SCREENSHOTS);
+  });
+
+  it('lets a long task look and click many times in one turn', async () => {
+    const h = fakeHelper();
+    const s = await session('chat');
+    const rounds = 8;
+    fake.script = [
+      ...Array.from({ length: rounds }, (_, i) => [
+        call({ action: 'look', app: 'TextEdit' }),
+        call({ action: 'click', element: 2 + (i % 2) }),
+      ]).flat(),
+      { content: 'done' },
+    ];
+    await collect(s.run('click through', { signal: sig(), approve: async () => 'yes' as const }));
+    const runs = h.argvs().map((a) => a[0]);
+    expect(runs.filter((c) => c === 'tree').length).toBe(rounds);
+    expect(runs.filter((c) => c === 'click').length).toBe(rounds);
+    expect(fake.requests.at(-1)!.messages.some((m) => /already made this exact call/.test(m.content))).toBe(false);
+  });
+
+  it('still stops a look repeated with nothing done in between', async () => {
+    fakeHelper();
+    const s = await session('chat');
+    fake.script = [...Array.from({ length: 3 }, () => call({ action: 'look', app: 'TextEdit' })), { content: 'done' }];
+    await collect(s.run('look', { signal: sig(), approve: async () => 'yes' as const }));
+    expect(fake.requests.at(-1)!.messages.at(-1)!.content).toMatch(/already made this exact call/);
   });
 
   it("tells a model that can't see images to use look", async () => {

@@ -72,7 +72,7 @@ export interface ToolResult {
    * command again outside the sandbox; the model never sees this field, only the hint in `output`.
    */
   sandboxBlocked?: { path?: string };
-  /** Base64 PNGs for the model to see with the result (screen screenshot); kept off the transcript and saved sessions. */
+  /** Base64 PNGs the model sees with the result (a screenshot); kept out of the transcript and saved sessions. */
   images?: string[];
 }
 
@@ -107,6 +107,11 @@ export interface ToolDef<S extends z.ZodObject = z.ZodObject> {
    * are raw: the egress guard also scans calls in a saved conversation that never passed validation.
    */
   readTaint?: (args: Record<string, unknown>, cwd: string) => string | undefined;
+  /**
+   * The call reads state that other calls change (screen look): the repeated-call guard restarts its per-turn count
+   * whenever a call that changes something succeeds, so checking after every action isn't taken for a loop.
+   */
+  rereads?: (args: Record<string, unknown>) => boolean;
   /** Returns a reason when the call must be confirmed even in auto mode. */
   alwaysAsk?: (args: z.infer<S>, ctx: ToolContext) => string | undefined;
   run: (args: z.infer<S>, ctx: ToolContext) => Promise<ToolResult | string>;

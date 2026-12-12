@@ -250,6 +250,9 @@ export function startServer(config: Config, opts: ServeOptions): Promise<Server>
           mode,
           cwd: where.cwd,
           model: typeof b.model === 'string' ? b.model : undefined,
+          // No screen tool: a client of this server is a program holding the token, not the person at the Mac. With
+          // --auto it approves its own exec calls, so it could click and type in any app on the user's desktop.
+          screen: false,
         });
         s.auto = b.auto === true;
         sessions.set(s.id, s);

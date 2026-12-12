@@ -5,11 +5,14 @@
  * Calls that were refused never ran, and are not recorded.
  *
  * Two calls that both "change" something can still loop (write the same content, run the tests, write it again…),
- * clearing each other's counts forever. So each exact call also has a per-turn total, which never resets.
+ * clearing each other's counts forever. So each exact call also has a per-turn total, which never resets, except for
+ * calls that re-read what changes (a screen look after each click), which a change resets.
  */
 export class RepeatedCalls {
   private runs = new Map<string, number>();
   private totals = new Map<string, number>();
+  /** Calls recorded with `rereads`, whose totals a change resets. */
+  private rereaders = new Set<string>();
 
   /** Runs of one exact call in a turn before it's stopped however much changed in between. */
   static readonly PER_TURN = 6;
@@ -20,13 +23,20 @@ export class RepeatedCalls {
     return (this.runs.get(k) ?? 0) >= 2 || (this.totals.get(k) ?? 0) >= RepeatedCalls.PER_TURN;
   }
 
-  /** Record a call that ran. `changed`: it succeeded and may have changed the project (a write or a command). */
-  ran(name: string, args: unknown, changed: boolean) {
+  /**
+   * Record a call that ran. `changed`: it succeeded and may have changed the project (a write or a command).
+   * `rereads`: it reads what other calls change (ToolDef.rereads), so its per-turn total starts again after a change.
+   */
+  ran(name: string, args: unknown, changed: boolean, rereads = false) {
     const k = key(name, args);
     const n = (this.runs.get(k) ?? 0) + 1;
-    if (changed) this.runs.clear();
+    if (changed) {
+      this.runs.clear();
+      for (const r of this.rereaders) this.totals.delete(r);
+    }
     this.runs.set(k, n);
     this.totals.set(k, (this.totals.get(k) ?? 0) + 1);
+    if (rereads) this.rereaders.add(k);
   }
 }
 

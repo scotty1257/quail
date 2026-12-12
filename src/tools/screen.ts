@@ -7,6 +7,7 @@ import {
   focusApp,
   listApps,
   listWindows,
+  normaliseNewlines,
   parseKeyCombo,
   pressKey,
   readTree,
@@ -182,16 +183,69 @@ const TERMINAL_BUNDLES: Record<string, string> = {
 };
 
 /**
+ * Apps where typed text or a click can run commands: terminals, editors with a built-in terminal, and the apps that
+ * run scripts. Input to one always asks (see commandAppReason), and when quail can't tell which terminal it runs in,
+ * the terminals and editors here count as quail's own (see isQuailTerminal). Names and bundle ids, lower case.
+ */
+const COMMAND_APPS: { names: string[]; bundles: string[]; terminal: boolean }[] = [
+  { names: ['terminal'], bundles: ['com.apple.terminal'], terminal: true },
+  { names: ['iterm', 'iterm2'], bundles: ['com.googlecode.iterm2'], terminal: true },
+  { names: ['ghostty'], bundles: ['com.mitchellh.ghostty'], terminal: true },
+  { names: ['wezterm'], bundles: ['com.github.wez.wezterm'], terminal: true },
+  { names: ['warp'], bundles: ['dev.warp.warp-stable', 'dev.warp.warp'], terminal: true },
+  { names: ['rex'], bundles: ['com.superlogical.rex'], terminal: true },
+  { names: ['kitty'], bundles: ['net.kovidgoyal.kitty'], terminal: true },
+  { names: ['alacritty'], bundles: ['org.alacritty', 'io.alacritty'], terminal: true },
+  { names: ['hyper'], bundles: ['co.zeit.hyper'], terminal: true },
+  { names: ['tabby'], bundles: ['org.tabby'], terminal: true },
+  { names: ['visual studio code', 'code'], bundles: ['com.microsoft.vscode'], terminal: true },
+  { names: ['cursor'], bundles: ['com.todesktop.230313mzl4w4u92'], terminal: true },
+  { names: ['windsurf'], bundles: ['com.exafunction.windsurf'], terminal: true },
+  { names: ['zed'], bundles: ['dev.zed.zed'], terminal: true },
+  { names: ['script editor'], bundles: ['com.apple.scripteditor2'], terminal: false },
+  { names: ['automator'], bundles: ['com.apple.automator'], terminal: false },
+  { names: ['shortcuts'], bundles: ['com.apple.shortcuts'], terminal: false },
+];
+
+/** The COMMAND_APPS entry for a running app, matched by bundle id or exact name. */
+const commandApp = (app: ScreenApp) => {
+  const name = app.name.toLowerCase();
+  const bundle = app.bundleId?.toLowerCase();
+  return COMMAND_APPS.find((c) => c.names.includes(name) || (!!bundle && c.bundles.includes(bundle)));
+};
+
+/**
+ * Whether what the model typed as `app` could name an app that runs commands. Judged on the text alone, before the
+ * app is looked up, so it errs towards yes: "term" or "code" count, as findApp would match them by part of a name.
+ */
+function mayNameCommandApp(query: string): boolean {
+  const q = query.trim().toLowerCase();
+  if (!q) return true;
+  return COMMAND_APPS.some((c) => c.bundles.includes(q) || c.names.some((n) => n.includes(q) || q.includes(n)));
+}
+
+/** quail's own terminal as the environment names it: a bundle id, or TERM_PROGRAM unless it's a multiplexer. */
+function ownTerminal(env: NodeJS.ProcessEnv): { bundle?: string; program?: string } | undefined {
+  const bundle = env.__CFBundleIdentifier?.trim().toLowerCase() || undefined;
+  const raw = env.TERM_PROGRAM?.trim().toLowerCase();
+  const program = raw && raw !== 'tmux' && raw !== 'screen' ? raw : undefined;
+  return bundle || program ? { bundle, program } : undefined;
+}
+
+/**
  * Whether `app` is the terminal quail runs in, judged from the environment: its bundle id (`__CFBundleIdentifier`,
  * set when the terminal launched the shell) or TERM_PROGRAM, matched to a known bundle, the app's name or the last
- * part of its bundle id. The helper refuses its own ancestors too, but it can't see the terminal app when a terminal's
- * server process sits between (Rex: the shell's parent is "Rex Server", launched by launchd, not the Rex app).
+ * part of its bundle id. The helper refuses its own ancestors too, but it can't see the terminal app when a
+ * terminal's server process sits between (Rex: the shell's parent is "Rex Server", launched by launchd, not the Rex
+ * app). When the environment names no terminal (TERM_PROGRAM unset, or tmux), every terminal and editor in
+ * COMMAND_APPS counts as quail's own.
  */
 export function isQuailTerminal(app: ScreenApp, env: NodeJS.ProcessEnv = process.env): boolean {
+  const own = ownTerminal(env);
+  if (!own) return !!commandApp(app)?.terminal;
   const bundle = app.bundleId?.toLowerCase();
-  const own = env.__CFBundleIdentifier?.toLowerCase();
-  if (own && bundle === own) return true;
-  const program = env.TERM_PROGRAM?.trim().toLowerCase();
+  if (own.bundle && bundle === own.bundle) return true;
+  const program = own.program;
   if (!program) return false;
   const known = TERMINAL_BUNDLES[program]?.toLowerCase();
   const short = program.replace(/\.app$/, '');
@@ -202,9 +256,30 @@ export function isQuailTerminal(app: ScreenApp, env: NodeJS.ProcessEnv = process
 
 /** Refuses input for quail's own terminal: the model would be typing into its own conversation. */
 function refuseSelf(app: ScreenApp): ScreenApp {
-  if (isQuailTerminal(app))
-    throw new ScreenError(`${app.name} is running quail itself; quail won't send it clicks or keys`, 'self');
-  return app;
+  if (!isQuailTerminal(app)) return app;
+  if (!ownTerminal(process.env))
+    throw new ScreenError(
+      `quail can't tell which terminal it runs in, so it won't send clicks or keys to ${app.name} or any other terminal app`,
+      'self',
+    );
+  throw new ScreenError(`${app.name} is running quail itself; quail won't send it clicks or keys`, 'self');
+}
+
+/**
+ * Why an input action must ask even in auto mode and under an allow rule: typing, a key or a click in a terminal, an
+ * editor with a terminal or a scripting app can run any command, outside the sandbox and the command checks. The
+ * target is `app`, else the app of the screenshot (for x/y) or the last look; when there is none, it asks too.
+ */
+export function commandAppReason(a: Args, state: Pick<ScreenState, 'look' | 'shot'>): string | undefined {
+  if (a.action !== 'type' && a.action !== 'key' && a.action !== 'click') return;
+  const why = (name: string) => `input to ${name} can run commands`;
+  const known = a.action === 'click' && a.element === undefined ? state.shot?.app : state.look?.app;
+  if (a.app) {
+    if (known && isSameApp(known, a.app)) return commandApp(known) ? why(known.name) : undefined;
+    return mayNameCommandApp(a.app) ? why(a.app) : undefined;
+  }
+  if (!known) return "quail can't tell which app this goes to, and input to some apps can run commands";
+  return commandApp(known) ? why(known.name) : undefined;
 }
 
 const isSameApp = (a: ScreenApp, query: string) => findApp([a], query) !== undefined;
@@ -240,6 +315,23 @@ export function screenErrorResult(e: unknown, a: Args, state: ScreenState): Tool
   };
 }
 
+/** How much of the text to type an approval label shows: enough to read a whole command or message. */
+export const LABEL_TEXT_CHARS = 500;
+
+/** The text to type as the approval shows it: quoted, Returns inside it as ⏎, trailing Returns left to `returns`. */
+function typedText(text: string): string {
+  const body = normaliseNewlines(text).replace(/\n+$/, '').replaceAll('\n', '⏎');
+  const more = body.length - LABEL_TEXT_CHARS;
+  const shown = more > 0 ? `${body.slice(0, LABEL_TEXT_CHARS)}… (+${more} more characters)` : body;
+  return `"${shown.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}"`;
+}
+
+/** ", then presses Return" for text that ends with newlines, which press Return after the text. */
+function returns(text: string): string {
+  const n = normaliseNewlines(text).match(/\n+$/)?.[0].length ?? 0;
+  return n === 0 ? '' : n === 1 ? ', then presses Return' : `, then presses Return ${n} times`;
+}
+
 /** What each input action will do, in words, for the approval dialog. Pure over the args and the last look. */
 export function screenLabel(a: Args, state: Pick<ScreenState, 'look' | 'shot'>): string {
   const lookApp = state.look?.app.name;
@@ -259,7 +351,7 @@ export function screenLabel(a: Args, state: Pick<ScreenState, 'look' | 'shot'>):
       return `click at ${a.x ?? '?'},${a.y ?? '?'} in the screenshot${into(state.shot?.app.name)}`;
     }
     case 'type':
-      return `type ${quote(a.text ?? '', 80)} into ${a.app ?? lookApp ?? 'the app'}`;
+      return `type ${typedText(a.text ?? '')} into ${a.app ?? lookApp ?? 'the app'}${returns(a.text ?? '')}`;
     case 'key':
       return `press ${a.keys ?? '?'}${into(a.app ?? lookApp)}`;
     case 'scroll':
@@ -404,6 +496,9 @@ export function screenTool(o: { session?: string } = {}): ToolDef {
     risk: screenRisk,
     desktopInput: true,
     readTaint: screenReadTaint,
+    alwaysAsk: (a) => commandAppReason(a as Args, state),
+    // A look after an action is how the model checks it: what it reads changes whenever an action succeeds.
+    rereads: (a) => SCREEN_READS.has(String(a.action)),
     label: (a) => screenLabel(a as Args, state),
     async run(args, ctx) {
       const a = args as Args;
@@ -420,8 +515,9 @@ export function screenTool(o: { session?: string } = {}): ToolDef {
 
 /**
  * Drops the images of all but the newest screenshot once more than MAX_SCREENSHOTS tool results carry one (see
- * MAX_SCREENSHOTS for why), keeping their text with SCREENSHOT_REMOVED after it. Replaces those messages in `messages` and says
- * whether it changed any, so the caller can tell the request recorder the history was rewritten on purpose.
+ * MAX_SCREENSHOTS for why), keeping their text with SCREENSHOT_REMOVED after it. Replaces those messages in
+ * `messages` and says whether it changed any, so the caller can tell the request recorder the history was rewritten
+ * on purpose.
  */
 export function pruneScreenshots(messages: Message[], max = MAX_SCREENSHOTS): boolean {
   const at = messages.flatMap((m, i) => (m.role === 'tool' && m.images?.length ? [i] : []));

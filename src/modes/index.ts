@@ -27,7 +27,7 @@ import { locationTools } from '../tools/location';
 import { memoryTool, notesTool, nowTool, todosTool } from '../tools/personal';
 import { exitPlanTool, planTool } from '../tools/plan';
 import type { ToolDef } from '../tools/registry';
-import { screenTool } from '../tools/screen';
+import { SCREEN_TOOL, screenTool } from '../tools/screen';
 import { jobsTool, runCommandTool } from '../tools/shell';
 import { SKILL_TOOL, skillTool } from '../tools/skill';
 import { fetchUrlTool, searchProvider, webSearchTool } from '../tools/web';
@@ -110,10 +110,13 @@ const namesOf = (tools: ToolDef[]) => new Set(tools.map((t) => t.name));
 export const SCREEN_GUIDE = [
   '- screen: see and use the apps on the Mac when the user asks you to.',
   '  1. look at the app first. Act on the element numbers it lists: click with element, never guess coordinates.',
-  '  2. focus the app before you type, press keys or scroll; the user approves each action.',
+  '  2. focus the app before you type, press keys or scroll.',
   '  3. Take a screenshot only when look lacks what you need (a picture, a canvas, an unlabelled control).',
   '  4. After each action, look again to check it worked. Element numbers change after every look.',
 ].join('\n');
+
+/** Whether the session has the screen tool (`quail serve` sessions don't), so the prompt only teaches tools it has. */
+const hasScreen = (s: Session) => s.tools.some((t) => t.name === SCREEN_TOOL);
 
 const webLine = (c: Config) =>
   searchProvider(c)
@@ -151,7 +154,7 @@ function chatPrompt(s: Session): string {
     '- calculate: any arithmetic, conversions or percentages — never do math in your head.',
     "- read_file / list_dir / grep: look at files on the user's computer when they ask about them (paths are relative to where quail started, ~ works).",
     '- run_command: run a shell command when it is the best way to answer (the user approves each one).',
-    SCREEN_GUIDE,
+    hasScreen(s) ? SCREEN_GUIDE : '',
     '- Chain tools freely: search, then read pages, then calculate, before you answer.',
     '- now: the current time.',
     'Chat has no file-editing tools. When asked to build or change code, tell the user to type /code to switch this conversation to code mode.',
@@ -276,7 +279,7 @@ export function codePrompt(s: Session): string {
   return [
     `You are ${s.config.assistantName}, an expert software engineer working in the user's project through tools. You can read, search, edit files and run commands.`,
     howToWork(docs),
-    `## Apps on screen\n${SCREEN_GUIDE}`,
+    hasScreen(s) ? `## Apps on screen\n${SCREEN_GUIDE}` : '',
     // Everything above is the same for every project and session; what follows is this project's. Servers can
     // then reuse the shared part of the prompt across sessions.
     [
@@ -321,6 +324,8 @@ export function createSession(o: {
    * on the user's skill folders, so runs stay reproducible and comparable with earlier ones.
    */
   skills?: boolean;
+  /** Declare the screen tool in chat and code mode (default true); `quail serve` passes false. */
+  screen?: boolean;
 }): Session {
   const prompt = o.mode === 'ask' ? askPrompt : o.mode === 'chat' ? chatPrompt : codePrompt;
   // Build the code-mode prompt once per session (repo map + git calls are not free).
@@ -397,7 +402,7 @@ export function createSession(o: {
   }
 
   const agents = o.mode === 'code' ? loadAgents(o.cwd) : [];
-  const tools = toolsFor(o.mode, o.config);
+  const tools = toolsFor(o.mode, o.config).filter((t) => o.screen !== false || t.name !== SCREEN_TOOL);
   if (o.mode === 'code' && hasApiDocs(o.config, o.cwd)) tools.splice(4, 0, apiDocsTool);
   // Skills are listed in the skill tool's description, part of the cached prefix: read once here, fixed for the session.
   const skills = o.skills !== false && (o.mode === 'code' || o.mode === 'chat') ? loadSkills(o.cwd) : [];

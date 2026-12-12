@@ -57,6 +57,26 @@ describe('quail serve', () => {
     expect(state.messages.at(-1).content).toBe('hello from the agent');
   });
 
+  it('gives its sessions no screen tool, in chat or code mode', async () => {
+    for (const mode of ['chat', 'code']) {
+      const cwd = mkdtempSync(join(tmpdir(), 'quail-srv-proj-'));
+      const created = await fetch(`${base}/sessions`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ mode, cwd }),
+      }).then((r) => r.json());
+      fake.script = [{ content: 'ok' }];
+      await fetch(`${base}/sessions/${created.id}/messages`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ input: 'hi' }),
+      }).then((r) => r.text());
+      const sent = fake.requests.at(-1)!;
+      expect(sent.tools?.map((t) => t.function.name) ?? []).not.toContain('screen');
+      expect(sent.messages[0].content).not.toMatch(/screen/);
+    }
+  });
+
   it('rejects bad requests', async () => {
     expect(
       (await fetch(`${base}/sessions/nope/messages`, { method: 'POST', headers, body: '{"input":"x"}' })).status,
