@@ -14,6 +14,7 @@ import { autoModeWarning } from '../startup';
 import * as store from '../store/db';
 import type { ToolResult } from '../tools/registry';
 import { DecisionBroker } from './broker';
+import { isDataRequest } from './data';
 import type { ErrorCode } from './protocol/errors';
 import type { Frame } from './protocol/frames';
 
@@ -144,7 +145,7 @@ export class SessionHost {
         })),
       });
     }
-    if (frame.method === 'session.live' || frame.method === 'session.attach') {
+    if (frame.method === 'session.live' || frame.method === 'session.attach' || isDataRequest(frame)) {
       return failure('unavailable', 'Only the session hub (quail web) serves that.');
     }
     const live = this.liveFor(frame.params.sessionId);

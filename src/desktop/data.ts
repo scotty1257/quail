@@ -1,0 +1,208 @@
+import type { Config } from '../config';
+import type { TomlScalar } from '../configedit';
+import { CONFIG_FIELDS, type ConfigField, fieldValue, saveField } from '../configfields';
+import { doctorMarkdown, runDoctor } from '../doctor';
+import type { Check } from '../doctor/check';
+import { completePaths, createPathCache } from '../interaction/mentionpaths';
+import { listModels } from '../llm/client';
+import { saveMemory } from '../memory';
+import { entitiesWithCounts, recordsAbout } from '../memory/classify';
+import { runMemoryCommand } from '../memory/commands';
+import { recentEpisodes, searchEpisodes } from '../memory/episodes';
+import { rebuildProfile, storedProfile } from '../memory/profile';
+import { configPath } from '../paths';
+import { statsByModel } from '../perf';
+import * as store from '../store/db';
+import {
+  activeRecords,
+  editRecord,
+  forgetRecord,
+  type MemoryRecord,
+  recordByUid,
+  recordHistory,
+  restoreRecord,
+} from '../store/memory';
+import { readTelemetry } from '../telemetry';
+import type { ErrorCode } from './protocol/errors';
+import type { Frame } from './protocol/frames';
+
+type RequestFrame = Extract<Frame, { kind: 'request' }>;
+
+/** The methods this module serves: the pages' data, as opposed to a conversation's turns. */
+export const DATA_METHODS = [
+  'sessions.list',
+  'sessions.rename',
+  'sessions.delete',
+  'memory.list',
+  'memory.add',
+  'memory.edit',
+  'memory.forget',
+  'memory.restore',
+  'memory.undo',
+  'memory.history',
+  'memory.people',
+  'memory.profile',
+  'episodes.list',
+  'config.fields',
+  'config.set',
+  'doctor.run',
+  'stats.get',
+  'models.list',
+  'files.complete',
+] as const;
+
+export type DataMethod = (typeof DATA_METHODS)[number];
+type DataRequest = Extract<RequestFrame, { method: DataMethod }>;
+
+/** Whether a request is one of the data methods, which the hub serves without a conversation. */
+export function isDataRequest(frame: RequestFrame): frame is DataRequest {
+  return (DATA_METHODS as readonly string[]).includes(frame.method);
+}
+
+/** What a data method needs from whoever serves it (the hub). */
+export interface DataContext {
+  config: Config;
+  /** The folder of a conversation this client follows, or undefined for any other id. */
+  cwdOf(sessionId: string): string | undefined;
+  /** Whether a conversation is running now: a running one can't be deleted from under its clients. */
+  isLive(sessionId: string): boolean;
+  /** Replaces the doctor's checks (the tests: the real ones probe the machine). */
+  doctor?: () => Promise<Check[]>;
+}
+
+export type DataResult =
+  | { ok: true; result: Record<string, unknown> }
+  | { ok: false; error: { code: ErrorCode; message: string } };
+
+/**
+ * Settings the browser may not change: they say what runs on the machine without a person (auto-approval, the
+ * sandbox, permissions) or what the machine starts and listens on (local.*, startOllama, the search URL it fetches).
+ * The owner sets those in config.toml on the machine; a stolen session cookie must not be enough to widen them.
+ */
+const OPERATOR_ONLY = /^(local\.|sandbox$|autoApprove|permissions\.|startOllama$|web\.searxngUrl$)/;
+
+/** One @-mention file list per folder, shared by every client: listing is what's slow, not filtering. */
+const mentionPaths = createPathCache();
+
+/** Serve one data method. Never throws: a failure is an error result with a sentence that says what to do. */
+export async function serveData(ctx: DataContext, frame: DataRequest): Promise<DataResult> {
+  try {
+    return await dispatch(ctx, frame);
+  } catch (e) {
+    return failure('unavailable', `That could not be done: ${e instanceof Error ? e.message : String(e)}`);
+  }
+}
+
+async function dispatch(ctx: DataContext, frame: DataRequest): Promise<DataResult> {
+  switch (frame.method) {
+    case 'sessions.list':
+      return sessionsList(frame.params);
+    case 'sessions.rename':
+      return store.renameSession(frame.params.sessionId, frame.params.title)
+        ? ok({ renamed: true })
+        : failure('notFound', 'No saved conversation has that id.');
+    case 'sessions.delete':
+      return sessionsDelete(ctx, frame.params.sessionIds);
+    case 'memory.list':
+      return ok({ memories: memoryList(frame.params) });
+    case 'memory.add':
+      return ok({ memory: await saveMemory(ctx.config, frame.params.text, { source: 'user' }) });
+    case 'memory.edit':
+      return withMemory(frame.params.uid, (r) => ok({ memory: editRecord(r.uid, frame.params.text) }));
+    case 'memory.forget':
+      return withMemory(frame.params.uid, (r) => ok({ forgotten: forgetRecord(r.uid) }));
+    case 'memory.restore':
+      return withMemory(frame.params.uid, (r) => ok({ restored: restoreRecord(r.uid) }));
+    case 'memory.undo': {
+      const done = await runMemoryCommand(ctx.config, ['undo']);
+      return ok({ notice: done.notice?.text ?? done.markdown ?? '' });
+    }
+    case 'memory.history':
+      return withMemory(frame.params.uid, (r) => ok({ memory: r, events: recordHistory(r.uid) }));
+    case 'memory.people':
+      return ok({ people: entitiesWithCounts() });
+    case 'memory.profile':
+      return ok({ profile: (frame.params.rebuild ? await rebuildProfile(ctx.config) : storedProfile()) ?? null });
+    case 'episodes.list':
+      return ok({ episodes: frame.params.query ? searchEpisodes(frame.params.query, 20) : recentEpisodes(20) });
+    case 'config.fields':
+      return ok({ fields: CONFIG_FIELDS.map((f) => fieldWithValue(ctx.config, f)) });
+    case 'config.set':
+      return configSet(ctx.config, frame.params.key, frame.params.value);
+    case 'doctor.run': {
+      const checks = await (ctx.doctor ?? (() => runDoctor(ctx.config, { tty: { isTTY: false } })))();
+      return ok({ checks, markdown: doctorMarkdown(checks) });
+    }
+    case 'stats.get': {
+      const days = frame.params.days ?? 7;
+      return ok({ days, models: statsByModel(readTelemetry({ days })) });
+    }
+    case 'models.list':
+      return ok({ models: await listModels(ctx.config.host).catch(() => []) });
+    case 'files.complete': {
+      const cwd = ctx.cwdOf(frame.params.sessionId);
+      if (cwd === undefined) return failure('notFound', 'No open conversation has that session id.');
+      return ok({ paths: completePaths(mentionPaths(cwd), frame.params.prefix) });
+    }
+  }
+}
+
+function sessionsList(params: { mode?: string; query?: string; limit?: number }): DataResult {
+  const limit = params.limit ?? 50;
+  const query = params.query?.trim();
+  const rows = query ? store.searchSessions(query, limit) : store.listSessions(params.mode, limit);
+  const sessions = query && params.mode ? rows.filter((r) => r.mode === params.mode) : rows;
+  return ok({ sessions });
+}
+
+/**
+ * Deletes saved conversations by their whole ids. The store's delete takes prefixes (for the CLI), so each id is
+ * checked to exist exactly first: a short prefix from a page must never delete a set of conversations it didn't name.
+ */
+function sessionsDelete(ctx: DataContext, ids: string[]): DataResult {
+  const running = ids.find((id) => ctx.isLive(id));
+  if (running) return failure('busy', 'That conversation is open. Close it, then delete it.');
+  // loadSession also matches a prefix, so the id it finds must be the one asked for.
+  const missing = ids.find((id) => store.loadSession(id)?.id !== id);
+  if (missing) return failure('notFound', `No saved conversation has the id ${missing}.`);
+  return ok({ deleted: store.deleteSessions(ids).deleted });
+}
+
+function memoryList(params: { kind?: string; query?: string; entity?: number }): MemoryRecord[] {
+  let records = params.entity === undefined ? activeRecords() : recordsAbout(params.entity);
+  if (params.kind) records = records.filter((r) => r.kind === params.kind);
+  const query = params.query?.trim().toLowerCase();
+  if (query) records = records.filter((r) => r.text.toLowerCase().includes(query));
+  return records;
+}
+
+function withMemory(uid: string, then: (r: MemoryRecord) => DataResult): DataResult {
+  const record = recordByUid(uid);
+  return record ? then(record) : failure('notFound', 'No memory has that id. Reload the memory page.');
+}
+
+function fieldWithValue(config: Config, field: ConfigField) {
+  return { ...field, value: fieldValue(config, field), editable: !OPERATOR_ONLY.test(field.key) };
+}
+
+function configSet(config: Config, key: string, value: TomlScalar): DataResult {
+  const field = CONFIG_FIELDS.find((f) => f.key === key);
+  if (!field) return failure('invalid', `There is no setting called ${key}.`);
+  if (OPERATOR_ONLY.test(key)) {
+    return failure('untrusted', `${key} can only be changed in config.toml on the machine quail runs on.`);
+  }
+  try {
+    saveField(configPath(), config, field, value);
+  } catch (e) {
+    return failure('invalid', e instanceof Error ? e.message : String(e));
+  }
+  return ok({ saved: true, applies: field.applies });
+}
+
+function ok(result: Record<string, unknown>): DataResult {
+  return { ok: true, result };
+}
+
+function failure(code: ErrorCode, message: string): DataResult {
+  return { ok: false, error: { code, message } };
+}

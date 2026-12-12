@@ -60,7 +60,46 @@ export const methodSchemas = {
   'session.live': z.strictObject({}),
   /** Hub (1.1): the owner's answer to a prompt.requested; null cancels it. */
   'prompt.answer': z.strictObject({ sessionId, promptId: z.string().min(1), value: z.string().nullable() }),
+  ...dataMethodSchemas(),
 } as const;
+
+/**
+ * The data methods behind the web pages (1.1, hub only): sessions, memory, settings and diagnostics. Each is a thin
+ * call into a function the terminal already uses (src/desktop/data.ts). Destructive ones (sessions.delete,
+ * memory.forget) are plain requests: the client asks the owner first.
+ */
+function dataMethodSchemas() {
+  const uid = z.string().min(1);
+  return {
+    'sessions.list': z.strictObject({
+      mode: z.string().min(1).optional(),
+      query: z.string().optional(),
+      limit: z.number().int().min(1).max(500).optional(),
+    }),
+    'sessions.rename': z.strictObject({ sessionId, title: z.string().min(1).max(200) }),
+    'sessions.delete': z.strictObject({ sessionIds: z.array(sessionId).min(1).max(100) }),
+    'memory.list': z.strictObject({
+      kind: z.string().min(1).optional(),
+      query: z.string().optional(),
+      entity: z.number().int().nonnegative().optional(),
+    }),
+    'memory.add': z.strictObject({ text: z.string().min(1).max(2000) }),
+    'memory.edit': z.strictObject({ uid, text: z.string().min(1).max(2000) }),
+    'memory.forget': z.strictObject({ uid }),
+    'memory.restore': z.strictObject({ uid }),
+    'memory.undo': z.strictObject({}),
+    'memory.history': z.strictObject({ uid }),
+    'memory.people': z.strictObject({}),
+    'memory.profile': z.strictObject({ rebuild: z.boolean().optional() }),
+    'episodes.list': z.strictObject({ query: z.string().optional() }),
+    'config.fields': z.strictObject({}),
+    'config.set': z.strictObject({ key: z.string().min(1), value: z.union([z.string(), z.number(), z.boolean()]) }),
+    'doctor.run': z.strictObject({}),
+    'stats.get': z.strictObject({ days: z.number().int().min(1).max(365).optional() }),
+    'models.list': z.strictObject({}),
+    'files.complete': z.strictObject({ sessionId, prefix: z.string().max(500) }),
+  };
+}
 
 /** The method names a request may carry. */
 export type Method = keyof typeof methodSchemas;

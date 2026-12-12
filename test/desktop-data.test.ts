@@ -1,0 +1,185 @@
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { type Config, DEFAULTS } from '../src/config';
+import { type DataContext, serveData } from '../src/desktop/data';
+import { SessionHub } from '../src/desktop/hub';
+import { decodeFrame, type Frame } from '../src/desktop/protocol/frames';
+import { configPath } from '../src/paths';
+import * as store from '../src/store/db';
+import { addRecord, supersedeRecord } from '../src/store/memory';
+import { FakeOllama } from './fake-ollama';
+
+type RequestFrame = Extract<Frame, { kind: 'request' }>;
+
+const fake = new FakeOllama();
+let n = 0;
+let project = '';
+
+beforeAll(async () => {
+  await fake.start();
+});
+afterAll(() => fake.close());
+
+function testConfig(): Config {
+  const models = Object.fromEntries(Object.keys(DEFAULTS.models).map((k) => [k, 'small'])) as Config['models'];
+  return { ...structuredClone(DEFAULTS), host: fake.host, models, memory: { capture: 'off' } };
+}
+
+let ctx: DataContext;
+beforeEach(() => {
+  const data = mkdtempSync(join(tmpdir(), 'quail-data-'));
+  vi.stubEnv('QUAIL_DATA_DIR', data);
+  vi.stubEnv('QUAIL_DB', join(data, 't.db'));
+  vi.stubEnv('QUAIL_CONFIG_DIR', mkdtempSync(join(tmpdir(), 'quail-data-config-')));
+  vi.stubEnv('QUAIL_DEVICE', 'test-device');
+  store.closeDb();
+  fake.reset();
+  project = realpathSync(mkdtempSync(join(tmpdir(), 'quail-data-proj-')));
+  ctx = { config: testConfig(), cwdOf: (id) => (id === 'live1' ? project : undefined), isLive: (id) => id === 'live1' };
+});
+
+/** Decodes the request as the transport would (so its params meet the protocol), then serves it. */
+async function call(method: string, params: Record<string, unknown>) {
+  n += 1;
+  const decoded = decodeFrame(JSON.stringify({ kind: 'request', requestId: `r${n}`, method, params }));
+  if (!decoded.ok) throw new Error(`${method} does not decode: ${decoded.message}`);
+  return serveData(ctx, decoded.frame as Parameters<typeof serveData>[1]);
+}
+
+async function result(method: string, params: Record<string, unknown> = {}) {
+  const served = await call(method, params);
+  if (!served.ok) throw new Error(`${method}: ${served.error.code} ${served.error.message}`);
+  return served.result as Record<string, unknown>;
+}
+
+function saveSession(id: string, title: string, text = 'hello') {
+  store.saveSession({ id, mode: 'chat', model: 'small', title, cwd: project }, [{ role: 'user', content: text }]);
+}
+
+describe('sessions', () => {
+  it('lists, searches, renames and deletes saved conversations', async () => {
+    saveSession('s-one', 'First', 'about porto');
+    saveSession('s-two', 'Second', 'about lisbon');
+    const all = (await result('sessions.list', {})).sessions as { id: string }[];
+    expect(all.map((s) => s.id).sort()).toEqual(['s-one', 's-two']);
+    const found = (await result('sessions.list', { query: 'lisbon' })).sessions as { id: string }[];
+    expect(found.map((s) => s.id)).toEqual(['s-two']);
+    expect(await result('sessions.rename', { sessionId: 's-one', title: 'Porto trip' })).toEqual({ renamed: true });
+    expect(store.loadSession('s-one')?.title).toBe('Porto trip');
+    expect(await result('sessions.delete', { sessionIds: ['s-two'] })).toEqual({ deleted: 1 });
+    expect(store.loadSession('s-two')).toBeUndefined();
+  });
+
+  it('deletes only whole ids, and never a conversation that is running', async () => {
+    saveSession('s-abc', 'One');
+    const prefix = await call('sessions.delete', { sessionIds: ['s-a'] });
+    expect(prefix.ok === false && prefix.error.code).toBe('notFound');
+    expect(store.loadSession('s-abc')).toBeDefined();
+    saveSession('live1', 'Running');
+    const live = await call('sessions.delete', { sessionIds: ['live1'] });
+    expect(live.ok === false && live.error.code).toBe('busy');
+  });
+});
+
+describe('memory', () => {
+  it('lists by kind and text, edits, forgets, restores and shows history', async () => {
+    const porto = addRecord({ text: 'Lives in Porto.', kind: 'fact', source: 'user' });
+    addRecord({ text: 'Prefers tea.', kind: 'preference', source: 'auto' });
+    const prefs = (await result('memory.list', { kind: 'preference' })).memories as { text: string }[];
+    expect(prefs.map((m) => m.text)).toEqual(['Prefers tea.']);
+    const byText = (await result('memory.list', { query: 'porto' })).memories as { uid: string }[];
+    expect(byText.map((m) => m.uid)).toEqual([porto.uid]);
+    await result('memory.edit', { uid: porto.uid, text: 'Lives in Lisbon.' });
+    await result('memory.forget', { uid: porto.uid });
+    expect(((await result('memory.list', {})).memories as unknown[]).length).toBe(1);
+    await result('memory.restore', { uid: porto.uid });
+    const history = (await result('memory.history', { uid: porto.uid })).events as { op: string }[];
+    expect(history.map((e) => e.op)).toEqual(['add', 'edit', 'delete', 'restore']);
+  });
+
+  it('memory.undo restores the superseded fact', async () => {
+    const old = addRecord({ text: 'Works at Acme.', kind: 'fact', source: 'user' });
+    supersedeRecord(old.uid, { text: 'Works at Globex.', kind: 'fact', source: 'auto' });
+    const undone = await result('memory.undo', {});
+    expect(String(undone.notice)).toMatch(/Undid/);
+    const texts = ((await result('memory.list', {})).memories as { text: string }[]).map((m) => m.text);
+    expect(texts).toEqual(['Works at Acme.']);
+  });
+
+  it('adds a fact, lists people and episodes, and shows the profile', async () => {
+    const added = await result('memory.add', { text: 'My sister is Ana.' });
+    expect((added.memory as { text: string }).text).toBe('My sister is Ana.');
+    expect(await result('memory.people', {})).toEqual({ people: expect.any(Array) });
+    expect(await result('episodes.list', {})).toEqual({ episodes: [] });
+    expect(await result('memory.profile', {})).toEqual({ profile: null });
+  });
+
+  it('refuses an unknown memory', async () => {
+    const r = await call('memory.forget', { uid: 'nope' });
+    expect(r.ok === false && r.error.code).toBe('notFound');
+  });
+});
+
+describe('settings', () => {
+  it('lists the fields with their values and saves one', async () => {
+    const fields = (await result('config.fields', {})).fields as { key: string; value: unknown }[];
+    expect(fields.find((f) => f.key === 'ui.notify')?.value).toBe(ctx.config.ui.notify);
+    expect(await result('config.set', { key: 'maxSteps', value: 40 })).toMatchObject({ saved: true });
+    expect(readFileSync(configPath(), 'utf8')).toMatch(/maxSteps = 40/);
+  });
+
+  it('config.set refuses local.models and the other machine settings', async () => {
+    for (const key of ['local.models', 'sandbox', 'autoApprove']) {
+      const r = await call('config.set', { key, value: key === 'local.models' ? '/tmp' : true });
+      expect(r.ok === false && r.error.code, key).toBe('untrusted');
+    }
+    const unknown = await call('config.set', { key: 'nope', value: 1 });
+    expect(unknown.ok === false && unknown.error.code).toBe('invalid');
+    const bad = await call('config.set', { key: 'maxSteps', value: 'many' });
+    expect(bad.ok === false && bad.error.code).toBe('invalid');
+  });
+});
+
+describe('diagnostics', () => {
+  it('runs the doctor, reads stats and lists models', async () => {
+    ctx.doctor = async () => [{ name: 'Node', status: 'ok', detail: '22' } as never];
+    const doctor = await result('doctor.run', {});
+    expect(String(doctor.markdown)).toMatch(/Node/);
+    expect(await result('stats.get', { days: 3 })).toEqual({ days: 3, models: [] });
+    const models = (await result('models.list', {})).models as { name: string }[];
+    expect(Array.isArray(models)).toBe(true);
+  });
+});
+
+describe('files.complete', () => {
+  it('completes paths in the session folder', async () => {
+    mkdirSync(join(project, 'src'));
+    writeFileSync(join(project, 'src', 'main.ts'), '');
+    writeFileSync(join(project, 'README.md'), '');
+    const r = await result('files.complete', { sessionId: 'live1', prefix: 'sr' });
+    expect(r.paths).toEqual(expect.arrayContaining(['src/', 'src/main.ts']));
+    expect(r.paths).not.toContain('README.md');
+  });
+
+  it("never returns a path outside the session's cwd", async () => {
+    for (const prefix of ['../', '/etc/', '..', 'src/../../']) {
+      const r = await result('files.complete', { sessionId: 'live1', prefix });
+      expect(r.paths, prefix).toEqual([]);
+    }
+    const other = await call('files.complete', { sessionId: 'not-mine', prefix: '' });
+    expect(other.ok === false && other.error.code).toBe('notFound');
+  });
+});
+
+describe('through the hub', () => {
+  it('serves a data method to a client', async () => {
+    const hub = new SessionHub({ config: testConfig(), roots: [project] });
+    const frames: Frame[] = [];
+    const conn = hub.attach({ send: (f) => frames.push(f) });
+    await conn.handle({ kind: 'request', requestId: 'r1', method: 'sessions.list', params: {} } as RequestFrame);
+    expect(frames[0]).toMatchObject({ kind: 'reply', requestId: 'r1', ok: true, result: { sessions: [] } });
+    await hub.closeAll();
+  });
+});

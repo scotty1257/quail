@@ -2,6 +2,7 @@ import { realpathSync } from 'node:fs';
 import type { Config } from '../config';
 import * as store from '../store/db';
 import { isInside } from '../tools/fs';
+import { type DataContext, isDataRequest, serveData } from './data';
 import { type HostInfo, SessionHost } from './host';
 import type { ErrorCode } from './protocol/errors';
 import type { Frame } from './protocol/frames';
@@ -130,6 +131,12 @@ export class SessionHub {
         // Any host answers this the same way; a throwaway one keeps the list in one place.
         return new SessionHost({ config: this.config, send: (f) => send(client, f) }).handle(frame);
     }
+    if (isDataRequest(frame)) {
+      const served = await serveData(this.dataContext(client), frame);
+      if (served.ok)
+        return send(client, { kind: 'reply', requestId: frame.requestId, ok: true, result: served.result });
+      return reply(client, frame.requestId, served.error.code, served.error.message);
+    }
     const sessionId = frame.params.sessionId;
     const conversation = this.conversations.get(sessionId);
     if (!conversation || !client.following.has(sessionId)) {
@@ -142,6 +149,16 @@ export class SessionHub {
     }
     await conversation.host.handle(this.renamed(client, frame));
     if (frame.method === 'session.close') this.dropClosed(sessionId);
+  }
+
+  /** What a data method may see: only the conversations this client follows, and whether any one is running. */
+  private dataContext(client: Client): DataContext {
+    return {
+      config: this.config,
+      cwdOf: (sessionId) =>
+        client.following.has(sessionId) ? this.conversations.get(sessionId)?.host.info()?.cwd : undefined,
+      isLive: (sessionId) => this.conversations.has(sessionId),
+    };
   }
 
   private async open(client: Client, frame: Extract<RequestFrame, { method: 'session.open' }>): Promise<void> {

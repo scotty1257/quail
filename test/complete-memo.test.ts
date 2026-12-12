@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
+import { createPathCache } from '../src/interaction/mentionpaths';
 import { type Completion, createCompleter, fuzzyScore } from '../src/ui/complete';
-import { createPathCache } from '../src/ui/mentionpaths';
 import { filePaths } from './perf/corpus';
 
 /** The completer before memoisation: score every path for every call. */

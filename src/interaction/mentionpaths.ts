@@ -1,10 +1,9 @@
 import { execFileSync } from 'node:child_process';
 import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { withDirs } from './complete';
 
 /** Paths offered for @mentions: git's file list, or a shallow walk outside a repository. */
-function listMentionPaths(cwd: string): string[] {
+export function listMentionPaths(cwd: string): string[] {
   try {
     const out = execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard'], {
       cwd,
@@ -33,6 +32,27 @@ function listMentionPaths(cwd: string): string[] {
   };
   walk(cwd, '', 2);
   return out;
+}
+
+/** Files plus the directories that contain them. */
+export function withDirs(files: string[]): string[] {
+  const dirs = new Set<string>();
+  for (const f of files) {
+    const parts = f.split('/');
+    for (let i = 1; i < parts.length; i++) dirs.add(parts.slice(0, i).join('/') + '/');
+  }
+  return [...files, ...dirs];
+}
+
+/**
+ * The paths in `cwd` that start with `prefix` (case ignored), at most `limit`, for a client's @-mention menu. The
+ * list is relative to `cwd` and comes from git or a shallow walk of it, so nothing outside is ever listed; a prefix
+ * that tries to leave (absolute, or with a `..` segment) gets nothing rather than a filtered guess.
+ */
+export function completePaths(paths: string[], prefix: string, limit = 50): string[] {
+  if (prefix.startsWith('/') || prefix.startsWith('~') || prefix.split('/').includes('..')) return [];
+  const want = prefix.toLowerCase();
+  return paths.filter((p) => p.toLowerCase().startsWith(want)).slice(0, limit);
 }
 
 /** How long a folder's file list is reused before it is listed again: new files show up within this long. */

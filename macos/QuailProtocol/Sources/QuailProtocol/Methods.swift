@@ -9,8 +9,9 @@ enum Methods {
     ])
 
     private static let sessionId = req("sessionId", .nonEmptyString)
+    private static let uid = req("uid", .nonEmptyString)
 
-    /// The params fields of each method. The keys are the thirteen method names a request may carry.
+    /// The params fields of each method. The keys are the method names a request may carry.
     static let paramFields: [String: [Field]] = [
         "session.open": [
             req("cwd", .absolutePath),
@@ -32,5 +33,26 @@ enum Methods {
         "session.attach": [sessionId, req("afterSeq", .count)],
         "session.live": [],
         "prompt.answer": [sessionId, req("promptId", .nonEmptyString), req("value", .anyOf([.string, .null]))],
+        // Data methods (1.1, hub only): the web pages' sessions, memory, settings and diagnostics. The engine also
+        // checks the numeric ranges and list lengths; the app only needs the shapes.
+        "sessions.list": [opt("mode", .nonEmptyString), opt("query", .string), opt("limit", .count)],
+        "sessions.rename": [sessionId, req("title", .nonEmptyString)],
+        "sessions.delete": [req("sessionIds", .array(.nonEmptyString))],
+        "memory.list": [opt("kind", .nonEmptyString), opt("query", .string), opt("entity", .count)],
+        "memory.add": [req("text", .nonEmptyString)],
+        "memory.edit": [uid, req("text", .nonEmptyString)],
+        "memory.forget": [uid],
+        "memory.restore": [uid],
+        "memory.undo": [],
+        "memory.history": [uid],
+        "memory.people": [],
+        "memory.profile": [opt("rebuild", .bool)],
+        "episodes.list": [opt("query", .string)],
+        "config.fields": [],
+        "config.set": [req("key", .nonEmptyString), req("value", .anyOf([.string, .number, .bool]))],
+        "doctor.run": [],
+        "stats.get": [opt("days", .count)],
+        "models.list": [],
+        "files.complete": [sessionId, req("prefix", .string)],
     ]
 }

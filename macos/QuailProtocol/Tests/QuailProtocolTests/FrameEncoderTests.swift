@@ -40,6 +40,9 @@ struct FrameEncoderTests {
         ("session.live", [:]),
         ("prompt.answer", ["sessionId": .string("s1"), "promptId": .string("p1"), "value": .null]),
         ("turn.submit", ["sessionId": .string("s1"), "text": .string("later"), "queue": .bool(true)]),
+        ("sessions.delete", ["sessionIds": .array([.string("s1")])]),
+        ("config.set", ["key": .string("maxSteps"), "value": .number(40)]),
+        ("memory.undo", [:]),
     ] as [(String, [String: JSONValue])])
     func everyMethodRoundTripsItsParams(method: String, params: [String: JSONValue]) throws {
         let line = try FrameEncoder.request(requestId: "r1", method: method, params: params).get()

@@ -55,15 +55,7 @@ export function rankCommands(typed: string, commands: [string, string][]): [stri
   return [...starts, ...named, ...helped];
 }
 
-/** Files plus the directories that contain them. */
-export function withDirs(files: string[]): string[] {
-  const dirs = new Set<string>();
-  for (const f of files) {
-    const parts = f.split('/');
-    for (let i = 1; i < parts.length; i++) dirs.add(parts.slice(0, i).join('/') + '/');
-  }
-  return [...files, ...dirs];
-}
+export { withDirs } from '../interaction/mentionpaths';
 
 /** Ranked queries kept per path list; typing and backspacing within one mention stays well under this. */
 const RANK_MEMO = 64;

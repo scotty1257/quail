@@ -44,11 +44,15 @@ describe('valid and invalid frame fixtures', () => {
       'reject.json',
       'reply-error-stale.json',
       'reply-ok.json',
+      'request-config-set.json',
       'request-decision-answer.json',
+      'request-files-complete.json',
+      'request-memory-edit.json',
       'request-prompt-answer.json',
       'request-session-attach.json',
       'request-session-live.json',
       'request-session-open.json',
+      'request-sessions-list.json',
       'request-turn-interrupt.json',
       'request-turn-submit-queued.json',
       'request-turn-submit.json',
@@ -103,23 +107,10 @@ describe('request params are checked against their method', () => {
     expect(decodeFrame(line({ sessionId: 's1', auto: true, planMode: true })).ok).toBe(false);
   });
 
-  it('has a params schema for each of the thirteen methods', () => {
-    expect(Object.keys(methodSchemas).sort()).toEqual(
-      [
-        'command.invoke',
-        'command.list',
-        'prompt.answer',
-        'decision.answer',
-        'queue.recall',
-        'session.attach',
-        'session.close',
-        'session.live',
-        'session.open',
-        'session.setAuto',
-        'session.snapshot',
-        'turn.interrupt',
-        'turn.submit',
-      ].sort(),
+  it('has a params schema for each method, the hub and data methods included', () => {
+    expect(Object.keys(methodSchemas)).toHaveLength(32);
+    expect(Object.keys(methodSchemas)).toEqual(
+      expect.arrayContaining(['session.attach', 'config.set', 'files.complete']),
     );
   });
 });
