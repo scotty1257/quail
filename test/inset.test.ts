@@ -9,7 +9,7 @@ import type { Item } from '../src/ui/transcript';
 
 const session = {
   mode: 'code',
-  model: 'local/ornith-35b',
+  model: 'local/ornith-35b-gguf',
   cwd: '/tmp/p',
   title: 'inset',
   settings: {},

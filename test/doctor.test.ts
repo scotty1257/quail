@@ -162,18 +162,21 @@ describe("the check on quail's own llama-server", () => {
     return { server, port: (server.address() as { port: number }).port };
   }
 
-  /** The defaults with [local] on `port` and its model file in a temp folder (created when `exists`). */
+  /** The defaults with [local] on `port` and its models folder, holding the default model, in a temp folder (created when `exists`). */
   function localConfig(port: number, exists = true) {
-    const dir = mkdtempSync(join(tmpdir(), 'quail-gguf-'));
-    const model = join(dir, 'model.gguf');
-    if (exists) writeFileSync(model, 'x'.repeat(2000));
+    const models = join(mkdtempSync(join(tmpdir(), 'quail-gguf-')), 'models');
+    if (exists) {
+      mkdirSync(join(models, 'ornith-35b-gguf'), { recursive: true });
+      writeFileSync(join(models, 'ornith-35b-gguf', 'Ornith-1.5-35B-Q4_K_M.gguf'), 'x'.repeat(2000));
+      writeFileSync(join(models, 'Other-9B.gguf'), 'x'.repeat(1000));
+    }
     const config = offline();
-    config.local = { ...config.local, port, model };
+    config.local = { ...config.local, port, models };
     config.providers = { ...config.providers, local: { kind: 'llama-server', baseUrl: `http://127.0.0.1:${port}/v1` } };
     return config;
   }
 
-  it('passes a running server, its binary and its model file, naming the roles that use it', async () => {
+  it('passes a running server, its binary and its models folder, listing the models, naming the roles', async () => {
     const { localChecks } = await import('../src/doctor/local');
     const { server, port } = await healthServer(200);
     try {
@@ -181,7 +184,10 @@ describe("the check on quail's own llama-server", () => {
         (await localChecks(localConfig(port), { findBin: () => '/opt/bin/llama-server' })).map((c) => [c.name, c]),
       );
       expect(by['llama-server']).toMatchObject({ status: 'ok', detail: '/opt/bin/llama-server' });
-      expect(by['Local model'].status).toBe('ok');
+      expect(by['Local models']).toMatchObject({
+        status: 'ok',
+        detail: expect.stringMatching(/models · ornith-35b-gguf, Other-9B/),
+      });
       expect(by['Local server']).toMatchObject({ status: 'ok', detail: expect.stringMatching(/running.*code/) });
     } finally {
       server.close();
@@ -204,7 +210,7 @@ describe("the check on quail's own llama-server", () => {
     }
   });
 
-  it('fails a missing binary or model file with the fix, and a stopped server quail may not start', async () => {
+  it('fails a missing binary or models folder with the fix, and a stopped server quail may not start', async () => {
     const { localChecks } = await import('../src/doctor/local');
     const by = Object.fromEntries(
       (await localChecks(localConfig(9, false), { findBin: () => undefined })).map((c) => [c.name, c]),
@@ -213,13 +219,27 @@ describe("the check on quail's own llama-server", () => {
       status: 'fail',
       fix: expect.stringContaining('brew install llama.cpp'),
     });
-    expect(by['Local model']).toMatchObject({ status: 'fail', fix: expect.stringContaining('[local] model') });
+    expect(by['Local models']).toMatchObject({ status: 'fail', fix: expect.stringContaining('[local] models') });
     const manual = localConfig(9);
     manual.local.start = false;
     const checks = await localChecks(manual, { findBin: () => undefined });
     // Not starting it, quail needs neither the binary nor the file: only the server.
     expect(checks.map((c) => c.name)).toEqual(['Local server']);
     expect(checks[0]).toMatchObject({ status: 'fail', fix: expect.stringContaining('[local] start = true') });
+  });
+
+  it("fails a role whose local/… model isn't in the folder, naming the ones that are", async () => {
+    const { localChecks } = await import('../src/doctor/local');
+    const config = localConfig(9);
+    config.models.fast = 'local/ornith-9b-gguf';
+    const by = Object.fromEntries(
+      (await localChecks(config, { findBin: () => '/opt/bin/llama-server' })).map((c) => [c.name, c]),
+    );
+    expect(by['Local models']).toMatchObject({
+      status: 'fail',
+      detail: expect.stringContaining('fast: local/ornith-9b-gguf'),
+      fix: expect.stringContaining('ornith-35b-gguf, Other-9B'),
+    });
   });
 
   it('checks nothing local when no role uses it, and leaves Ollama out when no role uses that', async () => {

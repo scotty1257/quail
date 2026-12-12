@@ -21,9 +21,9 @@ describe('the default models', () => {
   // One llama-server holds one model: every role on it means nothing swaps, and escalation to heavy is a no-op.
   it('all run on the local llama-server, with semantic memory off', () => {
     for (const role of ['ask', 'chat', 'code', 'heavy', 'fast'] as const)
-      expect(DEFAULTS.models[role]).toBe('local/ornith-35b');
+      expect(DEFAULTS.models[role]).toBe('local/ornith-35b-gguf');
     expect(DEFAULTS.models.embed).toBe('');
-    expect(CONFIG_TEMPLATE).toContain('# heavy = "local/ornith-35b"');
+    expect(CONFIG_TEMPLATE).toContain('# heavy = "local/ornith-35b-gguf"');
     expect(CONFIG_TEMPLATE).toContain('[local]');
     // The old default heavy model's overrides served only it.
     expect(DEFAULTS.context).toEqual({ default: 131072 });

@@ -39,9 +39,10 @@ export interface Config {
   /** Start `ollama serve` when the (local) server isn't running. */
   startOllama: boolean;
   /**
-   * quail's own llama-server, behind the built-in `local` provider (`local/<name>` models; the name is only a label,
-   * the server holds one model). model: the GGUF file (`~` is the home folder); port: where it listens on 127.0.0.1;
-   * args: extra llama-server arguments; start: start it in the background when it isn't running (src/llamastart.ts).
+   * quail's own llama-server, behind the built-in `local` provider. It serves every GGUF in a folder (router mode) and
+   * `local/<id>` picks one by the id the server gives it (src/localmodels.ts). models: the folder (`~` is the home
+   * folder); port: where it listens on 127.0.0.1; args: extra llama-server arguments, passed on to each model's
+   * server; start: start it in the background when it isn't running (src/llamastart.ts).
    * Only the user's config sets this: project settings never read it, so a repo can't choose what quail runs.
    */
   local: LocalServer;
@@ -150,7 +151,8 @@ export interface Config {
 
 /** The `[local]` table (Config.local). */
 export interface LocalServer {
-  model: string;
+  /** The folder of GGUF models (`--models-dir`). */
+  models: string;
   port: number;
   args: string[];
   start: boolean;
@@ -205,11 +207,11 @@ export const DEFAULTS: Config = {
   assistantName: 'quail',
   models: {
     // One server holds one model, so every role uses it: nothing swaps, and escalation to heavy is a no-op.
-    ask: 'local/ornith-35b',
-    chat: 'local/ornith-35b',
-    code: 'local/ornith-35b',
-    heavy: 'local/ornith-35b',
-    fast: 'local/ornith-35b',
+    ask: 'local/ornith-35b-gguf',
+    chat: 'local/ornith-35b-gguf',
+    code: 'local/ornith-35b-gguf',
+    heavy: 'local/ornith-35b-gguf',
+    fast: 'local/ornith-35b-gguf',
     // Semantic memory is off until an embedding model is set (keyword recall still works).
     embed: '',
     agent: '',
@@ -229,7 +231,7 @@ export const DEFAULTS: Config = {
   sandbox: true,
   startOllama: true,
   local: {
-    model: '~/models/ornith-35b-gguf/Ornith-1.5-35B-Q4_K_M.gguf',
+    models: '~/models',
     port: DEFAULT_LOCAL_PORT,
     // The setup measured on the 48 GB Mac (docs/performance.md): a 128k window, one slot so the whole cache serves
     // the one conversation, flash attention, the model's own chat template (tool calls need it), all layers on the GPU.
@@ -466,18 +468,18 @@ export const CONFIG_TEMPLATE = `# quail configuration — every key is optional;
 # statusLine = ""          # shell command; its first line shows in the status bar (session JSON on stdin)
 
 [models]                      # "local/…" runs on the llama-server in [local]; a bare name like "qwen3.5:4b" on Ollama
-# ask   = "local/ornith-35b"
-# chat  = "local/ornith-35b"
-# code  = "local/ornith-35b"
-# heavy = "local/ornith-35b"  # /heavy and escalation (the same model: one llama-server holds one model)
-# fast  = "local/ornith-35b"  # summaries, titles, grounding, shell commands
+# ask   = "local/ornith-35b-gguf"
+# chat  = "local/ornith-35b-gguf"
+# code  = "local/ornith-35b-gguf"
+# heavy = "local/ornith-35b-gguf"  # /heavy and escalation (the same model: one model is in memory at a time)
+# fast  = "local/ornith-35b-gguf"  # summaries, titles, grounding, shell commands
 # embed = ""                  # semantic memory, off when empty (e.g. "embeddinggemma" after ollama pull embeddinggemma)
 # agent = ""                  # subagents (empty = current model, avoids swapping models)
 
 [local]                       # quail's own llama-server for local/… models (only this file can set it)
-# model = "~/models/ornith-35b-gguf/Ornith-1.5-35B-Q4_K_M.gguf"   # the GGUF file
+# models = "~/models"         # the GGUF folder: local/<name> is a file's name without .gguf, or its folder's name
 # port = 8080                 # on 127.0.0.1
-# args = ["-c", "131072", "-np", "1", "-fa", "on", "--jinja", "-ngl", "99"]   # extra llama-server arguments
+# args = ["-c", "131072", "-np", "1", "-fa", "on", "--jinja", "-ngl", "99"]   # extra llama-server arguments, for every model
 # start = true                # start llama-server in the background when it isn't running (brew install llama.cpp)
 
 [think]

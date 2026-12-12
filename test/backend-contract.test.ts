@@ -240,6 +240,42 @@ describe('llama-server extras', () => {
   });
 });
 
+describe("llama-server's router (one server for a folder of models)", () => {
+  const f = new FakeOpenAI('llama');
+  beforeAll(async () => {
+    f.routerModels = [
+      { id: 'small', status: 'loaded' },
+      { id: 'big', status: 'unloaded' },
+    ];
+    await f.start();
+  });
+  afterAll(() => f.close());
+
+  it('names the model on /tokenize, /apply-template and /props, which the router needs to pick a server', async () => {
+    const b = new LlamaServerBackend(remote(f.base, 'llama-server'));
+    expect(await b.tokenize('ab', 'small')).toEqual([97, 98]);
+    // A full name works too: the provider prefix is not part of the router's id.
+    expect(await b.tokenize('ab', 'fake/small')).toEqual([97, 98]);
+    const p = await b.renderPrompt({ model: 'small', messages: [{ role: 'user', content: 'hi' }] });
+    expect(p).toBe('<|user|>hi<|end|><|assistant|>');
+    expect(await b.templateHash('small')).toMatch(/^[0-9a-f]{12}$/);
+  });
+
+  it('reads /props per model: two models on one router have their own templates', async () => {
+    const b = new LlamaServerBackend(remote(f.base, 'llama-server'));
+    expect((await b.props('small'))?.chat_template).toBeDefined();
+    expect((await b.props('big'))?.chat_template).toBeDefined();
+    expect((await b.props())?.chat_template).toBeUndefined(); // the router's own /props: no model, no template
+  });
+
+  it('sends the id from the folder as the chat model', async () => {
+    const b = new LlamaServerBackend(remote(f.base, 'llama-server'));
+    f.script = [{ content: 'ok' }];
+    for await (const _ of b.chat({ model: 'small', messages: [{ role: 'user', content: 'q' }] }));
+    expect(f.requests.at(-1)).toMatchObject({ model: 'small' });
+  });
+});
+
 describe('llama-server started with --api-key', () => {
   // A server that answers /props like `llama-server --api-key k`: 401 unless the bearer token matches.
   const server = createServer((req, res) => {

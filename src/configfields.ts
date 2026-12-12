@@ -79,10 +79,10 @@ export const CONFIG_FIELDS: ConfigField[] = [
     applies: 'restart',
   },
   {
-    key: 'local.model',
+    key: 'local.models',
     section: 'Local server',
-    label: 'Model file',
-    help: 'The GGUF file llama-server loads for local/… models. ~ is your home folder.',
+    label: 'Models folder',
+    help: 'The folder of GGUF models llama-server serves as local/<name>. ~ is your home folder.',
     kind: 'text',
     applies: 'restart',
   },
@@ -513,7 +513,7 @@ function textError(field: ConfigField, value: TomlScalar): string | undefined {
     return 'Use a colour like #b794f6.';
   }
   if (field.key.startsWith('models.') && field.key !== 'models.agent' && value.trim() === '')
-    return 'Name a model, such as local/ornith-35b.';
-  if (field.key === 'local.model' && value.trim() === '') return 'Name a GGUF file, such as ~/models/model.gguf.';
+    return 'Name a model, such as local/ornith-35b-gguf.';
+  if (field.key === 'local.models' && value.trim() === '') return 'Name the folder of GGUF models, such as ~/models.';
   return undefined;
 }

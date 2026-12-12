@@ -43,12 +43,14 @@ async function healthServer(port: number, loading = 0) {
   await new Promise<void>((r) => s.listen(port, '127.0.0.1', r));
 }
 
-/** [local] with a model file in a temp folder (created unless `missing`). */
+/** [local] with its models folder in a temp folder (created, with one GGUF, unless `missing`). */
 function local(port: number, missing = false): LocalServer {
-  const dir = mkdtempSync(join(tmpdir(), 'quail-gguf-'));
-  const model = join(dir, 'model.gguf');
-  if (!missing) writeFileSync(model, 'gguf');
-  return { ...DEFAULTS.local, model, port };
+  const models = join(mkdtempSync(join(tmpdir(), 'quail-gguf-')), 'models');
+  if (!missing) {
+    mkdirSync(models);
+    writeFileSync(join(models, 'model.gguf'), 'gguf');
+  }
+  return { ...DEFAULTS.local, models, port };
 }
 
 /** A spawn that records its call and, instead of running anything, brings up a fake server on the port. */
@@ -63,12 +65,14 @@ function fakeSpawn(port: number, loading = 2) {
 }
 
 describe('the [local] llama-server command line', () => {
-  it('expands ~, binds to this machine only, and adds [local] args', () => {
+  it('runs the router on the [local] folder, one model at a time, on this machine only, with [local] args', () => {
     expect(expandHome('~/models/m.gguf')).toBe(join(homedir(), 'models/m.gguf'));
     expect(expandHome('/abs/m.gguf')).toBe('/abs/m.gguf');
-    expect(llamaServerArgv({ ...DEFAULTS.local, model: '~/m.gguf', port: 8090 })).toEqual([
-      '-m',
-      join(homedir(), 'm.gguf'),
+    expect(llamaServerArgv({ ...DEFAULTS.local, models: '~/models', port: 8090 })).toEqual([
+      '--models-dir',
+      join(homedir(), 'models'),
+      '--models-max',
+      '1',
       '--host',
       '127.0.0.1',
       '--port',
@@ -114,7 +118,7 @@ describe('which models quail starts llama-server for', () => {
   const config = () => structuredClone(DEFAULTS);
 
   it('local/… models on the built-in provider at [local] port', () => {
-    expect(managedLocal(config(), 'local/ornith-35b')).toEqual(DEFAULTS.local);
+    expect(managedLocal(config(), 'local/ornith-35b-gguf')).toEqual(DEFAULTS.local);
     expect(managedLocal(config(), 'qwen3.5:4b')).toBeUndefined();
     expect(managedLocal(config(), 'openrouter/x/y')).toBeUndefined();
     const moved = config();
@@ -151,7 +155,7 @@ describe('starting llama-server', () => {
     expect(calls[0].opts.stdio).toEqual(['ignore', expect.any(Number), expect.any(Number)]);
     expect(llamaLogPath().startsWith(process.env.QUAIL_DATA_DIR!)).toBe(true);
     expect(readFileSync(llamaLogPath(), 'utf8')).toContain('quail started llama-server');
-    expect(lines[0]).toMatch(/^Starting llama-server with model\.gguf on port \d+/);
+    expect(lines[0]).toMatch(/^Starting llama-server for the models in .*models on port \d+/);
     expect(lines.at(-1)).toMatch(/llama-server is ready/);
   });
 
@@ -171,12 +175,12 @@ describe('starting llama-server', () => {
     );
   });
 
-  it('names [local] model when the model file is missing', async () => {
+  it('names [local] models when the models folder is missing', async () => {
     const port = await freePort();
     const { calls, spawn } = fakeSpawn(port);
     await expect(
       ensureLlamaServer(local(port, true), { findBin: () => '/opt/bin/llama-server', spawn }),
-    ).rejects.toThrow(/model\.gguf doesn't exist.*\[local\] model/);
+    ).rejects.toThrow(/models doesn't exist.*\[local\] models/);
     expect(calls).toHaveLength(0);
   });
 

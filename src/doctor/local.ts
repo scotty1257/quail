@@ -1,13 +1,14 @@
-import { existsSync, statSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import type { Config } from '../config';
 import { expandHome, findLlamaServer, llamaHealth, managedLocal } from '../llamastart';
-import { gb } from '../memfit';
+import { type LocalModel, listLocalModels, missingLocalModel } from '../localmodels';
 import type { Check } from './check';
 
 /**
- * quail's own llama-server, when some role uses a `local/…` model: the binary, the model file and whether the server
- * answers. A stopped server is fine while `[local] start` is on, since quail starts it when a session needs it.
- * Nothing when no role uses it. `findBin` stands in for the PATH search (tests).
+ * quail's own llama-server, when some role uses a `local/…` model: the binary, the models folder (and that each
+ * role's model is in it) and whether the server answers. A stopped server is fine while `[local] start` is on, since
+ * quail starts it when a session needs it. Nothing when no role uses it. `findBin` stands in for the PATH search
+ * (tests).
  */
 export async function localChecks(config: Config, o: { findBin?: () => string | undefined } = {}): Promise<Check[]> {
   const roles = Object.entries(config.models)
@@ -16,7 +17,7 @@ export async function localChecks(config: Config, o: { findBin?: () => string | 
   if (!roles.length) return [];
   const { local } = config;
   const out: Check[] = [];
-  if (local.start) out.push(binaryCheck((o.findBin ?? findLlamaServer)()), modelFileCheck(local.model));
+  if (local.start) out.push(binaryCheck((o.findBin ?? findLlamaServer)()), await modelsCheck(config, roles));
   const url = `http://127.0.0.1:${local.port}`;
   const health = await llamaHealth(local.port);
   const used = roles.join(', ');
@@ -50,14 +51,31 @@ function binaryCheck(bin: string | undefined): Check {
       };
 }
 
-function modelFileCheck(model: string): Check {
-  const path = expandHome(model);
-  if (!existsSync(path))
+/** The models folder: it exists, and every role's `local/<id>` is one of its models (or the running server's). */
+async function modelsCheck(config: Config, roles: string[]): Promise<Check> {
+  const folder = config.local.models;
+  const models = await listLocalModels(config);
+  if (!models.length && !existsSync(expandHome(folder)))
     return {
-      name: 'Local model',
+      name: 'Local models',
       status: 'fail',
-      detail: `${model} doesn't exist`,
-      fix: 'Download the GGUF there, or set [local] model in the config to one you have',
+      detail: `${folder} doesn't exist`,
+      fix: 'Put your GGUF models there, or set [local] models in the config to the folder that has them',
     };
-  return { name: 'Local model', status: 'ok', detail: `${model} · ${gb(statSync(path).size)}` };
+  const missing = roles
+    .map((role) => [role, config.models[role as keyof Config['models']].slice('local/'.length)] as const)
+    .filter(([, id]) => missingLocalModel(id, models, folder));
+  if (missing.length)
+    return {
+      name: 'Local models',
+      status: 'fail',
+      detail: `not in ${folder}: ${missing.map(([role, id]) => `${role}: local/${id}`).join(', ')}`,
+      fix: models.length
+        ? `Use one of ${models.map((m) => m.id).join(', ')} (local/<name>), or put the GGUF in ${folder}`
+        : `Put the GGUF in ${folder}: a file there is local/<file name>, a folder of one is local/<folder name>`,
+    };
+  return { name: 'Local models', status: 'ok', detail: `${folder} · ${models.map(describe).join(', ')}` };
 }
+
+/** `ornith-35b-gguf (loaded)`: a model and, when the server has it in memory or is loading it, that. */
+const describe = (m: LocalModel) => (m.status === 'unloaded' ? m.id : `${m.id} (${m.status})`);

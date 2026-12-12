@@ -156,8 +156,9 @@ async function readStdin(): Promise<string> {
 
 /**
  * Make sure the model can run before the session starts: a `local/…` one needs quail's llama-server (started if it's
- * down and `[local] start` allows); a hosted one needs its key; an Ollama one needs the server (started if it's down
- * and config startOllama allows) and the model installed (offered as a pull at a terminal).
+ * down and `[local] start` allows) and the model in its folder; a hosted one needs its key; an Ollama one needs the
+ * server (started if it's down and config startOllama allows) and the model installed (offered as a pull at a
+ * terminal).
  */
 async function checkModel(config: Config, model: string) {
   const local = managedLocal(config, model);
@@ -165,6 +166,9 @@ async function checkModel(config: Config, model: string) {
     const { ensureLlamaServer } = await import('../llamastart');
     const log = (s: string) => process.stderr.write(chalk.hex(theme.faint)(`  ${s}\n`));
     await ensureLlamaServer(local, { log }).catch((e: Error) => fail(e.message));
+    const { listLocalModels, missingLocalModel } = await import('../localmodels');
+    const missing = missingLocalModel(model.slice('local/'.length), await listLocalModels(config), local.models);
+    if (missing) fail(missing);
     return;
   }
   const remote = remoteModel(model);

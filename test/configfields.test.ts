@@ -72,7 +72,7 @@ describe('parseFieldInput', () => {
   it('rejects an empty model name', () => {
     expect(parseFieldInput(field('models.code'), '  ')).toEqual({
       ok: false,
-      error: 'Name a model, such as local/ornith-35b.',
+      error: 'Name a model, such as local/ornith-35b-gguf.',
     });
   });
   it("accepts an empty subagent model, which means the session's own model", () => {

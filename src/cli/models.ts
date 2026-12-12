@@ -1,9 +1,9 @@
-import { basename } from 'node:path';
 import chalk from 'chalk';
 import type { Config } from '../config';
 import { managedLocal } from '../llamastart';
 import { listModels } from '../llm/client';
 import { listProviders, remoteModel } from '../llm/providers';
+import { listLocalModels } from '../localmodels';
 import { fitHint, modelFit } from '../memfit';
 import { configPath } from '../paths';
 import { theme } from '../style';
@@ -87,15 +87,18 @@ async function localModelsCommand(config: Config) {
       )}${r ? chalk.hex(theme.accent2)(r.join(', ')) : ''}${fitHint(m.size) ? chalk.hex(modelFit(m.size) === 'too-big' ? theme.warn : theme.faint)(`  ${fitHint(m.size)}`) : ''}`,
     );
   }
+  const local = managedLocal(config, 'local/x') ? await listLocalModels(config) : [];
   for (const p of listProviders()) {
     const status = p.ready ? chalk.hex(theme.ok)('✓ ready') : chalk.hex(theme.faint)(`no key — ${p.keyHint}`);
     const server =
       p.name === 'local' && managedLocal(config, 'local/x')
-        ? chalk.hex(theme.faint)(`  llama-server on port ${config.local.port} · ${basename(config.local.model)}`)
+        ? chalk.hex(theme.faint)(`  llama-server on port ${config.local.port} · ${config.local.models}`)
         : '';
     console.log(`\n  ${chalk.hex(theme.cream).bold(p.name)}  ${status}${server}`);
-    const used = [...roles.keys()].filter((n) => n.startsWith(`${p.name}/`) && !p.models.includes(n));
-    for (const m of [...p.models, ...used]) {
+    // quail's llama-server offers every model in its folder; other providers their picker list.
+    const offered = p.name === 'local' && local.length ? local.map((m) => `local/${m.id}`) : p.models;
+    const used = [...roles.keys()].filter((n) => n.startsWith(`${p.name}/`) && !offered.includes(n));
+    for (const m of [...offered, ...used]) {
       const r = roles.get(m);
       console.log(
         `    ${chalk.hex(r ? theme.accent : p.ready ? theme.text : theme.faint)(m)}${r ? '  ' + chalk.hex(theme.accent2)(r.join(', ')) : ''}`,

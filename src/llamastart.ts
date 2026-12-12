@@ -1,16 +1,18 @@
 import { type ChildProcess, spawn as nodeSpawn, type SpawnOptions } from 'node:child_process';
 import { closeSync, existsSync, openSync, readFileSync, statSync, writeSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, delimiter, dirname, isAbsolute, join } from 'node:path';
+import { delimiter, dirname, isAbsolute, join } from 'node:path';
 import type { Config, LocalServer } from './config';
 import { localBaseUrl } from './llm/providers';
 import { configPath, dataDir } from './paths';
 import { ensurePrivateDir } from './privatefs';
 
 /**
- * quail's own llama-server, the default backend (PLAN.md v0.8): the `[local]` table names the GGUF file, the port and
- * the arguments, and quail starts the server in the background when a `local/…` model needs it, as it does
- * `ollama serve` for Ollama names. The server outlives quail, so its KV cache stays warm for the next session.
+ * quail's own llama-server, the default backend (PLAN.md v0.8): the `[local]` table names the models folder, the port
+ * and the arguments, and quail starts the server in the background when a `local/…` model needs it, as it does
+ * `ollama serve` for Ollama names. It runs in router mode: one server for every GGUF in the folder, loading the one a
+ * request names (`local/<id>`, see src/localmodels.ts) in a child server of its own, one at a time. The server
+ * outlives quail, so the loaded model's KV cache stays warm for the next session.
  */
 
 /** `~` or `~/…` from the config, as a real path. */
@@ -51,7 +53,11 @@ export function findLlamaServer(extraDirs: string[] = BREW_DIRS): string | undef
   return undefined;
 }
 
-/** What `GET /health` says: ready, still loading the model (503), or nothing answering as llama-server would. */
+/**
+ * What `GET /health` says: ready, still loading the model (503), or nothing answering as llama-server would. A
+ * router answers 200 as soon as it listens (about 3 s after start, having read the folder), whatever its models are
+ * doing: a model's load shows in `/v1/models` instead (src/localmodels.ts). 'loading' is a single-model server.
+ */
 export type LlamaHealth = 'ok' | 'loading' | 'down';
 
 export async function llamaHealth(port: number, timeoutMs = 2000): Promise<LlamaHealth> {
@@ -65,9 +71,26 @@ export async function llamaHealth(port: number, timeoutMs = 2000): Promise<Llama
   }
 }
 
-/** The arguments quail starts llama-server with: the model, bound to this machine only, then `[local] args`. */
+/**
+ * The arguments quail starts llama-server with: router mode on the models folder, bound to this machine only, then
+ * `[local] args`. `--models-max 1` keeps one model in memory: on the 48 GB Mac the 35B leaves no room for a second,
+ * so asking for another unloads it first. The router passes the model arguments in `[local] args` (`-c`, `-np`,
+ * `-fa`, `--jinja`, `-ngl`) on to the server it starts for each model, which it shows in `/v1/models` as
+ * `--ctx-size 131072 --parallel 1 --flash-attn on --jinja --n-gpu-layers 99`; `--host` and `--port` stay its own (each
+ * model's server gets a free port on 127.0.0.1).
+ */
 export function llamaServerArgv(local: LocalServer): string[] {
-  return ['-m', expandHome(local.model), '--host', '127.0.0.1', '--port', String(local.port), ...local.args];
+  return [
+    '--models-dir',
+    expandHome(local.models),
+    '--models-max',
+    '1',
+    '--host',
+    '127.0.0.1',
+    '--port',
+    String(local.port),
+    ...local.args,
+  ];
 }
 
 /** A start that failed; the message says what to do. */
@@ -88,8 +111,9 @@ export interface LlamaStartOptions {
 /**
  * Make sure `[local]`'s llama-server answers, starting it when nothing does, and wait until it is ready. A server
  * that is already loading (another quail started it) is waited for, not started twice. Throws a LlamaStartError
- * naming the fix: llama-server not installed, the model file missing, the server stopping (with the end of its log),
- * or no answer in time.
+ * naming the fix: llama-server not installed, the models folder missing, the server stopping (with the end of its
+ * log), or no answer in time. Ready means the router listens; the model itself loads on the first request that
+ * names it (or loadLocalModel).
  */
 export async function ensureLlamaServer(local: LocalServer, o: LlamaStartOptions = {}): Promise<void> {
   const health = await llamaHealth(local.port);
@@ -124,10 +148,10 @@ function launch(local: LocalServer, o: LlamaStartOptions): Run {
     throw new LlamaStartError(
       "llama-server isn't installed (not on PATH). Install it with `brew install llama.cpp`, or set [local] start = false and run a server yourself.",
     );
-  const model = expandHome(local.model);
-  if (!existsSync(model))
+  const folder = expandHome(local.models);
+  if (!existsSync(folder))
     throw new LlamaStartError(
-      `The model file ${local.model} doesn't exist. Download the GGUF there, or point [local] model in ${configPath()} at one.`,
+      `The models folder ${local.models} doesn't exist. Put your GGUF models there, or point [local] models in ${configPath()} at the folder that has them.`,
     );
   const logPath = llamaLogPath();
   ensurePrivateDir(dirname(logPath));
@@ -135,7 +159,7 @@ function launch(local: LocalServer, o: LlamaStartOptions): Run {
   const argv = llamaServerArgv(local);
   const fd = openSync(logPath, 'a', 0o600);
   writeSync(fd, `\n--- quail started llama-server ${new Date().toISOString()}: ${bin} ${argv.join(' ')}\n`);
-  o.log?.(`Starting llama-server with ${basename(model)} on port ${local.port} (log: ${logPath})…`);
+  o.log?.(`Starting llama-server for the models in ${local.models} on port ${local.port} (log: ${logPath})…`);
   try {
     // Not the project folder: the server outlives this session and shouldn't hold on to it.
     const child = (o.spawn ?? nodeSpawn)(bin, argv, { detached: true, cwd: homedir(), stdio: ['ignore', fd, fd] });

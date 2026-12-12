@@ -306,9 +306,9 @@
     "test": ""
   },
   {
-    "id": "config:local.model",
+    "id": "config:local.models",
     "kind": "config",
-    "label": "local.model",
+    "label": "local.models",
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",

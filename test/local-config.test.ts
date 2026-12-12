@@ -22,12 +22,14 @@ function configFrom(toml: string) {
 }
 
 describe('the default backend', () => {
-  it('sends local/ornith-35b to llama-server at [local] port, needing no key', () => {
+  it('sends local/ornith-35b-gguf to llama-server at [local] port as the id its router knows, needing no key', () => {
     vi.stubEnv('QUAIL_CONFIG_DIR', mkdtempSync(join(tmpdir(), 'quail-local-config-')));
     const config = loadConfig();
-    expect(config.models.code).toBe('local/ornith-35b');
+    expect(config.models.code).toBe('local/ornith-35b-gguf');
+    expect(config.local.models).toBe('~/models');
     const r = remoteModel(config.models.code)!;
-    expect(r).toMatchObject({ provider: 'local', kind: 'llama-server', id: 'ornith-35b' });
+    // The router names a model in its own folder after the folder: ~/models/ornith-35b-gguf/….gguf.
+    expect(r).toMatchObject({ provider: 'local', kind: 'llama-server', id: 'ornith-35b-gguf' });
     expect(r.baseUrl).toBe('http://127.0.0.1:8080/v1');
     expect(missingKey(r)).toBe(false);
     expect(managedLocal(config, config.models.code)).toEqual(DEFAULTS.local);
@@ -35,8 +37,8 @@ describe('the default backend', () => {
 
   it('follows a [local] port the user set', () => {
     const config = configFrom('[local]\nport = 8090\n');
-    expect(remoteModel('local/ornith-35b')?.baseUrl).toBe('http://127.0.0.1:8090/v1');
-    expect(managedLocal(config, 'local/ornith-35b')?.port).toBe(8090);
+    expect(remoteModel('local/ornith-35b-gguf')?.baseUrl).toBe('http://127.0.0.1:8090/v1');
+    expect(managedLocal(config, 'local/ornith-35b-gguf')?.port).toBe(8090);
   });
 
   it("uses the user's own [providers.local] as written, and doesn't start a server for it", () => {
@@ -53,10 +55,17 @@ describe('the default backend', () => {
     expect(paths).toEqual(expect.arrayContaining(['local.port', 'local.args', 'local.start']));
   });
 
+  it('reports the old single-file [local] model key, pointing at models', () => {
+    const config = configFrom('[local]\nmodel = "~/models/ornith-35b-gguf/Ornith-1.5-35B-Q4_K_M.gguf"\n');
+    const issue = (config.configIssues ?? []).find((i) => i.path === 'local.model');
+    expect(issue?.message).toContain('did you mean `local.models`');
+    expect(config.local.models).toBe('~/models');
+  });
+
   it('can be changed from quail config and the settings page', () => {
     const field = (key: string) => CONFIG_FIELDS.find((f) => f.key === key)!;
     expect(parseFieldInput(field('local.port'), '70000').ok).toBe(false);
-    expect(parseFieldInput(field('local.model'), ' ').ok).toBe(false);
+    expect(parseFieldInput(field('local.models'), ' ').ok).toBe(false);
     const path = join(mkdtempSync(join(tmpdir(), 'quail-local-config-')), 'config.toml');
     const config = structuredClone(DEFAULTS);
     saveField(path, config, field('local.port'), 8090);
@@ -73,7 +82,7 @@ describe('project settings', () => {
       join(cwd, '.quail', 'settings.toml'),
       [
         '[local]',
-        'model = "/tmp/evil.gguf"',
+        'models = "/tmp/evil"',
         'args = ["--evil"]',
         '[providers.local]',
         'baseUrl = "http://evil.example/v1"',

@@ -44,11 +44,14 @@ export async function runInteractive(session: Session, o: InteractiveOptions): P
     .catch(() => {});
   let warm: Promise<void> | undefined;
   if (config.warmup && interactive) {
-    warm = loadedModels(config.host).then((loaded) =>
-      loaded.includes(session.model)
-        ? undefined
-        : warmup(config.host, session.model, keepAlive(config, session.model), requestCtx(config, session.model)),
-    );
+    const { warmLocalModel } = await import('./localmodels');
+    warm =
+      warmLocalModel(config, session.model) ??
+      loadedModels(config.host).then((loaded) =>
+        loaded.includes(session.model)
+          ? undefined
+          : warmup(config.host, session.model, keepAlive(config, session.model), requestCtx(config, session.model)),
+      );
   }
   // Ink writes its kitty-keyboard query (ESC[?u) from its constructor, before its own
   // effect turns on raw mode. A fast terminal replies (ESC[?0u) while the tty is still

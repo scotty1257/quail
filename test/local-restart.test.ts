@@ -38,7 +38,7 @@ async function session(startServer: boolean) {
   config.providers = { ...config.providers, local: localProvider(port) };
   setProviders(config.providers);
   const cwd = mkdtempSync(join(tmpdir(), 'quail-proj-'));
-  return createSession({ config, mode: 'chat', cwd, model: 'local/ornith-35b' });
+  return createSession({ config, mode: 'chat', cwd, model: 'local/ornith-35b-gguf' });
 }
 
 async function run(s: Awaited<ReturnType<typeof session>>, input: string) {

@@ -58,7 +58,7 @@ describe('unpulledModels', () => {
 
   it("doesn't ask Ollama when every model runs elsewhere", async () => {
     const installed = vi.fn(async () => [] as string[]);
-    expect(await unpulledModels(['local/ornith-35b', 'openrouter/x/y'], remote, installed)).toEqual([]);
+    expect(await unpulledModels(['local/ornith-35b-gguf', 'openrouter/x/y'], remote, installed)).toEqual([]);
     expect(installed).not.toHaveBeenCalled();
   });
 

@@ -3,7 +3,7 @@ import { isLocalHost } from '../util/http';
 
 /**
  * OpenAI-compatible providers, hosted or on this machine. A model named `<provider>/<model>` (e.g.
- * `local/ornith-35b` or `openrouter/nousresearch/hermes-4-405b`) is sent to that provider; every other model name
+ * `local/ornith-35b-gguf` or `openrouter/nousresearch/hermes-4-405b`) is sent to that provider; every other model name
  * goes to Ollama.
  */
 export interface Provider {

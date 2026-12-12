@@ -14,6 +14,18 @@ export class FakeOpenAI {
   headers: IncomingHttpHeaders[] = [];
   aborted = 0;
   base = '';
+  /**
+   * Set to act as llama-server's router (`--models-dir`): /v1/models lists these with their load status, POST
+   * /models/load loads one (unloading the rest, as `--models-max 1` does), /tokenize and /apply-template need a
+   * `model` field and /props a `?model=` query, and chat refuses a model that isn't listed.
+   */
+  routerModels?: { id: string; status: string; path?: string; failed?: boolean }[];
+  /** Router: the models POST /models/load was asked for, in order. */
+  loads: string[] = [];
+  /** Router: how long a load takes. */
+  loadDelayMs = 20;
+  /** Router: loads fail (the child exits), as a broken GGUF does. */
+  loadFails = false;
   private server?: Server;
   private lastPrompt = '';
 
@@ -42,11 +54,16 @@ export class FakeOpenAI {
         const body = raw ? JSON.parse(raw) : {};
         const json = (status: number, j: unknown) =>
           res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(j));
+        const url = new URL(req.url ?? '/', 'http://x');
+        if (this.routerModels) {
+          const routed = this.routerAnswer(url, body, json);
+          if (routed !== undefined) return routed;
+        }
         if (this.flavor === 'llama') {
-          if (req.url === '/tokenize')
+          if (url.pathname === '/tokenize')
             return json(200, { tokens: [...String(body.content)].map((c) => c.charCodeAt(0)) });
-          if (req.url === '/apply-template') return json(200, { prompt: FakeOpenAI.render(body) });
-          if (req.url === '/props')
+          if (url.pathname === '/apply-template') return json(200, { prompt: FakeOpenAI.render(body) });
+          if (url.pathname === '/props')
             return json(200, {
               default_generation_settings: { n_ctx: 8192 },
               chat_template: '{{ messages }}',
@@ -151,12 +168,56 @@ export class FakeOpenAI {
     return this;
   }
 
+  /**
+   * The router's own answers, or undefined to carry on as the model's server. Its errors are the real router's
+   * (llama.cpp b12977): 400 "model name is missing from the request", 400 "model '<id>' not found".
+   */
+  private routerAnswer(url: URL, body: Record<string, unknown>, json: (status: number, j: unknown) => void) {
+    const models = this.routerModels!;
+    const error = (status: number, message: string) => json(status, { error: { code: status, message } });
+    if (url.pathname === '/v1/models' || url.pathname === '/models')
+      return json(200, {
+        object: 'list',
+        data: models.map((m) => ({
+          id: m.id,
+          object: 'model',
+          status: {
+            value: m.status,
+            ...(m.failed ? { failed: true, exit_code: 1 } : {}),
+            args: ['llama-server', '--port', '0', ...(m.path ? ['--model', m.path] : [])],
+          },
+        })),
+      });
+    if (url.pathname === '/models/load') {
+      const m = models.find((x) => x.id === body.model);
+      if (!m) return error(404, 'File Not Found');
+      if (m.status === 'loaded') return error(400, 'model is already running');
+      this.loads.push(m.id);
+      for (const other of models) if (other.status === 'loaded') other.status = 'unloaded';
+      m.status = 'loading';
+      setTimeout(() => {
+        m.status = this.loadFails ? 'unloaded' : 'loaded';
+        m.failed = this.loadFails;
+      }, this.loadDelayMs);
+      return json(200, { success: true });
+    }
+    if (url.pathname === '/props' && !url.searchParams.get('model'))
+      return json(200, { role: 'router', max_instances: 1, default_generation_settings: { params: null, n_ctx: 0 } });
+    const named = url.pathname === '/props' ? url.searchParams.get('model') : body.model;
+    if (url.pathname === '/tokenize' || url.pathname === '/apply-template' || url.pathname === '/v1/chat/completions') {
+      if (!named) return error(400, 'model name is missing from the request');
+      if (!models.some((m) => m.id === named)) return error(400, `model '${named}' not found`);
+    }
+    return undefined;
+  }
+
   reset() {
     this.script = [];
     this.requests = [];
     this.headers = [];
     this.aborted = 0;
     this.lastPrompt = '';
+    this.loads = [];
   }
 
   close() {

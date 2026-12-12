@@ -81,7 +81,7 @@ _None._
 | config:checkpoints | config | checkpoints |  |
 | config:escalateAfter | config | escalateAfter |  |
 | config:grounding | config | grounding |  |
-| config:local.model | config | local.model |  |
+| config:local.models | config | local.models |  |
 | config:local.port | config | local.port |  |
 | config:local.start | config | local.start |  |
 | config:location | config | location |  |
