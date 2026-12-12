@@ -137,6 +137,7 @@ Classifications:
 | flag:--depths | flag | --depths |  |
 | flag:--fixtures | flag | --fixtures |  |
 | flag:--help | flag | --help |  |
+| flag:--host | flag | --host |  |
 | flag:--id | flag | --id |  |
 | flag:--keep-alive | flag | --keep-alive |  |
 | flag:--kv | flag | --kv |  |
@@ -146,10 +147,12 @@ Classifications:
 | flag:--models | flag | --models |  |
 | flag:--no-draft | flag | --no-draft |  |
 | flag:--no-think | flag | --no-think |  |
+| flag:--origin | flag | --origin |  |
 | flag:--out | flag | --out |  |
 | flag:--output-format | flag | --output-format |  |
 | flag:--parallel | flag | --parallel |  |
 | flag:--plan | flag | --plan |  |
+| flag:--port | flag | --port |  |
 | flag:--print | flag | --print |  |
 | flag:--raw | flag | --raw |  |
 | flag:--reasoning | flag | --reasoning |  |

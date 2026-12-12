@@ -882,6 +882,15 @@
     "test": ""
   },
   {
+    "id": "flag:--host",
+    "kind": "flag",
+    "label": "--host",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
     "id": "flag:--id",
     "kind": "flag",
     "label": "--id",
@@ -972,6 +981,15 @@
     "test": ""
   },
   {
+    "id": "flag:--origin",
+    "kind": "flag",
+    "label": "--origin",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
     "id": "flag:--out",
     "kind": "flag",
     "label": "--out",
@@ -1002,6 +1020,15 @@
     "id": "flag:--plan",
     "kind": "flag",
     "label": "--plan",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
+    "id": "flag:--port",
+    "kind": "flag",
+    "label": "--port",
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",

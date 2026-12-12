@@ -1,4 +1,7 @@
+import { mkdirSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import type { Config } from '../config';
+import { projectsDir } from '../paths';
 import { type AuthOptions, enrolmentLink } from '../web/auth';
 import { issueDeviceToken } from '../web/passkeys';
 import type { CliArgs } from './args';
@@ -23,12 +26,28 @@ export function authOptionsFor(origin: string): AuthOptions | string {
 }
 
 /**
+ * Where `quail web` listens and the address it answers to: flags first, then [web] in config.toml. Returns a sentence
+ * naming the flag or setting to fix when one is wrong.
+ */
+export function webServeOptions(
+  config: Config,
+  values: { port?: string; host?: string; origin?: string },
+): { origin: string; port: number; host: string } | string {
+  const port = values.port === undefined ? config.web.port : Number(values.port);
+  if (!Number.isInteger(port) || port < 0 || port > 65535) return `Not a port: ${values.port}. Give --port a number.`;
+  const auth = authOptionsFor(values.origin ?? config.web.origin);
+  if (typeof auth === 'string') return auth;
+  return { origin: auth.origin, port, host: values.host ?? '127.0.0.1' };
+}
+
+/**
  * `quail web enroll`: print a one-time link that registers a passkey (run it on the server:
  * `fly ssh console -C "quail web enroll"`). `quail web token <device>`: print a bearer token for a machine with no
  * browser, such as the Mac's memory sync. Both are only reachable from the server's own command line.
  */
-export async function webCommand(config: Config, { rest }: CliArgs) {
+export async function webCommand(config: Config, { rest, values }: CliArgs) {
   const [action, ...args] = rest;
+  if (action === undefined) return serveWeb(config, values);
   if (action === 'enroll' || action === 'enrol') {
     const auth = authOptionsFor(config.web.origin);
     if (typeof auth === 'string') fail(auth);
@@ -43,5 +62,38 @@ export async function webCommand(config: Config, { rest }: CliArgs) {
     console.log(issueDeviceToken(device));
     return;
   }
-  fail('Usage: quail web enroll | quail web token <device>');
+  fail('Usage: quail web [--port n] [--host h] [--origin url] | quail web enroll | quail web token <device>');
+}
+
+/**
+ * Runs the server until SIGTERM or SIGINT, then saves every conversation and the database. Conversations run in the
+ * projects folder (the clones, and chats at its top). The browser client is the bundle beside this file (dist/web).
+ */
+async function serveWeb(config: Config, values: CliArgs['values']) {
+  const options = webServeOptions(config, values);
+  if (typeof options === 'string') fail(options);
+  const [{ SessionHub }, { startWebServer }, { closeDb }] = await Promise.all([
+    import('../desktop/hub'),
+    import('../web/server'),
+    import('../store/db'),
+  ]);
+  mkdirSync(projectsDir(), { recursive: true });
+  const hub = new SessionHub({ config, roots: [projectsDir()] });
+  const staticDir = fileURLToPath(new URL('./web', import.meta.url));
+  const server = await startWebServer(config, {
+    ...options,
+    staticDir,
+    hub,
+    // Fly sets FLY_APP_NAME on its machines; only there is Fly-Client-IP the proxy's word rather than the client's.
+    trustProxy: process.env.FLY_APP_NAME !== undefined,
+  }).catch((e: Error) => fail(`quail web could not start: ${e.message}`));
+  console.log(`quail web on ${options.host}:${options.port}, answering at ${options.origin}`);
+  const stop = async () => {
+    server.close();
+    await hub.closeAll();
+    closeDb();
+    process.exit(0);
+  };
+  process.once('SIGTERM', () => void stop());
+  process.once('SIGINT', () => void stop());
 }

@@ -1,0 +1,243 @@
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
+import { request as httpRequest, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import WebSocket from 'ws';
+import { type Config, DEFAULTS } from '../src/config';
+import { SessionHub } from '../src/desktop/hub';
+import { MAX_FRAME_BYTES, PROTOCOL } from '../src/desktop/protocol';
+import * as store from '../src/store/db';
+import { startSession } from '../src/web/passkeys';
+import { startWebServer } from '../src/web/server';
+import { FakeOllama } from './fake-ollama';
+
+const ORIGIN = 'https://quail.example';
+const fake = new FakeOllama();
+let server: Server;
+let hub: SessionHub;
+let port = 0;
+let root = '';
+let staticDir = '';
+
+beforeAll(async () => {
+  await fake.start();
+});
+afterAll(() => fake.close());
+
+function testConfig(): Config {
+  const models = Object.fromEntries(Object.keys(DEFAULTS.models).map((k) => [k, 'small'])) as Config['models'];
+  return {
+    ...structuredClone(DEFAULTS),
+    host: fake.host,
+    grounding: 'off',
+    checkpoints: false,
+    models,
+    memory: { capture: 'off' },
+  };
+}
+
+beforeEach(async () => {
+  const data = mkdtempSync(join(tmpdir(), 'quail-websrv-'));
+  vi.stubEnv('QUAIL_DATA_DIR', data);
+  vi.stubEnv('QUAIL_DB', join(data, 't.db'));
+  store.closeDb();
+  fake.reset();
+  root = realpathSync(mkdtempSync(join(tmpdir(), 'quail-websrv-root-')));
+  staticDir = join(data, 'static');
+  mkdirSync(join(staticDir, 'assets'), { recursive: true });
+  writeFileSync(join(staticDir, 'index.html'), '<!doctype html><title>quail</title>');
+  writeFileSync(join(staticDir, 'assets', 'app.js'), 'console.log(1)');
+  writeFileSync(join(data, 'config.toml'), 'secret = "do not serve"');
+  hub = new SessionHub({ config: testConfig(), roots: [root] });
+  server = await startWebServer(testConfig(), { port: 0, origin: ORIGIN, staticDir, hub });
+  port = (server.address() as AddressInfo).port;
+});
+afterEach(async () => {
+  await hub.closeAll();
+  await new Promise<void>((ok) => server.close(() => ok()));
+});
+
+/** A raw GET with the public Host header, so the path reaches the server exactly as written. */
+function get(path: string, headers: Record<string, string> = {}) {
+  return new Promise<{ status: number; headers: Record<string, unknown>; body: string }>((resolve, reject) => {
+    const req = httpRequest(
+      { host: '127.0.0.1', port, path, headers: { host: 'quail.example', ...headers } },
+      (res) => {
+        let body = '';
+        res.on('data', (c) => (body += c));
+        res.on('end', () => resolve({ status: res.statusCode ?? 0, headers: res.headers, body }));
+      },
+    );
+    req.on('error', reject);
+    req.end();
+  });
+}
+
+function signedInCookie(): string {
+  return `__Host-quail=${startSession('laptop', Date.now())}`;
+}
+
+/** Opens a socket; resolves with it once open, or rejects with the HTTP status of a refused upgrade. */
+function connect(headers: Record<string, string>): Promise<WebSocket> {
+  return new Promise((resolve, reject) => {
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, { headers: { host: 'quail.example', ...headers } });
+    ws.on('open', () => resolve(ws));
+    ws.on('unexpected-response', (_req, res) => reject(new Error(String(res.statusCode))));
+    ws.on('error', reject);
+  });
+}
+
+/** Collects every frame the socket receives. */
+function frames(ws: WebSocket): Record<string, unknown>[] {
+  const seen: Record<string, unknown>[] = [];
+  ws.on('message', (data) => seen.push(JSON.parse(String(data))));
+  return seen;
+}
+
+async function waitFor<T>(pick: () => T | undefined, what: string): Promise<T> {
+  const deadline = Date.now() + 10_000;
+  for (;;) {
+    const found = pick();
+    if (found !== undefined) return found;
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
+    await new Promise((r) => setTimeout(r, 5));
+  }
+}
+
+const hello = JSON.stringify({
+  kind: 'hello',
+  protocol: { major: PROTOCOL.major, minor: PROTOCOL.minor },
+  client: { name: 'test', version: '1' },
+  requires: ['hub'],
+});
+
+describe('quail web', () => {
+  it('upgrade without a cookie is 401', async () => {
+    await expect(connect({ origin: ORIGIN })).rejects.toThrow('401');
+    await expect(connect({ origin: ORIGIN, cookie: '__Host-quail=not-a-real-session-id-xx' })).rejects.toThrow('401');
+  });
+
+  it('upgrade from another Origin is 403', async () => {
+    await expect(connect({ origin: 'https://evil.example', cookie: signedInCookie() })).rejects.toThrow('403');
+    await expect(connect({ cookie: signedInCookie() })).rejects.toThrow('403');
+  });
+
+  it('a signed-in socket gets ready after hello and can open a session and run a turn', async () => {
+    fake.script = [{ content: 'Hello from the fake.' }];
+    const ws = await connect({ origin: ORIGIN, cookie: signedInCookie() });
+    const seen = frames(ws);
+    ws.send(JSON.stringify({ kind: 'request', requestId: 'early', method: 'session.live', params: {} }));
+    await waitFor(() => seen.find((f) => f.requestId === 'early'), 'the early refusal');
+    expect(seen[0]).toMatchObject({ ok: false, error: { code: 'invalid' } });
+    ws.send(hello);
+    const ready = await waitFor(() => seen.find((f) => f.kind === 'ready'), 'ready');
+    expect(ready).toMatchObject({
+      capabilities: expect.arrayContaining(['hub']),
+      limits: { maxFrameBytes: MAX_FRAME_BYTES },
+    });
+    const cwd = join(root, 'p');
+    mkdirSync(cwd);
+    ws.send(JSON.stringify({ kind: 'request', requestId: 'o', method: 'session.open', params: { cwd, mode: 'chat' } }));
+    const opened = await waitFor(() => seen.find((f) => f.requestId === 'o'), 'the open reply');
+    const sessionId = (opened.result as { sessionId: string }).sessionId;
+    ws.send(
+      JSON.stringify({ kind: 'request', requestId: 't', method: 'turn.submit', params: { sessionId, text: 'hi' } }),
+    );
+    await waitFor(
+      () => seen.find((f) => (f.controller as { kind?: string } | undefined)?.kind === 'turn.ended'),
+      'the turn to end',
+    );
+    expect(
+      seen.some(
+        (f) =>
+          (f.event as { type?: string; message?: { content?: string } } | undefined)?.message?.content ===
+          'Hello from the fake.',
+      ),
+    ).toBe(true);
+    ws.close();
+  });
+
+  it('an oversized or malformed frame gets an error reply and five close the socket', async () => {
+    const ws = await connect({ origin: ORIGIN, cookie: signedInCookie() });
+    const seen = frames(ws);
+    ws.send(hello);
+    await waitFor(() => seen.find((f) => f.kind === 'ready'), 'ready');
+    const closed = new Promise<number>((resolve) => ws.on('close', (code) => resolve(code)));
+    ws.send('x'.repeat(MAX_FRAME_BYTES + 10));
+    await waitFor(() => seen.find((f) => f.kind === 'log' || f.kind === 'reply'), 'an error for the big frame');
+    expect(JSON.stringify(seen.at(-1))).toMatch(/bytes/);
+    ws.send(JSON.stringify({ kind: 'request', requestId: 'bad', method: 'session.open', params: { cwd: 'relative' } }));
+    await waitFor(() => seen.find((f) => f.requestId === 'bad'), 'the invalid reply');
+    expect(seen.find((f) => f.requestId === 'bad')).toMatchObject({ ok: false, error: { code: 'invalid' } });
+    ws.send('not json');
+    ws.send('{"kind":"nope"}');
+    expect(ws.readyState).toBe(WebSocket.OPEN);
+    ws.send('[]');
+    expect(await closed).toBe(1008);
+  });
+
+  it('static files never serve a path outside staticDir', async () => {
+    expect((await get('/assets/app.js')).body).toBe('console.log(1)');
+    expect((await get('/sessions/abc')).body).toMatch(/<title>quail/);
+    for (const path of [
+      '/../config.toml',
+      '/%2e%2e/config.toml',
+      '/assets/..%2f..%2fconfig.toml',
+      '/%2e%2e%2fconfig.toml',
+      '/..%5cconfig.toml',
+      '/assets/%00',
+    ]) {
+      const res = await get(path);
+      expect(res.body, path).not.toMatch(/do not serve/);
+      expect([400, 404], path).toContain(res.status);
+    }
+  });
+
+  it('every response has the CSP header', async () => {
+    const csp =
+      "default-src 'self'; connect-src 'self'; img-src 'self' data: blob:; style-src 'self'; frame-ancestors 'none'; base-uri 'none'";
+    for (const res of [
+      await get('/'),
+      await get('/health'),
+      await get('/missing.js'),
+      await get('/', { host: 'evil.example' }),
+    ]) {
+      expect(res.headers['content-security-policy']).toBe(csp);
+      expect(res.headers['x-content-type-options']).toBe('nosniff');
+      expect(res.headers['referrer-policy']).toBe('no-referrer');
+      expect(res.headers['strict-transport-security']).toMatch(/max-age=\d+/);
+    }
+  });
+
+  it('refuses a request for another Host name', async () => {
+    expect((await get('/', { host: 'evil.example' })).status).toBe(403);
+    expect((await get('/health', { host: '10.0.0.5:8080' })).status).toBe(200);
+  });
+});
+
+describe('quail web options', () => {
+  it('takes the port and origin from flags, else from [web], and refuses a bad port', async () => {
+    const { webServeOptions } = await import('../src/cli/web');
+    const config = testConfig();
+    config.web.origin = 'https://quail.example';
+    expect(webServeOptions(config, {})).toEqual({ origin: 'https://quail.example', port: 4318, host: '127.0.0.1' });
+    expect(webServeOptions(config, { port: '9000', host: '0.0.0.0', origin: 'https://other.example' })).toEqual({
+      origin: 'https://other.example',
+      port: 9000,
+      host: '0.0.0.0',
+    });
+    expect(typeof webServeOptions(config, { port: 'eighty' })).toBe('string');
+    config.web.origin = '';
+    expect(webServeOptions(config, {})).toMatch(/web\.origin/);
+  });
+});
+
+describe('startWebServer', () => {
+  it('says the client is missing instead of throwing when staticDir does not exist', async () => {
+    await expect(
+      startWebServer(testConfig(), { port: 0, origin: ORIGIN, staticDir: join(root, 'nope'), hub }),
+    ).rejects.toThrow(/npm run build/);
+  });
+});
