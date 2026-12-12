@@ -19,6 +19,14 @@ jobs:
       - run: npm test
       - run: npm run build
 
+  # The image quail web runs on Fly.io (docs/web/deploy.md): it must build from a clean checkout.
+  image:
+    runs-on: ubuntu-latest
+    needs: test
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t quail-web .
+
   # Prefix verification against a real chat template: every recorded request must extend the previous one when
   # rendered and tokenized by llama-server (Phase 1.5). A small model is enough; it's the template that matters.
   prefix-verification:

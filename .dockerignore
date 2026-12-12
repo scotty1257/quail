@@ -1,0 +1,14 @@
+# Only what the image build needs: the sources, the build scripts and the lockfile.
+.git
+node_modules
+dist
+macos
+docs
+test
+.superpowers
+.claude
+.github
+*.md
+!README.md
+new-impl-2
+*.tgz

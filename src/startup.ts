@@ -68,6 +68,10 @@ export function continueMode(sub: string | undefined): Mode | undefined {
   return isMode(sub) ? sub : undefined;
 }
 
+/** Auto mode in the cloud: commands run without the macOS sandbox, inside the container. */
+export const CONTAINER_AUTO_WARNING =
+  'Auto mode runs commands without the macOS sandbox here: the container limits them to /data.';
+
 /**
  * The warning to show when auto mode is on somewhere it can't run commands unasked (the home folder, or a folder
  * above your projects): every command would stop for approval, which looks like auto mode is broken.
@@ -76,7 +80,10 @@ export function continueMode(sub: string | undefined): Mode | undefined {
 export function autoModeWarning(
   s: { auto: boolean; cwd: string; config: { sandbox: boolean } },
   sandboxAvailable = canSandbox,
+  platform: NodeJS.Platform = process.platform,
 ): string | undefined {
+  // quail runs on Linux only as the cloud engine, in its container: there is no sandbox-exec, so say what limits it.
+  if (s.auto && platform === 'linux') return CONTAINER_AUTO_WARNING;
   if (!s.auto || !s.config.sandbox || !sandboxAvailable) return;
   return sandboxRootProblem(s.cwd);
 }

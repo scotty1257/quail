@@ -1,0 +1,71 @@
+# Deploying quail web
+
+`quail web` runs on Fly.io: one always-on machine with a volume, on a remote model (OpenRouter), at your own domain.
+Its memory database is the home the Mac syncs to. Everything here is billed or outward-facing, so it is a list of
+steps to run yourself, in order.
+
+## What the image is
+
+- `node:22-slim` with `git`, `ripgrep` and `ca-certificates`, running as the user `quail`.
+- Only `/data`, the Fly volume, is writable: `QUAIL_CONFIG_DIR=/data/config`, `QUAIL_DATA_DIR=/data/share`,
+  `QUAIL_PROJECTS_DIR=/data/projects` and `HOME=/data/home`.
+- `scripts/cloud-entry.mjs` writes `/data/config/config.toml` on the first boot only: every mode on
+  `openrouter/$QUAIL_CLOUD_MODEL`, no local server, no macOS sandbox, memory saved automatically. Edit it on the
+  volume afterwards; later boots keep it.
+- There is no `sandbox-exec` on Linux. The container is the boundary, and auto mode says so when you turn it on.
+  Every command still asks first unless you switch auto on.
+- On a deploy, Fly sends SIGTERM. quail stops each running turn, saves every conversation (an interrupted reply is
+  marked as interrupted) and exits within `kill_timeout`.
+
+## First deploy
+
+1. Pick the address the browser will use. Passkeys are bound to its host name, so changing it later means enrolling
+   again. Put it in `fly.toml` as `QUAIL_WEB_ORIGIN` (`https://quail.example.com`), and change `app` to your app's name.
+2. Create the app and its volume (same region as `primary_region`):
+
+   ```sh
+   fly launch --no-deploy --copy-config
+   fly volumes create quail_data --size 10 --region lhr
+   ```
+
+3. Give it the model key, as a secret, never in `fly.toml`:
+
+   ```sh
+   fly secrets set OPENROUTER_API_KEY=sk-or-…
+   ```
+
+4. Deploy, then point your domain at it:
+
+   ```sh
+   fly deploy
+   fly certs add quail.example.com
+   ```
+
+   Add the DNS records `fly certs add` prints (a CNAME to `<app>.fly.dev`, or A and AAAA records), and wait for
+   `fly certs show quail.example.com` to say the certificate is issued.
+
+5. Enrol your first device. The link works once, for ten minutes:
+
+   ```sh
+   fly ssh console --user quail -C "node /app/dist/quail.js web enroll"
+   ```
+
+   Open the link on the device, name it, and create the passkey. Repeat for each device. Run it as `quail`, so the
+   database on the volume stays owned by the user the server runs as.
+
+6. Check it:
+
+   ```sh
+   fly ssh console --user quail -C "node /app/dist/quail.js doctor"
+   ```
+
+   In the cloud the doctor also checks that the volume is writable and has room, that the origin is set, and that
+   at least one passkey is registered. The browser's Health page runs the same checks.
+
+## Later
+
+- `fly deploy` ships a new version. Open conversations are saved first and reopen from their save, with a notice.
+- `fly logs` shows the server's output.
+- A token for the Mac's memory sync: `fly ssh console --user quail -C "node /app/dist/quail.js web token mac"`.
+- To remove a device, use Settings ▸ Signed-in devices in the browser. The last passkey can't be removed from a page;
+  enrol another device first.

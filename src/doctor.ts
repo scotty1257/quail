@@ -7,7 +7,7 @@ import { nvidiaCheck, openRouterCheck } from './doctor/providers';
 import { screenCheck } from './doctor/screen';
 import { configChecks, dataDirCheck, nodeCheck } from './doctor/setup';
 import { skillsCheck } from './doctor/skills';
-import { gitCheck, sandboxChecks, terminalCheck, webSearchCheck } from './doctor/system';
+import { cloudChecks, gitCheck, sandboxChecks, terminalCheck, webSearchCheck } from './doctor/system';
 import { voiceCheck } from './doctor/voice';
 
 /**
@@ -40,6 +40,8 @@ export async function runDoctor(
     voiceCheck(config),
     await screenCheck(process.platform, o.progress),
     terminalCheck(config, o.tty ?? process.stdout),
+    // The container sets QUAIL_CLOUD: only there do the volume, origin and passkeys decide whether quail works.
+    ...(process.env.QUAIL_CLOUD === '1' ? cloudChecks(config) : []),
   ];
 }
 
