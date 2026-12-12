@@ -49,7 +49,7 @@ final class SessionModel {
     var auto: Bool { transcript.mode?.auto ?? openedAuto }
     var planMode: Bool { transcript.mode?.planMode ?? openedPlanMode }
 
-    private var sessionId: String?
+    private(set) var sessionId: String?
     private var connection: HelperConnection?
     private var pump: Task<Void, Never>?
     private var closing = false
@@ -74,7 +74,9 @@ final class SessionModel {
     /// Starts a helper for `folder` and opens a conversation in it.
     /// Opens `folder` in `mode`, continuing its latest saved conversation when `continueLast` is set (the engine starts
     /// a new one when there is none).
-    func open(folder: URL, mode: String, continueLast: Bool = false) async {
+    func open(_ target: SessionTarget) async {
+        let folder = target.folder
+        let mode = target.mode
         self.folder = folder
         self.mode = mode
         phase = .connecting
@@ -100,9 +102,14 @@ final class SessionModel {
         do {
             let ready = try await connection.start(clientName: "Quail", clientVersion: AppInfo.version)
             engineVersion = ready.engineVersion
-            let reply = try await connection.request(
-                "session.open",
-                ["cwd": .string(folder.path), "mode": .string(mode), "continue": .bool(continueLast)])
+            var reply = try await connection.request("session.open", target.openParams)
+            if case .error = reply, target.sessionId != nil {
+                // The window's saved conversation is gone (deleted, or never saved because it had no turns): start a
+                // new one in the same folder rather than leave the window failed.
+                var fresh = target
+                fresh.sessionId = nil
+                reply = try await connection.request("session.open", fresh.openParams)
+            }
             switch reply {
             case .ok(let result):
                 sessionId = result["sessionId"]?.stringValue

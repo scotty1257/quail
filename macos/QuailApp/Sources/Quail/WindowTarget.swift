@@ -1,15 +1,19 @@
 import Foundation
+import QuailProtocol
 
 /// What a conversation window shows: a folder in a mode. Windows are identified by it, so opening a folder that is
 /// already open in that mode brings its window forward instead of starting a second engine, and the windows that were
 /// open come back when the app relaunches.
 ///
-/// `continueLast` asks for the folder's latest saved conversation instead of a new one. It isn't part of the window's
+/// `continueLast` asks for the folder's latest saved conversation instead of a new one. `sessionId` is the
+/// conversation the window shows once it has opened one; it is written back into the window's value, which macOS
+/// saves, so a relaunch resumes that conversation instead of starting an empty one. Neither is part of the window's
 /// identity: continuing a folder whose window is open brings that window forward.
 struct SessionTarget: Codable, Hashable, Sendable {
     var path: String
     var mode: String
     var continueLast = false
+    var sessionId: String?
 
     init(folder: URL, mode: String, continueLast: Bool = false) {
         path = Self.canonicalPath(folder)
@@ -37,14 +41,23 @@ struct SessionTarget: Codable, Hashable, Sendable {
         hasher.combine(mode)
     }
 
-    private enum CodingKeys: String, CodingKey { case path, mode, continueLast }
+    private enum CodingKeys: String, CodingKey { case path, mode, continueLast, sessionId }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         path = try c.decode(String.self, forKey: .path)
         mode = try c.decode(String.self, forKey: .mode)
-        // Stored before continuing existed.
+        // Stored before continuing, or remembering the conversation, existed.
         continueLast = try c.decodeIfPresent(Bool.self, forKey: .continueLast) ?? false
+        sessionId = try c.decodeIfPresent(String.self, forKey: .sessionId)
+    }
+
+    /// The `session.open` parameters for this window: its own conversation when it has one, otherwise a new one or
+    /// the folder's latest (`continueLast`).
+    var openParams: [String: JSONValue] {
+        var params: [String: JSONValue] = ["cwd": .string(path), "mode": .string(mode)]
+        if let sessionId { params["resume"] = .string(sessionId) } else { params["continue"] = .bool(continueLast) }
+        return params
     }
 }
 
@@ -122,10 +135,12 @@ enum RecentTargets {
             .filter { FileManager.default.fileExists(atPath: $0.path) }
     }
 
-    /// Records a folder as opened. The list remembers folders, not how they were opened, so it drops `continueLast`.
+    /// Records a folder as opened. The list remembers folders, not how they were opened, so it drops `continueLast`
+    /// and the conversation.
     static func add(_ target: SessionTarget) {
         var target = target
         target.continueLast = false
+        target.sessionId = nil
         let current = decode(UserDefaults.standard.string(forKey: key) ?? "")
         UserDefaults.standard.set(encode(adding(target, to: current)), forKey: key)
     }

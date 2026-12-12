@@ -36,7 +36,9 @@ commands run without asking. With `autoApprove = true`, code mode opens with it 
 The switch is disabled while an approval waits: the engine refuses the change then, so turning auto on can't answer
 the waiting request.
 
-Quitting while a turn runs asks first; each conversation is saved up to where it stops.
+Quitting while a turn runs asks first; each conversation is saved up to where it stops. When the app opens again, macOS
+brings back the windows that were open, and each one resumes its own conversation with the earlier turns shown. A
+window whose conversation had no turns yet, or was deleted, starts a new one in the same folder.
 
 When the app is in the background it bounces the Dock icon and posts a notification when a window needs an approval,
 finishes a reply, hits an error or loses its engine; the Dock badge counts the approvals waiting. Notifications need

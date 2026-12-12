@@ -129,3 +129,30 @@ struct ContinueTargetTests {
         #expect(SessionTarget(folder: dir, mode: "code").path == "/private/tmp/\(dir.lastPathComponent)")
     }
 }
+
+struct WindowRestoreTests {
+    @Test func aWindowRemembersItsConversationAcrossARelaunch() throws {
+        var target = SessionTarget(folder: URL(fileURLWithPath: "/tmp/project"), mode: "code")
+        target.sessionId = "abc123"
+        let restored = try JSONDecoder().decode(SessionTarget.self, from: JSONEncoder().encode(target))
+        #expect(restored.sessionId == "abc123")
+        // Still one window per folder and mode, whichever conversation it shows.
+        #expect(restored == SessionTarget(folder: URL(fileURLWithPath: "/tmp/project"), mode: "code"))
+    }
+
+    @Test func aRestoredWindowResumesItsConversationInsteadOfStartingANewOne() {
+        var target = SessionTarget(folder: URL(fileURLWithPath: "/tmp/project"), mode: "code")
+        #expect(target.openParams["resume"] == nil)
+        #expect(target.openParams["continue"] == .bool(false))
+        target.sessionId = "abc123"
+        #expect(target.openParams["resume"] == .string("abc123"))
+        #expect(target.openParams["mode"] == .string("code"))
+        #expect(target.openParams["continue"] == nil)
+    }
+
+    @Test func aTargetStoredBeforeSessionIdsStillDecodes() throws {
+        let old = Data(#"{"path":"/tmp/p","mode":"chat"}"#.utf8)
+        let target = try JSONDecoder().decode(SessionTarget.self, from: old)
+        #expect(target.sessionId == nil)
+    }
+}

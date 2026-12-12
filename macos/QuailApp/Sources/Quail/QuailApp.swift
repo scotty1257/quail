@@ -153,7 +153,9 @@ struct SessionWindow: View {
 
     private func openTarget() async {
         guard let target, model.phase == .launcher else { return }
-        await model.open(folder: target.folder, mode: target.mode, continueLast: target.continueLast)
+        await model.open(target)
+        // Remembered in the window's value, which macOS saves: a relaunch resumes this conversation.
+        if let id = model.sessionId, self.target?.sessionId != id { self.target?.sessionId = id }
     }
 }
 
