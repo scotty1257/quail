@@ -1,7 +1,8 @@
 # quail web on Fly.io (docs/web/deploy.md). One always-on machine: conversations live in its memory between turns,
 # so it never stops on its own, and a deploy's SIGTERM gives quail time to save them.
 app = "quail-web"
-# No primary_region: fly launch picks the region nearest the machine running it and writes it here.
+# The region fly launch measured as nearest the owner.
+primary_region = "iad"
 kill_signal = "SIGTERM"
 kill_timeout = 30
 
@@ -17,7 +18,8 @@ kill_timeout = 30
 [[mounts]]
   source = "quail_data"
   destination = "/data"
-  initial_size = "10gb"
+  # The Free plan caps a volume at 5 GB; fly volumes extend grows it (it never shrinks).
+  initial_size = "5gb"
 
 [http_service]
   internal_port = 8080

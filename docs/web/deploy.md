@@ -25,7 +25,7 @@ steps to run yourself, in order.
 
    ```sh
    fly launch --no-deploy --copy-config
-   fly volumes create quail_data --size 10 --region <the region fly launch chose>
+   fly volumes create quail_data --size 5 --region <the region fly launch chose>
    ```
 
 3. Give it the model key, as a secret, never in `fly.toml`:
