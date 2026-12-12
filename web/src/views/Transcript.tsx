@@ -150,12 +150,32 @@ function BlockView({
   }
 }
 
+/** Longest label and detail a row shows whole on a desktop; past these the line is cut and the panel has the rest. */
+export const LABEL_FITS = 48;
+export const DETAIL_FITS = 40;
+
+const isMine = (block: { name: string; label: string }, output: LastOutput | undefined): output is LastOutput =>
+  output !== undefined && output.name === block.name && output.label === block.label;
+
+/**
+ * Whether opening a tool row would show anything the row does not: its full output (the newest tool only), or a
+ * label or detail too long for the line. A row with nothing more is drawn without a caret and does not open.
+ */
+export function toolHasMore(
+  block: { name: string; label: string },
+  detail: string | undefined,
+  output: LastOutput | undefined,
+): boolean {
+  if (isMine(block, output) && output.text) return true;
+  if (block.label.length > LABEL_FITS) return true;
+  return detail !== undefined && (detail.length > DETAIL_FITS || detail.includes('\n'));
+}
+
 /** What a tool row shows when opened: the full call, what it reported, and the newest result when it is this one. */
 function toolMore(block: ToolBlock, detail: string | undefined, output: LastOutput | undefined): string {
   const lines = [`${block.name} ${block.label}`];
   if (detail) lines.push(detail);
-  const mine = output && output.name === block.name && output.label === block.label;
-  return mine ? `${lines.join('\n')}\n\n${output.text}` : lines.join('\n');
+  return isMine(block, output) ? `${lines.join('\n')}\n\n${output.text}` : lines.join('\n');
 }
 
 function ToolLine({ block, output }: { block: ToolBlock; output?: LastOutput }): ReactNode {
@@ -163,18 +183,29 @@ function ToolLine({ block, output }: { block: ToolBlock; output?: LastOutput }):
   const frame = useFrame(FRAME_MS, running);
   const time = block.ms === undefined ? '' : block.ms < 1000 ? `${block.ms} ms` : `${(block.ms / 1000).toFixed(1)} s`;
   const detail = running ? (block.progress ?? 'running') : block.summary;
+  const more = toolHasMore(block, detail, output);
+  const cells = (
+    <>
+      <span className="tool-caret" aria-hidden="true">
+        {more ? '▸' : null}
+      </span>
+      <PixelStatus state={block.state} />
+      <span className="tool-name">{running ? <Shimmer text={block.name} frame={frame} /> : block.name}</span>
+      <span className="tool-label">{block.label}</span>
+      <span className="tool-detail">{detail}</span>
+      {time && <span className="tool-time">{time}</span>}
+    </>
+  );
+  if (!more) {
+    return (
+      <div className={`tool tool-${block.state}`} data-kind="tool">
+        <div className="tool-row">{cells}</div>
+      </div>
+    );
+  }
   return (
     <details className={`tool tool-${block.state}`} data-kind="tool">
-      <summary className="tool-row">
-        <span className="tool-caret" aria-hidden="true">
-          ▸
-        </span>
-        <PixelStatus state={block.state} />
-        <span className="tool-name">{running ? <Shimmer text={block.name} frame={frame} /> : block.name}</span>
-        <span className="tool-label">{block.label}</span>
-        <span className="tool-detail">{detail}</span>
-        {time && <span className="tool-time">{time}</span>}
-      </summary>
+      <summary className="tool-row">{cells}</summary>
       <pre className="code tool-more">{toolMore(block, detail, output)}</pre>
     </details>
   );

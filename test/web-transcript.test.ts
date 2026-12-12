@@ -1,9 +1,10 @@
+import { readFileSync } from 'node:fs';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { Block } from '../src/interaction/blocks';
 import { StatusBar } from '../web/src/views/StatusBar';
-import { groupBlocks, Transcript } from '../web/src/views/Transcript';
+import { DETAIL_FITS, groupBlocks, LABEL_FITS, Transcript, toolHasMore } from '../web/src/views/Transcript';
 
 const t = 't1';
 const FIXTURES: Record<Block['kind'], Block> = {
@@ -93,9 +94,12 @@ const tool = (over: Record<string, unknown>) => ({ ...FIXTURES.tool, ...over }) 
 const count = (haystack: string, needle: string) => haystack.split(needle).length - 1;
 
 describe('tool rows, plan steps and thinking', () => {
-  it('draws a tool as an expandable row with a pixel status square and its words', () => {
+  it('draws a short tool as a plain row with a pixel status square and its words', () => {
     const out = render([FIXTURES.tool]);
-    expect(out).toMatch(/<details class="tool tool-done" data-kind="tool"><summary class="tool-row">/);
+    expect(out).toMatch(/<div class="tool tool-done" data-kind="tool"><div class="tool-row">/);
+    expect(out).not.toContain('<details');
+    expect(out).not.toContain('tool-more');
+    expect(out).toContain('<span class="tool-caret" aria-hidden="true"></span>');
     expect(out).toContain('px-status px-status-done');
     expect(out).toContain('<span class="sr-only">Done</span>');
     expect(render([tool({ state: 'running' })])).toContain('px-status-running');
@@ -111,9 +115,25 @@ describe('tool rows, plan steps and thinking', () => {
     expect(render([FIXTURES.tool])).toContain('<span class="tool-name">read_file</span>');
   });
 
-  it('expands to the full name and label and the summary', () => {
-    const more = render([FIXTURES.tool]).match(/<pre class="code tool-more">([\s\S]*?)<\/pre>/)?.[1];
-    expect(more).toBe('read_file src/parser.ts\nread 3 lines');
+  it('opens a row with the last output, its caret and the full call', () => {
+    const output = { name: 'read_file', label: 'src/parser.ts', text: 'PARSER BODY' };
+    const out = renderWith([FIXTURES.tool], output);
+    expect(out).toMatch(/<details class="tool tool-done" data-kind="tool"><summary class="tool-row">/);
+    expect(out).toContain('aria-hidden="true">▸</span>');
+    expect(out).toContain('<pre class="code tool-more">read_file src/parser.ts\nread 3 lines\n\nPARSER BODY</pre>');
+  });
+
+  it('decides whether a row has more to show', () => {
+    const block = { name: 'read_file', label: 'src/parser.ts' };
+    const output = { ...block, text: 'body' };
+    expect(toolHasMore(block, 'read 3 lines', undefined)).toBe(false);
+    expect(toolHasMore(block, 'read 3 lines', output)).toBe(true);
+    expect(toolHasMore(block, 'read 3 lines', { ...output, label: 'other.ts' })).toBe(false);
+    expect(toolHasMore({ ...block, label: 'x'.repeat(LABEL_FITS) }, undefined, undefined)).toBe(false);
+    expect(toolHasMore({ ...block, label: 'x'.repeat(LABEL_FITS + 1) }, undefined, undefined)).toBe(true);
+    expect(toolHasMore(block, 'x'.repeat(DETAIL_FITS), undefined)).toBe(false);
+    expect(toolHasMore(block, 'x'.repeat(DETAIL_FITS + 1), undefined)).toBe(true);
+    expect(toolHasMore(block, 'a\nb', undefined)).toBe(true);
   });
 
   it('adds the last output to the last tool row when its name and label match', () => {
@@ -122,6 +142,7 @@ describe('tool rows, plan steps and thinking', () => {
     const out = renderWith([FIXTURES.tool, second], output);
     expect(count(out, 'LEXER BODY')).toBe(1);
     expect(out).toContain('read 3 lines\n\nLEXER BODY</pre>');
+    expect(count(out, '<details')).toBe(1);
     // The same output offered for the first row, or for a different label, is not shown.
     expect(renderWith([FIXTURES.tool, second], { ...output, label: 'src/parser.ts' })).not.toContain('LEXER BODY');
     expect(renderWith([FIXTURES.tool, second], { ...output, name: 'grep' })).not.toContain('LEXER BODY');
@@ -152,6 +173,12 @@ describe('tool rows, plan steps and thinking', () => {
     const done = render([{ ...FIXTURES.thinking, streaming: false } as Block]);
     expect(done).toContain('<span class="twinkle" aria-hidden="true">✻</span> Thought');
     expect(done).not.toContain('shimmer');
+  });
+
+  it('keeps the Thought disclosure at the minimum target height', () => {
+    const css = readFileSync(new URL('../web/src/app.css', import.meta.url), 'utf8');
+    const rule = css.match(/\.thinking summary \{([^}]*)\}/)?.[1];
+    expect(rule).toContain('min-height: var(--target-min)');
   });
 
   it('sets no inline style anywhere', () => {
