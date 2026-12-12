@@ -16,9 +16,11 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - When a project wants to run its own setup (hooks, checks, allow rules, command shell, instructions, agents, skills or language servers), quail now asks at startup whether to trust it, listing what it wants, instead of only warning. "Not now" is the default and esc picks it; trusting there loads project instructions and agents in the same session, with no restart. Ctrl+C quits. `quail ask`, `quail today` and `-p` runs never ask.
 
 ### Changed
+- quail web is easier to read and use on a phone. Secondary text meets 4.5:1 contrast, fields and buttons have visible edges and focus rings, every control is at least 24px (44px for the main ones on a phone), body text stays at 16px, and every page is reachable from the nav at 320px wide. On a phone the conversation page keeps the nav to one short row. Links are lavender and errors rose; the sign-in heading is plain text.
 - `quail pull`, `/model`, `quail models` and `quail doctor` show a model's size and no longer judge whether it fits in memory: no "too big", "tight fit" or "fits" labels, no refusal or second enter for a big quant, and `quail pull --force` is gone. With no quant named, `quail pull` takes Q4_K_M, or lists the quants and their sizes when the repo has none.
 
 ### Fixed
+- quail web: every field has a visible label; pages say what they are loading and offer Retry when a load fails; buttons show their progress and can't be pressed twice; a failed rename or fact edit keeps its form open with what you typed; the Conversations and Memory searches stay in the address (`?q=`) through a refresh and Back; Projects says "Remove" throughout; and a signed-out visit no longer logs a failed WebSocket or 401 in the browser console.
 - `quail pull` and downloads from `/model` are about 15 times faster: they now read Hugging Face at the connection's full speed (about 85 MB/s where they used to get about 5 MB/s).
 - `/clear` now leaves a completely blank screen. In fullscreen it used to wipe the banner's text but leave the spinning egg behind; the banner is gone too now. `/retry`, `/rewind` and `/resume` redraw the screen cleanly in fullscreen as well.
 
