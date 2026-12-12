@@ -7,7 +7,7 @@ import { type CustomCommand, loadCommands } from '../commands';
 import { createPathCache } from '../interaction/mentionpaths';
 import { modelCapabilities } from '../llm/client';
 import { hasLocalProjector } from '../localmodels';
-import { mcpClients, mcpSkipped } from '../mcp';
+import { mcpClients, mcpPromptCommands, mcpSkipped } from '../mcp';
 import { saveMemory, suggestMemories } from '../memory';
 import { captureScheduled, flushCapture } from '../memory/capture';
 import { configPath } from '../paths';
@@ -175,7 +175,9 @@ export function App({
   const exiting = useRef(false);
   const custom = useMemo<CustomCommand[]>(() => loadCommands(session.cwd), [session.cwd]);
   const skills = useMemo(() => loadSkills(session.cwd), [session.cwd]);
-  const commands = useMemo(() => helpList(custom, skills), [custom, skills]);
+  // MCP servers start before the app, so their prompt commands are known by its first render.
+  const prompts = useMemo(() => mcpPromptCommands(), []);
+  const commands = useMemo(() => helpList(custom, skills, prompts), [custom, skills, prompts]);
 
   const frame = useTicker(FRAME_MS, busy || !modelReady); // each tick redraws the frame: ~8 fps is smooth enough
 

@@ -6,6 +6,8 @@ import { acceptedAnswers } from '../interaction/approvals';
 import { COMMAND_DESCRIPTORS } from '../interaction/commands';
 import { replayFrames } from '../interaction/replay';
 import { type CommandHost, type PickItem, runCommand } from '../interaction/slash';
+import { mcpPromptCommands } from '../mcp';
+import { expandPromptCommand } from '../mcp/prompts';
 import { cancelCapture, captureNotice, flushCapture, scheduleCapture } from '../memory/capture';
 import { createSession } from '../modes';
 import { skillMessage, skillSlashName, slashSkills } from '../skillcommand';
@@ -307,8 +309,8 @@ export class SessionHost {
 
   /**
    * Run a slash command typed in a client. Built-ins run against a CommandHost made of protocol frames; a custom
-   * command or a skill becomes a turn, as in the terminal. The reply comes when the command is done, so a command
-   * that asks (prompt.requested) replies after the owner answers.
+   * command, a skill or an MCP prompt becomes a turn, as in the terminal. The reply comes when the command is done, so
+   * a command that asks (prompt.requested) replies after the owner answers.
    */
   private async invoke(live: Live, line: string): Promise<Served> {
     const { cmd, args } = parseSlash(line);
@@ -323,7 +325,7 @@ export class SessionHost {
     const skill = custom
       ? undefined
       : slashSkills(loadSkills(cwd), loadCommands(cwd)).find((k) => skillSlashName(k) === cmd.toLowerCase());
-    if (!custom && !skill) return failure('invalid', `Unknown command ${cmd}. Type /help for the list.`);
+    if (!custom && !skill) return this.invokePrompt(live, line, cmd);
     let text: string;
     if (custom) {
       const expanded = await expandCommand(custom, args, cwd);
@@ -331,6 +333,18 @@ export class SessionHost {
       text = expanded.text;
     } else text = skillMessage(skill!, args);
     this.startTurn(live, { text });
+    return ok({ ran: true, turn: true });
+  }
+
+  /**
+   * Run an MCP prompt command (`/<server>:<prompt>`): the fetched prompt becomes a turn. A usage error or the server's
+   * own error is the reply, and no turn starts.
+   */
+  private async invokePrompt(live: Live, line: string, cmd: string): Promise<Served> {
+    const prompt = await expandPromptCommand(line, mcpPromptCommands());
+    if (!prompt) return failure('invalid', `Unknown command ${cmd}. Type /help for the list.`);
+    if ('error' in prompt) return failure('invalid', prompt.error);
+    this.startTurn(live, { text: prompt.text });
     return ok({ ran: true, turn: true });
   }
 

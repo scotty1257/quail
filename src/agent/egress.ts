@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { type BigIntStats, closeSync, fstatSync, openSync, readSync, statSync } from 'node:fs';
 import type { Message } from 'ollama';
 import type { Config } from '../config';
+import { READ_RESOURCE, resourceReadTaint } from '../mcp/resources';
 import { realTarget, resolvePath } from '../pathutil';
 import { commandNetworkReason, commandReadTaint, commandRunsCode } from '../tools/classify';
 import type { Risk, ToolDef } from '../tools/registry';
@@ -185,6 +186,8 @@ export function callTaint(name: string, args: Record<string, unknown>, c: TaintC
     return `read ${args.file} through the skill tool, which quail can't check now`;
   // A screen read in a saved conversation opened where the screen tool isn't declared (ask mode) still counts.
   if (name === SCREEN_TOOL && !c.tool) return screenReadTaint(args);
+  // Likewise an MCP resource read whose server isn't connected now.
+  if (name === READ_RESOURCE && !c.tool) return resourceReadTaint(args);
   if (c.tool?.readsFiles) return `used ${name}, a tool that reads files quail can't check`;
   if (c.tool && !c.tool.sendsOut) return;
   for (const value of Object.values(args)) {

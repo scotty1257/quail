@@ -1,6 +1,8 @@
 import { writeFileSync } from 'node:fs';
 import { type CustomCommand, expandCommand, loadCommands, parseSlash } from '../commands';
 import { BUILTIN_COMMANDS, type CommandHandler, type CommandHost } from '../interaction/slash';
+import { mcpPromptCommands } from '../mcp';
+import { expandPromptCommand, type PromptCommand } from '../mcp/prompts';
 import { resolvePath } from '../pathutil';
 import { skillMessage, skillSlashName, slashSkills, waitingSkillNotice } from '../skillcommand';
 import { loadSkills, type Skill, scanSkills } from '../skills';
@@ -166,23 +168,30 @@ export function findCommand(cmd: string): SlashCommand | undefined {
 
 /**
  * Every command /help and the completer list: the built-ins, then each custom command that doesn't shadow one, then
- * each skill that neither a built-in nor a custom command hides, marked `(skill)`.
+ * each skill that neither a built-in nor a custom command hides, marked `(skill)`, then the MCP servers' prompts,
+ * marked `(mcp)` (their `/<server>:<prompt>` names can't clash with the others).
  */
-export function helpList(custom: CustomCommand[], skills: Skill[] = []): [string, string][] {
+export function helpList(
+  custom: CustomCommand[],
+  skills: Skill[] = [],
+  prompts: PromptCommand[] = [],
+): [string, string][] {
   return [
     ...BUILTIN,
     ...custom
       .filter((c) => !findCommand(c.name))
       .map((c) => [c.name, `${c.description} (${c.source})`] as [string, string]),
     ...slashSkills(skills, custom).map((k) => [skillSlashName(k), `${k.description} (skill)`] as [string, string]),
+    ...prompts.map((p) => [p.name, `${p.description} (mcp)`] as [string, string]),
   ];
 }
 
 /**
  * Run a typed slash command. A custom command (a Markdown prompt) is read again from disk so it runs as it is now,
  * since its trust is checked against that text, and becomes a turn (queued while busy). A skill no built-in or custom
- * command hides does the same: its SKILL.md is read again and sent with the arguments. A built-in that would change
- * things under a running turn waits; an unknown word says so.
+ * command hides does the same: its SKILL.md is read again and sent with the arguments. An MCP prompt
+ * (`/<server>:<prompt>`) is fetched from its server and sent the same way; a usage or server error is a notice
+ * instead. A built-in that would change things under a running turn waits; an unknown word says so.
  */
 export async function runSlash(line: string, host: SlashHost): Promise<void> {
   const { cmd, args } = parseSlash(line);
@@ -204,6 +213,17 @@ export async function runSlash(line: string, host: SlashHost): Promise<void> {
   const skill = slashSkill(cmd, s.cwd);
   if (skill) {
     const run = { text: skillMessage(skill, args), display: line, typed: line };
+    if (busy) host.enqueue(run);
+    else void host.runTurn(run.text, run);
+    return;
+  }
+  const prompt = await expandPromptCommand(line, mcpPromptCommands());
+  if (prompt) {
+    if ('error' in prompt) {
+      notice(prompt.error, 'warn');
+      return;
+    }
+    const run = { text: prompt.text, display: line, typed: line };
     if (busy) host.enqueue(run);
     else void host.runTurn(run.text, run);
     return;

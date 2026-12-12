@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type AgentEvent, type ApprovalRequest, Session } from '../src/agent/session';
 import { type Config, DEFAULTS } from '../src/config';
 import { projectEvent, SessionHost } from '../src/desktop/host';
@@ -9,6 +9,7 @@ import { decodeFrame, type Frame } from '../src/desktop/protocol/frames';
 import type { Frame as ReplayFrame } from '../src/interaction/blocks';
 import { COMMAND_DESCRIPTORS } from '../src/interaction/commands';
 import { replay } from '../src/interaction/reduce';
+import { startMcp, stopMcp } from '../src/mcp';
 import { FakeOllama } from './fake-ollama';
 
 type RequestFrame = Extract<Frame, { kind: 'request' }>;
@@ -575,5 +576,34 @@ describe('session host', () => {
       expect(reply.ok).toBe(false);
       if (!reply.ok) expect(reply.error.code).toBe('notFound');
     }
+  });
+});
+
+describe('session host: MCP prompts', () => {
+  beforeAll(async () => {
+    const fakeMcp = { command: process.execPath, args: [join(__dirname, 'fixtures', 'fake-mcp.mjs')] };
+    await startMcp({ ...testConfig(), mcp: { servers: { fake: fakeMcp } } }, 5000);
+  });
+  afterAll(() => stopMcp());
+
+  it('runs /<server>:<prompt> from command.invoke as a turn with the fetched prompt', async () => {
+    const { sessionId } = await openSession(projectDir(), { mode: 'chat' });
+    fake.script = [{ content: 'Hello, bob.' }];
+    const inv = request('command.invoke', { sessionId, line: '/fake:greet bob' });
+    await host.handle(inv);
+    expect(replyFor(inv.requestId)).toMatchObject({ ok: true, result: { ran: true, turn: true } });
+    const started = (await waitForController('turn.started')) as { input: string };
+    expect(started.input).toBe('Say hello to bob.');
+    await waitForController('turn.ended');
+  });
+
+  it('answers a missing argument with the usage line and starts no turn', async () => {
+    const { sessionId } = await openSession(projectDir(), { mode: 'chat' });
+    const inv = request('command.invoke', { sessionId, line: '/fake:greet' });
+    await host.handle(inv);
+    const reply = replyFor(inv.requestId);
+    expect(reply).toMatchObject({ ok: false, error: { code: 'invalid' } });
+    if (!reply.ok) expect(reply.error.message).toContain('Usage: /fake:greet <name> [style]');
+    expect(controllers('turn.started')).toEqual([]);
   });
 });

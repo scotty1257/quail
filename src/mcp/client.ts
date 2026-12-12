@@ -12,6 +12,41 @@ export interface McpTool {
   annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean; title?: string };
 }
 
+/** A resource as a server lists it (resources/list): something the model can read by its URI. */
+export interface McpResource {
+  uri: string;
+  name: string;
+  title?: string;
+  description?: string;
+  mimeType?: string;
+}
+
+/** A parameterised resource (resources/templates/list): the model fills the {placeholders} to get a URI. */
+export interface McpResourceTemplate {
+  uriTemplate: string;
+  name: string;
+  title?: string;
+  description?: string;
+  mimeType?: string;
+}
+
+/** A prompt as a server lists it (prompts/list); quail offers it as the slash command /<server>:<prompt>. */
+export interface McpPrompt {
+  name: string;
+  title?: string;
+  description?: string;
+  arguments?: { name: string; description?: string; required?: boolean }[];
+}
+
+/** What a server's initialize reply says it offers; only whether each key is present matters. */
+type Capabilities = Record<string, unknown>;
+
+/** The most items quail keeps from one list (tools, resources, templates, prompts), however many pages it takes. */
+const LIST_CAP = 500;
+
+/** How long a resource read, a live resource list or a prompt fetch may take. */
+const READ_TIMEOUT_MS = 30_000;
+
 /** How long the initialize handshake may take, at start and when an HTTP server's session is renewed. */
 const HANDSHAKE_TIMEOUT_MS = 10_000;
 
@@ -37,16 +72,43 @@ interface CallReply {
   isError?: boolean;
 }
 
+/** One item of a resources/read reply: text, or base64 bytes. */
+interface ResourceContents {
+  uri?: string;
+  mimeType?: string;
+  text?: string;
+  blob?: string;
+}
+
+/** One message of a prompts/get reply; servers send one content object, a few send an array. */
+interface PromptMessage {
+  role?: string;
+  content?: PromptContent | PromptContent[];
+}
+
+interface PromptContent {
+  type?: string;
+  text?: string;
+  resource?: ResourceContents;
+}
+
 /**
- * A minimal MCP client for one server: initialize, tools/list and tools/call over JSON-RPC 2.0, on whichever transport
- * the config names (`command` for stdio, `url` for streamable HTTP).
+ * A minimal MCP client for one server over JSON-RPC 2.0, on whichever transport the config names (`command` for
+ * stdio, `url` for streamable HTTP): initialize, then whichever of tools, resources and prompts the server declares.
  */
 export class McpClient {
   private transport: McpTransport;
   private nextId = 1;
   private pending = new Map<number, Pending>();
   serverInfo?: { name?: string; version?: string };
+  /** The capabilities from the initialize reply; undefined when the server sent none. */
+  capabilities?: Capabilities;
   tools: McpTool[] = [];
+  resources: McpResource[] = [];
+  resourceTemplates: McpResourceTemplate[] = [];
+  prompts: McpPrompt[] = [];
+  /** One line per list that failed at start (the server still started), for /mcp and the startup notices. */
+  warnings: string[] = [];
   error?: string;
 
   constructor(
@@ -76,20 +138,135 @@ export class McpClient {
     return this.transport.alive;
   }
 
-  /** Start the server, run the handshake and list its tools (up to 500, following pages). */
+  /** Whether the server declared resources at start, so the model is offered list_resources and read_resource. */
+  get hasResources(): boolean {
+    return this.capabilities?.resources !== undefined;
+  }
+
+  /** Whether the server declared prompts at start, so they become slash commands. */
+  get hasPrompts(): boolean {
+    return this.capabilities?.prompts !== undefined;
+  }
+
+  /**
+   * Start the server, run the handshake and list what it declares (up to 500 of each, following pages). Tools are
+   * listed when the server declares them, or declares no capabilities at all (sloppy servers); a failure there fails
+   * the start. Resources and prompts are extras: a failed list stays empty and leaves a line in `warnings`.
+   */
   async start(timeoutMs = HANDSHAKE_TIMEOUT_MS): Promise<void> {
     this.transport.connect();
     await this.handshake(timeoutMs, true);
-    this.tools = [];
+    this.warnings = [];
+    this.tools = !this.capabilities || this.capabilities.tools !== undefined ? await this.listTools(timeoutMs) : [];
+    if (this.hasResources) {
+      this.resources = await this.listOrWarn('resources', () => this.listResources(timeoutMs));
+      this.resourceTemplates = await this.listOrWarn('resource templates', () => this.listTemplates(timeoutMs));
+    }
+    if (this.hasPrompts) this.prompts = await this.listOrWarn('prompts', () => this.listPrompts(timeoutMs));
+  }
+
+  private listTools(timeoutMs: number) {
+    return this.listAll<McpTool>('tools/list', 'tools', timeoutMs);
+  }
+
+  private async listResources(timeoutMs: number, signal?: AbortSignal) {
+    const all = await this.listAll<McpResource>('resources/list', 'resources', timeoutMs, signal);
+    return all.filter((r) => typeof r?.uri === 'string').map((r) => ({ ...r, name: r.name ?? r.uri }));
+  }
+
+  private async listTemplates(timeoutMs: number, signal?: AbortSignal) {
+    const all = await this.listAll<McpResourceTemplate>(
+      'resources/templates/list',
+      'resourceTemplates',
+      timeoutMs,
+      signal,
+    );
+    return all.filter((t) => typeof t?.uriTemplate === 'string').map((t) => ({ ...t, name: t.name ?? t.uriTemplate }));
+  }
+
+  private async listPrompts(timeoutMs: number) {
+    const all = await this.listAll<McpPrompt>('prompts/list', 'prompts', timeoutMs);
+    return all.filter((p) => typeof p?.name === 'string');
+  }
+
+  /** Every item of a paginated list (`key` names the array in each page), up to LIST_CAP. */
+  private async listAll<T>(method: string, key: string, timeoutMs: number, signal?: AbortSignal): Promise<T[]> {
+    const out: T[] = [];
     let cursor: string | undefined;
     do {
-      const page = (await this.request('tools/list', cursor ? { cursor } : {}, timeoutMs)) as {
-        tools?: McpTool[];
-        nextCursor?: string;
+      const page = ((await this.request(method, cursor ? { cursor } : {}, timeoutMs, signal)) ?? {}) as Record<
+        string,
+        unknown
+      >;
+      const items = page[key];
+      if (Array.isArray(items)) out.push(...(items as T[]));
+      cursor = typeof page.nextCursor === 'string' && page.nextCursor ? page.nextCursor : undefined;
+    } while (cursor && out.length < LIST_CAP);
+    return out.slice(0, LIST_CAP);
+  }
+
+  /** A list the server may fail without failing its start: empty, with a one-line warning saying why. */
+  private async listOrWarn<T>(what: string, list: () => Promise<T[]>): Promise<T[]> {
+    try {
+      return await list();
+    } catch (e) {
+      const why = (e as Error).message.replace(/\s+/g, ' ').trim();
+      this.warnings.push(`MCP server "${this.name}": couldn't list its ${what} (${why}); they won't be offered.`);
+      return [];
+    }
+  }
+
+  /**
+   * The server's resources and templates as they are now, for list_resources. A failed list keeps what start (or the
+   * last good list) found and says why in `error`.
+   */
+  async listResourcesLive(
+    signal?: AbortSignal,
+  ): Promise<{ resources: McpResource[]; templates: McpResourceTemplate[]; error?: string }> {
+    const cached = () => ({ resources: this.resources, templates: this.resourceTemplates });
+    if (!this.alive) return { ...cached(), error: `not running${this.error ? ` (${this.error})` : ''}` };
+    try {
+      this.resources = await this.listResources(READ_TIMEOUT_MS, signal);
+      this.resourceTemplates = await this.listTemplates(READ_TIMEOUT_MS, signal);
+      return cached();
+    } catch (e) {
+      if ((e as Error).name === 'AbortError') throw e;
+      return { ...cached(), error: (e as Error).message };
+    }
+  }
+
+  /**
+   * Read one resource for the model: each text part as it is (wrapped in its URI when there are several), binary
+   * parts named with their size. A server that is down or refuses answers with an error result; an interrupt throws.
+   */
+  async readResource(uri: string, signal?: AbortSignal): Promise<ToolResult> {
+    if (!this.alive) return this.downResult();
+    try {
+      const r = (await this.request('resources/read', { uri }, READ_TIMEOUT_MS, signal)) as {
+        contents?: ResourceContents[];
       };
-      this.tools.push(...(page.tools ?? []));
-      cursor = page.nextCursor;
-    } while (cursor && this.tools.length < 500);
+      return resourceResult(uri, r?.contents ?? []);
+    } catch (e) {
+      if ((e as Error).name === 'AbortError') throw e;
+      return {
+        output: `MCP server "${this.name}" couldn't read ${uri}: ${(e as Error).message}`,
+        isError: true,
+        summary: 'read failed',
+      };
+    }
+  }
+
+  /**
+   * A prompt's text, for the turn a /<server>:<prompt> command sends: its messages in order, separated by blank
+   * lines. When the server scripted both sides of an exchange each message starts with its role, so the model reads
+   * who said what; a prompt of only user messages reads as the user's own words. Rejects with the server's error.
+   */
+  async getPrompt(name: string, args: Record<string, string>, signal?: AbortSignal): Promise<string> {
+    if (!this.alive) throw new Error(this.downResult().output);
+    const r = (await this.request('prompts/get', { name, arguments: args }, READ_TIMEOUT_MS, signal)) as {
+      messages?: PromptMessage[];
+    };
+    return promptText(r?.messages ?? []);
   }
 
   /** The initialize handshake: the server's info, then notifications/initialized. Also run again if an HTTP session is lost. */
@@ -104,8 +281,10 @@ export class McpClient {
       timeoutMs,
       undefined,
       why,
-    )) as { serverInfo?: { name?: string; version?: string } };
-    this.serverInfo = init.serverInfo;
+    )) as { serverInfo?: { name?: string; version?: string }; capabilities?: unknown };
+    this.serverInfo = init?.serverInfo;
+    this.capabilities =
+      init?.capabilities && typeof init.capabilities === 'object' ? (init.capabilities as Capabilities) : undefined;
     this.transport.initialized();
     this.notify('notifications/initialized');
   }
@@ -117,14 +296,18 @@ export class McpClient {
     signal?: AbortSignal,
     timeoutMs = 120_000,
   ): Promise<ToolResult> {
-    if (!this.alive)
-      return {
-        output: `MCP server "${this.name}" is not running${this.error ? ` (${this.error})` : ''}.`,
-        isError: true,
-        summary: 'server down',
-      };
+    if (!this.alive) return this.downResult();
     const r = (await this.request('tools/call', { name, arguments: args }, timeoutMs, signal)) as CallReply;
     return callResult(r);
+  }
+
+  /** The error result for a call to a server that isn't running. */
+  private downResult(): ToolResult {
+    return {
+      output: `MCP server "${this.name}" is not running${this.error ? ` (${this.error})` : ''}.`,
+      isError: true,
+      summary: 'server down',
+    };
   }
 
   stop() {
@@ -249,6 +432,46 @@ function callResult(r: CallReply): ToolResult {
     isError: !!r.isError,
     summary: r.isError ? first.slice(0, 80) || 'error' : `${output.split('\n').length} lines`,
   };
+}
+
+/** A resources/read reply as a tool result. */
+function resourceResult(uri: string, contents: ResourceContents[]): ToolResult {
+  const parts = contents.map((c) => ({ uri: c.uri ?? uri, body: contentsText(c) }));
+  const output =
+    parts.length === 1
+      ? parts[0].body
+      : parts.map((p) => `<resource uri="${p.uri}">\n${p.body}\n</resource>`).join('\n');
+  if (!output.trim()) return { output: '(empty resource)', isError: false, summary: 'empty' };
+  const binary = contents.every((c) => c.text === undefined);
+  return { output, isError: false, summary: binary ? 'binary' : `${output.split('\n').length} lines` };
+}
+
+/** One part of a resource: its text, or a note naming binary content and its size. */
+function contentsText(c: ResourceContents): string {
+  if (typeof c.text === 'string') return c.text;
+  const bytes = typeof c.blob === 'string' ? Buffer.byteLength(c.blob, 'base64') : 0;
+  return `[binary${c.mimeType ? ` ${c.mimeType}` : ''}, ${bytes} bytes omitted]`;
+}
+
+/** A prompts/get reply's messages as one text (see McpClient.getPrompt). */
+function promptText(messages: PromptMessage[]): string {
+  const bothRoles = new Set(messages.map((m) => m.role ?? 'user')).size > 1;
+  return messages
+    .map((m) => {
+      const contents = Array.isArray(m.content) ? m.content : m.content ? [m.content] : [];
+      const body = contents.map(promptContentText).join('\n');
+      const role = m.role ?? 'user';
+      return bothRoles ? `${role[0].toUpperCase()}${role.slice(1)}: ${body}` : body;
+    })
+    .join('\n\n');
+}
+
+/** Text content as it is, an embedded resource's text in its URI, anything else named. */
+function promptContentText(c: PromptContent): string {
+  if (c.type === 'text') return c.text ?? '';
+  if (c.type === 'resource' && typeof c.resource?.text === 'string')
+    return `<resource uri="${c.resource.uri ?? ''}">\n${c.resource.text}\n</resource>`;
+  return `[${c.type ?? 'content'} omitted]`;
 }
 
 /** The error an interrupted request rejects with; the agent loop recognises the AbortError name. */

@@ -109,7 +109,10 @@ export interface Config {
     language: string;
     maxSeconds: number;
   };
-  /** MCP servers (stdio): [mcp.servers.<name>] with command, args, env, enabled, trust, startup_timeout. */
+  /**
+   * MCP servers: [mcp.servers.<name>] with command, args, env (stdio) or url, headers (HTTP), and enabled, trust,
+   * startup_timeout.
+   */
   mcp: { servers: Record<string, McpServerConfig> };
   /** Saved permission rules like "run_command(npm test*)" or "edit_file(src/**)". deny > ask > allow. */
   permissions: {
@@ -559,8 +562,10 @@ export const CONFIG_TEMPLATE = `# quail configuration — every key is optional;
 # language = "en"      # spoken language, or "auto" with a multilingual model such as ggml-base.bin
 # maxSeconds = 60      # recording stops itself after this long
 
-# MCP servers (stdio). Their tools are reachable as <server>_<tool>; they ask before running unless the
-# server marks them read-only or you set trust = true. /mcp lists them.
+# MCP servers, run as a command (stdio) or reached at a url (streamable HTTP). Their tools are reachable as
+# <server>_<tool>; they ask before running unless the server marks them read-only or you set trust = true. The
+# model reads their resources with list_resources and read_resource, and their prompts are the commands
+# /<server>:<prompt>. /mcp lists them all.
 # [mcp.servers.fs]
 # command = "npx"
 # args = ["-y", "@modelcontextprotocol/server-filesystem", "/Users/you/notes"]

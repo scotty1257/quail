@@ -1,4 +1,8 @@
-// A tiny stdio MCP server for tests: two pages of tools, an echo tool, a failing tool.
+// A tiny stdio MCP server for tests: two pages of tools, an echo tool, a failing tool, two pages of resources (one
+// binary), a resource template and two prompts.
+// FAKE_MCP_CAPS: a comma-separated capability list in place of "tools,resources,prompts". Resources and prompts are
+// listed whether declared or not, so a test can tell the client didn't ask.
+// FAKE_MCP_RESOURCES_FAIL=1: resources/list answers with an error.
 import { createInterface } from 'node:readline';
 
 const send = (m) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...m }) + '\n');
@@ -13,7 +17,12 @@ createInterface({ input: process.stdin }).on('line', (line) => {
       id: msg.id,
       result: {
         protocolVersion: '2025-06-18',
-        capabilities: { tools: {} },
+        capabilities: Object.fromEntries(
+          (process.env.FAKE_MCP_CAPS ?? 'tools,resources,prompts')
+            .split(',')
+            .filter(Boolean)
+            .map((c) => [c, {}]),
+        ),
         serverInfo: { name: 'fake', version: '1.0' },
       },
     };
@@ -45,6 +54,93 @@ createInterface({ input: process.stdin }).on('line', (line) => {
         tools: [{ name: 'boom', description: 'Always fails', inputSchema: { type: 'object', properties: {} } }],
       },
     });
+  }
+  if (msg.method === 'resources/list') {
+    if (process.env.FAKE_MCP_RESOURCES_FAIL)
+      return send({ id: msg.id, error: { code: -32603, message: 'resource index is broken' } });
+    if (!msg.params?.cursor)
+      return send({
+        id: msg.id,
+        result: {
+          nextCursor: 'r2',
+          resources: [
+            { uri: 'file:///notes/todo.txt', name: 'todo', description: 'The todo list', mimeType: 'text/plain' },
+          ],
+        },
+      });
+    return send({ id: msg.id, result: { resources: [{ uri: 'mem://logo', name: 'logo', mimeType: 'image/png' }] } });
+  }
+  if (msg.method === 'resources/templates/list')
+    return send({
+      id: msg.id,
+      result: { resourceTemplates: [{ uriTemplate: 'note://{id}', name: 'note', description: 'A note by its id' }] },
+    });
+  if (msg.method === 'resources/read') {
+    const uri = msg.params.uri;
+    if (uri === 'file:///notes/todo.txt')
+      return send({ id: msg.id, result: { contents: [{ uri, mimeType: 'text/plain', text: 'buy milk' }] } });
+    if (uri === 'mem://logo')
+      return send({ id: msg.id, result: { contents: [{ uri, mimeType: 'image/png', blob: 'AAECAw==' }] } });
+    if (uri.startsWith('note://'))
+      return send({
+        id: msg.id,
+        result: {
+          contents: [
+            { uri, text: `note ${uri.slice(7)}` },
+            { uri: `${uri}#meta`, text: 'written today' },
+          ],
+        },
+      });
+    return send({ id: msg.id, error: { code: -32002, message: `no resource ${uri}` } });
+  }
+  if (msg.method === 'prompts/list')
+    return send({
+      id: msg.id,
+      result: {
+        prompts: [
+          {
+            name: 'greet',
+            description: 'Say hello to someone',
+            arguments: [
+              { name: 'name', description: 'Who to greet', required: true },
+              { name: 'style', description: 'formal or casual' },
+            ],
+          },
+          {
+            name: 'review',
+            description: 'Review a file',
+            arguments: [{ name: 'file', required: true }, { name: 'focus' }],
+          },
+        ],
+      },
+    });
+  if (msg.method === 'prompts/get') {
+    const { name, arguments: a = {} } = msg.params;
+    if (name === 'greet')
+      return send({
+        id: msg.id,
+        result: {
+          messages: [
+            {
+              role: 'user',
+              content: { type: 'text', text: `Say hello to ${a.name}${a.style ? ` (${a.style})` : ''}.` },
+            },
+          ],
+        },
+      });
+    if (name === 'review')
+      return send({
+        id: msg.id,
+        result: {
+          messages: [
+            { role: 'user', content: { type: 'text', text: `Review ${a.file}${a.focus ? ` for ${a.focus}` : ''}.` } },
+            { role: 'assistant', content: { type: 'text', text: 'Which part?' } },
+            { role: 'user', content: { type: 'resource', resource: { uri: 'file:///x.ts', text: 'let x = 1;' } } },
+            { role: 'user', content: { type: 'image', data: 'AAAA', mimeType: 'image/png' } },
+          ],
+        },
+      });
+    return send({ id: msg.id, error: { code: -32602, message: `unknown prompt ${name}` } });
   }
   if (msg.method === 'tools/call') {
     const { name, arguments: a } = msg.params;

@@ -3,11 +3,15 @@ import { CALL_TOOL, TOOL_SEARCH } from '../tools/meta';
 import { defineTool, type Risk, type ToolDef } from '../tools/registry';
 import type { McpClient } from './client';
 
+/** The resource tools (src/mcp/resources.ts), named here so the collector below can keep their names free. */
+export const LIST_RESOURCES = 'list_resources';
+export const READ_RESOURCE = 'read_resource';
+
 /**
- * Names the harness adds itself after collection (the long-tail meta tools), so an MCP tool may not take them: the
- * model would see two tools under one name, and call_tool could never reach the MCP tool.
+ * Names the harness adds itself next to the collected tools (the long-tail meta tools and the resource tools), so an
+ * MCP tool may not take them: the model would see two tools under one name, and call_tool could reach only one.
  */
-const META_NAMES: ReadonlySet<string> = new Set([TOOL_SEARCH, CALL_TOOL]);
+const META_NAMES: ReadonlySet<string> = new Set([TOOL_SEARCH, CALL_TOOL, LIST_RESOURCES, READ_RESOURCE]);
 
 /** `<server>_<tool>`, reduced to the characters tool names allow, at most 64 long. */
 export function mcpToolName(server: string, tool: string): string {
