@@ -18,7 +18,7 @@ import { projectFiles, sh } from '../project';
 import { prepareRepoIndex, repoIndexSettled, repoMapText } from '../repomap';
 import { decide, type Rules } from '../settings';
 import { loadSkills } from '../skills';
-import { allMemories, listTodos } from '../store/db';
+import { allMemories, listTodos, loadCheckpoints } from '../store/db';
 import { calculateTool } from '../tools/calc';
 import { apiDocsTool, codeNavTool } from '../tools/code';
 import { editFileTool, writeFileTool } from '../tools/edit';
@@ -320,6 +320,8 @@ export function createSession(o: {
         }
       : prompt;
   const checkpoints = o.mode === 'code' && o.config.checkpoints ? new Checkpoints(o.cwd) : undefined;
+  // A resumed conversation keeps its checkpoints, so /rewind still reaches the turns before the resume (#42).
+  if (checkpoints && o.id) void checkpoints.resume(loadCheckpoints(o.id));
 
   async function* beforeTurn(
     s: Session,

@@ -255,6 +255,34 @@ export class Checkpoints {
     return w;
   }
 
+  /**
+   * Take over the checkpoints a resumed session saved (#42). Commits housekeeping has since deleted are dropped. The
+   * settled tree is not carried over: what changed since the last saved turn is compared with that turn's snapshot,
+   * so edits made while the session was closed are conflicts, never casualties.
+   */
+  resume(saved: Checkpoint[]): Promise<void> {
+    return this.exclusive(async () => {
+      if (!saved.length || !(await this.init())) return;
+      const kept: Checkpoint[] = [];
+      for (const cp of saved) {
+        try {
+          await this.git(['cat-file', '-e', `${cp.sha}^{commit}`]);
+          kept.push({ ...cp });
+        } catch {
+          // gone with a repository housekeeping removed, or never there
+        }
+      }
+      this.list = kept;
+      this.settled = undefined;
+      this.turnTree = undefined;
+    });
+  }
+
+  /** Resolves once the git work queued so far (a resume, a settle) is done. */
+  idle(): Promise<void> {
+    return this.exclusive(async () => {});
+  }
+
   /** Snapshot the work tree. Returns the checkpoint, or undefined if unavailable. */
   snapshot(label: string, messageCount: number): Promise<Checkpoint | undefined> {
     return this.exclusive(() => this.snapshotNow(label, messageCount));

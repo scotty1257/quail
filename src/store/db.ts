@@ -73,6 +73,8 @@ function initSchema(handle: DB): void {
     // Compaction's pinned facts (JSON) and the summary rendered from them; NULL for sessions saved before they were kept.
     addColumn(handle, 'sessions', 'pinned', 'TEXT');
     addColumn(handle, 'sessions', 'summary', 'TEXT');
+    // The session's /rewind checkpoints (JSON), so a resumed conversation can still rewind its earlier turns (#42).
+    addColumn(handle, 'sessions', 'checkpoints', 'TEXT');
     handle.exec('COMMIT');
   } catch (e) {
     if (handle.isTransaction) handle.exec('ROLLBACK');
@@ -143,10 +145,11 @@ export function saveSession(
   const now = Date.now();
   getDb()
     .prepare(
-      `INSERT INTO sessions (id, mode, model, title, cwd, created, updated, messages, egress, pinned, summary) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO sessions (id, mode, model, title, cwd, created, updated, messages, egress, pinned, summary, checkpoints) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(id) DO UPDATE SET mode = excluded.mode, model = excluded.model, title = COALESCE(excluded.title, sessions.title),
          updated = excluded.updated, messages = excluded.messages, egress = excluded.egress,
-         pinned = excluded.pinned, summary = excluded.summary`,
+         pinned = excluded.pinned, summary = excluded.summary,
+         checkpoints = COALESCE(excluded.checkpoints, sessions.checkpoints)`,
     )
     .run(
       s.id,
@@ -160,7 +163,31 @@ export function saveSession(
       egress,
       kept.pinned ? JSON.stringify(kept.pinned) : null,
       kept.summary || null,
+      kept.checkpoints ? JSON.stringify(kept.checkpoints) : null,
     );
+}
+
+/** A /rewind checkpoint as saved with its session (src/checkpoints.ts has the meaning of each field). */
+export interface SavedCheckpoint {
+  sha: string;
+  label: string;
+  messageCount: number;
+  time: number;
+  settled?: string;
+}
+
+/** The checkpoints saved with a session; none for a session saved without them or with damaged JSON. */
+export function loadCheckpoints(id: string): SavedCheckpoint[] {
+  const row = getDb().prepare('SELECT checkpoints FROM sessions WHERE id = ?').get(id) as
+    | { checkpoints: string | null }
+    | undefined;
+  if (!row?.checkpoints) return [];
+  try {
+    const list = JSON.parse(row.checkpoints) as SavedCheckpoint[];
+    return Array.isArray(list) ? list.filter((c) => typeof c?.sha === 'string' && /^[0-9a-f]{40}$/.test(c.sha)) : [];
+  } catch {
+    return [];
+  }
 }
 
 function stripImages(m: Message): Message {
@@ -209,6 +236,8 @@ export function loadSession(idPrefix: string):
 interface SavedKept {
   pinned?: PinnedFacts;
   summary?: string;
+  /** Saved only: loadCheckpoints reads them back, for code-mode sessions that keep checkpoints. */
+  checkpoints?: SavedCheckpoint[];
 }
 
 /** The stored pinned facts; NULL or damaged JSON gives undefined, so the session starts with none. */

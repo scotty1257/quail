@@ -358,7 +358,7 @@ export class Session {
         { id: this.id, mode: this.mode, model: this.model, title: this.title, cwd: this.cwd },
         this.messages,
         this.egress.taint ?? '',
-        { pinned: this.pinned, summary: this.summary },
+        { pinned: this.pinned, summary: this.summary, checkpoints: this.checkpoints?.list },
       );
     } catch {
       // Persistence is best-effort; never break the conversation over it.
