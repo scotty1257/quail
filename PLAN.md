@@ -66,9 +66,8 @@ Switch models with `/model <name>` in the REPL and `-m` on the CLI. Each mode ha
 
 ## 4. Architecture
 
-The layer rules are enforced by test/layering.test.ts; an architecture write-up (layer map and recipes for adding a
-tool, config key, slash command or backend) is still to come. The directory CLAUDE.md files hold the rules local to
-each part of the code.
+docs/architecture.md has the layer map, the dependency rules (enforced by test/layering.test.ts), the prefix freeze,
+and recipes for adding a tool, config key, slash command, desktop frame or backend.
 
 ## 5. Status
 
