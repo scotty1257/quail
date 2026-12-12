@@ -1,7 +1,18 @@
 import { type ReactNode, useState } from 'react';
 import { Markdown } from '../markdown';
 import type { MemoryEvent, MemoryRecord, Profile } from '../shapes';
-import { ErrorLine, InlineField, LoadError, Loading, Page, type Request, shortDate, useLoad, usePending } from './page';
+import {
+  ErrorLine,
+  InlineField,
+  LoadError,
+  Loading,
+  Page,
+  type Request,
+  saveAndClose,
+  shortDate,
+  useLoad,
+  usePending,
+} from './page';
 
 /** The kinds in the order the page shows them, with the heading each gets. */
 const KINDS: [string, string][] = [
@@ -107,7 +118,13 @@ function Fact({ memory, actions }: { memory: MemoryRecord; actions: MemoryAction
           onSubmit={(e) => {
             e.preventDefault();
             if (text.trim())
-              void run(runSave(() => actions.edit(memory.uid, text.trim())).then(() => setEditing(false)));
+              void run(
+                saveAndClose(
+                  runSave,
+                  () => actions.edit(memory.uid, text.trim()),
+                  () => setEditing(false),
+                ),
+              );
           }}
         >
           <InlineField label="Fact">
@@ -174,6 +191,18 @@ function Fact({ memory, actions }: { memory: MemoryRecord; actions: MemoryAction
   );
 }
 
+/**
+ * Edit, forget and history for the facts. A failure rejects, so the fact shows it on its own error line and an edit
+ * form stays open with the text; a success reloads the page's data.
+ */
+export function memoryActions(request: Request, reload: () => void): MemoryActions {
+  return {
+    edit: (uid, text) => request('memory.edit', { uid, text }).then(reload),
+    forget: (uid) => request('memory.forget', { uid }).then(reload),
+    history: async (uid) => (await request('memory.history', { uid })).events as MemoryEvent[],
+  };
+}
+
 interface MemoryData {
   memories: MemoryRecord[];
   profile: Profile | null;
@@ -222,11 +251,7 @@ export function MemoryPage({
       setError((e as Error).message);
     }
   };
-  const actions: MemoryActions = {
-    edit: (uid, text) => act(request('memory.edit', { uid, text })),
-    forget: (uid) => act(request('memory.forget', { uid })),
-    history: async (uid) => (await request('memory.history', { uid })).events as MemoryEvent[],
-  };
+  const actions = memoryActions(request, loaded.reload);
   const data = loaded.data;
 
   function exportAll() {

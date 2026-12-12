@@ -80,6 +80,7 @@ export function ProjectsPage({
         className="inline-form"
         onSubmit={(e) => {
           e.preventDefault();
+          if (cloning) return;
           setCloning(true);
           request('projects.clone', cloneParams(url, name))
             .then(() => {

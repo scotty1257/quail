@@ -7,6 +7,7 @@ import {
   Loading,
   Page,
   type Request,
+  saveAndClose,
   shortDate,
   useLoad,
   usePending,
@@ -33,6 +34,25 @@ export async function findSessions(request: Request, query: string): Promise<Ses
 export interface SessionActions {
   rename: (id: string, title: string) => Promise<void>;
   remove: (id: string) => Promise<void>;
+}
+
+/**
+ * Rename and delete for the sessions page. A failure shows the engine's sentence on the page and still rejects, so
+ * the row that asked keeps its form open instead of losing what the owner typed.
+ */
+export function sessionActions(
+  request: Request,
+  reload: () => void,
+  setError: (error: string | undefined) => void,
+): SessionActions {
+  const report = (e: Error) => {
+    setError(e.message);
+    throw e;
+  };
+  return {
+    rename: (sessionId, title) => request('sessions.rename', { sessionId, title }).then(reload, report),
+    remove: (id) => request('sessions.delete', { sessionIds: [id] }).then(reload, report),
+  };
 }
 
 /**
@@ -75,7 +95,13 @@ function SessionItem({ session, actions }: { session: SessionRow; actions: Sessi
           className="inline-form"
           onSubmit={(e) => {
             e.preventDefault();
-            if (title.trim()) void runSave(() => actions.rename(session.id, title.trim())).then(() => setMode('view'));
+            if (!title.trim()) return;
+            // A failure is on the page's error line already; the form stays open with the title.
+            saveAndClose(
+              runSave,
+              () => actions.rename(session.id, title.trim()),
+              () => setMode('view'),
+            ).catch(() => {});
           }}
         >
           <InlineField label="Title">
@@ -106,7 +132,7 @@ function SessionItem({ session, actions }: { session: SessionRow; actions: Sessi
             type="button"
             className="deny"
             disabled={deleting}
-            onClick={() => void runDelete(() => actions.remove(session.id))}
+            onClick={() => runDelete(() => actions.remove(session.id)).catch(() => {})}
           >
             {deleting ? 'Deleting…' : 'Delete'}
           </button>
@@ -142,12 +168,7 @@ export function SessionsPage({
 }): ReactNode {
   const [error, setError] = useState<string>();
   const found = useLoad(() => findSessions(request, query), [query]);
-  const actions: SessionActions = {
-    rename: (sessionId, title) =>
-      request('sessions.rename', { sessionId, title }).then(found.reload, (e: Error) => setError(e.message)),
-    remove: (id) =>
-      request('sessions.delete', { sessionIds: [id] }).then(found.reload, (e: Error) => setError(e.message)),
-  };
+  const actions = sessionActions(request, found.reload, setError);
   return (
     <Page title="Conversations">
       <InlineField label="Search conversations">

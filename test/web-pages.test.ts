@@ -5,11 +5,11 @@ import { parseRoute, routePath } from '../web/src/router';
 import { ApproveView, approveDevice, pendingDevice } from '../web/src/views/Approve';
 import { HealthPage } from '../web/src/views/Health';
 import { HomePage } from '../web/src/views/Home';
-import { MemoryPage, MemoryView } from '../web/src/views/Memory';
+import { MemoryPage, MemoryView, memoryActions } from '../web/src/views/Memory';
 import { cloneParams, ProjectsPage } from '../web/src/views/Projects';
 import { PromptDialog } from '../web/src/views/PromptDialog';
-import { guardPending, LoadError } from '../web/src/views/page';
-import { findSessions, SessionList, SessionsPage } from '../web/src/views/Sessions';
+import { guardPending, LoadError, saveAndClose } from '../web/src/views/page';
+import { findSessions, SessionList, SessionsPage, sessionActions } from '../web/src/views/Sessions';
 import { SettingsPage, SettingsView } from '../web/src/views/Settings';
 import { Enroll } from '../web/src/views/SignIn';
 import { creationOptions, credentialJSON, fromB64url, toB64url } from '../web/src/webauthn';
@@ -334,5 +334,57 @@ describe('the device approval page', () => {
         status: 404,
       })) as unknown as typeof fetch;
     await expect(pendingDevice('abc_DEF-123', gone)).rejects.toThrow(/Run quail remote login again/);
+  });
+});
+
+describe('a failed save keeps the form open', () => {
+  const refuse = (async () => {
+    throw new Error('The engine is busy.');
+  }) as never;
+
+  it('closes a rename or edit form only when the save worked, and ignores a second press', async () => {
+    const run = guardPending({ current: false }, () => {});
+    let closed = 0;
+    const close = () => {
+      closed += 1;
+    };
+    await expect(saveAndClose(run, async () => Promise.reject(new Error('no')), close)).rejects.toThrow('no');
+    expect(closed).toBe(0);
+    let finish = () => {};
+    const first = saveAndClose(run, () => new Promise<void>((r) => (finish = r)), close);
+    await saveAndClose(run, async () => {}, close);
+    expect(closed).toBe(0);
+    finish();
+    await first;
+    expect(closed).toBe(1);
+  });
+
+  it("a conversation rename that fails shows the engine's sentence and rejects, so the form stays open", async () => {
+    const errors: (string | undefined)[] = [];
+    let reloads = 0;
+    const actions = sessionActions(
+      refuse,
+      () => reloads++,
+      (e) => errors.push(e),
+    );
+    await expect(actions.rename('s1', 'New title')).rejects.toThrow('The engine is busy.');
+    await expect(actions.remove('s1')).rejects.toThrow();
+    expect(errors).toEqual(['The engine is busy.', 'The engine is busy.']);
+    expect(reloads).toBe(0);
+    const ok = sessionActions(
+      (async () => ({})) as never,
+      () => reloads++,
+      (e) => errors.push(e),
+    );
+    await ok.rename('s1', 'New title');
+    expect(reloads).toBe(1);
+  });
+
+  it('a fact edit or forget that fails rejects, so the fact shows the error and keeps the text', async () => {
+    let reloads = 0;
+    const actions = memoryActions(refuse, () => reloads++);
+    await expect(actions.edit('u1', 'Prefers coffee')).rejects.toThrow('The engine is busy.');
+    await expect(actions.forget('u1')).rejects.toThrow('The engine is busy.');
+    expect(reloads).toBe(0);
   });
 });

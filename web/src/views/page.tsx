@@ -132,3 +132,15 @@ export function usePending(): [boolean, RunPending] {
   const run = useMemo(() => guardPending(busy, setPending), []);
   return [pending, run];
 }
+
+/**
+ * Saves through `run`, then closes the form, but only when the save worked: a failed save rejects and leaves the form
+ * open with what the owner typed, and a second press while the first is pending neither saves nor closes.
+ */
+export async function saveAndClose(run: RunPending, save: () => Promise<unknown>, close: () => void): Promise<void> {
+  const saved = await run(async () => {
+    await save();
+    return true;
+  });
+  if (saved) close();
+}
