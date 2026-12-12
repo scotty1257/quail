@@ -525,6 +525,13 @@ llama-server reads the folder only when it starts, so quail restarts its server 
 and otherwise tells you to run `pkill llama-server` when you're done with the current one. Gated or private repos need
 `HF_TOKEN`.
 
+**`/model` does the same from inside quail.** It lists the models in `[local] models` first, with their quant, size,
+fit, and whether one is loaded or can see images, then Ollama and hosted models, and ends with **Find a model on
+Hugging Face…**: search GGUF repos, read a model's summary, size, context and license, see which quants fit this Mac,
+and download one (`v` adds the vision projector; esc stops and keeps what was downloaded). Then enter switches to it,
+loading it first. → on an installed model shows its details, including its Hugging Face page when quail downloaded
+it. quail asks Hugging Face only when you use Find or details, and keeps a repo's details for a day.
+
 **Images.** A model sees images when its folder also holds its vision projector (`mmproj-….gguf`, from the model's
 Hugging Face repo, or `quail pull --vision`): llama-server loads it with the model. Restart llama-server after adding
 one. `@shot.png` in a prompt attaches the image, in the interactive prompt and with `quail -p`; a bare image path is

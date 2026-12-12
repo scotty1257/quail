@@ -5,6 +5,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 ## [Unreleased]
 
 ### Added
+- `/model` lists the models in your `[local] models` folder first (quant, size, fit, loaded and vision marks) and ends with **Find a model on Hugging Face…**: search, read a model's summary and facts, see which quants fit this Mac, and download one with live progress (esc stops and keeps what was downloaded). Afterwards enter switches to it. → on an installed model shows its details, including its Hugging Face page when quail downloaded it.
 - `INK_SCREEN_READER=true quail` gives screen-reader output: a plain-text header and no egg, spinner or twinkle glyphs.
 - Accent colours changed in `/settings` show at once instead of at the next start.
 - Pickers number their first nine rows, showing the digit that picks each one.
