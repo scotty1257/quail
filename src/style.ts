@@ -12,7 +12,8 @@ export const theme = {
   cream: '#ede7ff',
   text: '#e4dff0',
   muted: '#9088a8',
-  faint: '#615a78',
+  /** Raised from #615a78 (2.2:1 on panels) so hints reach 3:1 on every background; still dimmer than muted. */
+  faint: '#7a7392',
   border: '#4c4366',
   /** The twilight gradient runs sky → accent → accent2 → rose → peach (see gradient.ts). */
   sky: '#7dd3fc',
@@ -44,7 +45,7 @@ const LIGHT_PALETTE = {
   cream: '#2d2440',
   text: '#2a2438',
   muted: '#5f5878',
-  faint: '#8a83a0',
+  faint: '#7d7693',
   border: '#c9c0dc',
   sky: '#0284c7',
   rose: '#db2777',

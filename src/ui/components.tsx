@@ -244,7 +244,8 @@ export function ToolLine({
   expanded?: boolean;
 }) {
   const color = result?.isError ? theme.err : riskColor[risk];
-  const dot = running ? flow(SPINNER[frame % SPINNER.length], frame) : '●';
+  // A failed call is marked by shape as well as colour, for colour-blind eyes and monochrome terminals.
+  const dot = running ? flow(SPINNER[frame % SPINNER.length], frame) : result?.isError ? '✗' : '●';
   const verb = toolVerb[name] ?? name;
   const secs = running && since ? Math.floor((Date.now() - since) / 1000) : 0;
   return (
