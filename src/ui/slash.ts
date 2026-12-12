@@ -1,89 +1,159 @@
+import { writeFileSync } from 'node:fs';
 import { type CustomCommand, expandCommand, loadCommands, parseSlash } from '../commands';
-import { COMMAND_DESCRIPTORS } from '../interaction/commands';
+import { BUILTIN_COMMANDS, type CommandHandler, type CommandHost } from '../interaction/slash';
+import { resolvePath } from '../pathutil';
 import { skillMessage, skillSlashName, slashSkills, waitingSkillNotice } from '../skillcommand';
 import { loadSkills, type Skill, scanSkills } from '../skills';
-
-import type { SlashCommand, SlashHost } from './slash/context';
-import {
-  cmdAgents,
-  cmdAuto,
-  cmdClear,
-  cmdContext,
-  cmdDoctor,
-  cmdExit,
-  cmdHelp,
-  cmdJobs,
-  cmdMcp,
-  cmdOutput,
-  cmdPerf,
-  cmdPermissions,
-  cmdPlan,
-  cmdRename,
-  cmdSay,
-  cmdThink,
-  cmdTrust,
-  cmdWeb,
-} from './slash/general';
-import { cmdCompact, cmdDiff, cmdRetry, cmdRewind, cmdUndo } from './slash/history';
-import { cmdConnect, cmdHeavy, cmdModel } from './slash/model';
-import { cmdConfig, cmdCopy, cmdExport, cmdMemory, cmdResume, cmdSwitchMode, cmdTodos } from './slash/session';
+import { tildify } from '../util/format';
+import { copyToClipboard } from './clipboard';
+import type { SelectItem } from './components';
+import type { ConflictChoice, ConflictOption } from './conflict';
+import { renderDiff } from './diffview';
+import { browserDeps, ModelBrowser } from './modelbrowser';
+import { listEntries } from './modelpicker';
+import type { SlashCommand, SlashContext, SlashHost } from './slash/context';
 
 export { onOff, type Picker, type SlashCommand, type SlashContext, type SlashHost } from './slash/context';
 
-/** The handler for each built-in command, by name. The metadata (names, help, aliases) lives in src/interaction. */
-const HANDLERS: Record<string, SlashCommand['run']> = {
-  '/help': cmdHelp,
-  '/code': cmdSwitchMode,
-  '/chat': cmdSwitchMode,
-  '/model': cmdModel,
-  '/connect': cmdConnect,
-  '/heavy': cmdHeavy,
-  '/think': cmdThink,
-  '/output': cmdOutput,
-  '/auto': cmdAuto,
-  '/plan': cmdPlan,
-  '/agents': cmdAgents,
-  '/mcp': cmdMcp,
-  '/jobs': cmdJobs,
-  '/permissions': cmdPermissions,
-  '/trust': cmdTrust,
-  '/web': cmdWeb,
-  '/say': cmdSay,
-  '/retry': cmdRetry,
-  '/rewind': cmdRewind,
-  '/undo': cmdUndo,
-  '/diff': cmdDiff,
-  '/clear': cmdClear,
-  '/compact': cmdCompact,
-  '/perf': cmdPerf,
-  '/context': cmdContext,
-  '/resume': cmdResume,
-  '/sessions': cmdResume,
-  '/rename': cmdRename,
-  '/copy': cmdCopy,
-  '/export': cmdExport,
-  '/memory': cmdMemory,
-  '/todos': cmdTodos,
-  '/config': cmdConfig,
-  '/settings': (c) => c.openSettings(),
-  '/doctor': cmdDoctor,
-  '/exit': cmdExit,
-};
+/**
+ * The Ink app as a CommandHost, for one command run. A pick or a confirm opens the App's picker or conflict dialog
+ * and resolves with the choice; the dialog's callback then waits until the command next asks something or ends
+ * (`settle`), so whoever awaits the callback sees what the choice led to, as when the commands called back directly.
+ * `onBlock` hears each time the command stops to ask (and when it ends): the App's runSlash returns then rather than
+ * waiting for the owner, as it did when the commands set a dialog and returned.
+ */
+export function commandHostFor(
+  h: SlashHost,
+  onBlock: () => void = () => {},
+): { host: CommandHost; settle: () => void } {
+  let waiters: (() => void)[] = [];
+  const settle = () => {
+    onBlock();
+    const w = waiters;
+    waiters = [];
+    for (const f of w) f();
+  };
+  const afterChoice = () => new Promise<void>((r) => waiters.push(r));
+  let session = h.s;
+  const host: CommandHost = {
+    session: () => session,
+    busy: () => h.busy,
+    commands: () => h.commands,
+    say: (md) => h.md(md),
+    notice: (text, tone) => h.notice(text, tone),
+    pick: (p) =>
+      new Promise((resolve) => {
+        settle();
+        h.setPicker({
+          title: p.title,
+          items: p.items as SelectItem<string>[],
+          onSelect: (v) => {
+            resolve(v);
+            return afterChoice();
+          },
+        });
+      }),
+    confirm: (p) =>
+      new Promise((resolve) => {
+        settle();
+        h.setConflict({
+          title: p.title,
+          preview: p.patch !== undefined ? renderDiff(p.patch, 100_000, session.cwd) : (p.body ?? ''),
+          options: p.choices as ConflictOption[],
+          onChoose: (c: ConflictChoice) => {
+            resolve(c);
+            return afterChoice();
+          },
+        });
+      }),
+    open: (surface, arg) => {
+      if (surface === 'settings') h.openSettings();
+      else if (surface === 'connect') h.setConnect({ provider: arg ?? 'openrouter' });
+      else if (surface === 'output') h.showLastOutput();
+    },
+    browseModels: ({ local, others, select }) => {
+      const deps = browserDeps(session.config, { select, notice: (m) => h.notice(m.text, m.tone) });
+      h.openModelBrowser(new ModelBrowser(listEntries(local, others as SelectItem<string>[], session.model), deps));
+    },
+    replaceSession: (next) => {
+      session = next;
+      h.switchSession(next);
+    },
+    resetTranscript: async (how = 'replay') => {
+      h.clearScreen();
+      if (how === 'blank') return h.clear();
+      h.reset();
+      // Ink needs a frame between the reset and the replay, or the old transcript is drawn again.
+      await new Promise<void>((r) =>
+        setTimeout(() => {
+          h.replay(session);
+          r();
+        }, 0),
+      );
+    },
+    refresh: () => h.rerender(),
+    submit: (text, opts) => (opts?.images?.length ? h.runTurn(text, { images: opts.images }) : h.submitMessage(text)),
+    setAuto: (on) => {
+      if (on !== session.auto) h.toggleAuto();
+    },
+    setPlanMode: (on) => h.setPlanMode(on),
+    copy: (text) => copyToClipboard(text),
+    save: (name, text) => {
+      // `~/notes.md` and `notes.md` mean what they would in the shell: under HOME, or in the session's folder.
+      const file = resolvePath(session.cwd, name);
+      try {
+        writeFileSync(file, text);
+        h.notice(`Saved ${tildify(file)}`, 'ok');
+      } catch (e) {
+        h.notice((e as Error).message, 'error');
+      }
+    },
+    diff: (patch) => h.push({ kind: 'md', first: true, rendered: renderDiff(patch, 400, session.cwd) }),
+    working: async (phase, run) => {
+      h.setBusy(true);
+      h.setPhase(phase);
+      try {
+        return await run();
+      } finally {
+        h.setBusy(false);
+        h.drainQueue();
+      }
+    },
+    leave: () => h.requestExit(),
+    tty: h.stdout,
+  };
+  return { host, settle };
+}
 
-/** The handler for a catalogue command. Every catalogue entry needs one, so a gap fails at load, not when typed. */
-function handlerFor(name: string): SlashCommand['run'] {
-  const run = HANDLERS[name];
-  if (!run) throw new Error(`no handler for ${name}`);
+/** One wrapper per neutral handler, so commands that share a handler (/resume and /sessions) share a `run`. */
+const wrappers = new Map<CommandHandler, SlashCommand['run']>();
+function inkRun(handler: CommandHandler): SlashCommand['run'] {
+  let run = wrappers.get(handler);
+  if (!run) {
+    run = async (ctx: SlashContext) => {
+      let blocked = () => {};
+      const asked = new Promise<void>((r) => {
+        blocked = r;
+      });
+      const { host, settle } = commandHostFor(ctx, () => blocked());
+      const done = Promise.resolve(handler({ host, cmd: ctx.cmd, args: ctx.args, arg: ctx.arg, rest: ctx.rest }));
+      // Past the first question the command carries on without a caller to report to: an error becomes a notice.
+      const finished = done.finally(settle);
+      await Promise.race([finished, asked]);
+      finished.catch((e: Error) => ctx.notice(e.message, 'error'));
+    };
+    wrappers.set(handler, run);
+  }
   return run;
 }
 
 /** The built-in commands, in the order /help lists them: the catalogue's metadata paired with each handler. */
-export const SLASH_COMMANDS: SlashCommand[] = COMMAND_DESCRIPTORS.map((d) => ({
+export const SLASH_COMMANDS: SlashCommand[] = BUILTIN_COMMANDS.map(({ descriptor: d, run }) => ({
   name: d.name,
   help: d.help,
   ...(d.aliases.length ? { aliases: [...d.aliases] } : {}),
   ...(d.waitsForIdle ? { waitsForIdle: true } : {}),
-  run: handlerFor(d.name),
+  run: inkRun(run),
 }));
 
 /** The built-in commands' names and help lines, in /help order. */

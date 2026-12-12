@@ -135,7 +135,7 @@ export async function runMemoryCommand(c: Config, args: string[]): Promise<Memor
       const r = byId(rest[0]);
       const text = rest.slice(1).join(' ').trim();
       if (!rest[0] || !text) return error('Usage: /memory edit <id> <new text>');
-      if (!r || r.status !== 'active') return error(`No memory #${rest[0].replace(/^#/, '')}. /memory lists them.`);
+      if (r?.status !== 'active') return error(`No memory #${rest[0].replace(/^#/, '')}. /memory lists them.`);
       editRecord(r.uid, text);
       return ok(`Changed #${r.id}: ${text}`);
     }

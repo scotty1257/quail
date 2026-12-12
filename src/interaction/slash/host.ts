@@ -1,0 +1,115 @@
+import type { Session } from '../../agent/session';
+
+/** How a notice reads: the terminal colours it, the browser styles it. */
+export type Tone = 'info' | 'warn' | 'error' | 'ok';
+
+/** One row of a list the front end shows for the owner to pick from. */
+export interface PickItem {
+  label: string;
+  value: string;
+  hint?: string;
+}
+
+/** A local model the /model list offers, for a front end that has a richer model browser than a plain pick. */
+export interface ModelChoices {
+  /** Installed models in quail's llama-server folder (src/localmodels.ts), first in the list. */
+  local: import('../../localmodels').LocalModel[];
+  /** Everything else: Ollama models, configured hosted models, catalogues and "Connect …" rows. */
+  others: PickItem[];
+  /** Apply a chosen value (a model name, or `__connect:<provider>`). */
+  select: (value: string) => void;
+}
+
+/**
+ * What a slash command can ask of the front end running it. The terminal implements it over Ink (src/ui/slash.ts),
+ * the session hub over the protocol (prompts become prompt.requested, output command.output). Commands never touch
+ * a screen, a clipboard or a file the owner picks except through here.
+ */
+export interface CommandHost {
+  /** The session as it is when the command runs. */
+  session(): Session;
+  /** Whether a turn is running. */
+  busy(): boolean;
+  /** Every command for /help: the built-ins, then custom commands and skills that don't shadow one. */
+  commands(): [string, string][];
+  /** Show Markdown in the transcript. Display only: it never enters the conversation. */
+  say(markdown: string): void;
+  notice(text: string, tone?: Tone): void;
+  /** Ask the owner to choose from a list; undefined when they cancel. */
+  pick(p: { title: string; items: PickItem[] }): Promise<string | undefined>;
+  /**
+   * Ask the owner to decide before something is overwritten. `patch` is a git-style diff of what would be lost (the
+   * front end colours it); `body` is plain text. Resolves to a choice's value; 'cancel' or undefined both mean no.
+   */
+  confirm(p: {
+    title: string;
+    body?: string;
+    patch?: string;
+    choices: { label: string; value: string }[];
+  }): Promise<string | undefined>;
+  /** Open one of the front end's own surfaces: the settings page, the model list, the key entry, the last output. */
+  open(surface: 'settings' | 'models' | 'connect' | 'output', arg?: string): void;
+  /**
+   * The richer model browser, where the front end has one (the terminal's, with Hugging Face search and downloads).
+   * Without it /model falls back to `pick`.
+   */
+  browseModels?(choices: ModelChoices): void;
+  /** Make another session the current one (/resume, /code, /chat). */
+  replaceSession(next: Session): void;
+  /**
+   * Redraw the transcript from the current session (after /retry, /rewind, /resume), or leave it empty ('blank',
+   * after /clear). Resolves once it is drawn, so a notice after it lands below the replayed conversation.
+   */
+  resetTranscript(how?: 'replay' | 'blank'): Promise<void>;
+  /** Something the status line shows changed (mode, grounding). */
+  refresh(): void;
+  /** Send text as the owner's message, through the normal path (so @mentions are attached). */
+  submit(text: string, opts?: { images?: string[] }): Promise<void>;
+  setAuto(on: boolean): void;
+  setPlanMode(on: boolean): void;
+  /** Put text on the clipboard; false when there is none to put it on. */
+  copy(text: string): boolean;
+  /** Keep a file for the owner: written beside the session in the terminal, downloaded in the browser. */
+  save(name: string, text: string): void;
+  /** Show a diff (git patch text) in the transcript. */
+  diff(patch: string): void;
+  /** Mark the front end busy while `run` works (/compact), and pick up queued messages after. */
+  working<T>(phase: 'compacting', run: () => Promise<T>): Promise<T>;
+  /** Quit (/exit). */
+  leave(): Promise<void>;
+  /** The terminal, for checks that ask it something (/doctor); absent in a browser. */
+  tty?: NodeJS.WriteStream;
+}
+
+/** What a command handler gets: the host and the line it was typed as. */
+export interface CommandContext {
+  host: CommandHost;
+  /** The command word as typed (`/model`). */
+  cmd: string;
+  /** The arguments as typed, for free text (`/rename`, custom commands). */
+  args: string;
+  /** The arguments trimmed, for keyword commands. */
+  arg: string;
+  /** The trimmed arguments split on whitespace. */
+  rest: string[];
+}
+
+export type CommandHandler = (ctx: CommandContext) => void | Promise<void>;
+
+/**
+ * What an `on`/`off` argument asks for: '' toggles, 'on' and 'off' name the state, and any other word is undefined so
+ * the command can say how to use it. Commands compare the result with their current state, so `/auto off` while auto
+ * mode is already off does nothing, where a bare toggle would turn it on.
+ */
+export function onOff(arg: string): 'on' | 'off' | 'toggle' | undefined {
+  if (arg === '') return 'toggle';
+  if (arg === 'on' || arg === 'off') return arg;
+  return undefined;
+}
+
+/** The state an `on`/`off` argument wants, given the current one; undefined for any other word. */
+export function wantedOn(arg: string, current: boolean): boolean | undefined {
+  const want = onOff(arg);
+  if (want === undefined) return undefined;
+  return want === 'toggle' ? !current : want === 'on';
+}

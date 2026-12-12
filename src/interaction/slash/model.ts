@@ -6,14 +6,12 @@ import { listLocalModels } from '../../localmodels';
 import { fitHint } from '../../memfit';
 import { configPath } from '../../paths';
 import { tildify } from '../../util/format';
-import type { SelectItem } from '../components';
-import { browserDeps, ModelBrowser } from '../modelbrowser';
-import { listEntries } from '../modelpicker';
+import { type CommandContext, type PickItem, wantedOn } from './host';
 
-import { type SlashContext, wantedOn } from './context';
-
-export async function cmdHeavy(ctx: SlashContext) {
-  const { s, arg, notice } = ctx;
+export async function cmdHeavy(ctx: CommandContext) {
+  const { host, arg } = ctx;
+  const s = host.session();
+  const notice = host.notice;
   const heavy = s.config.models.heavy;
   const onHeavy = s.model === heavy;
   const on = wantedOn(arg, onHeavy);
@@ -25,8 +23,10 @@ export async function cmdHeavy(ctx: SlashContext) {
   notice(`Model → ${target}${target === heavy ? ' (heavy — first reply loads it, may take a moment)' : ''}`, 'ok');
 }
 
-export async function cmdModel(ctx: SlashContext) {
-  const { s, arg, notice, openModelBrowser, setConnect } = ctx;
+export async function cmdModel(ctx: CommandContext) {
+  const { host, arg } = ctx;
+  const s = host.session();
+  const notice = host.notice;
   if (arg === 'save') {
     // The heavy model is a one-off: saving it would make it the mode's default for every later session.
     if (s.model === s.config.models.heavy && s.config.models.heavy !== s.config.models[s.mode])
@@ -109,7 +109,7 @@ export async function cmdModel(ctx: SlashContext) {
               ? 'hosted NIM models, free quota — paste an API key'
               : 'hosted models — paste an API key',
         }));
-      const others: SelectItem<string>[] = [
+      const others: PickItem[] = [
         ...models.map((m) => ({
           label: m.name,
           value: m.name,
@@ -137,23 +137,37 @@ export async function cmdModel(ctx: SlashContext) {
         ...connectItems,
       ];
       const select = (v: string) => {
-        if (v.startsWith('__connect:')) return setConnect({ provider: v.slice('__connect:'.length) });
+        if (v.startsWith('__connect:')) return host.open('connect', v.slice('__connect:'.length));
         s.model = v;
         notice(
           `Model → ${v}${isRemote(v) && !managedLocal(s.config, v) ? ' (hosted: your messages go to the provider)' : ''} · /model save keeps it for ${s.mode} mode`,
           'ok',
         );
       };
-      const deps = browserDeps(s.config, { select, notice: (m) => notice(m.text, m.tone) });
-      openModelBrowser(new ModelBrowser(listEntries(local, others, s.model), deps));
+      if (host.browseModels) return host.browseModels({ local, others, select });
+      // A plain list where the front end has no model browser: installed models first, as the browser lists them.
+      const installed = local.map((m) => {
+        const name = `local/${m.id}`;
+        const hint = [
+          m.status === 'loaded' ? 'loaded' : '',
+          m.vision ? 'vision' : '',
+          name === s.model ? '(current)' : '',
+        ]
+          .filter(Boolean)
+          .join(' · ');
+        return { label: name, value: name, hint };
+      });
+      const chosen = await host.pick({ title: 'Model', items: [...installed, ...others] });
+      if (chosen !== undefined) select(chosen);
     } catch (e) {
       notice((e as Error).message, 'error');
     }
   }
 }
 
-export function cmdConnect(ctx: SlashContext) {
-  const { arg, busy, notice, setConnect } = ctx;
+export function cmdConnect(ctx: CommandContext) {
+  const { host, arg } = ctx;
+  const notice = host.notice;
   const provider = arg || 'openrouter';
   if (!listProviders().some((p) => p.name === provider))
     return notice(
@@ -162,6 +176,6 @@ export function cmdConnect(ctx: SlashContext) {
         .join(', ')}`,
       'warn',
     );
-  if (busy) return notice('/connect has to wait until quail is done', 'warn');
-  setConnect({ provider });
+  if (host.busy()) return notice('/connect has to wait until quail is done', 'warn');
+  host.open('connect', provider);
 }

@@ -11,20 +11,20 @@ import { killJob, listJobs } from '../../tools/shell';
 import { searchProvider } from '../../tools/web';
 import { tildify } from '../../util/format';
 import { stopSpeaking } from '../../voice';
-import { sessionTitle } from '../graphemes';
+import { sessionTitle } from '../text';
 
-import { type SlashContext, wantedOn } from './context';
+import { type CommandContext, wantedOn } from './host';
 
-export function cmdHelp(ctx: SlashContext) {
-  const { md, commands } = ctx;
+export function cmdHelp(ctx: CommandContext) {
+  const { host } = ctx;
   const userSkills = userSkillDirs()
     .map((d) => `\`${tildify(d)}/\``)
     .join(', ');
   const projectSkills = PROJECT_SKILL_DIRS.map((d) => `\`${d}/\``).join(', ');
-  md(
+  host.say(
     [
       '**Commands**',
-      ...commands.map(([name, d]) => `- \`${name}\` — ${d}`),
+      ...host.commands().map(([name, d]) => `- \`${name}\` — ${d}`),
       '',
       `_Add your own: Markdown prompts in \`${tildify(commandsDir())}/\` or \`.quail/commands/\` (use \`$ARGUMENTS\` and \`!\\\`shell\\\`\`)._`,
       `_Skills: a folder holding a \`SKILL.md\` in ${userSkills}, or a project's ${projectSkills}; run one as \`/name [request]\`._`,
@@ -40,20 +40,20 @@ export function cmdHelp(ctx: SlashContext) {
   );
 }
 
-export function cmdExit(ctx: SlashContext) {
-  const { requestExit } = ctx;
-  void requestExit();
+export function cmdExit(ctx: CommandContext) {
+  void ctx.host.leave();
 }
 
-export function cmdClear(ctx: SlashContext) {
-  const { s, clear, clearScreen } = ctx;
-  s.clear();
-  clearScreen();
-  clear();
+export function cmdClear(ctx: CommandContext) {
+  const { host } = ctx;
+  host.session().clear();
+  void host.resetTranscript('blank');
 }
 
-export function cmdSay(ctx: SlashContext) {
-  const { s, arg, notice } = ctx;
+export function cmdSay(ctx: CommandContext) {
+  const { host, arg } = ctx;
+  const s = host.session();
+  const notice = host.notice;
   if (arg === 'stop') {
     stopSpeaking();
     return;
@@ -69,13 +69,14 @@ export function cmdSay(ctx: SlashContext) {
   );
 }
 
-export function cmdOutput(ctx: SlashContext) {
-  const { showLastOutput } = ctx;
-  showLastOutput();
+export function cmdOutput(ctx: CommandContext) {
+  ctx.host.open('output');
 }
 
-export function cmdThink(ctx: SlashContext) {
-  const { s, arg, notice } = ctx;
+export function cmdThink(ctx: CommandContext) {
+  const { host, arg } = ctx;
+  const s = host.session();
+  const notice = host.notice;
   const on = wantedOn(arg, s.think);
   if (on === undefined) return notice('Usage: /think [on|off]', 'warn');
   if (on === s.think) return notice(`Thinking is already ${s.think ? 'on' : 'off'}`, 'info');
@@ -83,16 +84,22 @@ export function cmdThink(ctx: SlashContext) {
   notice(`Thinking ${s.think ? 'on' : 'off'}`, 'ok');
 }
 
-export function cmdAuto(ctx: SlashContext) {
-  const { s, arg, notice, toggleAuto } = ctx;
+export function cmdAuto(ctx: CommandContext) {
+  const { host, arg } = ctx;
+  const s = host.session();
   const on = wantedOn(arg, s.auto);
-  if (on === undefined) return notice('Usage: /auto [on|off]', 'warn');
-  if (on === s.auto) return notice(`Auto mode is already ${s.auto ? 'on' : 'off'}`, 'info');
-  toggleAuto();
+  if (on === undefined) return host.notice('Usage: /auto [on|off]', 'warn');
+  if (on === s.auto) return host.notice(`Auto mode is already ${s.auto ? 'on' : 'off'}`, 'info');
+  host.setAuto(on);
 }
 
-export function cmdPlan(ctx: SlashContext) {
-  const { s, arg, busy, notice, md, setPlanMode } = ctx;
+export function cmdPlan(ctx: CommandContext) {
+  const { host, arg } = ctx;
+  const s = host.session();
+  const busy = host.busy();
+  const notice = host.notice;
+  const md = host.say;
+  const setPlanMode = host.setPlanMode;
   if (arg === 'clear') {
     s.plan = [];
     notice('Plan cleared', 'ok');
@@ -109,8 +116,9 @@ export function cmdPlan(ctx: SlashContext) {
   setPlanMode(on);
 }
 
-export function cmdAgents(ctx: SlashContext) {
-  const { s, md } = ctx;
+export function cmdAgents(ctx: CommandContext) {
+  const s = ctx.host.session();
+  const md = ctx.host.say;
   const agents = loadAgents(s.cwd);
   md(
     [
@@ -126,8 +134,10 @@ export function cmdAgents(ctx: SlashContext) {
   );
 }
 
-export function cmdJobs(ctx: SlashContext) {
-  const { rest, notice, md } = ctx;
+export function cmdJobs(ctx: CommandContext) {
+  const { rest, host } = ctx;
+  const notice = host.notice;
+  const md = host.say;
   const [sub, n] = rest;
   if (sub === 'kill') {
     const id = Number(n?.replace('#', ''));
@@ -149,15 +159,16 @@ export function cmdJobs(ctx: SlashContext) {
   );
 }
 
-export function cmdTrust(ctx: SlashContext) {
-  const { s, notice } = ctx;
+export function cmdTrust(ctx: CommandContext) {
+  const s = ctx.host.session();
   const files = trustProject(s.cwd);
   s.reloadSettings();
-  notice(trustedSummary(files, s.cwd), 'ok');
+  ctx.host.notice(trustedSummary(files, s.cwd), 'ok');
 }
 
-export function cmdPermissions(ctx: SlashContext) {
-  const { s, md } = ctx;
+export function cmdPermissions(ctx: CommandContext) {
+  const s = ctx.host.session();
+  const md = ctx.host.say;
   const st = s.settings;
   const list = (xs: string[]) => (xs.length ? xs.map((x) => `\`${x}\``).join(', ') : '_none_');
   md(
@@ -181,8 +192,10 @@ export function cmdPermissions(ctx: SlashContext) {
   );
 }
 
-export function cmdWeb(ctx: SlashContext) {
-  const { s, arg, notice, rerender } = ctx;
+export function cmdWeb(ctx: CommandContext) {
+  const { host, arg } = ctx;
+  const s = host.session();
+  const notice = host.notice;
   const order = ['off', 'auto', 'always'] as const;
   s.grounding =
     (arg as (typeof order)[number]) && order.includes(arg as never)
@@ -194,34 +207,35 @@ export function cmdWeb(ctx: SlashContext) {
       (provider || s.grounding === 'off' ? '' : ' — but no search provider is configured; see /config'),
     provider || s.grounding === 'off' ? 'ok' : 'warn',
   );
-  rerender();
+  host.refresh();
 }
 
-export function cmdPerf(ctx: SlashContext) {
-  const { s, md } = ctx;
-  md(perfReport(s));
+export function cmdPerf(ctx: CommandContext) {
+  ctx.host.say(perfReport(ctx.host.session()));
 }
 
-export function cmdMcp(ctx: SlashContext) {
-  const { md } = ctx;
-  md(mcpReport());
+export function cmdMcp(ctx: CommandContext) {
+  ctx.host.say(mcpReport());
 }
 
-export function cmdRename(ctx: SlashContext) {
-  const { s, args, arg, notice } = ctx;
+export function cmdRename(ctx: CommandContext) {
+  const { host, args, arg } = ctx;
+  const s = host.session();
+  const notice = host.notice;
   if (!arg) return notice(`This session is “${s.title ?? 'untitled'}” — /rename <title> to change it`, 'info');
   s.title = sessionTitle(args);
   if (s.messages.length) store.renameSession(s.id, s.title);
   notice(`Renamed to “${s.title}”`, 'ok');
 }
 
-export async function cmdDoctor(ctx: SlashContext) {
-  const { s, md, stdout } = ctx;
-  md(doctorMarkdown(await runDoctor(s.config, { tty: stdout, cwd: s.cwd })));
+export async function cmdDoctor(ctx: CommandContext) {
+  const { host } = ctx;
+  const s = host.session();
+  host.say(doctorMarkdown(await runDoctor(s.config, { tty: host.tty, cwd: s.cwd })));
 }
 
-export function cmdContext(ctx: SlashContext) {
-  const { s, md } = ctx;
+export function cmdContext(ctx: CommandContext) {
+  const s = ctx.host.session();
   // An estimate before the first turn: reading frozenPrefix here would freeze it with the regex repo map.
-  md(contextReport(s.contextSnapshot(), stripContext));
+  ctx.host.say(contextReport(s.contextSnapshot(), stripContext));
 }

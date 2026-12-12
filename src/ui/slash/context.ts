@@ -71,20 +71,4 @@ export interface SlashCommand {
   run: (c: SlashContext) => void | Promise<void>;
 }
 
-/**
- * What an `on`/`off` argument asks for: '' toggles, 'on' and 'off' name the state, and any other word is undefined so
- * the command can say how to use it. Commands compare the result with their current state, so `/auto off` while auto
- * mode is already off does nothing, where a bare toggle would turn it on.
- */
-export function onOff(arg: string): 'on' | 'off' | 'toggle' | undefined {
-  if (arg === '') return 'toggle';
-  if (arg === 'on' || arg === 'off') return arg;
-  return undefined;
-}
-
-/** The state an `on`/`off` argument wants, given the current one; undefined for any other word. */
-export function wantedOn(arg: string, current: boolean): boolean | undefined {
-  const want = onOff(arg);
-  if (want === undefined) return undefined;
-  return want === 'toggle' ? !current : want === 'on';
-}
+export { onOff, wantedOn } from '../../interaction/slash/host';

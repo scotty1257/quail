@@ -51,6 +51,24 @@ describe('module layering', () => {
     }
   });
 
+  it('runs slash commands from src/interaction/slash, which imports no Ink, React or src/ui', () => {
+    const files = readdirSync(join(SRC, 'interaction', 'slash')).filter((f) => f.endsWith('.ts'));
+    expect(files.sort()).toEqual(['general.ts', 'history.ts', 'host.ts', 'index.ts', 'model.ts', 'session.ts']);
+    for (const f of files) {
+      const file = join('interaction', 'slash', f);
+      expect(
+        importsOf(file).filter((m) => /^(ink|react)$|^ink-/.test(m)),
+        file,
+      ).toEqual([]);
+      expect(
+        localImportsOf(file).filter((m) => m.startsWith('ui/')),
+        file,
+      ).toEqual([]);
+    }
+    // The terminal keeps only the adapter and the shared types.
+    expect(readdirSync(join(SRC, 'ui', 'slash')).sort()).toEqual(['context.ts']);
+  });
+
   it('keeps shell command classification pure: no process handling, tool registry or UI', () => {
     const imports = importsOf('tools/classify.ts');
     expect(imports.filter((m) => /sandbox|registry|shell'?$|^ink|^react|\/ui\//.test(m))).toEqual([]);
