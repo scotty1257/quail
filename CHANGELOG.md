@@ -9,6 +9,8 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 A local version marker, not a release: quail is personal for now and is not published to npm. `package.json` is the one place the version is written; `node scripts/sync-version.mjs --check` checks the README banner, this file and the MCP client against it.
 
 ### Security
+- Tool output can't reach the clipboard or plant links with an OSC sequence that another escape ends instead of BEL or ST, as some terminals accept.
+- A recursive `grep` or `rg` run as a command whose output shows a match from a `.env` file now counts as reading it, so later network calls ask first.
 - `/trust` now covers every file in a project skill's folder (its scripts, references and assets), not only `SKILL.md`: changing one needs `/trust` again, and the startup notice and `quail doctor` name the file that changed (#150).
 - Project instructions (`QUAIL.md`, `AGENTS.md`, `CLAUDE.md`, `.quail/instructions.md`) reach the model only once you `/trust` the project, and changing one needs `/trust` again; one a `read_file` deny rule covers is never included. Projects you trusted before need `/trust` once more.
 - Tool output, file names and model text can no longer write your clipboard, plant hyperlinks or retitle the terminal: the transcript strips every terminal OSC sequence and 8-bit control from them, keeping colours.
@@ -46,6 +48,9 @@ A local version marker, not a release: quail is personal for now and is not publ
 - `fetch_url` asks before reading a local or private address (localhost, 127.x, 10.x, 192.168.x, the 169.254.169.254 cloud metadata service, `.local` names and the like), even in auto mode. A public page that redirects there, or a public-looking name that resolves there, is refused, so a prompt-injected page can no longer make quail read your local services.
 
 ### Fixed
+- A file you change while a turn runs stays a conflict at `/rewind` even if quail edits the same file afterwards, so your part is never discarded without asking.
+- `/trust` says that project instructions and agents take effect in a new session, and lists a trusted skill once instead of every file in its folder.
+- Language servers get the toolchain locations they need (`DOTNET_ROOT`, `JAVA_HOME`, `GOPATH`, `VIRTUAL_ENV` and similar), so csharp-ls with Homebrew's dotnet starts again.
 - `/rewind` no longer reverts a file you saved in your editor while a turn was running. Only what quail's own tool calls changed counts as quail's; anything else changed during the turn, or a file quail made that you edited afterwards, shows in the conflict dialog first (#105).
 - A `/rewind` that fails partway now names the files it restored and the ones it didn't, and how to take any file back from the copy saved just before the rewind; a file that turned into a folder stops the rewind before anything changes.
 - `/rewind` restores a gitignored file that quail's `write_file` or `edit_file` changed (and removes one it created), up to 50 MB. Other ignored files, such as build output a command wrote, are still not restored, and the README says so (#49).
