@@ -20,12 +20,12 @@ steps to run yourself, in order.
 ## First deploy
 
 1. Pick the address the browser will use. Passkeys are bound to its host name, so changing it later means enrolling
-   again. Put it in `fly.toml` as `QUAIL_WEB_ORIGIN` (`https://quail.example.com`), and change `app` to your app's name.
+   again. Put it in `fly.toml` as `QUAIL_WEB_ORIGIN` (`https://quail.fly`), and change `app` to your app's name.
 2. Create the app and its volume (same region as `primary_region`):
 
    ```sh
    fly launch --no-deploy --copy-config
-   fly volumes create quail_data --size 10 --region lhr
+   fly volumes create quail_data --size 10 --region <the region fly launch chose>
    ```
 
 3. Give it the model key, as a secret, never in `fly.toml`:
@@ -42,11 +42,11 @@ steps to run yourself, in order.
 
    ```sh
    fly deploy
-   fly certs add quail.example.com
+   fly certs add quail.fly
    ```
 
    Add the DNS records `fly certs add` prints (a CNAME to `<app>.fly.dev`, or A and AAAA records), and wait for
-   `fly certs show quail.example.com` to say the certificate is issued.
+   `fly certs show quail.fly` to say the certificate is issued.
 
 5. Enrol your first device. The link works once, for ten minutes:
 
@@ -70,7 +70,9 @@ steps to run yourself, in order.
 
 - `fly deploy` ships a new version. Open conversations are saved first and reopen from their save, with a notice.
 - `fly logs` shows the server's output.
-- Share memory with the Mac: run `quail remote login https://quail.example.com` there, open the link it prints in a
+- Change the model in the browser: click the model name under the composer (or type `/model`), search, pick, then
+  `/model save` keeps it for that mode.
+- Share memory with the Mac: run `quail remote login https://quail.fly` there, open the link it prints in a
   signed-in browser, check the six letters match, and approve. Memory then syncs when the terminal starts, after
   each capture and on `/memory sync`; the cloud decides the order when both sides changed one memory.
 - To remove a device, use Settings ▸ Signed-in devices in the browser. The last passkey can't be removed from a page;

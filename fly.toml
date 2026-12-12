@@ -1,17 +1,18 @@
 # quail web on Fly.io (docs/web/deploy.md). One always-on machine: conversations live in its memory between turns,
 # so it never stops on its own, and a deploy's SIGTERM gives quail time to save them.
 app = "quail-web"
-primary_region = "lhr"
+# No primary_region: fly launch picks the region nearest the machine running it and writes it here.
 kill_signal = "SIGTERM"
 kill_timeout = 30
 
 [build]
 
 [env]
-  # The OpenRouter model every mode uses (written to the config on the first boot only; edit it on the volume after).
-  QUAIL_CLOUD_MODEL = "anthropic/claude-sonnet-5.5"
+  # The OpenRouter model every mode starts on (first boot only). Pick another in the browser: click the model name,
+  # or /model, then /model save to keep it for that mode.
+  QUAIL_CLOUD_MODEL = "anthropic/claude-sonnet-5"
   # The address the browser uses. Passkeys are bound to its host name, so set it before the first enrolment.
-  QUAIL_WEB_ORIGIN = "https://quail.example.com"
+  QUAIL_WEB_ORIGIN = "https://quail.fly"
 
 [[mounts]]
   source = "quail_data"
