@@ -794,3 +794,31 @@ export function rewindConflicts(rewinding: string[], outside: string[][]): strin
   const touched = new Set(outside.flat());
   return rewinding.filter((p) => touched.has(p));
 }
+
+/** At most this many restored files are listed after a rewind; deleted ones are always listed (see rewindReport). */
+const MAX_RESTORED_LISTED = 15;
+
+/**
+ * What a rewind tells the user it did, from restore()'s `status\tpath` lines. Files made since the checkpoint are
+ * deleted by the rewind, the one change that can't be seen by opening the file, so they come first and all of them
+ * are named; restored files follow, cut at MAX_RESTORED_LISTED.
+ */
+export function rewindReport(changed: string[]): { summary: string; lines: string[] } {
+  if (!changed.length) return { summary: 'no file changes', lines: [] };
+  const split = changed.map((c) => ({ status: c.split('\t')[0], path: c.split('\t').at(-1) ?? '' }));
+  const deleted = split.filter((c) => c.status === 'A').map((c) => c.path);
+  const restored = split.filter((c) => c.status !== 'A').map((c) => c.path);
+  const count = (n: number) => `${n} file${n === 1 ? '' : 's'}`;
+  const parts = [
+    restored.length && `restored ${count(restored.length)}`,
+    deleted.length && `deleted ${count(deleted.length)} made since`,
+  ];
+  const lines: string[] = [];
+  if (deleted.length) lines.push('Deleted (made since that turn):', ...deleted.map((p) => `- \`${p}\``));
+  if (restored.length) {
+    lines.push('Restored:', ...restored.slice(0, MAX_RESTORED_LISTED).map((p) => `- \`${p}\``));
+    const more = restored.length - MAX_RESTORED_LISTED;
+    if (more > 0) lines.push(`- …and ${more} more restored`);
+  }
+  return { summary: parts.filter(Boolean).join(', '), lines };
+}

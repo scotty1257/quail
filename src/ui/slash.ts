@@ -4,7 +4,7 @@ import { compactNotice } from '../agent/compaction';
 import type { Session } from '../agent/session';
 import { loadAgents } from '../agents';
 import { isHarnessMessage, stripContext, toMarkdown } from '../attachments';
-import { type Checkpoint, type Checkpoints, RestoreError } from '../checkpoints';
+import { type Checkpoint, type Checkpoints, RestoreError, rewindReport } from '../checkpoints';
 import { type CustomCommand, expandCommand, loadCommands, parseSlash } from '../commands';
 import { ensureConfigFile } from '../config';
 import { saveModelChoice } from '../configedit';
@@ -831,7 +831,7 @@ async function rewindTo(ctx: SlashContext, cps: Checkpoints, cp: Checkpoint, kee
     reset();
     setTimeout(() => {
       replay(s);
-      const files = changed.length ? `restored ${plural(changed.length, 'file')}` : 'no file changes';
+      const report = rewindReport(changed);
       const left = keep.length
         ? `, kept ${plural(keep.length, 'file')} as ${keep.length === 1 ? 'it was' : 'they were'}`
         : '';
@@ -839,14 +839,8 @@ async function rewindTo(ctx: SlashContext, cps: Checkpoints, cp: Checkpoint, kee
         at === undefined
           ? 'the conversation from before that turn was already summarised, so it was left as it is'
           : 'conversation trimmed';
-      notice(`Rewound to before “${cp.label}” — ${files}${left}, ${conversation}`, 'ok');
-      if (changed.length)
-        md(
-          changed
-            .slice(0, 15)
-            .map((c) => `- \`${c.replace(/\t/, '` `')}\``)
-            .join('\n'),
-        );
+      notice(`Rewound to before “${cp.label}” — ${report.summary}${left}, ${conversation}`, 'ok');
+      if (report.lines.length) md(report.lines.join('\n'));
     }, 0);
   } catch (e) {
     // A RestoreError says itself what was and wasn't restored and where the pre-rewind files are.
