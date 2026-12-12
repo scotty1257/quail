@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { bands } from '../src/art/colour';
+import { DARK_PALETTE, LIGHT_PALETTE, twilightStops } from '../src/art/palette';
 
 const ROOT = join(__dirname, '..');
 const CSS = readFileSync(join(ROOT, 'web', 'src', 'app.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
@@ -8,13 +10,23 @@ const HTML = readFileSync(join(ROOT, 'web', 'index.html'), 'utf8');
 
 /** The first :root block, which holds every token. */
 const rootBlock = CSS.match(/:root\s*\{([^}]*)\}/)?.[1] ?? '';
-/** Everything after it: the rules that may use only tokens. */
+/** The light theme's block: it redefines the colour tokens and nothing else. */
+const lightBlock = CSS.match(/:root\[data-theme="light"\]\s*\{([^}]*)\}/)?.[1] ?? '';
+/** Everything after the first :root block: the rules that may use only tokens. */
 const rules = CSS.slice(CSS.indexOf(rootBlock) + rootBlock.length);
 
-/** The tokens, with var() references followed to their values. */
-function tokens(): Record<string, string> {
+type Theme = 'dark' | 'light';
+
+/** The raw `--name: value` declarations of a block. */
+function declarations(block: string): Record<string, string> {
   const raw: Record<string, string> = {};
-  for (const [, name, value] of rootBlock.matchAll(/--([\w-]+):\s*([^;]+);/g)) raw[name] = value.trim();
+  for (const [, name, value] of block.matchAll(/--([\w-]+):\s*([^;]+);/g)) raw[name] = value.trim();
+  return raw;
+}
+
+/** The tokens of a theme (the light block laid over the dark one), with var() references followed to their values. */
+function tokens(theme: Theme = 'dark'): Record<string, string> {
+  const raw = { ...declarations(rootBlock), ...(theme === 'light' ? declarations(lightBlock) : {}) };
   const resolve = (value: string): string => value.replace(/var\(--([\w-]+)\)/g, (_, n) => resolve(raw[n] ?? ''));
   return Object.fromEntries(Object.entries(raw).map(([k, v]) => [k, resolve(v)]));
 }
@@ -71,8 +83,8 @@ function contrast(a: string, b: string): number {
 }
 
 /** Fails with every pair below the floor, so one run names them all. */
-function expectContrast(fgs: string[], bgs: string[], floor: number): void {
-  const t = tokens();
+function expectContrast(theme: Theme, fgs: string[], bgs: string[], floor: number): void {
+  const t = tokens(theme);
   // A token that isn't a plain #rrggbb would give NaN, and NaN < floor is false: check the shape first.
   for (const name of [...fgs, ...bgs]) expect(t[name], `--${name}`).toMatch(/^#[0-9a-f]{6}$/i);
   const low = fgs.flatMap((fg) =>
@@ -82,25 +94,119 @@ function expectContrast(fgs: string[], bgs: string[], floor: number): void {
 }
 
 const SURFACES = ['bg', 'surface-sunken', 'surface', 'surface-hover'];
+const THEMES: Theme[] = ['dark', 'light'];
+const PALETTES = { dark: DARK_PALETTE, light: LIGHT_PALETTE };
+
+/** `fg` at `alpha` percent over an opaque `bg`, as #rrggbb. */
+function composite(fg: string, alpha: number, bg: string): string {
+  const channel = (hex: string, i: number) => Number.parseInt(hex.slice(i, i + 2), 16);
+  const out = [1, 3, 5].map((i) => Math.round((channel(fg, i) * alpha) / 100 + (channel(bg, i) * (100 - alpha)) / 100));
+  return `#${out.map((v) => v.toString(16).padStart(2, '0')).join('')}`;
+}
 
 describe('the browser stylesheet', () => {
   it('uses only tokens outside :root: no raw colours, sizes or durations', () => {
-    // Reduced motion may redefine tokens in its own :root; that is still the token layer.
-    const outside = rules.replace(/:root\s*\{[^}]*\}/g, '').replace(/@media[^{]*\{/g, '');
+    // Reduced motion may redefine tokens in its own :root, and the light theme has a block: both are token layers.
+    const outside = rules.replace(/:root[^{]*\{[^}]*\}/g, '').replace(/@(media|supports)[^{]*\{/g, '');
     expect(outside.match(/#[0-9a-f]{3,8}\b/gi) ?? []).toEqual([]);
     expect(outside.match(/\b\d*\.?\d+(px|rem|em|ms|s|vh|vw|ch)\b/g) ?? []).toEqual([]);
   });
 
-  it('keeps every text colour at 4.5:1 on every surface it sits on', () => {
-    expectContrast(['text', 'text-muted', 'text-faint', 'accent', 'ok', 'warn', 'danger', 'info'], SURFACES, 4.5);
-    expectContrast(['on-accent'], ['accent', 'accent-hover', 'accent-active'], 4.5);
-    expectContrast(['danger-text', 'danger'], ['danger-surface'], 4.5);
-    expectContrast(['text'], ['surface-active'], 4.5);
+  describe.each(THEMES)('the %s theme', (theme) => {
+    it('keeps every text colour at 4.5:1 on every surface it sits on', () => {
+      expectContrast(
+        theme,
+        ['text', 'text-muted', 'text-faint', 'accent', 'ok', 'warn', 'danger', 'info'],
+        SURFACES,
+        4.5,
+      );
+      expectContrast(theme, ['on-accent'], ['accent', 'accent-hover', 'accent-active'], 4.5);
+      expectContrast(theme, ['danger-text', 'danger'], ['danger-surface'], 4.5);
+      expectContrast(theme, ['text'], ['surface-active'], 4.5);
+    });
+
+    it('draws control borders and the focus ring at 3:1 against the surfaces behind them', () => {
+      expectContrast(theme, ['border', 'border-hover', 'accent'], ['bg', 'surface-sunken', 'surface'], 3);
+      expectContrast(theme, ['disabled-text'], ['disabled-surface', 'bg', 'surface'], 3);
+    });
+
+    it('reads code at 4.5:1 and run state at 3:1', () => {
+      expectContrast(theme, ['syn-keyword', 'syn-string', 'syn-number', 'syn-comment'], ['surface-sunken'], 4.5);
+      expectContrast(theme, ['status-running', 'status-done', 'status-error'], ['bg', 'surface-sunken', 'surface'], 3);
+    });
+
+    it('keeps text at 4.5:1 on frosted glass over the page, a panel and an accent fill', () => {
+      const t = tokens(theme);
+      const alpha = Number.parseFloat(t['glass-alpha']);
+      const low = ['bg', 'surface', 'accent'].flatMap((under) => {
+        const glass = composite(t['glass-tint'], alpha, t[under]);
+        return ['text', 'text-muted']
+          .map((fg) => ({ pair: `${fg} on glass over ${under}`, ratio: contrast(t[fg], glass) }))
+          .filter((p) => p.ratio < 4.5);
+      });
+      expect(low).toEqual([]);
+    });
+
+    it('takes its brand colours from src/art', () => {
+      const t = tokens(theme);
+      const palette = PALETTES[theme];
+      const twilight = bands(twilightStops(palette), 10);
+      for (let i = 0; i < 10; i++) expect(t[`tw-${i}`], `--tw-${i}`).toBe(twilight[i]);
+      expect([t['card-1'], t['card-2'], t['card-3']]).toEqual([palette.card1, palette.card2, palette.card3]);
+      expect(t.surface).toBe(palette.panel);
+      expect(t['surface-sunken']).toBe(palette.panel2);
+    });
   });
 
-  it('draws control borders and the focus ring at 3:1 against the surfaces behind them', () => {
-    expectContrast(['border', 'border-hover', 'accent'], ['bg', 'surface-sunken', 'surface'], 3);
-    expectContrast(['disabled-text'], ['disabled-surface', 'bg', 'surface'], 3);
+  it('keeps the dark accent the palette accent', () => {
+    expect(tokens('dark').accent).toBe(DARK_PALETTE.accent);
+  });
+
+  it('has a light theme that redefines every colour token and invents none', () => {
+    const dark = declarations(rootBlock);
+    const light = declarations(lightBlock);
+    const colours = Object.keys(dark).filter((k) => /#[0-9a-f]{6}\b/i.test(dark[k]));
+    expect(colours.filter((k) => !(k in light))).toEqual([]);
+    expect(Object.keys(light).filter((k) => !(k in dark))).toEqual([]);
+    expect(lightBlock).toMatch(/color-scheme:\s*light/);
+  });
+
+  it('draws the twilight as exactly ten hard-edged bands, never a smooth blend', () => {
+    for (const theme of THEMES) {
+      const t = tokens(theme);
+      const stops = [...t.twilight.matchAll(/(#[0-9a-f]{6})\s+(\d+)%\s+(\d+)%/gi)].map((m) => m.slice(1));
+      expect(stops, theme).toEqual(
+        Array.from({ length: 10 }, (_, i) => [t[`tw-${i}`], `${i * 10}`, `${(i + 1) * 10}`]),
+      );
+      expect(t.twilight.match(/#[0-9a-f]{6}/gi), theme).toHaveLength(10);
+    }
+  });
+
+  it('colours each band and shimmer step from its token', () => {
+    for (let i = 0; i < 10; i++) {
+      const rule = parseRules(rules).find((r) => r.selectors.includes(`.tw-${i}`));
+      expect(rule?.body, `.tw-${i}`).toMatch(new RegExp(`color:\\s*var\\(--tw-${i}\\)`));
+    }
+    for (let i = 0; i < 3; i++) {
+      const rule = parseRules(rules).find((r) => r.selectors.includes(`.shim-${i}`));
+      expect(rule?.body, `.shim-${i}`).toMatch(
+        /color:\s*(var\(--shimmer-bright\)|color-mix\([^;]*var\(--shimmer-bright\))/,
+      );
+    }
+  });
+
+  it('gives .glass an opaque fallback without backdrop blur and under reduced transparency', () => {
+    expect(CSS).toMatch(
+      /@supports not \(\(backdrop-filter: blur\(1px\)\) or \(-webkit-backdrop-filter: blur\(1px\)\)\)/,
+    );
+    expect(CSS).toMatch(/@media \(prefers-reduced-transparency: reduce\)/);
+    const supports = CSS.match(/@supports not[^{]*\{([\s\S]*?)\n\}/)?.[1] ?? '';
+    const reduced = mediaBlocks(/prefers-reduced-transparency: reduce/).join('\n');
+    for (const block of [supports, reduced]) {
+      const glass = parseRules(block).find((r) => r.selectors.includes('.glass'));
+      expect(glass?.body).toMatch(/background-color:\s*var\(--surface\)/);
+      expect(glass?.body).toMatch(/background-image:\s*none/);
+    }
   });
 
   it('has one type scale: at most six sizes, none under 12px, and three weights', () => {
@@ -127,9 +233,9 @@ describe('the browser stylesheet', () => {
 
   it('has exactly three radii', () => {
     expect(Object.keys(tokens()).filter((k) => k.startsWith('radius-'))).toEqual([
+      'radius-pixel',
       'radius-control',
       'radius-container',
-      'radius-pill',
     ]);
   });
 

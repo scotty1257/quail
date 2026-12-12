@@ -1,8 +1,11 @@
 /*
- * quail in the browser, in the terminal's twilight palette (src/style.ts): violet-tinted greys and lavender.
- * One loud thing: the twilight gradient, which appears only as the composer's edge while quail is working.
- * Every value lives in :root; the rules below use only tokens. test/web-style.test.ts holds the file to that and
- * measures the colour pairs (text 4.5:1 on every surface, control borders and the focus ring 3:1).
+ * quail in the browser, in the terminal's twilight palette (src/art/palette.ts): violet-tinted greys and lavender,
+ * in a dark theme and a light one. The stepped twilight (ten hard-edged bands, never a smooth blend) is the brand,
+ * and the only loud thing: it may appear in the nav head, the empty states, while quail works and on the sign-in
+ * page, and nowhere else.
+ * Every value lives in :root (the light theme redefines the colours in its own block); the rules below use only
+ * tokens. test/web-style.test.ts holds the file to that, pins the palette to src/art, and measures the colour pairs
+ * in both themes (text 4.5:1 on every surface, control borders and the focus ring 3:1).
  */
 :root {
   /* Neutral ramp, darkest first. Panels are filled, not bordered, as the terminal draws them. */
@@ -39,12 +42,81 @@
   --disabled-text: #8a829f;
   --disabled-border: var(--surface-hover);
 
-  /* The brand gradient: only on the composer's working edge. */
-  --twilight: linear-gradient(90deg, #7dd3fc, #b794f6, #e879f9, #f472b6, #fdba74);
+  /* The twilight, as ten bands: bands(twilightStops(DARK_PALETTE), 10) from src/art/colour.ts. */
+  --tw-0: #7dd3fc;
+  --tw-1: #9ab3f9;
+  --tw-2: #b794f6;
+  --tw-3: #d087f8;
+  --tw-4: #e879f9;
+  --tw-5: #ee76d8;
+  --tw-6: #f472b6;
+  --tw-7: #f99695;
+  --tw-8: #fdba74;
+  --tw-9: #bdc7b8;
+  /* Ten hard-edged bands, no blending: the terminal draws the gradient one cell at a time. */
+  --twilight: linear-gradient(
+    90deg,
+    var(--tw-0) 0% 10%,
+    var(--tw-1) 10% 20%,
+    var(--tw-2) 20% 30%,
+    var(--tw-3) 30% 40%,
+    var(--tw-4) 40% 50%,
+    var(--tw-5) 50% 60%,
+    var(--tw-6) 60% 70%,
+    var(--tw-7) 70% 80%,
+    var(--tw-8) 80% 90%,
+    var(--tw-9) 90% 100%
+  );
+
+  /* The terminal's header card, top left to bottom right. */
+  --card-1: #231d3d;
+  --card-2: #2c2347;
+  --card-3: #3a2451;
+
+  /* Run state: a tool working, done or failed. */
+  --status-running: #fdba74;
+  --status-done: #8bd5a8;
+  --status-error: #f472b6;
+
+  /* Syntax colours for code blocks; each reaches 4.5:1 on the sunken surface code sits on. */
+  --syn-keyword: #e879f9;
+  --syn-string: #fdba74;
+  --syn-number: #7dd3fc;
+  --syn-comment: #a9a1c2;
+
+  /* The shimmer's brightest step, which fades back towards the text's own colour. */
+  --shimmer-bright: var(--text);
+
+  /* The terminal's hard drop shadow: a flat offset, no blur. */
+  --pixel-shadow: 2px;
+  --pixel-shadow-color: #6d4fb3;
+
+  /* Frosted glass, as the terminal fakes it: a tint, a blur and a 2px checker dither, over a lit top edge. */
+  --glass-tint: #2e2645;
+  --glass-alpha: 80%;
+  --glass-blur: 16px;
+  --glass-saturate: 160%;
+  --glass-edge: #5a4f80;
+  --dither-size: 2px;
+  --glass-dither: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='2' height='2'%3E%3Crect width='1' height='1' fill='%23ffffff' fill-opacity='.04'/%3E%3Crect x='1' y='1' width='1' height='1' fill='%23ffffff' fill-opacity='.04'/%3E%3C/svg%3E");
+
+  /* Pixel art: one --scale sets the size of every sprite, wordmark and egg inside a container. */
+  --scale: 2;
+  --sprite-w: 20px;
+  --sprite-h: 16px;
+  --wordmark-w: 25px;
+  --wordmark-h: 10px;
+  --egg-w: 14px;
+  --egg-h: 16px;
+  --px: 1px;
+
+  /* Layout. */
+  --rail-width: 15rem;
+  --viewport-height: 100dvh;
 
   /* Type: two families, six sizes, three weights. */
-  --sans: "Inter var", "SF Pro Text", ui-sans-serif, system-ui, -apple-system, sans-serif;
-  --mono: "JetBrains Mono", "SF Mono", ui-monospace, Menlo, monospace;
+  --sans: system-ui, -apple-system, "SF Pro Text", sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, monospace;
   --text-xs: 0.75rem;
   --text-sm: 0.875rem;
   --text-md: 1rem;
@@ -72,21 +144,21 @@
   --space-8: 2rem;
   --space-12: 3rem;
 
-  /* Radius: controls, containers, pills. */
-  --radius-control: 6px;
-  --radius-container: 12px;
-  --radius-pill: 999px;
+  /* Radius: pixel art stays square, controls and containers barely round, as the terminal's boxes do. */
+  --radius-pixel: 0;
+  --radius-control: 3px;
+  --radius-container: 4px;
 
   /* Lines: control borders and dividers, focus ring, the risk edge on approvals. */
   --line: 1px;
   --ring: 2px;
-  --edge: 3px;
+  --edge: 4px;
 
   /* Sizes. A target is 24px at least, 44px for the main touch controls on a phone. */
   --target-min: 1.5rem;
   --target-touch: 2.75rem;
   --control-height: var(--target-touch);
-  --measure: 72ch;
+  --measure: 47.5rem;
   --label-measure: 32ch;
   --field-min: 12rem;
   --field-min-short: 8rem;
@@ -98,13 +170,68 @@
   --prompt-max: 50vh;
 
   /* Motion. Reduced motion sets the durations to zero and stops the loops. */
-  --duration-fast: 120ms;
+  --duration-fast: 140ms;
   --duration-panel: 240ms;
   --duration-blink: 1s;
-  --duration-twilight: 2.4s;
+  /* 40 frames of the terminal's 120 ms tick: one trip round the gradient. */
+  --duration-pulse: 4.8s;
   --ease: cubic-bezier(0.2, 0, 0, 1);
 
   color-scheme: dark;
+}
+
+/*
+ * The light theme redefines every colour; the rest of the tokens are shared. Its --accent is #6d28d9 rather than the
+ * palette's #7c3aed, which reaches only 4.17:1 on --surface-hover; the twilight bands stay the palette's exactly.
+ */
+:root[data-theme="light"] {
+  --bg: #fdfcff;
+  --surface-sunken: #f5f2fb;
+  --surface: #ece7f8;
+  --surface-hover: #e0d9f2;
+  --surface-active: #d3cbea;
+  --border: #857c9e;
+  --border-hover: #6a6185;
+  --text: #2a2438;
+  --text-muted: #544d6b;
+  --text-faint: #625b7a;
+  --accent: #6d28d9;
+  --accent-hover: #5b21b6;
+  --accent-active: #4c1d95;
+  --on-accent: #ffffff;
+  --ok: #15703a;
+  --warn: #8f4407;
+  --danger: #b3113a;
+  --danger-surface: #fde4ea;
+  --danger-text: #8a0d2c;
+  --info: #075f92;
+  --disabled-text: #807998;
+  --tw-0: #0284c7;
+  --tw-1: #3f5fda;
+  --tw-2: #7c3aed;
+  --tw-3: #9e30e0;
+  --tw-4: #c026d3;
+  --tw-5: #ce27a5;
+  --tw-6: #db2777;
+  --tw-7: #e34042;
+  --tw-8: #ea580c;
+  --tw-9: #766e6a;
+  --card-1: #e0e7ff;
+  --card-2: #ede9fe;
+  --card-3: #fce7f3;
+  --status-running: #d14d0a;
+  --status-done: #15803d;
+  --status-error: #db2777;
+  --syn-keyword: #a21caf;
+  --syn-string: #a34a08;
+  --syn-number: #0369a1;
+  --syn-comment: #625b7a;
+  --pixel-shadow-color: #2e1065;
+  --glass-tint: #ece7f8;
+  --glass-edge: #ffffff;
+  --glass-dither: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='2' height='2'%3E%3Crect width='1' height='1' fill='%232a2438' fill-opacity='.04'/%3E%3Crect x='1' y='1' width='1' height='1' fill='%232a2438' fill-opacity='.04'/%3E%3C/svg%3E");
+
+  color-scheme: light;
 }
 
 * {
@@ -707,7 +834,7 @@ a:active {
   background: var(--surface-active);
 }
 
-/* The composer. While quail works, its top edge is the twilight gradient: the one loud thing on the page. */
+/* The composer. While quail works, its top edge is the stepped twilight. */
 .composer {
   position: relative;
   margin: var(--space-0) auto;
@@ -735,10 +862,10 @@ a:active {
   position: absolute;
   inset: 0 0 auto;
   height: var(--ring);
-  border-radius: var(--radius-container) var(--radius-container) 0 0;
+  border-radius: var(--radius-pixel);
   background: var(--twilight);
   background-size: 200% 100%;
-  animation: twilight var(--duration-twilight) linear infinite;
+  animation: twilight var(--duration-pulse) steps(10) infinite;
 }
 @keyframes twilight {
   to {
@@ -972,7 +1099,7 @@ a:active {
   display: inline-block;
   margin-left: var(--space-2);
   padding: var(--space-0) var(--space-2);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-control);
   background: var(--surface);
   color: var(--text-muted);
   font-size: var(--text-xs);
@@ -1219,5 +1346,138 @@ a:active {
   .composer.working::before,
   .assistant.streaming .md > :last-child::after {
     animation: none;
+  }
+}
+
+/*
+ * Pixel art and brand motion. Sprites are drawn at --scale device pixels per art pixel, so one container sets the
+ * size of all the art inside it. The tw-* and shim-* classes colour one character of a stepped gradient or shimmer.
+ */
+.sr-only {
+  position: absolute;
+  width: var(--px);
+  height: var(--px);
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.pixel-sprite,
+.pixel-wordmark,
+.pixel-egg {
+  display: block;
+  flex: none;
+  image-rendering: pixelated;
+}
+.pixel-sprite {
+  width: calc(var(--sprite-w) * var(--scale));
+  height: calc(var(--sprite-h) * var(--scale));
+}
+.pixel-wordmark {
+  width: calc(var(--wordmark-w) * var(--scale));
+  height: calc(var(--wordmark-h) * var(--scale));
+}
+.pixel-egg {
+  width: calc(var(--egg-w) * var(--scale));
+  height: calc(var(--egg-h) * var(--scale));
+}
+.scale-2 {
+  --scale: 2;
+}
+.scale-3 {
+  --scale: 3;
+}
+.scale-4 {
+  --scale: 4;
+}
+.scale-6 {
+  --scale: 6;
+}
+.scale-8 {
+  --scale: 8;
+}
+.tw-0 {
+  color: var(--tw-0);
+}
+.tw-1 {
+  color: var(--tw-1);
+}
+.tw-2 {
+  color: var(--tw-2);
+}
+.tw-3 {
+  color: var(--tw-3);
+}
+.tw-4 {
+  color: var(--tw-4);
+}
+.tw-5 {
+  color: var(--tw-5);
+}
+.tw-6 {
+  color: var(--tw-6);
+}
+.tw-7 {
+  color: var(--tw-7);
+}
+.tw-8 {
+  color: var(--tw-8);
+}
+.tw-9 {
+  color: var(--tw-9);
+}
+.shim-0 {
+  color: var(--shimmer-bright);
+}
+.shim-1 {
+  color: color-mix(in srgb, var(--shimmer-bright) 67%, currentColor);
+}
+.shim-2 {
+  color: color-mix(in srgb, var(--shimmer-bright) 33%, currentColor);
+}
+.step-gradient {
+  display: flex;
+}
+.step-gradient > * {
+  width: calc(var(--px) * var(--scale));
+  height: calc(var(--px) * var(--scale));
+  background: currentColor;
+}
+.px-status {
+  display: inline-block;
+  width: var(--space-2);
+  height: var(--space-2);
+  border-radius: var(--radius-pixel);
+  background: var(--text-faint);
+}
+.px-status-running {
+  background: var(--status-running);
+}
+.px-status-done {
+  background: var(--status-done);
+}
+.px-status-error {
+  background: var(--status-error);
+}
+/* Frosted glass: a tint over a blur with a dither, and an opaque surface where blur is missing or unwanted. */
+.glass {
+  background-color: color-mix(in srgb, var(--glass-tint) var(--glass-alpha), transparent);
+  background-image: var(--glass-dither);
+  background-size: var(--dither-size) var(--dither-size);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  box-shadow: inset 0 var(--line) 0 var(--glass-edge);
+}
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .glass {
+    background-color: var(--surface);
+    background-image: none;
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .glass {
+    background-color: var(--surface);
+    background-image: none;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
   }
 }
