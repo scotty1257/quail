@@ -121,6 +121,26 @@ describe('network calls after a secret read', () => {
     expect(netAsks(asked)[0].reason).toMatch(/read ~\/notes\.txt \(a file outside the project\)/);
   });
 
+  it('ask after a grep whose matches came from an environment file in the project', async () => {
+    // grep skips hidden files, but not once a glob reaches them; its path argument is the project, so only the
+    // matches show that it read .env.
+    writeFileSync(join(project, '.env'), 'API_KEY=sk-live-456\n');
+    for (const extra of [{ glob: '.env*' }, { glob: '**' }]) {
+      const s = await session();
+      const asked = await turn(s, [call('grep', { pattern: 'API_KEY', path: '.', ...extra }), send], 'no');
+      expect(netAsks(asked)).toHaveLength(1);
+      expect(netAsks(asked)[0].reason).toMatch(/\.env \(an environment file\)/);
+    }
+    expect(sent).toBe(0);
+  });
+
+  it('run without asking after a grep that matched only ordinary files', async () => {
+    writeFileSync(join(project, '.env'), 'API_KEY=sk-live-123\n');
+    const s = await session();
+    const asked = await turn(s, [call('grep', { pattern: 'hello', path: '.' }), send]);
+    expect(netAsks(asked)).toEqual([]);
+  });
+
   it('ask after a command that reads a secret', async () => {
     const s = await session();
     const asked = await turn(s, [call('run_command', { command: 'cat ~/.zshrc' }), send], 'no');

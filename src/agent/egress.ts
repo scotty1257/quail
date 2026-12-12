@@ -5,7 +5,7 @@ import type { Config } from '../config';
 import { realTarget, resolvePath } from '../pathutil';
 import type { Risk, ToolDef } from '../tools/registry';
 import { SCREEN_TOOL, screenReadTaint } from '../tools/screen';
-import { readTaintReason } from '../tools/sensitive';
+import { readTaintReason, secretReadReason } from '../tools/sensitive';
 import { commandNetworkReason, commandReadTaint, commandRunsCode } from '../tools/shell';
 import { SKILL_TOOL } from '../tools/skill';
 import { unwrapCall } from './request';
@@ -168,6 +168,33 @@ export function callTaint(name: string, args: Record<string, unknown>, c: TaintC
     if (typeof value !== 'string' || !PATH_LIKE.test(value)) continue;
     const read = readTaintReason(resolvePath(cwd, value), cwd, { search: true, scratch });
     if (read) return `passed ${read} to ${name}`;
+  }
+}
+
+/** Tools whose output lists matches as `path:line:text`, so a match can show a file's contents. */
+const MATCH_LISTERS = new Set(['grep', 'code_nav']);
+
+/** The path at the start of a `path:line:` match line. */
+const MATCH_PATH = /^([^:\n]+):\d+[:-]/gm;
+
+/** At most this many distinct matched files are checked, so a huge result can't stall the step. */
+const MAX_MATCH_FILES = 500;
+
+/**
+ * What a search's own output showed, beyond the folder it was asked to search: a match from a secret file or an
+ * environment file (`.env:API_KEY=…`) puts that secret in front of the model as surely as reading the file would.
+ * callTaint judges the call's path argument; this reads the files the matches came from.
+ */
+export function outputTaint(name: string, output: string, cwd: string): string | undefined {
+  if (!MATCH_LISTERS.has(name)) return;
+  const seen = new Set<string>();
+  for (const m of output.matchAll(MATCH_PATH)) {
+    const path = m[1].trim();
+    if (seen.has(path)) continue;
+    if (seen.size >= MAX_MATCH_FILES) break;
+    seen.add(path);
+    const secret = secretReadReason(resolvePath(cwd, path), cwd);
+    if (secret) return `saw a match from ${secret}`;
   }
 }
 

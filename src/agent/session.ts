@@ -66,6 +66,7 @@ import {
   egressReason,
   localServicePorts,
   offlineNote,
+  outputTaint,
   type TaintContext,
   UNKNOWN_COMPACTED,
 } from './egress';
@@ -1591,6 +1592,7 @@ export class Session {
       stopAfter = r.stop;
     }
     this.egress.note(callTaint(name, args, this.taintContext(tool)));
+    if (!result.isError) this.egress.note(outputTaint(name, result.output, this.cwd));
     if (!result.isError) this.egress.wrote(name, args, this.cwd);
     state.repeats.ran(
       name,
