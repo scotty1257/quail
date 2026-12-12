@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { COMMANDS, commandFor, editDistance, mistypedCommand } from '../src/cli/commands';
 
 describe('commandFor', () => {
@@ -68,5 +68,36 @@ describe('quail --help', () => {
   it('lists every sessions subcommand, search included', async () => {
     const { HELP } = await import('../src/cli/help');
     expect(HELP).toContain('quail sessions [list|search|rm|prune]');
+  });
+});
+
+describe('quail --help copy', () => {
+  it('points at /help inside quail, names the aliases, and says what doctor really checks', async () => {
+    const { HELP } = await import('../src/cli/help');
+    expect(HELP).toMatch(/\/help/);
+    expect(HELP).toMatch(/memories/);
+    expect(HELP).toMatch(/rm\|forget/);
+    const doctor = HELP.split('\n').find((l) => l.includes('quail doctor'));
+    expect(doctor).toMatch(/llama-server/);
+    expect(doctor).toMatch(/MCP/);
+    expect(doctor).not.toMatch(/check Ollama,/);
+  });
+});
+
+describe('quail memory rm', () => {
+  it('without an id prints the usage and exits non-zero', async () => {
+    const { memoryCommand } = await import('../src/cli/memory');
+    const { DEFAULTS } = await import('../src/config');
+    const exit = vi.spyOn(process, 'exit').mockImplementation(((code?: number) => {
+      throw new Error(`exit ${code}`);
+    }) as never);
+    const err = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    try {
+      expect(() => memoryCommand(DEFAULTS, { rest: ['rm'] } as never)).toThrow('exit 1');
+      expect(String(err.mock.calls[0]?.[0])).toMatch(/Usage: quail memory rm <id>/);
+    } finally {
+      exit.mockRestore();
+      err.mockRestore();
+    }
   });
 });

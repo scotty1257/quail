@@ -26,12 +26,12 @@ ${chalk.bold('Usage')}
   quail models openrouter [words]  OpenRouter models: context, price, tool calling
   quail models nvidia [words]    NVIDIA NIM models: context, vision, tool calling
   quail pull <owner/repo> [quant]  download a GGUF from Hugging Face into ~/models (--vision adds the mmproj, --force)
-  quail memory [list|add|rm]     manage long-term memory
+  quail memory [list|add|rm|forget]  manage long-term memory (quail memories works too)
   quail sessions [list|search|rm|prune]  list, search, delete or prune saved sessions
   quail settings                 change settings with the arrow keys (the /settings page)
   quail config                   create/show the config file
   quail config list|get|set      list, read or change a setting (quail config set maxSteps 60)
-  quail doctor                   check Ollama, models, config, git, sandbox and terminal
+  quail doctor                   check llama-server (or Ollama), models, config, keys, MCP, skills, voice, git, sandbox
   quail trust                    trust this project: settings.toml, shell in .quail/commands, its language servers
   quail setup search             set up web search for grounding
   quail setup openrouter         connect OpenRouter: paste a key (checked, saved privately); --remove forgets it
@@ -54,4 +54,6 @@ ${chalk.bold('Options')}
       --inline                   draw below the prompt (transcript stays in scrollback) instead of fullscreen
   -h, --help                     show this help
   -v, --version                  show version
+
+Inside quail, /help lists the slash commands and your own commands.
 `;

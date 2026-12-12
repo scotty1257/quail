@@ -4,7 +4,7 @@ import { renderMarkdown } from '../ui/markdown';
 import type { CliArgs } from './args';
 import { fail } from './fail';
 
-/** `quail memory [list | add <fact> | rm <id>]`: long-term memory from the shell. */
+/** `quail memory [list | add <fact> | rm <id>]` (`quail memories` and `forget` work too): long-term memory from the shell. */
 export function memoryCommand(_config: Config, { rest: args }: CliArgs) {
   const [action = 'list', ...rest] = args;
   if (action === 'add') {
@@ -13,6 +13,7 @@ export function memoryCommand(_config: Config, { rest: args }: CliArgs) {
     console.log(`Saved #${store.addMemory(text)}`);
   } else if (action === 'rm' || action === 'forget') {
     const id = Number(rest[0]?.replace('#', ''));
+    if (!rest[0] || !Number.isInteger(id)) fail('Usage: quail memory rm <id> (quail memory list shows the ids)');
     console.log(store.deleteMemory(id) ? `Forgot #${id}` : `No memory #${rest[0]}`);
   } else {
     const mems = store.allMemories();
