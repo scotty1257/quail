@@ -7,6 +7,7 @@ import { modelCapabilities } from '../llm/client';
 import { hasLocalProjector } from '../localmodels';
 import { mcpClients, mcpSkipped } from '../mcp';
 import { saveMemory, suggestMemories } from '../memory';
+import { captureScheduled, flushCapture } from '../memory/capture';
 import { configPath } from '../paths';
 import { loadSkills } from '../skills';
 import { autoModeWarning } from '../startup';
@@ -207,7 +208,14 @@ export function App({
     if (exiting.current) return exit();
     exiting.current = true;
     const userTurns = s.messages.filter((m) => m.role === 'user').length;
-    const steps = exitSteps({ busy, mode: s.mode, userTurns });
+    const steps = exitSteps({ busy, mode: s.mode, userTurns, capture: s.config.memory.capture });
+    if (!busy && captureScheduled(s.id)) {
+      // The last turn's facts haven't been captured yet: do it now rather than lose them.
+      setBusy(true);
+      setPhase('remembering');
+      await flushCapture(s.id).catch(() => {});
+      setBusy(false);
+    }
     if (steps.abortTurn) {
       approval?.resolve('no');
       setApproval(null);

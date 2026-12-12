@@ -360,6 +360,15 @@
     "test": ""
   },
   {
+    "id": "config:memory.capture",
+    "kind": "config",
+    "label": "memory.capture",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": ""
+  },
+  {
     "id": "config:models.agent",
     "kind": "config",
     "label": "models.agent",

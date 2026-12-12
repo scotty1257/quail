@@ -356,6 +356,15 @@ export const CONFIG_FIELDS: ConfigField[] = [
     applies: 'restart',
   },
   {
+    key: 'memory.capture',
+    section: 'You',
+    label: 'Remember things about you',
+    help: 'auto saves facts from your conversations as you talk (/memory undo takes them back), ask offers them when a chat ends, off saves only what you ask for.',
+    kind: 'choice',
+    choices: ['auto', 'ask', 'off'],
+    applies: 'now',
+  },
+  {
     key: 'assistantName',
     section: 'You',
     label: 'Assistant name',

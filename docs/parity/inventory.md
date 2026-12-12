@@ -94,6 +94,7 @@ Classifications:
 | config:local.start | config | local.start |  |
 | config:location | config | location |  |
 | config:maxSteps | config | maxSteps |  |
+| config:memory.capture | config | memory.capture |  |
 | config:models.agent | config | models.agent |  |
 | config:models.ask | config | models.ask |  |
 | config:models.chat | config | models.chat |  |

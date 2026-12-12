@@ -41,7 +41,15 @@ beforeEach(() => {
 
 function testConfig(): Config {
   const models = Object.fromEntries(Object.keys(DEFAULTS.models).map((k) => [k, 'small'])) as Config['models'];
-  return { ...structuredClone(DEFAULTS), host: fake.host, grounding: 'off', checkpoints: false, models };
+  // Automatic memory capture off: it would add fast-model calls after turns; its own test below turns it on.
+  return {
+    ...structuredClone(DEFAULTS),
+    host: fake.host,
+    grounding: 'off',
+    checkpoints: false,
+    models,
+    memory: { capture: 'off' },
+  };
 }
 
 function newHost(): SessionHost {
@@ -170,6 +178,26 @@ describe('session host', () => {
     expect(assistant).toBe(true);
     expect(ended).toEqual({ kind: 'turn.ended', turnId: 't1', outcome: 'done' });
     for (const f of frames) expect(decodeFrame(JSON.stringify(f)).ok).toBe(true);
+  });
+
+  it('remembers facts from a turn when the session closes and says so in a notice', async () => {
+    host = new SessionHost({
+      config: { ...testConfig(), memory: { capture: 'auto' } },
+      send: (f) => frames.push(f),
+    });
+    fake.script = [
+      { content: 'Nice, jazz it is.' },
+      { content: '{"facts": ["Likes jazz."]}' },
+      { content: '{"kind": "preference", "sensitive": false, "entities": []}' },
+    ];
+    const { sessionId } = await openSession(projectDir(), { mode: 'chat' });
+    await host.handle(request('turn.submit', { sessionId, text: 'I love jazz.' }));
+    await waitForController('turn.ended');
+    await host.handle(request('session.close', { sessionId }));
+    const notice = frames.find((f) => f.kind === 'event' && f.event?.type === 'notice');
+    expect(notice?.kind === 'event' && notice.event?.type === 'notice' && notice.event.text).toBe(
+      'Remembered 1 thing about you. /memory undo takes it back.',
+    );
   });
 
   it('denies an edit with no and changes it with yes, one approval per turn', async () => {

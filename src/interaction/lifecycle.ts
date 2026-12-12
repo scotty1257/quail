@@ -8,11 +8,13 @@ import { createSession } from '../modes';
  * waiting for the model to finish. The offer to remember facts from a chat needs another model call, so it is only
  * made when nothing was running: someone who quits mid-turn wants out now.
  */
-export function exitSteps(o: { busy: boolean; mode: Mode; userTurns: number }): {
+export function exitSteps(o: { busy: boolean; mode: Mode; userTurns: number; capture?: 'auto' | 'ask' | 'off' }): {
   abortTurn: boolean;
   offerMemories: boolean;
 } {
-  return { abortTurn: o.busy, offerMemories: !o.busy && o.mode === 'chat' && o.userTurns >= 2 };
+  // With automatic capture (memory.capture = auto) facts were saved as the chat went, so there is nothing to review.
+  const ask = (o.capture ?? 'ask') === 'ask';
+  return { abortTurn: o.busy, offerMemories: ask && !o.busy && o.mode === 'chat' && o.userTurns >= 2 };
 }
 
 /** A saved session as /resume loads it (the parts that make a Session). */

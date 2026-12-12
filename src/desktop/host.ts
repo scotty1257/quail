@@ -4,6 +4,7 @@ import { type Config, type Mode, routeModel } from '../config';
 import { acceptedAnswers } from '../interaction/approvals';
 import { COMMAND_DESCRIPTORS } from '../interaction/commands';
 import { replayFrames } from '../interaction/replay';
+import { cancelCapture, captureNotice, flushCapture, scheduleCapture } from '../memory/capture';
 import { createSession } from '../modes';
 import { autoModeWarning } from '../startup';
 import * as store from '../store/db';
@@ -252,6 +253,7 @@ export class SessionHost {
 
   private async close(live: Live): Promise<Served> {
     await this.retire(live);
+    await flushCapture(live.session.id);
     this.emitController(live, undefined, { kind: 'session.closed', sessionId: live.session.id, outcome: 'closed' });
     this.forget(live);
     return ok({ closed: true });
@@ -260,6 +262,7 @@ export class SessionHost {
   /** Runs one turn to its end and reports how it ended. Never rejects: a failure is a notice and an error outcome. */
   private async runTurn(live: Live, turn: RunningTurn, text: string): Promise<void> {
     const { turnId } = turn;
+    cancelCapture(live.session.id);
     this.emitController(live, turnId, { kind: 'turn.started', turnId, input: text });
     let outcome: 'done' | 'interrupted' | 'error' = 'done';
     try {
@@ -276,6 +279,10 @@ export class SessionHost {
     }
     if (live.turn === turn) live.turn = undefined;
     this.emitController(live, turnId, { kind: 'turn.ended', turnId, outcome });
+    // Facts about the owner are saved a little after the turn, unless another turn starts first (memory.capture).
+    scheduleCapture(live.session.config, live.session, (saved) =>
+      this.emitEvent(live, undefined, { type: 'notice', text: captureNotice(saved.length) }),
+    );
   }
 
   /**

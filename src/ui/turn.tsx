@@ -2,6 +2,7 @@ import { Box, Text } from 'ink';
 import { type RefObject, useMemo, useRef, useState } from 'react';
 import type { ApprovalAnswer, ApprovalRequest, Session } from '../agent/session';
 import { shellContext } from '../attachments';
+import { cancelCapture, captureNotice, scheduleCapture } from '../memory/capture';
 import { runShell } from '../settings';
 import type { PlanStep, Risk } from '../tools/registry';
 import { speak, speakable } from '../voice';
@@ -140,6 +141,7 @@ export function useTurn({
   // ── one conversation turn ─────────────────────────────────────────────────
   async function runTurn(text: string, opts: TurnOptions = {}) {
     const s = sessionRef.current;
+    cancelCapture(s.id);
     if (!oneShot) push({ kind: 'user', text: opts.display ?? text });
     const ac = new AbortController();
     abortRef.current = ac;
@@ -333,7 +335,11 @@ export function useTurn({
       abortRef.current = null;
       refreshStatus();
       if (oneShot) setTimeout(() => exit(), 0);
-      else onIdle();
+      else {
+        // Facts about the owner are saved a little after the turn, unless another turn starts first (memory.capture).
+        scheduleCapture(s.config, s, (saved) => notice(captureNotice(saved.length), 'ok'));
+        onIdle();
+      }
     }
   }
 

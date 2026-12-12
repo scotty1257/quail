@@ -16,6 +16,7 @@ const MAPS: Record<string, 'number' | 'string' | 'object' | 'any'> = {
 
 const ENUMS: Record<string, string[]> = {
   grounding: ['off', 'auto', 'always'],
+  'memory.capture': ['auto', 'ask', 'off'],
   'thinking.policy': ['router', 'fixed'],
   'web.provider': ['auto', 'ollama', 'brave', 'firecrawl', 'searxng', 'duckduckgo', 'none'],
   'checks.auto': ['off', 'build', 'test'],

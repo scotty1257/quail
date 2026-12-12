@@ -91,6 +91,7 @@ export function migrateMemorySchema(handle: Handle, addColumn: (h: Handle, t: st
       reverts TEXT, reverted INTEGER NOT NULL DEFAULT 0
     );
     CREATE INDEX IF NOT EXISTS memory_events_memory ON memory_events(memory_uid, seq);
+    CREATE TABLE IF NOT EXISTS memory_capture (session_id TEXT PRIMARY KEY, upto INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS memory_entities (
       id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, kind TEXT NOT NULL
     );
@@ -473,4 +474,21 @@ export function markUsed(uids: string[]): void {
     const now = Date.now();
     for (const uid of uids) stmt.run(now, uid);
   });
+}
+
+/** How many of a session's messages automatic capture has read (0 when it hasn't run). */
+export function capturedUpto(sessionId: string): number {
+  const r = getDb().prepare('SELECT upto FROM memory_capture WHERE session_id = ?').get(sessionId) as
+    | { upto: number }
+    | undefined;
+  return r?.upto ?? 0;
+}
+
+/** Move a session's capture cursor. */
+export function setCapturedUpto(sessionId: string, upto: number): void {
+  getDb()
+    .prepare(
+      'INSERT INTO memory_capture (session_id, upto) VALUES (?, ?) ON CONFLICT(session_id) DO UPDATE SET upto = excluded.upto',
+    )
+    .run(sessionId, upto);
 }

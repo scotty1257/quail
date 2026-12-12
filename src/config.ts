@@ -137,6 +137,11 @@ export interface Config {
   edits: { maxRewriteLines: number };
   /** Active performance profile (see `quail profile`); empty = none. */
   profile: string;
+  /**
+   * What quail remembers about you. capture: auto saves facts from every conversation without asking (with a notice
+   * and /memory undo), ask offers them for review when a chat ends, off saves only what you or the model save.
+   */
+  memory: { capture: 'auto' | 'ask' | 'off' };
   /** Models whose context is pinned by the active profile (num_ctx is then never sent). Set by loadConfig. */
   pinned?: string[];
   /** The config file didn't parse (only set for `quail doctor`, which carries on with the defaults). */
@@ -289,6 +294,7 @@ export const DEFAULTS: Config = {
   tools: { surface: 'core', maxOutputTokens: 4000 },
   edits: { maxRewriteLines: 40 },
   profile: '',
+  memory: { capture: 'auto' },
   providers: DEFAULT_PROVIDERS,
 };
 
@@ -304,7 +310,7 @@ function merge<T>(base: T, over: unknown): T {
 }
 
 /** Looks like a credential: an API key prefix, or a long run of key-ish characters. */
-const SECRETISH =
+export const SECRETISH =
   /\b(?:sk|pk|rk|ghp|gho|github_pat|xox[abp]|AKIA|AIza|hf)[-_][A-Za-z0-9_-]{8,}|\b[A-Za-z0-9_-]{32,}\b/g;
 
 /**
@@ -512,6 +518,9 @@ export const CONFIG_TEMPLATE = `# quail configuration — every key is optional;
 # provider = "auto"   # auto | ollama (OLLAMA_API_KEY) | brave (BRAVE_API_KEY) | firecrawl (FIRECRAWL_API_KEY) | searxng | duckduckgo (no key) | none
 #                     # auto picks the first that is set up, falling back to duckduckgo
 # searxngUrl = "http://localhost:8080"
+
+[memory]
+# capture = "auto"    # auto (remember facts about you as you talk; /memory undo) | ask (review when a chat ends) | off
 
 [theme]
 # accent = "#b794f6"

@@ -246,7 +246,7 @@ const suggestPrompt = (known: string) =>
     'Only facts the user stated or clearly implied about themselves.',
     'Skip technical details of the work in the conversation: code, files, bugs, tools, configuration, and where keys or secrets are kept.',
     'Skip anything temporary, trivial, about the assistant, or already known.',
-    'Return at most 5; return an empty list if nothing qualifies.',
+    'Return at most 8; return an empty list if nothing qualifies.',
     '',
     'Already known:',
     known,
@@ -299,7 +299,7 @@ export async function suggestMemories(c: Config, messages: Message[]): Promise<s
       if (out.some((o) => norm(o) === norm(f))) continue;
       out.push(f.trim());
     }
-    return out.slice(0, 5);
+    return out.slice(0, 8);
   } catch {
     return [];
   }

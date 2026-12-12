@@ -1,0 +1,201 @@
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { Message } from 'ollama';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const client = vi.hoisted(() => ({
+  embed: vi.fn(),
+  listModels: vi.fn(),
+  complete: vi.fn(),
+}));
+vi.mock('../src/llm/client', () => client);
+
+const { DEFAULTS } = await import('../src/config');
+const store = await import('../src/store/db');
+const journal = await import('../src/store/memory');
+const memory = await import('../src/memory');
+const capture = await import('../src/memory/capture');
+const { exitSteps } = await import('../src/interaction/lifecycle');
+
+type Capture = 'auto' | 'ask' | 'off';
+const config = (mode: Capture = 'auto', embed = '') => {
+  const c = structuredClone(DEFAULTS);
+  c.memory.capture = mode;
+  c.models.embed = embed;
+  return c;
+};
+
+/** Answer each kind of fast-model call by its system prompt. */
+function replies(r: { facts?: string[]; compare?: object }) {
+  client.complete.mockImplementation(async (_host: string, req: { messages: Message[] }) => {
+    const system = String(req.messages[0].content);
+    if (/Extract durable facts/.test(system)) return JSON.stringify({ facts: r.facts ?? [] });
+    if (/maintain a list of facts/.test(system))
+      return JSON.stringify(r.compare ?? { match: 0, relation: 'different' });
+    if (/sort facts/.test(system)) return JSON.stringify({ kind: 'fact', sensitive: false, entities: [] });
+    return '';
+  });
+}
+
+const chat = (id: string, ...userLines: string[]) => ({
+  id,
+  mode: 'chat' as const,
+  cwd: tmpdir(),
+  messages: userLines.flatMap((content): Message[] => [
+    { role: 'user', content },
+    { role: 'assistant', content: 'Noted.' },
+  ]),
+});
+
+const askedToExtract = () =>
+  client.complete.mock.calls.filter((call) => /Extract durable facts/.test(String(call[1].messages[0].content))).length;
+
+beforeEach(() => {
+  store.closeDb();
+  store.getDb(join(mkdtempSync(join(tmpdir(), 'quail-capture-')), 'quail.db'));
+  memory.resetEmbedState();
+  client.embed.mockReset().mockResolvedValue(undefined);
+  client.listModels.mockReset().mockResolvedValue([]);
+  client.complete.mockReset();
+});
+afterEach(() => {
+  vi.useRealTimers();
+  store.closeDb();
+});
+
+describe('captureFromSession', () => {
+  it('captures new facts once', async () => {
+    replies({ facts: ['Lives in Leeds.', 'Is a nurse.'] });
+    const s = chat('s1', 'I am a nurse in Leeds.');
+    const saved = await capture.captureFromSession(config(), s);
+    expect(saved.map((r) => r.text).sort()).toEqual(['Is a nurse.', 'Lives in Leeds.']);
+    expect(saved.every((r) => r.source === 'auto' && r.sessionId === 's1')).toBe(true);
+    client.complete.mockClear();
+    expect(await capture.captureFromSession(config(), s)).toEqual([]);
+    expect(client.complete).not.toHaveBeenCalled();
+  });
+
+  it('reads only what was said since the last capture', async () => {
+    replies({ facts: [] });
+    const s = chat('s2', 'I am a nurse.');
+    await capture.captureFromSession(config(), s);
+    s.messages.push({ role: 'user', content: 'I also keep bees.' }, { role: 'assistant', content: 'Nice.' });
+    await capture.captureFromSession(config(), s);
+    const transcript = String(client.complete.mock.calls.at(-1)?.[1].messages[1].content);
+    expect(transcript).toContain('I also keep bees.');
+    expect(transcript).not.toContain('I am a nurse.');
+  });
+
+  it('never stores a secret', async () => {
+    replies({ facts: ['Their API key is sk-live-4f9a8b7c6d5e4f3a.', 'Their password is hunter22.', 'Likes jazz.'] });
+    const saved = await capture.captureFromSession(config(), chat('s3', 'my key is sk-live-4f9a8b7c6d5e4f3a'));
+    expect(saved.map((r) => r.text)).toEqual(['Likes jazz.']);
+    expect(journal.activeRecords().map((r) => r.text)).toEqual(['Likes jazz.']);
+  });
+
+  it('a wrong capture is undone', async () => {
+    client.embed.mockResolvedValue([[1, 0, 0]]);
+    const c = config('auto', 'embeddinggemma');
+    replies({ facts: [] });
+    await memory.saveMemory(c, 'Lives in Porto.');
+    replies({ facts: ['Lives in Lisbon.'], compare: { match: 1, relation: 'update' } });
+    await capture.captureFromSession(c, chat('s4', 'We moved to Lisbon.'));
+    expect(journal.activeRecords().map((r) => r.text)).toEqual(['Lives in Lisbon.']);
+    journal.undoLastEvent(journal.deviceName());
+    expect(journal.activeRecords().map((r) => r.text)).toEqual(['Lives in Porto.']);
+  });
+
+  it('off saves nothing', async () => {
+    replies({ facts: ['Likes jazz.'] });
+    expect(await capture.captureFromSession(config('off'), chat('s5', 'I like jazz.'))).toEqual([]);
+    expect(client.complete).not.toHaveBeenCalled();
+  });
+
+  it('skips harness messages', async () => {
+    replies({ facts: [] });
+    const s = chat('s6', '[automatic check] npm test failed', 'I like jazz.');
+    await capture.captureFromSession(config(), s);
+    const transcript = String(client.complete.mock.calls.at(-1)?.[1].messages[1].content);
+    expect(transcript).not.toContain('automatic check');
+  });
+
+  it('runs in code mode too', async () => {
+    replies({ facts: ['Prefers tabs.'] });
+    const s = { ...chat('s7', 'I prefer tabs.'), mode: 'code' as const };
+    expect((await capture.captureFromSession(config(), s)).map((r) => r.text)).toEqual(['Prefers tabs.']);
+  });
+});
+
+describe('scheduleCapture', () => {
+  it('captures 20 seconds after a turn ends', async () => {
+    vi.useFakeTimers();
+    replies({ facts: ['Likes jazz.'] });
+    const onSaved = vi.fn();
+    capture.scheduleCapture(config(), chat('t1', 'I like jazz.'), onSaved);
+    await vi.advanceTimersByTimeAsync(19_000);
+    expect(askedToExtract()).toBe(0);
+    await vi.advanceTimersByTimeAsync(2_000);
+    await vi.waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
+    expect(onSaved.mock.calls[0][0].map((r: { text: string }) => r.text)).toEqual(['Likes jazz.']);
+  });
+
+  it('does not run while a turn is in flight', async () => {
+    vi.useFakeTimers();
+    replies({ facts: ['Likes jazz.'] });
+    const onSaved = vi.fn();
+    capture.scheduleCapture(config(), chat('t2', 'I like jazz.'), onSaved);
+    await vi.advanceTimersByTimeAsync(10_000);
+    capture.cancelCapture('t2'); // the owner sent another message
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(onSaved).not.toHaveBeenCalled();
+    expect(askedToExtract()).toBe(0);
+  });
+
+  it('does nothing when capture is not auto', async () => {
+    vi.useFakeTimers();
+    replies({ facts: ['Likes jazz.'] });
+    const onSaved = vi.fn();
+    capture.scheduleCapture(config('ask'), chat('t3', 'I like jazz.'), onSaved);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(onSaved).not.toHaveBeenCalled();
+  });
+
+  it('flushCapture runs a pending capture now', async () => {
+    vi.useFakeTimers();
+    replies({ facts: ['Likes jazz.'] });
+    const onSaved = vi.fn();
+    capture.scheduleCapture(config(), chat('t4', 'I like jazz.'), onSaved);
+    await capture.flushCapture('t4');
+    expect(onSaved).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(onSaved).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('looksSecret', () => {
+  it('spots keys, tokens and passwords, and passes ordinary facts', () => {
+    for (const s of [
+      'Their API key is sk-live-4f9a8b7c6d5e4f3a.',
+      'GitHub token ghp_abcdefghijklmnopqrstuvwx.',
+      'Their password is hunter22.',
+      'Keeps SSH keys in ~/.ssh/id_ed25519.',
+    ])
+      expect(capture.looksSecret(s), s).toBe(true);
+    for (const s of ['Likes jazz.', 'Has a beagle named Pepper.', 'Works on password managers.'])
+      expect(capture.looksSecret(s), s).toBe(false);
+  });
+});
+
+describe('the notice and the exit review', () => {
+  it('says how many and how to undo', () => {
+    expect(capture.captureNotice(2)).toBe('Remembered 2 things about you. /memory undo takes them back.');
+    expect(capture.captureNotice(1)).toBe('Remembered 1 thing about you. /memory undo takes it back.');
+  });
+
+  it('ask keeps the exit review', () => {
+    expect(exitSteps({ busy: false, mode: 'chat', userTurns: 2, capture: 'ask' }).offerMemories).toBe(true);
+    expect(exitSteps({ busy: false, mode: 'chat', userTurns: 2, capture: 'auto' }).offerMemories).toBe(false);
+    expect(exitSteps({ busy: false, mode: 'chat', userTurns: 2, capture: 'off' }).offerMemories).toBe(false);
+  });
+});
