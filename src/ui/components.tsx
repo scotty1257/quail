@@ -123,6 +123,21 @@ export function Panel({
   );
 }
 
+/**
+ * The margins that line the transcript and the typing box up with the header's text: the header pads its line by two
+ * columns, and a box's left bar plus its padding takes one more, so one column on the left and two on the right.
+ */
+export const INSET = { left: 1, right: 2 } as const;
+
+/** Lays its children out inside INSET, so transcript items and the typing box share the header's edges. */
+export function Inset({ children }: { children: ReactNode }) {
+  return (
+    <Box flexDirection="column" marginLeft={INSET.left} marginRight={INSET.right} flexShrink={0}>
+      {children}
+    </Box>
+  );
+}
+
 export function UserMessage({ text }: { text: string }) {
   return (
     <Panel bar={theme.accent2} paddingY={1} marginTop={1} marginBottom={1}>

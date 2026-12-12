@@ -118,6 +118,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - A big model directing a small one: with `models.agent` set to a smaller model, the `task` tool tells the main model to give its subagents narrow jobs and check their reports, and each subagent's line names its model.
 
 ### Changed
+- The transcript and the typing box sit one column in from the left and two from the right, lined up with the header.
 - Semantic memory is off by default, because its embedding model was an Ollama model. Memory still recalls by keyword. Set `models.embed` (for example `embeddinggemma`) to turn it back on.
 - The heavy model now defaults to the same model as every other mode, so escalating to it changes nothing. The `gpt-oss:20b` context and keep-alive defaults are gone.
 - The spinner no longer says how many tokens of prompt the model is reading; it shows the turn's word until the reply starts. `/perf` still has the numbers.

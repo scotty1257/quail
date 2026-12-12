@@ -12,7 +12,7 @@ import { Approval } from './approval';
 import { useTerminalChrome } from './chrome';
 import { pasteClipboardImage } from './clipboard';
 import { complete } from './complete';
-import { MemoryReview, Select, useTicker } from './components';
+import { Inset, MemoryReview, Select, useTicker } from './components';
 import type { ConflictChoice, ConflictPrompt } from './conflict';
 import { ConflictDialog } from './conflictdialog';
 import { ConnectBox } from './connect';
@@ -361,118 +361,124 @@ export function App({
   });
 
   const turnView = (
-    <TurnView
-      {...live}
-      phase={phase}
-      frame={frame}
-      width={width}
-      expanded={expanded}
-      first={!items.length || items[items.length - 1].kind !== 'md'}
-    />
+    <Inset>
+      <TurnView
+        {...live}
+        phase={phase}
+        frame={frame}
+        width={width}
+        expanded={expanded}
+        first={!items.length || items[items.length - 1].kind !== 'md'}
+      />
+    </Inset>
   );
 
   const bottom = (
     <>
-      {connect ? (
-        <ConnectBox
-          provider={connect.provider}
-          onClose={(saved) => {
-            setConnect(null);
-            if (saved) notice(saved, 'ok');
-          }}
-        />
-      ) : null}
-      {settings ? (
-        <SettingsPanel
-          config={session.config}
-          path={configPath()}
-          height={Math.max(6, (rows || 24) - 12)}
-          onApplied={(field, value) => applyLive(session, field, value)}
-          onClose={() => setSettings(false)}
-        />
-      ) : null}
-      {approval ? (
-        <Approval
-          req={approval.req}
-          autoAvailable={session.mode === 'code'}
-          width={width}
-          maxPreviewLines={Math.max(6, (rows || 24) - 16)}
-          onAnswer={(a) => {
-            approval.resolve(a);
-            setApproval(null);
-          }}
-        />
-      ) : null}
+      <Inset>
+        {connect ? (
+          <ConnectBox
+            provider={connect.provider}
+            onClose={(saved) => {
+              setConnect(null);
+              if (saved) notice(saved, 'ok');
+            }}
+          />
+        ) : null}
+        {settings ? (
+          <SettingsPanel
+            config={session.config}
+            path={configPath()}
+            height={Math.max(6, (rows || 24) - 12)}
+            onApplied={(field, value) => applyLive(session, field, value)}
+            onClose={() => setSettings(false)}
+          />
+        ) : null}
+        {approval ? (
+          <Approval
+            req={approval.req}
+            autoAvailable={session.mode === 'code'}
+            width={width}
+            maxPreviewLines={Math.max(6, (rows || 24) - 16)}
+            onAnswer={(a) => {
+              approval.resolve(a);
+              setApproval(null);
+            }}
+          />
+        ) : null}
 
-      {conflict ? (
-        <ConflictDialog
-          prompt={conflict}
-          width={width}
-          maxPreviewLines={Math.max(6, (rows || 24) - 16)}
-          onChoose={(c) => answerConflict(conflict, c)}
-        />
-      ) : null}
+        {conflict ? (
+          <ConflictDialog
+            prompt={conflict}
+            width={width}
+            maxPreviewLines={Math.max(6, (rows || 24) - 16)}
+            onChoose={(c) => answerConflict(conflict, c)}
+          />
+        ) : null}
 
-      {picker ? (
-        <Select
-          title={picker.title}
-          items={picker.items}
-          onCancel={() => setPicker(null)}
-          onSelect={(v) => {
-            setPicker(null);
-            picker.onSelect(v);
-          }}
-        />
-      ) : null}
+        {picker ? (
+          <Select
+            title={picker.title}
+            items={picker.items}
+            onCancel={() => setPicker(null)}
+            onSelect={(v) => {
+              setPicker(null);
+              picker.onSelect(v);
+            }}
+          />
+        ) : null}
 
-      {review ? (
-        <MemoryReview
-          facts={review}
-          onDone={async (keep) => {
-            for (const f of keep) await saveMemory(session.config, f);
-            if (keep.length) notice(`Remembered ${keep.length} thing${keep.length === 1 ? '' : 's'}`, 'ok');
-            setReview(null);
-            setTimeout(() => exit(), 50);
-          }}
-        />
-      ) : null}
+        {review ? (
+          <MemoryReview
+            facts={review}
+            onDone={async (keep) => {
+              for (const f of keep) await saveMemory(session.config, f);
+              if (keep.length) notice(`Remembered ${keep.length} thing${keep.length === 1 ? '' : 's'}`, 'ok');
+              setReview(null);
+              setTimeout(() => exit(), 50);
+            }}
+          />
+        ) : null}
 
-      <TurnStatus busy={busy} waiting={!!approval} frame={frame} status={status} session={session} />
+        <TurnStatus busy={busy} waiting={!!approval} frame={frame} status={status} session={session} />
 
-      {queued.map((q, i) => (
-        <Box key={i}>
-          <Text color={theme.faint}>{'⧗ queued: '}</Text>
-          <Text color={theme.muted}>{truncateEnd(q, width - 24)}</Text>
-          {i === queued.length - 1 ? <Text color={theme.faint}> · ↑ to edit</Text> : null}
-        </Box>
-      ))}
+        {queued.map((q, i) => (
+          <Box key={i}>
+            <Text color={theme.faint}>{'⧗ queued: '}</Text>
+            <Text color={theme.muted}>{truncateEnd(q, width - 24)}</Text>
+            {i === queued.length - 1 ? <Text color={theme.faint}> · ↑ to edit</Text> : null}
+          </Box>
+        ))}
+      </Inset>
 
       {!oneShot && !review ? (
         <Box flexDirection="column">
-          <TextInput
-            active={!approval && !picker && !conflict && !connect && !settings && phase !== 'remembering'}
-            onSubmit={submit}
-            onChange={setInputValue}
-            history={history.current}
-            complete={completer}
-            onSuggesting={setSuggesting}
-            escClears={!busy}
-            recall={busy ? recallQueued : undefined}
-            pasteImage={pasteClipboardImage}
-            shellPrefix
-            voice={session.config.voice}
-            onDictating={setDictating}
-            borderColor={busy ? pulse(frame) : undefined}
-            placeholder={
-              busy
-                ? 'Type to queue a follow-up… (esc to interrupt)'
-                : session.planMode
-                  ? 'Describe the change — quail will investigate and propose a plan'
-                  : session.mode === 'code'
-                    ? 'Ask quail to build, fix or explain something (@ for files, ! for shell)'
-                    : 'Message quail (@ to attach a file, ! for shell)'
-            }
-          />
+          <Inset>
+            <TextInput
+              active={!approval && !picker && !conflict && !connect && !settings && phase !== 'remembering'}
+              onSubmit={submit}
+              onChange={setInputValue}
+              history={history.current}
+              complete={completer}
+              onSuggesting={setSuggesting}
+              escClears={!busy}
+              recall={busy ? recallQueued : undefined}
+              pasteImage={pasteClipboardImage}
+              shellPrefix
+              voice={session.config.voice}
+              onDictating={setDictating}
+              borderColor={busy ? pulse(frame) : undefined}
+              placeholder={
+                busy
+                  ? 'Type to queue a follow-up… (esc to interrupt)'
+                  : session.planMode
+                    ? 'Describe the change — quail will investigate and propose a plan'
+                    : session.mode === 'code'
+                      ? 'Ask quail to build, fix or explain something (@ for files, ! for shell)'
+                      : 'Message quail (@ to attach a file, ! for shell)'
+              }
+            />
+          </Inset>
           {suggesting ? null : (
             <StatusBar
               session={session}

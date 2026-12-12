@@ -1,6 +1,6 @@
 import { useRef } from 'react';
 import type { Session } from '../agent/session';
-import { AssistantBlock, Banner, Notice, StatsLine, ThoughtLine, ToolLine, UserMessage } from './components';
+import { AssistantBlock, Banner, Inset, Notice, StatsLine, ThoughtLine, ToolLine, UserMessage } from './components';
 import { renderMarkdown } from './markdown';
 import type { Item } from './transcript';
 
@@ -46,7 +46,7 @@ export function useItemRenderer({
     }
     return r;
   };
-  return (it: Item) => {
+  const draw = (it: Item) => {
     switch (it.kind) {
       case 'banner':
         return (
@@ -96,4 +96,5 @@ export function useItemRenderer({
         );
     }
   };
+  return (it: Item) => (it.kind === 'banner' ? draw(it) : <Inset key={it.id}>{draw(it)}</Inset>);
 }
