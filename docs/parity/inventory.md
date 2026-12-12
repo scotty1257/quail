@@ -135,7 +135,6 @@ Classifications:
 | flag:--deny | flag | --deny |  |
 | flag:--depths | flag | --depths |  |
 | flag:--fixtures | flag | --fixtures |  |
-| flag:--force | flag | --force |  |
 | flag:--help | flag | --help |  |
 | flag:--id | flag | --id |  |
 | flag:--keep-alive | flag | --keep-alive |  |

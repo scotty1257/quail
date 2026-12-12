@@ -3,7 +3,6 @@ import { managedLocal } from '../../llamastart';
 import { listModels, makeRoomFor, modelCapabilities } from '../../llm/client';
 import { isRemote, KEY_PAGES, listProviders, missingKey, remoteModel } from '../../llm/providers';
 import { listLocalModels } from '../../localmodels';
-import { fitHint } from '../../memfit';
 import { configPath } from '../../paths';
 import { tildify } from '../../util/format';
 import { type CommandContext, type PickItem, wantedOn } from './host';
@@ -116,7 +115,6 @@ export async function cmdModel(ctx: CommandContext) {
           hint: [
             m.params,
             `${(m.size / 1e9).toFixed(1)} GB`,
-            fitHint(m.size),
             m.caps.includes('vision') ? 'vision' : '',
             m.caps.includes('tools') ? '' : 'no tools',
             m.name === s.model ? '(current)' : '',

@@ -1,10 +1,9 @@
-import { type Fit, modelFit } from './memfit';
 import { USER_AGENT } from './util/http';
 import { displayText } from './util/text';
 
 /**
  * Looking up GGUF models on Hugging Face: search for repos, then read one repo's files grouped by quantisation with
- * a memory-fit verdict, so a picker can offer "which quant of this model will run here". Plain fetch against the
+ * their sizes, so a picker can offer each quant of a model. Plain fetch against the
  * public Hub API; HF_TOKEN is sent only when set, for gated and private repos. Everything the Hub sends is untrusted:
  * strings are stripped of terminal escapes before they leave this module, and file paths that could escape a
  * download folder are dropped.
@@ -20,14 +19,13 @@ const SUMMARY_MAX = 400;
 const README_MAX_BYTES = 512 * 1024;
 
 /**
- * Options shared by every call. `ram` overrides the machine's memory for the fit verdict (tests use it). HF_TOKEN is
+ * Options shared by every call. HF_TOKEN is
  * sent to `baseUrl`, so `baseUrl` is for tests only and must never come from config or anything a user can set.
  */
 export interface HfOptions {
   baseUrl?: string;
   timeoutMs?: number;
   signal?: AbortSignal;
-  ram?: number;
 }
 
 /** One search hit. The search API gives createdAt but not lastModified, so either may be missing. */
@@ -53,9 +51,6 @@ export interface HfFile {
   sha256?: string;
 }
 
-/** A memory-fit verdict, or 'unknown' when a file's size is missing, which must never read as fitting. */
-export type HfFit = Fit | 'unknown';
-
 /**
  * One quantisation of a model: a display name unique within the repo (Q4_K_M, UD-Q4_K_XL…), its files (several when
  * split) and their total size, missing when any file's size is unknown. `complete` is false for a split model
@@ -65,7 +60,6 @@ export interface HfQuant {
   name: string;
   files: HfFile[];
   size?: number;
-  fit: HfFit;
   complete: boolean;
 }
 
@@ -114,7 +108,7 @@ export async function searchModels(query: string, opts: HfOptions & { limit?: nu
   return body.map(toModel);
 }
 
-/** Everything the picker needs about one repo: metadata, a short card summary, and its quants with a fit verdict. */
+/** Everything the picker needs about one repo: metadata, a short card summary, and its quants with their sizes. */
 export async function modelDetails(repo: string, opts: HfOptions = {}): Promise<HfModelDetails> {
   const path = repoPath(repo);
   const [m, readme] = await Promise.all([
@@ -134,7 +128,7 @@ export async function modelDetails(repo: string, opts: HfOptions = {}): Promise<
     contextLength: count(gguf.context_length),
     architecture: text(gguf.architecture),
     summary: cardSummary(readme),
-    quants: groupQuants(files, opts.ram),
+    quants: groupQuants(files),
     projectors: files.filter((f) => isGguf(f.path) && isProjector(f.path)),
   };
 }
@@ -170,10 +164,10 @@ export function isProjector(path: string): boolean {
 
 /**
  * GGUF model files grouped into quants, smallest first. A split model (`-00001-of-00003.gguf`, often in a folder
- * named after the quant) is one quant whose size is the sum of its shards, since that is what has to fit in memory.
+ * named after the quant) is one quant whose size is the sum of its shards, since that is what gets loaded.
  * Projectors and non-GGUF files are left out.
  */
-export function groupQuants(files: HfFile[], ram?: number): HfQuant[] {
+export function groupQuants(files: HfFile[]): HfQuant[] {
   const groups = new Map<string, { stem: string; shards?: number; files: HfFile[] }>();
   for (const f of files) {
     if (!isGguf(f.path) || isProjector(f.path)) continue;
@@ -193,7 +187,6 @@ export function groupQuants(files: HfFile[], ram?: number): HfQuant[] {
         name: parseQuantName(`${stem}.gguf`) ?? baseName(stem),
         files: group.sort((a, b) => a.path.localeCompare(b.path)),
         size,
-        fit: size === undefined ? ('unknown' as const) : modelFit(size, ram),
         complete: shards === undefined || hasEveryShard(group, shards),
       },
     };

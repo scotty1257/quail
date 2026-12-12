@@ -78,7 +78,6 @@ class Bad extends Error {}
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
-const FITS = new Set(['ok', 'tight', 'too-big', 'unknown']);
 
 function str(v: unknown): string {
   if (typeof v !== 'string') throw new Bad();
@@ -107,13 +106,12 @@ function toFile(v: unknown): HfFile {
 }
 
 function toQuant(v: unknown): HfQuant {
-  if (!isObject(v) || typeof v.complete !== 'boolean' || typeof v.fit !== 'string' || !FITS.has(v.fit)) throw new Bad();
+  if (!isObject(v) || typeof v.complete !== 'boolean') throw new Bad();
   const size = optNum(v.size);
   return {
     name: str(v.name),
     files: arr(v.files).map(toFile),
     ...(size !== undefined ? { size } : {}),
-    fit: v.fit as HfQuant['fit'],
     complete: v.complete,
   };
 }

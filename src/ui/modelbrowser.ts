@@ -39,7 +39,7 @@ export interface BrowserDeps {
   pull: (
     repo: string,
     quant: string,
-    o: { projector: boolean; force: boolean; signal: AbortSignal; onProgress: (p: PullProgress) => void },
+    o: { projector: boolean; signal: AbortSignal; onProgress: (p: PullProgress) => void },
   ) => Promise<PullResult>;
   /**
    * Make the running llama-server see a new model. `listed`: it lists the model now (or none runs, and the next start
@@ -197,7 +197,6 @@ export class ModelBrowser {
     try {
       const result = await this.deps.pull(e.repo, e.quant, {
         projector: e.projector,
-        force: e.force,
         signal,
         onProgress: (p) => {
           const now = Date.now();
@@ -260,10 +259,10 @@ export function pickerError(message: string): string {
  */
 export function browserDeps(
   config: Config,
-  o: Pick<BrowserDeps, 'select' | 'notice'> & { baseUrl?: string; ram?: number },
+  o: Pick<BrowserDeps, 'select' | 'notice'> & { baseUrl?: string },
 ): BrowserDeps {
   const folder = modelsFolderPath(config.local);
-  const hub = { baseUrl: o.baseUrl, ram: o.ram };
+  const hub = { baseUrl: o.baseUrl };
   return {
     folder,
     select: o.select,

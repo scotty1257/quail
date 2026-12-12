@@ -4,12 +4,11 @@ import { managedLocal } from '../llamastart';
 import { allCalibrations } from '../llm/calibration';
 import { listModels } from '../llm/client';
 import { missingKey, remoteModel } from '../llm/providers';
-import { gb, memoryBudget, modelFit } from '../memfit';
+import { gb } from '../util/bytes';
 import type { Check } from './check';
 
 /**
- * The model server and the models each role uses: whether Ollama answers, whether each Ollama model is pulled and
- * fits the GPU, and whether each hosted model's provider has a key. Ollama is only checked when a role uses it, and
+ * The model server and the models each role uses: whether Ollama answers, whether each Ollama model is pulled, and whether each hosted model's provider has a key. Ollama is only checked when a role uses it, and
  * quail's own llama-server is checked in ./local.ts.
  */
 export async function modelChecks(config: Config): Promise<Check[]> {
@@ -29,7 +28,7 @@ export async function modelChecks(config: Config): Promise<Check[]> {
   return out;
 }
 
-/** Whether Ollama answers, and whether each role's Ollama model (`ollama`: role → model pairs) is pulled and fits. */
+/** Whether Ollama answers, and whether each role's Ollama model (`ollama`: role → model pairs) is pulled. */
 async function ollamaChecks(config: Config, ollama: [string, string][], add: (c: Check) => void) {
   let installed: Set<string> | undefined;
   const sizes = new Map<string, number>();
@@ -69,27 +68,15 @@ async function ollamaChecks(config: Config, ollama: [string, string][], add: (c:
     for (const [m, roles] of byModel) {
       const ok = installed.has(m) || installed.has(`${m}:latest`) || installed.has(m.replace(/:latest$/, ''));
       const size = sizes.get(m) ?? sizes.get(`${m}:latest`);
-      const fit = size ? modelFit(size) : 'ok';
       add(
-        ok && fit === 'too-big'
-          ? {
+        ok
+          ? { name: `Model ${m}`, status: 'ok', detail: `${roles.join(', ')}${size ? ` · ${gb(size)}` : ''}` }
+          : {
               name: `Model ${m}`,
-              status: 'warn',
-              detail: `${roles.join(', ')} · ${gb(size!)} is more than this Mac can give the GPU (~${gb(memoryBudget())})`,
-              fix: `Use a smaller model for ${roles.join(', ')}, or expect it to fail to load or swap`,
-            }
-          : ok
-            ? {
-                name: `Model ${m}`,
-                status: 'ok',
-                detail: `${roles.join(', ')}${size ? ` · ${gb(size)}${fit === 'tight' ? ' (tight fit)' : ''}` : ''}`,
-              }
-            : {
-                name: `Model ${m}`,
-                status: roles.some((r) => r !== 'embed' && r !== 'heavy') ? 'fail' : 'warn',
-                detail: `not installed (used for ${roles.join(', ')})`,
-                fix: `\`ollama pull ${m}\`, or set models.${roles[0]} in the config`,
-              },
+              status: roles.some((r) => r !== 'embed' && r !== 'heavy') ? 'fail' : 'warn',
+              detail: `not installed (used for ${roles.join(', ')})`,
+              fix: `\`ollama pull ${m}\`, or set models.${roles[0]} in the config`,
+            },
       );
     }
   }

@@ -560,17 +560,17 @@ and which one is loaded.
 
 **Downloading models.** `quail pull <owner/repo> [quant]` downloads a GGUF from Hugging Face into its own folder in
 `[local] models`, named after the repo and the quant: `quail pull ornith-ai/Ornith-1.5-9B-GGUF` gives
-`~/models/ornith-1.5-9b-q4_k_m/`, ready as `local/ornith-1.5-9b-q4_k_m`. It picks Q4_K_M unless that's too big for
-this Mac (then the largest quant that fits), refuses a quant that's too big unless you add `--force`, checks disk
-space first, and checks every file against Hugging Face's sha256. ctrl+c stops it and keeps what it fetched; run the
-same command to resume (press ctrl+c twice to quit at once). `--vision` also fetches the model's vision projector.
+`~/models/ornith-1.5-9b-q4_k_m/`, ready as `local/ornith-1.5-9b-q4_k_m`. It picks Q4_K_M unless you name another
+quant and shows each quant's size; whether a model fits in memory is left to you. It checks disk space first and
+checks every file against Hugging Face's sha256. ctrl+c stops it and keeps what it fetched; run the same command to
+resume (press ctrl+c twice to quit at once). `--vision` also fetches the model's vision projector.
 llama-server reads the folder only when it starts, so quail restarts its server after a pull when no model is loaded,
 and otherwise tells you to run `pkill llama-server` when you're done with the current one. Gated or private repos need
 `HF_TOKEN`.
 
 **`/model` does the same from inside quail.** It lists the models in `[local] models` first, with their quant, size,
-fit, and whether one is loaded or can see images, then Ollama and hosted models, and ends with **Find a model on
-Hugging Face…**: search GGUF repos, read a model's summary, size, context and license, see which quants fit this Mac,
+and whether one is loaded or can see images, then Ollama and hosted models, and ends with **Find a model on
+Hugging Face…**: search GGUF repos, read a model's summary, size, context and license, see each quant's size,
 and download one (`v` adds the vision projector; esc stops and keeps what was downloaded). Then enter switches to it,
 loading it first. → on an installed model shows its details, including its Hugging Face page when quail downloaded
 it. quail asks Hugging Face only when you use Find or details, and keeps a repo's details for a day.

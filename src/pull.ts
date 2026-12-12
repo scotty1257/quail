@@ -2,12 +2,14 @@ import { type ExecFileSyncOptionsWithStringEncoding, execFileSync } from 'node:c
 import { createHash, type Hash } from 'node:crypto';
 import { constants, createReadStream, readFileSync } from 'node:fs';
 import { lstat, mkdir, open, readdir, rename, rm, stat, statfs } from 'node:fs/promises';
+import { get as httpGet, type IncomingMessage } from 'node:http';
+import { get as httpsGet } from 'node:https';
 import { join } from 'node:path';
 import type { LocalServer } from './config';
-import { closedConnection, type HfFile, type HfQuant, modelDetails, parseQuantName } from './hf';
+import { type HfFile, type HfQuant, modelDetails, parseQuantName } from './hf';
 import { ensureLlamaServer, llamaHealth, modelsFolderPath, readModelList } from './llamastart';
-import { gb } from './memfit';
 import { writePrivateFile } from './privatefs';
+import { gb } from './util/bytes';
 import { USER_AGENT } from './util/http';
 
 /**
@@ -50,14 +52,10 @@ export interface PullOptions {
   folder: string;
   onProgress?: (p: PullProgress) => void;
   signal?: AbortSignal;
-  /** Download a quant that is too big for this Mac's memory anyway. */
-  force?: boolean;
   /** Also download the repo's vision projector (mmproj), which vision models need beside the weights. */
   projector?: boolean;
   /** HF_TOKEN is sent here, so this is for tests only and must never come from config. */
   baseUrl?: string;
-  /** Overrides the machine's memory for the fit verdict (tests). */
-  ram?: number;
   statfs?: StatFs;
   /** How long a download may send nothing before it counts as dropped. */
   stallMs?: number;
@@ -96,18 +94,14 @@ function idPart(s: string): string {
 /**
  * Download one quant of `repo` (and its projector when asked), checking each file, and resolve to where it went.
  * `quant` is matched without regard to case; when it is undefined, `pickQuant` chooses. Refuses a split quant with
- * shards missing, and one too big for this Mac unless `force`. An abort or a dropped connection keeps the `.part`
+ * shards missing. Whether the model fits in memory is the user's call, so it is not checked. An abort or a dropped connection keeps the `.part`
  * files, so the same call picks up where it stopped.
  */
 export async function pullModel(repo: string, quant: string | undefined, opts: PullOptions): Promise<PullResult> {
-  const details = await modelDetails(repo, { baseUrl: opts.baseUrl, signal: opts.signal, ram: opts.ram });
+  const details = await modelDetails(repo, { baseUrl: opts.baseUrl, signal: opts.signal });
   const chosen = pickQuant(details.quants, quant);
   if (!chosen.complete)
     throw new Error(`${repo} ${chosen.name} is missing some of its parts on Hugging Face, so it can't be loaded`);
-  if (chosen.fit === 'too-big' && !opts.force)
-    throw new Error(
-      `${repo} ${chosen.name} (${gb(chosen.size ?? 0)}) is too big for this Mac's memory: pick a smaller quant, or add --force to download it anyway. It has:\n${quantList(details.quants)}`,
-    );
   const projector = opts.projector ? pickProjector(details.projectors) : undefined;
   if (opts.projector && !projector)
     throw new Error(`${repo} has no vision projector (mmproj): it can't read images, so pull it without --vision`);
@@ -273,10 +267,9 @@ function defaultRouterDeps(local: LocalServer): RouterDeps {
 }
 
 /**
- * The quant to pull: the named one (case ignored); otherwise Q4_K_M unless it is too big; otherwise the largest that
- * fits comfortably, then the largest that fits tightly.
- * Throws with the repo's quants, their sizes and fit when the name is unknown or nothing fits, so the next command
- * can name one.
+ * The quant to pull: the named one (case ignored), otherwise Q4_K_M. Throws with the repo's quants and their sizes
+ * when the name is unknown, or when none was named and the repo has no complete Q4_K_M, so the next command can name
+ * one.
  */
 export function pickQuant(quants: HfQuant[], name?: string): HfQuant {
   if (quants.length === 0) throw new Error('This repo has no GGUF model files to pull');
@@ -285,18 +278,9 @@ export function pickQuant(quants: HfQuant[], name?: string): HfQuant {
     if (hit) return hit;
     throw new Error(`No quant ${name} in this repo. It has:\n${quantList(quants)}`);
   }
-  const preferred = quants.find((q) => q.name === DEFAULT_QUANT && q.complete && q.fit !== 'too-big');
+  const preferred = quants.find((q) => q.name === DEFAULT_QUANT && q.complete);
   if (preferred) return preferred;
-  // Comfortable first, then tight: a tight fit still runs, with less room for context.
-  for (const fit of ['ok', 'tight'] as const) {
-    const largest = quants
-      .filter((q) => q.fit === fit && q.complete)
-      .reduce<HfQuant | undefined>((a, q) => (!a || (q.size ?? 0) > (a.size ?? 0) ? q : a), undefined);
-    if (largest) return largest;
-  }
-  throw new Error(
-    `None of this repo's quants fits comfortably in memory: name one to pull it. It has:\n${quantList(quants)}`,
-  );
+  throw new Error(`This repo has no ${DEFAULT_QUANT}: name the quant to pull. It has:\n${quantList(quants)}`);
 }
 
 /**
@@ -346,15 +330,7 @@ function duration(sec: number): string {
 
 function quantList(quants: HfQuant[]): string {
   return quants
-    .map((q) => {
-      const notes = [
-        q.fit === 'too-big' ? 'too big' : q.fit === 'tight' ? 'tight fit' : '',
-        q.complete ? '' : 'incomplete',
-      ]
-        .filter(Boolean)
-        .join(', ');
-      return `  ${q.name} ${q.size === undefined ? 'size unknown' : gb(q.size)}${notes ? ` (${notes})` : ''}`;
-    })
+    .map((q) => `  ${q.name} ${q.size === undefined ? 'size unknown' : gb(q.size)}${q.complete ? '' : ' (incomplete)'}`)
     .join('\n');
 }
 
@@ -496,37 +472,35 @@ async function download(
   };
   const signal = opts.signal ? AbortSignal.any([opts.signal, stall.signal]) : stall.signal;
   const headers: Record<string, string> = { 'User-Agent': USER_AGENT };
-  // The Hub redirects to its CDN; fetch drops Authorization on a cross-origin redirect, so the token stays on the Hub.
   const token = process.env.HF_TOKEN;
   if (token) headers.Authorization = `Bearer ${token}`;
   if (offset > 0) headers.Range = `bytes=${offset}-`;
   const name = baseName(part.replace(/\.part$/, ''));
   try {
-    let res: Response;
+    let res: IncomingMessage;
     try {
-      res = await fetch(url, { headers, signal, redirect: 'follow' }).catch((err) =>
-        // A kept-alive connection closed under us (see closedConnection): the GET is safe to send once more.
-        closedConnection(err) && !signal.aborted
-          ? fetch(url, { headers, signal, redirect: 'follow' })
-          : Promise.reject(err),
+      res = await getFollowing(url, headers, signal).catch((err) =>
+        // A kept-alive connection closed under us: the GET is safe to send once more.
+        closedSocket(err) && !signal.aborted ? getFollowing(url, headers, signal) : Promise.reject(err),
       );
     } catch (err) {
       throw downloadError(err, opts, stall.signal, stallMs);
     }
-    if (res.status === 416) {
-      await res.body?.cancel().catch(() => {});
+    const status = res.statusCode ?? 0;
+    if (status === 416) {
+      res.destroy();
       return 'refused';
     }
-    if (!res.ok || !res.body) {
-      await res.body?.cancel().catch(() => {});
-      throw httpError(res.status, name);
+    if (status < 200 || status >= 300) {
+      res.destroy();
+      throw httpError(status, name);
     }
     let written = offset;
     let hash = prior;
-    if (res.status === 206) {
-      const start = /^bytes (\d+)-/.exec(res.headers.get('content-range') ?? '');
+    if (status === 206) {
+      const start = /^bytes (\d+)-/.exec(String(res.headers['content-range'] ?? ''));
       if (!start || Number(start[1]) !== offset) {
-        await res.body.cancel().catch(() => {});
+        res.destroy();
         return 'refused';
       }
     } else if (offset > 0) {
@@ -537,21 +511,33 @@ async function download(
     // O_NOFOLLOW: a link planted at the part's name since the check above fails the open rather than being written through.
     const flags = constants.O_WRONLY | constants.O_CREAT | constants.O_NOFOLLOW;
     const fh = await open(part, flags | (written > 0 ? constants.O_APPEND : constants.O_TRUNC), 0o644);
+    // Socket chunks are ~16-64 KB; one write per chunk is a syscall and an await each, so they are gathered first.
+    let batch: Buffer[] = [];
+    let batched = 0;
+    const flush = async () => {
+      if (batched === 0) return;
+      const buf = batch.length === 1 ? batch[0] : Buffer.concat(batch, batched);
+      batch = [];
+      batched = 0;
+      await fh.write(buf);
+    };
     try {
-      const reader = res.body.getReader();
-      for (;;) {
-        let chunk: ReadableStreamReadResult<Uint8Array>;
-        try {
-          chunk = await reader.read();
-        } catch (err) {
-          throw downloadError(err, opts, stall.signal, stallMs);
+      try {
+        for await (const chunk of res as AsyncIterable<Buffer>) {
+          kick();
+          hash.update(chunk);
+          batch.push(chunk);
+          batched += chunk.byteLength;
+          written += chunk.byteLength;
+          if (batched >= WRITE_BATCH) await flush();
+          progress.set(written, chunk.byteLength);
         }
-        if (chunk.done) break;
-        kick();
-        await fh.write(chunk.value);
-        hash.update(chunk.value);
-        written += chunk.value.byteLength;
-        progress.set(written, chunk.value.byteLength);
+        if (!res.complete) throw new Error('the connection closed before the file was complete');
+      } catch (err) {
+        throw downloadError(err, opts, stall.signal, stallMs);
+      } finally {
+        // What arrived is kept, so the next pull resumes from it; the hash already covers it.
+        await flush();
       }
     } finally {
       await fh.close();
@@ -560,6 +546,45 @@ async function download(
   } finally {
     clearTimeout(timer);
   }
+}
+
+/** Bytes gathered before one write to the part. */
+const WRITE_BATCH = 4 * 2 ** 20;
+/** The Hub redirects once to its CDN; more than this is a loop. */
+const MAX_REDIRECTS = 5;
+
+/**
+ * GET `url` with node:http(s), following redirects, and resolve to the response once its headers arrive. Not
+ * `fetch`: measured from the 48 GB Mac against Hugging Face's CDN (us.aws.cdn.hf.co), Node 26's fetch read about
+ * 5 MB/s on one connection where node:https and curl both read 70-80 MB/s. Authorization is dropped on a redirect to
+ * another origin, as fetch does, so HF_TOKEN stays on the Hub and never reaches the CDN.
+ */
+function getFollowing(url: string, headers: Record<string, string>, signal: AbortSignal): Promise<IncomingMessage> {
+  return new Promise((resolve, reject) => {
+    const go = (target: URL, hdrs: Record<string, string>, hops: number) => {
+      const get = target.protocol === 'https:' ? httpsGet : httpGet;
+      const req = get(target, { headers: hdrs, signal }, (res) => {
+        const status = res.statusCode ?? 0;
+        const location = res.headers.location;
+        if (status < 300 || status >= 400 || status === 304 || !location) return resolve(res);
+        res.resume();
+        if (hops >= MAX_REDIRECTS) return reject(new Error('Hugging Face redirected too many times'));
+        const next = new URL(location, target);
+        if (next.protocol !== 'https:' && next.protocol !== 'http:')
+          return reject(new Error(`Hugging Face redirected to an unsupported address: ${next.protocol}`));
+        const { Authorization: _, ...rest } = hdrs;
+        go(next, next.origin === target.origin ? hdrs : rest, hops + 1);
+      });
+      req.on('error', reject);
+    };
+    go(new URL(url), headers, 0);
+  });
+}
+
+/** Whether a request failed because a kept-alive socket was closed under it, rather than a timeout or a refusal. */
+function closedSocket(err: unknown): boolean {
+  const e = err as { code?: string; message?: string };
+  return e.code === 'ECONNRESET' || /socket hang up|other side closed/i.test(e.message ?? '');
 }
 
 /** Throws, after deleting the part, when the part's size or sha256 isn't what the Hub lists. */

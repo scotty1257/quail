@@ -4,7 +4,6 @@ import { managedLocal } from '../llamastart';
 import { listModels } from '../llm/client';
 import { listProviders, remoteModel } from '../llm/providers';
 import { listLocalModels } from '../localmodels';
-import { fitHint, modelFit } from '../memfit';
 import { configPath } from '../paths';
 import { theme } from '../style';
 import type { CliArgs } from './args';
@@ -62,7 +61,7 @@ async function catalogModelsCommand(
 }
 
 /**
- * `quail models`: installed Ollama models (size, quantisation, fit), the providers (quail's own llama-server first),
+ * `quail models`: installed Ollama models (size, quantisation), the providers (quail's own llama-server first),
  * and which role uses which. Ollama not answering only stops it when a role uses an Ollama model.
  */
 async function localModelsCommand(config: Config) {
@@ -82,9 +81,7 @@ async function localModelsCommand(config: Config) {
     console.log(
       `  ${chalk.hex(r ? theme.accent : theme.text)(m.name.padEnd(w))}  ${chalk.hex(theme.muted)(`${(m.size / 1e9).toFixed(1).padStart(5)} GB`)}  ${chalk.hex(
         theme.faint,
-      )(
-        [m.params, m.quant].filter(Boolean).join(' · ').padEnd(16),
-      )}${r ? chalk.hex(theme.accent2)(r.join(', ')) : ''}${fitHint(m.size) ? chalk.hex(modelFit(m.size) === 'too-big' ? theme.warn : theme.faint)(`  ${fitHint(m.size)}`) : ''}`,
+      )([m.params, m.quant].filter(Boolean).join(' · ').padEnd(16))}${r ? chalk.hex(theme.accent2)(r.join(', ')) : ''}`,
     );
   }
   // A single-model server on the port is reported, and its folder isn't listed: it wouldn't serve those models.

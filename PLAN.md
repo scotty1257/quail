@@ -130,7 +130,7 @@ and recipes for adding a tool, config key, slash command, desktop frame or backe
 - [x] `ctrl+o` shows the last tool's full output in the transcript.
 - [x] `/rename <title>`, and `quail sessions` (list, rm, prune old ones).
 - [x] Fullscreen: `shift+PgUp`/`shift+PgDn` jump to the top/bottom of the transcript.
-- [x] Memory fit: `/model` and `quail doctor` flag models too big for this machine's RAM.
+- [x] Memory fit: `/model` and `quail doctor` flag models too big for this machine's RAM. Removed 2026-12-12: quail shows sizes and leaves fit to the user.
 - [x] MCP over HTTP (`url =`, streamable HTTP transport).
 - [x] "Reading the prompt" while a large uncached prompt is prefilled, with its size.
 - [x] macOS notification (not just the bell) when a long turn ends (`ui.notify = "system"`).

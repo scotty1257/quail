@@ -38,8 +38,6 @@ const EVIL = {
 
 const fixture = (name: string) => readFileSync(new URL(`./fixtures/hf/${name}`, import.meta.url), 'utf8');
 const GB = 1e9;
-/** A 48 GB Mac, so fit verdicts don't depend on the machine running the tests. */
-const RAM = 48 * 2 ** 30;
 
 let server: Server;
 let base: string;
@@ -140,69 +138,56 @@ describe('isProjector', () => {
 
 describe('groupQuants', () => {
   it('adds up the shards of a split model, even in a subfolder', () => {
-    const quants = groupQuants(
-      [
-        { path: 'Q8_0/M-Q8_0-00002-of-00002.gguf', size: 30 * GB },
-        { path: 'Q8_0/M-Q8_0-00001-of-00002.gguf', size: 10 * GB, sha256: 'a' },
-        { path: 'M-Q4_K_M.gguf', size: 20 * GB },
-      ],
-      RAM,
-    );
+    const quants = groupQuants([
+      { path: 'Q8_0/M-Q8_0-00002-of-00002.gguf', size: 30 * GB },
+      { path: 'Q8_0/M-Q8_0-00001-of-00002.gguf', size: 10 * GB, sha256: 'a' },
+      { path: 'M-Q4_K_M.gguf', size: 20 * GB },
+    ]);
     expect(quants.map((q) => q.name)).toEqual(['Q4_K_M', 'Q8_0']);
     const q8 = quants[1];
     expect(q8.size).toBe(40 * GB);
     expect(q8.files.map((f) => f.path)).toEqual(['Q8_0/M-Q8_0-00001-of-00002.gguf', 'Q8_0/M-Q8_0-00002-of-00002.gguf']);
-    expect(q8.fit).toBe('too-big');
-    expect(quants[0].fit).toBe('ok');
   });
 
   it('leaves out projectors and files that are not GGUF', () => {
-    const quants = groupQuants(
-      [
-        { path: 'mmproj-F16.gguf', size: GB },
-        { path: 'README.md', size: 1 },
-        { path: 'imatrix_unsloth.gguf_file', size: 1 },
-        { path: 'M-Q6_K.gguf', size: 5 * GB },
-      ],
-      RAM,
-    );
+    const quants = groupQuants([
+      { path: 'mmproj-F16.gguf', size: GB },
+      { path: 'README.md', size: 1 },
+      { path: 'imatrix_unsloth.gguf_file', size: 1 },
+      { path: 'M-Q6_K.gguf', size: 5 * GB },
+    ]);
     expect(quants.map((q) => q.name)).toEqual(['Q6_K']);
   });
 
   it('gives two groups with the same quant different names', () => {
-    const names = groupQuants(
-      [
-        { path: 'M-Q4_K_M.gguf', size: GB },
-        { path: 'imatrix/M-Q4_K_M.gguf', size: 2 * GB },
-      ],
-      RAM,
-    ).map((q) => q.name);
+    const names = groupQuants([
+      { path: 'M-Q4_K_M.gguf', size: GB },
+      { path: 'imatrix/M-Q4_K_M.gguf', size: 2 * GB },
+    ]).map((q) => q.name);
     expect(names).toEqual(['Q4_K_M (M-Q4_K_M)', 'Q4_K_M (imatrix/M-Q4_K_M)']);
   });
 
-  it('treats a missing or zero size as unknown, never as fitting', () => {
-    const quants = groupQuants(
-      [{ path: 'M-Q4_K_M.gguf', size: 0 }, { path: 'M-Q5_K_M.gguf' }, { path: 'M-Q6_K.gguf', size: GB }],
-      RAM,
-    );
-    expect(quants.map((q) => [q.name, q.size, q.fit])).toEqual([
-      ['Q6_K', GB, 'ok'],
-      ['Q4_K_M', undefined, 'unknown'],
-      ['Q5_K_M', undefined, 'unknown'],
+  it('treats a missing or zero size as unknown', () => {
+    const quants = groupQuants([
+      { path: 'M-Q4_K_M.gguf', size: 0 },
+      { path: 'M-Q5_K_M.gguf' },
+      { path: 'M-Q6_K.gguf', size: GB },
+    ]);
+    expect(quants.map((q) => [q.name, q.size])).toEqual([
+      ['Q6_K', GB],
+      ['Q4_K_M', undefined],
+      ['Q5_K_M', undefined],
     ]);
   });
 
   it('marks a split model with missing shards incomplete', () => {
-    const quants = groupQuants(
-      [
-        { path: 'Q8_0/M-Q8_0-00001-of-00003.gguf', size: GB },
-        { path: 'Q8_0/M-Q8_0-00003-of-00003.gguf', size: GB },
-        { path: 'M-Q4_K_M-00001-of-00002.gguf', size: GB },
-        { path: 'M-Q4_K_M-00002-of-00002.gguf', size: GB },
-        { path: 'M-Q6_K.gguf', size: GB },
-      ],
-      RAM,
-    );
+    const quants = groupQuants([
+      { path: 'Q8_0/M-Q8_0-00001-of-00003.gguf', size: GB },
+      { path: 'Q8_0/M-Q8_0-00003-of-00003.gguf', size: GB },
+      { path: 'M-Q4_K_M-00001-of-00002.gguf', size: GB },
+      { path: 'M-Q4_K_M-00002-of-00002.gguf', size: GB },
+      { path: 'M-Q6_K.gguf', size: GB },
+    ]);
     expect(Object.fromEntries(quants.map((q) => [q.name, q.complete]))).toEqual({
       Q6_K: true,
       Q4_K_M: true,
@@ -211,7 +196,7 @@ describe('groupQuants', () => {
   });
 
   it('names a file with no quantisation in it after the file', () => {
-    expect(groupQuants([{ path: 'ggml-model.gguf', size: GB }], RAM)[0].name).toBe('ggml-model');
+    expect(groupQuants([{ path: 'ggml-model.gguf', size: GB }])[0].name).toBe('ggml-model');
   });
 });
 
@@ -317,7 +302,7 @@ describe('searchModels', () => {
 
 describe('modelDetails', () => {
   it('reads the GGUF metadata, card summary, quants and projector', async () => {
-    const d = await modelDetails('ornith-ai/Ornith-1.5-35B-A3B-GGUF', { baseUrl: base, ram: RAM });
+    const d = await modelDetails('ornith-ai/Ornith-1.5-35B-A3B-GGUF', { baseUrl: base });
     expect(new URL(lastUrl, 'http://x').pathname).toBe('/ornith-ai/Ornith-1.5-35B-A3B-GGUF/raw/main/README.md');
     expect(d).toMatchObject({
       id: 'ornith-ai/Ornith-1.5-35B-A3B-GGUF',
@@ -333,15 +318,13 @@ describe('modelDetails', () => {
     expect(d.quants.map((q) => q.name)).toEqual(['Q4_K_M', 'Q5_K_M', 'Q6_K', 'Q8_0', 'BF16']);
     const q4 = d.quants[0];
     expect(q4.size).toBe(21713463040);
-    expect(q4.fit).toBe('ok');
     expect(q4.files[0].path).toBe('Ornith-1.5-35B-Q4_K_M.gguf');
     expect(q4.files[0].sha256).toMatch(/^[0-9a-f]{64}$/);
-    expect(d.quants.at(-1)?.fit).toBe('too-big');
     expect(d.projectors.map((p) => p.path)).toEqual(['mmproj-Ornith-1.5-35B-BF16.gguf']);
   });
 
   it('groups a multi-shard repo and reads its base model', async () => {
-    const d = await modelDetails('unsloth/Ornith-1.5-122B-GGUF', { baseUrl: base, ram: RAM });
+    const d = await modelDetails('unsloth/Ornith-1.5-122B-GGUF', { baseUrl: base });
     expect(d.baseModel).toBe('ornith-ai/Ornith-1.5-122B');
     const q4 = d.quants.find((q) => q.name === 'UD-Q4_K_XL');
     expect(q4?.files).toHaveLength(3);
@@ -353,7 +336,7 @@ describe('modelDetails', () => {
   });
 
   it('still returns the details when the README is missing', async () => {
-    const d = await modelDetails('ornith-ai/Ornith-1.5-9B-GGUF', { baseUrl: base, ram: RAM });
+    const d = await modelDetails('ornith-ai/Ornith-1.5-9B-GGUF', { baseUrl: base });
     expect(d.summary).toBe('');
     expect(d.quants).toHaveLength(5);
   });
@@ -407,7 +390,7 @@ describe('modelDetails', () => {
   });
 
   it('strips escapes from every string and drops unsafe file paths', async () => {
-    const d = await modelDetails('evil/escape-GGUF', { baseUrl: base, ram: RAM });
+    const d = await modelDetails('evil/escape-GGUF', { baseUrl: base });
     expect(d.id).toBe('evil/escape-GGUF');
     expect(d.author).toBe('evil');
     expect(d.pipelineTag).toBe('text-generation');

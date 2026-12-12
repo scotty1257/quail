@@ -16,8 +16,6 @@ import {
   resultHint,
 } from '../src/ui/modelpicker';
 
-/** A 48 GB Mac, so fit verdicts don't depend on the machine running the tests. */
-const RAM = 48 * 2 ** 30;
 const NOW = Date.parse('2026-12-11T12:00:00Z');
 
 const LOCAL: LocalModel[] = [
@@ -36,11 +34,10 @@ const OTHERS = [
   { label: 'Connect nvidia…', value: '__connect:nvidia', hint: 'paste an API key' },
 ];
 
-const quant = (name: string, size: number | undefined, fit: HfQuant['fit'], complete = true): HfQuant => ({
+const quant = (name: string, size: number | undefined, complete = true): HfQuant => ({
   name,
   files: [{ path: `M-${name}.gguf`, size }],
   size,
-  fit,
   complete,
 });
 
@@ -56,12 +53,12 @@ const DETAILS: HfModelDetails = {
   architecture: 'qwen35',
   summary: 'A 9B model for agentic coding.',
   quants: [
-    quant('Q2_K', 3.6e9, 'ok'),
-    quant('Q4_K_M', 5.6e9, 'ok'),
-    quant('Q6_K', undefined, 'unknown'),
-    quant('Q8_0', 28e9, 'tight'),
-    quant('Q5_K_M', 7e9, 'ok', false),
-    quant('BF16', 40e9, 'too-big'),
+    quant('Q2_K', 3.6e9),
+    quant('Q4_K_M', 5.6e9),
+    quant('Q6_K', undefined),
+    quant('Q8_0', 28e9),
+    quant('Q5_K_M', 7e9, false),
+    quant('BF16', 40e9),
   ],
   projectors: [{ path: 'mmproj-F16.gguf', size: 9e8 }],
 };
@@ -93,9 +90,9 @@ const ESC = { input: '', escape: true };
 const DOWN = { input: '', down: true };
 const RIGHT = { input: '', right: true };
 
-const start = (current = 'local/ornith-35b-gguf') => initialState(listEntries(LOCAL, OTHERS, current, RAM));
+const start = (current = 'local/ornith-35b-gguf') => initialState(listEntries(LOCAL, OTHERS, current));
 const text = (s: PickerState) =>
-  pickerScreen(s, { now: NOW, ram: RAM })
+  pickerScreen(s, { now: NOW })
     .lines.map((l) => `${l.selected ? '❯ ' : ''}${l.text}${l.hint ? ` ${l.hint}` : ''}`)
     .join('\n');
 const top = (s: PickerState) => s.stack[s.stack.length - 1];
@@ -110,7 +107,7 @@ function onDetails(): PickerState {
 
 describe('the /model list', () => {
   it('lists installed local models first, then the other choices, then Find', () => {
-    const entries = listEntries(LOCAL, OTHERS, 'local/ornith-35b-gguf', RAM);
+    const entries = listEntries(LOCAL, OTHERS, 'local/ornith-35b-gguf');
     expect(entries.map((e) => e.label)).toEqual([
       'local/ornith-35b-gguf',
       'local/tiny',
@@ -123,9 +120,9 @@ describe('the /model list', () => {
     expect(entries.at(-1)?.value).toBe(FIND_VALUE);
   });
 
-  it('marks a local model too big for this Mac', () => {
-    const big: LocalModel = { id: 'huge', status: 'unloaded', path: '/m/huge/H-Q8_0.gguf', size: 60e9 };
-    expect(listEntries([big], [], '', RAM)[0].hint).toBe('Q8_0 · 60 GB · too big for 48 GB RAM');
+  it('gives a big local model its size and says nothing about whether it fits', () => {
+    const big: LocalModel = { id: 'huge', status: 'unloaded', path: '/m/huge/H-Q8_0.gguf', size: 600e9 };
+    expect(listEntries([big], [], '')[0].hint).toBe('Q8_0 · 600 GB');
   });
 
   it('filters as you type, always keeps Find, and starts the search from what was typed', () => {
@@ -216,7 +213,7 @@ describe('Find', () => {
 });
 
 describe('a repo’s details', () => {
-  it('shows the summary, the facts and each complete quant with its size and fit', () => {
+  it('shows the summary, the facts and each complete quant with its size', () => {
     const s = onDetails();
     expect(pickerScreen(s).title).toBe('ornith-ai/Ornith-1.5-9B-GGUF');
     expect(text(s)).toBe(
@@ -225,11 +222,11 @@ describe('a repo’s details', () => {
         '9.2B parameters · 256K context · license mit · architecture qwen35',
         '↓ 4.9M · ♥ 2.9k',
         '',
-        'Q2_K      3.6 GB fits',
-        '❯ Q4_K_M    5.6 GB fits',
-        'Q6_K    size unknown fit unknown',
-        'Q8_0       28 GB tight fit',
-        'BF16       40 GB too big for 48 GB RAM',
+        'Q2_K      3.6 GB',
+        '❯ Q4_K_M    5.6 GB',
+        'Q6_K    size unknown',
+        'Q8_0       28 GB',
+        'BF16       40 GB',
         '',
         '[ ] with vision projector (v)',
       ].join('\n'),
@@ -254,20 +251,15 @@ describe('a repo’s details', () => {
       repo: 'ornith-ai/Ornith-1.5-9B-GGUF',
       quant: 'Q4_K_M',
       projector: true,
-      force: false,
       seq: r.state.seq,
     });
     expect(top(r.state)).toMatchObject({ name: 'pulling', quant: 'Q4_K_M' });
   });
 
-  it('asks before downloading a quant too big for this Mac, and forgets the question on moving', () => {
-    const toBig = press(onDetails(), DOWN, DOWN, DOWN);
-    const once = press(toBig.state, ENTER);
-    expect(once.effect).toBeUndefined();
-    expect(text(once.state)).toContain('BF16 (40 GB) is too big for this Mac');
-    expect(press(once.state, ENTER).effect).toMatchObject({ kind: 'pull', quant: 'BF16', force: true });
-    const moved = press(once.state, { input: '', up: true }, DOWN, ENTER);
-    expect(moved.effect).toBeUndefined();
+  it('downloads the largest quant on the first enter, without a warning about memory', () => {
+    const once = press(onDetails(), DOWN, DOWN, DOWN, ENTER);
+    expect(once.effect).toMatchObject({ kind: 'pull', quant: 'BF16' });
+    expect(once.state.message).toBeUndefined();
   });
 
   it('goes back to the results on esc', () => {
@@ -349,7 +341,7 @@ describe('switching and installed models', () => {
       [
         'Status   loaded',
         'File     /m/ornith-35b-gguf/Ornith-1.5-35B-A3B-Q4_K_M.gguf',
-        'Size     22 GB · fits',
+        'Size     22 GB',
         'Quant    Q4_K_M',
         'Vision   yes (mmproj-F16.gguf)',
         'From     ornith-ai/Ornith-1.5-35B-A3B-GGUF Q4_K_M',
@@ -374,10 +366,10 @@ describe('what reaches the terminal', () => {
 
   it('cleans a folder name carrying terminal escapes, in the list and on its page', () => {
     const evil: LocalModel = { id: 'evil\x1b]0;pwned\x07name', status: 'unloaded', path: '/m/evil/E-Q4_K_M.gguf' };
-    const entries = listEntries([evil], [], '', RAM);
+    const entries = listEntries([evil], [], '');
     expect(entries[0].label).not.toMatch(ESCAPE);
-    const list = pickerScreen(initialState(entries), { ram: RAM });
-    const page = pickerScreen(press(initialState(entries), RIGHT).state, { ram: RAM });
+    const list = pickerScreen(initialState(entries));
+    const page = pickerScreen(press(initialState(entries), RIGHT).state);
     for (const s of [list, page])
       for (const t of [s.title, s.footer, ...s.lines.flatMap((l) => [l.text, l.hint ?? ''])])
         expect(t).not.toMatch(ESCAPE);
@@ -397,23 +389,23 @@ describe('what reaches the terminal', () => {
 
   it('cuts list rows to the width, and shows as many rows as the height allows', () => {
     const many = Array.from({ length: 30 }, (_, i) => ({ label: `m${i}`, value: `m${i}`, hint: 'x'.repeat(200) }));
-    const s = pickerScreen(initialState(listEntries([], many, '', RAM)), { width: 60, visible: 5 });
+    const s = pickerScreen(initialState(listEntries([], many, '')), { width: 60, visible: 5 });
     const rows = s.lines.filter((l) => l.selected !== undefined);
     expect(rows).toHaveLength(5);
     const row = (l: { text: string; hint?: string }) => `${l.text}${l.hint ? ` ${l.hint}` : ''}`;
     for (const l of rows) expect(row(l).length).toBeLessThanOrEqual(60);
     expect(rows[0].hint?.endsWith('…')).toBe(true);
-    const q = pickerScreen(onDetails(), { width: 20, ram: RAM });
+    const q = pickerScreen(onDetails(), { width: 20 });
     for (const l of q.lines.filter((x) => x.selected !== undefined)) expect(row(l).length).toBeLessThanOrEqual(20);
   });
 });
 
 describe('the current local model', () => {
   it('stays in the list when it is not in the folder', () => {
-    const entries = listEntries(LOCAL, [], 'local/gone', RAM);
+    const entries = listEntries(LOCAL, [], 'local/gone');
     expect(entries.map((e) => e.label)).toContain('local/gone');
     expect(entries.find((e) => e.label === 'local/gone')?.hint).toBe('not in the models folder · (current)');
-    expect(listEntries(LOCAL, [], 'openrouter/x/y', RAM).map((e) => e.label)).not.toContain('openrouter/x/y');
+    expect(listEntries(LOCAL, [], 'openrouter/x/y').map((e) => e.label)).not.toContain('openrouter/x/y');
   });
 });
 

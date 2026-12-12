@@ -11,7 +11,7 @@ import { fail } from './fail';
 const REDRAW_MS = 200;
 
 /**
- * `quail pull <owner/repo> [quant] [--force] [--vision]`: download a GGUF into the models folder with a live progress
+ * `quail pull <owner/repo> [quant] [--vision]`: download a GGUF into the models folder with a live progress
  * line. ctrl+c stops it and keeps the `.part` files, so the same command resumes. Then it makes quail's running
  * llama-server see the model (routerAfterPull). Both steps are injectable for tests.
  */
@@ -24,7 +24,7 @@ export async function pullCommand(
   }: { pull?: typeof pullModel; afterPull?: typeof routerAfterPull } = {},
 ): Promise<void> {
   const [repo, quant] = rest;
-  if (!repo) fail('Name a Hugging Face repo: quail pull <owner/repo> [quant] [--force] [--vision]');
+  if (!repo) fail('Name a Hugging Face repo: quail pull <owner/repo> [quant] [--vision]');
   const folder = modelsFolderPath(config.local);
   const ac = new AbortController();
   // The first ctrl+c stops the download cleanly (closing the part); a second one is someone who means it now.
@@ -36,7 +36,6 @@ export async function pullCommand(
   try {
     const result = await pull(repo, quant, {
       folder,
-      force: !!values.force,
       projector: !!values.vision,
       signal: ac.signal,
       onProgress: (p) => {

@@ -7,7 +7,11 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 ### Added
 - When a project wants to run its own setup (hooks, checks, allow rules, command shell, instructions, agents, skills or language servers), quail now asks at startup whether to trust it, listing what it wants, instead of only warning. "Not now" is the default and esc picks it; trusting there loads project instructions and agents in the same session, with no restart. Ctrl+C quits. `quail ask`, `quail today` and `-p` runs never ask.
 
+### Changed
+- `quail pull`, `/model`, `quail models` and `quail doctor` show a model's size and no longer judge whether it fits in memory: no "too big", "tight fit" or "fits" labels, no refusal or second enter for a big quant, and `quail pull --force` is gone. With no quant named, `quail pull` takes Q4_K_M, or lists the quants and their sizes when the repo has none.
+
 ### Fixed
+- `quail pull` and downloads from `/model` are about 15 times faster: they now read Hugging Face at the connection's full speed (about 85 MB/s where they used to get about 5 MB/s).
 - `/clear` now leaves a completely blank screen. In fullscreen it used to wipe the banner's text but leave the spinning egg behind; the banner is gone too now. `/retry`, `/rewind` and `/resume` redraw the screen cleanly in fullscreen as well.
 
 ## [0.4.0] - 2026-12-11

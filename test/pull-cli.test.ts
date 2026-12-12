@@ -38,7 +38,7 @@ describe('quail pull', () => {
       files: ['/m/tiny-gguf/Tiny-Q8_0.gguf'],
     }));
     const afterPull = vi.fn<typeof routerAfterPull>(async () => ({ kind: 'busy', loaded: 'ornith-35b-gguf' }));
-    await pullCommand(structuredClone(DEFAULTS), args(['acme/Tiny-GGUF', 'q8_0'], { force: true, vision: true }), {
+    await pullCommand(structuredClone(DEFAULTS), args(['acme/Tiny-GGUF', 'q8_0'], { vision: true }), {
       pull,
       afterPull,
     });
@@ -47,7 +47,6 @@ describe('quail pull', () => {
     expect(pull.mock.calls[0][1]).toBe('q8_0');
     expect(pull.mock.calls[0][2]).toMatchObject({
       folder: join(process.env.HOME ?? '', 'models'),
-      force: true,
       projector: true,
     });
     const text = out.join('\n');

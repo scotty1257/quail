@@ -12,7 +12,7 @@ const details = (id: string, summary = 'A model.'): HfModelDetails => ({
   likes: 2,
   gated: false,
   summary,
-  quants: [{ name: 'Q4_K_M', files: [{ path: 'm-Q4_K_M.gguf', size: 5e9 }], size: 5e9, fit: 'ok', complete: true }],
+  quants: [{ name: 'Q4_K_M', files: [{ path: 'm-Q4_K_M.gguf', size: 5e9 }], size: 5e9, complete: true }],
   projectors: [],
 });
 
@@ -92,10 +92,7 @@ describe('the Hugging Face details cache', () => {
     ['a null quant', (d: HfModelDetails) => ({ ...d, quants: [null] })],
     ['downloads as a string', (d: HfModelDetails) => ({ ...d, downloads: '12' })],
     ['an id for another repo', (d: HfModelDetails) => ({ ...d, id: 'evil/Other-GGUF' })],
-    [
-      'a quant without a fit',
-      (d: HfModelDetails) => ({ ...d, quants: [{ name: 'Q4_K_M', complete: true, files: [] }] }),
-    ],
+    ['a quant without complete', (d: HfModelDetails) => ({ ...d, quants: [{ name: 'Q4_K_M', files: [] }] })],
     ['an infinite size', (d: HfModelDetails) => ({ ...d, quants: [{ ...d.quants[0], size: '1e999' }] })],
   ])('fetches afresh over an entry with %s', async (_, spoil) => {
     const fetch = vi.fn(async (repo: string) => details(repo));

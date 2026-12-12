@@ -864,15 +864,6 @@
     "test": ""
   },
   {
-    "id": "flag:--force",
-    "kind": "flag",
-    "label": "--force",
-    "classification": "not-yet-mapped",
-    "destination": "",
-    "scenario": "",
-    "test": ""
-  },
-  {
     "id": "flag:--help",
     "kind": "flag",
     "label": "--help",

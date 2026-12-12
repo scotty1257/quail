@@ -1,10 +1,9 @@
-import { totalmem } from 'node:os';
 import { basename } from 'node:path';
 import type { HfModel, HfModelDetails, HfQuant } from '../hf';
 import { parseQuantName } from '../hf';
 import type { LocalModel } from '../localmodels';
-import { fitHint, gb, modelFit } from '../memfit';
 import type { PullSource } from '../pull';
+import { gb } from '../util/bytes';
 import { ago, tildify } from '../util/format';
 import { displayText } from '../util/text';
 import type { SelectItem } from './components';
@@ -43,7 +42,7 @@ export type View =
   | { name: 'searching'; query: string; seq: number }
   | { name: 'results'; query: string; results: HfModel[]; cursor: number }
   | { name: 'fetching'; repo: string; seq: number }
-  | { name: 'details'; details: HfModelDetails; cursor: number; vision: boolean; confirm?: string }
+  | { name: 'details'; details: HfModelDetails; cursor: number; vision: boolean }
   | {
       name: 'local';
       model: LocalModel;
@@ -83,7 +82,7 @@ export type Effect =
   | { kind: 'search'; query: string; seq: number }
   | { kind: 'details'; repo: string; seq: number }
   | { kind: 'localDetails'; model: LocalModel; seq: number }
-  | { kind: 'pull'; repo: string; quant: string; projector: boolean; force: boolean; seq: number }
+  | { kind: 'pull'; repo: string; quant: string; projector: boolean; seq: number }
   /** Switch the session to `value`, loading it first when it is a local model not in memory. */
   | { kind: 'switch'; value: string; model?: LocalModel; seq: number }
   /** Hand `value` to the caller as chosen and close (a hosted model, a Connect… row, or a switch anyway). */
@@ -129,20 +128,15 @@ export function initialState(entries: ListEntry[]): PickerState {
  * The model list's rows: installed local models first, then the other choices as /model built them, then Find.
  * `current` is the session's model, marked "(current)".
  */
-export function listEntries(
-  local: LocalModel[],
-  others: SelectItem<string>[],
-  current: string,
-  ram = totalmem(),
-): ListEntry[] {
+export function listEntries(local: LocalModel[], others: SelectItem<string>[], current: string): ListEntry[] {
   // The session's local model stays choosable even when its folder is gone (or the router names it differently).
   const gone =
     current.startsWith('local/') &&
     !local.some((m) => `local/${m.id}` === current) &&
     !others.some((o) => o.value === current);
   return [
-    ...local.map((m) => localEntry(m, current, ram)),
-    ...(gone ? [localEntry({ id: current.slice('local/'.length), status: 'unloaded' }, current, ram, false)] : []),
+    ...local.map((m) => localEntry(m, current)),
+    ...(gone ? [localEntry({ id: current.slice('local/'.length), status: 'unloaded' }, current, false)] : []),
     ...others.map((o) => ({ kind: 'other' as const, ...o })),
     {
       kind: 'find',
@@ -153,14 +147,13 @@ export function listEntries(
   ];
 }
 
-/** An installed model's row: `local/<id>` with its quant (from the file name), size, fit, and loaded and vision marks. */
-export function localEntry(m: LocalModel, current: string, ram = totalmem(), inFolder = true): ListEntry {
+/** An installed model's row: `local/<id>` with its quant (from the file name), size, and loaded and vision marks. */
+export function localEntry(m: LocalModel, current: string, inFolder = true): ListEntry {
   const value = `local/${m.id}`;
   const hint = [
     inFolder ? undefined : 'not in the models folder',
     m.path ? parseQuantName(m.path) : undefined,
     m.size ? size(m.size) : undefined,
-    m.size ? fitHint(m.size, ram) : undefined,
     m.status === 'loaded' ? 'loaded' : m.status === 'loading' ? 'loading' : undefined,
     m.vision ? 'vision' : undefined,
     value === current ? '(current)' : undefined,
@@ -335,29 +328,18 @@ function detailsKey(state: PickerState, view: Extract<View, { name: 'details' }>
   const quants = offeredQuants(view.details);
   const d = step(key);
   if (d) {
-    const next = { ...view, cursor: wrap(view.cursor + d, quants.length), confirm: undefined };
+    const next = { ...view, cursor: wrap(view.cursor + d, quants.length) };
     return { state: { ...replaceTop(state, next), message: undefined } };
   }
   if (key.input === 'v' && !key.ctrl && !key.meta && view.details.projectors.length)
     return { state: replaceTop(state, { ...view, vision: !view.vision }) };
   const q = quants[view.cursor];
   if (!key.enter || !q) return { state };
-  // Too big for memory: the first enter warns, a second on the same quant pulls it anyway.
-  if (q.fit === 'too-big' && view.confirm !== q.name)
-    return {
-      state: {
-        ...replaceTop(state, { ...view, confirm: q.name }),
-        message: {
-          text: `${q.name} (${q.size === undefined ? 'size unknown' : gb(q.size)}) is too big for this Mac's memory and won't run well. Press enter again to download it anyway.`,
-          tone: 'warn',
-        },
-      },
-    };
   const seq = state.seq + 1;
   const repo = view.details.id;
   return {
     state: push(
-      { ...replaceTop(state, { ...view, confirm: undefined }), seq },
+      { ...state, seq },
       {
         name: 'pulling',
         repo,
@@ -366,7 +348,7 @@ function detailsKey(state: PickerState, view: Extract<View, { name: 'details' }>
         seq,
       },
     ),
-    effect: { kind: 'pull', repo, quant: q.name, projector: view.vision, force: q.fit === 'too-big', seq },
+    effect: { kind: 'pull', repo, quant: q.name, projector: view.vision, seq },
   };
 }
 
@@ -383,7 +365,7 @@ export function pickerEvent(state: PickerState, event: PickerEvent): PickerState
         return replaceTop(state, {
           name: 'details',
           details: event.details,
-          cursor: firstFitting(event.details),
+          cursor: startQuant(event.details),
           vision: false,
         });
       }
@@ -430,14 +412,11 @@ function failed(state: PickerState, view: View, message: string): PickerState {
   return pop(state, error);
 }
 
-/** Where the details cursor starts: on Q4_K_M when it fits, else the first quant that fits, else the top. */
-function firstFitting(d: HfModelDetails): number {
-  const quants = offeredQuants(d);
-  const q4 = quants.findIndex((q) => q.name === 'Q4_K_M' && q.fit !== 'too-big');
-  if (q4 >= 0) return q4;
+/** Where the details cursor starts: on Q4_K_M, the quant quail is tuned around, else the top. */
+function startQuant(d: HfModelDetails): number {
   return Math.max(
     0,
-    quants.findIndex((q) => q.fit === 'ok' || q.fit === 'tight'),
+    offeredQuants(d).findIndex((q) => q.name === 'Q4_K_M'),
   );
 }
 
@@ -460,7 +439,6 @@ export interface Screen {
 
 export interface ScreenOptions {
   now?: number;
-  ram?: number;
   /** How many rows of a list are shown at once; the rest scroll. */
   visible?: number;
   /** Columns for a list row, gutter excluded: longer rows are cut with an ellipsis. */
@@ -557,9 +535,9 @@ function viewScreen(state: PickerState, view: View, o: ScreenOptions): Screen {
         footer: 'esc back',
       };
     case 'details':
-      return detailsScreen(view, o.ram ?? totalmem(), visible);
+      return detailsScreen(view, visible);
     case 'local':
-      return localScreen(view, o.ram ?? totalmem());
+      return localScreen(view);
     case 'pulling':
       return {
         title: `Downloading ${view.repo}`,
@@ -614,22 +592,10 @@ export function count(n: number): string {
   return String(n);
 }
 
-/** A quant's row: name, size and fit. Too big is said in so many words; an unknown size never reads as fitting. */
-export function quantRow(q: HfQuant, width: number, ram = totalmem()): Line {
+/** A quant's row: its name and size. Whether it fits in memory is the user's call, so the row doesn't say. */
+export function quantRow(q: HfQuant, width: number): Line {
   const bytes = q.size === undefined ? 'size unknown' : size(q.size);
-  const fit =
-    q.fit === 'too-big'
-      ? `too big for ${Math.round(ram / 2 ** 30)} GB RAM`
-      : q.fit === 'tight'
-        ? 'tight fit'
-        : q.fit === 'unknown'
-          ? 'fit unknown'
-          : 'fits';
-  return {
-    text: `${q.name.padEnd(width)}  ${bytes.padStart(8)}`,
-    hint: fit,
-    tone: q.fit === 'too-big' ? 'warn' : undefined,
-  };
+  return { text: `${q.name.padEnd(width)}  ${bytes.padStart(8)}` };
 }
 
 /** The facts line of a repo: parameters, context, license and architecture, whichever the Hub gave. */
@@ -652,7 +618,7 @@ function params(n: number): string {
   return `${Math.round(n / 1e6)}M`;
 }
 
-function detailsScreen(view: Extract<View, { name: 'details' }>, ram: number, visible: number): Screen {
+function detailsScreen(view: Extract<View, { name: 'details' }>, visible: number): Screen {
   const d = view.details;
   const lines: Line[] = [];
   if (d.summary) lines.push({ text: d.summary, tone: 'muted' });
@@ -669,7 +635,7 @@ function detailsScreen(view: Extract<View, { name: 'details' }>, ram: number, vi
   if (!quants.length) lines.push({ text: 'No complete GGUF quants to download in this repo.', tone: 'muted' });
   const width = Math.max(0, ...quants.map((q) => q.name.length));
   for (const { item, index } of windowed(quants, view.cursor, visible))
-    lines.push({ ...quantRow(item, width, ram), selected: index === view.cursor });
+    lines.push({ ...quantRow(item, width), selected: index === view.cursor });
   if (d.projectors.length)
     lines.push({ text: '' }, { text: `${view.vision ? '[x]' : '[ ]'} with vision projector (v)`, tone: 'accent' });
   return {
@@ -679,14 +645,14 @@ function detailsScreen(view: Extract<View, { name: 'details' }>, ram: number, vi
   };
 }
 
-function localScreen(view: Extract<View, { name: 'local' }>, ram: number): Screen {
+function localScreen(view: Extract<View, { name: 'local' }>): Screen {
   const m = view.model;
   const status = m.status === 'loaded' ? 'loaded' : m.status === 'loading' ? 'loading' : 'on disk';
   const quant = m.path ? parseQuantName(m.path) : undefined;
   const lines: Line[] = [
     { text: `Status   ${status}` },
     ...(m.path ? [{ text: `File     ${tildify(m.path)}` }] : []),
-    ...(m.size ? [{ text: `Size     ${size(m.size)} · ${fitWord(m.size, ram)}` }] : []),
+    ...(m.size ? [{ text: `Size     ${size(m.size)}` }] : []),
     ...(quant ? [{ text: `Quant    ${quant}` }] : []),
     {
       text: `Vision   ${m.projector ? `yes (${basename(m.projector)})${m.vision === false ? ', after a llama-server restart' : ''}` : 'no'}`,
@@ -709,9 +675,4 @@ function localScreen(view: Extract<View, { name: 'local' }>, ram: number): Scree
     if (facts) lines.push({ text: facts, tone: 'faint' });
   }
   return { title: `local/${m.id}`, lines, footer: 'enter switch to it · esc back' };
-}
-
-function fitWord(size: number, ram: number): string {
-  const f = modelFit(size, ram);
-  return f === 'ok' ? 'fits' : fitHint(size, ram);
 }

@@ -28,8 +28,6 @@ import {
 } from '../src/pull';
 
 const sha = (b: Buffer) => createHash('sha256').update(b).digest('hex');
-/** A 48 GB Mac, so fit verdicts don't depend on the machine running the tests. */
-const RAM = 48 * 2 ** 30;
 
 /** The bytes each fake repo file holds, by path. Small, but several chunks long so progress and aborts have room. */
 const BYTES: Record<string, Buffer> = {
@@ -168,7 +166,6 @@ const plenty = async () => ({ bavail: 1e9, bsize: 4096 });
 const opts = (extra: Partial<Parameters<typeof pullModel>[2]> = {}) => ({
   folder,
   baseUrl: hubBase,
-  ram: RAM,
   statfs: plenty,
   ...extra,
 });
@@ -301,13 +298,18 @@ describe('pullModel', () => {
     expect(readFileSync(join(folder, 'tiny-q4_k_m', 'Tiny-Q4_K_M.gguf')).equals(BYTES['Tiny-Q4_K_M.gguf'])).toBe(true);
   });
 
-  it('refuses a quant too big for this Mac unless forced', async () => {
-    const small = opts({ ram: 600_000 });
-    await expect(pullModel('acme/Tiny-GGUF', 'Q8_0', small)).rejects.toThrow(/too big.*--force.*Q4_K_M.*Q8_0/s);
-    expect(cdn.requests).toEqual([]);
-    await expect(pullModel('acme/Tiny-GGUF', 'Q8_0', { ...small, force: true })).resolves.toMatchObject({
-      quant: 'Q8_0',
-    });
+  it("downloads the files without fetch, which reads Hugging Face's CDN at a fraction of the speed", async () => {
+    // Measured on the Mac: Node's fetch read the CDN at ~5 MB/s where node:https and curl read 70-80 MB/s.
+    const real = globalThis.fetch;
+    vi.stubGlobal('fetch', (input: string | URL | Request, init?: RequestInit) =>
+      String(input).includes('/resolve/') ? Promise.reject(new Error('fetch used for a download')) : real(input, init),
+    );
+    try {
+      const result = await pullModel('acme/Tiny-GGUF', 'Q8_0', opts());
+      expect(readFileSync(result.files[0]).equals(BYTES['Tiny-Q8_0.gguf'])).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('refuses a split quant with a shard missing', async () => {
@@ -417,40 +419,41 @@ describe('pullModel', () => {
   });
 });
 
-const q = (name: string, size: number, fit: HfQuant['fit'] = 'ok', complete = true): HfQuant => ({
+const q = (name: string, size: number, complete = true): HfQuant => ({
   name,
   files: [{ path: `M-${name}.gguf`, size }],
   size,
-  fit,
   complete,
 });
 
 describe('pickQuant', () => {
-  const quants = [q('Q2_K', 1e9), q('Q4_K_M', 2e9), q('Q6_K', 3e9, 'tight'), q('Q8_0', 4e9, 'too-big')];
+  const quants = [q('Q2_K', 1e9), q('Q4_K_M', 2e9), q('Q6_K', 3e9), q('Q8_0', 400e9)];
 
   it('defaults to Q4_K_M', () => {
     expect(pickQuant(quants).name).toBe('Q4_K_M');
   });
 
-  it('skips Q4_K_M when it is too big and takes the largest quant that fits', () => {
-    expect(pickQuant([q('Q2_K', 1e9), q('Q3_K_M', 1.5e9), q('Q4_K_M', 2e9, 'too-big')]).name).toBe('Q3_K_M');
-    expect(pickQuant([q('Q2_K', 1e9, 'tight'), q('Q4_K_M', 2e9, 'too-big')]).name).toBe('Q2_K');
+  it("takes Q4_K_M however big it is: whether it fits in memory is the user's call", () => {
+    expect(pickQuant([q('Q2_K', 1e9), q('Q4_K_M', 500e9)]).name).toBe('Q4_K_M');
   });
 
-  it('otherwise takes the largest quant that fits comfortably', () => {
-    expect(pickQuant([q('Q2_K', 1e9), q('Q3_K_M', 1.5e9), q('Q6_K', 3e9, 'tight')]).name).toBe('Q3_K_M');
+  it('takes a named quant however big it is', () => {
+    expect(pickQuant(quants, 'Q8_0').name).toBe('Q8_0');
   });
 
   it('matches a given name without regard to case', () => {
     expect(pickQuant(quants, 'q6_k').name).toBe('Q6_K');
   });
 
-  it('lists the quants with size and fit when the name is unknown', () => {
-    expect(() => pickQuant(quants, 'Q5_K_M')).toThrow(/No quant Q5_K_M.*Q2_K 1\.0 GB.*Q8_0 4\.0 GB \(too big\)/s);
+  it('lists the quants with only their sizes when the name is unknown', () => {
+    expect(() => pickQuant(quants, 'Q5_K_M')).toThrow(/No quant Q5_K_M.*Q2_K 1\.0 GB.*Q8_0 400 GB$/s);
+    expect(() => pickQuant(quants, 'Q5_K_M')).not.toThrow(/too big|fit/);
   });
 
-  it('lists the quants when none fits and none was named', () => {
-    expect(() => pickQuant([q('Q8_0', 4e9, 'too-big')])).toThrow(/name one.*Q8_0/s);
+  it('asks for a quant by name when the repo has no complete Q4_K_M', () => {
+    expect(() => pickQuant([q('Q8_0', 4e9), q('Q4_K_M', 2e9, false)])).toThrow(
+      /no Q4_K_M: name the quant.*Q8_0 4\.0 GB.*Q4_K_M 2\.0 GB \(incomplete\)/s,
+    );
   });
 });
 

@@ -13,8 +13,6 @@ import { type BrowserDeps, browserDeps, ModelBrowser, pickerError } from '../src
 import { listEntries, type PickerKey, pickerScreen } from '../src/ui/modelpicker';
 import { FakeOpenAI } from './fake-openai';
 
-/** A 48 GB Mac, so fit verdicts don't depend on the machine running the tests. */
-const RAM = 48 * 2 ** 30;
 const sha = (b: Buffer) => createHash('sha256').update(b).digest('hex');
 
 /** The one downloadable file: small, but several chunks long so a stall leaves a part behind. */
@@ -102,8 +100,8 @@ async function open(c: Config, over: Partial<BrowserDeps> = {}) {
   const notice = vi.fn();
   const closed = vi.fn();
   const local = await listLocalModels(c);
-  const b = new ModelBrowser(listEntries(local, [], '', RAM), {
-    ...browserDeps(c, { select, notice, baseUrl: base, ram: RAM }),
+  const b = new ModelBrowser(listEntries(local, [], ''), {
+    ...browserDeps(c, { select, notice, baseUrl: base }),
     afterPull: async () => ({ note: 'Restarted llama-server so it lists the new model.', listed: true }),
     ...over,
   });
@@ -112,7 +110,7 @@ async function open(c: Config, over: Partial<BrowserDeps> = {}) {
     for (const k of ks) b.key(typeof k === 'string' ? { input: k } : k);
   };
   const screen = () => {
-    const s = pickerScreen(b.state, { ram: RAM });
+    const s = pickerScreen(b.state);
     return [s.title, ...s.lines.map((l) => `${l.text}${l.hint ? ` ${l.hint}` : ''}`), s.footer].join('\n');
   };
   const view = () => b.state.stack[b.state.stack.length - 1].name;
@@ -148,7 +146,7 @@ describe('the /model picker against Hugging Face', () => {
     await toDetails(t);
     expect(t.screen()).toContain('A tiny story model.');
     expect(t.screen()).toContain('15M parameters · 256 context · license mit · architecture llama');
-    expect(t.screen()).toContain('Q4_K_M      1 MB fits');
+    expect(t.screen()).toContain('Q4_K_M      1 MB');
     expect(t.screen()).not.toContain('Q8_0');
     t.keys(ESC, ENTER);
     await vi.waitFor(() => expect(t.view()).toBe('details'));
