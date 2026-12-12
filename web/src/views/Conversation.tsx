@@ -81,80 +81,87 @@ export function Conversation({
           setAtEnd(el.scrollHeight - el.scrollTop - el.clientHeight < AT_END_PX);
         }}
       >
-        {blocks.length === 0 && <p className="empty">Ask quail something, or type / for commands.</p>}
-        <Transcript blocks={blocks} onAnswer={answer} />
-        {state.outputs.map((markdown, i) => (
-          <section key={i} className="command-output">
-            <Markdown text={markdown} />
-          </section>
-        ))}
-        {showOutput && (
-          <section className="command-output" aria-label="Last tool output">
-            {state.lastOutput ? (
-              <>
-                <p className="muted">
-                  {state.lastOutput.name} {state.lastOutput.label}
-                </p>
-                <pre className="code">{state.lastOutput.text || '(no output)'}</pre>
-              </>
-            ) : (
-              <p className="muted">No tool has run in this conversation yet.</p>
-            )}
-            <button type="button" className="quiet" onClick={() => setShowOutput(false)}>
-              Close
-            </button>
-          </section>
-        )}
+        <div className="scroller-body">
+          {blocks.length === 0 && <p className="empty">Ask quail something, or type / for commands.</p>}
+          <Transcript blocks={blocks} onAnswer={answer} />
+          {state.outputs.map((markdown, i) => (
+            <section key={i} className="command-output">
+              <Markdown text={markdown} />
+            </section>
+          ))}
+          {showOutput && (
+            <section className="command-output" aria-label="Last tool output">
+              {state.lastOutput ? (
+                <>
+                  <p className="muted">
+                    {state.lastOutput.name} {state.lastOutput.label}
+                  </p>
+                  <pre className="code">{state.lastOutput.text || '(no output)'}</pre>
+                </>
+              ) : (
+                <p className="muted">No tool has run in this conversation yet.</p>
+              )}
+              <button type="button" className="quiet" onClick={() => setShowOutput(false)}>
+                Close
+              </button>
+            </section>
+          )}
+        </div>
+        <div className="dock">
+          {error && (
+            <p className="error" role="alert">
+              {error}{' '}
+              <button type="button" className="quiet" onClick={() => setError(undefined)}>
+                Dismiss
+              </button>
+            </p>
+          )}
+          {state.prompt && (
+            <PromptDialog
+              prompt={state.prompt}
+              onAnswer={(value) =>
+                void connection
+                  .request('prompt.answer', { sessionId, promptId: state.prompt?.promptId ?? '', value })
+                  .catch(() => {})
+              }
+            />
+          )}
+          <div className="dock-panel glass">
+            <Composer
+              connection={connection}
+              sessionId={sessionId}
+              busy={state.status.busy}
+              queue={state.queue}
+              onError={setError}
+              waiting={approvalWaiting}
+            />
+            <StatusBar
+              status={state.status}
+              context={state.status.contextUsed ? { used: state.status.contextUsed } : undefined}
+              approvalWaiting={approvalWaiting}
+              onPickModel={() =>
+                void connection
+                  .request('command.invoke', { sessionId, line: '/model' })
+                  .catch((e: Error) => setError(e.message))
+              }
+              onToggleAuto={() =>
+                void connection
+                  .request('session.setAuto', { sessionId, auto: !state.status.auto })
+                  .catch((e: Error) => setError(e.message))
+              }
+            />
+          </div>
+        </div>
       </div>
       {!atEnd && (
         <button
           type="button"
-          className="jump"
+          className="jump glass"
           onClick={() => scroller.current?.scrollTo({ top: scroller.current.scrollHeight, behavior: 'smooth' })}
         >
           Jump to latest
         </button>
       )}
-      {error && (
-        <p className="error" role="alert">
-          {error}{' '}
-          <button type="button" className="quiet" onClick={() => setError(undefined)}>
-            Dismiss
-          </button>
-        </p>
-      )}
-      {state.prompt && (
-        <PromptDialog
-          prompt={state.prompt}
-          onAnswer={(value) =>
-            void connection
-              .request('prompt.answer', { sessionId, promptId: state.prompt?.promptId ?? '', value })
-              .catch(() => {})
-          }
-        />
-      )}
-      <Composer
-        connection={connection}
-        sessionId={sessionId}
-        busy={state.status.busy}
-        queue={state.queue}
-        onError={setError}
-      />
-      <StatusBar
-        status={state.status}
-        context={state.status.contextUsed ? { used: state.status.contextUsed } : undefined}
-        approvalWaiting={approvalWaiting}
-        onPickModel={() =>
-          void connection
-            .request('command.invoke', { sessionId, line: '/model' })
-            .catch((e: Error) => setError(e.message))
-        }
-        onToggleAuto={() =>
-          void connection
-            .request('session.setAuto', { sessionId, auto: !state.status.auto })
-            .catch((e: Error) => setError(e.message))
-        }
-      />
     </main>
   );
 }

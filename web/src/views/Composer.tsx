@@ -1,6 +1,7 @@
 import { type ClipboardEvent, type DragEvent, type ReactNode, useEffect, useRef, useState } from 'react';
 import { type CommandEntry, commandMatches, composerKey, mentionAt } from '../composer';
 import type { Connection } from '../connection';
+import { subscribeDraft, takeDraft } from '../draft';
 
 interface Suggestion {
   value: string;
@@ -43,12 +44,15 @@ export function Composer({
   busy,
   queue,
   onError,
+  waiting = false,
 }: {
   connection: Connection;
   sessionId: string;
   busy: boolean;
   queue: string[];
   onError: (message: string) => void;
+  /** An approval waits: the working animation holds still so the approval is the loudest thing on screen. */
+  waiting?: boolean;
 }): ReactNode {
   const [text, setText] = useState('');
   const [images, setImages] = useState<string[]>([]);
@@ -57,6 +61,18 @@ export function Composer({
   const [selected, setSelected] = useState(0);
   const area = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLInputElement>(null);
+
+  // A suggested prompt leaves its text as a draft: show it in the box and focus it, but never send it.
+  useEffect(() => {
+    const take = () => {
+      const draft = takeDraft();
+      if (draft === undefined) return;
+      setText(draft);
+      area.current?.focus();
+    };
+    take();
+    return subscribeDraft(take);
+  }, []);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: the menu follows the text alone.
   useEffect(() => {
@@ -151,7 +167,7 @@ export function Composer({
   }
 
   return (
-    <div className={busy ? 'composer working' : 'composer'}>
+    <div className={`${busy ? 'composer working' : 'composer'}${waiting ? ' waiting' : ''}`}>
       {queue.length > 0 && (
         <ul className="queued" aria-label="Waiting to send">
           {queue.map((q, i) => (
@@ -160,7 +176,7 @@ export function Composer({
         </ul>
       )}
       {menu !== 'none' && (
-        <ul className="menu" aria-label={menu === 'commands' ? 'Commands' : 'Files'}>
+        <ul className="menu glass" aria-label={menu === 'commands' ? 'Commands' : 'Files'}>
           {suggestions.map((s, i) => (
             <li key={s.label}>
               <button
@@ -197,29 +213,35 @@ export function Composer({
         </div>
       )}
       <div className="composer-row">
-        <textarea
-          ref={area}
-          value={text}
-          rows={1}
-          placeholder={
-            busy ? 'quail is working. Type to queue a message' : 'Message quail, / for commands, @ for files'
-          }
-          aria-label="Message"
-          onChange={(e) => setText(e.target.value)}
-          onKeyDown={onKeyDown}
-          onDragOver={(e: DragEvent) => e.preventDefault()}
-          onDrop={(e: DragEvent) => {
-            e.preventDefault();
-            void addImages(e.dataTransfer.files);
-          }}
-          onPaste={(e: ClipboardEvent) => {
-            const files = [...e.clipboardData.files];
-            if (files.some((f) => f.type.startsWith('image/'))) {
-              e.preventDefault();
-              void addImages(files);
+        <span className="prompt-glyph" aria-hidden="true">
+          ›
+        </span>
+        <div className="composer-input">
+          <span className="block-cursor" aria-hidden="true" />
+          <textarea
+            ref={area}
+            value={text}
+            rows={1}
+            placeholder={
+              busy ? 'quail is working. Type to queue a message' : 'Message quail, / for commands, @ for files'
             }
-          }}
-        />
+            aria-label="Message"
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={onKeyDown}
+            onDragOver={(e: DragEvent) => e.preventDefault()}
+            onDrop={(e: DragEvent) => {
+              e.preventDefault();
+              void addImages(e.dataTransfer.files);
+            }}
+            onPaste={(e: ClipboardEvent) => {
+              const files = [...e.clipboardData.files];
+              if (files.some((f) => f.type.startsWith('image/'))) {
+                e.preventDefault();
+                void addImages(files);
+              }
+            }}
+          />
+        </div>
         <input
           ref={picker}
           type="file"
@@ -245,6 +267,9 @@ export function Composer({
           </button>
         )}
       </div>
+      <p className="composer-hints" aria-hidden="true">
+        ⏎ send · ⇧⏎ newline · / commands
+      </p>
     </div>
   );
 }

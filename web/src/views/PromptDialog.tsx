@@ -43,7 +43,7 @@ export function PromptDialog({
   const shown = searchable ? filterPickItems(prompt.items, query) : prompt.items;
   return (
     <section
-      className={confirm ? 'prompt prompt-confirm' : 'prompt'}
+      className={confirm ? 'prompt prompt-confirm glass' : 'prompt glass'}
       role="dialog"
       aria-label={prompt.title}
       onKeyDown={(e) => {

@@ -68,7 +68,11 @@ export function ApprovalCard({
   }
 
   return (
-    <section className={`approval risk-${block.risk}`} aria-label={`Approve ${block.tool}`}>
+    <section
+      className={`approval risk-${block.risk}`}
+      data-waiting={waiting ? '' : undefined}
+      aria-label={`Approve ${block.tool}`}
+    >
       <p className="approval-what">
         <span className="tool-name">{block.tool}</span> {block.label}
       </p>

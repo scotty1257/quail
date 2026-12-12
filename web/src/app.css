@@ -175,6 +175,9 @@
   --duration-blink: 1s;
   /* 40 frames of the terminal's 120 ms tick: one trip round the gradient. */
   --duration-pulse: 4.8s;
+  /* The composer's block cursor: one character wide, a little taller than the text. */
+  --cursor-w: 1ch;
+  --cursor-h: 1.25em;
   --ease: cubic-bezier(0.2, 0, 0, 1);
 
   color-scheme: dark;
@@ -518,7 +521,27 @@ a:active {
 .scroller {
   flex: 1;
   overflow-y: auto;
-  padding: var(--space-6) var(--space-4) var(--space-4);
+  display: flex;
+  flex-direction: column;
+  padding: var(--space-6) var(--space-4) var(--space-0);
+}
+/* The transcript fills the scroller, so the dock sits at the bottom even in a short conversation. */
+.scroller-body {
+  flex: 1 0 auto;
+  padding-bottom: var(--space-6);
+}
+/* The dock sticks to the bottom of the scroller: content passes under its glass. */
+.dock {
+  position: sticky;
+  bottom: 0;
+  flex: none;
+  width: min(var(--measure), 100%);
+  margin: var(--space-0) auto;
+  padding-bottom: calc(var(--space-2) + env(safe-area-inset-bottom));
+}
+.dock-panel {
+  position: relative;
+  border-radius: var(--radius-container);
 }
 .empty,
 .loading {
@@ -703,18 +726,29 @@ details[open] > .tool-row .tool-caret {
   background: var(--ok);
 }
 
-/* An approval waits for you: the one row that asks. Its edge takes the risk's colour. */
+/* An approval waits for you: the one row that asks. Its edge takes the risk's colour and, while it waits, a hairline. */
 .approval {
+  --risk: var(--accent);
   padding: var(--space-3) var(--space-4);
   border-radius: var(--radius-container);
   background: var(--surface);
-  box-shadow: inset var(--edge) 0 0 var(--accent);
+  box-shadow: inset var(--edge) 0 0 var(--risk);
 }
 .approval.risk-write {
-  box-shadow: inset var(--edge) 0 0 var(--warn);
+  --risk: var(--warn);
 }
 .approval.risk-exec {
-  box-shadow: inset var(--edge) 0 0 var(--danger);
+  --risk: var(--danger);
+}
+.approval.risk-network {
+  --risk: var(--info);
+}
+.approval[data-waiting] {
+  outline: var(--line) solid var(--risk);
+}
+/* Once answered the edge calms down. */
+.approval:not([data-waiting]) {
+  --risk: var(--border);
 }
 .approval-what {
   margin: var(--space-0) var(--space-0) var(--space-3);
@@ -727,6 +761,7 @@ details[open] > .tool-row .tool-caret {
   color: var(--text-muted);
   font-size: var(--text-sm);
 }
+
 .approval-choices {
   display: flex;
   flex-wrap: wrap;
@@ -742,6 +777,7 @@ details[open] > .tool-row .tool-caret {
 .approval-keys {
   margin: var(--space-2) var(--space-0) var(--space-0);
   color: var(--text-faint);
+  font-family: var(--mono);
   font-size: var(--text-xs);
 }
 .note-field {
@@ -891,25 +927,31 @@ details[open] > .tool-row .tool-caret {
   overflow-wrap: anywhere;
 }
 
+/* Floats over the transcript: its look comes from .glass. */
 .jump {
   position: absolute;
   right: var(--space-4);
   bottom: var(--jump-offset);
+  font-family: var(--mono);
+  font-size: var(--text-sm);
+  color: var(--text);
+  border: var(--line) solid var(--border);
 }
 
-/* A command's question. */
+/* A command's question, on glass above the composer. */
 .prompt {
-  margin: var(--space-0) auto var(--space-2);
-  width: min(var(--measure), 100% - var(--space-8));
+  margin: var(--space-0) var(--space-0) var(--space-2);
+  width: 100%;
   padding: var(--space-4);
   border-radius: var(--radius-container);
-  background: var(--surface);
   max-height: var(--prompt-max);
   overflow-y: auto;
 }
 .prompt h2 {
   margin: var(--space-0) var(--space-0) var(--space-2);
-  font-size: var(--text-md);
+  font-family: var(--mono);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
 }
 .prompt-search {
   display: block;
@@ -932,6 +974,10 @@ details[open] > .tool-row .tool-caret {
   text-align: left;
   overflow-wrap: anywhere;
 }
+.prompt-items button {
+  font-family: var(--mono);
+  font-size: var(--text-sm);
+}
 .prompt-items button:hover {
   background: var(--surface-hover);
   border-color: transparent;
@@ -940,28 +986,19 @@ details[open] > .tool-row .tool-caret {
   background: var(--surface-active);
 }
 
-/* The composer. While quail works, its top edge is the stepped twilight. */
+/* The composer: a terminal prompt on the dock's glass. While quail works, its top edge is the stepped twilight. */
 .composer {
   position: relative;
-  margin: var(--space-0) auto;
-  width: min(var(--measure), 100% - var(--space-8));
-  padding: var(--space-2);
-  border-radius: var(--radius-container);
-  background: var(--surface);
-  border: var(--line) solid var(--border);
-  transition: border-color var(--duration-fast) var(--ease);
-}
-.composer:hover {
-  border-color: var(--border-hover);
+  padding: var(--space-2) var(--space-3);
 }
 /*
  * The textarea draws no outline of its own, so the composer carries its ring. Only the textarea's focus: the
  * Image, Send and Stop buttons draw their own ring, and two at once would read as one control.
  */
 .composer:has(textarea:focus) {
-  border-color: var(--accent);
   outline: var(--ring) solid var(--accent);
   outline-offset: var(--space-0);
+  border-radius: var(--radius-container);
 }
 .composer.working::before {
   content: "";
@@ -973,6 +1010,11 @@ details[open] > .tool-row .tool-caret {
   background-size: 200% 100%;
   animation: twilight var(--duration-pulse) steps(10) infinite;
 }
+/* While an approval waits the brand holds still, so the approval's risk edge is the loudest thing on screen. */
+/* (animation-name, not the shorthand: the reduced-motion test reads any `animation:` that is not `none` as a loop.) */
+.composer.working.waiting::before {
+  animation-name: none;
+}
 @keyframes twilight {
   to {
     background-position: -200% 0;
@@ -983,32 +1025,85 @@ details[open] > .tool-row .tool-caret {
   gap: var(--space-2);
   align-items: flex-end;
 }
+.prompt-glyph {
+  font-family: var(--mono);
+  font-size: var(--text-md);
+  color: var(--accent);
+  line-height: var(--target-touch);
+}
+.composer-input {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+}
+/* 16px at least, so iOS does not zoom the page on focus. */
 .composer textarea {
+  position: relative;
   flex: 1;
   resize: none;
   min-height: var(--target-touch);
   max-height: var(--overlay-max);
   field-sizing: content;
+  font-family: var(--mono);
+  font-size: var(--text-md);
   color: inherit;
   background: transparent;
   border: 0;
   padding: var(--space-2);
 }
+.composer textarea::placeholder {
+  color: var(--text-muted);
+}
 .composer textarea:focus {
   outline: none;
+}
+/* An empty box shows a block cursor on the first letter of the placeholder, as a terminal does over ghost text. */
+.block-cursor {
+  position: absolute;
+  left: var(--space-2);
+  top: calc((var(--target-touch) - var(--cursor-h)) / 2);
+  width: var(--cursor-w);
+  height: var(--cursor-h);
+  background: var(--accent);
+  font-family: var(--mono);
+  font-size: var(--text-md);
+  display: none;
+  animation: blink var(--duration-blink) steps(1) infinite;
+  pointer-events: none;
+}
+.composer-input:has(textarea:placeholder-shown) .block-cursor {
+  display: block;
+}
+.composer-input:has(textarea:placeholder-shown) textarea {
+  caret-color: transparent;
+}
+.composer-hints {
+  margin: var(--space-1) var(--space-0) var(--space-0);
+  padding-left: var(--space-4);
+  font-family: var(--mono);
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+}
+@media (pointer: coarse) {
+  .composer-hints {
+    display: none;
+  }
 }
 .queued {
   list-style: none;
   margin: var(--space-0) var(--space-0) var(--space-2);
   padding: var(--space-0) var(--space-2);
   color: var(--text-muted);
+  font-family: var(--mono);
   font-size: var(--text-sm);
   overflow-wrap: anywhere;
 }
 .queued li::before {
   content: "waiting: ";
-  color: var(--text-faint);
+  color: var(--text-muted);
 }
+/* The slash and file palette floats above the composer: its look comes from .glass. */
 .menu {
   position: absolute;
   left: 0;
@@ -1018,7 +1113,6 @@ details[open] > .tool-row .tool-caret {
   margin: var(--space-0);
   padding: var(--space-1);
   border-radius: var(--radius-container);
-  background: var(--surface-sunken);
   max-height: var(--overlay-max);
   overflow-y: auto;
 }
@@ -1030,6 +1124,10 @@ details[open] > .tool-row .tool-caret {
   background: var(--surface-hover);
   border-color: transparent;
 }
+/* The selected row has a lavender bar on its left, like the terminal's cursor row. */
+.menu-item.selected {
+  box-shadow: inset var(--ring) 0 0 var(--accent);
+}
 .menu-item:active {
   background: var(--surface-active);
 }
@@ -1038,7 +1136,7 @@ details[open] > .tool-row .tool-caret {
   font-size: var(--text-sm);
 }
 .menu-hint {
-  color: var(--text-faint);
+  color: var(--text-muted);
   font-size: var(--text-sm);
 }
 .attachments {
@@ -1068,16 +1166,25 @@ details[open] > .tool-row .tool-caret {
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-1) var(--space-4);
-  justify-content: center;
-  padding: var(--space-1) var(--space-4) calc(var(--space-1) + env(safe-area-inset-bottom));
+  justify-content: flex-start;
+  padding: var(--space-1) var(--space-3);
+  border-top: var(--line) solid var(--divider);
+  font-family: var(--mono);
   font-size: var(--text-xs);
-  color: var(--text-faint);
+  color: var(--text-muted);
 }
 .status > * {
   min-width: 0;
 }
+.status .context {
+  margin-left: auto;
+}
 .mode {
-  color: var(--accent);
+  background: var(--surface-active);
+  color: var(--text);
+  padding: var(--space-0) var(--space-2);
+  border-radius: var(--radius-control);
+  font-weight: var(--weight-medium);
 }
 .status .model {
   max-width: 100%;
@@ -1094,7 +1201,7 @@ details[open] > .tool-row .tool-caret {
   padding: var(--space-0) var(--space-2);
   border-color: transparent;
   background: transparent;
-  color: var(--text-faint);
+  color: var(--text-muted);
 }
 .status button.model {
   display: inline-block;
@@ -1122,6 +1229,11 @@ details[open] > .tool-row .tool-caret {
 }
 .status .flag-plan {
   color: var(--info);
+}
+@media (prefers-reduced-motion: reduce) {
+  .block-cursor {
+    animation: none;
+  }
 }
 
 /* The pages: a quiet nav on top, then the reading column. */

@@ -29,6 +29,17 @@ const approval = (over: Partial<Approval> = {}): Approval => ({
 const card = (block: Approval) =>
   renderToStaticMarkup(createElement(ApprovalCard, { block, onAnswer: () => {}, autoFocus: false }));
 
+describe('the approval card waiting state', () => {
+  it('marks a waiting card for the stylesheet and not an answered one', () => {
+    const waiting = card(approval());
+    const answered = card(approval({ answer: 'yes' }));
+    expect(waiting).toContain('data-waiting=""');
+    expect(waiting).toContain('class="approval risk-exec"');
+    expect(answered).not.toContain('data-waiting');
+    expect(answered).toContain('class="approval risk-exec"');
+  });
+});
+
 describe('the approval card', () => {
   it('offers only the choices in the frame', () => {
     const offered = approvalButtons(approval({ choices: ['yes', 'feedback', 'no'], command: undefined }));
