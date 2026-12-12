@@ -24,6 +24,7 @@ COPY scripts/cloud-entry.mjs ./scripts/cloud-entry.mjs
 
 ENV NODE_ENV=production \
   QUAIL_CLOUD=1 \
+  QUAIL_DEVICE=cloud \
   QUAIL_CONFIG_DIR=/data/config \
   QUAIL_DATA_DIR=/data/share \
   QUAIL_PROJECTS_DIR=/data/projects \

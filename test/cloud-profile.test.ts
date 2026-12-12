@@ -54,6 +54,14 @@ describe('the first-boot config', () => {
   });
 });
 
+describe('the image', () => {
+  it('names the cloud as one device, so undo reaches its changes from before a deploy', () => {
+    const dockerfile = readFileSync(join(__dirname, '..', 'Dockerfile'), 'utf8');
+    expect(dockerfile).toMatch(/QUAIL_DEVICE=cloud\b/);
+    expect(dockerfile).toMatch(/QUAIL_CLOUD=1\b/);
+  });
+});
+
 describe('quail doctor in the cloud', () => {
   it('doctor reports a missing passkey and a missing origin', () => {
     const bare = cloudChecks({ ...structuredClone(DEFAULTS), web: { ...DEFAULTS.web, origin: '' } });
