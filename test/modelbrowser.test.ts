@@ -186,7 +186,7 @@ describe('the /model picker against Hugging Face', () => {
     server.closeAllConnections();
     t.keys(ENTER);
     // Resuming re-hashes the part and fetches the rest: slower than the default 1 s wait on a loaded CI runner.
-    await vi.waitFor(() => expect(t.view(), t.screen()).toBe('pulled'), { timeout: 10_000 });
+    await vi.waitFor(() => expect(t.view(), t.screen()).toBe('pulled'), { timeout: 4_000 });
     expect(existsSync(join(folder, 'tiny-q4_k_m', 'Tiny-Q4_K_M.gguf'))).toBe(true);
   });
 
