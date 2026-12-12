@@ -321,6 +321,27 @@ describe('the browser stylesheet', () => {
     expect(box?.body).toMatch(/position:\s*absolute/);
   });
 
+  it('centres the sign-in page in the window and lets it scroll when short', () => {
+    const home = parseRules(rules).find((r) => r.selectors.includes('.home'));
+    expect(home?.body).toMatch(/height:\s*var\(--viewport-height\)/);
+    expect(home?.body).toMatch(/overflow-y:\s*auto/);
+    expect(home?.body).not.toMatch(/flex:/);
+  });
+
+  it('stands the bird on the ground line: the card pads its bottom by exactly the strip height', () => {
+    const strip = parseRules(rules).find((r) => r.selectors.includes('.brand-card > .step-gradient'));
+    const height = strip?.body.match(/height:\s*([^;]+);/)?.[1].trim();
+    const card = parseRules(rules).find((r) => r.selectors.includes('.brand-card'));
+    const padding = card?.body.match(/padding:\s*([^;]+);/)?.[1].trim();
+    expect(height).toBe('calc(var(--px) * var(--scale))');
+    expect(padding?.endsWith(` ${height}`)).toBe(true);
+  });
+
+  it('ends the card ground line at peach by hiding the wrap band', () => {
+    const last = parseRules(rules).find((r) => r.selectors.includes('.brand-card > .step-gradient > :last-child'));
+    expect(last?.body).toMatch(/display:\s*none/);
+  });
+
   it('has a description and a theme colour that matches the background', () => {
     expect(HTML).toMatch(/<meta name="description" content="[^"]+"/);
     expect(HTML).toContain(`<meta name="theme-color" content="${tokens().bg}"`);
