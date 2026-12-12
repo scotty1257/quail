@@ -96,6 +96,11 @@ export class Checkpoints {
    */
   private turnTree?: string;
   /**
+   * Files the project's .gitignore covers that quail's file tools wrote (adoptIgnored). Snapshots carry them from
+   * then on, so /rewind brings them back; other ignored files are never snapshotted (#49).
+   */
+  private adopted = new Set<string>();
+  /**
    * The git work in progress. Every public step queues behind it: most of them stage (`git add -A`), and two at once
    * fight over the shadow index's lock. settle() runs in the background after a turn, so /diff or /rewind straight
    * after it would otherwise fail.
@@ -187,6 +192,51 @@ export class Checkpoints {
       });
     this.writeExcludes(big.map(literalPattern));
     await this.git(['add', '-A', '--ignore-errors', '.']);
+    const adopted = [...this.adopted].filter((p) => existsSync(join(this.cwd, p)));
+    for (const chunk of chunks(adopted))
+      await this.git(['--literal-pathspecs', 'add', '-f', '--ignore-errors', '--', ...chunk]);
+  }
+
+  /**
+   * Call before one of quail's file tools writes `abs`. When the project ignores that file, it joins the snapshots
+   * from now on, and the turn's checkpoint is amended to hold it as it is now (or to know it was absent), so /rewind
+   * restores or removes it like any other file. Build folders and files over the snapshot size cap stay out.
+   */
+  adoptIgnored(abs: string): Promise<void> {
+    return this.exclusive(async () => {
+      const rel = projectPath(this.cwd, abs);
+      const cp = this.list.at(-1);
+      const base = this.turnTree;
+      if (!this.ready || !cp || !base || !rel || isRegenerable(rel) || this.adopted.has(rel)) return;
+      try {
+        if ((await this.git(['--literal-pathspecs', 'ls-files', '-z', '--', rel])).stdout) return; // already held
+        await this.git(['check-ignore', '-q', '--no-index', '--', rel]); // throws if not ignored
+      } catch {
+        return;
+      }
+      const full = join(this.cwd, rel);
+      if (existsSync(full) && statSync(full).size > MAX_SNAPSHOT_FILE_BYTES) return;
+      this.adopted.add(rel);
+      if (!existsSync(full)) return; // absent at the checkpoint: once written, a rewind removes it
+      const env = { GIT_INDEX_FILE: join(this.gitDir, `turn-index-${process.pid}`) };
+      try {
+        if ((await this.git(['rev-parse', 'HEAD'])).stdout.trim() !== cp.sha) return;
+        await this.git(['--literal-pathspecs', 'add', '-f', '--', rel]);
+        await this.git(['commit', '--quiet', '--amend', '--no-edit', '--allow-empty', '--no-verify']);
+        cp.sha = (await this.git(['rev-parse', 'HEAD'])).stdout.trim();
+        const { stdout } = await this.git(['--literal-pathspecs', 'ls-tree', '-z', cp.sha, '--', rel]);
+        const m = /^(\d+) \w+ ([0-9a-f]+)\t/.exec(stdout);
+        if (!m) return;
+        await this.git(['read-tree', base], 20000, env);
+        await this.git(['update-index', '--add', '--cacheinfo', `${m[1]},${m[2]},${rel}`], 20000, env);
+        const tree = (await this.git(['write-tree'], 20000, env)).stdout.trim();
+        if (this.turnTree === base) this.turnTree = tree;
+      } catch {
+        // not held: this file stays out of the rewind, as ignored files always were
+      } finally {
+        await rm(env.GIT_INDEX_FILE, { force: true }).catch(() => {});
+      }
+    });
   }
 
   /** Note the first failure for the user: without snapshots, /rewind and /retry have nothing to restore. */

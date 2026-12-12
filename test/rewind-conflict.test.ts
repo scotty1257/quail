@@ -169,3 +169,41 @@ describe('/rewind conflicts', () => {
     expect(readFileSync(join(cwd, 'a.txt'), 'utf8')).toBe('a0\n');
   });
 });
+
+describe('/rewind and files git ignores (#49)', () => {
+  /** A repository whose .gitignore covers `app.local`, `local.cfg` and `notes.txt`, with a checkpoint taken. */
+  async function ignoringProject() {
+    const cwd = tempDir('rewind-ignored');
+    mkdirSync(join(cwd, '.git'));
+    writeFileSync(join(cwd, '.gitignore'), 'app.local\nlocal.cfg\nnotes.txt\n');
+    writeFileSync(join(cwd, 'app.local'), 'KEY=old\n');
+    writeFileSync(join(cwd, 'notes.txt'), 'mine\n');
+    const cps = new Checkpoints(cwd);
+    const cp = (await cps.snapshot('turn', 0))!;
+    return { cwd, cps, cp };
+  }
+
+  it("brings back an ignored file quail's file tools changed, and removes one they created", async () => {
+    const { cwd, cps, cp } = await ignoringProject();
+    await cps.adoptIgnored(join(cwd, 'app.local'));
+    await cps.adoptIgnored(join(cwd, 'local.cfg'));
+    await byQuail(cps, () => {
+      writeFileSync(join(cwd, 'app.local'), 'KEY=new\n');
+      writeFileSync(join(cwd, 'local.cfg'), 'x\n');
+    });
+    await cps.settle();
+    const plan = await cps.planRestore(cp);
+    expect(plan.conflicts).toEqual([]);
+    await cps.restore(cp);
+    expect(readFileSync(join(cwd, 'app.local'), 'utf8')).toBe('KEY=old\n');
+    expect(existsSync(join(cwd, 'local.cfg'))).toBe(false);
+  });
+
+  it('leaves an ignored file no quail tool wrote alone', async () => {
+    const { cwd, cps, cp } = await ignoringProject();
+    await byQuail(cps, () => writeFileSync(join(cwd, 'notes.txt'), 'changed by a command\n'));
+    await cps.settle();
+    await cps.restore(cp);
+    expect(readFileSync(join(cwd, 'notes.txt'), 'utf8')).toBe('changed by a command\n');
+  });
+});

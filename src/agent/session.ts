@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import type { Message, Tool, ToolCall } from 'ollama';
 import { isHarnessMessage, stripContext } from '../attachments';
 import type { Checkpoints } from '../checkpoints';
@@ -1514,6 +1514,9 @@ export class Session {
     // What this call changes on disk is quail's; anything else changed during the turn is the user's, and /rewind
     // asks before overwriting it (#105). The bracket closes after the edit checks and hooks, which may format files.
     const changesFiles = risk === 'write' || risk === 'exec' || name === 'task';
+    // A file the project ignores is in no snapshot; one quail's file tools write joins them, so /rewind covers it (#49).
+    if (WRITE_TOOLS.has(name) && typeof args.path === 'string')
+      await this.checkpoints?.adoptIgnored(resolve(this.cwd, args.path));
     const mark = changesFiles ? await this.checkpoints?.beginTool() : undefined;
     yield answer.start();
     const started = Date.now();

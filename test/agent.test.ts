@@ -248,6 +248,18 @@ describe('agent loop', () => {
     expect(() => readFileSync(join(s.cwd, 'new.txt'))).toThrow();
   });
 
+  it('a rewind brings back a gitignored file that write_file changed (#49)', async () => {
+    const s = await session('code', { checkpoints: true });
+    writeFileSync(join(s.cwd, '.gitignore'), 'local.cfg\n');
+    writeFileSync(join(s.cwd, 'local.cfg'), 'v1');
+    fake.script = [call('write_file', { path: 'local.cfg', content: 'v2' }), { content: 'ok' }];
+    s.auto = true;
+    await collect(s.run('change it', { signal: new AbortController().signal, approve: async () => 'yes' }));
+    await s.checkpoints!.settle();
+    await s.checkpoints!.restore(s.checkpoints!.list[0]);
+    expect(readFileSync(join(s.cwd, 'local.cfg'), 'utf8')).toBe('v1');
+  });
+
   it("counts the turn's tool writes as quail's, so a rewind restores them without asking (#105)", async () => {
     const s = await session('code', { checkpoints: true });
     writeFileSync(join(s.cwd, 'keep.txt'), 'v1');
