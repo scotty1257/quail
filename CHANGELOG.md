@@ -9,11 +9,19 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - `INK_SCREEN_READER=true quail` gives screen-reader output: a plain-text header and no egg, spinner or twinkle glyphs.
 - Accent colours changed in `/settings` show at once instead of at the next start.
 - Pickers number their first nine rows, showing the digit that picks each one.
+- `quail serve` answers `GET /health` without the token, with its status and version only.
 
 ### Security
 - `/trust` now covers every file in a project skill's folder (its scripts, references and assets), not only `SKILL.md`: changing one needs `/trust` again, and the startup notice and `quail doctor` name the file that changed (#150).
 - Project instructions (`QUAIL.md`, `AGENTS.md`, `CLAUDE.md`, `.quail/instructions.md`) reach the model only once you `/trust` the project, and changing one needs `/trust` again; one a `read_file` deny rule covers is never included. Projects you trusted before need `/trust` once more.
 - Tool output, file names and model text can no longer write your clipboard, plant hyperlinks or retitle the terminal: the transcript strips every terminal OSC sequence and 8-bit control from them, keeping colours.
+- stdio MCP servers and language servers no longer inherit your environment: they get `PATH`, `HOME`, locale and a few other basics plus what a server's `env` table names (`$NAME` values are read from your environment). Set `inheritEnv = true` on a server that needs everything. **Breaking:** a server that relied on an exported key needs it in its `env`.
+- A project's own agents in `.quail/agents/` load only once you `/trust` the project, so a cloned repository can't replace `explore` or `general` or pick their model; changing one needs `/trust` again.
+- A tool call the model writes as text instead of a real tool call now asks before it writes files, runs commands or goes online, even in auto mode or under an allow rule, because it may be quoted from something the model read.
+- Telemetry's request hashes are keyed with a random per-install secret (`telemetry.key` in the data folder), so a telemetry file can't confirm a guessed prompt.
+- A `grep` whose matches come from a `.env` or secret file now counts as reading it, so later network calls ask first.
+- Checkpoints and `/rewind` no longer run filters, hooks or line-ending rules from your git config or the project's `.gitattributes`; files are saved and restored byte for byte.
+- After you approve `fetch_url` for a local or private page, its redirects can only stay on that host (or this machine). A redirect to a cloud metadata address, another LAN host or a 6to4/Teredo address that wraps a private one is refused.
 
 ### Fixed
 - `/rewind` no longer reverts a file you saved in your editor while a turn was running. Only what quail's own tool calls changed counts as quail's; anything else changed during the turn, or a file quail made that you edited afterwards, shows in the conflict dialog first (#105).
@@ -29,6 +37,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - In inline mode, resizing the terminal no longer wipes the scrollback from before quail started. `ui.preserveScrollback = false` restores the old full wipe, which avoids a repeated transcript.
 - On a narrow terminal the status bar shortens a long model name instead of hiding the approval badge or the context reading.
 - Dim hint text is easier to read (at least 3:1 contrast on every background, dark and light), and a failed tool call's row starts with ✗ rather than being told apart by colour alone.
+- `/rewind` says how many files it restored and how many it deleted, and lists every deleted file first.
 
 ## [0.4.0] - 2026-12-11
 
