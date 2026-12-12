@@ -15,10 +15,10 @@ import { listModels, makeRoomFor, modelCapabilities } from '../llm/client';
 import { isRemote, KEY_PAGES, listProviders, missingKey, remoteModel } from '../llm/providers';
 import { mcpReport } from '../mcp';
 import { fitHint } from '../memfit';
-import { commandsDir, configPath, personaPath, skillsDir } from '../paths';
+import { commandsDir, configPath, personaPath, userSkillDirs } from '../paths';
 import { resolvePath } from '../pathutil';
 import { contextReport, perfReport } from '../perf';
-import { runShell, trustedSummary, trustProject } from '../settings';
+import { PROJECT_SKILL_DIRS, runShell, trustedSummary, trustProject } from '../settings';
 import { skillMessage, skillSlashName, slashSkills, waitingSkillNotice } from '../skillcommand';
 import { loadSkills, type Skill, scanSkills } from '../skills';
 import * as store from '../store/db';
@@ -251,7 +251,11 @@ function cmdHelp(ctx: SlashContext) {
       ...commands.map(([name, d]) => `- \`${name}\` — ${d}`),
       '',
       `_Add your own: Markdown prompts in \`${tildify(commandsDir())}/\` or \`.quail/commands/\` (use \`$ARGUMENTS\` and \`!\\\`shell\\\`\`)._`,
-      `_Skills: a folder holding a \`SKILL.md\` in \`${tildify(skillsDir())}/\` or \`.quail/skills/\`; run one as \`/name [request]\`._`,
+      `_Skills: a folder holding a \`SKILL.md\` in ${userSkillDirs()
+        .map((d) => `\`${tildify(d)}/\``)
+        .join(
+          ', ',
+        )}, or a project's ${PROJECT_SKILL_DIRS.map((d) => `\`${d}/\``).join(', ')}; run one as \`/name [request]\`._`,
       '',
       '**Shortcuts**',
       '- `enter` send · `shift+enter`, `alt+enter`, `ctrl+j` or `\\` + `enter` newline',

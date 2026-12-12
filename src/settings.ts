@@ -92,8 +92,17 @@ export interface TrustFile {
 /** The most quail reads of a project file that /trust covers: a cloned repo can ship a symlink to /dev/zero. */
 export const MAX_TRUST_FILE = 256 * 1024;
 
-/** Where a project's skills live, relative to the project: `<this>/<name>/SKILL.md`. */
-export const PROJECT_SKILLS = '.quail/skills';
+/**
+ * Where a project's skills live, relative to the project, earliest first: `<folder>/<name>/SKILL.md`. Besides quail's
+ * own, the folders Claude Code and other Agent Skills tools use, so a repo's skills work without a copy. On a name
+ * clash the earlier folder wins. All of them wait for /trust.
+ */
+export const PROJECT_SKILL_DIRS = ['.quail/skills', '.claude/skills', '.agents/skills'];
+
+/** The project skill folder (one of PROJECT_SKILL_DIRS) a project path is in, or undefined. */
+export function projectSkillDir(path: string): string | undefined {
+  return PROJECT_SKILL_DIRS.find((dir) => path.startsWith(`${dir}/`));
+}
 
 /** The names in a directory, sorted; none when it is missing or unreadable. */
 function sortedNames(dir: string): string[] {
@@ -105,6 +114,14 @@ function sortedNames(dir: string): string[] {
 }
 
 /**
+ * The skill folder names in a skills directory, sorted: names starting with `.` (a `.trash`, a `.git`) are never
+ * skills, so they are skipped here and in scanSkills alike.
+ */
+export function skillFolders(dir: string): string[] {
+  return sortedNames(dir).filter((name) => !name.startsWith('.'));
+}
+
+/**
  * A project file as /trust sees it, read only when it is a regular file of at most MAX_TRUST_FILE bytes. Anything
  * else gets a placeholder naming the problem and size, so it is hashed (adding or growing it needs /trust again) but
  * never read or used. Undefined when the file doesn't exist.
@@ -112,7 +129,7 @@ function sortedNames(dir: string): string[] {
 function trustFile(cwd: string, path: string, root = realPath(cwd)): TrustFile | undefined {
   const abs = join(cwd, path);
   const outside = (p: string) => !within(root, realPath(p));
-  if (path.startsWith(`${PROJECT_SKILLS}/`) && (outside(dirname(abs)) || outside(abs))) {
+  if (projectSkillDir(path) && (outside(dirname(abs)) || outside(abs))) {
     if (!existsSync(abs)) return undefined;
     return { path, text: '\0skipped:outside', problem: 'it points outside the project' };
   }
@@ -138,9 +155,11 @@ export function trustFiles(cwd: string): TrustFile[] {
     if (file && (file.problem || file.text.includes('!`'))) files.push(file);
   }
   const root = realPath(cwd);
-  for (const name of sortedNames(join(cwd, PROJECT_SKILLS))) {
-    const file = trustFile(cwd, `${PROJECT_SKILLS}/${name}/SKILL.md`, root);
-    if (file) files.push(file);
+  for (const dir of PROJECT_SKILL_DIRS) {
+    for (const name of skillFolders(join(cwd, dir))) {
+      const file = trustFile(cwd, `${dir}/${name}/SKILL.md`, root);
+      if (file) files.push(file);
+    }
   }
   return files;
 }
@@ -427,11 +446,11 @@ function trustNeeds(cwd: string, files: TrustFile[], trusted: boolean): string[]
   const needs: string[] = [];
   const shell = files.filter((f) => f.path.startsWith('.quail/commands/')).map((f) => f.path);
   if (shell.length && !trusted) needs.push(`${shell.join(', ')} ${shell.length === 1 ? 'runs' : 'run'} shell commands`);
-  const skills = files.filter((f) => f.path.startsWith(`${PROJECT_SKILLS}/`)).map((f) => f.path.split('/')[2]);
-  if (skills.length && !trusted)
-    needs.push(
-      `${skills.length === 1 ? 'project skill' : 'project skills'} ${skills.join(', ')} in ${PROJECT_SKILLS}/`,
-    );
+  for (const dir of trusted ? [] : PROJECT_SKILL_DIRS) {
+    const skills = files.filter((f) => projectSkillDir(f.path) === dir).map((f) => f.path.split('/')[2]);
+    if (skills.length)
+      needs.push(`${skills.length === 1 ? 'project skill' : 'project skills'} ${skills.join(', ')} in ${dir}/`);
+  }
   const servers = allProjectServerBinaries(cwd).filter((b) => !isServerTrusted(cwd, b));
   if (servers.length) {
     const one = servers.length === 1;

@@ -31,6 +31,17 @@ export const agentsDir = () => join(configDir(), 'agents');
 /** User-level skills: one folder per skill, holding its `SKILL.md` and any files it uses. */
 export const skillsDir = () => join(configDir(), 'skills');
 
+/**
+ * Every folder user skills load from, earliest first: quail's own, then the ones Claude Code (`~/.claude/skills`) and
+ * other Agent Skills tools (`~/.agents/skills`) use, so skills installed for them work here too. On a name clash the
+ * earlier folder wins.
+ */
+export const userSkillDirs = () => [
+  skillsDir(),
+  join(homedir(), '.claude', 'skills'),
+  join(homedir(), '.agents', 'skills'),
+];
+
 /** API keys saved with `quail setup <provider>` or /connect. */
 export const credentialsPath = () => join(configDir(), 'credentials.json');
 

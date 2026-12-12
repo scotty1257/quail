@@ -5,7 +5,7 @@ import { scanSkills } from '../skills';
 import type { Check } from './check';
 
 /**
- * The skills quail loads for `cwd`: how many from the user's folder and the project's, the folders it skipped and
+ * The skills quail loads for `cwd`: how many from the user's folders and the project's, the folders it skipped and
  * why, project skills waiting for /trust, and skills a built-in or custom command hides from being typed as `/name`.
  * Having no skills is fine; the line warns only about something to fix.
  */

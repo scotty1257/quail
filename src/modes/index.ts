@@ -302,7 +302,7 @@ export function createSession(o: {
   summary?: string;
   /**
    * Load the user's and the project's skills (default true). Bench and eval pass false: their tool list must not depend
-   * on ~/.config/quail/skills, so runs stay reproducible and comparable with earlier ones.
+   * on the user's skill folders, so runs stay reproducible and comparable with earlier ones.
    */
   skills?: boolean;
 }): Session {

@@ -1,7 +1,8 @@
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { skillsDir } from './paths';
-import { isProjectTrusted, MAX_TRUST_FILE, PROJECT_SKILLS, trustFiles } from './settings';
+import { userSkillDirs } from './paths';
+import { isProjectTrusted, MAX_TRUST_FILE, PROJECT_SKILL_DIRS, skillFolders, trustFiles } from './settings';
+import { tildify } from './util/format';
 import { readSmallFile } from './util/smallfile';
 
 /**
@@ -9,8 +10,11 @@ import { readSmallFile } from './util/smallfile';
  * (`name`, `description`, and keys quail ignores such as `license` or `allowed-tools`) followed by Markdown
  * instructions. Any other file in the folder (scripts, references) belongs to the skill.
  *
- *   ~/.config/quail/skills/<name>/SKILL.md      always
- *   <project>/.quail/skills/<name>/SKILL.md     once the project is trusted (/trust)
+ *   ~/.config/quail/skills, ~/.claude/skills, ~/.agents/skills          always
+ *   <project>/.quail/skills, .claude/skills, .agents/skills            once the project is trusted (/trust)
+ *
+ * each holding `<name>/SKILL.md`. Within user or project folders the earlier one wins a name clash; folders whose
+ * names start with `.` are skipped.
  *
  * A cloned repo can ship skills that steer the model, so project skills follow the same rule as project commands'
  * shell: their SKILL.md files are part of what /trust hashes, and editing one needs /trust again.
@@ -117,25 +121,21 @@ function parseSkill(folder: string, dir: string, text: string, source: Skill['so
   return { name, description, dir, file: join(dir, 'SKILL.md'), body, source };
 }
 
-/** The folder names in a directory, sorted; none when it is missing or unreadable. */
-function folders(dir: string): string[] {
-  try {
-    return readdirSync(dir).sort();
-  } catch {
-    return [];
-  }
-}
-
-/** Reads every skill folder in `root` with `read`, adding what loads to `into` and what doesn't to `skipped`. */
+/**
+ * Reads every skill folder in `root` with `read`, adding what loads to `into` and what doesn't to `skipped`. `seen`
+ * maps each name already loaded from this source's folders to the folder it came from (`label`, as shown to the
+ * user), so a later folder never replaces an earlier one.
+ */
 function collect(
   root: string,
+  label: string,
   source: Skill['source'],
   read: (file: string, folder: string) => Found,
   into: Map<string, Skill>,
+  seen: Map<string, string>,
   skipped: SkippedSkill[],
 ) {
-  const seen = new Set<string>();
-  for (const folder of folders(root)) {
+  for (const folder of skillFolders(root)) {
     const dir = join(root, folder);
     const file = join(dir, 'SKILL.md');
     const found = read(file, folder);
@@ -143,10 +143,13 @@ function collect(
     const skill = 'text' in found ? parseSkill(folder, dir, found.text, source) : found;
     if ('reason' in skill) {
       skipped.push({ folder, file, source, reason: skill.reason });
-    } else if (seen.has(skill.name)) {
+    } else if (seen.get(skill.name) === label) {
       skipped.push({ folder, file, source, reason: `another ${source} skill is already named "${skill.name}"` });
+    } else if (seen.has(skill.name)) {
+      const reason = `a skill named "${skill.name}" already loaded from ${seen.get(skill.name)}`;
+      skipped.push({ folder, file, source, reason });
     } else {
-      seen.add(skill.name);
+      seen.set(skill.name, label);
       into.set(skill.name, skill);
     }
   }
@@ -161,23 +164,27 @@ export function scanSkills(cwd: string): SkillScan {
   const byName = new Map<string, Skill>();
   const skipped: SkippedSkill[] = [];
   const waiting: string[] = [];
-  collect(skillsDir(), 'user', readUserSkill, byName, skipped);
+  const userSeen = new Map<string, string>();
+  for (const dir of userSkillDirs()) collect(dir, tildify(dir), 'user', readUserSkill, byName, userSeen, skipped);
 
-  const root = join(cwd, PROJECT_SKILLS);
   const files = trustFiles(cwd);
-  if (isProjectTrusted(cwd, files)) {
-    const trusted = new Map(files.map((f) => [f.path, f]));
+  const trusted = isProjectTrusted(cwd, files) ? new Map(files.map((f) => [f.path, f])) : undefined;
+  const projectSeen = new Map<string, string>();
+  for (const dir of PROJECT_SKILL_DIRS) {
+    const root = join(cwd, dir);
+    if (!trusted) {
+      for (const folder of skillFolders(root)) {
+        const file = join(root, folder, 'SKILL.md');
+        if (existsSync(file)) waiting.push(file);
+      }
+      continue;
+    }
     const read = (file: string, folder: string): Found => {
-      const found = trusted.get(`${PROJECT_SKILLS}/${folder}/SKILL.md`);
+      const found = trusted.get(`${dir}/${folder}/SKILL.md`);
       if (found) return found.problem ? { reason: found.problem } : { text: found.text };
       return existsSync(file) ? { reason: "couldn't read it" } : undefined;
     };
-    collect(root, 'project', read, byName, skipped);
-  } else {
-    for (const folder of folders(root)) {
-      const file = join(root, folder, 'SKILL.md');
-      if (existsSync(file)) waiting.push(file);
-    }
+    collect(root, dir, 'project', read, byName, projectSeen, skipped);
   }
   const skills = [...byName.values()].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
   return { skills, skipped, waiting };
