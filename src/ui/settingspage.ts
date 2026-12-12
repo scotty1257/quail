@@ -1,5 +1,6 @@
 import type { TomlScalar } from '../configedit';
 import { type ConfigField, cycleField, parseFieldInput } from '../configfields';
+import { setAccent } from '../style';
 
 /** Where the settings page is: the field under the cursor, and the text being typed for a text or number field. */
 export interface PageState {
@@ -193,4 +194,7 @@ export function applyLive(
 ): void {
   if (field.key === 'grounding' && session.mode !== 'code') session.grounding = value;
   if (field.key === 'escalateAfter') session.escalateAfter = value as number;
+  // The palette is read at render, so a new accent shows on the next frame (lines already printed keep theirs).
+  if (field.key === 'theme.accent') setAccent(String(value));
+  if (field.key === 'theme.accent2') setAccent(undefined, String(value));
 }

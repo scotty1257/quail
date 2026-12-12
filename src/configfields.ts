@@ -302,7 +302,7 @@ export const CONFIG_FIELDS: ConfigField[] = [
     label: 'Accent colour',
     help: 'The main highlight colour, as #rrggbb.',
     kind: 'text',
-    applies: 'restart',
+    applies: 'now',
   },
   {
     key: 'theme.accent2',
@@ -310,7 +310,7 @@ export const CONFIG_FIELDS: ConfigField[] = [
     label: 'Second accent colour',
     help: 'The second highlight colour, as #rrggbb.',
     kind: 'text',
-    applies: 'restart',
+    applies: 'now',
   },
   {
     key: 'voice.speak',

@@ -156,3 +156,17 @@ describe('applying a saved value to a running session', () => {
     expect(s.escalateAfter).toBe(5);
   });
 });
+
+describe('accent colours from /settings', () => {
+  it('apply to the running session at once, and the page says so', async () => {
+    const { theme } = await import('../src/style');
+    const before = { accent: theme.accent, accent2: theme.accent2 };
+    const s = { mode: 'code', grounding: 'off', escalateAfter: 3 };
+    for (const key of ['theme.accent', 'theme.accent2']) expect(fieldAt(key).applies).toBe('now');
+    applyLive(s, fieldAt('theme.accent'), '#112233');
+    applyLive(s, fieldAt('theme.accent2'), '#445566');
+    expect([theme.accent, theme.accent2]).toEqual(['#112233', '#445566']);
+    expect(savedMessage(fieldAt('theme.accent'), '#112233')).toMatch(/Applies now/);
+    Object.assign(theme, before);
+  });
+});
