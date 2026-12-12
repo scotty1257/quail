@@ -1,0 +1,112 @@
+[
+  {
+    "_id": "6a84f2a4e3b80a40c641b592",
+    "id": "ornith-ai/Ornith-1.5-9B-GGUF",
+    "likes": 2921,
+    "private": false,
+    "downloads": 4914842,
+    "tags": [
+      "transformers",
+      "gguf",
+      "text-generation",
+      "license:mit",
+      "endpoints_compatible",
+      "region:us",
+      "conversational"
+    ],
+    "pipeline_tag": "text-generation",
+    "library_name": "transformers",
+    "createdAt": "2026-08-19T00:02:44.000Z",
+    "modelId": "ornith-ai/Ornith-1.5-9B-GGUF"
+  },
+  {
+    "_id": "6a83fdf1993fbb53ef83dbb1",
+    "id": "ornith-ai/Ornith-1.5-35B-A3B-GGUF",
+    "likes": 1831,
+    "private": false,
+    "downloads": 3882455,
+    "tags": [
+      "transformers",
+      "gguf",
+      "text-generation",
+      "license:mit",
+      "endpoints_compatible",
+      "region:us",
+      "conversational"
+    ],
+    "pipeline_tag": "text-generation",
+    "library_name": "transformers",
+    "createdAt": "2026-08-18T06:38:41.000Z",
+    "modelId": "ornith-ai/Ornith-1.5-35B-A3B-GGUF"
+  },
+  {
+    "_id": "6a868bdb0bb52d62a214ee2f",
+    "id": "mradermacher/Ornith-1.5-9B-uncensored-GGUF",
+    "likes": 304,
+    "private": false,
+    "downloads": 2069562,
+    "tags": [
+      "transformers",
+      "gguf",
+      "ornith",
+      "qwen3_5",
+      "abliterated",
+      "uncensored",
+      "multimodal",
+      "vision",
+      "en",
+      "base_model:junafinity/Ornith-1.5-9B-uncensored",
+      "base_model:quantized:junafinity/Ornith-1.5-9B-uncensored",
+      "license:apache-2.0",
+      "endpoints_compatible",
+      "region:us",
+      "conversational"
+    ],
+    "library_name": "transformers",
+    "createdAt": "2026-08-20T05:08:43.000Z",
+    "modelId": "mradermacher/Ornith-1.5-9B-uncensored-GGUF"
+  },
+  {
+    "_id": "6a3cb4edb9ef7094c0c80d35",
+    "id": "ornith-ai/Ornith-1.0-9B-GGUF",
+    "likes": 685,
+    "private": false,
+    "downloads": 1792578,
+    "tags": [
+      "transformers",
+      "gguf",
+      "text-generation",
+      "license:mit",
+      "endpoints_compatible",
+      "region:us",
+      "conversational"
+    ],
+    "pipeline_tag": "text-generation",
+    "library_name": "transformers",
+    "createdAt": "2026-06-25T04:56:13.000Z",
+    "modelId": "ornith-ai/Ornith-1.0-9B-GGUF"
+  },
+  {
+    "_id": "6ad6df79575d0b5073de4187",
+    "id": "unsloth/Ornith-1.5-122B-GGUF",
+    "likes": 119,
+    "private": false,
+    "downloads": 1220598,
+    "tags": [
+      "gguf",
+      "ornith",
+      "qwen3_5_moe",
+      "unsloth",
+      "text-generation",
+      "base_model:ornith-ai/Ornith-1.5-122B",
+      "base_model:quantized:ornith-ai/Ornith-1.5-122B",
+      "license:mit",
+      "endpoints_compatible",
+      "region:us",
+      "conversational"
+    ],
+    "pipeline_tag": "text-generation",
+    "createdAt": "2026-10-20T03:26:49.000Z",
+    "modelId": "unsloth/Ornith-1.5-122B-GGUF"
+  }
+]

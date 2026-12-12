@@ -1,0 +1,110 @@
+{
+  "id": "ornith-ai/Ornith-1.5-9B-GGUF",
+  "private": false,
+  "pipeline_tag": "text-generation",
+  "library_name": "transformers",
+  "tags": [
+    "transformers",
+    "gguf",
+    "text-generation",
+    "license:mit",
+    "endpoints_compatible",
+    "region:us",
+    "conversational"
+  ],
+  "downloads": 4914842,
+  "likes": 2921,
+  "modelId": "ornith-ai/Ornith-1.5-9B-GGUF",
+  "author": "ornith-ai",
+  "lastModified": "2026-08-24T02:45:24.000Z",
+  "gated": false,
+  "disabled": false,
+  "cardData": {
+    "library_name": "transformers",
+    "license": "mit",
+    "license_link": "https://huggingface.co/ornith-ai/Ornith-1.5-9B/blob/main/LICENSE",
+    "pipeline_tag": "text-generation"
+  },
+  "gguf": {
+    "total": 9197093888,
+    "architecture": "qwen35",
+    "context_length": 262144,
+    "eos_token": "<|im_end|>",
+    "totalFileSize": 18407321184
+  },
+  "siblings": [
+    {
+      "rfilename": ".gitattributes",
+      "size": 2074
+    },
+    {
+      "rfilename": "Ornith-1.5-9B-BF16.gguf",
+      "size": 18407321184,
+      "lfs": {
+        "sha256": "a72af9b7f34727a49e030627092e7ebd782e9c3459a0c95afa4b9a07a8650f50",
+        "size": 18407321184
+      }
+    },
+    {
+      "rfilename": "Ornith-1.5-9B-Q4_K_M.gguf",
+      "size": 5780090816,
+      "lfs": {
+        "sha256": "70c112196e0b7023803c9762752e46d29e612a92c83f995bc3ba1ceb07e8fab6",
+        "size": 5780090816
+      }
+    },
+    {
+      "rfilename": "Ornith-1.5-9B-Q5_K_M.gguf",
+      "size": 6642544576,
+      "lfs": {
+        "sha256": "e4d9634a3b6546a5c00a8680568fe1125f6c98c704ee51ae52ba07650fb4247d",
+        "size": 6642544576
+      }
+    },
+    {
+      "rfilename": "Ornith-1.5-9B-Q6_K.gguf",
+      "size": 7558901696,
+      "lfs": {
+        "sha256": "b6f76e74f86245b3caee014b797c10dca931c4dfdaabfb134eab655f81e4154a",
+        "size": 7558901696
+      }
+    },
+    {
+      "rfilename": "Ornith-1.5-9B-Q8_0.gguf",
+      "size": 9786060384,
+      "lfs": {
+        "sha256": "22086870b009dbe9815ee752c48a82de930118a7c5ce5599590892ae03b8b010",
+        "size": 9786060384
+      }
+    },
+    {
+      "rfilename": "README.md",
+      "size": 26796
+    },
+    {
+      "rfilename": "assets/ornith_9b_eval.png",
+      "size": 724267,
+      "lfs": {
+        "sha256": "5f13eb1febaa4656e2b23baea365bc6e03c052ec8b523e1c45b4a2b183393c43",
+        "size": 724267
+      }
+    },
+    {
+      "rfilename": "assets/ornith_logo.png",
+      "size": 962441,
+      "lfs": {
+        "sha256": "458ee0d85baea4d1fc0b099245f243b21006f696921f896a5b59980a6eadef6a",
+        "size": 962441
+      }
+    },
+    {
+      "rfilename": "mmproj-Ornith-1.5-9B-BF16.gguf",
+      "size": 921704672,
+      "lfs": {
+        "sha256": "626f9f90627402a6bf4a999111d0fbd69b5fcca7aa8ba089d69e5f10e8858e1d",
+        "size": 921704672
+      }
+    }
+  ],
+  "createdAt": "2026-08-19T00:02:44.000Z"
+}
