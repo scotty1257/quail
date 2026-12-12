@@ -160,6 +160,7 @@ const WEB: Record<string, WebMapping> = {
   'cli:cmd': notInBrowser('Suggests a command for your shell prompt; the ?? widget from shell-init calls it.'),
   'cli:serve': notInBrowser("A local HTTP API for scripts on the Mac; quail web is the browser's server."),
   'cli:web': native('It is the server the browser talks to', T.server),
+  'cli:remote': native('The Mac side of a device link; the browser approves it at /approve', T.pages),
   'cli:config': native('Settings page', T.pages),
   'cli:settings': native('Settings page', T.pages),
   'cli:doctor': native('Health page', T.pages),

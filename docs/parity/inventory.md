@@ -75,6 +75,7 @@ Classifications:
 | cli:models | cli | models |  |
 | cli:profile | cli | profile |  |
 | cli:pull | cli | pull |  |
+| cli:remote | cli | remote |  |
 | cli:serve | cli | serve |  |
 | cli:sessions | cli | sessions |  |
 | cli:settings | cli | settings |  |
@@ -270,6 +271,7 @@ talks to, and every `not-in-browser` id is explained in docs/web/browser-contrac
 | cli:memories | cli | Memory page |
 | cli:memory | cli | Memory page |
 | cli:models | cli | /model lists the models the engine can use |
+| cli:remote | cli | The Mac side of a device link; the browser approves it at /approve |
 | cli:sessions | cli | Conversations page |
 | cli:settings | cli | Settings page |
 | cli:stats | cli | Health page: the last 7 days |

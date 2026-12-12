@@ -289,6 +289,20 @@
     }
   },
   {
+    "id": "cli:remote",
+    "kind": "cli",
+    "label": "remote",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "The Mac side of a device link; the browser approves it at /approve",
+      "test": "test/web-pages.test.ts"
+    }
+  },
+  {
     "id": "cli:serve",
     "kind": "cli",
     "label": "serve",
