@@ -10,7 +10,7 @@ import { compactTokens, fitGroups, GROUP_GAP } from './barlayout';
 import { meter } from './components';
 import { flow } from './gradient';
 import { displayWidth } from './graphemes';
-import { riskColor, SPINNER, theme } from './theme';
+import { riskColor, spinner, theme } from './theme';
 
 /** Colour for the cache-reuse figure: green when most of the prompt was reused, red when little was. */
 export const reuseColor = (r: number) => (r >= 0.8 ? theme.ok : r >= 0.5 ? theme.warn : theme.err);
@@ -118,7 +118,7 @@ export function barState(
   return {
     ...modeParts(s),
     model: s.model,
-    loading: ui.modelReady ? undefined : flow(SPINNER[ui.frame % SPINNER.length], ui.frame),
+    loading: ui.modelReady ? undefined : flow(spinner(ui.frame), ui.frame),
     think: s.think,
     web: s.mode !== 'code' && s.grounding !== 'off' && searchProvider(s.config) ? s.grounding : undefined,
     ctxPct: ui.ctxPct,

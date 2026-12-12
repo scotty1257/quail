@@ -21,7 +21,7 @@ import {
   wordLeft,
   wordRight,
 } from './textedit';
-import { riskColor, SPINNER, theme } from './theme';
+import { riskColor, spinner, theme } from './theme';
 import { listWindow } from './viewport';
 
 export interface InputProps {
@@ -422,7 +422,7 @@ export function TextInput({
       {dictation.line ? (
         <Box paddingLeft={2}>
           <Text wrap="truncate-end" color={dictation.state.kind === 'recording' ? theme.err : theme.accent}>
-            {dictation.state.kind === 'transcribing' ? `${SPINNER[spin % SPINNER.length]} ` : ''}
+            {dictation.state.kind === 'transcribing' ? `${spinner(spin)} ` : ''}
             {dictation.line}
           </Text>
         </Box>

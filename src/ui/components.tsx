@@ -8,7 +8,7 @@ import { colorAt, flow, shimmer } from './gradient';
 import { truncateEnd } from './graphemes';
 import { detab } from './markdown';
 import { bannerRows } from './quail';
-import { riskColor, SPINNER, theme, toolVerb } from './theme';
+import { riskColor, screenReader, spinner, theme, toolVerb } from './theme';
 
 export { duration, tildify };
 
@@ -55,8 +55,9 @@ export function Banner({
   animate?: boolean;
 }) {
   const modeLabel = bannerMode(mode);
+  const plain = screenReader();
   // Without colour the egg isn't drawn, so there is nothing to animate.
-  const frame = useTicker(EGG_TICK_MS, animate && chalk.level > 0);
+  const frame = useTicker(EGG_TICK_MS, animate && chalk.level > 0 && !plain);
   // Two columns of margin each side so the card floats clear of the edges.
   const rows = useMemo(
     () =>
@@ -71,6 +72,14 @@ export function Banner({
       }),
     [modeLabel, model, cwd, version, tip, width, frame],
   );
+  if (plain)
+    return (
+      <Box flexDirection="column" marginTop={1} marginBottom={1}>
+        <Text>{`quail v${version} · ${modeLabel} · ${model}`}</Text>
+        <Text>{tildify(cwd)}</Text>
+        {tip ? <Text>{tip}</Text> : null}
+      </Box>
+    );
   return (
     <Box flexDirection="column" marginLeft={2} marginTop={1} marginBottom={1}>
       {rows.map((row, i) => (
@@ -183,7 +192,7 @@ export function BusyLine({ frame, label, detail }: { frame: number; label: strin
   return (
     <Box marginBottom={1}>
       <Text wrap="truncate-end">
-        {flow(SPINNER[frame % SPINNER.length], frame)} <Text bold>{flow(`${label}…`, frame)}</Text>
+        {flow(spinner(frame), frame)} <Text bold>{flow(`${label}…`, frame)}</Text>
         <Text color={theme.faint}> ({detail})</Text>
       </Text>
     </Box>
@@ -197,8 +206,14 @@ export function ThinkingLive({ frame, tail }: { frame: number; tail: string }) {
   return (
     <Box flexDirection="column" marginBottom={1}>
       <Text italic>
-        <Text color={theme.accent2}>{TWINKLE[frame % TWINKLE.length]} </Text>
-        {shimmer('Thinking…', frame, theme.think, theme.cream)}
+        {screenReader() ? (
+          'Thinking…'
+        ) : (
+          <>
+            <Text color={theme.accent2}>{TWINKLE[frame % TWINKLE.length]} </Text>
+            {shimmer('Thinking…', frame, theme.think, theme.cream)}
+          </>
+        )}
       </Text>
       <Box paddingLeft={2}>
         <Text color={theme.faint} italic>
@@ -245,7 +260,7 @@ export function ToolLine({
 }) {
   const color = result?.isError ? theme.err : riskColor[risk];
   // A failed call is marked by shape as well as colour, for colour-blind eyes and monochrome terminals.
-  const dot = running ? flow(SPINNER[frame % SPINNER.length], frame) : result?.isError ? '✗' : '●';
+  const dot = running ? flow(spinner(frame), frame) : result?.isError ? '✗' : '●';
   const verb = toolVerb[name] ?? name;
   const secs = running && since ? Math.floor((Date.now() - since) / 1000) : 0;
   return (

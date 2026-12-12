@@ -35,6 +35,16 @@ export { toolVerb } from '../interaction/approvals';
 
 export const SPINNER = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
 
+/**
+ * Whether a screen reader is in use: INK_SCREEN_READER=true, the switch Ink itself reads. quail then drops its
+ * decoration (banner art, the egg, spinner and twinkle frames), which a screen reader would read out as noise.
+ * Read at call time, so it follows the environment.
+ */
+export const screenReader = () => process.env.INK_SCREEN_READER === 'true';
+
+/** One frame of the busy spinner; a plain ellipsis for a screen reader. */
+export const spinner = (frame: number) => (screenReader() ? '…' : SPINNER[frame % SPINNER.length]);
+
 export const VERBS = [
   'Pecking',
   'Foraging',
