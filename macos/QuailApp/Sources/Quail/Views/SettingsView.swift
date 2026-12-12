@@ -7,6 +7,7 @@ import UniformTypeIdentifiers
 struct SettingsView: View {
     @AppStorage(RecentTargets.key) private var recentStore = ""
     @State private var notificationStatus = "…"
+    @AppStorage("engineVersion") private var engineVersion = ""
     private let configFile = QuailPaths.configFile
 
     var body: some View {
@@ -37,6 +38,24 @@ struct SettingsView: View {
 
             Section("Engine") {
                 LabeledContent("Runs", value: HelperLocator.describe())
+                LabeledContent("Version", value: engineVersion.isEmpty ? "Not started yet" : engineVersion)
+                LabeledContent("Last failure") {
+                    if let tail = HelperLog.standard.tail(lines: 12) {
+                        ScrollView {
+                            Text(tail)
+                                .font(.system(.caption, design: .monospaced))
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .frame(maxHeight: 140)
+                    } else {
+                        Text("None").foregroundStyle(.secondary)
+                    }
+                }
+                Button("Reveal Engine Log in Finder") {
+                    NSWorkspace.shared.activateFileViewerSelecting([HelperLog.standard.file])
+                }
+                .disabled(!FileManager.default.fileExists(atPath: HelperLog.standard.file.path))
             }
 
             Section {

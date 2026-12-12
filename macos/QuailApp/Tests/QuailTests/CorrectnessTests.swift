@@ -47,3 +47,21 @@ struct AnnouncementTests {
         #expect(AccessibilityText.failure("The engine stopped.") == "Quail stopped: The engine stopped.")
     }
 }
+
+struct HelperLogTests {
+    @Test func aFailureIsWrittenWhereSettingsCanShowIt() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("quail-log-\(UUID().uuidString)")
+        let log = HelperLog(directory: dir)
+        try log.record(folder: "/Users/me/demo", reason: "The engine stopped (exit code 1).", stderr: "line 1\nError: boom\n")
+        let text = try String(contentsOf: log.file, encoding: .utf8)
+        #expect(text.contains("/Users/me/demo"))
+        #expect(text.contains("The engine stopped (exit code 1)."))
+        #expect(text.contains("Error: boom"))
+        #expect(log.tail(lines: 1) == "Error: boom")
+        #expect(HelperLog(directory: dir.appendingPathComponent("none")).tail(lines: 5) == nil)
+    }
+
+    @Test func theLogLivesInTheUsersLibraryLogs() {
+        #expect(HelperLog.defaultDirectory(home: "/Users/me").path == "/Users/me/Library/Logs/Quail")
+    }
+}

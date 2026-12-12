@@ -66,7 +66,9 @@ For a command, **Edit command…** opens the command in a text field: change it 
 Cancel. Running it unchanged counts as Allow once.
 
 Not in this version yet: choosing an older saved session, slash commands and images.
-Settings live in config.toml, shared with the terminal; Quail ▸ Settings… (⌘,) shows where it is and opens it.
+Settings live in config.toml, shared with the terminal; Quail ▸ Settings… (⌘,) shows where it is and opens it. It
+also shows the engine's version and, when a window's engine failed, the reason and the engine's last output, which
+are kept in `~/Library/Logs/Quail/helper.log`.
 
 ## Developing it
 

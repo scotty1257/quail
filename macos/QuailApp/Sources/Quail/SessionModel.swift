@@ -115,6 +115,7 @@ final class SessionModel {
         do {
             let ready = try await connection.start(clientName: "Quail", clientVersion: AppInfo.version)
             engineVersion = ready.engineVersion
+            UserDefaults.standard.set(ready.engineVersion, forKey: "engineVersion")
             var reply = try await connection.request("session.open", target.openParams)
             if case .error = reply, target.sessionId != nil {
                 // The window's saved conversation is gone (deleted, or never saved because it had no turns): start a
@@ -250,7 +251,14 @@ final class SessionModel {
     private func fail(_ text: String, _ connection: HelperConnection) async {
         closing = true
         phase = .failed(text)
+        await recordFailure(text, connection)
         await connection.stop()
+    }
+
+    /// Keeps the failure and the engine's stderr in the helper log, which Settings shows.
+    private func recordFailure(_ reason: String, _ connection: HelperConnection) async {
+        try? HelperLog.standard.record(
+            folder: folder?.path ?? "", reason: reason, stderr: await connection.recentStderr())
     }
 
     private func apply(_ message: HelperMessage) {
@@ -280,7 +288,10 @@ final class SessionModel {
             updateWaiting()
             guard !closing else { return }
             Attention.shared.handle(.engineStopped(folder: folderName), prefs: notifyPrefs)
-            phase = .failed("The engine stopped unexpectedly (exit code \(code)). Your conversation was saved up to the last finished turn.")
+            let reason =
+                "The engine stopped unexpectedly (exit code \(code)). Your conversation was saved up to the last finished turn. Quail ▸ Settings… shows the engine's last output."
+            phase = .failed(reason)
+            if let connection { Task { await recordFailure(reason, connection) } }
         }
     }
 

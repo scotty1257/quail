@@ -68,3 +68,37 @@ enum HelperLocator {
         return environment
     }
 }
+
+/// The last engine failure, kept in ~/Library/Logs/Quail/helper.log so Settings can show it and Finder (or Console)
+/// can open it: the window's error says what happened in a sentence, and the engine's own output says why.
+struct HelperLog {
+    let directory: URL
+    var file: URL { directory.appendingPathComponent("helper.log") }
+
+    static func defaultDirectory(home: String = NSHomeDirectory()) -> URL {
+        URL(fileURLWithPath: home, isDirectory: true).appendingPathComponent("Library/Logs/Quail", isDirectory: true)
+    }
+
+    static let standard = HelperLog(directory: defaultDirectory())
+
+    /// Replaces the log with this failure: when, in which folder, the reason shown, and the engine's stderr.
+    func record(folder: String, reason: String, stderr: String, at date: Date = Date()) throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let text = [
+            "\(ISO8601DateFormatter().string(from: date))  \(folder)",
+            reason,
+            "",
+            "Engine output (stderr):",
+            stderr.trimmingCharacters(in: .whitespacesAndNewlines),
+        ].joined(separator: "\n")
+        try (text + "\n").write(to: file, atomically: true, encoding: .utf8)
+    }
+
+    /// The log's last `lines` lines, or nil when there is no log.
+    func tail(lines: Int) -> String? {
+        guard let text = try? String(contentsOf: file, encoding: .utf8) else { return nil }
+        let all = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        let trimmed = all.last == "" ? Array(all.dropLast()) : all
+        return trimmed.suffix(lines).joined(separator: "\n")
+    }
+}
