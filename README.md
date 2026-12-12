@@ -224,7 +224,7 @@ The exit code is 0 on success, 1 on an error, and 2 if a call was skipped becaus
 
 quail also includes a **code map** in its context: top-level functions and classes per file, so the model knows where things are without reading everything.
 
-quail also reads `QUAIL.md`, `AGENTS.md` or `CLAUDE.md` from the project root as project instructions.
+quail also reads `QUAIL.md`, `AGENTS.md`, `CLAUDE.md` and `.quail/instructions.md` from the project root as project instructions, once you `/trust` the project: they steer the model as much as a skill does, so a cloned repository's instructions stay out of the prompt until you have read them, and changing one needs `/trust` again. A file a `deny` rule covers for `read_file` is never included.
 
 ### Assistant mode
 

@@ -16,7 +16,7 @@ import { readPersona } from '../config';
 import { mcpTools } from '../mcp';
 import { projectFiles, sh } from '../project';
 import { prepareRepoIndex, repoIndexSettled, repoMapText } from '../repomap';
-import { decide, type Rules } from '../settings';
+import { decide, type Rules, trustedInstructions } from '../settings';
 import { loadSkills } from '../skills';
 import { allMemories, listTodos, loadCheckpoints } from '../store/db';
 import { calculateTool } from '../tools/calc';
@@ -146,8 +146,6 @@ function chatPrompt(s: Session): string {
   return parts.filter(Boolean).join('\n\n');
 }
 
-const PROJECT_FILES = ['QUAIL.md', 'AGENTS.md', 'CLAUDE.md', '.quail/instructions.md'];
-
 function repoMap(files: string[], maxEntries = 120): string {
   if (files.length <= maxEntries) return files.sort().join('\n');
   // Too many files: show directories with counts, plus top-level files.
@@ -253,9 +251,10 @@ export function codePrompt(s: Session): string {
   const files = denied ? projectFiles(cwd).filter((f) => !denied(f)) : projectFiles(cwd);
   const map = repoMapText(cwd, files, denied);
   const docs = hasApiDocs(s.config, cwd);
-  const instructions = PROJECT_FILES.map((f) => join(cwd, f))
-    .filter(existsSync)
-    .map((p) => `### ${basename(p)}\n${readFileSync(p, 'utf8').slice(0, 6000)}`)
+  // Only once the project is trusted with them (they steer the model like a skill), and never one a deny rule covers.
+  const instructions = trustedInstructions(cwd)
+    .filter((f) => !denied?.(f.path))
+    .map((f) => `### ${basename(f.path)}\n${f.text.slice(0, 6000)}`)
     .join('\n\n');
 
   return [

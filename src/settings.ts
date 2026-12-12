@@ -77,6 +77,11 @@ function projectSettingsPath(cwd: string) {
 // ── trust ───────────────────────────────────────────────────────────────────
 
 const SETTINGS_FILE = '.quail/settings.toml';
+/**
+ * The project's instruction files, read into code mode's system prompt. They steer the model as much as a skill does,
+ * so they are part of what /trust covers and stay out of the prompt until the project is trusted with them.
+ */
+export const PROJECT_INSTRUCTION_FILES = ['QUAIL.md', 'AGENTS.md', 'CLAUDE.md', '.quail/instructions.md'];
 /** Hashes kept per project directory, so switching between a few versions (branches) doesn't ask every time. */
 const MAX_TRUSTED = 20;
 
@@ -163,6 +168,10 @@ export function trustFiles(cwd: string): TrustFile[] {
   for (const name of commands) {
     const file = trustFile(cwd, `.quail/commands/${name}`);
     if (file && (file.problem || file.text.includes('!`'))) files.push(file);
+  }
+  for (const path of PROJECT_INSTRUCTION_FILES) {
+    const file = trustFile(cwd, path);
+    if (file) files.push(file);
   }
   const root = realPath(cwd);
   for (const dir of projectSkillDirs(cwd)) {
@@ -329,6 +338,16 @@ function trustedRecord(cwd: string, files: TrustFile[] = trustFiles(cwd)): Trust
   const rec = readTrust().projects[key];
   if (!rec?.hashes.includes(trustHash(files)) || !rootBelongs(rec, root, cwd)) return undefined;
   return rec;
+}
+
+/**
+ * The project instruction files to put in the system prompt, by path: only once the project is trusted with them as
+ * they are, and as the text that trust was checked against (never a second read that could differ).
+ */
+export function trustedInstructions(cwd: string): { path: string; text: string }[] {
+  const files = trustFiles(cwd);
+  if (!isProjectTrusted(cwd, files)) return [];
+  return files.filter((f) => PROJECT_INSTRUCTION_FILES.includes(f.path) && !f.problem);
 }
 
 /** Whether the user trusted this project directory with exactly these files (default: as they are on disk now). */
@@ -498,6 +517,8 @@ export function loadSettings(config: Config, cwd: string, extra: Partial<Rules> 
  */
 function trustNeeds(cwd: string, files: TrustFile[], trusted: boolean): string[] {
   const needs: string[] = [];
+  const instructions = files.filter((f) => PROJECT_INSTRUCTION_FILES.includes(f.path)).map((f) => f.path);
+  if (instructions.length && !trusted) needs.push(`project instructions ${instructions.join(', ')}`);
   const shell = files.filter((f) => f.path.startsWith('.quail/commands/')).map((f) => f.path);
   if (shell.length && !trusted) needs.push(`${shell.join(', ')} ${shell.length === 1 ? 'runs' : 'run'} shell commands`);
   for (const dir of trusted ? [] : PROJECT_SKILL_DIRS) {
