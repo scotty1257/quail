@@ -261,6 +261,47 @@ describe('the session hub', () => {
     expect(r.ok === false && r.error.code).toBe('notFound');
   });
 
+  it('a second tab that followed the conversation before a restart gets a reset, not silence', async () => {
+    fake.script = [{ content: 'Hello.' }];
+    const a = client();
+    const sessionId = (await a.result('session.open', { cwd: projectDir(), mode: 'chat' })).sessionId as string;
+    await a.result('turn.submit', { sessionId, text: 'hi' });
+    await waitFor(() => controllerOf(a.events(), 'turn.ended'), 'the turn to end');
+    await hub.closeAll();
+    hub = new SessionHub({ config: testConfig(), roots: [root] });
+
+    await client().result('session.attach', { sessionId, afterSeq: 9 });
+    // This tab had seen far more frames than the reopened host has sent.
+    const b = client();
+    const reply = await b.result('session.attach', { sessionId, afterSeq: 3000 });
+    expect(reply.reset).toBe(true);
+    expect(blocksOf(b.events()).map((x) => ('text' in x ? x.text : ''))).toContain('Hello.');
+  });
+
+  it('two tabs reattaching at once after a restart share one conversation', async () => {
+    fake.script = [{ content: 'Hello.' }];
+    const a = client();
+    const sessionId = (await a.result('session.open', { cwd: projectDir(), mode: 'chat' })).sessionId as string;
+    await a.result('turn.submit', { sessionId, text: 'hi' });
+    await waitFor(() => controllerOf(a.events(), 'turn.ended'), 'the turn to end');
+    await hub.closeAll();
+    hub = new SessionHub({ config: testConfig(), roots: [root] });
+
+    const b = client();
+    const c = client();
+    await Promise.all([b.result('session.attach', { sessionId, afterSeq: 0 }), c.result('session.attach', { sessionId, afterSeq: 0 })]);
+    expect(hub.live().filter((x) => x.sessionId === sessionId)).toEqual([expect.objectContaining({ clients: 2 })]);
+  });
+
+  it('opening a running conversation by resume attaches to it instead of starting a second engine', async () => {
+    const a = client();
+    const sessionId = (await a.result('session.open', { cwd: projectDir(), mode: 'chat' })).sessionId as string;
+    const b = client();
+    const reply = await b.result('session.open', { cwd: projectDir(), mode: 'chat', resume: sessionId });
+    expect(reply.sessionId).toBe(sessionId);
+    expect(hub.live().filter((x) => x.sessionId === sessionId)).toEqual([expect.objectContaining({ clients: 2 })]);
+  });
+
   it('reopens a saved conversation that is no longer running, with a notice', async () => {
     fake.script = [{ content: 'Hello.' }];
     const a = client();

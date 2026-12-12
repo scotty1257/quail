@@ -77,6 +77,8 @@ export class SessionHub {
   private clientCount = 0;
   /** Conversations being saved and closed for idleness; an attach waits for the save before reopening one. */
   private readonly closing = new Map<string, Promise<void>>();
+  /** Conversations being reopened from their save, so a second attach waits for the same one. */
+  private readonly reopening = new Map<string, Promise<Conversation | undefined>>();
 
   constructor(o: HubOptions) {
     this.config = o.config;
@@ -170,6 +172,16 @@ export class SessionHub {
   private async open(client: Client, frame: Extract<RequestFrame, { method: 'session.open' }>): Promise<void> {
     const refusal = this.folderRefusal(frame.params.cwd);
     if (refusal) return reply(client, frame.requestId, 'untrusted', refusal);
+    // Resuming a conversation that is running joins it: a second engine on one session would overwrite its save.
+    const resume = frame.params.resume;
+    if (resume && (this.conversations.has(resume) || this.reopening.has(resume))) {
+      return this.attachTo(client, {
+        kind: 'request',
+        requestId: frame.requestId,
+        method: 'session.attach',
+        params: { sessionId: resume, afterSeq: 0 },
+      });
+    }
     const host = this.newHost(client);
     this.opening.add(host);
     await host.handle(this.renamed(client, frame));
@@ -220,8 +232,19 @@ export class SessionHub {
     let conversation = this.conversations.get(sessionId);
     let reopened = false;
     if (!conversation) {
-      conversation = await this.reopen(sessionId);
-      reopened = conversation !== undefined;
+      // Two tabs reattaching at once after a restart share one reopen, so one engine serves the conversation.
+      const pending = this.reopening.get(sessionId);
+      if (pending) conversation = await pending;
+      else {
+        const opening = this.reopen(sessionId);
+        this.reopening.set(sessionId, opening);
+        try {
+          conversation = await opening;
+        } finally {
+          this.reopening.delete(sessionId);
+        }
+        reopened = conversation !== undefined;
+      }
     }
     if (!conversation) {
       return reply(client, frame.requestId, 'notFound', 'No conversation has that session id. Check the link.');
@@ -230,7 +253,9 @@ export class SessionHub {
     const missed = conversation.buffer.filter((f) => f.seq > afterSeq);
     const oldest = conversation.buffer[0]?.seq ?? conversation.host.currentSeq() + 1;
     // The client has every frame it needs when the buffer still starts at or before the first one it missed.
-    const reset = reopened || afterSeq + 1 < oldest;
+    // A client ahead of the host followed an earlier engine (a restart or an idle close renumbered from 1): its seqs
+    // mean nothing here, so it starts again from the saved conversation.
+    const reset = reopened || afterSeq + 1 < oldest || afterSeq > conversation.host.currentSeq();
     conversation.clients.add(client);
     client.following.add(sessionId);
     clearTimeout(conversation.idleTimer);
