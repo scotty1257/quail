@@ -149,6 +149,8 @@ export class Session {
   auto: boolean;
   /** Sampling seed for every request this session makes; unset in normal use (set by `quail eval --runs`). */
   seed?: number;
+  /** How long to wait before asking a busy hosted provider (429 or 5xx) once more. */
+  hostedRetryMs = 5000;
   tools: ToolDef[];
   messages: Message[];
   /** Messages compaction has removed from the front of this conversation (see position). */
@@ -750,8 +752,32 @@ export class Session {
     this.nextStep = o.step;
     try {
       return await continuation(source, instruction, o);
+    } catch (e) {
+      return await this.continuationAfterLoss(e, () => continuation(source, instruction, o), o.signal);
     } finally {
       this.nextStep = prevStep;
+    }
+  }
+
+  /**
+   * A continuation whose server could not be reached. Like a main-loop step, a local server quail started is started
+   * again and the request is tried once more; otherwise (or if the retry fails too) the answer is undefined, which
+   * compaction reports as unfinished and a subagent as no report, so a summary or report never ends the turn on its
+   * own. The next main-loop request meets the same server and says what is wrong. Anything else is rethrown.
+   */
+  private async continuationAfterLoss(
+    e: unknown,
+    retry: () => Promise<string | undefined>,
+    signal?: AbortSignal,
+  ): Promise<string | undefined> {
+    if (!(e instanceof BackendError) || e.kind !== 'unavailable' || signal?.aborted) throw e;
+    const server = restartableServer(this.config, this.model);
+    if (!server) return undefined;
+    try {
+      await server.restart(e);
+      return await retry();
+    } catch {
+      return undefined;
     }
   }
 
@@ -940,7 +966,7 @@ export class Session {
     const started = Date.now();
     let reply: Message | undefined;
     let cutOffAt: number | undefined;
-    let failed: 'cut_off' | 'bad_tool_call' | Error | undefined;
+    let failed: 'cut_off' | 'bad_tool_call' | 'hosted_busy' | Error | undefined;
     try {
       for await (const ev of chatStream(this.config.host, {
         model: this.model,
@@ -950,10 +976,10 @@ export class Session {
         numCtx: requestCtx(this.config, this.model),
         keepAlive: keepAlive(this.config, this.model),
         temperature: this.config.temperature[this.mode],
-        // The retry after a rejected tool call goes without the seed: the same seed on the same prompt tends to
-        // reproduce the same broken call. The seed is a sampling option, not part of the prompt, so the cached
-        // prefix is unaffected.
-        seed: state.badToolCallRetried ? undefined : this.seed,
+        // A retry (after a rejected tool call or a reply cut off mid-stream) goes without the seed: the same seed on
+        // the same prompt tends to reproduce the same reply. The seed is a sampling option, not part of the prompt,
+        // so the cached prefix is unaffected.
+        seed: state.badToolCallRetried || state.cutOffRetried ? undefined : this.seed,
         maxTokens: limits.maxTokens > 0 ? limits.maxTokens : undefined,
         replayThinking: reasoning === 'preserve',
         extraToolNames: this.surface?.extras.map((t) => t.name),
@@ -1013,6 +1039,15 @@ export class Session {
       yield { type: 'notice', text: "The server couldn't read the model's tool call — trying again", discard: true };
       return 'retry';
     }
+    if (failed === 'hosted_busy') {
+      state.hostedRetried = true;
+      state.partial = '';
+      this.nextStep = 'retry';
+      const seconds = Math.round(this.hostedRetryMs / 1000);
+      yield { type: 'notice', text: `The provider is busy — trying again in ${seconds}s`, discard: true };
+      await abortableDelay(this.hostedRetryMs, opts.signal);
+      return 'retry';
+    }
     if (failed) {
       state.serverRestarted = true;
       const server = restartableServer(this.config, this.model)!;
@@ -1034,7 +1069,18 @@ export class Session {
     state.partial = '';
     state.cutOffRetried = false; // the step finished: a cut-off at a later step gets its own retry
     state.badToolCallRetried = false;
+    state.hostedRetried = false;
     return { reply, cutOffAt };
+  }
+
+  /**
+   * Whether `e` is a hosted provider saying it is busy: a 429 (rate limit) or a 5xx from a provider model, which a
+   * short wait often clears. A local server quail runs is handled by restarting it instead.
+   */
+  private hostedBusy(e: unknown): boolean {
+    if (!(e instanceof BackendError) || !remoteModel(this.model)) return false;
+    if (restartableServer(this.config, this.model)) return false;
+    return e.kind === 'rate_limit' || (e.kind === 'server' && (e.status ?? 0) >= 500);
   }
 
   /**
@@ -1042,9 +1088,14 @@ export class Session {
    * redone once; what streamed of it is discarded), or the error from a local server that stopped (crash, update,
    * someone quit the app), which is started again. 'bad_tool_call' is the server's tool-call parser rejecting what the
    * model wrote (Ollama's "XML syntax error … unexpected EOF"): a fresh sample usually comes out well-formed, so it is
-   * redone once, and a second rejection ends the turn with what to do. Anything else is rethrown.
+   * redone once, and a second rejection ends the turn with what to do. 'hosted_busy' is a provider's 429 or 5xx,
+   * asked once more after hostedRetryMs. Anything else is rethrown.
    */
-  private retryable(e: unknown, state: TurnState, signal: AbortSignal): 'cut_off' | 'bad_tool_call' | Error {
+  private retryable(
+    e: unknown,
+    state: TurnState,
+    signal: AbortSignal,
+  ): 'cut_off' | 'bad_tool_call' | 'hosted_busy' | Error {
     if (e instanceof BackendError && e.kind === 'truncated' && !signal.aborted && !state.cutOffRetried)
       return 'cut_off';
     if (e instanceof BackendError && e.kind === 'bad_tool_call' && !signal.aborted) {
@@ -1055,6 +1106,7 @@ export class Session {
         e.status,
       );
     }
+    if (this.hostedBusy(e) && !signal.aborted && !state.hostedRetried) return 'hosted_busy';
     const restartable =
       !signal.aborted &&
       !state.serverRestarted &&
@@ -1832,4 +1884,18 @@ export class Session {
       if (m.role === 'user') return;
     }
   }
+}
+
+/** Waits `ms`, or less when `signal` aborts (the step then sees the abort as usual). */
+function abortableDelay(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal.aborted) return resolve();
+    const done = () => {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    signal.addEventListener('abort', done, { once: true });
+  });
 }

@@ -42,6 +42,8 @@ export class TurnState {
   cutOffRetried = false;
   /** The server rejected the model's tool call in this step once already; reset when a step finishes. */
   badToolCallRetried = false;
+  /** A hosted provider was busy (429 or 5xx) in this step once already; reset when a step finishes. */
+  hostedRetried = false;
   /** Why the turn should move to the heavy model, once the current step's tool calls all have results. */
   pendingEscalation?: string;
   /**

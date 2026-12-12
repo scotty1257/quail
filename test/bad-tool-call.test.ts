@@ -114,6 +114,25 @@ async function run(s: Awaited<ReturnType<typeof session>>, input: string) {
   return evs;
 }
 
+describe('the agent, when a reply is cut off mid-stream', () => {
+  it('retries the step once without the seed, then goes back to it', async () => {
+    const s = await session();
+    s.seed = 7;
+    writeFileSync(join(s.cwd, 'a.txt'), 'a');
+    ollama.script = [
+      { content: 'let me', truncate: true },
+      { tool_calls: [{ function: { name: 'read_file', arguments: { path: 'a.txt' } } }] },
+      { content: 'read it' },
+    ];
+    await run(s, 'read a.txt');
+    const [first, retry, next] = ollama.requests;
+    expect(first.options?.seed).toBe(7);
+    // The same seed on the same prompt tends to reproduce the same reply, cut off the same way.
+    expect(retry.options).not.toHaveProperty('seed');
+    expect(next.options?.seed).toBe(7);
+  });
+});
+
 describe("the agent, when the server rejects the model's tool call", () => {
   it('retries the step once, discarding what streamed, with the same prefix and no seed', async () => {
     const s = await session();

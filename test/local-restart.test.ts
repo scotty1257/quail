@@ -78,3 +78,34 @@ describe('llama-server stopping in the middle of a turn', () => {
     await llama.start(port);
   });
 });
+
+describe('llama-server stopping before a summary (compaction)', () => {
+  const turns = (n: number) =>
+    Array.from({ length: n }, (_, i) => [
+      { role: 'user' as const, content: `question ${i} ${'x'.repeat(400)}` },
+      { role: 'assistant' as const, content: `answer ${i} ${'y'.repeat(400)}` },
+    ]).flat();
+  const summary = JSON.stringify({ task: 't', constraints: [], decisions: [], files: [], progress: 'p' });
+
+  it('starts it again and summarizes, as the main loop would', async () => {
+    const s = await session(true);
+    await run(s, 'hi');
+    s.messages = [...s.messages, ...turns(6)];
+    llama.close();
+    start.ensure.mockImplementation(async () => {
+      await llama.start(port);
+    });
+    llama.script = [{ content: summary }];
+    expect(await s.compact(new AbortController().signal, { budget: 2000 })).toBe('compacted');
+    expect(start.ensure).toHaveBeenCalledTimes(1);
+  });
+
+  it("doesn't end the turn when it can't be reached: the summary is unfinished and the turn goes on", async () => {
+    const s = await session(false);
+    await run(s, 'hi');
+    s.messages = [...s.messages, ...turns(6)];
+    llama.close();
+    expect(await s.compact(new AbortController().signal, { budget: 2000 })).toBe('unfinished');
+    await llama.start(port);
+  });
+});
