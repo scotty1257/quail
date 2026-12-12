@@ -4,6 +4,9 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 
 ## [Unreleased]
 
+### Added
+- When a project wants to run its own setup (hooks, checks, allow rules, command shell, instructions, agents, skills or language servers), quail now asks at startup whether to trust it, listing what it wants, instead of only warning. "Not now" is the default and esc picks it; trusting there loads project instructions and agents in the same session, with no restart. Ctrl+C quits. `quail ask`, `quail today` and `-p` runs never ask.
+
 ## [0.4.0] - 2026-12-11
 
 A local version marker, not a release: quail is personal for now and is not published to npm. `package.json` is the one place the version is written; `node scripts/sync-version.mjs --check` checks the README banner, this file and the MCP client against it.
