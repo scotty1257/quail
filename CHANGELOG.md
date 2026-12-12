@@ -5,6 +5,12 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 ## [Unreleased]
 
 ### Added
+- quail remembers what it learns about you as you talk, without asking, and says so in one line (`/memory undo` takes it back). Set `memory.capture` to `ask` to review at the end of a chat instead, or `off`.
+- Every memory knows what kind of fact it is (who you are, a preference, a person, a routine, a goal, a project) and who it mentions. `/memory` lists them by kind; `/memory edit`, `/memory forget`, `/memory history` and `/memory undo` correct them, and `quail memory export` writes the whole history.
+- quail recalls earlier conversations by what they were about, and a short profile of you rides with every conversation (`/memory profile`).
+- `quail web`: the same quail in your browser, signed in with a passkey. Chat and code, approve or decline commands and edits, work on repositories cloned onto the server, and browse conversations, projects, memory, settings and health. Every terminal feature is in the browser or listed with why not (docs/web/browser-contract.md). `quail web enroll` adds a device.
+- A container image and fly.toml run `quail web` on Fly.io with a remote model (docs/web/deploy.md). In the cloud, `quail doctor` also checks the volume, the address and that a passkey is registered.
+- The Mac and quail web share one memory: `quail remote login <address>` links this Mac once you approve it in the browser, then memory syncs when the terminal starts, after each capture and on `/memory sync`. Changes made offline wait and go later; when both sides changed one memory, the later change wins on both and the other stays in its history.
 - When a project wants to run its own setup (hooks, checks, allow rules, command shell, instructions, agents, skills or language servers), quail now asks at startup whether to trust it, listing what it wants, instead of only warning. "Not now" is the default and esc picks it; trusting there loads project instructions and agents in the same session, with no restart. Ctrl+C quits. `quail ask`, `quail today` and `-p` runs never ask.
 
 ### Changed

@@ -233,7 +233,27 @@ quail also reads `QUAIL.md`, `AGENTS.md`, `CLAUDE.md` and `.quail/instructions.m
 
 Assistant mode has memory, notes, todos and **Apple Reminders**. "Remind me at 5pm to call mom" creates a real reminder that syncs to your phone.
 
-quail saves lasting facts you tell it ("I prefer metric units") to long-term memory and brings them into every new chat. Memory search uses meaning, not just keywords (`embeddinggemma`, combined with keyword search). quail checks new facts against old ones: a duplicate is skipped, and an update replaces the old fact ("moved to Lisbon" replaces "lives in Porto"). When you leave a chat, it suggests anything worth remembering for you to approve. Notes and todos live in the same local SQLite database (`~/.local/share/quail/quail.db`). Write free-form instructions for its personality in `~/.config/quail/persona.md`.
+quail saves lasting facts you tell it ("I prefer metric units") to long-term memory and brings them into every new chat. It saves them as you talk, without asking, and says so in one line; `/memory undo` takes the last change back. Set `memory.capture = "ask"` under `[memory]` to review them when a chat ends instead, or `"off"`. Memory search uses meaning, not just keywords (`embeddinggemma`, combined with keyword search). quail checks new facts against old ones: a duplicate is skipped, and an update replaces the old fact ("moved to Lisbon" replaces "lives in Porto").
+
+Each memory has a kind (identity, preference, relationship, routine, goal, project, fact) and the people it mentions. `/memory` lists them by kind; `/memory edit <id> <text>`, `forget <id>`, `history <id>`, `undo`, `people` and `profile` look after them, and `quail memory export` writes the whole journal. quail also keeps a short summary of each longer conversation, so "what did we decide about the trip?" finds it, and a short profile of you that rides with every message. Notes and todos live in the same local SQLite database (`~/.local/share/quail/quail.db`). Write free-form instructions for its personality in `~/.config/quail/persona.md`.
+
+### quail in the browser: `quail web`
+
+`quail web` serves the same engine to your browser: chat and code, approvals, conversations, projects (repositories
+cloned onto the server), memory, settings and health. You sign in with a passkey; `quail web enroll`, run on the
+server, prints a one-time link that adds a device. Try it on the Mac with `quail web --origin http://localhost:4318`;
+anywhere else the address must be https. Set `web.origin` and `web.port` under `[web]`, or pass `--origin` and
+`--port`. docs/web/browser-contract.md lists what the browser does and what stays in the terminal.
+
+To run it on Fly.io with a remote model, follow docs/web/deploy.md: the image keeps everything on one volume, and in
+the cloud `quail doctor` checks the volume, the address and the passkeys.
+
+**One memory.** `quail remote login https://your.address` links this Mac to quail web: it prints a link, you approve
+it in a signed-in browser (check the six letters match), and the token is kept in `credentials.json`. Memory then
+syncs when the terminal starts, after each capture and on `/memory sync`; `quail remote status` syncs and reports,
+`quail remote logout` forgets the token. The cloud is home: when both sides changed one memory, the later change
+wins on both and the earlier stays in its history. Changes made offline wait and go at the next sync. The address is
+`memory.remote`; with it unset, memory stays on the Mac.
 
 ### Web and grounding
 
@@ -522,6 +542,8 @@ Other settings worth knowing:
 | `QUAIL_CONFIG_DIR` | Where config.toml, keys, profiles, commands and agents live (default `~/.config/quail`) |
 | `QUAIL_DATA_DIR` | Where the database, history, telemetry, checkpoints and caches live (default `~/.local/share/quail`) |
 | `QUAIL_DB` | The SQLite database file (default `quail.db` in the data folder; `:memory:` works) |
+| `QUAIL_PROJECTS_DIR` | Where `quail web` clones repositories and starts chats (default `projects/` in the data folder) |
+| `QUAIL_DEVICE` | This device's name in the memory journal (default: the host name) |
 | `QUAIL_PROFILES_DIR` | Where `quail profile` keeps model profiles (default `profiles/` in the config folder) |
 | `QUAIL_TELEMETRY` | `0` turns off the local request log (`quail perf` and bench then have nothing to read) |
 | `QUAIL_SERVE_TOKEN` | The API token for `quail serve` instead of a random one each start |
