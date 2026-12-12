@@ -10,6 +10,8 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - Accent colours changed in `/settings` show at once instead of at the next start.
 - Pickers number their first nine rows, showing the digit that picks each one.
 - `quail serve` answers `GET /health` without the token, with its status and version only.
+- The Mac app can edit a proposed command before running it (**Edit command…** on the approval card), as the terminal can.
+- The Mac app's Settings shows the engine's version and, after a failure, the engine's last output (kept in `~/Library/Logs/Quail/helper.log`).
 
 ### Security
 - `/trust` now covers every file in a project skill's folder (its scripts, references and assets), not only `SKILL.md`: changing one needs `/trust` again, and the startup notice and `quail doctor` name the file that changed (#150).
@@ -38,6 +40,10 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - On a narrow terminal the status bar shortens a long model name instead of hiding the approval badge or the context reading.
 - Dim hint text is easier to read (at least 3:1 contrast on every background, dark and light), and a failed tool call's row starts with ✗ rather than being told apart by colour alone.
 - `/rewind` says how many files it restored and how many it deleted, and lists every deleted file first.
+- Reopening the Mac app resumes each restored window's conversation, with its earlier turns, instead of opening an empty one.
+- The Mac app's notifications follow `ui.notify` and `ui.notifyAfter`, never show a file path or command, and Settings shows whether macOS allows them.
+- Typing in a long Mac app conversation no longer lags: the transcript isn't laid out or parsed again on every keystroke.
+- In the Mac app, a network call's approval says "Goes online" instead of "Runs commands", previews no longer show terminal escape codes, and VoiceOver announces waiting approvals and failures.
 
 ## [0.4.0] - 2026-12-11
 
