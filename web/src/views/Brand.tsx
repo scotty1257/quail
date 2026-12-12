@@ -41,8 +41,16 @@ export function BrandCard({
         {(mode || model) && (
           <p className="brand-status">
             {mode && <strong className="brand-mode">{mode}</strong>}
-            {mode && model && <span aria-hidden="true"> · </span>}
-            {model && <span className="brand-model">{model}</span>}
+            {mode && model && (
+              <span className="brand-dot" aria-hidden="true">
+                {' · '}
+              </span>
+            )}
+            {model && (
+              <span className="brand-model">
+                <bdi>{model}</bdi>
+              </span>
+            )}
           </p>
         )}
         {cwd && (

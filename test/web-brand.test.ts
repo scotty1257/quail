@@ -26,7 +26,8 @@ describe('the brand card', () => {
   it('shows the version, mode, model and folder the terminal card shows', () => {
     expect(card).toContain('<span class="brand-version">v0.4.0</span>');
     expect(card).toMatch(/<strong class="brand-mode">code<\/strong>/);
-    expect(card).toContain('<span class="brand-model">qwen3-coder</span>');
+    expect(card).toContain('<span class="brand-model"><bdi>qwen3-coder</bdi></span>');
+    expect(card).toContain('<span class="brand-dot" aria-hidden="true"> · </span>');
     expect(card).toContain('<p class="brand-cwd"><bdi>/srv/projects/parser</bdi></p>');
   });
 

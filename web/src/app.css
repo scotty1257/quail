@@ -1752,10 +1752,21 @@ details[open] > .tool-row .tool-caret {
   .brand-card {
     --scale: 3;
   }
-  /* The model's name ends this line: wrap it rather than cut it. */
-  .brand-status {
-    white-space: normal;
-    overflow-wrap: anywhere;
+  /* Mode on one line, model on the next. */
+  .brand-dot {
+    display: none;
+  }
+  .brand-mode,
+  .brand-model {
+    display: block;
+  }
+  /* Cut from the start, like the folder: the end of a model's path is its name. */
+  .brand-model {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    direction: rtl;
+    text-align: left;
   }
 }
 
