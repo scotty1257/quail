@@ -260,7 +260,7 @@ async function verifyPrefixes({ config, model, a, settings, replay, replayThinki
     const { verifyFixture } = await import('./verify');
     say(
       dim(
-        `prefix verification on ${backend.name} · ${model} · reasoning ${settings.reasoning} · thinking ${(config.thinking?.policy ?? 'router') === 'router' ? 'toggled per step (router)' : 'fixed'}`,
+        `prefix verification on ${backend.name} · ${model} · reasoning ${settings.reasoning} · thinking ${config.thinking.policy === 'router' ? 'toggled per step (router)' : 'fixed'}`,
       ),
     );
     let bad = 0;
@@ -269,7 +269,7 @@ async function verifyPrefixes({ config, model, a, settings, replay, replayThinki
         model: id,
         replayThinking,
         think: config.think.code,
-        routeThink: (config.thinking?.policy ?? 'router') === 'router',
+        routeThink: config.thinking.policy === 'router',
       });
       const misses = reports.filter((r) => !r.ok);
       bad += misses.length;
