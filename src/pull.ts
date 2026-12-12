@@ -1,7 +1,7 @@
 import { type ExecFileSyncOptionsWithStringEncoding, execFileSync } from 'node:child_process';
 import { createHash, type Hash } from 'node:crypto';
-import { constants, createReadStream } from 'node:fs';
-import { lstat, mkdir, open, readdir, rename, rm, stat, statfs } from 'node:fs/promises';
+import { constants, createReadStream, readFileSync } from 'node:fs';
+import { lstat, mkdir, open, readdir, rename, rm, stat, statfs, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { LocalServer } from './config';
 import { type HfFile, type HfQuant, modelDetails, parseQuantName } from './hf';
@@ -129,6 +129,7 @@ export async function pullModel(repo: string, quant: string | undefined, opts: P
   // Only now, with every file checked: a split model whose first shard had its real name while a later one was still
   // a part would be listed by the router and fail to load.
   for (const { dest } of fetched) await rename(`${dest}.part`, dest);
+  await writePullSource(dir, { repo, quant: chosen.name, ...(projector ? { projector: true } : {}) });
   const dests = plan.map((p) => p.dest);
   return {
     id,
@@ -137,6 +138,31 @@ export async function pullModel(repo: string, quant: string | undefined, opts: P
     files: projector ? dests.slice(0, -1) : dests,
     projector: projector ? dests.at(-1) : undefined,
   };
+}
+
+/** Where a pulled folder came from, so /model can show the repo's details for an installed model. */
+export interface PullSource {
+  repo: string;
+  quant: string;
+  projector?: true;
+}
+
+/** The record of a pull, beside the model in its folder; a dotfile, so neither the router nor the folder scan lists it. */
+const SOURCE_FILE = '.quail-source.json';
+
+async function writePullSource(dir: string, source: PullSource): Promise<void> {
+  await writeFile(join(dir, SOURCE_FILE), `${JSON.stringify(source)}\n`, { mode: 0o600 });
+}
+
+/** The repo and quant a model folder was pulled from, or undefined for one quail didn't pull (or pulled before #155). */
+export function readPullSource(dir: string): PullSource | undefined {
+  try {
+    const v = JSON.parse(readFileSync(join(dir, SOURCE_FILE), 'utf8')) as Record<string, unknown>;
+    if (typeof v?.repo !== 'string' || typeof v.quant !== 'string') return undefined;
+    return { repo: v.repo, quant: v.quant, ...(v.projector === true ? { projector: true } : {}) };
+  } catch {
+    return undefined;
+  }
 }
 
 /** What a running router needs after a pull: nothing, a restart it got, or one it couldn't get. */
@@ -183,6 +209,16 @@ export async function routerAfterPull(
   await deps.stop(proc.pid);
   await deps.start();
   return { kind: 'restarted' };
+}
+
+/** What to tell the user about the running llama-server after a pull, or undefined when there is nothing to say. */
+export function routerNote(r: RouterAfterPull): string | undefined {
+  if (r.kind === 'restarted') return 'Restarted llama-server so it lists the new model.';
+  if (r.kind === 'busy')
+    return `llama-server reads the models folder only when it starts, and it has ${r.loaded} loaded: when no session needs it, run pkill llama-server and quail starts it again with the new model.`;
+  if (r.kind === 'foreign')
+    return 'llama-server reads the models folder only when it starts: restart the server on the [local] port to see the new model.';
+  return undefined;
 }
 
 /** Whether a command line is the router quail starts for this folder and port (llamaServerArgv). */

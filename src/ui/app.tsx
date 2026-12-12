@@ -29,6 +29,8 @@ import { guarded, nextMode, usePromptKeys } from './keys';
 import { exitSteps } from './lifecycle';
 import { createPathCache } from './mentionpaths';
 import { mentionCandidates, prepareMessage } from './mentions';
+import type { ModelBrowser } from './modelbrowser';
+import { ModelPanel } from './modelpanel';
 import { ScrollHint, useViewport, ViewportFrame } from './scroll';
 import { SettingsPanel } from './settings';
 import { applyLive } from './settingspage';
@@ -75,6 +77,8 @@ export function App({
 
   const { items, push, notice, md, replay, reset } = useTranscript(showBanner, width);
   const [picker, setPicker] = useState<Picker | null>(null);
+  // /model: the model picker, with Find on Hugging Face and downloads.
+  const [browser, setBrowser] = useState<ModelBrowser | null>(null);
   // /undo or /rewind found changes made outside quail and asks before overwriting them.
   const [conflict, setConflict] = useState<ConflictPrompt | null>(null);
   /** Close the conflict dialog, then act on the choice (a rewind replays the transcript, so the dialog goes first). */
@@ -229,6 +233,10 @@ export function App({
     reset,
     replay,
     setPicker,
+    openModelBrowser: (b) => {
+      b.onClose = () => setBrowser(null);
+      setBrowser(b);
+    },
     setConflict,
     setConnect,
     openSettings: () => setSettings(true),
@@ -345,9 +353,10 @@ export function App({
     review: !!review,
     connect: !!connect,
     closeConnect: () => setConnect(null),
-    picker: !!picker || !!conflict || settings,
+    picker: !!picker || !!browser || !!conflict || settings,
     closePicker: () => {
       setPicker(null);
+      setBrowser(null);
       setSettings(false);
       if (conflict) answerConflict(conflict, 'cancel');
     },
@@ -436,6 +445,8 @@ export function App({
           />
         ) : null}
 
+        {browser ? <ModelPanel browser={browser} /> : null}
+
         {review ? (
           <MemoryReview
             facts={review}
@@ -463,7 +474,7 @@ export function App({
         <Box flexDirection="column">
           <Inset>
             <TextInput
-              active={!approval && !picker && !conflict && !connect && !settings && phase !== 'remembering'}
+              active={!approval && !picker && !browser && !conflict && !connect && !settings && phase !== 'remembering'}
               onSubmit={submit}
               history={history.current}
               complete={completer}

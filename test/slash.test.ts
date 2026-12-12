@@ -1,10 +1,17 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Session } from '../src/agent/session';
+import { DEFAULTS } from '../src/config';
+import { DEFAULT_PROVIDERS, localProvider, setProviders } from '../src/llm/providers';
 import { commandsDir, configDir, configPath } from '../src/paths';
+import type { ModelBrowser } from '../src/ui/modelbrowser';
 import { BUILTIN, findCommand, helpList, runSlash, SLASH_COMMANDS, type SlashHost } from '../src/ui/slash';
+
+import { FakeOpenAI } from './fake-openai';
+
+const fakes: FakeOpenAI[] = [];
 
 /** A host whose every action is a spy, around a bare session in an empty temp folder. */
 function fakeHost(over: Partial<SlashHost> = {}, session: Partial<Session> = {}) {
@@ -20,6 +27,7 @@ function fakeHost(over: Partial<SlashHost> = {}, session: Partial<Session> = {})
     reset: vi.fn(),
     replay: vi.fn(),
     setPicker: vi.fn(),
+    openModelBrowser: vi.fn(),
     setConflict: vi.fn(),
     setConnect: vi.fn(),
     openSettings: vi.fn(),
@@ -312,6 +320,58 @@ describe('/model save', () => {
     await runSlash('/model save', host);
     expect(readFileSync(configPath(), 'utf8')).toContain('qwen3:4b');
     expect(host.notice).toHaveBeenCalledWith(expect.stringMatching(/^Saved: code mode/), 'ok');
+  });
+});
+
+describe('/model', () => {
+  afterEach(() => {
+    for (const f of fakes.splice(0)) f.close();
+  });
+
+  it('lists the installed local models first and Find last, without asking Hugging Face, and switches on enter', async () => {
+    vi.stubEnv('HF_TOKEN', '');
+    const folder = mkdtempSync(join(tmpdir(), 'quail-models-'));
+    for (const id of ['a', 'b']) {
+      mkdirSync(join(folder, id));
+      writeFileSync(join(folder, id, `${id.toUpperCase()}-Q4_K_M.gguf`), 'x');
+    }
+    const f = new FakeOpenAI('llama');
+    f.routerModels = [
+      { id: 'a', status: 'loaded' },
+      { id: 'b', status: 'unloaded' },
+    ];
+    await f.start();
+    fakes.push(f);
+    const port = Number(new URL(f.base).port);
+    const config = structuredClone(DEFAULTS);
+    config.host = 'http://127.0.0.1:1';
+    config.local = { ...config.local, port, models: folder, start: false };
+    config.providers = { ...config.providers, local: localProvider(port) };
+    setProviders(config.providers);
+    const opened: ModelBrowser[] = [];
+    const host = fakeHost({ openModelBrowser: (b) => opened.push(b) }, {
+      mode: 'code',
+      model: 'local/a',
+      config,
+    } as never);
+    await runSlash('/model', host);
+    const browser = opened[0];
+    const labels = browser.state.entries.map((e) => e.label);
+    expect(labels.slice(0, 2)).toEqual(['local/a', 'local/b']);
+    expect(labels.at(-1)).toBe('Find a model on Hugging Face…');
+    // The current model isn't listed twice (once as the provider's).
+    expect(labels.filter((l) => l === 'local/a')).toHaveLength(1);
+    expect(browser.state.entries[0].hint).toBe('Q4_K_M · 1 MB · loaded · (current)');
+    browser.onClose = vi.fn();
+    browser.key({ input: '', down: true });
+    browser.key({ input: '', enter: true });
+    await vi.waitFor(() => expect(host.s.model).toBe('local/b'));
+    expect(f.loads).toEqual(['b']);
+    expect(browser.onClose).toHaveBeenCalled();
+    expect(host.notice).toHaveBeenCalledWith(expect.stringMatching(/^Model → local\/b/), 'ok');
+    // quail's own llama-server is on this Mac, not a hosted provider.
+    expect(host.notice).not.toHaveBeenCalledWith(expect.stringContaining('hosted'), 'ok');
+    setProviders(DEFAULT_PROVIDERS);
   });
 });
 

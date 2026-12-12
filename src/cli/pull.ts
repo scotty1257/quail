@@ -1,7 +1,7 @@
 import chalk from 'chalk';
 import type { Config } from '../config';
 import { managedLocal, modelsFolderPath } from '../llamastart';
-import { pullLine, pullModel, type RouterAfterPull, routerAfterPull } from '../pull';
+import { pullLine, pullModel, routerAfterPull, routerNote } from '../pull';
 import { signalExitCode } from '../shutdown';
 import { theme } from '../style';
 import type { CliArgs } from './args';
@@ -68,14 +68,4 @@ export async function pullCommand(
   } finally {
     process.off('SIGINT', stop);
   }
-}
-
-/** What to tell the user about the running llama-server after a pull, or undefined when there is nothing to say. */
-export function routerNote(r: RouterAfterPull): string | undefined {
-  if (r.kind === 'restarted') return 'Restarted llama-server so it lists the new model.';
-  if (r.kind === 'busy')
-    return `llama-server reads the models folder only when it starts, and it has ${r.loaded} loaded: when no session needs it, run pkill llama-server and quail starts it again with the new model.`;
-  if (r.kind === 'foreign')
-    return 'llama-server reads the models folder only when it starts: restart the server on the [local] port to see the new model.';
-  return undefined;
 }

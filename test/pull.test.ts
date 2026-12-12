@@ -23,6 +23,7 @@ import {
   pullLine,
   pullModel,
   type RouterDeps,
+  readPullSource,
   routerAfterPull,
 } from '../src/pull';
 
@@ -184,6 +185,25 @@ describe('pullModel', () => {
     expect(seen.at(-1)).toMatchObject({ done: 300_000, total: 300_000, fileIndex: 1, fileCount: 1, quant: 'Q4_K_M' });
   });
 
+  it('records the repo and quant it came from beside the model, which the router does not list', async () => {
+    const result = await pullModel('acme/Tiny-GGUF', 'q8_0', opts({ projector: true }));
+    const file = join(result.dir, '.quail-source.json');
+    expect(statSync(file).mode & 0o777).toBe(0o600);
+    expect(readPullSource(result.dir)).toEqual({ repo: 'acme/Tiny-GGUF', quant: 'Q8_0', projector: true });
+    expect(scanModelsDir(folder).map((m) => m.id)).toEqual(['tiny-q8_0']);
+  });
+
+  it('reads no source for a folder pulled before it was recorded, or one with a damaged record', () => {
+    const dir = join(folder, 'old');
+    mkdirSync(dir);
+    expect(readPullSource(dir)).toBeUndefined();
+    writeFileSync(join(dir, '.quail-source.json'), '{"repo": 7}');
+    expect(readPullSource(dir)).toBeUndefined();
+    writeFileSync(join(dir, '.quail-source.json'), 'not json');
+    expect(readPullSource(dir)).toBeUndefined();
+    expect(readPullSource(join(folder, 'missing'))).toBeUndefined();
+  });
+
   it('sends HF_TOKEN to the Hub but not to the CDN it redirects to', async () => {
     vi.stubEnv('HF_TOKEN', 'hf_secret');
     await pullModel('acme/Tiny-GGUF', 'Q4_K_M', opts());
@@ -310,7 +330,11 @@ describe('pullModel', () => {
     expect(scanModelsDir(folder)).toEqual([]);
     cdn.stallAfter = 0;
     const result = await pullModel('acme/Big-GGUF', undefined, opts());
-    expect(readdirSync(dir).sort()).toEqual(['Big-Q4_K_M-00001-of-00002.gguf', 'Big-Q4_K_M-00002-of-00002.gguf']);
+    expect(readdirSync(dir).sort()).toEqual([
+      '.quail-source.json',
+      'Big-Q4_K_M-00001-of-00002.gguf',
+      'Big-Q4_K_M-00002-of-00002.gguf',
+    ]);
     expect(readFileSync(result.files[0]).equals(BYTES['Q4_K_M/Big-Q4_K_M-00001-of-00002.gguf'])).toBe(true);
   });
 

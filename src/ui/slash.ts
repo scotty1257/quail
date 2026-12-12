@@ -11,8 +11,10 @@ import { saveModelChoice } from '../configedit';
 import { doctorMarkdown, runDoctor } from '../doctor';
 import { type Conflict, sameConflicts } from '../fileside';
 import { COMMAND_DESCRIPTORS } from '../interaction/commands';
+import { managedLocal } from '../llamastart';
 import { listModels, makeRoomFor, modelCapabilities } from '../llm/client';
 import { isRemote, KEY_PAGES, listProviders, missingKey, remoteModel } from '../llm/providers';
+import { listLocalModels } from '../localmodels';
 import { mcpReport } from '../mcp';
 import { fitHint } from '../memfit';
 import { commandsDir, configPath, personaPath, userSkillDirs } from '../paths';
@@ -35,6 +37,8 @@ import { renderDiff } from './diffview';
 import type { Followup } from './followups';
 import { sessionTitle } from './graphemes';
 import { resumeSession, switchMode } from './lifecycle';
+import { browserDeps, ModelBrowser } from './modelbrowser';
+import { listEntries } from './modelpicker';
 import type { Transcript } from './transcript';
 import type { Phase, TurnOptions } from './turn';
 
@@ -62,6 +66,8 @@ export interface SlashContext {
   reset: Transcript['reset'];
   replay: Transcript['replay'];
   setPicker: (p: Picker | null) => void;
+  /** Open the /model picker: models, Find on Hugging Face, downloads. */
+  openModelBrowser: (b: ModelBrowser) => void;
   /** Ask before overwriting changes made outside quail (/undo, /rewind); nothing is written until a choice. */
   setConflict: (c: ConflictPrompt | null) => void;
   setConnect: (c: { provider: string }) => void;
@@ -439,7 +445,7 @@ async function cmdHeavy(ctx: SlashContext) {
 }
 
 async function cmdModel(ctx: SlashContext) {
-  const { s, arg, notice, setPicker, setConnect } = ctx;
+  const { s, arg, notice, openModelBrowser, setConnect } = ctx;
   if (arg === 'save') {
     // The heavy model is a one-off: saving it would make it the mode's default for every later session.
     if (s.model === s.config.models.heavy && s.config.models.heavy !== s.config.models[s.mode])
@@ -463,6 +469,13 @@ async function cmdModel(ctx: SlashContext) {
   } else {
     try {
       const providers = listProviders().filter((p) => p.ready);
+      // quail's llama-server: every model in its folder (asking the router, on this machine, which is loaded).
+      const local = managedLocal(s.config, 'local/x')
+        ? await listLocalModels(s.config).catch((e: Error) => {
+            notice(e.message, 'warn');
+            return [];
+          })
+        : [];
       // With a hosted provider set up, a stopped Ollama shouldn't block the picker.
       const all = await listModels(s.config.host).catch((e) => (providers.length ? [] : Promise.reject(e)));
       const caps = await Promise.all(all.map((m) => modelCapabilities(s.config.host, m.name)));
@@ -514,41 +527,43 @@ async function cmdModel(ctx: SlashContext) {
               ? 'hosted NIM models, free quota — paste an API key'
               : 'hosted models — paste an API key',
         }));
-      setPicker({
-        title: 'Choose a model',
-        items: [
-          ...models.map((m) => ({
-            label: m.name,
-            value: m.name,
-            hint: [
-              m.params,
-              `${(m.size / 1e9).toFixed(1)} GB`,
-              fitHint(m.size),
-              m.caps.includes('vision') ? 'vision' : '',
-              m.caps.includes('tools') ? '' : 'no tools',
-              m.name === s.model ? '(current)' : '',
-            ]
-              .filter(Boolean)
-              .join(' · '),
-          })),
-          ...remote.map((m) => ({
+      const others: SelectItem<string>[] = [
+        ...models.map((m) => ({
+          label: m.name,
+          value: m.name,
+          hint: [
+            m.params,
+            `${(m.size / 1e9).toFixed(1)} GB`,
+            fitHint(m.size),
+            m.caps.includes('vision') ? 'vision' : '',
+            m.caps.includes('tools') ? '' : 'no tools',
+            m.name === s.model ? '(current)' : '',
+          ]
+            .filter(Boolean)
+            .join(' · '),
+        })),
+        // The installed local models are listed above these, from the folder.
+        ...remote
+          .filter((m) => !(local.length && m.provider === 'local'))
+          .map((m) => ({
             label: m.name,
             value: m.name,
             hint: [m.hint, m.name === s.model ? '(current)' : ''].filter(Boolean).join(' · '),
           })),
-          ...orItems,
-          ...nvItems,
-          ...connectItems,
-        ],
-        onSelect: (v) => {
-          if (v.startsWith('__connect:')) return setConnect({ provider: v.slice('__connect:'.length) });
-          s.model = v;
-          notice(
-            `Model → ${v}${isRemote(v) ? ' (hosted: your messages go to the provider)' : ''} · /model save keeps it for ${s.mode} mode`,
-            'ok',
-          );
-        },
-      });
+        ...orItems,
+        ...nvItems,
+        ...connectItems,
+      ];
+      const select = (v: string) => {
+        if (v.startsWith('__connect:')) return setConnect({ provider: v.slice('__connect:'.length) });
+        s.model = v;
+        notice(
+          `Model → ${v}${isRemote(v) && !managedLocal(s.config, v) ? ' (hosted: your messages go to the provider)' : ''} · /model save keeps it for ${s.mode} mode`,
+          'ok',
+        );
+      };
+      const deps = browserDeps(s.config, { select, notice: (m) => notice(m.text, m.tone) });
+      openModelBrowser(new ModelBrowser(listEntries(local, others, s.model), deps));
     } catch (e) {
       notice((e as Error).message, 'error');
     }

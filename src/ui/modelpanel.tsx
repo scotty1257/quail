@@ -1,0 +1,55 @@
+import { Text, useInput } from 'ink';
+import { useEffect, useSyncExternalStore } from 'react';
+import { Panel } from './components';
+import type { ModelBrowser } from './modelbrowser';
+import { type Line, pickerScreen } from './modelpicker';
+import { theme } from './theme';
+
+/** A line's colour, read from the theme when drawn: the theme changes after import (light palette, accent). */
+function colour(tone: Line['tone'] = 'text'): string {
+  if (tone === 'error') return theme.err;
+  return theme[tone];
+}
+
+/**
+ * The /model picker: draws what pickerScreen says for the browser's state and hands it the keys. Everything else is
+ * in modelpicker.ts (state and screens) and modelbrowser.ts (the work). Unmounting (esc, ctrl+c, a choice) disposes the
+ * browser, which stops a search or download in flight.
+ */
+export function ModelPanel({ browser }: { browser: ModelBrowser }) {
+  const state = useSyncExternalStore(browser.subscribe, browser.getState);
+  useEffect(() => () => browser.dispose(), [browser]);
+  useInput((input, key) =>
+    browser.key({
+      input,
+      up: key.upArrow,
+      down: key.downArrow,
+      left: key.leftArrow,
+      right: key.rightArrow,
+      enter: key.return,
+      escape: key.escape,
+      backspace: key.backspace || key.delete,
+      ctrl: key.ctrl,
+      meta: key.meta,
+      tab: key.tab,
+    }),
+  );
+  const screen = pickerScreen(state);
+  return (
+    <Panel bar={theme.accent} paddingY={1}>
+      <Text bold color={theme.cream}>
+        {screen.title}
+      </Text>
+      {screen.lines.map((line, i) => (
+        <Text key={i} color={colour(line.tone)}>
+          {line.selected !== undefined ? (
+            <Text color={line.selected ? theme.accent : theme.faint}>{line.selected ? '❯ ' : '  '}</Text>
+          ) : null}
+          <Text color={line.selected ? theme.cream : undefined}>{line.text || ' '}</Text>
+          {line.hint ? <Text color={theme.faint}> {line.hint}</Text> : null}
+        </Text>
+      ))}
+      <Text color={theme.faint}>{screen.footer}</Text>
+    </Panel>
+  );
+}

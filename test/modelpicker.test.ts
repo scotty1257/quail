@@ -1,0 +1,369 @@
+import { describe, expect, it } from 'vitest';
+import type { HfModel, HfModelDetails, HfQuant } from '../src/hf';
+import type { LocalModel } from '../src/localmodels';
+import {
+  count,
+  type Effect,
+  FIND_VALUE,
+  initialState,
+  type KeyResult,
+  listEntries,
+  type PickerKey,
+  type PickerState,
+  pickerEvent,
+  pickerKey,
+  pickerScreen,
+  resultHint,
+} from '../src/ui/modelpicker';
+
+/** A 48 GB Mac, so fit verdicts don't depend on the machine running the tests. */
+const RAM = 48 * 2 ** 30;
+const NOW = Date.parse('2026-12-11T12:00:00Z');
+
+const LOCAL: LocalModel[] = [
+  {
+    id: 'ornith-35b-gguf',
+    status: 'loaded',
+    path: '/m/ornith-35b-gguf/Ornith-1.5-35B-A3B-Q4_K_M.gguf',
+    size: 21.7e9,
+    projector: '/m/ornith-35b-gguf/mmproj-F16.gguf',
+    vision: true,
+  },
+  { id: 'tiny', status: 'unloaded', path: '/m/tiny/stories15M-q8_0.gguf', size: 40e6 },
+];
+const OTHERS = [
+  { label: 'openrouter/qwen/qwen3-coder', value: 'openrouter/qwen/qwen3-coder', hint: 'hosted' },
+  { label: 'Connect nvidia…', value: '__connect:nvidia', hint: 'paste an API key' },
+];
+
+const quant = (name: string, size: number | undefined, fit: HfQuant['fit'], complete = true): HfQuant => ({
+  name,
+  files: [{ path: `M-${name}.gguf`, size }],
+  size,
+  fit,
+  complete,
+});
+
+const DETAILS: HfModelDetails = {
+  id: 'ornith-ai/Ornith-1.5-9B-GGUF',
+  author: 'ornith-ai',
+  downloads: 4_914_842,
+  likes: 2921,
+  gated: false,
+  license: 'mit',
+  parameters: 9_197_093_888,
+  contextLength: 262_144,
+  architecture: 'qwen35',
+  summary: 'A 9B model for agentic coding.',
+  quants: [
+    quant('Q2_K', 3.6e9, 'ok'),
+    quant('Q4_K_M', 5.6e9, 'ok'),
+    quant('Q6_K', undefined, 'unknown'),
+    quant('Q8_0', 28e9, 'tight'),
+    quant('Q5_K_M', 7e9, 'ok', false),
+    quant('BF16', 40e9, 'too-big'),
+  ],
+  projectors: [{ path: 'mmproj-F16.gguf', size: 9e8 }],
+};
+
+const HITS: HfModel[] = [
+  {
+    id: 'ornith-ai/Ornith-1.5-9B-GGUF',
+    author: 'ornith-ai',
+    downloads: 4_914_842,
+    likes: 2921,
+    createdAt: '2026-08-19T00:02:44.000Z',
+  },
+  { id: 'someone/Ornith-tiny-GGUF', author: 'someone', downloads: 12, likes: 0, lastModified: '2026-12-11T09:00:00Z' },
+];
+
+/** Feed keys one after another, returning the last result and every effect on the way. */
+function press(state: PickerState, ...keys: (PickerKey | string)[]): KeyResult & { effects: Effect[] } {
+  let r: KeyResult = { state };
+  const effects: Effect[] = [];
+  for (const k of keys) {
+    r = pickerKey(r.state, typeof k === 'string' ? { input: k } : k);
+    if (r.effect) effects.push(r.effect);
+  }
+  return { ...r, effects };
+}
+
+const ENTER = { input: '', enter: true };
+const ESC = { input: '', escape: true };
+const DOWN = { input: '', down: true };
+const RIGHT = { input: '', right: true };
+
+const start = (current = 'local/ornith-35b-gguf') => initialState(listEntries(LOCAL, OTHERS, current, RAM));
+const text = (s: PickerState) =>
+  pickerScreen(s, { now: NOW, ram: RAM })
+    .lines.map((l) => `${l.selected ? '❯ ' : ''}${l.text}${l.hint ? ` ${l.hint}` : ''}`)
+    .join('\n');
+const top = (s: PickerState) => s.stack[s.stack.length - 1];
+
+/** The picker on the details of DETAILS, reached through Find. */
+function onDetails(): PickerState {
+  const { state } = press(start(), { input: '', up: true }, ENTER, ...'ornith', ENTER);
+  const searched = pickerEvent(state, { kind: 'searched', seq: state.seq, results: HITS });
+  const { state: fetching } = press(searched, ENTER);
+  return pickerEvent(fetching, { kind: 'details', seq: fetching.seq, details: DETAILS });
+}
+
+describe('the /model list', () => {
+  it('lists installed local models first, then the other choices, then Find', () => {
+    const entries = listEntries(LOCAL, OTHERS, 'local/ornith-35b-gguf', RAM);
+    expect(entries.map((e) => e.label)).toEqual([
+      'local/ornith-35b-gguf',
+      'local/tiny',
+      'openrouter/qwen/qwen3-coder',
+      'Connect nvidia…',
+      'Find a model on Hugging Face…',
+    ]);
+    expect(entries[0].hint).toBe('Q4_K_M · 22 GB · loaded · vision · (current)');
+    expect(entries[1].hint).toBe('Q8_0 · 40 MB');
+    expect(entries.at(-1)?.value).toBe(FIND_VALUE);
+  });
+
+  it('marks a local model too big for this Mac', () => {
+    const big: LocalModel = { id: 'huge', status: 'unloaded', path: '/m/huge/H-Q8_0.gguf', size: 60e9 };
+    expect(listEntries([big], [], '', RAM)[0].hint).toBe('Q8_0 · 60 GB · too big for 48 GB RAM');
+  });
+
+  it('filters as you type, always keeps Find, and starts the search from what was typed', () => {
+    const { state } = press(start(), ...'qwen');
+    expect(text(state)).toContain('openrouter/qwen/qwen3-coder');
+    expect(text(state)).not.toContain('local/tiny');
+    expect(text(state)).toContain('Find “qwen” on Hugging Face…');
+    const { state: query } = press(state, DOWN, ENTER);
+    expect(top(query)).toEqual({ name: 'query', draft: 'qwen' });
+  });
+
+  it('switches at once to a loaded model, and loads an unloaded one first', () => {
+    const loaded = press(start(), ENTER);
+    expect(loaded.effect).toMatchObject({ kind: 'switch', value: 'local/ornith-35b-gguf' });
+    expect(top(loaded.state).name).toBe('list');
+    const unloaded = press(start(), DOWN, ENTER);
+    expect(unloaded.effect).toMatchObject({ kind: 'switch', value: 'local/tiny', model: LOCAL[1] });
+    expect(top(unloaded.state)).toMatchObject({ name: 'loading', id: 'tiny' });
+    expect(pickerScreen(unloaded.state).title).toBe('Loading tiny…');
+  });
+
+  it('hands any other choice to the caller', () => {
+    expect(press(start(), DOWN, DOWN, ENTER).effect).toEqual({ kind: 'select', value: 'openrouter/qwen/qwen3-coder' });
+    expect(press(start(), '4').effect).toEqual({ kind: 'select', value: '__connect:nvidia' });
+  });
+
+  it('opens an installed model’s details with →, and only for a local model', () => {
+    const r = press(start(), DOWN, RIGHT);
+    expect(r.effect).toMatchObject({ kind: 'localDetails', model: LOCAL[1] });
+    expect(top(r.state)).toMatchObject({ name: 'local', hfState: 'reading' });
+    expect(press(start(), DOWN, DOWN, RIGHT).effect).toBeUndefined();
+    expect(pickerScreen(press(start()).state).footer).toContain('→ details');
+  });
+
+  it('closes on esc, after clearing a filter first', () => {
+    expect(press(start(), 'x', ESC).effect).toBeUndefined();
+    expect(press(start(), 'x', ESC, ESC).effect).toEqual({ kind: 'close' });
+  });
+});
+
+describe('Find', () => {
+  it('searches what was typed, then lists the hits with downloads, likes and age', () => {
+    const r = press(start(), { input: '', up: true }, ENTER, ...'ornith 9b', ENTER);
+    expect(r.effects.at(-1)).toEqual({ kind: 'search', query: 'ornith 9b', seq: 1 });
+    expect(top(r.state)).toMatchObject({ name: 'searching', query: 'ornith 9b' });
+    const results = pickerEvent(r.state, { kind: 'searched', seq: 1, results: HITS });
+    expect(text(results)).toBe(
+      '❯ ornith-ai/Ornith-1.5-9B-GGUF ↓ 4.9M · ♥ 2.9k · 3mo ago\nsomeone/Ornith-tiny-GGUF ↓ 12 · ♥ 0 · 3h ago',
+    );
+  });
+
+  it('ignores an empty query and a stale answer', () => {
+    const q = press(start(), { input: '', up: true }, ENTER, ' ', ENTER);
+    expect(q.effects).toEqual([]);
+    const r = press(q.state, 'x', ENTER, ESC, ENTER);
+    // The first search (seq 1) was left; its answer arriving now must not replace the second one's view.
+    expect(pickerEvent(r.state, { kind: 'searched', seq: 1, results: HITS })).toBe(r.state);
+  });
+
+  it('goes back to the query on esc while searching, stopping the search', () => {
+    const r = press(start(), { input: '', up: true }, ENTER, 'x', ENTER, ESC);
+    expect(r.effect).toEqual({ kind: 'cancel' });
+    expect(top(r.state)).toEqual({ name: 'query', draft: 'x' });
+  });
+
+  it('shows a failed search under the query, ready to try again', () => {
+    const r = press(start(), { input: '', up: true }, ENTER, 'x', ENTER);
+    const failed = pickerEvent(r.state, { kind: 'failed', seq: r.state.seq, message: 'Hugging Face is down' });
+    expect(top(failed)).toEqual({ name: 'query', draft: 'x' });
+    expect(text(failed)).toContain('Hugging Face is down');
+  });
+
+  it('says when nothing matches', () => {
+    const r = press(start(), { input: '', up: true }, ENTER, 'zzz', ENTER);
+    expect(text(pickerEvent(r.state, { kind: 'searched', seq: 1, results: [] }))).toContain('No GGUF models match');
+  });
+
+  it('formats counts compactly', () => {
+    expect([count(12), count(2921), count(49_000), count(4_914_842), count(49_148_420)]).toEqual([
+      '12',
+      '2.9k',
+      '49k',
+      '4.9M',
+      '49M',
+    ]);
+    expect(resultHint({ id: 'a/b', author: 'a', downloads: 0, likes: 0 }, NOW)).toBe('↓ 0 · ♥ 0');
+  });
+});
+
+describe('a repo’s details', () => {
+  it('shows the summary, the facts and each complete quant with its size and fit', () => {
+    const s = onDetails();
+    expect(pickerScreen(s).title).toBe('ornith-ai/Ornith-1.5-9B-GGUF');
+    expect(text(s)).toBe(
+      [
+        'A 9B model for agentic coding.',
+        '9.2B parameters · 256K context · license mit · architecture qwen35',
+        '↓ 4.9M · ♥ 2.9k',
+        '',
+        'Q2_K      3.6 GB fits',
+        '❯ Q4_K_M    5.6 GB fits',
+        'Q6_K    size unknown fit unknown',
+        'Q8_0       28 GB tight fit',
+        'BF16       40 GB too big for 48 GB RAM',
+        '',
+        '[ ] with vision projector (v)',
+      ].join('\n'),
+    );
+    expect(text(s)).not.toContain('Q5_K_M');
+  });
+
+  it('says a gated repo needs its terms accepted and HF_TOKEN', () => {
+    const { state } = press(start(), { input: '', up: true }, ENTER, 'g', ENTER);
+    const r = press(pickerEvent(state, { kind: 'searched', seq: 1, results: HITS }), ENTER);
+    const gated = pickerEvent(r.state, { kind: 'details', seq: 2, details: { ...DETAILS, gated: true } });
+    expect(text(gated)).toContain(
+      'Gated: accept its terms at huggingface.co/ornith-ai/Ornith-1.5-9B-GGUF and set HF_TOKEN',
+    );
+  });
+
+  it('downloads the chosen quant, with the projector when ticked', () => {
+    const r = press(onDetails(), 'v', ENTER);
+    expect(text(press(onDetails(), 'v').state)).toContain('[x] with vision projector');
+    expect(r.effect).toEqual({
+      kind: 'pull',
+      repo: 'ornith-ai/Ornith-1.5-9B-GGUF',
+      quant: 'Q4_K_M',
+      projector: true,
+      force: false,
+      seq: r.state.seq,
+    });
+    expect(top(r.state)).toMatchObject({ name: 'pulling', quant: 'Q4_K_M' });
+  });
+
+  it('asks before downloading a quant too big for this Mac, and forgets the question on moving', () => {
+    const toBig = press(onDetails(), DOWN, DOWN, DOWN);
+    const once = press(toBig.state, ENTER);
+    expect(once.effect).toBeUndefined();
+    expect(text(once.state)).toContain('BF16 (40 GB) is too big for this Mac');
+    expect(press(once.state, ENTER).effect).toMatchObject({ kind: 'pull', quant: 'BF16', force: true });
+    const moved = press(once.state, { input: '', up: true }, DOWN, ENTER);
+    expect(moved.effect).toBeUndefined();
+  });
+
+  it('goes back to the results on esc', () => {
+    expect(top(press(onDetails(), ESC).state).name).toBe('results');
+  });
+});
+
+describe('a download', () => {
+  const pulling = () => press(onDetails(), ENTER).state;
+
+  it('shows its progress line', () => {
+    const s = pulling();
+    const next = pickerEvent(s, { kind: 'progress', seq: s.seq, line: 'Q4_K_M  ▕█████░░░░░▏ 50%' });
+    expect(text(next)).toBe('Q4_K_M  ▕█████░░░░░▏ 50%');
+    expect(pickerScreen(next).footer).toContain('esc stop');
+  });
+
+  it('stops on esc, keeps the parts, and says how to resume', () => {
+    const r = press(pulling(), ESC);
+    expect(r.effect).toEqual({ kind: 'cancel' });
+    expect(text(r.state)).toContain('Stopping…');
+    expect(press(r.state, ESC).effect).toBeUndefined();
+    const stopped = pickerEvent(r.state, { kind: 'stopped', seq: r.state.seq, folder: '/tmp/models' });
+    expect(top(stopped).name).toBe('details');
+    expect(text(stopped)).toContain('kept as .part files in /tmp/models: choose Q4_K_M again to resume');
+  });
+
+  it('goes back to the details with the reason when it fails', () => {
+    const s = pulling();
+    const failed = pickerEvent(s, { kind: 'failed', seq: s.seq, message: 'Not enough disk space' });
+    expect(top(failed).name).toBe('details');
+    expect(text(failed)).toContain('Not enough disk space');
+  });
+
+  it('offers to switch to the new model once done, with the router note', () => {
+    const s = pulling();
+    const done = pickerEvent(s, {
+      kind: 'pulled',
+      seq: s.seq,
+      id: 'ornith-1.5-9b-q4_k_m',
+      dir: '/tmp/models/ornith-1.5-9b-q4_k_m',
+      projector: false,
+      note: 'Restarted llama-server so it lists the new model.',
+    });
+    expect(text(done)).toContain('It is local/ornith-1.5-9b-q4_k_m');
+    expect(text(done)).toContain('Restarted llama-server');
+    expect(pickerScreen(done).footer).toBe('enter switch to local/ornith-1.5-9b-q4_k_m · esc close');
+    const sw = press(done, ENTER);
+    expect(sw.effect).toMatchObject({ kind: 'switch', value: 'local/ornith-1.5-9b-q4_k_m' });
+    expect(top(sw.state)).toMatchObject({ name: 'loading' });
+    expect(press(done, ESC).effect).toMatchObject({ kind: 'close', notice: { tone: 'ok' } });
+  });
+});
+
+describe('switching and installed models', () => {
+  it('offers to switch anyway when the model fails to load', () => {
+    const r = press(start(), DOWN, ENTER);
+    const failed = pickerEvent(r.state, {
+      kind: 'failed',
+      seq: r.state.seq,
+      message: 'llama-server couldn’t load tiny',
+    });
+    expect(pickerScreen(failed).footer).toBe('enter switch anyway · esc back');
+    expect(press(failed, ENTER).effect).toEqual({ kind: 'select', value: 'local/tiny' });
+    expect(top(press(failed, ESC).state).name).toBe('list');
+  });
+
+  it('shows the local facts, and the Hugging Face ones for a pulled model', () => {
+    const r = press(start(), RIGHT);
+    const withSource = pickerEvent(r.state, {
+      kind: 'source',
+      seq: r.state.seq,
+      source: { repo: 'ornith-ai/Ornith-1.5-35B-A3B-GGUF', quant: 'Q4_K_M' },
+    });
+    expect(text(withSource)).toContain('Reading its page on Hugging Face…');
+    const full = pickerEvent(withSource, { kind: 'details', seq: r.state.seq, details: DETAILS });
+    expect(text(full)).toBe(
+      [
+        'Status   loaded',
+        'File     /m/ornith-35b-gguf/Ornith-1.5-35B-A3B-Q4_K_M.gguf',
+        'Size     22 GB · fits',
+        'Quant    Q4_K_M',
+        'Vision   yes (mmproj-F16.gguf)',
+        'From     ornith-ai/Ornith-1.5-35B-A3B-GGUF Q4_K_M',
+        '',
+        'A 9B model for agentic coding.',
+        '9.2B parameters · 256K context · license mit · architecture qwen35',
+      ].join('\n'),
+    );
+    expect(press(full, ENTER).effect).toMatchObject({ kind: 'switch', value: 'local/ornith-35b-gguf' });
+  });
+
+  it('says plainly when a model was not pulled by quail', () => {
+    const r = press(start(), DOWN, RIGHT);
+    const none = pickerEvent(r.state, { kind: 'source', seq: r.state.seq });
+    expect(text(none)).toContain("Not downloaded by quail, so its Hugging Face page isn't known.");
+    expect(text(none)).toContain('Vision   no');
+  });
+});
