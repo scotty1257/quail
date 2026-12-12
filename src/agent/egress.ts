@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { closeSync, fstatSync, openSync, readSync } from 'node:fs';
+import { type BigIntStats, closeSync, fstatSync, openSync, readSync, statSync } from 'node:fs';
 import type { Message } from 'ollama';
 import type { Config } from '../config';
 import { realTarget, resolvePath } from '../pathutil';
@@ -47,11 +47,31 @@ const OWNED_LIMIT = 50;
 /** The largest file EgressGuard reads back to compare with what write_file wrote; a bigger one is never owned. */
 const OWNED_MAX_BYTES = 1024 * 1024;
 
-/** What write_file left in a file: which file it is, and a hash of its content. */
+/**
+ * What write_file left in a file: which file it is, and a hash of its content. `stamp` is the file's size, mtime and
+ * ctime (nanoseconds) when the hash was last checked: while it is unchanged the content is too, so owns() needn't read
+ * the file again. ctime is in the stamp because no unprivileged process can set it back, unlike mtime (`touch -d`),
+ * so a file whose content changed never matches an old stamp.
+ */
 interface WrittenFile {
   dev: number;
   ino: number;
   sha256: string;
+  stamp: string;
+}
+
+/** A file's size, mtime and ctime as one comparable string (see WrittenFile.stamp). */
+const stampOf = (st: BigIntStats) => `${st.size}:${st.mtimeNs}:${st.ctimeNs}`;
+
+/** The stamp of the regular file with one link at a real path, or undefined. */
+function stampNow(real: string, was: WrittenFile): string | undefined {
+  try {
+    const st = statSync(real, { bigint: true });
+    if (!st.isFile() || st.nlink !== 1n || Number(st.dev) !== was.dev || Number(st.ino) !== was.ino) return;
+    return stampOf(st);
+  } catch {
+    return;
+  }
 }
 
 const sha256 = (data: string | Buffer) => createHash('sha256').update(data).digest('hex');
@@ -65,13 +85,16 @@ function writtenFileNow(real: string): WrittenFile | undefined {
   let fd: number | undefined;
   try {
     fd = openSync(real, 'r');
-    const st = fstatSync(fd);
-    if (!st.isFile() || st.nlink !== 1 || st.size > OWNED_MAX_BYTES) return;
-    const buf = Buffer.alloc(st.size + 1);
+    const st = fstatSync(fd, { bigint: true });
+    if (!st.isFile() || st.nlink !== 1n || st.size > OWNED_MAX_BYTES) return;
+    const buf = Buffer.alloc(Number(st.size) + 1);
     let size = 0;
     for (let n = 1; n > 0 && size < buf.length; size += n) n = readSync(fd, buf, size, buf.length - size, size);
     if (size > st.size) return; // it grew while being read
-    return { dev: st.dev, ino: st.ino, sha256: sha256(buf.subarray(0, size)) };
+    // Stat again: a write during the read changes the stamp, and the next owns() then reads afresh.
+    const after = fstatSync(fd, { bigint: true });
+    const stamp = stampOf(after) === stampOf(st) ? stampOf(st) : '';
+    return { dev: Number(st.dev), ino: Number(st.ino), sha256: sha256(buf.subarray(0, size)), stamp };
   } catch {
     return;
   } finally {
@@ -308,8 +331,12 @@ export class EgressGuard {
   /** Whether write_file wrote the file at real path `real` and it is still the same file with the same content. */
   owns = (real: string): boolean => {
     const was = this.owned.get(real);
-    const now = was && writtenFileNow(real);
-    return !!now && now.dev === was.dev && now.ino === was.ino && now.sha256 === was.sha256;
+    if (!was) return false;
+    if (was.stamp && stampNow(real, was) === was.stamp) return true;
+    const now = writtenFileNow(real);
+    if (!now || now.dev !== was.dev || now.ino !== was.ino || now.sha256 !== was.sha256) return false;
+    was.stamp = now.stamp;
+    return true;
   };
 
   /** A fresh conversation (/clear). */
