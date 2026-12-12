@@ -8,8 +8,8 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { type Config, DEFAULTS } from '../src/config';
 import { hfCachePath } from '../src/hfcache';
 import { localProvider } from '../src/llm/providers';
-import { listLocalModels } from '../src/localmodels';
-import { type BrowserDeps, browserDeps, ModelBrowser } from '../src/ui/modelbrowser';
+import { listLocalModels, loadLocalModel } from '../src/localmodels';
+import { type BrowserDeps, browserDeps, ModelBrowser, pickerError } from '../src/ui/modelbrowser';
 import { listEntries, type PickerKey, pickerScreen } from '../src/ui/modelpicker';
 import { FakeOpenAI } from './fake-openai';
 
@@ -104,7 +104,7 @@ async function open(c: Config, over: Partial<BrowserDeps> = {}) {
   const local = await listLocalModels(c);
   const b = new ModelBrowser(listEntries(local, [], '', RAM), {
     ...browserDeps(c, { select, notice, baseUrl: base, ram: RAM }),
-    afterPull: async () => 'Restarted llama-server so it lists the new model.',
+    afterPull: async () => ({ note: 'Restarted llama-server so it lists the new model.', listed: true }),
     ...over,
   });
   b.onClose = closed;
@@ -234,5 +234,85 @@ describe('the /model picker against Hugging Face', () => {
     expect(t.screen()).toContain("llama-server couldn't load b");
     t.keys(ENTER);
     expect(t.select).toHaveBeenCalledWith('local/b');
+  });
+
+  it('stops waiting for a load on esc, saying the old model may be gone, and stops polling', async () => {
+    const { f, port } = await router({ a: 'loaded', b: 'unloaded' });
+    f.loadDelayMs = 60_000;
+    const t = await open(config(port));
+    t.keys({ input: '', down: true }, ENTER);
+    await vi.waitFor(() => expect(f.loads).toEqual(['b']));
+    t.keys(ESC);
+    expect(t.view()).toBe('list');
+    expect(t.screen()).toContain('may already have unloaded the model you were using');
+    await new Promise((r) => setTimeout(r, 700));
+    expect(t.select).not.toHaveBeenCalled();
+  });
+
+  it('does not switch when the picker closes while a model loads', async () => {
+    const { f, port } = await router({ a: 'loaded', b: 'unloaded' });
+    f.loadDelayMs = 300;
+    const t = await open(config(port));
+    t.keys({ input: '', down: true }, ENTER);
+    await vi.waitFor(() => expect(f.loads).toEqual(['b']));
+    t.b.dispose();
+    await new Promise((r) => setTimeout(r, 900));
+    expect(t.select).not.toHaveBeenCalled();
+  });
+
+  it('gives up polling a load once its signal is aborted', async () => {
+    const { f, port } = await router({ a: 'loaded', b: 'unloaded' });
+    f.loadDelayMs = 60_000;
+    const ac = new AbortController();
+    const c = config(port);
+    const loading = loadLocalModel(c.local, 'b', { signal: ac.signal, pollMs: 50 });
+    await vi.waitFor(() => expect(f.loads).toEqual(['b']));
+    ac.abort();
+    await expect(loading).rejects.toThrow();
+  });
+
+  it('says the download finished when the picker closes while llama-server is checked', async () => {
+    let release = () => {};
+    const t = await open(config(), {
+      afterPull: () => new Promise((r) => (release = () => r({ listed: true }))),
+    });
+    await toDetails(t);
+    t.keys(ENTER);
+    await vi.waitFor(() => expect(pickerScreen(t.b.state).footer).toBe('esc close (the download is done)'));
+    t.b.dispose();
+    release();
+    expect(t.notice).toHaveBeenCalledWith({
+      text: 'Downloaded local/tiny-q4_k_m: /model local/tiny-q4_k_m switches to it',
+      tone: 'ok',
+    });
+  });
+
+  it('switches without loading when llama-server does not list the new model yet, keeping its note', async () => {
+    const { f, port } = await router({ other: 'loaded' });
+    const note = 'llama-server reads the models folder only when it starts: restart it.';
+    const t = await open(config(port), { afterPull: async () => ({ note, listed: false }) });
+    await toDetails(t);
+    t.keys(ENTER);
+    await vi.waitFor(() => expect(t.view()).toBe('pulled'));
+    expect(t.screen()).toContain(note);
+    t.keys(ENTER);
+    expect(t.select).toHaveBeenCalledWith('local/tiny-q4_k_m');
+    expect(t.notice).toHaveBeenCalledWith({ text: note, tone: 'info' });
+    expect(f.loads).toEqual([]);
+  });
+});
+
+describe('pull errors in the picker', () => {
+  it('say to choose the quant again rather than to run quail pull', () => {
+    expect(pickerError('The download stalled: nothing arrived for 60 s. Run quail pull again to resume')).toBe(
+      'The download stalled: nothing arrived for 60 s. Choose it again to resume',
+    );
+    expect(pickerError('x.gguf came out 3 bytes instead of 4: it was deleted, run quail pull again')).toBe(
+      'x.gguf came out 3 bytes instead of 4: it was deleted, choose it again',
+    );
+    expect(pickerError('Hugging Face answered HTTP 500 for x: run quail pull again later')).toBe(
+      'Hugging Face answered HTTP 500 for x: choose it again later',
+    );
+    expect(pickerError('add --force to download it anyway')).toBe('add --force to download it anyway');
   });
 });

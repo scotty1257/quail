@@ -204,6 +204,30 @@ describe('pullModel', () => {
     expect(readPullSource(join(folder, 'missing'))).toBeUndefined();
   });
 
+  it('reads no source whose repo or quant is not a plain Hugging Face name', () => {
+    const dir = join(folder, 'odd');
+    mkdirSync(dir);
+    const read = (v: unknown) => {
+      writeFileSync(join(dir, '.quail-source.json'), JSON.stringify(v));
+      return readPullSource(dir);
+    };
+    expect(read({ repo: 'acme/Tiny-GGUF', quant: 'Q4_K_M' })).toEqual({ repo: 'acme/Tiny-GGUF', quant: 'Q4_K_M' });
+    expect(read({ repo: 'acme/Tiny\x1b]0;pwned\x07', quant: 'Q4_K_M' })).toBeUndefined();
+    expect(read({ repo: 'acme/Tiny', quant: 'Q4\x1b[2J' })).toBeUndefined();
+    for (const repo of ['acme', 'a/b/c', '../x', 'acme/..', './x', 'acme/a b', '/abs'])
+      expect(read({ repo, quant: 'Q4_K_M' })).toBeUndefined();
+    expect(read({ repo: 'acme/x', quant: 'UD-Q4_K_XL' })).toEqual({ repo: 'acme/x', quant: 'UD-Q4_K_XL' });
+    expect(read({ repo: 'acme/x', quant: 'Q4 K' })).toBeUndefined();
+  });
+
+  it('still finishes the pull when the source record cannot be written', async () => {
+    // A directory where the record would go: writing it fails, the model is still pulled.
+    mkdirSync(join(folder, 'tiny-q4_k_m', '.quail-source.json'), { recursive: true });
+    const result = await pullModel('acme/Tiny-GGUF', 'Q4_K_M', opts());
+    expect(existsSync(join(result.dir, 'Tiny-Q4_K_M.gguf'))).toBe(true);
+    expect(readPullSource(result.dir)).toBeUndefined();
+  });
+
   it('sends HF_TOKEN to the Hub but not to the CDN it redirects to', async () => {
     vi.stubEnv('HF_TOKEN', 'hf_secret');
     await pullModel('acme/Tiny-GGUF', 'Q4_K_M', opts());

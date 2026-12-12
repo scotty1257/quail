@@ -310,6 +310,7 @@ describe('a download', () => {
       id: 'ornith-1.5-9b-q4_k_m',
       dir: '/tmp/models/ornith-1.5-9b-q4_k_m',
       projector: false,
+      listed: true,
       note: 'Restarted llama-server so it lists the new model.',
     });
     expect(text(done)).toContain('It is local/ornith-1.5-9b-q4_k_m');
@@ -365,5 +366,98 @@ describe('switching and installed models', () => {
     const none = pickerEvent(r.state, { kind: 'source', seq: r.state.seq });
     expect(text(none)).toContain("Not downloaded by quail, so its Hugging Face page isn't known.");
     expect(text(none)).toContain('Vision   no');
+  });
+});
+
+describe('what reaches the terminal', () => {
+  const ESCAPE = /[\x1b\x07\x9b]/;
+
+  it('cleans a folder name carrying terminal escapes, in the list and on its page', () => {
+    const evil: LocalModel = { id: 'evil\x1b]0;pwned\x07name', status: 'unloaded', path: '/m/evil/E-Q4_K_M.gguf' };
+    const entries = listEntries([evil], [], '', RAM);
+    expect(entries[0].label).not.toMatch(ESCAPE);
+    const list = pickerScreen(initialState(entries), { ram: RAM });
+    const page = pickerScreen(press(initialState(entries), RIGHT).state, { ram: RAM });
+    for (const s of [list, page])
+      for (const t of [s.title, s.footer, ...s.lines.flatMap((l) => [l.text, l.hint ?? ''])])
+        expect(t).not.toMatch(ESCAPE);
+    expect(page.title).toBe('local/evilname');
+  });
+
+  it('flattens a message that spans lines', () => {
+    const r = press(start(), { input: '', up: true }, ENTER, 'x', ENTER);
+    const failed = pickerEvent(r.state, {
+      kind: 'failed',
+      seq: r.state.seq,
+      message: 'No quant Q9 here. It has:\n  Q4_K_M 5 GB',
+    });
+    const lines = pickerScreen(failed).lines.map((l) => l.text);
+    expect(lines).toContain('No quant Q9 here. It has:   Q4_K_M 5 GB');
+  });
+
+  it('cuts list rows to the width, and shows as many rows as the height allows', () => {
+    const many = Array.from({ length: 30 }, (_, i) => ({ label: `m${i}`, value: `m${i}`, hint: 'x'.repeat(200) }));
+    const s = pickerScreen(initialState(listEntries([], many, '', RAM)), { width: 60, visible: 5 });
+    const rows = s.lines.filter((l) => l.selected !== undefined);
+    expect(rows).toHaveLength(5);
+    const row = (l: { text: string; hint?: string }) => `${l.text}${l.hint ? ` ${l.hint}` : ''}`;
+    for (const l of rows) expect(row(l).length).toBeLessThanOrEqual(60);
+    expect(rows[0].hint?.endsWith('…')).toBe(true);
+    const q = pickerScreen(onDetails(), { width: 20, ram: RAM });
+    for (const l of q.lines.filter((x) => x.selected !== undefined)) expect(row(l).length).toBeLessThanOrEqual(20);
+  });
+});
+
+describe('the current local model', () => {
+  it('stays in the list when it is not in the folder', () => {
+    const entries = listEntries(LOCAL, [], 'local/gone', RAM);
+    expect(entries.map((e) => e.label)).toContain('local/gone');
+    expect(entries.find((e) => e.label === 'local/gone')?.hint).toBe('not in the models folder · (current)');
+    expect(listEntries(LOCAL, [], 'openrouter/x/y', RAM).map((e) => e.label)).not.toContain('openrouter/x/y');
+  });
+});
+
+describe('after a download', () => {
+  const pulling = () => press(onDetails(), ENTER).state;
+
+  it('says the download is done while llama-server is checked, and esc closes saying so', () => {
+    const s = pulling();
+    const checking = pickerEvent(s, { kind: 'downloaded', seq: s.seq, id: 'ornith-1.5-9b-q4_k_m' });
+    expect(text(checking)).toContain('Downloaded. Checking llama-server…');
+    expect(pickerScreen(checking).footer).toBe('esc close (the download is done)');
+    expect(press(checking, ESC).effect).toEqual({
+      kind: 'close',
+      notice: {
+        text: 'Downloaded local/ornith-1.5-9b-q4_k_m: /model local/ornith-1.5-9b-q4_k_m switches to it',
+        tone: 'ok',
+      },
+    });
+  });
+
+  it('switches without loading when llama-server could not be restarted to list it, keeping the note', () => {
+    const s = pulling();
+    const note = 'llama-server reads the models folder only when it starts: restart it.';
+    const done = pickerEvent(s, {
+      kind: 'pulled',
+      seq: s.seq,
+      id: 'new',
+      dir: '/m/new',
+      projector: false,
+      listed: false,
+      note,
+    });
+    expect(press(done, ENTER).effect).toEqual({
+      kind: 'select',
+      value: 'local/new',
+      notice: { text: note, tone: 'info' },
+    });
+  });
+
+  it('says the old model may be gone when the wait for a load is stopped', () => {
+    const r = press(start(), DOWN, ENTER, ESC);
+    expect(r.effect).toEqual({ kind: 'cancel' });
+    expect(text(r.state)).toContain(
+      'Stopped waiting for tiny. llama-server may already have unloaded the model you were using',
+    );
   });
 });

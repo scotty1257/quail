@@ -445,7 +445,7 @@ export function App({
           />
         ) : null}
 
-        {browser ? <ModelPanel browser={browser} /> : null}
+        {browser ? <ModelPanel browser={browser} width={width - 6} visible={Math.max(3, (rows || 24) - 16)} /> : null}
 
         {review ? (
           <MemoryReview

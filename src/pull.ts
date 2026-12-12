@@ -1,12 +1,13 @@
 import { type ExecFileSyncOptionsWithStringEncoding, execFileSync } from 'node:child_process';
 import { createHash, type Hash } from 'node:crypto';
 import { constants, createReadStream, readFileSync } from 'node:fs';
-import { lstat, mkdir, open, readdir, rename, rm, stat, statfs, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, open, readdir, rename, rm, stat, statfs } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { LocalServer } from './config';
 import { type HfFile, type HfQuant, modelDetails, parseQuantName } from './hf';
 import { ensureLlamaServer, llamaHealth, modelsFolderPath, readModelList } from './llamastart';
 import { gb } from './memfit';
+import { writePrivateFile } from './privatefs';
 import { USER_AGENT } from './util/http';
 
 /**
@@ -129,7 +130,7 @@ export async function pullModel(repo: string, quant: string | undefined, opts: P
   // Only now, with every file checked: a split model whose first shard had its real name while a later one was still
   // a part would be listed by the router and fail to load.
   for (const { dest } of fetched) await rename(`${dest}.part`, dest);
-  await writePullSource(dir, { repo, quant: chosen.name, ...(projector ? { projector: true } : {}) });
+  writePullSource(dir, { repo, quant: chosen.name, ...(projector ? { projector: true } : {}) });
   const dests = plan.map((p) => p.dest);
   return {
     id,
@@ -150,15 +151,27 @@ export interface PullSource {
 /** The record of a pull, beside the model in its folder; a dotfile, so neither the router nor the folder scan lists it. */
 const SOURCE_FILE = '.quail-source.json';
 
-async function writePullSource(dir: string, source: PullSource): Promise<void> {
-  await writeFile(join(dir, SOURCE_FILE), `${JSON.stringify(source)}\n`, { mode: 0o600 });
+/** Best effort: a model whose record can't be written still works, it just shows no Hugging Face page in /model. */
+function writePullSource(dir: string, source: PullSource): void {
+  try {
+    writePrivateFile(join(dir, SOURCE_FILE), `${JSON.stringify(source)}\n`);
+  } catch {
+    // Nothing to do: the record is a convenience.
+  }
 }
+
+/** A Hub name part: letters, digits, '_', '.', '-', and not '.' or '..'. */
+const NAME_PART = /^[\w.-]+$/;
+const isNamePart = (s: string) => NAME_PART.test(s) && s !== '.' && s !== '..';
 
 /** The repo and quant a model folder was pulled from, or undefined for one quail didn't pull (or pulled before #155). */
 export function readPullSource(dir: string): PullSource | undefined {
   try {
     const v = JSON.parse(readFileSync(join(dir, SOURCE_FILE), 'utf8')) as Record<string, unknown>;
     if (typeof v?.repo !== 'string' || typeof v.quant !== 'string') return undefined;
+    // The file is on disk where anything could have written it: only names the Hub could have given are believed.
+    const parts = v.repo.split('/');
+    if (parts.length !== 2 || !parts.every(isNamePart) || !NAME_PART.test(v.quant)) return undefined;
     return { repo: v.repo, quant: v.quant, ...(v.projector === true ? { projector: true } : {}) };
   } catch {
     return undefined;

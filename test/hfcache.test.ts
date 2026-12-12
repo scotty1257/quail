@@ -1,8 +1,8 @@
-import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { HfModelDetails } from '../src/hf';
-import { cachedModelDetails, HF_CACHE_TTL_MS, hfCachePath } from '../src/hfcache';
+import { cachedModelDetails, HF_CACHE_TTL_MS, HF_CACHE_VERSION, hfCachePath } from '../src/hfcache';
 import { dataDir } from '../src/paths';
 
 const details = (id: string, summary = 'A model.'): HfModelDetails => ({
@@ -46,7 +46,7 @@ describe('the Hugging Face details cache', () => {
     const fetch = vi.fn(async (repo: string) => details(repo));
     await cachedModelDetails('old/one', { fetch, now: 0 });
     for (let i = 0; i < 25; i++) await cachedModelDetails(`acme/m${i}`, { fetch, now: HF_CACHE_TTL_MS + i });
-    const kept = Object.keys(JSON.parse(readFileSync(hfCachePath(), 'utf8')));
+    const kept = Object.keys(JSON.parse(readFileSync(hfCachePath(), 'utf8')).entries);
     expect(kept).not.toContain('old/one');
     expect(kept).not.toContain('acme/m0');
     expect(kept).toContain('acme/m24');
@@ -59,7 +59,7 @@ describe('the Hugging Face details cache', () => {
     writeFileSync(hfCachePath(), '{not json');
     await cachedModelDetails('acme/Tiny-GGUF', { fetch, now: 1 });
     expect(fetch).toHaveBeenCalledTimes(2);
-    expect(JSON.parse(readFileSync(hfCachePath(), 'utf8'))['acme/tiny-gguf']).toBeTruthy();
+    expect(JSON.parse(readFileSync(hfCachePath(), 'utf8')).entries['acme/tiny-gguf']).toBeTruthy();
   });
 
   it('does not cache a failure', async () => {
@@ -68,5 +68,46 @@ describe('the Hugging Face details cache', () => {
     });
     await expect(cachedModelDetails('acme/Tiny-GGUF', { fetch, now: 0 })).rejects.toThrow('down');
     expect(existsSync(hfCachePath())).toBe(false);
+  });
+
+  /** Write the cache file by hand, as a damaged or tampered one would be, with one entry for acme/tiny-gguf. */
+  function plant(entry: Record<string, unknown>, extra: Record<string, unknown> = {}) {
+    const file = { version: HF_CACHE_VERSION, entries: { 'acme/tiny-gguf': { at: 0, details: entry } }, ...extra };
+    mkdirSync(dirname(hfCachePath()), { recursive: true });
+    writeFileSync(hfCachePath(), JSON.stringify(file));
+  }
+
+  it('uses a well-formed entry, with its strings cleaned of terminal escapes', async () => {
+    const fetch = vi.fn(async (repo: string) => details(repo));
+    plant({ ...details('acme/Tiny-GGUF'), summary: 'Hi\x1b]0;pwned\x07 there', license: 'mit\x1b[31m' });
+    const got = await cachedModelDetails('acme/Tiny-GGUF', { fetch, now: 1 });
+    expect(fetch).not.toHaveBeenCalled();
+    expect(got.summary).toBe('Hi there');
+    expect(got.license).toBe('mit');
+    expect(JSON.stringify(got)).not.toContain('\x1b');
+  });
+
+  it.each([
+    ['projectors missing', (d: HfModelDetails) => ({ ...d, projectors: undefined })],
+    ['a null quant', (d: HfModelDetails) => ({ ...d, quants: [null] })],
+    ['downloads as a string', (d: HfModelDetails) => ({ ...d, downloads: '12' })],
+    ['an id for another repo', (d: HfModelDetails) => ({ ...d, id: 'evil/Other-GGUF' })],
+    [
+      'a quant without a fit',
+      (d: HfModelDetails) => ({ ...d, quants: [{ name: 'Q4_K_M', complete: true, files: [] }] }),
+    ],
+    ['an infinite size', (d: HfModelDetails) => ({ ...d, quants: [{ ...d.quants[0], size: '1e999' }] })],
+  ])('fetches afresh over an entry with %s', async (_, spoil) => {
+    const fetch = vi.fn(async (repo: string) => details(repo));
+    plant(spoil(details('acme/Tiny-GGUF')) as Record<string, unknown>);
+    await cachedModelDetails('acme/Tiny-GGUF', { fetch, now: 1 });
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('ignores a cache written in another format', async () => {
+    const fetch = vi.fn(async (repo: string) => details(repo));
+    plant(details('acme/Tiny-GGUF') as unknown as Record<string, unknown>, { version: HF_CACHE_VERSION + 1 });
+    await cachedModelDetails('acme/Tiny-GGUF', { fetch, now: 1 });
+    expect(fetch).toHaveBeenCalledTimes(1);
   });
 });

@@ -326,6 +326,7 @@ describe('/model save', () => {
 describe('/model', () => {
   afterEach(() => {
     for (const f of fakes.splice(0)) f.close();
+    setProviders(DEFAULT_PROVIDERS);
   });
 
   it('lists the installed local models first and Find last, without asking Hugging Face, and switches on enter', async () => {
@@ -371,7 +372,23 @@ describe('/model', () => {
     expect(host.notice).toHaveBeenCalledWith(expect.stringMatching(/^Model → local\/b/), 'ok');
     // quail's own llama-server is on this Mac, not a hosted provider.
     expect(host.notice).not.toHaveBeenCalledWith(expect.stringContaining('hosted'), 'ok');
-    setProviders(DEFAULT_PROVIDERS);
+  });
+
+  it('keeps the current local model in the list once, even when its folder is gone', async () => {
+    const config = structuredClone(DEFAULTS);
+    config.host = 'http://127.0.0.1:1';
+    config.local = { ...config.local, port: 1, models: mkdtempSync(join(tmpdir(), 'quail-models-')), start: false };
+    config.providers = { ...config.providers, local: localProvider(1) };
+    setProviders(config.providers);
+    const opened: ModelBrowser[] = [];
+    const host = fakeHost({ openModelBrowser: (b) => opened.push(b) }, {
+      mode: 'code',
+      model: 'local/gone',
+      config,
+    } as never);
+    await runSlash('/model', host);
+    const rows = opened[0].state.entries.filter((e) => e.label === 'local/gone');
+    expect(rows.map((e) => e.hint)).toEqual(['not in the models folder · (current)']);
   });
 });
 

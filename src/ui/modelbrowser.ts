@@ -41,12 +41,15 @@ export interface BrowserDeps {
     quant: string,
     o: { projector: boolean; force: boolean; signal: AbortSignal; onProgress: (p: PullProgress) => void },
   ) => Promise<PullResult>;
-  /** Make the running llama-server see a new model; the note to show, if any. */
-  afterPull: (id: string) => Promise<string | undefined>;
+  /**
+   * Make the running llama-server see a new model. `listed`: it lists the model now (or none runs, and the next start
+   * reads the folder), so it can be loaded; `note` says what happened when there is something to say.
+   */
+  afterPull: (id: string) => Promise<{ note?: string; listed: boolean }>;
   /** Where an installed model was pulled from, when quail pulled it. */
   source: (model: LocalModel) => PullSource | undefined;
   /** Load a local model: 'loaded' once in memory, 'skip' when there is no quail llama-server to load it on. */
-  load: (id: string) => Promise<'loaded' | 'skip'>;
+  load: (id: string, signal: AbortSignal) => Promise<'loaded' | 'skip'>;
   /** Make `value` the session's model (or open Connect for a Connect… row): what choosing it did before #155. */
   select: (value: string) => void;
   notice: (m: Message) => void;
@@ -65,6 +68,8 @@ export class ModelBrowser {
   private work?: AbortController;
   /** The pull in flight, for the notice when the picker closes under it. */
   private pulling?: string;
+  /** The model just downloaded while llama-server is checked, for the notice when the picker closes then. */
+  private finishing?: string;
   private closed = false;
 
   constructor(
@@ -99,7 +104,13 @@ export class ModelBrowser {
         text: `Stopped downloading ${this.pulling}. What was downloaded is kept as .part files in ${this.deps.folder}: download it again from /model to resume.`,
         tone: 'info',
       });
+    else if (this.finishing)
+      this.deps.notice({
+        text: `Downloaded local/${this.finishing}: /model local/${this.finishing} switches to it`,
+        tone: 'ok',
+      });
     this.pulling = undefined;
+    this.finishing = undefined;
   }
 
   private set(state: PickerState) {
@@ -133,7 +144,7 @@ export class ModelBrowser {
         this.close(effect.notice);
         break;
       case 'select':
-        this.close();
+        this.close(effect.notice);
         this.deps.select(effect.value);
         break;
       case 'search':
@@ -196,15 +207,24 @@ export class ModelBrowser {
         },
       });
       this.pulling = undefined;
-      this.event({ kind: 'progress', seq: e.seq, line: 'Downloaded. Checking llama-server…' });
-      const note = await this.deps
+      this.finishing = result.id;
+      this.event({ kind: 'downloaded', seq: e.seq, id: result.id });
+      const after = await this.deps
         .afterPull(result.id)
-        .catch((err: Error) => `Couldn't restart llama-server: ${err.message}`);
-      this.event({ kind: 'pulled', seq: e.seq, id: result.id, dir: result.dir, projector: !!result.projector, note });
+        .catch((err: Error) => ({ note: `Couldn't restart llama-server: ${err.message}`, listed: false }));
+      this.finishing = undefined;
+      this.event({
+        kind: 'pulled',
+        seq: e.seq,
+        id: result.id,
+        dir: result.dir,
+        projector: !!result.projector,
+        ...after,
+      });
     } catch (err) {
       this.pulling = undefined;
       if (signal.aborted) this.event({ kind: 'stopped', seq: e.seq, folder: this.deps.folder });
-      else this.event({ kind: 'failed', seq: e.seq, message: (err as Error).message });
+      else this.event({ kind: 'failed', seq: e.seq, message: pickerError((err as Error).message) });
     }
   }
 
@@ -216,7 +236,7 @@ export class ModelBrowser {
     }
     const signal = this.signal();
     try {
-      await this.deps.load(model.id);
+      await this.deps.load(model.id, signal);
       if (signal.aborted || this.closed) return;
       this.close();
       this.deps.select(value);
@@ -224,6 +244,14 @@ export class ModelBrowser {
       if (!signal.aborted) this.event({ kind: 'failed', seq, message: (e as Error).message });
     }
   }
+}
+
+/** A pull error as the picker says it: the CLI's "run quail pull again" is "choose it again" here. */
+export function pickerError(message: string): string {
+  return message.replace(
+    /(^|[.:,] )([Rr])un quail pull again/g,
+    (_, lead: string, r: string) => `${lead}${r === 'R' ? 'C' : 'c'}hoose it again`,
+  );
 }
 
 /**
@@ -245,18 +273,20 @@ export function browserDeps(
     pull: (repo, quant, p) => pullModel(repo, quant, { ...hub, ...p, folder }),
     afterPull: async (id) => {
       const local = managedLocal(config, `local/${id}`);
-      return local ? routerNote(await routerAfterPull(local, id)) : undefined;
+      if (!local) return { listed: true };
+      const r = await routerAfterPull(local, id);
+      return { note: routerNote(r), listed: r.kind === 'listed' || r.kind === 'restarted' || r.kind === 'down' };
     },
     source: (m) => {
       // Only a model in a folder of its own was pulled; a GGUF at the top of the models folder has no record.
       if (!m.path || resolve(dirname(m.path)) === resolve(folder)) return undefined;
       return readPullSource(dirname(m.path));
     },
-    load: async (id) => {
+    load: async (id, signal) => {
       const local = managedLocal(config, `local/${id}`);
       // No quail llama-server running: the first reply starts it and loads the model.
       if (!local || !(await readModelList(local.port))) return 'skip';
-      await loadLocalModel(local, id);
+      await loadLocalModel(local, id, { signal });
       return 'loaded';
     },
   };

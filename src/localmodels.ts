@@ -212,6 +212,8 @@ export interface LoadOptions {
   /** How long a load may take. A cold 21 GB load from disk takes about a minute. */
   timeoutMs?: number;
   pollMs?: number;
+  /** Stops the wait (the router goes on loading): the promise rejects with the abort reason. */
+  signal?: AbortSignal;
 }
 
 /**
@@ -236,7 +238,7 @@ export async function loadLocalModel(local: LocalServer, id: string, o: LoadOpti
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ model: id }),
-    signal: AbortSignal.timeout(5000),
+    signal: o.signal ? AbortSignal.any([o.signal, AbortSignal.timeout(5000)]) : AbortSignal.timeout(5000),
   })
     .then((r) => r.body?.cancel())
     .catch(() => {});
@@ -244,7 +246,9 @@ export async function loadLocalModel(local: LocalServer, id: string, o: LoadOpti
   const timeoutMs = o.timeoutMs ?? 180_000;
   let seenLoading = false;
   while (Date.now() - started < timeoutMs) {
+    o.signal?.throwIfAborted();
     await new Promise((r) => setTimeout(r, o.pollMs ?? 500));
+    o.signal?.throwIfAborted();
     const e = (await routerList(local.port, 5000))?.find((m) => m.id === id);
     if (!e) continue;
     const status = statusOf(e);

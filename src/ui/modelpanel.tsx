@@ -16,7 +16,17 @@ function colour(tone: Line['tone'] = 'text'): string {
  * in modelpicker.ts (state and screens) and modelbrowser.ts (the work). Unmounting (esc, ctrl+c, a choice) disposes the
  * browser, which stops a search or download in flight.
  */
-export function ModelPanel({ browser }: { browser: ModelBrowser }) {
+export function ModelPanel({
+  browser,
+  width,
+  visible,
+}: {
+  browser: ModelBrowser;
+  /** Columns for a list row, the cursor gutter excluded. */
+  width: number;
+  /** List rows shown at once, from the terminal's height. */
+  visible: number;
+}) {
   const state = useSyncExternalStore(browser.subscribe, browser.getState);
   useEffect(() => () => browser.dispose(), [browser]);
   useInput((input, key) =>
@@ -34,7 +44,7 @@ export function ModelPanel({ browser }: { browser: ModelBrowser }) {
       tab: key.tab,
     }),
   );
-  const screen = pickerScreen(state);
+  const screen = pickerScreen(state, { width, visible });
   return (
     <Panel bar={theme.accent} paddingY={1}>
       <Text bold color={theme.cream}>

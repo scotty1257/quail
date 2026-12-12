@@ -470,7 +470,8 @@ async function cmdModel(ctx: SlashContext) {
     try {
       const providers = listProviders().filter((p) => p.ready);
       // quail's llama-server: every model in its folder (asking the router, on this machine, which is loaded).
-      const local = managedLocal(s.config, 'local/x')
+      const managed = !!managedLocal(s.config, 'local/x');
+      const local = managed
         ? await listLocalModels(s.config).catch((e: Error) => {
             notice(e.message, 'warn');
             return [];
@@ -544,7 +545,7 @@ async function cmdModel(ctx: SlashContext) {
         })),
         // The installed local models are listed above these, from the folder.
         ...remote
-          .filter((m) => !(local.length && m.provider === 'local'))
+          .filter((m) => !(managed && m.provider === 'local'))
           .map((m) => ({
             label: m.name,
             value: m.name,

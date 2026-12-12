@@ -6,7 +6,9 @@ import type { LocalModel } from '../localmodels';
 import { fitHint, gb, modelFit } from '../memfit';
 import type { PullSource } from '../pull';
 import { ago, tildify } from '../util/format';
+import { displayText } from '../util/text';
 import type { SelectItem } from './components';
+import { displayWidth, truncateEnd } from './graphemes';
 
 /**
  * The /model picker's state and screens, kept out of Ink so tests can drive them: a stack of views (the model list,
@@ -51,8 +53,19 @@ export type View =
       hfState: 'reading' | 'loading' | 'none' | 'ok' | 'error';
       hfError?: string;
     }
-  | { name: 'pulling'; repo: string; quant: string; line: string; seq: number; stopping?: boolean }
-  | { name: 'pulled'; repo: string; quant: string; id: string; dir: string; projector: boolean; note?: string }
+  /** `downloaded` is set once the files are in, while llama-server is checked: esc then closes, keeping the model. */
+  | { name: 'pulling'; repo: string; quant: string; line: string; seq: number; stopping?: boolean; downloaded?: string }
+  /** `listed`: the running llama-server lists the new model (or none runs), so it can be loaded now. */
+  | {
+      name: 'pulled';
+      repo: string;
+      quant: string;
+      id: string;
+      dir: string;
+      projector: boolean;
+      listed: boolean;
+      note?: string;
+    }
   | { name: 'loading'; id: string; value: string; seq: number }
   | { name: 'loadFailed'; value: string; text: string };
 
@@ -74,7 +87,7 @@ export type Effect =
   /** Switch the session to `value`, loading it first when it is a local model not in memory. */
   | { kind: 'switch'; value: string; model?: LocalModel; seq: number }
   /** Hand `value` to the caller as chosen and close (a hosted model, a Connect… row, or a switch anyway). */
-  | { kind: 'select'; value: string }
+  | { kind: 'select'; value: string; notice?: Message }
   | { kind: 'cancel' }
   | { kind: 'close'; notice?: Message };
 
@@ -84,7 +97,9 @@ export type PickerEvent =
   | { kind: 'details'; seq: number; details: HfModelDetails }
   | { kind: 'source'; seq: number; source?: PullSource }
   | { kind: 'progress'; seq: number; line: string }
-  | { kind: 'pulled'; seq: number; id: string; dir: string; projector: boolean; note?: string }
+  /** The files are in; llama-server is being checked. */
+  | { kind: 'downloaded'; seq: number; id: string }
+  | { kind: 'pulled'; seq: number; id: string; dir: string; projector: boolean; listed: boolean; note?: string }
   | { kind: 'stopped'; seq: number; folder: string }
   | { kind: 'failed'; seq: number; message: string };
 
@@ -120,8 +135,14 @@ export function listEntries(
   current: string,
   ram = totalmem(),
 ): ListEntry[] {
+  // The session's local model stays choosable even when its folder is gone (or the router names it differently).
+  const gone =
+    current.startsWith('local/') &&
+    !local.some((m) => `local/${m.id}` === current) &&
+    !others.some((o) => o.value === current);
   return [
     ...local.map((m) => localEntry(m, current, ram)),
+    ...(gone ? [localEntry({ id: current.slice('local/'.length), status: 'unloaded' }, current, ram, false)] : []),
     ...others.map((o) => ({ kind: 'other' as const, ...o })),
     {
       kind: 'find',
@@ -133,9 +154,10 @@ export function listEntries(
 }
 
 /** An installed model's row: `local/<id>` with its quant (from the file name), size, fit, and loaded and vision marks. */
-export function localEntry(m: LocalModel, current: string, ram = totalmem()): ListEntry {
+export function localEntry(m: LocalModel, current: string, ram = totalmem(), inFolder = true): ListEntry {
   const value = `local/${m.id}`;
   const hint = [
+    inFolder ? undefined : 'not in the models folder',
     m.path ? parseQuantName(m.path) : undefined,
     m.size ? size(m.size) : undefined,
     m.size ? fitHint(m.size, ram) : undefined,
@@ -145,7 +167,7 @@ export function localEntry(m: LocalModel, current: string, ram = totalmem()): Li
   ]
     .filter(Boolean)
     .join(' · ');
-  return { kind: 'local', label: value, value, hint, model: m };
+  return { kind: 'local', label: displayText(value), value, hint: displayText(hint), model: m };
 }
 
 /** A size for a row: GB for models, MB for the tiny test ones. */
@@ -193,25 +215,39 @@ export function pickerKey(state: PickerState, key: PickerKey): KeyResult {
       if (key.enter) return switchTo(state, view.model);
       return { state };
     case 'pulling':
+      if (key.escape && view.downloaded)
+        return { state, effect: { kind: 'close', notice: downloadedNotice(view.downloaded) } };
       if (!key.escape || view.stopping) return { state };
       return { state: replaceTop(state, { ...view, stopping: true }), effect: { kind: 'cancel' } };
     case 'pulled':
-      if (key.enter) return switchTo(state, { id: view.id, status: 'unloaded' });
-      if (key.escape)
+      // A server that doesn't list the model yet can't load it: switch, and keep its note in the transcript.
+      if (key.enter && !view.listed)
         return {
           state,
           effect: {
-            kind: 'close',
-            notice: { text: `Pulled local/${view.id}: /model local/${view.id} switches to it`, tone: 'ok' },
+            kind: 'select',
+            value: `local/${view.id}`,
+            ...(view.note ? { notice: { text: view.note, tone: 'info' as const } } : {}),
           },
         };
+      if (key.enter) return switchTo(state, { id: view.id, status: 'unloaded' });
+      if (key.escape) return { state, effect: { kind: 'close', notice: downloadedNotice(view.id) } };
       return { state };
+    case 'loading':
+      if (!key.escape) return { state };
+      return {
+        state: pop(state, {
+          text: `Stopped waiting for ${view.id}. llama-server may already have unloaded the model you were using, and goes on loading ${view.id}.`,
+          tone: 'info',
+        }),
+        effect: { kind: 'cancel' },
+      };
     case 'loadFailed':
       if (key.enter) return { state, effect: { kind: 'select', value: view.value } };
       if (key.escape) return { state: pop(state) };
       return { state };
     default:
-      // searching, fetching, loading: esc stops waiting and goes back.
+      // searching, fetching: esc stops waiting and goes back.
       if (key.escape) return { state: pop(state), effect: { kind: 'cancel' } };
       return { state };
   }
@@ -243,6 +279,12 @@ function listKey(state: PickerState, view: Extract<View, { name: 'list' }>, key:
   if (typed(key)) return set({ filter: view.filter + key.input, cursor: 0 });
   return { state };
 }
+
+/** What to say when the picker closes after a download: where the model is and how to use it. */
+const downloadedNotice = (id: string): Message => ({
+  text: `Downloaded local/${id}: /model local/${id} switches to it`,
+  tone: 'ok',
+});
 
 /** Enter on a list row: Find opens the query (with what was typed as the filter), a local model switches, others select. */
 function choose(state: PickerState, e: ListEntry, filter: string): KeyResult {
@@ -338,12 +380,11 @@ export function pickerEvent(state: PickerState, event: PickerEvent): PickerState
       return replaceTop(state, { name: 'results', query: view.query, results: event.results, cursor: 0 });
     case 'details':
       if (view.name === 'fetching') {
-        const vision = false;
         return replaceTop(state, {
           name: 'details',
           details: event.details,
           cursor: firstFitting(event.details),
-          vision,
+          vision: false,
         });
       }
       if (view.name === 'local') return replaceTop(state, { ...view, hf: event.details, hfState: 'ok' });
@@ -354,6 +395,9 @@ export function pickerEvent(state: PickerState, event: PickerEvent): PickerState
     case 'progress':
       if (view.name !== 'pulling') return state;
       return replaceTop(state, { ...view, line: event.line });
+    case 'downloaded':
+      if (view.name !== 'pulling') return state;
+      return replaceTop(state, { ...view, line: 'Downloaded. Checking llama-server…', downloaded: event.id });
     case 'pulled':
       if (view.name !== 'pulling') return state;
       return replaceTop(state, {
@@ -363,6 +407,7 @@ export function pickerEvent(state: PickerState, event: PickerEvent): PickerState
         id: event.id,
         dir: event.dir,
         projector: event.projector,
+        listed: event.listed,
         note: event.note,
       });
     case 'stopped':
@@ -418,13 +463,33 @@ export interface ScreenOptions {
   ram?: number;
   /** How many rows of a list are shown at once; the rest scroll. */
   visible?: number;
+  /** Columns for a list row, gutter excluded: longer rows are cut with an ellipsis. */
+  width?: number;
 }
 
 /** The picker as plain lines: what the panel draws for the view on top. */
 export function pickerScreen(state: PickerState, o: ScreenOptions = {}): Screen {
   const screen = viewScreen(state, top(state), o);
   if (state.message) screen.lines.push({ text: '' }, { text: state.message.text, tone: messageTone(state.message) });
-  return screen;
+  // Everything shown came partly from the Hub, a folder name or an error: no terminal escapes, no line breaks.
+  return {
+    title: displayText(screen.title),
+    footer: displayText(screen.footer),
+    lines: screen.lines.map((l) => fitRow(l, o.width)),
+  };
+}
+
+/** A line cleaned for the terminal; a list row (one with a cursor gutter) is cut to the width so it never wraps. */
+function fitRow(line: Line, width: number | undefined): Line {
+  const text = displayText(line.text);
+  const hint = line.hint === undefined ? undefined : displayText(line.hint);
+  const clean = { ...line, text, ...(hint !== undefined ? { hint } : {}) };
+  if (width === undefined || line.selected === undefined) return clean;
+  // The gutter (two columns) is drawn by the panel, outside the width given here.
+  const cutText = truncateEnd(text, width);
+  if (hint === undefined) return { ...clean, text: cutText };
+  const room = width - displayWidth(cutText) - 1;
+  return { ...clean, text: cutText, hint: room > 0 ? truncateEnd(hint, room) : '' };
 }
 
 const messageTone = (m: Message): Line['tone'] =>
@@ -439,14 +504,13 @@ function viewScreen(state: PickerState, view: View, o: ScreenOptions): Screen {
       const lines: Line[] = view.filter
         ? [{ text: `filter: ${view.filter}  ${shown.length - 1} of ${state.entries.length - 1}`, tone: 'accent' }]
         : [];
-      const at = cur;
-      const local = shown[at]?.kind === 'local';
+      const local = shown[cur]?.kind === 'local';
       lines.push(
-        ...windowed(shown, at, visible).map(({ item, index }) => ({
+        ...windowed(shown, cur, visible).map(({ item, index }) => ({
           text:
             item.kind === 'find' && view.filter.trim() ? `Find “${view.filter.trim()}” on Hugging Face…` : item.label,
           hint: item.hint,
-          selected: index === at,
+          selected: index === cur,
           tone: item.kind === 'find' ? ('accent' as const) : undefined,
         })),
       );
@@ -500,7 +564,7 @@ function viewScreen(state: PickerState, view: View, o: ScreenOptions): Screen {
       return {
         title: `Downloading ${view.repo}`,
         lines: [{ text: view.line }, ...(view.stopping ? [{ text: 'Stopping…', tone: 'muted' as const }] : [])],
-        footer: 'esc stop (what is downloaded is kept)',
+        footer: view.downloaded ? 'esc close (the download is done)' : 'esc stop (what is downloaded is kept)',
       };
     case 'pulled':
       return {
