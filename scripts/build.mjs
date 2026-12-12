@@ -32,7 +32,7 @@ await build({
 
 // The browser client quail web serves (src/web/server.ts reads dist/web).
 await build(webBuildOptions('dist/web'));
-copyWebStatic('dist/web');
+await copyWebStatic('dist/web');
 
 // The screen helper's Swift source, compiled on first use (src/screen/index.ts looks for it beside the bundle).
 copyFileSync('src/screen/helper.swift', 'dist/screen-helper.swift');

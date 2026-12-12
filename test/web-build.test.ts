@@ -1,9 +1,11 @@
-import { readdirSync, readFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join, normalize } from 'node:path';
 import { build } from 'esbuild';
 import { describe, expect, it } from 'vitest';
+import { SLIDE_RULES_ID, slideRulesCss } from '../node_modules/@astryxdesign/core/dist/Layer/layerSlideRules.js';
 // @ts-expect-error: a plain .mjs build script with no type declarations.
-import { webBuildOptions } from '../scripts/web-build.mjs';
+import { copyWebStatic, webBuildOptions } from '../scripts/web-build.mjs';
 
 const ROOT = join(__dirname, '..');
 const WEB = join(ROOT, 'web', 'src');
@@ -43,5 +45,19 @@ describe('the browser client', () => {
       }
     }
     expect(stray).toEqual([]);
+  });
+
+  it("ships Astryx's popover placement rules as a file, because the page's policy refuses the injected style", async () => {
+    const outdir = mkdtempSync(join(tmpdir(), 'quail-web-static-'));
+    await copyWebStatic(outdir);
+    expect(readFileSync(join(outdir, 'layer-rules.css'), 'utf8')).toBe(slideRulesCss());
+  });
+
+  it("links that file under the id Astryx looks for, so it doesn't inject its own", () => {
+    const html = readFileSync(join(ROOT, 'web', 'index.html'), 'utf8');
+    const links = [...html.matchAll(/<link\b[^>]*>/g)].map((m) => m[0]);
+    const link = links.find((l) => l.includes(`id="${SLIDE_RULES_ID}"`));
+    expect(link).toContain('rel="stylesheet"');
+    expect(link).toContain('href="/layer-rules.css"');
   });
 });
