@@ -65,6 +65,13 @@ a backend that can't reuse its cache costs minutes per turn on long conversation
 **A harness message** (text quail sends in the user's role). Give it a tag that `isHarnessMessage` in
 `src/attachments.ts` recognises, or `/retry`, titles and resumed transcripts mistake it for the user's words.
 
+## Terminal and Mac app parity
+
+`docs/parity/inventory.md` lists every terminal feature (slash commands, approval answers, flags, settings) and
+whether the Mac app has it natively, with the place and the test. It is generated from `test/parity/inventory.ts` by
+`npm run parity`, and `test/parity-inventory.test.ts` fails when the generated file is out of date, so a new command
+or config key shows up there. Don't edit it by hand.
+
 ## Intentionally left out
 
 - A web front end: the seam is kept (docs/web-seam.md), nothing is built.
