@@ -3,8 +3,16 @@ import { createRoot } from 'react-dom/client';
 import './app.css';
 import { Attention } from './attention';
 import { Connection, type ConnectionState } from './connection';
+import { parseRoute, type Route, routePath } from './router';
 import { Conversations } from './store';
 import { Conversation } from './views/Conversation';
+import { HealthPage } from './views/Health';
+import { HomePage } from './views/Home';
+import { MemoryPage } from './views/Memory';
+import { ProjectsPage } from './views/Projects';
+import { SessionsPage } from './views/Sessions';
+import { SettingsPage } from './views/Settings';
+import { Enroll, SignIn } from './views/SignIn';
 
 /** The one connection the page keeps, to the server that served it. */
 function makeConnection(): Connection {
@@ -17,6 +25,7 @@ function makeConnection(): Connection {
 
 const connection = makeConnection();
 const conversations = new Conversations(connection);
+const request = connection.request.bind(connection) as Connection['request'];
 
 /** The terminal's default for ui.notifyAfter, until a conversation's open reply says otherwise. */
 const NOTIFY_AFTER_S = 20;
@@ -48,63 +57,116 @@ const STATE_TEXT: Record<ConnectionState, string> = {
   connecting: 'Connecting…',
   ready: '',
   offline: 'Offline. Reconnecting…',
-  signedOut: 'Signed out. Sign in with your passkey.',
+  signedOut: '',
 };
 
-/** The conversation id in the address (/c/<id>), if any. */
-const sessionInPath = () => /^\/c\/([\w-]+)$/.exec(location.pathname)?.[1];
+const NAV: [Route['page'], string][] = [
+  ['home', 'New'],
+  ['sessions', 'Conversations'],
+  ['projects', 'Projects'],
+  ['memory', 'Memory'],
+  ['settings', 'Settings'],
+  ['health', 'Health'],
+];
 
 function App() {
   const [state, setState] = useState<ConnectionState>('connecting');
-  const [sessionId, setSessionId] = useState(sessionInPath());
+  const [route, setRoute] = useState<Route>(parseRoute(location.pathname));
   const [error, setError] = useState<string>();
   useEffect(() => connection.onState(setState), []);
+
+  const go = useCallback((next: Route) => {
+    history.pushState(null, '', routePath(next));
+    setRoute(next);
+    scrollTo(0, 0);
+  }, []);
+
+  // Links inside the app change the page without a reload; the server serves index.html for every path anyway.
   useEffect(() => {
-    const onPop = () => setSessionId(sessionInPath());
+    const onPop = () => setRoute(parseRoute(location.pathname));
+    const onClick = (e: MouseEvent) => {
+      const link = (e.target as HTMLElement).closest?.('a');
+      const href = link?.getAttribute('href');
+      if (!href?.startsWith('/') || link?.target || e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+      e.preventDefault();
+      go(parseRoute(href));
+    };
     addEventListener('popstate', onPop);
-    return () => removeEventListener('popstate', onPop);
-  }, []);
+    document.addEventListener('click', onClick);
+    return () => {
+      removeEventListener('popstate', onPop);
+      document.removeEventListener('click', onClick);
+    };
+  }, [go]);
+
   useEffect(() => {
-    if (sessionId && !conversations.get(sessionId)) {
-      conversations.attach(sessionId).catch((e: Error) => setError(e.message));
+    if (route.page === 'conversation' && !conversations.get(route.id)) {
+      conversations.attach(route.id).catch((e: Error) => setError(e.message));
     }
-  }, [sessionId]);
+  }, [route]);
 
-  const go = useCallback((id: string) => {
-    history.pushState(null, '', `/c/${id}`);
-    setSessionId(id);
-  }, []);
+  const open = useCallback(
+    async (o: { cwd: string; mode: 'chat' | 'code' | 'ask' }) =>
+      go({ page: 'conversation', id: await conversations.open(o) }),
+    [go],
+  );
+  const signedIn = () => {
+    connection.connect();
+    go({ page: 'home' });
+  };
 
-  async function startChat() {
-    try {
-      const live = await connection.request('session.live', {});
-      const [cwd] = live.roots as string[];
-      go(await conversations.open({ cwd, mode: 'chat' }));
-    } catch (e) {
-      setError((e as Error).message);
-    }
-  }
+  if (route.page === 'enroll') return <Enroll onSignedIn={signedIn} />;
+  if (state === 'signedOut') return <SignIn onSignedIn={signedIn} />;
 
   return (
     <div className="app">
+      <nav className="nav" aria-label="Pages">
+        {NAV.map(([page, label]) => (
+          <a key={page} href={routePath({ page } as Route)} aria-current={route.page === page ? 'page' : undefined}>
+            {label}
+          </a>
+        ))}
+      </nav>
       {STATE_TEXT[state] && <p className="connection">{STATE_TEXT[state]}</p>}
       {error && (
         <p className="error" role="alert">
           {error}
         </p>
       )}
-      {sessionId ? (
-        <Conversation connection={connection} conversations={conversations} sessionId={sessionId} />
-      ) : (
-        <main className="home">
-          <h1>quail</h1>
-          <button type="button" className="primary" onClick={() => void startChat()} disabled={state !== 'ready'}>
-            Start a chat
-          </button>
-        </main>
-      )}
+      <Body route={route} open={open} />
     </div>
   );
+}
+
+function Body({
+  route,
+  open,
+}: {
+  route: Route;
+  open: (o: { cwd: string; mode: 'chat' | 'code' | 'ask' }) => Promise<void>;
+}) {
+  switch (route.page) {
+    case 'conversation':
+      return <Conversation connection={connection} conversations={conversations} sessionId={route.id} />;
+    case 'sessions':
+      return <SessionsPage request={request} />;
+    case 'projects':
+      return <ProjectsPage request={request} onOpen={(cwd) => open({ cwd, mode: 'code' })} />;
+    case 'memory':
+      return <MemoryPage request={request} />;
+    case 'settings':
+      return <SettingsPage request={request} />;
+    case 'health':
+      return <HealthPage request={request} />;
+    case 'notFound':
+      return (
+        <main className="page">
+          <p className="empty">There is no page here.</p>
+        </main>
+      );
+    default:
+      return <HomePage request={request} onStart={open} />;
+  }
 }
 
 connection.connect();

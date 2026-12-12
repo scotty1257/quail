@@ -8,7 +8,7 @@ import { isoCBOR } from '@simplewebauthn/server/helpers';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as store from '../src/store/db';
 import { type AuthOptions, enrolmentLink, handleAuth, principalOf } from '../src/web/auth';
-import { issueDeviceToken } from '../src/web/passkeys';
+import { deviceForToken, issueDeviceToken } from '../src/web/passkeys';
 
 const ORIGIN = 'https://quail.example';
 const RP_ID = 'quail.example';
@@ -287,5 +287,58 @@ describe('/auth/me', () => {
     await enrol(device);
     const done = await login(device);
     expect(await get(cookieValue(done.cookie))).toBe(200);
+  });
+});
+
+describe('passkeys and devices', () => {
+  const getDevices = (cookie?: string) =>
+    new Promise<Reply>((resolve) => {
+      httpRequest({ host: '127.0.0.1', port, path: '/auth/devices', headers: cookie ? { cookie } : {} }, (res) => {
+        let text = '';
+        res.on('data', (c) => (text += c));
+        res.on('end', () => resolve({ status: res.statusCode ?? 0, body: text ? JSON.parse(text) : {} }));
+      }).end();
+    });
+
+  it('lists passkeys and signed-in devices to someone signed in, and no secrets', async () => {
+    expect((await getDevices()).status).toBe(401);
+    const device = new Authenticator();
+    await enrol(device);
+    const cookie = cookieValue((await login(device)).cookie);
+    issueDeviceToken('mac');
+    const list = await getDevices(cookie);
+    expect(list.status).toBe(200);
+    expect(list.body.passkeys).toEqual([expect.objectContaining({ device: 'laptop', created: expect.any(Number) })]);
+    expect(list.body.devices).toEqual(
+      expect.arrayContaining([
+        // Registering signs the device in, and so does the login after it.
+        expect.objectContaining({ device: 'laptop', sessions: 2, tokens: 0, current: true }),
+        expect.objectContaining({ device: 'mac', sessions: 0, tokens: 1, current: false }),
+      ]),
+    );
+    expect(JSON.stringify(list.body)).not.toMatch(/hash|public_?key|[0-9a-f]{64}/i);
+  });
+
+  it("revokes a device's sign-ins and a passkey, but never the last passkey", async () => {
+    const a = new Authenticator();
+    const b = new Authenticator();
+    await enrol(a);
+    await enrol(b);
+    const cookie = cookieValue((await login(a)).cookie);
+    const token = issueDeviceToken('mac');
+    clock += 61_000; // past the sign-in rate limit's minute, which these POSTs count toward
+    expect((await call('/auth/revoke', { device: 'mac' })).status).toBe(401);
+    expect((await call('/auth/revoke', { device: 'mac' }, { cookie, origin: 'https://evil.example' })).status).toBe(
+      403,
+    );
+    expect((await call('/auth/revoke', { device: 'mac' }, { cookie })).status).toBe(200);
+    expect(deviceForToken(token)).toBeUndefined();
+
+    const [first, second] = (await getDevices(cookie)).body.passkeys as { id: string }[];
+    expect((await call('/auth/revoke', { passkey: second.id }, { cookie })).status).toBe(200);
+    const last = await call('/auth/revoke', { passkey: first.id }, { cookie });
+    expect(last.status).toBe(409);
+    expect(last.body.error).toMatch(/last passkey/i);
+    expect((await call('/auth/revoke', {}, { cookie })).status).toBe(400);
   });
 });

@@ -10,13 +10,17 @@ import {
   endSession,
   enrolmentLive,
   hashSecret,
+  listPasskeys,
   newSecret,
   passkeyById,
   passkeyUsed,
+  revokeDevice,
+  revokePasskey,
   SESSION_DAYS,
   saveEnrolment,
   savePasskey,
   sessionDevice,
+  signedInDevices,
   spendEnrolment,
   startSession,
 } from './passkeys';
@@ -81,6 +85,12 @@ export async function handleAuth(req: IncomingMessage, res: ServerResponse, o: A
     const who = principalOf(req, o);
     return answer(res, who ? 200 : 401, who ?? { error: 'Not signed in.' });
   }
+  if (path === '/auth/devices' && req.method === 'GET') {
+    const who = principalOf(req, o);
+    if (!who) return answer(res, 401, { error: 'Not signed in.' });
+    const devices = signedInDevices(clock(o)).map((d) => ({ ...d, current: d.device === who.device }));
+    return answer(res, 200, { passkeys: listPasskeys(), devices });
+  }
   if (req.method !== 'POST') return answer(res, 405, { error: 'Use POST.' });
   if (req.headers.origin !== o.origin) return answer(res, 403, { error: 'This request came from another site.' });
   if (overLimit(o, addressOf(req, o))) {
@@ -100,6 +110,8 @@ export async function handleAuth(req: IncomingMessage, res: ServerResponse, o: A
         return await loginVerify(res, o, body);
       case '/auth/logout':
         return logout(req, res);
+      case '/auth/revoke':
+        return revoke(req, res, o, body);
       default:
         return answer(res, 404, { error: 'No such sign-in step.' });
     }
@@ -108,6 +120,28 @@ export async function handleAuth(req: IncomingMessage, res: ServerResponse, o: A
     // the same thing to the person: it didn't work.
     return answer(res, 401, { error: 'That passkey did not sign in. Try again.' });
   }
+}
+
+/**
+ * Signs a device out everywhere (`{device}`) or removes a passkey (`{passkey}`), for someone signed in. The last
+ * passkey is refused, so the owner can't lock themselves out from a browser.
+ */
+function revoke(req: IncomingMessage, res: ServerResponse, o: AuthOptions, body: Record<string, unknown>) {
+  if (!principalOf(req, o)) return answer(res, 401, { error: 'Not signed in.' });
+  if (typeof body.device === 'string' && body.device) {
+    return answer(res, 200, { ended: revokeDevice(body.device) });
+  }
+  if (typeof body.passkey === 'string' && body.passkey) {
+    const done = revokePasskey(body.passkey);
+    if (done === 'unknown') return answer(res, 404, { error: 'No passkey has that id. Reload the page.' });
+    if (done === 'last') {
+      return answer(res, 409, {
+        error: 'That is the last passkey. Enrol another device with quail web enroll first.',
+      });
+    }
+    return answer(res, 200, { revoked: true });
+  }
+  return answer(res, 400, { error: 'Say which device or passkey to revoke.' });
 }
 
 /**

@@ -145,3 +145,41 @@ export function deviceForToken(token: string): string | undefined {
     | undefined;
   return row?.device;
 }
+
+/** The registered passkeys, for the settings page: ids and devices, never the keys. */
+export function listPasskeys(): { id: string; device: string; created: number; lastUsed: number | null }[] {
+  return db()
+    .prepare('SELECT id, device, created, last_used AS lastUsed FROM web_passkeys ORDER BY created')
+    .all() as unknown as { id: string; device: string; created: number; lastUsed: number | null }[];
+}
+
+/** Each device with live sign-ins: how many browser sessions and machine tokens it has. */
+export function signedInDevices(now: number): { device: string; sessions: number; tokens: number }[] {
+  const counts = new Map<string, { sessions: number; tokens: number }>();
+  const entry = (device: string) => counts.get(device) ?? counts.set(device, { sessions: 0, tokens: 0 }).get(device)!;
+  const sessions = db().prepare('SELECT device FROM web_sessions WHERE expires > ?').all(now) as { device: string }[];
+  for (const row of sessions) entry(row.device).sessions++;
+  for (const row of db().prepare('SELECT device FROM web_device_tokens').all() as { device: string }[]) {
+    entry(row.device).tokens++;
+  }
+  return [...counts].map(([device, c]) => ({ device, ...c }));
+}
+
+/** Signs a device out everywhere: its browser sessions and its machine tokens. Returns how many were ended. */
+export function revokeDevice(device: string): number {
+  const sessions = db().prepare('DELETE FROM web_sessions WHERE device = ?').run(device).changes;
+  const tokens = db().prepare('DELETE FROM web_device_tokens WHERE device = ?').run(device).changes;
+  return Number(sessions) + Number(tokens);
+}
+
+/**
+ * Removes a passkey. The last one is refused: without a passkey nobody can sign in again until someone runs
+ * `quail web enroll` at the server.
+ */
+export function revokePasskey(id: string): 'revoked' | 'last' | 'unknown' {
+  if (!passkeyById(id)) return 'unknown';
+  const { n } = db().prepare('SELECT COUNT(*) AS n FROM web_passkeys').get() as { n: number };
+  if (n <= 1) return 'last';
+  db().prepare('DELETE FROM web_passkeys WHERE id = ?').run(id);
+  return 'revoked';
+}
