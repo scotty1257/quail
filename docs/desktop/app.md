@@ -4,6 +4,10 @@ Quail.app is a second front end to quail's engine. Each window runs its own engi
 [helper.md](helper.md)), so a stuck or crashed engine affects one conversation, not the app. The app reads the same
 config, keys and sessions as the terminal.
 
+It is macOS only and a personal build: it isn't signed, notarised or distributed, and you build it yourself with
+Xcode. What the terminal does that the app doesn't is listed in [terminal-only.md](terminal-only.md) and
+`docs/parity/inventory.md`.
+
 ## Building it
 
 You need Xcode (SwiftUI's property wrappers are macros whose plugin ships only with Xcode; the Command Line Tools
