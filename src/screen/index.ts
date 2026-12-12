@@ -1,41 +1,32 @@
 import { execFile } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { chmodSync, existsSync, readdirSync, readFileSync, renameSync, rmSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { chmodSync, existsSync, lstatSync, readdirSync, readFileSync, renameSync, rmSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { dataDir } from '../paths';
 import { ensurePrivateDir } from '../privatefs';
+import { ScreenError, type ScreenErrorCode } from './errors';
+import { parseKeyCombo } from './keys';
 
 /**
  * quail's way to see and drive the Mac desktop (issue #157): a small Swift helper (src/screen/helper.swift) compiled
  * with the Xcode command line tools on first use, run once per action, answering in JSON. Swift, not an npm package,
  * because the Accessibility, CGEvent and ScreenCaptureKit APIs are only a few lines from Swift and need nothing
  * installed beyond `xcode-select --install`.
+ *
+ * Safety lives in the helper, where a caller can't skip it: keys, scrolls and point clicks name the app they are for
+ * and go nowhere unless that app is in front and isn't the terminal running quail; element numbers belong to one
+ * snapshot and act only while the element still looks as it did.
  */
 
-/** Why a screen action failed, so a caller can tell a missing permission from a stale element number. */
-export type ScreenErrorCode =
-  | 'accessibility'
-  | 'screen-recording'
-  | 'gone'
-  | 'usage'
-  | 'unsupported'
-  | 'timeout'
-  | 'no-swiftc'
-  | 'build'
-  | 'bad-output'
-  | 'not-macos'
-  | 'error';
+export { ScreenError, type ScreenErrorCode } from './errors';
+export { pixelsPerPoint, toScreenPoint } from './geometry';
+export { KEY_NAMES, MODIFIER_NAMES, parseKeyCombo } from './keys';
 
-/** A screen action that failed, with a message written for the user (or the model) to act on. */
-export class ScreenError extends Error {
-  constructor(
-    message: string,
-    readonly code: ScreenErrorCode,
-  ) {
-    super(message);
-    this.name = 'ScreenError';
-  }
+/** The app input is meant for: its pid, and its bundle id when known so a reused pid can't take the input. */
+export interface ScreenTarget {
+  pid: number;
+  bundleId?: string;
 }
 
 /** One helper run. Coordinates are global screen points, origin at the top-left of the main display. */
@@ -44,13 +35,13 @@ export type ScreenCommand =
   | { cmd: 'windows' }
   | { cmd: 'perms' }
   | { cmd: 'tree'; pid: number; window?: number; max?: number; depth?: number }
-  | { cmd: 'press'; element: number }
+  | { cmd: 'press'; element: number; snapshot: string }
   | { cmd: 'screenshot'; out: string; window?: number; screen?: boolean; max?: number }
-  | { cmd: 'click'; x: number; y: number; button?: 'left' | 'right'; count?: 1 | 2 }
-  | { cmd: 'click'; element: number; button?: 'left' | 'right'; count?: 1 | 2 }
-  | { cmd: 'type'; text: string }
-  | { cmd: 'key'; combo: string }
-  | { cmd: 'scroll'; dx?: number; dy?: number }
+  | ({ cmd: 'click'; x: number; y: number; button?: 'left' | 'right'; count?: 1 | 2 } & ScreenTarget)
+  | { cmd: 'click'; element: number; snapshot: string; button?: 'left' | 'right'; count?: 1 | 2 }
+  | ({ cmd: 'type'; text: string } & ScreenTarget)
+  | ({ cmd: 'key'; combo: string } & ScreenTarget)
+  | ({ cmd: 'scroll'; dx?: number; dy?: number } & ScreenTarget)
   | { cmd: 'focus'; app: string | number };
 
 /** A running app with windows (NSWorkspace's regular apps). */
@@ -97,16 +88,17 @@ export interface ScreenElement {
   focused?: true;
 }
 
-/** A window's elements; `truncated` when the `max` limit cut the list short. */
+/** A window's elements. `snapshot` must accompany any element number taken from it; `truncated` when `max` cut it. */
 export interface ScreenTree {
   pid: number;
   window: number;
+  snapshot: string;
   elements: ScreenElement[];
   truncated: boolean;
 }
 
 /**
- * A screenshot written as PNG. To map an image pixel (px, py) back to screen points:
+ * A screenshot written as PNG (0600). To map an image pixel back to screen points use toScreenPoint:
  * x = origin.x + px * scale, y = origin.y + py * scale.
  */
 export interface Screenshot {
@@ -124,10 +116,15 @@ export interface ScreenPerms {
   screenRecording: boolean;
 }
 
-/** Where to find the helper and how long to wait for it. */
+/** Where to find the helper, whose element numbering to use and how long to wait. */
 export interface ScreenOptions {
   /** The helper binary to run; tests pass a fake. Defaults to QUAIL_SCREEN_HELPER, else the compiled helper. */
   helper?: string;
+  /**
+   * Whose element numbering `tree`, `press` and `click --element` use: one per quail session, so two sessions never
+   * act on each other's numbers. Defaults to one per process.
+   */
+  session?: string;
   timeoutMs?: number;
 }
 
@@ -136,12 +133,20 @@ const DEFAULT_TIMEOUT_MS = 15_000;
 const SCREENSHOT_TIMEOUT_MS = 30_000;
 /** A clean `swiftc -O` build took 6 s on the development Mac; a cold toolchain can take much longer. */
 const COMPILE_TIMEOUT_MS = 300_000;
+/** The system swiftc, never one found on PATH: a stray `swiftc` earlier on PATH would build what quail then trusts. */
+export const SWIFTC = '/usr/bin/swiftc';
+/** This process's own snapshot file name when the caller names no session. */
+const PROCESS_SESSION = `p${process.pid}-${randomBytes(4).toString('hex')}`;
 
 /** The helper's command line for one command: the command name, then `--name value` pairs. */
-export function helperArgs(c: ScreenCommand): string[] {
+export function helperArgs(c: ScreenCommand, state?: string): string[] {
   const args: string[] = [c.cmd];
   const add = (name: string, value: string | number | undefined) => {
     if (value !== undefined) args.push(`--${name}`, String(value));
+  };
+  const target = (t: ScreenTarget) => {
+    add('pid', t.pid);
+    add('bundle', t.bundleId);
   };
   switch (c.cmd) {
     case 'tree':
@@ -149,9 +154,12 @@ export function helperArgs(c: ScreenCommand): string[] {
       add('window', c.window);
       add('max', c.max);
       add('depth', c.depth);
+      add('state', state);
       break;
     case 'press':
       add('element', c.element);
+      add('snapshot', c.snapshot);
+      add('state', state);
       break;
     case 'screenshot':
       if (c.screen) args.push('--screen');
@@ -160,23 +168,30 @@ export function helperArgs(c: ScreenCommand): string[] {
       add('max', c.max);
       break;
     case 'click':
-      if ('element' in c) add('element', c.element);
-      else {
+      if ('element' in c) {
+        add('element', c.element);
+        add('snapshot', c.snapshot);
+        add('state', state);
+      } else {
         add('x', c.x);
         add('y', c.y);
+        target(c);
       }
       add('button', c.button);
       add('count', c.count);
       break;
     case 'type':
-      add('text', c.text);
+      add('text', normaliseNewlines(c.text));
+      target(c);
       break;
     case 'key':
       add('combo', c.combo);
+      target(c);
       break;
     case 'scroll':
       add('dx', c.dx);
       add('dy', c.dy);
+      target(c);
       break;
     case 'focus':
       add('app', c.app);
@@ -185,7 +200,22 @@ export function helperArgs(c: ScreenCommand): string[] {
   return args;
 }
 
-const KNOWN_CODES = new Set<ScreenErrorCode>(['accessibility', 'screen-recording', 'gone', 'usage', 'unsupported']);
+/** CRLF and lone CR become LF, so pasted Windows text presses Return once per line. */
+export const normaliseNewlines = (text: string) => text.replace(/\r\n?/g, '\n');
+
+/** Whether a command reads or acts on a numbered snapshot, and so needs the session's state file. */
+const usesSnapshot = (c: ScreenCommand) =>
+  c.cmd === 'tree' || c.cmd === 'press' || (c.cmd === 'click' && 'element' in c);
+
+const KNOWN_CODES = new Set<ScreenErrorCode>([
+  'accessibility',
+  'screen-recording',
+  'gone',
+  'focus',
+  'self',
+  'usage',
+  'unsupported',
+]);
 
 /**
  * The helper's answer as an object, or a ScreenError: its own `{error, code}` when it reported one, else a plain
@@ -221,6 +251,12 @@ export function parseHelperOutput(
 
 function lastLines(text: string, n = 3): string {
   return text.trim().split('\n').slice(-n).join(' ').trim();
+}
+
+/** A duration for a message: "0.2 s", "15 s". */
+export function formatSeconds(ms: number): string {
+  const s = ms / 1000;
+  return `${s < 10 ? Number(s.toFixed(1)) : Math.round(s)} s`;
 }
 
 interface ProcessResult {
@@ -264,7 +300,7 @@ export function helperSourcePath(): string {
   return found;
 }
 
-/** The folder the compiled helper and its element numbering live in, read when called. */
+/** The folder the compiled helper, snapshots and screenshots live in, read when called. */
 export const helperDir = () => join(dataDir(), 'screen');
 
 /** Where the helper built from `source` is cached: its name carries the source's hash, so an edit rebuilds it. */
@@ -273,33 +309,77 @@ export function helperBinaryPath(source: string | Buffer): string {
   return join(helperDir(), `helper-${hash}`);
 }
 
+/** The private file holding `session`'s element numbering; its folder is created 0700. */
+export function snapshotPath(session: string = PROCESS_SESSION): string {
+  if (!/^[\w.-]+$/.test(session)) throw new ScreenError(`${session} isn't a usable session name`, 'usage');
+  const dir = join(helperDir(), 'snapshots');
+  ensurePrivateDir(dir);
+  return join(dir, `${session}.json`);
+}
+
+/** A new screenshot path in the private shots folder, which is created 0700. */
+export function defaultShotPath(): string {
+  const dir = join(helperDir(), 'shots');
+  ensurePrivateDir(dir);
+  return join(dir, `shot-${Date.now()}-${randomBytes(3).toString('hex')}.png`);
+}
+
 const NO_SWIFTC =
   "quail can't build its screen helper without swiftc; install Xcode command line tools: xcode-select --install";
 
 const builds = new Map<string, Promise<string>>();
 
+/** How ensureHelper builds: tests pass a fake compiler; `onBuild` runs just before a (slow) compile starts. */
+export interface BuildOptions {
+  sourcePath?: string;
+  swiftc?: string;
+  onBuild?: () => void;
+}
+
 /**
  * The compiled helper's path, building it first when this source hasn't been built yet. The build goes to a temp
  * name in a 0700 folder and is renamed into place, so a crash mid-build never leaves a broken binary to run, and two
- * callers in one process share one build. QUAIL_SCREEN_HELPER, when set, names a helper to use instead.
+ * callers in one process share one build. A cached binary that is a symlink or isn't the user's own is refused.
+ * QUAIL_SCREEN_HELPER is for tests: when set, it names the helper to run instead.
  */
-export async function ensureHelper(o: { sourcePath?: string } = {}): Promise<string> {
+export async function ensureHelper(o: BuildOptions = {}): Promise<string> {
   const override = process.env.QUAIL_SCREEN_HELPER;
   if (override) return override;
   if (process.platform !== 'darwin') throw new ScreenError('the screen tools work on macOS only', 'not-macos');
   const sourcePath = o.sourcePath ?? helperSourcePath();
   const target = helperBinaryPath(readFileSync(sourcePath));
-  if (existsSync(target)) return target;
-  const pending = builds.get(target) ?? compileHelper(sourcePath, target).finally(() => builds.delete(target));
-  builds.set(target, pending);
+  if (cachedHelperIsUsable(target)) return target;
+  let pending = builds.get(target);
+  if (!pending) {
+    o.onBuild?.();
+    pending = compileHelper(sourcePath, target, o.swiftc ?? SWIFTC).finally(() => builds.delete(target));
+    builds.set(target, pending);
+  }
   return pending;
 }
 
-async function compileHelper(sourcePath: string, target: string): Promise<string> {
+/** True when `target` is a plain file the user owns; false when there's nothing there yet; throws otherwise. */
+function cachedHelperIsUsable(target: string): boolean {
+  let st: ReturnType<typeof lstatSync>;
+  try {
+    st = lstatSync(target);
+  } catch {
+    return false;
+  }
+  const uid = process.getuid?.();
+  if (st.isSymbolicLink() || !st.isFile() || (uid !== undefined && st.uid !== uid))
+    throw new ScreenError(
+      `${target} isn't a screen helper quail built (it's a link or someone else's file); delete it and try again`,
+      'build',
+    );
+  return true;
+}
+
+async function compileHelper(sourcePath: string, target: string, swiftc: string): Promise<string> {
   ensurePrivateDir(dirname(target));
   const tmp = `${target}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
   // Swift 5 mode: the helper is a single-threaded tool, and Swift 6's strict concurrency checks add only noise.
-  const r = await runProcess('swiftc', ['-O', '-swift-version', '5', '-o', tmp, sourcePath], COMPILE_TIMEOUT_MS);
+  const r = await runProcess(swiftc, ['-O', '-swift-version', '5', '-o', tmp, sourcePath], COMPILE_TIMEOUT_MS);
   if (r.notFound || /xcrun: error|active developer (path|directory)/.test(r.stderr)) {
     rmSync(tmp, { force: true });
     throw new ScreenError(NO_SWIFTC, 'no-swiftc');
@@ -324,17 +404,22 @@ function removeOldHelpers(keep: string): void {
   }
 }
 
+/** What to do about a helper path that doesn't exist, by where the path came from. */
+function missingHelper(helper: string, fromEnv: boolean): ScreenError {
+  const fix = fromEnv ? 'unset or fix QUAIL_SCREEN_HELPER' : 'run quail doctor to rebuild it';
+  return new ScreenError(`the screen helper isn't at ${helper}; ${fix}`, 'error');
+}
+
 /** Runs one command and returns the helper's JSON answer, or throws a ScreenError. */
 export async function runScreen(c: ScreenCommand, o: ScreenOptions = {}): Promise<Record<string, unknown>> {
+  const fromEnv = !o.helper && Boolean(process.env.QUAIL_SCREEN_HELPER);
   const helper = o.helper ?? (await ensureHelper());
   const timeoutMs = o.timeoutMs ?? (c.cmd === 'screenshot' ? SCREENSHOT_TIMEOUT_MS : DEFAULT_TIMEOUT_MS);
-  const r = await runProcess(helper, helperArgs(c), timeoutMs);
-  if (r.notFound) throw new ScreenError(`the screen helper isn't at ${helper}`, 'error');
+  const state = usesSnapshot(c) ? snapshotPath(o.session) : undefined;
+  const r = await runProcess(helper, helperArgs(c, state), timeoutMs);
+  if (r.notFound) throw missingHelper(helper, fromEnv);
   if (r.timedOut)
-    throw new ScreenError(
-      `the screen helper took longer than ${Math.round(timeoutMs / 1000)} s on ${c.cmd}`,
-      'timeout',
-    );
+    throw new ScreenError(`the screen helper took longer than ${formatSeconds(timeoutMs)} on ${c.cmd}`, 'timeout');
   return parseHelperOutput(c.cmd, r);
 }
 
@@ -354,7 +439,7 @@ export async function screenPerms(o?: ScreenOptions): Promise<ScreenPerms> {
   return { accessibility: r.accessibility === true, screenRecording: r.screenRecording === true };
 }
 
-/** An app's focused window (or `window`) as numbered elements; the numbering holds until the next tree. */
+/** An app's focused window (or `window`) as numbered elements, saved as this session's latest snapshot. */
 export async function readTree(
   a: { pid: number; window?: number; max?: number; depth?: number },
   o?: ScreenOptions,
@@ -362,42 +447,59 @@ export async function readTree(
   return (await runScreen({ cmd: 'tree', ...a }, o)) as unknown as ScreenTree;
 }
 
-/** Presses element `n` of the last tree (AXPress). */
-export async function pressElement(element: number, o?: ScreenOptions): Promise<void> {
-  await runScreen({ cmd: 'press', element }, o);
+/** Presses element `element` of `snapshot` (AXPress); fails as `gone` when that snapshot is no longer the latest. */
+export async function pressElement(a: { element: number; snapshot: string }, o?: ScreenOptions): Promise<void> {
+  await runScreen({ cmd: 'press', ...a }, o);
 }
 
-/** Captures a window (or the main screen) to a PNG whose long edge is at most `max` pixels (1280 by default). */
+/**
+ * Captures a window (or the main screen) to a PNG whose long edge is at most `max` pixels (1280 by default). Without
+ * `out` it goes in quail's private shots folder. A failed capture leaves no file behind.
+ */
 export async function takeScreenshot(
-  a: { out: string; window?: number; screen?: boolean; max?: number },
+  a: { out?: string; window?: number; screen?: boolean; max?: number },
   o?: ScreenOptions,
 ): Promise<Screenshot> {
-  const r = await runScreen({ cmd: 'screenshot', ...a }, o);
-  return { path: r.path, width: r.width, height: r.height, scale: r.scale, origin: r.origin } as Screenshot;
+  // Absolute, so the helper can never read a path like "-x" as an option of screencapture.
+  const out = a.out ? resolve(a.out) : defaultShotPath();
+  const existed = existsSync(out);
+  try {
+    const r = await runScreen({ cmd: 'screenshot', ...a, out }, o);
+    const shot = { path: r.path, width: r.width, height: r.height, scale: r.scale, origin: r.origin } as Screenshot;
+    if (existsSync(out)) chmodSync(out, 0o600);
+    return shot;
+  } catch (e) {
+    if (!existed) rmSync(out, { force: true });
+    throw e;
+  }
 }
 
-/** Clicks a point in screen points, or element `n` of the last tree (AXPress when a plain left click will do). */
+/**
+ * Clicks a point in screen points in the target app (which must be in front, with its own window under the point),
+ * or element `element` of `snapshot` (AXPress when a plain left click will do).
+ */
 export async function click(
   a:
-    | { x: number; y: number; button?: 'left' | 'right'; count?: 1 | 2 }
-    | { element: number; button?: 'left' | 'right'; count?: 1 | 2 },
+    | ({ x: number; y: number; button?: 'left' | 'right'; count?: 1 | 2 } & ScreenTarget)
+    | { element: number; snapshot: string; button?: 'left' | 'right'; count?: 1 | 2 },
   o?: ScreenOptions,
 ): Promise<void> {
   await runScreen({ cmd: 'click', ...a }, o);
 }
 
-/** Types text into whatever has keyboard focus; newlines press Return. */
-export async function typeText(text: string, o?: ScreenOptions): Promise<void> {
-  await runScreen({ cmd: 'type', text }, o);
+/** Types text into the target app, which must be in front; newlines press Return. */
+export async function typeText(a: { text: string } & ScreenTarget, o?: ScreenOptions): Promise<void> {
+  await runScreen({ cmd: 'type', ...a }, o);
 }
 
-/** Presses a key combination such as `cmd+shift+t`, `return` or `f5`. */
-export async function pressKey(combo: string, o?: ScreenOptions): Promise<void> {
-  await runScreen({ cmd: 'key', combo }, o);
+/** Presses a key combination such as `cmd+shift+t`, `return` or `f5` in the target app, which must be in front. */
+export async function pressKey(a: { combo: string } & ScreenTarget, o?: ScreenOptions): Promise<void> {
+  parseKeyCombo(a.combo);
+  await runScreen({ cmd: 'key', ...a }, o);
 }
 
-/** Scrolls by lines where the mouse is: positive dy scrolls down, positive dx right. */
-export async function scroll(a: { dx?: number; dy?: number }, o?: ScreenOptions): Promise<void> {
+/** Scrolls by lines where the mouse is, over the target app's window: positive dy scrolls down, positive dx right. */
+export async function scroll(a: { dx?: number; dy?: number } & ScreenTarget, o?: ScreenOptions): Promise<void> {
   await runScreen({ cmd: 'scroll', ...a }, o);
 }
 

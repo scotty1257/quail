@@ -6,14 +6,19 @@ const PRIVACY = 'System Settings → Privacy & Security';
 /**
  * The screen helper: whether it builds and runs, and whether the terminal app running quail has the Accessibility
  * and Screen Recording permissions. A warning at worst: the screen tools are optional. The first run compiles the
- * helper, which takes several seconds.
+ * helper, which takes several seconds, so `progress` hears about it first.
  */
-export async function screenCheck(platform: NodeJS.Platform = process.platform): Promise<Check> {
+export async function screenCheck(
+  platform: NodeJS.Platform = process.platform,
+  progress?: (line: string) => void,
+): Promise<Check> {
   const name = 'Screen control';
   if (platform !== 'darwin') return { name, status: 'ok', detail: 'macOS only — off' };
   let perms: Awaited<ReturnType<typeof screenPerms>>;
   try {
-    perms = await screenPerms({ helper: await ensureHelper() });
+    perms = await screenPerms({
+      helper: await ensureHelper({ onBuild: () => progress?.('building the screen helper…') }),
+    });
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e);
     return {

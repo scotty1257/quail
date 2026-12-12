@@ -15,10 +15,13 @@ import { voiceCheck } from './doctor/voice';
  * src/doctor/; this one runs them in order and renders the report.
  */
 
-/** Everything quail depends on, checked in order; `cwd` is the project whose skills count. Never throws. */
+/**
+ * Everything quail depends on, checked in order; `cwd` is the project whose skills count, and `progress` hears about a
+ * slow step before it starts. Never throws.
+ */
 export async function runDoctor(
   config: Config,
-  o: { tty?: { isTTY?: boolean; columns?: number }; cwd?: string } = {},
+  o: { tty?: { isTTY?: boolean; columns?: number }; cwd?: string; progress?: (line: string) => void } = {},
 ): Promise<Check[]> {
   return [
     nodeCheck(),
@@ -35,7 +38,7 @@ export async function runDoctor(
     ...sandboxChecks(config),
     webSearchCheck(config),
     voiceCheck(config),
-    await screenCheck(),
+    await screenCheck(process.platform, o.progress),
     terminalCheck(config, o.tty ?? process.stdout),
   ];
 }

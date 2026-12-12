@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync } from 'node:fs';
+import { mkdtempSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -27,11 +27,17 @@ describe.skipIf(process.env.QUAIL_LIVE_SCREEN !== '1')('the screen helper, live'
       if (tree) expect(tree.elements.length).toBeLessThanOrEqual(50);
     }
     if (perms.screenRecording) {
-      const out = join(mkdtempSync(join(tmpdir(), 'quail-screen-live-')), 'screen.png');
-      const shot = await takeScreenshot({ out, screen: true, max: 640 }, { helper });
-      expect(existsSync(out)).toBe(true);
-      expect(Math.max(shot.width, shot.height)).toBeLessThanOrEqual(640);
-      expect(shot.scale).toBeGreaterThan(0);
+      // mkdtemp makes the folder 0700; the screenshot is deleted again whatever happens.
+      const dir = mkdtempSync(join(tmpdir(), 'quail-screen-live-'));
+      try {
+        const out = join(dir, 'screen.png');
+        const shot = await takeScreenshot({ out, screen: true, max: 640 }, { helper });
+        expect(statSync(out).mode & 0o777).toBe(0o600);
+        expect(Math.max(shot.width, shot.height)).toBeLessThanOrEqual(640);
+        expect(shot.scale).toBeGreaterThan(0);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
     }
   });
 });

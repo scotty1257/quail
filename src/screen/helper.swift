@@ -48,6 +48,92 @@ func requireScreenRecording() {
   if !CGPreflightScreenCaptureAccess() { fail(screenRecordingHelp, code: "screen-recording") }
 }
 
+/// Plain words for the Accessibility errors an app gives back.
+func axErrorText(_ error: AXError) -> String {
+  switch error {
+  case .cannotComplete: return "the app didn't answer (it may be busy or hung)"
+  case .invalidUIElement: return "the element no longer exists"
+  case .actionUnsupported, .attributeUnsupported: return "the element doesn't support that"
+  case .apiDisabled: return "the Accessibility permission is off"
+  case .notImplemented: return "the app doesn't support accessibility there"
+  case .illegalArgument: return "the request was malformed"
+  case .notificationUnsupported: return "the app doesn't send that notification"
+  default: return "Accessibility error \(error.rawValue)"
+  }
+}
+
+// MARK: - Which app input may go to
+
+/// Private but long-stable: the app macOS holds responsible for a process (the terminal for a shell), the same one
+/// the privacy settings ask about.
+@_silgen_name("responsibility_get_pid_responsible_for_pid")
+func responsibility_get_pid_responsible_for_pid(_ pid: pid_t) -> pid_t
+
+func parentPid(_ pid: pid_t) -> pid_t? {
+  var info = kinfo_proc()
+  var size = MemoryLayout<kinfo_proc>.stride
+  var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
+  guard sysctl(&mib, 4, &info, &size, nil, 0) == 0, size > 0 else { return nil }
+  return info.kp_eproc.e_ppid
+}
+
+/// quail's own processes: every ancestor of this helper (node, the shell, the terminal app) and the app responsible
+/// for each, which catches the terminal even when a tmux server or a terminal's own daemon sits between. Input must
+/// never reach these: the model would be typing into its own conversation.
+func protectedPids() -> Set<Int> {
+  var pids = Set<Int>()
+  let me = responsibility_get_pid_responsible_for_pid(getpid())
+  if me > 1 { pids.insert(Int(me)) }
+  var pid = getppid()
+  while pid > 1, !pids.contains(Int(pid)) {
+    pids.insert(Int(pid))
+    let responsible = responsibility_get_pid_responsible_for_pid(pid)
+    if responsible > 1 { pids.insert(Int(responsible)) }
+    guard let parent = parentPid(pid) else { break }
+    pid = parent
+  }
+  return pids
+}
+
+func appName(_ pid: Int) -> String {
+  NSRunningApplication(processIdentifier: pid_t(pid))?.localizedName ?? "app \(pid)"
+}
+
+/// Refuses input meant for quail's own terminal, for an app that quit or whose pid now belongs to another bundle, and
+/// (unless `frontmost` is false) for an app that isn't in front, since keys and clicks land on whatever is in front.
+func requireTarget(_ pid: Int, bundleId: String?, frontmost: Bool = true) {
+  if protectedPids().contains(pid) {
+    fail("\(appName(pid)) is running quail itself; quail won't send it clicks or keys", code: "self")
+  }
+  guard let app = NSRunningApplication(processIdentifier: pid_t(pid)), !app.isTerminated else {
+    fail("no app is running with pid \(pid); list apps again", code: "gone")
+  }
+  if let wanted = bundleId, !wanted.isEmpty, app.bundleIdentifier != wanted {
+    fail("pid \(pid) is now \(app.bundleIdentifier ?? "another app"), not \(wanted); list apps again", code: "gone")
+  }
+  if frontmost, NSWorkspace.shared.frontmostApplication?.processIdentifier != pid_t(pid) {
+    fail("\(appName(pid)) isn't in front; focus it first", code: "focus")
+  }
+}
+
+/// The target of a keyboard, scroll or point-click command: --pid (required) and --bundle (checked when given).
+func requireTargetOption(_ options: [String: String]) -> Int {
+  guard let pid = intOption(options, "pid") else { fail("--pid is required", code: "usage") }
+  requireTarget(pid, bundleId: options["bundle"])
+  return pid
+}
+
+/// A click or scroll at `point` must land on the target's own window: refuses when another app's window covers it.
+func requirePointOwnedBy(_ pid: Int, _ point: CGPoint) {
+  guard let window = cgWindows().first(where: { windowBounds($0).contains(point) }) else { return }
+  let owner = window[kCGWindowOwnerPID as String] as? Int ?? 0
+  if owner != pid {
+    fail(
+      "the point \(Int(point.x)),\(Int(point.y)) is over \(appName(owner))'s window, not \(appName(pid))'s",
+      code: "focus")
+  }
+}
+
 // MARK: - Arguments
 
 /// Flags that take no value; every other `--name` takes the next argument whatever it looks like (text can start with -).
@@ -215,20 +301,15 @@ func appElement(_ pid: Int) -> AXUIElement {
 }
 
 /// The window `tree` reads: the one with `windowId`, else the focused window, else the main one, else the first.
-func pickWindow(_ app: AXUIElement, windowId: Int?) -> (AXUIElement, Int)? {
-  let windows = attribute(app, kAXWindowsAttribute) as? [AXUIElement] ?? []
-  if let wanted = windowId {
-    guard let window = findWindow(app, id: wanted) else { return nil }
-    return (window, windows.firstIndex(where: { CFEqual($0, window) }) ?? 0)
-  }
+func pickWindow(_ app: AXUIElement, windowId: Int?) -> AXUIElement? {
+  if let wanted = windowId { return findWindow(app, id: wanted) }
   for name in [kAXFocusedWindowAttribute, kAXMainWindowAttribute] {
-    if let value = attribute(app, name), CFGetTypeID(value) == AXUIElementGetTypeID() {
-      let window = value as! AXUIElement
-      let index = windows.firstIndex(where: { CFEqual($0, window) }) ?? 0
-      return (window, index)
-    }
+    if let value = attribute(app, name), CFGetTypeID(value) == AXUIElementGetTypeID() { return (value as! AXUIElement) }
   }
-  return windows.first.map { ($0, 0) }
+  var value: AnyObject?
+  let result = AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &value)
+  if result != .success, result != .noValue { fail("couldn't read the app's windows: \(axErrorText(result))") }
+  return (value as? [AXUIElement])?.first
 }
 
 /// The window or sheet with CGWindowID `id`. A sheet (a save dialog) is its own CG window but is missing from
@@ -252,37 +333,61 @@ let containerRoles: Set<String> = [
   "AXGroup", "AXScrollArea", "AXSplitGroup", "AXLayoutArea", "AXLayoutItem", "AXUnknown", "AXGenericElement",
 ]
 
+/// What a numbered element looked like when `tree` listed it. `press` and `click --element` act only when the element
+/// found again by its path still looks the same, so a number never lands on a different control.
 struct Snapshot: Codable {
   struct Entry: Codable {
     var path: [Int]
     var role: String
+    var texts: [String: String]
+    var frame: [Double]
   }
+  var id: String
   var pid: Int
+  var bundleId: String?
   var windowId: Int
-  var windowIndex: Int
   var elements: [String: Entry]
 }
 
-/// The last `tree`'s numbering lives beside the binary, so `press`/`click --element` in a later run can find element N.
-func statePath() -> URL {
-  let exe = Bundle.main.executableURL ?? URL(fileURLWithPath: CommandLine.arguments[0])
-  return exe.deletingLastPathComponent().appendingPathComponent("tree-state.json")
+/// A frame may drift this many points (a window nudged, a scroll bar resized) and still be the same element.
+let frameTolerance = 4.0
+
+/// The snapshot file the caller owns (one per quail session, in a private folder): --state is required.
+func statePath(_ options: [String: String]) -> URL {
+  guard let path = options["state"], !path.isEmpty else { fail("--state is required", code: "usage") }
+  return URL(fileURLWithPath: path)
 }
 
-func saveSnapshot(_ snapshot: Snapshot) {
-  guard let data = try? JSONEncoder().encode(snapshot) else { return }
-  let url = statePath()
-  try? data.write(to: url, options: .atomic)
-  try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+func saveSnapshot(_ snapshot: Snapshot, to url: URL) {
+  guard let data = try? JSONEncoder().encode(snapshot) else { fail("couldn't save the element list") }
+  do {
+    try data.write(to: url, options: .atomic)
+    try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+  } catch {
+    fail("couldn't save the element list to \(url.path): \(error.localizedDescription)")
+  }
+}
+
+/// Title, description, value and placeholder, each truncated, under the keys the JSON uses.
+func elementTexts(_ element: AXUIElement) -> [String: String] {
+  var texts: [String: String] = [:]
+  for (key, name) in [
+    ("title", kAXTitleAttribute), ("description", kAXDescriptionAttribute), ("value", kAXValueAttribute),
+    ("label", "AXPlaceholderValue"),
+  ] {
+    if let s = stringAttribute(element, name), !s.isEmpty { texts[key] = truncate(s) }
+  }
+  return texts
 }
 
 func tree(_ options: [String: String]) -> Never {
   requireAccessibility()
   guard let pid = intOption(options, "pid") else { fail("--pid is required", code: "usage") }
+  let state = statePath(options)
   let maxElements = intOption(options, "max") ?? 300
   let maxDepth = intOption(options, "depth") ?? 12
   let app = appElement(pid)
-  guard let (window, windowIndex) = pickWindow(app, windowId: intOption(options, "window")) else {
+  guard let window = pickWindow(app, windowId: intOption(options, "window")) else {
     if let id = options["window"] { fail("app \(pid) has no window \(id); list windows again", code: "gone") }
     fail("app \(pid) has no open window", code: "gone")
   }
@@ -300,13 +405,7 @@ func tree(_ options: [String: String]) -> Never {
     if let b = bounds, b.width < 1 || b.height < 1 || !isOnScreen(b, screens) { return }
     let role = stringAttribute(element, kAXRoleAttribute) ?? "AXUnknown"
     let kids = depth < maxDepth ? children(element) : []
-    var texts: [String: String] = [:]
-    for (key, name) in [
-      ("title", kAXTitleAttribute), ("description", kAXDescriptionAttribute), ("value", kAXValueAttribute),
-      ("label", "AXPlaceholderValue"),
-    ] {
-      if let s = stringAttribute(element, name), !s.isEmpty { texts[key] = truncate(s) }
-    }
+    let texts = elementTexts(element)
     let bare = containerRoles.contains(role) && texts.isEmpty && kids.count <= 1
     var childLevel = level
     if let b = bounds, !bare {
@@ -317,7 +416,9 @@ func tree(_ options: [String: String]) -> Never {
       if boolAttribute(element, kAXEnabledAttribute) == false { out["enabled"] = false }
       if boolAttribute(element, kAXFocusedAttribute) == true { out["focused"] = true }
       elements.append(out)
-      entries[String(n)] = Snapshot.Entry(path: path, role: role)
+      entries[String(n)] = Snapshot.Entry(
+        path: path, role: role, texts: texts,
+        frame: [Double(b.origin.x), Double(b.origin.y), Double(b.width), Double(b.height)])
       childLevel = level + 1
     }
     for (i, child) in kids.enumerated() { walk(child, path: path + [i], depth: depth + 1, level: childLevel) }
@@ -325,35 +426,49 @@ func tree(_ options: [String: String]) -> Never {
 
   walk(window, path: [], depth: 0, level: 0)
   let id = windowID(window)
-  saveSnapshot(Snapshot(pid: pid, windowId: id, windowIndex: windowIndex, elements: entries))
-  succeed(["pid": pid, "window": id, "elements": elements, "truncated": truncated])
+  let snapshotId = String(UUID().uuidString.prefix(8)).lowercased()
+  let bundleId = NSRunningApplication(processIdentifier: pid_t(pid))?.bundleIdentifier
+  saveSnapshot(
+    Snapshot(id: snapshotId, pid: pid, bundleId: bundleId, windowId: id, elements: entries), to: state)
+  succeed(["pid": pid, "window": id, "snapshot": snapshotId, "elements": elements, "truncated": truncated])
 }
 
-/// Element `n` of the last `tree`, found again by its path. Fails when the window changed under it.
-func resolveElement(_ n: Int) -> AXUIElement {
-  guard let data = try? Data(contentsOf: statePath()), let snapshot = try? JSONDecoder().decode(Snapshot.self, from: data)
+/// Element `n` of the snapshot named by --snapshot, found again by its path. Fails as `gone` when the snapshot is not
+/// the latest, the app or window changed, or the element no longer has the role, text and place it was listed with.
+func resolveElement(_ n: Int, _ options: [String: String]) -> (AXUIElement, Snapshot) {
+  let state = statePath(options)
+  guard let wanted = options["snapshot"], !wanted.isEmpty else { fail("--snapshot is required", code: "usage") }
+  guard let data = try? Data(contentsOf: state), let snapshot = try? JSONDecoder().decode(Snapshot.self, from: data)
   else { fail("there is no element list yet; read the window's tree first", code: "gone") }
+  guard snapshot.id == wanted else {
+    fail("snapshot \(wanted) is out of date (the latest is \(snapshot.id)); read the tree again", code: "gone")
+  }
   guard let entry = snapshot.elements[String(n)] else {
-    fail("element \(n) isn't in the last tree; look again", code: "gone")
+    fail("element \(n) isn't in snapshot \(wanted); look again", code: "gone")
   }
-  let gone = "element \(n) is gone; look again"
+  let gone = "element \(n) is gone or changed; look again"
+  if protectedPids().contains(snapshot.pid) {
+    fail("\(appName(snapshot.pid)) is running quail itself; quail won't act on it", code: "self")
+  }
+  let running = NSRunningApplication(processIdentifier: pid_t(snapshot.pid))
+  if running == nil || running?.bundleIdentifier != snapshot.bundleId { fail(gone, code: "gone") }
+  guard snapshot.windowId != 0 else {
+    fail("quail can't find that window again to act on element \(n); click a point instead", code: "gone")
+  }
   let app = appElement(snapshot.pid)
-  let windows = attribute(app, kAXWindowsAttribute) as? [AXUIElement] ?? []
-  var current: AXUIElement
-  if snapshot.windowId != 0 {
-    guard let w = findWindow(app, id: snapshot.windowId) else { fail(gone, code: "gone") }
-    current = w
-  } else {
-    guard snapshot.windowIndex < windows.count else { fail(gone, code: "gone") }
-    current = windows[snapshot.windowIndex]
-  }
+  guard var current = findWindow(app, id: snapshot.windowId) else { fail(gone, code: "gone") }
   for index in entry.path {
     let kids = children(current)
     guard index < kids.count else { fail(gone, code: "gone") }
     current = kids[index]
   }
-  if stringAttribute(current, kAXRoleAttribute) != entry.role { fail(gone, code: "gone") }
-  return current
+  guard stringAttribute(current, kAXRoleAttribute) == entry.role, elementTexts(current) == entry.texts,
+    let now = frame(current), entry.frame.count == 4
+  else { fail(gone, code: "gone") }
+  let then = entry.frame
+  let moved = [now.origin.x - then[0], now.origin.y - then[1], now.width - then[2], now.height - then[3]]
+  if moved.contains(where: { abs(Double($0)) > frameTolerance }) { fail(gone, code: "gone") }
+  return (current, snapshot)
 }
 
 func actions(_ element: AXUIElement) -> [String] {
@@ -365,12 +480,12 @@ func actions(_ element: AXUIElement) -> [String] {
 func press(_ options: [String: String]) -> Never {
   requireAccessibility()
   guard let n = intOption(options, "element") else { fail("--element is required", code: "usage") }
-  let element = resolveElement(n)
+  let (element, _) = resolveElement(n, options)
   guard actions(element).contains(kAXPressAction) else {
     fail("element \(n) can't be pressed; click it instead", code: "unsupported")
   }
   let result = AXUIElementPerformAction(element, kAXPressAction as CFString)
-  if result != .success { fail("pressing element \(n) failed (AXError \(result.rawValue))") }
+  if result != .success { fail("pressing element \(n) failed: \(axErrorText(result))") }
   succeed(["ok": true, "element": n, "via": "press"])
 }
 
@@ -404,7 +519,7 @@ func click(_ options: [String: String]) -> Never {
   let count = intOption(options, "count") ?? 1
   guard count == 1 || count == 2 else { fail("--count must be 1 or 2", code: "usage") }
   if let n = intOption(options, "element") {
-    let element = resolveElement(n)
+    let (element, snapshot) = resolveElement(n, options)
     if button == "left", count == 1, actions(element).contains(kAXPressAction),
       AXUIElementPerformAction(element, kAXPressAction as CFString) == .success
     {
@@ -412,10 +527,14 @@ func click(_ options: [String: String]) -> Never {
     }
     guard let b = frame(element) else { fail("element \(n) has no position to click", code: "unsupported") }
     let centre = CGPoint(x: b.midX, y: b.midY)
+    requireTarget(snapshot.pid, bundleId: snapshot.bundleId)
+    requirePointOwnedBy(snapshot.pid, centre)
     clickAt(centre, right: button == "right", count: count)
     succeed(["ok": true, "element": n, "via": "click", "x": Int(centre.x), "y": Int(centre.y)])
   }
   let point = CGPoint(x: requiredDouble(options, "x"), y: requiredDouble(options, "y"))
+  let pid = requireTargetOption(options)
+  requirePointOwnedBy(pid, point)
   clickAt(point, right: button == "right", count: count)
   succeed(["ok": true, "x": point.x, "y": point.y])
 }
@@ -438,11 +557,14 @@ let modifierFlags: [String: CGEventFlags] = [
   "opt": .maskAlternate, "ctrl": .maskControl, "control": .maskControl, "fn": .maskSecondaryFn,
 ]
 
-func postKey(_ code: CGKeyCode, flags: CGEventFlags) {
+/// Typed text goes straight to the target's process (postToPid), so a focus change mid-way can't send it elsewhere.
+/// Shortcuts can't: an app only runs menu shortcuts such as cmd+w for events from the system queue (measured in
+/// TextEdit), so a combo with modifiers goes through the HID tap, after requireTarget checked the app is in front.
+func postKey(_ code: CGKeyCode, flags: CGEventFlags, to pid: Int) {
   for down in [true, false] {
     guard let event = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down) else { continue }
     event.flags = flags
-    event.post(tap: .cghidEventTap)
+    if flags.isEmpty { event.postToPid(pid_t(pid)) } else { event.post(tap: .cghidEventTap) }
     usleep(12_000)
   }
   usleep(100_000)
@@ -451,9 +573,9 @@ func postKey(_ code: CGKeyCode, flags: CGEventFlags) {
 func key(_ options: [String: String]) -> Never {
   requireAccessibility()
   guard let combo = options["combo"], !combo.isEmpty else { fail("--combo is required", code: "usage") }
-  // "cmd++" means cmd and the plus key's neighbour "=", so split on "+" but keep a trailing "+" as a key name.
-  var parts = combo.lowercased().split(separator: "+", omittingEmptySubsequences: true).map(String.init)
-  if combo.hasSuffix("++") { parts.append("=") }
+  // Mirrored by parseKeyCombo in src/screen/index.ts, which checks a combo before the helper runs.
+  var parts = combo.lowercased().split(separator: "+", omittingEmptySubsequences: false).map(String.init)
+  if parts.contains("") { fail("\(combo) has an empty part; write keys like cmd+shift+t", code: "usage") }
   guard let last = parts.popLast() else { fail("--combo is empty", code: "usage") }
   var flags: CGEventFlags = []
   for name in parts {
@@ -467,17 +589,20 @@ func key(_ options: [String: String]) -> Never {
       "unknown key \(last) in \(combo); use a letter, a digit or a name like return, tab, esc, space, delete, left or f5",
       code: "usage")
   }
-  postKey(code, flags: flags)
+  let pid = requireTargetOption(options)
+  postKey(code, flags: flags, to: pid)
   succeed(["ok": true, "combo": combo])
 }
 
 /// Typed as Unicode strings, so any character arrives as itself whatever the keyboard layout; newlines press Return.
 func typeText(_ options: [String: String]) -> Never {
   requireAccessibility()
-  guard let text = options["text"] else { fail("--text is required", code: "usage") }
+  guard let raw = options["text"] else { fail("--text is required", code: "usage") }
+  let pid = requireTargetOption(options)
+  let text = raw.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
   let lines = text.components(separatedBy: "\n")
   for (i, line) in lines.enumerated() {
-    if i > 0 { postKey(0x24, flags: []) }
+    if i > 0 { postKey(0x24, flags: [], to: pid) }
     var units = Array(line.utf16)
     while !units.isEmpty {
       // CGEvent carries at most 20 UTF-16 units per event.
@@ -488,7 +613,7 @@ func typeText(_ options: [String: String]) -> Never {
       for down in [true, false] {
         guard let event = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: down) else { continue }
         event.keyboardSetUnicodeString(stringLength: chunk.count, unicodeString: chunk)
-        event.post(tap: .cghidEventTap)
+        event.postToPid(pid_t(pid))
         usleep(5_000)
       }
       usleep(15_000)
@@ -504,6 +629,9 @@ func scroll(_ options: [String: String]) -> Never {
   requireAccessibility()
   let dy = Int32(doubleOption(options, "dy") ?? 0)
   let dx = Int32(doubleOption(options, "dx") ?? 0)
+  let pid = requireTargetOption(options)
+  // Scrolling goes to the window under the mouse, so that must be the target's.
+  if let mouse = CGEvent(source: nil)?.location { requirePointOwnedBy(pid, mouse) }
   guard
     let event = CGEvent(
       scrollWheelEvent2Source: nil, units: .line, wheelCount: 2, wheel1: -dy, wheel2: -dx, wheel3: 0)
@@ -558,17 +686,25 @@ func backingScale() -> CGFloat {
   NSScreen.main?.backingScaleFactor ?? 2
 }
 
-/// Runs async work from this synchronous command line tool.
+/// How long one capture may take before the helper gives up on it (quail's own timeout is 30 s).
+let captureSeconds = 12.0
+
+/// Runs async work from this synchronous command line tool, giving up after `captureSeconds`.
 func blocking<T>(_ work: @escaping () async throws -> T) throws -> T {
   let semaphore = DispatchSemaphore(value: 0)
-  var result: Result<T, Error>!
+  var result: Result<T, Error>?
   Task {
     do { result = .success(try await work()) } catch { result = .failure(error) }
     semaphore.signal()
   }
-  semaphore.wait()
-  return try result.get()
+  if semaphore.wait(timeout: .now() + captureSeconds) == .timedOut {
+    throw NSError(domain: "quail", code: 2, userInfo: [NSLocalizedDescriptionKey: "the capture took too long"])
+  }
+  return try result!.get()
 }
+
+/// The screencapture child, so a SIGTERM from quail's timeout takes it down too instead of leaving it running.
+var screencaptureChild: pid_t = 0
 
 func captureWithScreenCaptureKit(windowId: Int?, maxPixels: Int) throws -> Capture {
   try blocking {
@@ -619,7 +755,14 @@ func captureWithScreencapture(windowId: Int?, maxPixels: Int, out: String) -> Ca
   process.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
   process.arguments = args
   guard (try? process.run()) != nil else { return nil }
-  process.waitUntilExit()
+  screencaptureChild = process.processIdentifier
+  let deadline = Date().addingTimeInterval(captureSeconds)
+  while process.isRunning, Date() < deadline { usleep(50_000) }
+  if process.isRunning {
+    process.terminate()
+    return nil
+  }
+  screencaptureChild = 0
   guard process.terminationStatus == 0,
     let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: out) as CFURL, nil),
     let full = CGImageSourceCreateImageAtIndex(source, 0, nil)
@@ -653,8 +796,15 @@ func screenshot(_ options: [String: String]) -> Never {
   // ScreenCaptureKit's window filters assert unless this process has a window server connection, which AppKit opens.
   _ = NSApplication.shared
   guard let out = options["out"], !out.isEmpty else { fail("--out is required", code: "usage") }
+  guard out.hasPrefix("/") else { fail("--out must be an absolute path", code: "usage") }
   let maxPixels = intOption(options, "max") ?? 1280
   guard maxPixels >= 16 else { fail("--max must be at least 16", code: "usage") }
+  // A failed capture removes what it half-wrote, but never a file that was there before.
+  let existed = FileManager.default.fileExists(atPath: out)
+  func failCleanly(_ message: String, code: String = "error") -> Never {
+    if !existed { try? FileManager.default.removeItem(atPath: out) }
+    fail(message, code: code)
+  }
   let windowId = options["screen"] == nil ? intOption(options, "window") : nil
   var capture: Capture
   var via = "screencapturekit"
@@ -662,13 +812,14 @@ func screenshot(_ options: [String: String]) -> Never {
     capture = try captureWithScreenCaptureKit(windowId: windowId, maxPixels: maxPixels)
   } catch {
     guard let fallback = captureWithScreencapture(windowId: windowId, maxPixels: maxPixels, out: out) else {
-      if let id = windowId { fail("window \(id) isn't on screen; list windows again", code: "gone") }
-      fail("couldn't capture the screen: \(error.localizedDescription)")
+      if let id = windowId { failCleanly("window \(id) isn't on screen; list windows again", code: "gone") }
+      failCleanly("couldn't capture the screen: \(error.localizedDescription)")
     }
     capture = fallback
     via = "screencapture"
   }
-  guard writePNG(capture.image, to: out) else { fail("couldn't write \(out)") }
+  guard writePNG(capture.image, to: out) else { failCleanly("couldn't write \(out)") }
+  try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: out)
   let scale = capture.size.width / CGFloat(max(capture.image.width, 1))
   succeed([
     "path": out, "width": capture.image.width, "height": capture.image.height,
@@ -679,6 +830,11 @@ func screenshot(_ options: [String: String]) -> Never {
 }
 
 // MARK: - Main
+
+signal(SIGTERM) { _ in
+  if screencaptureChild > 0 { kill(screencaptureChild, SIGTERM) }
+  _exit(1)
+}
 
 let argv = Array(CommandLine.arguments.dropFirst())
 guard let command = argv.first else {
