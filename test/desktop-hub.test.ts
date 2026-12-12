@@ -211,7 +211,9 @@ describe('the session hub', () => {
     const a = client();
     const cwd = projectDir();
     const sessionId = (await a.result('session.open', { cwd, mode: 'chat' })).sessionId as string;
-    const live = (await client().result('session.live', {})).sessions as Record<string, unknown>[];
+    const reply = await client().result('session.live', {});
+    expect(reply.roots).toEqual([root]);
+    const live = reply.sessions as Record<string, unknown>[];
     expect(live).toEqual([expect.objectContaining({ sessionId, mode: 'chat', cwd, busy: false, clients: 1 })]);
   });
 

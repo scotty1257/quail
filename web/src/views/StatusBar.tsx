@@ -1,0 +1,27 @@
+import type { ReactNode } from 'react';
+import type { StatusLine } from '../store';
+
+/** The line under the composer, as in the terminal: mode, model, auto, plan mode and how full the context is. */
+export function StatusBar({
+  status,
+  context,
+}: {
+  status: StatusLine;
+  /** Tokens in use, and the window when known. */
+  context?: { used: number; limit?: number };
+}): ReactNode {
+  const percent = context?.limit ? Math.round((context.used / context.limit) * 100) : undefined;
+  return (
+    <footer className="status">
+      <span className={`mode mode-${status.mode}`}>{status.mode}</span>
+      <span className="model">{status.model}</span>
+      {status.auto && <span className="flag flag-auto">auto</span>}
+      {status.planMode && <span className="flag flag-plan">plan</span>}
+      {context && (
+        <span className="context" title={`${context.used.toLocaleString('en')} tokens sent with the last request`}>
+          {percent === undefined ? `${Math.round(context.used / 1000)}k tokens` : `${percent}% context`}
+        </span>
+      )}
+    </footer>
+  );
+}

@@ -133,7 +133,7 @@ const shape = (s: ConversationState) => s.transcript.blocks.map((b) => ({ ...b, 
 describe('Connection', () => {
   it('request resolves with its reply and rejects on an error reply', async () => {
     const { connection } = connect();
-    expect(await connection.request('session.live', {})).toEqual({ sessions: [] });
+    expect(await connection.request('session.live', {})).toEqual({ sessions: [], roots: [root] });
     await expect(connection.request('session.snapshot', { sessionId: 'nope' })).rejects.toMatchObject({
       code: 'notFound',
     });
@@ -271,5 +271,17 @@ describe('applyFrame', () => {
     expect(s.status).toMatchObject({ mode: 'code', auto: true, model: 'm' });
     const again = applyFrame(s, at(6, { kind: 'queue.updated', items: [] }));
     expect(again).toBe(s);
+  });
+});
+
+describe('context use', () => {
+  it('follows the prompt size of the last request', () => {
+    const s = applyFrame(emptyConversation(), {
+      kind: 'event',
+      sessionId: 's1',
+      seq: 1,
+      event: { type: 'request', promptTokens: 12000, newTokens: 300 },
+    } as EventFrame);
+    expect(s.status.contextUsed).toBe(12000);
   });
 });

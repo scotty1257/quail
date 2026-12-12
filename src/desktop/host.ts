@@ -57,11 +57,17 @@ interface Live {
   turns: number;
   turn?: RunningTurn;
   /** Messages sent with `queue: true` while a turn ran, oldest first; each runs when the turn before it ends. */
-  queue: string[];
+  queue: Input[];
   /** Prompts a slash command is waiting on (pick or confirm), by id, with the values they offered. */
   prompts: Map<string, { offered: Set<string>; resolve: (value: string | undefined) => void }>;
   /** Prompts asked so far; the next is `p${prompts + 1}`. */
   promptCount: number;
+}
+
+/** What the owner sent: the text, and any images (base64) that go with it. */
+interface Input {
+  text: string;
+  images?: string[];
 }
 
 /** What the session hub reads about the conversation a host serves. */
@@ -156,7 +162,7 @@ export class SessionHost {
       case 'session.close':
         return this.close(live);
       case 'turn.submit':
-        return this.submit(live, frame.params.text, frame.params.queue);
+        return this.submit(live, { text: frame.params.text, images: frame.params.images }, frame.params.queue);
       case 'turn.interrupt':
         return this.interrupt(live);
       case 'session.setAuto':
@@ -235,16 +241,16 @@ export class SessionHost {
     });
   }
 
-  private submit(live: Live, text: string, queue = false): Served {
+  private submit(live: Live, input: Input, queue = false): Served {
     if (live.turn && queue) {
-      live.queue.push(text);
+      live.queue.push(input);
       return ok({ queued: true }, () => this.queueChanged(live));
     }
     if (live.turn) return busy('A turn is already running. Wait for it to finish, or interrupt it.');
     const turn = this.newTurn(live);
     // The reply goes out before the turn starts, so the app always sees the turn's id before its first event.
     return ok({ turnId: turn.turnId }, () => {
-      turn.done = this.runTurn(live, turn, text);
+      turn.done = this.runTurn(live, turn, input);
     });
   }
 
@@ -256,25 +262,25 @@ export class SessionHost {
   }
 
   /** Start a turn now, from the queue or a command (/retry); a message while one runs joins the queue. */
-  private startTurn(live: Live, text: string): void {
+  private startTurn(live: Live, input: Input): void {
     if (live.turn) {
-      live.queue.push(text);
+      live.queue.push(input);
       this.queueChanged(live);
       return;
     }
     const turn = this.newTurn(live);
-    turn.done = this.runTurn(live, turn, text);
+    turn.done = this.runTurn(live, turn, input);
   }
 
   /** The newest queued message comes back to the composer (the terminal's ↑ on a queued message). */
   private recall(live: Live): Served {
-    const text = live.queue.pop();
-    if (text === undefined) return ok({ text: null });
-    return ok({ text }, () => this.queueChanged(live));
+    const input = live.queue.pop();
+    if (input === undefined) return ok({ text: null });
+    return ok({ text: input.text, ...(input.images ? { images: input.images } : {}) }, () => this.queueChanged(live));
   }
 
   private queueChanged(live: Live): void {
-    this.emitController(live, live.turn?.turnId, { kind: 'queue.updated', items: [...live.queue] });
+    this.emitController(live, live.turn?.turnId, { kind: 'queue.updated', items: live.queue.map((q) => q.text) });
   }
 
   /**
@@ -302,7 +308,7 @@ export class SessionHost {
       if (expanded.notice) this.emitEvent(live, undefined, { type: 'notice', text: expanded.notice });
       text = expanded.text;
     } else text = skillMessage(skill!, args);
-    this.startTurn(live, text);
+    this.startTurn(live, { text });
     return ok({ ran: true, turn: true });
   }
 
@@ -370,7 +376,7 @@ export class SessionHost {
         if (how === 'replay') this.replayInto(live);
       },
       refresh: () => this.statusChanged(live),
-      submit: async (text) => this.startTurn(live, text),
+      submit: async (text, o) => this.startTurn(live, { text, images: o?.images }),
       setAuto: (on) => {
         live.session.auto = on;
         if (on) live.session.planMode = false;
@@ -512,7 +518,7 @@ export class SessionHost {
   }
 
   /** Runs one turn to its end and reports how it ended. Never rejects: a failure is a notice and an error outcome. */
-  private async runTurn(live: Live, turn: RunningTurn, text: string): Promise<void> {
+  private async runTurn(live: Live, turn: RunningTurn, { text, images }: Input): Promise<void> {
     const { turnId } = turn;
     cancelCapture(live.session.id);
     this.emitController(live, turnId, { kind: 'turn.started', turnId, input: text });
@@ -522,6 +528,7 @@ export class SessionHost {
         signal: turn.controller.signal,
         approve: (req) => this.approve(live, turn, req),
         interactive: true,
+        ...(images?.length ? { images } : {}),
       });
       for await (const event of events) this.emitEvent(live, turnId, projectEvent(event));
       outcome = turn.controller.signal.aborted ? 'interrupted' : 'done';

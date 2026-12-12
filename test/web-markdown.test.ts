@@ -1,0 +1,78 @@
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it } from 'vitest';
+import { Markdown, safeHref } from '../web/src/markdown';
+
+const html = (text: string) => renderToStaticMarkup(createElement(Markdown, { text }));
+
+describe('renderMarkdown', () => {
+  it('hostile markup is inert', () => {
+    const hostile = [
+      '<script>alert(1)</script>',
+      '<img src=x onerror=alert(1)>',
+      '[x](javascript:alert(1))',
+      '<a href="data:text/html,<script>alert(1)</script>">click</a>',
+      '<div onclick="alert(1)">raw block</div>\n\nafter',
+      '![pic](javascript:alert(1))',
+      '[y](JaVaScRiPt:alert(1))',
+      '<iframe src="https://evil.example"></iframe>',
+    ];
+    for (const text of hostile) {
+      const out = html(text);
+      expect(out, text).not.toMatch(/<script|<img|<iframe|<div onclick/i);
+      expect(out, text).not.toMatch(/<[^>]*\son\w+=/i);
+      expect(out, text).not.toMatch(/href="(javascript|data):/i);
+    }
+    expect(html('<script>alert(1)</script>')).toContain('&lt;script&gt;');
+  });
+
+  it('renders headings, lists, tables, code fences and links', () => {
+    const out = html(
+      [
+        '# Title',
+        '',
+        'Some **bold**, *soft* and `code`.',
+        '',
+        '- one',
+        '- two',
+        '',
+        '1. first',
+        '',
+        '| a | b |',
+        '|---|---|',
+        '| 1 | 2 |',
+        '',
+        '```ts',
+        'const x = 1 < 2;',
+        '```',
+        '',
+        '[docs](https://example.com/docs) and <mailto:me@example.com>',
+      ].join('\n'),
+    );
+    expect(out).toContain('<h1>Title</h1>');
+    expect(out).toContain('<strong>bold</strong>');
+    expect(out).toContain('<em>soft</em>');
+    expect(out).toContain('<code>code</code>');
+    expect(out).toMatch(/<ul><li>one<\/li><li>two<\/li><\/ul>/);
+    expect(out).toContain('<ol>');
+    expect(out).toMatch(/<table>.*<th>a<\/th>.*<td>2<\/td>/);
+    expect(out).toMatch(/<pre[^>]*><code[^>]*>const x = 1 &lt; 2;<\/code><\/pre>/);
+    expect(out).toContain('href="https://example.com/docs"');
+    expect(out).toContain('rel="noreferrer noopener"');
+  });
+
+  it('allows only http, https and mailto links', () => {
+    expect(safeHref('https://a.example/x')).toBe('https://a.example/x');
+    expect(safeHref('mailto:me@example.com')).toBe('mailto:me@example.com');
+    for (const bad of [
+      'javascript:alert(1)',
+      ' javascript:x',
+      'data:text/html,x',
+      'vbscript:x',
+      'file:///etc/passwd',
+      '//evil.example',
+    ]) {
+      expect(safeHref(bad), bad).toBeUndefined();
+    }
+  });
+});

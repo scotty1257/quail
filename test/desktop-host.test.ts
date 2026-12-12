@@ -367,6 +367,16 @@ describe('session host', () => {
     expect(controllers('queue.updated').at(-1)).toEqual({ kind: 'queue.updated', items: [] });
   });
 
+  it('passes images from turn.submit to the model with the message', async () => {
+    const { sessionId } = await openSession(projectDir(), { mode: 'chat' });
+    fake.script = [{ content: 'A cat.' }];
+    const sub = request('turn.submit', { sessionId, text: 'what is this?', images: ['aGVsbG8='] });
+    await host.handle(sub);
+    await waitForController('turn.ended');
+    const sent = fake.requests[0] as { messages: { role: string; images?: string[] }[] };
+    expect(sent.messages.filter((m) => m.role === 'user').at(-1)?.images).toEqual(['aGVsbG8=']);
+  });
+
   it('runs a slash command from command.invoke and sends its output as command.output', async () => {
     const { sessionId } = await openSession(projectDir(), { mode: 'chat' });
     const inv = request('command.invoke', { sessionId, line: '/help' });

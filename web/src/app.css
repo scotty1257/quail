@@ -1,13 +1,30 @@
-/* quail's twilight palette, the terminal's colours (src/style.ts). C2 builds the page on these. */
+/*
+ * quail in the browser, in the terminal's twilight palette (src/style.ts): violet-tinted greys, lavender and orchid.
+ * One loud thing: the twilight gradient, which appears only as the composer's edge while quail is working.
+ * Everything else is quiet: filled panels instead of borders, as the terminal draws them.
+ */
 :root {
   --accent: #b794f6;
   --accent2: #e879f9;
+  --sky: #7dd3fc;
+  --rose: #f472b6;
+  --peach: #fdba74;
   --cream: #ede7ff;
+  --muted: #9088a8;
   --faint: #7a7392;
   --bg: #1a1625;
-  --panel: #231d33;
+  --panel: #2e2645;
+  --panel2: #211b31;
+  --ok: #8bd5a8;
+  --warn: #f5c26b;
+  --err: #f87171;
+  --twilight: linear-gradient(90deg, var(--sky), var(--accent), var(--accent2), var(--rose), var(--peach));
+  --sans: "Inter var", "SF Pro Text", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --mono: "JetBrains Mono", "SF Mono", ui-monospace, Menlo, monospace;
+  --measure: 72ch;
   color-scheme: dark;
 }
+
 * {
   box-sizing: border-box;
 }
@@ -19,16 +36,531 @@ body {
   color: var(--cream);
 }
 body {
-  font:
-    15px / 1.5 ui-sans-serif,
-    system-ui,
-    -apple-system,
-    sans-serif;
+  font: 16px / 1.55 var(--sans);
+  -webkit-font-smoothing: antialiased;
 }
-#root {
-  min-height: 100%;
+#root,
+.app {
+  height: 100%;
 }
+.app {
+  display: flex;
+  flex-direction: column;
+}
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+button {
+  font: inherit;
+  color: var(--cream);
+  background: var(--panel);
+  border: 0;
+  border-radius: 8px;
+  padding: 0.45rem 0.9rem;
+  cursor: pointer;
+}
+button:hover {
+  background: #3a3157;
+}
+button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+button.primary {
+  background: var(--accent);
+  color: #1a1625;
+  font-weight: 600;
+}
+button.primary:hover {
+  background: #c9aefa;
+}
+button.deny,
+button.stop {
+  background: transparent;
+  color: var(--rose);
+  box-shadow: inset 0 0 0 1px #f472b655;
+}
+button.quiet {
+  background: transparent;
+  color: var(--muted);
+}
+
+/* The connection line and errors sit above everything, briefly. */
 .connection {
-  padding: 1rem;
+  margin: 0;
+  padding: 0.4rem 1rem;
+  color: var(--muted);
+  font-size: 0.875rem;
+  background: var(--panel2);
+}
+.error {
+  margin: 0.5rem auto;
+  width: min(var(--measure), 100% - 2rem);
+  padding: 0.6rem 0.9rem;
+  border-radius: 8px;
+  background: #3b1e2e;
+  color: #fecdd3;
+}
+
+.home {
+  flex: 1;
+  display: grid;
+  place-content: center;
+  gap: 1.5rem;
+  text-align: center;
+}
+.home h1 {
+  margin: 0;
+  font-size: clamp(3rem, 12vw, 6rem);
+  font-weight: 700;
+  letter-spacing: -0.04em;
+  background: var(--twilight);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+/* The conversation: one reading column, the composer and status docked at the bottom. */
+.conversation {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+}
+.scroller {
+  flex: 1;
+  overflow-y: auto;
+  padding: 1.5rem 1rem 1rem;
+}
+.empty {
+  color: var(--faint);
+  text-align: center;
+  margin-top: 20vh;
+}
+.transcript {
+  list-style: none;
+  margin: 0 auto;
+  padding: 0;
+  width: min(var(--measure), 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+/* Your words sit in a filled panel; quail's answer is plain text on the page, as in the terminal. */
+.user-text {
+  margin: 0;
+  padding: 0.6rem 0.9rem;
+  border-radius: 10px;
+  background: var(--panel);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.assistant.streaming .md > :last-child::after {
+  content: "▍";
+  color: var(--accent);
+  animation: blink 1s steps(1) infinite;
+}
+@keyframes blink {
+  50% {
+    opacity: 0;
+  }
+}
+
+.thinking summary {
+  color: var(--faint);
+  cursor: pointer;
+  font-size: 0.875rem;
+}
+.thinking p {
+  color: var(--muted);
+  font-size: 0.9rem;
+  white-space: pre-wrap;
+  margin: 0.4rem 0 0;
+}
+
+.notice {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.9rem;
+  padding-left: 0.9rem;
+  border-left: 2px solid var(--panel);
+}
+
+/* A run of tool calls: one panel, one line per call. */
+.tools {
+  background: var(--panel2);
+  border-radius: 10px;
+  padding: 0.35rem 0;
+}
+.tool {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  gap: 0.75rem;
+  align-items: baseline;
+  padding: 0.2rem 0.9rem;
+  font-size: 0.875rem;
+}
+.tool-name {
+  font-family: var(--mono);
+  font-size: 0.8rem;
+  color: var(--accent);
+}
+.tool-label {
+  font-family: var(--mono);
+  font-size: 0.8rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tool-detail,
+.tool-time {
+  color: var(--faint);
+  white-space: nowrap;
+}
+.tool-running .tool-detail {
+  color: var(--sky);
+}
+.tool-error .tool-detail {
+  color: var(--err);
+}
+
+.plan {
+  list-style: none;
+  margin: 0;
+  padding: 0.6rem 0.9rem;
+  border-radius: 10px;
+  background: var(--panel2);
+}
+.step::before {
+  display: inline-block;
+  width: 1.4rem;
+  color: var(--faint);
+  content: "○";
+}
+.step-in_progress::before {
+  content: "◐";
+  color: var(--accent);
+}
+.step-done {
+  color: var(--muted);
+}
+.step-done::before {
+  content: "●";
+  color: var(--ok);
+}
+
+/* An approval waits for you: the one row that asks. Its edge takes the risk's colour. */
+.approval {
+  padding: 0.8rem 0.9rem;
+  border-radius: 10px;
+  background: var(--panel);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+.approval.risk-write {
+  box-shadow: inset 3px 0 0 var(--warn);
+}
+.approval.risk-exec {
+  box-shadow: inset 3px 0 0 var(--rose);
+}
+.approval-what {
+  margin: 0 0 0.6rem;
+  font-family: var(--mono);
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
+.approval-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.approval-note {
+  flex-basis: 100%;
+}
+.approval-answer {
+  margin: 0;
+  color: var(--muted);
+}
+
+/* Markdown from the model. */
+.md > :first-child {
+  margin-top: 0;
+}
+.md > :last-child {
+  margin-bottom: 0;
+}
+.md h1,
+.md h2,
+.md h3 {
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+  margin: 1.2em 0 0.4em;
+}
+.md h1 {
+  font-size: 1.4rem;
+}
+.md h2 {
+  font-size: 1.2rem;
+}
+.md h3 {
+  font-size: 1.05rem;
+}
+.md a {
+  color: var(--sky);
+}
+.md code {
+  font-family: var(--mono);
+  font-size: 0.85em;
+  background: var(--panel2);
+  border-radius: 4px;
+  padding: 0.1em 0.3em;
+}
+.md blockquote {
+  margin: 0;
+  padding-left: 0.9rem;
+  border-left: 2px solid var(--accent);
+  color: var(--muted);
+}
+.code {
+  margin: 0.6rem 0;
+  padding: 0.75rem 0.9rem;
+  border-radius: 8px;
+  background: var(--panel2);
+  overflow-x: auto;
+  font: 0.85rem / 1.5 var(--mono);
+}
+.code code {
+  background: none;
+  padding: 0;
+}
+.table-scroll {
+  overflow-x: auto;
+}
+.md table {
+  border-collapse: collapse;
+  font-size: 0.9rem;
+}
+.md th,
+.md td {
+  padding: 0.3rem 0.7rem;
+  text-align: left;
+  border-bottom: 1px solid var(--panel);
+}
+
+.command-output {
+  margin: 1rem auto 0;
+  width: min(var(--measure), 100%);
+  padding: 0.75rem 0.9rem;
+  border-radius: 10px;
+  background: var(--panel2);
+}
+
+.jump {
+  position: absolute;
+  right: 1rem;
+  bottom: 8.5rem;
+  background: var(--accent);
+  color: #1a1625;
+  font-weight: 600;
+}
+
+/* A command's question. */
+.prompt {
+  margin: 0 auto 0.5rem;
+  width: min(var(--measure), 100% - 2rem);
+  padding: 0.9rem;
+  border-radius: 10px;
+  background: var(--panel);
+  max-height: 50vh;
+  overflow-y: auto;
+}
+.prompt h2 {
+  margin: 0 0 0.5rem;
+  font-size: 1rem;
+}
+.prompt-items {
+  list-style: none;
+  margin: 0 0 0.5rem;
+  padding: 0;
+}
+.prompt-items button {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  background: transparent;
+  text-align: left;
+}
+.prompt-items button:hover {
+  background: var(--panel2);
+}
+
+/* The composer. While quail works, its top edge is the twilight gradient: the one loud thing on the page. */
+.composer {
+  position: relative;
+  margin: 0 auto;
+  width: min(var(--measure), 100% - 2rem);
+  padding: 0.5rem;
+  border-radius: 12px;
+  background: var(--panel);
+}
+.composer.working::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 2px;
+  border-radius: 12px 12px 0 0;
+  background: var(--twilight);
+  background-size: 200% 100%;
+  animation: twilight 2.4s linear infinite;
+}
+@keyframes twilight {
+  to {
+    background-position: -200% 0;
+  }
+}
+.composer-row {
+  display: flex;
+  gap: 0.5rem;
+  align-items: flex-end;
+}
+.composer textarea {
+  flex: 1;
+  resize: none;
+  min-height: 2.5rem;
+  max-height: 40vh;
+  field-sizing: content;
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  padding: 0.5rem;
+}
+.composer textarea:focus {
+  outline: none;
+}
+.composer:focus-within {
+  box-shadow: 0 0 0 1px var(--accent);
+}
+.queued {
+  list-style: none;
+  margin: 0 0 0.4rem;
+  padding: 0 0.5rem;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+.queued li::before {
+  content: "waiting: ";
+  color: var(--faint);
+}
+.menu {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(100% + 0.4rem);
+  list-style: none;
+  margin: 0;
+  padding: 0.3rem;
+  border-radius: 10px;
+  background: var(--panel2);
+  max-height: 40vh;
+  overflow-y: auto;
+}
+.menu-item {
+  width: 100%;
+  background: transparent;
+  text-align: left;
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.35rem 0.6rem;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.menu-item.selected {
+  background: var(--panel);
+}
+.menu-label {
+  font-family: var(--mono);
+  font-size: 0.85rem;
+}
+.menu-hint {
+  color: var(--faint);
+  font-size: 0.85rem;
+}
+.attachments {
+  display: flex;
+  gap: 0.4rem;
+  padding: 0 0.5rem 0.4rem;
+}
+.attachment {
+  padding: 0;
+  background: none;
+}
+.attachment img {
+  width: 3.5rem;
+  height: 3.5rem;
+  object-fit: cover;
+  border-radius: 6px;
+  display: block;
+}
+
+/* The status line, like the terminal's. */
+.status {
+  display: flex;
+  gap: 0.9rem;
+  justify-content: center;
+  padding: 0.4rem 1rem calc(0.4rem + env(safe-area-inset-bottom));
+  font-size: 0.8rem;
+  color: var(--faint);
+}
+.mode {
+  color: var(--accent);
+}
+.flag-auto {
+  color: var(--warn);
+}
+.flag-plan {
+  color: var(--sky);
+}
+
+@media (max-width: 600px) {
+  body {
+    font-size: 15px;
+  }
+  .scroller {
+    padding: 1rem 0.75rem;
+  }
+  .tool {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .tool-detail,
+  .tool-time {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .composer.working::before,
+  .assistant.streaming .md > :last-child::after {
+    animation: none;
+  }
+}
+
+.approval-note input {
+  width: 100%;
+  font: inherit;
+  font-size: 0.9rem;
+  color: var(--cream);
+  background: var(--panel2);
+  border: 0;
+  border-radius: 8px;
+  padding: 0.45rem 0.7rem;
+}
+.approval-note input::placeholder,
+.composer textarea::placeholder {
   color: var(--faint);
 }

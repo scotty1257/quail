@@ -126,7 +126,12 @@ export class SessionHub {
       case 'session.attach':
         return this.attachTo(client, frame as Extract<RequestFrame, { method: 'session.attach' }>);
       case 'session.live':
-        return send(client, { kind: 'reply', requestId: frame.requestId, ok: true, result: { sessions: this.live() } });
+        return send(client, {
+          kind: 'reply',
+          requestId: frame.requestId,
+          ok: true,
+          result: { sessions: this.live(), roots: this.roots },
+        });
       case 'command.list':
         // Any host answers this the same way; a throwaway one keeps the list in one place.
         return new SessionHost({ config: this.config, send: (f) => send(client, f) }).handle(frame);
