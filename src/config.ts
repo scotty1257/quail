@@ -145,7 +145,11 @@ export interface Config {
    * What quail remembers about you. capture: auto saves facts from every conversation without asking (with a notice
    * and /memory undo), ask offers them for review when a chat ends, off saves only what you or the model save.
    */
-  memory: { capture: 'auto' | 'ask' | 'off' };
+  memory: {
+    capture: 'auto' | 'ask' | 'off';
+    /** The quail web server this Mac's memory syncs with (`quail remote login`). Empty: memory stays on this Mac. */
+    remote: string;
+  };
   /** Models whose context is pinned by the active profile (num_ctx is then never sent). Set by loadConfig. */
   pinned?: string[];
   /** The config file didn't parse (only set for `quail doctor`, which carries on with the defaults). */
@@ -298,7 +302,7 @@ export const DEFAULTS: Config = {
   tools: { surface: 'core', maxOutputTokens: 4000 },
   edits: { maxRewriteLines: 40 },
   profile: '',
-  memory: { capture: 'auto' },
+  memory: { capture: 'auto', remote: '' },
   providers: DEFAULT_PROVIDERS,
 };
 
@@ -527,6 +531,7 @@ export const CONFIG_TEMPLATE = `# quail configuration — every key is optional;
 
 [memory]
 # capture = "auto"    # auto (remember facts about you as you talk; /memory undo) | ask (review when a chat ends) | off
+# remote = ""         # your quail web address; set by quail remote login, and memory syncs with it
 
 [theme]
 # accent = "#b794f6"

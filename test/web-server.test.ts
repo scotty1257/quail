@@ -34,7 +34,7 @@ function testConfig(): Config {
     grounding: 'off',
     checkpoints: false,
     models,
-    memory: { capture: 'off' },
+    memory: { capture: 'off', remote: '' },
   };
 }
 
@@ -209,6 +209,13 @@ describe('quail web', () => {
       expect(res.headers['referrer-policy']).toBe('no-referrer');
       expect(res.headers['strict-transport-security']).toMatch(/max-age=\d+/);
     }
+  });
+
+  it('serves the memory sync routes to a signed-in device only', async () => {
+    expect((await get('/api/memory/events?after=0')).status).toBe(401);
+    const signedIn = await get('/api/memory/events?after=0', { cookie: signedInCookie() });
+    expect(signedIn.status).toBe(200);
+    expect(JSON.parse(signedIn.body)).toEqual({ events: [], next: 0 });
   });
 
   it('refuses a request for another Host name', async () => {

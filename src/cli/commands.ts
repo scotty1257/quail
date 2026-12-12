@@ -10,6 +10,7 @@ import { memoryCommand } from './memory';
 import { modelsCommand } from './models';
 import { profileCommand } from './profile';
 import { pullCommand } from './pull';
+import { remoteCommand } from './remote';
 import { serveCommand } from './serve';
 import { sessionsCommand } from './sessions';
 import { settingsCommand } from './settings';
@@ -43,6 +44,7 @@ export const COMMANDS: Readonly<Record<string, Command>> = {
   doctor: doctorCommand,
   trust: trustCommand,
   web: webCommand,
+  remote: remoteCommand,
 };
 
 /** The subcommands that start a session; any other first word is the start of a chat prompt. */

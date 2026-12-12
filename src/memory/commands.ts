@@ -18,6 +18,7 @@ import { entitiesWithCounts } from './classify';
 import { searchEpisodes } from './episodes';
 import { recall } from './index';
 import { PROFILE_SECTIONS, type Profile, rebuildProfile, storedProfile } from './profile';
+import { syncMemory, syncSummary } from './sync';
 
 /** What a /memory subcommand produced: Markdown for the transcript, or a one-line notice. */
 export interface MemoryCommandResult {
@@ -26,7 +27,7 @@ export interface MemoryCommandResult {
 }
 
 const USAGE =
-  '/memory · search <text> · edit <id> <text> · forget <id> · undo · history <id> · profile [rebuild] · people';
+  '/memory · search <text> · edit <id> <text> · forget <id> · undo · history <id> · profile [rebuild] · people · sync';
 
 const day = (ms: number) =>
   new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
@@ -162,6 +163,8 @@ export async function runMemoryCommand(c: Config, args: string[]): Promise<Memor
       return { markdown: profileMarkdown(storedProfile()) };
     case 'people':
       return people();
+    case 'sync':
+      return { notice: syncSummary(await syncMemory(c), c.memory.remote) };
     default:
       return error(`Unknown: /memory ${sub}. Try ${USAGE}`);
   }

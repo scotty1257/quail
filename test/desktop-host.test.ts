@@ -48,7 +48,7 @@ function testConfig(): Config {
     grounding: 'off',
     checkpoints: false,
     models,
-    memory: { capture: 'off' },
+    memory: { capture: 'off', remote: '' },
   };
 }
 
@@ -182,7 +182,7 @@ describe('session host', () => {
 
   it('remembers facts from a turn when the session closes and says so in a notice', async () => {
     host = new SessionHost({
-      config: { ...testConfig(), memory: { capture: 'auto' } },
+      config: { ...testConfig(), memory: { capture: 'auto', remote: '' } },
       send: (f) => frames.push(f),
     });
     fake.script = [

@@ -22,6 +22,11 @@ ${chalk.bold('Usage')}
   quail profile [pin|check|use…]  pin model build, template and server settings (quail profile help)
   quail bench [run|forced|live…]  measure cache reuse, prefill and success (quail bench help)
   quail serve [port]             local HTTP API over the agent (127.0.0.1, default port 4317, needs the token it prints)
+  quail web [--origin url]       serve quail to your browser (passkeys; see docs/web/deploy.md for Fly.io)
+  quail web enroll               on the server: print a one-time link that adds a passkey for a new device
+  quail web token <device>       on the server: print a bearer token for a machine without a browser
+  quail remote login <address>   link this Mac to quail web (approve it in the browser) so memory syncs both ways
+  quail remote status|logout     sync memory now and say how it went, or forget this Mac's token
   quail models                   list local models and quail's defaults
   quail models openrouter [words]  OpenRouter models: context, price, tool calling
   quail models nvidia [words]    NVIDIA NIM models: context, vision, tool calling

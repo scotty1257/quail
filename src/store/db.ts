@@ -152,6 +152,23 @@ function setAside(path: string): string {
   return backup;
 }
 
+/**
+ * Run `fn` against the database at `path` instead of this process's own, then put the own one back. The memory sync
+ * tests run the cloud's routes in the same process as the Mac's store, each on its own file. `fn` must not await:
+ * everything it does happens while the other database is in place.
+ */
+export function withDatabase<T>(path: string, fn: () => T): T {
+  const own = db;
+  db = undefined;
+  try {
+    getDb(path);
+    return fn();
+  } finally {
+    (db as DB | undefined)?.close();
+    db = own;
+  }
+}
+
 /** Close the database, which also folds the write-ahead log back into it. getDb opens it again if needed. */
 export function closeDb() {
   const open = db;

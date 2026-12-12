@@ -66,6 +66,8 @@ steps to run yourself, in order.
 
 - `fly deploy` ships a new version. Open conversations are saved first and reopen from their save, with a notice.
 - `fly logs` shows the server's output.
-- A token for the Mac's memory sync: `fly ssh console --user quail -C "node /app/dist/quail.js web token mac"`.
+- Share memory with the Mac: run `quail remote login https://quail.example.com` there, open the link it prints in a
+  signed-in browser, check the six letters match, and approve. Memory then syncs when the terminal starts, after
+  each capture and on `/memory sync`; the cloud decides the order when both sides changed one memory.
 - To remove a device, use Settings ▸ Signed-in devices in the browser. The last passkey can't be removed from a page;
   enrol another device first.

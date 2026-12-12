@@ -158,3 +158,12 @@ export function recentEpisodes(limit = 20): Episode[] {
     toEpisode,
   );
 }
+
+/** Episodes stored at or after `at`, oldest first: what memory sync sends and serves. */
+export function episodesSince(at: number, limit = 200): Episode[] {
+  return (
+    getDb()
+      .prepare('SELECT * FROM episodes WHERE at >= ? ORDER BY at, session_id LIMIT ?')
+      .all(at, limit) as unknown as EpisodeRow[]
+  ).map(toEpisode);
+}

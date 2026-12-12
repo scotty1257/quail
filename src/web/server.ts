@@ -6,6 +6,7 @@ import { WebSocketServer } from 'ws';
 import type { Config } from '../config';
 import type { SessionHub } from '../desktop/hub';
 import { MAX_FRAME_BYTES } from '../desktop/protocol';
+import { handleApi } from './api';
 import { type AuthOptions, handleAuth, principalOf } from './auth';
 import { serveSocket } from './wschannel';
 
@@ -88,6 +89,7 @@ async function route(req: IncomingMessage, res: ServerResponse, host: string, au
     return json(res, 403, { error: `This server answers only at ${host}.` });
   }
   if (await handleAuth(req, res, auth)) return;
+  if (await handleApi(req, res, { origin: auth.origin })) return;
   if (req.method !== 'GET' && req.method !== 'HEAD') return json(res, 405, { error: 'Use GET.' });
   serveStatic(req, res, path, staticRoot);
 }

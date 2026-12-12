@@ -129,7 +129,8 @@ export function endSession(id: string): void {
 
 /**
  * A bearer token for a machine without a browser (the Mac's memory sync). Shown once; the database keeps its hash.
- * Issued only from the server's own command line (`quail web token <device>`).
+ * Issued from the server's own command line (`quail web token <device>`), or when the signed-in owner approves a
+ * device link from `quail remote login`.
  */
 export function issueDeviceToken(device: string, now = Date.now()): string {
   const token = newSecret();

@@ -9,9 +9,10 @@ export type Route =
   | { page: 'health' }
   | { page: 'signin' }
   | { page: 'enroll' }
+  | { page: 'approve' }
   | { page: 'notFound' };
 
-const PAGES = ['sessions', 'projects', 'memory', 'settings', 'health', 'signin', 'enroll'] as const;
+const PAGES = ['sessions', 'projects', 'memory', 'settings', 'health', 'signin', 'enroll', 'approve'] as const;
 
 /** A conversation id as the engine makes them: letters, digits, dashes and underscores. */
 const ID = /^[\w-]{1,128}$/;

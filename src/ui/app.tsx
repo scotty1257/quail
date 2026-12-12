@@ -53,6 +53,8 @@ export interface AppProps {
   showBanner?: boolean;
   /** Resolves when the model has been loaded in the background. */
   warm?: Promise<void>;
+  /** The memory sync started with the terminal: resolves to a notice when it failed. */
+  memorySync?: Promise<string | undefined>;
   /** Fill the terminal (alternate screen) with a scrollable transcript instead of printing into scrollback. */
   fullscreen?: boolean;
   /** What the start-up trust picker turned on, said once the app opens. */
@@ -69,6 +71,7 @@ export function App({
   codeFromRepo,
   showBanner = true,
   warm,
+  memorySync,
   fullscreen = false,
   trustedNotice,
   onSession,
@@ -181,6 +184,12 @@ export function App({
   useEffect(() => {
     warm?.then(() => setModelReady(true));
   }, [warm]);
+
+  // notice is a new function every render; the sync's promise is what decides when this runs.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs once per sync, see above
+  useEffect(() => {
+    memorySync?.then((text) => text && notice(text, 'warn')).catch(() => {});
+  }, [memorySync]);
 
   // Custom status line: a shell command from the config, given the session as JSON.
   const [statusText, refreshStatus] = useStatusLine(sessionRef);

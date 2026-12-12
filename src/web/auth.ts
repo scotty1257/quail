@@ -47,7 +47,8 @@ const CHALLENGE_MS = 5 * 60_000;
 const ATTEMPTS_PER_MINUTE = 10;
 /** A request body larger than this is refused unread: a WebAuthn response is a few kilobytes. */
 const MAX_BODY_BYTES = 64 * 1024;
-const SECRET_SHAPE = /^[\w-]{20,100}$/;
+/** The shape of every secret quail issues (newSecret): a cookie, bearer or enrolment token that isn't this is nobody. */
+export const SECRET_SHAPE = /^[\w-]{20,100}$/;
 
 /** A challenge handed to a browser, single use: the first verify that names it consumes it, pass or fail. */
 interface Challenge {
@@ -287,12 +288,15 @@ function addressOf(req: IncomingMessage, o: AuthOptions): string {
 }
 
 /** The body as a JSON object, or undefined when it is too big, not JSON, or not an object. An empty body is {}. */
-async function readJson(req: IncomingMessage): Promise<Record<string, unknown> | undefined> {
+export async function readJson(
+  req: IncomingMessage,
+  maxBytes = MAX_BODY_BYTES,
+): Promise<Record<string, unknown> | undefined> {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of req) {
     size += (chunk as Buffer).length;
-    if (size > MAX_BODY_BYTES) return undefined;
+    if (size > maxBytes) return undefined;
     chunks.push(chunk as Buffer);
   }
   const text = Buffer.concat(chunks).toString('utf8');
@@ -305,7 +309,7 @@ async function readJson(req: IncomingMessage): Promise<Record<string, unknown> |
   }
 }
 
-function cookieValue(header: string | undefined, name: string): string | undefined {
+export function cookieValue(header: string | undefined, name: string): string | undefined {
   for (const part of (header ?? '').split(';')) {
     const eq = part.indexOf('=');
     if (eq > 0 && part.slice(0, eq).trim() === name) return part.slice(eq + 1).trim();

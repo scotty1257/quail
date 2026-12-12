@@ -101,6 +101,10 @@ export function migrateMemorySchema(handle: Handle, addColumn: (h: Handle, t: st
       from_events INTEGER NOT NULL
     );
     CREATE TABLE IF NOT EXISTS memory_capture (session_id TEXT PRIMARY KEY, upto INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS memory_sync (
+      remote TEXT PRIMARY KEY, events_after INTEGER NOT NULL DEFAULT 0,
+      episodes_pushed INTEGER NOT NULL DEFAULT 0, episodes_pulled INTEGER NOT NULL DEFAULT 0
+    );
     CREATE TABLE IF NOT EXISTS memory_entities (
       id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, kind TEXT NOT NULL
     );
@@ -473,6 +477,62 @@ export function applyEvent(e: MemoryEvent): 'applied' | 'duplicate' {
       .run(e.uid, e.memoryUid, e.op, e.at, e.origin, JSON.stringify(r), e.synced ? 1 : 0);
     return 'applied';
   });
+}
+
+/**
+ * Make the memory match `record`, without a journal entry: after a pull, each memory takes the record of its latest
+ * event in the server's order, even when that event was this device's own and already in the journal. That is how two
+ * edits of one memory settle the same way on every device.
+ */
+export function restateRecord(memoryUid: string, record: MemoryRecord): void {
+  tx((handle) => {
+    const now = handle.prepare('SELECT id, text FROM memories WHERE uid = ?').get(memoryUid) as
+      | { id: number; text: string }
+      | undefined;
+    if (!now) return;
+    handle
+      .prepare(
+        'UPDATE memories SET text = ?, kind = ?, status = ?, superseded_by = ?, sensitive = ?, updated = ? WHERE id = ?',
+      )
+      .run(
+        record.text,
+        record.kind,
+        record.status,
+        record.supersededBy,
+        record.sensitive ? 1 : 0,
+        record.updated,
+        now.id,
+      );
+    if (now.text !== record.text) handle.prepare('UPDATE memories SET embedding = NULL WHERE id = ?').run(now.id);
+  });
+}
+
+/** Where this device is in its sync with `remote`: the server's last event seq and the episode times pushed and pulled. */
+export interface SyncCursor {
+  eventsAfter: number;
+  episodesPushed: number;
+  episodesPulled: number;
+}
+
+export function syncCursor(remote: string): SyncCursor {
+  const r = getDb()
+    .prepare('SELECT events_after, episodes_pushed, episodes_pulled FROM memory_sync WHERE remote = ?')
+    .get(remote) as { events_after: number; episodes_pushed: number; episodes_pulled: number } | undefined;
+  return {
+    eventsAfter: r?.events_after ?? 0,
+    episodesPushed: r?.episodes_pushed ?? 0,
+    episodesPulled: r?.episodes_pulled ?? 0,
+  };
+}
+
+export function saveSyncCursor(remote: string, c: SyncCursor): void {
+  getDb()
+    .prepare(
+      `INSERT INTO memory_sync (remote, events_after, episodes_pushed, episodes_pulled) VALUES (?, ?, ?, ?)
+       ON CONFLICT(remote) DO UPDATE SET events_after = excluded.events_after,
+       episodes_pushed = excluded.episodes_pushed, episodes_pulled = excluded.episodes_pulled`,
+    )
+    .run(remote, c.eventsAfter, c.episodesPushed, c.episodesPulled);
 }
 
 /** Note that these memories went into a prompt: recall ranking and the Memory page read the counts. */

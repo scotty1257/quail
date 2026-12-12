@@ -5,6 +5,7 @@ import { Attention } from './attention';
 import { Connection, type ConnectionState } from './connection';
 import { parseRoute, type Route, routePath } from './router';
 import { Conversations } from './store';
+import { ApprovePage } from './views/Approve';
 import { Conversation } from './views/Conversation';
 import { HealthPage } from './views/Health';
 import { HomePage } from './views/Home';
@@ -161,6 +162,8 @@ function Body({
       return <SettingsPage request={request} />;
     case 'health':
       return <HealthPage request={request} version={connection.engineVersion} />;
+    case 'approve':
+      return <ApprovePage />;
     case 'notFound':
       return (
         <main className="page">

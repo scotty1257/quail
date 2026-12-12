@@ -54,7 +54,7 @@ describe('slash commands in the browser', () => {
     grounding: 'off',
     checkpoints: false,
     models: Object.fromEntries(Object.keys(DEFAULTS.models).map((k) => [k, 'small'])) as Config['models'],
-    memory: { capture: 'off' },
+    memory: { capture: 'off', remote: '' },
   });
 
   /** Runs one command line in a fresh chat over the protocol, answering any question it asks with cancel. */

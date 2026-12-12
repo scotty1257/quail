@@ -71,6 +71,18 @@ describe('quail --help', () => {
   });
 });
 
+describe('quail --help for the web', () => {
+  it('lists every top-level command, quail web and quail remote included', async () => {
+    const { HELP } = await import('../src/cli/help');
+    const { COMMANDS } = await import('../src/cli/commands');
+    for (const name of Object.keys(COMMANDS).filter((n) => n !== 'memories' && n !== 'help')) {
+      expect(HELP, name).toContain(`quail ${name}`);
+    }
+    expect(HELP).toContain('quail remote login <address>');
+    expect(HELP).toContain('quail web enroll');
+  });
+});
+
 describe('quail --help copy', () => {
   it('points at /help inside quail, names the aliases, and says what doctor really checks', async () => {
     const { HELP } = await import('../src/cli/help');

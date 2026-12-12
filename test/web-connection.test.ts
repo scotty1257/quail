@@ -29,7 +29,7 @@ function testConfig(): Config {
     grounding: 'off',
     checkpoints: false,
     models,
-    memory: { capture: 'off' },
+    memory: { capture: 'off', remote: '' },
   };
 }
 

@@ -5,6 +5,7 @@ import { summariseEpisode } from './episodes';
 import { saveMemory, suggestMemories } from './index';
 import { profileIsStale, rebuildProfile } from './profile';
 import { looksSecret } from './secret';
+import { syncMemory } from './sync';
 
 /** How long after a turn ends capture waits, so a quick follow-up message cancels it instead of racing it. */
 const CAPTURE_DELAY_MS = 20_000;
@@ -66,12 +67,24 @@ export function scheduleCapture(c: Config, s: CaptureSource, onSaved: (saved: Me
     try {
       const saved = await captureFromSession(c, s);
       if (saved.length) onSaved(saved);
-      if (profileIsStale()) await rebuildProfile(c);
+      await afterCapture(c);
     } catch {}
   };
   const timer = setTimeout(run, CAPTURE_DELAY_MS);
   timer.unref?.();
   pending.set(s.id, { timer, run });
+}
+
+/**
+ * What follows a capture. A Mac that syncs sends what it saved to the cloud and takes the cloud's profile, which is
+ * built there from every device's memories; otherwise the profile is rebuilt here once enough has changed.
+ */
+export async function afterCapture(c: Config): Promise<void> {
+  if (c.memory.remote) {
+    await syncMemory(c);
+    return;
+  }
+  if (profileIsStale()) await rebuildProfile(c);
 }
 
 /** Cancel a session's scheduled capture: a new turn started. */

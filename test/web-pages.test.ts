@@ -2,6 +2,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { parseRoute, routePath } from '../web/src/router';
+import { ApproveView, approveDevice, pendingDevice } from '../web/src/views/Approve';
 import { HealthPage } from '../web/src/views/Health';
 import { MemoryView } from '../web/src/views/Memory';
 import { cloneParams } from '../web/src/views/Projects';
@@ -23,6 +24,7 @@ describe('the router', () => {
       ['/health', { page: 'health' }],
       ['/signin', { page: 'signin' }],
       ['/enroll', { page: 'enroll' }],
+      ['/approve', { page: 'approve' }],
     ];
     for (const [path, route] of cases) {
       expect(parseRoute(path)).toEqual(route);
@@ -175,5 +177,39 @@ describe('the projects page', () => {
       url: 'https://github.com/me/site.git',
       name: 'site-2',
     });
+  });
+});
+
+describe('the device approval page', () => {
+  it('names the device and its check letters, and approves with the code from the link', async () => {
+    const out = html(
+      createElement(ApproveView, { link: { device: 'studio mac', check: 'A1B2C3' }, onApprove: () => {} }),
+    );
+    expect(out).toContain('studio mac');
+    expect(out).toContain('A1B2C3');
+    expect(out).toContain('Approve studio mac');
+
+    const calls: [string, RequestInit | undefined][] = [];
+    const fetchFn = (async (url: string, init?: RequestInit) => {
+      calls.push([url, init]);
+      return new Response(
+        JSON.stringify(init ? { approved: 'studio mac' } : { device: 'studio mac', check: 'A1B2C3' }),
+      );
+    }) as typeof fetch;
+    expect(await pendingDevice('abc_DEF-123', fetchFn)).toEqual({ device: 'studio mac', check: 'A1B2C3' });
+    expect(calls[0][0]).toBe('/api/device/pending?code=abc_DEF-123');
+    await approveDevice('abc_DEF-123', fetchFn);
+    expect(calls[1]).toEqual([
+      '/api/device/approve',
+      expect.objectContaining({ method: 'POST', body: '{"code":"abc_DEF-123"}' }),
+    ]);
+  });
+
+  it("says what to do when the link has expired, in the server's words", async () => {
+    const gone = (async () =>
+      new Response(JSON.stringify({ error: 'That link has expired or was used. Run quail remote login again.' }), {
+        status: 404,
+      })) as unknown as typeof fetch;
+    await expect(pendingDevice('abc_DEF-123', gone)).rejects.toThrow(/Run quail remote login again/);
   });
 });

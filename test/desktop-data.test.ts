@@ -24,7 +24,7 @@ afterAll(() => fake.close());
 
 function testConfig(): Config {
   const models = Object.fromEntries(Object.keys(DEFAULTS.models).map((k) => [k, 'small'])) as Config['models'];
-  return { ...structuredClone(DEFAULTS), host: fake.host, models, memory: { capture: 'off' } };
+  return { ...structuredClone(DEFAULTS), host: fake.host, models, memory: { capture: 'off', remote: '' } };
 }
 
 let ctx: DataContext;

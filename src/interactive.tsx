@@ -43,6 +43,8 @@ export async function runInteractive(session: Session, o: InteractiveOptions): P
   const { config, interactive, worktree } = o;
   let current = session;
   void backfillEmbeddings(config).catch(() => {});
+  // Memory syncs with quail web at start when memory.remote is set; only a failure says anything.
+  const memorySync = config.memory.remote ? import('./memory/sync').then((m) => m.backgroundSync(config)) : undefined;
   void import('./tools/output').then((m) => m.sweepScratch()).catch(() => {});
   void import('./housekeeping')
     .then((m) => m.housekeeping({ telemetryDays: config.telemetryDays, checkpointDays: config.checkpointDays }))
@@ -103,6 +105,7 @@ export async function runInteractive(session: Session, o: InteractiveOptions): P
       codeFromRepo={o.codeFromRepo}
       showBanner={interactive}
       warm={warm}
+      memorySync={memorySync}
       fullscreen={fullscreen}
       trustedNotice={o.trustedNotice}
       onSession={(s) => {
