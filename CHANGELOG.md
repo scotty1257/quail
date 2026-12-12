@@ -155,6 +155,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - Cancelling now also stops an Ollama request that is still waiting for the model to load.
 
 ### Fixed
+- Opening a folder with Quail when the Mac app isn't running (Open With, dropping it on the Dock icon, `open -a Quail <folder>`) now opens the folder's window. Before, the app started with no window at all.
 - The Mac app's approval preview now colours added and removed lines; before, every diff line was the same grey.
 - An approval in the Mac app now waits for you however long you take. Before, the engine declined it after 30 seconds without an answer, often before you had switched back to the window from its notification, and the conversation showed it as declined, as if you had said no.
 - A recent folder whose parent shares the start of your home folder's name (`/Users/samuel` beside `/Users/sam`) no longer shows as `~uel`.

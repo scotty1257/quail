@@ -9,6 +9,8 @@ struct AppCommands: Commands {
     @AppStorage(RecentTargets.key) private var recentStore = ""
 
     var body: some Commands {
+        // The app delegate opens folders handed to the app before any window exists, through this.
+        let _ = OpenRequests.shared.opener = { [openWindow] target in openWindow(value: target) }
         CommandGroup(after: .newItem) {
             Button("Open Folder…") {
                 if let folder = FolderPanel.choose() {

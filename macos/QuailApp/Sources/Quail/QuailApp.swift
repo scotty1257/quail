@@ -41,6 +41,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func application(_ application: NSApplication, open urls: [URL]) {
         OpenRequests.shared.add(urls)
+        // An open window takes the queue as soon as it changes; a moment later, whatever is left had no window to
+        // take it (a cold launch with a folder), so it opens directly.
+        Task {
+            try? await Task.sleep(for: .milliseconds(300))
+            OpenRequests.shared.openUnclaimed()
+        }
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {

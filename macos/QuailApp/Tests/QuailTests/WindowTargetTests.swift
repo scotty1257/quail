@@ -80,6 +80,29 @@ struct QuitAndOpenTests {
         #expect(requests.take().count == 1)
         #expect(requests.take().isEmpty)
     }
+
+    /// Launched cold with a folder (Open With, `open -a Quail <folder>`), SwiftUI opens no window, so no window was
+    /// there to take the queue and the app sat with nothing on screen.
+    @MainActor @Test func withNoWindowToTakeThemTheQueuedFoldersAreOpenedDirectly() throws {
+        let dir = FileManager.default.temporaryDirectory
+        let requests = OpenRequests()
+        var opened: [SessionTarget] = []
+        requests.opener = { opened.append($0) }
+        requests.add([dir])
+        requests.openUnclaimed()
+        #expect(opened == [SessionTarget(folder: dir, mode: "code")])
+        #expect(requests.take().isEmpty)
+    }
+
+    @MainActor @Test func foldersAWindowAlreadyTookAreNotOpenedTwice() throws {
+        let requests = OpenRequests()
+        var opened = 0
+        requests.opener = { _ in opened += 1 }
+        requests.add([FileManager.default.temporaryDirectory])
+        _ = requests.take()
+        requests.openUnclaimed()
+        #expect(opened == 0)
+    }
 }
 
 struct ContinueTargetTests {

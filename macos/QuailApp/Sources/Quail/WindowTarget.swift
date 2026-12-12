@@ -152,8 +152,9 @@ enum QuitPrompt {
     }
 }
 
-/// Folders handed to the app by the Dock, Open With or `open -a Quail`, waiting for a window to open them. The app
-/// delegate can't open a SwiftUI window itself, so it queues them here and the first window to look takes them all.
+/// Folders handed to the app by the Dock, Open With or `open -a Quail`, waiting to be opened. The app delegate can't
+/// open a SwiftUI window itself, so it queues them here: an open window takes them all, and when there is none the
+/// menu bar's `openWindow` (`opener`) opens them.
 @MainActor @Observable
 final class OpenRequests {
     static let shared = OpenRequests()
@@ -169,6 +170,17 @@ final class OpenRequests {
     func take() -> [SessionTarget] {
         defer { pending = [] }
         return pending
+    }
+
+    /// Opens a window for a target; set from the menu bar's commands, which SwiftUI builds at launch, before any
+    /// window exists.
+    @ObservationIgnored var opener: ((SessionTarget) -> Void)?
+
+    /// Opens whatever no window has taken. Launched cold with a folder, SwiftUI opens no window (the app's scene
+    /// handles no external events), so nothing else would take the queue and the app would show nothing.
+    func openUnclaimed() {
+        guard let opener else { return }
+        for target in take() { opener(target) }
     }
 
     nonisolated static func folderTargets(_ urls: [URL]) -> [SessionTarget] {
