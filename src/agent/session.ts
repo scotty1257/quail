@@ -922,6 +922,13 @@ export class Session {
    * message: every earlier byte of the request then stays identical turn to turn, so llama.cpp / vLLM / Ollama can
    * reuse their cached prefix instead of re-reading the whole conversation. An unchanged reminder is repeated only
    * once it has drifted well back in the context.
+   *
+   * It is appended to the newest message, which the server hasn't read yet (the user's message or the step's tool
+   * results), so no cached byte changes; test/agent.test.ts checks each request extends the one before. A separate
+   * reminder message was considered and rejected: it adds a user turn the local model must make sense of between a
+   * tool result and its reply, and every harness-message path (/retry, titles, resume) would have to know it, for
+   * no cache gain. Only after a failed request whose retry sees a changed reminder does an already-sent message
+   * change, and then only that last message is read again.
    */
   private writeReminder() {
     const note = this.reminder();
