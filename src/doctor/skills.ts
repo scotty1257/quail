@@ -1,5 +1,6 @@
 import { relative } from 'node:path';
 import { loadCommands } from '../commands';
+import { trustChanges } from '../settings';
 import { hiddenSkills } from '../skillcommand';
 import { scanSkills } from '../skills';
 import type { Check } from './check';
@@ -27,6 +28,8 @@ export function skillsCheck(cwd: string): Check {
   if (waiting.length) {
     const one = waiting.length === 1;
     parts.push(`${waiting.map(shown).join(', ')} ${one ? 'waits' : 'wait'} for /trust`);
+    const changed = trustChanges(cwd).filter((p) => /\/skills\//.test(p));
+    if (changed.length) parts.push(`${changed.join(', ')} changed since /trust`);
     fixes.push(`Read ${one ? 'it' : 'them'}, then run /trust (or \`quail trust\`) to load project skills`);
   }
   const hidden = hiddenSkills(skills, loadCommands(cwd));

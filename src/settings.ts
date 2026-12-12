@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { parse } from 'smol-toml';
@@ -168,10 +168,49 @@ export function trustFiles(cwd: string): TrustFile[] {
   for (const dir of projectSkillDirs(cwd)) {
     for (const name of skillFolders(join(cwd, dir))) {
       const file = trustFile(cwd, `${dir}/${name}/SKILL.md`, root);
-      if (file) files.push(file);
+      if (!file) continue;
+      files.push(file);
+      // The rest of the skill's folder too: a script or reference the skill runs or loads steers the model as much as
+      // SKILL.md does, so editing one needs /trust again (#150).
+      for (const rel of skillTreeFiles(join(cwd, dir, name))) {
+        const path = `${dir}/${name}/${rel}`;
+        const extra = rel.startsWith('…') ? { path, text: '\0skipped:too-many-files' } : trustFile(cwd, path, root);
+        if (extra) files.push(extra);
+      }
     }
   }
   return files;
+}
+
+/** A skill folder holding more files than this is hashed by its first files plus a count of the rest. */
+const MAX_SKILL_FILES = 200;
+
+/**
+ * Every file in a skill folder besides its top-level SKILL.md, as sorted relative paths, walking real folders only
+ * (a symlinked folder is listed as a file, which trustFile then refuses if it leads outside the project). Folders
+ * whose names start with `.` are skipped, as skill folders are. Past MAX_SKILL_FILES the rest becomes one entry
+ * named for its count, so adding files still changes the hash.
+ */
+function skillTreeFiles(folder: string): string[] {
+  const out: string[] = [];
+  const walk = (rel: string) => {
+    for (const name of sortedNames(join(folder, rel))) {
+      if (name.startsWith('.')) continue;
+      const path = rel ? `${rel}/${name}` : name;
+      if (path === 'SKILL.md') continue;
+      let isDir = false;
+      try {
+        isDir = lstatSync(join(folder, path)).isDirectory();
+      } catch {
+        continue;
+      }
+      if (isDir) walk(path);
+      else out.push(path);
+    }
+  };
+  walk('');
+  if (out.length <= MAX_SKILL_FILES) return out;
+  return [...out.slice(0, MAX_SKILL_FILES), `…and ${out.length - MAX_SKILL_FILES} more files`];
 }
 
 const trustHash = (files: TrustFile[]) => hash(JSON.stringify(files.map((f) => [f.path, f.text])));
@@ -271,6 +310,11 @@ function changedSinceTrust(cwd: string, files: TrustFile[]): string[] {
   const now = Object.fromEntries(files.map((f) => [f.path, hash(f.text)]));
   const paths = [...new Set([...Object.keys(before), ...Object.keys(now)])].sort();
   return paths.filter((p) => before[p] !== now[p]);
+}
+
+/** The trust files changed since this project was last trusted (see changedSinceTrust), for `quail doctor`. */
+export function trustChanges(cwd: string): string[] {
+  return changedSinceTrust(cwd, trustFiles(cwd));
 }
 
 function writeTrust(projects: Record<string, TrustRecord>) {
