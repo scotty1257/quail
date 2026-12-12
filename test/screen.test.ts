@@ -1,12 +1,14 @@
 import {
   chmodSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
   rmSync,
   statSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -17,10 +19,12 @@ import { screenCheck } from '../src/doctor/screen';
 import {
   click,
   ensureHelper,
+  FRAME_TOLERANCE,
   formatSeconds,
   helperArgs,
   helperBinaryPath,
   helperDir,
+  KEEP_FILES_MS,
   KEY_NAMES,
   listApps,
   MODIFIER_NAMES,
@@ -30,10 +34,13 @@ import {
   pixelsPerPoint,
   pressElement,
   pressKey,
+  pruneScreenFiles,
   readTree,
   ScreenError,
   SWIFTC,
+  sameElement,
   screenPerms,
+  scroll as scrollBy,
   snapshotPath,
   takeScreenshot,
   toScreenPoint,
@@ -51,7 +58,13 @@ const helperSwift = fileURLToPath(new URL('../src/screen/helper.swift', import.m
  * A stand-in helper: a Node script that logs its argv to `log`, optionally writes `writeOut` to the path after
  * --out, then prints `stdout` and exits with `exit`.
  */
-function fakeHelper(o: { stdout: string; exit?: number; sleepMs?: number; writeOut?: string }): {
+function fakeHelper(o: {
+  stdout: string;
+  exit?: number;
+  sleepMs?: number;
+  writeOut?: string;
+  responses?: Record<string, string>;
+}): {
   path: string;
   log: string;
 } {
@@ -68,7 +81,8 @@ function fakeHelper(o: { stdout: string; exit?: number; sleepMs?: number; writeO
       o.writeOut !== undefined
         ? `fs.writeFileSync(argv[argv.indexOf('--out') + 1], ${JSON.stringify(o.writeOut)}, { mode: 0o644 });`
         : '',
-      `setTimeout(() => { process.stdout.write(${JSON.stringify(o.stdout)}); process.exit(${o.exit ?? 0}); }, ${o.sleepMs ?? 0});`,
+      `const out = (${JSON.stringify(o.responses ?? {})})[argv[0]] ?? ${JSON.stringify(o.stdout)};`,
+      `setTimeout(() => { process.stdout.write(out); process.exit(${o.exit ?? 0}); }, ${o.sleepMs ?? 0});`,
     ].join('\n'),
   );
   chmodSync(path, 0o755);
@@ -189,12 +203,71 @@ describe('parseKeyCombo', () => {
     expect(table('modifierFlags')).toEqual([...MODIFIER_NAMES].sort());
   });
 
+  it('sends the trimmed, lower-case combo', async () => {
+    const fake = fakeHelper({ stdout: '{"ok":true}' });
+    await pressKey({ combo: ' Cmd+W ', pid: 5, bundleId: 'com.apple.TextEdit' }, { helper: fake.path });
+    expect(optionOf(argvOf(fake.log), 'combo')).toBe('cmd+w');
+  });
+
   it('stops pressKey before the helper runs', async () => {
     const fake = fakeHelper({ stdout: '{"ok":true}' });
     await expect(pressKey({ combo: 'cmd+nope', pid: 1 }, { helper: fake.path })).rejects.toMatchObject({
       code: 'usage',
     });
     expect(existsSync(fake.log)).toBe(false);
+  });
+});
+
+describe('sameElement', () => {
+  const saved = { role: 'AXButton', texts: { title: 'Delete' }, frame: [100, 200, 80, 24] };
+  const now = (
+    over: Partial<{
+      role: string;
+      texts: Record<string, string>;
+      frame: { x: number; y: number; w: number; h: number };
+    }> = {},
+  ) => ({
+    role: 'AXButton',
+    texts: { title: 'Delete' },
+    frame: { x: 100, y: 200, w: 80, h: 24 },
+    ...over,
+  });
+
+  it('accepts the same element drifted by up to 4 points', () => {
+    expect(sameElement(saved, now())).toBe(true);
+    expect(sameElement(saved, now({ frame: { x: 104, y: 196, w: 84, h: 20 } }))).toBe(true);
+  });
+
+  it('refuses a move past the tolerance, a changed role or text, or a missing frame', () => {
+    expect(sameElement(saved, now({ frame: { x: 104.5, y: 200, w: 80, h: 24 } }))).toBe(false);
+    expect(sameElement(saved, now({ role: 'AXCheckBox' }))).toBe(false);
+    expect(sameElement(saved, now({ texts: { title: 'Save' } }))).toBe(false);
+    expect(sameElement(saved, now({ texts: { title: 'Delete', value: '1' } }))).toBe(false);
+    expect(sameElement(saved, now({ texts: {} }))).toBe(false);
+    expect(sameElement(saved, { role: 'AXButton', texts: { title: 'Delete' } })).toBe(false);
+  });
+
+  it('uses the same tolerance as the Swift helper', () => {
+    expect(FRAME_TOLERANCE).toBe(4);
+    expect(readFileSync(helperSwift, 'utf8')).toContain('let frameTolerance = 4.0');
+  });
+});
+
+describe('the Swift helper fails closed', () => {
+  const swift = () => readFileSync(helperSwift, 'utf8');
+
+  it("refuses when it can't confirm the target isn't quail's terminal", () => {
+    expect(swift()).toContain('func protectedPids() -> Set<Int>?');
+    expect(swift()).toContain("quail couldn't confirm the target isn't its own terminal");
+  });
+
+  it('refuses a point with no window under it, and a scroll with no mouse location', () => {
+    expect(swift()).toContain('nothing is on screen at');
+    expect(swift()).toContain("quail couldn't tell where the mouse is");
+  });
+
+  it('creates every file 0600', () => {
+    expect(swift()).toContain('umask(0o077)');
   });
 });
 
@@ -284,6 +357,32 @@ describe('running the helper', () => {
     const fake = fakeHelper({ stdout: '{"ok":true}' });
     await typeText({ text: 'hi', pid: 5, bundleId: 'com.apple.TextEdit' }, { helper: fake.path });
     expect(argvOf(fake.log)).toEqual(['type', '--text', 'hi', '--pid', '5', '--bundle', 'com.apple.TextEdit']);
+  });
+
+  it('looks up the bundle id when the caller gave only a pid', async () => {
+    const fake = fakeHelper({
+      stdout: '{"ok":true}',
+      responses: { apps: '{"apps":[{"name":"TextEdit","bundleId":"com.apple.TextEdit","pid":5,"frontmost":true}]}' },
+    });
+    await typeText({ text: 'hi', pid: 5 }, { helper: fake.path });
+    expect(optionOf(argvOf(fake.log), 'bundle')).toBe('com.apple.TextEdit');
+    await expect(scrollBy({ dy: 1, pid: 6 }, { helper: fake.path })).rejects.toMatchObject({ code: 'gone' });
+  });
+
+  it('deletes snapshots and screenshots older than a day', () => {
+    const now = Date.now();
+    const files = ['snapshots/old.json', 'snapshots/new.json', 'shots/old.png', 'shots/new.png'].map((f) =>
+      join(helperDir(), f),
+    );
+    for (const f of files) {
+      mkdirSync(join(f, '..'), { recursive: true, mode: 0o700 });
+      writeFileSync(f, 'x');
+    }
+    const old = (now - KEEP_FILES_MS - 60_000) / 1000;
+    utimesSync(files[0], old, old);
+    utimesSync(files[2], old, old);
+    expect(pruneScreenFiles(now)).toBe(2);
+    expect(files.map((f) => existsSync(f))).toEqual([false, true, false, true]);
   });
 
   it('saves screenshots in the private shots folder, readable only by the user', async () => {

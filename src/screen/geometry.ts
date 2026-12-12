@@ -21,3 +21,31 @@ export function toScreenPoint(
 ): { x: number; y: number } {
   return { x: shot.origin.x + px * shot.scale, y: shot.origin.y + py * shot.scale };
 }
+
+/** How far (in points) an element's frame may drift and still count as the same element. Matches helper.swift. */
+export const FRAME_TOLERANCE = 4;
+
+/** What `tree` saved about an element: its role, texts and frame [x, y, w, h]. */
+export interface SavedElement {
+  role: string;
+  texts: Record<string, string>;
+  frame: number[];
+}
+
+/**
+ * Whether an element found again by its path is still the one `tree` listed: same role, same texts, and a frame
+ * within FRAME_TOLERANCE points on every edge. A mirror of `sameElement` in helper.swift, which decides for real;
+ * test/screen.test.ts pins the cases.
+ */
+export function sameElement(
+  saved: SavedElement,
+  now: { role: string; texts: Record<string, string>; frame?: { x: number; y: number; w: number; h: number } },
+): boolean {
+  if (now.role !== saved.role || !now.frame || saved.frame.length !== 4) return false;
+  const keys = (o: Record<string, string>) => Object.keys(o).sort();
+  if (keys(now.texts).join('\n') !== keys(saved.texts).join('\n')) return false;
+  if (Object.keys(saved.texts).some((k) => saved.texts[k] !== now.texts[k])) return false;
+  const [x, y, w, h] = saved.frame;
+  const moved = [now.frame.x - x, now.frame.y - y, now.frame.w - w, now.frame.h - h];
+  return moved.every((d) => Math.abs(d) <= FRAME_TOLERANCE);
+}

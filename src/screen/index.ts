@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { chmodSync, existsSync, lstatSync, readdirSync, readFileSync, renameSync, rmSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, readdirSync, readFileSync, renameSync, rmSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { dataDir } from '../paths';
@@ -20,7 +20,7 @@ import { parseKeyCombo } from './keys';
  */
 
 export { ScreenError, type ScreenErrorCode } from './errors';
-export { pixelsPerPoint, toScreenPoint } from './geometry';
+export { FRAME_TOLERANCE, pixelsPerPoint, sameElement, toScreenPoint } from './geometry';
 export { KEY_NAMES, MODIFIER_NAMES, parseKeyCombo } from './keys';
 
 /** The app input is meant for: its pid, and its bundle id when known so a reused pid can't take the input. */
@@ -410,8 +410,39 @@ function missingHelper(helper: string, fromEnv: boolean): ScreenError {
   return new ScreenError(`the screen helper isn't at ${helper}; ${fix}`, 'error');
 }
 
+/** Snapshots and screenshots older than this are deleted: they are only useful within one task. */
+export const KEEP_FILES_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Deletes snapshot files and screenshots older than a day from quail's private screen folders. Never throws: a file
+ * that can't be read or removed is left for next time.
+ */
+export function pruneScreenFiles(now = Date.now()): number {
+  let removed = 0;
+  for (const dir of [join(helperDir(), 'snapshots'), join(helperDir(), 'shots')]) {
+    let names: string[] = [];
+    try {
+      names = readdirSync(dir);
+    } catch {
+      continue;
+    }
+    for (const name of names) {
+      const path = join(dir, name);
+      try {
+        const st = statSync(path);
+        if (st.isFile() && now - st.mtimeMs > KEEP_FILES_MS) {
+          rmSync(path, { force: true });
+          removed++;
+        }
+      } catch {}
+    }
+  }
+  return removed;
+}
+
 /** Runs one command and returns the helper's JSON answer, or throws a ScreenError. */
 export async function runScreen(c: ScreenCommand, o: ScreenOptions = {}): Promise<Record<string, unknown>> {
+  pruneScreenFiles();
   const fromEnv = !o.helper && Boolean(process.env.QUAIL_SCREEN_HELPER);
   const helper = o.helper ?? (await ensureHelper());
   const timeoutMs = o.timeoutMs ?? (c.cmd === 'screenshot' ? SCREENSHOT_TIMEOUT_MS : DEFAULT_TIMEOUT_MS);
@@ -484,23 +515,35 @@ export async function click(
     | { element: number; snapshot: string; button?: 'left' | 'right'; count?: 1 | 2 },
   o?: ScreenOptions,
 ): Promise<void> {
-  await runScreen({ cmd: 'click', ...a }, o);
+  await runScreen({ cmd: 'click', ...('element' in a ? a : await withBundleId(a, o)) }, o);
+}
+
+/**
+ * The target with its bundle id filled in from the running apps when the caller left it out: the helper requires it
+ * for any app that has one, so a pid reused by another app can't take the input.
+ */
+export async function withBundleId<T extends ScreenTarget>(target: T, o?: ScreenOptions): Promise<T> {
+  if (target.bundleId) return target;
+  const app = (await listApps(o)).find((a) => a.pid === target.pid);
+  if (!app) throw new ScreenError(`no app is running with pid ${target.pid}; list apps again`, 'gone');
+  return app.bundleId ? { ...target, bundleId: app.bundleId } : target;
 }
 
 /** Types text into the target app, which must be in front; newlines press Return. */
 export async function typeText(a: { text: string } & ScreenTarget, o?: ScreenOptions): Promise<void> {
-  await runScreen({ cmd: 'type', ...a }, o);
+  await runScreen({ cmd: 'type', ...(await withBundleId(a, o)) }, o);
 }
 
 /** Presses a key combination such as `cmd+shift+t`, `return` or `f5` in the target app, which must be in front. */
 export async function pressKey(a: { combo: string } & ScreenTarget, o?: ScreenOptions): Promise<void> {
-  parseKeyCombo(a.combo);
-  await runScreen({ cmd: 'key', ...a }, o);
+  const { modifiers, key } = parseKeyCombo(a.combo);
+  const combo = [...modifiers, key].join('+');
+  await runScreen({ cmd: 'key', ...(await withBundleId(a, o)), combo }, o);
 }
 
 /** Scrolls by lines where the mouse is, over the target app's window: positive dy scrolls down, positive dx right. */
 export async function scroll(a: { dx?: number; dy?: number } & ScreenTarget, o?: ScreenOptions): Promise<void> {
-  await runScreen({ cmd: 'scroll', ...a }, o);
+  await runScreen({ cmd: 'scroll', ...(await withBundleId(a, o)) }, o);
 }
 
 /** Brings an app to the front by name, bundle id or pid; says whether it got there. */

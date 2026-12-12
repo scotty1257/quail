@@ -79,41 +79,70 @@ func parentPid(_ pid: pid_t) -> pid_t? {
 
 /// quail's own processes: every ancestor of this helper (node, the shell, the terminal app) and the app responsible
 /// for each, which catches the terminal even when a tmux server or a terminal's own daemon sits between. Input must
-/// never reach these: the model would be typing into its own conversation.
-func protectedPids() -> Set<Int> {
-  var pids = Set<Int>()
+/// never reach these: the model would be typing into its own conversation. Nil when the walk can't be completed (a
+/// parent lookup failed before launchd, or macOS names no responsible app for this helper): callers then refuse.
+func protectedPids() -> Set<Int>? {
   let me = responsibility_get_pid_responsible_for_pid(getpid())
-  if me > 1 { pids.insert(Int(me)) }
+  guard me > 0 else { return nil }
+  var pids: Set<Int> = [Int(me)]
+  var visited = Set<pid_t>()
   var pid = getppid()
-  while pid > 1, !pids.contains(Int(pid)) {
+  while pid != 1 {
+    // pid 0 means the chain broke before launchd; a repeat or a very long chain means the table changed under us.
+    guard pid > 1, visited.insert(pid).inserted, visited.count < 64 else { return nil }
     pids.insert(Int(pid))
     let responsible = responsibility_get_pid_responsible_for_pid(pid)
     if responsible > 1 { pids.insert(Int(responsible)) }
-    guard let parent = parentPid(pid) else { break }
+    guard let parent = parentPid(pid) else { return nil }
     pid = parent
   }
   return pids
+}
+
+/// Refuses `pid` when it is quail's own terminal (or one of its processes), and when that can't be ruled out.
+func requireNotSelf(_ pid: Int) {
+  guard let protected = protectedPids() else {
+    fail("quail couldn't confirm the target isn't its own terminal", code: "self")
+  }
+  if protected.contains(pid) {
+    fail("\(appName(pid)) is running quail itself; quail won't send it clicks or keys", code: "self")
+  }
 }
 
 func appName(_ pid: Int) -> String {
   NSRunningApplication(processIdentifier: pid_t(pid))?.localizedName ?? "app \(pid)"
 }
 
+/// The frontmost app's pid, read fresh: NSWorkspace learns of activations through the run loop, which a command
+/// line tool must turn for the answer to be current.
+func frontmostPid() -> Int? {
+  RunLoop.current.run(mode: .default, before: Date())
+  return NSWorkspace.shared.frontmostApplication.map { Int($0.processIdentifier) }
+}
+
+func requireFront(_ pid: Int) {
+  if frontmostPid() != pid { fail("\(appName(pid)) isn't in front; focus it first", code: "focus") }
+}
+
 /// Refuses input meant for quail's own terminal, for an app that quit or whose pid now belongs to another bundle, and
 /// (unless `frontmost` is false) for an app that isn't in front, since keys and clicks land on whatever is in front.
+/// `bundleId` is required whenever the app has one, so a pid reused by another app can't take the input.
+///
+/// This is checked before acting, and again just before each mouse-down and each shortcut key, but a gap remains:
+/// another app can come to the front between the last check and the event reaching the window server (a few
+/// milliseconds). Typed text avoids it by going to the target's process directly (postToPid).
 func requireTarget(_ pid: Int, bundleId: String?, frontmost: Bool = true) {
-  if protectedPids().contains(pid) {
-    fail("\(appName(pid)) is running quail itself; quail won't send it clicks or keys", code: "self")
-  }
+  requireNotSelf(pid)
   guard let app = NSRunningApplication(processIdentifier: pid_t(pid)), !app.isTerminated else {
     fail("no app is running with pid \(pid); list apps again", code: "gone")
+  }
+  if let actual = app.bundleIdentifier, (bundleId ?? "").isEmpty {
+    fail("--bundle is required for \(appName(pid)) (its bundle id is \(actual))", code: "usage")
   }
   if let wanted = bundleId, !wanted.isEmpty, app.bundleIdentifier != wanted {
     fail("pid \(pid) is now \(app.bundleIdentifier ?? "another app"), not \(wanted); list apps again", code: "gone")
   }
-  if frontmost, NSWorkspace.shared.frontmostApplication?.processIdentifier != pid_t(pid) {
-    fail("\(appName(pid)) isn't in front; focus it first", code: "focus")
-  }
+  if frontmost { requireFront(pid) }
 }
 
 /// The target of a keyboard, scroll or point-click command: --pid (required) and --bundle (checked when given).
@@ -123,14 +152,22 @@ func requireTargetOption(_ options: [String: String]) -> Int {
   return pid
 }
 
-/// A click or scroll at `point` must land on the target's own window: refuses when another app's window covers it.
+/// A click or scroll at `point` must land on the target's own window. Hit-tests every on-screen window at every
+/// level, front to back (menus, panels and the Dock included), skipping fully transparent ones, and refuses unless
+/// the topmost one under the point is the target's. Refuses too when no window is there; the bare desktop is a
+/// Finder window, so this only happens off every screen.
 func requirePointOwnedBy(_ pid: Int, _ point: CGPoint) {
-  guard let window = cgWindows().first(where: { windowBounds($0).contains(point) }) else { return }
+  let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+  let hit = info.first { window in
+    let alpha = window[kCGWindowAlpha as String] as? Double ?? 1
+    return alpha > 0 && windowBounds(window).contains(point)
+  }
+  let where_ = "\(Int(point.x)),\(Int(point.y))"
+  guard let window = hit else { fail("nothing is on screen at \(where_)", code: "focus") }
   let owner = window[kCGWindowOwnerPID as String] as? Int ?? 0
   if owner != pid {
-    fail(
-      "the point \(Int(point.x)),\(Int(point.y)) is over \(appName(owner))'s window, not \(appName(pid))'s",
-      code: "focus")
+    let name = window[kCGWindowOwnerName as String] as? String ?? appName(owner)
+    fail("the point \(where_) is over \(name)'s window, not \(appName(pid))'s", code: "focus")
   }
 }
 
@@ -447,9 +484,7 @@ func resolveElement(_ n: Int, _ options: [String: String]) -> (AXUIElement, Snap
     fail("element \(n) isn't in snapshot \(wanted); look again", code: "gone")
   }
   let gone = "element \(n) is gone or changed; look again"
-  if protectedPids().contains(snapshot.pid) {
-    fail("\(appName(snapshot.pid)) is running quail itself; quail won't act on it", code: "self")
-  }
+  requireNotSelf(snapshot.pid)
   let running = NSRunningApplication(processIdentifier: pid_t(snapshot.pid))
   if running == nil || running?.bundleIdentifier != snapshot.bundleId { fail(gone, code: "gone") }
   guard snapshot.windowId != 0 else {
@@ -462,13 +497,19 @@ func resolveElement(_ n: Int, _ options: [String: String]) -> (AXUIElement, Snap
     guard index < kids.count else { fail(gone, code: "gone") }
     current = kids[index]
   }
-  guard stringAttribute(current, kAXRoleAttribute) == entry.role, elementTexts(current) == entry.texts,
-    let now = frame(current), entry.frame.count == 4
-  else { fail(gone, code: "gone") }
-  let then = entry.frame
-  let moved = [now.origin.x - then[0], now.origin.y - then[1], now.width - then[2], now.height - then[3]]
-  if moved.contains(where: { abs(Double($0)) > frameTolerance }) { fail(gone, code: "gone") }
+  let role = stringAttribute(current, kAXRoleAttribute) ?? ""
+  if !sameElement(entry, role: role, texts: elementTexts(current), frame: frame(current)) { fail(gone, code: "gone") }
   return (current, snapshot)
+}
+
+/// Whether an element found again by its path is still the one `tree` listed: same role, same texts, and a frame
+/// within `frameTolerance` points on every edge. Mirrored by sameElement in src/screen/geometry.ts, which is tested.
+func sameElement(_ entry: Snapshot.Entry, role: String, texts: [String: String], frame now: CGRect?) -> Bool {
+  guard role == entry.role, texts == entry.texts, let now = now, entry.frame.count == 4 else { return false }
+  let then = entry.frame
+  let moved = [Double(now.origin.x) - then[0], Double(now.origin.y) - then[1], Double(now.width) - then[2],
+    Double(now.height) - then[3]]
+  return moved.allSatisfy { abs($0) <= frameTolerance }
 }
 
 func actions(_ element: AXUIElement) -> [String] {
@@ -498,13 +539,17 @@ func postMouse(_ type: CGEventType, at point: CGPoint, button: CGMouseButton, cl
   event.post(tap: .cghidEventTap)
 }
 
-func clickAt(_ point: CGPoint, right: Bool, count: Int) {
+/// Clicks `point` for `pid`, re-checking just before each mouse-down that the app is still in front and still owns the
+/// point, to narrow the gap described at requireTarget.
+func clickAt(_ point: CGPoint, right: Bool, count: Int, for pid: Int) {
   let button: CGMouseButton = right ? .right : .left
   let down: CGEventType = right ? .rightMouseDown : .leftMouseDown
   let up: CGEventType = right ? .rightMouseUp : .leftMouseUp
   postMouse(.mouseMoved, at: point, button: button, clickState: 0)
   usleep(30_000)
   for click in 1...max(1, count) {
+    requireFront(pid)
+    requirePointOwnedBy(pid, point)
     postMouse(down, at: point, button: button, clickState: click)
     usleep(20_000)
     postMouse(up, at: point, button: button, clickState: click)
@@ -529,13 +574,13 @@ func click(_ options: [String: String]) -> Never {
     let centre = CGPoint(x: b.midX, y: b.midY)
     requireTarget(snapshot.pid, bundleId: snapshot.bundleId)
     requirePointOwnedBy(snapshot.pid, centre)
-    clickAt(centre, right: button == "right", count: count)
+    clickAt(centre, right: button == "right", count: count, for: snapshot.pid)
     succeed(["ok": true, "element": n, "via": "click", "x": Int(centre.x), "y": Int(centre.y)])
   }
   let point = CGPoint(x: requiredDouble(options, "x"), y: requiredDouble(options, "y"))
   let pid = requireTargetOption(options)
   requirePointOwnedBy(pid, point)
-  clickAt(point, right: button == "right", count: count)
+  clickAt(point, right: button == "right", count: count, for: pid)
   succeed(["ok": true, "x": point.x, "y": point.y])
 }
 
@@ -564,7 +609,12 @@ func postKey(_ code: CGKeyCode, flags: CGEventFlags, to pid: Int) {
   for down in [true, false] {
     guard let event = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down) else { continue }
     event.flags = flags
-    if flags.isEmpty { event.postToPid(pid_t(pid)) } else { event.post(tap: .cghidEventTap) }
+    if flags.isEmpty {
+      event.postToPid(pid_t(pid))
+    } else {
+      if down { requireFront(pid) }
+      event.post(tap: .cghidEventTap)
+    }
     usleep(12_000)
   }
   usleep(100_000)
@@ -631,7 +681,10 @@ func scroll(_ options: [String: String]) -> Never {
   let dx = Int32(doubleOption(options, "dx") ?? 0)
   let pid = requireTargetOption(options)
   // Scrolling goes to the window under the mouse, so that must be the target's.
-  if let mouse = CGEvent(source: nil)?.location { requirePointOwnedBy(pid, mouse) }
+  guard let mouse = CGEvent(source: nil)?.location else {
+    fail("quail couldn't tell where the mouse is, so it won't scroll", code: "focus")
+  }
+  requirePointOwnedBy(pid, mouse)
   guard
     let event = CGEvent(
       scrollWheelEvent2Source: nil, units: .line, wheelCount: 2, wheel1: -dy, wheel2: -dx, wheel3: 0)
@@ -830,6 +883,9 @@ func screenshot(_ options: [String: String]) -> Never {
 }
 
 // MARK: - Main
+
+// Everything this helper creates (snapshots, screenshots, screencapture's output) is the user's alone: 0600.
+umask(0o077)
 
 signal(SIGTERM) { _ in
   if screencaptureChild > 0 { kill(screencaptureChild, SIGTERM) }
