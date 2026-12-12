@@ -18,8 +18,14 @@ const started: Server[] = [];
 
 const baseOf = (s: Server) => `http://127.0.0.1:${(s.address() as AddressInfo).port}`;
 
-async function start(opts: { sessionIdleMs?: number; maxSessions?: number } = {}) {
-  const s = await server.startServer(config, { port: 0, token: TOKEN, root: tmpdir(), ...opts });
+async function start(opts: { sessionIdleMs?: number; maxSessions?: number; root?: string } = {}) {
+  // Its own empty root: a code session in the shared temp folder would scan every other test's leftovers.
+  const s = await server.startServer(config, {
+    port: 0,
+    token: TOKEN,
+    root: mkdtempSync(join(tmpdir(), 'quail-srv-root-')),
+    ...opts,
+  });
   started.push(s);
   return s;
 }
@@ -134,8 +140,8 @@ describe('quail serve: what a session started', () => {
   };
 
   it("stops a folder's language server once the last session in that folder is deleted", async () => {
-    const s = await start();
     const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'quail-srv-lsp-')));
+    const s = await start({ root: cwd });
     writeFileSync(join(cwd, 'a.py'), 'x = 1\n');
     const pids = join(cwd, 'pids');
     const fakeLsp = fileURLToPath(new URL('./fixtures/fake-lsp.mjs', import.meta.url));
