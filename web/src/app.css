@@ -234,8 +234,9 @@ button.row-title:disabled {
   direction: rtl;
 }
 
+/* The rows size to the longest prompt and the block centres under the header; the text inside stays left-aligned. */
 .suggestions {
-  width: 100%;
+  max-width: 100%;
   margin-block-start: var(--spacing-4);
   text-align: start;
 }
@@ -672,9 +673,9 @@ button.row-title:disabled {
   color: var(--color-text-secondary);
 }
 
-/* The composer holds still while an approval waits, so the approval is the loudest thing on screen. */
-.composer[data-waiting] {
-  opacity: 0.85;
+/* The row the arrow keys are on: the neutral hover tint, never Astryx's selected state, which is purple. */
+.menu-selected {
+  background-color: var(--color-tint-hover);
 }
 
 .queued {

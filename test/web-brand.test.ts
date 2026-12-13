@@ -78,6 +78,19 @@ describe('the conversation page', () => {
     expect(badNesting(out)).toEqual([]);
   });
 
+  it('keeps the busy line, beside the welcome, before the first block arrives', () => {
+    const out = page(emptyConversation({ busy: true }));
+    expect(out).toContain('class="busy-line" role="status"');
+    expect(count(out, 'pixel-sprite')).toBe(1);
+  });
+
+  it('drops the welcome once a command has printed something', () => {
+    const out = page({ ...emptyConversation(), outputs: ['The help text'] });
+    expect(out).toContain('The help text');
+    expect(out).not.toContain('pixel-sprite');
+    expect(out).not.toContain('Ask quail something');
+  });
+
   it('shows the busy line while quail works, but not while an approval waits', () => {
     const frame = (seq: number, line: object) =>
       ({ sessionId: 's', seq, ...line }) as unknown as Parameters<typeof applyFrame>[1];

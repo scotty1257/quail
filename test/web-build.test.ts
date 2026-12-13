@@ -60,4 +60,47 @@ describe('the browser client', () => {
     expect(link).toContain('rel="stylesheet"');
     expect(link).toContain('href="/layer-rules.css"');
   });
+
+  it("ships Astryx's scroll-anchoring rule in app.css and marks that link, because the injected style is refused", () => {
+    const source = readFileSync(
+      join(ROOT, 'node_modules/@astryxdesign/core/dist/privateAttributes/scrollAnchoring.stylex.js'),
+      'utf8',
+    );
+    const attribute = /const SCROLL_ANCHORING = '([^']+)'/.exec(source)?.[1];
+    const off = /const OFF = '([^']+)'/.exec(source)?.[1];
+    const rule = /const RULE = '([^']+)'/.exec(source)?.[1];
+    expect(attribute).toBe('data-astryx-scroll-anchoring');
+    expect(off).toBe('off');
+    expect(rule).toBe('rule');
+    expect(source).toContain('{overflow-anchor:none !important}');
+    const css = readFileSync(join(WEB, 'astryx.css'), 'utf8')
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .replace(/\s+/g, '');
+    expect(css).toContain(`[${attribute}="${off}"]{overflow-anchor:none!important;}`);
+    const html = readFileSync(join(ROOT, 'web', 'index.html'), 'utf8');
+    const link = [...html.matchAll(/<link\b[^>]*>/g)].map((m) => m[0]).find((l) => l.includes('href="/app.css"'));
+    expect(link).toContain(`${attribute}="${rule}"`);
+  });
+
+  it('knows every Astryx file that injects a style element, so a new one is checked against the page policy', () => {
+    const dist = join(ROOT, 'node_modules/@astryxdesign/core/dist');
+    const injectors = (readdirSync(dist, { recursive: true, encoding: 'utf8' }) as string[])
+      .filter((f) => f.endsWith('.js'))
+      .filter((f) => readFileSync(join(dist, f), 'utf8').includes("createElement('style')"))
+      .sort();
+    const known = [
+      'CodeBlock/highlightRanges.js',
+      'CodeBlock/highlightStyles.js',
+      'DateInput/nativeDateSegments.js',
+      'Layer/layerSlideRules.js',
+      'gestures/touchActionRule.js',
+      'privateAttributes/scrollAnchoring.stylex.js',
+      'theme/Theme.js',
+    ].sort();
+    const added = injectors.filter((f) => !known.includes(f));
+    expect(
+      added,
+      `${added.join(', ')} now injects a <style> element: check it against the page's style-src 'self' policy.`,
+    ).toEqual([]);
+  });
 });

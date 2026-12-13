@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
@@ -70,6 +72,17 @@ describe('the composer markup', () => {
     expect(html).toContain('aria-label="Waiting to send"');
     expect(html).toContain('first');
     expect(html).toContain('second');
+  });
+});
+
+describe('the highlighted menu row', () => {
+  it('is marked by quail with a neutral tint, not with the selected state Astryx paints purple', () => {
+    const root = join(__dirname, '..', 'web', 'src');
+    expect(readFileSync(join(root, 'views', 'Composer.tsx'), 'utf8')).not.toContain('isSelected');
+    const css = readFileSync(join(root, 'app.css'), 'utf8');
+    const rule = /\.menu-selected\s*\{([^}]*)\}/.exec(css)?.[1] ?? '';
+    expect(rule).toContain('background-color: var(--color-tint-hover)');
+    expect(rule).not.toContain('accent');
   });
 });
 

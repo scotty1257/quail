@@ -20,6 +20,17 @@
   --color-icon-accent: light-dark(#7c3aed, #b794f6);
 }
 
+/*
+ * Astryx's chat scroller turns off the browser's scroll anchoring on itself with this rule, which it would inject as
+ * a <style> element; the page's style-src 'self' refuses that. The /app.css link in index.html carries
+ * data-astryx-scroll-anchoring="rule", which tells Astryx the rule is already there. test/web-build.test.ts checks
+ * the attribute and the rule against Astryx's source.
+ */
+[data-astryx-scroll-anchoring="off"] {
+  /* biome-ignore lint/complexity/noImportantStyles: Astryx's own rule is !important so an inline value can't undo it. */
+  overflow-anchor: none !important;
+}
+
 /* The selected page in the sidebar: a purple tint and purple text. */
 .astryx-side-nav-item[data-selected] {
   background-color: var(--color-accent-muted);

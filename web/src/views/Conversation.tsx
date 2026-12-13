@@ -1,5 +1,5 @@
 import { Button } from '@astryxdesign/core/Button';
-import { ChatLayout } from '@astryxdesign/core/Chat';
+import { ChatLayout, useChatLayoutContext } from '@astryxdesign/core/Chat';
 import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { answerError } from '../approval';
 import type { Connection, EventFrame } from '../connection';
@@ -16,8 +16,8 @@ import { StatusBar } from './StatusBar';
 import { type Answer, Transcript } from './Transcript';
 
 /**
- * One conversation: the transcript, the composer and the status line. The transcript follows new output only while
- * the reader is at the end; scrolled up, it stays put and offers "Jump to latest".
+ * One conversation: the transcript, the composer and the status line. ChatLayout follows new output only while the
+ * reader is at the end; scrolled up, it stays put and offers a button to jump to the latest.
  */
 export function Conversation({
   connection,
@@ -69,6 +69,7 @@ export function Conversation({
   const turns = blocks.filter((b) => b.kind === 'user').length;
   const approvalWaiting = blocks.some((b) => b.kind === 'approval' && b.answer === undefined);
 
+  const busyLine = state.status.busy && !approvalWaiting && <BusyLine turn={turns} />;
   const empty = blocks.length === 0 && state.outputs.length === 0 && !showOutput;
 
   return (
@@ -119,19 +120,23 @@ export function Conversation({
           </div>
         }
         emptyState={
-          <EmptyConversation
-            version={connection.engineVersion}
-            mode={state.status.mode}
-            model={state.status.model || undefined}
-            cwd={state.status.cwd}
-            onPick={setDraft}
-          />
+          <>
+            <EmptyConversation
+              version={connection.engineVersion}
+              mode={state.status.mode}
+              model={state.status.model || undefined}
+              cwd={state.status.cwd}
+              onPick={setDraft}
+            />
+            {/* Between sending and the first block arriving, the welcome still shows and quail says it is working. */}
+            {busyLine}
+          </>
         }
       >
         {!empty && (
-          <>
+          <Followed>
             <Transcript blocks={blocks} onAnswer={answer} lastOutput={state.lastOutput} />
-            {state.status.busy && !approvalWaiting && <BusyLine turn={turns} />}
+            {busyLine}
             {state.outputs.map((markdown, i) => (
               <section key={i} className="command-output">
                 <Markdown text={markdown} />
@@ -152,11 +157,21 @@ export function Conversation({
                 <Button variant="ghost" size="sm" label="Close" onClick={() => setShowOutput(false)} />
               </section>
             )}
-          </>
+          </Followed>
         )}
       </ChatLayout>
     </div>
   );
+}
+
+/**
+ * The conversation's content, handed to ChatLayout so it can watch it grow and follow the end. ChatLayout learns of
+ * the content only through this ref; Astryx's own ChatMessageList sets it too, but is a live region that would read
+ * out every streamed token, so quail marks its own wrapper instead.
+ */
+function Followed({ children }: { children: ReactNode }): ReactNode {
+  const layout = useChatLayoutContext();
+  return <div ref={layout?.contentRef}>{children}</div>;
 }
 
 /** Copy, save and open: what a command can only ask the page to do. */

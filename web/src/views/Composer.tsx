@@ -1,6 +1,7 @@
-import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
 import { ChatComposer } from '@astryxdesign/core/Chat';
+import { Icon } from '@astryxdesign/core/Icon';
+import { IconButton } from '@astryxdesign/core/IconButton';
 import { List, ListItem } from '@astryxdesign/core/List';
 import { Text } from '@astryxdesign/core/Text';
 import { type ClipboardEvent, type DragEvent, type ReactNode, useEffect, useRef, useState } from 'react';
@@ -57,7 +58,7 @@ export function Composer({
   busy: boolean;
   queue: string[];
   onError: (message: string) => void;
-  /** An approval waits: the working animation holds still so the approval is the loudest thing on screen. */
+  /** An approval waits: the composer says so with `data-waiting`, so the approval stays the loudest thing on screen. */
   waiting?: boolean;
   /** The status line, shown in the composer's footer. */
   footer?: ReactNode;
@@ -194,7 +195,8 @@ export function Composer({
                 key={s.label}
                 label={s.label}
                 description={s.hint && <Text type="supporting">{s.hint}</Text>}
-                isSelected={i === selected}
+                className={i === selected ? 'menu-selected' : undefined}
+                aria-current={i === selected ? 'true' : undefined}
                 onClick={() => {
                   setText(s.value);
                   setMenu('none');
@@ -208,6 +210,8 @@ export function Composer({
       <ChatComposer
         value={text}
         onChange={setText}
+        // ChatComposer clears the box right after this call, but send() has already cleared it itself and puts the
+        // text back only after its request fails, which is later, so the button behaves like Enter.
         onSubmit={() => void send(false)}
         onStop={() => void connection.request('turn.interrupt', { sessionId }).catch(() => {})}
         isStopShown={busy}
@@ -228,7 +232,7 @@ export function Composer({
             </div>
           )
         }
-        headerActions={
+        sendActions={
           <>
             <input
               ref={picker}
@@ -238,11 +242,10 @@ export function Composer({
               hidden
               onChange={(e) => void addImages(e.target.files ?? [])}
             />
-            <Button
+            <IconButton
               variant="ghost"
-              size="sm"
-              label="Image"
-              aria-label="Attach an image"
+              label="Attach an image"
+              icon={<Icon icon="upload" />}
               onClick={() => picker.current?.click()}
             />
           </>
