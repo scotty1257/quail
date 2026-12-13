@@ -12,6 +12,7 @@ import { writePrivateFile } from './privatefs';
 import { canSandbox, type Offline, sandboxRootProblem, spawnSandboxed } from './sandbox';
 import { parseShellLine } from './tools/shellwords';
 import { readSmallFile } from './util/smallfile';
+import { tailText } from './util/text';
 
 /**
  * Effective per-project settings: the user's config plus the project's `.quail/settings.toml`,
@@ -969,11 +970,11 @@ export function runShell(
     let stdout = '';
     let stderr = '';
     child.stdout.on('data', (d: string) => {
-      stdout = (stdout + d).slice(-400_000);
+      stdout = tailText(stdout + d, 400_000);
       o.onOutput?.(d);
     });
     child.stderr.on('data', (d: string) => {
-      stderr = (stderr + d).slice(-400_000);
+      stderr = tailText(stderr + d, 400_000);
       o.onOutput?.(d);
     });
     child.on('error', (e) =>

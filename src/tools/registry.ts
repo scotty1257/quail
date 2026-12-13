@@ -2,6 +2,7 @@ import type { Tool } from 'ollama';
 import { z } from 'zod';
 import type { Config } from '../config';
 import type { Offline } from '../sandbox';
+import { headText, tailText } from '../util/text';
 
 /**
  * safe    — read-only, local: always runs
@@ -334,9 +335,11 @@ export function signature(t: ToolDef): string {
   return `${t.name}(${params.join(', ')})`;
 }
 
+/** `s` shortened to about `max` characters: its start and its end, with a note of how much was left out between. */
 export function truncate(s: string, max = 12000): string {
   if (s.length <= max) return s;
-  const head = s.slice(0, Math.floor(max * 0.6));
-  const tail = s.slice(-Math.floor(max * 0.35));
+  // Cut between characters: half an emoji at either cut would go into the conversation as it is (#195).
+  const head = headText(s, Math.floor(max * 0.6));
+  const tail = tailText(s, Math.floor(max * 0.35));
   return `${head}\n\n… [${s.length - head.length - tail.length} characters omitted] …\n\n${tail}`;
 }

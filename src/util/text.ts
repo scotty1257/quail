@@ -9,9 +9,44 @@ const ANSI = /\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z
 // eslint-disable-next-line no-control-regex
 const CONTROL = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g;
 
-/** Normalize text before it enters history: LF line endings, no terminal escapes or stray control characters. */
+/**
+ * Normalize text before it enters history: LF line endings, no terminal escapes or stray control characters, and no
+ * half of a surrogate pair (see wellFormed), whichever tool cut its output there.
+ */
 export function normalizeText(s: string): string {
-  return s.replace(/\r\n?/g, '\n').replace(ANSI, '').replace(CONTROL, '');
+  return wellFormed(s.replace(/\r\n?/g, '\n').replace(ANSI, '').replace(CONTROL, ''));
+}
+
+/** Half of a surrogate pair on its own: a high one with no low one after it, or a low one with no high one before. */
+const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
+
+/**
+ * `s` with each half of a broken surrogate pair replaced by U+FFFD (what String.prototype.toWellFormed does, which
+ * the ES2023 target doesn't have). Half a pair is not a character: it shows as a box, and in a request body it is an
+ * escape a strict JSON parser refuses.
+ */
+export function wellFormed(s: string): string {
+  return s.replace(LONE_SURROGATE, '\uFFFD');
+}
+
+/** Whether cutting `s` before index `at` would separate the two halves of a surrogate pair (an emoji, say). */
+function splitsPair(s: string, at: number): boolean {
+  if (at <= 0 || at >= s.length) return false;
+  const [before, after] = [s.charCodeAt(at - 1), s.charCodeAt(at)];
+  return before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff;
+}
+
+/** At most the first `max` UTF-16 units of `s`, one fewer when the cut would fall inside a character. */
+export function headText(s: string, max: number): string {
+  if (s.length <= max) return s;
+  return s.slice(0, splitsPair(s, max) ? max - 1 : max);
+}
+
+/** At most the last `max` UTF-16 units of `s`, one fewer when the cut would fall inside a character. */
+export function tailText(s: string, max: number): string {
+  if (s.length <= max) return s;
+  const at = s.length - max;
+  return s.slice(splitsPair(s, at) ? at + 1 : at);
 }
 
 // eslint-disable-next-line no-control-regex

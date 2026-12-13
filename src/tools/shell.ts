@@ -10,6 +10,7 @@ import {
   stopProcessGroup,
   takePendingKills,
 } from '../sandbox';
+import { tailText } from '../util/text';
 import { AMPERSAND_HINT, classifyCommand } from './classify';
 import { defineTool, truncate } from './registry';
 import { type SandboxBlock, sandboxDenial, sandboxHint } from './sandboxdenial';
@@ -135,8 +136,10 @@ export function startJob(command: string, cwd: string, sandboxed: boolean, offli
   const onData = (d: string) => {
     job.out += d;
     if (job.out.length > 400_000) {
-      const cut = job.out.length - 200_000;
-      job.out = job.out.slice(cut);
+      // tailText, not slice: a cut inside an emoji would leave half of it at the start (#195).
+      const kept = tailText(job.out, 200_000);
+      const cut = job.out.length - kept.length;
+      job.out = kept;
       job.readTo = Math.max(0, job.readTo - cut);
     }
   };
@@ -323,7 +326,7 @@ export const runCommandTool = defineTool({
       let lastProgress = 0;
       const onData = (d: string) => {
         out += d;
-        if (out.length > 2_000_000) out = out.slice(-1_000_000);
+        if (out.length > 2_000_000) out = tailText(out, 1_000_000);
         // Show the latest output line while it runs (at most a few times a second).
         const now = Date.now();
         if (ctx.progress && now - lastProgress > 200) {
