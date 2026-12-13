@@ -807,7 +807,9 @@ export class SessionHost {
       }
       outcome = turn.controller.signal.aborted ? 'interrupted' : 'done';
     } catch (e) {
-      outcome = 'error';
+      // An interrupt that lands while the model answers makes the request throw. The owner stopped that turn: it
+      // ends as interrupted, as one stopped at an approval does, so the queue waits for them.
+      outcome = turn.controller.signal.aborted ? 'interrupted' : 'error';
       this.emitEvent(live, turnId, { type: 'notice', text: messageOf(e) });
     }
     if (live.turn === turn) live.turn = undefined;

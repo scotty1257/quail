@@ -420,6 +420,35 @@ describe('session host', () => {
     expect(readFileSync(file).equals(Buffer.from('v1\n'))).toBe(true);
   });
 
+  // An interrupt that lands while the model is answering makes the request throw; the turn was stopped, not broken.
+  it.each([
+    ['while the answer streams', { content: 'one two three four five six seven eight', delayMs: 40 }, 'agent' as const],
+    ['before the first token', { hang: true }, 'controller' as const],
+  ])('ends a turn interrupted %s as interrupted, and keeps the queue', async (_when, reply, waitsFor) => {
+    const { sessionId } = await openSession(projectDir(), { mode: 'chat' });
+    fake.script = [reply, { content: 'the queued answer' }];
+    await submit(sessionId, 'hi');
+    // Mid-stream: the first words have arrived. Before the first token: the request is with the model.
+    if (waitsFor === 'agent') {
+      await waitFor(() => frames.find((f) => f.kind === 'event' && f.event?.type === 'text'), 'the first words');
+    } else await waitFor(() => (fake.requests.length ? true : undefined), 'the request');
+    await host.handle(request('turn.submit', { sessionId, text: 'next', queue: true }));
+    await host.handle(request('turn.interrupt', { sessionId }));
+    expect(await waitForController('turn.ended')).toMatchObject({ outcome: 'interrupted' });
+    // As in the terminal, a stopped turn leaves what was queued where it is: nothing runs on its own.
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(controllers('turn.started')).toHaveLength(1);
+    expect(controllers('queue.updated').at(-1)).toEqual({ kind: 'queue.updated', items: ['next'] });
+    expect(fake.requests).toHaveLength(1);
+  });
+
+  it('ends a turn the model failed as an error, interrupt or no interrupt asked', async () => {
+    const { sessionId } = await openSession(projectDir(), { mode: 'chat' });
+    fake.script = [{ error: { status: 500, message: 'the model gave up' } }];
+    await submit(sessionId, 'hi');
+    expect(await waitForController('turn.ended')).toMatchObject({ outcome: 'error' });
+  });
+
   it('answers no without asking the app when the engine asks for approval after an interrupt', async () => {
     // Some engine paths (automatic checks, plans, subagents) can reach approve after the signal fired. The app must
     // not be shown a fresh prompt for a turn the user already stopped, or a click could still run the tool.
