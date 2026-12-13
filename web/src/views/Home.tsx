@@ -6,7 +6,7 @@ import { type ReactNode, useCallback, useMemo, useRef, useState } from 'react';
 import type { DesktopBridge, RecentFolder } from '../desktop';
 import { type Draft, setDraft } from '../draft';
 import { chosenModel, modelLabel, modelToOpen, pickFor } from '../modelpicker';
-import { type Mode, pickMode, projectFor, showsProject } from '../pickers';
+import { MODES, type Mode, pickMode, projectFor, showsProject } from '../pickers';
 import { Bird, ChatCorner } from './Bird';
 import { Suggestions } from './Brand';
 import { Composer } from './Composer';
@@ -122,18 +122,12 @@ export function folderChoices(recent: Pick<RecentFolder, 'path'>[]) {
   ];
 }
 
-const MODES = [
-  { value: 'chat', label: 'Chat' },
-  { value: 'code', label: 'Code' },
-  { value: 'ask', label: 'Ask' },
-];
-
 /**
  * Where a visit starts, like a chat app's start screen: the bird and a greeting over the composer, in a column
  * centred in the main area with its contents on the column's left edge, and the spinning egg in the area's top right
  * corner. The first line sent opens a conversation (on the model and in the mode picked in the composer's footer, and
- * for Code in the project) and goes to it as its first turn. A suggested prompt only fills the composer; today's
- * briefing opens a chat of its own.
+ * for Code and Work in the project) and goes to it as its first turn. A suggested prompt only fills the composer, and
+ * the prompts follow the Mode picker; today's briefing opens a chat of its own.
  */
 export function HomePage({
   request,
@@ -171,7 +165,7 @@ export function HomePage({
     setPicked((now) => [path, ...now.filter((p) => p !== path)]);
     setProject(path);
   };
-  // A chat or a question has no project: leaving Code drops the one chosen, with its picker.
+  // A chat or a question has no project: leaving Code and Work drops the one chosen, with its picker.
   const chooseMode = (next: Mode) => {
     const picked = pickMode({ mode, project }, next);
     setMode(picked.mode);
@@ -287,7 +281,7 @@ export function HomePage({
           />
         </div>
         <Button variant="secondary" label="Today's briefing" isDisabled={!data || starting} onClick={briefing} />
-        <Suggestions disabled={!data || starting} onPick={(text) => setDraft(text)} />
+        <Suggestions mode={mode} disabled={!data || starting} onPick={(text) => setDraft(text)} />
       </div>
     </>
   );

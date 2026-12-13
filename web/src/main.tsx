@@ -293,7 +293,7 @@ function Body({
       return bridge ? (
         <LocalProjectsPage desktop={bridge} onOpen={open} />
       ) : (
-        <ProjectsPage request={request} onOpen={(cwd) => open({ cwd, mode: 'code' })} />
+        <ProjectsPage request={request} onOpen={(cwd, mode) => open({ cwd, mode })} />
       );
     case 'memory':
       return <MemoryPage request={request} query={route.q ?? ''} onQuery={(q) => search({ page: 'memory', q })} />;

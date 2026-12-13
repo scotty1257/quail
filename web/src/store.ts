@@ -2,6 +2,7 @@ import type { ControllerLine, Frame as ReplayFrame, TranscriptState } from '../.
 import { EMPTY_TRANSCRIPT } from '../../src/interaction/blocks';
 import { reduce } from '../../src/interaction/reduce';
 import type { Connection, EventFrame, MethodParams } from './connection';
+import { isMode } from './pickers';
 
 type Controller = NonNullable<EventFrame['controller']>;
 export type PendingDecision = Extract<Controller, { kind: 'approval.requested' }>;
@@ -123,7 +124,7 @@ function notifyAfterFrom(notify: unknown): { notify?: boolean; notifyAfter?: num
 function statusFrom(result: Record<string, unknown>): Partial<StatusLine> {
   const pick = <T>(key: string, ok: (v: unknown) => boolean) => (ok(result[key]) ? { [key]: result[key] as T } : {});
   return {
-    ...pick<StatusLine['mode']>('mode', (v) => v === 'code' || v === 'chat' || v === 'ask'),
+    ...pick<StatusLine['mode']>('mode', isMode),
     ...pick<string>('model', (v) => typeof v === 'string'),
     ...pick<boolean>('auto', (v) => typeof v === 'boolean'),
     ...pick<boolean>('planMode', (v) => typeof v === 'boolean'),

@@ -2,8 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { pickMode, projectFor, showsProject } from '../web/src/pickers';
 
 describe("home's pickers", () => {
-  it('offers a project for Code alone: a chat and a question have none', () => {
+  it('offers a project for Code and Work: a chat and a question have none', () => {
     expect(showsProject('code')).toBe(true);
+    expect(showsProject('work')).toBe(true);
     expect(showsProject('chat')).toBe(false);
     expect(showsProject('ask')).toBe(false);
   });

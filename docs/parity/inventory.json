@@ -1892,8 +1892,9 @@
     "scenario": "",
     "test": "",
     "web": {
-      "status": "not-in-browser",
-      "reason": "Home's Mode picker does not offer Work yet; the engine already opens it."
+      "status": "native",
+      "destination": "Home: Work",
+      "test": "test/web-work-mode.test.ts"
     }
   },
   {

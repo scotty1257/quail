@@ -565,6 +565,24 @@ button.shell-account:focus-visible {
 }
 
 /*
+ * A project row's three actions (open in code mode, open in work mode, remove) are wider together than a phone. The
+ * row wraps there: the name keeps a share of the line, which sends the actions under it, where they wrap among
+ * themselves. Unlayered, so the actions may shrink though Astryx's layered rule for a row's end says they do not.
+ */
+.project-row {
+  flex-wrap: wrap;
+}
+
+.project-row > :first-child {
+  min-width: 40%;
+}
+
+.project-row > :last-child {
+  flex-shrink: 1;
+  max-width: 100%;
+}
+
+/*
  * Links are one of the few places quail's purple accent shows (the twilight on the live rows is a gradient of its
  * own). Astryx's reset makes `a` inherit its colour and only Markdown sets one, so each link outside Markdown carries
  * a class: the row titles, and `page-link` for the rest. A bare `a` rule would beat the sidebar items' own colour. A

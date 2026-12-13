@@ -114,6 +114,7 @@ const T = {
   transcript: 'test/web-transcript.test.ts',
   approval: 'test/web-approval.test.ts',
   pages: 'test/web-pages.test.ts',
+  work: 'test/web-work-mode.test.ts',
   commands: 'test/web-contract.test.ts',
   connection: 'test/web-connection.test.ts',
   server: 'test/web-server.test.ts',
@@ -171,8 +172,7 @@ const WEB: Record<string, WebMapping> = {
   'cli:help': native('/help, and the command list / opens in the composer', T.commands),
   'cli:trust': native('/trust in the composer', T.commands),
   'session-command:code': native('Home: Code', T.pages),
-  // Until the web item of #167 lands: then this is native('Home: Work', T.pages).
-  'session-command:work': notInBrowser("Home's Mode picker does not offer Work yet; the engine already opens it."),
+  'session-command:work': native('Home: Work', T.work),
   'session-command:chat': native('Home: Chat', T.pages),
   'session-command:ask': native('Home: Ask', T.pages),
   'session-command:today': native("Home: Today's briefing", T.commands),

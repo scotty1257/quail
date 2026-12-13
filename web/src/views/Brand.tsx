@@ -12,10 +12,33 @@ export const SUGGESTIONS = [
 ];
 
 /**
+ * Prompts worth trying first in a work conversation: documents and research in its folder, where the general four
+ * offer to fix a failing test.
+ */
+export const WORK_SUGGESTIONS = [
+  'summarise the documents in this folder',
+  'proofread … and keep it in my voice',
+  'research … on the web and write it up with sources',
+  '/resume',
+];
+
+/** The prompts a mode suggests: work mode's own, and the general four for every other mode or none. */
+export function suggestionsFor(mode?: string): string[] {
+  return mode === 'work' ? WORK_SUGGESTIONS : SUGGESTIONS;
+}
+
+/** The line over the prompts: what to ask for, which in work mode is writing, editing and research. */
+export function emptyLine(mode?: string): string {
+  return mode === 'work'
+    ? 'Ask Quail to write, edit or research something, or type / for commands.'
+    : 'Ask Quail something, or type / for commands.';
+}
+
+/**
  * What an empty conversation shows: the bird (its egg spins in the corner of the chat area), the version, then mode
  * and model, then the folder (each left out when unknown; the folder is cut from the start because its end says
- * which project), a line saying what to do, and the suggested prompts. The terminal's header card, redrawn for a
- * browser.
+ * which project), a line saying what to do, and the suggested prompts (both follow the mode). The terminal's header
+ * card, redrawn for a browser.
  */
 export function EmptyConversation({
   version,
@@ -41,17 +64,26 @@ export function EmptyConversation({
           <bdi>{cwd}</bdi>
         </Text>
       )}
-      <Text type="supporting">Ask Quail something, or type / for commands.</Text>
-      <Suggestions onPick={onPick} />
+      <Text type="supporting">{emptyLine(mode)}</Text>
+      <Suggestions mode={mode} onPick={onPick} />
     </div>
   );
 }
 
-/** Suggested prompts as list rows. Choosing one hands its text to `onPick`; nothing is sent. */
-export function Suggestions({ onPick, disabled }: { onPick: (text: string) => void; disabled?: boolean }): ReactNode {
+/** A mode's suggested prompts as list rows. Choosing one hands its text to `onPick`; nothing is sent. */
+export function Suggestions({
+  onPick,
+  disabled,
+  mode,
+}: {
+  onPick: (text: string) => void;
+  disabled?: boolean;
+  /** The conversation's mode, or the one home's picker is on. */
+  mode?: string;
+}): ReactNode {
   return (
     <List aria-label="Suggested prompts" className="suggestions">
-      {SUGGESTIONS.map((text) => (
+      {suggestionsFor(mode).map((text) => (
         <ListItem key={text} label={text} isDisabled={disabled} onClick={() => onPick(text)} />
       ))}
     </List>

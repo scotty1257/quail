@@ -20,7 +20,7 @@ export function cloneParams(url: string, name: string): { url: string; name?: st
   return name.trim() ? { url: url.trim(), name: name.trim() } : { url: url.trim() };
 }
 
-/** One cloned repository: open it in code mode, or remove the clone after asking. */
+/** One cloned repository: open it in code mode or in work mode, or remove the clone after asking. */
 export function ProjectItem({
   project,
   onOpen,
@@ -29,17 +29,25 @@ export function ProjectItem({
 }: {
   project: ProjectRow;
   startConfirming?: boolean;
-  onOpen: () => Promise<void>;
+  /** Starts a conversation in the clone, in the mode asked for; the row's name opens it in code mode. */
+  onOpen: (mode: 'code' | 'work') => Promise<void>;
   onRemove: () => Promise<void>;
 }) {
   const [confirming, setConfirming] = useState(startConfirming);
   const [opening, runOpen] = usePending();
   const [removing, runRemove] = usePending();
-  const open = () => void runOpen(onOpen);
+  // Which button was pressed, so that one says Opening… while both wait.
+  const [openingIn, setOpeningIn] = useState<'code' | 'work'>('code');
+  const open = (mode: 'code' | 'work') => {
+    if (!opening) setOpeningIn(mode);
+    void runOpen(() => onOpen(mode));
+  };
+  const openLabel = (mode: 'code' | 'work') => (opening && openingIn === mode ? 'Opening…' : `Open in ${mode} mode`);
   return (
     <ListItem
+      className="project-row"
       label={
-        <button type="button" className="row-title" disabled={opening} onClick={open}>
+        <button type="button" className="row-title" disabled={opening} onClick={() => open('code')}>
           {project.name}
         </button>
       }
@@ -62,12 +70,8 @@ export function ProjectItem({
           </span>
         ) : (
           <span className="row-actions">
-            <Button
-              variant="ghost"
-              label={opening ? 'Opening…' : 'Open in code mode'}
-              isDisabled={opening}
-              onClick={open}
-            />
+            <Button variant="ghost" label={openLabel('code')} isDisabled={opening} onClick={() => open('code')} />
+            <Button variant="ghost" label={openLabel('work')} isDisabled={opening} onClick={() => open('work')} />
             <Button variant="destructive" label="Remove" onClick={() => setConfirming(true)} />
           </span>
         )
@@ -76,13 +80,13 @@ export function ProjectItem({
   );
 }
 
-/** The repositories cloned on the server: clone by URL, open one in code mode, remove (which asks first). */
+/** The repositories cloned on the server: clone by URL, open one in code or work mode, remove (which asks first). */
 export function ProjectsPage({
   request,
   onOpen,
 }: {
   request: Request;
-  onOpen: (cwd: string) => Promise<void>;
+  onOpen: (cwd: string, mode: 'code' | 'work') => Promise<void>;
 }): ReactNode {
   const [url, setUrl] = useState('');
   const [name, setName] = useState('');
@@ -130,7 +134,7 @@ export function ProjectsPage({
           <ProjectItem
             key={p.name}
             project={p}
-            onOpen={() => onOpen(p.path).catch(fail)}
+            onOpen={(mode) => onOpen(p.path, mode).catch(fail)}
             onRemove={() => request('projects.remove', { name: p.name }).then(projects.reload, fail)}
           />
         ))}
