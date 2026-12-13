@@ -51,6 +51,46 @@ describe('read_file and the final newline', () => {
   });
 });
 
+describe('read_file when the range holds no lines (#187)', () => {
+  it('says how long the file is when the offset is past its end, instead of answering with nothing', async () => {
+    const d = realTempDir('fs-edges');
+    writeFileSync(join(d, 'f.txt'), 'a\nb\nc\n');
+    const r = await read(d, { path: 'f.txt', offset: 50 });
+    expect(r.output).toBe('f.txt has 3 lines, so there is nothing at line 50. Read it from an earlier offset.');
+    expect(r.isError).toBeFalsy();
+    expect((await read(d, { path: 'f.txt', offset: 4 })).output).toMatch(/has 3 lines.*nothing at line 4/);
+    // The last line itself is still a normal read.
+    expect((await read(d, { path: 'f.txt', offset: 3 })).output).toBe('3│c');
+  });
+
+  it('says "1 line" for a one-line file', async () => {
+    const d = realTempDir('fs-edges');
+    writeFileSync(join(d, 'one.txt'), 'only\n');
+    expect((await read(d, { path: 'one.txt', offset: 9 })).output).toMatch(/^one\.txt has 1 line, so/);
+  });
+
+  it.each([0, -1, -400])('reads the default range when limit is %d', async (limit) => {
+    const d = realTempDir('fs-edges');
+    writeFileSync(join(d, 'f.txt'), 'a\nb\nc\n');
+    expect((await read(d, { path: 'f.txt', limit })).output).toBe('1│a\n2│b\n3│c');
+  });
+
+  it('says an empty file is empty', async () => {
+    const d = realTempDir('fs-edges');
+    writeFileSync(join(d, 'empty.txt'), '');
+    const r = await read(d, { path: 'empty.txt' });
+    expect(r.output).toBe('empty.txt is empty.');
+    expect(r.isError).toBeFalsy();
+    expect((await read(d, { path: 'empty.txt', offset: 20 })).output).toBe('empty.txt is empty.');
+  });
+
+  it('still shows a file that is one blank line', async () => {
+    const d = realTempDir('fs-edges');
+    writeFileSync(join(d, 'nl.txt'), '\n');
+    expect((await read(d, { path: 'nl.txt' })).output).toBe('1│');
+  });
+});
+
 const grep = async (cwd: string, pattern: string, path?: string) =>
   (await grepTool.run({ pattern, path } as never, toolCtx(cwd) as never)) as { output: string; isError?: boolean };
 

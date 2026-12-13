@@ -81,6 +81,9 @@ const IGNORED = new Set([
 const REREAD_MAX_LINES = 200;
 const REREAD_MAX_CHARS = 8000;
 
+/** How many lines read_file returns when the call gives no limit. */
+const READ_LIMIT = 400;
+
 /** How many lines above a `path:line` location read_file starts, so the named line sits near the top of the output. */
 const LINES_ABOVE = 10;
 
@@ -109,7 +112,7 @@ export const readFileTool = defineTool({
   fixArgs: splitLineSuffix,
   label: (a) => rel(a.path),
   alwaysAsk: (a, ctx) => secretPathReason(resolvePath(ctx.cwd, a.path), ctx.cwd),
-  async run({ path, offset = 1, limit = 400 }, ctx) {
+  async run({ path, offset = 1, limit = READ_LIMIT }, ctx) {
     const abs = resolvePath(ctx.cwd, path);
     const info = await stat(abs).catch(() => undefined);
     if (!info)
@@ -121,8 +124,20 @@ export const readFileTool = defineTool({
     if (text.includes('\u0000')) return { output: 'Binary file; not shown.', isError: true, summary: 'binary' };
     // A file's final newline ends its last line; it doesn't start an empty one (that would count as line N+1).
     const lines = text.endsWith('\n') ? text.slice(0, -1).split('\n') : text.split('\n');
+    // A range with no lines in it gets a sentence, never an empty result: a small model paging past the end (or
+    // re-reading its old range after an edit shortened the file) can't tell an empty answer from a failed read.
+    if (text === '') return { output: `${path} is empty.`, summary: 'empty' };
     const start = Math.max(1, Math.floor(offset));
-    const slice = lines.slice(start - 1, start - 1 + limit);
+    if (start > lines.length) {
+      const length = `${lines.length} line${lines.length === 1 ? '' : 's'}`;
+      return {
+        output: `${path} has ${length}, so there is nothing at line ${start}. Read it from an earlier offset.`,
+        summary: 'past the end',
+      };
+    }
+    // A limit below 1 would read nothing, which no call means: it counts as left out.
+    const count = limit >= 1 ? Math.floor(limit) : READ_LIMIT;
+    const slice = lines.slice(start - 1, start - 1 + count);
     const width = String(start + slice.length).length;
     const body = slice.map((l, i) => `${String(start + i).padStart(width)}│${l}`).join('\n');
     const more =
