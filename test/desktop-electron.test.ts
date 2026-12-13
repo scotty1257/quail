@@ -35,6 +35,7 @@ import {
   settingsOpening,
   visibleBounds,
 } from '../electron/windows';
+import { type MapDisplay, mapsTarget, placeLink } from '../src/interaction/map';
 import type { WindowState } from '../web/src/desktop';
 
 describe('linkAction', () => {
@@ -60,6 +61,28 @@ describe('linkAction', () => {
       '',
     ])
       expect(linkAction(url), url).toBe('deny');
+  });
+
+  it('opens a map\'s "Open in Maps" link outside the app, as any https link, and no Maps scheme of its own', () => {
+    const route: MapDisplay = {
+      kind: 'map',
+      points: [
+        { lat: 45.52025, lon: -122.67419, label: 'Portland, Oregon' },
+        { lat: 45.52306, lon: -122.68133, label: "Powell's City of Books & Café" },
+      ],
+      route: [
+        [45.52025, -122.67419],
+        [45.52306, -122.68133],
+      ],
+      travel: 'car',
+    };
+    for (const url of [mapsTarget(route).url, placeLink(route.points[1])]) {
+      expect(new URL(url).origin, url).toBe('https://maps.apple.com');
+      expect(linkAction(url), url).toBe('external');
+    }
+    // The allow-list is not widened for the Maps app: its own schemes stay refused.
+    expect(linkAction('maps://?ll=45.5,-122.6')).toBe('deny');
+    expect(linkAction('maps:?q=coffee')).toBe('deny');
   });
 });
 

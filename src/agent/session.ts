@@ -17,6 +17,7 @@ import {
   requestCtx,
   routeModel,
 } from '../config';
+import type { MapDisplay } from '../interaction/map';
 import { INTERRUPTED_NOTE } from '../interaction/strip';
 import { BackendError, type RequestMetrics, type Think } from '../llm/backend';
 import { calibration } from '../llm/calibration';
@@ -1456,11 +1457,17 @@ export class Session {
   ): AsyncGenerator<AgentEvent, 'stop' | undefined> {
     const admitted = admitCall(call, state.byName, this.allowedTools, state.repeats);
     // The result answers the call as the model made it (call_tool stays call_tool in history).
-    const write = (content: string, images?: string[]) => {
+    const write = (content: string, images?: string[], map?: MapDisplay) => {
       // Says which quail tool ran, so a model that called bash or Read learns the real name from the result.
       const ran = 'calledAs' in admitted && admitted.calledAs ? `(ran as ${admitted.name})\n` : '';
-      const message: Message = { role: 'tool', content: normalizeText(ran + content), tool_name: call.function.name };
+      const message: StoredMessage = {
+        role: 'tool',
+        content: normalizeText(ran + content),
+        tool_name: call.function.name,
+      };
       if (images?.length) message.images = images;
+      // Kept for the transcript of a reopened conversation; buildRequest never sends it (see StoredMessage).
+      if (map) message.map = map;
       this.messages.push(message);
       // Old screenshots leave once a few have collected (see MAX_SCREENSHOTS): on purpose, so not a prefix break.
       if (images?.length && pruneScreenshots(this.messages)) this.recorder.markRewritten();
@@ -1650,7 +1657,9 @@ export class Session {
       outcome.stuckNudge = true;
       result = { ...result, output: `${result.output}\n\n${stuckNote(stuck)}` };
     }
-    answer.answer(editedNote + result.output, result.images);
+    // A failed call has no places to show, whatever it attached.
+    if (result.isError && result.map) result = { ...result, map: undefined };
+    answer.answer(editedNote + result.output, result.images, result.map);
     // The transcript shows the text; the image went to the model only.
     yield answer.end(result.images ? { ...result, images: undefined } : result, Date.now() - started);
     if (name === 'plan' && !result.isError) yield { type: 'plan', steps: this.plan };

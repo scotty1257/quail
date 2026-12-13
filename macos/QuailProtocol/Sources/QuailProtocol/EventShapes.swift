@@ -19,7 +19,33 @@ private let stats: Rule = .loose([
     req("seconds", .number), req("metrics", requestMetrics), req("recoveredCalls", .count),
 ])
 
-private let toolResult: Rule = .loose([req("output", .string), opt("summary", .string)])
+private let latitude: Rule = .numberIn(-90...90)
+private let longitude: Rule = .numberIn(-180...180)
+private let mapPoint: [Field] = [req("lat", latitude), req("lon", longitude), req("label", .plainText(max: 80))]
+
+/// The map a place or route result carries (src/interaction/map.ts MapDisplay). Strict all the way down, unlike the
+/// rest of a tool result: at most 50 points and 500 route vertices, every coordinate in range.
+private let mapFields: [Field] = [
+    req("kind", .literal("map")), req("points", .arrayOf(.strict(mapPoint), min: 0, max: 50)),
+    opt("origin", .strict(mapPoint + [req("you", .bool)])),
+    opt("route", .arrayOf(.tuple([latitude, longitude]), min: 2, max: 500)),
+    opt("travel", .oneOf(["car", "bike", "foot"])),
+    opt("bounds", .strict([
+        req("south", latitude), req("west", longitude), req("north", latitude), req("east", longitude),
+    ])),
+]
+
+/// Whether an object is a map: its fields, bounds the right way up, and at least one place to show.
+func isMapDisplay(_ object: [String: JSONValue]) -> Bool {
+    guard matchesObject(object, mapFields, strict: true) else { return false }
+    if let bounds = object["bounds"]?.objectValue {
+        let side = { (name: String) in bounds[name]?.numberValue ?? 0 }
+        guard side("south") <= side("north"), side("west") <= side("east") else { return false }
+    }
+    return !(object["points"]?.arrayValue ?? []).isEmpty || object["origin"] != nil
+}
+
+private let toolResult: Rule = .loose([req("output", .string), opt("summary", .string), opt("map", .mapDisplay)])
 
 private let planStep: Rule = .strict([req("text", .string), req("status", .oneOf(["pending", "in_progress", "done"]))])
 

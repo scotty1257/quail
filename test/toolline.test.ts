@@ -2,6 +2,7 @@ import { renderToString } from 'ink';
 import { createElement } from 'react';
 import stringWidth from 'string-width';
 import { describe, expect, it, vi } from 'vitest';
+import { setLinks } from '../src/links';
 import { ToolLine } from '../src/ui/components';
 
 const plain = (s: string) => s.replace(/\x1b\[[0-9;]*m/g, '').replace(/\x1b\][^\x07]*\x07/g, '');
@@ -52,5 +53,53 @@ describe('a tool line wider than the terminal', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe('a place or route result', () => {
+  const map = {
+    kind: 'map',
+    points: [
+      { lat: 45.5223, lon: -122.6734, label: 'Stumptown Coffee' },
+      { lat: 45.5194, lon: -122.6815, label: 'Case Study Coffee' },
+    ],
+    origin: { lat: 45.52025, lon: -122.67419, label: 'Portland, Oregon', you: true },
+  };
+  const url = 'https://maps.apple.com/?ll=45.52230,-122.67340&q=Stumptown%20Coffee';
+  const props = (result: Record<string, unknown>) => ({ name: 'places', label: 'coffee', risk: 'network', result });
+  const raw = (p: Record<string, unknown>) => renderToString(createElement(ToolLine, p as never), { columns: 120 });
+
+  it('gets one line under its summary that opens it in Maps, as a link when links are on', () => {
+    setLinks('on');
+    try {
+      const out = raw(props({ output: 'text', summary: '2 found', map }));
+      expect(out).toContain(`\x1b]8;;${url}\x07`);
+      const lines = plain(out).split('\n');
+      expect(lines[1]).toBe('  ⎿ 2 found');
+      expect(lines[2]).toBe('    Open in Maps: Stumptown Coffee (first of 2)');
+      expect(lines[3]).toBe('');
+    } finally {
+      setLinks('off');
+    }
+  });
+
+  it('writes the address out when links are off', () => {
+    setLinks('off');
+    const lines = render(props({ output: 'text', summary: '2 found', map }), 120).split('\n');
+    expect(lines[2]).toBe(`    Open in Maps: Stumptown Coffee (first of 2) ${url}`);
+  });
+
+  it('shows the line again for a result replayed from a saved conversation', () => {
+    setLinks('off');
+    const out = render(props({ output: '', summary: 'earlier', map }), 120);
+    expect(out).toContain('Open in Maps: Stumptown Coffee');
+  });
+
+  it('has no such line without a map, for a failed call, or for a map that does not check out', () => {
+    setLinks('off');
+    expect(render(props({ output: 'text', summary: 'none found' }), 120)).not.toContain('Maps');
+    expect(render(props({ output: 'No route', isError: true, map }), 120)).not.toContain('Maps');
+    const bad = { ...map, points: [{ lat: 200, lon: 0, label: 'x' }] };
+    expect(render(props({ output: 'text', summary: '1 found', map: bad }), 120)).not.toContain('Maps');
   });
 });

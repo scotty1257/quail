@@ -44,6 +44,16 @@ indirect enum Rule: Sendable {
     case null
     case agentEvent
     case controllerEvent
+    /// A JSON number within a closed range, as zod's `z.number().min(a).max(b)`.
+    case numberIn(ClosedRange<Double>)
+    /// An array of `min` to `max` items that each meet the rule (zod's `.min()` and `.max()` on an array).
+    case arrayOf(Rule, min: Int, max: Int)
+    /// An array of exactly these items in order (zod's tuple).
+    case tuple([Rule])
+    /// One line of plain text: at most `max` UTF-16 code units, the length zod measures, and no control characters.
+    case plainText(max: Int)
+    /// The map a place or route result carries (isMapDisplay).
+    case mapDisplay
 }
 
 /// Whether `value` meets `rule`. Only the rules the protocol uses are handled; the engine-shaped payloads are checked
@@ -93,7 +103,26 @@ func satisfies(_ value: JSONValue, _ rule: Rule) -> Bool {
         return value.objectValue.map(isAgentEvent) ?? false
     case .controllerEvent:
         return value.objectValue.map(isControllerEvent) ?? false
+    case .numberIn(let range):
+        return value.numberValue.map(range.contains) ?? false
+    case .arrayOf(let itemRule, let min, let max):
+        guard let items = value.arrayValue, (min...max).contains(items.count) else { return false }
+        return items.allSatisfy { satisfies($0, itemRule) }
+    case .tuple(let rules):
+        guard let items = value.arrayValue, items.count == rules.count else { return false }
+        return zip(items, rules).allSatisfy { satisfies($0, $1) }
+    case .plainText(let max):
+        guard let text = value.stringValue, text.utf16.count <= max else { return false }
+        return !text.unicodeScalars.contains(where: isControlScalar)
+    case .mapDisplay:
+        return value.objectValue.map(isMapDisplay) ?? false
     }
+}
+
+/// A C0 or C1 control character, DEL, or a Unicode line or paragraph separator: what a map label may not hold.
+private func isControlScalar(_ scalar: Unicode.Scalar) -> Bool {
+    let value = scalar.value
+    return value <= 0x1F || (0x7F...0x9F).contains(value) || value == 0x2028 || value == 0x2029
 }
 
 /// Whether an object has the listed keys, and no others when `optional` lists every allowed one. Used on its own for

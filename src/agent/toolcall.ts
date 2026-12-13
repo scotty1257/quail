@@ -1,4 +1,5 @@
 import type { ToolCall } from 'ollama';
+import type { MapDisplay } from '../interaction/map';
 import { resolvePath } from '../pathutil';
 import { CALL_TOOL } from '../tools/meta';
 import { parseArgs, type Risk, type ToolDef, type ToolResult } from '../tools/registry';
@@ -201,13 +202,16 @@ export class CallAnswer {
     readonly id: string,
     /** The tool as the model meant it (unwrapped from call_tool). */
     readonly name: string,
-    private readonly write: (content: string, images?: string[]) => void,
+    private readonly write: (content: string, images?: string[], map?: MapDisplay) => void,
     private readonly outcomes: ToolOutcome[],
   ) {}
 
-  /** Write the tool result the model reads, with any images it should see alongside (a screenshot). */
-  answer(content: string, images?: string[]) {
-    this.write(content, images);
+  /**
+   * Write the tool result the model reads, with any images it should see alongside (a screenshot). `map` is kept
+   * beside the stored result for a reopened transcript to draw; the model never sees it.
+   */
+  answer(content: string, images?: string[], map?: MapDisplay) {
+    this.write(content, images, map);
   }
 
   /** How the call ended, for telemetry (classified before checks and hooks add to the text). */

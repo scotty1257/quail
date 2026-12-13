@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { AgentEvent } from '../../agent/events';
+import { MAP_MAX_LABEL, MAP_MAX_POINTS, MAP_MAX_ROUTE } from '../../interaction/map';
 import { answerSchema, modeSchema } from './intents';
 
 const count = z.number().int().nonnegative();
@@ -48,8 +49,44 @@ const statsSchema = z.looseObject({
   recoveredCalls: count,
 });
 
-/** What a tool returned to the model (tools/registry.ts ToolResult). */
-const toolResultSchema = z.looseObject({ output: z.string(), summary: z.string().optional() });
+const latitude = z.number().min(-90).max(90);
+const longitude = z.number().min(-180).max(180);
+/** One line of plain text: no control characters, so nothing a tool found can steer a terminal or break a row. */
+const mapLabel = z
+  .string()
+  .max(MAP_MAX_LABEL)
+  .regex(/^[^\u0000-\u001f\u007f-\u009f\u2028\u2029]*$/);
+const mapPoint = { lat: latitude, lon: longitude, label: mapLabel };
+
+/**
+ * The map a place or route result carries for the clients (src/interaction/map.ts MapDisplay, whose readMapDisplay
+ * applies the same rules by hand for the page). Strict all the way down, unlike the rest of a tool result: a client
+ * draws this, so a coordinate out of range, an unknown key or a list over its cap refuses the frame.
+ */
+const mapDisplaySchema = z
+  .strictObject({
+    kind: z.literal('map'),
+    points: z.array(z.strictObject(mapPoint)).max(MAP_MAX_POINTS),
+    origin: z.strictObject({ ...mapPoint, you: z.boolean() }).optional(),
+    route: z
+      .array(z.tuple([latitude, longitude]))
+      .min(2)
+      .max(MAP_MAX_ROUTE)
+      .optional(),
+    travel: z.enum(['car', 'bike', 'foot']).optional(),
+    bounds: z
+      .strictObject({ south: latitude, west: longitude, north: latitude, east: longitude })
+      .refine((b) => b.south <= b.north && b.west <= b.east)
+      .optional(),
+  })
+  .refine((map) => map.points.length > 0 || map.origin !== undefined);
+
+/** What a tool returned to the model (tools/registry.ts ToolResult), and the map it found for the clients. */
+const toolResultSchema = z.looseObject({
+  output: z.string(),
+  summary: z.string().optional(),
+  map: mapDisplaySchema.optional(),
+});
 
 /**
  * One schema per AgentEvent type. The `satisfies` clause is the compile-time check: adding a type to AgentEvent without

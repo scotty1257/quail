@@ -2,7 +2,8 @@ import chalk from 'chalk';
 import { Box, Text, useInput } from 'ink';
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import { EGG_TICK_MS, TWINKLE } from '../art/motion';
-import { fileLink } from '../links';
+import { mapsLinkText, mapsTarget, readMapDisplay } from '../interaction/map';
+import { fileLink, webLink } from '../links';
 import type { Risk, ToolResult } from '../tools/registry';
 import { duration, tildify } from '../util/format';
 import { colorAt, flow, shimmer } from './gradient';
@@ -298,9 +299,25 @@ export function ToolLine({
             </Text>
             {ms && ms > 500 ? <Text color={theme.faint}> · {(ms / 1000).toFixed(1)}s</Text> : null}
           </Text>
+          <MapsLink result={result} />
           {result.display ? <ToolDisplay text={result.display} expanded={expanded} /> : null}
         </Box>
       ) : null}
+    </Box>
+  );
+}
+
+/**
+ * The line under a place or route result that opens it in Apple Maps: a terminal cannot draw the map the page does.
+ * It follows `ui.links` as file links do (see webLink). The map is read again here, so a result replayed from a
+ * saved conversation is checked like a live one, and a failed call has no line.
+ */
+function MapsLink({ result }: { result: ToolResult }) {
+  const map = result.isError ? undefined : readMapDisplay(result.map);
+  if (!map) return null;
+  return (
+    <Box paddingLeft={2}>
+      <Text color={theme.faint}>{webLink(mapsTarget(map).url, mapsLinkText(map))}</Text>
     </Box>
   );
 }

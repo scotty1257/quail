@@ -2,6 +2,7 @@ import type { Message } from 'ollama';
 import type { AgentEvent } from '../agent/events';
 import type { Block, ControllerLine, Frame, TranscriptState } from './blocks';
 import { EMPTY_TRANSCRIPT } from './blocks';
+import { readMapDisplay } from './map';
 import { stripContext } from './strip';
 
 /**
@@ -268,12 +269,13 @@ function setToolProgress(state: TranscriptState, callId: string, progress: strin
 
 /**
  * A hidden result leaves no row, so the transcript matches what the user was meant to see. Progress is cleared once
- * the tool has finished, because the summary replaces it.
+ * the tool has finished, because the summary replaces it. A result's map is read here and nowhere later, so a client
+ * only ever draws a checked one: a value that is not exactly a map, or one on a failed call, leaves the row without.
  */
 function endTool(
   state: TranscriptState,
   callId: string,
-  end: { result: { isError?: boolean; hidden?: boolean; summary?: string }; ms: number },
+  end: { result: { isError?: boolean; hidden?: boolean; summary?: string; map?: unknown }; ms: number },
 ): TranscriptState {
   const at = findLastIndex(state.blocks, (b) => b.kind === 'tool' && b.callId === callId);
   const tool = state.blocks[at];
@@ -283,6 +285,7 @@ function endTool(
       state,
       state.blocks.filter((_, i) => i !== at),
     );
+  const map = end.result?.isError ? undefined : readMapDisplay(end.result?.map);
   return withBlocks(
     state,
     state.blocks.with(at, {
@@ -291,6 +294,7 @@ function endTool(
       ms: end.ms,
       summary: end.result?.summary,
       progress: undefined,
+      ...(map ? { map } : {}),
     }),
   );
 }

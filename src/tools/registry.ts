@@ -1,6 +1,7 @@
 import type { Tool } from 'ollama';
 import { z } from 'zod';
 import type { Config } from '../config';
+import type { MapDisplay } from '../interaction/map';
 import type { Offline } from '../sandbox';
 import { headText, tailText } from '../util/text';
 
@@ -75,6 +76,11 @@ export interface ToolResult {
   sandboxBlocked?: { path?: string };
   /** Base64 PNGs the model sees with the result (a screenshot); kept out of the transcript and saved sessions. */
   images?: string[];
+  /**
+   * The places or route the result is about, for the clients to show (the terminal's Maps link, the page's map),
+   * built with buildMapDisplay. The model never sees it: `output` is all that goes into the conversation.
+   */
+  map?: MapDisplay;
 }
 
 export interface ToolDef<S extends z.ZodObject = z.ZodObject> {

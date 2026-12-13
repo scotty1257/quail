@@ -1,4 +1,5 @@
 import type { Message, Tool, ToolCall } from 'ollama';
+import { type MapDisplay, readMapDisplay } from '../interaction/map';
 import { CALL_TOOL } from '../tools/meta';
 
 /**
@@ -70,17 +71,25 @@ export function canonicalToolCall(tc: ToolCall): ToolCall {
 }
 
 /**
- * A message as the session keeps and saves it: the model's fields, and when it was said (`at`, milliseconds since
- * 1970) on the owner's messages and quail's replies. The time is for the transcript a client draws. It never reaches
- * a model: canonicalMessage copies only the fields below, so the request and the cached prefix are the same bytes
- * with or without it.
+ * A message as the session keeps and saves it: the model's fields, when it was said (`at`, milliseconds since 1970)
+ * on the owner's messages and quail's replies, and on a tool result the map of the places it found (`map`). Both are
+ * for the transcript a client draws. Neither reaches a model: canonicalMessage copies only the fields below, so the
+ * request and the cached prefix are the same bytes with or without them.
  */
-export type StoredMessage = Message & { at?: number };
+export type StoredMessage = Message & { at?: number; map?: MapDisplay };
 
 /** When a stored message was said, or undefined for one saved before messages carried a time. */
 export function saidAt(m: Message): number | undefined {
   const at = (m as StoredMessage).at;
   return typeof at === 'number' && Number.isSafeInteger(at) && at >= 0 ? at : undefined;
+}
+
+/**
+ * The map a stored tool result carries, or undefined. A saved conversation is read as strictly as a frame: a value
+ * that is not exactly a map (an older save, an edited database) shows none.
+ */
+export function shownMap(m: Message): MapDisplay | undefined {
+  return m.role === 'tool' ? readMapDisplay((m as StoredMessage).map) : undefined;
 }
 
 /**

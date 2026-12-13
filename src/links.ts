@@ -22,3 +22,23 @@ export function fileLink(path: string, text: string, cwd = process.cwd()): strin
   const abs = isAbsolute(path) ? path : resolve(cwd, path);
   return `\x1b]8;;${pathToFileURL(abs).href}\x07${text}\x1b]8;;\x07`;
 }
+
+/** An http or https address with no control character in it: the only kind that goes inside a link's escape. */
+function plainWebAddress(url: string): boolean {
+  if (/[\x00-\x1f\x7f]/.test(url)) return false;
+  try {
+    return ['http:', 'https:'].includes(new URL(url).protocol);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * `text` as a clickable link to a web address. With links off the address is written out after the words, so it can
+ * still be copied or opened by a terminal that finds addresses itself. An address that is not plain http or https
+ * is never written into the escape or after the words: the text comes back alone.
+ */
+export function webLink(url: string, text: string): string {
+  if (!plainWebAddress(url)) return text;
+  return enabled ? `\x1b]8;;${url}\x07${text}\x1b]8;;\x07` : `${text} ${url}`;
+}

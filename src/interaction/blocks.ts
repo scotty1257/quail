@@ -1,5 +1,6 @@
 import type { AgentEvent } from '../agent/events';
 import type { PlanStep, Risk } from '../tools/registry';
+import type { MapDisplay } from './map';
 
 /**
  * One row of the transcript, as both the terminal and the Mac app draw it. Plain data, so a client can render it
@@ -32,6 +33,8 @@ export type Block =
       progress?: string;
       ms?: number;
       summary?: string;
+      /** The places or route a finished call found, checked by readMapDisplay; the page draws it under the row. */
+      map?: MapDisplay;
     }
   | { id: string; kind: 'plan'; turnId: string; steps: PlanStep[] }
   | { id: string; kind: 'notice'; turnId: string; text: string; ends: boolean }

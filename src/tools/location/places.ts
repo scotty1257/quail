@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { buildMapDisplay } from '../../interaction/map';
 import { defineTool } from '../registry';
 import { type Nominatim, type Place, resolvePlace, sourceNote } from './geocode';
 import { getJson } from './http';
@@ -105,6 +106,16 @@ function address(t: Record<string, string>): string {
 }
 
 type Hit = { tags: Record<string, string>; pos: { lat: number; lon: number }; dist: number };
+
+/** What kind of place the tags describe, in words: "thai restaurant", "cafe"; '' when they don't say. */
+function kindOf(t: Record<string, string>): string {
+  const cuisine = t.cuisine ? `${t.cuisine.replace(/;/g, ', ').replace(/_/g, ' ')} ` : '';
+  const kind = (t.amenity ?? t.shop ?? t.tourism ?? t.leisure ?? t.railway ?? t.highway ?? '').replace(/_/g, ' ');
+  return (cuisine + kind).trim();
+}
+
+/** A place's name as the list and the map show it: its name, its brand, or what kind of place it is. */
+const nameOf = (t: Record<string, string>) => t.name ?? t.brand ?? `(unnamed ${kindOf(t)})`;
 
 /** A search box around a point, as Nominatim's viewbox (lon1,lat1,lon2,lat2). */
 export function viewbox(c: { lat: number; lon: number }, meters: number): string {
@@ -220,11 +231,9 @@ export const placesTool = defineTool({
       };
     const lines = found.map((x, i) => {
       const t = x.tags;
-      const kind =
-        (t.cuisine ? `${t.cuisine.replace(/;/g, ', ').replace(/_/g, ' ')} ` : '') +
-        (t.amenity ?? t.shop ?? t.tourism ?? t.leisure ?? t.railway ?? t.highway ?? '').replace(/_/g, ' ');
+      const kind = kindOf(t);
       const bits = [
-        `${i + 1}. ${t.name ?? t.brand ?? `(unnamed ${kind.trim()})`} — ${fmtDistance(x.dist)}${kind.trim() ? ` · ${kind.trim()}` : ''}`,
+        `${i + 1}. ${nameOf(t)} — ${fmtDistance(x.dist)}${kind ? ` · ${kind}` : ''}`,
         address(t) && `   address: ${address(t)}`,
         t.opening_hours && `   hours: ${t.opening_hours}`,
         (t.website ?? t['contact:website']) && `   website: ${t.website ?? t['contact:website']}`,
@@ -236,6 +245,11 @@ export const placesTool = defineTool({
     return {
       output: `"${what}" within ${fmtDistance(r)} of ${where} (closest first, straight-line distance):\n${lines.join('\n')}`,
       summary: `${found.length} found`,
+      // Numbered in the order of the text. The centre is the owner unless the model named a place to search around.
+      map: buildMapDisplay({
+        points: found.map((x) => ({ ...x.pos, label: nameOf(x.tags) })),
+        origin: { lat: center.lat, lon: center.lon, label: center.label, you: center.source !== 'geocoded' },
+      }),
     };
   },
 });
