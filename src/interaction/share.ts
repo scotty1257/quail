@@ -10,10 +10,12 @@
  */
 import { Marked, type Token, type Tokens } from 'marked';
 import type { Message } from 'ollama';
-import { isHarnessMessage, stripContext } from './strip';
+import { harnessNoteLine, isHarnessMessage, stripContext } from './strip';
 
+/** What a shared document is written as: one self-contained web page, or the Markdown `/export` writes. */
 export type ShareFormat = 'html' | 'markdown';
 
+/** What shareDocument needs besides the messages: the format, and what goes in the document's heading. */
 export interface ShareOptions {
   format: ShareFormat;
   title: string;
@@ -48,10 +50,11 @@ export function shareDocument(messages: readonly Message[], options: ShareOption
 function markdownDocument(messages: readonly Message[], title: string, date: Date, model?: string): string {
   const lines = [`# ${title}`, '', `_${[date.toLocaleString(), model].filter(Boolean).join(' · ')}_`, ''];
   for (const m of messages) {
-    if (m.role === 'user' && isHarnessMessage(m.content)) lines.push(`> ⚙ ${m.content.split('\n')[0]}`, '');
+    if (m.role === 'user' && isHarnessMessage(m.content)) lines.push(`> ⚙ ${harnessNoteLine(m.content)}`, '');
     else if (m.role === 'user') lines.push('## You', '', stripContext(m.content), '');
     else if (m.role === 'assistant') {
-      if (m.content.trim()) lines.push('## quail', '', m.content, '');
+      const answer = withoutLeadingThinking(m.content);
+      if (answer.trim()) lines.push('## quail', '', answer, '');
       for (const c of m.tool_calls ?? [])
         lines.push(`> 🔧 \`${c.function.name}\` ${JSON.stringify(c.function.arguments)}`, '');
     }
@@ -78,12 +81,18 @@ function toolArguments(args: unknown): string {
   return text.length > TOOL_ARGS_MAX ? `${text.slice(0, TOOL_ARGS_MAX)}…` : text;
 }
 
-/** Reasoning a model wrote into its answer between think tags, which the shared page leaves out. */
-const THINK_BLOCK = /<think>[\s\S]*?(<\/think>|$)/g;
+/**
+ * An answer without the reasoning a model wrote in front of it between think tags. Only a closed block at the very
+ * start goes: an answer that mentions `<think>` further in (in a code span, a fence, or a sentence) is about the tag,
+ * and cutting from there would lose the owner's text.
+ */
+function withoutLeadingThinking(content: string): string {
+  return content.replace(/^\s*<think>[\s\S]*?<\/think>\s*/, '');
+}
 
 function messageHtml(m: Message): string[] {
   if (m.role === 'user' && isHarnessMessage(m.content))
-    return [`<p class="note">⚙ ${escapeHtml(m.content.split('\n')[0])}</p>`];
+    return [`<p class="note">⚙ ${escapeHtml(harnessNoteLine(m.content))}</p>`];
   if (m.role === 'user') {
     const typed = stripContext(m.content);
     if (!typed.trim()) return [];
@@ -91,7 +100,7 @@ function messageHtml(m: Message): string[] {
   }
   if (m.role !== 'assistant') return [];
   const out: string[] = [];
-  const answer = m.content.replace(THINK_BLOCK, '');
+  const answer = withoutLeadingThinking(m.content);
   if (answer.trim()) out.push(`<section class="quail">`, `<h2>quail</h2>`, markdownToHtml(answer), `</section>`);
   for (const c of m.tool_calls ?? [])
     out.push(
@@ -108,7 +117,7 @@ function htmlDocument(messages: readonly Message[], title: string, date: Date, m
     '<html lang="en">',
     '<head>',
     '<meta charset="utf-8">',
-    `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:">`,
+    `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">`,
     '<meta name="viewport" content="width=device-width, initial-scale=1">',
     '<meta name="color-scheme" content="light dark">',
     '<meta name="referrer" content="no-referrer">',
@@ -139,7 +148,7 @@ const STYLE = [
   '  :root { --bg: #171614; --fg: #e9e6df; --dim: #a09a8f; --line: #36332e; --panel: #22201d; --link: #8ab8ee; }',
   '}',
   '* { box-sizing: border-box; }',
-  'body { margin: 0; background: var(--bg); color: var(--fg); line-height: 1.55;',
+  'body { margin: 0; background: var(--bg); color: var(--fg);',
   '  font: 16px/1.55 system-ui, -apple-system, "Segoe UI", sans-serif; }',
   'main { max-width: 46rem; margin: 0 auto; padding: 2rem 1.25rem 4rem; }',
   'header { border-bottom: 1px solid var(--line); margin-bottom: 1.5rem; }',
@@ -205,6 +214,9 @@ function blockHtml(token: Token): string {
       return tableHtml(token as Tokens.Table);
     case 'hr':
       return '<hr>';
+    case 'def':
+      // A link reference definition (`[d]: https://…`): marked has already put its address on the links that use it.
+      return '';
     default:
       return `<p>${inlineHtml(token)}</p>`;
   }
@@ -269,14 +281,20 @@ function inlineHtml(token: Token): string {
       return linkHtml(token as Tokens.Link);
     case 'image':
       return imageHtml(token as Tokens.Image);
+    case 'html':
+      // Local models write <br> for a line break inside a table cell. It is the one tag let through, and only bare.
+      return /^<br\s*\/?>$/i.test(token.raw.trim()) ? '<br>' : escapeHtml(token.raw.trim());
     default:
-      // Raw HTML, and anything marked adds later: shown as the text that was typed.
+      // Anything marked adds later: shown as the text that was typed.
       return escapeHtml(token.raw.trim());
   }
 }
 
-/** An href the page may link to: an absolute http or https address, or a mailto. Nothing relative, nothing else. */
-const SAFE_HREF = /^(https?:\/\/|mailto:)[^\s\p{Cc}]+$/iu;
+/**
+ * An href the page may link to: an absolute http or https address, or a mailto. Nothing relative, nothing else, and
+ * none with control or format characters (U+202E reverses how the address reads, so `gpj.exe` looks like an image).
+ */
+const SAFE_HREF = /^(https?:\/\/|mailto:)[^\s\p{Cc}\p{Cf}]+$/iu;
 
 function linkHtml(link: Tokens.Link): string {
   const href = link.href.trim();

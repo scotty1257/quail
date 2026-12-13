@@ -172,6 +172,15 @@ describe('commands without the terminal UI', () => {
       expect(saved(host)[2]).toBe('text/html');
     });
 
+    it('/export html <folder>/ puts a named file in the folder, not a hidden .html', async () => {
+      const { host } = recordingHost(session);
+      await runCommand(host, '/export html out/');
+      expect(saved(host)[0]).toMatch(/^out\/quail-[\d-]+\.html$/);
+      vi.mocked(host.save).mockClear();
+      await runCommand(host, '/export out/');
+      expect(saved(host)[0]).toMatch(/^out\/quail-[\d-]+\.md$/);
+    });
+
     it('/export <path>.html writes HTML, because that is what the name asks for', async () => {
       const { host } = recordingHost(session);
       await runCommand(host, '/export notes.html');

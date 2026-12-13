@@ -102,6 +102,8 @@ export function exportTarget(args: string, now = new Date()): { format: ShareFor
       ? 'html'
       : 'markdown';
   if (!path) return { format, name: shareFileName(format, now) };
+  // A folder (`out/`) gets the default name inside it, where adding an extension would make the hidden `out/.html`.
+  if (path.endsWith('/')) return { format, name: `${path}${shareFileName(format, now)}` };
   return { format, name: format === 'html' && !/\.html?$/i.test(path) ? `${path}.html` : path };
 }
 

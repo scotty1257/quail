@@ -46,10 +46,63 @@ describe('shareDocument as Markdown', () => {
   });
 
   it('is what toMarkdown returns, so /export did not change', () => {
-    const now = new Date().toLocaleString();
-    expect(toMarkdown('T', 'm', messages).replace(now, 'NOW')).toBe(
-      shareDocument(messages, { format: 'markdown', title: 'T', model: 'm' }).replace(now, 'NOW'),
+    // toMarkdown stamps the time it runs, so the date line is left out of the comparison.
+    const withoutDate = (md: string) => md.split('\n').filter((_, i) => i !== 2);
+    expect(withoutDate(toMarkdown('T', 'm', messages))).toEqual(
+      withoutDate(shareDocument(messages, { format: 'markdown', title: 'T', model: 'm', date: DATE })),
     );
+  });
+
+  it('names a harness note by its own first line when a compaction summary sits in front of it', () => {
+    const compacted: Message[] = [
+      {
+        role: 'user',
+        content: '<conversation_summary>\nearlier work\n</conversation_summary>\n\n[finish check] run the tests\nmore',
+      },
+    ];
+    const md = shareDocument(compacted, { format: 'markdown', title: 'T', date: DATE });
+    expect(md).toContain('> ⚙ [finish check] run the tests');
+    expect(md).not.toContain('conversation_summary');
+    const page = body(html(compacted));
+    expect(page).toContain('<p class="note">⚙ [finish check] run the tests</p>');
+    expect(page).not.toContain('conversation_summary');
+    expect(page).not.toContain('earlier work');
+  });
+});
+
+describe('an answer that talks about <think>', () => {
+  const answers = [
+    'Use the `<think>` tag in your prompt.\n\nThen the rest of this answer matters.',
+    'Qwen wraps reasoning in `<think>` and `</think>`. The harness strips it.',
+    '```xml\n<think>\nplan\n</think>\n```\n\nafter the fence',
+    'An unclosed <think> in the middle, and the words after it.',
+  ];
+
+  it.each(answers)('keeps every word in both formats: %j', (content) => {
+    const messages: Message[] = [{ role: 'assistant', content }];
+    const md = shareDocument(messages, { format: 'markdown', title: 'T', date: DATE });
+    expect(md).toContain(content);
+    const page = body(html(messages));
+    expect(page).toContain('&lt;think&gt;');
+    for (const words of ['rest of this answer matters', 'The harness strips it', 'after the fence', 'words after it'])
+      expect(page.includes(words)).toBe(content.includes(words));
+  });
+
+  it('keeps <think> inside a code span and a fence as code', () => {
+    expect(body(html([{ role: 'assistant', content: answers[0] }]))).toContain('<code>&lt;think&gt;</code>');
+    expect(body(html([{ role: 'assistant', content: answers[2] }]))).toContain(
+      '<pre><code class="language-xml">&lt;think&gt;\nplan\n&lt;/think&gt;</code></pre>',
+    );
+  });
+
+  it('leaves out only a closed block of reasoning at the very start, in both formats', () => {
+    const messages: Message[] = [{ role: 'assistant', content: '\n<think>hidden plan</think>\n\nThe answer.' }];
+    const md = shareDocument(messages, { format: 'markdown', title: 'T', date: DATE });
+    const page = body(html(messages));
+    for (const out of [md, page]) {
+      expect(out).not.toContain('hidden plan');
+      expect(out).toContain('The answer.');
+    }
   });
 });
 
@@ -76,6 +129,7 @@ describe('shareDocument as HTML', () => {
     expect(page).not.toMatch(/@import|url\(/i);
     expect(page).not.toMatch(/\son[a-z]+=/i);
     expect(page).toContain("default-src 'none'");
+    expect(page).toContain("base-uri 'none'; form-action 'none'");
     expect(page).toContain('chart');
   });
 
@@ -205,6 +259,26 @@ describe('markdownToHtml', () => {
       '<p>&lt;div onclick=&quot;x()&quot;&gt;hi&lt;/div&gt;</p>',
     );
     expect(markdownToHtml('a <b>b</b> & c')).toBe('<p>a &lt;b&gt;b&lt;/b&gt; &amp; c</p>');
+  });
+
+  it('leaves link reference definitions out, and still follows them', () => {
+    expect(markdownToHtml('See [the docs][d].\n\n[d]: https://example.com/docs')).toBe(
+      '<p>See <a href="https://example.com/docs" rel="noopener noreferrer">the docs</a>.</p>',
+    );
+  });
+
+  it('keeps a <br> a model wrote as a line break, and nothing else of raw HTML', () => {
+    expect(markdownToHtml('| a |\n|---|\n| one<br>two<BR/>three<br />four |')).toContain(
+      '<td>one<br>two<br>three<br>four</td>',
+    );
+    expect(markdownToHtml('a<br onclick="x()">b &amp; c')).toBe(
+      '<p>a&lt;br onclick=&quot;x()&quot;&gt;b &amp;amp; c</p>',
+    );
+  });
+
+  it('refuses a link whose address hides direction or format characters', () => {
+    expect(markdownToHtml('[x](https://example.com/\u202Egpj.exe)')).not.toContain('<a ');
+    expect(markdownToHtml('[x](https://example.com/\u200Bpath)')).not.toContain('<a ');
   });
 
   it('turns an image into its alt text, unless the message already holds the bytes', () => {

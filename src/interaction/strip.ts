@@ -37,3 +37,8 @@ export function isHarnessMessage(content: string): boolean {
     content.replace(LEADING_SUMMARY, ''),
   );
 }
+
+/** The line a harness message is known by: its first, once a compaction summary in front of it is set aside. */
+export function harnessNoteLine(content: string): string {
+  return content.replace(LEADING_SUMMARY, '').split('\n')[0];
+}
