@@ -221,7 +221,7 @@ const LEADING_SUMMARY = /^<conversation_summary>[\s\S]*?<\/conversation_summary>
  * in front of the first kept message, which can be one of these, so the summary is skipped before the tag is matched.
  */
 export function isHarnessMessage(content: string): boolean {
-  return /^\[(plan feedback|plan approved[^\]]*|automatic check|Stop hook|finish check|continue)\]/.test(
+  return /^\[(plan feedback|plan approved[^\]]*|automatic check|Stop hook|finish check|continue|try it)\]/.test(
     content.replace(LEADING_SUMMARY, ''),
   );
 }

@@ -22,6 +22,7 @@ export function routeThinking(o: {
     case 'tool_error':
     case 'check':
     case 'finish_check':
+    case 'try_it':
     case 'continue':
     case 'resume':
     case 'retry':

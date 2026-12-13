@@ -32,6 +32,10 @@ export class TurnState {
   edited = false;
   /** The finish gate (checks.finishGate) already sent the model back this turn; it fires once. */
   finishChecked = false;
+  /** A file-changing tool succeeded on a UI file (isUiPath) this turn: checks.tryIt applies. */
+  uiEdited = false;
+  /** The try-it nudge (checks.tryIt) already sent the model back this turn; it fires once. */
+  triedIt = false;
   /** Times a reply that announced a step without taking it was sent back (checks.continueOnAnnounce, at most two). */
   announceNudges = 0;
   /** The next request runs without thinking (the retry after a watchdog trip). */

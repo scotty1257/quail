@@ -217,6 +217,11 @@ export interface Checks {
    * (src/agent/stuck.ts). Off by default until an eval shows it helps.
    */
   stuckNudge?: boolean;
+  /**
+   * Before a turn that edited UI files (pages, components, styles, app views) finishes, send the model back once to
+   * run what it built and use it (src/agent/finishnudges.ts). Only the user's config sets it, never a project file.
+   */
+  tryIt?: boolean;
 }
 
 export const DEFAULTS: Config = {
@@ -299,6 +304,7 @@ export const DEFAULTS: Config = {
     finishGate: false,
     continueOnAnnounce: false,
     stuckNudge: false,
+    tryIt: false,
   },
   statusLine: '',
   lsp: {},
@@ -592,6 +598,7 @@ export const CONFIG_TEMPLATE = `# quail configuration — every key is optional;
 # finishGate = false               # once a turn that edited files, check the work against the task before finishing
 # continueOnAnnounce = false       # a reply that ends "Let me …" without a tool call is sent back to do it (twice a turn)
 # stuckNudge = false               # tests fail again after edits to the same file: ask for the cause before editing (once a turn)
+# tryIt = false                    # once a turn that edited UI files, run what was built and use it before finishing
 
 [tools]
 # surface = "core"                 # core tools up front + tool_search/call_tool for the rest; "all" declares every tool

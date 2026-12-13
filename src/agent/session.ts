@@ -39,7 +39,7 @@ import {
   type ToolResult,
   toOllamaTool,
 } from '../tools/registry';
-import { pruneScreenshots } from '../tools/screen';
+import { pruneScreenshots, SCREEN_TOOL } from '../tools/screen';
 import { killJobsIn, runCommandTool, takeJobNotices } from '../tools/shell';
 import { normalizeText } from '../util/text';
 import { type Approval, approvalFor } from './approval';
@@ -64,7 +64,14 @@ import { callTaint, EgressGuard, egressReason, outputTaint, UNKNOWN_COMPACTED } 
 import { EgressPolicy } from './egresspolicy';
 import type { AgentEvent, ApprovalAnswer, ApprovalRequest } from './events';
 import { editFeedback, runVerify } from './feedback';
-import { announcesNextStep, CONTINUE_MESSAGE, FINISH_CHECK_MESSAGE } from './finishnudges';
+import {
+  announcesNextStep,
+  browserTools,
+  CONTINUE_MESSAGE,
+  FINISH_CHECK_MESSAGE,
+  isUiPath,
+  tryItMessage,
+} from './finishnudges';
 import { RequestRecorder } from './recorder';
 import { foreignModels, otherProgramNotice, PS_TIMEOUT_MS, type ReloadCause, reloadVerdict } from './reloadcause';
 import { type AgentReport, parseReport, REPORT_SCHEMA } from './report';
@@ -1190,6 +1197,15 @@ export class Session {
       this.nextStep = 'finish_check';
       return 'again';
     }
+    // After the finish gate: running the app is worth more once the code has been checked against the task.
+    if (this.tryItApplies(state)) {
+      state.triedIt = true;
+      yield { type: 'notice', text: 'Try it: asked the model to run what it built and use it' };
+      const tools = { screen: state.byName.has(SCREEN_TOOL), browser: browserTools(state.byName.keys()) };
+      this.messages.push({ role: 'user', content: tryItMessage(tools) });
+      this.nextStep = 'try_it';
+      return 'again';
+    }
     const h = state.stopBlocks < 3 && (await this.runHook('Stop', opts.signal, { result: assistant?.content }));
     if (!h) return 'done';
     for (const w of h.warnings) yield { type: 'notice', text: w };
@@ -1214,6 +1230,12 @@ export class Session {
   /** Whether the finish gate sends this turn back: on, code mode, files edited this turn, not yet fired this turn. */
   private finishGateApplies(state: TurnState): boolean {
     return !!this.settings.checks.finishGate && this.mode === 'code' && state.edited && !state.finishChecked;
+  }
+
+  /** Whether the try-it nudge sends this turn back: on, code mode outside plan mode, UI files edited, once a turn. */
+  private tryItApplies(state: TurnState): boolean {
+    const on = this.settings.checks.tryIt && this.mode === 'code' && !this.planMode;
+    return !!on && state.uiEdited && !state.triedIt;
   }
 
   /**
@@ -1554,6 +1576,7 @@ export class Session {
     if (WRITE_TOOLS.has(name) && !result.isError) {
       this.turn.edited = true;
       state.edited = true;
+      if (typeof args.path === 'string' && isUiPath(args.path)) state.uiEdited = true;
       const fed = await editFeedback(result, {
         config: this.config,
         cwd: this.cwd,

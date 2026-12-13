@@ -259,3 +259,120 @@ describe('telemetry for the finish nudges', () => {
       expect(routeThinking({ enabled: true, step, policy: 'router', toggleUnsafe: false })).toBe(true);
   });
 });
+
+describe('try it (checks.tryIt)', () => {
+  const tags = (s: Awaited<ReturnType<typeof session>>) =>
+    s.messages
+      .filter((m) => m.role === 'user')
+      .map((m) => m.content.match(/^\[([^\]]+)\]/)?.[1])
+      .filter(Boolean);
+
+  it('sends a turn that edited UI files back once to run and use what it built', async () => {
+    const s = await session('code', { tryIt: true });
+    fake.script = [
+      call('write_file', { path: 'index.html', content: '<h1>hi</h1>' }),
+      { content: 'done' },
+      { content: 'opened it, the heading shows. done' },
+    ];
+    const evs = await run(s, 'make a page');
+    expect(harness(s, '[try it]')).toHaveLength(1);
+    expect(fake.requests).toHaveLength(3);
+    expect(fake.requests[2].messages.at(-1)!.content).toMatch(/^\[try it\] You changed UI files/);
+    expect(fake.requests[2].messages.at(-1)!.content).toContain('screen');
+    expect(notices(evs)).toContain('Try it: asked the model to run what it built and use it');
+    expect(s.messages.at(-1)!.content).toBe('opened it, the heading shows. done');
+  });
+
+  it('is off by default', async () => {
+    const s = await session('code');
+    fake.script = [call('write_file', { path: 'index.html', content: 'x' }), { content: 'done' }];
+    await run(s, 'make a page');
+    expect(harness(s, '[try it]')).toHaveLength(0);
+    expect(fake.requests).toHaveLength(2);
+  });
+
+  it('leaves a turn that edited only non-UI files alone', async () => {
+    const s = await session('code', { tryIt: true });
+    fake.script = [call('write_file', { path: 'lib.ts', content: 'export {}' }), { content: 'done' }];
+    await run(s, 'add lib');
+    expect(harness(s, '[try it]')).toHaveLength(0);
+    expect(fake.requests).toHaveLength(2);
+  });
+
+  it('leaves a turn that edited only a UI test file alone', async () => {
+    const s = await session('code', { tryIt: true });
+    fake.script = [call('write_file', { path: 'App.test.tsx', content: 'x' }), { content: 'done' }];
+    await run(s, 'add a test');
+    expect(harness(s, '[try it]')).toHaveLength(0);
+  });
+
+  it('only applies in code mode', async () => {
+    const s = await session('chat', { tryIt: true });
+    fake.script = [{ content: 'hi there' }];
+    await run(s, 'hello');
+    expect(harness(s, '[try it]')).toHaveLength(0);
+  });
+
+  it('leaves plan mode alone', async () => {
+    const s = await session('code', { tryIt: true });
+    s.planMode = true;
+    fake.script = [call('write_file', { path: 'index.html', content: 'x' }), { content: 'Here is the plan.' }];
+    await run(s, 'plan a page');
+    expect(harness(s, '[try it]')).toHaveLength(0);
+  });
+
+  it('comes after the finish gate when both are on', async () => {
+    const s = await session('code', { tryIt: true, finishGate: true });
+    fake.script = [
+      call('write_file', { path: 'App.tsx', content: 'x' }),
+      { content: 'done' },
+      { content: 'checked, done' },
+      { content: 'tried it, done' },
+    ];
+    const evs = await run(s, 'build the app');
+    expect(tags(s)).toEqual(['finish check', 'try it']);
+    const ns = notices(evs);
+    expect(ns.findIndex((n) => n.startsWith('Finish check'))).toBeLessThan(ns.findIndex((n) => n.startsWith('Try it')));
+    expect(s.messages.at(-1)!.content).toBe('tried it, done');
+  });
+
+  it('fires once a turn, even when the model edits UI again after it', async () => {
+    const s = await session('code', { tryIt: true });
+    fake.script = [
+      call('write_file', { path: 'index.html', content: 'x' }),
+      { content: 'done' },
+      call('write_file', { path: 'style.css', content: 'h1{}' }),
+      { content: 'fixed the layout, done' },
+    ];
+    await run(s, 'make a page');
+    expect(harness(s, '[try it]')).toHaveLength(1);
+    expect(s.messages.at(-1)!.content).toBe('fixed the layout, done');
+  });
+
+  it('labels its step for telemetry and keeps thinking on for it', async () => {
+    const records: TelemetryRecord[] = [];
+    const off = onTelemetry((r) => records.push(r));
+    try {
+      const s = await session('code', { tryIt: true });
+      fake.script = [call('write_file', { path: 'index.html', content: 'x' }), { content: 'done' }, { content: 'ok' }];
+      await run(s, 'go');
+    } finally {
+      off();
+    }
+    expect(records.map((r) => r.stepType)).toEqual(['user', 'tool', 'try_it']);
+    expect(routeThinking({ enabled: true, step: 'try_it', policy: 'router', toggleUnsafe: false })).toBe(true);
+  });
+
+  it('keeps the system prompt and tools byte-identical with it on or off', async () => {
+    const off = await session('code');
+    fake.script = [{ content: 'ok' }];
+    await run(off, 'hi');
+    const offReq = fake.requests[0];
+    fake.reset();
+    const on = await session('code', { tryIt: true }, off.cwd);
+    fake.script = [{ content: 'ok' }];
+    await run(on, 'hi');
+    expect(JSON.stringify(fake.requests[0].tools)).toBe(JSON.stringify(offReq.tools));
+    expect(fake.requests[0].messages[0].content).toBe(offReq.messages[0].content);
+  });
+});

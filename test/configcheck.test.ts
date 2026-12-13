@@ -27,6 +27,8 @@ describe('validateConfig', () => {
     expect(check({ checks: { continueOnAnnounce: true } }).issues).toEqual([]);
     expect(check({ checks: { stuckNudge: true } }).issues).toEqual([]);
     expect(check({ checks: { stuckNudge: 1 } }).issues.map((i) => i.path)).toEqual(['checks.stuckNudge']);
+    expect(check({ checks: { tryIt: true } }).issues).toEqual([]);
+    expect(check({ checks: { tryIt: 'on' } }).issues.map((i) => i.path)).toEqual(['checks.tryIt']);
   });
   it('drops values of the wrong type so the default applies', () => {
     const { issues, cleaned } = check({ maxSteps: '30', ui: { fullscreen: 'yes' }, context: { m: '8k' } });
