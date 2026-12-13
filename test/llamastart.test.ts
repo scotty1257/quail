@@ -96,11 +96,18 @@ describe('the [local] llama-server command line', () => {
 
   it('writes an MTP section per model id, leaving out ids that could break the INI', () => {
     expect(
-      modelsPresetIni({ flashAttn: false, mtpIds: ['qwen3.8-27b-q6_k', 'ornith-35b-gguf'], noFlashAttnIds: [] }),
+      modelsPresetIni({
+        flashAttn: false,
+        mtpIds: ['qwen3.8-27b-q6_k', 'ornith-35b-gguf'],
+        noFlashAttnIds: [],
+        qwen4Ids: [],
+      }),
     ).toBe('[qwen3.8-27b-q6_k]\nspec-type = draft-mtp\n\n[ornith-35b-gguf]\nspec-type = draft-mtp\n');
     const unsafe = ['a]b', 'c=d', 'e;f', 'g#h', 'i\nj', 'k\rl', '[m', ' n', ''];
-    expect(modelsPresetIni({ flashAttn: false, mtpIds: unsafe, noFlashAttnIds: unsafe })).toBeUndefined();
-    expect(modelsPresetIni({ flashAttn: false, mtpIds: [], noFlashAttnIds: [] })).toBeUndefined();
+    expect(
+      modelsPresetIni({ flashAttn: false, mtpIds: unsafe, noFlashAttnIds: unsafe, qwen4Ids: unsafe }),
+    ).toBeUndefined();
+    expect(modelsPresetIni({ flashAttn: false, mtpIds: [], noFlashAttnIds: [], qwen4Ids: [] })).toBeUndefined();
   });
 
   it('turns flash attention on for every model and off for the ones Metal cannot run it for', () => {
@@ -109,6 +116,7 @@ describe('the [local] llama-server command line', () => {
         flashAttn: true,
         mtpIds: ['ornith-35b-gguf', 'both'],
         noFlashAttnIds: ['inkling-2-mini-ud-q4_k_xl', 'both', 'x=y'],
+        qwen4Ids: [],
       }),
     ).toBe(
       [
@@ -118,7 +126,9 @@ describe('the [local] llama-server command line', () => {
         '[inkling-2-mini-ud-q4_k_xl]\nflash-attn = off\n',
       ].join('\n'),
     );
-    expect(modelsPresetIni({ flashAttn: true, mtpIds: [], noFlashAttnIds: [] })).toBe('[*]\nflash-attn = on\n');
+    expect(modelsPresetIni({ flashAttn: true, mtpIds: [], noFlashAttnIds: [], qwen4Ids: [] })).toBe(
+      '[*]\nflash-attn = on\n',
+    );
   });
 
   it('finds the binary on PATH', () => {

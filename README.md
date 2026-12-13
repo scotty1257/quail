@@ -635,6 +635,14 @@ GGUF's header and turns it off for just those models, through the preset file `~
 It can't go in `args`, because a flag there wins over the preset for every model. Put `-fa` in `[local] args` to
 choose for all models yourself.
 
+Qwen4 models (a GGUF whose architecture starts with `qwen4`, such as Unsloth's Qwen4-35B-A3B) run with Unsloth's
+recommended settings. The same preset file loads them with `--load-mode mmap --lazy-mode on -ot
+per_layer_token_embd=CPU`, which reads the per-layer token embeddings from the SSD on demand, and makes the
+thinking-mode sampling the server's default. Each request quail's agent sends then carries the sampling for how it
+answers, in place of `[temperature]`: temperature 1.0, top-p 0.95, top-k 20 and min-p 0 when it thinks; temperature
+0.7, top-p 0.8, top-k 20, min-p 0 and a presence penalty of 1.5 when it doesn't. Restart a running server
+(`pkill llama-server`) to pick up the load settings.
+
 When the server isn't running, quail starts it in the background, waits up to 180 s for it, and starts it again if it
 stops during a turn. It keeps running after quail exits, so the next session starts with a warm cache. Its output goes
 to `~/.local/share/quail/llama-server.log`. A llama-server started with `-m` (one model) on the port is refused: stop

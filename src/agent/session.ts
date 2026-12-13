@@ -21,6 +21,7 @@ import { calibration } from '../llm/calibration';
 import { chatStream, listModels, loadedModelsWithin, makeRoomFor, modelSeesImages, type Stats } from '../llm/client';
 import { lastModelUse, type ModelUse, modelsUsed, modelsUsedSince } from '../llm/modeluse';
 import { missingKey, remoteModel } from '../llm/providers';
+import { localSampling } from '../localmodels';
 import { stopLspIn } from '../lsp';
 import { canSandbox, pathRunsFromWritable } from '../sandbox';
 import { loadSettings, type Rules, readBlocked, runHooks, type Settings, saveRule, suggestRule } from '../settings';
@@ -906,6 +907,11 @@ export class Session {
           toggleUnsafe: this.toggleUnsafe.has(this.model) || storedToggleUnsafe(this.model),
         });
     state.noThinkOnce = false;
+    // A model with recommended sampling (Qwen4) gets it in place of the mode's temperature. Sampling is not part of
+    // the prompt, so the cached prefix is unaffected when thinking, and so the sampling, changes between steps.
+    const { temperature, ...sampling } = localSampling(this.config, this.model, !!stepThink) ?? {
+      temperature: this.config.temperature[this.mode],
+    };
     yield this.requestEvent(req);
     const prevUse = lastModelUse(this.config.host, this.model);
     const sentAt = Date.now();
@@ -923,7 +929,8 @@ export class Session {
         think: stepThink,
         numCtx: requestCtx(this.config, this.model),
         keepAlive: keepAlive(this.config, this.model),
-        temperature: this.config.temperature[this.mode],
+        temperature,
+        sampling,
         // A retry (after a rejected tool call or a reply cut off mid-stream) goes without the seed: the same seed on
         // the same prompt tends to reproduce the same reply. The seed is a sampling option, not part of the prompt,
         // so the cached prefix is unaffected.
