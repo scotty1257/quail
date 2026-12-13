@@ -150,7 +150,7 @@ describe('the browser stylesheet', () => {
   it('keeps a marked section for each area, so tasks add rules without colliding', () => {
     const raw = readFileSync(join(ROOT, 'web', 'src', 'app.css'), 'utf8');
     const markers = [...raw.matchAll(/\/\* == ([\w ]+) == \*\//g)].map((m) => m[1]);
-    expect(markers).toEqual(['Frame', 'Pages', 'Home', 'Conversation', 'Composer', 'Sign in']);
+    expect(markers).toEqual(['Frame', 'Pages', 'Home', 'Conversation', 'Composer', 'Sign in', '3D viewer']);
   });
 
   it('centres the home column in the main area, and lets a short window scroll rather than clip it', () => {

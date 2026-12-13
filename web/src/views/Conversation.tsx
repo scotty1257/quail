@@ -17,6 +17,7 @@ import { PromptDialog } from './PromptDialog';
 import { ErrorLine, Loading } from './page';
 import { StatusBar } from './StatusBar';
 import { type Answer, Transcript } from './Transcript';
+import { ViewerPane } from './Viewer';
 
 /**
  * One conversation: the transcript, the composer and the status line. ChatLayout follows new output only while the
@@ -75,7 +76,7 @@ export function Conversation({
   const busyLine = state.status.busy && !approvalWaiting && <BusyLine turn={turns} />;
   const empty = blocks.length === 0 && state.outputs.length === 0 && !showOutput;
 
-  return (
+  const chat = (
     <div className="conversation">
       <ChatLayout
         composer={
@@ -160,6 +161,14 @@ export function Conversation({
           </Followed>
         )}
       </ChatLayout>
+    </div>
+  );
+  // The 3D viewer sits beside the transcript while the conversation has a part open, and is gone otherwise.
+  if (!state.viewer?.scene) return chat;
+  return (
+    <div className="conversation-row">
+      {chat}
+      <ViewerPane connection={connection} conversations={conversations} sessionId={sessionId} />
     </div>
   );
 }
