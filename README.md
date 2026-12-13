@@ -661,6 +661,9 @@ and download one (`v` adds the vision projector; esc stops and keeps what was do
 loading it first. → on an installed model shows its details, including its Hugging Face page when quail downloaded
 it. quail asks Hugging Face only when you use Find or details, and keeps a repo's details for a day.
 
+Each row of `/model` shows the model's lab, `local` or `remote`, and its price (`free`, or `$input/$output per M`
+tokens). Type to filter: `local`, `remote`, `free` or a lab name (`qwen`, `anthropic`…) narrows the list.
+
 **Images.** A model sees images when its folder also holds its vision projector (`mmproj-….gguf`, from the model's
 Hugging Face repo, or `quail pull --vision`): llama-server loads it with the model. Restart llama-server after adding
 one. `@shot.png` in a prompt attaches the image, in the interactive prompt and with `quail -p`; a bare image path is
