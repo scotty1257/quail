@@ -368,7 +368,6 @@ describe('checkpoints: the owner is told which folders are repositories of their
 // line break would start a line that reads as quail's own.
 describe('checkpoints: names in notices are made safe to print', () => {
   const NASTY = 'x\x1b]0;TITLE\x07y\nz';
-  // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what must not get through
   const UNSAFE = /[\x00-\x1f\x7f-\x9f]/;
 
   it('strips escapes and line breaks from a name, in both notices', () => {
