@@ -124,6 +124,7 @@ export function commandHostFor(
     },
     leave: () => h.requestExit(),
     tty: h.stdout,
+    ...(h.showViewer ? { showViewer: h.showViewer } : {}),
   };
   return { host, settle };
 }

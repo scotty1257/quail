@@ -3,6 +3,9 @@ import type { Session } from '../../agent/session';
 /** How a notice reads: the terminal colours it, the browser styles it. */
 export type Tone = 'info' | 'warn' | 'error' | 'ok';
 
+/** What showing the viewer window did: a page already shows it, the browser opened it, or the owner must open the URL. */
+export type ViewerShown = { kind: 'connected' } | { kind: 'opened' } | { kind: 'unopened'; url: string };
+
 /** One row of a list the front end shows for the owner to pick from. */
 export interface PickItem {
   label: string;
@@ -82,6 +85,11 @@ export interface CommandHost {
   leave(): Promise<void>;
   /** The terminal, for checks that ask it something (/doctor); absent in a browser. */
   tty?: NodeJS.WriteStream;
+  /**
+   * Show the conversation's 3D part in a viewer window of the front end's own: the interactive terminal's, which opens
+   * a page in the browser (src/web/termviewer.ts). Absent where a page already shows it, and in headless runs.
+   */
+  showViewer?(): Promise<ViewerShown>;
 }
 
 /** What a command handler gets: the host and the line it was typed as. */

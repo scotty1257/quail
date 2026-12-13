@@ -1,6 +1,6 @@
-import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { request as httpRequest } from 'node:http';
-import { createServer } from 'node:net';
+import { connect, createServer, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -15,7 +15,7 @@ import { type CommandHost, runCommand } from '../src/interaction/slash';
 import type { Viewer3d } from '../src/model3d/viewer';
 import { decodePart } from '../src/model3d/wire';
 import { NO_VIEWER, VIEW3D_TOOL } from '../src/tools/view3d';
-import { setTermViewer, startTermViewer, TERMINAL_VIEWER_SESSION, TermViewer } from '../src/web/termviewer';
+import { startTermViewer, TERMINAL_VIEWER_SESSION, TermViewer, type TermViewerOptions } from '../src/web/termviewer';
 import { FakeOllama } from './fake-ollama';
 import { SNAPSHOT_PNG } from './fake-viewer';
 
@@ -56,7 +56,6 @@ beforeEach(() => {
 });
 afterEach(() => {
   for (const c of cleanups.splice(0)) c();
-  setTermViewer(undefined);
   vi.useRealTimers();
   vi.unstubAllEnvs();
 });
@@ -85,7 +84,7 @@ async function served(o: { deny?: string[]; path?: string } = {}) {
   const s = await session(o.deny);
   const viewer = s.viewer3d as Viewer3d;
   await viewer.open(o.path ?? join(project, 'cube.stl'));
-  const started = await startTermViewer(viewer, { session: () => s, staticDir, open: noBrowser });
+  const started = await startTermViewer(viewer, { session: () => s, staticDir, open: noBrowser, notify: () => {} });
   cleanups.push(() => started.close());
   const url = new URL(started.url);
   return { s, viewer, url: started.url, port: Number(url.port), token: url.hash.slice(1), close: started.close };
@@ -155,25 +154,30 @@ class FakePage {
     });
   }
 
-  static open(port: number, cookie: string): Promise<FakePage> {
+  /** Connects; says hello at once unless `hello` is false (then call hello()). */
+  static open(port: number, cookie: string, o: { hello?: boolean } = {}): Promise<FakePage> {
     return new Promise((resolve, reject) => {
       const ws = new WebSocket(`ws://127.0.0.1:${port}/viewer/ws`, { headers: { origin: originOf(port), cookie } });
       const page = new FakePage(ws);
       ws.on('open', () => {
-        ws.send(
-          JSON.stringify({
-            kind: 'hello',
-            protocol: { major: PROTOCOL.major, minor: PROTOCOL.minor },
-            client: { name: 'test page', version: '1' },
-            requires: ['viewer3d'],
-          }),
-        );
+        if (o.hello !== false) page.hello();
         cleanups.push(() => ws.terminate());
         resolve(page);
       });
       ws.on('unexpected-response', (_req, res) => reject(new Error(String(res.statusCode))));
       ws.on('error', reject);
     });
+  }
+
+  hello(): void {
+    this.ws.send(
+      JSON.stringify({
+        kind: 'hello',
+        protocol: { major: PROTOCOL.major, minor: PROTOCOL.minor },
+        client: { name: 'test page', version: '1' },
+        requires: ['viewer3d'],
+      }),
+    );
   }
 
   events(): EventFrame[] {
@@ -351,7 +355,7 @@ describe('the terminal viewer server', () => {
   });
 
   it('a fresh URL revokes the cookie of the page before it', async () => {
-    const tv = await termViewer();
+    const { tv } = await termViewer();
     const first = new URL(await tv.url());
     const { cookie, page: p } = await page(Number(first.port), first.hash.slice(1));
     const second = new URL(await tv.url());
@@ -519,6 +523,7 @@ describe('the terminal viewer server', () => {
         opened.push(url);
         return true;
       },
+      notify: () => {},
     });
     cleanups.push(() => window.close());
     window.follow(first.viewer3d);
@@ -535,6 +540,112 @@ describe('the terminal viewer server', () => {
     await waitFor(() => p.scenes().find((x) => x.scene?.file.path.endsWith('plate.stl')), 'the new part');
   });
 
+  it('sends cross-origin isolation headers on every response, served or refused', async () => {
+    const { port } = await served();
+    const ok = await raw(port, { path: '/viewer.html', headers: { host: hostOf(port) } });
+    const refused = await raw(port, { path: '/viewer/alive', headers: { host: hostOf(port) } });
+    expect([ok.status, refused.status]).toEqual([200, 403]);
+    for (const res of [ok, refused]) {
+      expect(res.headers['cross-origin-resource-policy']).toBe('same-origin');
+      expect(res.headers['cross-origin-opener-policy']).toBe('same-origin');
+    }
+  });
+
+  it('refuses a request line in absolute form', async () => {
+    const { port } = await served();
+    const answer = await new Promise<string>((resolve, reject) => {
+      const socket = connect(port, '127.0.0.1', () =>
+        socket.write(
+          `GET http://127.0.0.1:${port}/viewer.html HTTP/1.1\r\nHost: ${hostOf(port)}\r\nConnection: close\r\n\r\n`,
+        ),
+      );
+      let text = '';
+      socket.on('data', (c) => {
+        text += c;
+      });
+      socket.on('end', () => resolve(text));
+      socket.on('error', reject);
+    });
+    expect(answer).toMatch(/^HTTP\/1\.1 403 /);
+  });
+
+  it('refuses an encoded path, even one that decodes to a file it serves', async () => {
+    const { port, token } = await served();
+    const { cookie } = await trade(port, token);
+    for (const path of ['/viewer%2Ejs', '/viewer%2ehtml', '/%76iewer.css'])
+      expect((await raw(port, { path, headers: { host: hostOf(port), cookie: cookie as string } })).status, path).toBe(
+        403,
+      );
+  });
+
+  it('gives the cookie to exactly one of two trades that race', async () => {
+    const { port, token } = await served();
+    const statuses = (await Promise.all([trade(port, token), trade(port, token)])).map((t) => t.status).sort();
+    expect(statuses).toEqual([204, 403]);
+  });
+
+  it('refuses a trade whose body is longer than any token, and keeps the token', async () => {
+    const { port, token } = await served();
+    const long = await raw(port, {
+      method: 'POST',
+      path: '/viewer/session',
+      headers: { host: hostOf(port), origin: originOf(port) },
+      body: token + 'x'.repeat(4096),
+    }).catch(() => ({ status: 403 }));
+    expect(long.status).toBe(403);
+    expect((await trade(port, token)).status).toBe(204);
+  });
+
+  it('refuses a file it cannot read instead of failing the terminal', async () => {
+    const { port } = await served();
+    chmodSync(join(staticDir, 'viewer.css'), 0o000);
+    try {
+      const res = await raw(port, { path: '/viewer.css', headers: { host: hostOf(port) } });
+      expect(res.status).toBe(403);
+      // The server still answers.
+      expect((await raw(port, { path: '/viewer.js', headers: { host: hostOf(port) } })).status).toBe(200);
+    } finally {
+      chmodSync(join(staticDir, 'viewer.css'), 0o644);
+    }
+  });
+
+  it('keeps nothing alive: neither the server nor the page socket holds the event loop', async () => {
+    const counted = () =>
+      process.getActiveResourcesInfo().filter((r) => r === 'TCPServerWrap' || r === 'TCPSocketWrap').length;
+    const before = counted();
+    const { port, token } = await served();
+    const { page: p } = await page(port, token);
+    await waitFor(() => p.scenes()[0], 'the scene');
+    // The test's own end of the socket is the browser's: it is not the server's to let go.
+    (p.ws as unknown as { _socket: Socket })._socket.unref();
+    expect(counted()).toBe(before);
+  });
+
+  it('tells the page nothing before its hello: ready comes first, then the scene', async () => {
+    const { port, token } = await served();
+    const { cookie } = await trade(port, token);
+    const p = await FakePage.open(port, cookie as string, { hello: false });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(p.frames).toEqual([]);
+    p.hello();
+    await waitFor(() => p.scenes()[0], 'the scene');
+    expect(p.frames.map((f) => f.kind).slice(0, 2)).toEqual(['ready', 'event']);
+  });
+
+  it('drops the snapshot requests of a viewer it no longer follows', async () => {
+    const { tv, s } = await termViewer();
+    await tv.url();
+    const asked = s.viewer3d?.link?.snapshot('none', new AbortController().signal);
+    asked?.catch(() => {});
+    const next = await session();
+    tv.follow(next.viewer3d);
+    const at = new URL(await tv.url());
+    const { page: p } = await page(Number(at.port), at.hash.slice(1));
+    await waitFor(() => p.scenes()[0], 'the scene');
+    await new Promise((r) => setTimeout(r, 30));
+    expect(p.events().some((e) => e.controller?.kind === 'viewer.snapshot.requested')).toBe(false);
+  });
+
   it('close() frees the port, unlinks the viewer and ends the page', async () => {
     const { port, token, viewer, close } = await served();
     const { page: p } = await page(port, token);
@@ -547,67 +658,126 @@ describe('the terminal viewer server', () => {
 });
 
 describe('the terminal viewer in a session', () => {
-  async function termViewer(opened: string[] = [], s?: Session) {
-    const sess = s ?? (await session());
+  /** A window over the session, recording what it opened and what it told the owner on its own. */
+  async function termWindow(s: Session, o: Partial<TermViewerOptions> = {}) {
+    const opened: string[] = [];
+    const notices: { text: string; tone: string }[] = [];
     const tv = new TermViewer({
-      session: () => sess,
+      session: () => s,
       staticDir,
       open: async (url) => {
         opened.push(url);
         return true;
       },
+      notify: (text, tone) => notices.push({ text, tone }),
+      ...o,
     });
     cleanups.push(() => tv.close());
-    tv.follow(sess.viewer3d);
-    return tv;
-  }
-
-  it("the model's first open of a part opens the browser, once per part", async () => {
-    const opened: string[] = [];
-    const s = await session();
-    await termViewer(opened, s);
+    tv.follow(s.viewer3d);
+    // Armed once the viewer's (absent) restore has settled, as after start-up.
     await (s.viewer3d as Viewer3d).settled();
     await Promise.resolve();
+    return { tv, opened, notices };
+  }
+
+  const said = () => {
+    const lines: string[] = [];
+    return { lines, say: (md: string) => lines.push(md) };
+  };
+
+  it("the model's first open of a part opens the browser, once per part", async () => {
+    const s = await session();
+    const { opened, notices } = await termWindow(s);
     await (s.viewer3d as Viewer3d).open(join(project, 'cube.stl'));
     await waitFor(() => opened[0], 'the browser');
     await (s.viewer3d as Viewer3d).open(join(project, 'cube.stl'));
     await new Promise((r) => setTimeout(r, 20));
     expect(opened).toHaveLength(1);
     expect(opened[0]).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/viewer\.html#/);
+    expect(notices).toEqual([]);
   });
 
-  it('/view3d <path> opens the part and the viewer, and says so in one line', async () => {
-    const opened: string[] = [];
+  it("tells the owner the URL when the model's open can't open the browser", async () => {
     const s = await session();
-    setTermViewer(await termViewer(opened, s));
-    const said: string[] = [];
-    const host = { ...commandHost(() => s), say: (md: string) => said.push(md) };
-    expect(await runCommand(host, '/view3d cube.stl')).toBe('ran');
-    expect(said.at(-1)).toMatch(/Opened cube\.stl/);
-    expect(said.at(-1)).toMatch(/The 3D viewer opened in your browser\./);
-    expect(opened).toHaveLength(1);
-  });
-
-  it('/view3d prints the URL when the browser cannot be opened', async () => {
-    const s = await session();
-    const tv = new TermViewer({ session: () => s, staticDir, open: async () => false });
-    cleanups.push(() => tv.close());
-    tv.follow(s.viewer3d);
-    setTermViewer(tv);
+    const { notices } = await termWindow(s, { open: async () => false });
     await (s.viewer3d as Viewer3d).open(join(project, 'cube.stl'));
-    const said: string[] = [];
-    const host = { ...commandHost(() => s), say: (md: string) => said.push(md) };
+    const notice = await waitFor(() => notices[0], 'the notice');
+    expect(notice.tone).toBe('info');
+    expect(notice.text).toMatch(/^Open the 3D viewer at http:\/\/127\.0\.0\.1:\d+\/viewer\.html#[A-Za-z0-9_-]{43}$/);
+  });
+
+  it("tells the owner what failed when the model's open can't start the window", async () => {
+    const s = await session();
+    const { notices, opened } = await termWindow(s, { staticDir: join(project, 'no-such-build') });
+    await (s.viewer3d as Viewer3d).open(join(project, 'cube.stl'));
+    const notice = await waitFor(() => notices[0], 'the notice');
+    expect(notice.tone).toBe('error');
+    expect(notice.text).toMatch(
+      /^The 3D viewer couldn't start: the viewer page is missing from .*no-such-build\. Run npm run build, then type \/view3d\.$/,
+    );
+    expect(opened).toEqual([]);
+  });
+
+  it('/view3d <path> opens the part and the viewer, and says so in one line, with no notice besides', async () => {
+    const s = await session();
+    const { tv, opened, notices } = await termWindow(s);
+    const out = said();
+    const host = { ...commandHost(() => s), say: out.say, showViewer: () => tv.show() };
+    expect(await runCommand(host, '/view3d cube.stl')).toBe('ran');
+    expect(out.lines.at(-1)).toMatch(/Opened cube\.stl/);
+    expect(out.lines.at(-1)).toMatch(/The 3D viewer opened in your browser\./);
+    expect(opened).toHaveLength(1);
+    expect(notices).toEqual([]);
+  });
+
+  it('/view3d prints the URL when the browser cannot be opened, once, with no notice besides', async () => {
+    const s = await session();
+    const { tv, notices } = await termWindow(s, { open: async () => false });
+    const out = said();
+    const host = { ...commandHost(() => s), say: out.say, showViewer: () => tv.show() };
+    await runCommand(host, '/view3d cube.stl');
+    expect(out.lines.at(-1)).toMatch(/Open the 3D viewer at http:\/\/127\.0\.0\.1:\d+\/viewer\.html#/);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(notices).toEqual([]);
+  });
+
+  it('a second /view3d before the first page traded opens the browser again with a fresh URL, and the old one dies', async () => {
+    const s = await session();
+    const { tv, opened } = await termWindow(s);
+    await (s.viewer3d as Viewer3d).open(join(project, 'cube.stl'));
+    await waitFor(() => opened[0], 'the first open');
+    const out = said();
+    const host = { ...commandHost(() => s), say: out.say, showViewer: () => tv.show() };
     await runCommand(host, '/view3d');
-    expect(said.at(-1)).toMatch(/Open the 3D viewer at http:\/\/127\.0\.0\.1:\d+\/viewer\.html#/);
+    expect(out.lines.at(-1)).toMatch(/The 3D viewer opened in your browser\./);
+    expect(opened).toHaveLength(2);
+    expect(opened[1]).not.toBe(opened[0]);
+    const first = new URL(opened[0]);
+    const second = new URL(opened[1]);
+    expect((await trade(Number(first.port), first.hash.slice(1))).status).toBe(403);
+    expect((await trade(Number(second.port), second.hash.slice(1))).status).toBe(204);
+  });
+
+  it('/view3d says the viewer is open when a page shows it, and opens nothing', async () => {
+    const s = await session();
+    const { tv, opened } = await termWindow(s);
+    await (s.viewer3d as Viewer3d).open(join(project, 'cube.stl'));
+    const at = new URL(await waitFor(() => opened[0], 'the browser'));
+    const { page: p } = await page(Number(at.port), at.hash.slice(1));
+    await waitFor(() => p.scenes()[0], 'the scene');
+    const out = said();
+    await runCommand({ ...commandHost(() => s), say: out.say, showViewer: () => tv.show() }, '/view3d');
+    expect(out.lines.at(-1)).toMatch(/The 3D viewer is open in your browser\./);
+    expect(opened).toHaveLength(1);
   });
 
   it('a headless session has no terminal viewer: /view3d opens no browser and snapshot says no viewer is open', async () => {
     const s = await session();
-    const said: string[] = [];
-    const host = { ...commandHost(() => s), say: (md: string) => said.push(md) };
+    const out = said();
+    const host = { ...commandHost(() => s), say: out.say };
     expect(await runCommand(host, '/view3d cube.stl')).toBe('ran');
-    expect(said.at(-1)).toMatch(/Opened cube\.stl/);
-    expect(said.at(-1)).not.toMatch(/browser|http:/);
+    expect(out.lines.at(-1)).toMatch(/Opened cube\.stl/);
+    expect(out.lines.at(-1)).not.toMatch(/browser|http:/);
     expect(s.viewer3d?.link).toBeUndefined();
     fake.script = [
       { tool_calls: [{ function: { name: VIEW3D_TOOL, arguments: { action: 'snapshot' } } }] },
@@ -621,14 +791,14 @@ describe('the terminal viewer in a session', () => {
   });
 });
 
-/** A terminal viewer with no session open in it, for the tests that only need the server. */
+/** A terminal viewer with the cube open, for the tests that only need the server. */
 async function termViewer() {
   const s = await session();
   await (s.viewer3d as Viewer3d).open(join(project, 'cube.stl'));
-  const tv = new TermViewer({ session: () => s, staticDir, open: noBrowser });
+  const tv = new TermViewer({ session: () => s, staticDir, open: noBrowser, notify: () => {} });
   cleanups.push(() => tv.close());
   tv.follow(s.viewer3d);
-  return tv;
+  return { tv, s };
 }
 
 /** A front end for slash commands that does nothing but hold the session. */

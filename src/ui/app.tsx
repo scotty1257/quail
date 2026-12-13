@@ -5,6 +5,7 @@ import { FRAME_MS } from '../art/motion';
 import { noVisionNotice } from '../attachments';
 import { type CustomCommand, loadCommands } from '../commands';
 import { createPathCache } from '../interaction/mentionpaths';
+import type { ViewerShown } from '../interaction/slash';
 import { modelCapabilities } from '../llm/client';
 import { hasLocalProjector } from '../localmodels';
 import { mcpClients, mcpPromptCommands, mcpSkipped } from '../mcp';
@@ -62,6 +63,10 @@ export interface AppProps {
   trustedNotice?: string;
   /** Called when /resume switches to another session, so the caller saves that one on the way out. */
   onSession?: (s: Session) => void;
+  /** The terminal's 3D viewer window, for /view3d (see CommandHost.showViewer); absent in ask mode. */
+  showViewer?: () => Promise<ViewerShown>;
+  /** Hands the caller a way to put a notice in the transcript (the viewer window's URL); returns how to stop. */
+  viewerNotices?: (show: (text: string, tone: 'info' | 'error') => void) => () => void;
 }
 
 export function App({
@@ -76,6 +81,8 @@ export function App({
   fullscreen = false,
   trustedNotice,
   onSession,
+  showViewer,
+  viewerNotices,
 }: AppProps) {
   const { exit } = useApp();
   const { columns, rows } = useWindowSize();
@@ -84,6 +91,10 @@ export function App({
   const session = sessionRef.current;
 
   const { items, push, notice, md, replay, reset, clear } = useTranscript(showBanner, width);
+  // notice is a new function every render; the viewer window's notices use the latest through this.
+  const noticeRef = useRef(notice);
+  noticeRef.current = notice;
+  useEffect(() => viewerNotices?.((text, tone) => noticeRef.current(text, tone)), [viewerNotices]);
   const [picker, setPicker] = useState<Picker | null>(null);
   // /model: the model picker, with Find on Hugging Face and downloads.
   const [browser, setBrowser] = useState<ModelBrowser | null>(null);
@@ -249,6 +260,7 @@ export function App({
   // ── slash commands ────────────────────────────────────────────────────────
   const slashHost = (): SlashHost => ({
     s: sessionRef.current,
+    showViewer,
     busy,
     commands,
     notice,

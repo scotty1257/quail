@@ -1,4 +1,5 @@
 import type { Session } from '../../agent/session';
+import type { ViewerShown } from '../../interaction/slash';
 import type { SelectItem } from '../components';
 import type { ConflictPrompt } from '../conflict';
 import type { Followup } from '../followups';
@@ -54,6 +55,8 @@ export interface SlashContext {
   stdout: NodeJS.WriteStream;
   /** Make another session the current one (/resume), telling the caller so it saves that one on the way out. */
   switchSession: (next: Session) => void;
+  /** The terminal's 3D viewer window (CommandHost.showViewer); absent outside an interactive conversation. */
+  showViewer?: () => Promise<ViewerShown>;
 }
 
 /** What the App hands `runSlash`: the context without the parts parsed from the typed line. */

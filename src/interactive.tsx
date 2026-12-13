@@ -14,7 +14,7 @@ import { inkOptions } from './ui/inkoptions';
 import { captureMouse, setMouseReporting } from './ui/mouse';
 import { applyLightPalette, setAccent, theme } from './ui/theme';
 import { shouldOfferTrust } from './ui/trustpicker';
-import { openInBrowser, setTermViewer, TermViewer } from './web/termviewer';
+import { openInBrowser, TermViewer } from './web/termviewer';
 import type { Worktree } from './worktree';
 
 /** What the Ink front end needs besides the session. */
@@ -45,9 +45,16 @@ export async function runInteractive(session: Session, o: InteractiveOptions): P
   let current = session;
   // The terminal has no page, so a conversation's 3D viewer opens in the browser (/view3d, or the model's first open).
   // Only a conversation: ask mode and `quail today` never open a browser, and neither do headless runs.
-  const viewerWindow = interactive ? new TermViewer({ session: () => current, open: openInBrowser }) : undefined;
+  // What it says on its own (a URL to open by hand) goes to the transcript as a notice, once the app is up.
+  let viewerNotice: ((text: string, tone: 'info' | 'error') => void) | undefined;
+  const viewerWindow = interactive
+    ? new TermViewer({
+        session: () => current,
+        open: openInBrowser,
+        notify: (text, tone) => viewerNotice?.(text, tone),
+      })
+    : undefined;
   viewerWindow?.follow(session.viewer3d);
-  setTermViewer(viewerWindow);
   if (viewerWindow) shutdown.onShutdown(() => viewerWindow.close());
   void backfillEmbeddings(config).catch(() => {});
   // Memory syncs with quail web at start when memory.remote is set; only a failure says anything.
@@ -115,6 +122,13 @@ export async function runInteractive(session: Session, o: InteractiveOptions): P
       memorySync={memorySync}
       fullscreen={fullscreen}
       trustedNotice={o.trustedNotice}
+      showViewer={viewerWindow && (() => viewerWindow.show())}
+      viewerNotices={(show) => {
+        viewerNotice = show;
+        return () => {
+          viewerNotice = undefined;
+        };
+      }}
       onSession={(s) => {
         current = s;
         viewerWindow?.follow(s.viewer3d);
