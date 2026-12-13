@@ -1,4 +1,4 @@
-/** What needs the owner while the tab is hidden. */
+/** What needs the owner while the owner is away. */
 export type AttentionEvent = { kind: 'approval'; block: unknown } | { kind: 'done' } | { kind: 'error' };
 
 /** The project's folder name, which is all a notification may say about where. */
@@ -27,12 +27,19 @@ export function attentionTitle(base: string, waiting: number): string {
   return waiting > 0 ? `(${waiting}) ${base}` : base;
 }
 
-interface AttentionDeps {
-  hidden: () => boolean;
+/** How many approvals wait for the owner and how many replies are being written, across every conversation. */
+export interface AttentionCounts {
+  waiting: number;
+  running: number;
+}
+
+export interface AttentionDeps {
+  /** Whether the owner is not looking at this conversation; asked per conversation, as the desktop app has many. */
+  hidden: (sessionId: string) => boolean;
   now: () => number;
-  notify: (n: { title: string; body: string }) => void;
-  setTitle: (title: string) => void;
-  baseTitle: string;
+  notify: (n: { title: string; body: string; sessionId: string }) => void;
+  /** Called whenever the waiting or running count changes, and on reset. */
+  onCounts: (counts: AttentionCounts) => void;
   /** ui.notifyAfter, in milliseconds (per conversation when a function): a faster reply is not worth a notification. */
   notifyAfterMs: number | ((sessionId: string) => number);
   /** ui.notify for a conversation; without it, every conversation notifies. */
@@ -41,8 +48,8 @@ interface AttentionDeps {
 
 /**
  * Watches every conversation's frames for what needs the owner: an approval, a slow reply finishing, an error. While
- * the tab is hidden it raises a notification; the title always shows how many approvals wait. The browser parts are
- * passed in, so a test drives it with plain functions.
+ * a conversation is hidden it raises a notification; the counts say how many approvals wait and how many turns run.
+ * The platform parts are passed in, so a test drives it with plain functions.
  */
 export class Attention {
   private readonly waiting = new Set<string>();
@@ -56,19 +63,21 @@ export class Attention {
       case 'approval.requested':
         this.waiting.add(`${f.sessionId}/${line.decisionId}`);
         this.raise(f.sessionId, { kind: 'approval', block: line }, cwd);
-        this.retitle();
+        this.report();
         return;
       case 'approval.answered':
       case 'approval.expired':
         this.waiting.delete(`${f.sessionId}/${line.decisionId}`);
-        this.retitle();
+        this.report();
         return;
       case 'turn.started':
         this.started.set(f.sessionId, this.deps.now());
+        this.report();
         return;
       case 'turn.ended': {
         const began = this.started.get(f.sessionId);
         this.started.delete(f.sessionId);
+        this.report();
         if (line.outcome === 'error') {
           this.raise(f.sessionId, { kind: 'error' }, cwd);
           return;
@@ -82,12 +91,23 @@ export class Attention {
     }
   }
 
-  private raise(sessionId: string, event: AttentionEvent, cwd: string): void {
-    if (this.deps.wants && !this.deps.wants(sessionId)) return;
-    if (this.deps.hidden()) this.deps.notify(notificationFor(event, cwd));
+  counts(): AttentionCounts {
+    return { waiting: this.waiting.size, running: this.started.size };
   }
 
-  private retitle(): void {
-    this.deps.setTitle(attentionTitle(this.deps.baseTitle, this.waiting.size));
+  /** Forgets everything in flight: the engine stopped, so no approval can be answered and no turn will end. */
+  reset(): void {
+    this.waiting.clear();
+    this.started.clear();
+    this.report();
+  }
+
+  private raise(sessionId: string, event: AttentionEvent, cwd: string): void {
+    if (this.deps.wants && !this.deps.wants(sessionId)) return;
+    if (this.deps.hidden(sessionId)) this.deps.notify({ ...notificationFor(event, cwd), sessionId });
+  }
+
+  private report(): void {
+    this.deps.onCounts(this.counts());
   }
 }

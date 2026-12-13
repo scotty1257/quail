@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from '
 import { createRoot } from 'react-dom/client';
 import './astryx.css';
 import './app.css';
-import { Attention } from './attention';
+import { Attention, attentionTitle } from '../../src/interaction/attention';
 import { Connection, type ConnectionState, readSignedIn } from './connection';
 import { loadRecent, recentItems, type SavedConversation } from './recent';
 import { parseRoute, type Route, routePath, scrollKey } from './router';
@@ -39,16 +39,17 @@ const request = connection.request.bind(connection) as Connection['request'];
 /** The terminal's default for ui.notifyAfter, until a conversation's open reply says otherwise. */
 const NOTIFY_AFTER_S = 20;
 
+const BASE_TITLE = document.title;
+
 const attention = new Attention({
   hidden: () => document.hidden,
   now: () => Date.now(),
   notify: ({ title, body }) => {
     if ('Notification' in window && Notification.permission === 'granted') new Notification(title, { body });
   },
-  setTitle: (title) => {
-    document.title = title;
+  onCounts: (c) => {
+    document.title = attentionTitle(BASE_TITLE, c.waiting);
   },
-  baseTitle: document.title,
   notifyAfterMs: (id) => (conversations.get(id)?.status.notifyAfter ?? NOTIFY_AFTER_S) * 1000,
   wants: (id) => conversations.get(id)?.status.notify !== false,
 });

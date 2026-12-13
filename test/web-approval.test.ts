@@ -1,9 +1,9 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
+import { Attention, attentionTitle, notificationFor } from '../src/interaction/attention';
 import type { Block } from '../src/interaction/blocks';
 import { answerError, approvalButtons, approvalKey } from '../web/src/approval';
-import { Attention, attentionTitle, notificationFor } from '../web/src/attention';
 import type { EventFrame } from '../web/src/connection';
 import { applyFrame, emptyConversation } from '../web/src/store';
 import { ApprovalCard } from '../web/src/views/ApprovalCard';
@@ -161,8 +161,7 @@ describe('the attention tracker', () => {
       hidden: () => hidden,
       now: () => now,
       notify: (n) => sent.push(n.body),
-      setTitle: (t) => titles.push(t),
-      baseTitle: 'Quail',
+      onCounts: (c) => titles.push(attentionTitle('Quail', c.waiting)),
       notifyAfterMs: 20_000,
     });
     const frame = (seq: number, controller: object) =>
@@ -188,8 +187,7 @@ describe('the attention tracker', () => {
       hidden: () => true,
       now: () => 0,
       notify: (n) => sent.push(n.body),
-      setTitle: () => {},
-      baseTitle: 'Quail',
+      onCounts: () => {},
       notifyAfterMs: 0,
       wants: (id) => id !== 'quiet',
     });
