@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { Checkpoints } from '../src/checkpoints';
@@ -54,6 +54,67 @@ describe('checkpoints: a git repository inside the project (#181)', () => {
     await cps.snapshot('t', 0);
     expect(cps.canRestore([join(cwd, 'a.txt')])).toBe(true);
     expect(cps.canRestore([join(cwd, 'src')])).toBe(true);
+  });
+});
+
+// The shadow index keeps a nested repository's gitlink after its .git is gone, and `git add -A` never replaces it:
+// the folder looks like ordinary files on disk while no snapshot holds one of them.
+describe('checkpoints: a folder that used to be a git repository (#181)', () => {
+  it('answers false for paths in a nested repository whose .git was removed', async () => {
+    const cwd = tempDir('cp-former');
+    writeFileSync(join(cwd, 'a.txt'), 'one');
+    nestedRepo(cwd, 'app');
+    const cps = new Checkpoints(cwd);
+    expect(await cps.snapshot('t', 0)).toBeDefined();
+    const before = await cps.beginTool();
+    rmSync(join(cwd, 'app', '.git'), { recursive: true, force: true });
+    await cps.endTool(before);
+    const inApp = [['app'], ['app', 'src'], ['app', 'src', 'f.txt']];
+    for (const parts of inApp) expect(cps.canRestore([join(cwd, ...parts)])).toBe(false);
+    await cps.settle();
+    expect(await cps.snapshot('t2', 1)).toBeDefined();
+    for (const parts of inApp) expect(cps.canRestore([join(cwd, ...parts)])).toBe(false);
+    expect(cps.canRestore([join(cwd, 'a.txt'), join(cwd, 'app', 'src')])).toBe(false);
+    expect(cps.canRestore([join(cwd, 'a.txt')])).toBe(true);
+  });
+
+  it('answers false for a plain folder made where a nested repository was moved away from', async () => {
+    const cwd = tempDir('cp-moved');
+    writeFileSync(join(cwd, 'a.txt'), 'one');
+    mkdirSync(join(cwd, 'pkg'));
+    nestedRepo(cwd, join('pkg', 'app'));
+    const cps = new Checkpoints(cwd);
+    expect(await cps.snapshot('t', 0)).toBeDefined();
+    const before = await cps.beginTool();
+    renameSync(join(cwd, 'pkg', 'app'), join(cwd, 'pkg', 'app2'));
+    mkdirSync(join(cwd, 'pkg', 'app', 'src'), { recursive: true });
+    writeFileSync(join(cwd, 'pkg', 'app', 'src', 'new.txt'), 'new');
+    await cps.endTool(before);
+    expect(cps.canRestore([join(cwd, 'pkg', 'app', 'src')])).toBe(false);
+    expect(cps.canRestore([join(cwd, 'pkg', 'app')])).toBe(false);
+    // A folder that holds the former repository, and the repository where it is now.
+    expect(cps.canRestore([join(cwd, 'pkg')])).toBe(false);
+    expect(cps.canRestore([join(cwd, 'pkg', 'app2', 'src')])).toBe(false);
+    expect(cps.canRestore([join(cwd, 'a.txt')])).toBe(true);
+  });
+
+  // root reads any folder, so nothing is unreadable to it
+  it.skipIf(process.getuid?.() === 0)('answers false for a folder git cannot look into', async () => {
+    const cwd = tempDir('cp-closed');
+    writeFileSync(join(cwd, 'a.txt'), 'one');
+    mkdirSync(join(cwd, 'data', 'pg'), { recursive: true });
+    writeFileSync(join(cwd, 'data', 'pg', 'db'), 'rows');
+    chmodSync(join(cwd, 'data', 'pg'), 0o000);
+    try {
+      const cps = new Checkpoints(cwd);
+      expect(await cps.snapshot('t', 0)).toBeDefined();
+      // `chmod -R u+rwx data && rm -rf data` is checked before the chmod runs: no snapshot holds data/pg/db.
+      expect(cps.canRestore([join(cwd, 'data', 'pg')])).toBe(false);
+      expect(cps.canRestore([join(cwd, 'data')])).toBe(false);
+      expect(cps.canRestore([join(cwd, 'a.txt')])).toBe(true);
+    } finally {
+      chmodSync(join(cwd, 'data', 'pg'), 0o755);
+    }
   });
 });
 

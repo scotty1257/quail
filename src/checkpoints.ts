@@ -1,4 +1,4 @@
-import { execFile, execFileSync, spawn } from 'node:child_process';
+import { execFile, spawn, spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, lstatSync, realpathSync, statSync } from 'node:fs';
 import { rm, writeFile } from 'node:fs/promises';
@@ -479,36 +479,37 @@ export class Checkpoints {
    * file is either ignored or was never staged, so no snapshot holds it), and none of them is in, or holds, a git
    * repository of its own. A snapshot stores a nested repository as one gitlink entry, not as files, and git then
    * lists nothing untracked inside it, which would read as "all held" (#181).
+   *
+   * The gitlinks are read from the shadow index as well as looked for on disk. The index keeps a gitlink after the
+   * folder's `.git` is removed or the repository is moved away, and `git add -A` never replaces it, so the folder is
+   * plain files on disk while no snapshot holds one of them. The disk check covers a repository not staged yet.
    */
   private snapshotHolds(relPaths: string[]): boolean {
     if (!this.ready || this.failed || this.list.length === 0) return false;
     if (relPaths.some((p) => this.inNestedRepo(p))) return false;
     try {
-      if (this.listFiles(['--others'], relPaths) !== '') return false;
-      const staged = this.listFiles(['--stage'], relPaths).split('\0');
-      return !staged.some((entry) => entry.startsWith(`${GITLINK_MODE} `));
+      if (this.listFiles(['--others', '-z', '--', ...relPaths]) !== '') return false;
+      const gitlinks = gitlinkPaths(this.listFiles(['--stage', '-z']));
+      return !relPaths.some((p) => gitlinks.some((link) => overlaps(p, link)));
     } catch {
       return false;
     }
   }
 
-  /** `git ls-files` on the shadow repository for these paths, NUL-separated. Synchronous, for the approval check. */
-  private listFiles(options: string[], relPaths: string[]): string {
-    return execFileSync(
+  /**
+   * `git ls-files` on the shadow repository. Synchronous, for the approval check. Anything git writes to stderr
+   * throws: a folder it could not open ("could not open directory") lists as holding nothing untracked, which would
+   * read as "all held" when in truth nobody looked.
+   */
+  private listFiles(args: string[]): string {
+    const git = spawnSync(
       'git',
-      [
-        ...UNSIGNED,
-        `--git-dir=${this.gitDir}`,
-        `--work-tree=${this.cwd}`,
-        '--literal-pathspecs',
-        'ls-files',
-        ...options,
-        '-z',
-        '--',
-        ...relPaths,
-      ],
+      [...UNSIGNED, `--git-dir=${this.gitDir}`, `--work-tree=${this.cwd}`, '--literal-pathspecs', 'ls-files', ...args],
       { cwd: this.cwd, timeout: 5000, encoding: 'utf8', maxBuffer: 50_000_000, env: shadowGitEnv() },
     );
+    if (git.error) throw git.error;
+    if (git.status !== 0 || git.stderr.trim() !== '') throw new Error(git.stderr.trim() || `git exited ${git.status}`);
+    return git.stdout;
   }
 
   /**
@@ -780,6 +781,23 @@ export class RestoreError extends Error {
     );
     this.name = 'RestoreError';
   }
+}
+
+/** The paths `git ls-files --stage -z` lists as gitlinks: nested repositories, held as a commit id with no files. */
+function gitlinkPaths(staged: string): string[] {
+  return staged
+    .split('\0')
+    .filter((entry) => entry.startsWith(`${GITLINK_MODE} `))
+    .map((entry) => entry.slice(entry.indexOf('\t') + 1));
+}
+
+/**
+ * Whether two project-relative paths are the same, or one lies inside the other. Compared without case and in one
+ * Unicode form: on the Mac's file system `APP/src` is inside `app`, and a wrong "yes" here only costs a question.
+ */
+function overlaps(a: string, b: string): boolean {
+  const [x, y] = [a, b].map((p) => p.normalize('NFC').toLowerCase().replace(/\/+$/, ''));
+  return x === y || x.startsWith(`${y}/`) || y.startsWith(`${x}/`);
 }
 
 /**
