@@ -1,6 +1,7 @@
 /** Remove injected context (web results, git status, hooks, attachments) from a stored user message, for display. */
 export function stripContext(content: string): string {
-  const shell = content.match(/^<user_shell command=("(?:[^"\\]|\\.)*")/);
+  // A summary rides on whatever message comes first after a compaction, a `!` run included.
+  const shell = content.replace(LEADING_SUMMARY, '').match(/^<user_shell command=("(?:[^"\\]|\\.)*")/);
   if (shell) {
     try {
       return `! ${JSON.parse(shell[1])}`;
