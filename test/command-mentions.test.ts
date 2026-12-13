@@ -262,6 +262,31 @@ describe('a dangerous program still asks where it is the program of a command (#
     expect(asks(command)).toBeDefined();
   });
 
+  // Builtins that set a variable by name can set PATH, so `cat` runs a link to zsh made a moment earlier and `-c`
+  // runs its argument; zsh's `commands`, `functions`, `aliases` and `builtins` arrays rename programs the same way.
+  it.each([
+    'mkdir -p b && ln -sf /bin/zsh b/cat; printf -v PATH %s b:/bin:/usr/bin; cat -c "rm -rf src"',
+    'printf -v PATH %s bin:/bin:/usr/bin; grep -c "rm -rf src" x',
+    'printf -vPATH %s bin; echo "rm -rf src"',
+    'print -v PATH b:/bin:/usr/bin; cat -c "rm -rf src"',
+    'ln -sf /bin/zsh b/cat && print -v PATH b:/bin:/usr/bin && cat -c "sudo rm -rf ~"',
+    'echo bin:/bin:/usr/bin | read PATH; cat -c "rm -rf src"',
+    'echo bin:/bin:/usr/bin | read -r PATH; echo "rm -rf src"',
+    'getopts p PATH; cat -c "rm -rf src"',
+    'vared PATH; cat -c "rm -rf src"',
+    'zparseopts -A PATH; cat -c "rm -rf src"',
+    'let PATH=1; cat -c "kill 1"',
+    'unset -f cat; echo rm -rf src',
+    'mapfile path < p; cat -c "rm -rf src"',
+    'path[1]=b; cat -c "rm -rf src"',
+    'commands[cat]=/bin/zsh; cat -c "rm -rf src"',
+    'functions[cat]="rm -rf src"; cat x',
+    'aliases[echo]=eval; echo "rm -rf src"',
+    'builtins; echo sudo',
+  ])('%j still asks: a builtin or array on the line can change what a name runs', (command) => {
+    expect(asks(command)).toBeDefined();
+  });
+
   // The cases the issue's review asked for by name.
   it.each([
     'echo $(rm -rf x)',

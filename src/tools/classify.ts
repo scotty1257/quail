@@ -296,12 +296,12 @@ const GIT_ONLY_MENTION = new Set(['log', 'diff', 'show']);
 
 /**
  * Whether a command's arguments are only mentioned (see ONLY_MENTION). `printf` is not READ_ONLY (a line that runs it
- * still isn't safe to run unasked), but it only prints its arguments too; its `-v NAME` sets a variable, and a line
- * that reads one is never read in full.
+ * still isn't safe to run unasked), but it only prints its arguments too, unless `-v NAME` makes it set a variable
+ * (see changesWhatNamesRun).
  */
 function onlyMentions(argv: string[]): boolean {
   const [program, subcommand] = argv;
-  if (program === 'printf') return true;
+  if (program === 'printf') return !setsVariable(argv);
   if (program === 'git') return GIT_ONLY_MENTION.has(subcommand) && isReadOnly(argv);
   return ONLY_MENTION.has(program) && isReadOnly(argv);
 }
@@ -314,11 +314,33 @@ function onlyMentions(argv: string[]): boolean {
 const RENAMES_PROGRAMS = new Set([
   ...['alias', 'unalias', 'hash', 'unhash', 'rehash', 'enable', 'disable', 'source', '.', 'autoload', 'zmodload'],
   ...['functions', 'unfunction', 'shopt', 'set', 'setopt', 'unsetopt', 'emulate', 'export', 'declare', 'typeset'],
-  ...['local', 'readonly', 'integer', 'float'],
+  ...['local', 'readonly', 'integer', 'float', 'unset', 'let'],
+  // Builtins that store into a variable named by an argument, so they can set PATH (`echo b | read PATH`).
+  ...['read', 'getopts', 'print', 'vared', 'zparseopts', 'sysread', 'zstat', 'strftime', 'zformat', 'zregexparse'],
+  ...['mapfile', 'readarray'],
 ]);
 
 /** `NAME=value` before a program, or as a statement of its own (`PATH=/tmp/x; cat x`). */
 const ASSIGNS = /^[A-Za-z_][A-Za-z0-9_]*\+?=/;
+
+/**
+ * A word that names PATH (zsh's `path` array too) or one of zsh's tables of what a name runs (`commands[cat]=…`,
+ * `functions`, `aliases`, `builtins`). The backstop for a builtin RENAMES_PROGRAMS misses: a line with such a word is
+ * read whole. Case is ignored, so `cat Path.md` is read whole too, which costs at most a question.
+ */
+const NAMES_WHAT_RUNS = /^(?:path|commands|functions|aliases|builtins)/i;
+
+/** Whether `printf` is given `-v NAME` (alone or as `-vNAME`), which stores its output in a variable. */
+const setsVariable = (argv: string[]) => argv[0] === 'printf' && argv.slice(1).some((arg) => arg.startsWith('-v'));
+
+/**
+ * Whether a command can change what a name on the line runs (#207): a RENAMES_PROGRAMS builtin, an assignment,
+ * `printf -v`, or any word that names PATH or zsh's tables (see NAMES_WHAT_RUNS).
+ */
+function changesWhatNamesRun(argv: string[]): boolean {
+  if (RENAMES_PROGRAMS.has(argv[0]) || ASSIGNS.test(argv[0]) || setsVariable(argv)) return true;
+  return argv.some((word) => NAMES_WHAT_RUNS.test(word));
+}
 
 /** `git commit` options that take no value and may share a cluster with `-m` (`-am`, `-qam`). */
 const COMMIT_MESSAGE_CLUSTER = /^-[aqvsn]*m$/;
@@ -374,7 +396,7 @@ function withoutMentions(argv: string[], printed: boolean): string[] {
  * - nothing is opaque but a quiet redirection: no expansion, substitution, group, control flow, glob that could be
  *   an option, comment, here-doc, or redirection to or from a file;
  * - every command the reader found is a top-level statement: nothing nested in `sh -c`, `eval` or `find -exec`;
- * - nothing on the line can change what a name runs (RENAMES_PROGRAMS, or an assignment such as `PATH=…`).
+ * - nothing on the line can change what a name runs (see changesWhatNamesRun).
  * A statement's printed words are dropped only when every statement its output is piped on to is READ_ONLY, so
  * `echo "rm -rf src" | xargs -I{} sh -c {}` keeps them. Rules in the settings are matched against `line.texts` as
  * before.
@@ -388,7 +410,7 @@ function dangerTexts(line: ShellLine): string[] {
     return line.texts;
   if (line.commands.some((c) => c.unresolved)) return line.texts;
   // Every form, so `builtin alias` and `ALIAS` count too.
-  if (line.commands.some(({ argv }) => RENAMES_PROGRAMS.has(argv[0]) || ASSIGNS.test(argv[0]))) return line.texts;
+  if (line.commands.some(({ argv }) => changesWhatNamesRun(argv))) return line.texts;
   const printed = statements.map((_, i) => {
     for (let next = i; next < connectors.length && PIPES.has(connectors[next]); next++)
       if (!isReadOnly(statements[next + 1].argv)) return false;
