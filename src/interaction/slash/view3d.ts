@@ -20,7 +20,7 @@ export async function cmdView3d(ctx: CommandContext) {
   if (!arg) {
     const { part, scene } = viewer;
     if (!part || !scene)
-      return host.say('No part is open. Type /view3d <path> to open one (STEP, IGES, STL, OBJ or PLY).');
+      return host.say('No part is open. Type /view3d <path> to open one (STEP, IGES, STL, OBJ, PLY, 3MF or glTF).');
     if (s.viewerDenied()) return host.say(deniedPart(displayPath(s.cwd, scene.file.path)));
     const shown = await showWindow(host);
     return host.say(

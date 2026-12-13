@@ -6,6 +6,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { EXPORT_AGAIN, type Mesh, ModelError, weld } from '../src/model3d/mesh';
 import { buildPart } from '../src/model3d/part';
 import { formatOf, readModel } from '../src/model3d/read';
+import { MAX_VERTICES } from '../src/model3d/read/assemble';
+import { MAX_PACKAGE_BYTES, parseModelPart } from '../src/model3d/read/threemf';
 
 const fixture = (name: string) => join(__dirname, 'fixtures', 'model3d', name);
 
@@ -248,7 +250,52 @@ describe('readModel on glTF', () => {
     }
   });
 
+  it('keeps triangles facing outward under a mirroring scale', async () => {
+    const mirrored = gltfOf([gltfCube()]);
+    mirrored.json.nodes = [{ mesh: 0, scale: [-1, 1, 1] }];
+    expect(signedVolume(await readModel(temp('plain.glb', asGlb(gltfOf([gltfCube()])))))).toBeCloseTo(6000);
+    expect(signedVolume(await readModel(temp('mirrored.glb', asGlb(mirrored))))).toBeCloseTo(6000);
+  });
+
+  it('counts the triangles of every placed mesh before copying any', async () => {
+    // A mesh of 1,000 boxes placed by 500 nodes: 6,000,000 triangles, a total only a count made first can know.
+    const doc = gltfOf([gltfCube()]);
+    doc.json.meshes[0].primitives = Array.from({ length: 1000 }, () => doc.json.meshes[0].primitives[0]);
+    doc.json.nodes = Array.from({ length: 500 }, () => ({ mesh: 0 }));
+    doc.json.scenes = [{ nodes: doc.json.nodes.map((_: unknown, i: number) => i) }];
+    expect((await refusal(temp('instances.glb', asGlb(doc)))).message).toMatch(/has 6,000,000 triangles/);
+  });
+
+  it('reads required extensions that leave the shape alone, and refuses others by name', async () => {
+    const styled = gltfOf([gltfCube()]);
+    styled.json.extensionsRequired = ['KHR_materials_emissive_strength', 'KHR_texture_transform'];
+    expect((await readModel(temp('styled.glb', asGlb(styled)))).triangles.length / 3).toBe(12);
+    const instanced = gltfOf([gltfCube()]);
+    instanced.json.extensionsRequired = ['EXT_mesh_gpu_instancing'];
+    expect((await refusal(temp('instanced.glb', asGlb(instanced)))).message).toMatch(
+      /instanced\.glb needs the glTF extension EXT_mesh_gpu_instancing.*without that extension/,
+    );
+  });
+
+  it('reads a data: URI in any case, refuses one that is not base64, and quotes no long URI in full', async () => {
+    const doc = gltfOf([gltfCube()]);
+    const upper = asGltf(doc).replace('data:application/octet-stream;base64,', 'DATA:application/octet-stream;BASE64,');
+    expect((await readModel(temp('upper.gltf', upper))).triangles.length / 3).toBe(12);
+    const plain = asGltf(gltfOf([gltfCube()])).replace(';base64,', ',');
+    expect((await refusal(temp('plain.gltf', plain))).message).toMatch(/buffer 0 is a data: URI that isn't base64/);
+    const far = gltfOf([gltfCube()]);
+    far.json.buffers[0].uri = `https://example.com/${'x'.repeat(100_000)}.bin`;
+    const message = (await refusal(temp('far.gltf', JSON.stringify(far.json)))).message;
+    expect(message).toMatch(/another file \(https:\/\/example\.com\/x+…\)/);
+    expect(message.length).toBeLessThan(300);
+  });
+
   it('names the problem in each refusal', async () => {
+    const untyped = gltfOf([gltfCube()]);
+    delete untyped.json.accessors[0].componentType;
+    expect((await refusal(temp('untyped.glb', asGlb(untyped)))).message).toMatch(
+      /untyped\.glb isn't a valid glTF file: accessor 0 has no type or component type/,
+    );
     const good = asGlb(gltfOf([gltfCube()]));
     expect((await refusal(temp('cut.glb', good.subarray(0, good.length - 40)))).message).toMatch(/truncated/);
     const shortChunk = Buffer.from(good);
@@ -280,10 +327,15 @@ interface ZipEntry {
   flags?: number;
   /** The uncompressed size the headers declare, when it should not be the data's. */
   size?: number;
+  /** Written as streaming zippers do: flag bit 3, zeros in the local header, a data descriptor after the data. */
+  descriptor?: boolean;
 }
 
-/** A zip archive of `entries`, deflated unless stored, with `cdOffset` overriding where the end record says its directory is. */
-function zip(entries: ZipEntry[], cdOffset?: number): Buffer {
+/**
+ * A zip archive of `entries`, deflated unless stored, with `cdOffset` overriding where the end record says its
+ * directory is and `comment` as the archive comment.
+ */
+function zip(entries: ZipEntry[], cdOffset?: number, comment = Buffer.alloc(0)): Buffer {
   const locals: Buffer[] = [];
   const centrals: Buffer[] = [];
   let offset = 0;
@@ -292,26 +344,36 @@ function zip(entries: ZipEntry[], cdOffset?: number): Buffer {
     const body = entry.stored ? data : deflateRawSync(data);
     const name = Buffer.from(entry.name);
     const method = entry.method ?? (entry.stored ? 0 : 8);
+    const flags = (entry.flags ?? 0) | (entry.descriptor ? 8 : 0);
     const local = Buffer.alloc(30);
     local.writeUInt32LE(0x04034b50, 0);
-    local.writeUInt16LE(entry.flags ?? 0, 6);
+    local.writeUInt16LE(flags, 6);
     local.writeUInt16LE(method, 8);
-    local.writeUInt32LE(crc32(data), 14);
-    local.writeUInt32LE(body.length, 18);
-    local.writeUInt32LE(entry.size ?? data.length, 22);
+    if (!entry.descriptor) {
+      local.writeUInt32LE(crc32(data), 14);
+      local.writeUInt32LE(body.length, 18);
+      local.writeUInt32LE(entry.size ?? data.length, 22);
+    }
     local.writeUInt16LE(name.length, 26);
+    const descriptor = Buffer.alloc(entry.descriptor ? 16 : 0);
+    if (entry.descriptor) {
+      descriptor.writeUInt32LE(0x08074b50, 0);
+      descriptor.writeUInt32LE(crc32(data), 4);
+      descriptor.writeUInt32LE(body.length, 8);
+      descriptor.writeUInt32LE(data.length, 12);
+    }
     const central = Buffer.alloc(46);
     central.writeUInt32LE(0x02014b50, 0);
-    central.writeUInt16LE(entry.flags ?? 0, 8);
+    central.writeUInt16LE(flags, 8);
     central.writeUInt16LE(method, 10);
     central.writeUInt32LE(crc32(data), 16);
     central.writeUInt32LE(body.length, 20);
     central.writeUInt32LE(entry.size ?? data.length, 24);
     central.writeUInt16LE(name.length, 28);
     central.writeUInt32LE(offset, 42);
-    locals.push(local, name, body);
+    locals.push(local, name, body, descriptor);
     centrals.push(central, name);
-    offset += 30 + name.length + body.length;
+    offset += 30 + name.length + body.length + descriptor.length;
   }
   const directory = Buffer.concat(centrals);
   const end = Buffer.alloc(22);
@@ -320,7 +382,8 @@ function zip(entries: ZipEntry[], cdOffset?: number): Buffer {
   end.writeUInt16LE(entries.length, 10);
   end.writeUInt32LE(directory.length, 12);
   end.writeUInt32LE(cdOffset ?? offset, 16);
-  return Buffer.concat([...locals, directory, end]);
+  end.writeUInt16LE(comment.length, 20);
+  return Buffer.concat([...locals, directory, end, comment]);
 }
 
 const CORE = 'http://schemas.microsoft.com/3dmanufacturing/core/2015/02';
@@ -357,6 +420,39 @@ function rels(target: string): string {
     `<Relationship Target="${target}" Id="rel0" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/>` +
     '</Relationships>'
   );
+}
+
+const PRODUCTION = 'unit="millimeter" xmlns:p="http://schemas.microsoft.com/3dmanufacturing/production/2015/06"';
+const MOVE_X = '1 0 0 0 1 0 0 0 1 100 0 0';
+/** A quarter turn about z, row-major for row vectors: x' = -y, y' = x. */
+const TURN_Z = '0 1 0 -1 0 0 0 0 1 0 0 0';
+
+/** A sub-part holding the box as object 1, with `attributes` on its model element. */
+function objectPart(attributes = 'unit="millimeter"'): string {
+  return modelXml(boxObject(1), undefined, attributes);
+}
+
+/** A package whose root part is `root`, with the other `parts` by path. */
+function multiPart(root: string, parts: Record<string, string>): Buffer {
+  return zip([
+    { name: '_rels/.rels', data: rels('/3D/3dmodel.model') },
+    { name: '3D/3dmodel.model', data: root },
+    ...Object.entries(parts).map(([name, data]) => ({ name, data })),
+  ]);
+}
+
+/** The volume a closed mesh encloses, signed: positive when its triangles face outward. */
+function signedVolume(mesh: Mesh): number {
+  const p = mesh.positions;
+  let sum = 0;
+  for (let t = 0; t < mesh.triangles.length; t += 3) {
+    const [a, b, c] = [3 * mesh.triangles[t], 3 * mesh.triangles[t + 1], 3 * mesh.triangles[t + 2]];
+    sum +=
+      p[a] * (p[b + 1] * p[c + 2] - p[b + 2] * p[c + 1]) -
+      p[a + 1] * (p[b] * p[c + 2] - p[b + 2] * p[c]) +
+      p[a + 2] * (p[b] * p[c + 1] - p[b + 1] * p[c]);
+  }
+  return sum / 6;
 }
 
 describe('readModel on 3MF', () => {
@@ -423,15 +519,149 @@ describe('readModel on 3MF', () => {
     expect((await readModel(temp('bare.3mf', bare))).triangles.length / 3).toBe(12);
   });
 
-  it('refuses a model part in another file, named by the production extension', async () => {
-    const xml = modelXml(
-      boxObject(1),
-      '<item objectid="7" p:path="/3D/Objects/part.model"/>',
-      'unit="millimeter" xmlns:p="http://schemas.microsoft.com/3dmanufacturing/production/2015/06"',
+  it('reads objects kept in other parts of the package through p:path, as Bambu Studio writes them', async () => {
+    const root = modelXml(
+      `<object id="2"><components><component p:path="/3D/Objects/object_1.model" objectid="1" transform="${MOVE_X}"/></components></object>`,
+      '<item objectid="2"/>',
+      PRODUCTION,
     );
-    const error = await refusal(temp('split.3mf', package3mf(xml)));
-    expect(error).toBeInstanceOf(ModelError);
-    expect(error.message).toMatch(/split\.3mf.*another file.*part\.model/);
+    const mesh = await readModel(temp('bambu.3mf', multiPart(root, { '3D/Objects/object_1.model': objectPart() })));
+    expect(mesh.triangles.length / 3).toBe(12);
+    expect(bounds(mesh)).toEqual({ min: [100, 0, 0], max: [110, 20, 30] });
+  });
+
+  it('reads a build item that names its part, a percent-encoded path, and a path naming the root part', async () => {
+    const item = modelXml('', '<item p:path="/3D/Objects/object_1.model" objectid="1"/>', PRODUCTION);
+    const fromItem = multiPart(item, { '3D/Objects/object_1.model': objectPart() });
+    expect(bounds(await readModel(temp('item.3mf', fromItem)))).toEqual({ min: [0, 0, 0], max: [10, 20, 30] });
+    const encoded = modelXml('', '<item p:path="/3D/Objects/my%20part.model" objectid="1"/>', PRODUCTION);
+    const spaced = multiPart(encoded, { '3D/Objects/my part.model': objectPart() });
+    expect((await readModel(temp('encoded.3mf', spaced))).triangles.length / 3).toBe(12);
+    const self = modelXml(
+      `${boxObject(1)}<object id="2"><components><component p:path="/3D/3dmodel.model" objectid="1"/></components></object>`,
+      '<item objectid="2"/>',
+      PRODUCTION,
+    );
+    expect((await readModel(temp('self.3mf', multiPart(self, {})))).triangles.length / 3).toBe(12);
+  });
+
+  it('refuses a part path that leaves the package, a missing part, p:path in a sub-part, and a mixed unit', async () => {
+    const naming = (path: string) => modelXml('', `<item p:path="${path}" objectid="1"/>`, PRODUCTION);
+    const parts = { '3D/Objects/object_1.model': objectPart() };
+    const cases: [string, Buffer, RegExp][] = [
+      ['dots.3mf', multiPart(naming('/3D/Objects/../../object_1.model'), parts), /isn't a path in the package/],
+      ['relative.3mf', multiPart(naming('3D/Objects/object_1.model'), parts), /isn't a path in the package/],
+      ['backslash.3mf', multiPart(naming('/3D%5CObjects/object_1.model'), parts), /isn't a path in the package/],
+      ['percent.3mf', multiPart(naming('/3D/Objects/%E0%A4%A.model'), parts), /isn't a path in the package/],
+      ['gone.3mf', multiPart(naming('/3D/Objects/object_2.model'), parts), /object_2\.model.*doesn't have/],
+      [
+        'nested.3mf',
+        multiPart(naming('/3D/Objects/object_1.model'), {
+          '3D/Objects/object_1.model': modelXml(
+            '<object id="1"><components><component p:path="/3D/Objects/object_2.model" objectid="1"/></components></object>',
+            undefined,
+            PRODUCTION,
+          ),
+          '3D/Objects/object_2.model': objectPart(),
+        }),
+        /object_1\.model names another part, which only the root model may do/,
+      ],
+      [
+        'units.3mf',
+        multiPart(naming('/3D/Objects/object_1.model'), {
+          '3D/Objects/object_1.model': objectPart('unit="inch"'),
+        }),
+        /object_1\.model is in in and its root model in mm/,
+      ],
+    ];
+    for (const [name, bytes, words] of cases) {
+      const error = await refusal(temp(name, bytes));
+      expect(error, name).toBeInstanceOf(ModelError);
+      expect(error.message, name).toMatch(words);
+      expect(error.message.endsWith(EXPORT_AGAIN), `${name}: ${error.message}`).toBe(true);
+    }
+  });
+
+  it('refuses parts that together declare more than the package budget, before inflating them', async () => {
+    const root = modelXml(
+      '',
+      '<item p:path="/3D/Objects/a.model" objectid="1"/><item p:path="/3D/Objects/b.model" objectid="1"/>',
+      PRODUCTION,
+    );
+    const half = Math.ceil(MAX_PACKAGE_BYTES / 2);
+    const bytes = zip([
+      { name: '3D/3dmodel.model', data: root },
+      // Each declares half the budget over tiny data: inflating either would be refused as damaged, not as too big.
+      { name: '3D/Objects/a.model', data: objectPart(), size: half },
+      { name: '3D/Objects/b.model', data: objectPart(), size: half },
+    ]);
+    expect((await refusal(temp('budget.3mf', bytes))).message).toMatch(
+      /budget\.3mf's model parts come to .* bytes.*up to/,
+    );
+  });
+
+  it('counts vertices as it parses, refusing past the limit before reading the rest of the part', () => {
+    // Two vertices take the count past MAX_VERTICES; the part is cut short after them, so reading on would end
+    // in a truncation refusal instead.
+    const xml = `<model xmlns="${CORE}"><resources><object id="1"><mesh><vertices><vertex x="0" y="0" z="0"/><vertex x="1" y="0" z="0"/><vert`;
+    const counts = { vertices: MAX_VERTICES - 1, triangles: 0 };
+    expect(() => parseModelPart(xml, { name: 'x.3mf', path: '3D/3dmodel.model', counts })).toThrow(
+      /x\.3mf has more than 15,000,000 vertices/,
+    );
+  });
+
+  it('counts the triangles of every placement before copying any', async () => {
+    // 1,000 boxes in one object, placed by 500 build items: 6,000,000 triangles. Only a count made before copying
+    // knows the whole total; a refusal while copying would stop at just over 5,000,000.
+    const many = Array.from({ length: 1000 }, () => '<component objectid="1"/>').join('');
+    const items = Array.from({ length: 500 }, () => '<item objectid="2"/>').join('');
+    const xml = modelXml(`${boxObject(1)}<object id="2"><components>${many}</components></object>`, items);
+    expect((await refusal(temp('instances.3mf', package3mf(xml)))).message).toMatch(/has 6,000,000 triangles/);
+  });
+
+  it('places a component and its build item in that order', async () => {
+    const nested = (component: string, item: string) =>
+      modelXml(
+        `${boxObject(1)}<object id="2"><components><component objectid="1" transform="${component}"/></components></object>`,
+        `<item objectid="2" transform="${item}"/>`,
+      );
+    const turnedThenMoved = package3mf(nested(TURN_Z, MOVE_X));
+    expect(bounds(await readModel(temp('a.3mf', turnedThenMoved)))).toEqual({ min: [80, 0, 0], max: [100, 10, 30] });
+    const movedThenTurned = package3mf(nested(MOVE_X, TURN_Z));
+    expect(bounds(await readModel(temp('b.3mf', movedThenTurned)))).toEqual({ min: [-20, 100, 0], max: [0, 110, 30] });
+  });
+
+  it('keeps triangles facing outward under a mirroring transform', async () => {
+    const plain = await readModel(temp('plain.3mf', package3mf(modelXml(boxObject(1), '<item objectid="1"/>'))));
+    expect(signedVolume(plain)).toBeCloseTo(6000);
+    const mirror = modelXml(boxObject(1), '<item objectid="1" transform="-1 0 0 0 1 0 0 0 1 0 0 0"/>');
+    expect(signedVolume(await readModel(temp('mirror.3mf', package3mf(mirror))))).toBeCloseTo(6000);
+  });
+
+  it('reads an entry written with a data descriptor, and passes over a fake end record in the comment', async () => {
+    const xml = modelXml(boxObject(1), '<item objectid="1"/>');
+    const streamed = zip([{ name: '3D/3dmodel.model', data: xml, descriptor: true }]);
+    expect((await readModel(temp('streamed.3mf', streamed))).triangles.length / 3).toBe(12);
+    const fake = Buffer.alloc(22);
+    fake.writeUInt32LE(0x06054b50, 0);
+    fake.writeUInt32LE(0x7fffffff, 16);
+    const commented = zip(
+      [{ name: '3D/3dmodel.model', data: xml }],
+      undefined,
+      Buffer.concat([fake, Buffer.from('ok')]),
+    );
+    expect((await readModel(temp('commented.3mf', commented))).triangles.length / 3).toBe(12);
+  });
+
+  it('refuses a UTF-16 model part, and quotes no long value in full', async () => {
+    const xml = modelXml(boxObject(1), '<item objectid="1"/>');
+    const utf16 = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(xml, 'utf16le')]);
+    const wide = zip([{ name: '3D/3dmodel.model', data: utf16 }]);
+    expect((await refusal(temp('wide.3mf', wide))).message).toMatch(/wide\.3mf.*UTF-16 text.*UTF-8/);
+    const huge = xml.replace('<item objectid="1"/>', `<item objectid="1" transform="${'1 '.repeat(100_000)}"/>`);
+    const message = (await refusal(temp('huge.3mf', package3mf(huge)))).message;
+    expect(message).toMatch(/transform "1 1 1.*…" isn't twelve numbers/);
+    expect(message.length).toBeLessThan(300);
   });
 
   it('ends every refusal of a damaged 3MF with the same next step', async () => {
@@ -464,6 +694,7 @@ describe('readModel on 3MF', () => {
       ['cycle.3mf', package3mf(cyclic)],
       ['deep.3mf', package3mf(deep)],
       ['index.3mf', package3mf(xml.replace('v3="1"', 'v3="8"'))],
+      ['wrap.3mf', package3mf(xml.replace('v3="1"', 'v3="4294967296"'))],
       ['nan.3mf', package3mf(xml.replace('x="10"', 'x="NaN"'))],
       ['transform.3mf', package3mf(xml.replace('<item objectid="1"/>', '<item objectid="1" transform="1 0 0"/>'))],
       ['object.3mf', package3mf(xml.replace('<item objectid="1"/>', '<item objectid="9"/>'))],

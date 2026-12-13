@@ -361,7 +361,7 @@ async function runView3d(a: Args, ctx: ToolContext): Promise<ToolResult> {
   await viewer.settled();
   try {
     if (a.action === 'open') {
-      if (!a.path) throw new ModelError('Give path, the part file to open (STEP, IGES, STL, OBJ or PLY).');
+      if (!a.path) throw new ModelError('Give path, the part file to open (STEP, IGES, STL, OBJ, PLY, 3MF or glTF).');
       const abs = resolvePath(ctx.cwd, a.path);
       const part = await viewer.open(abs, ctx.signal);
       const shown = displayPath(ctx.cwd, abs);

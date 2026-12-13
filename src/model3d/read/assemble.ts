@@ -35,45 +35,62 @@ export const MAX_PLACEMENTS = 1_000_000;
  */
 export const MAX_VERTICES = 3 * MAX_TRIANGLES;
 
+/** Throws a ModelError when `count` vertices is more than MAX_VERTICES; readers call it as they count. */
+export function checkVertexCount(count: number, name: string): void {
+  if (count <= MAX_VERTICES) return;
+  throw new ModelError(
+    `${name} has more than ${MAX_VERTICES.toLocaleString('en-US')} vertices, and quail opens parts of up ` +
+      'to that many. Simplify the mesh and open it again.',
+  );
+}
+
+/** What a reader will place, counted from the file before anything is copied. */
+export interface Totals {
+  vertices: number;
+  triangles: number;
+  placements: number;
+}
+
 /**
- * Gathers meshes, each placed by an affine map, into one Mesh: the 3MF and glTF readers' shared output. It checks
- * the limits before allocating, refuses a coordinate that is not finite after placing (NaN in the file, or a
- * transform that overflows float32) and an index past its mesh's vertices, and reverses the winding under a mirroring
- * map so triangles still face outward.
+ * Refuses totals past MAX_VERTICES, MAX_TRIANGLES or MAX_PLACEMENTS. Readers count the whole part first, multiplying
+ * a mesh's counts by the times it is placed, so a file that places one large mesh thousands of times is refused at
+ * once instead of after copying it up to the limit.
+ */
+export function checkTotals(totals: Totals, name: string): void {
+  checkTriangleCount(totals.triangles, name);
+  checkVertexCount(totals.vertices, name);
+  if (totals.placements <= MAX_PLACEMENTS) return;
+  throw new ModelError(
+    `${name} places its meshes more than ${MAX_PLACEMENTS.toLocaleString('en-US')} times, more than quail ` +
+      'opens. Simplify the model and open it again.',
+  );
+}
+
+/** `value` as a refusal quotes it: cut to 40 characters and an ellipsis, so a huge attribute can't make a huge message. */
+export function excerpt(value: string): string {
+  return value.length <= 40 ? value : `${value.slice(0, 40)}…`;
+}
+
+/**
+ * Gathers meshes, each placed by an affine map, into one Mesh: the 3MF and glTF readers' shared output. It refuses a
+ * coordinate that is not finite after placing (NaN in the file, or a transform that overflows float32) and an index
+ * past its mesh's vertices, and reverses the winding under a mirroring map so triangles still face outward. The
+ * limits are checked again as it grows, behind the readers' own counting.
  */
 export class MeshAssembly {
   private readonly positions: Float32Array[] = [];
   private readonly triangles: Uint32Array[] = [];
   private vertexCount = 0;
   private triangleCount = 0;
-  private placements = 0;
 
   constructor(private readonly name: string) {}
-
-  /** Counts one placement, refusing past MAX_PLACEMENTS. Readers call it for every node or component they visit. */
-  place(): void {
-    if (++this.placements <= MAX_PLACEMENTS) return;
-    throw new ModelError(
-      `${this.name} places its meshes more than ${MAX_PLACEMENTS.toLocaleString('en-US')} times, more than quail ` +
-        'opens. Simplify the model and open it again.',
-    );
-  }
-
-  /** Refuses adding `vertexCount` vertices and `triangleCount` triangles past the limits; call it before reading them. */
-  check(vertexCount: number, triangleCount: number): void {
-    checkTriangleCount(this.triangleCount + triangleCount, this.name);
-    if (this.vertexCount + vertexCount <= MAX_VERTICES) return;
-    throw new ModelError(
-      `${this.name} has more than ${MAX_VERTICES.toLocaleString('en-US')} vertices, and quail opens parts of up ` +
-        'to that many. Simplify the mesh and open it again.',
-    );
-  }
 
   /** Adds `points` (xyz) placed by `map`, and `corners` (three local vertex numbers a triangle). */
   add(points: ArrayLike<number>, corners: ArrayLike<number>, map: Affine): void {
     const vertexCount = Math.floor(points.length / 3);
     const triangleCount = Math.floor(corners.length / 3);
-    this.check(vertexCount, triangleCount);
+    checkTriangleCount(this.triangleCount + triangleCount, this.name);
+    checkVertexCount(this.vertexCount + vertexCount, this.name);
     const placed = new Float32Array(vertexCount * 3);
     for (let i = 0; i < vertexCount; i++) {
       const [x, y, z] = [points[3 * i], points[3 * i + 1], points[3 * i + 2]];

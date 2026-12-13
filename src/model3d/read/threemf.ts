@@ -1,9 +1,20 @@
 import { checkTriangleCount, EXPORT_AGAIN, type Mesh, ModelError } from '../mesh';
-import { type Affine, compose, IDENTITY, MeshAssembly } from './assemble';
-import { readZipEntry, zipEntries } from './zip';
+import {
+  type Affine,
+  checkTotals,
+  checkVertexCount,
+  compose,
+  excerpt,
+  IDENTITY,
+  MeshAssembly,
+  type Totals,
+} from './assemble';
+import { type Tag, tags } from './xml';
+import { MAX_ENTRY_BYTES, readZipEntry, type ZipEntry, zipEntries } from './zip';
 
 const MODEL_RELATIONSHIP = 'http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel';
 const CORE_NAMESPACE = 'http://schemas.microsoft.com/3dmanufacturing/core/2015/02';
+const PRODUCTION_NAMESPACE = 'http://schemas.microsoft.com/3dmanufacturing/production/2015/06';
 const DEFAULT_MODEL_PART = '3D/3dmodel.model';
 /** 3MF's `unit` values, with the short name quail shows. */
 const UNITS = new Map([
@@ -16,23 +27,60 @@ const UNITS = new Map([
 ]);
 /** How deep components may nest. The specification sets no limit; real assemblies nest a few levels. */
 const MAX_DEPTH = 32;
-const ENTITIES: Record<string, string> = { lt: '<', gt: '>', amp: '&', quot: '"', apos: "'" };
+/**
+ * The most bytes all the model parts of one package may inflate to together: the same 500 MB as one entry. However
+ * many parts the model is split over (Bambu Studio writes one per object), together they hold at most MAX_TRIANGLES
+ * triangles, so the 100 bytes a triangle behind MAX_ENTRY_BYTES bounds them together as it bounds one part.
+ */
+export const MAX_PACKAGE_BYTES = MAX_ENTRY_BYTES;
 
+/** Where an object is placed: its part (a path in the package, normalised), its id there, and the transform. */
 interface Placement {
+  part: string;
   id: string;
   map: Affine;
 }
+/** A list of numbers that grows by doubling a typed array, so a large mesh costs 4 bytes a number, not 8 or more. */
+class Growable<A extends Float32Array | Uint32Array> {
+  length = 0;
+  constructor(private array: A) {}
+
+  push(value: number): void {
+    if (this.length === this.array.length) {
+      const bigger = new (this.array.constructor as new (length: number) => A)(this.array.length * 2);
+      bigger.set(this.array);
+      this.array = bigger;
+    }
+    this.array[this.length++] = value;
+  }
+
+  get values(): A {
+    return this.array.subarray(0, this.length) as A;
+  }
+}
 interface ModelObject {
   hasMesh: boolean;
-  vertices: number[];
-  triangles: number[];
+  vertices: Growable<Float32Array>;
+  triangles: Growable<Uint32Array>;
   components: Placement[];
 }
-interface Model {
+/** One parsed model part. */
+export interface ModelPart {
   unit: string;
   objects: Map<string, ModelObject>;
-  /** The build's items, or undefined when the model has no `<build>`. */
+  /** The build's items, or undefined when the part has no `<build>`. */
   build?: Placement[];
+  /** The other parts this one's `p:path` attributes name, normalised. */
+  references: Set<string>;
+}
+/** What parsing a part needs to know: the package's name, where the part is, and the counts shared by all parts. */
+export interface PartContext {
+  name: string;
+  path: string;
+  /** The root part's path, or undefined while the root part itself is parsed. */
+  root?: string;
+  /** Vertices and triangles read so far across every part, checked against the limits as each is read. */
+  counts: { vertices: number; triangles: number };
 }
 
 function damaged(name: string, detail: string): ModelError {
@@ -40,204 +88,244 @@ function damaged(name: string, detail: string): ModelError {
 }
 
 /**
- * Reads a 3MF package: the model part its `_rels/.rels` names (or `3D/3dmodel.model`), its mesh objects placed
- * through components and build items, in the model's unit. Only the core specification is read: materials,
- * production, slice and beam-lattice extensions are ignored, and a model kept in another part (production's
- * `p:path`) is refused in words.
+ * Reads a 3MF package: the root model part its `_rels/.rels` names (or `3D/3dmodel.model`), and the parts the root
+ * names through the production extension's `p:path` (Bambu Studio and OrcaSlicer keep each object in its own part),
+ * read from the same archive only. Mesh objects are placed through components and build items, in the root's unit.
+ * Only geometry is read: materials, slices, beam lattices and the rest of the production extension are ignored.
  */
 export function readThreeMf(bytes: Uint8Array, name: string): Mesh {
   const entries = zipEntries(bytes, name);
-  const text = (path: string) => {
-    const entry = entries.find((e) => e.name.toLowerCase() === path.toLowerCase());
-    return entry && new TextDecoder().decode(readZipEntry(bytes, entry, name));
-  };
-  const rels = text('_rels/.rels');
-  const path = (rels && modelPartPath(rels, name)) ?? DEFAULT_MODEL_PART;
-  const xml = text(path);
-  if (xml === undefined) throw damaged(name, `it has no 3D model part (${path})`);
-  return assemble(parseModel(xml, name), name);
+  const find = (path: string) => entries.find((e) => e.name.toLowerCase() === path.toLowerCase());
+  const rels = find('_rels/.rels');
+  const relsText = rels && decode(bytes, rels, name);
+  const rootPath = (relsText && modelPartPath(relsText, name)) ?? DEFAULT_MODEL_PART;
+  const rootEntry = find(rootPath);
+  if (!rootEntry) throw damaged(name, `it has no 3D model part (${excerpt(rootPath)})`);
+  const counts = { vertices: 0, triangles: 0 };
+  const root = parseModelPart(decode(bytes, rootEntry, name), { name, path: rootPath, counts });
+  const parts = new Map([[key(rootPath), root]]);
+  const others = [...root.references].filter((path) => key(path) !== key(rootPath));
+  const otherEntries = others.map((path) => {
+    const entry = find(path);
+    if (!entry) throw damaged(name, `it names the model part ${excerpt(path)}, which the package doesn't have`);
+    return entry;
+  });
+  // Every part is known once the root is read, so the budget is checked before any other part is inflated.
+  const declared = otherEntries.reduce((sum, entry) => sum + entry.size, rootEntry.size);
+  if (declared > MAX_PACKAGE_BYTES) {
+    throw new ModelError(
+      `${name}'s model parts come to ${declared.toLocaleString('en-US')} bytes, and quail reads packages of up to ` +
+        `${MAX_PACKAGE_BYTES.toLocaleString('en-US')} bytes of model. Simplify the model and open it again.`,
+    );
+  }
+  others.forEach((path, i) => {
+    const part = parseModelPart(decode(bytes, otherEntries[i], name), { name, path, root: rootPath, counts });
+    if (part.unit !== root.unit) {
+      throw damaged(name, `its part ${excerpt(path)} is in ${part.unit} and its root model in ${root.unit}`);
+    }
+    parts.set(key(path), part);
+  });
+  return assemble(parts, key(rootPath), name);
+}
+
+/** How parts are looked up: zip entries are matched without regard to case, as OPC part names are. */
+const key = (path: string) => path.toLowerCase();
+
+/** An entry's text, refused when it is UTF-16 (by its byte order mark), as 3MF parts are UTF-8. */
+function decode(bytes: Uint8Array, entry: ZipEntry, name: string): string {
+  const data = readZipEntry(bytes, entry, name);
+  if ((data[0] === 0xff && data[1] === 0xfe) || (data[0] === 0xfe && data[1] === 0xff)) {
+    throw damaged(name, `its part ${excerpt(entry.name)} is UTF-16 text, and 3MF parts are UTF-8`);
+  }
+  return new TextDecoder().decode(data);
 }
 
 /** The model part's path in the zip, from the package relationship of the 3D model type. */
 function modelPartPath(rels: string, name: string): string | undefined {
-  for (const tag of tags(rels, name)) {
+  for (const tag of tags(rels, (detail) => damaged(name, detail))) {
     if (tag.attributes.get('Type') === MODEL_RELATIONSHIP) return tag.attributes.get('Target')?.replace(/^\//, '');
   }
   return undefined;
 }
 
-function parseModel(xml: string, name: string): Model {
-  let model: Model | undefined;
+/**
+ * A `p:path` value as a path in the zip: it must be absolute (start with `/`), is percent-decoded, and may hold no
+ * empty, `.` or `..` segment and no backslash, so it can only name an entry of this archive.
+ */
+function partPath(value: string, name: string): string {
+  const refuse = () => damaged(name, `it names the model part "${excerpt(value)}", which isn't a path in the package`);
+  if (!value.startsWith('/')) throw refuse();
+  let path: string;
+  try {
+    path = decodeURIComponent(value.slice(1));
+  } catch {
+    throw refuse();
+  }
+  if (path.includes('\\') || path.split('/').some((s) => s === '' || s === '.' || s === '..')) throw refuse();
+  return path;
+}
+
+/**
+ * Parses one model part. Vertices and triangles are counted against the limits as they are read, across all parts
+ * through `context.counts`, so a part that inflates to millions of them is refused before it is all held. Exported
+ * for tests.
+ */
+export function parseModelPart(xml: string, context: PartContext): ModelPart {
+  const { name } = context;
+  let part: ModelPart | undefined;
   const prefixes = new Map<string, string>();
   let object: ModelObject | undefined;
   let inBuild = false;
-  let triangles = 0;
-  /** The element's name without its prefix when it is in the core namespace; extensions' elements are undefined. */
-  const core = (tag: Tag) => {
-    const colon = tag.name.indexOf(':');
-    const namespace = colon < 0 ? prefixes.get('') : prefixes.get(tag.name.slice(0, colon));
-    if (colon < 0 && namespace === undefined) return tag.name;
-    return namespace === CORE_NAMESPACE ? tag.name.slice(colon + 1) : undefined;
+  /** The name without its prefix when it is in `namespace` (by default the core one); otherwise undefined. */
+  const local = (qualified: string, namespace = CORE_NAMESPACE) => {
+    const colon = qualified.indexOf(':');
+    const declared = prefixes.get(colon < 0 ? '' : qualified.slice(0, colon));
+    if (colon < 0 && declared === undefined && namespace === CORE_NAMESPACE) return qualified;
+    return declared === namespace ? qualified.slice(colon + 1) : undefined;
   };
-  for (const tag of tags(xml, name)) {
-    if (!model) {
+  const placement = (tag: Tag): Placement => {
+    const path = [...tag.attributes].find(([attribute]) => local(attribute, PRODUCTION_NAMESPACE) === 'path')?.[1];
+    if (path !== undefined && context.root !== undefined) {
+      throw damaged(name, `its part ${excerpt(context.path)} names another part, which only the root model may do`);
+    }
+    const target = path === undefined ? context.path : partPath(path, name);
+    if (path !== undefined) part?.references.add(target);
+    return { part: target, id: tag.attributes.get('objectid') ?? '', map: transform(tag, name) };
+  };
+  for (const tag of tags(xml, (detail) => damaged(name, detail))) {
+    if (!part) {
       if (tag.closing || tag.name.replace(/^.*:/, '') !== 'model') throw damaged(name, 'its model part has no <model>');
-      for (const [key, value] of tag.attributes) {
-        if (key === 'xmlns') prefixes.set('', value);
-        else if (key.startsWith('xmlns:')) prefixes.set(key.slice(6), value);
+      for (const [attribute, value] of tag.attributes) {
+        if (attribute === 'xmlns') prefixes.set('', value);
+        else if (attribute.startsWith('xmlns:')) prefixes.set(attribute.slice(6), value);
       }
       const unit = UNITS.get(tag.attributes.get('unit') ?? 'millimeter');
-      if (!unit) throw damaged(name, `its unit "${tag.attributes.get('unit')}" isn't one 3MF defines`);
-      model = { unit, objects: new Map() };
+      if (!unit) throw damaged(name, `its unit "${excerpt(tag.attributes.get('unit') ?? '')}" isn't one 3MF defines`);
+      part = { unit, objects: new Map(), references: new Set() };
       continue;
     }
-    const element = core(tag);
+    const element = local(tag.name);
     if (tag.closing) {
       if (element === 'object') object = undefined;
       if (element === 'build') inBuild = false;
       continue;
     }
     if (element === 'object') {
-      const id = tag.attributes.get('id') ?? '';
-      object = { hasMesh: false, vertices: [], triangles: [], components: [] };
-      model.objects.set(id, object);
+      object = {
+        hasMesh: false,
+        vertices: new Growable(new Float32Array(48)),
+        triangles: new Growable(new Uint32Array(48)),
+        components: [],
+      };
+      part.objects.set(tag.attributes.get('id') ?? '', object);
       if (tag.empty) object = undefined;
     } else if (element === 'mesh' && object) object.hasMesh = true;
     else if (element === 'vertex' && object) {
+      checkVertexCount(++context.counts.vertices, name);
       for (const axis of ['x', 'y', 'z']) object.vertices.push(coordinate(tag, axis, name));
     } else if (element === 'triangle' && object) {
+      checkTriangleCount(++context.counts.triangles, name);
       for (const corner of ['v1', 'v2', 'v3']) object.triangles.push(vertexNumber(tag, corner, name));
-      checkTriangleCount(++triangles, name);
-    } else if (element === 'component' && object) object.components.push(placement(tag, name));
+    } else if (element === 'component' && object) object.components.push(placement(tag));
     else if (element === 'build') {
-      model.build = [];
+      part.build = [];
       inBuild = !tag.empty;
-    } else if (element === 'item' && inBuild) model.build?.push(placement(tag, name));
+    } else if (element === 'item' && inBuild) part.build?.push(placement(tag));
   }
-  if (!model) throw damaged(name, 'its model part has no <model>');
-  return model;
-}
-
-/** Every build item's object placed, through its components; with no build, every mesh object where it stands. */
-function assemble(model: Model, name: string): Mesh {
-  const assembly = new MeshAssembly(name);
-  const onPath = new Set<string>();
-  const place = ({ id, map }: Placement, depth: number) => {
-    const object = model.objects.get(id);
-    if (!object) throw damaged(name, `it refers to object ${id}, which it doesn't have`);
-    if (onPath.has(id)) throw damaged(name, `object ${id} contains itself through its components`);
-    if (depth > MAX_DEPTH) throw damaged(name, `its components nest more than ${MAX_DEPTH} deep`);
-    assembly.place();
-    if (object.triangles.length > 0) assembly.add(object.vertices, object.triangles, map);
-    onPath.add(id);
-    for (const component of object.components) place({ id: component.id, map: compose(map, component.map) }, depth + 1);
-    onPath.delete(id);
-  };
-  const items = model.build ?? [...model.objects].filter(([, o]) => o.hasMesh).map(([id]) => ({ id, map: IDENTITY }));
-  for (const item of items) place(item, 1);
-  return assembly.mesh(model.unit);
+  if (!part) throw damaged(name, 'its model part has no <model>');
+  return part;
 }
 
 /**
- * A component's or build item's object and placement. `transform` is twelve numbers m00 m01 m02 m10 … m32, the
- * 3MF core specification's row-major 3×4 matrix for row vectors: x' = x·m00 + y·m10 + z·m20 + m30. A `p:path`
- * (production extension) puts the object in another model part, which quail doesn't read.
+ * The root's build items placed through their components; with no build, every mesh object of the root where it
+ * stands. Everything is counted first, once per object and multiplied through components and items, and refused past
+ * the limits before any vertex is copied.
  */
-function placement(tag: Tag, name: string): Placement {
-  for (const [key, value] of tag.attributes) {
-    if (key.endsWith(':path')) {
-      throw new ModelError(
-        `${name} keeps part of its model in another file inside the package (${value}), which quail doesn't read. ` +
-          'Export it again with the whole model in one part.',
-      );
+function assemble(parts: Map<string, ModelPart>, rootKey: string, name: string): Mesh {
+  const root = parts.get(rootKey) as ModelPart;
+  const objectOf = ({ part, id }: Placement) => {
+    const object = parts.get(key(part))?.objects.get(id);
+    if (!object) throw damaged(name, `it refers to object ${excerpt(id)}, which it doesn't have`);
+    return object;
+  };
+  const measured = new Map<ModelObject, Totals & { height: number }>();
+  const onPath = new Set<ModelObject>();
+  const measure = (placement: Placement, depth: number): Totals & { height: number } => {
+    const object = objectOf(placement);
+    if (onPath.has(object))
+      throw damaged(name, `object ${excerpt(placement.id)} contains itself through its components`);
+    if (depth > MAX_DEPTH) throw damaged(name, `its components nest more than ${MAX_DEPTH} deep`);
+    let totals = measured.get(object);
+    if (!totals) {
+      const drawn = object.triangles.length > 0;
+      totals = {
+        vertices: drawn ? object.vertices.length / 3 : 0,
+        triangles: object.triangles.length / 3,
+        placements: 1,
+        height: 1,
+      };
+      onPath.add(object);
+      for (const component of object.components) {
+        const inner = measure(component, depth + 1);
+        totals.vertices += inner.vertices;
+        totals.triangles += inner.triangles;
+        totals.placements += inner.placements;
+        totals.height = Math.max(totals.height, inner.height + 1);
+      }
+      onPath.delete(object);
+      measured.set(object, totals);
     }
+    if (depth + totals.height - 1 > MAX_DEPTH) throw damaged(name, `its components nest more than ${MAX_DEPTH} deep`);
+    return totals;
+  };
+  const items =
+    root.build ?? [...root.objects].filter(([, o]) => o.hasMesh).map(([id]) => ({ part: rootKey, id, map: IDENTITY }));
+  const sum: Totals = { vertices: 0, triangles: 0, placements: 0 };
+  for (const item of items) {
+    const totals = measure(item, 1);
+    sum.vertices += totals.vertices;
+    sum.triangles += totals.triangles;
+    sum.placements += totals.placements;
   }
-  const id = tag.attributes.get('objectid') ?? '';
-  const transform = tag.attributes.get('transform');
-  if (transform === undefined) return { id, map: IDENTITY };
-  const m = transform.trim().split(/\s+/).map(Number);
-  if (m.length !== 12 || !m.every(Number.isFinite))
-    throw damaged(name, `the transform "${transform}" isn't twelve numbers`);
-  return { id, map: [m[0], m[3], m[6], m[9], m[1], m[4], m[7], m[10], m[2], m[5], m[8], m[11]] };
+  checkTotals(sum, name);
+
+  const assembly = new MeshAssembly(name);
+  const place = (object: ModelObject, map: Affine) => {
+    if (object.triangles.length > 0) assembly.add(object.vertices.values, object.triangles.values, map);
+    for (const component of object.components) place(objectOf(component), compose(map, component.map));
+  };
+  for (const item of items) place(objectOf(item), item.map);
+  return assembly.mesh(root.unit);
+}
+
+/**
+ * A component's or build item's transform. It is twelve numbers m00 m01 m02 m10 … m32, the 3MF core specification's
+ * row-major 3×4 matrix for row vectors: x' = x·m00 + y·m10 + z·m20 + m30.
+ */
+function transform(tag: Tag, name: string): Affine {
+  const text = tag.attributes.get('transform');
+  if (text === undefined) return IDENTITY;
+  const m = text.trim().split(/\s+/).map(Number);
+  if (m.length !== 12 || !m.every(Number.isFinite)) {
+    throw damaged(name, `the transform "${excerpt(text)}" isn't twelve numbers`);
+  }
+  return [m[0], m[3], m[6], m[9], m[1], m[4], m[7], m[10], m[2], m[5], m[8], m[11]];
 }
 
 function coordinate(tag: Tag, axis: string, name: string): number {
   const text = tag.attributes.get(axis) ?? '';
   const value = text.trim() === '' ? Number.NaN : Number(text);
-  if (!Number.isFinite(value)) throw damaged(name, `a vertex has ${axis}="${text}", which isn't a finite number`);
+  if (!Number.isFinite(value)) {
+    throw damaged(name, `a vertex has ${axis}="${excerpt(text)}", which isn't a finite number`);
+  }
   return value;
 }
 
 function vertexNumber(tag: Tag, corner: string, name: string): number {
   const text = tag.attributes.get(corner) ?? '';
-  if (!/^\s*\d+\s*$/.test(text)) throw damaged(name, `a triangle has ${corner}="${text}", which isn't a vertex number`);
-  return Number(text);
-}
-
-interface Tag {
-  name: string;
-  closing: boolean;
-  empty: boolean;
-  attributes: Map<string, string>;
-}
-
-/**
- * The tags of an XML document in order, each with its attributes (the five predefined entities decoded, nothing
- * else expanded). Text, comments, processing instructions and CDATA are skipped; a DOCTYPE is refused, so no DTD is
- * ever read. Every step moves forward through the text, so it ends on any input.
- */
-function* tags(xml: string, name: string): Generator<Tag> {
-  const truncated = () => damaged(name, 'its XML ends in the middle of a tag, so it is probably truncated');
-  const skipTo = (marker: string, from: number) => {
-    const end = xml.indexOf(marker, from);
-    if (end < 0) throw truncated();
-    return end + marker.length;
-  };
-  const isSpace = (at: number) => {
-    const c = xml.charCodeAt(at);
-    return c === 32 || c === 10 || c === 13 || c === 9;
-  };
-  let at = 0;
-  for (let open = xml.indexOf('<'); open >= 0; open = xml.indexOf('<', at)) {
-    if (xml.startsWith('<!--', open)) at = skipTo('-->', open + 4);
-    else if (xml.startsWith('<?', open)) at = skipTo('?>', open + 2);
-    else if (xml.startsWith('<![CDATA[', open)) at = skipTo(']]>', open + 9);
-    else if (xml.startsWith('<!', open)) throw damaged(name, 'it has a DOCTYPE, which a 3MF model never has');
-    else {
-      let i = open + 1;
-      const closing = xml[i] === '/';
-      if (closing) i++;
-      const nameStart = i;
-      while (i < xml.length && !isSpace(i) && xml[i] !== '>' && xml[i] !== '/') i++;
-      const tag: Tag = { name: xml.slice(nameStart, i), closing, empty: false, attributes: new Map() };
-      if (!tag.name) throw damaged(name, 'its XML has a "<" that starts no tag');
-      for (;;) {
-        while (isSpace(i)) i++;
-        if (i >= xml.length) throw truncated();
-        if (xml[i] === '>' || xml.startsWith('/>', i)) {
-          tag.empty = xml[i] === '/';
-          i += tag.empty ? 2 : 1;
-          break;
-        }
-        const keyStart = i;
-        while (i < xml.length && !isSpace(i) && !'=<>/'.includes(xml[i])) i++;
-        const key = xml.slice(keyStart, i);
-        while (isSpace(i)) i++;
-        if (!key || xml[i] !== '=') throw damaged(name, `its XML has a malformed <${tag.name}> tag`);
-        i++;
-        while (isSpace(i)) i++;
-        const quote = xml[i];
-        if (quote !== '"' && quote !== "'") throw damaged(name, `its XML has a malformed <${tag.name}> tag`);
-        const close = xml.indexOf(quote, i + 1);
-        if (close < 0) throw truncated();
-        tag.attributes.set(
-          key,
-          xml.slice(i + 1, close).replace(/&(lt|gt|amp|quot|apos);/g, (_, e) => ENTITIES[e]),
-        );
-        i = close + 1;
-      }
-      at = i;
-      yield tag;
-    }
+  // Past 2^32 - 1 it would wrap in the Uint32Array the triangles are kept in, and could land on a real vertex.
+  if (!/^\s*\d+\s*$/.test(text) || Number(text) > 0xffffffff) {
+    throw damaged(name, `a triangle has ${corner}="${excerpt(text)}", which isn't a vertex number`);
   }
+  return Number(text);
 }

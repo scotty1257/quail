@@ -1,15 +1,28 @@
-import { EXPORT_AGAIN, type Mesh, ModelError } from '../mesh';
-import { type Affine, compose, MeshAssembly } from './assemble';
+import { type Mesh, ModelError } from '../mesh';
+import { type Affine, checkTotals, compose, excerpt, MeshAssembly, type Totals } from './assemble';
+import { damaged, isObject, type Json, list, readContainer } from './glb';
 
-/** 'glTF', 'JSON' and 'BIN\0' as the little-endian uint32s a .glb stores. */
-const GLB_MAGIC = 0x46546c67;
-const JSON_CHUNK = 0x4e4f534a;
-const BIN_CHUNK = 0x004e4942;
 const FLOAT = 5126;
 /** The componentTypes indices may have (unsigned byte, short, int), and the bytes each takes. */
 const INDEX_TYPES = [5121, 5123, 5125];
 const INDEX_BYTES = [1, 2, 4];
 const COMPRESSION = ['KHR_draco_mesh_compression', 'EXT_meshopt_compression', 'KHR_meshopt_compression'];
+/**
+ * Required extensions quail can ignore because they can't change triangle geometry: materials (any
+ * `KHR_materials_*`), textures, lights, metadata and animation targets (animations are ignored). The glTF
+ * specification says a reader must refuse a required extension it doesn't know; every other one is refused by name.
+ */
+const IGNORABLE_EXTENSIONS = [
+  'KHR_texture_transform',
+  'KHR_texture_basisu',
+  'EXT_texture_webp',
+  'EXT_texture_avif',
+  'MSFT_texture_dds',
+  'KHR_lights_punctual',
+  'EXT_lights_image_based',
+  'KHR_xmp_json_ld',
+  'KHR_animation_pointer',
+];
 /** What one of each list is called in a refusal. */
 const LABEL: Record<string, string> = {
   accessors: 'accessor',
@@ -25,96 +38,79 @@ const LABEL: Record<string, string> = {
  */
 const Y_UP_TO_Z_UP: Affine = [1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 0];
 
-type Json = Record<string, unknown>;
-
-const isObject = (value: unknown): value is Json =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
-const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
+/** Where an accessor's elements lie in its buffer, each one checked to be inside it. */
+interface Layout {
+  data: DataView;
+  start: number;
+  stride: number;
+  count: number;
+}
+/** A primitive quail draws: its mode (4, 5 or 6), its positions, and its indices with their size when it has them. */
+interface Shape {
+  mode: number;
+  vertices: Layout;
+  indices?: Layout & { bytes: number };
+}
 
 /**
- * Reads glTF 2.0, a binary .glb or a .gltf whose buffers are embedded as base64 `data:` URIs, whichever the bytes
- * are. It never reads another file or fetches a URL the file names: a buffer kept elsewhere is refused. The default
- * scene's node tree (every root node when there is no scene) places each mesh; triangles, strips and fans are read,
- * points and lines skipped; materials, textures, animations, skins and cameras are ignored. Sparse accessors and
- * Draco or meshopt compression are refused in words.
+ * Reads glTF 2.0, a binary .glb or a .gltf whose buffers are embedded as base64 `data:` URIs (see glb.ts). The
+ * default scene's node tree (every root node when there is no scene) places each mesh; triangles, strips and fans are
+ * read, points and lines skipped; materials, textures, animations, skins and cameras are ignored. Sparse accessors,
+ * compression and required extensions that could change the shape are refused in words.
  */
 export function readGltf(bytes: Uint8Array, name: string): Mesh {
-  const glb = bytes.byteLength >= 4 && view(bytes).getUint32(0, true) === GLB_MAGIC;
-  const { json, bin } = glb ? splitGlb(bytes, name) : { json: parseJson(bytes, name), bin: undefined };
-  return new Gltf(json, bin, name).mesh();
+  const { json, buffers } = readContainer(bytes, name);
+  for (const extension of list(json.extensionsRequired)) checkExtension(String(extension), name);
+  return new Gltf(json, buffers, name).mesh();
 }
 
-const view = (bytes: Uint8Array) => new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-
-function damaged(name: string, detail: string): ModelError {
-  return new ModelError(`${name} isn't a valid glTF file: ${detail}. ${EXPORT_AGAIN}`);
-}
-
-/** A .glb's JSON chunk, parsed, and its first BIN chunk: a 12-byte header, then chunks of length, type and data. */
-function splitGlb(bytes: Uint8Array, name: string): { json: Json; bin?: Uint8Array } {
-  const data = view(bytes);
-  if (bytes.byteLength < 20) throw damaged(name, 'it ends inside its header, so it is probably truncated');
-  const version = data.getUint32(4, true);
-  if (version !== 2)
-    throw new ModelError(`${name} is glTF version ${version}, and quail reads glTF 2.0. ${EXPORT_AGAIN}`);
-  const length = data.getUint32(8, true);
-  if (length > bytes.byteLength) {
-    throw damaged(
-      name,
-      `its header says ${length} bytes and the file has ${bytes.byteLength}, so it is probably truncated`,
+function checkExtension(extension: string, name: string): void {
+  if (extension.startsWith('KHR_materials_') || IGNORABLE_EXTENSIONS.includes(extension)) return;
+  if (COMPRESSION.includes(extension)) {
+    throw new ModelError(
+      `${name} is compressed with ${extension}, which quail doesn't read. Export it again without compression.`,
     );
   }
-  let json: Json | undefined;
-  let bin: Uint8Array | undefined;
-  for (let offset = 12; offset + 8 <= length; ) {
-    const size = data.getUint32(offset, true);
-    const type = data.getUint32(offset + 4, true);
-    const start = offset + 8;
-    if (start + size > length) throw damaged(name, `a chunk of ${size} bytes runs past the end of the file`);
-    const chunk = bytes.subarray(start, start + size);
-    if (!json) {
-      if (type !== JSON_CHUNK) throw damaged(name, 'its first chunk is not its JSON');
-      json = parseJson(chunk, name);
-    } else if (type === BIN_CHUNK && !bin) bin = chunk;
-    offset = start + size;
-  }
-  if (!json) throw damaged(name, 'it has no JSON chunk');
-  return { json, bin };
-}
-
-function parseJson(bytes: Uint8Array, name: string): Json {
-  let json: unknown;
-  try {
-    json = JSON.parse(new TextDecoder().decode(bytes));
-  } catch {
-    throw damaged(name, "its JSON can't be read");
-  }
-  if (!isObject(json)) throw damaged(name, 'its JSON is not an object');
-  return json;
+  throw new ModelError(
+    `${name} needs the glTF extension ${excerpt(extension)}, which quail doesn't read and which may change its ` +
+      'shape. Export it again without that extension.',
+  );
 }
 
 /** One glTF document: every number taken from it is checked before it indexes a buffer or sizes an array. */
 class Gltf {
-  private readonly buffers: Uint8Array[];
+  private readonly shapes = new Map<number, Shape[]>();
 
   constructor(
     private readonly json: Json,
-    bin: Uint8Array | undefined,
+    private readonly buffers: Uint8Array[],
     private readonly name: string,
-  ) {
-    const compression = list(json.extensionsRequired).find((e) => COMPRESSION.includes(e as string));
-    if (compression) {
-      throw new ModelError(
-        `${name} is compressed with ${compression}, which quail doesn't read. Export it again without compression.`,
-      );
+  ) {}
+
+  /** Counts every placed primitive first and refuses past the limits, then copies them into one mesh. */
+  mesh(): Mesh {
+    const placed = this.placedMeshes();
+    const totals: Totals = { vertices: 0, triangles: 0, placements: 0 };
+    for (const { mesh } of placed) {
+      for (const shape of this.meshShapes(mesh)) {
+        totals.vertices += shape.vertices.count;
+        totals.triangles += triangleCount(shape);
+        totals.placements++;
+      }
     }
-    this.buffers = list(json.buffers).map((buffer, i) => this.buffer(buffer, i, bin));
+    checkTotals(totals, this.name);
+    const assembly = new MeshAssembly(this.name);
+    for (const { mesh, map } of placed) {
+      for (const shape of this.meshShapes(mesh)) assembly.add(points(shape.vertices), triangulate(shape), map);
+    }
+    return assembly.mesh('m');
   }
 
-  mesh(): Mesh {
-    const assembly = new MeshAssembly(this.name);
+  /** Each node's mesh with its placement, walking the node tree with a stack; a node reached twice is refused. */
+  private placedMeshes(): { mesh: number; map: Affine }[] {
     const nodes = list(this.json.nodes);
     const seen = new Uint8Array(nodes.length);
+    const placed: { mesh: number; map: Affine }[] = [];
     const stack = this.roots(nodes).map((node) => ({ node, parent: Y_UP_TO_Z_UP }));
     for (let next = stack.pop(); next; next = stack.pop()) {
       const node = this.entry('nodes', next.node);
@@ -122,16 +118,11 @@ class Gltf {
       if (seen[next.node]) throw damaged(this.name, `node ${next.node} appears in its node tree more than once`);
       seen[next.node] = 1;
       const map = compose(next.parent, this.placement(node, next.node));
-      if (node.mesh !== undefined) {
-        for (const primitive of list(this.entry('meshes', this.int(node.mesh, 'a node mesh')).primitives)) {
-          assembly.place();
-          this.primitive(isObject(primitive) ? primitive : {}, map, assembly);
-        }
-      }
+      if (node.mesh !== undefined) placed.push({ mesh: this.int(node.mesh, 'a node mesh'), map });
       for (const child of list(node.children).toReversed())
         stack.push({ node: this.int(child, 'a child'), parent: map });
     }
-    return assembly.mesh('m');
+    return placed;
   }
 
   /** The default scene's root nodes, last first for the stack; every node no node names as a child without one. */
@@ -165,44 +156,45 @@ class Gltf {
     ];
   }
 
-  /** Adds one primitive placed by `map`: triangles (mode 4, the default), strips (5) and fans (6); others skipped. */
-  private primitive(primitive: Json, map: Affine, assembly: MeshAssembly): void {
+  /** A mesh's drawable primitives, checked once and remembered, however many nodes place the mesh. */
+  private meshShapes(index: number): Shape[] {
+    let shapes = this.shapes.get(index);
+    if (!shapes) {
+      shapes = [];
+      for (const primitive of list(this.entry('meshes', index).primitives)) {
+        const shape = this.shape(isObject(primitive) ? primitive : {});
+        if (shape) shapes.push(shape);
+      }
+      this.shapes.set(index, shapes);
+    }
+    return shapes;
+  }
+
+  /** A primitive's layout: triangles (mode 4, the default), strips (5) and fans (6); undefined for points and lines. */
+  private shape(primitive: Json): Shape | undefined {
     const mode = this.int(primitive.mode ?? 4, 'a primitive mode');
     if (mode > 6) throw damaged(this.name, `a primitive has mode ${mode}, and glTF modes run from 0 to 6`);
-    if (mode < 4) return;
+    if (mode < 4) return undefined;
     const attributes = isObject(primitive.attributes) ? primitive.attributes : {};
     if (attributes.POSITION === undefined) throw damaged(this.name, 'a primitive has no POSITION attribute');
     const positionIndex = this.int(attributes.POSITION, 'a POSITION attribute');
     const position = this.accessor(positionIndex);
+    if (position.type === undefined || position.componentType === undefined) {
+      throw damaged(this.name, `accessor ${positionIndex} has no type or component type`);
+    }
     if (position.type !== 'VEC3' || position.componentType !== FLOAT) {
       throw new ModelError(
         `${this.name} stores its positions as other than 32-bit float triples, which quail doesn't read. ` +
           'Export it again without quantization or compression.',
       );
     }
-    const vertices = this.layout(position, positionIndex, 12);
-    const indexAccessor = primitive.indices === undefined ? undefined : this.int(primitive.indices, 'indices');
-    const corners =
-      indexAccessor === undefined ? vertices.count : this.int(this.accessor(indexAccessor).count, 'a count');
-    assembly.check(vertices.count, mode === 4 ? Math.floor(corners / 3) : Math.max(0, corners - 2));
-    const points = new Float32Array(vertices.count * 3);
-    for (let i = 0; i < points.length; i++) {
-      points[i] = vertices.data.getFloat32(vertices.start + Math.floor(i / 3) * vertices.stride + 4 * (i % 3), true);
-    }
-    const order =
-      indexAccessor === undefined
-        ? Uint32Array.from({ length: vertices.count }, (_, i) => i)
-        : this.indices(indexAccessor);
-    assembly.add(points, triangulate(mode, order), map);
-  }
-
-  private indices(index: number): Uint32Array {
+    const shape: Shape = { mode, vertices: this.layout(position, positionIndex, 12) };
+    if (primitive.indices === undefined) return shape;
+    const index = this.int(primitive.indices, 'indices');
     const accessor = this.accessor(index);
     const bytes = INDEX_BYTES[INDEX_TYPES.indexOf(accessor.componentType as number)];
     if (accessor.type !== 'SCALAR' || !bytes) throw damaged(this.name, `accessor ${index} can't hold indices`);
-    const { data, start, stride, count } = this.layout(accessor, index, bytes);
-    const read = bytes === 1 ? data.getUint8 : bytes === 2 ? data.getUint16 : data.getUint32;
-    return Uint32Array.from({ length: count }, (_, i) => read.call(data, start + i * stride, true));
+    return { ...shape, indices: { ...this.layout(accessor, index, bytes), bytes } };
   }
 
   private accessor(index: number): Json {
@@ -217,7 +209,7 @@ class Gltf {
   }
 
   /** Where an accessor's elements of `elementBytes` lie, refused unless every one is inside its buffer. */
-  private layout(accessor: Json, index: number, elementBytes: number) {
+  private layout(accessor: Json, index: number, elementBytes: number): Layout {
     const count = this.int(accessor.count, `accessor ${index}'s count`);
     if (accessor.bufferView === undefined) throw damaged(this.name, `accessor ${index} has no data`);
     const viewIndex = this.int(accessor.bufferView, `accessor ${index}'s buffer view`);
@@ -234,26 +226,6 @@ class Gltf {
       throw damaged(this.name, `accessor ${index} runs past the end of its buffer`);
     }
     return { data: new DataView(buffer.buffer, buffer.byteOffset + offset, length), start, stride, count };
-  }
-
-  /** Buffer `i`'s bytes: the GLB's BIN chunk or a base64 `data:` URI. A URI naming anything else is refused. */
-  private buffer(buffer: unknown, i: number, bin: Uint8Array | undefined): Uint8Array {
-    const entry = isObject(buffer) ? buffer : {};
-    const length = this.int(entry.byteLength, `buffer ${i}'s length`);
-    const uri = entry.uri;
-    let data = i === 0 && uri === undefined ? bin : undefined;
-    if (typeof uri === 'string' && !uri.startsWith('data:')) {
-      throw new ModelError(
-        `${this.name} keeps its data in another file (${uri.slice(0, 80)}), and quail reads only the file it is ` +
-          'given. Export the model as a single .glb file and open that.',
-      );
-    }
-    if (typeof uri === 'string') {
-      const comma = uri.indexOf(',');
-      if (comma >= 0 && uri.slice(0, comma).endsWith(';base64')) data = Buffer.from(uri.slice(comma + 1), 'base64');
-    }
-    if (!data || data.byteLength < length) throw damaged(this.name, `buffer ${i} has less data than it says`);
-    return data.subarray(0, length);
   }
 
   private entry(key: string, index: number): Json {
@@ -273,15 +245,34 @@ class Gltf {
   }
 }
 
-/** Three corners a triangle from a primitive's vertex order: strips alternate winding, fans share the first vertex. */
-function triangulate(mode: number, order: Uint32Array): Uint32Array {
-  if (mode === 4) return order.subarray(0, order.length - (order.length % 3));
-  const count = Math.max(0, order.length - 2);
-  const corners = new Uint32Array(count * 3);
-  for (let i = 0; i < count; i++) {
+function triangleCount({ mode, vertices, indices }: Shape): number {
+  const corners = (indices ?? vertices).count;
+  return mode === 4 ? Math.floor(corners / 3) : Math.max(0, corners - 2);
+}
+
+/** The xyz of each element of a float VEC3 layout. */
+function points({ data, start, stride, count }: Layout): Float32Array {
+  const out = new Float32Array(count * 3);
+  for (let i = 0; i < out.length; i++) out[i] = data.getFloat32(start + Math.floor(i / 3) * stride + 4 * (i % 3), true);
+  return out;
+}
+
+/** Three corners a triangle from a shape: strips alternate winding, fans share the first vertex. */
+function triangulate(shape: Shape): Uint32Array {
+  const order = shape.indices
+    ? indexValues(shape.indices)
+    : Uint32Array.from({ length: shape.vertices.count }, (_, i) => i);
+  if (shape.mode === 4) return order.subarray(0, order.length - (order.length % 3));
+  const corners = new Uint32Array(triangleCount(shape) * 3);
+  for (let i = 0; i < corners.length / 3; i++) {
     const odd = i % 2;
-    const triangle = mode === 5 ? [i, i + 1 + odd, i + 2 - odd] : [i + 1, i + 2, 0];
+    const triangle = shape.mode === 5 ? [i, i + 1 + odd, i + 2 - odd] : [i + 1, i + 2, 0];
     for (let k = 0; k < 3; k++) corners[3 * i + k] = order[triangle[k]];
   }
   return corners;
+}
+
+function indexValues({ data, start, stride, count, bytes }: Layout & { bytes: number }): Uint32Array {
+  const read = bytes === 1 ? data.getUint8 : bytes === 2 ? data.getUint16 : data.getUint32;
+  return Uint32Array.from({ length: count }, (_, i) => read.call(data, start + i * stride, true));
 }

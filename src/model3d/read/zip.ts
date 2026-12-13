@@ -1,5 +1,6 @@
 import { crc32, inflateRawSync } from 'node:zlib';
 import { EXPORT_AGAIN, MAX_TRIANGLES, ModelError } from '../mesh';
+import { excerpt } from './assemble';
 
 /**
  * The largest zip entry quail unpacks: 100 bytes a triangle at MAX_TRIANGLES, so 500 MB. A 3MF model part spends
@@ -75,11 +76,16 @@ export function zipEntries(bytes: Uint8Array, name: string): ZipEntry[] {
   return entries;
 }
 
-/** Where the end-of-central-directory record starts, searching back over at most a whole comment; -1 if nowhere. */
+/**
+ * Where the end-of-central-directory record starts: the last signature whose record, with its comment, reaches exactly
+ * the end of the file (so a fake record inside a comment is passed over), searching back over at most a whole
+ * comment; -1 if nowhere.
+ */
 function endRecord(bytes: Uint8Array, data: DataView): number {
   const last = bytes.byteLength - END_BYTES;
   for (let at = last; at >= 0 && at >= last - MAX_COMMENT; at--) {
-    if (data.getUint32(at, true) === END_SIGNATURE) return at;
+    if (data.getUint32(at, true) !== END_SIGNATURE) continue;
+    if (at + END_BYTES + data.getUint16(at + 20, true) === bytes.byteLength) return at;
   }
   return -1;
 }
@@ -96,38 +102,41 @@ function zip64Refusal(name: string): ModelError {
 export function readZipEntry(bytes: Uint8Array, entry: ZipEntry, name: string): Uint8Array {
   if (entry.flags & 1) {
     throw new ModelError(
-      `${name} has an encrypted entry (${entry.name}), which quail can't read without a password. ` +
+      `${name} has an encrypted entry (${excerpt(entry.name)}), which quail can't read without a password. ` +
         'Export it again without encryption.',
     );
   }
   if (entry.method !== 0 && entry.method !== 8) {
     throw new ModelError(
-      `${name} compresses ${entry.name} with zip method ${entry.method}, and quail reads only stored and deflated ` +
+      `${name} compresses ${excerpt(entry.name)} with zip method ${entry.method}, and quail reads only stored and deflated ` +
         `entries. ${EXPORT_AGAIN}`,
     );
   }
   if ([entry.size, entry.compressedSize, entry.localOffset].includes(0xffffffff)) throw zip64Refusal(name);
   if (entry.size > MAX_ENTRY_BYTES) {
     throw new ModelError(
-      `${name}: its entry ${entry.name} declares ${entry.size.toLocaleString('en-US')} bytes, and quail reads ` +
+      `${name}: its entry ${excerpt(entry.name)} declares ${entry.size.toLocaleString('en-US')} bytes, and quail reads ` +
         `entries of up to ${MAX_ENTRY_BYTES.toLocaleString('en-US')} bytes. Simplify the model and open it again.`,
     );
   }
   const data = view(bytes);
   const local = entry.localOffset;
   if (local + LOCAL_BYTES > bytes.byteLength || data.getUint32(local, true) !== LOCAL_SIGNATURE) {
-    throw damaged(name, `its entry ${entry.name} is missing from where the directory says it is`);
+    throw damaged(name, `its entry ${excerpt(entry.name)} is missing from where the directory says it is`);
   }
   const start = local + LOCAL_BYTES + data.getUint16(local + 26, true) + data.getUint16(local + 28, true);
   if (start + entry.compressedSize > bytes.byteLength) {
-    throw damaged(name, `its entry ${entry.name} runs past the end of the file`);
+    throw damaged(name, `its entry ${excerpt(entry.name)} runs past the end of the file`);
   }
   const packed = bytes.subarray(start, start + entry.compressedSize);
   const unpacked = entry.method === 0 ? packed : inflate(packed, entry, name);
   if (unpacked.byteLength !== entry.size) {
-    throw damaged(name, `its entry ${entry.name} is ${unpacked.byteLength} bytes where it declares ${entry.size}`);
+    throw damaged(
+      name,
+      `its entry ${excerpt(entry.name)} is ${unpacked.byteLength} bytes where it declares ${entry.size}`,
+    );
   }
-  if (crc32(unpacked) !== entry.crc) throw damaged(name, `its entry ${entry.name} fails its checksum`);
+  if (crc32(unpacked) !== entry.crc) throw damaged(name, `its entry ${excerpt(entry.name)} fails its checksum`);
   return unpacked;
 }
 
@@ -137,8 +146,8 @@ function inflate(packed: Uint8Array, entry: ZipEntry, name: string): Uint8Array 
     return inflateRawSync(packed, { maxOutputLength: Math.max(entry.size, 1) });
   } catch (error) {
     if ((error as { code?: unknown }).code === 'ERR_BUFFER_TOO_LARGE') {
-      throw damaged(name, `its entry ${entry.name} inflates to more than the ${entry.size} bytes it declares`);
+      throw damaged(name, `its entry ${excerpt(entry.name)} inflates to more than the ${entry.size} bytes it declares`);
     }
-    throw damaged(name, `its entry ${entry.name} can't be inflated`);
+    throw damaged(name, `its entry ${excerpt(entry.name)} can't be inflated`);
   }
 }
