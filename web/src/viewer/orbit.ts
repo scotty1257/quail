@@ -126,28 +126,29 @@ export function zoomBy(c: Camera, deltaY: number): Camera {
   return { ...c, distance: Math.max(c.distance * factor, Number.MIN_VALUE) };
 }
 
-const same = (a: Camera | undefined, b: Camera | undefined) => JSON.stringify(a) === JSON.stringify(b);
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 /**
- * Decides when the pane takes the engine's camera. Every camera the pane sends comes back as a viewer.scene, and while
- * the owner drags, or a camera is waiting to be sent or answered, those echoes are older than the camera on screen:
- * taking one would make the view jump back. So the local camera wins until the pane is idle; then the engine's latest
- * camera is taken if it differs from the last one the pane sent (the model moved the view meanwhile).
+ * Decides when the pane takes the engine's value of something the owner also sets by hand (the camera, the clip).
+ * Every value the pane sends comes back as a viewer.scene, and while the owner drags, or a value is waiting to be sent
+ * or answered, those echoes are older than what the pane shows: taking one would make it jump back. So the local
+ * value wins until the pane is idle; then the engine's latest is taken if it differs from the last one the pane sent
+ * (the model changed it meanwhile). Values are compared as JSON.
  */
-export class CameraSync {
+export class EchoSync<T> {
   private dragging = false;
   private waiting = false;
   private inFlight = 0;
-  private lastSent?: Camera;
-  /** The engine's newest camera that was not taken. */
-  private held?: Camera;
+  private lastSent?: T;
+  /** The engine's newest value that was not taken. */
+  private held?: T;
 
   private get idle(): boolean {
     return !this.dragging && !this.waiting && this.inFlight === 0;
   }
 
-  /** The engine's camera arrived: what to show now, or undefined to keep the local one. */
-  fromEngine(c: Camera): Camera | undefined {
+  /** The engine's value arrived: what to show now, or undefined to keep the local one. */
+  fromEngine(c: T): T | undefined {
     if (this.idle) {
       this.held = undefined;
       return c;
@@ -160,38 +161,41 @@ export class CameraSync {
     this.dragging = true;
   }
 
-  /** The pointer came up: the engine's camera to take now, if one came in and the owner moved nothing. */
-  dragEnd(): Camera | undefined {
+  /** The pointer came up: the engine's value to take now, if one came in and the owner changed nothing. */
+  dragEnd(): T | undefined {
     this.dragging = false;
     return this.settle();
   }
 
-  /** The owner moved the view: anything the engine said before is older than this, and a send is now due. */
+  /** The owner changed the value: anything the engine said before is older than this, and a send is now due. */
   moved(): void {
     this.held = undefined;
     this.waiting = true;
   }
 
-  /** The debounced camera goes out. */
-  sending(c: Camera): void {
+  /** The debounced value goes out. */
+  sending(c: T): void {
     this.waiting = false;
     this.inFlight += 1;
     this.lastSent = c;
   }
 
-  /** The engine answered a sent camera (or the send failed). */
-  sent(_c: Camera): Camera | undefined {
+  /** The engine answered a sent value (or the send failed). */
+  sent(_c: T): T | undefined {
     this.inFlight = Math.max(0, this.inFlight - 1);
     return this.settle();
   }
 
-  private settle(): Camera | undefined {
+  private settle(): T | undefined {
     if (!this.idle || !this.held) return undefined;
     const take = same(this.held, this.lastSent) ? undefined : this.held;
     this.held = undefined;
     return take;
   }
 }
+
+/** EchoSync for the camera: the owner's orbit, pan and zoom against the engine's view. */
+export class CameraSync extends EchoSync<Camera> {}
 
 /**
  * The selection after a click on `piece` (undefined: the background): a plain click makes it the selection, or clears

@@ -7,7 +7,7 @@ import { readModel } from '../src/model3d/read';
 import { newScene, type Scene } from '../src/model3d/scene';
 import { dot } from '../src/model3d/vec';
 import { decodePart, encodePart, type WirePart } from '../src/model3d/wire';
-import { drawList, faceOutline, labelsOnScreen, meshBuffers } from '../web/src/viewer/drawlist';
+import { drawList, faceOutline, idKinds, labelsOnScreen, meshBuffers } from '../web/src/viewer/drawlist';
 
 const fixture = (name: string) => join(__dirname, 'fixtures', 'model3d', name);
 const FILE = { path: '/parts/plate-hole.stl', size: 1, mtimeMs: 1 };
@@ -119,5 +119,14 @@ describe('face outline', () => {
     const segments = faceOutline(cube, 0);
     // Two points of three numbers per side.
     expect(segments.length).toBe(4 * 6);
+  });
+});
+
+describe('what the id pass draws', () => {
+  it('always faces, and the numbered kind when that is edges or vertices', () => {
+    expect(idKinds('none')).toEqual(['face']);
+    expect(idKinds('faces')).toEqual(['face']);
+    expect(idKinds('edges')).toEqual(['face', 'edge']);
+    expect(idKinds('vertices')).toEqual(['face', 'vertex']);
   });
 });

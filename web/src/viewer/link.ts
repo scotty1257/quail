@@ -1,5 +1,5 @@
 import type { Camera } from '../../../src/model3d/camera';
-import type { Scene } from '../../../src/model3d/scene';
+import type { Clip, Scene } from '../../../src/model3d/scene';
 import { decodePart, type WirePart } from '../../../src/model3d/wire';
 import type { Connection } from '../connection';
 import type { ViewerState } from '../store';
@@ -24,6 +24,8 @@ export interface ViewerSource {
   }): void;
   /** Settles when the engine has answered, so the pane knows its echo has passed (see CameraSync). */
   sendCamera(c: Camera): Promise<void>;
+  /** The owner's clip (null: off); settles when the engine has answered, like sendCamera. */
+  sendClip(c: Clip | null): Promise<void>;
   sendSelection(names: string[]): void;
   sendFlag(f: { id?: number; target?: string; text?: string; remove?: boolean }): void;
 }
@@ -113,6 +115,11 @@ export function sessionViewerSource(
     },
     sendCamera: (camera) =>
       connection.request('viewer.camera', { sessionId, camera: { ...camera, target: [...camera.target] } }).then(
+        () => {},
+        () => {},
+      ),
+    sendClip: (clip) =>
+      connection.request('viewer.clip', { sessionId, clip: clip && { ...clip } }).then(
         () => {},
         () => {},
       ),

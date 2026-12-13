@@ -37,10 +37,10 @@ export interface SnapshotAnswer {
 
 /**
  * The answer for a snapshot: the capture at full resolution if its PNG fits, else once more at SMALLER_SCALE, else the
- * error 'too large'. A drawing that throws is answered with its message: any answer settles the snapshot at once,
- * where silence would leave the model waiting for the timeout.
+ * error 'too large', which is the picture's fault and would be the same from any viewer. A drawing that throws gets no
+ * answer (undefined): any answer settles the snapshot, and another viewer may still be able to draw it.
  */
-export function snapshotAnswer(snapshotId: string, capture: (scale: number) => Capture): SnapshotAnswer {
+export function snapshotAnswer(snapshotId: string, capture: (scale: number) => Capture): SnapshotAnswer | undefined {
   try {
     for (const scale of [1, SMALLER_SCALE]) {
       const c = capture(scale);
@@ -48,9 +48,18 @@ export function snapshotAnswer(snapshotId: string, capture: (scale: number) => C
         return { snapshotId, png: c.png, visible: c.visible.slice(0, MAX_VISIBLE), hiddenFlags: c.hiddenFlags };
     }
     return failed(snapshotId, 'too large');
-  } catch (e) {
-    return failed(snapshotId, `The viewer could not draw the snapshot: ${(e as Error).message}`);
+  } catch {
+    return undefined;
   }
+}
+
+/**
+ * Whether the pane may answer a snapshot: the part on the GPU is the mesh the scene is drawn over (a scene for a new
+ * file arrives before its mesh does, and the old part under it could be answered with piece names the new part also
+ * has), and the WebGL context is live (a lost one reads back nothing but zeros).
+ */
+export function canDraw(s: { sceneMeshId?: string; partMeshId?: string; contextLost: boolean }): boolean {
+  return !s.contextLost && s.sceneMeshId !== undefined && s.partMeshId === s.sceneMeshId;
 }
 
 function failed(snapshotId: string, error: string): SnapshotAnswer {

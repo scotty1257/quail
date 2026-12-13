@@ -11,12 +11,17 @@ import type { Clip, Scene } from '../../../src/model3d/scene';
 import type { Connection } from '../connection';
 import type { Conversations } from '../store';
 import { sessionViewerSource, type ViewerSource } from '../viewer/link';
-import { CameraSync, nextSelection, orbit, panBy, zoomBy } from '../viewer/orbit';
+import { CameraSync, EchoSync, nextSelection, orbit, panBy, zoomBy } from '../viewer/orbit';
 import { PartRenderer, type ViewerColors } from '../viewer/renderer';
 import { snapshotAnswer } from '../viewer/snapshot';
 
 /** How long the pane waits after the last hand move before telling the engine the camera. */
 const SEND_AFTER_MS = 150;
+/**
+ * The same for the clip controls, shorter: the pane draws the engine's clip, so this is the cut's lag behind the
+ * slider. 50 ms is about twenty requests a second while the slider moves, each a small local round trip.
+ */
+const CLIP_SEND_AFTER_MS = 50;
 /** A pointer that moves less than this many pixels between down and up is a click, not a drag. */
 const CLICK_SLOP = 4;
 
@@ -49,11 +54,10 @@ export function ViewerPane({
 /**
  * The 3D viewer pane: the part drawn with WebGL, preset views, a selection filter and a clip. Drag orbits, right-drag
  * or shift-drag pans, the wheel zooms, a click selects (shift-click adds). Hand moves go to the engine 150 ms after the
- * last one, so the next snapshot is the view on screen. It answers the engine's snapshot requests only while it can
- * draw: no WebGL, no part yet, or unmounted, and it stays silent so another viewer can answer.
- *
- * The clip set here is the owner's on-screen section only: the protocol has no method for the owner's clip, so a
- * snapshot shows the engine's.
+ * last one (at once when the pointer comes up), so the next snapshot is the view on screen. The clip controls set the
+ * engine's clip with viewer.clip, and the pane draws the scene's clip, so a snapshot shows the cut the owner sees. It
+ * answers the engine's snapshot requests only while it can draw (see canDraw): with no WebGL, a lost context, no part
+ * or another mesh than the scene's, it stays silent so another viewer can answer.
  */
 export function Viewer({ source }: { source: ViewerSource }): ReactNode {
   const frame = useRef<HTMLDivElement>(null);
@@ -65,15 +69,21 @@ export function Viewer({ source }: { source: ViewerSource }): ReactNode {
   const local = useRef<Camera | undefined>(undefined);
   const sync = useRef(new CameraSync());
   const sendTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  /** The camera waiting for sendTimer, so a pointer-up or unmount can send it at once. */
+  const pendingCamera = useRef<Camera | undefined>(undefined);
+  const clipSync = useRef(new EchoSync<{ clip: Clip | null }>());
+  const clipTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const pendingClip = useRef<{ clip: Clip | null } | undefined>(undefined);
+  /** The mesh the engine's scene is drawn over: a snapshot waits until the part drawn is that one. */
+  const sceneMesh = useRef<string | undefined>(undefined);
   const frameRequest = useRef(0);
   const [error, setError] = useState<string>();
   const [loading, setLoading] = useState(true);
+  const [contextLost, setContextLost] = useState(false);
   const [kind, setKind] = useState<PieceKind>('face');
-  const [clip, setClip] = useState<Clip | null | undefined>(undefined);
-  const [engineClip, setEngineClip] = useState<Clip | undefined>(undefined);
-  // The latest clip and filter, for listeners made once.
-  const clipRef = useRef(clip);
-  clipRef.current = clip;
+  /** The clip the controls show: the owner's while sends are on the way, else the engine's. */
+  const [clip, setClip] = useState<Clip | null>(null);
+  // The latest filter, for listeners made once.
   const kindRef = useRef(kind);
   kindRef.current = kind;
 
@@ -87,9 +97,9 @@ export function Viewer({ source }: { source: ViewerSource }): ReactNode {
   }, []);
 
   const showView = useCallback(() => {
-    renderer.current?.setView({ camera: local.current, clip });
+    renderer.current?.setHandCamera(local.current);
     redraw();
-  }, [clip, redraw]);
+  }, [redraw]);
 
   /** Takes a camera the engine holds as the view on screen. */
   const takeEngineCamera = useCallback(() => {
@@ -107,18 +117,60 @@ export function Viewer({ source }: { source: ViewerSource }): ReactNode {
     [source, takeEngineCamera],
   );
 
+  /** Sends the camera still waiting for its timer now: the hand move is over (pointer up) or the pane is going. */
+  const flushCamera = useCallback(() => {
+    clearTimeout(sendTimer.current);
+    const camera = pendingCamera.current;
+    pendingCamera.current = undefined;
+    if (camera) send(camera);
+  }, [send]);
+
   /** The owner moved the view by hand: show it now, tell the engine once the moves stop. */
   const moveTo = useCallback(
     (camera: Camera, at: 'now' | 'later') => {
       local.current = camera;
       sync.current.moved();
       showView();
+      pendingCamera.current = camera;
       clearTimeout(sendTimer.current);
-      if (at === 'now') send(camera);
-      else sendTimer.current = setTimeout(() => send(camera), SEND_AFTER_MS);
+      if (at === 'now') flushCamera();
+      else sendTimer.current = setTimeout(flushCamera, SEND_AFTER_MS);
     },
-    [send, showView],
+    [flushCamera, showView],
   );
+
+  /** Sends the clip still waiting for its timer; the controls take the engine's clip after if the model changed it. */
+  const flushClip = useCallback(() => {
+    clearTimeout(clipTimer.current);
+    const value = pendingClip.current;
+    pendingClip.current = undefined;
+    if (!value) return;
+    clipSync.current.sending(value);
+    void source.sendClip(value.clip).then(() => {
+      const engine = clipSync.current.sent(value);
+      if (engine) setClip(engine.clip);
+    });
+  }, [source]);
+
+  /** The owner changed the clip controls: show the controls' value now, send it once they stop. */
+  const clipTo = useCallback(
+    (next: Clip | null) => {
+      setClip(next);
+      clipSync.current.moved();
+      pendingClip.current = { clip: next };
+      clearTimeout(clipTimer.current);
+      clipTimer.current = setTimeout(flushClip, CLIP_SEND_AFTER_MS);
+    },
+    [flushClip],
+  );
+
+  // A hand move or clip still waiting when the pane goes is sent, so the engine keeps what the owner last saw.
+  const flushRef = useRef(() => {});
+  flushRef.current = () => {
+    flushCamera();
+    flushClip();
+  };
+  useEffect(() => () => flushRef.current(), []);
 
   // The renderer lives as long as the pane: made on mount, its GPU resources freed on unmount.
   useEffect(() => {
@@ -127,7 +179,10 @@ export function Viewer({ source }: { source: ViewerSource }): ReactNode {
     if (!el || !box) return;
     let made: PartRenderer;
     try {
-      made = new PartRenderer(el, labels.current ?? undefined);
+      made = new PartRenderer(el, labels.current ?? undefined, (lost) => {
+        setContextLost(lost);
+        if (!lost) made.render();
+      });
     } catch {
       setError(
         'This browser could not start WebGL, so the part cannot be drawn. Check that hardware acceleration is on.',
@@ -145,7 +200,6 @@ export function Viewer({ source }: { source: ViewerSource }): ReactNode {
       observer.disconnect();
       cancelAnimationFrame(frameRequest.current);
       frameRequest.current = 0;
-      clearTimeout(sendTimer.current);
       renderer.current = undefined;
       made.dispose();
     };
@@ -157,20 +211,24 @@ export function Viewer({ source }: { source: ViewerSource }): ReactNode {
     let alive = true;
     const off = source.onScene((next, nextMesh) => {
       scene.current = next;
-      setEngineClip(next?.clip);
+      sceneMesh.current = next ? nextMesh : undefined;
       if (!next) return;
+      const engineClip = clipSync.current.fromEngine({ clip: next.clip ?? null });
+      if (engineClip) setClip(engineClip.clip);
       renderer.current?.setScene(next);
       if (sync.current.fromEngine(next.camera)) local.current = undefined;
-      renderer.current?.setView({ camera: local.current, clip: clipRef.current });
+      renderer.current?.setHandCamera(local.current);
       redraw();
       if (nextMesh === meshId) return;
       meshId = nextMesh;
+      // The old part is not this scene's: it goes, rather than be drawn or snapshotted under the new scene.
+      renderer.current?.dropPart();
       setLoading(true);
       source.fetchPart().then(
         (part) => {
           if (!alive || part.meshId !== meshId) return;
           bounds.current = part.bounds;
-          renderer.current?.setPart(part);
+          renderer.current?.setPart(part, part.meshId);
           setLoading(false);
           setError(undefined);
           redraw();
@@ -189,21 +247,14 @@ export function Viewer({ source }: { source: ViewerSource }): ReactNode {
     };
   }, [source, redraw]);
 
-  // A clip the engine changed replaces the owner's on-screen one.
-  const engineClipKey = JSON.stringify(engineClip ?? null);
-  useEffect(() => {
-    void engineClipKey;
-    setClip(undefined);
-  }, [engineClipKey]);
-  useEffect(showView, [showView]);
-
-  // Snapshots: answered only while there is a part on screen to draw.
+  // Snapshots: answered only while the part drawn is the scene's and the context is live; a failed drawing is not.
   useEffect(
     () =>
       source.onSnapshotRequest((snapshotId, numbers) => {
         const r = renderer.current;
-        if (!r?.ready) return;
-        source.answerSnapshot(snapshotAnswer(snapshotId, (scale) => r.capture(numbers, scale)));
+        if (!r?.canSnapshot(sceneMesh.current)) return;
+        const answer = snapshotAnswer(snapshotId, (scale) => r.capture(numbers, scale));
+        if (answer) source.answerSnapshot(answer);
         redraw();
       }),
     [source, redraw],
@@ -247,6 +298,8 @@ export function Viewer({ source }: { source: ViewerSource }): ReactNode {
       const was = down;
       down = undefined;
       const clicked = Math.hypot(e.offsetX - was.x, e.offsetY - was.y) < CLICK_SLOP;
+      // The drag is over: its camera goes now, so a snapshot asked next shows it.
+      flushCamera();
       if (sync.current.dragEnd()) takeEngineCamera();
       if (!clicked || e.button === 2) return;
       const piece = renderer.current?.pieceAt(e.offsetX, e.offsetY, kindRef.current);
@@ -274,7 +327,7 @@ export function Viewer({ source }: { source: ViewerSource }): ReactNode {
       el.removeEventListener('wheel', onWheel);
       el.removeEventListener('contextmenu', noMenu);
     };
-  }, [moveTo, source, takeEngineCamera]);
+  }, [flushCamera, moveTo, source, takeEngineCamera]);
 
   const preset = (name: keyof typeof PRESETS) => {
     const camera = local.current ?? scene.current?.camera;
@@ -288,11 +341,14 @@ export function Viewer({ source }: { source: ViewerSource }): ReactNode {
     const centred = { ...camera, target };
     moveTo({ ...centred, distance: fitDistance(centred, SNAPSHOT.width / SNAPSHOT.height, b) }, 'now');
   };
-  const shownClip = clip === undefined ? engineClip : (clip ?? undefined);
+  const shownClip = clip ?? undefined;
   const changeClip = (next: Partial<Clip> | null) =>
-    setClip(next === null ? null : { axis: 'z', position: 0.5, flip: false, ...shownClip, ...next });
+    clipTo(next === null ? null : { axis: 'z', position: 0.5, flip: false, ...shownClip, ...next });
 
-  const disabled = loading || error !== undefined;
+  const disabled = loading || error !== undefined || contextLost;
+  const note = contextLost
+    ? 'The graphics context was lost. The part comes back when the browser restores it.'
+    : (error ?? (loading ? 'Loading the part…' : undefined));
   return (
     <section className="viewer" aria-label="3D viewer" ref={frame}>
       <div className="viewer-bar">
@@ -318,9 +374,9 @@ export function Viewer({ source }: { source: ViewerSource }): ReactNode {
       <div className="viewer-stage">
         <canvas ref={canvas} className="viewer-canvas" />
         <canvas ref={labels} className="viewer-labels" />
-        {(loading || error) && (
+        {note && (
           <div className="viewer-note">
-            <Text type="supporting">{error ?? 'Loading the part…'}</Text>
+            <Text type="supporting">{note}</Text>
           </div>
         )}
       </div>

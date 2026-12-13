@@ -35,12 +35,22 @@ import {
 import type { Camera } from '../../../src/model3d/camera';
 import type { PieceKind } from '../../../src/model3d/part';
 import { SNAPSHOT } from '../../../src/model3d/pick';
-import type { Clip, Scene } from '../../../src/model3d/scene';
+import type { Scene } from '../../../src/model3d/scene';
 import type { WirePart } from '../../../src/model3d/wire';
-import { type DrawList, drawList, faceIndex, faceOutline, labelsOnScreen, meshBuffers, rgbOf } from './drawlist';
-import { idColor, nearestOfKind, visibleFrom } from './idcolor';
+import {
+  type DrawList,
+  drawList,
+  faceIndex,
+  faceOutline,
+  idKinds,
+  labelsOnScreen,
+  meshBuffers,
+  rgbOf,
+} from './drawlist';
+import { idColor, nearestOfKind, pieceOfColor } from './idcolor';
+import { type Anchor, pieceAnchors, placeTags, TAG_FONT, type TagBox } from './labels';
 import { cameraMatrices } from './orbit';
-import { type Capture, pngBase64 } from './snapshot';
+import { type Capture, canDraw, pngBase64 } from './snapshot';
 
 /**
  * The only module that touches three and WebGL: it turns a part and a scene into pictures, on screen, as a snapshot,
@@ -77,6 +87,8 @@ const HEADLIGHT = 0.7;
 /** The pieces of the part that are drawn, built once per part. */
 interface PartObjects {
   part: WirePart;
+  /** The mesh the part was sent as: a snapshot is drawn only when it is the scene's. */
+  meshId: string;
   faceOf: Uint32Array;
   shaded: Mesh;
   edges: LineSegments;
@@ -104,21 +116,42 @@ export class PartRenderer {
   private objects?: PartObjects;
   private scene?: Scene;
   private list?: DrawList;
-  /** What the owner changed on screen only: a camera while dragging, a clip the engine has no method to take. */
-  private overrides: { camera?: Camera; clip?: Clip | null } = {};
+  /** The owner's camera while a hand move is not yet the engine's; undefined follows the scene. */
+  private handCamera?: Camera;
+  /** Whether the browser took the WebGL context away: nothing can be drawn or read back until it is restored. */
+  private lost = false;
+  private readonly onLost = (e: Event) => {
+    // Without preventDefault the browser never restores the context.
+    e.preventDefault();
+    this.lost = true;
+    this.onContext?.(true);
+  };
+  private readonly onRestored = () => {
+    this.lost = false;
+    // Every GPU handle died with the old context: the targets go, and the part is built again from the bytes kept.
+    for (const t of this.targets.values()) t.dispose();
+    this.targets.clear();
+    const o = this.objects;
+    if (o) this.setPart(o.part, o.meshId);
+    this.onContext?.(false);
+  };
   private colors: ViewerColors = { background: '#ffffff', accent: '#7c3aed' };
   private size = { width: 1, height: 1, ratio: 1 };
   private readonly targets = new Map<string, WebGLRenderTarget>();
 
   /**
-   * `labels` is a 2D canvas laid over `canvas` for piece numbers. Throws when the browser gives no WebGL context; the
-   * pane then shows why and never answers a snapshot.
+   * `labels` is a 2D canvas laid over `canvas` for piece numbers. `onContext` hears when the WebGL context is lost
+   * (true) and when it is back and the part rebuilt (false). Throws when the browser gives no WebGL context; the pane
+   * then shows why and never answers a snapshot.
    */
   constructor(
-    canvas: HTMLCanvasElement,
+    private readonly canvas: HTMLCanvasElement,
     private readonly labels?: HTMLCanvasElement,
+    private readonly onContext?: (lost: boolean) => void,
   ) {
     this.renderer = new WebGLRenderer({ canvas, antialias: true, stencil: true });
+    canvas.addEventListener('webglcontextlost', this.onLost);
+    canvas.addEventListener('webglcontextrestored', this.onRestored);
     this.renderer.outputColorSpace = LinearSRGBColorSpace;
     this.renderer.localClippingEnabled = true;
     this.camera.matrixAutoUpdate = false;
@@ -136,10 +169,10 @@ export class PartRenderer {
     this.renderer.setSize(this.size.width, this.size.height, false);
   }
 
-  /** Builds the GPU buffers for a part, freeing the last one's. */
-  setPart(part: WirePart): void {
+  /** Builds the GPU buffers for a part sent as mesh `meshId`, freeing the last one's. */
+  setPart(part: WirePart, meshId: string): void {
     this.freePart();
-    this.objects = buildObjects(part, this.clipPlanes);
+    this.objects = { ...buildObjects(part, this.clipPlanes), meshId };
     const o = this.objects;
     this.view.add(o.shaded, o.edges, o.highlight, o.highlightPoints, o.caps[0].group, o.caps[0].cap);
     this.ids.add(o.idFaces, o.idEdges, o.idVertices, o.caps[1].group, o.caps[1].cap);
@@ -152,41 +185,41 @@ export class PartRenderer {
     this.update();
   }
 
-  /**
-   * What the pane shows instead of the scene's own: `camera` while the owner's hand move is not yet the engine's, and
-   * `clip` (null for none) for a cut the owner set on screen. Undefined fields follow the scene.
-   */
-  setView(overrides: { camera?: Camera; clip?: Clip | null }): void {
-    this.overrides = overrides;
-    this.update();
+  /** Frees the part, for a scene whose mesh is not the one drawn: the old part must not be shown under it. */
+  dropPart(): void {
+    this.freePart();
+    this.list = undefined;
   }
 
-  /** The scene as the pane shows it: the engine's, with the owner's on-screen changes. */
-  private shown(): Scene | undefined {
-    const scene = this.scene;
-    if (!scene) return undefined;
-    const { camera, clip } = this.overrides;
-    const { clip: own, ...rest } = scene;
-    const shownClip = clip === undefined ? own : (clip ?? undefined);
-    return { ...rest, camera: camera ?? scene.camera, ...(shownClip ? { clip: shownClip } : {}) };
+  /** The camera the pane shows while the owner's hand move is not yet the engine's; undefined follows the scene. */
+  setHandCamera(camera: Camera | undefined): void {
+    this.handCamera = camera;
   }
 
   private update(): void {
-    const shown = this.shown();
-    if (!this.objects || !shown) return;
-    this.list = drawList(shown, this.objects.part);
+    const scene = this.scene;
+    if (!this.objects || !scene) return;
+    this.list = drawList(scene, this.objects.part);
     this.applyColors(this.list);
     this.applyClip(this.list);
     this.applyHighlight(this.list);
   }
 
-  /** Whether there is something to draw: a part and its scene. A snapshot is answered only then. */
+  /** Whether there is something to draw on screen: a part, its scene, and a live context. */
   get ready(): boolean {
-    return this.objects !== undefined && this.scene !== undefined;
+    return this.objects !== undefined && this.scene !== undefined && !this.lost;
+  }
+
+  /** Whether a snapshot of the scene with mesh `sceneMeshId` can be drawn now (see canDraw). */
+  canSnapshot(sceneMeshId: string | undefined): boolean {
+    return (
+      this.scene !== undefined && canDraw({ sceneMeshId, partMeshId: this.objects?.meshId, contextLost: this.lost })
+    );
   }
 
   /** Draws the pane, and its piece numbers when the scene asks for them. */
   render(): void {
+    if (this.lost) return;
     if (!this.ready) {
       this.renderer.setClearColor(this.colors.background, 1);
       this.renderer.clear();
@@ -207,7 +240,7 @@ export class PartRenderer {
     const { width, height, ratio } = this.size;
     const w = Math.round(width * ratio);
     const h = Math.round(height * ratio);
-    const pixels = this.idPass(this.currentCamera(), w, h, kind === 'face' ? [] : [kind]);
+    const pixels = this.idPass(this.currentCamera(), w, h, kind === 'face' ? ['face'] : ['face', kind]);
     // Rows come back bottom first.
     return nearestOfKind(pixels, w, h, x * ratio, h - 1 - y * ratio, kind, Math.round(PICK_RADIUS * ratio));
   }
@@ -216,7 +249,7 @@ export class PartRenderer {
    * Draws the scene's camera to an off-screen picture of exactly SNAPSHOT.width × SNAPSHOT.height, whatever the pane's
    * size or the display's pixel ratio, with piece numbers of the kind asked for on top. `scale` below 1 draws at that
    * resolution and stretches it to the full size, for a PNG too large at full detail. `visible` comes from the id
-   * pass: faces, and the numbered kind when that is edges or vertices.
+   * pass (the kinds idKinds names), with slivers and specks left out as pieceAnchors leaves them out.
    *
    * Flags (the next item) go on top of the picture here, and those whose piece is hidden are returned in
    * `hiddenFlags`; it is empty until then.
@@ -224,23 +257,15 @@ export class PartRenderer {
   capture(numbers: Scene['numbers'], scale = 1): Capture {
     const o = this.objects;
     const scene = this.scene;
-    if (!o || !scene) throw new Error('no part is drawn yet');
-    const camera = scene.camera;
-    // The engine's clip, not one the owner set on screen: the model is told about the scene it knows.
+    if (!o || !scene || this.lost) throw new Error('no part is drawn yet');
+    // The GPU already holds the scene's colours and clip; only the numbers asked for differ from the pane's.
     const list = drawList({ ...scene, numbers }, o.part);
-    this.applyClip(list);
-    try {
-      return this.draw(list, camera, numbers, scale);
-    } finally {
-      if (this.list) this.applyClip(this.list);
-    }
-  }
-
-  private draw(list: DrawList, camera: Camera, numbers: Scene['numbers'], scale: number): Capture {
+    const camera = scene.camera;
     const { width, height } = SNAPSHOT;
     const aspect = width / height;
-    const extra: PieceKind[] = numbers === 'edges' ? ['edge'] : numbers === 'vertices' ? ['vertex'] : [];
-    const visible = visibleFrom(this.idPass(camera, width, height, extra), width, height);
+    const ids = topFirst(this.idPass(camera, width, height, idKinds(numbers)), width, height);
+    const anchors = anchorsFor(ids, width, height, list, camera, aspect);
+    const visible = anchors.map(({ name, share }) => ({ name, share }));
 
     const w = Math.round(width * scale);
     const h = Math.round(height * scale);
@@ -265,13 +290,14 @@ export class PartRenderer {
     if (!ctx) throw new Error('the browser gave no 2D canvas');
     if (out !== picture) ctx.drawImage(picture, 0, 0, width, height);
 
-    const shown = new Set(visible.map((v) => v.name));
-    drawTags(ctx, labelsOnScreen(list.labels, shown, camera, aspect), width, height, 1);
+    drawTags(ctx, tagsFor(anchors, list, ids, width, height, 1), 1);
     return { png: pngBase64(out.toDataURL('image/png')), visible, hiddenFlags: [] };
   }
 
   /** Frees every GPU resource: the part's buffers, the off-screen targets, and the WebGL context itself. */
   dispose(): void {
+    this.canvas.removeEventListener('webglcontextlost', this.onLost);
+    this.canvas.removeEventListener('webglcontextrestored', this.onRestored);
     this.freePart();
     for (const t of this.targets.values()) t.dispose();
     this.targets.clear();
@@ -280,7 +306,7 @@ export class PartRenderer {
   }
 
   private currentCamera(): Camera {
-    return this.overrides.camera ?? (this.scene as Scene).camera;
+    return this.handCamera ?? (this.scene as Scene).camera;
   }
 
   /** Puts three's camera and the headlight where the engine's camera is. */
@@ -298,12 +324,12 @@ export class PartRenderer {
 
   /**
    * Draws the id pass at w × h into an off-screen target without antialiasing (so every pixel is one piece's exact
-   * colour) and returns its RGBA pixels, rows bottom first. Faces are always drawn; `extra` adds edges or vertices.
+   * colour) and returns its RGBA pixels, rows bottom first. `kinds` says what is drawn besides faces (idKinds).
    */
-  private idPass(c: Camera, w: number, h: number, extra: PieceKind[]): Uint8Array {
+  private idPass(c: Camera, w: number, h: number, kinds: PieceKind[]): Uint8Array {
     const o = this.objects as PartObjects;
-    o.idEdges.visible = extra.includes('edge');
-    o.idVertices.visible = extra.includes('vertex');
+    o.idEdges.visible = kinds.includes('edge');
+    o.idVertices.visible = kinds.includes('vertex');
     const target = this.target('ids', w, h, 0);
     this.place(c, w / h);
     this.renderer.setRenderTarget(target);
@@ -347,6 +373,14 @@ export class PartRenderer {
   private applyClip(list: DrawList): void {
     const o = this.objects as PartObjects;
     const clip = list.clip;
+    // Uncut, only faces turned to the eye are drawn in the id pass: a back face's depth can tie a front face's along
+    // the part's silhouette and win a line of pixels, naming a piece no one can see. Cut, the inside shows, so both.
+    const side = clip ? DoubleSide : FrontSide;
+    const idMaterial = o.idFaces.material as MeshBasicMaterial;
+    if (idMaterial.side !== side) {
+      idMaterial.side = side;
+      idMaterial.needsUpdate = true;
+    }
     this.clipPlanes.length = 0;
     if (clip) this.clipPlanes.push(this.clipPlane.set(new Vector3(...clip.normal), clip.constant));
     for (const { group, cap } of o.caps) {
@@ -415,11 +449,10 @@ export class PartRenderer {
     }
     ctx.clearRect(0, 0, w, h);
     if (this.list.labels.length === 0) return;
-    const kind: PieceKind[] =
-      this.scene.numbers === 'edges' ? ['edge'] : this.scene.numbers === 'vertices' ? ['vertex'] : [];
     const camera = this.currentCamera();
-    const shown = new Set(visibleFrom(this.idPass(camera, w, h, kind), w, h).map((v) => v.name));
-    drawTags(ctx, labelsOnScreen(this.list.labels, shown, camera, aspect), w, h, ratio);
+    const ids = topFirst(this.idPass(camera, w, h, idKinds(this.scene.numbers)), w, h);
+    const anchors = anchorsFor(ids, w, h, this.list, camera, aspect);
+    drawTags(ctx, tagsFor(anchors, this.list, ids, w, h, ratio), ratio);
   }
 
   private freePart(): void {
@@ -443,34 +476,58 @@ function canvasOf(width: number, height: number): HTMLCanvasElement {
   return canvas;
 }
 
-/** Piece numbers as small dark tags centred on their anchors; `ratio` scales them for a high-density display. */
-function drawTags(
-  ctx: CanvasRenderingContext2D,
-  tags: { name: string; x: number; y: number }[],
-  width: number,
-  height: number,
-  ratio: number,
-): void {
-  const font = 12 * ratio;
-  ctx.font = `600 ${font}px ui-monospace, Menlo, monospace`;
+/** An id picture with its rows turned top first, as labels.ts reads it (WebGL reads them bottom first). */
+function topFirst(pixels: Uint8Array, w: number, h: number): Uint8Array {
+  const out = new Uint8Array(pixels.length);
+  for (let row = 0; row < h; row++) out.set(pixels.subarray(4 * w * (h - 1 - row), 4 * w * (h - row)), 4 * w * row);
+  return out;
+}
+
+/**
+ * The pieces an id picture shows, with anchors aimed at each label's projected point (a face's centre, an edge's
+ * middle), so a number sits as near its geometric place as the piece's own pixels allow.
+ */
+function anchorsFor(ids: Uint8Array, w: number, h: number, list: DrawList, camera: Camera, aspect: number): Anchor[] {
+  const all = new Set(list.labels.map((l) => l.name));
+  const hints = new Map(
+    labelsOnScreen(list.labels, all, camera, aspect).map((l) => [l.name, { x: l.x * w, y: l.y * h }]),
+  );
+  return pieceAnchors(ids, w, h, hints);
+}
+
+/** The numbered pieces' tags, placed so none overlaps another and each sits on its own piece. */
+function tagsFor(anchors: Anchor[], list: DrawList, ids: Uint8Array, w: number, h: number, scale: number): TagBox[] {
+  const numbered = new Set(list.labels.map((l) => l.name));
+  const owns = (name: string, x: number, y: number) => {
+    const i = 4 * (y * w + x);
+    return pieceOfColor(ids[i], ids[i + 1], ids[i + 2]) === name;
+  };
+  return placeTags(
+    anchors.filter((a) => numbered.has(a.name)),
+    owns,
+    w,
+    h,
+    scale,
+  );
+}
+
+/** Piece numbers as small dark tags in the boxes placeTags chose; `ratio` scales the text for a dense display. */
+function drawTags(ctx: CanvasRenderingContext2D, tags: TagBox[], ratio: number): void {
+  ctx.font = `600 ${TAG_FONT * ratio}px ui-monospace, Menlo, monospace`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   for (const tag of tags) {
-    const x = tag.x * width;
-    const y = tag.y * height;
-    const w = ctx.measureText(tag.name).width + 8 * ratio;
-    const h = font + 6 * ratio;
     ctx.fillStyle = 'rgba(20, 22, 28, 0.82)';
     ctx.beginPath();
-    ctx.roundRect(x - w / 2, y - h / 2, w, h, 4 * ratio);
+    ctx.roundRect(tag.x - tag.w / 2, tag.y - tag.h / 2, tag.w, tag.h, 4 * ratio);
     ctx.fill();
     ctx.fillStyle = '#ffffff';
-    ctx.fillText(tag.name, x, y + 0.5 * ratio);
+    ctx.fillText(tag.name, tag.x, tag.y + 0.5 * ratio);
   }
 }
 
 /** Every three object a part needs, sharing buffers between the shaded view and the id pass. */
-function buildObjects(part: WirePart, clipPlanes: Plane[]): PartObjects {
+function buildObjects(part: WirePart, clipPlanes: Plane[]): Omit<PartObjects, 'meshId'> {
   const b = meshBuffers(part);
   const position = new BufferAttribute(b.positions, 3);
   const index = new BufferAttribute(b.index, 1);
@@ -518,7 +575,8 @@ function buildObjects(part: WirePart, clipPlanes: Plane[]): PartObjects {
     material(
       new MeshBasicMaterial({
         vertexColors: true,
-        side: DoubleSide,
+        // applyClip sets it per scene: the front only, or both sides under a cut.
+        side: FrontSide,
         polygonOffset: true,
         polygonOffsetFactor: 1,
         polygonOffsetUnits: 1,

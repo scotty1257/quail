@@ -1,4 +1,5 @@
 import type { Camera } from '../../../src/model3d/camera';
+import type { PieceKind } from '../../../src/model3d/part';
 import type { Scene } from '../../../src/model3d/scene';
 import { add, cross, normalize, sub, type Vec3 } from '../../../src/model3d/vec';
 import type { WirePart } from '../../../src/model3d/wire';
@@ -182,4 +183,14 @@ export function faceOutline(part: WirePart, face: number): Float32Array {
     if (side)
       for (const v of side) out.push(part.positions[3 * v], part.positions[3 * v + 1], part.positions[3 * v + 2]);
   return new Float32Array(out);
+}
+
+/**
+ * The kinds the id pass draws for a picture numbering `numbers`: faces always (they are what the part is), and edges
+ * or vertices when those are numbered, since they would otherwise take pixels from the faces they lie on.
+ */
+export function idKinds(numbers: Scene['numbers']): PieceKind[] {
+  if (numbers === 'edges') return ['face', 'edge'];
+  if (numbers === 'vertices') return ['face', 'vertex'];
+  return ['face'];
 }

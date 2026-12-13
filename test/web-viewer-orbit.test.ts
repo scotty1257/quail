@@ -3,6 +3,7 @@ import { type Camera, eyeOf, project, viewProjection } from '../src/model3d/came
 import {
   CameraSync,
   cameraMatrices,
+  EchoSync,
   nextSelection,
   orbit,
   panBy,
@@ -148,5 +149,25 @@ describe('click selection', () => {
     expect(nextSelection(['f1'], 'e2', true)).toEqual(['f1', 'e2']);
     expect(nextSelection(['f1', 'e2'], 'f1', true)).toEqual(['e2']);
     expect(nextSelection(['f1'], undefined, true)).toEqual(['f1']);
+  });
+});
+
+describe('following the engine clip', () => {
+  type Held = { clip: { axis: 'x' | 'y' | 'z'; position: number; flip: boolean } | null };
+  const at = (position: number): Held => ({ clip: { axis: 'z', position, flip: false } });
+
+  it('keeps the slider’s value while its sends are on the way, then takes the engine’s if the model changed it', () => {
+    const sync = new EchoSync<Held>();
+    sync.moved();
+    sync.sending(at(0.3));
+    sync.sending(at(0.6));
+    expect(sync.fromEngine(at(0.3))).toBeUndefined();
+    expect(sync.sent(at(0.3))).toBeUndefined();
+    expect(sync.fromEngine({ clip: null })).toBeUndefined();
+    expect(sync.sent(at(0.6))).toEqual({ clip: null });
+  });
+
+  it('takes the engine clip when nothing of its own is on the way', () => {
+    expect(new EchoSync<Held>().fromEngine({ clip: null })).toEqual({ clip: null });
   });
 });

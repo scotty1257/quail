@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MAX_PNG_BASE64, pngBase64, SMALLER_SCALE, snapshotAnswer } from '../web/src/viewer/snapshot';
+import { canDraw, MAX_PNG_BASE64, pngBase64, SMALLER_SCALE, snapshotAnswer } from '../web/src/viewer/snapshot';
 
 const capture = (png: string, visible = [{ name: 'f1', share: 0.4 }]) => ({ png, visible, hiddenFlags: [] });
 
@@ -27,27 +27,43 @@ describe('the snapshot answer', () => {
 
   it('takes the smaller capture when that one fits', () => {
     const answer = snapshotAnswer('s', (scale) => capture(scale === 1 ? 'A'.repeat(MAX_PNG_BASE64 + 4) : 'BBBB'));
-    expect(answer.png).toBe('BBBB');
+    expect(answer?.png).toBe('BBBB');
   });
 
   it('keeps at most 400 visible pieces, the largest', () => {
     const visible = Array.from({ length: 450 }, (_, i) => ({ name: `f${i + 1}`, share: 1 / (i + 2) }));
     const answer = snapshotAnswer('s', () => capture('AAAA', visible));
-    expect(answer.visible).toHaveLength(400);
-    expect(answer.visible[0].name).toBe('f1');
+    expect(answer?.visible).toHaveLength(400);
+    expect(answer?.visible[0].name).toBe('f1');
   });
 
-  it('answers a drawing failure as an error of at most 300 characters', () => {
+  it('stays silent when drawing fails, so another viewer can answer', () => {
     const answer = snapshotAnswer('s', () => {
-      throw new Error('x'.repeat(500));
+      throw new Error('the GPU went away');
     });
-    expect(answer.error?.length).toBeLessThanOrEqual(300);
-    expect(answer.png).toBeUndefined();
-    expect(answer.visible).toEqual([]);
+    expect(answer).toBeUndefined();
   });
 
   it('pngBase64 strips the data URL prefix and refuses anything but a PNG', () => {
     expect(pngBase64('data:image/png;base64,iVBORw0KGgo=')).toBe('iVBORw0KGgo=');
     expect(() => pngBase64('data:,')).toThrow();
+  });
+});
+
+describe('whether the pane can draw a snapshot', () => {
+  const ready = { sceneMeshId: 'm1', partMeshId: 'm1', contextLost: false };
+
+  it('can when the drawn part is the scene’s and the context is live', () => {
+    expect(canDraw(ready)).toBe(true);
+  });
+
+  it('cannot while the part on the GPU is an older mesh than the scene’s', () => {
+    expect(canDraw({ ...ready, partMeshId: 'm0' })).toBe(false);
+  });
+
+  it('cannot with no part, no scene, or a lost WebGL context', () => {
+    expect(canDraw({ ...ready, partMeshId: undefined })).toBe(false);
+    expect(canDraw({ ...ready, sceneMeshId: undefined })).toBe(false);
+    expect(canDraw({ ...ready, contextLost: true })).toBe(false);
   });
 });

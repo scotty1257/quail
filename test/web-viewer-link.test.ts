@@ -185,6 +185,12 @@ describe('the scene and part through the connection', () => {
     source.sendCamera(camera);
     await waitFor(() => (seen.at(-1)?.camera.azimuth === 80 ? 1 : undefined), 'the echo');
     expect(await source.fetchPart()).toBe(cube);
+
+    // The owner cuts the part in the pane: the engine's scene takes the clip, so a snapshot shows it too.
+    await source.sendClip({ axis: 'x', position: 0.4, flip: true });
+    await waitFor(() => (seen.at(-1)?.clip?.position === 0.4 ? 1 : undefined), 'the clip echo');
+    await source.sendClip(null);
+    await waitFor(() => (seen.at(-1)?.clip === undefined ? 1 : undefined), 'the clip cleared');
     expect(sockets[0].binaries).toBe(1);
 
     await connection.request('command.invoke', { sessionId, line: '/view3d plate-hole.stl' });
@@ -299,9 +305,11 @@ describe('snapshot requests', () => {
     const source = sessionViewerSource(connection, 's1');
     source.sendSelection(['f1', 'e2']);
     source.sendFlag({ target: 'f1', text: 'here' });
+    void source.sendClip({ axis: 'y', position: 0.5, flip: false });
     expect(requests).toEqual([
       { method: 'viewer.select', params: { sessionId: 's1', selection: ['f1', 'e2'] } },
       { method: 'viewer.flag', params: { sessionId: 's1', target: 'f1', text: 'here' } },
+      { method: 'viewer.clip', params: { sessionId: 's1', clip: { axis: 'y', position: 0.5, flip: false } } },
     ]);
   });
 });
