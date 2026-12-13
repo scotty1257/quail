@@ -133,13 +133,21 @@ describe('a thumbnail the browser cannot draw', () => {
   const heic = { name: 'IMG_0412.HEIC', src: 'data:image/heic;base64,AAAAGGZ0eXBoZWlj' };
 
   it('shows the file name in a small tile in its place, inside the button that opens the viewer', () => {
-    const html = renderToStaticMarkup(createElement(ThumbnailFace, { ...heic, broken: true, onBroken: () => {} }));
+    const html = renderToStaticMarkup(createElement(ThumbnailFace, { ...heic, failed: heic.src, onBroken: () => {} }));
     expect(html).toBe('<span class="attachment-name">IMG_0412.HEIC</span>');
+  });
+
+  it('tries new bytes again: an image an edit replaced is drawn, not left a tile for the bytes that failed', () => {
+    const edited = 'data:image/png;base64,iVBORw0KGgo=';
+    const html = renderToStaticMarkup(
+      createElement(ThumbnailFace, { ...heic, src: edited, failed: heic.src, onBroken: () => {} }),
+    );
+    expect(html).toBe(`<img src="${edited}" alt=""/>`);
   });
 
   it('is found out by the image failing to load', () => {
     const onBroken = () => {};
-    const face = ThumbnailFace({ ...heic, broken: false, onBroken }) as {
+    const face = ThumbnailFace({ ...heic, failed: undefined, onBroken }) as {
       type: string;
       props: Record<string, unknown>;
     };

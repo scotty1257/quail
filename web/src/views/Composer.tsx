@@ -80,29 +80,30 @@ export function takeFiles(input: { files: FileList | File[] | null; value: strin
 
 /**
  * What a thumbnail shows: the image, or, when the browser cannot draw it (a HEIC photo in Chrome), its file name in a
- * small tile, so the image is still there to open and remove instead of collapsing to nothing. `onBroken` is called
- * when the image fails to load.
+ * small tile, so the image is still there to open and remove instead of collapsing to nothing. `failed` is the source
+ * that last failed to load: only those bytes are a tile, so an image an edit replaced is tried again. `onBroken` is
+ * called when the image fails to load.
  */
 export function ThumbnailFace({
   name,
   src,
-  broken,
+  failed,
   onBroken,
 }: {
   name: string;
   src: string;
-  broken: boolean;
+  failed: string | undefined;
   onBroken: () => void;
 }): ReactNode {
-  if (broken) return <span className="attachment-name">{name}</span>;
+  if (failed === src) return <span className="attachment-name">{name}</span>;
   return <img src={src} alt="" onError={onBroken} />;
 }
 
-/** A thumbnail that remembers which bytes failed to load, so an image replaced by an edit is tried again. */
+/** A thumbnail that remembers which bytes failed to load (ThumbnailFace decides what that means). */
 function Thumbnail({ image }: { image: Attachment }): ReactNode {
   const src = dataUrl(image);
   const [failed, setFailed] = useState<string>();
-  return <ThumbnailFace name={image.name} src={src} broken={failed === src} onBroken={() => setFailed(src)} />;
+  return <ThumbnailFace name={image.name} src={src} failed={failed} onBroken={() => setFailed(src)} />;
 }
 
 /**
