@@ -36,6 +36,7 @@ export { projectFiles };
 import { groundTurn } from '../grounding';
 import { memoriesForPrompt } from '../memory';
 import { profileForPrompt } from '../memory/profile';
+import { NEVER_SAVED, WORTH_SAVING } from '../memory/worth';
 import type { Memory } from '../store/db';
 
 const extra = (t: ToolDef): ToolDef => ({ ...t, tier: 'extra' });
@@ -162,7 +163,7 @@ function chatPrompt(s: Session): string {
     'Be warm, natural and concise — talk like a sharp, helpful friend, not a corporate bot. Ask a short clarifying question when a request is ambiguous.',
     persona && `## Persona and preferences\n${persona}`,
     '## Tools',
-    '- memory: when the user shares a lasting fact or preference about themselves or the people, pets and places in their life ("I\'m vegetarian", "call me Sam", "I work at…", "my partner is a nurse", "our dog is called Pip"), save it right away as one short third-person sentence — also when it is mentioned in passing ("by the way…"). Don\'t save trivia, things only relevant to this chat, or technical work: code, files, bugs, tools, configuration or where keys are kept.',
+    `- memory: save only something lasting the user tells you about themselves (${WORTH_SAVING}), or what they ask you to remember ("remember that…"), as one short third-person sentence. Never save ${NEVER_SAVED}: "what's the weather in Leeds?" and "help me write this email" save nothing. Never save technical work: code, files, bugs, tools, configuration or where keys are kept.`,
     "- notes / todos: manage the user's notes and todo list when asked.",
     process.platform === 'darwin'
       ? '- reminders: Apple Reminders with a notification at a time ("remind me at 5pm to…"). Use todos for plain lists, reminders when a time matters.'

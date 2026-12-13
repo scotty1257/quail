@@ -30,7 +30,7 @@ const config = (mode: Capture = 'auto', embed = '') => {
 function replies(r: { facts?: string[]; compare?: object }) {
   client.complete.mockImplementation(async (_host: string, req: { messages: Message[] }) => {
     const system = String(req.messages[0].content);
-    if (/Extract durable facts/.test(system)) return JSON.stringify({ facts: r.facts ?? [] });
+    if (/what a personal assistant should remember/.test(system)) return JSON.stringify({ facts: r.facts ?? [] });
     if (/maintain a list of facts/.test(system))
       return JSON.stringify(r.compare ?? { match: 0, relation: 'different' });
     if (/sort facts/.test(system)) return JSON.stringify({ kind: 'fact', sensitive: false, entities: [] });
@@ -49,7 +49,9 @@ const chat = (id: string, ...userLines: string[]) => ({
 });
 
 const askedToExtract = () =>
-  client.complete.mock.calls.filter((call) => /Extract durable facts/.test(String(call[1].messages[0].content))).length;
+  client.complete.mock.calls.filter((call) =>
+    /what a personal assistant should remember/.test(String(call[1].messages[0].content)),
+  ).length;
 
 beforeEach(() => {
   store.closeDb();

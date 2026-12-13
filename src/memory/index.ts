@@ -8,6 +8,8 @@ import type { MemoryRecord, MemorySource } from '../store/memory';
 import * as journal from '../store/memory';
 import { completeFast } from '../util/llm';
 import { classifyFact, linkEntities } from './classify';
+import { dropSubject, sameWording, topicOverlap } from './similar';
+import { MAX_FACTS, NEVER_SAVED, SAID_LIMIT, soundsOneOff, statesAboutSelf, WORTH_SAVING } from './worth';
 
 /** How long to wait before trying the embedding model again after a call failed for a passing reason. */
 const EMBED_RETRY_MS = 60_000;
@@ -71,16 +73,6 @@ function cosine(a: ArrayLike<number>, b: ArrayLike<number>): number | undefined 
   return na && nb ? dot / Math.sqrt(na * nb) : 0;
 }
 
-/** Remove a leading "the user", "user" or the user's own name (taken literally, never as a pattern). */
-function dropSubject(s: string, name: string): string {
-  const prefixes = ['the user', 'user', ...(name ? [name.toLowerCase()] : [])];
-  for (const p of prefixes) {
-    const m = s.startsWith(p) ? /^\s+/.exec(s.slice(p.length)) : null;
-    if (m) return s.slice(p.length + m[0].length);
-  }
-  return s;
-}
-
 /**
  * Normalise for comparison: drop a leading name/"The user", punctuation and case. `#` and `+` are kept ("C#" is not
  * "C"), and so is a `.` or `,` between two digits ("7.5 kg" is not "75 kg"); other punctuation goes.
@@ -91,9 +83,33 @@ const norm = (s: string, name = '') =>
     .replace(/\s+/g, ' ')
     .trim();
 
+/** How much of a fact's topic a memory must share before the fast model is asked whether they are the same. */
+const SHARED_TOPIC = 0.5;
+
+type Stored = ReturnType<typeof store.memoriesWithEmbeddings>[number];
+
 /**
- * Compare a new fact with what's remembered. Embeddings shortlist candidates (cosine is fooled by
- * "metric" vs "imperial"), then the fast model judges: same fact, an update of it, or unrelated.
+ * The up-to-three memories a new fact might repeat. With an embedding it is the nearest by meaning (cosine is fooled
+ * by "metric" vs "imperial", hence the judge). Without one, the default, it is the memories sharing at least half
+ * their topic words: before this, no embedding meant only an exact repeat was ever recognised, and the journal filled
+ * with rewordings.
+ */
+function shortlist(c: Config, all: Stored[], text: string, v?: number[]): Stored[] {
+  const score = (m: Stored) =>
+    v ? (m.embedding ? cosine(v, m.embedding) : undefined) : topicOverlap(text, m.text, c.userName);
+  const floor = v ? 0.55 : SHARED_TOPIC;
+  return all
+    .map((m) => ({ m, score: score(m) }))
+    .filter((x): x is { m: Stored; score: number } => x.score !== undefined && x.score >= floor)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 3)
+    .map((x) => x.m);
+}
+
+/**
+ * Compare a new fact with what's remembered. The same words (give or take an article or "is") are a duplicate
+ * without asking anyone. Otherwise a shortlist goes to the fast model, which judges: same fact, an update of it, or
+ * unrelated.
  */
 async function findDuplicate(
   c: Config,
@@ -102,15 +118,13 @@ async function findDuplicate(
 ): Promise<{ memory: store.Memory; relation: 'duplicate' | 'update' } | undefined> {
   const all = store.memoriesWithEmbeddings();
   const n = norm(text, c.userName);
-  for (const m of all) if (norm(m.text, c.userName) === n) return { memory: m, relation: 'duplicate' };
+  for (const m of all) {
+    if (norm(m.text, c.userName) === n || sameWording(text, m.text, c.userName)) {
+      return { memory: m, relation: 'duplicate' };
+    }
+  }
 
-  const v = vec ?? (await embedOne(c, text));
-  if (!v) return;
-  const candidates = all
-    .map((m) => ({ m, score: m.embedding ? cosine(v, m.embedding) : undefined }))
-    .filter((x): x is { m: (typeof all)[number]; score: number } => x.score !== undefined && x.score >= 0.55)
-    .sort((a, b) => b.score - a.score)
-    .slice(0, 3);
+  const candidates = shortlist(c, all, text, vec ?? (await embedOne(c, text)));
   if (!candidates.length) return;
 
   const raw = await completeFast(c, {
@@ -137,7 +151,7 @@ async function findDuplicate(
       },
       {
         role: 'user',
-        content: `EXISTING:\n${candidates.map((x, i) => `${i + 1}. ${x.m.text}`).join('\n')}\n\nNEW: ${text}`,
+        content: `EXISTING:\n${candidates.map((m, i) => `${i + 1}. ${m.text}`).join('\n')}\n\nNEW: ${text}`,
       },
     ],
   }).catch(() => '');
@@ -148,7 +162,7 @@ async function findDuplicate(
     // duplicate is recoverable, so the closest candidate is used for a bad index only when it is the sole one.
     const hit = candidates[j.match - 1] ?? (candidates.length === 1 ? candidates[0] : undefined);
     if (!hit) return;
-    const { embedding: _e, ...memory } = hit.m;
+    const { embedding: _e, ...memory } = hit;
     return { memory, relation: j.relation };
   } catch {
     return;
@@ -244,38 +258,53 @@ async function chooseForPrompt(c: Config, userText: string): Promise<store.Memor
 }
 
 /**
- * The instructions for picking memories out of a chat. Facts about the person only: memories ride on every later
- * chat's <context>, and saved coding notes ("has an NVIDIA API key in .zshrc") once sent a model reading ~/.zshrc for
- * a key while it built an unrelated web page.
+ * The instructions for picking memories out of what the person said. Short and concrete for a small model: what
+ * earns a memory (the wording in worth.ts), what never does, and one example of each mistake the journal was full
+ * of (a question turned into an interest, a task turned into a habit). Facts about the person only: memories ride on
+ * every later chat's <context>, and saved coding notes ("has an NVIDIA API key in .zshrc") once sent a model reading
+ * ~/.zshrc for a key while it built an unrelated web page.
  */
 const suggestPrompt = (known: string) =>
   [
-    'Extract durable facts about the USER from this conversation that would help a personal assistant in future chats: identity, preferences, relationships, routines, goals.',
-    'Write each as one short third-person sentence ("Prefers metric units.").',
-    'Only facts the user stated or clearly implied about themselves.',
-    'Skip technical details of the work in the conversation: code, files, bugs, tools, configuration, and where keys or secrets are kept.',
-    'Skip anything temporary, trivial, about the assistant, or already known.',
-    'Return at most 8; return an empty list if nothing qualifies.',
+    'You decide what a personal assistant should remember about its USER. Below are things the user said.',
+    'Usually nothing qualifies: then return an empty list.',
+    `Save only something lasting the user says about themselves: ${WORTH_SAVING}.`,
+    'Also save what they ask to be remembered ("remember that…").',
+    `Never save ${NEVER_SAVED}.`,
+    '"How long do I boil an egg?" does not mean "Interested in cooking eggs."',
+    '"I need a login page for my shop" does not mean "Is building a login page."',
+    'Never guess from how they write or what they ask about: save only what they say in so many words.',
+    'Skip technical details of the work: code, files, bugs, tools, configuration, and where keys or secrets are kept.',
+    'Skip anything under "Already known", even in other words.',
+    `Write each as one short third-person sentence ("Prefers metric units."). At most ${MAX_FACTS}.`,
     '',
     'Already known:',
     known,
   ].join('\n');
 
 /**
- * A message's text for the transcript. The <context> block the harness puts in front of a user message can be longer
- * than the cap, so it is stripped first; otherwise the cap would keep the block and cut off what the user typed.
+ * What the person said about themselves, as the transcript the extraction model reads: their own messages only,
+ * without the <context> block the harness puts in front, and only those that state something about them or ask for
+ * something to be remembered (statesAboutSelf). quail's replies are left out on purpose: they repeat what it already
+ * remembers and what it looked up, and a model reading them saved both as new facts.
  */
-function transcriptText(m: Message): string {
-  const text = m.role === 'user' ? stripContext(m.content) : m.content;
-  return text.slice(0, 1500);
+function saidAboutSelf(messages: Message[]): string[] {
+  return messages
+    .filter((m) => m.role === 'user' && !isHarnessMessage(m.content))
+    .map((m) => stripContext(m.content).trim())
+    .filter((text) => text.length <= SAID_LIMIT && statesAboutSelf(text));
 }
 
-/** Look back over a conversation and propose facts worth remembering (the user approves them). */
+/**
+ * Look back over a conversation and propose facts worth remembering: automatic capture saves them, and with
+ * `memory.capture = "ask"` the owner approves them at exit. Nothing the person said about themselves means no model
+ * call and nothing proposed.
+ */
 export async function suggestMemories(c: Config, messages: Message[]): Promise<string[]> {
-  const transcript = messages
-    .filter((m) => m.role === 'user' || (m.role === 'assistant' && m.content))
-    .filter((m) => m.role !== 'user' || !isHarnessMessage(m.content))
-    .map((m) => `${m.role === 'user' ? 'USER' : 'ASSISTANT'}: ${transcriptText(m)}`)
+  const said = saidAboutSelf(messages);
+  if (!said.length) return [];
+  const transcript = said
+    .map((text) => `USER: ${text}`)
     .join('\n')
     .slice(-12000);
   const known =
@@ -303,12 +332,14 @@ export async function suggestMemories(c: Config, messages: Message[]): Promise<s
     if (!Array.isArray(facts)) return [];
     const out: string[] = [];
     for (const f of facts) {
+      if (out.length === MAX_FACTS) break;
       if (typeof f !== 'string' || f.trim().length <= 3) continue;
+      if (soundsOneOff(f)) continue;
+      if (out.some((o) => norm(o) === norm(f) || sameWording(o, f))) continue;
       if ((await findDuplicate(c, f.trim()))?.relation === 'duplicate') continue;
-      if (out.some((o) => norm(o) === norm(f))) continue;
       out.push(f.trim());
     }
-    return out.slice(0, 8);
+    return out;
   } catch {
     return [];
   }

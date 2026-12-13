@@ -25,6 +25,9 @@ export interface CaptureSource {
  * start when the conversation was compacted below it; duplicates are recognised), drops any fact that looks like a
  * secret, and saves the rest with `source: 'auto'` and the session id. The cursor moves even when nothing was saved,
  * so the same messages are never read twice. With `memory.capture` other than auto it does nothing.
+ *
+ * Most turns save nothing, by design: suggestMemories reads only the owner's own statements about themselves
+ * (src/memory/worth.ts), so a question, a lookup or a task never reaches the model that picks facts.
  */
 export async function captureFromSession(c: Config, s: CaptureSource): Promise<MemoryRecord[]> {
   if (c.memory.capture !== 'auto') return [];

@@ -105,7 +105,8 @@ describe('suggesting memories at the end of a chat', () => {
     client.complete.mockResolvedValue('{"facts": []}');
     await memory.suggestMemories(config(), [{ role: 'user', content: 'Add an NVIDIA provider; my key is in .zshrc' }]);
     const system = client.complete.mock.calls[0][1].messages[0].content as string;
-    expect(system).toMatch(/identity, preferences, relationships, routines, goals/);
+    expect(system).toMatch(/who they are, a standing preference, a relationship, a routine, a goal/);
+    // A long-running project the person names earns a memory; the details of the work on it never do.
     expect(system).not.toMatch(/projects/);
     expect(system).toMatch(/code, files, bugs, tools, configuration/);
     expect(system).toMatch(/keys or secrets/);
