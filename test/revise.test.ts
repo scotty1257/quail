@@ -735,6 +735,19 @@ describe('cutting a session', () => {
         expect(on(s, 'three.txt')).toBe(true);
       });
 
+      // Without them, a delete would find no checkpoint for the turn and say none was taken.
+      it('a delete straight after the reopen waits for the checkpoints, and says what it says once they are read', async () => {
+        const said = async (waitForCheckpoints: boolean) => {
+          const s = await reopened('writes', { waitForCheckpoints });
+          const host = hostOf(s);
+          expect(await reviseConversation(host, { action: 'delete' })).toMatchObject({ ok: true });
+          return vi.mocked(host.notice).mock.calls;
+        };
+        const settled = await said(true);
+        expect(settled).toEqual([[expect.not.stringMatching(/No checkpoint was taken/), 'ok']]);
+        expect(await said(false)).toEqual(settled);
+      });
+
       it('/rewind straight after the reopen offers the checkpoints it had', async () => {
         const s = await reopened('writes', { waitForCheckpoints: false });
         const pick = vi.fn(async () => undefined);

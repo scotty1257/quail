@@ -483,6 +483,17 @@ describe('session.revise when something else is going on', () => {
     expect(store.loadSession(sessionId)!.messages).toEqual(before);
   });
 
+  // The close waits for the /compact to end: a page is told nothing more about the conversation once it is closed.
+  it('closing the conversation during a /compact sends nothing about it after session.closed', async () => {
+    const { a, sessionId } = await threeTurns();
+    fake.responder = (r) => (isCompaction(r) ? { hang: true } : undefined);
+    const compacting = a.call('command.invoke', { sessionId, line: '/compact' });
+    await waitFor(() => fake.requests.some(isCompaction), 'the summary request');
+    expect(await a.result('session.close', { sessionId })).toEqual({ closed: true });
+    expect((await compacting).ok).toBe(true); // the command has ended, and said all it had to
+    expect(a.events().at(-1)?.controller?.kind).toBe('session.closed');
+  });
+
   it('two clients revising at once: one goes ahead, the other is told the conversation changed', async () => {
     const { a, sessionId } = await threeTurns();
     const b = client();

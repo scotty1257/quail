@@ -228,6 +228,30 @@ describe('escalating to a heavy model with a smaller context', () => {
     expect(s.messages.at(-1)).toMatchObject({ role: 'assistant', content: 'done' });
   });
 
+  // As in the turn loop: a stalled server is not asked for a summary again at the very next step.
+  it('holds off the next automatic summary for the cooldown when the handover summary does not finish', async () => {
+    const compaction = { trigger: 0.2, target: 0.35, cooldownSteps: 4 };
+    const s = await session('code', { ...windows, escalateAfter: 1, compaction });
+    s.messages = history(12);
+    fake.responder = (r) => (isSummary(r) ? { content: '{"task": "half', truncate: true } : undefined);
+    const both = {
+      tool_calls: [
+        { function: { name: 'read_file', arguments: { path: 'missing1.txt' } } },
+        { function: { name: 'read_file', arguments: { path: 'missing2.txt' } } },
+      ],
+    };
+    fake.script = [both, { content: 'done' }];
+    const evs = await collect(s.run('look around', { signal: sig(), approve: yes }));
+    expect(notices(evs).filter((t) => /Didn't hand this turn/.test(t))).toHaveLength(1);
+    // The step after the handover is past the trigger on the small model: only the cooldown keeps it from summarising.
+    expect(s.contextUsage).toBeGreaterThan(compaction.trigger);
+    expect(fake.requests.map((r) => [r.model, isSummary(r)])).toEqual([
+      ['small', false],
+      ['small', true],
+      ['small', false],
+    ]);
+  });
+
   it('hands over only once every tool call of the step has its result', async () => {
     const s = await session('code', { ...windows, escalateAfter: 1 });
     s.messages = history(12);
