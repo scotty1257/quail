@@ -9,6 +9,7 @@ import {
   EDIT_STALE,
   editPlan,
   leavesEdit,
+  REVISE_PENDING,
   type Revising,
   type RevisingEvent,
   reviseStep,
@@ -120,6 +121,26 @@ describe('the revision state', () => {
     expect(run([edit(TWO, 'u1'), { type: 'session', sessionId: 's1' }]).state.editing?.id).toBe('u1');
   });
 
+  it('switches to another message pressed while editing, keeping words the owner typed', () => {
+    const typedOver = run([typed('my note'), edit(TWO, 'u1'), typed('Fix the lexer'), edit(TWO, 'u2')]);
+    expect(typedOver.state.editing).toMatchObject({ id: 'u2', turn: 2, aside: { text: 'my note', images: [] } });
+    expect(typedOver.fill).toBeUndefined();
+    // Nothing typed yet: the other message's words take the box.
+    const untouched = run([edit(TWO, 'u1'), typed('Fix the parser'), edit(TWO, 'u2')]);
+    expect(untouched.fill).toEqual({ text: 'Now add a test', images: [] });
+    expect(untouched.state.editing?.aside).toEqual({ text: '', images: [] });
+  });
+
+  it('gives Delete the focus back when its question is cancelled, until something else happens', () => {
+    const cancelled = run([{ type: 'ask', id: 'u2' }, { type: 'unask' }]).state;
+    expect(cancelled.refocus).toBe('u2');
+    expect(run([typed('a')], cancelled).state.refocus).toBe('u2');
+    expect(run([{ type: 'ask', id: 'u1' }], cancelled).state.refocus).toBeUndefined();
+    expect(run([edit(TWO, 'u1')], cancelled).state.refocus).toBeUndefined();
+    // Deleting closes the question with nothing to go back to.
+    expect(run([{ type: 'ask', id: 'u2' }, { type: 'answered' }]).state.refocus).toBeUndefined();
+  });
+
   it('ends the edit when the owner clears the box, but not when sending cleared it', () => {
     expect(run([edit(TWO, 'u1'), typed('')]).state.editing).toBeUndefined();
     const sending = run([edit(TWO, 'u1'), { type: 'sending' }, typed('')]);
@@ -158,6 +179,11 @@ describe('what an edit sends', () => {
 
   it('names the message being edited', () => {
     expect(editPlan(editing, 'Fix the lexer', [], TWO)).toEqual({ turn: 1 });
+  });
+
+  it('waits while a change this page asked for is unanswered, so nothing is sent twice', () => {
+    const waiting = run([{ type: 'pending', on: true }], editing).state;
+    expect(editPlan(waiting, 'Fix the lexer', [], TWO)).toEqual({ refused: REVISE_PENDING });
   });
 
   it('refuses a command line or new images, as /edit does', () => {
@@ -218,7 +244,7 @@ function Probe({ args, keep }: { args: Parameters<typeof useRevisions>[0]; keep:
  * keep working on the state they close over. What it puts in the composer arrives as drafts; what it asks the engine
  * is recorded, and the engine says yes unless `refuse` is set.
  */
-function drive(blocks: Block[] = TWO, o: { busy?: boolean; refuse?: string } = {}) {
+function drive(blocks: Block[] = TWO, o: { busy?: boolean; refuse?: string; hold?: boolean } = {}) {
   const requests: [string, unknown][] = [];
   const errors: string[] = [];
   const fills: Draft[] = [];
@@ -231,6 +257,7 @@ function drive(blocks: Block[] = TWO, o: { busy?: boolean; refuse?: string } = {
   const connection = {
     request: async (method: string, params: unknown) => {
       requests.push([method, params]);
+      if (o.hold) await new Promise(() => {});
       if (o.refuse) throw new Error(o.refuse);
       return {};
     },
@@ -377,6 +404,50 @@ describe('the revisions hook', () => {
     blocks.push(user('u3', 't3', 'Three', 3), answer('a3', 't3', 'Three.'));
     await expect(d.revisions.composer.onSend?.('Fix the lexer', [])).rejects.toThrow(EDIT_STALE);
     expect(d.requests).toEqual([]);
+  });
+
+  it('sends an edit once: a second send while the first is unanswered is refused and keeps its text', async () => {
+    const d = drive(TWO, { hold: true });
+    d.press('u2', 'edit');
+    const send = d.revisions.composer.onSend;
+    void send?.('Add two tests', []);
+    await tick();
+    await expect(send?.('Add two tests', [])).rejects.toThrow(REVISE_PENDING);
+    expect(d.requests).toHaveLength(1);
+  });
+
+  it('refuses an edit sent while a Retry is unanswered', async () => {
+    const d = drive(TWO, { hold: true });
+    d.press('u1', 'edit');
+    d.press('u2', 'retry');
+    await tick();
+    await expect(d.revisions.composer.onSend?.('Fix the lexer', [])).rejects.toThrow(REVISE_PENDING);
+    expect(d.requests.map(([, p]) => (p as { action: string }).action)).toEqual(['retry']);
+  });
+
+  it("gives the row's Delete the focus back when the question is cancelled", () => {
+    const d = drive();
+    d.press('u2', 'delete');
+    question(d.row('u2')[0]).onCancel();
+    const del = d.row('u2').find((a) => a.id === 'delete');
+    expect(del && 'focus' in del && del.focus).toBe(true);
+    expect(d.row('u1').some((a) => 'focus' in a && a.focus)).toBe(false);
+  });
+
+  it('sends a stale edit once Edit is pressed again, with the words the owner typed', async () => {
+    const blocks = [...TWO];
+    const d = drive(blocks);
+    d.press('u1', 'edit');
+    d.revisions.composer.onDraftChange('Fix the lexer', []);
+    blocks.push(user('u3', 't3', 'Three', 3), answer('a3', 't3', 'Three.'));
+    await expect(d.revisions.composer.onSend?.('Fix the lexer', [])).rejects.toThrow(EDIT_STALE);
+    const filled = d.fills.length;
+    d.press('u1', 'edit');
+    expect(d.fills).toHaveLength(filled);
+    await d.revisions.composer.onSend?.('Fix the lexer', []);
+    expect(d.requests).toEqual([
+      ['session.revise', { sessionId: 's1', action: 'edit', turn: 1, text: 'Fix the lexer' }],
+    ]);
   });
 
   it("retries at once and says the engine's refusal", async () => {

@@ -2,7 +2,7 @@ import { Button } from '@astryxdesign/core/Button';
 import { Icon } from '@astryxdesign/core/Icon';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { Pencil, RotateCcw, SendHorizontal, Trash2 } from 'lucide-react';
-import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useId, useReducer, useRef } from 'react';
+import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useReducer, useRef } from 'react';
 import type { Block } from '../../../src/interaction/blocks';
 import type { Connection } from '../connection';
 import { setDraft } from '../draft';
@@ -26,14 +26,22 @@ import type { MessageBlock } from './Transcript';
 
 const ICONS: Record<Revision, typeof Pencil> = { edit: Pencil, retry: RotateCcw, delete: Trash2 };
 
-/** The revision buttons for a message's row, each pressing `act` with its offer. */
-export function revisionActions(offers: RevisionOffer[], act: (offer: RevisionOffer) => void): MessageAction[] {
+/**
+ * The revision buttons for a message's row, each pressing `act` with its offer. `refocus` names the message whose
+ * Delete takes the focus as it is drawn: its question was just cancelled, and the question had the focus.
+ */
+export function revisionActions(
+  offers: RevisionOffer[],
+  act: (offer: RevisionOffer) => void,
+  refocus?: string,
+): MessageAction[] {
   return offers.map((offer) => ({
     id: offer.action,
     label: offer.label,
     icon: ICONS[offer.action],
     onAct: () => act(offer),
     ...(offer.reason ? { reason: offer.reason } : {}),
+    ...(offer.action === 'delete' && offer.id === refocus ? { focus: true } : {}),
   }));
 }
 
@@ -42,8 +50,17 @@ export function revisionActions(offers: RevisionOffer[], act: (offer: RevisionOf
  * so the page does, as /delete does with its yes/no. Cancel takes focus, since the button that opened it is gone and
  * Enter should not delete by accident; Escape answers Cancel.
  */
-export function DeleteConfirm({ onConfirm, onCancel }: { onConfirm: () => void; onCancel: () => void }): ReactNode {
-  const textId = useId();
+export function DeleteConfirm({
+  id,
+  onConfirm,
+  onCancel,
+}: {
+  /** The message's block, which names the question's words for its fieldset. */
+  id: string;
+  onConfirm: () => void;
+  onCancel: () => void;
+}): ReactNode {
+  const textId = `delete-question-${id}`;
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.key !== 'Escape') return;
     e.preventDefault();
@@ -102,7 +119,7 @@ export interface EditingComposer {
 
 /** Whether a step changed anything drawn: the row of buttons, the question, the bar. What the box holds is not. */
 const redrawn = (a: Revising, b: Revising) =>
-  a.editing !== b.editing || a.confirming !== b.confirming || a.pending !== b.pending;
+  a.editing !== b.editing || a.confirming !== b.confirming || a.pending !== b.pending || a.refocus !== b.refocus;
 
 /**
  * Edit, Retry and Delete for one conversation: the buttons under its messages, the inline question before a delete,
@@ -193,6 +210,7 @@ export function useRevisions({
           id: 'confirm',
           render: () => (
             <DeleteConfirm
+              id={message.id}
               onConfirm={() => {
                 step({ type: 'answered' });
                 void revise('delete', turn).then(say);
@@ -203,7 +221,8 @@ export function useRevisions({
         },
       ];
     }
-    return revisionActions(revisionsFor(message, latest.current.blocks, { busy, pending: now.pending }), act);
+    const offers = revisionsFor(message, latest.current.blocks, { busy, pending: now.pending });
+    return revisionActions(offers, act, now.refocus);
   };
 
   /** The bar's Resend: what Enter would send, cleared from the box once the engine took it. */

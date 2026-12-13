@@ -12,7 +12,16 @@ import { copyText } from './ShareMenu';
  * name stays what it does.
  */
 export type MessageAction =
-  | { id: string; label: string; icon: IconProps['icon']; onAct: () => void; isDisabled?: boolean; reason?: string }
+  | {
+      id: string;
+      label: string;
+      icon: IconProps['icon'];
+      onAct: () => void;
+      isDisabled?: boolean;
+      reason?: string;
+      /** Take the focus as it is drawn (see focusOnMount). */
+      focus?: boolean;
+    }
   | { id: string; render: () => ReactNode };
 
 const focused = new WeakSet<HTMLElement>();
@@ -87,6 +96,7 @@ export function MessageActions({
                   isDisabled={action.isDisabled || action.reason !== undefined}
                   icon={<Icon icon={action.icon} />}
                   onClick={action.onAct}
+                  ref={action.focus ? focusOnMount : undefined}
                 />
               )}
             </Fragment>

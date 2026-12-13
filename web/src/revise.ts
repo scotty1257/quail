@@ -151,6 +151,8 @@ const NOTHING: Held = { text: '', images: [] };
 export interface Editing {
   id: string;
   turn: number;
+  /** The message's words when Edit was pressed: the box holding anything else means the owner typed. */
+  original: string;
   /** The newest numbered message's block when Edit was pressed: a newer one means the conversation moved on. */
   newest?: string;
   /** What the composer held when Edit was pressed, given back when the edit ends. */
@@ -172,6 +174,8 @@ export interface Revising {
    * reset replays the conversation as new blocks, so the question closes with it.
    */
   confirming?: string;
+  /** The message whose Delete button takes the focus back: its question was just cancelled. */
+  refocus?: string;
   editing?: Editing;
   /** What the composer holds now, as it last said. */
   held: Held;
@@ -220,6 +224,12 @@ export function revising(sessionId: string): Revising {
 
 /** The next state after `event`, and what the composer should hold now if that changes. Pure. */
 export function reviseStep(state: Revising, event: RevisingEvent): RevisingStep {
+  // Delete takes the focus back only on the draw right after its question closed; anything pressed since moved on.
+  const keepsFocus = event.type === 'typed' || event.type === 'pending';
+  return step(keepsFocus || state.refocus === undefined ? state : { ...state, refocus: undefined }, event);
+}
+
+function step(state: Revising, event: RevisingEvent): RevisingStep {
   switch (event.type) {
     case 'typed': {
       const sending = state.sending && event.held.text.trim() === '';
@@ -227,19 +237,8 @@ export function reviseStep(state: Revising, event: RevisingEvent): RevisingStep 
       if (!state.editing || !editEndsOn(event.held.text, sending)) return { state: next };
       return { state: { ...next, editing: undefined }, fill: putBack(state.editing, event.held) };
     }
-    case 'edit': {
-      const { message } = event;
-      if (message.turn === undefined) return { state };
-      const aside = state.editing?.aside ?? state.held;
-      return {
-        state: {
-          ...state,
-          confirming: undefined,
-          editing: { id: message.id, turn: message.turn, newest: lastNumbered(event.blocks)?.id, aside },
-        },
-        fill: { text: message.text, images: [] },
-      };
-    }
+    case 'edit':
+      return startEdit(state, event.message, event.blocks);
     case 'cancel':
       if (!state.editing) return { state };
       return { state: { ...state, editing: undefined }, fill: putBack(state.editing, state.held) };
@@ -251,6 +250,7 @@ export function reviseStep(state: Revising, event: RevisingEvent): RevisingStep 
     case 'ask':
       return { state: { ...state, confirming: event.id } };
     case 'unask':
+      return { state: { ...state, confirming: undefined, refocus: state.confirming } };
     case 'answered':
       return { state: { ...state, confirming: undefined } };
     case 'pending':
@@ -261,6 +261,28 @@ export function reviseStep(state: Revising, event: RevisingEvent): RevisingStep 
       return state.editing ? { state: next, fill: putBack(state.editing, state.held) } : { state: next };
     }
   }
+}
+
+/**
+ * Edit pressed under `message`. The first Edit sets aside what the box holds and puts the message's words there.
+ * Edit under another message (or the same one again: after "Press Edit again") while one is open switches the edit
+ * to it and keeps what was set aside; words the owner already typed stay in the box, and only an untouched box takes
+ * the new message's words. Either way the edit is planned on the transcript as it is now.
+ */
+function startEdit(state: Revising, message: Extract<Block, { kind: 'user' }>, blocks: Block[]): RevisingStep {
+  if (message.turn === undefined) return { state };
+  const open = state.editing;
+  const editing: Editing = {
+    id: message.id,
+    turn: message.turn,
+    original: message.text,
+    newest: lastNumbered(blocks)?.id,
+    aside: open?.aside ?? state.held,
+  };
+  const next = { ...state, confirming: undefined, editing };
+  if (!open) return { state: next, fill: { text: message.text, images: [] } };
+  if (state.held.text.trim() !== open.original.trim()) return { state: next };
+  return { state: next, fill: { text: message.text, images: state.held.images } };
 }
 
 /**
@@ -293,6 +315,7 @@ export function editPlan(
 ): { turn: number } | { refused: string } {
   const editing = state.editing;
   if (!editing) return { refused: 'There is no message being edited. Press Edit under the message first.' };
+  if (state.pending) return { refused: REVISE_PENDING };
   const refused = editRefusal(text, images);
   if (refused) return { refused };
   const still = blocks.some((b) => b.id === editing.id);

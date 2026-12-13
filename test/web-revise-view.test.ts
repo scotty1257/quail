@@ -1,4 +1,4 @@
-import { createElement, type ReactNode } from 'react';
+import { createElement, type ReactElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Block } from '../src/interaction/blocks';
@@ -68,6 +68,17 @@ describe('the revision buttons under a message', () => {
     expect(acted).toEqual(['edit:2', 'retry:2', 'delete:2']);
   });
 
+  it('hands focus to a button marked to take it, and to no other', () => {
+    const actions = revisionActions(
+      revisionsFor(message('u2'), BLOCKS, { busy: false, pending: false }),
+      () => {},
+      'u2',
+    );
+    renderToStaticMarkup(createElement(MessageActions, { side: 'user', copy: 'Add a test', actions }));
+    const refs = seen.buttons.filter((b) => b.ref).map((b) => b.label);
+    expect(refs).toEqual(['Delete message']);
+  });
+
   it('keeps them while quail works, off, with the reason as the tooltip and the name unchanged', () => {
     const actions = revisionActions(revisionsFor(message('a2'), BLOCKS, { busy: true, pending: false }), () => {});
     const html = renderToStaticMarkup(createElement(MessageActions, { side: 'assistant', copy: 'Added.', actions }));
@@ -99,7 +110,7 @@ describe("the delete's inline question", () => {
   it('asks in words, and Delete or Cancel answers it', () => {
     const said: string[] = [];
     const html = renderToStaticMarkup(
-      createElement(DeleteConfirm, { onConfirm: () => said.push('yes'), onCancel: () => said.push('no') }),
+      createElement(DeleteConfirm, { id: 'u2', onConfirm: () => said.push('yes'), onCancel: () => said.push('no') }),
     );
     expect(html).toContain(DELETE_QUESTION);
     expect(html).toMatch(/<fieldset class="message-confirm" aria-labelledby="[^"]+">/);
@@ -108,8 +119,22 @@ describe("the delete's inline question", () => {
     expect(said).toEqual(['yes', 'no']);
   });
 
+  it('answers Cancel on Escape', () => {
+    const said: string[] = [];
+    const form = DeleteConfirm({
+      id: 'u2',
+      onConfirm: () => said.push('yes'),
+      onCancel: () => said.push('no'),
+    }) as ReactElement<{ onKeyDown: (e: unknown) => void }>;
+    const prevent = vi.fn();
+    form.props.onKeyDown({ key: 'Enter', preventDefault: prevent });
+    form.props.onKeyDown({ key: 'Escape', preventDefault: prevent });
+    expect(said).toEqual(['no']);
+    expect(prevent).toHaveBeenCalledOnce();
+  });
+
   it('gives Cancel the focus when it opens, so Enter never deletes by accident', () => {
-    renderToStaticMarkup(createElement(DeleteConfirm, { onConfirm: () => {}, onCancel: () => {} }));
+    renderToStaticMarkup(createElement(DeleteConfirm, { id: 'u2', onConfirm: () => {}, onCancel: () => {} }));
     const named = (label: string) => seen.buttons.find((b) => b.label === label);
     expect(named('Delete')?.ref).toBeUndefined();
     const focus = vi.fn();
