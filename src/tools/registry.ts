@@ -232,14 +232,15 @@ function quoteWord(word: string): string {
 }
 
 /**
- * The repair's name when a value stands for "I left this out": null, or "" where the argument isn't a string. Models
- * that fill in every parameter of a tool send these for the ones they don't use. parseArgs drops such a value only
- * for an optional argument whose schema rejects it, so the tool's default applies: read as a value, `timeout_sec: ""`
- * became 0 and stopped the command at once. "" stays a real value for a string argument (`new_string: ""`).
+ * The repair's name when a value stands for "I left this out": null, or "" (or only whitespace) where the argument
+ * isn't a string. Models that fill in every parameter of a tool send these for the ones they don't use. parseArgs
+ * drops such a value only for an optional argument whose schema rejects it, so the tool's default applies: read as a
+ * value, `timeout_sec: ""` became 0 (as `Number(" ")` does) and stopped the command at once. "" stays a real value
+ * for a string argument (`new_string: ""`).
  */
 function blankRepair(v: unknown, type: string | undefined): string | undefined {
   if (v === null) return 'null→omitted';
-  if (v === '' && type !== undefined && type !== 'string') return '""→omitted';
+  if (typeof v === 'string' && v.trim() === '' && type !== undefined && type !== 'string') return '""→omitted';
   return undefined;
 }
 

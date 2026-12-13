@@ -67,6 +67,23 @@ describe('parseArgs: an optional number or flag sent as "" is treated as left ou
     expect(r).toEqual({ ok: true, args: { path: 'f.txt' }, repairs: ['""→omitted'] });
   });
 
+  // Number(" ") is 0 as well, so a string of spaces is as blank as an empty one.
+  it.each([' ', '   ', '\t', '\n'])('treats %j like "" for a number or a flag', (blank) => {
+    const r = parseArgs(runCommandTool, { command: 'npm test', timeout_sec: blank, background: blank });
+    expect(r).toEqual({ ok: true, args: { command: 'npm test' }, repairs: ['""→omitted'] });
+    expect(parseArgs(readFileTool, { path: 'f.txt', limit: blank })).toMatchObject({
+      ok: true,
+      args: { path: 'f.txt' },
+    });
+  });
+
+  it('keeps a string of spaces where the argument is a string', () => {
+    expect(parseArgs(editFileTool, { path: 'a', old_string: 'x', new_string: ' ' })).toMatchObject({
+      ok: true,
+      args: { new_string: ' ' },
+    });
+  });
+
   it('keeps "" where the argument is a string: it is a value there', () => {
     expect(parseArgs(editFileTool, { path: 'a', old_string: 'x', new_string: '' })).toMatchObject({
       ok: true,
