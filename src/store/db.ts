@@ -324,11 +324,28 @@ function newestLead(row: SessionRow, mode: string | undefined): string {
   return `The newest ${mode ? `${mode} ` : ''}conversation in this folder is “${row.title ?? 'untitled'}” (${row.id.slice(0, 8)}).`;
 }
 
-/** Whether a stored value is a message the rest of quail can use: an object with a role and text content. */
+/**
+ * Whether a stored value is a message the rest of quail can use: an object with a role and text content, whose tool
+ * calls, when it has any, each name a tool. Those are the fields read without a check wherever a conversation is
+ * resumed, replayed or sent (`m.content.trim()`, `call.function.name`). Nothing else is required, so that no
+ * conversation quail saved is refused: test/session-saved-shapes.test.ts holds every shape it writes to load.
+ */
 function isMessage(value: unknown): value is Message {
   if (typeof value !== 'object' || value === null) return false;
-  const { role, content } = value as { role?: unknown; content?: unknown };
-  return typeof role === 'string' && typeof content === 'string';
+  const { role, content, tool_calls } = value as { role?: unknown; content?: unknown; tool_calls?: unknown };
+  if (typeof role !== 'string' || typeof content !== 'string') return false;
+  return tool_calls === undefined || (Array.isArray(tool_calls) && tool_calls.every(isToolCall));
+}
+
+/**
+ * Whether a stored value is a tool call: an object whose `function` has a name. The arguments are not looked at:
+ * every reader takes them through canonicalArguments or a try, and older versions stored them as an object, as the
+ * JSON text a hosted model sent, or not at all.
+ */
+function isToolCall(value: unknown): boolean {
+  if (typeof value !== 'object' || value === null) return false;
+  const fn = (value as { function?: unknown }).function;
+  return typeof fn === 'object' && fn !== null && typeof (fn as { name?: unknown }).name === 'string';
 }
 
 /**

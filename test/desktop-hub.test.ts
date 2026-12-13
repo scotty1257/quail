@@ -531,6 +531,8 @@ describe('a saved conversation whose messages are damaged', () => {
     ['cut in the middle of a string', '[{"role":"user","content":"cut of'],
     ['an object, not a list', '{"role":"user"}'],
     ['a list with a message that has no text', '[{"role":"user","content":"hi"},{"role":"assistant","content":null}]'],
+    ['a list with a tool call that names no tool', '[{"role":"assistant","content":"","tool_calls":[{}]}]'],
+    ['a list with tool calls that are not a list', '[{"role":"assistant","content":"","tool_calls":"x"}]'],
   ];
   let saved = 0;
   /** Saves a conversation in `cwd`, newer than every one saved before it, then overwrites its stored messages. */
@@ -592,6 +594,30 @@ describe('a saved conversation whose messages are damaged', () => {
     }
     expect(hub.live()).toEqual([]);
     expect(newest).not.toBe(older);
+  });
+
+  it('Continue conversation passes on why the engine could not open a saved conversation', async () => {
+    // The conversation's folder is now a file: it is inside the roots, so only the engine that opens it finds out.
+    const folder = join(projectDir(), 'was-a-folder');
+    writeFileSync(folder, 'not a folder any more');
+    const id = save(folder);
+    const reply = await client().call('session.attach', { sessionId: id, afterSeq: 0 });
+    expect(reply.ok === false && reply.error).toEqual({
+      code: 'notFound',
+      message: `The folder ${folder} does not exist. Choose an existing folder.`,
+    });
+    expect(hub.live()).toEqual([]);
+    // Two tabs asking at once share the one attempt, and are both told why.
+    const replies = await Promise.all(
+      [1, 2].map(() => client().call('session.attach', { sessionId: id, afterSeq: 0 })),
+    );
+    for (const r of replies) expect(r.ok === false && r.error.message).toContain('does not exist');
+    // A conversation that was never saved is still "no such conversation".
+    const unknown = await client().call('session.attach', { sessionId: 'never-saved-0000', afterSeq: 0 });
+    expect(unknown.ok === false && unknown.error).toEqual({
+      code: 'notFound',
+      message: 'No conversation has that session id. Check the link.',
+    });
   });
 
   it('a prefix of a saved id names no conversation, and starts none', async () => {

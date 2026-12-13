@@ -237,6 +237,21 @@ describe('loading a session whose saved messages are damaged', () => {
     ['a message whose content is null', '[{"role":"user","content":"hello"},{"role":"assistant","content":null}]'],
     ['a message whose content is a list', '[{"role":"user","content":["hello"]}]'],
     ['a message with no role', '[{"content":"hello"}]'],
+    // Tool calls are read by name wherever a conversation is resumed, replayed or sent: `call.function.name`.
+    ['tool calls that are a string', '[{"role":"assistant","content":"","tool_calls":"x"}]'],
+    ['tool calls that are an object', '[{"role":"assistant","content":"","tool_calls":{"function":{"name":"x"}}}]'],
+    ['tool calls that are null', '[{"role":"assistant","content":"","tool_calls":null}]'],
+    [
+      'a tool call that is null',
+      '[{"role":"assistant","content":"","tool_calls":[null]},{"role":"tool","content":"x"}]',
+    ],
+    ['a tool call with no function', '[{"role":"assistant","content":"","tool_calls":[{}]}]'],
+    ['a tool call whose function is a string', '[{"role":"assistant","content":"","tool_calls":[{"function":"x"}]}]'],
+    ['a tool call with no name', '[{"role":"assistant","content":"","tool_calls":[{"function":{"arguments":{}}}]}]'],
+    [
+      'a tool call whose name is not text',
+      '[{"role":"assistant","content":"","tool_calls":[{"function":{"name":"x","arguments":{}}},{"function":{"name":7}}]}]',
+    ],
   ];
   const save = (id: string, o: { title?: string; cwd?: string; messages?: string } = {}) => {
     store.saveSession({ id, mode: 'chat', model: 'm', title: o.title ?? id, cwd: o.cwd ?? '/x' }, [

@@ -105,7 +105,7 @@ export class SessionHub {
   /** Conversations being saved and closed for idleness; an attach waits for the save before reopening one. */
   private readonly closing = new Map<string, Promise<void>>();
   /** Conversations being reopened from their save, so a second attach waits for the same one. */
-  private readonly reopening = new Map<string, Promise<Conversation | undefined>>();
+  private readonly reopening = new Map<string, Promise<Reopened>>();
   /** Saved conversations an open is resuming, until its host has replied; a second open of one waits, then joins. */
   private readonly resuming = new Map<string, Promise<void>>();
   /** Read-only watchers of every conversation's event frames. They are not clients and are never in `clients`. */
@@ -317,20 +317,20 @@ export class SessionHub {
     if (!conversation) {
       // Two tabs reattaching at once after a restart share one reopen, so one engine serves the conversation.
       const pending = this.reopening.get(sessionId);
-      if (pending) conversation = await pending;
+      let outcome: Reopened;
+      if (pending) outcome = await pending;
       else {
         const opening = this.reopen(sessionId);
         this.reopening.set(sessionId, opening);
         try {
-          conversation = await opening;
+          outcome = await opening;
         } finally {
           this.reopening.delete(sessionId);
         }
-        reopened = conversation !== undefined;
+        reopened = 'conversation' in outcome;
       }
-    }
-    if (!conversation) {
-      return reply(client, frame.requestId, 'notFound', 'No conversation has that session id. Check the link.');
+      if ('refusal' in outcome) return reply(client, frame.requestId, outcome.refusal.code, outcome.refusal.message);
+      conversation = outcome.conversation;
     }
     const snapshot = conversation.host.snapshotResult() ?? {};
     const missed = conversation.buffer.filter((f) => f.seq > afterSeq);
@@ -359,13 +359,20 @@ export class SessionHub {
    * Opens a saved conversation that isn't running (the server restarted, or it was closed for being idle), so a
    * link to it still works. Its folder must still be inside the roots. The id must be whole: a prefix would open a
    * conversation under another id than the one the client follows. Throws the store's DamagedSession for a
-   * conversation whose saved messages cannot be read, before any engine is made for it.
+   * conversation whose saved messages cannot be read, before any engine is made for it. When the engine itself
+   * refuses to open it, its refusal is the answer: "no conversation has that id" would be false, and would send the
+   * owner looking for a wrong link.
    */
-  private async reopen(sessionId: string): Promise<Conversation | undefined> {
+  private async reopen(sessionId: string): Promise<Reopened> {
     const saved = store.loadSessionById(sessionId);
-    if (!saved || this.folderRefusal(saved.cwd)) return undefined;
-    // Nobody is watching yet: the client that asked attaches once this returns, and gets the replay then.
-    const nobody: Client = { id: 0, out: { send: () => {} }, operator: false, following: new Set() };
+    if (!saved || this.folderRefusal(saved.cwd)) return NO_SUCH_CONVERSATION;
+    // Nobody is watching yet: the client that asked attaches once this returns, and gets the replay then. Only the
+    // engine's reply to the open is kept, in case it is a refusal.
+    let refusal: Refusal | undefined;
+    const keepRefusal = (frame: Frame) => {
+      if (frame.kind === 'reply' && !frame.ok) refusal = frame.error;
+    };
+    const nobody: Client = { id: 0, out: { send: keepRefusal }, operator: false, following: new Set() };
     const host = this.newHost(nobody);
     await host.handle(
       this.renamed(nobody, {
@@ -376,10 +383,10 @@ export class SessionHub {
       }),
     );
     const conversation = this.conversations.get(sessionId);
-    if (!conversation) return undefined;
+    if (!conversation) return refusal ? { refusal } : NO_SUCH_CONVERSATION;
     conversation.clients.clear();
     host.notice('This conversation was reopened from its last save.');
-    return conversation;
+    return { conversation };
   }
 
   /**
@@ -454,6 +461,17 @@ export class SessionHub {
     return `${cwd} is outside the folders quail may use here (${this.roots.join(', ')}). Choose a folder inside one.`;
   }
 }
+
+/** Why a request was refused, as a reply carries it. */
+type Refusal = { code: ErrorCode; message: string };
+
+/** What reopening a saved conversation came to: the running conversation, or why there is none. */
+type Reopened = { conversation: Conversation } | { refusal: Refusal };
+
+/** The answer for an id no saved conversation has, and for one whose folder quail may no longer use here. */
+const NO_SUCH_CONVERSATION: Reopened = {
+  refusal: { code: 'notFound', message: 'No conversation has that session id. Check the link.' },
+};
 
 function resolvedRoot(root: string): string | undefined {
   try {
