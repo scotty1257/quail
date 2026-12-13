@@ -149,7 +149,7 @@ describe('checkpoints: files git cannot stage are skipped, not fatal (#183)', ()
       try {
         const cps = new Checkpoints(cwd);
         const cp = await cps.snapshot('t', 0);
-        expect(cps.takeWarning()).toMatch(/^Checkpoints leave out locked\.txt because git could not read it,/);
+        expect(cps.takeWarning()).toMatch(/^Checkpoints leave out locked\.txt because git could not add it \(/);
         expect(cp).toBeDefined();
         writeFileSync(join(cwd, 'a.txt'), 'two');
         expect(await cps.changedSince(cp!)).toEqual(['M\ta.txt']);
@@ -215,7 +215,7 @@ describe('checkpoints: the owner is told which files a snapshot leaves out (#183
       const cps = new Checkpoints(cwd);
       expect(await cps.snapshot('t', 0)).toBeDefined();
       expect(cps.takeWarning()).toBe(
-        "Checkpoints leave out box/new/ and locked.txt because git could not read them, so /rewind can't restore them.",
+        "Checkpoints leave out box/new/ and locked.txt because git could not add them (an unreadable file, or a repository with no commit yet), so /rewind can't restore them. Make them readable, or commit there, to include them.",
       );
       expect(cps.takeWarning()).toBeUndefined();
       // Every tool call and every turn stages again: the same files are not announced again.
@@ -252,7 +252,7 @@ describe('checkpoints: the owner is told which files a snapshot leaves out (#183
       const cps = new Checkpoints(cwd);
       expect(await cps.snapshot('t', 0)).toBeDefined();
       expect(cps.takeWarning()).toBe(
-        "Checkpoints leave out pgdata/ because git could not read it, so /rewind can't restore it.",
+        "Checkpoints leave out pgdata/ because git could not add it (an unreadable file, or a repository with no commit yet), so /rewind can't restore it. Make it readable, or commit there, to include it.",
       );
     } finally {
       chmodSync(join(cwd, 'pgdata'), 0o755);
@@ -261,7 +261,7 @@ describe('checkpoints: the owner is told which files a snapshot leaves out (#183
 
   it('lists a few names and counts the rest', () => {
     expect(leftOutNotice(['a', 'b', 'c', 'd', 'e', 'f'])).toBe(
-      "Checkpoints leave out a, b, c and 3 more because git could not read them, so /rewind can't restore them.",
+      "Checkpoints leave out a, b, c and 3 more because git could not add them (an unreadable file, or a repository with no commit yet), so /rewind can't restore them. Make them readable, or commit there, to include them.",
     );
     expect(leftOutNotice(['a', 'b', 'c', 'd'])).toMatch(/^Checkpoints leave out a, b, c and 1 more because/);
     expect(leftOutNotice(['a', 'b', 'c'])).toMatch(/^Checkpoints leave out a, b and c because/);

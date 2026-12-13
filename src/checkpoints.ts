@@ -915,7 +915,7 @@ function nameList(paths: string[]): string {
 /** The notice that snapshots leave these paths out: the first few by name, then how many more. */
 export function leftOutNotice(paths: string[]): string {
   const them = paths.length === 1 ? 'it' : 'them';
-  return `Checkpoints leave out ${nameList(paths)} because git could not read ${them}, so /rewind can't restore ${them}.`;
+  return `Checkpoints leave out ${nameList(paths)} because git could not add ${them} (an unreadable file, or a repository with no commit yet), so /rewind can't restore ${them}. Make ${them} readable, or commit there, to include ${them}.`;
 }
 
 /** The notice that these folders are repositories of their own, which a snapshot holds as a commit id with no files. */
