@@ -196,6 +196,24 @@ describe('the browser stylesheet', () => {
     expect(rule).toMatch(/height:\s*var\(--viewport-height,\s*100dvh\)/);
   });
 
+  it('centres the bird in the collapsed rail by its two empty right-hand columns, and only there', () => {
+    // The rail's heading link holds the bird alone; everywhere else it also holds the name.
+    const rule = CSS.match(/\.shell-heading > :only-child\s*\{([^}]*)\}/)?.[1] ?? '';
+    expect(rule).toMatch(/translate:\s*var\(--spacing-0-5\) 0/);
+  });
+
+  it('opens a section-sized gap above Recent, so it does not read as a seventh page', () => {
+    // Two sections sit 8px apart (each pads its block by --spacing-1); the pages' section already gives Recent one.
+    const rule = CSS.match(/\.shell-recent\s*\{([^}]*)\}/)?.[1] ?? '';
+    expect(rule).toMatch(/margin-block-start:\s*var\(--spacing-1\)/);
+  });
+
+  it("leaves room above the phone bar's title, so its clipping box does not shave accents or emoji", () => {
+    const rule = CSS.match(/\.shell-title\s*\{([^}]*)\}/)?.[1] ?? '';
+    expect(rule).toMatch(/overflow:\s*hidden/);
+    expect(rule).toMatch(/padding-block:\s*var\(--spacing-1\) var\(--spacing-0-5\)/);
+  });
+
   // Structural names the tests read (or that mark a part) and that need no rule of their own.
   const HOOKS = new Set(['approval-what', 'code-lang', 'prompt-items', 'context']);
 

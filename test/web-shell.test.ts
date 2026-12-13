@@ -171,6 +171,63 @@ describe('the app shell', () => {
     expect(html).toMatch(new RegExp(`id="${group}"[^>]*inert`));
   });
 
+  describe('while the open conversation is hidden under Recent', () => {
+    const conversation = {
+      current: 'conversation' as const,
+      currentId: 'b',
+      recent: [
+        { id: 'a', title: 'Alpha' },
+        { id: 'b', title: 'Beta' },
+      ],
+    };
+    /** The rail's Recent button, which opens the list beside it. */
+    const railRecent = (html: string) => html.match(/<button[^>]*aria-label="Recent"[^>]*>/)?.[0];
+
+    it('marks Recent as the current page when the list is folded', () => {
+      stored({ 'quail.sidebar.recentCollapsed': 'true' });
+      const row = recentRow(render(conversation));
+      expect(row).toContain('aria-expanded="false"');
+      expect(row).toContain('data-selected="selected"');
+      expect(row).toContain('aria-current="page"');
+    });
+
+    it('marks Recent as the current page in the rail', () => {
+      stored({ 'quail.sidebar.collapsed': 'true' });
+      const button = railRecent(render(conversation));
+      expect(button).toContain('data-selected="selected"');
+      expect(button).toContain('aria-current="page"');
+    });
+
+    it('leaves Recent unmarked while its list shows the open conversation', () => {
+      const html = render(conversation);
+      const row = recentRow(html);
+      expect(row).toContain('aria-expanded="true"');
+      expect(row).not.toContain('data-selected');
+      expect(row).not.toContain('aria-current');
+      expect(html.match(/aria-current="page"/g)).toHaveLength(1);
+      expect(links(html).find((l) => l.current)?.href).toBe('/c/b');
+    });
+
+    it('leaves Recent unmarked when the open page is not one of its conversations', () => {
+      stored({ 'quail.sidebar.collapsed': 'true' });
+      const elsewhere = railRecent(render({ ...conversation, current: 'memory', currentId: undefined }));
+      expect(elsewhere).not.toContain('data-selected');
+      expect(elsewhere).not.toContain('aria-current');
+      stored({ 'quail.sidebar.recentCollapsed': 'true' });
+      const notListed = recentRow(render({ ...conversation, currentId: 'zzz' }));
+      expect(notListed).not.toContain('data-selected');
+      expect(notListed).not.toContain('aria-current');
+    });
+  });
+
+  it('marks Recent so the stylesheet can set it apart from the pages, in the sidebar and the rail', () => {
+    const recent = [{ id: 'a', title: 'Alpha' }];
+    expect(recentRow(render({ current: 'home', recent }))).toMatch(/class="[^"]*\bshell-recent\b/);
+    stored({ 'quail.sidebar.collapsed': 'true' });
+    const rail = render({ current: 'home', recent }).match(/<button[^>]*aria-label="Recent"[^>]*>/)?.[0];
+    expect(rail).toMatch(/class="[^"]*\bshell-recent\b/);
+  });
+
   it('leaves Recent out when there are none', () => {
     expect(render({ current: 'home' })).not.toContain('Recent');
     expect(render({ current: 'home', recent: [] })).not.toContain('Recent');

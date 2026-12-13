@@ -70,8 +70,27 @@
 }
 
 /*
+ * In the collapsed rail the heading link holds the bird alone. Astryx centres its 40px box in the 48px rail, but the
+ * art's two right-hand columns are empty, so the bird looks 2px left of the icons below; this moves it by that much.
+ */
+.shell-heading > :only-child {
+  translate: var(--spacing-0-5) 0;
+}
+
+/*
+ * Recent sits apart from the pages by the gap Astryx puts between two sections (8px: each pads its block by
+ * --spacing-1, and the pages' section already gives one), so it does not read as a seventh page. Astryx puts the
+ * caller's class on the row's button, which comes before its list, so the margin opens above the row and its list
+ * stays tight under it, in the sidebar and in the rail alike.
+ */
+.shell-recent {
+  margin-block-start: var(--spacing-1);
+}
+
+/*
  * The phone bar: the name, then the open conversation's title, cut with an ellipsis rather than widening the bar. The
- * title sits on the bottom edge with the name's line height and padding, so the two words share a baseline.
+ * title sits on the bottom edge with the name's line height and bottom padding, so the two words share a baseline.
+ * Its line box is one em, so the padding above gives tall glyphs (accented capitals, emoji) room inside its clip.
  */
 .shell-phone-head {
   display: flex;
@@ -87,7 +106,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   line-height: 1;
-  padding-block-end: var(--spacing-0-5);
+  padding-block: var(--spacing-1) var(--spacing-0-5);
   color: var(--color-text-secondary);
 }
 
