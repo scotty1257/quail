@@ -414,6 +414,7 @@ export class Session {
   clear() {
     this.egress.reset();
     this.lastReminder = '';
+    this.lastGitStatus = undefined;
     this.messages = [];
     this.compactedAway = 0;
     this.compactedTurns = 0;
@@ -511,7 +512,9 @@ export class Session {
     this.messages = this.summary ? keptTurns(tail, this.summary, tokensOf) : tail;
     this.compactedAway += cut;
     this.recorder.markRewritten();
+    // The dropped turns may have carried the reminder and the git status: the next message carries them again.
     this.lastReminder = '';
+    this.lastGitStatus = undefined;
     const prefix = estimateTokens(this.frozenPrefix.system + JSON.stringify(this.frozenPrefix.tools), {
       model: this.model,
     });
@@ -581,7 +584,9 @@ export class Session {
     // Still over the target (one huge turn)? Keep only the newest tool result in full.
     if (trimmed.reduce((a, m) => a + tokensOf(m), 0) > allowance) this.trimToolOutput(1);
     this.recorder.markRewritten();
+    // The summarised turns may have carried the reminder and the git status: the next message carries them again.
     this.lastReminder = '';
+    this.lastGitStatus = undefined;
     this.sinceCompaction = 0;
     const systemTokens = estimateTokens(this.frozenPrefix.system + JSON.stringify(this.frozenPrefix.tools), {
       model: this.model,
@@ -882,6 +887,8 @@ export class Session {
     this.nextStep = 'user';
 
     let extra: string | undefined;
+    // beforeTurn records the git status it put in `extra` as told; a message a hook blocks never reaches the model.
+    const toldGitStatus = this.lastGitStatus;
     if (this.beforeTurn) {
       const gen = this.beforeTurn(this, input, opts.signal);
       for (;;) {
@@ -898,6 +905,7 @@ export class Session {
     if (h) {
       for (const w of h.warnings) yield { type: 'notice', text: w };
       if (h.block) {
+        this.lastGitStatus = toldGitStatus;
         yield { type: 'notice', text: blockedByHook(h.block) };
         return;
       }

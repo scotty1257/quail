@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -63,7 +64,7 @@ describe('compaction in the loop', () => {
   const isCompaction = (r: { messages: { content: string }[] }) =>
     r.messages.at(-1)!.content.startsWith('[compaction]');
 
-  async function session() {
+  async function session(patch: Partial<Config> = {}) {
     const { createSession } = await import('../src/modes');
     const cwd = mkdtempSync(join(tmpdir(), 'quail-cmp-proj-'));
     writeFileSync(join(cwd, 'big.txt'), 'lorem ipsum dolor sit amet '.repeat(300));
@@ -77,6 +78,7 @@ describe('compaction in the loop', () => {
       compaction: { trigger: 0.5, target: 0.3, cooldownSteps: 3 },
       checks: { ...DEFAULTS.checks, auto: 'off', lspDiagnostics: false },
       models: { ...DEFAULTS.models, code: 'small', fast: 'small' },
+      ...patch,
     };
     const s = createSession({ config, mode: 'code', cwd, model: 'small' });
     s.think = false;
@@ -202,5 +204,61 @@ describe('compaction in the loop', () => {
     expect(s.indexAt(s.position(3))).toBe(3);
     expect(s.indexAt(s.position(0))).toBe(0);
     expect(s.indexAt(4)).toBeUndefined();
+  });
+
+  describe('the git status after the conversation lost the message that carried it', () => {
+    const filler = ' padding'.repeat(200);
+    const lastSent = () => fake.requests.at(-1)!.messages.at(-1)!.content;
+    /** A code session in a git repository whose first turn carried the status, and only the first. */
+    async function twoTurns(patch: Partial<Config> = {}) {
+      const s = await session(patch);
+      execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: s.cwd });
+      s.config.compaction = { trigger: 0.99, target: 0.3, cooldownSteps: 3 }; // only the explicit calls here
+      fake.responder = (r) => (isCompaction(r) ? facts('two questions', 'none') : undefined);
+      fake.script = [{ content: 'one' }, { content: 'two' }, { content: 'three' }];
+      await go(s, `first question${filler}`);
+      await go(s, `second question${filler}`);
+      expect(s.messages[0].content).toMatch(/^<git_status>/);
+      expect(s.messages[2].content).not.toMatch(/<git_status>/);
+      return s;
+    }
+
+    it('sends it again after a compaction summarised that message away', async () => {
+      const s = await twoTurns();
+      const system = fake.requests.at(-1)!.messages[0];
+      expect(await s.compact()).toBe('compacted');
+      expect(s.messages.some((m) => m.content.includes('first question'))).toBe(false);
+      await go(s, 'third question');
+      expect(lastSent()).toMatch(/<git_status>\nbranch: main/);
+      // Only the message grows: the prefix the server caches is the same.
+      expect(fake.requests.at(-1)!.messages[0]).toEqual(system);
+    });
+
+    it('sends it again after the oldest turns were dropped to make room', async () => {
+      const s = await twoTurns();
+      expect(s.dropOldTurns()).toBeGreaterThan(0);
+      await go(s, 'third question');
+      expect(lastSent()).toMatch(/<git_status>\nbranch: main/);
+    });
+
+    it('sends it again after /clear', async () => {
+      const s = await twoTurns();
+      s.clear();
+      await go(s, 'a new start');
+      expect(lastSent()).toMatch(/<git_status>\nbranch: main/);
+    });
+
+    it('sends a status a UserPromptSubmit hook kept from the model with the next message', async () => {
+      const s = await twoTurns({
+        hooks: [{ event: 'UserPromptSubmit', command: 'if grep -q BLOCKME; then echo "not that one" >&2; exit 2; fi' }],
+      });
+      writeFileSync(join(s.cwd, 'new.txt'), 'n'); // the status changes before the blocked message
+      const sent = fake.requests.length;
+      const evs = await go(s, 'BLOCKME please');
+      expect(evs).toContainEqual({ type: 'notice', text: expect.stringMatching(/hook blocked this message/) });
+      expect(fake.requests).toHaveLength(sent);
+      await go(s, 'third question');
+      expect(lastSent()).toMatch(/<git_status>[\s\S]*new\.txt/);
+    });
   });
 });
