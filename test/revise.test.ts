@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Message } from 'ollama';
@@ -9,7 +9,9 @@ import type { AgentEvent, Session } from '../src/agent/session';
 import { shellContext } from '../src/attachments';
 import type { Fixture } from '../src/bench/fixture';
 import { type Config, DEFAULTS } from '../src/config';
+import { switchMode } from '../src/interaction/lifecycle';
 import { reviseConversation } from '../src/interaction/revise';
+import { runCommand } from '../src/interaction/slash';
 import type { CommandHost } from '../src/interaction/slash/host';
 import * as store from '../src/store/db';
 import { FakeOllama } from './fake-ollama';
@@ -516,11 +518,12 @@ describe('cutting a session', () => {
     const grep = (p: string) => ({ tool_calls: [{ function: { name: 'grep', arguments: { pattern: p } } }] });
 
     /** One turn, then a long second turn that compaction cuts the first one out of. */
-    async function compacted() {
+    async function compacted(patch: Partial<Config> = {}) {
       const s = await session({
         context: { default: 6000 },
         watchdog: { requestSec: 0, maxTokens: 1000 },
         compaction: { trigger: 0.5, target: 0.3, cooldownSteps: 3 },
+        ...patch,
       });
       writeFileSync(join(s.cwd, 'a.txt'), 'lorem ipsum dolor sit amet '.repeat(300));
       fake.script = [{ content: 'ok' }];
@@ -571,6 +574,81 @@ describe('cutting a session', () => {
       expect(userTurns(s.messages, s.compactedTurns).map((t) => [t.number, t.text])).toEqual([
         [2, 'what was the task?'],
       ]);
+    });
+
+    // A mode switch makes a new session for the same conversation. Its positions (what a checkpoint records) must
+    // go on counting the messages compaction took, or /retry and /rewind pick another turn's checkpoint (#203).
+    describe.each([
+      ['with no mode switch', 'never'],
+      ['then /chat and back to /code', 'after'],
+      ['after /chat and back to /code', 'before'],
+    ] as const)('a turn that writes a file, %s', (_name, switched) => {
+      const write = {
+        tool_calls: [{ function: { name: 'write_file', arguments: { path: 'made.txt', content: 'x' } } }],
+      };
+      /** The parts of a front end /retry and /rewind use, around `s`. */
+      const hostFor = (s: Session, over: Partial<CommandHost> = {}) =>
+        ({
+          session: () => s,
+          busy: () => false,
+          commands: () => [],
+          notice: vi.fn(),
+          say: vi.fn(),
+          pick: async () => undefined,
+          confirm: async () => undefined,
+          resetTranscript: async () => {},
+          refresh: () => {},
+          submit: async () => {},
+          ...over,
+        }) as unknown as CommandHost;
+
+      async function wroteAFile() {
+        const before = await compacted({ checkpoints: true });
+        // One compaction is the case; a second in the turn under test would move what is being measured.
+        before.config.compaction = { ...before.config.compaction, trigger: 50 };
+        const roundTrip = (from: Session) => {
+          const back = switchMode(switchMode(from, 'chat'), 'code');
+          back.think = false;
+          return back;
+        };
+        const writer = switched === 'before' ? roundTrip(before) : before;
+        fake.script = [write, { content: 'made it' }];
+        await go(writer, 'make a file');
+        await writer.checkpoints!.idle();
+        const s = switched === 'after' ? roundTrip(writer) : writer;
+        const positions = [before.position(), s.position()];
+        expect(existsSync(join(s.cwd, 'made.txt'))).toBe(true);
+        const turn = userTurns(s.messages, s.compactedTurns).at(-1)!;
+        expect([turn.number, turn.text]).toEqual([3, 'make a file']);
+        return { s, turn, cp: s.checkpoints!.list.at(-1)!, positions };
+      }
+
+      it('has its checkpoint at its own first message, counted as before', async () => {
+        const { s, turn, cp, positions } = await wroteAFile();
+        expect(positions[1]).toBe(positions[0]);
+        expect(cp.label).toBe('make a file');
+        expect(s.indexAt(cp.messageCount)).toBe(turn.index);
+      });
+
+      it('/retry takes that file away again and cuts where the turn began', async () => {
+        const { s, turn } = await wroteAFile();
+        const host = hostFor(s);
+        expect(await reviseConversation(host, { action: 'retry' })).toMatchObject({ ok: true, turn: 3 });
+        expect(host.notice).toHaveBeenCalledWith('Retrying — restored 1 file first.', 'info');
+        expect(existsSync(join(s.cwd, 'made.txt'))).toBe(false);
+        expect(s.messages).toHaveLength(turn.index);
+        // What is left ends with the answer to the turn before, whole.
+        expect(s.messages.at(-1)).toMatchObject({ role: 'assistant', content: 'done' });
+      });
+
+      it('/rewind to that turn takes the file away and cuts where the turn began', async () => {
+        const { s, turn, cp } = await wroteAFile();
+        const host = hostFor(s, { pick: async () => cp.sha });
+        expect(await runCommand(host, '/rewind')).toBe('ran');
+        expect(existsSync(join(s.cwd, 'made.txt'))).toBe(false);
+        expect(s.messages).toHaveLength(turn.index);
+        expect(userTurns(s.messages, s.compactedTurns).map((t) => t.number)).toEqual([2]);
+      });
     });
 
     it('a resumed conversation that was emptied still carries its summary', async () => {

@@ -599,6 +599,14 @@ export class Session {
   }
 
   /**
+   * Count positions as `from` does. For a session that carries the same conversation on (a mode switch): the
+   * checkpoints it takes over recorded positions there, and each must go on naming the same message here.
+   */
+  continuePositions(from: Session) {
+    this.compactedAway = from.compactedAway;
+  }
+
+  /**
    * The index in `messages` of a position from `position`, or undefined when it is gone: its turn was summarised
    * away, or it is past the end. Index 0 is refused once compaction has run, since truncating there would also
    * drop the summary carried by the first kept message.
