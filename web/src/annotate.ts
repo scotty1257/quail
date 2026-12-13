@@ -42,7 +42,7 @@ export type Op =
   | { kind: 'crop'; rect: Rect };
 
 /** What a step of the history did, for the words the live region says. */
-export type Action = 'highlight' | 'text' | 'move' | 'redact' | 'crop' | 'reset';
+export type Action = 'highlight' | 'text' | 'move' | 'edit' | 'redact' | 'crop' | 'reset';
 
 /** A state the document can go back or forward to, and the action that lies between it and the next one. */
 interface Step {
@@ -80,6 +80,18 @@ export function moveText(doc: Doc, index: number, to: Point): Doc {
   return change(doc, doc.ops.with(index, { ...op, x: to.x, y: to.y }), 'move');
 }
 
+/**
+ * The document with the label at `index` typed again as `label`, or removed when `label` is undefined (its words were
+ * all deleted). Unchanged when that mark is not text or nothing in it differs.
+ */
+export function editText(doc: Doc, index: number, label: Op | undefined): Doc {
+  const op = doc.ops[index];
+  if (op?.kind !== 'text' || (label && label.kind !== 'text')) return doc;
+  if (!label) return change(doc, doc.ops.toSpliced(index, 1), 'edit');
+  if (JSON.stringify(op) === JSON.stringify(label)) return doc;
+  return change(doc, doc.ops.with(index, label), 'edit');
+}
+
 /** The document with every mark removed, as one step undo brings back. With no marks there is nothing to do. */
 export function resetDoc(doc: Doc): Doc {
   return doc.ops.length ? change(doc, [], 'reset') : doc;
@@ -115,6 +127,7 @@ const DID: Record<Action, string> = {
   highlight: 'Highlighted',
   text: 'Added text',
   move: 'Moved text',
+  edit: 'Changed text',
   redact: 'Blacked out an area',
   crop: 'Cropped the image',
   reset: 'Removed every mark',
@@ -124,6 +137,7 @@ const NOUN: Record<Action, string> = {
   highlight: 'highlight',
   text: 'text',
   move: 'text move',
+  edit: 'text change',
   redact: 'black out',
   crop: 'crop',
   reset: 'reset',

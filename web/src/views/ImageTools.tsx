@@ -223,6 +223,7 @@ export const ToolOptions = memo(function ToolOptions({
   cropping,
   onApplyCrop,
   onCancelCrop,
+  notice,
 }: {
   tool: ToolId;
   /** The chosen tool's colour. */
@@ -235,6 +236,8 @@ export const ToolOptions = memo(function ToolOptions({
   cropping: boolean;
   onApplyCrop: () => void;
   onCancelCrop: () => void;
+  /** Said in place of the tool's hint, about what the last use of it did: an area too small to black out. */
+  notice?: string;
 }): ReactNode {
   const spec = TOOLS.find((t) => t.id === tool) ?? TOOLS[0];
   const choices =
@@ -269,8 +272,8 @@ export const ToolOptions = memo(function ToolOptions({
       {choices && (
         <Toolbar className="viewer-choices" label={`${spec.name} options`} size="sm" startContent={choices} />
       )}
-      <Text as="p" type="supporting" className="viewer-hint">
-        {spec.hint}
+      <Text as="p" type="supporting" className="viewer-hint" data-notice={notice ? '' : undefined}>
+        {notice ?? spec.hint}
       </Text>
     </div>
   );

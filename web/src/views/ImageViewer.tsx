@@ -25,13 +25,13 @@ import {
   type Doc,
   dragHandle,
   EMPTY_DOC,
+  editText,
   HANDLES,
   type Handle,
   HIGHLIGHT_INKS,
   hitText,
   inkSize,
   isDirty,
-  moveText,
   nudgeRect,
   type Op,
   type Point,
@@ -48,22 +48,30 @@ import {
   TEXT_SIZES,
   textFont,
   undo,
-  visibleSize,
 } from '../annotate';
 import {
   base64Bytes,
-  bytesBase64,
-  drawingFor,
   type Encoding,
-  editedName,
   imageRoom,
   type Picture,
-  pickExport,
   redactionBlock,
   scaledNotice,
-  TOO_LARGE_AFTER_EDIT,
   workingSize,
 } from '../attachment';
+import {
+  type Box,
+  closeAction,
+  DRAG_SLOP,
+  type Easel,
+  exportEdit,
+  finishGesture,
+  type Gesture,
+  LEAST_BOX,
+  type Pending,
+  SAVE_FAILED,
+  shownOps,
+  TOO_SMALL_TO_BLACK_OUT,
+} from '../imageedit';
 import {
   actualSize,
   fitView,
@@ -143,36 +151,32 @@ function encode(canvas: HTMLCanvasElement, encoding: Encoding): Promise<Blob> {
   });
 }
 
-/** A rectangle being placed: a crop waiting for Apply, or an area to black out placed from the keyboard. */
-interface Box {
-  kind: 'crop' | 'redact';
-  rect: Rect;
-}
-
-/** Text being typed, before it is a mark. `x` and `y` are the box's top left, in image pixels. */
+/**
+ * Text being typed, before it is a mark. `x` and `y` are the box's top left, in image pixels. A label pressed to be
+ * typed again carries its `index` in the marks, and keeps its own colour and size.
+ */
 interface Draft {
   x: number;
   y: number;
   text: string;
+  index?: number;
+  color?: string;
+  size?: number;
 }
 
-/** What one pointer, or two, is in the middle of. Kept in a ref: a drag must not wait for a render. */
-type Gesture =
-  | { kind: 'pan'; last: Point }
-  | { kind: 'pinch'; last: [Point, Point] }
-  | { kind: 'stroke'; op: Extract<Op, { kind: 'stroke' }> }
-  | { kind: 'redact'; from: Point; rect: Rect }
-  | { kind: 'crop'; from: Point; before: Box | undefined }
-  | { kind: 'place'; at: Point }
-  | { kind: 'moveText'; index: number; grip: Point; to: Point; moved: boolean };
+/** A canvas of `size` to draw the export on, and its encoder (exportEdit). */
+function canvasEasel(size: Size): Easel {
+  const canvas = document.createElement('canvas');
+  canvas.width = size.width;
+  canvas.height = size.height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('The browser gave no canvas to draw on.');
+  return { ctx, encode: async (encoding) => new Uint8Array(await (await encode(canvas, encoding)).arrayBuffer()) };
+}
 
 /** A drag of the rectangle being placed, or of the text being typed, by its own handle. */
 type OverlayDrag = { kind: 'box'; handle: Handle | 'move'; last: Point } | { kind: 'draft'; last: Point } | undefined;
 
-/** A press that moves less than this, in CSS pixels, is a press and not a drag. */
-const DRAG_SLOP = 4;
-/** The smallest side a crop is given, in CSS pixels at the current zoom: its handles must not sit on each other. */
-const LEAST_BOX = 16;
 /** The smallest font the box for typing is set in. Below 16px iOS Safari zooms the page when it takes focus. */
 const LEAST_INPUT_FONT = 16;
 
@@ -217,6 +221,8 @@ export function ViewerPanel({
   const [asking, setAsking] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string>();
+  /** The last area dragged to black out was too small to tell from a press: the hint line says so until the next. */
+  const [tooSmall, setTooSmall] = useState(false);
   /** Bumped to draw the canvas again for a change that is not in state: a stroke or a rectangle mid-drag. */
   const [, setTick] = useState(0);
 
@@ -288,18 +294,16 @@ export function ViewerPanel({
     if (base) setView((v) => resizeView(v, content, before, stage));
   }, [stage.width, stage.height]);
 
-  /** The marks to draw now: the document, with whatever a drag or a rectangle being placed adds for the moment. */
-  function liveOps(): Op[] {
+  /** What shows beside the document's marks for the moment: a drag's progress, the rectangle being placed. */
+  function pending(): Pending {
     const g = gesture.current;
-    let ops = doc.ops;
-    if (g?.kind === 'stroke') ops = [...ops, g.op];
-    if (g?.kind === 'redact') ops = [...ops, { kind: 'redact', rect: g.rect }];
-    if (g?.kind === 'moveText' && g.moved) {
-      const op = ops[g.index];
-      if (op?.kind === 'text') ops = ops.with(g.index, { ...op, x: g.to.x, y: g.to.y });
-    }
-    if (box?.kind === 'redact') ops = [...ops, { kind: 'redact', rect: box.rect }];
-    return ops;
+    return {
+      box,
+      ...(g?.kind === 'stroke' ? { stroke: g.op } : {}),
+      ...(g?.kind === 'redact' ? { redact: g.rect } : {}),
+      ...(g?.kind === 'moveText' && g.moved ? { move: { index: g.index, to: g.to } } : {}),
+      ...(draft?.index === undefined ? {} : { hide: draft.index }),
+    };
   }
 
   // Drawn after every render: the document, the pending rectangle and a drag's progress all arrive as one.
@@ -310,7 +314,11 @@ export function ViewerPanel({
     if (canvas.height !== content.height) canvas.height = content.height;
     const ctx = canvas.getContext('2d');
     // Blacked-out areas sit on the blocks of the encoding the image is saved in, so the screen shows all they cover.
-    if (ctx) render(liveOps(), ctx, base.source, { font: family.current, block: redactionBlock(image.mime) });
+    if (ctx)
+      render(shownOps(doc.ops, pending()), ctx, base.source, {
+        font: family.current,
+        block: redactionBlock(image.mime),
+      });
   });
 
   /** Asks for one redraw at the next frame, however many pointer moves arrive before it. */
@@ -327,6 +335,7 @@ export function ViewerPanel({
     setDoc(next);
     setSaid(announce(action));
     setError(undefined);
+    setTooSmall(false);
   }
 
   /** Measures a line of text as the canvas will draw it, so the mark knows its own box. */
@@ -343,28 +352,42 @@ export function ViewerPanel({
     return { width: m.width, baseline: (size * TEXT_LINE - (ascent + descent)) / 2 + ascent };
   }
 
-  /** The marks with the text being typed as a mark too, when it has words. */
+  /**
+   * The marks with the text being typed as a mark too, when it has words. A label typed again replaces the one it
+   * was, or goes when its words were all deleted.
+   */
   function withDraft(current: Doc): Doc {
-    const text = draft?.text.trim();
-    if (!draft || !text) return current;
-    const m = measureText(text, textSize);
-    return addOp(current, {
+    if (!draft) return current;
+    const text = draft.text.trim();
+    const size = draft.size ?? textSize;
+    const m = measureText(text, size);
+    const label: Op = {
       kind: 'text',
       x: draft.x,
       y: draft.y,
       text,
-      color: inks.text,
-      size: textSize,
+      color: draft.color ?? inks.text,
+      size,
       width: m.width,
-      height: textSize * TEXT_LINE,
+      height: size * TEXT_LINE,
       baseline: m.baseline,
-    });
+    };
+    if (draft.index !== undefined) return editText(current, draft.index, text ? label : undefined);
+    return text ? addOp(current, label) : current;
   }
 
   function commitDraft() {
     const next = withDraft(doc);
+    const edited = draft?.index !== undefined;
     setDraft(undefined);
-    if (next !== doc) commit(next, 'text');
+    if (next !== doc) commit(next, edited ? 'edit' : 'text');
+  }
+
+  /** Opens a label to be typed again, in its own place, colour and size. */
+  function editLabel(index: number) {
+    const op = doc.ops[index];
+    if (op?.kind !== 'text') return;
+    setDraft({ x: op.x, y: op.y, text: op.text, index, color: op.color, size: op.size });
   }
 
   function startDraft(at?: Point) {
@@ -424,6 +447,7 @@ export function ViewerPanel({
     handlers.current.commitDraft();
     setTool(next);
     setAsking(false);
+    setTooSmall(false);
     setBox(next === 'crop' ? { kind: 'crop', rect: handlers.current.centreBox('crop') } : undefined);
   }, []);
 
@@ -450,11 +474,11 @@ export function ViewerPanel({
   const applyCrop = useCallback(() => handlers.current.applyBox(), []);
   const cancelCrop = useCallback(() => handlers.current.cancelBox(), []);
 
-  /** Closing with marks that were not saved asks once; without any it just closes. */
+  /** Closing with anything unsaved (marks, words, a rectangle being placed) asks once; otherwise it just closes. */
   function requestClose() {
-    if (saving) return;
-    if (annotating && (isDirty(doc) || draft?.text.trim())) return setAsking(true);
-    onClose();
+    const action = closeAction({ annotating, saving, doc, typed: draft?.text ?? '', box });
+    if (action === 'ask') return setAsking(true);
+    if (action === 'close') onClose();
   }
   useEffect(() => {
     if (!closeRef) return;
@@ -467,39 +491,33 @@ export function ViewerPanel({
     if (asking) keepRef.current?.focus();
   }, [asking]);
 
-  /** Done: the marks are drawn onto a fresh canvas of the visible size and that canvas, encoded, is the attachment. */
+  /**
+   * Done: exportEdit renders what the canvas shows (the marks, words being typed, a rectangle to black out still being
+   * placed) onto a fresh canvas, and that canvas, encoded, takes the attachment's place. With no marks the attachment
+   * stays as it was; an image too large, or a crop not yet applied, is refused in words and the attachment is kept.
+   */
   async function save(): Promise<void> {
     if (!base || !onSave || saving) return;
     const final = withDraft(doc);
-    if (!isDirty(final)) return onClose();
     setDraft(undefined);
-    setDoc(final);
+    if (final !== doc) setDoc(final);
     setSaving(true);
     setError(undefined);
     try {
-      const size = visibleSize(final.ops, base);
-      const out = document.createElement('canvas');
-      out.width = size.width;
-      out.height = size.height;
-      const ctx = out.getContext('2d');
-      if (!ctx) throw new Error('The browser gave no canvas to draw on.');
-      const blobs = new Map<Encoding, Blob>();
-      let drawnFor: Encoding['mime'] | undefined;
-      const encoding = await pickExport(image.mime, room, async (attempt) => {
-        // Drawn again for each kind of encoding: a JPEG takes its black areas on its own blocks, over white paper.
-        if (drawnFor !== attempt.mime)
-          render(final.ops, ctx, base.source, { font: family.current, ...drawingFor(attempt) });
-        drawnFor = attempt.mime;
-        const blob = await encode(out, attempt);
-        blobs.set(attempt, blob);
-        return blob.size;
+      const out = await exportEdit({
+        picture: image,
+        ops: final.ops,
+        box,
+        base: base.source,
+        room,
+        font: family.current,
+        easel: canvasEasel,
       });
-      const blob = encoding && blobs.get(encoding);
-      if (!encoding || !blob) return setError(TOO_LARGE_AFTER_EDIT);
-      const data = bytesBase64(new Uint8Array(await blob.arrayBuffer()));
-      onSave({ name: editedName(image.name, encoding.mime), mime: encoding.mime, data });
-    } catch (e) {
-      setError(`The image could not be saved: ${(e as Error).message}`);
+      if (out.kind === 'unchanged') return onClose();
+      if (out.kind === 'refused') return setError(out.message);
+      onSave(out.picture);
+    } catch {
+      setError(SAVE_FAILED);
     } finally {
       setSaving(false);
     }
@@ -549,7 +567,8 @@ export function ViewerPanel({
       case 'text': {
         // The press must not take the keyboard from the box being typed in before its words are kept.
         e.preventDefault();
-        if (draft?.text.trim()) return commitDraft();
+        // A label being typed again is kept as it now reads, its words deleted or not.
+        if (draft?.text.trim() || draft?.index !== undefined) return commitDraft();
         const index = hitText(doc.ops, at);
         const op = doc.ops[index];
         gesture.current =
@@ -618,28 +637,23 @@ export function ViewerPanel({
       return;
     }
     gesture.current = undefined;
-    // What tells a drag from a press, in image pixels. A crop must also stay large enough to take by its handles; an
-    // area to black out may be as thin as a line of small print in a photo shown whole on a phone.
-    const slop = DRAG_SLOP / view.scale;
-    switch (g.kind) {
-      case 'stroke':
-        return commit(addOp(doc, g.op), 'highlight');
-      case 'redact':
-        // A press without a drag blacks out nothing; the redraw takes the preview away.
-        if (g.rect.width < slop || g.rect.height < slop) return redraw();
-        return commit(addOp(doc, { kind: 'redact', rect: g.rect }), 'redact');
-      case 'crop': {
-        const made = boxNow.current;
-        if (!made || made.rect.width < leastBox || made.rect.height < leastBox) setBox(g.before);
-        return;
-      }
-      case 'place':
-        return startDraft(g.at);
-      case 'moveText':
-        if (g.moved) return commit(moveText(doc, g.index, g.to), 'move');
+    const outcome = finishGesture(g, { doc, scale: view.scale, box: boxNow.current });
+    switch (outcome.type) {
+      case 'commit':
+        return commit(outcome.doc, outcome.action);
+      case 'tooSmall':
+        // Nothing is blacked out; the redraw takes the preview away, and the hint line and live region say why.
+        setTooSmall(true);
+        setSaid(TOO_SMALL_TO_BLACK_OUT);
         return redraw();
+      case 'box':
+        return setBox(outcome.box);
+      case 'draft':
+        return startDraft(outcome.at);
+      case 'edit':
+        return editLabel(outcome.index);
       default:
-        return;
+        return redraw();
     }
   }
 
@@ -787,10 +801,13 @@ export function ViewerPanel({
   const boxAt = box && toScreen(view, crop, box.rect);
   const draftAt = draft && toScreen(view, crop, draft);
   // The box for typing is set at 16px or more and scaled to the size the text will be, so iOS does not zoom the page.
-  const drawnFont = textSize * view.scale;
+  // A label typed again keeps its own size and colour.
+  const draftSize = draft?.size ?? textSize;
+  const draftInk = draft?.color ?? inks.text;
+  const drawnFont = draftSize * view.scale;
   const inputFont = Math.max(LEAST_INPUT_FONT, drawnFont);
   const inputScale = drawnFont / inputFont;
-  const draftWidth = draft ? Math.max(measureText(draft.text || 'Text', textSize).width, textSize) * view.scale : 0;
+  const draftWidth = draft ? Math.max(measureText(draft.text || 'Text', draftSize).width, draftSize) * view.scale : 0;
 
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: keys pressed anywhere in the viewer reach undo and redo here.
@@ -815,6 +832,7 @@ export function ViewerPanel({
           onInk={setInk}
           onLevel={setLevel}
           cropping={box?.kind === 'crop'}
+          notice={tooSmall && tool === 'redact' ? TOO_SMALL_TO_BLACK_OUT : undefined}
           onApplyCrop={applyCrop}
           onCancelCrop={cancelCrop}
         />
@@ -912,8 +930,8 @@ export function ViewerPanel({
               style={{
                 font: textFont(inputFont, family.current),
                 lineHeight: TEXT_LINE,
-                color: inks.text,
-                caretColor: inks.text,
+                color: draftInk,
+                caretColor: draftInk,
                 width: `${draftWidth / inputScale + inputFont}px`,
                 height: `${inputFont * TEXT_LINE}px`,
                 transform: `scale(${inputScale})`,

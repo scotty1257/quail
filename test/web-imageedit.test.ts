@@ -1,0 +1,373 @@
+import { describe, expect, it } from 'vitest';
+import { addOp, EMPTY_DOC, JPEG_BLOCK, type Op, REDACT_COLOR, type Rect, render } from '../web/src/annotate';
+import { type Encoding, EXPORT_ATTEMPTS, imageRoom, redactionBlock, TOO_LARGE_AFTER_EDIT } from '../web/src/attachment';
+import {
+  APPLY_CROP_FIRST,
+  type Box,
+  closeAction,
+  DRAG_SLOP,
+  exportEdit,
+  finishGesture,
+  LEAST_BOX,
+  shownOps,
+} from '../web/src/imageedit';
+
+type Call = [name: string, ...args: unknown[]];
+
+/** A 2D context that writes down each call and each property set, as in web-annotate.test.ts: vitest has no canvas. */
+function recorder(): { ctx: never; calls: Call[] } {
+  const calls: Call[] = [];
+  const ctx = new Proxy(
+    {},
+    {
+      get:
+        (_, name: string) =>
+        (...args: unknown[]) => {
+          calls.push([name, ...args]);
+        },
+      set: (_, name: string, value) => {
+        calls.push(['set', name, value]);
+        return true;
+      },
+    },
+  );
+  return { ctx: ctx as never, calls };
+}
+
+const BASE = { width: 1280, height: 800, source: 'the working canvas' };
+const PNG = { name: 'shot.png', mime: 'image/png', data: 'iVBORw0KGgo=' };
+const PHOTO = { name: 'holiday.jpg', mime: 'image/jpeg', data: '/9j/4AAQ' };
+const SECRET: Rect = { x: 233, y: 217, width: 239, height: 37 };
+const redact = (rect: Rect = SECRET): Op => ({ kind: 'redact', rect });
+const stroke: Op = {
+  kind: 'stroke',
+  color: '#ffd60a',
+  width: 20,
+  points: [
+    { x: 10, y: 10 },
+    { x: 90, y: 40 },
+  ],
+};
+
+/**
+ * A stand-in for the canvas the export draws on: it records the drawing, and "encodes" to as many bytes as `bytes`
+ * says for each encoding, noting how much had been drawn when each encoding was asked for.
+ */
+function studio(bytes: (encoding: Encoding) => number = () => 1000) {
+  const surfaces: { size: { width: number; height: number }; calls: Call[] }[] = [];
+  const encoded: { encoding: Encoding; drawn: Call[] }[] = [];
+  const easel = (size: { width: number; height: number }) => {
+    const { ctx, calls } = recorder();
+    surfaces.push({ size, calls });
+    return {
+      ctx,
+      encode: async (encoding: Encoding) => {
+        // What the encoder sees is the drawing since the canvas was last cleared.
+        const from = calls.findLastIndex((c) => c[0] === 'save');
+        encoded.push({ encoding, drawn: calls.slice(from) });
+        return new Uint8Array(bytes(encoding)).fill(7);
+      },
+    };
+  };
+  return { easel, surfaces, encoded };
+}
+
+/** What the screen draws for the same marks: `render` of what shows, as ImageViewer's canvas does. */
+function screen(ops: Op[], box: Box | undefined, mime: string): Call[] {
+  const { ctx, calls } = recorder();
+  render(shownOps(ops, { box }), ctx, BASE, { block: redactionBlock(mime) });
+  return calls;
+}
+
+const fills = (calls: Call[]) => {
+  const out: { rect: number[]; style: unknown; alpha: unknown }[] = [];
+  calls.forEach((c, i) => {
+    if (c[0] !== 'fillRect') return;
+    const before = calls.slice(0, i);
+    out.push({
+      rect: c.slice(1) as number[],
+      style: before.findLast((b) => b[0] === 'set' && b[1] === 'fillStyle')?.[2],
+      alpha: before.findLast((b) => b[0] === 'set' && b[1] === 'globalAlpha')?.[2],
+    });
+  });
+  return out;
+};
+const black = (calls: Call[]) => fills(calls).filter((f) => f.style === REDACT_COLOR);
+const covers = (outer: number[], inner: Rect) =>
+  outer[0] <= inner.x &&
+  outer[1] <= inner.y &&
+  outer[0] + outer[2] >= inner.x + inner.width &&
+  outer[1] + outer[3] >= inner.y + inner.height;
+
+describe('what shows on the canvas', () => {
+  it('is the marks, with a rectangle still being placed to black out drawn as one of them', () => {
+    const box: Box = { kind: 'redact', rect: SECRET };
+    expect(shownOps([stroke], { box })).toEqual([stroke, redact()]);
+    expect(shownOps([stroke], {})).toEqual([stroke]);
+  });
+
+  it('does not draw a crop that is waiting for Apply: its frame is drawn over the image, not into it', () => {
+    expect(shownOps([stroke], { box: { kind: 'crop', rect: SECRET } })).toEqual([stroke]);
+  });
+
+  it('adds what a drag is in the middle of, and hides a label while it is being typed again', () => {
+    const label: Op = {
+      kind: 'text',
+      x: 5,
+      y: 5,
+      text: 'a',
+      color: '#111111',
+      size: 20,
+      width: 9,
+      height: 24,
+      baseline: 19,
+    };
+    expect(shownOps([label], { stroke: stroke as Extract<Op, { kind: 'stroke' }> })).toEqual([label, stroke]);
+    expect(shownOps([label], { redact: SECRET })).toEqual([label, redact()]);
+    expect(shownOps([label], { move: { index: 0, to: { x: 50, y: 60 } } })).toEqual([{ ...label, x: 50, y: 60 }]);
+    expect(shownOps([label, stroke], { hide: 0 })).toEqual([stroke]);
+  });
+});
+
+describe('Done: the image that replaces the attachment', () => {
+  it('keeps the attachment as it is when there are no marks: the same bytes and the same name', async () => {
+    const s = studio();
+    expect(await exportEdit({ picture: PNG, ops: [], base: BASE, room: imageRoom([]), easel: s.easel })).toEqual({
+      kind: 'unchanged',
+    });
+    expect(s.surfaces).toEqual([]);
+    expect(s.encoded).toEqual([]);
+  });
+
+  it('saves the marked-up image under the name with a suffix', async () => {
+    const s = studio(() => 6);
+    const out = await exportEdit({ picture: PNG, ops: [stroke], base: BASE, room: imageRoom([]), easel: s.easel });
+    expect(out).toEqual({
+      kind: 'saved',
+      picture: { name: 'shot-edited.png', mime: 'image/png', data: 'BwcHBwcH' },
+    });
+    expect(s.surfaces[0].size).toEqual({ width: 1280, height: 800 });
+  });
+
+  it('sends what is drawn: a rectangle placed from the keyboard and not yet confirmed is blacked out too', async () => {
+    // Black out, Enter on the image, arrows over the secret, then Done instead of Enter. The screen shows black.
+    const box: Box = { kind: 'redact', rect: SECRET };
+    const s = studio();
+    const out = await exportEdit({ picture: PNG, ops: [], box, base: BASE, room: imageRoom([]), easel: s.easel });
+    expect(out.kind).toBe('saved');
+    const drawn = s.encoded[0].drawn;
+    expect(black(drawn)).toEqual([{ rect: [233, 217, 239, 37], style: REDACT_COLOR, alpha: 1 }]);
+    // The same calls, in the same order, as the canvas on screen was given.
+    expect(drawn).toEqual(screen([], box, PNG.mime));
+  });
+
+  it('draws the export exactly as the screen for marks and a pending rectangle together', async () => {
+    const box: Box = { kind: 'redact', rect: SECRET };
+    const ops = [stroke, redact({ x: 600.4, y: 20.2, width: 31.3, height: 12.9 })];
+    for (const picture of [PNG, PHOTO]) {
+      const s = studio();
+      await exportEdit({ picture, ops, box, base: BASE, room: imageRoom([]), easel: s.easel });
+      const drawn = s.encoded[0].drawn.filter((c) => !(c[0] === 'set' && c[1] === 'fillStyle' && c[2] === '#ffffff'));
+      const shown = screen(ops, box, picture.mime);
+      expect(black(drawn), picture.name).toEqual(black(shown));
+      expect(drawn.filter((c) => c[0] === 'stroke' || c[0] === 'drawImage')).toEqual(
+        shown.filter((c) => c[0] === 'stroke' || c[0] === 'drawImage'),
+      );
+    }
+  });
+
+  it('refuses while a crop waits for Apply, since the screen still shows what the crop would cut', async () => {
+    const box: Box = { kind: 'crop', rect: { x: 0, y: 0, width: 640, height: 400 } };
+    for (const ops of [[], [stroke]]) {
+      const s = studio();
+      expect(await exportEdit({ picture: PNG, ops, box, base: BASE, room: imageRoom([]), easel: s.easel })).toEqual({
+        kind: 'refused',
+        message: APPLY_CROP_FIRST,
+      });
+      expect(s.encoded).toEqual([]);
+    }
+    expect(APPLY_CROP_FIRST).toBe('Apply or cancel the crop first.');
+  });
+
+  it('saves the cropped size, with the origin moved so nothing outside the crop is on the canvas', async () => {
+    const ops: Op[] = [{ kind: 'crop', rect: { x: 20, y: 60, width: 980, height: 500 } }, redact()];
+    const s = studio();
+    await exportEdit({ picture: PNG, ops, base: BASE, room: imageRoom([]), easel: s.easel });
+    expect(s.surfaces[0].size).toEqual({ width: 980, height: 500 });
+    expect(s.encoded[0].drawn.find((c) => c[0] === 'setTransform')).toEqual(['setTransform', 1, 0, 0, 1, -20, -60]);
+  });
+
+  it('refuses an image that fits no way, and says how to make it fit', async () => {
+    const s = studio(() => 9e6);
+    expect(
+      await exportEdit({ picture: PHOTO, ops: [redact()], base: BASE, room: imageRoom([]), easel: s.easel }),
+    ).toEqual({ kind: 'refused', message: TOO_LARGE_AFTER_EDIT });
+    // Every step was tried before giving up.
+    expect(s.encoded.map((e) => e.encoding)).toEqual(EXPORT_ATTEMPTS.filter((a) => a.mime === 'image/jpeg'));
+  });
+
+  it('refuses when the other attachments have left no room', async () => {
+    const s = studio(() => 300_000);
+    const room = imageRoom(['x'.repeat(900_000)]);
+    const out = await exportEdit({ picture: PNG, ops: [redact()], base: BASE, room, easel: s.easel });
+    expect(out).toEqual({ kind: 'refused', message: TOO_LARGE_AFTER_EDIT });
+  });
+
+  it('saves a photo that is not a JPEG as a JPEG: a WebP with one area blacked out is not refused', async () => {
+    const webp = { name: 'holiday.webp', mime: 'image/webp', data: 'UklGRuoq' };
+    const s = studio((e) => (e.mime === 'image/png' ? 4_000_000 : 180_000));
+    const out = await exportEdit({ picture: webp, ops: [redact()], base: BASE, room: imageRoom([]), easel: s.easel });
+    expect(out).toMatchObject({ kind: 'saved', picture: { name: 'holiday-edited.jpg', mime: 'image/jpeg' } });
+    expect(s.encoded.map((e) => e.encoding.mime)).toEqual(['image/jpeg']);
+  });
+
+  it('turns a screenshot into a JPEG before refusing it, drawn again for that encoding', async () => {
+    const s = studio((e) => (e.mime === 'image/png' ? 2_000_000 : 200_000));
+    const out = await exportEdit({ picture: PNG, ops: [redact()], base: BASE, room: imageRoom([]), easel: s.easel });
+    expect(out).toMatchObject({ kind: 'saved', picture: { name: 'shot-edited.jpg', mime: 'image/jpeg' } });
+    expect(s.encoded.map((e) => e.encoding.mime)).toEqual(['image/png', 'image/jpeg']);
+    // One canvas, drawn twice: a JPEG needs its black areas on the encoder's blocks, and paper under see-through parts.
+    expect(s.surfaces).toHaveLength(1);
+    expect(black(s.encoded[0].drawn)[0].rect).toEqual([233, 217, 239, 37]);
+    expect(black(s.encoded[1].drawn)[0].rect).toEqual([224, 208, 256, 48]);
+    expect(fills(s.encoded[1].drawn)[0]).toEqual({ rect: [0, 0, 1280, 800], style: '#ffffff', alpha: 1 });
+    expect(fills(s.encoded[0].drawn).some((f) => f.style === '#ffffff')).toBe(false);
+  });
+
+  it('keeps a blacked-out area black at every quality a JPEG is tried at', async () => {
+    // Each step encodes the same drawing: the black area is the last thing drawn, opaque, and reaches past the area
+    // the owner chose to the encoder's own block lines, so no block that holds a covered pixel holds anything else.
+    const jpegs = EXPORT_ATTEMPTS.filter((a) => a.mime === 'image/jpeg');
+    expect(jpegs.length).toBe(3);
+    expect(jpegs.map((a) => a.quality)).toEqual([...jpegs.map((a) => a.quality)].sort((a, b) => (b ?? 0) - (a ?? 0)));
+    expect(jpegs.at(-1)?.quality).toBeGreaterThanOrEqual(0.5);
+    const crop: Op = { kind: 'crop', rect: { x: 20, y: 60, width: 980, height: 500 } };
+    const s = studio((e) => (e.quality === jpegs.at(-1)?.quality ? 100_000 : 9e6));
+    const out = await exportEdit({
+      picture: PHOTO,
+      ops: [crop, redact(), stroke],
+      base: BASE,
+      room: imageRoom([]),
+      easel: s.easel,
+    });
+    expect(out).toMatchObject({ kind: 'saved', picture: { mime: 'image/jpeg' } });
+    expect(s.encoded.map((e) => e.encoding)).toEqual(jpegs);
+    for (const { encoding, drawn } of s.encoded) {
+      const areas = black(drawn);
+      expect(areas, String(encoding.quality)).toHaveLength(1);
+      const [x, y, width, height] = areas[0].rect;
+      expect(areas[0].alpha).toBe(1);
+      expect(covers([x + 1, y + 1, width - 2, height - 2], SECRET)).toBe(true);
+      // On block lines counted from the saved image's own corner, which is the crop's.
+      for (const edge of [x - 20, y - 60, x + width - 20, y + height - 60]) expect(edge % JPEG_BLOCK).toBe(0);
+      expect(drawn.findLastIndex((c) => c[0] === 'fillRect')).toBeGreaterThan(
+        drawn.findLastIndex((c) => c[0] === 'stroke'),
+      );
+    }
+  });
+});
+
+describe('what a finished drag does', () => {
+  const doc = addOp(EMPTY_DOC, stroke);
+  const at = (scale: number, box?: Box) => ({ doc, scale, box });
+
+  it('blacks out an area dragged 4 CSS pixels or more each way, however few that is on the screen', () => {
+    expect(DRAG_SLOP).toBe(4);
+    // A photo shown whole on a phone, at a quarter of its size: a line of small print is 9 CSS px tall.
+    const thin: Rect = { x: 100, y: 100, width: 600, height: 36 };
+    const done = finishGesture({ kind: 'redact', from: { x: 100, y: 100 }, rect: thin }, at(0.25));
+    expect(done).toEqual({ type: 'commit', doc: addOp(doc, redact(thin)), action: 'redact' });
+    const least: Rect = { x: 0, y: 0, width: 16, height: 16 };
+    expect(finishGesture({ kind: 'redact', from: { x: 0, y: 0 }, rect: least }, at(0.25)).type).toBe('commit');
+  });
+
+  it('blacks out nothing for a press or a drag under 4 CSS pixels, and says it was too small', () => {
+    const tiny: Rect = { x: 0, y: 0, width: 15.9, height: 300 };
+    expect(finishGesture({ kind: 'redact', from: { x: 0, y: 0 }, rect: tiny }, at(0.25))).toEqual({ type: 'tooSmall' });
+    const flat: Rect = { x: 0, y: 0, width: 300, height: 3.9 };
+    expect(finishGesture({ kind: 'redact', from: { x: 0, y: 0 }, rect: flat }, at(1))).toEqual({ type: 'tooSmall' });
+    // Zoomed in, the same few image pixels are a drag of their own.
+    expect(finishGesture({ kind: 'redact', from: { x: 0, y: 0 }, rect: flat }, at(2)).type).toBe('commit');
+  });
+
+  it('keeps a highlight', () => {
+    const op = stroke as Extract<Op, { kind: 'stroke' }>;
+    expect(finishGesture({ kind: 'stroke', op }, at(1))).toEqual({
+      type: 'commit',
+      doc: addOp(doc, op),
+      action: 'highlight',
+    });
+  });
+
+  it('keeps a crop area large enough to take by its handles, and puts back the one before otherwise', () => {
+    expect(LEAST_BOX).toBe(16);
+    const before: Box = { kind: 'crop', rect: { x: 0, y: 0, width: 500, height: 500 } };
+    const g = { kind: 'crop' as const, from: { x: 0, y: 0 }, before };
+    const small: Box = { kind: 'crop', rect: { x: 0, y: 0, width: 300, height: 60 } };
+    expect(finishGesture(g, at(0.25, small))).toEqual({ type: 'box', box: before });
+    expect(finishGesture(g, at(0.25, undefined))).toEqual({ type: 'box', box: before });
+    const large: Box = { kind: 'crop', rect: { x: 0, y: 0, width: 300, height: 64 } };
+    expect(finishGesture(g, at(0.25, large))).toEqual({ type: 'none' });
+  });
+
+  it('starts text where the image was pressed', () => {
+    expect(finishGesture({ kind: 'place', at: { x: 40, y: 50 } }, at(1))).toEqual({
+      type: 'draft',
+      at: { x: 40, y: 50 },
+    });
+  });
+
+  it('moves a label that was dragged, and opens one that was only pressed to be typed again', () => {
+    const label: Op = {
+      kind: 'text',
+      x: 5,
+      y: 5,
+      text: 'a',
+      color: '#111111',
+      size: 20,
+      width: 9,
+      height: 24,
+      baseline: 19,
+    };
+    const withLabel = addOp(EMPTY_DOC, label);
+    const g = { kind: 'moveText' as const, index: 0, grip: { x: 1, y: 1 }, to: { x: 80, y: 90 }, moved: true };
+    const moved = finishGesture(g, { doc: withLabel, scale: 1 });
+    expect(moved).toMatchObject({ type: 'commit', action: 'move' });
+    expect(moved.type === 'commit' && moved.doc.ops[0]).toMatchObject({ x: 80, y: 90 });
+    expect(finishGesture({ ...g, moved: false }, { doc: withLabel, scale: 1 })).toEqual({ type: 'edit', index: 0 });
+  });
+
+  it('leaves the marks alone after moving or pinching the image', () => {
+    expect(finishGesture({ kind: 'pan', last: { x: 0, y: 0 } }, at(1))).toEqual({ type: 'none' });
+    const two: [{ x: number; y: number }, { x: number; y: number }] = [
+      { x: 0, y: 0 },
+      { x: 9, y: 9 },
+    ];
+    expect(finishGesture({ kind: 'pinch', last: two }, at(1))).toEqual({ type: 'none' });
+  });
+});
+
+describe('closing the viewer', () => {
+  const clean = { annotating: true, saving: false, doc: EMPTY_DOC, typed: '', box: undefined };
+
+  it('just closes when nothing would be lost', () => {
+    expect(closeAction(clean)).toBe('close');
+    expect(closeAction({ ...clean, typed: '   ' })).toBe('close');
+  });
+
+  it('asks first when there are marks, words being typed, or a rectangle still being placed', () => {
+    expect(closeAction({ ...clean, doc: addOp(EMPTY_DOC, stroke) })).toBe('ask');
+    expect(closeAction({ ...clean, typed: 'Gate B12' })).toBe('ask');
+    expect(closeAction({ ...clean, box: { kind: 'redact', rect: SECRET } })).toBe('ask');
+    expect(closeAction({ ...clean, box: { kind: 'crop', rect: SECRET } })).toBe('ask');
+  });
+
+  it('never asks about a sent image, which cannot be marked', () => {
+    expect(closeAction({ ...clean, annotating: false, doc: addOp(EMPTY_DOC, stroke) })).toBe('close');
+  });
+
+  it('stays open while the image is being saved', () => {
+    expect(closeAction({ ...clean, saving: true })).toBe('stay');
+    expect(closeAction({ ...clean, saving: true, doc: addOp(EMPTY_DOC, stroke) })).toBe('stay');
+  });
+});

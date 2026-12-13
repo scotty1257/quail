@@ -8,6 +8,7 @@ import {
   cropOf,
   dragHandle,
   EMPTY_DOC,
+  editText,
   HIGHLIGHT_ALPHA,
   hitText,
   inkSize,
@@ -449,5 +450,31 @@ describe('a blacked-out area in an image saved as a JPEG', () => {
     const plain = recorder();
     render([], plain.ctx, IMAGE_LARGE);
     expect(named(plain.calls, 'fillRect')).toEqual([]);
+  });
+});
+
+describe('typing a label again', () => {
+  const first = text(300, 200);
+  const doc = addOp(addOp(EMPTY_DOC, stroke()), first);
+
+  it('replaces the label in its place, as one step that undo takes back', () => {
+    const next = editText(doc, 1, { ...first, text: 'Look there', width: 200 } as Op);
+    expect(next.ops).toHaveLength(2);
+    expect(next.ops[1]).toMatchObject({ text: 'Look there', width: 200 });
+    expect(undo(next).doc.ops[1]).toEqual(first);
+    expect(undo(next).action).toBe('edit');
+    expect(announce('edit')).toBe('Changed text');
+    expect(announce('edit', 'undo')).toBe('Undid text change');
+  });
+
+  it('removes the label, as one step, when its words were all deleted', () => {
+    const next = editText(doc, 1, undefined);
+    expect(next.ops).toEqual([stroke()]);
+    expect(undo(next).doc.ops[1]).toEqual(first);
+  });
+
+  it('changes nothing when the mark there is not text, or the words are the same', () => {
+    expect(editText(doc, 0, first)).toBe(doc);
+    expect(editText(doc, 1, { ...first } as Op)).toBe(doc);
   });
 });

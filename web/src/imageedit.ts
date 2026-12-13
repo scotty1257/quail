@@ -1,0 +1,212 @@
+/**
+ * The decisions the image viewer makes, apart from its pointer and its canvas: what the canvas shows, what a
+ * finished drag does, whether closing would lose anything, and what Done hands back. One rule runs through it:
+ *
+ * **What is drawn is what is sent.** The export is rendered from exactly the marks the canvas shows, the pending ones
+ * included: the canvas draws `shownOps`, and Done renders `shownOps` of the same marks and the same pending rectangle
+ * onto the image that replaces the attachment. A rectangle to black out that is still being placed is painted black
+ * on the screen, so Done blacks it out too. A crop still being placed is applied by Done only when the preview already
+ * shows its result; this viewer's preview never does (it dims what the crop would cut, over the whole image), so Done
+ * is refused with "Apply or cancel the crop first." until the owner settles it.
+ */
+import {
+  type Action,
+  addOp,
+  type Doc,
+  isDirty,
+  moveText,
+  type Op,
+  type Point,
+  type Rect,
+  render,
+  type Size,
+  type Surface,
+  visibleSize,
+} from './annotate';
+import {
+  bytesBase64,
+  drawingFor,
+  type Encoding,
+  editedName,
+  type Picture,
+  pickExport,
+  TOO_LARGE_AFTER_EDIT,
+} from './attachment';
+
+/** A rectangle being placed: a crop waiting for Apply, or an area to black out placed from the keyboard. */
+export interface Box {
+  kind: 'crop' | 'redact';
+  rect: Rect;
+}
+
+type StrokeOp = Extract<Op, { kind: 'stroke' }>;
+
+/** What is on the canvas beside the document's marks, for the moment. */
+export interface Pending {
+  /** The rectangle being placed. One to black out is painted black; a crop's frame is drawn over the image. */
+  box?: Box;
+  /** A highlight in the middle of its drag. */
+  stroke?: StrokeOp;
+  /** An area to black out in the middle of its drag. */
+  redact?: Rect;
+  /** A label being dragged to a new place. */
+  move?: { index: number; to: Point };
+  /** A label being typed again: the box for typing stands in its place. */
+  hide?: number;
+}
+
+/**
+ * The marks the canvas shows now: the document's, with whatever a drag or a rectangle being placed adds. The screen
+ * draws these, and so does Done (exportEdit), so nothing can look blacked out and be sent as it was.
+ */
+export function shownOps(ops: Op[], pending: Pending): Op[] {
+  let shown = ops;
+  if (pending.move) {
+    const op = shown[pending.move.index];
+    if (op?.kind === 'text') shown = shown.with(pending.move.index, { ...op, ...pending.move.to });
+  }
+  if (pending.hide !== undefined) shown = shown.filter((_, i) => i !== pending.hide);
+  if (pending.stroke) shown = [...shown, pending.stroke];
+  if (pending.redact) shown = [...shown, { kind: 'redact', rect: pending.redact }];
+  if (pending.box?.kind === 'redact') shown = [...shown, { kind: 'redact', rect: pending.box.rect }];
+  return shown;
+}
+
+/** What one pointer, or two, is in the middle of. */
+export type Gesture =
+  | { kind: 'pan'; last: Point }
+  | { kind: 'pinch'; last: [Point, Point] }
+  | { kind: 'stroke'; op: StrokeOp }
+  | { kind: 'redact'; from: Point; rect: Rect }
+  | { kind: 'crop'; from: Point; before: Box | undefined }
+  | { kind: 'place'; at: Point }
+  | { kind: 'moveText'; index: number; grip: Point; to: Point; moved: boolean };
+
+/** A press that moves less than this, in CSS pixels, is a press and not a drag. */
+export const DRAG_SLOP = 4;
+/** The smallest side a crop is given, in CSS pixels at the current zoom: its handles must not sit on each other. */
+export const LEAST_BOX = 16;
+
+/** What the viewer does when a drag ends. */
+export type Outcome =
+  | { type: 'none' }
+  | { type: 'commit'; doc: Doc; action: Action }
+  /** An area to black out that was a press, or too short a drag to tell from one. */
+  | { type: 'tooSmall' }
+  /** The crop area to show: the one before the drag, when the drag made none worth keeping. */
+  | { type: 'box'; box: Box | undefined }
+  /** Start typing at this point of the image. */
+  | { type: 'draft'; at: Point }
+  /** Type the label at this index again. */
+  | { type: 'edit'; index: number };
+
+/**
+ * What a finished drag does to the marks. `scale` is the zoom, CSS pixels per image pixel, and `box` the crop area
+ * the drag has drawn so far. An area to black out counts from 4 CSS pixels each way, whatever the zoom: on a phone
+ * a photo is shown at a quarter of its size, and a line of small print in it is under 16 CSS pixels tall. A crop
+ * needs 16, so its handles can each be taken.
+ */
+export function finishGesture(g: Gesture, now: { doc: Doc; scale: number; box?: Box }): Outcome {
+  switch (g.kind) {
+    case 'stroke':
+      return { type: 'commit', doc: addOp(now.doc, g.op), action: 'highlight' };
+    case 'redact': {
+      const slop = DRAG_SLOP / now.scale;
+      if (g.rect.width < slop || g.rect.height < slop) return { type: 'tooSmall' };
+      return { type: 'commit', doc: addOp(now.doc, { kind: 'redact', rect: g.rect }), action: 'redact' };
+    }
+    case 'crop': {
+      const least = Math.max(1, LEAST_BOX / now.scale);
+      const made = now.box;
+      if (!made || made.rect.width < least || made.rect.height < least) return { type: 'box', box: g.before };
+      return { type: 'none' };
+    }
+    case 'place':
+      return { type: 'draft', at: g.at };
+    case 'moveText':
+      if (g.moved) return { type: 'commit', doc: moveText(now.doc, g.index, g.to), action: 'move' };
+      return { type: 'edit', index: g.index };
+    default:
+      return { type: 'none' };
+  }
+}
+
+/**
+ * What a request to close does (Escape, the X, a press outside, Cancel): close, ask first, or stay. It asks when
+ * closing would lose something: marks, words being typed, or a rectangle still being placed. A sent image has
+ * nothing to lose, and a save in progress is not interrupted.
+ */
+export function closeAction(now: {
+  annotating: boolean;
+  saving: boolean;
+  doc: Doc;
+  typed: string;
+  box: Box | undefined;
+}): 'close' | 'ask' | 'stay' {
+  if (now.saving) return 'stay';
+  if (!now.annotating) return 'close';
+  return isDirty(now.doc) || now.typed.trim() !== '' || now.box !== undefined ? 'ask' : 'close';
+}
+
+export const APPLY_CROP_FIRST = 'Apply or cancel the crop first.';
+
+/** Said when the encoder fails: once, and what to do next. */
+export const SAVE_FAILED = 'The browser could not save the edited image. Choose Done to try again.';
+
+/** Said in the hint line and the live region for an area to black out that was too small to tell from a press. */
+export const TOO_SMALL_TO_BLACK_OUT =
+  'That area was too small to black out. Drag across what to hide, or zoom in first.';
+
+/** A canvas to draw the export on, and its encoder. The viewer gives a real one; a test gives a recorder. */
+export interface Easel {
+  ctx: Surface;
+  encode(encoding: Encoding): Promise<Uint8Array>;
+}
+
+/** What Done comes to. */
+export type Exported =
+  /** No marks: the attachment stays as it is, bytes and name. */
+  | { kind: 'unchanged' }
+  | { kind: 'saved'; picture: Picture }
+  /** Nothing was saved and the attachment is untouched; `message` says what to do. */
+  | { kind: 'refused'; message: string };
+
+/**
+ * Done: the image that replaces the attachment. It is `render` of exactly what the canvas shows (`shownOps`), drawn
+ * on a fresh canvas of the visible size and encoded, so it has no layers, no metadata and nothing under a black
+ * area. A rectangle to black out that is still being placed is on the screen as black, so it is in the image. A
+ * crop waiting for Apply is not: the screen still shows what it would cut, so Done is refused until it is applied
+ * or cancelled. The canvas is drawn again for each kind of encoding tried (drawingFor), and an image that fits no
+ * encoding is refused.
+ */
+export async function exportEdit(edit: {
+  /** The attachment as it is: its name and type decide the saved name and the encodings tried. */
+  picture: Picture;
+  /** The document's marks, with any text being typed already one of them. */
+  ops: Op[];
+  box?: Box;
+  /** The image the marks are drawn over, at its working size: what the canvas draws, with its width and height. */
+  base: Size;
+  /** How many base64 characters the saved image may be. */
+  room: number;
+  font?: string;
+  easel: (size: Size) => Easel;
+}): Promise<Exported> {
+  if (edit.box?.kind === 'crop') return { kind: 'refused', message: APPLY_CROP_FIRST };
+  const ops = shownOps(edit.ops, { box: edit.box });
+  if (!ops.length) return { kind: 'unchanged' };
+  const easel = edit.easel(visibleSize(ops, edit.base));
+  let drawnFor: Encoding['mime'] | undefined;
+  let saved: Uint8Array | undefined;
+  const encoding = await pickExport(edit.picture.mime, edit.room, async (attempt) => {
+    if (drawnFor !== attempt.mime) {
+      render(ops, easel.ctx, edit.base, { font: edit.font, ...drawingFor(attempt) });
+      drawnFor = attempt.mime;
+    }
+    saved = await easel.encode(attempt);
+    return saved.length;
+  });
+  if (!encoding || !saved) return { kind: 'refused', message: TOO_LARGE_AFTER_EDIT };
+  const name = editedName(edit.picture.name, encoding.mime);
+  return { kind: 'saved', picture: { name, mime: encoding.mime, data: bytesBase64(saved) } };
+}

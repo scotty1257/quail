@@ -2,6 +2,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { HIGHLIGHT_INKS, REDACT_COLOR, STROKE_WIDTHS, TEXT_INKS, TEXT_SIZES } from '../web/src/annotate';
+import { TOO_SMALL_TO_BLACK_OUT } from '../web/src/imageedit';
 import { AnnotateTools, stageKey, TOOLS, ToolOptions, ZoomControls } from '../web/src/views/ImageTools';
 import { ImageViewer, ViewerPanel } from '../web/src/views/ImageViewer';
 
@@ -137,6 +138,13 @@ describe("a tool's options", () => {
     }
     expect(options({ tool: 'move' })).not.toContain('<button');
     expect(options({ tool: 'redact' })).not.toContain('<button');
+  });
+
+  it('say in the same line that an area was too small to black out, and how to cover a small one', () => {
+    const out = options({ tool: 'redact', notice: TOO_SMALL_TO_BLACK_OUT });
+    expect(out).toContain(TOO_SMALL_TO_BLACK_OUT);
+    expect(out).not.toContain(TOOLS.find((t) => t.id === 'redact')?.hint);
+    expect(TOO_SMALL_TO_BLACK_OUT).toMatch(/too small.*zoom in/i);
   });
 });
 
