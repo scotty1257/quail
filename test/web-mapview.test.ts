@@ -354,7 +354,7 @@ describe('two places at one spot', () => {
         ([, x, y]) => ({ x: Number(x), y: Number(y) }),
       );
       expect(at).toHaveLength(2);
-      expect(Math.hypot(at[1].x - at[0].x, at[1].y - at[0].y)).toBeGreaterThanOrEqual(17);
+      expect(Math.hypot(at[1].x - at[0].x, at[1].y - at[0].y)).toBeGreaterThanOrEqual(24);
       expect(out).not.toMatch(/map-legend-detail">0 (m|ft)/);
     }
     // Measured from the first of them, the second is the same place, in no direction.

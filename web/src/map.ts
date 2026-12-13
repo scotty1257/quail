@@ -550,8 +550,11 @@ export function labelsBesideLit(
  * keep, ten times over.
  */
 export const SAME_PLACE = 1;
-/** How far from its spot a marker sharing it is drawn: past the first marker's number, still plainly beside it. */
-const FAN = 20;
+/**
+ * How far from its spot a marker sharing it is drawn: just past the first marker's disc (12 pixels round), so its ring
+ * touches the first one's and covers none of its number. At 20 the ring covered the corner of the first number.
+ */
+const FAN = 26;
 
 /**
  * How far to move each place's marker on the drawing, in pixels, so places at one spot do not hide each other's

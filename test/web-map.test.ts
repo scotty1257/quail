@@ -751,8 +751,8 @@ describe('places at the same spot', () => {
     const offsets = fanOut([cafe, cafe, { lat: 45.53, lon: -122.68 }]);
     expect(offsets[0]).toEqual({ x: 0, y: 0 });
     expect(offsets[2]).toEqual({ x: 0, y: 0 });
-    // A marker is 12 pixels round and its number about 4 either side of its centre: the second disc stops short of it.
-    expect(Math.hypot(offsets[1].x, offsets[1].y)).toBeGreaterThanOrEqual(12 + 5);
+    // A marker's disc is 12 pixels round and its ring 15: the second one's ring stops short of the first one's number.
+    expect(Math.hypot(offsets[1].x, offsets[1].y)).toBeGreaterThanOrEqual(2 * 12);
     expect(Math.hypot(offsets[1].x, offsets[1].y)).toBeLessThanOrEqual(30);
   });
 
