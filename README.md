@@ -507,7 +507,9 @@ Run `quail doctor` first; it names most of these. The common ones:
   `llama-server.log` in the data folder. Too little memory for the context is the usual cause: lower `[context]`.
 - **A hosted model says the key is missing or rejected.** Export the variable the provider names (`OPENROUTER_API_KEY`,
   `NVIDIA_API_KEY`, `NOUS_API_KEY`) or run `quail setup <provider>`; `quail doctor` checks the key.
-- **The Mac app shows "The engine stopped".** Quail ▸ Settings… shows the engine's last output.
+- **The desktop app says the engine stopped.** Quail restarts it, and Settings shows its last output (it is also in
+  `~/Library/Logs/Quail/engine.log`). After six stops in a minute it stops trying: fix the cause, often a
+  config.toml it can't read, then quit and reopen Quail.
 
 ### Choosing models: `quail eval`
 
@@ -840,20 +842,33 @@ code = "llama/ornith"
 - `write_file` won't overwrite an existing file longer than `edits.maxRewriteLines` (40 by default).
 - Aider-style `<<<<<<< SEARCH / ======= / >>>>>>> REPLACE` blocks written as text are applied as edits.
 
-## Mac app (early)
+## Desktop app
 
-A personal build for this Mac, not a release: macOS only, not signed or notarized, and you build it yourself with
-Xcode. There is no web interface, and none is planned for now.
+Quail.app runs quail's engine on this Mac and shows quail web's pages in native windows, so a conversation there has
+what the terminal has here: the local model on llama-server, the MCP servers in config.toml, any folder in your home
+folder, screen control, Reminders and the sandbox. It uses your usual config.toml, keys, sessions and memory. There is
+no sign-in and nothing listens on a network port. It is a personal build for this Mac, never notarised or distributed.
 
-`npm run mac:app` builds `dist/Quail.app`, a native Mac front end to the same engine (it needs Xcode). Open a folder in
-Code, Chat or Ask mode (⌘O, Open Recent, or drop a folder on the window or the Dock icon), type, and answer approvals on
-a card that shows the diff and offers exactly the terminal's choices; Return never allows, Escape declines, ⌘Return
-allows once, and the switch under the message box reads **Auto** in orange when edits run without asking. Replies render Markdown. In the background it bounces the Dock
-icon and notifies you when it needs an approval or has finished, following `ui.notify` and `ui.notifyAfter`; a
-notification names the folder, never the file or command. **Edit command…** on an approval card changes a proposed
-command before it runs, as `e` does in the terminal. When an engine fails, Quail ▸ Settings… shows its last output. It uses your usual `config.toml` (Quail ▸ Settings…
-opens it), keys and sessions. Hover over a recent folder and click Continue to pick up its last conversation. There are
-no slash commands or images yet, and it needs macOS 26; see [docs/desktop/app.md](docs/desktop/app.md).
+```sh
+npm run desktop:app                      # builds dist/Quail-darwin-arm64/Quail.app
+open dist/Quail-darwin-arm64/Quail.app
+node scripts/desktop-smoke.mjs           # checks a build without a window: prints "smoke: ok"
+npm run desktop                          # runs the app from the checkout, without packaging
+```
+
+Make the "Quail Local Signing" certificate once in Keychain Access ([docs/desktop/app.md](docs/desktop/app.md) has the
+steps) and every build is signed the same way, so macOS keeps Quail's Screen Recording, Accessibility and Reminders
+permissions across rebuilds. Without it the build signs ad hoc, warns, and macOS asks again after each rebuild.
+
+Open a folder with ⌘O, Open Recent, Home's folder picker or Projects, or drop it on the Dock icon. Closing a window
+never stops its conversation: an approval waits for you, the Dock badge counts the approvals waiting in every
+conversation, and a notification (following `ui.notify` and `ui.notifyAfter`) names the folder, never a file, a
+command or the model's words. ⌘Q asks first while a turn runs. Settings can change the machine settings a browser
+can't (`local.*`, auto-approve, the sandbox, permissions) and shows the engine's last output when it stopped. `/say`
+reads answers aloud, and macOS Dictation types for you.
+
+The SwiftUI Mac app it replaces (`npm run mac:app`, [docs/desktop/swift-app.md](docs/desktop/swift-app.md)) stays
+buildable until it is removed.
 
 ## Develop
 

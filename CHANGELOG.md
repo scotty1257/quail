@@ -5,6 +5,14 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 ## [Unreleased]
 
 ### Added
+- **The Quail desktop app.** `npm run desktop:app` builds Quail.app, which runs quail's engine on this Mac and shows
+  quail web's pages in native windows: the local model, your MCP servers, any folder in your home folder, screen
+  control and Reminders, with no sign-in and no network port. Closing a window keeps its conversation running; the
+  Dock badge counts the approvals waiting in every conversation, and notifications name the folder only. Open
+  folders with ⌘O, Open Recent, Projects or the Dock icon. Settings can change machine settings such as auto-approve
+  and `local.*`, `/say` reads answers aloud, and Health warns when the app couldn't read your login shell's
+  environment. Make the "Quail Local Signing" certificate once and macOS keeps the app's permissions across
+  rebuilds (docs/desktop/app.md). It replaces the SwiftUI Mac app, which stays buildable until it is removed.
 - `checks.tryIt = true` (off by default): when a turn changes UI files such as pages, components, styles or app views, quail sends the model back once to start what it built and use it, with the browser or screen tools it has, before it finishes.
 - quail remembers what it learns about you as you talk, without asking, and says so in one line (`/memory undo` takes it back). Set `memory.capture` to `ask` to review at the end of a chat instead, or `off`.
 - Every memory knows what kind of fact it is (who you are, a preference, a person, a routine, a goal, a project) and who it mentions. `/memory` lists them by kind; `/memory edit`, `/memory forget`, `/memory history` and `/memory undo` correct them, and `quail memory export` writes the whole history.
@@ -31,6 +39,9 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - `quail pull`, `/model`, `quail models` and `quail doctor` show a model's size and no longer judge whether it fits in memory: no "too big", "tight fit" or "fits" labels, no refusal or second enter for a big quant, and `quail pull --force` is gone. With no quant named, `quail pull` takes Q4_K_M, or lists the quants and their sizes when the repo has none.
 
 ### Fixed
+- Continuing in a folder whose latest conversation is already open, in quail web or the desktop app, now joins that
+  conversation instead of starting a second copy that could overwrite its save. A folder outside the ones quail web
+  may use is refused with those folders named, instead of pointing at a `web.roots` setting that doesn't exist.
 - Inkling-2-Mini (`local/inkling-2-mini-ud-q4_k_xl`) is no longer stuck on the CPU: Metal has no flash attention for its architecture, so quail now turns flash attention off for that model alone and keeps it on for the rest. Reading a prompt is about 5× faster and writing 3× faster at 4k tokens of context (66 to 371 tok/s, 8.6 to 25 tok/s). Flash attention now comes from quail's models preset instead of `[local] args`: if your config sets `-fa` in `[local] args`, that still applies to every model, so remove it to get the per-model choice. Restart a running server (`pkill llama-server`) to pick it up.
 - An HTTP MCP server that rejects a header with a 400 now says which `$NAME` in its `headers` isn't set, as a 401 already did. GitHub's hosted server answers a missing `$GITHUB_TOKEN` that way.
 - quail web: every field has a visible label; pages say what they are loading and offer Retry when a load fails; buttons show their progress and can't be pressed twice; a failed rename or fact edit keeps its form open with what you typed; the Conversations and Memory searches stay in the address (`?q=`) through a refresh and Back; Projects says "Remove" throughout; and a signed-out visit no longer logs a failed WebSocket or 401 in the browser console.

@@ -276,7 +276,7 @@ front window, or in a new window when none is open.
 
 - `npm run desktop` builds the CLI and the web client, bundles the main and preload scripts with esbuild, and
   starts Electron against the checkout (development).
-- `npm run desktop:app` packages `dist/Quail.app` with the engine, `dist/web` and the production dependencies
+- `npm run desktop:app` packages `dist/Quail-darwin-arm64/Quail.app` with the engine, `dist/web` and the production dependencies
   inside, and signs it with the local identity.
 - New dependencies: `electron` (dev) and one packager (`@electron/packager`, or `electron-builder` if the packager
   falls short). Their reasons go in the commit body.

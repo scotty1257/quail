@@ -494,6 +494,13 @@ defaults and docs that described features that didn't exist. Fixed and landed on
     from closing when idle; no WebSocket ping, so a dead phone socket does the same.
   - The auth `attempts` and `challenges` maps are never pruned; hub `inFlight` entries leak when `host.handle` throws.
   - Deploy check not yet run live: `fly deploy` during a running turn saves the conversation (the test covers it).
+- [x] The desktop app (2026-12-13): an Electron Quail.app replaces the SwiftUI app. One engine in a utility
+  process serves every window over MessageChannel ports (no network port); the windows load quail web from
+  `quail://app` and the engine trusts them as the operator. Attention covers every conversation (Dock badge,
+  notifications), with menus, a quit question and a signed package that keeps its permissions
+  (docs/desktop/app.md). Spec and plan: docs/superpowers/specs/2026-12-12-desktop-app-design.md,
+  docs/superpowers/plans/2026-12-12-desktop-app.md.
+- [ ] Retire the SwiftUI app (the plan's Task 15) once the owner says Quail.app has replaced it.
 
 **Next: capability work** (not started; the owner's order): the coding-ability levers still open in v0.6/v0.7
 above, and screen control beyond what shipped. Public distribution stays out until the owner decides otherwise.

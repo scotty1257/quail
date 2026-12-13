@@ -18,9 +18,11 @@ describe('README tells the truth', () => {
     expect(readme()).not.toMatch(/npm (install|i) -g quail/);
   });
 
-  it('the Mac app section says it is a personal build and that there is no web interface', () => {
-    const mac = section('Mac app');
-    expect(mac).toMatch(/personal build/i);
-    expect(mac).toMatch(/no web interface/i);
+  it('the desktop app section says it is a personal build, how to build it and how it keeps its permissions', () => {
+    const app = section('Desktop app');
+    expect(app).toMatch(/personal build/i);
+    expect(app).toMatch(/never notarised or distributed/i);
+    expect(app).toContain('npm run desktop:app');
+    expect(app).toContain('Quail Local Signing');
   });
 });
