@@ -11,6 +11,7 @@ import { COMMAND_DESCRIPTORS } from '../src/interaction/commands';
 import { offeredModels } from '../src/interaction/modellist';
 import { replay } from '../src/interaction/reduce';
 import { startMcp, stopMcp } from '../src/mcp';
+import * as store from '../src/store/db';
 import { FakeOllama } from './fake-ollama';
 
 type RequestFrame = Extract<Frame, { kind: 'request' }>;
@@ -754,6 +755,38 @@ describe('session host', () => {
     const snap = request('session.snapshot', { sessionId });
     await host.handle(snap);
     expect(replyFor(snap.requestId)).toMatchObject({ ok: true, result: { sessionId, busy: false } });
+  });
+
+  it('refuses to open a conversation whose saved messages are damaged, by resume or continue', async () => {
+    const cwd = projectDir();
+    const save = (id: string, messages?: string) => {
+      store.saveSession({ id, mode: 'chat', model: 'small', title: id, cwd }, [{ role: 'user', content: 'hi' }]);
+      if (messages !== undefined)
+        store
+          .getDb()
+          .prepare('UPDATE sessions SET messages = ?, updated = updated + 5000 WHERE id = ?')
+          .run(messages, id);
+    };
+    save('host-older-0000');
+    save('host-cut-0000', '[{"role":"user","content":"cut of');
+    save('host-shape-0000', '{"role":"user"}');
+    const refused = async (params: { resume?: string; continue?: boolean }) => {
+      const open = request('session.open', { cwd, ...params });
+      await host.handle(open);
+      const reply = replyFor(open.requestId);
+      return reply.ok ? reply.result : reply.error;
+    };
+    for (const id of ['host-cut-0000', 'host-shape-0000'])
+      expect(await refused({ resume: id })).toEqual({ code: 'unavailable', message: store.damagedSessionText(id) });
+    // The newest conversation in the folder is damaged: continue says so, and does not open the older one.
+    store.getDb().prepare(`UPDATE sessions SET updated = updated + 9000 WHERE id = 'host-cut-0000'`).run();
+    expect(await refused({ continue: true })).toEqual({
+      code: 'unavailable',
+      message: store.damagedSessionText('host-cut-0000'),
+    });
+    expect(host.info()).toBeUndefined();
+    // The refusals left the helper free: the older conversation still opens when it is named.
+    expect((await openSession(cwd, { resume: 'host-older-0000' })).sessionId).toBe('host-older-0000');
   });
 
   it('sends the saved conversation after the open reply, so a resumed session shows its earlier turns', async () => {

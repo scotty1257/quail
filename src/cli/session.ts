@@ -1,6 +1,6 @@
 import chalk from 'chalk';
 import type { Session } from '../agent/session';
-import { type Config, isMode, routeModel } from '../config';
+import { type Config, isMode, type Mode, routeModel } from '../config';
 import { type OutputFormat, runHeadless } from '../headless';
 import { offerTrust, runInteractive } from '../interactive';
 import { managedLocal } from '../llamastart';
@@ -23,6 +23,35 @@ import { fail } from './fail';
 import { startMcpServers } from './mcp';
 
 /**
+ * The saved session `--resume <id>` names, by its id or the start of it. Stops quail with a sentence when none
+ * matches, and with the store's sentence when its saved messages are damaged: it is not opened, in part or repaired.
+ */
+export function sessionToResume(id: string): store.LoadedSession {
+  try {
+    return store.loadSession(id) ?? fail(`No session matching ${id}`);
+  } catch (e) {
+    if (e instanceof store.DamagedSession) fail(e.message);
+    throw e;
+  }
+}
+
+/**
+ * The session `-c` carries on with: the newest saved in `cwd`, in `mode` when one was named, or undefined when
+ * there is none. When that one's saved messages are damaged quail stops and names it, since the sentence alone
+ * would not say which conversation `-c` found. It never carries on with an older conversation in its place: the
+ * owner would be answered in a conversation they did not mean, with nothing to say so.
+ */
+export function sessionToContinue(mode: Mode | undefined, cwd: string): store.LoadedSession | undefined {
+  try {
+    return store.latestSession(mode, cwd);
+  } catch (e) {
+    if (!(e instanceof store.DamagedSession)) throw e;
+    const which = `The newest ${mode ? `${mode} ` : ''}conversation in this folder is “${e.title ?? 'untitled'}” (${e.id.slice(0, 8)}).`;
+    fail(`${which} ${e.message}`);
+  }
+}
+
+/**
  * `quail [prompt]`, `quail chat|code|ask|today …` and `-p`: everything that runs a session. Works out the mode and
  * prompt, checks the flags, picks the front end, builds or resumes the session, and hands it to the headless or
  * the interactive front end.
@@ -40,8 +69,8 @@ export async function sessionCommand(config: Config, { sub, positionals, values,
       savedMode,
     });
   // `--resume <id>` is found now, so its saved mode decides the checks below; `-c` is looked up in the worktree.
-  let resumed: ReturnType<typeof store.loadSession>;
-  if (values.resume) resumed = store.loadSession(values.resume) ?? fail(`No session matching ${values.resume}`);
+  let resumed: store.LoadedSession | undefined;
+  if (values.resume) resumed = sessionToResume(values.resume);
   let { mode, fromRepo } = modeFor(resumed?.mode);
   const rest = isMode(sub) || today ? positionals.slice(1) : positionals;
   let prompt = (values.print ?? rest.join(' ')).trim();
@@ -96,7 +125,7 @@ export async function sessionCommand(config: Config, { sub, positionals, values,
 
   // Build or resume the session. Plain `quail -c` continues the newest conversation here in any mode, in its mode.
   if (!resumed && values.continue) {
-    resumed = store.latestSession(continueMode(sub), cwd);
+    resumed = sessionToContinue(continueMode(sub), cwd);
     if (resumed) ({ mode, fromRepo } = modeFor(resumed.mode));
     if (values.plan && mode !== 'code')
       fail(`--plan is for code mode, and that session is in ${mode} mode: quail code -c --plan`);

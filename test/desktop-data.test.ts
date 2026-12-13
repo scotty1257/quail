@@ -150,16 +150,19 @@ describe('sessions', () => {
     const cut = await call('sessions.inspect', { sessionId: 's-cut' });
     expect(cut.ok === false && cut.error).toEqual({
       code: 'unavailable',
-      message: "That conversation's saved messages are damaged and cannot be read.",
+      message:
+        "That conversation's saved messages are damaged and cannot be read. Delete it from the Conversations page, or with quail sessions rm s-cut.",
     });
     // Messages that parse but are not a list of messages are damaged too.
     saveSession('s-shape', 'Wrong shape');
     store.getDb().prepare(`UPDATE sessions SET messages = '{"role":"user"}' WHERE id = 's-shape'`).run();
     const shape = await call('sessions.inspect', { sessionId: 's-shape' });
-    expect(shape.ok === false && shape.error.message).toBe(
-      "That conversation's saved messages are damaged and cannot be read.",
-    );
-    // A message with no text is passed over, and the rest is still shown.
+    expect(shape.ok === false && shape.error).toEqual({
+      code: 'unavailable',
+      message: store.damagedSessionText('s-shape'),
+    });
+    // So is a list with one entry that is not a message. Continue conversation does not open it, so Quick inspect
+    // does not show what is left of it as if it could be carried on.
     saveSession('s-null', 'One bad message');
     store
       .getDb()
@@ -170,10 +173,45 @@ describe('sessions', () => {
           { role: 'user', content: 'What is left?' },
         ]),
       );
-    expect(await result('sessions.inspect', { sessionId: 's-null' })).toMatchObject({
-      messages: 1,
-      first: 'What is left?',
+    const partly = await call('sessions.inspect', { sessionId: 's-null' });
+    expect(partly.ok === false && partly.error).toEqual({
+      code: 'unavailable',
+      message: store.damagedSessionText('s-null'),
     });
+  });
+
+  it('inspects the conversation an id names, whatever a longer id that starts with it holds', async () => {
+    saveSession('s-abc', 'Short', 'the short one');
+    saveSession('s-abcdef', 'Longer');
+    store
+      .getDb()
+      .prepare(`UPDATE sessions SET messages = 'not json', updated = updated + 1000 WHERE id = 's-abcdef'`)
+      .run();
+    expect(await result('sessions.inspect', { sessionId: 's-abc' })).toMatchObject({
+      session: { id: 's-abc' },
+      first: 'the short one',
+    });
+    // A prefix of a damaged conversation's id names no conversation.
+    const prefix = await call('sessions.inspect', { sessionId: 's-abcd' });
+    expect(prefix.ok === false && prefix.error.code).toBe('notFound');
+  });
+
+  it('lists conversations whose saved messages have the wrong shape, without a description', async () => {
+    const shapes = [
+      '',
+      'null',
+      '7',
+      '"hello"',
+      '{"role":"user","content":"hello"}',
+      '[null, "hello", [], {"role":"user"}]',
+    ];
+    for (const [n, messages] of shapes.entries()) {
+      saveSession(`s-shape-${n}`, `Shape ${n}`);
+      store.getDb().prepare('UPDATE sessions SET messages = ? WHERE id = ?').run(messages, `s-shape-${n}`);
+    }
+    const listed = (await result('sessions.list', {})).sessions as { id: string; description?: string }[];
+    expect(listed.map((s) => s.id).sort()).toEqual(shapes.map((_, n) => `s-shape-${n}`));
+    expect(listed.filter((s) => s.description !== undefined)).toEqual([]);
   });
 
   it('deletes only whole ids, and never a conversation that is running', async () => {
@@ -309,9 +347,7 @@ describe('sessions', () => {
     const listed = (await result('sessions.list', {})).sessions as { id: string; title: string }[];
     expect(listed).toMatchObject([{ id: 's-cut', title: 'Lost notes' }]);
     const inspected = await call('sessions.inspect', { sessionId: 's-cut' });
-    expect(inspected.ok === false && inspected.error.message).toBe(
-      "That conversation's saved messages are damaged and cannot be read.",
-    );
+    expect(inspected.ok === false && inspected.error.message).toBe(store.damagedSessionText('s-cut'));
   });
 });
 

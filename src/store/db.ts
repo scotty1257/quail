@@ -275,26 +275,97 @@ export function listSessions(mode?: string, limit = 15): SessionRow[] {
  */
 const ID_PREFIX = 'substr(id, 1, length(?)) = ?';
 
-export function loadSession(idPrefix: string):
-  | (SessionRow &
-      SavedKept & {
-        messages: Message[];
-        egress: string | null;
-      })
-  | undefined {
-  const row = getDb()
-    .prepare(`SELECT * FROM sessions WHERE ${ID_PREFIX} ORDER BY updated DESC LIMIT 1`)
-    .get(idPrefix, idPrefix) as
-    | (SessionRow & { messages: string; egress?: string | null; pinned?: string | null; summary?: string | null })
-    | undefined;
+/** A row of the sessions table as it is stored: the messages are still text. */
+type StoredSession = SessionRow & {
+  messages: string;
+  egress?: string | null;
+  pinned?: string | null;
+  summary?: string | null;
+};
+
+/** A saved session as loadSession and latestSession return it, with its messages read. */
+export type LoadedSession = SessionRow & SavedKept & { messages: Message[]; egress: string | null };
+
+/**
+ * What every surface says about a saved conversation whose messages cannot be read: `quail -r`, `quail -c`, /resume,
+ * the pages' Quick inspect and Continue conversation. One sentence, so it names both ways to delete the conversation:
+ * the page, and the command with the start of the id as `quail sessions list` prints it.
+ */
+export function damagedSessionText(id: string): string {
+  return `That conversation's saved messages are damaged and cannot be read. Delete it from the Conversations page, or with quail sessions rm ${id.slice(0, 8)}.`;
+}
+
+/**
+ * Thrown by loadSession and latestSession for a saved session whose messages are not a list of messages. Its message
+ * is damagedSessionText, ready to show; a caller tells it from any other failure with `instanceof`, never by its
+ * words. The session is left as it is: nothing is repaired, and it can still be listed, renamed and deleted.
+ */
+export class DamagedSession extends Error {
+  constructor(
+    /** The whole id of the damaged session, which may be longer than the prefix it was asked for by. */
+    readonly id: string,
+    readonly title: string | null,
+  ) {
+    super(damagedSessionText(id));
+    this.name = 'DamagedSession';
+  }
+}
+
+/** Whether a stored value is a message the rest of quail can use: an object with a role and text content. */
+function isMessage(value: unknown): value is Message {
+  if (typeof value !== 'object' || value === null) return false;
+  const { role, content } = value as { role?: unknown; content?: unknown };
+  return typeof role === 'string' && typeof content === 'string';
+}
+
+/**
+ * The messages stored as `raw`, or undefined unless it is JSON for a list in which every entry is a message. All or
+ * nothing: the agent loop, the replay and the titles all read `content` as text, so a list with one entry that is
+ * not a message is not opened without it, and is not opened with it either.
+ */
+function readMessages(raw: string): Message[] | undefined {
+  let stored: unknown;
+  try {
+    stored = JSON.parse(raw);
+  } catch {
+    return undefined;
+  }
+  return Array.isArray(stored) && stored.every(isMessage) ? stored : undefined;
+}
+
+/** A stored row with its messages read, or DamagedSession thrown when they cannot be. */
+function loaded(row: StoredSession | undefined): LoadedSession | undefined {
   if (!row) return;
+  const messages = readMessages(row.messages);
+  if (!messages) throw new DamagedSession(row.id, row.title);
   return {
     ...row,
-    messages: JSON.parse(row.messages),
+    messages,
     egress: row.egress ?? null,
     pinned: parsePinnedJson(row.pinned),
     summary: row.summary ?? undefined,
   };
+}
+
+/**
+ * The saved session whose id starts with `idPrefix` (the newest of them), or undefined when there is none. Throws
+ * DamagedSession when that session's saved messages are not a list of messages.
+ */
+export function loadSession(idPrefix: string): LoadedSession | undefined {
+  const row = getDb()
+    .prepare(`SELECT * FROM sessions WHERE ${ID_PREFIX} ORDER BY updated DESC LIMIT 1`)
+    .get(idPrefix, idPrefix) as StoredSession | undefined;
+  return loaded(row);
+}
+
+/**
+ * The saved session with exactly this id, or undefined when there is none: for a caller that names whole ids (a
+ * page, a link), where loadSession takes a prefix. Throws DamagedSession as loadSession does.
+ */
+export function loadSessionById(id: string): LoadedSession | undefined {
+  const row = getDb().prepare('SELECT * FROM sessions WHERE id = ?').get(id) as StoredSession | undefined;
+  // Compared again here, as hasSession does.
+  return loaded(row?.id === id ? row : undefined);
 }
 
 /** What compaction carried forward, as a saved session has it. */
@@ -326,10 +397,8 @@ export function repairTitles(clean: (content: string) => string): number {
   }[];
   const update = getDb().prepare(`UPDATE sessions SET title = ? WHERE id = ?`);
   for (const r of rows) {
-    let first = '';
-    try {
-      first = (JSON.parse(r.messages) as Message[]).find((m) => m.role === 'user')?.content ?? '';
-    } catch {}
+    // A session whose messages cannot be read has no first message to be named after.
+    const first = readMessages(r.messages)?.find((m) => m.role === 'user')?.content ?? '';
     update.run(clean(first).replace(/\s+/g, ' ').trim().slice(0, 70) || null, r.id);
   }
   return rows.length;
@@ -470,16 +539,20 @@ export function describeSessions(rows: SessionRow[]): DescribedSession[] {
   });
 }
 
-/** The newest session saved in `cwd`, in `mode`, or in any mode when it is undefined. */
-export function latestSession(mode: string | undefined, cwd: string) {
+/**
+ * The newest session saved in `cwd`, in `mode`, or in any mode when it is undefined. Throws DamagedSession when that
+ * session's saved messages cannot be read: an older session is never returned in its place, since the caller asked
+ * to carry on with the newest.
+ */
+export function latestSession(mode: string | undefined, cwd: string): LoadedSession | undefined {
   const row = (
     mode
       ? getDb()
-          .prepare(`SELECT id FROM sessions WHERE mode = ? AND cwd = ? ORDER BY updated DESC LIMIT 1`)
+          .prepare(`SELECT * FROM sessions WHERE mode = ? AND cwd = ? ORDER BY updated DESC LIMIT 1`)
           .get(mode, cwd)
-      : getDb().prepare(`SELECT id FROM sessions WHERE cwd = ? ORDER BY updated DESC LIMIT 1`).get(cwd)
-  ) as { id: string } | undefined;
-  return row ? loadSession(row.id) : undefined;
+      : getDb().prepare(`SELECT * FROM sessions WHERE cwd = ? ORDER BY updated DESC LIMIT 1`).get(cwd)
+  ) as StoredSession | undefined;
+  return loaded(row);
 }
 
 // ── memories ────────────────────────────────────────────────────────────────

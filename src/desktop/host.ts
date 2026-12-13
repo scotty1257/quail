@@ -149,10 +149,11 @@ export class SessionHost {
     try {
       served = await this.serve(frame);
     } catch (e) {
-      served = {
-        ok: false,
-        error: { code: 'unavailable', message: `The helper could not finish that: ${messageOf(e)}` },
-      };
+      // A session.open that names a conversation whose saved messages cannot be read is answered with the store's
+      // own sentence, alone: the conversation is not opened, and the open's slot is free again.
+      const message =
+        e instanceof store.DamagedSession ? e.message : `The helper could not finish that: ${messageOf(e)}`;
+      served = { ok: false, error: { code: 'unavailable', message } };
     }
     try {
       this.reply(frame.requestId, served);
@@ -796,7 +797,8 @@ export function projectEvent(event: AgentEvent): AgentEvent {
 
 /**
  * The saved session a session.open names, or undefined when it names none. `null` means it named one that doesn't
- * exist. `continue` is looked up only when `resume` is absent, as the CLI does.
+ * exist. `continue` is looked up only when `resume` is absent, as the CLI does. Throws the store's DamagedSession
+ * for one whose saved messages cannot be read; `continue` then does not go on to an older conversation.
  */
 function resumedSession(params: Extract<RequestFrame, { method: 'session.open' }>['params']) {
   if (params.resume !== undefined) return store.loadSession(params.resume) ?? null;

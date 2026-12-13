@@ -191,7 +191,14 @@ async function runSubcommand(sub: string, positionals: string[], run: BenchRun) 
       const store = await import('../store/db');
       const { createSession } = await import('../modes');
       for (const id of ids) {
-        const row = store.loadSession(id);
+        let row: ReturnType<typeof store.loadSession>;
+        try {
+          row = store.loadSession(id);
+        } catch (e) {
+          // Saved messages that cannot be read are not exported in part: the store's sentence says what to do.
+          if (!(e instanceof store.DamagedSession)) throw e;
+          fail(e.message);
+        }
         if (!row) fail(`no session matching ${id}`);
         const mode: Fixture['mode'] = isMode(row.mode) ? row.mode : 'code';
         const cwd = row.cwd && existsSync(row.cwd) ? row.cwd : process.cwd();

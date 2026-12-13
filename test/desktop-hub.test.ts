@@ -498,6 +498,83 @@ describe('the session hub', () => {
   });
 });
 
+describe('a saved conversation whose messages are damaged', () => {
+  /** Stored messages that do not parse, ones that are not a list, and a list with an entry that is not a message. */
+  const DAMAGED: [why: string, messages: string][] = [
+    ['cut in the middle of a string', '[{"role":"user","content":"cut of'],
+    ['an object, not a list', '{"role":"user"}'],
+    ['a list with a message that has no text', '[{"role":"user","content":"hi"},{"role":"assistant","content":null}]'],
+  ];
+  let saved = 0;
+  /** Saves a conversation in `cwd`, newer than every one saved before it, then overwrites its stored messages. */
+  function save(cwd: string, messages?: string): string {
+    saved += 1;
+    const id = `${String(saved).padStart(4, '0')}-saved-in-the-hub-test`;
+    store.saveSession({ id, mode: 'chat', model: 'small', title: `Saved ${saved}`, cwd }, [
+      { role: 'user', content: 'hi' },
+    ]);
+    const db = store.getDb();
+    db.prepare('UPDATE sessions SET updated = ? WHERE id = ?').run(Date.now() + saved * 1000, id);
+    if (messages !== undefined) db.prepare('UPDATE sessions SET messages = ? WHERE id = ?').run(messages, id);
+    return id;
+  }
+  const storedMessages = (id: string) =>
+    (store.getDb().prepare('SELECT messages FROM sessions WHERE id = ?').get(id) as { messages: string }).messages;
+  const refusal = (id: string) => ({
+    kind: 'reply',
+    ok: false,
+    error: { code: 'unavailable', message: store.damagedSessionText(id) },
+  });
+
+  it.each(DAMAGED)('Continue conversation (session.attach) says so when they are %s', async (_why, messages) => {
+    const id = save(projectDir(), messages);
+    const a = client();
+    expect(await a.call('session.attach', { sessionId: id, afterSeq: 0 })).toMatchObject(refusal(id));
+    // Nothing was opened or repaired, and the next try is told the same.
+    expect(hub.live()).toEqual([]);
+    expect(storedMessages(id)).toBe(messages);
+    expect(await client().call('session.attach', { sessionId: id, afterSeq: 0 })).toMatchObject(refusal(id));
+  });
+
+  it.each(DAMAGED)('session.open with resume says so when they are %s', async (_why, messages) => {
+    const cwd = projectDir();
+    const id = save(cwd, messages);
+    const a = client();
+    expect(await a.call('session.open', { cwd, resume: id })).toMatchObject(refusal(id));
+    expect(hub.live()).toEqual([]);
+    // The refusal left nothing half open: a new conversation starts in the same folder.
+    expect((await a.result('session.open', { cwd, mode: 'chat' })).sessionId).not.toBe(id);
+  });
+
+  it('session.open with continue names the damaged newest conversation, and opens no older one', async () => {
+    const cwd = projectDir();
+    const older = save(cwd);
+    const newest = save(cwd, DAMAGED[0][1]);
+    const a = client();
+    for (const params of [
+      { cwd, continue: true },
+      { cwd, continue: true, mode: 'chat' },
+    ])
+      expect(await a.call('session.open', params)).toMatchObject(refusal(newest));
+    expect(hub.live()).toEqual([]);
+    expect(newest).not.toBe(older);
+  });
+
+  it('a prefix of a saved id names no conversation, and starts none', async () => {
+    const id = save(projectDir());
+    const damaged = save(projectDir(), DAMAGED[0][1]);
+    const a = client();
+    for (const prefix of [id.slice(0, -2), damaged.slice(0, -2)]) {
+      const reply = await a.call('session.attach', { sessionId: prefix, afterSeq: 0 });
+      expect(reply.ok === false && reply.error).toEqual({
+        code: 'notFound',
+        message: 'No conversation has that session id. Check the link.',
+      });
+    }
+    expect(hub.live()).toEqual([]);
+  });
+});
+
 describe('an observer of the session hub', () => {
   const kindOf = (e: ObservedEvent) => e.frame.controller?.kind;
   const ended = (events: EventFrame[]) => events.filter((f) => f.controller?.kind === 'turn.ended').length;

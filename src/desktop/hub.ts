@@ -172,6 +172,9 @@ export class SessionHub {
     try {
       await this.route(client, frame);
     } catch (e) {
+      // A conversation whose saved messages cannot be read (session.attach, session.open with continue): the store's
+      // own sentence, alone. It is not opened, and the reply is never the parser's words or "no such conversation".
+      if (e instanceof store.DamagedSession) return reply(client, frame.requestId, 'unavailable', e.message);
       reply(client, frame.requestId, 'unavailable', `The server could not finish that: ${messageOf(e)}`);
     }
   }
@@ -354,10 +357,12 @@ export class SessionHub {
 
   /**
    * Opens a saved conversation that isn't running (the server restarted, or it was closed for being idle), so a
-   * link to it still works. Its folder must still be inside the roots.
+   * link to it still works. Its folder must still be inside the roots. The id must be whole: a prefix would open a
+   * conversation under another id than the one the client follows. Throws the store's DamagedSession for a
+   * conversation whose saved messages cannot be read, before any engine is made for it.
    */
   private async reopen(sessionId: string): Promise<Conversation | undefined> {
-    const saved = store.loadSession(sessionId);
+    const saved = store.loadSessionById(sessionId);
     if (!saved || this.folderRefusal(saved.cwd)) return undefined;
     // Nobody is watching yet: the client that asked attaches once this returns, and gets the replay then.
     const nobody: Client = { id: 0, out: { send: () => {} }, operator: false, following: new Set() };

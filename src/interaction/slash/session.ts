@@ -49,7 +49,14 @@ export async function cmdResume(ctx: CommandContext) {
   );
   if (!sessions.length) return notice(arg ? `No sessions mention “${arg}”` : 'No earlier sessions', 'info');
   const load = async (id: string) => {
-    const row = store.loadSession(id);
+    let row: ReturnType<typeof store.loadSession>;
+    try {
+      row = store.loadSession(id);
+    } catch (e) {
+      if (!(e instanceof store.DamagedSession)) throw e;
+      // Its saved messages cannot be read: say so and stay in this conversation, which nothing has touched yet.
+      return notice(e.message, 'error');
+    }
     if (!row) return notice('Session not found', 'error');
     const next = resumeSession(s, row);
     host.replaceSession(next);

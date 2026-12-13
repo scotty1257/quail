@@ -221,6 +221,106 @@ describe('searching sessions when one has damaged saved messages', () => {
   });
 });
 
+describe('loading a session whose saved messages are damaged', () => {
+  /** Stored messages that do not parse, and ones that parse but are not a list of messages. */
+  const DAMAGED: [why: string, messages: string][] = [
+    ['cut in the middle of a string', '[{"role":"user","content":"cut of'],
+    ['empty', ''],
+    ['an object, not a list', '{"role":"user","content":"hello"}'],
+    ['a string', '"hello"'],
+    ['a number', '7'],
+    ['null', 'null'],
+    ['a list holding a string', '[{"role":"user","content":"hello"}, "hello"]'],
+    ['a list holding null', '[null]'],
+    ['a list holding a list', '[[]]'],
+    ['a message with no content', '[{"role":"user"}]'],
+    ['a message whose content is null', '[{"role":"user","content":"hello"},{"role":"assistant","content":null}]'],
+    ['a message whose content is a list', '[{"role":"user","content":["hello"]}]'],
+    ['a message with no role', '[{"content":"hello"}]'],
+  ];
+  const save = (id: string, o: { title?: string; cwd?: string; messages?: string } = {}) => {
+    store.saveSession({ id, mode: 'chat', model: 'm', title: o.title ?? id, cwd: o.cwd ?? '/x' }, [
+      { role: 'user', content: 'hi' },
+    ]);
+    if (o.messages !== undefined)
+      store.getDb().prepare('UPDATE sessions SET messages = ? WHERE id = ?').run(o.messages, id);
+  };
+  /** What a call threw, or undefined when it returned. */
+  const thrownBy = (run: () => unknown): unknown => {
+    try {
+      run();
+    } catch (e) {
+      return e;
+    }
+    return undefined;
+  };
+
+  it('says the same sentence everywhere, with the way to delete the conversation', () => {
+    expect(store.damagedSessionText('1a2b3c4d-0000-4000-8000-000000000000')).toBe(
+      "That conversation's saved messages are damaged and cannot be read. Delete it from the Conversations page, or with quail sessions rm 1a2b3c4d.",
+    );
+  });
+
+  it.each(DAMAGED)('loadSession throws DamagedSession for messages that are %s', (_why, messages) => {
+    store.getDb(tempDb());
+    save('aaaa1111-0000', { title: 'Lost notes', messages });
+    const thrown = thrownBy(() => store.loadSession('aaaa1111'));
+    expect(thrown).toBeInstanceOf(store.DamagedSession);
+    expect(thrown).toMatchObject({
+      id: 'aaaa1111-0000',
+      title: 'Lost notes',
+      message: store.damagedSessionText('aaaa1111-0000'),
+    });
+    // Nothing is repaired: the row is as it was.
+    const row = store.getDb().prepare('SELECT messages FROM sessions').get() as { messages: string };
+    expect(row.messages).toBe(messages);
+  });
+
+  it('loads a session whose messages are a list of messages, and one with none', () => {
+    store.getDb(tempDb());
+    save('aaaa1111');
+    save('bbbb2222', { messages: '[]' });
+    const full = '[{"role":"assistant","content":"","tool_calls":[{"function":{"name":"x","arguments":{}}}]}]';
+    save('cccc3333', { messages: full });
+    expect(store.loadSession('aaaa1111')?.messages).toEqual([{ role: 'user', content: 'hi' }]);
+    expect(store.loadSession('bbbb2222')?.messages).toEqual([]);
+    expect(store.loadSession('cccc3333')?.messages).toEqual(JSON.parse(full));
+  });
+
+  it('latestSession throws for a damaged newest session, and never falls back to an older one', () => {
+    store.getDb(tempDb());
+    save('older000', { cwd: '/p' });
+    save('newer111', { cwd: '/p', title: 'Lost notes', messages: '[{"role":"user","content":"cut of' });
+    store.getDb().prepare(`UPDATE sessions SET updated = updated + 1000 WHERE id = 'newer111'`).run();
+    for (const mode of [undefined, 'chat']) {
+      const thrown = thrownBy(() => store.latestSession(mode, '/p'));
+      expect(thrown).toBeInstanceOf(store.DamagedSession);
+      expect(thrown).toMatchObject({ id: 'newer111', title: 'Lost notes' });
+    }
+    // Another folder's newest session is not this one's business.
+    save('other222', { cwd: '/q' });
+    expect(store.latestSession(undefined, '/q')?.id).toBe('other222');
+  });
+
+  it('latestSession loads the newest session itself, not a newer one whose id starts with its id', () => {
+    store.getDb(tempDb());
+    save('abcd', { cwd: '/p' });
+    save('abcd-longer', { cwd: '/elsewhere' });
+    store.getDb().prepare(`UPDATE sessions SET updated = updated + 1000 WHERE id = 'abcd-longer'`).run();
+    expect(store.latestSession(undefined, '/p')?.id).toBe('abcd');
+  });
+
+  it('lists, describes and retitles damaged sessions without throwing', () => {
+    store.getDb(tempDb());
+    for (const [n, [, messages]] of DAMAGED.entries()) save(`bad${n}-0000`, { title: `<context> ${n}`, messages });
+    expect(() => store.repairTitles((content) => content.trim())).not.toThrow();
+    const rows = store.describeSessions(store.listSessions(undefined, 50));
+    expect(rows).toHaveLength(DAMAGED.length);
+    // A title is only ever words: nothing that was not a message's text became one.
+    for (const row of rows) expect(row.title === null || row.title === 'hello').toBe(true);
+  });
+});
+
 describe('pinned facts and summary are saved with the session', () => {
   const pinned = { task: 'add tabs', constraints: ['use tabs'], decisions: ['keep the API'], files: [], progress: '' };
   it('loads back the pinned facts and summary it was saved with', () => {
