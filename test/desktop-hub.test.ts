@@ -235,6 +235,19 @@ describe('the session hub', () => {
     expect(String(out?.markdown)).toMatch(/context/i);
   });
 
+  it('/export html asks the client to save a page, with the name and type to save it as', async () => {
+    fake.script = [slowReply()];
+    const a = client();
+    const sessionId = (await a.result('session.open', { cwd: projectDir(), mode: 'chat' })).sessionId as string;
+    await a.result('turn.submit', { sessionId, text: 'count' });
+    await waitFor(() => controllerOf(a.events(), 'turn.ended'), 'the turn to end');
+    expect(await a.result('command.invoke', { sessionId, line: '/export html' })).toEqual({ ran: true });
+    const effect = controllerOf(a.events(), 'client.effect');
+    expect(effect).toMatchObject({ effect: 'save', mime: 'text/html' });
+    expect(String(effect?.name)).toMatch(/^quail-[\d-]+\.html$/);
+    expect(String(effect?.text)).toMatch(/^<!doctype html>/);
+  });
+
   it('/model with no argument emits prompt.requested, and prompt.answer applies it', async () => {
     const a = client();
     const sessionId = (await a.result('session.open', { cwd: projectDir(), mode: 'chat' })).sessionId as string;

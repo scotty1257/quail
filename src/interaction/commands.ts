@@ -7,7 +7,7 @@
 /**
  * What a command takes after its name. `none` takes no argument, `words` takes keyword subcommands or on/off
  * (`/jobs kill 2`, `/plan show`), `text` takes free text (`/rename <title>`, `/model <id>`), and `path` takes a file
- * path (`/export [path]`).
+ * path (`/export [html] [path]`).
  */
 export type CommandArgs = 'none' | 'words' | 'text' | 'path';
 
@@ -237,13 +237,13 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = [
     destination: 'Editable title',
   }),
   command('/copy', {
-    help: 'copy the last answer (/copy code · /copy <n> · /copy list)',
+    help: 'copy the last answer (/copy code · /copy <n> · /copy list · /copy html)',
     category: 'output',
     args: 'words',
     destination: 'Transcript context menu → Copy',
   }),
   command('/export', {
-    help: 'save this conversation as Markdown',
+    help: 'save this conversation as Markdown, or as a web page to send: /export html [path]',
     waitsForIdle: true,
     category: 'output',
     args: 'path',

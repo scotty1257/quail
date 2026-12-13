@@ -30,6 +30,7 @@ describe('valid and invalid frame fixtures', () => {
     expect(valid.map((f) => f.name)).toEqual([
       'event-approval-requested-command.json',
       'event-approval-requested.json',
+      'event-client-effect-save-html.json',
       'event-client-effect.json',
       'event-command-output.json',
       'event-prompt-closed.json',

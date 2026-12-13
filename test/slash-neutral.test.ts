@@ -134,6 +134,79 @@ describe('commands without the terminal UI', () => {
   it('/export saves through the host instead of writing a file itself', async () => {
     const { host } = recordingHost({ messages: [{ role: 'user', content: 'hi' }], title: 'Chat' } as never);
     await runCommand(host, '/export notes.md');
-    expect(host.save).toHaveBeenCalledWith('notes.md', expect.stringContaining('hi'));
+    expect(host.save).toHaveBeenCalledWith('notes.md', expect.stringContaining('## You\n\nhi'), 'text/markdown');
+  });
+
+  describe('/export html and /copy html', () => {
+    const session = {
+      messages: [
+        { role: 'user', content: 'first <b>question</b>' },
+        { role: 'assistant', content: 'an earlier answer' },
+        { role: 'user', content: 'again' },
+        { role: 'assistant', content: 'the **last** answer <script>alert(1)</script>' },
+      ],
+      title: 'Chat',
+    } as never;
+    const saved = (host: CommandHost) => vi.mocked(host.save).mock.calls[0];
+
+    it('/export html saves a self-contained page, named .html and typed text/html', async () => {
+      const { host } = recordingHost(session);
+      await runCommand(host, '/export html');
+      const [name, text, mime] = saved(host);
+      expect(name).toMatch(/^quail-[\d-]+\.html$/);
+      expect(mime).toBe('text/html');
+      expect(text).toMatch(/^<!doctype html>/);
+      expect(text).toContain('<title>Chat</title>');
+      expect(text).toContain('first &lt;b&gt;question&lt;/b&gt;');
+      expect(text).toContain('<strong>last</strong>');
+      expect(text).not.toContain('<script');
+    });
+
+    it('/export html <path> keeps the path, adding .html when it has no HTML extension', async () => {
+      const { host } = recordingHost(session);
+      await runCommand(host, '/export html out/my notes.html');
+      expect(saved(host)[0]).toBe('out/my notes.html');
+      vi.mocked(host.save).mockClear();
+      await runCommand(host, '/export html notes');
+      expect(saved(host)[0]).toBe('notes.html');
+      expect(saved(host)[2]).toBe('text/html');
+    });
+
+    it('/export <path>.html writes HTML, because that is what the name asks for', async () => {
+      const { host } = recordingHost(session);
+      await runCommand(host, '/export notes.html');
+      expect(saved(host)).toEqual(['notes.html', expect.stringMatching(/^<!doctype html>/), 'text/html']);
+    });
+
+    it('/export with no format still names a Markdown file', async () => {
+      const { host } = recordingHost(session);
+      await runCommand(host, '/export');
+      expect(saved(host)).toEqual([
+        expect.stringMatching(/^quail-[\d-]+\.md$/),
+        expect.stringMatching(/^# Chat\n/),
+        'text/markdown',
+      ]);
+      vi.mocked(host.save).mockClear();
+      await runCommand(host, '/export markdown notes.md');
+      expect(saved(host)).toEqual(['notes.md', expect.stringMatching(/^# Chat\n/), 'text/markdown']);
+    });
+
+    it('/copy html copies the last answer as a page, and nothing before it', async () => {
+      const { host, calls } = recordingHost(session);
+      await runCommand(host, '/copy html');
+      const text = vi.mocked(host.copy).mock.calls[0][0];
+      expect(text).toMatch(/^<!doctype html>/);
+      expect(text).toContain('the <strong>last</strong> answer &lt;script&gt;alert(1)&lt;/script&gt;');
+      expect(text).not.toContain('an earlier answer');
+      expect(text).not.toContain('question');
+      expect(calls.notices.at(-1)).toEqual([expect.stringMatching(/^Copied answer as HTML \(/), 'ok']);
+    });
+
+    it('/copy html says so when there is no answer yet', async () => {
+      const { host, calls } = recordingHost({ messages: [{ role: 'user', content: 'hi' }] } as never);
+      await runCommand(host, '/copy html');
+      expect(host.copy).not.toHaveBeenCalled();
+      expect(calls.notices.at(-1)).toEqual(['Nothing to copy yet', 'info']);
+    });
   });
 });

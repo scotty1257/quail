@@ -1983,7 +1983,7 @@
   {
     "id": "slash:/copy",
     "kind": "slash",
-    "label": "copy the last answer (/copy code · /copy <n> · /copy list)",
+    "label": "copy the last answer (/copy code · /copy <n> · /copy list · /copy html)",
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
@@ -2039,7 +2039,7 @@
   {
     "id": "slash:/export",
     "kind": "slash",
-    "label": "save this conversation as Markdown",
+    "label": "save this conversation as Markdown, or as a web page to send: /export html [path]",
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",

@@ -22,3 +22,18 @@ export function stripContext(content: string): string {
   }
   return out;
 }
+
+/** The summary block compaction puts in front of the first kept message (see `withSummary` in src/agent/compaction.ts). */
+const LEADING_SUMMARY = /^<conversation_summary>[\s\S]*?<\/conversation_summary>\n\n/;
+
+/**
+ * Messages quail sends in the user's role to steer the model — plan approval or feedback, a failed automatic check,
+ * a stop hook, the finish check or the continue nudge — rather than something you typed. Compaction puts its summary
+ * in front of the first kept message, which can be one of these, so the summary is skipped before the tag is matched.
+ * It lives here, free of Node imports, so the browser client can tell these apart too; src/attachments.ts re-exports it.
+ */
+export function isHarnessMessage(content: string): boolean {
+  return /^\[(plan feedback|plan approved[^\]]*|automatic check|Stop hook|finish check|continue|try it)\]/.test(
+    content.replace(LEADING_SUMMARY, ''),
+  );
+}

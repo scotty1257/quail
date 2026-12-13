@@ -100,6 +100,7 @@ export function commandHostFor(
     },
     setPlanMode: (on) => h.setPlanMode(on),
     copy: (text) => copyToClipboard(text),
+    // The type is for a browser's download; a file on disk is named by its path alone.
     save: (name, text) => {
       // `~/notes.md` and `notes.md` mean what they would in the shell: under HOME, or in the session's folder.
       const file = resolvePath(session.cwd, name);

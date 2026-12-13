@@ -437,7 +437,7 @@ export class SessionHost {
         effect({ effect: 'copy', text });
         return true;
       },
-      save: (name, text) => effect({ effect: 'save', name, text }),
+      save: (name, text, mime) => effect({ effect: 'save', name, text, ...optional({ mime }) }),
       diff: (patch) => say(`\`\`\`diff\n${patch}\n\`\`\``),
       working: (_phase, run) => run(),
       leave: async () => effect({ effect: 'open', surface: 'home' }),

@@ -69,8 +69,11 @@ export interface CommandHost {
   setPlanMode(on: boolean): void;
   /** Put text on the clipboard; false when there is none to put it on. */
   copy(text: string): boolean;
-  /** Keep a file for the owner: written beside the session in the terminal, downloaded in the browser. */
-  save(name: string, text: string): void;
+  /**
+   * Keep a file for the owner: written beside the session in the terminal, downloaded in the browser. `mime` is the
+   * file's type (`text/html`, `text/markdown`), which a browser needs to download it as the right kind of file.
+   */
+  save(name: string, text: string, mime?: string): void;
   /** Show a diff (git patch text) in the transcript. */
   diff(patch: string): void;
   /** Mark the front end busy while `run` works (/compact), and pick up queued messages after. */

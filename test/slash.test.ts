@@ -427,6 +427,15 @@ describe('/export', () => {
     await runSlash('/export notes.md', host);
     expect(readFileSync(join(host.s.cwd, 'notes.md'), 'utf8')).toContain('hello');
   });
+
+  it('/export html writes the page beside the session', async () => {
+    const host = fakeHost({}, { messages, title: 'Chat' } as never);
+    await runSlash('/export html notes', host);
+    const page = readFileSync(join(host.s.cwd, 'notes.html'), 'utf8');
+    expect(page).toMatch(/^<!doctype html>/);
+    expect(page).toContain('<p>hello</p>');
+    expect(host.notice).toHaveBeenCalledWith(expect.stringMatching(/^Saved .*notes\.html$/), 'ok');
+  });
 });
 
 describe('/rewind to a turn that a compaction summarised away', () => {

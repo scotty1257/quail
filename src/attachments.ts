@@ -1,7 +1,8 @@
 import { existsSync, readdirSync, readFileSync, type Stats, statSync } from 'node:fs';
 import { basename, join, relative } from 'node:path';
 import type { Message } from 'ollama';
-import { stripContext } from './interaction/strip';
+import { shareDocument } from './interaction/share';
+import { isHarnessMessage, stripContext } from './interaction/strip';
 import { resolvePath } from './pathutil';
 import { decide, type Rules, readBlocked } from './settings';
 
@@ -82,19 +83,9 @@ export function attachImageMentions(text: string, cwd: string, rules: Rules): { 
   return { text: out, images };
 }
 
-/** Render a conversation as Markdown for /export. */
+/** Render a conversation as Markdown for /export (src/interaction/share.ts builds it). */
 export function toMarkdown(title: string, model: string, messages: Message[]): string {
-  const lines = [`# ${title}`, '', `_${new Date().toLocaleString()} · ${model}_`, ''];
-  for (const m of messages) {
-    if (m.role === 'user' && isHarnessMessage(m.content)) lines.push(`> ⚙ ${m.content.split('\n')[0]}`, '');
-    else if (m.role === 'user') lines.push('## You', '', stripContext(m.content), '');
-    else if (m.role === 'assistant') {
-      if (m.content.trim()) lines.push('## quail', '', m.content, '');
-      for (const c of m.tool_calls ?? [])
-        lines.push(`> 🔧 \`${c.function.name}\` ${JSON.stringify(c.function.arguments)}`, '');
-    }
-  }
-  return lines.join('\n');
+  return shareDocument(messages, { format: 'markdown', title, model });
 }
 
 /**
@@ -212,21 +203,7 @@ export function shellContext(command: string, output: string, code: number | nul
   return `<user_shell command=${JSON.stringify(command)} exit="${code}">\n${output.slice(-12000)}\n</user_shell>`;
 }
 
-/** The summary block compaction puts in front of the first kept message (see `withSummary` in src/agent/compaction.ts). */
-const LEADING_SUMMARY = /^<conversation_summary>[\s\S]*?<\/conversation_summary>\n\n/;
-
-/**
- * Messages quail sends in the user's role to steer the model — plan approval or feedback, a failed automatic check,
- * a stop hook, the finish check or the continue nudge — rather than something you typed. Compaction puts its summary
- * in front of the first kept message, which can be one of these, so the summary is skipped before the tag is matched.
- */
-export function isHarnessMessage(content: string): boolean {
-  return /^\[(plan feedback|plan approved[^\]]*|automatic check|Stop hook|finish check|continue|try it)\]/.test(
-    content.replace(LEADING_SUMMARY, ''),
-  );
-}
-
-export { stripContext };
+export { isHarnessMessage, stripContext };
 
 /**
  * Why an image can't go to `model`, and what to do. A `local/…` model on llama-server sees images once its folder has

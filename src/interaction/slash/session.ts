@@ -1,5 +1,5 @@
 /** Commands about the session as a whole: switching mode, /resume, /copy, /export, /memory, /todos and /config. */
-import { stripContext, toMarkdown } from '../../attachments';
+import { stripContext } from '../../attachments';
 import { ensureConfigFile } from '../../config';
 import { runMemoryCommand } from '../../memory/commands';
 import { commandsDir, configPath, personaPath } from '../../paths';
@@ -8,6 +8,7 @@ import { searchProvider } from '../../tools/web';
 import { ago, tildify } from '../../util/format';
 import { pickCopy } from '../copy';
 import { resumeSession, switchMode } from '../lifecycle';
+import { SHARE_MIME, type ShareFormat, shareDocument, shareFileName } from '../share';
 import type { CommandContext } from './host';
 
 /** /code and /chat: carry on this conversation in the other mode, with its prompt, tools and default model. */
@@ -64,6 +65,16 @@ export function cmdCopy(ctx: CommandContext) {
   const notice = host.notice;
   const last = [...s.messages].reverse().find((m) => m.role === 'assistant' && m.content.trim());
   if (!last) return notice('Nothing to copy yet', 'info');
+  if (arg === 'html') {
+    // Only the answer's words: the tool calls it made are not part of what the owner is passing on.
+    const answer = { role: 'assistant', content: last.content };
+    const page = shareDocument([answer], { format: 'html', title: s.title ?? 'quail answer', model: s.model });
+    const copied = host.copy(page);
+    return notice(
+      copied ? `Copied answer as HTML (${page.length.toLocaleString()} chars)` : 'Clipboard unavailable',
+      'ok',
+    );
+  }
   const pick = pickCopy(last.content, arg);
   if (pick.kind === 'info') return notice(pick.text, 'info');
   if (pick.kind === 'list') {
@@ -74,12 +85,33 @@ export function cmdCopy(ctx: CommandContext) {
   notice(host.copy(text) ? `Copied ${what} (${text.length.toLocaleString()} chars)` : 'Clipboard unavailable', 'ok');
 }
 
+/**
+ * What `/export` was asked for. A first word of `html` or `markdown` (or `md`) names the format and the rest is the
+ * path; with no such word a path ending in .html asks for HTML and anything else is Markdown, as before. An HTML
+ * export always gets an HTML extension, so the file opens in a browser wherever it is saved or downloaded.
+ */
+export function exportTarget(args: string, now = new Date()): { format: ShareFormat; name: string } {
+  const typed = args.trim();
+  const word = typed.match(/^(html|markdown|md)(?:\s+|$)/i)?.[1].toLowerCase();
+  const path = word ? typed.replace(/^\S+\s*/, '') : typed;
+  const format: ShareFormat = word
+    ? word === 'html'
+      ? 'html'
+      : 'markdown'
+    : /\.html?$/i.test(path)
+      ? 'html'
+      : 'markdown';
+  if (!path) return { format, name: shareFileName(format, now) };
+  return { format, name: format === 'html' && !/\.html?$/i.test(path) ? `${path}.html` : path };
+}
+
 export function cmdExport(ctx: CommandContext) {
-  const { host, arg } = ctx;
+  const { host, args } = ctx;
   const s = host.session();
   if (!s.messages.length) return host.notice('Nothing to export yet', 'info');
-  const name = arg || `quail-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-')}.md`;
-  host.save(name, toMarkdown(s.title ?? 'quail conversation', s.model, s.messages));
+  const { format, name } = exportTarget(args);
+  const title = s.title ?? 'quail conversation';
+  host.save(name, shareDocument(s.messages, { format, title, model: s.model }), SHARE_MIME[format]);
 }
 
 /** /memory and its subcommands (src/memory/commands.ts). */

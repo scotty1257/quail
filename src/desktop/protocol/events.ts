@@ -168,12 +168,16 @@ export const controllerSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('transcript.reset') }),
   /** 1.1: Markdown a slash command shows. Display only: it is not part of the conversation. */
   z.strictObject({ kind: z.literal('command.output'), markdown: z.string() }),
-  /** 1.1: something only the client can do: copy text, save a file, open one of its own pages. */
+  /**
+   * 1.1: something only the client can do: copy text, save a file, open one of its own pages. A save carries the
+   * file's name and, since /export html, its MIME type; a client that gets none saves Markdown, as before.
+   */
   z.strictObject({
     kind: z.literal('client.effect'),
     effect: z.enum(['copy', 'save', 'open']),
     text: z.string().optional(),
     name: z.string().optional(),
+    mime: z.string().optional(),
     surface: z.string().optional(),
     arg: z.string().optional(),
   }),

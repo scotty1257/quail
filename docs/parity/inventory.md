@@ -179,11 +179,11 @@ Classifications:
 | slash:/compact | slash | summarize the conversation to free context |  |
 | slash:/connect | slash | connect a hosted provider: /connect openrouter or /connect nvidia (paste your API key) |  |
 | slash:/context | slash | where the context goes: prompt, tools, messages, results |  |
-| slash:/copy | slash | copy the last answer (/copy code · /copy <n> · /copy list) |  |
+| slash:/copy | slash | copy the last answer (/copy code · /copy <n> · /copy list · /copy html) |  |
 | slash:/diff | slash | what changed this session (/diff turn: last turn · /diff git: vs. HEAD) |  |
 | slash:/doctor | slash | check Ollama, models, config, git, sandbox and terminal |  |
 | slash:/exit | slash | quit |  |
-| slash:/export | slash | save this conversation as Markdown |  |
+| slash:/export | slash | save this conversation as Markdown, or as a web page to send: /export html [path] |  |
 | slash:/heavy | slash | toggle the heavy model for hard problems |  |
 | slash:/help | slash | show commands and shortcuts |  |
 | slash:/jobs | slash | background commands: /jobs, /jobs kill <n>, /jobs <n> (output) |  |
