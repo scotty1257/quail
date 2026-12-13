@@ -609,10 +609,13 @@ export class SessionHost {
       working: async (_phase, run) => {
         const stop = new AbortController();
         live.working.add(stop);
+        // A page knows a turn is running from turn.started and turn.ended; a command says so in the status frame.
+        this.statusChanged(live, { busy: true });
         try {
           return await run(stop.signal);
         } finally {
           live.working.delete(stop);
+          this.statusChanged(live, { busy: held(live) });
           this.runQueued(live);
         }
       },
@@ -620,18 +623,10 @@ export class SessionHost {
     };
   }
 
-  private statusChanged(live: Live): void {
-    const { session } = live;
-    live.told = toldStatus(session);
-    this.emitController(live, live.turn?.turnId, {
-      kind: 'status.changed',
-      mode: session.mode,
-      auto: session.auto,
-      planMode: session.planMode,
-      model: session.model,
-      think: session.think,
-      ...contextFigures(session),
-    });
+  /** Send the status line to every client; `busy` only when a command that holds the conversation starts or ends. */
+  private statusChanged(live: Live, o: { busy?: boolean } = {}): void {
+    live.told = toldStatus(live.session);
+    this.emitController(live, live.turn?.turnId, statusFrame(live.session, o.busy));
   }
 
   /**
@@ -727,7 +722,13 @@ export class SessionHost {
     const live = this.live;
     if (!live) return [];
     const { session } = live;
-    const bodies = replayFrames(session.messages, session.tools, session.compactedTurns).slice(-live.seq || undefined);
+    // The replay ends with the last turn's turn.ended: a command still holding the conversation says so after it.
+    const holding = live.working.size ? [{ body: { controller: statusFrame(session, true) } }] : [];
+    const replayed: Array<Omit<ReplayBody, 'body'> & { body: object }> = [
+      ...replayFrames(session.messages, session.tools, session.compactedTurns),
+      ...holding,
+    ];
+    const bodies = replayed.slice(-live.seq || undefined);
     const first = live.seq - bodies.length + 1;
     return bodies.map(
       (item, i) =>
@@ -946,6 +947,20 @@ export class SessionHost {
 /** Whether a turn or a command that changes the conversation is running: nothing else may start or cut it. */
 function held(live: Live): boolean {
   return live.turn !== undefined || live.working.size > 0;
+}
+
+/** A status.changed frame for the session as it is now, saying `busy` when given. */
+function statusFrame(session: Session, busy?: boolean): Extract<Controller, { kind: 'status.changed' }> {
+  return {
+    kind: 'status.changed',
+    mode: session.mode,
+    auto: session.auto,
+    planMode: session.planMode,
+    model: session.model,
+    think: session.think,
+    ...contextFigures(session),
+    ...optional({ busy }),
+  };
 }
 
 /** The number of the newest message the owner typed in the conversation, 0 when there is none. */

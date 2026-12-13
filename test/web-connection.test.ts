@@ -670,3 +670,86 @@ describe('what a page keeps for commands', () => {
     expect(conversations.get(id)?.status).toMatchObject({ notify: true, notifyAfter: 20 });
   });
 });
+
+describe('a command that holds the conversation (/compact) on a page', () => {
+  const isCompaction = (r: { messages: { content: string }[] }) =>
+    r.messages.at(-1)!.content.startsWith('[compaction]');
+  const facts = JSON.stringify({ task: 'three questions', constraints: [], decisions: [], files: [], progress: '' });
+  const busy = (c: Conversations, id: string) => c.get(id)?.status.busy;
+
+  /** A page with a chat of three finished turns. */
+  async function threeTurns(connection = connect().connection) {
+    const conversations = new Conversations(connection);
+    const id = await conversations.open({ cwd: project(), mode: 'chat' });
+    fake.script = [{ content: 'one' }, { content: 'two' }, { content: 'three' }];
+    for (const [k, text] of ['first', 'second', 'third'].entries()) {
+      await conversations.submit(id, text);
+      await waitFor(
+        () =>
+          conversations.get(id)?.transcript.blocks.filter((b) => b.kind === 'assistant').length === k + 1
+            ? 1
+            : undefined,
+        `turn ${k + 1}`,
+      );
+      await waitFor(() => (busy(conversations, id) === false ? 1 : undefined), `turn ${k + 1} to end`);
+    }
+    return { conversations, id, connection };
+  }
+
+  it('the page that typed /compact shows quail working until the summary is written, then idle', async () => {
+    const { conversations, id, connection } = await threeTurns();
+    fake.responder = (r) => (isCompaction(r) ? { content: facts, delayMs: 300 } : undefined);
+    const compacting = connection.request('command.invoke', { sessionId: id, line: '/compact' });
+    await waitFor(() => (busy(conversations, id) === true ? 1 : undefined), 'the page to show quail working');
+    await compacting;
+    await waitFor(() => (busy(conversations, id) === false ? 1 : undefined), 'the page to show quail idle');
+  });
+
+  // A page attaching mid-compact gets the attach reply (busy) and then the frames it missed, which end with the last
+  // turn's turn.ended: the command is still running, so the page must still show it.
+  it.each([
+    ['the frames it missed', undefined],
+    ['a replay of the saved conversation', 3],
+  ])('a page that attaches while it runs stays busy through %s until the command ends', async (_how, eventBuffer) => {
+    hub = new SessionHub({ config: testConfig(), roots: [root], ...(eventBuffer ? { eventBuffer } : {}) });
+    const { conversations, id, connection } = await threeTurns();
+    fake.responder = (r) => (isCompaction(r) ? { hang: true } : undefined);
+    const compacting = connection.request('command.invoke', { sessionId: id, line: '/compact' });
+    await waitFor(() => (busy(conversations, id) === true ? 1 : undefined), 'the first page to show quail working');
+    const seq = conversations.get(id)!.lastSeq;
+    const second = new Conversations(connect().connection);
+    await second.attach(id);
+    await waitFor(() => (second.get(id)?.lastSeq === seq ? 1 : undefined), 'the replay to finish');
+    expect(busy(second, id)).toBe(true);
+    // Stop ends it, and the second page goes idle.
+    await connection.request('turn.interrupt', { sessionId: id });
+    await compacting;
+    await waitFor(() => (busy(second, id) === false ? 1 : undefined), 'the second page to show quail idle');
+  });
+
+  it('a page that reconnects while it runs is not left busy once it ends', async () => {
+    let reconnect: (() => void) | undefined;
+    const { connection, sockets } = connect((_ms, fn) => {
+      reconnect = fn;
+    });
+    const { conversations, id } = await threeTurns(connection);
+    fake.responder = (r) => (isCompaction(r) ? { hang: true } : undefined);
+    // Its reply is lost with the socket.
+    const compacting = connection.request('command.invoke', { sessionId: id, line: '/compact' }).catch(() => undefined);
+    await waitFor(() => (fake.requests.some(isCompaction) ? 1 : undefined), 'the summary request');
+    sockets[0].drop();
+    await waitFor(() => reconnect, 'the retry to be scheduled');
+    reconnect?.();
+    await waitFor(() => (sockets.length === 2 ? 1 : undefined), 'the reconnect');
+    // The attach reply says busy: the command is still running.
+    await waitFor(() => (busy(conversations, id) === true ? 1 : undefined), 'the page to show quail working');
+    // Its Stop button ends the command (once the page follows the conversation again), and it must hear that it did.
+    await waitFor(
+      () => (hub.live().find((c) => c.sessionId === id)?.clients === 1 ? 1 : undefined),
+      'the page to attach again',
+    );
+    await connection.request('turn.interrupt', { sessionId: id });
+    await compacting;
+    await waitFor(() => (busy(conversations, id) === false ? 1 : undefined), 'the page to show quail idle');
+  });
+});

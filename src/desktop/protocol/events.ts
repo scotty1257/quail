@@ -204,6 +204,10 @@ export const controllerSchema = z.discriminatedUnion('kind', [
    * first reply is measured and after /clear. `contextLimit` is the window the engine budgets for the session's
    * model, and `contextCompactAt` the count past which it summarises before the next request. A limit the engine
    * cannot state is left out, and a client then shows the count alone.
+   *
+   * `busy` (1.3) comes when a command that holds the conversation (/compact) starts, and again when it ends or is
+   * stopped: true while it runs, as a turn's turn.started and turn.ended say for a turn. Absent, the frame says
+   * nothing about it.
    */
   z.strictObject({
     kind: z.literal('status.changed'),
@@ -215,6 +219,7 @@ export const controllerSchema = z.discriminatedUnion('kind', [
     contextUsed: count.optional(),
     contextLimit: positive.optional(),
     contextCompactAt: positive.optional(),
+    busy: z.boolean().optional(),
   }),
   z.strictObject({ kind: z.literal('session.saved'), sessionId: z.string() }),
   z.strictObject({ kind: z.literal('session.closed'), sessionId: z.string(), outcome: z.string() }),

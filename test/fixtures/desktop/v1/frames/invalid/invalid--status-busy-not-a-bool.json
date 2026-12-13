@@ -1,0 +1,1 @@
+{"kind":"event","sessionId":"s1","seq":12,"controller":{"kind":"status.changed","mode":"chat","auto":false,"planMode":false,"model":"local/ornith-35b-gguf","think":false,"busy":"yes"}}

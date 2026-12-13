@@ -148,3 +148,8 @@ The helper never opens a listening socket. It talks only over its stdin and stdo
   Whatever can refuse the new message is asked before anything is cut, so a refused `edit` or `retry` leaves the
   conversation and its saved copy as they were. While a command that changes the conversation runs, `turn.submit`
   is refused with `busy` too, or waits with `queue: true`, as during a turn.
+- `status.changed` carries an optional `busy` when a command that holds the conversation (`/compact` while it writes
+  its summary) starts, `true`, and when it ends or is stopped, `false`. A turn says the same with `turn.started` and
+  `turn.ended`; a frame without `busy` says nothing about it. A client attaching while such a command runs gets
+  `busy: true` in the reply, and the frames that follow end with a `status.changed` that says so after the last
+  turn's `turn.ended`. `turn.interrupt` stops the command as it stops a turn.

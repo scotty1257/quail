@@ -1141,10 +1141,12 @@ describe('how full the context is', () => {
 
     answerCompaction();
     expect(await invoke(sessionId, '/compact')).toMatchObject({ ok: true });
+    // One frame as the command starts (busy), and one as it ends, with the new count.
     const changes = controllers('status.changed');
-    expect(changes).toHaveLength(told + 1);
+    expect(changes).toHaveLength(told + 2);
     const after = (await snapshot(sessionId)).contextUsed as number;
-    expect(changes.at(-1)).toMatchObject({ model: 'small', contextUsed: after, contextLimit: 6000 });
+    expect(changes.at(-2)).toMatchObject({ busy: true, contextUsed: before });
+    expect(changes.at(-1)).toMatchObject({ model: 'small', contextUsed: after, contextLimit: 6000, busy: false });
     expect(after).toBeGreaterThan(0);
     expect(after).toBeLessThan(before);
   });

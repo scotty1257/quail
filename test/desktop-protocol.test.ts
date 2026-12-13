@@ -35,6 +35,7 @@ describe('valid and invalid frame fixtures', () => {
       'event-command-output.json',
       'event-prompt-closed.json',
       'event-prompt-requested.json',
+      'event-status-changed-busy.json',
       'event-status-changed-context.json',
       'event-tool-end-map-route.json',
       'event-tool-end-map.json',

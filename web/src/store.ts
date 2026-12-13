@@ -16,7 +16,7 @@ export interface StatusLine {
   planMode: boolean;
   think?: boolean | 'low' | 'medium' | 'high';
   title?: string | null;
-  /** A turn is running. */
+  /** A turn is running, or a command that holds the conversation (/compact). */
   busy: boolean;
   /**
    * Tokens the conversation holds, as the engine counts them: what the server measured for the last prompt and its
@@ -149,6 +149,8 @@ function applyController(s: ConversationState, c: Controller): ConversationState
           model: c.model,
           think: c.think,
           ...contextFrom(c),
+          // A command that holds the conversation (/compact) says when it starts and ends; other frames leave it.
+          ...(typeof c.busy === 'boolean' ? { busy: c.busy } : {}),
         },
       };
     }

@@ -103,6 +103,8 @@ let controllerFields: [String: [Field]] = [
         req("think", .anyOf([.bool, .oneOf(["low", "medium", "high"])])),
         // 1.3: how full the context is. A window or a compaction point is a whole number above zero, or left out.
         opt("contextUsed", .count), opt("contextLimit", .sequence), opt("contextCompactAt", .sequence),
+        // 1.3: a command that holds the conversation (/compact) started (true) or ended (false).
+        opt("busy", .bool),
     ],
     "session.saved": [req("kind", .literal("session.saved")), req("sessionId", .string)],
     "session.closed": [
