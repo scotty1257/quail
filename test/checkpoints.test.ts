@@ -4,9 +4,11 @@ import {
   closeSync,
   existsSync,
   ftruncateSync,
+  linkSync,
   mkdirSync,
   mkdtempSync,
   openSync,
+  renameSync,
   rmSync,
   utimesSync,
   writeFileSync,
@@ -182,6 +184,98 @@ describe('checkpoints: a file made or changed since the turn started is not rest
     expect(can('scratch.py')).toBe(true);
     await toolCall(cps, () => writeFileSync(join(cwd, 'scratch.py'), 'print(2)'));
     expect(can('scratch.py')).toBe(true);
+  });
+
+  it('answers true for a file a command of quail’s made this turn', async () => {
+    const { cwd, cps, can } = await project();
+    await toolCall(cps, () =>
+      execFileSync('sh', ['-c', 'echo out > out.txt && mkdir -p tmp && cp b.txt tmp/b.txt'], { cwd }),
+    );
+    expect(can('out.txt')).toBe(true);
+    expect(can('tmp')).toBe(true);
+  });
+
+  // A tool call that only made an old file stageable (a rename, a change to .gitignore) did not make its content:
+  // the owner's file would count as quail's scratch, and auto mode would delete what no checkpoint holds.
+  describe('answers false for an old file a tool call of quail’s only brought into view', () => {
+    async function ignoring(rules: string, files: Record<string, string>) {
+      const cwd = mkdtempSync(join(tmpdir(), 'quail-cp-view-'));
+      writeFileSync(join(cwd, '.gitignore'), rules);
+      writeFileSync(join(cwd, 'a.txt'), 'a');
+      for (const [name, text] of Object.entries(files)) {
+        mkdirSync(dirname(join(cwd, name)), { recursive: true });
+        writeFileSync(join(cwd, name), text);
+      }
+      const cps = new Checkpoints(cwd);
+      expect(await cps.snapshot('t', 0)).toBeDefined();
+      return { cwd, cps, can: (...parts: string[]) => cps.canRestore([join(cwd, ...parts)]) };
+    }
+
+    it('an ignored file renamed to a name the project does not ignore', async () => {
+      const { cwd, cps, can } = await ignoring('*.local\n', { 'cfg.local': 'my secrets' });
+      await toolCall(cps, () => renameSync(join(cwd, 'cfg.local'), join(cwd, 'tmp.txt')));
+      expect(can('tmp.txt')).toBe(false);
+    });
+
+    it('an ignored folder renamed', async () => {
+      const { cwd, cps, can } = await ignoring('private/\n', { 'private/key.txt': 'my key' });
+      await toolCall(cps, () => renameSync(join(cwd, 'private'), join(cwd, 'scratch')));
+      expect(can('scratch')).toBe(false);
+      expect(can('scratch', 'key.txt')).toBe(false);
+    });
+
+    it('an ignored folder the project stops ignoring', async () => {
+      const { cwd, cps, can } = await ignoring('notes/\n', { 'notes/diary.md': 'dear diary' });
+      await toolCall(cps, () => writeFileSync(join(cwd, '.gitignore'), ''));
+      expect(can('notes')).toBe(false);
+    });
+
+    it('a file moved out of a nested repository’s uncommitted work', async () => {
+      const { cwd, cps, can } = await ignoring('', {});
+      // The nested repository is made before the turn, with work it never committed.
+      const nested = join(cwd, 'nested');
+      mkdirSync(nested);
+      const git = (...args: string[]) =>
+        execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@localhost', ...args], {
+          cwd: nested,
+          env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' },
+          stdio: 'ignore',
+        });
+      git('init', '--quiet');
+      writeFileSync(join(nested, 'README'), 'readme');
+      git('add', '-A');
+      git('commit', '--quiet', '-m', 'init');
+      writeFileSync(join(nested, 'wip.txt'), 'work in progress');
+      await cps.settle();
+      expect(await cps.snapshot('t2', 1)).toBeDefined();
+      await toolCall(cps, () => renameSync(join(nested, 'wip.txt'), join(cwd, 'wip.txt')));
+      expect(can('wip.txt')).toBe(false);
+    });
+
+    it('a file moved in from outside the project, and a hard link to an older file', async () => {
+      const outside = mkdtempSync(join(tmpdir(), 'quail-cp-outside-'));
+      writeFileSync(join(outside, 'report.txt'), 'my report');
+      writeFileSync(join(outside, 'kept.txt'), 'kept');
+      const { cwd, cps, can } = await ignoring('', {});
+      await toolCall(cps, () => {
+        renameSync(join(outside, 'report.txt'), join(cwd, 'report.txt'));
+        linkSync(join(outside, 'kept.txt'), join(cwd, 'hl.txt'));
+      });
+      expect(can('report.txt')).toBe(false);
+      expect(can('hl.txt')).toBe(false);
+    });
+
+    it('a new file where the checkpoint left a file out', async () => {
+      const { cwd, cps, can } = await ignoring('', {});
+      sparseFile(join(cwd, 'big.csv'), 51 * 1024 * 1024);
+      await cps.settle();
+      expect((await cps.snapshot('t2', 1))?.leftOut).toEqual(['big.csv']);
+      await toolCall(cps, () => {
+        rmSync(join(cwd, 'big.csv'));
+        writeFileSync(join(cwd, 'big.csv'), 'small now');
+      });
+      expect(can('big.csv')).toBe(false);
+    });
   });
 
   it("answers false for a scratch file of quail's that the owner then edited", async () => {

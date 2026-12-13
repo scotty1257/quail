@@ -748,6 +748,8 @@ export class Checkpoints {
    *   never held (a note the owner saved mid-turn) and newer contents than it holds; a rewind brings back the
    *   checkpoint's copy or nothing. A scratch file quail wrote and nobody else touched has nothing of the owner's
    *   in it, so deleting it loses nothing, while a file the checkpoint holds that changed this turn still asks.
+   *   Such a file must also have been born after the checkpoint (see madeSince): one a tool call only renamed or
+   *   un-ignored is the owner's, as it was before the turn.
    * A file that is only gone, touched, rewritten with the same bytes or chmodded does not differ in what a rewind
    * would bring back. What the last staging left out (see add) is in no snapshot.
    *
@@ -767,8 +769,10 @@ export class Checkpoints {
       for (const c of this.changedSync(cp.sha, tops)) {
         if (!touches(c.path)) continue;
         if (c.was === GITLINK_MODE || c.now === GITLINK_MODE) return false;
-        if (c.status === 'A') made = true;
-        else if (c.status !== 'D' && !this.sameContent(c)) return false;
+        if (c.status === 'A') {
+          if (!madeSince(join(this.cwd, c.path), cp, c.path)) return false;
+          made = true;
+        } else if (c.status !== 'D' && !this.sameContent(c)) return false;
       }
       if (!made) return true;
       // Against the turn's record: anything but quail's own work as its tool calls left it differs from it.
@@ -1268,6 +1272,22 @@ function inUntouched(path: string, u: Untouched): boolean {
  * Whether a project-relative path is `folder` (a name as git gave it, perhaps with a trailing slash) or inside it.
  * Compared without case and in one Unicode form, as overlaps does.
  */
+/**
+ * Whether the file at `abs` (`rel` in the project) came into being after the checkpoint was taken, outside what that
+ * checkpoint left out. A tool call that only made an old file stageable did not make its content (#199): a rename
+ * (of the owner's ignored file, out of a nested repository, in from outside the project) and a hard link keep the
+ * file's birth time on APFS, and so does a .gitignore that stops ignoring it. Fails closed: a file system that keeps
+ * no birth time reports the epoch, and anything that can't be read answers no.
+ */
+function madeSince(abs: string, cp: Checkpoint, rel: string): boolean {
+  if (cp.leftOut?.some((skipped) => isUnder(rel, skipped))) return false;
+  try {
+    return lstatSync(abs).birthtimeMs > cp.time;
+  } catch {
+    return false;
+  }
+}
+
 function isUnder(path: string, folder: string): boolean {
   const [p, f] = [path, folder].map((x) => x.normalize('NFC').toLowerCase().replace(/\/+$/, ''));
   return p === f || p.startsWith(`${f}/`);
