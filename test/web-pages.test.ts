@@ -13,7 +13,13 @@ import { cloneParams, ProjectItem, ProjectsPage } from '../web/src/views/Project
 import { PromptDialog } from '../web/src/views/PromptDialog';
 import { ErrorLine, guardPending, LoadError, Loading, Page, saveAndClose } from '../web/src/views/page';
 import { findSessions, SessionItem, SessionList, SessionsPage, sessionActions } from '../web/src/views/Sessions';
-import { numberEntryMessage, SettingsPage, SettingsView, valueToSave } from '../web/src/views/Settings';
+import {
+  entryErrorAfterKey,
+  numberEntryMessage,
+  SettingsPage,
+  SettingsView,
+  valueToSave,
+} from '../web/src/views/Settings';
 import { Enroll, SignIn } from '../web/src/views/SignIn';
 import { creationOptions, credentialJSON, fromB64url, toB64url } from '../web/src/webauthn';
 
@@ -479,6 +485,16 @@ describe('what a settings field saves', () => {
   it('text that is not a number is reported, not left silently unsaved', () => {
     expect(numberEntryMessage({ kind: 'unreadable' })).toBe('Enter a number.');
     expect(numberEntryMessage(null)).toBeUndefined();
+  });
+
+  it('the error follows the entry: typing clears it even when the new number equals the saved one', () => {
+    const error = numberEntryMessage({ kind: 'unreadable' });
+    // "abc", Tab: the error stays. Then the owner types "30", the saved value.
+    expect(entryErrorAfterKey(error, 'Tab')).toBe('Enter a number.');
+    expect(entryErrorAfterKey(error, '3')).toBeUndefined();
+    expect(entryErrorAfterKey(error, 'Backspace')).toBeUndefined();
+    // Committing 30, equal to what is saved, sends nothing.
+    expect(valueToSave({ ...num, value: 30 }, 30, 30)).toBeUndefined();
   });
 });
 

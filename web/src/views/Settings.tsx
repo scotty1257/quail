@@ -68,6 +68,15 @@ export function numberEntryMessage(error: { kind: string } | null): string | und
   return error?.kind === 'unreadable' ? 'Enter a number.' : undefined;
 }
 
+/**
+ * The entry error after a key in a number field. Editing the text ends the old rejection at once, whether or not a
+ * save follows (a value equal to the saved one sends nothing, so no commit would clear it); a commit that still is
+ * not a number reports it again. Tab and Enter only commit, so they keep it.
+ */
+export function entryErrorAfterKey(current: string | undefined, key: string): string | undefined {
+  return key === 'Tab' || key === 'Enter' || key === 'Shift' ? current : undefined;
+}
+
 /** The one-line control for a field's kind; every change goes to `change`. A machine-only field is disabled. */
 function FieldControl({ field, change }: { field: FieldWithValue; change: (next: Value | null) => void }) {
   const disabled = !field.editable;
@@ -118,7 +127,9 @@ function FieldControl({ field, change }: { field: FieldWithValue; change: (next:
         entryErrorBehavior="blur-or-enter"
         status={entryError ? { type: 'error', message: entryError } : undefined}
         onEntryErrorChange={(error) => setEntryError(numberEntryMessage(error))}
+        onKeyDown={(e) => setEntryError((current) => entryErrorAfterKey(current, e.key))}
         onChange={(value) => {
+          setEntryError(undefined);
           setNumber(value);
           change(value);
         }}
