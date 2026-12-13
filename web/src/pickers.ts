@@ -1,0 +1,23 @@
+/** Home's pickers: which ones a mode shows, and what choosing a mode does to the project already chosen. */
+
+/** A conversation's kind, as the Mode picker offers it. */
+export type Mode = 'chat' | 'code' | 'ask';
+
+/** Whether a mode works in a project. Code does; a chat and a question open in the server's first folder. */
+export function showsProject(mode: Mode): boolean {
+  return mode === 'code';
+}
+
+/** What home's pickers hold: the mode and the chosen project's folder ('' for none). */
+export interface Picked {
+  mode: Mode;
+  project: string;
+}
+
+/**
+ * The pickers after the owner chooses a mode. A mode without a project drops the one chosen, so a chat started after
+ * a look at Code does not quietly open in that project's folder with no picker left to show it.
+ */
+export function pickMode(picked: Picked, mode: Mode): Picked {
+  return { mode, project: showsProject(mode) ? picked.project : '' };
+}

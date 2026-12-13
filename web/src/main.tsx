@@ -6,6 +6,7 @@ import './app.css';
 import { Attention, attentionTitle } from '../../src/interaction/attention';
 import { Connection, type ConnectionState, readSignedIn } from './connection';
 import { type CommandView, desktopBridge, offlineText, recordsFolder, runCommand, windowView } from './desktop';
+import { signOut } from './foot';
 import { portSocket } from './portsocket';
 import { loadRecent, recentItems, type SavedConversation } from './recent';
 import { desktopRoute, parseRoute, type Route, routePath, scrollKey } from './router';
@@ -182,6 +183,14 @@ function App() {
     go({ page: 'home' });
   };
 
+  // The server ends the session and clears the cookie; then the socket goes and the sign-in page shows. A refusal
+  // leaves the page signed in and says why.
+  const leave = () =>
+    void signOut((url, init) => fetch(url, init)).then(
+      () => connection.signedOut(),
+      (e: Error) => setError(e.message),
+    );
+
   if (route.page === 'enroll') return <Enroll onSignedIn={signedIn} />;
   if (state === 'signedOut') return <SignIn onSignedIn={signedIn} />;
 
@@ -193,6 +202,8 @@ function App() {
       recent={recentItems(saved, openId ? { id: openId, title: liveTitle } : undefined)}
       currentId={openId}
       title={openId ? liveTitle?.trim() || 'Untitled conversation' : undefined}
+      client={bridge ? 'desktop' : 'browser'}
+      onSignOut={leave}
     >
       <Body route={route} open={open} go={go} search={search} />
     </Shell>

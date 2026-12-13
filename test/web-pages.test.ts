@@ -121,7 +121,7 @@ function unlabelledFields(out: string): string[] {
 describe('labels, loading and empty states', () => {
   it('every field on the data pages has a visible label, not just a placeholder', () => {
     const pages = [
-      createElement(HomePage, { request: never, onStart: async () => {} }),
+      createElement(HomePage, { request: never, onStart: async () => {}, startMode: 'code' }),
       createElement(SessionsPage, { request: never, query: '', onQuery: () => {} }),
       createElement(MemoryPage, { request: never, query: '', onQuery: () => {} }),
       createElement(ProjectsPage, { request: never, onOpen: async () => {} }),
@@ -230,17 +230,17 @@ describe('the home page', () => {
   const home = html(createElement(HomePage, { request: never, onStart: async () => {} }));
 
   it('is one column: the bird, a greeting, the composer, the briefing, then the prompts', () => {
-    expect(home).toMatch(/^<div class="home">/);
+    // The spinning egg is in the chat area's corner, before the column and outside it; the bird stands alone.
+    expect(home).toMatch(
+      /^<div class="chat-corner chat-corner-over"><canvas class="pixel-egg egg-sm"[^>]*><\/canvas><\/div><div class="home">/,
+    );
     expect(home).not.toContain('page-frame');
     expect(home.match(/class="pixel-sprite bird-lg"/g)).toHaveLength(1);
-    // The spinning egg stands beside the bird, the same size, as on the terminal's header card.
-    expect(home.match(/class="pixel-egg egg-lg"/g)).toHaveLength(1);
-    expect(home).toMatch(
-      /<div class="bird-and-egg"><svg class="pixel-sprite bird-lg"[^>]*>[\s\S]*?<\/svg><canvas class="pixel-egg egg-lg"/,
-    );
+    expect(home.match(/pixel-egg/g)).toHaveLength(1);
+    expect(home).not.toContain('bird-and-egg');
     const order = [
-      home.search(/pixel-sprite bird-/),
       home.indexOf('pixel-egg'),
+      home.search(/pixel-sprite bird-/),
       home.indexOf('home-greeting'),
       home.indexOf('<textarea'),
       home.search(/Today&#x27;s briefing/),
@@ -288,18 +288,35 @@ describe('the home page', () => {
     ]);
   });
 
-  it('writes in the real composer, with no @ for files and the Mode and Project pickers in its footer', () => {
+  /** The quiet pickers in the composer's footer. */
+  const pickers = (page: string) => page.match(/class="astryx-selector [^"]*" data-variant="ghost" data-size="sm"/g);
+  /** Where a picker's label is, when it sits between the message box and Send; -1 when the picker is not there. */
+  const inFooter = (page: string, label: string) => {
+    const at = page.search(new RegExp(`<label[^>]*>${label}</label>`));
+    return at > page.indexOf('<textarea') && at < page.search(/aria-label="Send/) ? at : -1;
+  };
+
+  it('writes in the real composer, with no @ for files and the Mode picker in its footer', () => {
     expect(home.match(/class="composer"/g)).toHaveLength(1);
     expect(home).toContain('placeholder="Message Quail, / for commands"');
-    const box = home.indexOf('<textarea');
-    const send = home.search(/aria-label="Send/);
-    for (const label of ['Mode', 'Project']) {
-      const at = home.search(new RegExp(`<label[^>]*>${label}</label>`));
-      expect(at, label).toBeGreaterThan(box);
-      expect(at, label).toBeLessThan(send);
+    expect(inFooter(home, 'Mode')).toBeGreaterThan(-1);
+    expect(home).toContain('>Chat</span>');
+  });
+
+  it('offers no project for a chat or a question, which have none', () => {
+    for (const startMode of ['chat', 'ask'] as const) {
+      const page = html(createElement(HomePage, { request: never, onStart: async () => {}, startMode }));
+      expect(pickers(page), startMode).toHaveLength(1);
+      expect(page, startMode).not.toContain('Project</label>');
+      expect(page, startMode).not.toContain('No project');
     }
-    expect(home.match(/class="astryx-selector [^"]*" data-variant="ghost" data-size="sm"/g)).toHaveLength(2);
-    for (const option of ['Chat', 'No project']) expect(home).toContain(`>${option}</span>`);
+  });
+
+  it('offers the Project picker beside Mode for Code, starting with no project', () => {
+    const code = html(createElement(HomePage, { request: never, onStart: async () => {}, startMode: 'code' }));
+    expect(pickers(code)).toHaveLength(2);
+    expect(inFooter(code, 'Project')).toBeGreaterThan(inFooter(code, 'Mode'));
+    for (const option of ['Code', 'No project']) expect(code).toContain(`>${option}</span>`);
   });
 
   it('shows the four suggestions and the briefing, disabled while it loads', () => {
@@ -907,7 +924,9 @@ describe("the desktop app's pages", () => {
     });
     expect(choices[2].value).toBe(CHOOSE_FOLDER);
     // Home still starts without a folder, which falls back to the home folder.
-    const out = html(createElement(HomePage, { request: never, onStart: async () => {}, desktop: bridge }));
+    const out = html(
+      createElement(HomePage, { request: never, onStart: async () => {}, desktop: bridge, startMode: 'code' }),
+    );
     expect(out).toContain('No project');
     expect(unlabelledFields(out)).toEqual([]);
   });

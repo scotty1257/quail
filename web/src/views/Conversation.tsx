@@ -10,6 +10,7 @@ import { Markdown } from '../markdown';
 import type { Route } from '../router';
 import type { Conversations } from '../store';
 import { surfaceAction } from '../surface';
+import { ChatCorner } from './Bird';
 import { EmptyConversation } from './Brand';
 import { BusyLine } from './BusyLine';
 import { Composer } from './Composer';
@@ -19,8 +20,8 @@ import { StatusBar } from './StatusBar';
 import { type Answer, Transcript } from './Transcript';
 
 /**
- * One conversation: the transcript, the composer and the status line. ChatLayout follows new output only while the
- * reader is at the end; scrolled up, it stays put and offers a button to jump to the latest.
+ * One conversation: the egg in the corner, then the transcript, the composer and the status line. ChatLayout follows
+ * new output only while the reader is at the end; scrolled up, it stays put and offers a button to jump to the latest.
  */
 export function Conversation({
   connection,
@@ -76,90 +77,93 @@ export function Conversation({
   const empty = blocks.length === 0 && state.outputs.length === 0 && !showOutput;
 
   return (
-    <div className="conversation">
-      <ChatLayout
-        composer={
-          <div className="dock">
-            <ErrorLine text={error} onDismiss={() => setError(undefined)} />
-            {state.prompt && (
-              <PromptDialog
-                prompt={state.prompt}
-                onAnswer={(value) =>
-                  void connection
-                    .request('prompt.answer', { sessionId, promptId: state.prompt?.promptId ?? '', value })
-                    .catch(() => {})
-                }
-              />
-            )}
-            <Composer
-              connection={connection}
-              sessionId={sessionId}
-              busy={state.status.busy}
-              queue={state.queue}
-              onError={setError}
-              footer={
-                <StatusBar
-                  status={state.status}
-                  context={state.status.contextUsed ? { used: state.status.contextUsed } : undefined}
-                  approvalWaiting={approvalWaiting}
-                  onPickModel={() =>
+    <div className="chat-area">
+      <ChatCorner />
+      <div className="conversation">
+        <ChatLayout
+          composer={
+            <div className="dock">
+              <ErrorLine text={error} onDismiss={() => setError(undefined)} />
+              {state.prompt && (
+                <PromptDialog
+                  prompt={state.prompt}
+                  onAnswer={(value) =>
                     void connection
-                      .request('command.invoke', { sessionId, line: '/model' })
-                      .catch((e: Error) => setError(e.message))
-                  }
-                  onToggleAuto={() =>
-                    void connection
-                      .request('session.setAuto', { sessionId, auto: !state.status.auto })
-                      .catch((e: Error) => setError(e.message))
+                      .request('prompt.answer', { sessionId, promptId: state.prompt?.promptId ?? '', value })
+                      .catch(() => {})
                   }
                 />
-              }
-            />
-          </div>
-        }
-        emptyState={
-          <>
-            <EmptyConversation
-              version={connection.engineVersion}
-              mode={state.status.mode}
-              model={state.status.model || undefined}
-              cwd={state.status.cwd}
-              onPick={(text) => setDraft(text)}
-            />
-            {/* Between sending and the first block arriving, the welcome still shows and quail says it is working. */}
-            {busyLine}
-          </>
-        }
-      >
-        {!empty && (
-          <Followed>
-            <Transcript blocks={blocks} onAnswer={answer} lastOutput={state.lastOutput} />
-            {busyLine}
-            {state.outputs.map((markdown, i) => (
-              <Card key={i} className="command-output">
-                <Markdown text={markdown} />
-              </Card>
-            ))}
-            {showOutput && (
-              <Card className="command-output" role="region" aria-label="Last tool output">
-                {state.lastOutput ? (
-                  <>
+              )}
+              <Composer
+                connection={connection}
+                sessionId={sessionId}
+                busy={state.status.busy}
+                queue={state.queue}
+                onError={setError}
+                footer={
+                  <StatusBar
+                    status={state.status}
+                    context={state.status.contextUsed ? { used: state.status.contextUsed } : undefined}
+                    approvalWaiting={approvalWaiting}
+                    onPickModel={() =>
+                      void connection
+                        .request('command.invoke', { sessionId, line: '/model' })
+                        .catch((e: Error) => setError(e.message))
+                    }
+                    onToggleAuto={() =>
+                      void connection
+                        .request('session.setAuto', { sessionId, auto: !state.status.auto })
+                        .catch((e: Error) => setError(e.message))
+                    }
+                  />
+                }
+              />
+            </div>
+          }
+          emptyState={
+            <>
+              <EmptyConversation
+                version={connection.engineVersion}
+                mode={state.status.mode}
+                model={state.status.model || undefined}
+                cwd={state.status.cwd}
+                onPick={(text) => setDraft(text)}
+              />
+              {/* Between sending and the first block arriving, the welcome still shows and quail says it is working. */}
+              {busyLine}
+            </>
+          }
+        >
+          {!empty && (
+            <Followed>
+              <Transcript blocks={blocks} onAnswer={answer} lastOutput={state.lastOutput} />
+              {busyLine}
+              {state.outputs.map((markdown, i) => (
+                <Card key={i} className="command-output">
+                  <Markdown text={markdown} />
+                </Card>
+              ))}
+              {showOutput && (
+                <Card className="command-output" role="region" aria-label="Last tool output">
+                  {state.lastOutput ? (
+                    <>
+                      <Text as="p" type="supporting">
+                        {state.lastOutput.name} {state.lastOutput.label}
+                      </Text>
+                      <pre className="code">{state.lastOutput.text || '(no output)'}</pre>
+                    </>
+                  ) : (
                     <Text as="p" type="supporting">
-                      {state.lastOutput.name} {state.lastOutput.label}
+                      No tool has run in this conversation yet.
                     </Text>
-                    <pre className="code">{state.lastOutput.text || '(no output)'}</pre>
-                  </>
-                ) : (
-                  <Text as="p" type="supporting">
-                    No tool has run in this conversation yet.
-                  </Text>
-                )}
-                <Button variant="ghost" size="sm" label="Close" onClick={() => setShowOutput(false)} />
-              </Card>
-            )}
-          </Followed>
-        )}
-      </ChatLayout>
+                  )}
+                  <Button variant="ghost" size="sm" label="Close" onClick={() => setShowOutput(false)} />
+                </Card>
+              )}
+            </Followed>
+          )}
+        </ChatLayout>
+      </div>
     </div>
   );
 }

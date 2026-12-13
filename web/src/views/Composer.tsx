@@ -4,6 +4,7 @@ import { Icon } from '@astryxdesign/core/Icon';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { List, ListItem } from '@astryxdesign/core/List';
 import { Text } from '@astryxdesign/core/Text';
+import { Plus } from 'lucide-react';
 import { type ClipboardEvent, type DragEvent, type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import {
   type CommandEntry,
@@ -51,7 +52,7 @@ function readImage(file: File): Promise<string> {
 /**
  * Where the owner writes. Enter sends, Shift+Enter is a new line, and a message sent while quail works waits in the
  * queue (Up brings the last one back). `/` lists the commands, `@` completes paths in the conversation's folder, and
- * images come in by paste, drop or the picker. Stop interrupts the turn.
+ * images come in by paste, drop or the plus at the left of the box, which opens the picker. Stop interrupts the turn.
  *
  * On the home page it runs before a conversation exists: no `sessionId`, so no `@` menu (paths complete in a
  * conversation's folder), and `onSend` takes each line in place of the conversation's own request. A conversation's
@@ -278,8 +279,9 @@ export function Composer({
             </div>
           )
         }
-        sendActions={
-          <>
+        input={
+          // One row: the plus at its left edge, on the box's last line as the box grows, then the box.
+          <div className="composer-row">
             <input
               ref={picker}
               type="file"
@@ -291,14 +293,10 @@ export function Composer({
             <IconButton
               variant="ghost"
               label="Attach an image"
-              icon={<Icon icon="upload" />}
+              icon={<Icon icon={Plus} />}
               isDisabled={held}
               onClick={() => picker.current?.click()}
             />
-          </>
-        }
-        input={
-          <>
             {/* A label element rather than aria-label, so the box is named the way every other field is. */}
             <label htmlFor={areaId} className="sr-only">
               Message
@@ -326,7 +324,7 @@ export function Composer({
                 }
               }}
             />
-          </>
+          </div>
         }
         footerActions={footer}
       />

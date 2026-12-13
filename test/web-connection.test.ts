@@ -231,6 +231,37 @@ describe('Connection', () => {
   });
 });
 
+describe('signing out', () => {
+  it('closes the socket for good, fails what was waiting and says signed out, with no reconnect', async () => {
+    const retries: number[] = [];
+    const { connection, sockets, states } = connect((ms, fn) => {
+      retries.push(ms);
+      setTimeout(fn, 0);
+    });
+    await waitFor(() => (states.at(-1) === 'ready' ? 1 : undefined), 'ready');
+    // A request the hub never answers: an attach is not one of them, so the socket is cut from under a real one.
+    const waiting = connection.request('session.live', {});
+    connection.signedOut();
+    await expect(waiting).rejects.toThrow('The connection dropped.');
+    expect(states.at(-1)).toBe('signedOut');
+    // The socket's own close arrives a tick later and changes nothing.
+    await new Promise((r) => setTimeout(r, 20));
+    expect(states.at(-1)).toBe('signedOut');
+    expect(states.filter((s) => s === 'signedOut')).toHaveLength(1);
+    expect(states.slice(states.indexOf('ready') + 1)).toEqual(['signedOut']);
+    expect(sockets).toHaveLength(1);
+    expect(retries).toEqual([]);
+  });
+
+  it('connects again after the next sign-in', async () => {
+    const { connection, sockets, states } = connect();
+    await waitFor(() => (states.at(-1) === 'ready' ? 1 : undefined), 'ready');
+    connection.signedOut();
+    connection.connect();
+    await waitFor(() => (sockets.length === 2 && states.at(-1) === 'ready' ? 1 : undefined), 'ready again');
+  });
+});
+
 describe('signing in before the socket opens', () => {
   it('asks /auth/me first, and a signed-out visit never opens a socket the server would refuse', async () => {
     let sockets = 0;

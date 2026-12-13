@@ -1,4 +1,4 @@
-import { createElement } from 'react';
+import { createElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { takeDraft } from '../web/src/draft';
@@ -10,7 +10,9 @@ import { HomePage } from '../web/src/views/Home';
  */
 const seen = vi.hoisted(() => ({
   pick: undefined as ((text: string) => void) | undefined,
-  composer: undefined as { onSend?: (text: string, images: string[]) => Promise<void>; held?: boolean } | undefined,
+  composer: undefined as
+    | { onSend?: (text: string, images: string[]) => Promise<void>; held?: boolean; footer?: ReactNode }
+    | undefined,
 }));
 
 vi.mock('../web/src/views/Brand', async (original) => ({
@@ -31,7 +33,7 @@ vi.mock('../web/src/views/Composer', () => ({
 /** Renders home with a request that never answers, recording every start it asks for. */
 function home() {
   const starts: unknown[] = [];
-  renderToStaticMarkup(
+  const html = renderToStaticMarkup(
     createElement(HomePage, {
       request: (() => new Promise(() => {})) as never,
       onStart: async (...args) => {
@@ -39,7 +41,7 @@ function home() {
       },
     }),
   );
-  return { starts };
+  return { starts, html };
 }
 
 describe('the home page', () => {
@@ -62,5 +64,23 @@ describe('the home page', () => {
   it('does not hold its composer until a conversation is starting', () => {
     home();
     expect(seen.composer?.held).toBe(false);
+  });
+
+  it('starts as a chat, which has no project: the footer offers Mode and no Project picker', () => {
+    home();
+    const footer = renderToStaticMarkup(createElement('div', null, seen.composer?.footer));
+    expect(footer).toContain('Mode');
+    expect(footer).toContain('Chat');
+    expect(footer).not.toContain('Project');
+  });
+
+  it('keeps the 6x bird over the greeting and puts the egg in the top right corner, over nothing', () => {
+    const { html } = home();
+    expect(html).toMatch(
+      /^<div class="chat-corner chat-corner-over"><canvas class="pixel-egg egg-sm"[^>]*aria-hidden="true"><\/canvas><\/div><div class="home">/,
+    );
+    expect(html.match(/pixel-egg/g)).toHaveLength(1);
+    expect(html).toMatch(/<svg class="pixel-sprite bird-lg"/);
+    expect(html).not.toContain('bird-and-egg');
   });
 });

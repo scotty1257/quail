@@ -4,13 +4,14 @@ import { Text } from '@astryxdesign/core/Text';
 import { type ReactNode, useCallback, useMemo, useRef, useState } from 'react';
 import type { DesktopBridge, RecentFolder } from '../desktop';
 import { type Draft, setDraft } from '../draft';
-import { BirdAndEgg } from './Bird';
+import { type Mode, pickMode, showsProject } from '../pickers';
+import { Bird, ChatCorner } from './Bird';
 import { Suggestions } from './Brand';
 import { Composer } from './Composer';
 import { ErrorLine, LoadError, Loading, type Request, useLoad, usePending } from './page';
 
-/** A conversation's kind, as the Mode picker offers it. */
-export type Mode = 'chat' | 'code' | 'ask';
+/** A conversation's kind, defined beside the pickers' logic; named here too for the modules that start one. */
+export type { Mode };
 
 /** What a new conversation opens with: its folder, its mode, and whether its first turn is today's briefing. */
 export interface StartOptions {
@@ -123,22 +124,26 @@ const MODES = [
 ];
 
 /**
- * Where a visit starts, like a chat app's start screen: the bird with its spinning egg and a greeting over the
- * composer, in a column centred in the main area with its contents on the column's left edge. The first line sent
- * opens a conversation (with the mode and project picked in the composer's footer) and goes to it as its first turn.
- * A suggested prompt only fills the composer; today's briefing opens a chat of its own.
+ * Where a visit starts, like a chat app's start screen: the bird and a greeting over the composer, in a column
+ * centred in the main area with its contents on the column's left edge, and the spinning egg in the area's top right
+ * corner. The first line sent opens a conversation (with the mode picked in the composer's footer, and for Code the
+ * project) and goes to it as its first turn. A suggested prompt only fills the composer; today's briefing opens a
+ * chat of its own.
  */
 export function HomePage({
   request,
   onStart,
   desktop,
+  startMode = 'chat',
 }: {
   request: Request;
   onStart: (o: StartOptions, handover?: Handover) => Promise<void>;
   /** In the desktop app: the picker lists recent folders and the folder dialog, not the server's projects. */
   desktop?: Pick<DesktopBridge, 'recentFolders' | 'chooseFolder'>;
+  /** The mode the picker starts on: a chat unless told otherwise. */
+  startMode?: Mode;
 }): ReactNode {
-  const [mode, setMode] = useState<Mode>('chat');
+  const [mode, setMode] = useState<Mode>(startMode);
   const [project, setProject] = useState('');
   const [error, setError] = useState<string>();
   const loaded = useLoad(() => loadHome(request), []);
@@ -154,6 +159,12 @@ export function HomePage({
     if (!path) return;
     setPicked((now) => [path, ...now.filter((p) => p !== path)]);
     setProject(path);
+  };
+  // A chat or a question has no project: leaving Code drops the one chosen, with its picker.
+  const chooseMode = (next: Mode) => {
+    const picked = pickMode({ mode, project }, next);
+    setMode(picked.mode);
+    setProject(picked.project);
   };
   const [starting, run] = usePending();
   const connection = useMemo(() => ({ request }), [request]);
@@ -192,51 +203,56 @@ export function HomePage({
         size="sm"
         variant="ghost"
         value={mode}
-        onChange={(v) => v && setMode(v as Mode)}
+        onChange={(v) => v && chooseMode(v as Mode)}
         options={MODES}
       />
-      <Selector
-        label="Project"
-        isLabelHidden
-        size="sm"
-        variant="ghost"
-        value={project}
-        onChange={(v) =>
-          desktop ? void choose(v ?? '').catch((e: Error) => setError(e.message)) : setProject(v ?? '')
-        }
-        options={[
-          { value: '', label: 'No project' },
-          ...(desktop
-            ? folderChoices(folders.map((path) => ({ path })))
-            : (data?.projects.map((p) => ({ value: p.path, label: p.name })) ?? [])),
-        ]}
-      />
+      {showsProject(mode) && (
+        <Selector
+          label="Project"
+          isLabelHidden
+          size="sm"
+          variant="ghost"
+          value={project}
+          onChange={(v) =>
+            desktop ? void choose(v ?? '').catch((e: Error) => setError(e.message)) : setProject(v ?? '')
+          }
+          options={[
+            { value: '', label: 'No project' },
+            ...(desktop
+              ? folderChoices(folders.map((path) => ({ path })))
+              : (data?.projects.map((p) => ({ value: p.path, label: p.name })) ?? [])),
+          ]}
+        />
+      )}
       {!data && !loaded.error && <Loading text="Loading projects…" />}
     </>
   );
 
   return (
-    <div className="home">
-      <h1 className="sr-only">New conversation</h1>
-      <BirdAndEgg />
-      <Text as="p" type="display-3" className="home-greeting">
-        {greeting(new Date().getHours())}
-      </Text>
-      <div className="home-compose">
-        <ErrorLine text={error} onDismiss={() => setError(undefined)} />
-        <LoadError what="projects" error={loaded.error} onRetry={loaded.reload} />
-        <LoadError what="recent folders" error={recent.error} onRetry={recent.reload} />
-        <Composer
-          connection={connection}
-          onSend={send}
-          onError={setError}
-          footer={pickers}
-          held={starting}
-          onDraftChange={onDraftChange}
-        />
+    <>
+      <ChatCorner over />
+      <div className="home">
+        <h1 className="sr-only">New conversation</h1>
+        <Bird size="lg" />
+        <Text as="p" type="display-3" className="home-greeting">
+          {greeting(new Date().getHours())}
+        </Text>
+        <div className="home-compose">
+          <ErrorLine text={error} onDismiss={() => setError(undefined)} />
+          <LoadError what="projects" error={loaded.error} onRetry={loaded.reload} />
+          <LoadError what="recent folders" error={recent.error} onRetry={recent.reload} />
+          <Composer
+            connection={connection}
+            onSend={send}
+            onError={setError}
+            footer={pickers}
+            held={starting}
+            onDraftChange={onDraftChange}
+          />
+        </div>
+        <Button variant="secondary" label="Today's briefing" isDisabled={!data || starting} onClick={briefing} />
+        <Suggestions disabled={!data || starting} onPick={(text) => setDraft(text)} />
       </div>
-      <Button variant="secondary" label="Today's briefing" isDisabled={!data || starting} onClick={briefing} />
-      <Suggestions disabled={!data || starting} onPick={(text) => setDraft(text)} />
-    </div>
+    </>
   );
 }

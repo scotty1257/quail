@@ -1,5 +1,8 @@
 import { AppShell } from '@astryxdesign/core/AppShell';
 import { Banner } from '@astryxdesign/core/Banner';
+import { DropdownMenu } from '@astryxdesign/core/DropdownMenu';
+import { Icon } from '@astryxdesign/core/Icon';
+import { IconButton } from '@astryxdesign/core/IconButton';
 import {
   SideNav,
   SideNavHeading,
@@ -16,12 +19,14 @@ import {
   ChevronRight,
   Folder,
   History,
+  LogOut,
   type LucideIcon,
   MessagesSquare,
   Settings,
   SquarePen,
 } from 'lucide-react';
 import { type ReactNode, useId } from 'react';
+import { accountFor, type Client, GEAR_LABEL, GEAR_MENU, gearHolds } from '../foot';
 import { type RecentItem, recentGroups } from '../recent';
 import { type Route, routePath } from '../router';
 import { disclosure, useCollapsible } from '../sidebar';
@@ -30,16 +35,17 @@ import { Bird, type BirdSize } from './Bird';
 /**
  * The pages, with Lucide icons: the set Astryx's neutral theme draws its own icons from, so the strokes match. Each
  * is passed as a component, not an element, so Astryx sizes and colours it as it does its own (and a selected row's
- * icon follows the row).
+ * icon follows the row). Settings and Health are not here: the gear in the sidebar's foot opens them.
  */
 const NAV: [Route['page'], string, LucideIcon][] = [
   ['home', 'New', SquarePen],
   ['sessions', 'Conversations', MessagesSquare],
   ['projects', 'Projects', Folder],
   ['memory', 'Memory', Brain],
-  ['settings', 'Settings', Settings],
-  ['health', 'Health', Activity],
 ];
+
+/** The icons of the gear's pages, in its menu. */
+const GEAR_ICON: Record<(typeof GEAR_MENU)[number]['page'], LucideIcon> = { settings: Settings, health: Activity };
 
 /**
  * The heading bird's size: 3x where the sidebar has room (the wide sidebar and the phone's drawer), 2x in the 48px
@@ -140,11 +146,114 @@ function RecentRail({ recent, currentId }: { recent: RecentItem[]; currentId?: s
 }
 
 /**
- * The conversations listed under the pages. The rail state is read from the nav, not storage: the phone's drawer never
- * shows the rail, whatever the wide window chose.
+ * The conversations listed under the pages, below a line that parts the two: without it Recent ran straight on from
+ * the page buttons. The rail state is read from the nav, not storage: the phone's drawer never shows the rail,
+ * whatever the wide window chose.
  */
 function Recent(props: { recent: RecentItem[]; currentId?: string }): ReactNode {
-  return useSideNavCollapse().isCollapsed ? <RecentRail {...props} /> : <RecentSection {...props} />;
+  const isRail = useSideNavCollapse().isCollapsed;
+  return (
+    <>
+      <hr className="shell-divider" />
+      {isRail ? <RecentRail {...props} /> : <RecentSection {...props} />}
+    </>
+  );
+}
+
+/** The avatar: the account's initial in a circle. The name beside it (or the row's label) says who it is. */
+function Avatar({ initial }: { initial: string }): ReactNode {
+  return (
+    <span className="shell-avatar" aria-hidden="true">
+      {initial}
+    </span>
+  );
+}
+
+/**
+ * The account row: the avatar and the name, opening a menu with Sign out. In the collapsed rail it is the avatar
+ * alone, still named. The desktop app has no sign-in, so its account has no menu and the row is plain text.
+ */
+function AccountRow({ client, isRail, onSignOut }: { client: Client; isRail: boolean; onSignOut?: () => void }) {
+  const account = accountFor(client);
+  const inside = (
+    <>
+      <Avatar initial={account.initial} />
+      {!isRail && <span className="shell-account-name">{account.name}</span>}
+    </>
+  );
+  if (account.menu.length === 0) {
+    return (
+      <div className="shell-account" title={isRail ? account.name : undefined}>
+        {inside}
+        {isRail && <span className="sr-only">{account.name}</span>}
+      </div>
+    );
+  }
+  return (
+    <DropdownMenu
+      placement="above"
+      items={account.menu.map((item) => ({ id: item.id, label: item.label, icon: LogOut, onClick: onSignOut }))}
+      renderTrigger={(trigger) => (
+        <button type="button" className="shell-account" aria-label={`Account: ${account.name}`} {...trigger}>
+          {inside}
+        </button>
+      )}
+    />
+  );
+}
+
+/**
+ * The gear: an icon button that opens Settings and Health, which left the page list. Its rows are links, so the
+ * page's own link handling opens them without a reload, as it does a sidebar row. On either page the gear is marked
+ * as the current page, to the eye and to a screen reader, since no row in the list is.
+ */
+function Gear({ current }: { current: Route['page'] }): ReactNode {
+  return (
+    <DropdownMenu
+      placement="above"
+      alignment="end"
+      items={GEAR_MENU.map((item) => ({
+        id: item.page,
+        label: item.label,
+        icon: GEAR_ICON[item.page],
+        href: routePath({ page: item.page }),
+      }))}
+      renderTrigger={(trigger) => (
+        <IconButton
+          variant="ghost"
+          className="shell-gear"
+          label={GEAR_LABEL}
+          icon={<Icon icon={Settings} />}
+          aria-current={gearHolds(current) ? 'page' : undefined}
+          {...trigger}
+        />
+      )}
+    />
+  );
+}
+
+/**
+ * The sidebar's foot: the account row and the gear, at the bottom of the wide sidebar and of the phone's drawer, and
+ * as two icons in the collapsed rail. The phone's top bar has no room for it and shows neither.
+ */
+export function ShellFoot({
+  current,
+  client = 'browser',
+  onSignOut,
+}: {
+  current: Route['page'];
+  client?: Client;
+  onSignOut?: () => void;
+}): ReactNode {
+  const mode = useSideNavRenderMode();
+  const isRail = useSideNavCollapse().isCollapsed;
+  if (mode === 'topbar') return null;
+  return (
+    <div className={isRail ? 'shell-foot shell-foot-rail' : 'shell-foot'}>
+      <AccountRow client={client} isRail={isRail} onSignOut={onSignOut} />
+      <Gear current={current} />
+    </div>
+  );
 }
 
 /**
@@ -152,6 +261,7 @@ function Recent(props: { recent: RecentItem[]; currentId?: string }): ReactNode 
  * bar (the name and the open conversation's title) with the same sidebar in its drawer. AppShell owns the drawer's
  * open state, its Escape key and closing it when a link is followed. On a wide window the sidebar collapses to an icon
  * rail, and Recent folds under its label anywhere; this browser remembers both. The phone's drawer never shows the rail.
+ * The sidebar's foot holds the account and the gear.
  */
 export function Shell({
   current,
@@ -160,9 +270,15 @@ export function Shell({
   recent,
   currentId,
   title,
+  client,
+  onSignOut,
   children,
 }: {
   current: Route['page'];
+  /** Where the page runs: the desktop app's account is This Mac, with no Sign out. A browser when left out. */
+  client?: Client;
+  /** Signs the owner out; the account's menu calls it. */
+  onSignOut?: () => void;
   notice?: string;
   error?: string;
   /** The conversations listed under the pages, and the id of the open one among them. */
@@ -174,7 +290,11 @@ export function Shell({
 }): ReactNode {
   const sidebar = useCollapsible('sidebar');
   const nav = (
-    <SideNav header={<ShellHeading title={title} />} collapsible={sidebar}>
+    <SideNav
+      header={<ShellHeading title={title} />}
+      footer={<ShellFoot current={current} client={client} onSignOut={onSignOut} />}
+      collapsible={sidebar}
+    >
       <SideNavSection title="Pages" isHeaderHidden>
         {NAV.map(([page, label, icon]) => (
           <SideNavItem

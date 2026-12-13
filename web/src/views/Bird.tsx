@@ -18,13 +18,28 @@ export function Bird({ size = 'sm' }: { size?: BirdSize }): ReactNode {
 
 /**
  * The 6x bird with the spinning egg beside it, drawn at the same pixel size and standing on the same line, as the
- * terminal's header card has them: the start screen, an empty conversation and the sign-in page.
+ * terminal's header card has them. Only the sign-in card shows them together: it has no chat area whose corner
+ * could hold the egg.
  */
 export function BirdAndEgg(): ReactNode {
   return (
     <div className="bird-and-egg">
       <Bird size="lg" />
       <Egg className="egg-lg" />
+    </div>
+  );
+}
+
+/**
+ * The spinning egg in the top right corner of the chat area, 2x. In a conversation it has a slim row of its own above
+ * the transcript, so no text scrolls under it at any width and it stays below the phone's top bar. Home's column
+ * has nothing in that corner (the bird stands on its left edge), so with `over` the row takes no height and the
+ * column still centres in the whole main area.
+ */
+export function ChatCorner({ over = false }: { over?: boolean }): ReactNode {
+  return (
+    <div className={over ? 'chat-corner chat-corner-over' : 'chat-corner'}>
+      <Egg className="egg-sm" />
     </div>
   );
 }

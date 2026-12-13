@@ -98,6 +98,20 @@ export class Connection {
     this.socket?.close();
   }
 
+  /**
+   * The owner signed out here. The socket is closed for good and let go of first, so its own close (which arrives
+   * later) is not taken for a dropped connection: nothing retries, what was waiting fails, and the page hears
+   * 'signedOut' without an 'offline' before it. `connect()` starts again after the next sign-in.
+   */
+  signedOut(): void {
+    this.stopped = true;
+    const socket = this.socket;
+    this.socket = undefined;
+    socket?.close();
+    this.failWaiting();
+    this.setState('signedOut');
+  }
+
   request<M extends Method>(method: M, params: MethodParams<M>): Promise<Record<string, unknown>> {
     this.nextId += 1;
     const requestId = `r${this.nextId}`;
@@ -198,10 +212,15 @@ export class Connection {
    * they started, so the page shows the error and the attach brings back what happened.
    */
   private lost(): void {
+    this.failWaiting();
+    this.setState('offline');
+  }
+
+  /** Fails every request in flight and drops the ones not yet sent: no reply can reach them now. */
+  private failWaiting(): void {
     for (const [, waiting] of this.pending) waiting.reject(new RequestError('offline', 'The connection dropped.'));
     this.pending.clear();
     this.queued.length = 0;
-    this.setState('offline');
   }
 
   /** Asks the probe; a probe that fails to answer at all lets the socket try, since the server checks it anyway. */

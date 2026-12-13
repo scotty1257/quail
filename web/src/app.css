@@ -109,10 +109,12 @@
 }
 
 /*
- * The art's sizes, always a whole multiple of its grid: 2x (an art pixel is --spacing-0-5, 2px) in the collapsed rail
- * and the phone bar, 3x in the sidebar heading, and 6x on the start screens, where the egg matches the bird.
+ * The art's sizes, always a whole multiple of its grid: 2x (an art pixel is --spacing-0-5, 2px) in the collapsed rail,
+ * the phone bar and the chat area's corner, 3x in the sidebar heading, and 6x on the start screens, where the sign-in
+ * card's egg matches the bird.
  */
-.bird-sm {
+.bird-sm,
+.egg-sm {
   --quail-pixel: var(--spacing-0-5);
 }
 
@@ -182,12 +184,25 @@
 }
 
 /*
- * Recent sits apart from the pages by the gap Astryx puts between two sections (8px: each pads its block by
- * --spacing-1, and the pages' section already gives one), so it does not read as a seventh page. In the wide sidebar
- * the class is on Recent's own wrapper; in the rail Astryx puts it on the row's button, which comes before its list.
+ * A hairline in the border colour parts Recent from the pages, with 8px on each side, in the wide sidebar, the rail
+ * and the drawer: a gap alone still read as one list. It is inset by a row's own padding, so it is as wide as the
+ * rows' fills. The rail centres its rows, so the line stretches itself. Astryx's reset leaves an hr its border.
+ */
+.shell-divider {
+  align-self: stretch;
+  block-size: 1px;
+  margin-block: var(--spacing-2);
+  margin-inline: var(--spacing-2);
+  border: none;
+  background-color: var(--color-border);
+}
+
+/*
+ * Recent: in the wide sidebar the class is on its own wrapper; in the rail Astryx puts it on the row's button, which
+ * comes before its list. The divider above it carries the space between it and the pages.
  */
 .shell-recent {
-  margin-block-start: var(--spacing-1);
+  min-width: 0;
 }
 
 /*
@@ -249,6 +264,132 @@
   .shell-recent-chevron {
     opacity: 1;
   }
+}
+
+/*
+ * The sidebar's foot: the account (avatar and name) takes the row and the gear sits at its end. In the collapsed rail
+ * the two stack, centred on the icons above.
+ */
+.shell-foot {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-1);
+  min-width: 0;
+}
+
+.shell-foot-rail {
+  flex-direction: column;
+}
+
+/*
+ * In the phone's drawer Astryx puts the foot's wrapper after the list with a top margin of auto, but the drawer's
+ * nav is a block, where that margin does nothing, so the foot sat right under Recent. Making the nav a column sends
+ * the foot to the bottom of a short list; under a long one it stays in view, on the drawer's own background. The
+ * rows keep their height (Astryx lets them shrink). The wrapper has no class, so it is found by what it holds.
+ */
+.astryx-mobile-nav-drawer nav:has(.shell-foot) {
+  display: flex;
+  flex-direction: column;
+}
+
+/* :where() keeps this below every class rule, so it only undoes the shrinking and outranks nothing of quail's. */
+:where(.astryx-mobile-nav-drawer nav:has(.shell-foot)) > * {
+  flex: none;
+}
+
+.astryx-mobile-nav-drawer nav > :has(> .shell-foot) {
+  position: sticky;
+  inset-block-end: 0;
+  background-color: var(--color-background-surface);
+  /* The nav pads its end by 8px, where the list would show under the foot as it scrolls; this covers that strip. */
+  box-shadow: 0 var(--spacing-2) 0 var(--color-background-surface);
+}
+
+/* The account row: a row's padding and radius, so the avatar starts on the pages' icon line. */
+.shell-account {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--spacing-2);
+  min-width: 0;
+  padding: var(--spacing-1) var(--spacing-2);
+  border-radius: var(--radius-element);
+  color: var(--color-text-primary);
+  text-align: start;
+}
+
+.shell-foot-rail .shell-account {
+  flex: none;
+  padding: var(--spacing-1);
+}
+
+/*
+ * In a browser the row is a button (it opens Sign out). Astryx's reset leaves a button bare, so it gets a row's
+ * hover, the open menu's fill and Astryx's own focus ring.
+ */
+button.shell-account {
+  cursor: pointer;
+}
+
+button.shell-account:hover,
+button.shell-account[aria-expanded="true"] {
+  background-color: var(--color-overlay-hover);
+}
+
+button.shell-account:focus-visible {
+  outline: var(--focus-outline-width) var(--focus-outline-style) var(--focus-outline-color);
+  outline-offset: var(--focus-outline-offset);
+}
+
+/* The avatar: one initial in a circle, a step up from the sidebar, the size of a small icon button (24px). */
+.shell-avatar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--spacing-6);
+  height: var(--spacing-6);
+  border-radius: 50%;
+  background-color: var(--color-overlay-pressed);
+  font-size: var(--text-supporting-size);
+  font-weight: var(--font-weight-semibold);
+  line-height: 1;
+}
+
+.shell-account-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* On Settings and Health the gear stands for the page: the neutral fill a selected sidebar row has. */
+.shell-gear[aria-current="page"] {
+  background-color: var(--color-overlay-pressed);
+  color: var(--color-text-primary);
+}
+
+/*
+ * The chat area's corner: the spinning egg at the top right, in a row of its own so nothing scrolls under it. In a
+ * conversation the row is the egg's height, above the conversation's column and as wide as the main area. On home it
+ * takes no height: the egg hangs from it into the corner, where the centred column has nothing, and lets clicks through.
+ */
+.chat-area {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-width: 0;
+}
+
+.chat-corner {
+  display: flex;
+  flex: none;
+  justify-content: flex-end;
+}
+
+.chat-corner-over {
+  block-size: 0;
+  pointer-events: none;
 }
 
 /*
@@ -477,14 +618,18 @@ button.row-title:disabled {
 
 /* == Conversation == */
 
-/* The conversation: a centred column the height of the main area. ChatLayout scrolls inside it and docks the composer. */
+/*
+ * The conversation: a centred column that fills the chat area under the corner's row. ChatLayout scrolls inside it
+ * and docks the composer.
+ */
 .conversation {
   display: flex;
+  flex: 1;
   flex-direction: column;
   width: 100%;
   max-width: calc(var(--spacing-8) * 26);
   min-width: 0;
-  height: 100%;
+  min-height: 0;
   margin-inline: auto;
 }
 
@@ -992,6 +1137,22 @@ button.row-title:disabled {
   font: inherit;
   /* The box grows with its text where the browser can, and scrolls past its maximum. */
   field-sizing: content;
+}
+
+/*
+ * The message row: the plus at the left edge, then the box, which takes the rest. The plus stays on the box's last
+ * line as the box grows, level with Send below it.
+ */
+.composer-row {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--spacing-1);
+  min-width: 0;
+}
+
+.composer-row .composer-text {
+  flex: 1;
+  min-width: 0;
 }
 
 .composer-text::placeholder {

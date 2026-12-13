@@ -279,10 +279,14 @@ describe('the browser stylesheet', () => {
     expect(rule).toMatch(/translate:\s*var\(--spacing-0-5\) 0/);
   });
 
-  it('opens a section-sized gap above Recent, so it does not read as a seventh page', () => {
-    // Two sections sit 8px apart (each pads its block by --spacing-1); the pages' section already gives Recent one.
-    const rule = CSS.match(/\.shell-recent\s*\{([^}]*)\}/)?.[1] ?? '';
-    expect(rule).toMatch(/margin-block-start:\s*var\(--spacing-1\)/);
+  it('rules a hairline above Recent with room on both sides, so it does not read as a fifth page', () => {
+    const rule = CSS.match(/\.shell-divider\s*\{([^}]*)\}/)?.[1] ?? '';
+    expect(rule).toMatch(/block-size:\s*1px/);
+    expect(rule).toMatch(/background-color:\s*var\(--color-border\)/);
+    expect(rule).toMatch(/margin-block:\s*var\(--spacing-2\)/);
+    // The rail centres its rows; the line still spans it.
+    expect(rule).toMatch(/align-self:\s*stretch/);
+    expect(rule).toMatch(/border:\s*none/);
   });
 
   /** Every declaration that applies to `selector` as written, from each rule whose selector list names it. */
@@ -315,6 +319,42 @@ describe('the browser stylesheet', () => {
     expect(shown).toContain('.shell-recent-label:focus-visible .shell-recent-chevron');
     // A touch screen has no hover to find it with.
     expect(CSS).toMatch(/@media \(hover: none\)\s*\{\s*\.shell-recent-chevron\s*\{\s*opacity:\s*1;?\s*\}/);
+  });
+
+  it("lays the sidebar's foot out as one row, the account taking the room and the gear at its end", () => {
+    expect(declared('.shell-foot', 'display')).toBe('flex');
+    expect(declared('.shell-foot', 'align-items')).toBe('center');
+    expect(declared('.shell-account', 'flex')).toBe('1');
+    expect(declared('.shell-account', 'min-width')).toBe('0');
+    // A long name is cut with an ellipsis; it never pushes the gear out of the sidebar.
+    expect(declared('.shell-account-name', 'text-overflow')).toBe('ellipsis');
+    expect(declared('.shell-account-name', 'overflow')).toBe('hidden');
+    // In the rail the two stack, each centred on the icons above.
+    expect(declared('.shell-foot-rail', 'flex-direction')).toBe('column');
+    expect(declared('.shell-foot-rail .shell-account', 'flex')).toBe('none');
+  });
+
+  it("sends the foot to the bottom of the phone's drawer, and keeps it in view under a long list", () => {
+    // Astryx's own auto margin on the foot's wrapper only works once the drawer's nav is a column.
+    expect(declared('.astryx-mobile-nav-drawer nav:has(.shell-foot)', 'display')).toBe('flex');
+    expect(declared('.astryx-mobile-nav-drawer nav:has(.shell-foot)', 'flex-direction')).toBe('column');
+    expect(declared(':where(.astryx-mobile-nav-drawer nav:has(.shell-foot)) > *', 'flex')).toBe('none');
+    const wrapper = '.astryx-mobile-nav-drawer nav > :has(> .shell-foot)';
+    expect(declared(wrapper, 'position')).toBe('sticky');
+    expect(declared(wrapper, 'inset-block-end')).toBe('0');
+    expect(declared(wrapper, 'background-color')).toBe('var(--color-background-surface)');
+  });
+
+  it('draws the avatar as a circle that holds one initial, and never squeezes it', () => {
+    expect(declared('.shell-avatar', 'border-radius')).toBe('50%');
+    expect(declared('.shell-avatar', 'width')).toBe(declared('.shell-avatar', 'height'));
+    expect(declared('.shell-avatar', 'flex')).toBe('none');
+  });
+
+  it('gives the account button a focus ring and a hover, and fills the gear like a selected row on its pages', () => {
+    expect(CSS).toMatch(/button\.shell-account:focus-visible\s*\{[^}]*outline:\s*var\(--focus-outline-width\)/);
+    expect(CSS).toMatch(/button\.shell-account:hover[^{]*\{[^}]*background-color:\s*var\(--color-overlay-hover\)/);
+    expect(declared('.shell-gear[aria-current="page"]', 'background-color')).toBe('var(--color-overlay-pressed)');
   });
 
   it("parts the sidebar from the main area with Astryx's own divider: a 1px line in the border colour", () => {
@@ -418,6 +458,34 @@ describe('the pixel art', () => {
     }
     expect(declared('.bird-and-egg', 'display')).toBe('flex');
     expect(declared('.bird-and-egg', 'align-items')).toBe('flex-end');
+  });
+
+  it('sets the plus beside the message box on one row, the box taking the room', () => {
+    expect(declared('.composer-row', 'display')).toBe('flex');
+    expect(declared('.composer-row', 'align-items')).toBe('flex-end');
+    expect(declared('.composer-row .composer-text', 'flex')).toBe('1');
+    expect(declared('.composer-row .composer-text', 'min-width')).toBe('0');
+  });
+
+  it('draws the corner egg 2x, in a row of its own at the right of the chat area that the conversation starts under', () => {
+    expect(pixel('.egg-sm')).toBe(2);
+    expect(box('.pixel-egg', pixel('.egg-sm'))).toEqual([28, 32]);
+    expect(declared('.chat-corner', 'display')).toBe('flex');
+    expect(declared('.chat-corner', 'justify-content')).toBe('flex-end');
+    expect(declared('.chat-corner', 'flex')).toBe('none');
+    // It is in the flow, never fixed or absolute over the transcript or the phone bar.
+    expect(declared('.chat-corner', 'position')).toBeUndefined();
+    expect(declared('.chat-area', 'display')).toBe('flex');
+    expect(declared('.chat-area', 'flex-direction')).toBe('column');
+    expect(declared('.chat-area', 'height')).toBe('100%');
+    expect(declared('.conversation', 'flex')).toBe('1');
+    expect(declared('.conversation', 'min-height')).toBe('0');
+  });
+
+  it('on home the corner takes no height, so the column still centres in the whole main area', () => {
+    expect(declared('.chat-corner-over', 'block-size')).toBe('0');
+    // Clicks meant for the page pass through the box the egg hangs from.
+    expect(declared('.chat-corner-over', 'pointer-events')).toBe('none');
   });
 
   it("gives the 3x bird room in the phone drawer's 48px header, as the wide sidebar's padding does above it", () => {

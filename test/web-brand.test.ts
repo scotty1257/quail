@@ -14,12 +14,11 @@ describe('the empty conversation', () => {
   const facts = { version: '0.4.0', mode: 'code', model: 'qwen3-coder', cwd: '/srv/projects/parser' };
   const card = html(createElement(EmptyConversation, { ...facts, onPick: () => {} }));
 
-  it('holds the bird with the spinning egg beside it, both 6x, and none of the old wordmark or ground strip', () => {
+  it('holds the 6x bird alone (the egg is in the corner of the chat area), and no wordmark or ground strip', () => {
     expect(count(card, 'pixel-sprite')).toBe(1);
-    expect(count(card, 'pixel-egg')).toBe(1);
-    expect(card).toMatch(
-      /<div class="bird-and-egg"><svg class="pixel-sprite bird-lg"[^>]*>[\s\S]*?<\/svg><canvas class="pixel-egg egg-lg"/,
-    );
+    expect(card).toMatch(/<svg class="pixel-sprite bird-lg"/);
+    expect(card).not.toContain('pixel-egg');
+    expect(card).not.toContain('bird-and-egg');
     for (const gone of ['pixel-wordmark', 'step-gradient', 'brand-card']) expect(card).not.toContain(gone);
   });
 
@@ -93,8 +92,28 @@ describe('the conversation page', () => {
     const out = page({ ...emptyConversation(), outputs: ['The help text'] });
     expect(out).toContain('The help text');
     expect(out).not.toContain('pixel-sprite');
-    expect(out).not.toContain('pixel-egg');
     expect(out).not.toContain('Ask Quail something');
+  });
+
+  describe('the egg', () => {
+    /** The corner and what comes after it in the chat area. */
+    const corner =
+      /^<div class="chat-area"><div class="chat-corner"><canvas class="pixel-egg egg-sm"[^>]*aria-hidden="true"><\/canvas><\/div><div class="conversation">/;
+
+    it('spins in the top right corner of the chat area, in a row of its own above the conversation', () => {
+      const out = page(emptyConversation({ mode: 'ask' }));
+      expect(out).toMatch(corner);
+      expect(count(out, 'pixel-egg')).toBe(1);
+      expect(out).not.toContain('bird-and-egg');
+    });
+
+    it('stays there once the transcript has something in it, outside the part that scrolls', () => {
+      const out = page({ ...emptyConversation(), outputs: ['The help text'] });
+      expect(out).toMatch(corner);
+      expect(count(out, 'pixel-egg')).toBe(1);
+      // The transcript and the command's output are inside the conversation, which starts after the corner closes.
+      expect(out.indexOf('The help text')).toBeGreaterThan(out.indexOf('<div class="conversation">'));
+    });
   });
 
   it('shows the busy line while quail works, but not while an approval waits', () => {
