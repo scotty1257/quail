@@ -151,7 +151,7 @@ function igesUnit(bytes: Uint8Array): Unit | undefined {
 function igesGlobalFields(bytes: Uint8Array): string[] {
   const head = Buffer.from(bytes.buffer, bytes.byteOffset, Math.min(bytes.byteLength, 64 * 1024)).toString('latin1');
   const text = head
-    .split(/\r?\n/)
+    .split(/\r\n|\r|\n/)
     .filter((line) => line[72] === 'G')
     .map((line) => line.slice(0, 72))
     .join('');

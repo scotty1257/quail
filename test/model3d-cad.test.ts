@@ -151,6 +151,18 @@ describe('readCad', () => {
     expect(p.faces).toHaveLength(6);
   });
 
+  it.each([
+    ['bom.step', 'block.step', (t: string) => `\uFEFF${t}`],
+    ['comment.step', 'block.step', (t: string) => `/* exported for a test */\n${t}`],
+    ['trailing.step', 'block.step', (t: string) => `${t}/* after the end */\n${'\0'.repeat(16)}`],
+    ['bom.iges', 'block.iges', (t: string) => `\uFEFF${t}`],
+    ['cr.iges', 'block.iges', (t: string) => t.replace(/\n/g, '\r')],
+  ])('reads %s, a valid variant of the block, as 6 faces in millimetres', async (name, f, change) => {
+    const p = buildPart(await readModel(temp(name, change(readFileSync(fixture(f), 'utf8')))));
+    expect(p.faces).toHaveLength(6);
+    expect(p.units).toBe('mm');
+  });
+
   it('gives up on a read that takes longer than CAD_READ_TIMEOUT_MS, in words, and ends its worker', async () => {
     hang.current = true;
     let started = () => {};

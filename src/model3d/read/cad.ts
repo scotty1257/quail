@@ -29,10 +29,11 @@ export const CAD_READ_TIMEOUT_MS = 10 * 60 * 1000;
 export async function readCad(path: string, format: CadFormat, signal?: AbortSignal): Promise<Mesh> {
   const name = basename(path);
   signal?.throwIfAborted();
-  const bytes = await readFile(path, { signal }).catch((error: unknown) => {
+  const file = await readFile(path, { signal }).catch((error: unknown) => {
     if (signal?.aborted) throw error;
     throw unreadable(error, name);
   });
+  const bytes = withoutBom(file);
   if (!startsAs(format, bytes)) throw notThisFormat(name, format);
   if (isCutShort(format, bytes)) {
     throw new ModelError(
@@ -55,30 +56,48 @@ function notThisFormat(name: string, format: CadFormat): ModelError {
   );
 }
 
+/** How much of each end of a file the start and end checks look at: enough for comments and padding around them. */
+const ENDS_BYTES = 8 * 1024;
+
 /**
- * Whether a STEP or IGES file starts as one does (`ISO-10303-21;`, or an IGES start section, S in column 73), so a
- * file of another kind is told apart from one cut short. BREP is left to OpenCascade.
+ * The bytes after a UTF-8 byte-order mark, if the file starts with one. OpenCascade finds no part in a STEP or IGES
+ * file that starts with one, though an editor may save one that way.
  */
-function startsAs(format: CadFormat, bytes: Uint8Array): boolean {
-  if (format === 'brep') return true;
-  const head = Buffer.from(bytes.buffer, bytes.byteOffset, Math.min(bytes.byteLength, 512)).toString('latin1');
-  if (format === 'step') return /^\s*ISO-10303-21\s*;/i.test(head);
-  return head.split(/\r?\n/)[0][72] === 'S';
+function withoutBom(bytes: Uint8Array): Uint8Array {
+  return bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf ? bytes.subarray(3) : bytes;
 }
 
 /**
- * Whether a STEP or IGES file is missing the line that closes it: `END-ISO-10303-21;` for STEP, the terminate section
- * (T in column 73) for IGES. OpenCascade reads what it can of a truncated IGES and reports success with faces missing,
- * so the end is checked here. Only the last few hundred bytes are looked at. BREP has no such line.
+ * Whether a STEP or IGES file starts as one does, so a file of another kind is told apart from one cut short. It
+ * refuses only what is certainly not the format: blank lines and (in STEP) leading comments are skipped, and a
+ * byte-order mark is gone already. STEP starts `ISO-10303-21;`; IGES's first line is its start section, S in column 73. BREP is left to
+ * OpenCascade.
+ */
+function startsAs(format: CadFormat, bytes: Uint8Array): boolean {
+  if (format === 'brep') return true;
+  const head = latin1(bytes, 0, Math.min(bytes.byteLength, ENDS_BYTES));
+  if (format === 'step') return /^(?:\s|\/\*[\s\S]*?\*\/)*ISO-10303-21\s*;/i.test(head);
+  const first = head.split(/\r\n|\r|\n/).find((line) => line.trim() !== '');
+  return first?.[72] === 'S';
+}
+
+/**
+ * Whether a STEP or IGES file is missing what closes it: `END-ISO-10303-21;` for STEP, the terminate section (T in
+ * column 73) for IGES. OpenCascade reads what it can of a truncated IGES and reports success with faces missing, so the
+ * end is checked here. Only the file's last ENDS_BYTES are looked at, and the close may be followed by comments,
+ * padding or a few more lines, in any line endings. BREP has no such close.
  */
 function isCutShort(format: CadFormat, bytes: Uint8Array): boolean {
   if (format === 'brep') return false;
-  const tail = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
-    .toString('latin1', Math.max(0, bytes.byteLength - 512))
-    .trimEnd();
-  if (format === 'step') return !/END-ISO-10303-21\s*;$/i.test(tail);
-  const last = tail.slice(tail.lastIndexOf('\n') + 1);
-  return last[72] !== 'T';
+  const tail = latin1(bytes, Math.max(0, bytes.byteLength - ENDS_BYTES), bytes.byteLength);
+  if (format === 'step') return !/END-ISO-10303-21\s*;/i.test(tail);
+  const lines = tail.split(/\r\n|\r|\n/).filter((line) => line.trim() !== '');
+  return !lines.slice(-5).some((line) => line[72] === 'T');
+}
+
+/** Bytes `start` to `end` of `bytes` as latin1 text, one character per byte. */
+function latin1(bytes: Uint8Array, start: number, end: number): string {
+  return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('latin1', start, end);
 }
 
 /** The bytes in an ArrayBuffer of their own, so the worker can be handed it without a copy. */
