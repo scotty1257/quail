@@ -4,6 +4,8 @@
  * runs a command, reads a file or reaches the engine: conversations go over the MessagePort, under the hub's rules.
  */
 
+import type { Route } from './router';
+
 /** A folder opened in the app, with the mode it was opened in: Home and Projects offer these, newest first. */
 export interface RecentFolder {
   path: string;
@@ -61,4 +63,55 @@ export const PORT_CLOSED_MESSAGE = 'quail:port-closed';
 /** The bridge when the page runs in the desktop app, undefined in a browser. */
 export function desktopBridge(): DesktopBridge | undefined {
   return (globalThis as { quailDesktop?: DesktopBridge }).quailDesktop;
+}
+
+/** What the open conversation looks like to a menu command: its approval, if one waits, and the answers it offers. */
+export interface CommandView {
+  sessionId?: string;
+  cwd?: string;
+  pending?: { decisionId: string; choices: string[] };
+}
+
+/** What the page does for a command: a request to send, a page to go to, a folder to reveal or one to open. */
+export interface CommandAction {
+  request?: [method: string, params: Record<string, unknown>];
+  go?: Route;
+  reveal?: string;
+  open?: { cwd: string; mode: string };
+}
+
+/**
+ * The page's response to a menu command, or undefined when there is nothing to do (no open conversation, no waiting
+ * approval, or an approval that doesn't offer "yes", so the menu can't grant what the buttons wouldn't).
+ */
+export function commandAction(c: DesktopCommand, view: CommandView): CommandAction | undefined {
+  switch (c.kind) {
+    case 'stop':
+      return view.sessionId ? { request: ['turn.interrupt', { sessionId: view.sessionId }] } : undefined;
+    case 'allowOnce':
+      return answerAction(view, 'yes');
+    case 'decline':
+      return answerAction(view, 'no');
+    case 'reveal':
+      return view.cwd ? { reveal: view.cwd } : undefined;
+    case 'newConversation':
+      return { go: { page: 'home' } };
+    case 'openFolder':
+      return { open: { cwd: c.path, mode: c.mode ?? 'code' } };
+    case 'openConversation':
+      return { go: { page: 'conversation', id: c.sessionId } };
+  }
+}
+
+function answerAction(view: CommandView, answer: 'yes' | 'no'): CommandAction | undefined {
+  const { sessionId, pending } = view;
+  if (!sessionId || !pending?.choices.includes(answer)) return undefined;
+  return { request: ['decision.answer', { sessionId, decisionId: pending.decisionId, answer }] };
+}
+
+const OFFLINE_TEXT = 'Offline. Reconnecting…';
+
+/** The status line when the connection is offline: why the app stopped the engine, when it says so, else the usual. */
+export function offlineText(info: { failure?: string } | undefined): string {
+  return info?.failure || OFFLINE_TEXT;
 }

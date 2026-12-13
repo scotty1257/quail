@@ -5,8 +5,10 @@ import './astryx.css';
 import './app.css';
 import { Attention, attentionTitle } from '../../src/interaction/attention';
 import { Connection, type ConnectionState, readSignedIn } from './connection';
+import { type CommandView, commandAction, desktopBridge, offlineText } from './desktop';
+import { portSocket } from './portsocket';
 import { loadRecent, recentItems, type SavedConversation } from './recent';
-import { parseRoute, type Route, routePath, scrollKey } from './router';
+import { desktopRoute, parseRoute, type Route, routePath, scrollKey } from './router';
 import { Conversations } from './store';
 import { applyTheme, readTheme } from './theme';
 import { trackViewport } from './viewport';
@@ -23,8 +25,16 @@ import { SettingsPage } from './views/Settings';
 import { Shell } from './views/Shell';
 import { Enroll, SignIn } from './views/SignIn';
 
-/** The one connection the page keeps, to the server that served it. */
+/** Defined only in the desktop app, where the page reaches the engine over a port and there is no sign-in. */
+const bridge = desktopBridge();
+
+/** A route from an address; the app has no sign-in pages. */
+const routeFor = (address: string): Route => (bridge ? desktopRoute(parseRoute(address)) : parseRoute(address));
+
+/** The one connection the page keeps: to the app's engine over a port, or to the server that served it. */
 function makeConnection(): Connection {
+  if (bridge)
+    return new Connection({ url: 'quail://engine', socket: () => portSocket(bridge), probeSignedIn: async () => true });
   const scheme = location.protocol === 'https:' ? 'wss' : 'ws';
   return new Connection({
     url: `${scheme}://${location.host}/ws`,
@@ -41,28 +51,33 @@ const NOTIFY_AFTER_S = 20;
 
 const BASE_TITLE = document.title;
 
-const attention = new Attention({
-  hidden: () => document.hidden,
-  now: () => Date.now(),
-  notify: ({ title, body }) => {
-    if ('Notification' in window && Notification.permission === 'granted') new Notification(title, { body });
-  },
-  onCounts: (c) => {
-    document.title = attentionTitle(BASE_TITLE, c.waiting);
-  },
-  notifyAfterMs: (id) => (conversations.get(id)?.status.notifyAfter ?? NOTIFY_AFTER_S) * 1000,
-  wants: (id) => conversations.get(id)?.status.notify !== false,
-});
-connection.onEvent((f) => attention.onFrame(f, conversations.get(f.sessionId)?.status.cwd ?? ''));
+/** The app's menu bar, Dock and notifications do this job in the desktop app, so the page does not. */
+if (!bridge) watchAttention();
 
-/** Browsers only let a page ask to notify from something the owner did, so ask on the first click. */
-addEventListener(
-  'pointerdown',
-  () => {
-    if ('Notification' in window && Notification.permission === 'default') void Notification.requestPermission();
-  },
-  { once: true },
-);
+function watchAttention(): void {
+  const attention = new Attention({
+    hidden: () => document.hidden,
+    now: () => Date.now(),
+    notify: ({ title, body }) => {
+      if ('Notification' in window && Notification.permission === 'granted') new Notification(title, { body });
+    },
+    onCounts: (c) => {
+      document.title = attentionTitle(BASE_TITLE, c.waiting);
+    },
+    notifyAfterMs: (id) => (conversations.get(id)?.status.notifyAfter ?? NOTIFY_AFTER_S) * 1000,
+    wants: (id) => conversations.get(id)?.status.notify !== false,
+  });
+  connection.onEvent((f) => attention.onFrame(f, conversations.get(f.sessionId)?.status.cwd ?? ''));
+
+  /** Browsers only let a page ask to notify from something the owner did, so ask on the first click. */
+  addEventListener(
+    'pointerdown',
+    () => {
+      if ('Notification' in window && Notification.permission === 'default') void Notification.requestPermission();
+    },
+    { once: true },
+  );
+}
 
 const STATE_TEXT: Record<ConnectionState, string> = {
   connecting: 'Connecting…',
@@ -73,9 +88,10 @@ const STATE_TEXT: Record<ConnectionState, string> = {
 
 function App() {
   const [state, setState] = useState<ConnectionState>('connecting');
-  const [route, setRoute] = useState<Route>(parseRoute(location.pathname + location.search));
+  const [route, setRoute] = useState<Route>(routeFor(location.pathname + location.search));
   const [error, setError] = useState<string>();
   useEffect(() => connection.onState(setState), []);
+  const stoppedWhy = useEngineFailure(state);
 
   // The rail's list. The open conversation's live title is read from the store so a rename shows at once.
   const openId = route.page === 'conversation' ? route.id : undefined;
@@ -117,13 +133,13 @@ function App() {
 
   // Links inside the app change the page without a reload; the server serves index.html for every path anyway.
   useEffect(() => {
-    const onPop = () => setRoute(parseRoute(location.pathname + location.search));
+    const onPop = () => setRoute(routeFor(location.pathname + location.search));
     const onClick = (e: MouseEvent) => {
       const link = (e.target as HTMLElement).closest?.('a');
       const href = link?.getAttribute('href');
       if (!href?.startsWith('/') || link?.target || e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
       e.preventDefault();
-      go(parseRoute(href));
+      go(routeFor(href));
     };
     addEventListener('popstate', onPop);
     document.addEventListener('click', onClick);
@@ -143,12 +159,20 @@ function App() {
   const open = useCallback(
     (o: StartOptions, handover?: Handover) =>
       startConversation(
-        { open: (params) => conversations.open(params), show: (id) => go({ page: 'conversation', id }) },
+        {
+          open: async (params) => {
+            const id = await conversations.open(params);
+            bridge?.opened({ path: params.cwd, mode: conversations.get(id)?.status.mode ?? params.mode });
+            return id;
+          },
+          show: (id) => go({ page: 'conversation', id }),
+        },
         o,
         handover,
       ),
     [go],
   );
+  useDesktopWindow(route, go, open);
   const signedIn = () => {
     connection.connect();
     go({ page: 'home' });
@@ -160,7 +184,7 @@ function App() {
   return (
     <Shell
       current={route.page}
-      notice={STATE_TEXT[state] || undefined}
+      notice={(state === 'offline' && bridge ? offlineText(stoppedWhy) : STATE_TEXT[state]) || undefined}
       error={error}
       recent={recentItems(saved, openId ? { id: openId, title: liveTitle } : undefined)}
       currentId={openId}
@@ -168,6 +192,66 @@ function App() {
     >
       <Body route={route} open={open} go={go} search={search} />
     </Shell>
+  );
+}
+
+/** Why the app stopped the engine, asked whenever the connection goes offline in the app; never asked in a browser. */
+function useEngineFailure(state: ConnectionState): { failure?: string } | undefined {
+  const [info, setInfo] = useState<{ failure?: string }>();
+  useEffect(() => {
+    if (!bridge || state !== 'offline') return;
+    let current = true;
+    bridge.engineInfo().then(
+      (i) => current && setInfo(i),
+      () => {},
+    );
+    return () => {
+      current = false;
+    };
+  }, [state]);
+  return info;
+}
+
+/**
+ * The desktop app's window: tells the app what this window shows (for its menus, Dock and notifications) and carries
+ * out the menu commands. Does nothing in a browser.
+ */
+function useDesktopWindow(route: Route, go: (route: Route) => void, open: (o: StartOptions) => Promise<void>): void {
+  const sessionId = route.page === 'conversation' ? route.id : undefined;
+  const conversation = useSyncExternalStore(
+    (fn) => conversations.subscribe(fn),
+    () => (sessionId ? conversations.get(sessionId) : undefined),
+  );
+  const cwd = conversation?.status.cwd;
+  const canStop = conversation?.status.busy === true;
+  const waiting = conversation?.pending[0];
+  const approvalWaiting = waiting !== undefined;
+  useEffect(() => {
+    bridge?.state({ sessionId, cwd, canStop, approvalWaiting });
+  }, [sessionId, cwd, canStop, approvalWaiting]);
+
+  // The commands read the latest view through a ref, so one listener serves the whole life of the window.
+  const view = useRef<CommandView>({});
+  view.current = { sessionId, cwd, pending: waiting && { decisionId: waiting.decisionId, choices: waiting.choices } };
+  const latest = useRef({ go, open });
+  latest.current = { go, open };
+  useEffect(
+    () =>
+      bridge?.onCommand((command) => {
+        const action = commandAction(command, view.current);
+        if (!action) return;
+        if (action.request)
+          void (request as (m: string, p: Record<string, unknown>) => Promise<unknown>)(...action.request).catch(
+            () => {},
+          );
+        if (action.go) latest.current.go(action.go);
+        if (action.reveal) bridge.reveal(action.reveal);
+        if (action.open)
+          void latest.current
+            .open({ cwd: action.open.cwd, mode: action.open.mode as StartOptions['mode'] })
+            .catch(() => {});
+      }),
+    [],
   );
 }
 

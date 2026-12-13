@@ -61,3 +61,8 @@ export function routePath(route: Route): string {
 export function scrollKey(route: Route): string {
   return route.page === 'conversation' ? `conversation:${route.id}` : route.page;
 }
+
+/** The route in the desktop app, which has no sign-in, enrolment or device approval: those addresses are not pages. */
+export function desktopRoute(route: Route): Route {
+  return route.page === 'signin' || route.page === 'enroll' || route.page === 'approve' ? { page: 'notFound' } : route;
+}
