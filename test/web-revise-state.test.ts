@@ -6,6 +6,7 @@ import { type Draft, subscribeDraft, takeDraft } from '../web/src/draft';
 import {
   EDIT_NO_COMMAND,
   EDIT_NO_IMAGES,
+  EDIT_STALE,
   editPlan,
   leavesEdit,
   type Revising,
@@ -125,6 +126,35 @@ describe('what an edit sends', () => {
   it('refuses a command line or new images, as /edit does', () => {
     expect(editPlan(editing, '/clear', [], TWO)).toEqual({ refused: EDIT_NO_COMMAND });
     expect(editPlan(editing, 'Fix it', ['iVBOR'], TWO)).toEqual({ refused: EDIT_NO_IMAGES });
+  });
+});
+
+describe('an edit the conversation changed under', () => {
+  const editing = run([edit(TWO, 'u2')]).state;
+
+  it("is refused when another client's edit replaced the message: the engine reset and replayed it", () => {
+    const replayed = [
+      user('u1b', 't1', 'Fix the parser', 1),
+      answer('a1b', 't1', 'Fixed.'),
+      user('u2b', 't2b', 'Their version', 2),
+      answer('a2b', 't2b', 'Done.'),
+    ];
+    expect(editPlan(editing, 'My version', [], replayed)).toEqual({ refused: EDIT_STALE });
+  });
+
+  it('is refused when another client sent a newer message, which the edit would drop', () => {
+    const newer = [...TWO, user('u3', 't3', 'Three, from the phone', 3), answer('a3', 't3', 'Three.')];
+    expect(editPlan(editing, 'My version', [], newer)).toEqual({ refused: EDIT_STALE });
+  });
+
+  it('goes ahead while the conversation is as it was', () => {
+    expect(editPlan(editing, 'My version', [], [...TWO])).toEqual({ turn: 2 });
+  });
+
+  it('says what happened and what to do', () => {
+    expect(EDIT_STALE).toBe(
+      'The conversation changed while you were editing, so nothing was changed. Press Edit again.',
+    );
   });
 });
 
@@ -287,6 +317,16 @@ describe('the revisions hook', () => {
     // and the new message is number 2 too.
     const theirs = user('u9', 't9', 'B new message', 2) as UserBlock;
     expect(d.revisions.actionsFor(theirs).map((a) => a.id)).not.toContain('confirm');
+  });
+
+  it('refuses an edit sent after another client changed the conversation, and keeps the text', async () => {
+    const blocks = [...TWO];
+    const d = drive(blocks);
+    d.press('u1', 'edit');
+    // Another client sends message 3 while this one edits message 1: the transcript the hook reads grows.
+    blocks.push(user('u3', 't3', 'Three', 3), answer('a3', 't3', 'Three.'));
+    await expect(d.revisions.composer.onSend?.('Fix the lexer', [])).rejects.toThrow(EDIT_STALE);
+    expect(d.requests).toEqual([]);
   });
 
   it("retries at once and says the engine's refusal", async () => {

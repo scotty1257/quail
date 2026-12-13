@@ -39,14 +39,22 @@ export const DELETE_QUESTION = 'Delete this message, its answer and everything a
 export const EDIT_NO_COMMAND =
   'An edited message is sent to the model as text, so it can’t start with / or !. Change it, or press Escape to leave the message as it was.';
 
+/**
+ * Why an edit was not sent: since Edit was pressed, the message was replaced (another client edited or deleted it,
+ * and the engine replayed the conversation as new blocks) or a newer message arrived, which the edit would drop.
+ */
+export const EDIT_STALE = 'The conversation changed while you were editing, so nothing was changed. Press Edit again.';
+
 /** session.revise takes text alone: the edited message keeps the images it was first sent with. */
 export const EDIT_NO_IMAGES =
   'An edited message keeps the images it was sent with and can’t take new ones. Remove the attachments, or press Escape and send them in a new message.';
 
 /** The newest of the owner's messages, when the engine has numbered it: the only one Retry can name. */
-function lastNumbered(blocks: Block[]): { turn: number; turnId: string } | undefined {
+function lastNumbered(blocks: Block[]): { id: string; turn: number; turnId: string } | undefined {
   const last = blocks.findLast((b) => b.kind === 'user');
-  return last?.kind === 'user' && last.turn !== undefined ? { turn: last.turn, turnId: last.turnId } : undefined;
+  return last?.kind === 'user' && last.turn !== undefined
+    ? { id: last.id, turn: last.turn, turnId: last.turnId }
+    : undefined;
 }
 
 /**
@@ -143,6 +151,8 @@ const NOTHING: Held = { text: '', images: [] };
 export interface Editing {
   id: string;
   turn: number;
+  /** The newest numbered message's block when Edit was pressed: a newer one means the conversation moved on. */
+  newest?: string;
   /** What the composer held when Edit was pressed, given back when the edit ends. */
   aside: Held;
 }
@@ -217,7 +227,11 @@ export function reviseStep(state: Revising, event: RevisingEvent): RevisingStep 
       if (message.turn === undefined) return { state };
       const aside = state.editing?.aside ?? state.held;
       return {
-        state: { ...state, confirming: undefined, editing: { id: message.id, turn: message.turn, aside } },
+        state: {
+          ...state,
+          confirming: undefined,
+          editing: { id: message.id, turn: message.turn, newest: lastNumbered(event.blocks)?.id, aside },
+        },
         fill: { text: message.text, images: [] },
       };
     }
@@ -243,16 +257,26 @@ export function leavesEdit(e: { key: string; defaultPrevented: boolean }, state:
   return e.key === 'Escape' && !e.defaultPrevented && state.editing !== undefined;
 }
 
-/** What sending the composer's line as the edit does: the message number to send it as, or why it can't go. */
+/**
+ * What sending the composer's line as the edit does: the message number to send it as, or why it can't go. `blocks`
+ * is the transcript now; if the message being edited is no longer in it, or a newer message is, the conversation
+ * changed under the edit and a number would name the wrong message or drop someone's newer one, so it is refused.
+ *
+ * This sees only what the page has heard. A change another client makes after the page's last frame and before
+ * the engine takes the edit is still a race: closing it needs session.revise to name the message by more than its
+ * number.
+ */
 export function editPlan(
   state: Revising,
   text: string,
   images: readonly string[],
-  _blocks: Block[],
+  blocks: Block[],
 ): { turn: number } | { refused: string } {
   const editing = state.editing;
   if (!editing) return { refused: 'There is no message being edited. Press Edit under the message first.' };
   const refused = editRefusal(text, images);
   if (refused) return { refused };
+  const still = blocks.some((b) => b.id === editing.id);
+  if (!still || lastNumbered(blocks)?.id !== editing.newest) return { refused: EDIT_STALE };
   return { turn: editing.turn };
 }
