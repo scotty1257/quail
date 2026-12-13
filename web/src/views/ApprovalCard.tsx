@@ -85,6 +85,7 @@ export function ApprovalCard({
     <Card
       className={`approval risk-${block.risk}`}
       data-waiting={waiting ? '' : undefined}
+      role="region"
       aria-label={`Approve ${block.tool}`}
     >
       <p className="approval-what">
