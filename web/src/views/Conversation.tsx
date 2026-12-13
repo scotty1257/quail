@@ -5,7 +5,7 @@ import { Text } from '@astryxdesign/core/Text';
 import { type ReactNode, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { foldsActivity, hasRunningActivity } from '../activity';
 import { answerError } from '../approval';
-import { showsBusyLine } from '../busy';
+import { BUSY_HOLD_MS, busyLineState } from '../busy';
 import type { Connection, EventFrame } from '../connection';
 import { setDraft } from '../draft';
 import { Markdown } from '../markdown';
@@ -15,7 +15,7 @@ import type { Conversations } from '../store';
 import { surfaceAction } from '../surface';
 import { ChatCorner } from './Bird';
 import { EmptyConversation } from './Brand';
-import { BusyLine } from './BusyLine';
+import { BusyLine, Held } from './BusyLine';
 import { Composer } from './Composer';
 import type { MessageAction } from './MessageActions';
 import { SessionModelPicker } from './ModelPicker';
@@ -102,13 +102,23 @@ export function Conversation({
   const approvalWaiting = blocks.some((b) => b.kind === 'approval' && b.answer === undefined);
 
   const fold = foldsActivity(state.status.mode);
-  const busyLine = showsBusyLine({
+  const busy = busyLineState({
     busy: state.status.busy,
     approvalWaiting,
     awaiting: state.awaiting,
     activityRunning: fold && hasRunningActivity(blocks, state.status.busy),
     blocks,
-  }) && <BusyLine turn={turns} />;
+  });
+  const busyLine =
+    busy === 'shown' ? (
+      <BusyLine turn={turns} />
+    ) : (
+      busy === 'held' && (
+        <Held ms={BUSY_HOLD_MS}>
+          <BusyLine turn={turns} />
+        </Held>
+      )
+    );
   const empty = blocks.length === 0 && state.outputs.length === 0 && !showOutput;
 
   return (

@@ -1,10 +1,10 @@
 import { ChatMessage, ChatMessageBubble, ChatSystemMessage } from '@astryxdesign/core/Chat';
 import { Collapsible } from '@astryxdesign/core/Collapsible';
 import { StatusDot } from '@astryxdesign/core/StatusDot';
-import { type ReactNode, useEffect, useRef } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { FRAME_MS } from '../../../src/art/motion';
 import type { Block } from '../../../src/interaction/blocks';
-import { type Activity, activityPhase, activitySummary, currentStep, foldActivity } from '../activity';
+import { type Activity, activityPhase, activitySummary, asideIds, currentStep, foldActivity } from '../activity';
 import { Markdown } from '../markdown';
 import { FlowSpinner } from '../pixel/FlowSpinner';
 import { useFrame } from '../pixel/frame';
@@ -65,6 +65,10 @@ interface Drawing {
   waiting?: string;
   /** A turn is running, so the newest turn's activity line may be. */
   live: boolean;
+  /** The message the owner last clicked, whose Copy button is lit. */
+  marked?: string;
+  /** The replies that are asides before a tool call: they get Copy and nothing else under them. */
+  asides: ReadonlySet<string>;
   row: MessageRow;
 }
 
@@ -74,6 +78,7 @@ export function Transcript({
   lastOutput,
   fold = false,
   live = false,
+  marked: startsMarked,
   actionsFor,
   now,
   locale,
@@ -89,15 +94,20 @@ export function Transcript({
   fold?: boolean;
   /** A turn is running: the newest turn's activity line names the step at work. */
   live?: boolean;
+  /** The message that starts out marked; a click sets it from then on (the tests pass one). */
+  marked?: string;
 } & MessageRow): ReactNode {
   const list = useRef<HTMLOListElement>(null);
-  useEffect(() => (list.current ? offerCopyOnClick(list.current) : undefined), []);
+  const [marked, setMarked] = useState(startsMarked);
+  useEffect(() => (list.current ? markOnClick(list.current, setMarked) : undefined), []);
   const drawing: Drawing = {
     onAnswer,
     lastToolId: blocks.findLast((b) => b.kind === 'tool')?.id,
     lastOutput,
     waiting: blocks.findLast((b) => b.kind === 'approval' && b.answer === undefined)?.id,
     live,
+    marked,
+    asides: asideIds(blocks, live),
     row: { actionsFor, now, locale, onError },
   };
   return (
@@ -124,12 +134,19 @@ function Rows({ rows, drawing }: { rows: (Block | Activity)[]; drawing: Drawing 
         key={g.id}
         className={`row row-${g.kind}`}
         data-kind={g.kind}
-        data-message={g.kind === 'user' || g.kind === 'assistant' ? '' : undefined}
+        data-message={g.kind === 'user' || g.kind === 'assistant' ? g.id : undefined}
+        data-marked={g.id === drawing.marked ? '' : undefined}
       >
         {g.kind === 'activity' ? (
           <ActivityLine activity={g} drawing={drawing} />
         ) : (
-          <BlockView block={g} onAnswer={drawing.onAnswer} focused={g.id === drawing.waiting} row={drawing.row} />
+          <BlockView
+            block={g}
+            onAnswer={drawing.onAnswer}
+            focused={g.id === drawing.waiting}
+            row={drawing.row}
+            aside={drawing.asides.has(g.id)}
+          />
         )}
       </li>
     );
@@ -243,25 +260,45 @@ export function clickOffersCopy(click: { clicks: number; selecting: boolean; onC
 const CONTROLS = 'a, button, input, textarea, select, summary, [role="button"], [role="menuitem"], [contenteditable]';
 
 /**
- * Makes a click or tap on a message offer Copy: focus moves to the message's Copy button, which the stylesheet marks
- * while it has focus, so Enter, Space or a second tap copies. One listener on the list serves every message, and the
- * rows stay plain list items with no click handler of their own for a screen reader to trip over (the button is
- * reachable by Tab as it is). Returns the undo.
+ * Which message is marked after a click. A click on a message marks it; a click anywhere else marks none. A click
+ * that does not offer Copy (it ended a selection, or landed on a control such as the Copy button itself) leaves the
+ * mark where it was, so the owner can select text or press the button he was just shown.
  */
-function offerCopyOnClick(list: HTMLElement): () => void {
+export function markAfterClick(
+  marked: string | undefined,
+  click: { message: string | undefined; clicks: number; selecting: boolean; onControl: boolean },
+): string | undefined {
+  if (click.message === undefined && !click.onControl) return undefined;
+  return click.message !== undefined && clickOffersCopy(click) ? click.message : marked;
+}
+
+/**
+ * Makes a click or tap on a message offer Copy: the message is marked, and the stylesheet lights the Copy button of a
+ * marked message. Focus stays where it was: a button that took focus could be off screen, and Space would then copy
+ * when the owner meant to scroll. A click elsewhere or Escape clears the mark. The listeners are on the document, so
+ * one pair serves every message and "elsewhere" includes the rest of the page. Returns the undo.
+ */
+function markOnClick(list: HTMLElement, setMarked: (next: (marked: string | undefined) => string | undefined) => void) {
   const onClick = (event: MouseEvent) => {
     const target = event.target instanceof Element ? event.target : undefined;
-    const message = target?.closest('[data-message]');
-    if (!target || !message) return;
-    const offers = clickOffersCopy({
+    const row = target && list.contains(target) ? target.closest<HTMLElement>('[data-message]') : null;
+    const click = {
+      message: row?.dataset.message,
       clicks: event.detail,
       selecting: !(document.getSelection()?.isCollapsed ?? true),
-      onControl: target.closest(CONTROLS) !== null,
-    });
-    if (offers) message.querySelector<HTMLElement>('.copy-button')?.focus({ preventScroll: true });
+      onControl: target?.closest(CONTROLS) != null,
+    };
+    setMarked((marked) => markAfterClick(marked, click));
   };
-  list.addEventListener('click', onClick);
-  return () => list.removeEventListener('click', onClick);
+  const onKey = (event: KeyboardEvent) => {
+    if (event.key === 'Escape') setMarked(() => undefined);
+  };
+  document.addEventListener('click', onClick);
+  document.addEventListener('keydown', onKey);
+  return () => {
+    document.removeEventListener('click', onClick);
+    document.removeEventListener('keydown', onKey);
+  };
 }
 
 const STEP_WORDS = { done: 'Done', in_progress: 'In progress', pending: 'To do' } as const;
@@ -285,14 +322,17 @@ function LiveThinking(): ReactNode {
   );
 }
 
-/** The row under one message: Copy, what the conversation adds for it, and its time. */
-function MessageRowView({ block, row }: { block: MessageBlock; row: MessageRow }): ReactNode {
+/**
+ * The row under one message: Copy, what the conversation adds for it, and its time. An aside before a tool call
+ * gets Copy alone, so each step of a turn does not grow a full row; the turn's answer keeps everything.
+ */
+function MessageRowView({ block, row, aside }: { block: MessageBlock; row: MessageRow; aside: boolean }): ReactNode {
   return (
     <MessageActions
       side={block.kind}
       copy={block.text}
-      actions={row.actionsFor?.(block)}
-      at={block.at}
+      actions={aside ? undefined : row.actionsFor?.(block)}
+      at={aside ? undefined : block.at}
       now={row.now}
       locale={row.locale}
       onError={row.onError}
@@ -305,11 +345,14 @@ function BlockView({
   onAnswer,
   focused,
   row,
+  aside,
 }: {
   block: Block;
   onAnswer: (id: string, a: Answer) => void;
   focused: boolean;
   row: MessageRow;
+  /** The block is an aside before a tool call (see asideIds). */
+  aside: boolean;
 }): ReactNode {
   switch (block.kind) {
     case 'user':
@@ -318,7 +361,7 @@ function BlockView({
           <ChatMessage sender="user">
             <ChatMessageBubble className="user-bubble">{block.text}</ChatMessageBubble>
           </ChatMessage>
-          <MessageRowView block={block} row={row} />
+          <MessageRowView block={block} row={row} aside={aside} />
         </>
       );
     case 'assistant':
@@ -329,7 +372,7 @@ function BlockView({
               <Markdown text={block.text} />
             </div>
           </ChatMessage>
-          {hasActions(block) && <MessageRowView block={block} row={row} />}
+          {hasActions(block) && <MessageRowView block={block} row={row} aside={aside} />}
         </>
       );
     case 'thinking':

@@ -127,7 +127,7 @@ private func applyEvent(
     case .toolStart(let callId, let name, let label, let risk):
         let kind = BlockKind.tool(
             callId: callId, name: name, label: label, risk: risk, state: .running, progress: nil, ms: nil, summary: nil)
-        return append(state, Block(id: id, turnId: turn, kind: kind))
+        return append(endDraft(state, turn: turn), Block(id: id, turnId: turn, kind: kind))
     case .toolProgress(let callId, let text):
         return setToolProgress(state, callId: callId, progress: text)
     case .toolEnd(let callId, _, _, let result, let ms, _):
@@ -144,6 +144,16 @@ private func applyEvent(
         let kind = BlockKind.escalation(from: from, to: to, reason: reason)
         return append(state, Block(id: id, turnId: turn, kind: kind))
     }
+}
+
+/// A tool call ends the text before it: the model's message was complete when its tools started. Live, the
+/// `assistant` event has already closed that draft. A replayed conversation has no such event, so without this the
+/// answer that follows the tools would be appended to the words before them, above the tool rows.
+private func endDraft(_ state: TranscriptState, turn: String) -> TranscriptState {
+    guard let at = state.blocks.lastIndex(where: { isDraft($0, turn: turn) }) else { return state }
+    var blocks = state.blocks
+    blocks[at] = stopStreaming(blocks[at])
+    return withBlocks(state, blocks)
 }
 
 /// Thinking streams into one block. It stays open until the text or the final reply starts.

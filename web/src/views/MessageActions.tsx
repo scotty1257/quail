@@ -21,12 +21,14 @@ export const copyMessageLabel = (copied: boolean): string => (copied ? 'Copied' 
 export const COPY_REFUSED = 'This browser did not let the page copy. Select the text and copy it instead.';
 
 /**
- * The row under a message: its actions and when it was said. The actions sit on the message's own side (the start of
- * the line for quail's answer, the end for the owner's bubble) and the time on the other, so the two never crowd.
- * It is always drawn and is only as tall as its buttons, so whatever follows the message sits right under it.
+ * The row under a message: its actions and when it was said. Under quail's answer the actions start the line and the
+ * time ends it; under the owner's bubble both sit at the bubble's end, the time just before Copy, so the time reads
+ * as his message's and not as the heading of quail's turn below. It is always drawn and is only as tall as its
+ * buttons, so whatever follows the message sits right under it.
  *
- * `copy` is what Copy writes: the answer's Markdown, or the owner's own words. `actions` come after it, in order.
- * A message with no time (`at`) shows none.
+ * `copy` is what Copy writes: the answer's Markdown, or the owner's own words. A message with no words (attachments
+ * only) has nothing to copy and gets no Copy button. `actions` come after it, in order. A message with no time
+ * (`at`) shows none, and one with nothing at all to show has no row.
  */
 export function MessageActions({
   side,
@@ -48,29 +50,34 @@ export function MessageActions({
   onError?: (message: string) => void;
 }): ReactNode {
   const time = messageTime(at, now ?? Date.now(), locale);
+  const copies = copy.trim() !== '';
+  const acts = copies || actions.length > 0;
+  if (!acts && !time) return null;
   return (
     <div className={`message-meta message-meta-${side}`}>
-      <div className="message-actions">
-        <CopyButton text={copy} onError={onError} />
-        {actions.map((action) => (
-          <Fragment key={action.id}>
-            {'render' in action ? (
-              action.render()
-            ) : (
-              <IconButton
-                size="sm"
-                variant="ghost"
-                className="message-action"
-                label={action.label}
-                tooltip={action.label}
-                isDisabled={action.isDisabled}
-                icon={<Icon icon={action.icon} />}
-                onClick={action.onAct}
-              />
-            )}
-          </Fragment>
-        ))}
-      </div>
+      {acts && (
+        <div className="message-actions">
+          {copies && <CopyButton text={copy} onError={onError} />}
+          {actions.map((action) => (
+            <Fragment key={action.id}>
+              {'render' in action ? (
+                action.render()
+              ) : (
+                <IconButton
+                  size="sm"
+                  variant="ghost"
+                  className="message-action"
+                  label={action.label}
+                  tooltip={action.label}
+                  isDisabled={action.isDisabled}
+                  icon={<Icon icon={action.icon} />}
+                  onClick={action.onAct}
+                />
+              )}
+            </Fragment>
+          ))}
+        </div>
+      )}
       {time && (
         <time className="message-time" dateTime={time.iso} title={time.full}>
           {time.text}
@@ -82,8 +89,8 @@ export function MessageActions({
 
 /**
  * Copies a message. The button shows a tick and says "Copied" for a moment after the clipboard took the text; a
- * refusal is reported in a sentence that says what to do instead. A click on the message itself moves focus here
- * (see Transcript), which is why the button carries a class the page can find.
+ * refusal is reported in a sentence that says what to do instead. A click on the message itself lights this button
+ * (see Transcript's marked message), which is why it carries a class the stylesheet can find.
  */
 function CopyButton({ text, onError }: { text: string; onError?: (message: string) => void }): ReactNode {
   const [copied, setCopied] = useState(false);

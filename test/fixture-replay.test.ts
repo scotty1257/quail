@@ -23,7 +23,7 @@ import type { AgentEvent } from '../src/agent/events';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const streamsDir = join(root, 'test', 'fixtures', 'desktop', 'v1', 'streams');
 const script = join(root, 'scripts', 'replay-fixture.mjs');
-const FIXTURE_COUNT = 8;
+const FIXTURE_COUNT = 9;
 
 type Loose = Record<string, unknown>;
 interface Frame {
@@ -110,7 +110,7 @@ function finalAssistantContent(frames: Frame[]): unknown {
 }
 
 describe('replay fixtures', () => {
-  it('has exactly eight stream fixtures', () => {
+  it('has exactly nine stream fixtures', () => {
     expect(fixtureFiles()).toHaveLength(FIXTURE_COUNT);
   });
 

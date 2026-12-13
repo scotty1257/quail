@@ -43,7 +43,7 @@ struct FixtureTests {
 
     @Test func everyInvalidFrameFixtureFailsWithTheCodeInItsName() throws {
         let files = try fixtureFiles("frames/invalid", extensions: ["json"])
-        #expect(files.count == 19)
+        #expect(files.count == 21)
         for file in files {
             let expected = file.lastPathComponent.components(separatedBy: "--")[0]
             let line = try text(of: file)

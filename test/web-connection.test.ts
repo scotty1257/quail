@@ -468,6 +468,35 @@ describe('waiting for the first token', () => {
     expect(s.awaiting).toBe(false);
   });
 
+  it('lasts through frames that say nothing came back: the queue, the status line, a context count', () => {
+    let s = applyFrame(
+      emptyConversation(),
+      frame(1, { controller: { kind: 'turn.started', turnId: 't1', input: 'hi' } }),
+    );
+    s = applyFrame(s, frame(2, request));
+    s = applyFrame(s, frame(3, { controller: { kind: 'queue.updated', items: ['next'] } }));
+    expect(s.awaiting).toBe(true);
+    s = applyFrame(
+      s,
+      frame(4, {
+        controller: { kind: 'status.changed', mode: 'chat', auto: false, planMode: false, model: 'm', think: false },
+      }),
+    );
+    expect(s.awaiting).toBe(true);
+    s = applyFrame(s, frame(5, { event: { type: 'mode', auto: true, planMode: false } }));
+    expect(s.awaiting).toBe(true);
+    // What the request produced ends the wait: a thought, a word, the reply, a tool call, or a notice about it.
+    for (const event of [
+      { type: 'thinking', text: 'hm' },
+      { type: 'text', text: 'Hello.' },
+      { type: 'assistant', message: { role: 'assistant', content: 'Hello.' }, stats: {} },
+      { type: 'tool_start', id: 'c1', name: 'now', label: '', risk: 'safe' },
+      { type: 'notice', text: 'The model sent an empty reply.' },
+    ]) {
+      expect(applyFrame(s, frame(6, { event })).awaiting, event.type).toBe(false);
+    }
+  });
+
   it('ends with the turn, whatever was pending (an interrupt before the first token)', () => {
     let s = applyFrame(
       emptyConversation(),

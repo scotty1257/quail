@@ -64,9 +64,10 @@ export function emptyConversation(status?: Partial<StatusLine>): ConversationSta
 }
 
 /**
- * Folds one event frame into a conversation. The transcript goes through the same reducer as the terminal and the
- * Mac app (src/interaction/reduce.ts), so all three draw the same blocks; the rest (approvals, prompts, the queue,
- * the status line) is what only a live client needs. A frame at or below lastSeq is a repeat after a reconnect and
+ * Folds one event frame into a conversation. The transcript goes through the shared reducer
+ * (src/interaction/reduce.ts), which only this page runs: the Mac app's Swift reducer is a port of it, held to the
+ * same golden transcripts, and the terminal draws its own rows. The rest (approvals, prompts, the queue, the status
+ * line) is what only a live client needs. A frame at or below lastSeq is a repeat after a reconnect and
  * changes nothing. The first frame of an empty conversation sets where its numbering starts, because a replay after
  * a reset begins partway through the hub's sequence.
  */
@@ -76,10 +77,12 @@ export function applyFrame(s: ConversationState, f: EventFrame): ConversationSta
   // The frame's time goes with it, so a message can show when it was said.
   const stamp = { seq: f.seq, ...(f.at === undefined ? {} : { at: f.at }) };
   const line = (f.event ? { ...stamp, event: f.event } : { ...stamp, controller: f.controller }) as ReplayFrame;
-  // A request starts the wait for the first token; whatever comes after it (a thought, a word, a tool call, the
-  // turn's end) is the end of that wait.
-  const awaiting = f.event?.type === 'request';
-  const next: ConversationState = { ...s, transcript: reduce(base, line), awaiting, lastSeq: f.seq };
+  const next: ConversationState = {
+    ...s,
+    transcript: reduce(base, line),
+    awaiting: awaitingAfter(s, f),
+    lastSeq: f.seq,
+  };
   if (f.event?.type === 'tool_end') {
     const { name, label, result } = f.event;
     return { ...next, lastOutput: { name, label, text: result.output } };
@@ -91,6 +94,22 @@ export function applyFrame(s: ConversationState, f: EventFrame): ConversationSta
     return { ...next, status: { ...next.status, auto: f.event.auto, planMode: f.event.planMode } };
   }
   return f.controller ? applyController(next, f.controller) : next;
+}
+
+/** The frames that mean a model request produced something, or will not: they end the wait for the first token. */
+const ANSWERS_A_REQUEST = new Set(['thinking', 'text', 'assistant', 'tool_start', 'notice']);
+const ENDS_A_TURN = new Set(['turn.ended', 'transcript.reset']);
+
+/**
+ * Whether the page is waiting for a model request's first token after this frame. A `request` starts the wait and
+ * what the model sends back ends it, as does the end of the turn. Anything else (the queue changed, the status line,
+ * a mode switch) says nothing about the request, so the wait goes on through it.
+ */
+function awaitingAfter(s: ConversationState, f: EventFrame): boolean {
+  if (f.event?.type === 'request') return true;
+  if (f.event && ANSWERS_A_REQUEST.has(f.event.type)) return false;
+  if (f.controller && ENDS_A_TURN.has(f.controller.kind)) return false;
+  return s.awaiting;
 }
 
 function applyController(s: ConversationState, c: Controller): ConversationState {

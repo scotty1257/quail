@@ -819,6 +819,21 @@ describe('session host', () => {
     for (const f of replayed) expect(decodeFrame(JSON.stringify(f)).ok).toBe(true);
   });
 
+  it("keeps each message's time in the replay a client that fell behind is reset with", async () => {
+    fake.script = [{ content: 'Hello there.' }];
+    const before = Date.now();
+    const { sessionId } = await openSession(projectDir(), { mode: 'chat' });
+    await submit(sessionId, 'hi');
+    await waitForController('turn.ended');
+    const reset = host.replayForReset();
+    const said = (f: EventFrame | undefined) =>
+      f?.at !== undefined && f.at >= before && f.at <= Date.now() ? 'timed' : f?.at;
+    expect(said(reset.find((f) => f.controller?.kind === 'turn.started'))).toBe('timed');
+    expect(said(reset.find((f) => f.event?.type === 'text'))).toBe('timed');
+    expect(reset.find((f) => f.controller?.kind === 'turn.ended')).not.toHaveProperty('at');
+    for (const f of reset) expect(decodeFrame(JSON.stringify(f)).ok).toBe(true);
+  });
+
   it('projects a long tool output to 16384 characters, flagged truncated, and drops display', () => {
     const event: AgentEvent = {
       type: 'tool_end',

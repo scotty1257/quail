@@ -58,7 +58,7 @@ private func userFrame(seq: Int, input: String) -> (seq: Int, body: EventBody) {
 struct GoldenTranscriptTests {
     @Test func everyStreamFoldsToItsGoldenTranscript() throws {
         let names = try streamNames()
-        #expect(names.count == 8)
+        #expect(names.count == 9)
         for name in names {
             let actual = try replayStream(name).json()
             let golden = try #require(JSONValue.parse(try fixtureText("transcripts/\(name).json")))

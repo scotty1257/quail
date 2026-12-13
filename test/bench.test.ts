@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { type Fixture, loadFixtures, requestPoints, saveFixture } from '../src/bench/fixture';
 import { replayFixture, totalsOf } from '../src/bench/forced';
-import { liveTotals, runLive } from '../src/bench/live';
+import { liveTotals, runLive, sessionFixture } from '../src/bench/live';
 import { formatCompare, formatResult } from '../src/bench/report';
 import { type Config, DEFAULTS } from '../src/config';
 import { nodeTest, PKG } from '../src/eval';
@@ -192,5 +192,26 @@ describe('prefix verification (rendering backends)', () => {
     } finally {
       f.close();
     }
+  });
+});
+
+describe('a fixture made from a live session', () => {
+  it('holds messages as a request sends them: no time, which Ollama would be sent whole', () => {
+    const session = {
+      messages: [
+        { role: 'user', content: 'what is here?', at: 1797170700000 },
+        { role: 'assistant', content: 'empty', thinking: 'look ', at: 1797170701000 },
+      ],
+      system: () => ({ role: 'system', content: 'You are quail.' }),
+      visibleTools: () => [],
+      mode: 'code' as const,
+      model: 'small',
+    };
+    const fixture = sessionFixture(session as never, 'f1', 'live');
+    expect(fixture.messages).toEqual([
+      { role: 'user', content: 'what is here?' },
+      { role: 'assistant', content: 'empty', thinking: 'look ' },
+    ]);
+    expect(JSON.stringify(fixture)).not.toContain('"at"');
   });
 });

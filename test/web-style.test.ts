@@ -592,11 +592,32 @@ describe('the browser stylesheet', () => {
       expect(tokenPx('spacing-1')).toBe(4);
     });
 
-    it("puts the time opposite the actions: at the start for the owner's message, at the end for quail's", () => {
-      // Quail's row is actions then time; the owner's is the same markup reversed.
+    it("ends quail's row with the time, and sets the owner's just before Copy at the end of his bubble", () => {
+      // Quail's row is actions, then the time at the far end.
       expect(declared('.message-meta', 'justify-content')).toBe('space-between');
       expect(declared('.message-meta', 'flex-direction')).toBeUndefined();
+      // The owner's is the same markup reversed and packed at its start, which reversed is the right: "12:56 [copy]".
+      // At the far left the time read as the heading of quail's turn below.
       expect(declared('.message-meta-user', 'flex-direction')).toBe('row-reverse');
+      expect(declared('.message-meta-user', 'justify-content')).toBe('flex-start');
+    });
+
+    it('keeps the icons as quiet as the time until the row is pointed at, focused or marked by a click', () => {
+      expect(declared('.message-actions', 'opacity')).toBe(declared('.message-time', 'opacity'));
+      for (const lit of [
+        'li:hover > .message-meta > .message-actions',
+        '.message-meta:focus-within > .message-actions',
+        '[data-marked] > .message-meta > .message-actions',
+        // A Share menu that is open keeps its row lit, though the pointer and the focus are in the menu.
+        '.message-actions:has([aria-expanded="true"])',
+      ]) {
+        expect(declared(lit, 'opacity'), lit).toBe('1');
+      }
+    });
+
+    it('draws the icons at full strength where nothing can hover', () => {
+      const touch = [...CSS.matchAll(/@media \(hover: none\) \{([^@]*?\})\s*\}/g)].map((m) => m[1]).join('\n');
+      expect(touch).toMatch(/\.message-meta > \.message-actions\s*\{\s*opacity:\s*1;/);
     });
 
     it('sets the time small and translucent in the supporting colour, in figures of one width', () => {
@@ -608,9 +629,28 @@ describe('the browser stylesheet', () => {
       expect(opacity).toBeLessThan(1);
     });
 
-    it('marks the Copy button whenever it has focus, since a click on the message moves focus there', () => {
-      expect(declared('.copy-button:focus', 'outline')).toContain('var(--focus-outline-width)');
-      expect(declared('.copy-button:focus', 'color')).toBe('var(--color-text-primary)');
+    it('lights the Copy button of the message a click marked, without a focus ring', () => {
+      const lit = '[data-marked] > .message-meta .copy-button';
+      expect(declared(lit, 'background-color')).toBe('var(--color-overlay-hover)');
+      expect(declared(lit, 'color')).toBe('var(--color-text-primary)');
+      expect(declared(lit, 'outline')).toBeUndefined();
+    });
+
+    it("leaves the focus ring to Astryx's :focus-visible, so a mouse click on Copy leaves no ring", () => {
+      // The page draws no ring of its own on these buttons; Astryx's button does, for the keyboard only.
+      const rings = [...CSS.matchAll(/([^{}]*(?:copy-button|message-action)[^{}]*)\{([^}]*)\}/g)].filter((m) =>
+        /outline/.test(m[2]),
+      );
+      expect(rings.map((m) => m[1].trim())).toEqual([]);
+      expect(ASTRYX_CORE).toMatch(/:focus-visible\{--_focus-outline:var\(--focus-outline-width\)/);
+      expect(ASTRYX_CORE).not.toMatch(/:focus\{--_focus-outline:/);
+    });
+
+    it("parts one turn from the next: the owner's message after the first has more room above it", () => {
+      const between = lengthPx(declared('.transcript', 'gap'));
+      const above = lengthPx(declared('.transcript > .row-user:not(:first-child)', 'margin-block-start'));
+      expect(above).toBeGreaterThanOrEqual(between);
+      expect(above).toBeLessThanOrEqual(between * 2);
     });
   });
 

@@ -84,6 +84,14 @@ const EXPECTED: Record<string, Array<[string, string | number]>> = {
     ['user', 'Write a long essay on parsers.'],
     ['assistant', 'Parsers are programs that '],
   ],
+  // A turn as a reopened conversation replays it: no `assistant` event, so the tool call is what ends the words
+  // before it, and the answer after the tool is a block of its own.
+  'resumed-tools': [
+    ['user', 'The parser drops the last token. Fix it.'],
+    ['assistant', 'Looking at the loop.'],
+    ['tool', 'edit_file:done'],
+    ['assistant', 'Fixed: the loop stopped one token short.'],
+  ],
   'watchdog-discard': [
     ['user', "List the parser's error cases."],
     ['notice', 'The model started repeating itself — retrying without thinking'],

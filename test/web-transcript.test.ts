@@ -14,6 +14,7 @@ import {
   groupBlocks,
   hasActions,
   LABEL_FITS,
+  markAfterClick,
   Transcript,
   toolHasMore,
 } from '../web/src/views/Transcript';
@@ -157,7 +158,7 @@ describe('the row under a message', () => {
   it('is always in the markup: nothing waits for a hover', () => {
     const css = readFileSync(join(__dirname, '../web/src/app.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
     const hidden = [...css.matchAll(/([^{}]*message-(?:actions|meta)[^{}]*)\{([^}]*)\}/g)].filter((m) =>
-      /opacity:\s*0\b|visibility:\s*hidden|display:\s*none/.test(m[2]),
+      /opacity:\s*0(?:\.0*)?\s*(?:;|$)|visibility:\s*hidden|display:\s*none/.test(m[2]),
     );
     expect(hidden.map((m) => m[1].trim())).toEqual([]);
   });
@@ -196,10 +197,99 @@ describe('the row under a message', () => {
     expect(rows(out)).toHaveLength(2);
   });
 
-  it('marks each message so a click on it can offer its Copy button', () => {
+  it('names each message so a click on it can light its Copy button', () => {
     const out = render([FIXTURES.user, FIXTURES.assistant, FIXTURES.notice]);
-    expect(count(out, 'data-message=""')).toBe(2);
+    expect(out).toContain('data-message="a"');
+    expect(out).toContain('data-message="b"');
+    expect(count(out, 'data-message=')).toBe(2);
     expect(count(out, 'copy-button')).toBe(2);
+    expect(out).not.toContain('data-marked');
+  });
+
+  it('lights the Copy button of the message that was clicked, and of no other', () => {
+    const out = renderToStaticMarkup(
+      createElement(Transcript, { blocks: [FIXTURES.user, FIXTURES.assistant], onAnswer: () => {}, marked: 'b' }),
+    );
+    expect(out).toMatch(/<li[^>]*data-message="b"[^>]*data-marked=""/);
+    expect(count(out, 'data-marked')).toBe(1);
+  });
+
+  it('gives a message with no words (attachments only) no Copy, and no empty row', () => {
+    const out = withActions([{ ...FIXTURES.user, text: '  ' } as Block]);
+    expect(out).not.toContain('copy-button');
+    expect(rows(out)).toEqual([]);
+    // With a time to show, the row is the time alone.
+    const timed = withActions([{ ...FIXTURES.user, text: '', at: now } as Block]);
+    expect(timed).not.toContain('copy-button');
+    expect(rows(timed)).toHaveLength(1);
+  });
+
+  describe('an aside before a tool call', () => {
+    const aside = (id: string, text: string) =>
+      ({ ...FIXTURES.assistant, id, text, toolCalls: ['read_file'], at: now }) as Block;
+    const TURN: Block[] = [
+      FIXTURES.user,
+      aside('n1', 'Let me read the parser first.'),
+      tool({ id: 'd1', callId: 'c1' }),
+      aside('n2', 'Now the tests.'),
+      tool({ id: 'd2', callId: 'c2' }),
+      { ...FIXTURES.assistant, at: now } as Block,
+    ];
+
+    it('gets Copy only: no Share and no time, so each step of a code turn does not grow a full row', () => {
+      const [, first, second, answer] = rows(withActions(TURN));
+      for (const row of [first, second]) {
+        expect(row).toContain('aria-label="Copy message"');
+        expect(row).not.toContain('share:');
+        expect(row).not.toContain('<time');
+      }
+      // The answer of the turn keeps everything.
+      expect(answer).toContain('share:Done: **all green**.');
+      expect(answer).toContain('<time');
+    });
+
+    it('keeps everything when it is all the turn said: an answer that came with a tool call', () => {
+      const [, only] = rows(withActions(TURN.slice(0, 3)));
+      expect(only).toContain('share:Let me read the parser first.');
+      expect(only).toContain('<time');
+    });
+
+    it('is not taken for an answer while its turn still runs', () => {
+      const live = renderToStaticMarkup(
+        createElement(Transcript, {
+          blocks: TURN.slice(0, 3),
+          onAnswer: () => {},
+          live: true,
+          now,
+          locale: 'en-GB',
+          actionsFor: (m) => (m.kind === 'assistant' ? [share(m.text)] : []),
+        }),
+      );
+      const [, only] = rows(live);
+      expect(only).toContain('aria-label="Copy message"');
+      expect(only).not.toContain('share:');
+      expect(only).not.toContain('<time');
+    });
+  });
+});
+
+describe('which message is marked after a click', () => {
+  const plain = { message: 'm1', clicks: 1, selecting: false, onControl: false };
+
+  it('is the one clicked', () => {
+    expect(markAfterClick(undefined, plain)).toBe('m1');
+    expect(markAfterClick('m0', plain)).toBe('m1');
+  });
+
+  it('is none after a click anywhere else', () => {
+    expect(markAfterClick('m1', { ...plain, message: undefined })).toBeUndefined();
+  });
+
+  it('does not change for a click that selects text or lands on a control, so Copy can be pressed', () => {
+    expect(markAfterClick('m1', { ...plain, selecting: true })).toBe('m1');
+    expect(markAfterClick('m1', { ...plain, message: 'm2', clicks: 2 })).toBe('m1');
+    expect(markAfterClick('m1', { ...plain, onControl: true })).toBe('m1');
+    expect(markAfterClick(undefined, { ...plain, onControl: true })).toBeUndefined();
   });
 });
 

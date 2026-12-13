@@ -1337,6 +1337,14 @@ button.row-title:disabled {
   min-width: 0;
 }
 
+/*
+ * A turn starts at the owner's message. The rows of one turn are a gap apart; a new turn stands off by as much
+ * again, so the eye finds where each exchange begins.
+ */
+.transcript > .row-user:not(:first-child) {
+  margin-block-start: var(--spacing-3);
+}
+
 /* The owner's turns carry quail's purple as a tint; the text keeps its line breaks and breaks long words. */
 /* The user's own message is set in the reply's reading type (see .md), so question and answer match. */
 .user-bubble {
@@ -1356,8 +1364,8 @@ button.row-title:disabled {
 }
 
 /*
- * The row under a message: its actions on the message's own side and its time on the other. It is always shown and
- * only as tall as its buttons, so the row that follows a message sits right under it.
+ * The row under a message: its actions and its time. Quail's has the actions at the start and the time at the far
+ * end. It is always shown and only as tall as its buttons, so the row that follows a message sits right under it.
  */
 .message-meta {
   display: flex;
@@ -1368,17 +1376,27 @@ button.row-title:disabled {
   margin-block-start: var(--spacing-1);
 }
 
-/* The owner's bubble is at the end of the line, so its actions are too and its time takes the start. */
+/*
+ * The owner's bubble is at the end of the line, so his row is packed there too: the time, then Copy under the
+ * bubble's corner. At the far start the time read as the heading of quail's turn below it.
+ */
 .message-meta-user {
   flex-direction: row-reverse;
+  justify-content: flex-start;
 }
 
-/* The buttons are Astryx's small icon buttons a step smaller still: the size token they read is set for this row. */
+/*
+ * The buttons are Astryx's small icon buttons a step smaller still: the size token they read is set for this row.
+ * They are as quiet as the time beside them, so a long conversation is not a column of icons, and come to full
+ * strength when the row can be acted on: its message is under the pointer, something in it has focus, a click marked
+ * it, or its Share menu is open.
+ */
 .message-actions {
   --size-element-sm: var(--spacing-6);
   display: flex;
   align-items: center;
   gap: var(--spacing-0-5);
+  opacity: 0.7;
 }
 
 /*
@@ -1389,18 +1407,31 @@ button.row-title:disabled {
   margin-inline-start: calc(-1 * var(--spacing-1));
 }
 
+/* Where nothing can hover (a phone), there is no pointing at a row first, so the icons are always at full strength. */
+@media (hover: none) {
+  .message-meta > .message-actions {
+    opacity: 1;
+  }
+}
+
+/* Lowest specificity first, as the linter asks; all four say the same thing. */
+.message-actions:has([aria-expanded="true"]),
+.message-meta:focus-within > .message-actions,
+[data-marked] > .message-meta > .message-actions,
+li:hover > .message-meta > .message-actions {
+  opacity: 1;
+}
+
 .message-action,
 .share-button {
   color: var(--color-text-secondary);
 }
 
 /*
- * A click on a message moves focus to its Copy button (Transcript's offerCopyOnClick). A pointer does not draw the
- * keyboard's focus ring, so the button is marked whenever it has focus: that is how the click offers Copy.
+ * A click on a message marks it (Transcript's markOnClick) and the mark lights its Copy button, as a hover would:
+ * that is how the click offers Copy. Focus does not move, and the keyboard's ring stays Astryx's own.
  */
-.copy-button:focus {
-  outline: var(--focus-outline-width) var(--focus-outline-style) var(--focus-outline-color);
-  outline-offset: var(--focus-outline-offset);
+[data-marked] > .message-meta .copy-button {
   background-color: var(--color-overlay-hover);
   color: var(--color-text-primary);
 }

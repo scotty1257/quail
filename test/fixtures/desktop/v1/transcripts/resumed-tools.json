@@ -1,0 +1,44 @@
+{
+  "blocks": [
+    {
+      "id": "saved-1:1",
+      "kind": "user",
+      "text": "The parser drops the last token. Fix it.",
+      "turnId": "saved-1"
+    },
+    {
+      "id": "saved-1:2",
+      "kind": "assistant",
+      "streaming": false,
+      "text": "Looking at the loop.",
+      "toolCalls": [],
+      "turnId": "saved-1"
+    },
+    {
+      "callId": "saved-1-0-1",
+      "id": "saved-1:3",
+      "kind": "tool",
+      "label": "src/parser.ts",
+      "ms": 0,
+      "name": "edit_file",
+      "risk": "write",
+      "state": "done",
+      "summary": "earlier",
+      "turnId": "saved-1"
+    },
+    {
+      "id": "saved-1:5",
+      "kind": "assistant",
+      "streaming": false,
+      "text": "Fixed: the loop stopped one token short.",
+      "toolCalls": [],
+      "turnId": "saved-1"
+    }
+  ],
+  "gapDetected": false,
+  "hiddenDropped": 0,
+  "lastSeq": 6,
+  "mode": null,
+  "outcome": "done",
+  "turnId": "saved-1"
+}

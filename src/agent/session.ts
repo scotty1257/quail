@@ -851,10 +851,13 @@ export class Session {
       this.repairDanglingCalls();
       // Record an interrupted reply so the model knows it was cut off (and doesn't resume it unasked).
       if (opts.signal.aborted && this.messages.at(-1)?.role !== 'assistant') {
-        this.messages.push({
+        // Stamped like every other stored reply, so a reopened conversation shows when it was cut off.
+        const cut: StoredMessage = {
           role: 'assistant',
           content: `${state.partial.trim()}\n\n${INTERRUPTED_NOTE}`.trim(),
-        });
+          at: Date.now(),
+        };
+        this.messages.push(cut);
       }
       if (state.escalated && this.config.models.heavy !== startModel) {
         // Give the small model back for the next turn; the heavy one unloads on its short keep_alive.

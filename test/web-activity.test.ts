@@ -8,6 +8,7 @@ import {
   type Activity,
   activityPhase,
   activitySummary,
+  asideIds,
   currentStep,
   foldActivity,
   foldsActivity,
@@ -428,5 +429,32 @@ describe('words said before a tool call: a short aside folds, an answer does not
   it('still folds an aside when the answer follows', () => {
     const rows = foldActivity([user(), said('Let me look.', { toolCalls: ['web_search'] }), search('a'), said('Yes.')]);
     expect(kinds(rows)).toEqual(['user', 'activity', 'assistant']);
+  });
+});
+
+describe('which replies are asides (code and work draw them with Copy only)', () => {
+  it('names the short replies that led to a tool, and never the answer', () => {
+    const first = said('Let me read the parser first.', { toolCalls: ['read_file'] });
+    const second = said('Now the tests.', { toolCalls: ['run_command'] });
+    const answer = said('Fixed: the loop stopped one token short.');
+    const blocks = [user(), first, tool('read_file', 'src/parser.ts'), second, tool('run_command', 'npm test'), answer];
+    expect([...asideIds(blocks)]).toEqual([first.id, second.id]);
+  });
+
+  it('leaves out a reply with no words, which has no row at all', () => {
+    const silent = said('', { toolCalls: ['read_file'] });
+    expect([...asideIds([user(), silent, tool('read_file', 'a.ts'), said('Done.')])]).toEqual([]);
+  });
+
+  it('leaves out a long reply that came with a tool call: that is an answer', () => {
+    const plan = said('Here is the plan.\n\n1. Read the parser.\n2. Fix the loop.', { toolCalls: ['notes'] });
+    expect([...asideIds([user(), plan, tool('notes', 'add'), said('Saved.')])]).toEqual([]);
+  });
+
+  it('leaves out the last aside of a finished turn that said nothing else, and takes it back while the turn runs', () => {
+    const only = said('Let me look.', { toolCalls: ['read_file'] });
+    const blocks = [user(), only, tool('read_file', 'a.ts')];
+    expect([...asideIds(blocks)]).toEqual([]);
+    expect([...asideIds(blocks, true)]).toEqual([only.id]);
   });
 });

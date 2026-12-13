@@ -88,6 +88,16 @@ function asidesOf(turn: Block[], running: boolean): Reply[] {
 }
 
 /**
+ * The ids of the replies that are asides before a tool call, by the rule the fold uses (see asidesOf). The
+ * transcript draws these with less under them than an answer gets, folded or not.
+ */
+export function asideIds(blocks: Block[], live = false): Set<string> {
+  const all = turns(blocks);
+  const asides = all.flatMap((turn, t) => asidesOf(turn, live && t === all.length - 1));
+  return new Set(asides.filter(saysSomething).map((b) => b.id));
+}
+
+/**
  * The transcript with each turn's steps folded into one activity line, placed where the turn's first step was.
  * Thoughts and tool calls are always steps; a reply is one when it is an aside before a tool call (see asidesOf).
  * Everything else keeps its place: the owner's message, the answer (also one that called a tool), and the rows that
