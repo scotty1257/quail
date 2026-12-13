@@ -43,6 +43,7 @@ function fakeHost(over: Partial<SlashHost> = {}, session: Partial<Session> = {})
     rerender: vi.fn(),
     setBusy: vi.fn(),
     setPhase: vi.fn(),
+    abortRef: { current: null },
     drainQueue: vi.fn(),
     enqueue: vi.fn(),
     runTurn: vi.fn(async () => {}),
@@ -142,6 +143,26 @@ describe('the slash-command registry', () => {
     expect(host.notice).toHaveBeenCalledWith('Thinking on', 'ok');
     await runSlash('/exit', host);
     expect(host.requestExit).toHaveBeenCalled();
+  });
+});
+
+describe('/compact', () => {
+  it('stops when Esc aborts it, and says the conversation is unchanged', async () => {
+    const compact = vi.fn(
+      (signal: AbortSignal) =>
+        new Promise((_, reject) =>
+          signal.addEventListener('abort', () => reject(new Error('This operation was aborted'))),
+        ),
+    );
+    const host = fakeHost({}, { compact } as unknown as Partial<Session>);
+    const running = runSlash('/compact', host);
+    await vi.waitFor(() => expect(compact).toHaveBeenCalled());
+    expect(host.setBusy).toHaveBeenLastCalledWith(true);
+    host.abortRef.current?.abort(); // what Esc does while quail is busy (src/ui/keys.ts)
+    await running;
+    expect(host.notice).toHaveBeenLastCalledWith('Stopped the summary, so the conversation is unchanged.', 'info');
+    expect(host.setBusy).toHaveBeenLastCalledWith(false);
+    expect(host.abortRef.current).toBeNull();
   });
 });
 

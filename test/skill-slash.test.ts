@@ -72,6 +72,7 @@ function fakeHost(over: Partial<SlashHost> = {}): SlashHost {
     rerender: vi.fn(),
     setBusy: vi.fn(),
     setPhase: vi.fn(),
+    abortRef: { current: null },
     drainQueue: vi.fn(),
     enqueue: vi.fn(),
     runTurn: vi.fn(async () => {}),

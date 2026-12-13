@@ -420,6 +420,40 @@ describe('session.revise when something else is going on', () => {
     expect(saved.messages.at(-2)!.content).toContain('fourth, queued');
   });
 
+  it('a running /compact shows as busy where a page looks: the snapshot, the attach reply and the live list', async () => {
+    const { a, sessionId } = await threeTurns();
+    fake.responder = (r) => (isCompaction(r) ? { content: facts, delayMs: 300 } : undefined);
+    const compacting = a.call('command.invoke', { sessionId, line: '/compact' });
+    await waitFor(() => fake.requests.some(isCompaction), 'the summary request');
+    expect((await a.result('session.snapshot', { sessionId })).busy).toBe(true);
+    const b = client();
+    expect((await b.result('session.attach', { sessionId, afterSeq: 0 })).busy).toBe(true);
+    expect(hub.live().find((c) => c.sessionId === sessionId)?.busy).toBe(true);
+    expect((await compacting).ok).toBe(true);
+    expect((await a.result('session.snapshot', { sessionId })).busy).toBe(false);
+    expect(hub.live().find((c) => c.sessionId === sessionId)?.busy).toBe(false);
+  });
+
+  it('Stop ends a /compact whose summary stalled, and leaves the conversation as it was', async () => {
+    const { a, sessionId } = await threeTurns();
+    const before = store.loadSession(sessionId)!.messages;
+    fake.responder = (r) => (isCompaction(r) ? { hang: true } : undefined);
+    const compacting = a.call('command.invoke', { sessionId, line: '/compact' });
+    await waitFor(() => fake.requests.some(isCompaction), 'the summary request');
+    expect(await a.result('turn.interrupt', { sessionId })).toEqual({ interrupted: true });
+    expect((await compacting).ok).toBe(true);
+    expect(a.texts().at(-1)).toBe('Stopped the summary, so the conversation is unchanged.');
+    expect((await a.result('session.snapshot', { sessionId })).busy).toBe(false);
+    const saved = store.loadSession(sessionId)!;
+    expect(saved.summary ?? '').toBe('');
+    expect(saved.messages).toEqual(before);
+    // The conversation is free again: the next message runs.
+    fake.responder = undefined;
+    fake.script = [{ content: 'four' }];
+    await a.result('turn.submit', { sessionId, text: 'fourth' });
+    await waitFor(() => a.texts().includes('four'), 'the next turn');
+  });
+
   it('two clients revising at once: one goes ahead, the other is told the conversation changed', async () => {
     const { a, sessionId } = await threeTurns();
     const b = client();

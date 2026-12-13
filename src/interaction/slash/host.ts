@@ -93,8 +93,11 @@ export interface CommandHost {
   save(name: string, text: string, mime?: string): void;
   /** Show a diff (git patch text) in the transcript. */
   diff(patch: string): void;
-  /** Mark the front end busy while `run` works (/compact), and pick up queued messages after. */
-  working<T>(phase: 'compacting', run: () => Promise<T>): Promise<T>;
+  /**
+   * Mark the front end busy while `run` works (/compact), and pick up queued messages after. The signal is aborted
+   * when the owner stops it (Esc in the terminal, Stop on a page), as a turn's is.
+   */
+  working<T>(phase: 'compacting', run: (signal: AbortSignal) => Promise<T>): Promise<T>;
   /** Quit (/exit). */
   leave(): Promise<void>;
   /** The terminal, for checks that ask it something (/doctor); absent in a browser. */

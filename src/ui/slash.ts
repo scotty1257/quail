@@ -136,11 +136,14 @@ export function commandHostFor(
     },
     diff: (patch) => h.push({ kind: 'md', first: true, rendered: renderDiff(patch, 400, session.cwd) }),
     working: async (phase, run) => {
+      const stop = new AbortController();
+      h.abortRef.current = stop;
       h.setBusy(true);
       h.setPhase(phase);
       try {
-        return await run();
+        return await run(stop.signal);
       } finally {
+        if (h.abortRef.current === stop) h.abortRef.current = null;
         h.setBusy(false);
         h.drainQueue();
       }

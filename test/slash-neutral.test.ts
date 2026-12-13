@@ -43,7 +43,7 @@ function recordingHost(session: Partial<Session> = {}, over: Partial<CommandHost
     copy: vi.fn(() => true),
     save: vi.fn(),
     diff: vi.fn(),
-    working: vi.fn(async (_phase, run) => run()),
+    working: vi.fn(async (_phase, run) => run(new AbortController().signal)),
     leave: vi.fn(async () => {}),
     ...over,
   };

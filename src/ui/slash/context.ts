@@ -1,3 +1,4 @@
+import type { RefObject } from 'react';
 import type { Session } from '../../agent/session';
 import type { SelectItem } from '../components';
 import type { ConflictPrompt } from '../conflict';
@@ -67,6 +68,8 @@ export interface SlashContext {
   rerender: () => void;
   setBusy: (busy: boolean) => void;
   setPhase: (phase: Phase) => void;
+  /** What Esc and ctrl+c abort while busy: a turn's controller, or one a command that is working (/compact) sets. */
+  abortRef: RefObject<AbortController | null>;
   drainQueue: () => void;
   enqueue: (f: Followup) => void;
   runTurn: (text: string, opts?: TurnOptions) => Promise<void>;

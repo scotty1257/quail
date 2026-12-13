@@ -73,7 +73,7 @@ function commandHost(s: Session, over: Partial<CommandHost> = {}) {
     copy: vi.fn(() => true),
     save: vi.fn(),
     diff: vi.fn(),
-    working: <T>(_phase: 'compacting', run: () => Promise<T>) => run(),
+    working: <T>(_phase: 'compacting', run: (signal: AbortSignal) => Promise<T>) => run(new AbortController().signal),
     leave: vi.fn(async () => {}),
     ...over,
   } satisfies CommandHost;
@@ -612,6 +612,7 @@ describe('/edit and /delete in the terminal', () => {
       rerender: vi.fn(),
       setBusy: vi.fn(),
       setPhase: vi.fn(),
+      abortRef: { current: null },
       drainQueue: vi.fn(),
       enqueue: vi.fn(),
       runTurn: vi.fn(async () => {}),

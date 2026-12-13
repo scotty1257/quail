@@ -13,12 +13,17 @@ import type { CommandContext } from './host';
 
 export async function cmdCompact(ctx: CommandContext) {
   const { host } = ctx;
-  await host.working('compacting', async () => {
+  // A summary keeps nothing until it is whole, so one stopped halfway changed nothing.
+  const stopped = () => host.notice('Stopped the summary, so the conversation is unchanged.', 'info');
+  await host.working('compacting', async (signal) => {
     try {
-      const { text, tone } = compactNotice(await host.session().compact());
+      const outcome = await host.session().compact(signal);
+      if (signal.aborted && outcome !== 'compacted') return stopped();
+      const { text, tone } = compactNotice(outcome);
       host.notice(text, tone);
     } catch (e) {
-      host.notice((e as Error).message, 'error');
+      if (signal.aborted) stopped();
+      else host.notice((e as Error).message, 'error');
     }
   });
 }

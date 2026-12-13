@@ -94,10 +94,11 @@ interface Live {
   turns: number;
   turn?: RunningTurn;
   /**
-   * Commands that are changing the conversation right now (/compact while its summary is written). Like a running
-   * turn they hold the conversation: a message waits or is refused, and nothing else may cut or rewrite it.
+   * Commands that are changing the conversation right now (/compact while its summary is written), each with the
+   * controller Stop aborts. Like a running turn they hold the conversation: a message waits or is refused, and
+   * nothing else may cut or rewrite it.
    */
-  working: number;
+  working: Set<AbortController>;
   /** Messages sent with `queue: true` while a turn ran, oldest first; each runs when the turn before it ends. */
   queue: Input[];
   /** Prompts a slash command is waiting on (pick or confirm), by id, with the values they offered. */
@@ -333,7 +334,7 @@ export class SessionHost {
       session,
       seq: 0,
       turns: 0,
-      working: 0,
+      working: new Set(),
       queue: [],
       prompts: new Map(),
       promptCount: 0,
@@ -420,7 +421,7 @@ export class SessionHost {
       auto: session.auto,
       planMode: session.planMode,
       ...contextFigures(session),
-      busy: live.turn !== undefined,
+      busy: held(live),
       pendingDecisions: this.broker.pending(session.id),
     });
   }
@@ -431,7 +432,7 @@ export class SessionHost {
       return ok({ queued: true }, () => this.queueChanged(live));
     }
     if (live.turn) return busy('A turn is already running. Wait for it to finish, or interrupt it.');
-    if (live.working) return busy('quail is busy with a command. Wait for it to finish, then send the message.');
+    if (live.working.size) return busy('quail is busy with a command. Wait for it to finish, then send the message.');
     const turn = this.newTurn(live);
     // The reply goes out before the turn starts, so the app always sees the turn's id before its first event.
     return ok({ turnId: turn.turnId }, () => {
@@ -605,11 +606,12 @@ export class SessionHost {
       },
       diff: (patch) => say(`\`\`\`diff\n${patch}\n\`\`\``),
       working: async (_phase, run) => {
-        live.working += 1;
+        const stop = new AbortController();
+        live.working.add(stop);
         try {
-          return await run();
+          return await run(stop.signal);
         } finally {
-          live.working -= 1;
+          live.working.delete(stop);
           this.runQueued(live);
         }
       },
@@ -697,7 +699,7 @@ export class SessionHost {
       model: session.model,
       title: session.title,
       cwd: session.cwd,
-      busy: live.turn !== undefined,
+      busy: held(live),
     };
   }
 
@@ -745,11 +747,15 @@ export class SessionHost {
     if (live) this.emitEvent(live, undefined, { type: 'notice', text });
   }
 
+  /** Stop the running turn and any command changing the conversation (/compact), as Esc does in the terminal. */
   private interrupt(live: Live): Served {
     const turn = live.turn;
-    if (!turn) return ok({ interrupted: false });
-    turn.controller.abort();
-    this.broker.cancelAll(live.session.id);
+    if (!turn && !live.working.size) return ok({ interrupted: false });
+    for (const stop of live.working) stop.abort();
+    if (turn) {
+      turn.controller.abort();
+      this.broker.cancelAll(live.session.id);
+    }
     return ok({ interrupted: true });
   }
 
@@ -938,7 +944,7 @@ export class SessionHost {
 
 /** Whether a turn or a command that changes the conversation is running: nothing else may start or cut it. */
 function held(live: Live): boolean {
-  return live.turn !== undefined || live.working > 0;
+  return live.turn !== undefined || live.working.size > 0;
 }
 
 /** The number of the newest message the owner typed in the conversation, 0 when there is none. */

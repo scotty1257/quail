@@ -301,6 +301,7 @@ export function App({
     rerender,
     setBusy,
     setPhase,
+    abortRef,
     drainQueue,
     enqueue,
     runTurn,
