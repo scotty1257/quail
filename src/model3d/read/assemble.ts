@@ -54,21 +54,45 @@ export interface Totals {
 /**
  * Refuses totals past MAX_VERTICES, MAX_TRIANGLES or MAX_PLACEMENTS. Readers count the whole part first, multiplying
  * a mesh's counts by the times it is placed, so a file that places one large mesh thousands of times is refused at
- * once instead of after copying it up to the limit.
+ * once instead of after copying it up to the limit. Those products can be astronomically large, so they are said
+ * rounded (see `amount`).
  */
 export function checkTotals(totals: Totals, name: string): void {
-  checkTriangleCount(totals.triangles, name);
-  checkVertexCount(totals.vertices, name);
-  if (totals.placements <= MAX_PLACEMENTS) return;
-  throw new ModelError(
-    `${name} places its meshes more than ${MAX_PLACEMENTS.toLocaleString('en-US')} times, more than quail ` +
-      'opens. Simplify the model and open it again.',
-  );
+  const limits: [number, number, string][] = [
+    [totals.triangles, MAX_TRIANGLES, 'triangles'],
+    [totals.vertices, MAX_VERTICES, 'vertices'],
+    [totals.placements, MAX_PLACEMENTS, 'placed meshes'],
+  ];
+  for (const [count, limit, what] of limits) {
+    if (count <= limit) continue;
+    throw new ModelError(
+      `${name} has ${amount(count)} ${what}, and quail opens parts of up to ${limit.toLocaleString('en-US')}. ` +
+        'Simplify the model and open it again.',
+    );
+  }
 }
 
-/** `value` as a refusal quotes it: cut to 40 characters and an ellipsis, so a huge attribute can't make a huge message. */
+/** A count as a message says it: in full up to a billion, past that rounded, as "about 2.6 × 10^10". */
+export function amount(count: number): string {
+  if (count < 1e9) return count.toLocaleString('en-US');
+  if (!Number.isFinite(count)) return 'more than 10^308';
+  const [mantissa, exponent] = count.toExponential(1).split('e+');
+  return `about ${mantissa} × 10^${exponent}`;
+}
+
+/**
+ * Control characters (C0, DEL, C1) and the Unicode bidirectional controls and line and paragraph separators: in a
+ * message shown in the terminal they could move the cursor, clear the screen or reorder the text around them.
+ */
+const UNPRINTABLE = /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g;
+
+/**
+ * `value` as a refusal quotes it: each control character replaced by U+FFFD so the file can't send escape sequences
+ * to the terminal, then cut to 40 characters and an ellipsis so a huge attribute can't make a huge message.
+ */
 export function excerpt(value: string): string {
-  return value.length <= 40 ? value : `${value.slice(0, 40)}…`;
+  const shown = value.slice(0, 41).replace(UNPRINTABLE, '\uFFFD');
+  return value.length <= 40 ? shown : `${shown.slice(0, 40)}…`;
 }
 
 /**

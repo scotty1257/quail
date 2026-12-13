@@ -16,15 +16,21 @@ const MODEL_RELATIONSHIP = 'http://schemas.microsoft.com/3dmanufacturing/2013/01
 const CORE_NAMESPACE = 'http://schemas.microsoft.com/3dmanufacturing/core/2015/02';
 const PRODUCTION_NAMESPACE = 'http://schemas.microsoft.com/3dmanufacturing/production/2015/06';
 const DEFAULT_MODEL_PART = '3D/3dmodel.model';
-/** 3MF's `unit` values, with the short name quail shows. */
+/** 3MF's `unit` values, with the short name quail shows and the words a refusal uses. */
 const UNITS = new Map([
-  ['micron', 'µm'],
-  ['millimeter', 'mm'],
-  ['centimeter', 'cm'],
-  ['inch', 'in'],
-  ['foot', 'ft'],
-  ['meter', 'm'],
+  ['micron', { label: 'µm', words: 'microns' }],
+  ['millimeter', { label: 'mm', words: 'millimetres' }],
+  ['centimeter', { label: 'cm', words: 'centimetres' }],
+  ['inch', { label: 'in', words: 'inches' }],
+  ['foot', { label: 'ft', words: 'feet' }],
+  ['meter', { label: 'm', words: 'metres' }],
 ]);
+/**
+ * The most model parts one package may name besides its root. Bambu Studio writes one part per object, and a build
+ * plate holds tens of objects; 10,000 leaves a wide margin while keeping the parts list, and the work spent on it, small.
+ * The zip directory itself holds at most 65,535 entries (ZIP64 is refused), which bounds the entry map below.
+ */
+const MAX_PARTS = 10_000;
 /** How deep components may nest. The specification sets no limit; real assemblies nest a few levels. */
 const MAX_DEPTH = 32;
 /**
@@ -66,7 +72,7 @@ interface ModelObject {
 }
 /** One parsed model part. */
 export interface ModelPart {
-  unit: string;
+  unit: { label: string; words: string };
   objects: Map<string, ModelObject>;
   /** The build's items, or undefined when the part has no `<build>`. */
   build?: Placement[];
@@ -94,37 +100,51 @@ function damaged(name: string, detail: string): ModelError {
  * Only geometry is read: materials, slices, beam lattices and the rest of the production extension are ignored.
  */
 export function readThreeMf(bytes: Uint8Array, name: string): Mesh {
-  const entries = zipEntries(bytes, name);
-  const find = (path: string) => entries.find((e) => e.name.toLowerCase() === path.toLowerCase());
-  const rels = find('_rels/.rels');
+  // Built once, so each lookup below is O(1). Names that differ only in case are one OPC part: the first in
+  // directory order is kept, the others are never read.
+  const byKey = new Map<string, ZipEntry>();
+  for (const entry of zipEntries(bytes, name)) if (!byKey.has(key(entry.name))) byKey.set(key(entry.name), entry);
+  const rels = byKey.get('_rels/.rels');
   const relsText = rels && decode(bytes, rels, name);
   const rootPath = (relsText && modelPartPath(relsText, name)) ?? DEFAULT_MODEL_PART;
-  const rootEntry = find(rootPath);
-  if (!rootEntry) throw damaged(name, `it has no 3D model part (${excerpt(rootPath)})`);
+  const rootEntry = byKey.get(key(rootPath));
+  if (!rootEntry) throw damaged(name, `it has no 3D model part ("${excerpt(rootPath)}")`);
   const counts = { vertices: 0, triangles: 0 };
   const root = parseModelPart(decode(bytes, rootEntry, name), { name, path: rootPath, counts });
-  const parts = new Map([[key(rootPath), root]]);
-  const others = [...root.references].filter((path) => key(path) !== key(rootPath));
-  const otherEntries = others.map((path) => {
-    const entry = find(path);
-    if (!entry) throw damaged(name, `it names the model part ${excerpt(path)}, which the package doesn't have`);
-    return entry;
-  });
+  // Each reference resolves to its entry, so spellings of one part (case, percent-encoding) are one part, read and
+  // charged against the budget once.
+  const wanted = new Map<string, { path: string; entry: ZipEntry }>();
+  for (const path of root.references) {
+    if (key(path) === key(rootPath) || wanted.has(key(path))) continue;
+    const entry = byKey.get(key(path));
+    if (!entry) throw damaged(name, `it names the model part "${excerpt(path)}", which the package doesn't have`);
+    if (wanted.size >= MAX_PARTS) {
+      throw new ModelError(
+        `${name} names more than ${MAX_PARTS.toLocaleString('en-US')} model parts, more than quail opens. ` +
+          'Simplify the model and open it again.',
+      );
+    }
+    wanted.set(key(path), { path, entry });
+  }
   // Every part is known once the root is read, so the budget is checked before any other part is inflated.
-  const declared = otherEntries.reduce((sum, entry) => sum + entry.size, rootEntry.size);
+  const declared = [...wanted.values()].reduce((sum, { entry }) => sum + entry.size, rootEntry.size);
   if (declared > MAX_PACKAGE_BYTES) {
     throw new ModelError(
       `${name}'s model parts come to ${declared.toLocaleString('en-US')} bytes, and quail reads packages of up to ` +
         `${MAX_PACKAGE_BYTES.toLocaleString('en-US')} bytes of model. Simplify the model and open it again.`,
     );
   }
-  others.forEach((path, i) => {
-    const part = parseModelPart(decode(bytes, otherEntries[i], name), { name, path, root: rootPath, counts });
+  const parts = new Map([[key(rootPath), root]]);
+  for (const [partKey, { path, entry }] of wanted) {
+    const part = parseModelPart(decode(bytes, entry, name), { name, path, root: rootPath, counts });
     if (part.unit !== root.unit) {
-      throw damaged(name, `its part ${excerpt(path)} is in ${part.unit} and its root model in ${root.unit}`);
+      throw damaged(
+        name,
+        `its part "${excerpt(path)}" is in ${part.unit.words} and its root model in ${root.unit.words}`,
+      );
     }
-    parts.set(key(path), part);
-  });
+    parts.set(partKey, part);
+  }
   return assemble(parts, key(rootPath), name);
 }
 
@@ -186,7 +206,7 @@ export function parseModelPart(xml: string, context: PartContext): ModelPart {
   const placement = (tag: Tag): Placement => {
     const path = [...tag.attributes].find(([attribute]) => local(attribute, PRODUCTION_NAMESPACE) === 'path')?.[1];
     if (path !== undefined && context.root !== undefined) {
-      throw damaged(name, `its part ${excerpt(context.path)} names another part, which only the root model may do`);
+      throw damaged(name, `its part "${excerpt(context.path)}" names another part, which only the root model may do`);
     }
     const target = path === undefined ? context.path : partPath(path, name);
     if (path !== undefined) part?.references.add(target);
@@ -295,7 +315,7 @@ function assemble(parts: Map<string, ModelPart>, rootKey: string, name: string):
     for (const component of object.components) place(objectOf(component), compose(map, component.map));
   };
   for (const item of items) place(objectOf(item), item.map);
-  return assembly.mesh(root.unit);
+  return assembly.mesh(root.unit.label);
 }
 
 /**

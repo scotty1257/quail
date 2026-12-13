@@ -123,6 +123,13 @@ function asGltf({ json, bin }: { json: GltfJson; bin: Buffer }): string {
   return JSON.stringify(json);
 }
 
+/** The glTF cube with `change` made to its JSON, for damaged-file tests. */
+function withJson(change: (json: GltfJson) => unknown): { json: GltfJson; bin: Buffer } {
+  const doc = gltfOf([gltfCube()]);
+  change(doc.json);
+  return doc;
+}
+
 /** A binary .glb of `json` and `bin`, with `length` overriding the header's total length. */
 function asGlb({ json, bin }: { json: Record<string, unknown>; bin: Buffer }, length?: number): Buffer {
   let text = Buffer.from(JSON.stringify(json));
@@ -241,6 +248,12 @@ describe('readModel on glTF', () => {
       ['nan.gltf', asGltf(nan)],
       ['cycle.gltf', asGltf(cycle)],
       ['missing.gltf', asGltf(missing)],
+      ['extension.gltf', asGltf(withJson((json) => Object.assign(json, { extensionsRequired: [{ toString: 1 }] })))],
+      ['mode.gltf', asGltf(withJson((json) => Object.assign(json.meshes[0].primitives[0], { mode: {} })))],
+      ['matrix.gltf', asGltf(withJson((json) => Object.assign(json.nodes[0], { matrix: Array(16).fill({}) })))],
+      ['scene.gltf', asGltf(withJson((json) => Object.assign(json, { scene: '0' })))],
+      ['length.gltf', asGltf(withJson((json) => Object.assign(json.bufferViews[0], { byteLength: { valueOf: 1 } })))],
+      ['uri.gltf', JSON.stringify(withJson((json) => Object.assign(json.buffers[0], { uri: {} })).json)],
     ];
     for (const [name, bytes] of damaged) {
       const error = await refusal(temp(name, bytes));
@@ -270,11 +283,25 @@ describe('readModel on glTF', () => {
     const styled = gltfOf([gltfCube()]);
     styled.json.extensionsRequired = ['KHR_materials_emissive_strength', 'KHR_texture_transform'];
     expect((await readModel(temp('styled.glb', asGlb(styled)))).triangles.length / 3).toBe(12);
-    const instanced = gltfOf([gltfCube()]);
-    instanced.json.extensionsRequired = ['EXT_mesh_gpu_instancing'];
-    expect((await refusal(temp('instanced.glb', asGlb(instanced)))).message).toMatch(
-      /instanced\.glb needs the glTF extension EXT_mesh_gpu_instancing.*without that extension/,
+    const unknown = gltfOf([gltfCube()]);
+    unknown.json.extensionsRequired = ['EXT_mystery_geometry'];
+    expect((await refusal(temp('unknown.glb', asGlb(unknown)))).message).toMatch(
+      /unknown\.glb needs the glTF extension EXT_mystery_geometry.*without that extension/,
     );
+  });
+
+  it('refuses GPU instancing on a node whether or not it is required, saying to apply the instances', async () => {
+    const used = withJson((json) => {
+      json.extensionsUsed = ['EXT_mesh_gpu_instancing'];
+      json.nodes[0].extensions = { EXT_mesh_gpu_instancing: { attributes: { TRANSLATION: 0 } } };
+    });
+    expect((await refusal(temp('used.glb', asGlb(used)))).message).toMatch(
+      /used\.glb places copies of a mesh with EXT_mesh_gpu_instancing.*with instances applied/,
+    );
+    const required = withJson((json) => {
+      json.extensionsRequired = ['EXT_mesh_gpu_instancing'];
+    });
+    expect((await refusal(temp('required.glb', asGlb(required)))).message).toMatch(/with instances applied/);
   });
 
   it('reads a data: URI in any case, refuses one that is not base64, and quotes no long URI in full', async () => {
@@ -564,14 +591,14 @@ describe('readModel on 3MF', () => {
           ),
           '3D/Objects/object_2.model': objectPart(),
         }),
-        /object_1\.model names another part, which only the root model may do/,
+        /object_1\.model" names another part, which only the root model may do/,
       ],
       [
         'units.3mf',
         multiPart(naming('/3D/Objects/object_1.model'), {
           '3D/Objects/object_1.model': objectPart('unit="inch"'),
         }),
-        /object_1\.model is in in and its root model in mm/,
+        /object_1\.model" is in inches and its root model in millimetres/,
       ],
     ];
     for (const [name, bytes, words] of cases) {
@@ -598,6 +625,68 @@ describe('readModel on 3MF', () => {
     expect((await refusal(temp('budget.3mf', bytes))).message).toMatch(
       /budget\.3mf's model parts come to .* bytes.*up to/,
     );
+  });
+
+  it('looks parts up in constant time, so many spellings over many entries stay fast', async () => {
+    // 65,000 entries before the part and 16,384 case spellings of it: comparing each reference with every entry took
+    // 17.6 s.
+    // The bound is a time, set ten times above what the map lookup takes on a busy machine (well under 200 ms here)
+    // and far below the old cost, so it fails only if lookups go back to scanning the directory.
+    const part = '3D/Objects/abcdefghijklmn.model';
+    const spellings = Array.from({ length: 2 ** 14 }, (_, n) =>
+      [...part].map((c, i) => (i >= 11 && i < 25 && (n >> (i - 11)) & 1 ? c.toUpperCase() : c)).join(''),
+    );
+    expect(new Set(spellings).size).toBe(2 ** 14);
+    const components = spellings.map((path) => `<component p:path="/${path}" objectid="1"/>`).join('');
+    const root = modelXml(
+      `<object id="9"><components>${components}</components></object>`,
+      '<item objectid="9"/>',
+      PRODUCTION,
+    );
+    const filler = Array.from({ length: 65_000 }, (_, i) => ({ name: `f/${i}`, data: '', stored: true }));
+    const path = temp(
+      'spellings.3mf',
+      zip([{ name: '3D/3dmodel.model', data: root }, ...filler, { name: part, data: objectPart() }]),
+    );
+    const started = performance.now();
+    const mesh = await readModel(path);
+    expect(performance.now() - started).toBeLessThan(2000);
+    expect(mesh.triangles.length / 3).toBe(12 * 2 ** 14);
+  });
+
+  it('reads and charges a part named by two spellings once', async () => {
+    // The part declares just over half the budget over tiny data. Charged twice it would be refused for the
+    // budget; charged once it passes and is then refused for its size, which proves it is counted once.
+    const root = modelXml(
+      '<object id="9"><components><component p:path="/3D/Objects/a.model" objectid="1"/>' +
+        '<component p:path="/3D/OBJECTS/%41.MODEL" objectid="1"/></components></object>',
+      '<item objectid="9"/>',
+      PRODUCTION,
+    );
+    const size = Math.floor(MAX_PACKAGE_BYTES / 2) + 1;
+    const bytes = zip([
+      { name: '3D/3dmodel.model', data: root },
+      { name: '3D/Objects/a.model', data: objectPart(), size },
+    ]);
+    expect((await refusal(temp('twice.3mf', bytes))).message).toMatch(/a\.model is \d+ bytes where it declares/);
+  });
+
+  it('shows no control characters from the file in a message', async () => {
+    const xml = modelXml('', '<item p:path="/%1B[2J%1B[31mX" objectid="1"/>', PRODUCTION);
+    const message = (await refusal(temp('escape.3mf', multiPart(xml, {})))).message;
+    expect(message).toContain('"\uFFFD[2J\uFFFD[31mX", which the package doesn\'t have');
+    expect(message).not.toMatch(/[\u0000-\u001f\u007f-\u009f]/);
+  });
+
+  it('says an astronomical total rounded', async () => {
+    // 31 levels of objects, each holding the one below 1,000 times: 12 × 1000^31 triangles.
+    let objects = boxObject(0);
+    for (let level = 1; level <= 31; level++) {
+      objects += `<object id="${level}"><components>${`<component objectid="${level - 1}"/>`.repeat(1000)}</components></object>`;
+    }
+    const message = (await refusal(temp('dag.3mf', package3mf(modelXml(objects, '<item objectid="31"/>'))))).message;
+    expect(message).toMatch(/dag\.3mf has about 1\.2 × 10\^94 triangles/);
+    expect(message.length).toBeLessThan(200);
   });
 
   it('counts vertices as it parses, refusing past the limit before reading the rest of the part', () => {

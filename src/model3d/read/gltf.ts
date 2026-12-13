@@ -60,12 +60,26 @@ interface Shape {
  */
 export function readGltf(bytes: Uint8Array, name: string): Mesh {
   const { json, buffers } = readContainer(bytes, name);
-  for (const extension of list(json.extensionsRequired)) checkExtension(String(extension), name);
+  for (const extension of list(json.extensionsRequired)) {
+    if (typeof extension !== 'string') throw damaged(name, 'its extensionsRequired lists something that is not a name');
+    checkExtension(extension, name);
+  }
   return new Gltf(json, buffers, name).mesh();
+}
+
+const INSTANCING = 'EXT_mesh_gpu_instancing';
+
+/** The refusal of GPU instancing, required or not: it places copies of a mesh that a reader ignoring it would drop. */
+function instancingRefusal(name: string): ModelError {
+  return new ModelError(
+    `${name} places copies of a mesh with ${INSTANCING}, which quail doesn't read. ` +
+      'Export it again with instances applied (realized as separate meshes).',
+  );
 }
 
 function checkExtension(extension: string, name: string): void {
   if (extension.startsWith('KHR_materials_') || IGNORABLE_EXTENSIONS.includes(extension)) return;
+  if (extension === INSTANCING) throw instancingRefusal(name);
   if (COMPRESSION.includes(extension)) {
     throw new ModelError(
       `${name} is compressed with ${extension}, which quail doesn't read. Export it again without compression.`,
@@ -114,6 +128,7 @@ class Gltf {
     const stack = this.roots(nodes).map((node) => ({ node, parent: Y_UP_TO_Z_UP }));
     for (let next = stack.pop(); next; next = stack.pop()) {
       const node = this.entry('nodes', next.node);
+      if (isObject(node.extensions) && node.extensions[INSTANCING] !== undefined) throw instancingRefusal(this.name);
       // Nodes form trees: a node reached twice is a cycle or shared, and walking it again could repeat without end.
       if (seen[next.node]) throw damaged(this.name, `node ${next.node} appears in its node tree more than once`);
       seen[next.node] = 1;
