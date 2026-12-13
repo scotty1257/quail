@@ -218,6 +218,18 @@ describe('session.revise', () => {
     for (const f of [...a.frames, ...b.frames]) expect(decodeFrame(JSON.stringify(f)).ok).toBe(true);
   });
 
+  it('tells every client how full the context is after a delete, before it replies', async () => {
+    const { a, sessionId } = await threeTurns();
+    const status = () =>
+      a.events().flatMap((f) => (f.controller?.kind === 'status.changed' ? [f.controller.contextUsed] : []));
+    const before = status().at(-1);
+    expect(before).toBeGreaterThan(0);
+    await a.result('session.revise', { sessionId, action: 'delete', turn: 2 });
+    const now = (await a.result('session.snapshot', { sessionId })).contextUsed;
+    expect(now).not.toBe(before);
+    expect(status().at(-1)).toBe(now);
+  });
+
   it('sends a message again with new text: the turn runs from the cut, numbered as the message it replaces', async () => {
     const { a, sessionId } = await threeTurns();
     fake.script = [{ content: 'two, again' }];

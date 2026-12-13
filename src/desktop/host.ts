@@ -638,9 +638,9 @@ export class SessionHost {
    * Every path that changes the conversation, its model or its window must end here. A client draws its meter from
    * these frames and the open, snapshot and attach replies alone, so a change that skips this leaves the meter on
    * the old count until something else sends a status frame. Today those paths are a turn (after each of
-   * `MAY_CHANGE_CONTEXT` and at its end) and a slash command (`invoke`: /compact, /clear, /rewind, /retry). A new
-   * request that cuts or rewrites messages outside a turn (editing or deleting one, say) calls this before it
-   * replies.
+   * `MAY_CHANGE_CONTEXT` and at its end), a slash command (`invoke`: /compact, /clear, /rewind, /retry) and
+   * `session.revise` (retry, edit, delete). A new request that cuts or rewrites messages outside a turn calls this
+   * before it replies.
    */
   private contextChanged(live: Live): void {
     if (!sameStatus(toldStatus(live.session), live.told)) this.statusChanged(live);
@@ -659,6 +659,8 @@ export class SessionHost {
       action: params.action,
       ...optional({ turn: params.turn, text: params.text }),
     });
+    // A cut changes the count. After a refusal nothing changed and this sends nothing, so it need not ask which.
+    this.contextChanged(live);
     if (outcome.ok) return ok({ action: outcome.action, turn: outcome.turn, later: outcome.later });
     // The engine's sentence names the terminal's key; a page has a Stop button.
     if (outcome.reason === 'busy') return busy('quail is still working. Stop it, then try again.');
