@@ -1215,10 +1215,12 @@ export class RestoreError extends Error {
     gitDir: string,
     nothingChanged = false,
   ) {
-    const list = (paths: string[]) => paths.slice(0, 10).join(', ') + (paths.length > 10 ? ', …' : '');
+    // Names and git's own words reach a notice: made safe to print, like the names in the other notices.
+    const list = (paths: string[]) => paths.slice(0, 10).map(displayText).join(', ') + (paths.length > 10 ? ', …' : '');
+    const reason = displayText(why);
     const head = nothingChanged
-      ? `Nothing was rewound: ${why}. Run /rewind again to see the files as they are now.`
-      : `Rewind stopped partway (${why}). ` +
+      ? `Nothing was rewound: ${reason}. Run /rewind again to see the files as they are now.`
+      : `Rewind stopped partway (${reason}). ` +
         (restored.length ? `Restored: ${list(restored)}. ` : 'No file was restored. ') +
         (notRestored.length ? `Not restored: ${list(notRestored)}.` : '');
     super(
@@ -1424,15 +1426,31 @@ export function rewindReport(
     kept && `kept ${kept} path${kept === 1 ? '' : 's'} that checkpoint does not hold`,
     big && `kept ${big} file${big === 1 ? '' : 's'} over ${SIZE_LIMIT}`,
   ];
-  const lines: string[] = [];
-  if (deleted.length) lines.push('Deleted (made since that turn):', ...deleted.map((p) => `- \`${p}\``));
+  const item = (path: string) => `- ${codeSpan(path)}`;
+  const blocks: string[][] = [];
+  if (deleted.length) blocks.push(['Deleted (made since that turn):', ...deleted.map(item)]);
   if (restored.length) {
-    lines.push('Restored:', ...restored.slice(0, MAX_RESTORED_LISTED).map((p) => `- \`${p}\``));
     const more = restored.length - MAX_RESTORED_LISTED;
-    if (more > 0) lines.push(`- …and ${more} more restored`);
+    const rest = more > 0 ? [`- …and ${more} more restored`] : [];
+    blocks.push(['Restored:', ...restored.slice(0, MAX_RESTORED_LISTED).map(item), ...rest]);
   }
-  lines.push(...untouchedLines(untouched));
+  for (const sentence of untouchedLines(untouched)) blocks.push([sentence]);
+  // The lines are rendered as markdown: without a blank line a heading or a sentence joins the bullet before it.
+  const lines = blocks.flatMap((block, i) => (i ? ['', ...block] : block));
   return { summary: parts.filter(Boolean).join(', '), lines };
+}
+
+/**
+ * A file or folder name as a markdown code span, made safe to print (see displayText). The fence is one backtick
+ * longer than any run of them in the name, so a name with a backtick does not end the span early.
+ */
+function codeSpan(name: string): string {
+  const text = displayText(name);
+  const longest = Math.max(0, ...(text.match(/`+/g) ?? []).map((run) => run.length));
+  const fence = '`'.repeat(longest + 1);
+  // A span's content may not start or end on a backtick; one space each side is dropped by the renderer.
+  const pad = /^`|`$|^ .* $/.test(text) ? ' ' : '';
+  return `${fence}${pad}${text}${pad}${fence}`;
 }
 
 /**
@@ -1440,7 +1458,7 @@ export function rewindReport(
  * nothing in a nested repository never reads as a clean one, and a file it did not delete is named with the reason.
  */
 export function untouchedLines(u: Untouched, command = '/rewind'): string[] {
-  const folders = (paths: string[]) => nameList(paths.map((p) => `\`${displayText(p)}/\``));
+  const folders = (paths: string[]) => nameList(paths.map((p) => codeSpan(`${p}/`)));
   const was = (paths: string[]) =>
     `${paths.length === 1 ? 'it was' : 'each was'} a git repository of its own at that checkpoint, so the checkpoint holds none of ${paths.length === 1 ? 'its' : 'their'} files.`;
   const lines: string[] = [];
@@ -1450,7 +1468,7 @@ export function untouchedLines(u: Untouched, command = '/rewind'): string[] {
     );
   if (u.former.length) lines.push(`${command} kept the files in ${folders(u.former)} as they are: ${was(u.former)}`);
   if (u.lost.length) lines.push(`${command} could not bring back ${folders(u.lost)}: ${was(u.lost)}`);
-  const files = (paths: string[]) => nameList(paths.map((p) => `\`${displayText(p)}\``));
+  const files = (paths: string[]) => nameList(paths.map(codeSpan));
   const one = (paths: string[]) => paths.length === 1;
   if (u.leftOut.length)
     lines.push(

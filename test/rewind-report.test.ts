@@ -1,5 +1,33 @@
+import { lexer, type Token } from 'marked';
 import { describe, expect, it } from 'vitest';
-import { rewindReport } from '../src/checkpoints';
+import { RestoreError, rewindReport, type Untouched, untouchedLines } from '../src/checkpoints';
+
+const NONE: Untouched = { nested: [], former: [], lost: [], leftOut: [], older: [], tooBig: [] };
+
+/** The report as the terminal and the page parse it: each block's kind, and a list's items. */
+function blocks(lines: string[]): unknown[] {
+  const shape = (t: Token) =>
+    t.type === 'list'
+      ? { list: (t as { items: { text: string }[] }).items.map((item) => item.text) }
+      : { [t.type]: t.raw.trim() };
+  return lexer(lines.join('\n'))
+    .filter((t) => t.type !== 'space')
+    .map(shape);
+}
+
+/** The text of every code span in the report, as a markdown parser reads them. */
+function codeSpans(lines: string[]): string[] {
+  const found: string[] = [];
+  const walk = (tokens: Token[]) => {
+    for (const t of tokens) {
+      if (t.type === 'codespan') found.push((t as { text: string }).text);
+      const inner = (t as { tokens?: Token[]; items?: Token[] }).tokens ?? (t as { items?: Token[] }).items;
+      if (inner) walk(inner);
+    }
+  };
+  walk(lexer(lines.join('\n')));
+  return found;
+}
 
 describe('what /rewind says it did', () => {
   it('lists the files it deleted on their own, even when many files were restored before them', () => {
@@ -27,5 +55,64 @@ describe('what /rewind says it did', () => {
 
   it('says there were no file changes', () => {
     expect(rewindReport([])).toEqual({ summary: 'no file changes', lines: [] });
+  });
+
+  // The report is rendered as markdown. Line after line with nothing between, "Restored:" became part of the last
+  // deleted file's bullet, and the sentence about a nested repository part of the last restored one's.
+  it('keeps each heading, list and sentence a block of its own', () => {
+    const r = rewindReport(['A\tmade.txt', 'M\ta.txt'], { ...NONE, nested: ['app'], former: ['old'] });
+    expect(blocks(r.lines)).toEqual([
+      { paragraph: 'Deleted (made since that turn):' },
+      { list: ['`made.txt`'] },
+      { paragraph: 'Restored:' },
+      { list: ['`a.txt`'] },
+      { paragraph: '/rewind left `app/` as it is: it is a git repository of its own.' },
+      {
+        paragraph:
+          '/rewind kept the files in `old/` as they are: it was a git repository of its own at that checkpoint, so the checkpoint holds none of its files.',
+      },
+    ]);
+  });
+
+  it('keeps the count of further restored files in the list', () => {
+    const r = rewindReport(Array.from({ length: 17 }, (_, i) => `M\tf${i}`));
+    const [heading, list] = blocks(r.lines) as [unknown, { list: string[] }];
+    expect(heading).toEqual({ paragraph: 'Restored:' });
+    expect(list.list).toHaveLength(16);
+    expect(list.list.at(-1)).toBe('…and 2 more restored');
+  });
+});
+
+// A file name is whatever its maker typed. One with a backtick closed the code span early; one with an escape
+// sequence or a line break reached the terminal as it was.
+describe('file names in what /rewind says', () => {
+  const TICK = 'back`tick``s.txt';
+  const NASTY = 'x\x1b]0;TITLE\x07y\nz';
+  const UNSAFE = /[\x00-\x09\x0b-\x1f\x7f-\x9f]/;
+
+  it('a backtick in a name stays inside its code span', () => {
+    const r = rewindReport([`A\t${TICK}`, 'M\t`lead', 'M\ttrail`'], { ...NONE, older: [TICK], former: ['a`b'] });
+    expect(codeSpans(r.lines)).toEqual([TICK, '`lead', 'trail`', 'a`b/', TICK]);
+  });
+
+  it('escape sequences and line breaks are taken out of every name', () => {
+    const everywhere: Untouched = {
+      nested: [NASTY],
+      former: [NASTY],
+      lost: [NASTY],
+      leftOut: [NASTY],
+      older: [NASTY],
+      tooBig: [NASTY],
+    };
+    const r = rewindReport([`A\t${NASTY}`, `M\t${NASTY}`], everywhere);
+    expect(r.lines.join('\n')).not.toMatch(UNSAFE);
+    expect(new Set(codeSpans(r.lines))).toEqual(new Set(['xy z', 'xy z/']));
+    expect(untouchedLines(everywhere, '/retry').join('\n')).not.toMatch(UNSAFE);
+  });
+
+  it('and out of a rewind that stopped', () => {
+    const err = new RestoreError('git said no', [NASTY], [NASTY, 'b.txt'], 'abc123', '/shadow.git');
+    expect(err.message).not.toMatch(UNSAFE);
+    expect(err.message).toContain('Restored: xy z. Not restored: xy z, b.txt.');
   });
 });

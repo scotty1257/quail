@@ -340,6 +340,7 @@ describe('what /rewind says about folders it left alone', () => {
     expect(r.summary).toBe('no file changes, left 2 folders as they are');
     expect(r.lines).toEqual([
       '/rewind kept the files in `app/` as they are: it was a git repository of its own at that checkpoint, so the checkpoint holds none of its files.',
+      '',
       '/rewind could not bring back `gone/`: it was a git repository of its own at that checkpoint, so the checkpoint holds none of its files.',
     ]);
   });

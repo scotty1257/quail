@@ -7,6 +7,7 @@ import { type Conflict, sameConflicts } from '../../fileside';
 import { runShell } from '../../settings';
 import { type UndoConflict, undoLast, undoOverwrite } from '../../tools/edit';
 import { ago, tildify } from '../../util/format';
+import { displayText } from '../../util/text';
 import { conflictPatch } from '../conflictpatch';
 import type { CommandContext } from './host';
 
@@ -127,7 +128,7 @@ export async function cmdRetry(ctx: CommandContext) {
       const { conflicts } = await s.checkpoints!.planRestore(cp);
       if (conflicts.length)
         return notice(
-          `Didn't retry: ${plural(conflicts.length, 'file')} changed outside quail during or since the turn (${conflicts.slice(0, 5).join(', ')}${conflicts.length > 5 ? ', …' : ''}), and retrying would overwrite them. /rewind shows what would be lost and can keep them.`,
+          `Didn't retry: ${plural(conflicts.length, 'file')} changed outside quail during or since the turn (${conflicts.slice(0, 5).map(displayText).join(', ')}${conflicts.length > 5 ? ', …' : ''}), and retrying would overwrite them. /rewind shows what would be lost and can keep them.`,
           'warn',
         );
       const done = await s.checkpoints!.restore(cp);

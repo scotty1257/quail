@@ -2,7 +2,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Session } from '../src/agent/session';
-import { Checkpoints } from '../src/checkpoints';
+import { Checkpoints, type Untouched } from '../src/checkpoints';
 import { editFileTool, undoLast } from '../src/tools/edit';
 import type { ConflictPrompt } from '../src/ui/conflict';
 import { helpList, type Picker, runSlash, type SlashHost } from '../src/ui/slash';
@@ -172,6 +172,54 @@ describe('/rewind with a conflict', () => {
     expect(readFileSync(join(cwd, 'a.txt'), 'utf8')).toBe('mine\n');
     expect(retry.s.truncate).not.toHaveBeenCalled();
     expect(retry.notice).toHaveBeenCalledWith(expect.stringMatching(/Didn't retry/), 'warn');
+  });
+});
+
+describe('what /retry says', () => {
+  const NONE: Untouched = { nested: [], former: [], lost: [], leftOut: [], older: [], tooBig: [] };
+
+  /** A session whose last message is the turn of `cp`, on checkpoints that answer as given. */
+  function retryHost(plan: { conflicts: string[] }, untouched = NONE) {
+    const cp = { sha: 'abc123', label: 'x', messageCount: 1, time: Date.now() };
+    const restore = vi.fn(async () => ({ changed: ['M\ta.txt'], untouched }));
+    const checkpoints = { list: [cp], planRestore: vi.fn(async () => ({ ...plan, changed: [], untouched })), restore };
+    const host = fakeHost(tempDir('retry-says'), {
+      checkpoints,
+      messages: [
+        { role: 'assistant', content: 'hi' },
+        { role: 'user', content: 'x' },
+      ],
+      truncate: vi.fn(),
+      save: vi.fn(),
+    } as never);
+    return { host, restore };
+  }
+
+  // A file name is whatever its maker typed: an escape sequence in one would retitle the terminal.
+  it('names the files it would overwrite with escapes and line breaks taken out', async () => {
+    const { host, restore } = retryHost({ conflicts: ['x\x1b]0;TITLE\x07y\nz', 'b.txt'] });
+    await runSlash('/retry', host);
+    expect(restore).not.toHaveBeenCalled();
+    expect(vi.mocked(host.notice).mock.calls[0][0]).toMatch(
+      /^Didn't retry: 2 files changed outside quail during or since the turn \(xy z, b\.txt\), and/,
+    );
+  });
+
+  // The files in a nested repository were not put back: the retry starts from them as they are.
+  it('warns about a nested repository it left alone, after saying what it restored', async () => {
+    const { host, restore } = retryHost({ conflicts: [] }, { ...NONE, nested: ['app'] });
+    await runSlash('/retry', host);
+    expect(restore).toHaveBeenCalledOnce();
+    expect(vi.mocked(host.notice).mock.calls).toEqual([
+      ['Retrying — restored 1 file first', 'info'],
+      ['/retry left `app/` as it is: it is a git repository of its own.', 'warn'],
+    ]);
+  });
+
+  it('says nothing more when everything went back', async () => {
+    const { host } = retryHost({ conflicts: [] });
+    await runSlash('/retry', host);
+    expect(vi.mocked(host.notice).mock.calls).toEqual([['Retrying — restored 1 file first', 'info']]);
   });
 });
 
