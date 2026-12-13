@@ -23,6 +23,14 @@ enum Methods {
         ],
         "session.snapshot": [sessionId],
         "session.close": [sessionId],
+        // 1.3: retry the last message, send one again with new text, or delete one, named by the `turn` number its
+        // turn.started carried. Each takes everything after the message with it.
+        "session.revise": [
+            sessionId,
+            req("action", .oneOf(["retry", "edit", "delete"])),
+            opt("turn", .sequence),
+            opt("text", .string),
+        ],
         // 1.2: the whole conversation as the file /export writes, for a client's Share menu. Read-only.
         "session.share": [sessionId, req("format", .oneOf(["html", "markdown"]))],
         "turn.submit": [sessionId, req("text", .string), opt("images", .array(.string)), opt("queue", .bool)],

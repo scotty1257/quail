@@ -113,10 +113,17 @@ function applyController(
 function startTurn(
   state: TranscriptState,
   frame: { seq: number; at?: number },
-  line: { turnId: string; input: string },
+  line: { turnId: string; input: string; turn?: number },
 ): TranscriptState {
   const text = stripContext(line.input);
-  const user: Block = { id: idFor(line.turnId, frame.seq), kind: 'user', turnId: line.turnId, text, ...saidAt(frame) };
+  const user: Block = {
+    id: idFor(line.turnId, frame.seq),
+    kind: 'user',
+    turnId: line.turnId,
+    text,
+    ...saidAt(frame),
+    ...(line.turn === undefined ? {} : { turn: line.turn }),
+  };
   return {
     ...state,
     turnId: line.turnId,

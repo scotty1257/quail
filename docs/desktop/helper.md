@@ -49,7 +49,7 @@ The helper never opens a listening socket. It talks only over its stdin and stdo
 - `command.invoke` runs a slash command. What it prints arrives as `command.output` (Markdown); a command that asks
   (`/model` with no name, `/rewind`) sends `prompt.requested` and waits for `prompt.answer`, which accepts only an
   offered value or `null` to cancel. Copy, save and "open settings" arrive as `client.effect`, because only the client
-  can do them. `/retry` and `/rewind` send `transcript.reset` before the rewritten conversation.
+  can do them. `/retry`, `/delete` and `/rewind` send `transcript.reset` before the rewritten conversation.
 - The capability `hub` belongs to the session hub behind `quail web` (`src/desktop/hub.ts`), not to this helper. The hub
   runs many conversations in one process and keeps the last 5000 event frames of each. `session.attach` follows a
   conversation from a given seq: the reply is a snapshot, and the missed frames follow it. When the hub no longer holds
@@ -110,3 +110,29 @@ The helper never opens a listening socket. It talks only over its stdin and stdo
   `distance` (metres) and `duration` (seconds) are the route's own, each from 0 to 100,000,000. Unlike the rest of a
   tool result it is strict: a frame whose map has an unknown key or a value out of range is refused. The model never
   sees it. A line replayed from a saved conversation carries the map its result was saved with.
+- `turn.started` carries an optional `turn`: the message's number among the ones the owner typed, 1 for the first.
+  Messages quail sends itself (plan feedback, automatic checks) are never counted, and a `!` shell run starts a turn
+  without a number. The number does not change when older turns are summarised to save context, and a replayed
+  conversation carries the same numbers as the live turns did, so a client can keep the number with the message it
+  drew. It is counted from the first message the conversation still holds when it is opened, so read it from the
+  events and never work it out from a position on the screen.
+- `session.revise` takes a `sessionId`, an `action` and optionally a `turn` number and a `text`, and changes an idle
+  conversation at that message:
+
+  | `action` | `turn`                        | `text`          | What happens                                             |
+  | -------- | ----------------------------- | --------------- | -------------------------------------------------------- |
+  | `retry`  | the last message, or left out | ignored         | the last answer goes, the turn's files are put back, and it runs again |
+  | `edit`   | any; left out means the last  | the new message | the message and all after it go, and `text` runs in its place |
+  | `delete` | any; left out means the last  | ignored         | the message, its answer and all after it go              |
+
+  The reply is `{ action, turn, later }`, where `later` counts the owner's messages after `turn` that went with it.
+  Before the reply every attached client receives `transcript.reset`, the conversation that is left as replayed
+  turns, and a notice that says what happened ("Deleted message 2 and the message after it."); for `retry` and
+  `edit` the new turn follows as usual. `delete` never asks: a client asks its owner first (the `/delete` command
+  does, through a prompt). Only `retry` puts files back. `edit` and `delete` leave the files the dropped turns
+  changed as they are, and the notice says so and names `/rewind`.
+
+  A refusal changes nothing and its `message` is a sentence to show as it is: `busy` while a turn runs, `invalid`
+  for an `edit` with no text, `notFound` for a number that names no message, `stale` for a `retry` of a message
+  that is no longer the last, and `unavailable` for a message that was summarised away, a conversation quail
+  cannot cut cleanly at that message, or a `retry` whose files changed outside quail.

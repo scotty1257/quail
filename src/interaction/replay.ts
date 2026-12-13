@@ -1,6 +1,7 @@
 import type { Message } from 'ollama';
 import type { AgentEvent } from '../agent/events';
 import { saidAt, shownMap } from '../agent/request';
+import { isOwnerMessage } from '../agent/revise';
 import { isHarnessMessage } from '../attachments';
 import type { Risk, ToolDef } from '../tools/registry';
 import type { ControllerLine } from './blocks';
@@ -77,11 +78,16 @@ const NOTICE_MAX = 160;
  * what a tool printed; the one thing it does keep for the transcript is a place result's map (see storedMaps), which
  * rides on the end. Tool-role messages are skipped: the calls already stand for them. The owner's message and
  * quail's text carry the time their message was saved with; a message saved without one gets none, never a guess.
+ *
+ * A message the owner typed carries its number (`turn`), counted on from `turnsBefore`, the messages compaction
+ * already summarised away (Session.compactedTurns): the same numbers the live turns carried, so a client can name
+ * a message to session.revise whether it saw the turn run or only its replay. A `!` shell run has no number.
  */
-export function replayFrames(messages: Message[], tools: ToolDef[]): ReplayBody[] {
+export function replayFrames(messages: Message[], tools: ToolDef[], turnsBefore = 0): ReplayBody[] {
   const out: ReplayBody[] = [];
   const byName = new Map(tools.map((t) => [t.name, t]));
   let turns = 0;
+  let typed = turnsBefore;
   let turnId: string | undefined;
   messages.forEach((m, index) => {
     if (m.role === 'user' && isHarnessMessage(m.content)) {
@@ -90,7 +96,9 @@ export function replayFrames(messages: Message[], tools: ToolDef[]): ReplayBody[
       if (turnId !== undefined) out.push(turnEnded(turnId));
       turns += 1;
       turnId = `saved-${turns}`;
-      out.push({ turnId, ...timeOf(m), body: { controller: { kind: 'turn.started', turnId, input: m.content } } });
+      const turn = isOwnerMessage(m) ? { turn: ++typed } : {};
+      const controller: ControllerLine = { kind: 'turn.started', turnId, input: m.content, ...turn };
+      out.push({ turnId, ...timeOf(m), body: { controller } });
     } else if (m.role === 'assistant') {
       if (m.content.trim()) out.push({ turnId, ...timeOf(m), body: { event: { type: 'text', text: m.content } } });
       const maps = storedMaps(messages, index);

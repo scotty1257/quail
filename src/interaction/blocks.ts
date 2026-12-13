@@ -10,7 +10,18 @@ import type { MapDisplay } from './map';
  * message replayed from a conversation saved without times has none.
  */
 export type Block =
-  | { id: string; kind: 'user'; turnId: string; text: string; at?: number }
+  | {
+      id: string;
+      kind: 'user';
+      turnId: string;
+      text: string;
+      at?: number;
+      /**
+       * The message's number among the ones the owner typed, 1 first: what /edit, /delete and session.revise name.
+       * Absent for a `!` shell run and from an engine that does not number them.
+       */
+      turn?: number;
+    }
   | {
       id: string;
       kind: 'assistant';
@@ -63,7 +74,7 @@ export type Block =
 
 /** Controller lines: what the session decided, which agent events alone don't say. */
 export type ControllerLine =
-  | { kind: 'turn.started'; turnId: string; input: string }
+  | { kind: 'turn.started'; turnId: string; input: string; turn?: number }
   | { kind: 'turn.ended'; turnId: string; outcome: 'done' | 'interrupted' | 'error' }
   | {
       kind: 'approval.requested';

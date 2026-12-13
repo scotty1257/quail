@@ -166,7 +166,13 @@ export const agentEventSchema = z.discriminatedUnion('type', [
  * approvals, the queue, the status line and session lifecycle.
  */
 export const controllerSchema = z.discriminatedUnion('kind', [
-  z.strictObject({ kind: z.literal('turn.started'), turnId: z.string(), input: z.string() }),
+  z.strictObject({
+    kind: z.literal('turn.started'),
+    turnId: z.string(),
+    input: z.string(),
+    /** 1.3: the message's number among the ones the owner typed, 1 first; session.revise names a message by it. */
+    turn: z.number().int().positive().optional(),
+  }),
   z.strictObject({
     kind: z.literal('turn.ended'),
     turnId: z.string(),

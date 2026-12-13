@@ -1,5 +1,6 @@
 import { statSync } from 'node:fs';
 import { compactionPoint } from '../agent/compaction';
+import { type RefusalReason, userTurns } from '../agent/revise';
 import type { AgentEvent, ApprovalAnswer, ApprovalRequest, Session } from '../agent/session';
 import { expandCommand, loadCommands, parseSlash } from '../commands';
 import { type Config, isMode, type Mode, routeModel } from '../config';
@@ -7,6 +8,7 @@ import { acceptedAnswers } from '../interaction/approvals';
 import { COMMAND_DESCRIPTORS } from '../interaction/commands';
 import { type OfferedModels, offeredModels } from '../interaction/modellist';
 import { type ReplayBody, replayFrames } from '../interaction/replay';
+import { reviseConversation } from '../interaction/revise';
 import { conversationFile, type ShareFormat } from '../interaction/share';
 import { type CommandHost, type PickItem, runCommand } from '../interaction/slash';
 import { mcpPromptCommands } from '../mcp';
@@ -252,6 +254,8 @@ export class SessionHost {
         return shared(live.session, frame.params.format);
       case 'session.close':
         return this.close(live);
+      case 'session.revise':
+        return this.revise(live, frame.params);
       case 'turn.submit':
         return this.submit(live, { text: frame.params.text, images: frame.params.images }, frame.params.queue);
       case 'turn.interrupt':
@@ -343,7 +347,9 @@ export class SessionHost {
     // The earlier conversation follows the reply as event frames, so the app window shows it. They go after the
     // reply, which the app needs first to know the session id.
     return ok({ ...reply, resumed: true }, () => {
-      for (const item of replayFrames(session.messages, session.tools)) this.sendReplayed(live, item);
+      for (const item of replayFrames(session.messages, session.tools, session.compactedTurns)) {
+        this.sendReplayed(live, item);
+      }
     });
   }
 
@@ -610,9 +616,31 @@ export class SessionHost {
     if (!sameStatus(toldStatus(live.session), live.told)) this.statusChanged(live);
   }
 
+  /**
+   * Retry, edit or delete at a message the owner typed, for a client's buttons: the same operation the slash
+   * commands run (src/interaction/revise.ts), so the cut, the notice and the reset every client gets are theirs
+   * too. Nothing asks here: a client that deletes asks its owner first. A refusal is the reply, with the sentence.
+   */
+  private async revise(
+    live: Live,
+    params: Extract<RequestFrame, { method: 'session.revise' }>['params'],
+  ): Promise<Served> {
+    const outcome = await reviseConversation(this.commandHost(live), {
+      action: params.action,
+      ...optional({ turn: params.turn, text: params.text }),
+    });
+    if (outcome.ok) return ok({ action: outcome.action, turn: outcome.turn, later: outcome.later });
+    // The engine's sentence names the terminal's key; a page has a Stop button.
+    if (outcome.reason === 'busy') return busy('quail is still working. Stop it, then try again.');
+    return failure(REFUSAL_CODES[outcome.reason], outcome.message);
+  }
+
   /** Send the saved conversation as event frames to every client, as an open with resume does. */
   private replayInto(live: Live): void {
-    for (const item of replayFrames(live.session.messages, live.session.tools)) this.sendReplayed(live, item);
+    const { session } = live;
+    for (const item of replayFrames(session.messages, session.tools, session.compactedTurns)) {
+      this.sendReplayed(live, item);
+    }
   }
 
   /**
@@ -663,7 +691,8 @@ export class SessionHost {
   replayForReset(): EventFrame[] {
     const live = this.live;
     if (!live) return [];
-    const bodies = replayFrames(live.session.messages, live.session.tools).slice(-live.seq || undefined);
+    const { session } = live;
+    const bodies = replayFrames(session.messages, session.tools, session.compactedTurns).slice(-live.seq || undefined);
     const first = live.seq - bodies.length + 1;
     return bodies.map(
       (item, i) =>
@@ -728,7 +757,9 @@ export class SessionHost {
   private async runTurn(live: Live, turn: RunningTurn, { text, images }: Input): Promise<void> {
     const { turnId } = turn;
     cancelCapture(live.session.id);
-    this.emitController(live, turnId, { kind: 'turn.started', turnId, input: text });
+    // The number this message gets once the session stores it: one more than the owner's messages so far.
+    const number = live.session.compactedTurns + userTurns(live.session.messages).length + 1;
+    this.emitController(live, turnId, { kind: 'turn.started', turnId, input: text, turn: number });
     let outcome: 'done' | 'interrupted' | 'error' = 'done';
     let answer = ''; // this turn's last non-empty assistant message, as the terminal keeps it for /say
     try {
@@ -860,6 +891,22 @@ export class SessionHost {
     else this.send({ kind: 'reply', requestId, ok: false, error: served.error });
   }
 }
+
+/**
+ * The protocol's code for each reason a revision is refused. A number that names no message is `notFound`; a retry
+ * of a message that is no longer the last means the client's view is out of date (`stale`); a message that can no
+ * longer be changed, or files that could not be put back, is `unavailable`.
+ */
+const REFUSAL_CODES: Record<RefusalReason, ErrorCode> = {
+  busy: 'busy',
+  nothing: 'notFound',
+  unknown: 'notFound',
+  empty: 'invalid',
+  notLast: 'stale',
+  compacted: 'unavailable',
+  shape: 'unavailable',
+  files: 'unavailable',
+};
 
 /**
  * The event as the app receives it. A tool result drops `display` (ANSI colour codes the app can't use) and an output
