@@ -1,8 +1,7 @@
+import { List, ListItem } from '@astryxdesign/core/List';
+import { Text } from '@astryxdesign/core/Text';
 import type { ReactNode } from 'react';
-import { Egg } from '../pixel/Egg';
-import { Sprite } from '../pixel/Sprite';
-import { StepGradient } from '../pixel/StepGradient';
-import { Wordmark } from '../pixel/Wordmark';
+import { Bird } from './Bird';
 
 /** Prompts worth trying first. Choosing one leaves its text in the composer; the owner sends it. */
 export const SUGGESTIONS = [
@@ -13,85 +12,47 @@ export const SUGGESTIONS = [
 ];
 
 /**
- * The bird, the wordmark and the spinning egg on one pixel grid, standing on a strip of the twilight bands. This is
- * the terminal's header card redrawn for a browser, with the same facts beside the wordmark: version, then mode and
- * model, then the folder. Each is left out when unknown. Decorative: the page's own heading names it.
+ * What an empty conversation shows: the bird, the version, then mode and model, then the folder (each left out when
+ * unknown; the folder is cut from the start because its end says which project), a line saying what to do, and the
+ * suggested prompts. The terminal's header card, redrawn for a browser.
  */
-export function BrandCard({
+export function EmptyConversation({
   version,
   mode,
   model,
   cwd,
+  onPick,
 }: {
   version?: string;
   mode?: string;
   model?: string;
   cwd?: string;
+  onPick: (text: string) => void;
 }): ReactNode {
+  const facts = [mode, model].filter(Boolean).join(' · ');
   return (
-    <div className="brand-card scale-4">
-      <div className="brand-art" aria-hidden="true">
-        <Sprite />
-      </div>
-      <div className="brand-words">
-        <div className="brand-title">
-          <Wordmark />
-          {version && <span className="brand-version">v{version}</span>}
-        </div>
-        {(mode || model) && (
-          <p className="brand-status">
-            {mode && <strong className="brand-mode">{mode}</strong>}
-            {mode && model && (
-              <span className="brand-dot" aria-hidden="true">
-                {' · '}
-              </span>
-            )}
-            {model && (
-              <span className="brand-model">
-                <bdi>{model}</bdi>
-              </span>
-            )}
-          </p>
-        )}
-        {cwd && (
-          <p className="brand-cwd">
-            <bdi>{cwd}</bdi>
-          </p>
-        )}
-      </div>
-      <div className="brand-egg" aria-hidden="true">
-        <Egg />
-      </div>
-      <StepGradient />
+    <div className="empty-conversation">
+      <Bird size="lg" />
+      <Text type="large">{version ? `quail v${version}` : 'quail'}</Text>
+      {facts && <Text type="supporting">{facts}</Text>}
+      {cwd && (
+        <Text type="supporting" className="empty-folder">
+          <bdi>{cwd}</bdi>
+        </Text>
+      )}
+      <Text type="supporting">Ask quail something, or type / for commands.</Text>
+      <Suggestions onPick={onPick} />
     </div>
   );
 }
 
-/** The quiet version for sign-in pages: bird, wordmark and egg in a row, nothing else. */
-export function BrandMark(): ReactNode {
-  return (
-    <div className="brand-mark scale-4" aria-hidden="true">
-      <Sprite />
-      <Wordmark />
-      <Egg />
-    </div>
-  );
-}
-
-/** Suggested prompts as plain rows. Choosing one hands its text to `onPick`; nothing is sent. */
+/** Suggested prompts as list rows. Choosing one hands its text to `onPick`; nothing is sent. */
 export function Suggestions({ onPick, disabled }: { onPick: (text: string) => void; disabled?: boolean }): ReactNode {
   return (
-    <ul className="suggestions" aria-label="Suggested prompts">
+    <List aria-label="Suggested prompts" className="suggestions">
       {SUGGESTIONS.map((text) => (
-        <li key={text}>
-          <button type="button" className="suggestion" disabled={disabled} onClick={() => onPick(text)}>
-            <span className="prompt-glyph" aria-hidden="true">
-              ›
-            </span>
-            {text}
-          </button>
-        </li>
+        <ListItem key={text} label={text} isDisabled={disabled} onClick={() => onPick(text)} />
       ))}
-    </ul>
+    </List>
   );
 }

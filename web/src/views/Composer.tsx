@@ -1,3 +1,8 @@
+import { Button } from '@astryxdesign/core/Button';
+import { Card } from '@astryxdesign/core/Card';
+import { ChatComposer } from '@astryxdesign/core/Chat';
+import { List, ListItem } from '@astryxdesign/core/List';
+import { Text } from '@astryxdesign/core/Text';
 import { type ClipboardEvent, type DragEvent, type ReactNode, useEffect, useRef, useState } from 'react';
 import { type CommandEntry, commandMatches, composerKey, mentionAt } from '../composer';
 import type { Connection } from '../connection';
@@ -45,6 +50,7 @@ export function Composer({
   queue,
   onError,
   waiting = false,
+  footer,
 }: {
   connection: Connection;
   sessionId: string;
@@ -53,6 +59,8 @@ export function Composer({
   onError: (message: string) => void;
   /** An approval waits: the working animation holds still so the approval is the loudest thing on screen. */
   waiting?: boolean;
+  /** The status line, shown in the composer's footer. */
+  footer?: ReactNode;
 }): ReactNode {
   const [text, setText] = useState('');
   const [images, setImages] = useState<string[]>([]);
@@ -60,6 +68,7 @@ export function Composer({
   const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
   const [selected, setSelected] = useState(0);
   const area = useRef<HTMLTextAreaElement>(null);
+  const placeholder = busy ? 'quail is working. Type to queue a message' : 'Message quail, / for commands, @ for files';
   const picker = useRef<HTMLInputElement>(null);
 
   // A suggested prompt leaves its text as a draft: show it in the box and focus it, but never send it.
@@ -167,64 +176,84 @@ export function Composer({
   }
 
   return (
-    <div className={`${busy ? 'composer working' : 'composer'}${waiting ? ' waiting' : ''}`}>
+    <div className="composer" data-busy={busy ? 'true' : undefined} data-waiting={waiting ? 'true' : undefined}>
       {queue.length > 0 && (
         <ul className="queued" aria-label="Waiting to send">
           {queue.map((q, i) => (
-            <li key={i}>{q}</li>
-          ))}
-        </ul>
-      )}
-      {menu !== 'none' && (
-        <ul className="menu glass" aria-label={menu === 'commands' ? 'Commands' : 'Files'}>
-          {suggestions.map((s, i) => (
-            <li key={s.label}>
-              <button
-                type="button"
-                tabIndex={-1}
-                className={i === selected ? 'menu-item selected' : 'menu-item'}
-                aria-current={i === selected}
-                onMouseDown={(e) => {
-                  e.preventDefault();
-                  setText(s.value);
-                  setMenu('none');
-                  area.current?.focus();
-                }}
-              >
-                <span className="menu-label">{s.label}</span>
-                {s.hint && <span className="menu-hint">{s.hint}</span>}
-              </button>
+            <li key={i}>
+              <Text type="supporting">{q}</Text>
             </li>
           ))}
         </ul>
       )}
-      {images.length > 0 && (
-        <div className="attachments">
-          {images.map((img, i) => (
-            <button
-              key={i}
-              type="button"
-              className="attachment"
-              onClick={() => setImages(images.filter((_, j) => j !== i))}
-            >
-              <img src={`data:image/*;base64,${img}`} alt={`Attachment ${i + 1}, select to remove`} />
-            </button>
-          ))}
-        </div>
+      {menu !== 'none' && (
+        <Card className="menu" padding={1}>
+          <List aria-label={menu === 'commands' ? 'Commands' : 'Files'}>
+            {suggestions.map((s, i) => (
+              <ListItem
+                key={s.label}
+                label={s.label}
+                description={s.hint && <Text type="supporting">{s.hint}</Text>}
+                isSelected={i === selected}
+                onClick={() => {
+                  setText(s.value);
+                  setMenu('none');
+                  area.current?.focus();
+                }}
+              />
+            ))}
+          </List>
+        </Card>
       )}
-      <div className="composer-row">
-        <span className="prompt-glyph" aria-hidden="true">
-          ›
-        </span>
-        <div className="composer-input">
-          <span className="block-cursor" aria-hidden="true" />
+      <ChatComposer
+        value={text}
+        onChange={setText}
+        onSubmit={() => void send(false)}
+        onStop={() => void connection.request('turn.interrupt', { sessionId }).catch(() => {})}
+        isStopShown={busy}
+        placeholder={placeholder}
+        drawer={
+          images.length > 0 && (
+            <div className="attachments">
+              {images.map((img, i) => (
+                <button
+                  key={i}
+                  type="button"
+                  className="attachment"
+                  onClick={() => setImages(images.filter((_, j) => j !== i))}
+                >
+                  <img src={`data:image/*;base64,${img}`} alt={`Attachment ${i + 1}, select to remove`} />
+                </button>
+              ))}
+            </div>
+          )
+        }
+        headerActions={
+          <>
+            <input
+              ref={picker}
+              type="file"
+              accept="image/*"
+              multiple
+              hidden
+              onChange={(e) => void addImages(e.target.files ?? [])}
+            />
+            <Button
+              variant="ghost"
+              size="sm"
+              label="Image"
+              aria-label="Attach an image"
+              onClick={() => picker.current?.click()}
+            />
+          </>
+        }
+        input={
           <textarea
             ref={area}
+            className="composer-text"
             value={text}
             rows={1}
-            placeholder={
-              busy ? 'quail is working. Type to queue a message' : 'Message quail, / for commands, @ for files'
-            }
+            placeholder={placeholder}
             aria-label="Message"
             onChange={(e) => setText(e.target.value)}
             onKeyDown={onKeyDown}
@@ -241,35 +270,9 @@ export function Composer({
               }
             }}
           />
-        </div>
-        <input
-          ref={picker}
-          type="file"
-          accept="image/*"
-          multiple
-          hidden
-          onChange={(e) => void addImages(e.target.files ?? [])}
-        />
-        <button type="button" className="quiet" onClick={() => picker.current?.click()} aria-label="Attach an image">
-          Image
-        </button>
-        {busy ? (
-          <button
-            type="button"
-            className="stop"
-            onClick={() => void connection.request('turn.interrupt', { sessionId }).catch(() => {})}
-          >
-            Stop
-          </button>
-        ) : (
-          <button type="button" className="primary" onClick={() => void send(false)} disabled={!text.trim()}>
-            Send
-          </button>
-        )}
-      </div>
-      <p className="composer-hints" aria-hidden="true">
-        ⏎ send · ⇧⏎ newline · / commands
-      </p>
+        }
+        footerActions={footer}
+      />
     </div>
   );
 }

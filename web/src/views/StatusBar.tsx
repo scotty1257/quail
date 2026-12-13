@@ -1,3 +1,6 @@
+import { Badge } from '@astryxdesign/core/Badge';
+import { Button } from '@astryxdesign/core/Button';
+import { Text } from '@astryxdesign/core/Text';
 import type { ReactNode } from 'react';
 import type { StatusLine } from '../store';
 
@@ -21,35 +24,44 @@ export function StatusBar({
 }): ReactNode {
   const percent = context?.limit ? Math.round((context.used / context.limit) * 100) : undefined;
   return (
-    <footer className="status">
-      <span className={`mode mode-${status.mode}`}>{status.mode}</span>
+    <div className="status">
+      <Badge className="mode-badge" variant="neutral" label={status.mode} />
       {onPickModel ? (
-        <button type="button" className="model" title="Change the model (/model)" onClick={onPickModel}>
-          {status.model}
-        </button>
+        <Button
+          className="model"
+          variant="ghost"
+          size="sm"
+          label={status.model}
+          tooltip="Change the model (/model)"
+          onClick={onPickModel}
+        />
       ) : (
-        <span className="model">{status.model}</span>
+        <Text type="supporting" className="model">
+          {status.model}
+        </Text>
       )}
       {onToggleAuto ? (
-        <button
-          type="button"
-          className={status.auto ? 'flag flag-auto on' : 'flag flag-auto'}
+        <Button
+          className={status.auto ? 'flag auto on' : 'flag auto'}
+          variant={status.auto ? 'secondary' : 'ghost'}
+          size="sm"
+          label="auto"
           aria-pressed={status.auto}
-          disabled={approvalWaiting}
-          title={approvalWaiting ? 'Answer the waiting approval first' : 'Approve edits and commands without asking'}
+          isDisabled={approvalWaiting}
+          tooltip={approvalWaiting ? 'Answer the waiting approval first' : 'Approve edits and commands without asking'}
           onClick={onToggleAuto}
-        >
-          auto
-        </button>
+        />
       ) : (
-        status.auto && <span className="flag flag-auto">auto</span>
+        status.auto && <Badge variant="neutral" label="auto" />
       )}
-      {status.planMode && <span className="flag flag-plan">plan</span>}
+      {status.planMode && <Badge variant="neutral" label="plan" />}
       {context && (
         <span className="context" title={`${context.used.toLocaleString('en')} tokens sent with the last request`}>
-          {percent === undefined ? `${Math.round(context.used / 1000)}k tokens` : `${percent}% context`}
+          <Text type="supporting">
+            {percent === undefined ? `${Math.round(context.used / 1000)}k tokens` : `${percent}% context`}
+          </Text>
         </span>
       )}
-    </footer>
+    </div>
   );
 }

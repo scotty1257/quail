@@ -7,7 +7,7 @@ import { Composer } from '../web/src/views/Composer';
 
 const connection = { request: () => new Promise(() => {}) } as unknown as Connection;
 
-const composer = (props: { busy?: boolean; waiting?: boolean } = {}) =>
+const composer = (props: { busy?: boolean; waiting?: boolean; queue?: string[] } = {}) =>
   renderToStaticMarkup(
     createElement(Composer, { connection, sessionId: 's', busy: false, queue: [], onError: () => {}, ...props }),
   );
@@ -33,18 +33,62 @@ describe('the draft store', () => {
 });
 
 describe('the composer markup', () => {
-  it('is a prompt glyph, a labelled box and a hints line, with no inline style', () => {
+  it('is a labelled box with both placeholders, an image button, a Send button and no markup of the old look', () => {
     const html = composer();
-    expect(html).toContain('<span class="prompt-glyph" aria-hidden="true">›</span>');
-    expect(html).toContain('<p class="composer-hints" aria-hidden="true">');
     expect(html).toContain('aria-label="Message"');
     expect(html).toContain('placeholder="Message quail, / for commands, @ for files"');
-    expect(html).not.toContain('style=');
+    expect(html).toContain('aria-label="Attach an image"');
+    expect(html).toMatch(/aria-label="Send/);
+    expect(html).not.toContain('prompt-glyph');
+    expect(html).not.toContain('composer-hints');
+    expect(html).not.toContain('block-cursor');
+    expect(badNesting(html)).toEqual([]);
   });
 
-  it('marks a busy composer and one that waits on an approval', () => {
-    expect(composer()).toContain('class="composer"');
-    expect(composer({ busy: true })).toContain('class="composer working"');
-    expect(composer({ busy: true, waiting: true })).toContain('class="composer working waiting"');
+  it('sets no inline style of quail’s own (Astryx sets custom properties on its own elements)', () => {
+    const styled = composer().match(/<[^>]*\sstyle=[^>]*>/g) ?? [];
+    expect(styled.filter((tag) => !/class="astryx-/.test(tag))).toEqual([]);
+  });
+
+  it('says it is busy or waiting on an approval with data attributes, and swaps Send for Stop while busy', () => {
+    const idle = composer();
+    expect(idle).not.toContain('data-busy');
+    expect(idle).not.toContain('data-waiting');
+    expect(idle).toMatch(/aria-label="Send/);
+    const busy = composer({ busy: true });
+    expect(busy).toContain('data-busy="true"');
+    expect(busy).not.toContain('data-waiting');
+    expect(busy).toContain('placeholder="quail is working. Type to queue a message"');
+    expect(busy).toMatch(/aria-label="Stop/);
+    const waiting = composer({ busy: true, waiting: true });
+    expect(waiting).toContain('data-busy="true"');
+    expect(waiting).toContain('data-waiting="true"');
+  });
+
+  it('lists the messages waiting to send', () => {
+    const html = composer({ queue: ['first', 'second'] });
+    expect(html).toContain('aria-label="Waiting to send"');
+    expect(html).toContain('first');
+    expect(html).toContain('second');
   });
 });
+
+/** Block elements found inside an inline or paragraph one: the nesting browsers reject. */
+function badNesting(markup: string): string[] {
+  const inline = new Set(['p', 'span', 'label', 'a', 'button']);
+  const block = new Set(['form', 'ol', 'ul', 'div', 'section', 'h2', 'h3', 'textarea']);
+  const stack: string[] = [];
+  const bad: string[] = [];
+  for (const m of markup.matchAll(/<(\/?)([a-z0-9]+)\b[^>]*?(\/?)>/g)) {
+    const [, close, tag, selfClose] = m;
+    if (['input', 'br', 'img', 'hr', 'svg', 'path', 'rect', 'circle'].includes(tag) || selfClose) continue;
+    if (close) {
+      stack.length = Math.max(0, stack.lastIndexOf(tag));
+      continue;
+    }
+    const parent = stack.find((t) => inline.has(t));
+    if (parent && block.has(tag)) bad.push(`<${tag}> in <${parent}>`);
+    stack.push(tag);
+  }
+  return bad;
+}

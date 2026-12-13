@@ -192,6 +192,76 @@ button.row-title:disabled {
 
 /* == Conversation == */
 
+/* The conversation: a centred column the height of the main area. ChatLayout scrolls inside it and docks the composer. */
+.conversation {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: calc(var(--spacing-8) * 26);
+  min-width: 0;
+  height: 100%;
+  margin-inline: auto;
+}
+
+.conversation > * {
+  flex: 1;
+  min-height: 0;
+}
+
+/* The mode badge is one of the six places quail's purple shows. */
+.mode-badge {
+  background-color: var(--color-accent-muted);
+  color: var(--color-text-accent);
+}
+
+/* The empty conversation: bird, name, facts and prompts in one centred column. */
+.empty-conversation {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--spacing-2);
+  width: 100%;
+  min-width: 0;
+  text-align: center;
+}
+
+.empty-folder {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  /* Right to left puts the ellipsis at the start, so the project's own name stays; the bdi keeps the text itself left to right. */
+  direction: rtl;
+}
+
+.suggestions {
+  width: 100%;
+  margin-block-start: var(--spacing-4);
+  text-align: start;
+}
+
+/* What sits above the composer: the error line and a command's question. */
+.dock {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-2);
+  min-width: 0;
+}
+
+.prompt {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-2);
+  max-height: calc(var(--spacing-8) * 10);
+  overflow-y: auto;
+}
+
+.prompt-answers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-2);
+}
+
 /* The transcript: one column of rows with room between them. */
 .transcript {
   display: flex;
@@ -575,6 +645,83 @@ button.row-title:disabled {
 }
 
 /* == Composer == */
+
+.composer {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-2);
+  min-width: 0;
+}
+
+.composer-text {
+  box-sizing: border-box;
+  width: 100%;
+  max-height: calc(var(--spacing-8) * 5);
+  padding: var(--spacing-2) var(--spacing-3);
+  border: none;
+  outline: none;
+  resize: none;
+  background: transparent;
+  color: var(--color-text-primary);
+  font: inherit;
+  /* The box grows with its text where the browser can, and scrolls past its maximum. */
+  field-sizing: content;
+}
+
+.composer-text::placeholder {
+  color: var(--color-text-secondary);
+}
+
+/* The composer holds still while an approval waits, so the approval is the loudest thing on screen. */
+.composer[data-waiting] {
+  opacity: 0.85;
+}
+
+.queued {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+
+.attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-2);
+  padding: var(--spacing-2);
+}
+
+.attachment {
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+}
+
+.attachment img {
+  display: block;
+  max-height: calc(var(--spacing-8) * 2);
+  border-radius: var(--radius-container);
+}
+
+/* The status line under the box: mode, model, auto, plan and context use in a wrapping row. */
+.status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-2);
+  min-width: 0;
+}
+
+.status .model {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 
 /* == Sign in == */
 

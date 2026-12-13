@@ -3,70 +3,79 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { Connection } from '../web/src/connection';
 import { applyFrame, type Conversations, emptyConversation } from '../web/src/store';
-import { BrandCard, SUGGESTIONS, Suggestions } from '../web/src/views/Brand';
+import { EmptyConversation, SUGGESTIONS, Suggestions } from '../web/src/views/Brand';
 import { Conversation } from '../web/src/views/Conversation';
 
 const html = (el: Parameters<typeof renderToStaticMarkup>[0]) => renderToStaticMarkup(el);
 const count = (out: string, needle: string | RegExp) =>
   typeof needle === 'string' ? out.split(needle).length - 1 : (out.match(needle) ?? []).length;
 
-describe('the brand card', () => {
+describe('the empty conversation', () => {
   const facts = { version: '0.4.0', mode: 'code', model: 'qwen3-coder', cwd: '/srv/projects/parser' };
-  const card = html(createElement(BrandCard, facts));
+  const card = html(createElement(EmptyConversation, { ...facts, onPick: () => {} }));
 
-  it('holds the bird, the wordmark, the egg and the ground strip once each', () => {
-    expect(count(card, 'class="pixel-sprite"')).toBe(1);
-    expect(count(card, 'class="pixel-wordmark"')).toBe(1);
-    expect(count(card, '<canvas class="pixel-egg"')).toBe(1);
-    expect(count(card, 'class="step-gradient"')).toBe(1);
-    expect(card).toContain('class="brand-card scale-4"');
-    expect(card).not.toContain('style=');
+  it('holds one bird and none of the old pixel wordmark, egg or ground strip', () => {
+    expect(count(card, 'pixel-sprite')).toBe(1);
+    for (const gone of ['pixel-wordmark', 'pixel-egg', 'step-gradient', 'brand-card']) expect(card).not.toContain(gone);
   });
 
-  it('shows the version, mode, model and folder the terminal card shows', () => {
-    expect(card).toContain('<span class="brand-version">v0.4.0</span>');
-    expect(card).toMatch(/<strong class="brand-mode">code<\/strong>/);
-    expect(card).toContain('<span class="brand-model"><bdi>qwen3-coder</bdi></span>');
-    expect(card).toContain('<span class="brand-dot" aria-hidden="true"> · </span>');
-    expect(card).toContain('<p class="brand-cwd"><bdi>/srv/projects/parser</bdi></p>');
+  it('shows the version, mode and model, the folder, the line and the prompts', () => {
+    expect(card).toContain('quail v0.4.0');
+    expect(card).toContain('code · qwen3-coder');
+    expect(card).toContain('<bdi>/srv/projects/parser</bdi>');
+    expect(card).toContain('Ask quail something, or type / for commands.');
+    for (const text of SUGGESTIONS) expect(card).toContain(text);
+    expect(badNesting(card)).toEqual([]);
   });
 
   it('leaves out what it does not know', () => {
-    const bare = html(createElement(BrandCard));
-    for (const cls of ['brand-status', 'brand-cwd', 'brand-version', 'brand-tagline']) expect(bare).not.toContain(cls);
+    const bare = html(createElement(EmptyConversation, { onPick: () => {} }));
+    expect(bare).toContain('>quail<');
+    expect(bare).not.toContain('quail v');
+    expect(bare).not.toContain('·');
+    expect(bare).not.toContain('<bdi>');
+    const modeOnly = html(createElement(EmptyConversation, { mode: 'ask', onPick: () => {} }));
+    expect(modeOnly).toContain('ask');
+    expect(modeOnly).not.toContain('·');
   });
 });
 
 describe('the suggestions', () => {
   it('are the four prompts in order, as buttons in a labelled list', () => {
     const out = html(createElement(Suggestions, { onPick: () => {} }));
-    expect(out).toContain('<ul class="suggestions" aria-label="Suggested prompts">');
-    const labels = [...out.matchAll(/<button[^>]*>.*?<\/span>([^<]*)<\/button>/g)].map((m) => m[1]);
+    expect(out).toMatch(/<ul aria-label="Suggested prompts"/);
+    const labels = [...out.matchAll(/<button[^>]*><span[^>]*>([^<]*)<\/span><\/button>/g)].map((m) => m[1]);
     expect(labels).toEqual(SUGGESTIONS);
     expect(SUGGESTIONS).toHaveLength(4);
-    expect(count(out, '<span class="prompt-glyph" aria-hidden="true">›</span>')).toBe(4);
-    expect(out).not.toContain('disabled');
+    expect(out).not.toContain('aria-disabled');
   });
 
   it('can be disabled all at once', () => {
     const out = html(createElement(Suggestions, { onPick: () => {}, disabled: true }));
-    expect(count(out, 'disabled=""')).toBe(4);
+    expect(count(out, '<button type="button" aria-disabled="true"')).toBe(4);
   });
 });
 
 describe('the conversation page', () => {
-  const connection = { onEvent: () => () => {}, request: () => new Promise(() => {}) } as unknown as Connection;
+  const connection = {
+    onEvent: () => () => {},
+    request: () => new Promise(() => {}),
+    engineVersion: '0.4.0',
+  } as unknown as Connection;
   const page = (state: ReturnType<typeof emptyConversation>) => {
     const conversations = { subscribe: () => () => {}, get: () => state } as unknown as Conversations;
     return html(createElement(Conversation, { connection, conversations, sessionId: 's' }));
   };
 
-  it('greets an empty conversation with the card, a line and the prompts', () => {
+  it('greets an empty conversation with the bird, a line and the prompts', () => {
     const out = page(emptyConversation({ mode: 'ask' }));
-    expect(out).toContain('class="brand-card scale-4"');
-    expect(out).toContain('<strong class="brand-mode">ask</strong>');
+    expect(count(out, 'pixel-sprite')).toBe(1);
+    expect(out).toContain('quail v');
+    expect(out).toContain('ask');
     expect(out).toContain('Ask quail something, or type / for commands.');
     for (const text of SUGGESTIONS) expect(out).toContain(text);
+    expect(out).not.toContain('<main');
+    expect(badNesting(out)).toEqual([]);
   });
 
   it('shows the busy line while quail works, but not while an approval waits', () => {
@@ -83,7 +92,8 @@ describe('the conversation page', () => {
     };
     const busy = page(withUser);
     expect(busy).toContain('class="busy-line" role="status"');
-    expect(busy).not.toContain('brand-card');
+    expect(busy).not.toContain('pixel-sprite');
+    expect(busy).not.toContain('<main');
     const waiting = page({
       ...withUser,
       transcript: {
@@ -107,3 +117,23 @@ describe('the conversation page', () => {
     expect(waiting).not.toContain('busy-line');
   });
 });
+
+/** Block elements found inside an inline or paragraph one: the nesting browsers reject. */
+function badNesting(markup: string): string[] {
+  const inline = new Set(['p', 'span', 'label', 'a', 'button']);
+  const block = new Set(['form', 'ol', 'ul', 'div', 'section', 'h2', 'h3', 'textarea']);
+  const stack: string[] = [];
+  const bad: string[] = [];
+  for (const m of markup.matchAll(/<(\/?)([a-z0-9]+)\b[^>]*?(\/?)>/g)) {
+    const [, close, tag, selfClose] = m;
+    if (['input', 'br', 'img', 'hr', 'svg', 'path', 'rect', 'circle'].includes(tag) || selfClose) continue;
+    if (close) {
+      stack.length = Math.max(0, stack.lastIndexOf(tag));
+      continue;
+    }
+    const parent = stack.find((t) => inline.has(t));
+    if (parent && block.has(tag)) bad.push(`<${tag}> in <${parent}>`);
+    stack.push(tag);
+  }
+  return bad;
+}

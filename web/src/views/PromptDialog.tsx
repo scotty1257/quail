@@ -1,6 +1,11 @@
-import { type ReactNode, useState } from 'react';
+import { Button } from '@astryxdesign/core/Button';
+import { Card } from '@astryxdesign/core/Card';
+import { Heading } from '@astryxdesign/core/Heading';
+import { List, ListItem } from '@astryxdesign/core/List';
+import { Text } from '@astryxdesign/core/Text';
+import { TextInput } from '@astryxdesign/core/TextInput';
+import { type KeyboardEvent, type ReactNode, useState } from 'react';
 import type { PromptRequest } from '../store';
-import { InlineField } from './page';
 
 type PickItem = PromptRequest['items'][number];
 
@@ -42,59 +47,51 @@ export function PromptDialog({
   const searchable = !confirm && prompt.items.length > SEARCH_FROM;
   const shown = searchable ? filterPickItems(prompt.items, query) : prompt.items;
   return (
-    <section
-      className={confirm ? 'prompt prompt-confirm glass' : 'prompt glass'}
+    <Card
+      className="prompt"
       role="dialog"
       aria-label={prompt.title}
-      onKeyDown={(e) => {
+      onKeyDown={(e: KeyboardEvent) => {
         if (e.key === 'Escape') onAnswer(null);
       }}
     >
-      <h2>{prompt.title}</h2>
-      {prompt.body && <p>{prompt.body}</p>}
+      <Heading level={2}>{prompt.title}</Heading>
+      {prompt.body && <Text>{prompt.body}</Text>}
       {prompt.patch && <pre className="code">{prompt.patch}</pre>}
       {confirm ? (
-        <div className="approval-choices">
+        <div className="prompt-answers">
           {prompt.items.map((item) => (
-            <button key={item.value} type="button" onClick={() => onAnswer(item.value)}>
-              {item.label}
-            </button>
+            <Button key={item.value} variant="secondary" label={item.label} onClick={() => onAnswer(item.value)} />
           ))}
         </div>
       ) : (
         <>
           {searchable && (
-            <InlineField label="Search">
-              <input
-                type="search"
-                className="prompt-search"
-                placeholder={`${prompt.items.length} to choose from`}
-                value={query}
-                // biome-ignore lint/a11y/noAutofocus: the dialog opened because the owner asked to choose; typing is next
-                autoFocus
-                onChange={(e) => setQuery(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && shown[0]) onAnswer(shown[0].value);
-                }}
-              />
-            </InlineField>
+            <TextInput
+              type="search"
+              label="Search"
+              placeholder={`${prompt.items.length} to choose from`}
+              value={query}
+              // The dialog opened because the owner asked to choose, so typing is next.
+              hasAutoFocus
+              onChange={setQuery}
+              onEnter={() => shown[0] && onAnswer(shown[0].value)}
+            />
           )}
-          {searchable && shown.length === 0 && <p className="muted">Nothing matches {query}.</p>}
-          <ul className="prompt-items">
+          {searchable && shown.length === 0 && <Text type="supporting">Nothing matches {query}.</Text>}
+          <List className="prompt-items">
             {shown.map((item) => (
-              <li key={item.value}>
-                <button type="button" onClick={() => onAnswer(item.value)}>
-                  <span>{item.label}</span>
-                  {item.hint && <span className="menu-hint">{item.hint}</span>}
-                </button>
-              </li>
+              <ListItem
+                key={item.value}
+                label={item.label}
+                description={item.hint && <Text type="supporting">{item.hint}</Text>}
+                onClick={() => onAnswer(item.value)}
+              />
             ))}
-          </ul>
-          <button type="button" className="quiet" onClick={() => onAnswer(null)}>
-            Cancel
-          </button>
+          </List>
+          <Button variant="ghost" label="Cancel" onClick={() => onAnswer(null)} />
         </>
       )}
-    </section>
+    </Card>
   );
 }

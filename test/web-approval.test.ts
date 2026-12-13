@@ -212,7 +212,7 @@ describe('the prompt dialog', () => {
     expect(html).toContain('role="dialog"');
     expect(html).toContain('ornith');
     expect(html).toContain('current');
-    expect(html).toMatch(/<button[^>]*>Cancel<\/button>/);
+    expect(html).toMatch(/<button[^>]*>.*?>Cancel<\/span>/);
   });
 
   it("shows a confirm prompt's body and patch, with its answers as buttons", () => {
@@ -230,7 +230,7 @@ describe('the prompt dialog', () => {
     });
     expect(html).toContain('Two files changed since then.');
     expect(html).toContain('+new');
-    expect(html).toMatch(/<button[^>]*>Keep my files<\/button>/);
+    expect(html).toMatch(/<button[^>]*>.*?>Keep my files<\/span>/);
     expect(html).not.toContain('Cancel');
   });
 });
@@ -276,6 +276,7 @@ describe('a long pick list, such as every OpenRouter model', () => {
         onPickModel: () => {},
       }),
     );
-    expect(html).toMatch(/<button[^>]*title="Change the model[^"]*"[^>]*>openrouter\/qwen\/qwen3-coder<\/button>/);
+    expect(html).toMatch(/<button[^>]*>.*?>openrouter\/qwen\/qwen3-coder<\/span>/);
+    expect(html).toContain('Change the model (/model)');
   });
 });

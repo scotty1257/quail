@@ -289,6 +289,13 @@ describe('the status bar', () => {
     for (const text of ['code', 'ornith', 'auto', 'plan', '37%']) expect(out).toContain(text);
   });
 
+  it('wears the mode as a badge the stylesheet tints purple', () => {
+    const out = renderToStaticMarkup(
+      createElement(StatusBar, { status: { mode: 'ask', model: 'm', auto: false } as never }),
+    );
+    expect(out).toMatch(/class="[^"]*mode-badge[^"]*"[^>]*>.*?>ask</);
+  });
+
   it('the auto switch is disabled while an approval waits', () => {
     const bar = (approvalWaiting: boolean) =>
       renderToStaticMarkup(
@@ -298,7 +305,9 @@ describe('the status bar', () => {
           onToggleAuto: () => {},
         }),
       );
-    expect(bar(false)).toMatch(/<button[^>]*aria-pressed="false"[^>]*>auto<\/button>/);
-    expect(bar(true)).toMatch(/<button[^>]*disabled=""[^>]*>auto<\/button>/);
+    expect(bar(false)).toMatch(/<button[^>]*aria-pressed="false"[^>]*>.*?>auto<\/span>/);
+    expect(bar(true)).toMatch(
+      /<button[^>]*aria-pressed="false"[^>]*(disabled=""|aria-disabled="true")[^>]*>.*?>auto<\/span>/,
+    );
   });
 });

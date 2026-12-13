@@ -135,7 +135,7 @@ describe('labels, loading and empty states', () => {
     expect(home).not.toContain('brand-card');
     for (const text of SUGGESTIONS)
       expect(home).toMatch(
-        new RegExp(`<button[^>]*disabled=""[^>]*>.*?${text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`),
+        new RegExp(`<button[^>]*aria-disabled="true"[^>]*>.*?${text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`),
       );
   });
 
