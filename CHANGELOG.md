@@ -59,6 +59,12 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - `quail pull`, `/model`, `quail models` and `quail doctor` show a model's size and no longer judge whether it fits in memory: no "too big", "tight fit" or "fits" labels, no refusal or second enter for a big quant, and `quail pull --force` is gone. With no quant named, `quail pull` takes Q4_K_M, or lists the quants and their sizes when the repo has none.
 
 ### Fixed
+- Auto mode asks before `rm -f` on a file made or changed since the turn started, yours or quail's: `/rewind` could not bring it back as it was. Before, a file you saved while quail was working could be deleted unasked.
+- Auto mode asks before a capital `RM -rf` behind a wrapper (`find -execdir`, `env -C`, `ssh`, `sh -c`, `arch`, `script`), as it does for `rm`.
+- `/rewind` and `/retry` name the nested git repositories they left alone, and no longer count them as restored or deleted files.
+- A folder that stops being a git repository of its own (its `.git` was removed) joins the checkpoints at the next turn; a rewind to before that point keeps its files and says so.
+- The "Checkpoints leave out …" notice says why (an unreadable file, or a repository with no commit yet) and what to do, and no longer goes missing when git answers in a language other than English. File and folder names in checkpoint notices are made safe to print.
+- After a failed checkpoint, quail says "Checkpoints are working again." once they do, and auto mode stops asking before every `rm -f` without a restart.
 - Auto mode asks before `rm -rf` on anything inside a folder that is, or used to be, a git repository of its own (a nested clone, submodule or worktree; one whose `.git` was removed or moved away), and in a folder git can't look into: `/rewind` can't bring those files back.
 - Checkpoints keep working when the project holds a file git can't read, or a sub-folder with `git init` and no commit yet; only that file or folder is left out, and quail tells you once which. A checkpoint still fails with a warning when a file an earlier checkpoint holds has changed and can no longer be read, and `/rewind` does not write the old copy over it.
 - quail tells you once per session which folders in the project are git repositories of their own, since `/rewind` can't restore files in them.
