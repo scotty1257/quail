@@ -425,9 +425,11 @@ describe('watchdog outside the main loop', () => {
     expect(await Promise.race([s.compact(sig()), later(3000, 'still waiting')])).toBe('unfinished');
     expect(s.messages).toEqual(before);
     expect(s.perf.watchdogTrips).toBe(1);
-    // Past the trigger (0.78) but below the trim level (0.95): only the cooldown keeps it from summarizing again.
+    // Past the trigger (0.78) but below the trim level (0.95). A /compact that gave up changed nothing, so it holds
+    // off no automatic summary; an automatic one that gives up waits out the cooldown in the turn loop
+    // (compaction.test.ts).
     s.lastPromptTokens = Math.round(s.contextBudget * 0.9);
-    expect(s.shouldCompact()).toBe(false);
+    expect(s.shouldCompact()).toBe('summarize');
   });
 
   it('says a summary cut off mid-reply did not finish, and leaves the conversation alone', async () => {

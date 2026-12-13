@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mergePinned, parsePinned, renderPinned } from '../src/agent/compaction';
 import type { AgentEvent } from '../src/agent/session';
 import { type Config, DEFAULTS } from '../src/config';
@@ -192,6 +192,48 @@ describe('compaction in the loop', () => {
     s.clear(); // a new conversation starts again from position 0
     expect(s.position(2)).toBe(2);
     expect(s.indexAt(0)).toBe(0);
+  });
+
+  describe('the cooldown after a summary that did not happen', () => {
+    const filler = ' padding'.repeat(120);
+    /** A session of three turns, past a trigger it was never compacted for. */
+    async function threeTurns() {
+      const s = await session();
+      s.config.compaction = { trigger: 0.99, target: 0.3, cooldownSteps: 3 }; // nothing automatic while it fills
+      fake.script = [{ content: 'answer one' }, { content: 'answer two' }, { content: 'answer three' }];
+      for (const q of ['first', 'second', 'third']) await go(s, `${q} question${filler}`);
+      s.config.compaction = { trigger: 0.05, target: 0.3, cooldownSteps: 3 };
+      expect(s.shouldCompact()).toBe('summarize');
+      return s;
+    }
+
+    // A /compact the owner stopped changed nothing, so the next request may summarise as if it had never run.
+    it('does not start when the owner stopped the summary', async () => {
+      const s = await threeTurns();
+      fake.responder = (r) => (isCompaction(r) ? { hang: true } : undefined);
+      const stop = new AbortController();
+      const compacting = s.compact(stop.signal).catch(() => 'threw');
+      await vi.waitFor(() => expect(fake.requests.some(isCompaction)).toBe(true));
+      stop.abort();
+      expect(await compacting).not.toBe('compacted');
+      expect(s.shouldCompact()).toBe('summarize');
+    });
+
+    it('does not start when /compact failed', async () => {
+      const s = await threeTurns();
+      fake.responder = (r) => (isCompaction(r) ? { error: { status: 500, message: 'the model gave up' } } : undefined);
+      expect(await s.compact().catch(() => 'threw')).not.toBe('compacted');
+      expect(s.shouldCompact()).toBe('summarize');
+    });
+
+    // An automatic summary that came back unfinished is not asked for again on every step of the turn.
+    it('still holds off an automatic summary that came back unfinished for the cooldown', async () => {
+      const s = await threeTurns();
+      fake.responder = (r) => (isCompaction(r) ? { content: '' } : undefined);
+      fake.script = [grep('lorem'), grep('ipsum'), { content: 'done' }];
+      await go(s, 'look around');
+      expect(fake.requests.filter(isCompaction)).toHaveLength(1);
+    });
   });
 
   it('maps message counts to positions and back when nothing has been compacted', async () => {

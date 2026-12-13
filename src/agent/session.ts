@@ -568,8 +568,8 @@ export class Session {
   async compact(signal?: AbortSignal, o: { budget?: number } = {}): Promise<CompactOutcome> {
     const c = this.config.compaction;
     if (!this.messages.some((m) => m.role === 'user') || this.messages.length < 3) return 'nothing';
-    // The cooldown starts with the attempt: a failed summary must not be retried on every step.
-    this.sinceCompaction = 0;
+    // The cooldown starts only with a summary that was made: a /compact that was stopped or failed changed nothing,
+    // so it must not hold off the next automatic one. The turn loop starts it after a failed automatic attempt.
     const tokensOf = messageTokens(this.model, reasoningReplay(this.config, this.model));
     // Keep whole turns from the end while they fit in the target (minus room for the summary).
     const allowance = Math.max(
@@ -592,7 +592,7 @@ export class Session {
     const same =
       this.messages.length === asked.count && this.messages[0] === asked.first && this.messages.at(-1) === asked.last;
     if (!same) return 'changed';
-    // The server stalled or cut the reply off; the cooldown above keeps it from retrying every step.
+    // The server stalled or cut the reply off; the turn loop's cooldown keeps it from retrying every step.
     if (raw === undefined) return 'unfinished';
     const facts = parsePinned(raw);
     if (!facts && !raw.trim()) return 'unfinished';
@@ -956,6 +956,8 @@ export class Session {
           yield { type: 'compacting' };
           const before = this.contextUsage;
           if ((await this.compact(opts.signal)) === 'compacted') yield { type: 'compacted', before };
+          // A summary that did not come back waits out the cooldown too, so a stalled server isn't asked every step.
+          else this.sinceCompaction = 0;
         } else if (compaction === 'trim') {
           let dropped = 0;
           if (this.trimToolOutput()) yield { type: 'notice', text: 'Context nearly full — dropped older tool output' };
@@ -1533,6 +1535,8 @@ export class Session {
     const before = this.contextUsage;
     if ((await this.compact(signal, { budget: this.budgetFor(model) })) === 'compacted')
       yield { type: 'compacted', before };
+    // As in the turn loop: a summary that did not come back is not asked for again at the next step.
+    else this.sinceCompaction = 0;
     if (this.fitsModel(model)) return true;
     if (this.trimToolOutput(1)) yield { type: 'notice', text: 'Context nearly full — dropped older tool output' };
     if (this.fitsModel(model)) return true;
