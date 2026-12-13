@@ -113,6 +113,16 @@ describe('the browser stylesheet', () => {
     expect(markers).toEqual(['Frame', 'Pages', 'Conversation', 'Composer', 'Sign in']);
   });
 
+  it('sets text fields to the large size on a coarse pointer, so iOS Safari does not zoom on focus', () => {
+    const block = CSS.match(/@media \(pointer: coarse\)\s*\{([\s\S]*?\n)\}/)?.[1] ?? '';
+    const rule = block.match(/input,\s*textarea,\s*textarea\.composer-text\s*\{([^}]*)\}/)?.[1] ?? '';
+    expect(rule).toMatch(/font-size:\s*var\(--font-size-lg\)/);
+    // The Frame section holds it, and Astryx's own rules sit in a cascade layer, so this unlayered rule wins.
+    const raw = readFileSync(join(ROOT, 'web', 'src', 'app.css'), 'utf8');
+    const frame = raw.slice(raw.indexOf('/* == Frame == */'), raw.indexOf('/* == Pages == */'));
+    expect(frame).toContain('@media (pointer: coarse)');
+  });
+
   it('caps field rows at the form width on wide pages, so a text field is not stretched across the page', () => {
     const cap = 'max-width: calc(var(--spacing-8) * 24)';
     for (const selector of ['.inline-form', '.field-row']) {

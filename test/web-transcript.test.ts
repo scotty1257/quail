@@ -248,6 +248,11 @@ describe('the transcript stylesheet', () => {
     expect(css).toMatch(/\.tool \.astryx-collapsible-trigger > \.astryx-icon[^{]*\{[^}]*width:\s*var\(--spacing-\d+\)/);
   });
 
+  it('paints a code block on the muted background, which stays visible on the light theme, with a readable label', () => {
+    expect(rule('.code-block')).toMatch(/background-color:\s*var\(--color-background-muted\)/);
+    expect(rule('.code-head')).toMatch(/font-size:\s*var\(--font-size-sm\)/);
+  });
+
   it('truncates the tool cells with an ellipsis', () => {
     expect(rule('.tool-cell')).toMatch(/text-overflow:\s*ellipsis/);
   });

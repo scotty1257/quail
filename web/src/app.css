@@ -93,6 +93,19 @@
   gap: var(--spacing-2);
 }
 
+/*
+ * iOS Safari zooms the page when a text field under 16px takes focus, and Astryx's body size is 14px. Astryx's rules
+ * sit in a cascade layer, so these unlayered ones win. `.composer-text` sets `font: inherit` later in the file, so
+ * its entry carries the element name to outrank it.
+ */
+@media (pointer: coarse) {
+  input,
+  textarea,
+  textarea.composer-text {
+    font-size: var(--font-size-lg);
+  }
+}
+
 /* == Pages == */
 
 .page-section {
@@ -502,7 +515,7 @@ button.row-title:disabled {
   margin-block: var(--spacing-3);
   overflow: hidden;
   border-radius: var(--radius-container);
-  background-color: var(--color-background-card);
+  background-color: var(--color-background-muted);
 }
 
 .code-head {
@@ -512,7 +525,7 @@ button.row-title:disabled {
   gap: var(--spacing-2);
   padding: var(--spacing-1) var(--spacing-2) var(--spacing-1) var(--spacing-3);
   color: var(--color-text-secondary);
-  font-size: var(--font-size-xs);
+  font-size: var(--font-size-sm);
 }
 
 .code-block .code {
