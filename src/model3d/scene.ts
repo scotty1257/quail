@@ -53,6 +53,15 @@ const PIECE = /^[fev][1-9]\d*$/;
 const finite = z.number().refine(Number.isFinite, 'must be a finite number');
 const vec3 = z.tuple([finite, finite, finite]);
 
+/** A camera as it may arrive from outside the engine (a viewer's hand move, a saved scene): strict, every number finite. */
+export const cameraSchema: z.ZodType<Camera> = z.strictObject({
+  azimuth: finite,
+  elevation: finite.refine((e) => e >= -90 && e <= 90, 'must be between -90 and 90'),
+  distance: finite.refine((d) => d > 0, 'must be more than 0'),
+  target: vec3,
+  projection: z.enum(['perspective', 'orthographic']),
+});
+
 /**
  * The scene as it may arrive from outside the engine: a client's frame, or the saved session's column. Strict, so a
  * field quail doesn't know is refused rather than carried along, and every number finite.
@@ -64,13 +73,7 @@ export const sceneSchema: z.ZodType<Scene> = z.strictObject({
     size: z.number().int().nonnegative(),
     mtimeMs: finite,
   }),
-  camera: z.strictObject({
-    azimuth: finite,
-    elevation: finite.refine((e) => e >= -90 && e <= 90, 'must be between -90 and 90'),
-    distance: finite.refine((d) => d > 0, 'must be more than 0'),
-    target: vec3,
-    projection: z.enum(['perspective', 'orthographic']),
-  }),
+  camera: cameraSchema,
   clip: z
     .strictObject({
       axis: z.enum(['x', 'y', 'z']),

@@ -20,6 +20,7 @@ import { DecisionBroker } from './broker';
 import { isDataRequest } from './data';
 import type { ErrorCode } from './protocol/errors';
 import type { Frame } from './protocol/frames';
+import { type MeshServed, ViewerBridge, type ViewerRequest } from './viewerlink';
 
 type RequestFrame = Extract<Frame, { kind: 'request' }>;
 type EventFrame = Extract<Frame, { kind: 'event' }>;
@@ -44,6 +45,11 @@ export interface HostOptions {
    * none, so voice.speak does nothing there. It is never awaited: speech must not hold up the next turn.
    */
   speak?: (markdown: string) => void;
+  /**
+   * How many clients follow this conversation. Only the session hub passes it, and only then is the conversation's 3D
+   * viewer linked to its clients (viewerlink.ts): the stdio helper's app has no viewer.
+   */
+  viewers?: () => number;
 }
 
 type ErrorBody = { code: ErrorCode; message: string };
@@ -105,6 +111,8 @@ export class SessionHost {
   private readonly briefing: (config: Config) => Promise<string>;
   private readonly broker: DecisionBroker;
   private readonly speak?: (markdown: string) => void;
+  /** The link between the conversation's 3D viewer and the clients; absent outside the hub. */
+  private readonly viewer?: ViewerBridge;
   private live?: Live;
 
   constructor(o: HostOptions) {
@@ -112,6 +120,15 @@ export class SessionHost {
     this.send = o.send;
     this.briefing = o.briefing ?? briefingPrompt;
     this.speak = o.speak;
+    const viewers = o.viewers;
+    if (viewers)
+      this.viewer = new ViewerBridge({
+        emit: (controller) => {
+          if (this.live) this.emitController(this.live, undefined, controller);
+        },
+        session: () => this.live?.session,
+        viewers,
+      });
     this.broker =
       o.broker ??
       new DecisionBroker({
@@ -165,7 +182,12 @@ export class SessionHost {
         })),
       });
     }
-    if (frame.method === 'session.live' || frame.method === 'session.attach' || isDataRequest(frame)) {
+    if (
+      frame.method === 'session.live' ||
+      frame.method === 'session.attach' ||
+      frame.method === 'viewer.mesh' ||
+      isDataRequest(frame)
+    ) {
       return failure('unavailable', 'Only the session hub (quail web) serves that.');
     }
     const live = this.liveFor(frame.params.sessionId);
@@ -189,7 +211,24 @@ export class SessionHost {
         return this.invoke(live, frame.params.line);
       case 'prompt.answer':
         return this.answerPrompt(live, frame.params.promptId, frame.params.value);
+      case 'viewer.snapshot':
+      case 'viewer.camera':
+      case 'viewer.select':
+      case 'viewer.flag':
+        return this.viewerRequest(frame);
     }
+  }
+
+  private viewerRequest(frame: ViewerRequest): Served {
+    if (!this.viewer) return failure('unavailable', 'Only the session hub (quail web) serves the 3D viewer.');
+    return this.viewer.handle(frame);
+  }
+
+  /** The open part as one binary message for a hub client that can take `maxBytes` (see ViewerBridge.mesh). */
+  viewerMesh(maxBytes: number | undefined): MeshServed {
+    if (!this.viewer || !this.live)
+      return { ok: false, error: { code: 'notFound', message: 'No conversation is open.' } };
+    return this.viewer.mesh(maxBytes);
   }
 
   private open(params: Extract<RequestFrame, { method: 'session.open' }>['params']): Served {
@@ -233,11 +272,18 @@ export class SessionHost {
       // The app posts its own notifications; these say when it should (see the app's NotifyPrefs).
       notify: { on: this.config.ui.notify, afterSeconds: this.config.ui.notifyAfter },
     };
-    if (params.today) return ok(reply, () => void this.startBriefing(live));
-    if (!resumed) return ok(reply);
+    // The viewer is linked once the reply is out, which is when the hub starts sending this conversation's frames.
+    const linkViewer = () => this.viewer?.follow(session.viewer3d);
+    if (params.today)
+      return ok(reply, () => {
+        linkViewer();
+        void this.startBriefing(live);
+      });
+    if (!resumed) return ok(reply, linkViewer);
     // The earlier conversation follows the reply as event frames, so the app window shows it. They go after the
     // reply, which the app needs first to know the session id.
     return ok({ ...reply, resumed: true }, () => {
+      linkViewer();
       for (const item of replayFrames(session.messages, session.tools)) {
         // replayFrames only emits turn lines, which read the same under the protocol's Controller type; its
         // approval lines are never in a replay, so the wider ControllerLine choices type never reaches the app.
@@ -270,6 +316,8 @@ export class SessionHost {
       planMode: session.planMode,
       busy: live.turn !== undefined,
       pendingDecisions: this.broker.pending(session.id),
+      // 1.2: so a client that attaches late draws the 3D viewer's scene without waiting for it to change.
+      ...(this.viewer ? { viewer: this.viewer.state() } : {}),
     });
   }
 
@@ -413,6 +461,8 @@ export class SessionHost {
       open: (surface, arg) => effect({ effect: 'open', surface, ...optional({ arg }) }),
       replaceSession: (next) => {
         live.session = next;
+        // /resume and the like bring a new Viewer3d, whose restore may already have reported its scene to nobody.
+        this.viewer?.follow(next.viewer3d);
         this.statusChanged(live);
       },
       resetTranscript: async (how = 'replay') => {
@@ -645,7 +695,9 @@ export class SessionHost {
   }
 
   private forget(live: Live): void {
-    if (this.live === live) this.live = undefined;
+    if (this.live !== live) return;
+    this.viewer?.close();
+    this.live = undefined;
   }
 
   private liveFor(sessionId: string): Live | undefined {

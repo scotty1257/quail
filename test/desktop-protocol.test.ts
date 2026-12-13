@@ -1,7 +1,15 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { decodeFrame, LineSplitter, MAX_FRAME_BYTES, methodSchemas } from '../src/desktop/protocol';
+import {
+  CAPABILITIES,
+  decodeFrame,
+  HELPER_CAPABILITIES,
+  LineSplitter,
+  MAX_FRAME_BYTES,
+  methodSchemas,
+  PROTOCOL,
+} from '../src/desktop/protocol';
 
 const ROOT = join(__dirname, 'fixtures', 'desktop', 'v1');
 const FRAMES = join(ROOT, 'frames');
@@ -38,6 +46,9 @@ describe('valid and invalid frame fixtures', () => {
       'event-tool-start.json',
       'event-transcript-reset.json',
       'event-turn-ended.json',
+      'event-viewer-scene-none.json',
+      'event-viewer-scene.json',
+      'event-viewer-snapshot-requested.json',
       'hello.json',
       'log.json',
       'ready-hub.json',
@@ -59,6 +70,12 @@ describe('valid and invalid frame fixtures', () => {
       'request-turn-interrupt.json',
       'request-turn-submit-queued.json',
       'request-turn-submit.json',
+      'request-viewer-camera.json',
+      'request-viewer-flag.json',
+      'request-viewer-mesh.json',
+      'request-viewer-select.json',
+      'request-viewer-snapshot-error.json',
+      'request-viewer-snapshot.json',
     ]);
   });
 
@@ -111,10 +128,35 @@ describe('request params are checked against their method', () => {
   });
 
   it('has a params schema for each method, the hub and data methods included', () => {
-    expect(Object.keys(methodSchemas)).toHaveLength(35);
+    expect(Object.keys(methodSchemas)).toHaveLength(40);
     expect(Object.keys(methodSchemas)).toEqual(
-      expect.arrayContaining(['session.attach', 'config.set', 'files.complete']),
+      expect.arrayContaining(['session.attach', 'config.set', 'files.complete', 'viewer.mesh', 'viewer.snapshot']),
     );
+  });
+
+  it('caps what a viewer may send: 200 selected pieces, 400 visible, 200 hidden flags, 300 characters of error', () => {
+    const line = (method: string, params: Record<string, unknown>) =>
+      JSON.stringify({ kind: 'request', requestId: 'r1', method, params: { sessionId: 's1', ...params } });
+    const answer = { snapshotId: 'x', visible: [], hiddenFlags: [] };
+    expect(decodeFrame(line('viewer.select', { selection: Array(200).fill('f1') })).ok).toBe(true);
+    expect(decodeFrame(line('viewer.select', { selection: Array(201).fill('f1') })).ok).toBe(false);
+    const visible = (n: number) => Array(n).fill({ name: 'f1', share: 0.001 });
+    expect(decodeFrame(line('viewer.snapshot', { ...answer, visible: visible(400) })).ok).toBe(true);
+    expect(decodeFrame(line('viewer.snapshot', { ...answer, visible: visible(401) })).ok).toBe(false);
+    expect(decodeFrame(line('viewer.snapshot', { ...answer, hiddenFlags: Array(201).fill(1) })).ok).toBe(false);
+    expect(decodeFrame(line('viewer.snapshot', { ...answer, error: 'e'.repeat(300) })).ok).toBe(true);
+    expect(decodeFrame(line('viewer.snapshot', { ...answer, error: 'e'.repeat(301) })).ok).toBe(false);
+    expect(decodeFrame(line('viewer.flag', { id: 1, remove: true })).ok).toBe(true);
+    expect(decodeFrame(line('viewer.flag', { id: 1.5, remove: true })).ok).toBe(false);
+  });
+});
+
+describe('version', () => {
+  it('is 1.2 and offers viewer3d from the hub, not from the one-conversation helper', () => {
+    expect(PROTOCOL).toEqual({ major: 1, minor: 2 });
+    expect(CAPABILITIES).toContain('viewer3d');
+    expect(HELPER_CAPABILITIES).not.toContain('viewer3d');
+    expect(HELPER_CAPABILITIES).not.toContain('hub');
   });
 });
 

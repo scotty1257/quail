@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { cameraSchema, MAX_FLAG_TEXT } from '../../model3d/scene';
 
 /**
  * The answer to an approval: a plain verb, a note the model should read instead, or the command with the user's
@@ -63,6 +64,7 @@ export const methodSchemas = {
   /** Hub (1.1): the owner's answer to a prompt.requested; null cancels it. */
   'prompt.answer': z.strictObject({ sessionId, promptId: z.string().min(1), value: z.string().nullable() }),
   ...dataMethodSchemas(),
+  ...viewerMethodSchemas(),
 } as const;
 
 /**
@@ -103,6 +105,40 @@ function dataMethodSchemas() {
     'projects.list': z.strictObject({}),
     'projects.clone': z.strictObject({ url: z.string().min(1).max(2000), name: z.string().min(1).max(64).optional() }),
     'projects.remove': z.strictObject({ name: z.string().min(1).max(64) }),
+  };
+}
+
+/**
+ * The 3D viewer's methods (1.2, hub only). A client may call them only for a conversation it follows (the hub checks),
+ * and the engine checks every piece name against the open part before the scene changes, so these schemas bound only
+ * the sizes. viewer.mesh is answered with a reply and then one binary message to that client alone.
+ */
+function viewerMethodSchemas() {
+  /** A piece name as a viewer sends it (`f12`); checked against the part by the engine, so only its length is here. */
+  const piece = z.string().min(1).max(16);
+  return {
+    'viewer.mesh': z.strictObject({ sessionId }),
+    /** The answer to a viewer.snapshot.requested: the picture and what it shows, or the viewer's error. */
+    'viewer.snapshot': z.strictObject({
+      sessionId,
+      snapshotId: z.string().min(1).max(64),
+      /** Base64 PNG; the engine checks it is one before the model sees it. */
+      png: z.string().optional(),
+      visible: z.array(z.strictObject({ name: piece, share: z.number().min(0).max(1) })).max(400),
+      hiddenFlags: z.array(z.number().int().positive()).max(200),
+      error: z.string().max(300).optional(),
+    }),
+    /** The owner's camera after a hand move, so the next snapshot is the view on screen. */
+    'viewer.camera': z.strictObject({ sessionId, camera: cameraSchema }),
+    'viewer.select': z.strictObject({ sessionId, selection: z.array(piece).max(200) }),
+    /** target and text add a flag; id and text change one; id and remove take one off. */
+    'viewer.flag': z.strictObject({
+      sessionId,
+      id: z.number().int().positive().optional(),
+      target: piece.optional(),
+      text: z.string().max(MAX_FLAG_TEXT).optional(),
+      remove: z.boolean().optional(),
+    }),
   };
 }
 

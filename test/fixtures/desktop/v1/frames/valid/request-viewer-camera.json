@@ -1,0 +1,1 @@
+{"kind":"request","requestId":"r43","method":"viewer.camera","params":{"sessionId":"s1","camera":{"azimuth":10,"elevation":20,"distance":80,"target":[1,2,3],"projection":"orthographic"}}}

@@ -1,12 +1,15 @@
-import { mkdtempSync, realpathSync } from 'node:fs';
+import { EventEmitter } from 'node:events';
+import { copyFileSync, mkdtempSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type WebSocket from 'ws';
 import { type Config, DEFAULTS } from '../src/config';
 import { type FramePort, serveChannel } from '../src/desktop/channel';
 import { SessionHub } from '../src/desktop/hub';
 import { MAX_FRAME_BYTES, PROTOCOL } from '../src/desktop/protocol';
-import { MAX_INVALID_FRAMES } from '../src/web/wschannel';
+import { decodePart } from '../src/model3d/wire';
+import { MAX_INVALID_FRAMES, serveSocket } from '../src/web/wschannel';
 
 let hub: SessionHub;
 let root = '';
@@ -20,10 +23,13 @@ afterEach(async () => {
   await hub.closeAll();
 });
 
-/** An in-memory FramePort: what the engine posted, a way to feed it text, and how it was closed. */
-function memoryPort() {
+/**
+ * An in-memory FramePort: what the engine posted, a way to feed it text, and how it was closed. With `binary` it can
+ * take binary messages too, which land in `posted` as `{ binary: bytes }` in the order they were sent.
+ */
+function memoryPort(binary?: { maxBytes: number }) {
   const posted: Record<string, unknown>[] = [];
-  let onMessage: (text: string) => void = () => {};
+  let onMessage: (text: string, isBinary?: boolean) => void = () => {};
   let onClose: () => void = () => {};
   const state = { closed: false, reason: undefined as string | undefined };
   const port: FramePort = {
@@ -38,8 +44,12 @@ function memoryPort() {
       state.closed = true;
       state.reason = reason;
     },
+    ...(binary
+      ? { postBinary: (bytes: Uint8Array) => posted.push({ binary: bytes }), maxBinaryBytes: binary.maxBytes }
+      : {}),
   };
   const send = (frame: unknown) => onMessage(typeof frame === 'string' ? frame : JSON.stringify(frame));
+  const sendBinary = () => onMessage('', true);
   const replyTo = async (requestId: string) => {
     for (let i = 0; i < 200; i++) {
       const found = posted.find((f) => f.kind === 'reply' && f.requestId === requestId);
@@ -48,7 +58,7 @@ function memoryPort() {
     }
     throw new Error(`no reply to ${requestId}`);
   };
-  return { port, posted, send, replyTo, state, hangUp: () => onClose() };
+  return { port, posted, send, sendBinary, replyTo, state, hangUp: () => onClose() };
 }
 
 const hello = {
@@ -123,4 +133,131 @@ describe('serveChannel', () => {
     m.send({ kind: 'request', requestId: 'r', method: 'config.fields', params: {} });
     expect(m.state.closed).toBe(true);
   });
+
+  it('still refuses binary from a client and counts it, even on a port that can send binary', () => {
+    const m = memoryPort({ maxBytes: 1 << 20 });
+    serveChannel(m.port, hub, { operator: false });
+    m.send(hello);
+    for (let i = 1; i < MAX_INVALID_FRAMES; i++) m.sendBinary();
+    expect(m.state.closed).toBe(false);
+    expect(m.posted.filter((f) => f.kind === 'log').length).toBe(MAX_INVALID_FRAMES - 1);
+    m.sendBinary();
+    expect(m.state.closed).toBe(true);
+    expect(m.state.reason).toBe('Too many invalid frames.');
+  });
+
+  it('posts binary to a port that has postBinary: the reply first, then the part', async () => {
+    copyFileSync(join(__dirname, 'fixtures', 'model3d', 'cube.stl'), join(root, 'cube.stl'));
+    const m = memoryPort({ maxBytes: 1 << 20 });
+    serveChannel(m.port, hub, { operator: false });
+    m.send(hello);
+    m.send({ kind: 'request', requestId: 'o', method: 'session.open', params: { cwd: root, mode: 'chat' } });
+    const opened = (await m.replyTo('o')) as { result?: { sessionId: string } };
+    const sessionId = opened.result!.sessionId;
+    m.send({
+      kind: 'request',
+      requestId: 'v',
+      method: 'command.invoke',
+      params: { sessionId, line: '/view3d cube.stl' },
+    });
+    expect((await m.replyTo('v')).ok).toBe(true);
+    m.send({ kind: 'request', requestId: 'mesh', method: 'viewer.mesh', params: { sessionId } });
+    const reply = (await m.replyTo('mesh')) as { ok: boolean; result?: { meshId: string; bytes: number } };
+    expect(reply.ok).toBe(true);
+    const at = m.posted.indexOf(reply as Record<string, unknown>);
+    const binary = m.posted[at + 1]?.binary as Uint8Array;
+    expect(binary.byteLength).toBe(reply.result!.bytes);
+    expect(decodePart(binary).meshId).toBe(reply.result!.meshId);
+    expect(m.posted.filter((f) => 'binary' in f)).toHaveLength(1);
+  });
+
+  it('a port that cannot send binary is told so in words, and nothing binary is posted', async () => {
+    copyFileSync(join(__dirname, 'fixtures', 'model3d', 'cube.stl'), join(root, 'cube.stl'));
+    const m = memoryPort();
+    serveChannel(m.port, hub, { operator: false });
+    m.send(hello);
+    m.send({ kind: 'request', requestId: 'o', method: 'session.open', params: { cwd: root, mode: 'chat' } });
+    const sessionId = ((await m.replyTo('o')) as { result?: { sessionId: string } }).result!.sessionId;
+    m.send({
+      kind: 'request',
+      requestId: 'v',
+      method: 'command.invoke',
+      params: { sessionId, line: '/view3d cube.stl' },
+    });
+    await m.replyTo('v');
+    m.send({ kind: 'request', requestId: 'mesh', method: 'viewer.mesh', params: { sessionId } });
+    const reply = (await m.replyTo('mesh')) as { ok: boolean; error?: { code: string; message: string } };
+    expect(reply.error?.code).toBe('unavailable');
+    expect(reply.error?.message).toMatch(/can't take the part/);
+  });
+
+  it('a part bigger than the port carries in one message is refused in words that name the limit', async () => {
+    copyFileSync(join(__dirname, 'fixtures', 'model3d', 'cube.stl'), join(root, 'cube.stl'));
+    const m = memoryPort({ maxBytes: 100 });
+    serveChannel(m.port, hub, { operator: false });
+    m.send(hello);
+    m.send({ kind: 'request', requestId: 'o', method: 'session.open', params: { cwd: root, mode: 'chat' } });
+    const sessionId = ((await m.replyTo('o')) as { result?: { sessionId: string } }).result!.sessionId;
+    m.send({
+      kind: 'request',
+      requestId: 'v',
+      method: 'command.invoke',
+      params: { sessionId, line: '/view3d cube.stl' },
+    });
+    await m.replyTo('v');
+    m.send({ kind: 'request', requestId: 'mesh', method: 'viewer.mesh', params: { sessionId } });
+    const reply = (await m.replyTo('mesh')) as { ok: boolean; error?: { code: string; message: string } };
+    expect(reply.error?.code).toBe('tooLarge');
+    expect(reply.error?.message).toMatch(/at most 100 bytes/);
+    expect(m.posted.some((f) => 'binary' in f)).toBe(false);
+  });
+
+  it('a WebSocket carries the part as one binary message, and still refuses binary from the browser', async () => {
+    copyFileSync(join(__dirname, 'fixtures', 'model3d', 'cube.stl'), join(root, 'cube.stl'));
+    const ws = fakeSocket();
+    serveSocket(ws as unknown as WebSocket, hub);
+    const request = (requestId: string, method: string, params: Record<string, unknown>) =>
+      ws.emit('message', Buffer.from(JSON.stringify({ kind: 'request', requestId, method, params })), false);
+    ws.emit('message', Buffer.from(JSON.stringify(hello)), false);
+    request('o', 'session.open', { cwd: root, mode: 'chat' });
+    const sessionId = (await ws.reply('o')).result.sessionId as string;
+    request('v', 'command.invoke', { sessionId, line: '/view3d cube.stl' });
+    await ws.reply('v');
+    request('mesh', 'viewer.mesh', { sessionId });
+    const reply = await ws.reply('mesh');
+    const at = ws.sent.findIndex((m) => m.data === JSON.stringify(reply));
+    expect(ws.sent[at + 1].binary).toBe(true);
+    expect(decodePart(ws.sent[at + 1].data as Uint8Array).meshId).toBe(reply.result.meshId);
+    for (let i = 0; i < MAX_INVALID_FRAMES; i++) ws.emit('message', Buffer.from([1, 2, 3]), true);
+    expect(ws.closedWith).toBe(1008);
+  });
 });
+
+/** Enough of a ws WebSocket for serveSocket: what it sent (and whether as binary), and the code it closed with. */
+function fakeSocket() {
+  const sent: { data: unknown; binary: boolean }[] = [];
+  const ws = Object.assign(new EventEmitter(), {
+    OPEN: 1,
+    readyState: 1,
+    sent,
+    closedWith: undefined as number | undefined,
+    send(data: unknown, o?: { binary?: boolean }) {
+      sent.push({ data, binary: o?.binary === true });
+    },
+    close(code: number) {
+      ws.closedWith = code;
+    },
+    async reply(requestId: string): Promise<{ ok: boolean; result: Record<string, unknown> }> {
+      for (let i = 0; i < 200; i++) {
+        for (const m of sent) {
+          if (m.binary) continue;
+          const f = JSON.parse(m.data as string);
+          if (f.kind === 'reply' && f.requestId === requestId) return f;
+        }
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      throw new Error(`no reply to ${requestId}`);
+    },
+  });
+  return ws;
+}

@@ -20,6 +20,13 @@ export interface ObservedEvent {
   frame: Extract<Frame, { kind: 'event' }>;
 }
 
+/**
+ * Controller events that are state rather than history, so the replay buffer doesn't keep them. The attach snapshot
+ * carries the current viewer scene; and a snapshot request replayed to a client that attaches later could be answered
+ * long after the snapshot was over.
+ */
+const NOT_REPLAYED = new Set(['viewer.scene', 'viewer.snapshot.requested']);
+
 /** How long a conversation with no client attached and no turn running stays open before it is saved and closed. */
 export const IDLE_CLOSE_MS = 30 * 60_000;
 
@@ -38,6 +45,13 @@ export interface HubOptions {
 /** Anything the hub can send frames to: a WebSocket, a test's array. */
 export interface HubClient {
   send(frame: Frame): void;
+  /**
+   * One binary message to this client alone: the 3D part after a viewer.mesh reply. Only engine → client; a client
+   * that sends binary is still refused (channel.ts). Absent on a client that can't take binary.
+   */
+  sendBinary?(bytes: Uint8Array): void;
+  /** The most bytes one binary message may carry to this client; without it, sendBinary is never used. */
+  maxBinaryBytes?: number;
 }
 
 /** What the transport knows about a client that the client's frames can't be trusted to say. */
@@ -202,8 +216,28 @@ export class SessionHub {
         'No open conversation has that session id. Open or attach to it first.',
       );
     }
+    if (frame.method === 'viewer.mesh') return this.sendMesh(client, conversation.host, frame.requestId);
     await conversation.host.handle(this.renamed(client, frame));
     if (frame.method === 'session.close') this.dropClosed(sessionId);
+  }
+
+  /**
+   * Answers viewer.mesh for a client that follows the conversation: the reply, then the part as one binary message to
+   * that client alone, in that order, so the client knows the meshId and size before the bytes arrive.
+   */
+  private sendMesh(client: Client, host: SessionHost, requestId: string): void {
+    const canTake = client.out.sendBinary !== undefined && client.out.maxBinaryBytes !== undefined;
+    const mesh = host.viewerMesh(canTake ? client.out.maxBinaryBytes : undefined);
+    if (!mesh.ok) {
+      reply(client, requestId, mesh.error.code, mesh.error.message);
+      return;
+    }
+    send(client, { kind: 'reply', requestId, ok: true, result: { meshId: mesh.meshId, bytes: mesh.bytes.byteLength } });
+    try {
+      client.out.sendBinary?.(mesh.bytes);
+    } catch {
+      // As with send: a client that can't take it has gone, and its socket's close detaches it.
+    }
   }
 
   /** What a data method may see: only the conversations this client follows, and whether any one is running. */
@@ -266,6 +300,7 @@ export class SessionHub {
     const host = new SessionHost({
       config: this.config,
       ...(this.speak ? { speak: this.speak } : {}),
+      viewers: () => conversation?.clients.size ?? 0,
       send: (frame) => {
         if (frame.kind === 'reply') {
           if (!conversation && frame.ok && typeof frame.result.sessionId === 'string') {
@@ -361,13 +396,15 @@ export class SessionHub {
   }
 
   /**
-   * Sends a host's event frame to every client following its conversation, keeps it for reconnects, and shows it to
-   * the observers.
+   * Sends a host's event frame to every client following its conversation, keeps it for reconnects (unless it is
+   * NOT_REPLAYED), and shows it to the observers.
    */
   private fanOut(conversation: Conversation, frame: Frame): void {
     if (frame.kind !== 'event') return;
-    conversation.buffer.push(frame);
-    if (conversation.buffer.length > this.eventBuffer) conversation.buffer.shift();
+    if (!NOT_REPLAYED.has(frame.controller?.kind ?? '')) {
+      conversation.buffer.push(frame);
+      if (conversation.buffer.length > this.eventBuffer) conversation.buffer.shift();
+    }
     for (const client of conversation.clients) send(client, frame);
     this.tellObservers(conversation, frame);
   }

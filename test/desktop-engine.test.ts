@@ -8,6 +8,7 @@ import {
   type EngineProcess,
   messagePortFrames,
   type ParentChannel,
+  PORT_MAX_BINARY_BYTES,
   runEngineProcess,
   startEngine,
 } from '../electron/engine-core';
@@ -413,6 +414,21 @@ describe("a window's message port as a frame port", () => {
     ]);
     port.post('{"kind":"ready"}');
     expect(main.posted).toEqual(['{"kind":"ready"}']);
+  });
+
+  it('posts binary to the window as an ArrayBuffer of exactly its bytes, up to its limit', () => {
+    const main = new FakeMainPort();
+    const port = messagePortFrames(main);
+    expect(port.maxBinaryBytes).toBe(PORT_MAX_BINARY_BYTES);
+    const whole = new Uint8Array([9, 1, 2, 3, 4, 9]);
+    port.postBinary?.(whole.subarray(1, 5));
+    expect(main.posted).toHaveLength(1);
+    const sent = main.posted[0] as ArrayBuffer;
+    expect(sent).toBeInstanceOf(ArrayBuffer);
+    expect([...new Uint8Array(sent)]).toEqual([1, 2, 3, 4]);
+    port.close();
+    port.postBinary?.(whole);
+    expect(main.posted).toHaveLength(1);
   });
 
   it('closing it runs the close handlers once, even when the other end then disconnects', () => {

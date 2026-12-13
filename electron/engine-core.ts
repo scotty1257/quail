@@ -145,16 +145,24 @@ async function closeEverything(hub: SessionHub, closeDb: () => void, done: () =>
 export interface MainPortLike {
   on(event: 'message', listener: (e: { data: unknown }) => void): unknown;
   on(event: 'close', listener: () => void): unknown;
-  postMessage(message: string): void;
+  postMessage(message: string | ArrayBuffer): void;
   start(): void;
   close(): void;
 }
 
 /**
+ * The largest 3D part sent to a window in one binary message. The ArrayBuffer is structured-cloned through
+ * Chromium's IPC to the renderer, which copies it whole and refuses a single message far past this size; 64 MiB stays
+ * well inside that and matches quail web's limit (WS_MAX_BINARY_BYTES), so a part opens in both apps or in neither.
+ */
+export const PORT_MAX_BINARY_BYTES = 64 * 1024 * 1024;
+
+/**
  * A window's MessagePortMain as a FramePort. Electron fires `close` only when the other end disconnects, not when this
  * end calls close(), and serveChannel relies on onClose to detach its client and clear its timer, so close() runs the
  * handlers itself. Either way they run once. Anything but a string arrives as binary, so the channel refuses and
- * counts it. Messages wait in the port until a listener is added, so it starts there.
+ * counts it. Binary goes out only as an ArrayBuffer holding exactly the message's bytes (the 3D part). Messages wait
+ * in the port until a listener is added, so it starts there.
  */
 export function messagePortFrames(port: MainPortLike): FramePort {
   const closeHandlers: (() => void)[] = [];
@@ -169,6 +177,12 @@ export function messagePortFrames(port: MainPortLike): FramePort {
     post: (text) => {
       if (!closed) port.postMessage(text);
     },
+    postBinary: (bytes) => {
+      if (closed) return;
+      // Copied, so the window gets these bytes alone and not the rest of a larger buffer the view may sit in.
+      port.postMessage(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer);
+    },
+    maxBinaryBytes: PORT_MAX_BINARY_BYTES,
     onMessage: (fn) => {
       port.on('message', (e) => (typeof e.data === 'string' ? fn(e.data) : fn('', true)));
       port.start();

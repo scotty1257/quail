@@ -66,6 +66,11 @@ const requestFrame = z.discriminatedUnion('method', [
   requestFor('projects.list'),
   requestFor('projects.clone'),
   requestFor('projects.remove'),
+  requestFor('viewer.mesh'),
+  requestFor('viewer.snapshot'),
+  requestFor('viewer.camera'),
+  requestFor('viewer.select'),
+  requestFor('viewer.flag'),
 ]);
 
 const readyFrame = z.strictObject({

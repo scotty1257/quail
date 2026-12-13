@@ -42,6 +42,7 @@ import {
 } from '../tools/registry';
 import { pruneScreenshots, SCREEN_TOOL } from '../tools/screen';
 import { killJobsIn, runCommandTool, takeJobNotices } from '../tools/shell';
+import { view3dTool } from '../tools/view3d';
 import { normalizeText } from '../util/text';
 import { type Approval, approvalFor } from './approval';
 import { AutoCheckGate } from './autocheck';
@@ -613,6 +614,16 @@ export class Session {
       egressExempt: taint ? this.policy.egressExempt() : undefined,
       egressOffline: taint ? this.policy.canRunOffline() : undefined,
     });
+  }
+
+  /**
+   * Whether a deny rule covers the part the 3D viewer has open, judged exactly as a view3d call on it is (the tool's
+   * ruleTarget through needsApproval). Then nothing derived from the part may reach the model or a client: not the
+   * <context> lines, not the scene, not the mesh.
+   */
+  viewerDenied(): boolean {
+    if (this.viewer3d?.path === undefined) return false;
+    return this.needsApproval(view3dTool, { action: 'info' }, 'safe').deny !== undefined;
   }
 
   /** The context tools run with. `approved` is a path the user just approved this call to read (see readBlocked). */

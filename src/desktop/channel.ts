@@ -12,12 +12,18 @@ const SIGN_IN_CHECK_MS = 30_000;
  * What the frame loop needs from a transport: text in, text out, and a way to hang up. A browser WebSocket and an
  * Electron MessagePort both fit, so the hello, the size limit and the invalid-frame cut-off are one piece of code.
  * `isBinary` is set by transports that can tell (a WebSocket): binary is refused, since frames are JSON text.
+ *
+ * `postBinary` goes the other way only: engine → client, for the one binary message there is (the 3D part after a
+ * viewer.mesh reply). A transport offers it with `maxBinaryBytes`, the most it carries in one message; one without
+ * both never gets a binary message.
  */
 export interface FramePort {
   post(text: string): void;
   onMessage(fn: (text: string, isBinary?: boolean) => void): void;
   onClose(fn: () => void): void;
   close(reason?: string): void;
+  postBinary?(bytes: Uint8Array): void;
+  maxBinaryBytes?: number;
 }
 
 /**
@@ -43,7 +49,11 @@ export function serveChannel(
   recheck?.unref?.();
   let invalidCount = 0;
   const send = (frame: Frame) => port.post(JSON.stringify(frame));
-  const conn = hub.attach({ send }, { operator: o.operator });
+  const binary =
+    port.postBinary && port.maxBinaryBytes !== undefined
+      ? { sendBinary: (bytes: Uint8Array) => port.postBinary?.(bytes), maxBinaryBytes: port.maxBinaryBytes }
+      : {};
+  const conn = hub.attach({ send, ...binary }, { operator: o.operator });
 
   const refuse = (message: string, requestId?: string, code: 'invalid' | 'tooLarge' = 'invalid') => {
     invalidCount += 1;

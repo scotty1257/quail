@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { AgentEvent } from '../../agent/events';
+import { sceneSchema } from '../../model3d/scene';
 import { answerSchema, modeSchema } from './intents';
 
 const count = z.number().int().nonnegative();
@@ -180,5 +181,20 @@ export const controllerSchema = z.discriminatedUnion('kind', [
     mime: z.string().optional(),
     surface: z.string().optional(),
     arg: z.string().optional(),
+  }),
+  /**
+   * 1.2: the 3D viewer's scene, whole, whenever it changes (null: no part, or one a deny rule keeps from clients).
+   * meshId is the part file's fingerprint: a viewer that doesn't hold that mesh fetches it with viewer.mesh. The
+   * attach snapshot carries the current one, so the hub keeps no history of these.
+   */
+  z.strictObject({ kind: z.literal('viewer.scene'), scene: sceneSchema.nullable(), meshId: z.string().nullable() }),
+  /**
+   * 1.2: draw the scene off screen and answer with viewer.snapshot under this id. Never replayed: a client that
+   * attaches later must not answer a request that may be long over.
+   */
+  z.strictObject({
+    kind: z.literal('viewer.snapshot.requested'),
+    snapshotId: z.string(),
+    numbers: z.enum(['faces', 'edges', 'vertices', 'none']),
   }),
 ]);

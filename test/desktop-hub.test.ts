@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -7,7 +7,9 @@ import { type ObservedEvent, SessionHub } from '../src/desktop/hub';
 import { decodeFrame, type Frame } from '../src/desktop/protocol/frames';
 import type { Frame as ReplayFrame } from '../src/interaction/blocks';
 import { replay } from '../src/interaction/reduce';
+import { decodePart } from '../src/model3d/wire';
 import { FakeOllama } from './fake-ollama';
+import { FakeViewer } from './fake-viewer';
 
 type RequestFrame = Extract<Frame, { kind: 'request' }>;
 type ReplyFrame = Extract<Frame, { kind: 'reply' }>;
@@ -484,5 +486,137 @@ describe('an observer of the session hub', () => {
     expect(a.events().length).toBeGreaterThan(0);
     expect(b.events().map((f) => f.seq)).toEqual(a.events().map((f) => f.seq));
     for (const f of [...a.frames, ...b.frames]) expect(decodeFrame(JSON.stringify(f)).ok).toBe(true);
+  });
+});
+
+describe('the 3D viewer through the hub', () => {
+  const cube = join(__dirname, 'fixtures', 'model3d', 'cube.stl');
+
+  /** A conversation with cube.stl open (by /view3d), and a viewer following it that can take binary. */
+  async function withPart(dir = projectDir(), file = 'cube.stl') {
+    copyFileSync(cube, join(dir, file));
+    const owner = client();
+    const sessionId = (await owner.result('session.open', { cwd: dir, mode: 'chat' })).sessionId as string;
+    await owner.result('command.invoke', { sessionId, line: `/view3d ${file}` });
+    const viewer = new FakeViewer(hub, { maxBinaryBytes: 64 << 20 });
+    await viewer.attach(sessionId);
+    return { owner, viewer, sessionId };
+  }
+
+  it('viewer.mesh sends the reply then one binary message to the asking client only', async () => {
+    const { owner, viewer, sessionId } = await withPart();
+    const other = new FakeViewer(hub, { maxBinaryBytes: 64 << 20 });
+    await other.attach(sessionId);
+    const reply = await viewer.call('viewer.mesh', { sessionId });
+    if (!reply.ok) throw new Error(reply.error.message);
+    const at = viewer.log.indexOf(reply);
+    const next = viewer.log[at + 1];
+    expect(next && 'binary' in next).toBe(true);
+    expect(viewer.binaries).toHaveLength(1);
+    const part = decodePart(viewer.binaries[0]);
+    expect(part.faces).toHaveLength(6);
+    expect(reply.result).toEqual({ meshId: part.meshId, bytes: viewer.binaries[0].byteLength });
+    expect(other.binaries).toHaveLength(0);
+    expect(owner.frames.some((f) => !('kind' in f))).toBe(false);
+  });
+
+  it('viewer.mesh is refused for a session the client does not follow', async () => {
+    const { sessionId } = await withPart();
+    const stranger = new FakeViewer(hub, { maxBinaryBytes: 64 << 20 });
+    const reply = await stranger.call('viewer.mesh', { sessionId });
+    expect(reply.ok).toBe(false);
+    if (!reply.ok) expect(reply.error.code).toBe('notFound');
+    expect(stranger.binaries).toHaveLength(0);
+    for (const method of ['viewer.select', 'viewer.camera', 'viewer.flag', 'viewer.snapshot']) {
+      const refused = await stranger.call(method, { sessionId, selection: ['f1'] });
+      expect(refused.ok, method).toBe(false);
+    }
+  });
+
+  it('a client attaching late gets viewer.scene in its snapshot', async () => {
+    const { owner, sessionId } = await withPart();
+    expect(controllerOf(owner.events(), 'viewer.scene')).toBeDefined();
+    const late = new FakeViewer(hub);
+    const attached = (await late.attach(sessionId)) as {
+      viewer?: { scene: { file: { path: string } }; meshId: string };
+    };
+    expect(attached.viewer?.scene.file.path).toMatch(/cube\.stl$/);
+    expect(attached.viewer?.meshId).toMatch(/^[0-9a-f]{32}$/);
+    // The scene is state, not history: the attach snapshot carries it, so no viewer.scene frame is replayed.
+    expect(late.scenes()).toHaveLength(0);
+  });
+
+  it('viewer.camera, viewer.select and viewer.flag change the scene and announce it to every follower', async () => {
+    const { owner, viewer, sessionId } = await withPart();
+    const camera = { azimuth: 10, elevation: 20, distance: 5, target: [0.5, 0.5, 0.5], projection: 'orthographic' };
+    expect((await viewer.call('viewer.camera', { sessionId, camera })).ok).toBe(true);
+    expect((await viewer.call('viewer.select', { sessionId, selection: ['f2', 'e1'] })).ok).toBe(true);
+    const added = await viewer.call('viewer.flag', { sessionId, target: 'f2', text: 'Look here' });
+    expect(added.ok && added.result).toEqual({ id: 1 });
+    expect((await viewer.call('viewer.flag', { sessionId, id: 1, text: 'Look there' })).ok).toBe(true);
+    const latest = (c: { scenes(): { scene: unknown }[] }) => c.scenes().at(-1)?.scene as Record<string, unknown>;
+    for (const follower of [
+      viewer,
+      { scenes: () => owner.events().flatMap((f) => (f.controller?.kind === 'viewer.scene' ? [f.controller] : [])) },
+    ]) {
+      const scene = latest(follower);
+      expect(scene.camera).toEqual(camera);
+      expect(scene.selection).toEqual(['f2', 'e1']);
+      expect(scene.flags).toEqual([{ id: 1, target: 'f2', text: 'Look there' }]);
+    }
+    expect((await viewer.call('viewer.flag', { sessionId, id: 1, remove: true })).ok).toBe(true);
+    expect(latest(viewer).flags).toEqual([]);
+  });
+
+  it('viewer.select with an unknown piece is an invalid reply and changes nothing', async () => {
+    const { viewer, sessionId } = await withPart();
+    const before = viewer.scenes().length;
+    const reply = await viewer.call('viewer.select', { sessionId, selection: ['f2', 'f9999'] });
+    expect(reply.ok).toBe(false);
+    if (!reply.ok) {
+      expect(reply.error.code).toBe('invalid');
+      expect(reply.error.message).toMatch(/f9999/);
+      expect(reply.error.message).toMatch(/f1 to f6/);
+    }
+    expect(viewer.scenes()).toHaveLength(before);
+    const flag = await viewer.call('viewer.flag', { sessionId, target: 'e999', text: 'no' });
+    expect(flag.ok).toBe(false);
+    expect(viewer.scenes()).toHaveLength(before);
+  });
+
+  it('viewer.flag takes target and text, id and text, or id and remove, and nothing else', async () => {
+    const { viewer, sessionId } = await withPart();
+    for (const params of [{}, { target: 'f1' }, { id: 1 }, { target: 'f1', id: 1, text: 'x' }, { remove: true }]) {
+      const reply = await viewer.call('viewer.flag', { sessionId, ...params });
+      expect(reply.ok, JSON.stringify(params)).toBe(false);
+      if (!reply.ok) expect(reply.error.code).toBe('invalid');
+    }
+    const unknown = await viewer.call('viewer.flag', { sessionId, id: 7, remove: true });
+    expect(!unknown.ok && unknown.error.message).toMatch(/no flag 7/);
+  });
+
+  it('a part a deny rule covers is never sent to a client: no scene, and viewer.mesh refused in words', async () => {
+    hub = new SessionHub({
+      config: { ...testConfig(), permissions: { ...DEFAULTS.permissions, deny: ['read_file(secret/**)'] } },
+      roots: [root],
+    });
+    const dir = projectDir();
+    mkdirSync(join(dir, 'secret'));
+    const { owner, viewer, sessionId } = await withPart(dir, 'secret/cube.stl');
+    for (const scene of [
+      ...owner.events().flatMap((f) => (f.controller?.kind === 'viewer.scene' ? [f.controller] : [])),
+    ])
+      expect(scene).toEqual({ kind: 'viewer.scene', scene: null, meshId: null });
+    const attached = (await new FakeViewer(hub).attach(sessionId)) as { viewer?: unknown };
+    expect(attached.viewer).toEqual({ scene: null, meshId: null });
+    const reply = await viewer.call('viewer.mesh', { sessionId });
+    expect(reply.ok).toBe(false);
+    if (!reply.ok) {
+      expect(reply.error.code).toBe('untrusted');
+      expect(reply.error.message).toMatch(/deny rule/);
+    }
+    expect(viewer.binaries).toHaveLength(0);
+    const select = await viewer.call('viewer.select', { sessionId, selection: ['f1'] });
+    expect(!select.ok && select.error.code).toBe('untrusted');
   });
 });
