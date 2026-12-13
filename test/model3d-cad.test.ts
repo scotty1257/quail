@@ -68,7 +68,9 @@ function extent(path: string) {
   });
 }
 
-describe('readCad', () => {
+// Most tests here start OpenCascade in a worker, some several times; under a busy full suite one start can take
+// seconds, so vitest's default 5 s timed out. The reads themselves are fast: this only stops a slow machine failing.
+describe('readCad', { timeout: 30_000 }, () => {
   it.each(['block.step', 'block.iges'])('%s is a block of 6 faces, 12 edges, 8 vertices', async (f) => {
     const p = buildPart(await readModel(fixture(f)));
     expect([p.faces.length, p.edges.length, p.vertices.length]).toEqual([6, 12, 8]);
