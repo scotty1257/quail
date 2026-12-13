@@ -58,6 +58,15 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - `quail pull`, `/model`, `quail models` and `quail doctor` show a model's size and no longer judge whether it fits in memory: no "too big", "tight fit" or "fits" labels, no refusal or second enter for a big quant, and `quail pull --force` is gone. With no quant named, `quail pull` takes Q4_K_M, or lists the quants and their sizes when the repo has none.
 
 ### Fixed
+- Auto mode asks before `rm -rf` on anything inside a folder that is, or used to be, a git repository of its own (a nested clone, submodule or worktree; one whose `.git` was removed or moved away), and in a folder git can't look into: `/rewind` can't bring those files back.
+- Checkpoints keep working when the project holds a file git can't read, or a sub-folder with `git init` and no commit yet; only that file or folder is left out, and quail tells you once which. A checkpoint still fails with a warning when a file an earlier checkpoint holds has changed and can no longer be read, and `/rewind` does not write the old copy over it.
+- quail tells you once per session which folders in the project are git repositories of their own, since `/rewind` can't restore files in them.
+- In your home folder, or a non-git folder directly under it, quail says at the first turn that checkpoints are off and what to do, and `/rewind` says why instead of "No checkpoints yet".
+- Program names in capitals (`RM -rf`, `PKILL`, `SUDO`, `GIT push`, `/BIN/RM`) ask like their lower-case names and match your deny and ask rules; so does a write to `/ETC` or `/LIBRARY`.
+- Auto mode asks before `dd if=… of=…` however the operands are written; `dd if=/dev/zero of=x` used to run unasked.
+- A background job that ends while a subagent is running is reported to the main conversation.
+- Very long command output is cut between characters, so an emoji at the cut no longer leaves half a character in the conversation.
+- Smaller: `edit_file` keeps a line that holds only a form feed or a no-break space when it matched ignoring indentation; an optional number or flag sent as spaces (`timeout_sec: " "`) runs with its default; `read_file` on `file:1300` of a shorter file says there is nothing at line 1300.
 - A question from a slash command, such as the list `/model` shows in the page, closes with Escape wherever the focus is, and a list also closes when you click or tap outside it.
 - Auto mode asks before `pkill`, as it already did for `kill` and `killall`.
 - With several conversations open (quail web, the desktop app, `quail serve`), a background job is reported to the conversation in its own folder, and the `jobs` tool and `/jobs` list, read and stop only that folder's jobs.
