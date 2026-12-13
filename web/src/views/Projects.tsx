@@ -19,16 +19,18 @@ export function cloneParams(url: string, name: string): { url: string; name?: st
 }
 
 /** One cloned repository: open it in code mode, or remove the clone after asking. */
-function ProjectItem({
+export function ProjectItem({
   project,
   onOpen,
   onRemove,
+  startConfirming = false,
 }: {
   project: ProjectRow;
+  startConfirming?: boolean;
   onOpen: () => Promise<void>;
   onRemove: () => Promise<void>;
 }) {
-  const [confirming, setConfirming] = useState(false);
+  const [confirming, setConfirming] = useState(startConfirming);
   const [opening, runOpen] = usePending();
   const [removing, runRemove] = usePending();
   const open = () => void runOpen(onOpen);
@@ -46,7 +48,7 @@ function ProjectItem({
       }
       endContent={
         confirming ? (
-          <div className="row-actions">
+          <span className="row-actions">
             <Text type="supporting">Remove the clone from the server?</Text>
             <Button variant="ghost" label="Keep it" onClick={() => setConfirming(false)} />
             <Button
@@ -55,9 +57,9 @@ function ProjectItem({
               isDisabled={removing}
               onClick={() => void runRemove(onRemove)}
             />
-          </div>
+          </span>
         ) : (
-          <div className="row-actions">
+          <span className="row-actions">
             <Button
               variant="ghost"
               label={opening ? 'Opening…' : 'Open in code mode'}
@@ -65,7 +67,7 @@ function ProjectItem({
               onClick={open}
             />
             <Button variant="destructive" label="Remove" onClick={() => setConfirming(true)} />
-          </div>
+          </span>
         )
       }
     />

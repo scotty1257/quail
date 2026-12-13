@@ -9,10 +9,10 @@ import { SUGGESTIONS } from '../web/src/views/Brand';
 import { HealthPage } from '../web/src/views/Health';
 import { HomePage } from '../web/src/views/Home';
 import { Fact, MemoryPage, MemoryView, memoryActions } from '../web/src/views/Memory';
-import { cloneParams, ProjectsPage } from '../web/src/views/Projects';
+import { cloneParams, ProjectItem, ProjectsPage } from '../web/src/views/Projects';
 import { PromptDialog } from '../web/src/views/PromptDialog';
 import { ErrorLine, guardPending, LoadError, Loading, Page, saveAndClose } from '../web/src/views/page';
-import { findSessions, SessionList, SessionsPage, sessionActions } from '../web/src/views/Sessions';
+import { findSessions, SessionItem, SessionList, SessionsPage, sessionActions } from '../web/src/views/Sessions';
 import { SettingsPage, SettingsView } from '../web/src/views/Settings';
 import { Enroll, SignIn } from '../web/src/views/SignIn';
 import { creationOptions, credentialJSON, fromB64url, toB64url } from '../web/src/webauthn';
@@ -341,6 +341,31 @@ describe('a fact row', () => {
     expect(memoryPage).toContain('<div class="field-row">');
     expect(sessions).toContain('<div class="field-row">');
     expect(memoryPage).toContain('class="inline-form"');
+  });
+});
+
+describe('rows on the Conversations and Projects pages', () => {
+  const session = { id: 's1', mode: 'code', model: 'm', title: 'Fix', cwd: '/p/site', created: 1, updated: 2 };
+  const inList = (child: ReturnType<typeof createElement>) => html(createElement(List, null, child));
+
+  it('nest validly in every state of a conversation row', () => {
+    for (const startMode of ['view', 'rename', 'confirm'] as const) {
+      const out = inList(createElement(SessionItem, { session, actions: {} as never, startMode }));
+      expect(badNesting(out)).toEqual([]);
+    }
+    const rename = inList(createElement(SessionItem, { session, actions: {} as never, startMode: 'rename' }));
+    expect(rename).toMatch(/<li class="fact-more"[^>]*><form/);
+  });
+
+  it('nest validly in both states of a project row', () => {
+    const project = { name: 'site', path: '/p/site', branch: 'main', dirty: true };
+    for (const startConfirming of [false, true]) {
+      const out = inList(
+        createElement(ProjectItem, { project, onOpen: async () => {}, onRemove: async () => {}, startConfirming }),
+      );
+      expect(badNesting(out)).toEqual([]);
+      expect(out).toContain('row-actions');
+    }
   });
 });
 

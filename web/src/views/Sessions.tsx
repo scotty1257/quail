@@ -88,65 +88,80 @@ export function SessionList({
   );
 }
 
-function SessionItem({ session, actions }: { session: SessionRow; actions: SessionActions }) {
-  const [mode, setMode] = useState<'view' | 'rename' | 'confirm'>('view');
+/**
+ * One saved conversation as a list row. Renaming opens its form in a second list item under the row: a form cannot
+ * sit in ListItem's label, which is a span. `startMode` lets a static render begin in rename or confirm.
+ */
+export function SessionItem({
+  session,
+  actions,
+  startMode = 'view',
+}: {
+  session: SessionRow;
+  actions: SessionActions;
+  startMode?: 'view' | 'rename' | 'confirm';
+}) {
+  const [mode, setMode] = useState<'view' | 'rename' | 'confirm'>(startMode);
   const [title, setTitle] = useState(session.title ?? '');
   const [saving, runSave] = usePending();
   const [deleting, runDelete] = usePending();
-  const label =
-    mode === 'rename' ? (
-      <form
-        className="inline-form"
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (!title.trim()) return;
-          // A failure is on the page's error line already; the form stays open with the title.
-          saveAndClose(
-            runSave,
-            () => actions.rename(session.id, title.trim()),
-            () => setMode('view'),
-          ).catch(() => {});
-        }}
-      >
-        <TextInput label="Title" value={title} onChange={setTitle} />
-        <Button type="submit" variant="primary" label={saving ? 'Saving…' : 'Save'} isDisabled={saving} />
-        <Button variant="ghost" label="Cancel" onClick={() => setMode('view')} />
-      </form>
-    ) : (
-      <a className="row-title" href={`/c/${session.id}`}>
-        {session.title || 'Untitled conversation'}
-      </a>
-    );
   return (
-    <ListItem
-      label={label}
-      description={
-        <Text type="supporting">
-          {session.mode} in {folderName(session.cwd)}, {shortDate(session.updated)}
-        </Text>
-      }
-      endContent={
-        mode === 'confirm' ? (
-          <div className="row-actions">
-            <Text type="supporting">Delete this conversation for good?</Text>
-            <Button variant="ghost" label="Keep it" onClick={() => setMode('view')} />
-            <Button
-              variant="destructive"
-              label={deleting ? 'Deleting…' : 'Delete'}
-              isDisabled={deleting}
-              onClick={() => runDelete(() => actions.remove(session.id)).catch(() => {})}
-            />
-          </div>
-        ) : (
-          mode === 'view' && (
-            <div className="row-actions">
-              <Button variant="ghost" label="Rename" onClick={() => setMode('rename')} />
-              <Button variant="destructive" label="Delete" onClick={() => setMode('confirm')} />
-            </div>
+    <>
+      <ListItem
+        label={
+          <a className="row-title" href={`/c/${session.id}`}>
+            {session.title || 'Untitled conversation'}
+          </a>
+        }
+        description={
+          <Text type="supporting">
+            {session.mode} in {folderName(session.cwd)}, {shortDate(session.updated)}
+          </Text>
+        }
+        endContent={
+          mode === 'confirm' ? (
+            <span className="row-actions">
+              <Text type="supporting">Delete this conversation for good?</Text>
+              <Button variant="ghost" label="Keep it" onClick={() => setMode('view')} />
+              <Button
+                variant="destructive"
+                label={deleting ? 'Deleting…' : 'Delete'}
+                isDisabled={deleting}
+                onClick={() => runDelete(() => actions.remove(session.id)).catch(() => {})}
+              />
+            </span>
+          ) : (
+            mode === 'view' && (
+              <span className="row-actions">
+                <Button variant="ghost" label="Rename" onClick={() => setMode('rename')} />
+                <Button variant="destructive" label="Delete" onClick={() => setMode('confirm')} />
+              </span>
+            )
           )
-        )
-      }
-    />
+        }
+      />
+      {mode === 'rename' && (
+        <li className="fact-more">
+          <form
+            className="inline-form"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!title.trim()) return;
+              // A failure is on the page's error line already; the form stays open with the title.
+              saveAndClose(
+                runSave,
+                () => actions.rename(session.id, title.trim()),
+                () => setMode('view'),
+              ).catch(() => {});
+            }}
+          >
+            <TextInput label="Title" value={title} onChange={setTitle} />
+            <Button type="submit" variant="primary" label={saving ? 'Saving…' : 'Save'} isDisabled={saving} />
+            <Button variant="ghost" label="Cancel" onClick={() => setMode('view')} />
+          </form>
+        </li>
+      )}
+    </>
   );
 }
 

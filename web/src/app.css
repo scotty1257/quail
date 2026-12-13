@@ -110,7 +110,7 @@
   min-width: 0;
 }
 
-/* A fact's edit form, history and error, in a row under it. */
+/* A row's edit form, history and error, in a list item under it. */
 .fact-more {
   list-style: none;
   padding-block: var(--spacing-2);
