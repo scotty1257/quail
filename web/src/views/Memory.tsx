@@ -1,9 +1,16 @@
+import { Badge } from '@astryxdesign/core/Badge';
+import { Button } from '@astryxdesign/core/Button';
+import { Heading } from '@astryxdesign/core/Heading';
+import { List, ListItem } from '@astryxdesign/core/List';
+import { Section } from '@astryxdesign/core/Section';
+import { Text } from '@astryxdesign/core/Text';
+import { TextArea } from '@astryxdesign/core/TextArea';
+import { TextInput } from '@astryxdesign/core/TextInput';
 import { type ReactNode, useState } from 'react';
 import { Markdown } from '../markdown';
 import type { MemoryEvent, MemoryRecord, Profile } from '../shapes';
 import {
   ErrorLine,
-  InlineField,
   LoadError,
   Loading,
   Page,
@@ -73,30 +80,35 @@ export function MemoryView({
   return (
     <>
       {sections.length > 0 && (
-        <section className="profile" aria-label="Profile">
-          <dl>
+        <Section variant="muted">
+          <Heading level={2}>Profile</Heading>
+          <dl className="profile">
             {sections.map(([key, text]) => (
               <div key={key}>
-                <dt>{SECTION_TEXT[key] ?? key}</dt>
+                <dt>
+                  <Text type="supporting">{SECTION_TEXT[key] ?? key}</Text>
+                </dt>
                 <dd>{text}</dd>
               </div>
             ))}
           </dl>
-        </section>
+        </Section>
       )}
-      {memories.length === 0 && <p className="empty">Nothing remembered yet. Add a fact, or just talk to quail.</p>}
+      {memories.length === 0 && (
+        <Text type="supporting">Nothing remembered yet. Add a fact, or just talk to quail.</Text>
+      )}
       {KINDS.map(([kind, heading]) => {
         const facts = memories.filter((m) => m.kind === kind);
         if (!facts.length) return null;
         return (
-          <section key={kind} className="kind">
-            <h3>{heading}</h3>
-            <ul className="facts">
+          <div key={kind} className="page-section">
+            <Heading level={2}>{heading}</Heading>
+            <List hasDividers>
               {facts.map((m) => (
                 <Fact key={m.uid} memory={m} actions={actions} />
               ))}
-            </ul>
-          </section>
+            </List>
+          </div>
         );
       })}
     </>
@@ -111,83 +123,77 @@ function Fact({ memory, actions }: { memory: MemoryRecord; actions: MemoryAction
   const [saving, runSave] = usePending();
   const [forgetting, runForget] = usePending();
   const run = (p: Promise<unknown>) => p.catch((e: Error) => setError(e.message));
+  const label = editing ? (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (text.trim())
+          void run(
+            saveAndClose(
+              runSave,
+              () => actions.edit(memory.uid, text.trim()),
+              () => setEditing(false),
+            ),
+          );
+      }}
+    >
+      <TextArea label="Fact" value={text} onChange={setText} />
+      <div className="row-actions">
+        <Button variant="ghost" label="Cancel" onClick={() => setEditing(false)} />
+        <Button type="submit" variant="primary" label={saving ? 'Saving…' : 'Save'} isDisabled={saving} />
+      </div>
+    </form>
+  ) : (
+    <span className="row-title">
+      {memory.text} {memory.sensitive && <Badge variant="warning" label="Sensitive" />}
+    </span>
+  );
   return (
-    <li className="fact">
-      {editing ? (
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (text.trim())
-              void run(
-                saveAndClose(
-                  runSave,
-                  () => actions.edit(memory.uid, text.trim()),
-                  () => setEditing(false),
-                ),
-              );
-          }}
-        >
-          <InlineField label="Fact">
-            <textarea className="note-field" value={text} onChange={(e) => setText(e.target.value)} />
-          </InlineField>
+    <ListItem
+      label={label}
+      description={
+        <>
+          <Text type="supporting">
+            {SOURCE_TEXT[memory.source] ?? memory.source}, {shortDate(memory.created)}
+            {memory.sessionId && (
+              <>
+                {' '}
+                in <a href={`/c/${memory.sessionId}`}>this conversation</a>
+              </>
+            )}
+          </Text>
+          {history && (
+            <ol className="history">
+              {history.map((e) => (
+                <li key={e.uid}>
+                  {OP_TEXT[e.op] ?? e.op} {shortDate(e.at)} on {e.origin}: {e.record.text}
+                </li>
+              ))}
+            </ol>
+          )}
+          <ErrorLine text={error} onDismiss={() => setError(undefined)} />
+        </>
+      }
+      endContent={
+        !editing && (
           <div className="row-actions">
-            <button type="button" className="quiet" onClick={() => setEditing(false)}>
-              Cancel
-            </button>
-            <button type="submit" className="primary" disabled={saving}>
-              {saving ? 'Saving…' : 'Save'}
-            </button>
+            <Button variant="ghost" label="Edit" onClick={() => setEditing(true)} />
+            <Button
+              variant="ghost"
+              label="History"
+              aria-expanded={!!history}
+              onClick={() => void run(actions.history(memory.uid).then(setHistory))}
+            />
+            <Button
+              variant="destructive"
+              label={forgetting ? 'Forgetting…' : 'Forget'}
+              isDisabled={forgetting}
+              onClick={() => void run(runForget(() => actions.forget(memory.uid)))}
+            />
           </div>
-        </form>
-      ) : (
-        <p className="fact-text">
-          {memory.text}
-          {memory.sensitive && <span className="badge sensitive">Sensitive</span>}
-        </p>
-      )}
-      <p className="fact-meta">
-        {SOURCE_TEXT[memory.source] ?? memory.source}, {shortDate(memory.created)}
-        {memory.sessionId && (
-          <>
-            {' '}
-            in <a href={`/c/${memory.sessionId}`}>this conversation</a>
-          </>
-        )}
-      </p>
-      {!editing && (
-        <div className="row-actions">
-          <button type="button" className="quiet" onClick={() => setEditing(true)}>
-            Edit
-          </button>
-          <button
-            type="button"
-            className="quiet"
-            onClick={() => void run(actions.history(memory.uid).then(setHistory))}
-            aria-expanded={!!history}
-          >
-            History
-          </button>
-          <button
-            type="button"
-            className="quiet danger"
-            disabled={forgetting}
-            onClick={() => void run(runForget(() => actions.forget(memory.uid)))}
-          >
-            {forgetting ? 'Forgetting…' : 'Forget'}
-          </button>
-        </div>
-      )}
-      {history && (
-        <ol className="history">
-          {history.map((e) => (
-            <li key={e.uid}>
-              {OP_TEXT[e.op] ?? e.op} {shortDate(e.at)} on {e.origin}: {e.record.text}
-            </li>
-          ))}
-        </ol>
-      )}
-      <ErrorLine text={error} onDismiss={() => setError(undefined)} />
-    </li>
+        )
+      }
+    />
   );
 }
 
@@ -270,29 +276,26 @@ export function MemoryPage({
   return (
     <Page
       title="Memory"
+      width="wide"
       actions={
         <>
-          <button
-            type="button"
-            disabled={undoPending}
+          <Button
+            variant="secondary"
+            label={undoPending ? 'Undoing…' : 'Undo last change'}
+            isDisabled={undoPending}
             onClick={() =>
               void runUndo(() =>
                 act(request('memory.undo', {}).then((r) => setNotice(String(r.notice || 'Nothing to undo.')))),
               )
             }
-          >
-            {undoPending ? 'Undoing…' : 'Undo last change'}
-          </button>
-          <button
-            type="button"
-            disabled={rebuildPending}
+          />
+          <Button
+            variant="secondary"
+            label={rebuildPending ? 'Rebuilding…' : 'Rebuild profile'}
+            isDisabled={rebuildPending}
             onClick={() => void runRebuild(() => act(request('memory.profile', { rebuild: true })))}
-          >
-            {rebuildPending ? 'Rebuilding…' : 'Rebuild profile'}
-          </button>
-          <button type="button" className="quiet" onClick={exportAll} disabled={!data}>
-            Export
-          </button>
+          />
+          <Button variant="ghost" label="Export" onClick={exportAll} isDisabled={!data} />
         </>
       }
     >
@@ -306,16 +309,15 @@ export function MemoryPage({
           void runAdd(() => act(request('memory.add', { text: adding.trim() }).then(() => setAdding(''))));
         }}
       >
-        <InlineField label="Add a fact">
-          <input value={adding} onChange={(e) => setAdding(e.target.value)} placeholder="Prefers tea in the morning" />
-        </InlineField>
-        <button type="submit" className="primary" disabled={!adding.trim() || addPending}>
-          {addPending ? 'Adding…' : 'Add'}
-        </button>
+        <TextInput label="Add a fact" value={adding} onChange={setAdding} placeholder="Prefers tea in the morning" />
+        <Button
+          type="submit"
+          variant="primary"
+          label={addPending ? 'Adding…' : 'Add'}
+          isDisabled={!adding.trim() || addPending}
+        />
       </form>
-      <InlineField label="Search memory">
-        <input className="search" type="search" value={query} onChange={(e) => onQuery(e.target.value)} />
-      </InlineField>
+      <TextInput type="search" label="Search memory" value={query} onChange={onQuery} />
       <LoadError what="memory" error={loaded.error} onRetry={loaded.reload} />
       {data ? (
         <MemoryView memories={data.memories} profile={data.profile} actions={actions} />
@@ -323,29 +325,40 @@ export function MemoryPage({
         !loaded.error && <Loading text="Loading memory…" />
       )}
       {data && data.people.length > 0 && (
-        <section className="kind">
-          <h2>People</h2>
-          <ul className="plain-list">
+        <div className="page-section">
+          <Heading level={2}>People</Heading>
+          <List hasDividers>
             {data.people.map((p) => (
-              <li key={p.id}>
-                {p.name} <span className="muted">{p.memories === 1 ? '1 fact' : `${p.memories} facts`}</span>
-              </li>
+              <ListItem
+                key={p.id}
+                label={p.name}
+                description={<Text type="supporting">{p.memories === 1 ? '1 fact' : `${p.memories} facts`}</Text>}
+              />
             ))}
-          </ul>
-        </section>
+          </List>
+        </div>
       )}
       {data && data.episodes.length > 0 && (
-        <section className="kind">
-          <h2>Past conversations</h2>
-          <ul className="plain-list">
+        <div className="page-section">
+          <Heading level={2}>Past conversations</Heading>
+          <List hasDividers>
             {data.episodes.map((e) => (
-              <li key={e.sessionId}>
-                <a href={`/c/${e.sessionId}`}>{e.title}</a> <span className="muted">{shortDate(e.at)}</span>
-                <p className="muted">{e.summary}</p>
-              </li>
+              <ListItem
+                key={e.sessionId}
+                label={
+                  <a className="row-title" href={`/c/${e.sessionId}`}>
+                    {e.title}
+                  </a>
+                }
+                description={
+                  <Text type="supporting">
+                    {shortDate(e.at)}. {e.summary}
+                  </Text>
+                }
+              />
             ))}
-          </ul>
-        </section>
+          </List>
+        </div>
       )}
     </Page>
   );

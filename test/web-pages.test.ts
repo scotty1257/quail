@@ -92,8 +92,8 @@ describe('labels, loading and empty states', () => {
     expect(home).toMatch(/>Mode<\/span><\/label>/);
     expect(home).toMatch(/>Project<\/span><\/label>/);
     expect(html(pages[1])).toMatch(/>Search conversations<\/span><\/label>/);
-    expect(html(pages[2])).toContain('<span class="field-label">Add a fact</span>');
-    expect(html(pages[2])).toContain('<span class="field-label">Search memory</span>');
+    expect(html(pages[2])).toMatch(/>Add a fact<\/span><\/label>/);
+    expect(html(pages[2])).toMatch(/>Search memory<\/span><\/label>/);
     expect(html(pages[3])).toMatch(/>Repository address<\/span><\/label>/);
     expect(html(pages[3])).toMatch(/>Folder name \(optional\)<\/span><\/label>/);
     expect(html(pages[4])).toContain('<span class="field-label">Device name</span>');
@@ -270,12 +270,15 @@ describe('the memory page', () => {
         actions: {} as never,
       }),
     );
-    const headings = [...out.matchAll(/<h3[^>]*>([^<]+)<\/h3>/g)].map((m) => m[1]);
-    expect(headings).toEqual(['Who you are', 'Preferences', 'Facts']);
+    const headings = [...out.matchAll(/<h2[^>]*>([^<]+)<\/h2>/g)].map((m) => m[1]);
+    expect(headings).toEqual(['Profile', 'Who you are', 'Preferences', 'Facts']);
     expect(out).toContain('href="/c/s-42"');
     expect(out).toContain('Saved automatically');
     expect(out).toContain('You added this');
-    expect(out).toMatch(/class="badge sensitive"[^>]*>Sensitive</);
+    expect(out).not.toContain('class="badge sensitive"');
+    expect(out.match(/>Sensitive</g)).toHaveLength(1);
+    expect(out.indexOf('>Sensitive<')).toBeGreaterThan(out.indexOf('Has a bank PIN'));
+    expect(out.indexOf('>Sensitive<')).toBeLessThan(out.indexOf('Has a bank PIN') + 400);
     expect(out).toContain('A developer in Leeds.');
   });
 });

@@ -141,6 +141,23 @@ button.row-title:disabled {
   cursor: default;
 }
 
+/* The memory profile: each part's name over its text. */
+.profile dd {
+  margin: 0 0 var(--spacing-3);
+  overflow-wrap: anywhere;
+}
+
+.profile dt {
+  margin-block-start: var(--spacing-2);
+}
+
+/* A fact's change history, under its source line. */
+.history {
+  margin: var(--spacing-2) 0 0;
+  padding-inline-start: var(--spacing-5);
+  color: var(--color-text-secondary);
+}
+
 /* == Conversation == */
 
 /* == Composer == */
