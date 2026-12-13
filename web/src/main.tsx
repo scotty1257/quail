@@ -11,7 +11,7 @@ import { portSocket } from './portsocket';
 import { loadRecent, recentItems, type SavedConversation } from './recent';
 import { desktopRoute, parseRoute, type Route, routePath, scrollKey } from './router';
 import { Conversations } from './store';
-import { applyTheme, readTheme } from './theme';
+import { startTheme } from './theme';
 import { trackViewport } from './viewport';
 import { ApprovePage } from './views/Approve';
 import { Conversation } from './views/Conversation';
@@ -314,11 +314,7 @@ function Body({
 
 connection.connect();
 trackViewport();
-try {
-  applyTheme(readTheme(localStorage));
-} catch {
-  applyTheme('dark');
-}
+startTheme();
 const root = document.getElementById('root');
 if (root)
   createRoot(root).render(

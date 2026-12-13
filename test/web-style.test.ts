@@ -1,7 +1,9 @@
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { neutralTheme } from '@astryxdesign/theme-neutral/built';
 import { describe, expect, it } from 'vitest';
+// @ts-expect-error: a plain .mjs build script with no type declarations.
+import { FONT_FILES, FONT_LICENSES } from '../scripts/web-build.mjs';
 import { bands } from '../src/art/colour';
 import { DARK_PALETTE, LIGHT_PALETTE, twilightStops } from '../src/art/palette';
 import { THEME_COLOR } from '../web/src/theme';
@@ -10,6 +12,7 @@ const ROOT = join(__dirname, '..');
 const stripComments = (css: string) => css.replace(/\/\*[\s\S]*?\*\//g, '');
 const ASTRYX = stripComments(readFileSync(join(ROOT, 'web', 'src', 'astryx.css'), 'utf8'));
 const CSS = stripComments(readFileSync(join(ROOT, 'web', 'src', 'app.css'), 'utf8'));
+const FONTS = stripComments(readFileSync(join(ROOT, 'web', 'src', 'fonts.css'), 'utf8'));
 const MAIN = readFileSync(join(ROOT, 'web', 'src', 'main.tsx'), 'utf8');
 const HTML = readFileSync(join(ROOT, 'web', 'index.html'), 'utf8');
 
@@ -62,9 +65,9 @@ const files = (dir: string): string[] =>
   );
 
 describe('the browser stylesheet', () => {
-  it('loads Astryx fonts, reset, components and the neutral theme, in that order, before quail rules', () => {
+  it("loads quail's fonts, then Astryx's reset, components and neutral theme, in that order, before quail rules", () => {
     expect([...ASTRYX.matchAll(/@import\s+["']([^"']+)["']/g)].map((m) => m[1])).toEqual([
-      '@astryxdesign/theme-neutral/fonts.css',
+      './fonts.css',
       '@astryxdesign/core/reset.css',
       '@astryxdesign/core/astryx.css',
       '@astryxdesign/theme-neutral/theme.css',
@@ -145,6 +148,121 @@ describe('the browser stylesheet', () => {
     for (const theme of THEMES) expect(THEME_COLOR[theme], theme).toBe(neutral('color-background-body')[theme]);
     expect(HTML).toContain(`<meta name="theme-color" content="${THEME_COLOR.dark}"`);
     expect(HTML).toMatch(/<meta name="description" content="[^"]+"/);
+  });
+
+  describe('the type', () => {
+    const block = ASTRYX.match(/\[data-astryx-theme\]\s*\{([^}]*)\}/)?.[1] ?? '';
+    const token = (name: string) => block.match(new RegExp(`--${name}:\\s*([^;]+);`))?.[1].trim() ?? '';
+    const faces = [...FONTS.matchAll(/@font-face\s*\{([^}]*)\}/g)].map((m) => ({
+      family: /font-family:\s*"([^"]+)"/.exec(m[1])?.[1],
+      style: /font-style:\s*(\w+)/.exec(m[1])?.[1],
+      display: /font-display:\s*(\w+)/.exec(m[1])?.[1],
+      url: /src:\s*url\("([^"]+)"\) format\("woff2"\)/.exec(m[1])?.[1],
+      ranged: /unicode-range:/.test(m[1]),
+    }));
+    const rule = (selector: string) =>
+      [...CSS.matchAll(/([^{}]+)\{([^}]*)\}/g)]
+        .filter((m) => m[1].split(',').some((s) => s.trim() === selector))
+        .map((m) => m[2])
+        .join('');
+
+    it('declares a face for every vendored font file, from this origin, swapping in when it loads', () => {
+      expect(faces.map((f) => f.url).sort()).toEqual((FONT_FILES as string[]).map((f) => `/fonts/${f}`).sort());
+      for (const face of faces) {
+        expect(face.display, face.url).toBe('swap');
+        expect(face.ranged, face.url).toBe(true);
+      }
+      // No stylesheet of quail's names another origin.
+      for (const css of [FONTS, ASTRYX, CSS]) expect(css).not.toMatch(/url\(\s*["']?(https?:)?\/\//);
+      const styles = (family: string) =>
+        [...new Set(faces.filter((f) => f.family === family).map((f) => f.style))].sort();
+      expect(styles('Instrument Sans')).toEqual(['italic', 'normal']);
+      expect(styles('Newsreader')).toEqual(['italic', 'normal']);
+      expect(styles('JetBrains Mono')).toEqual(['normal']);
+    });
+
+    it('keeps each font file in web/fonts as a real woff2, with its licence beside it', () => {
+      for (const file of FONT_FILES as string[]) {
+        const bytes = readFileSync(join(ROOT, 'web', 'fonts', file));
+        expect(bytes.subarray(0, 4).toString('latin1'), file).toBe('wOF2');
+        expect(bytes.length, file).toBeGreaterThan(8000);
+      }
+      expect(readdirSync(join(ROOT, 'web', 'fonts')).sort()).toEqual([...FONT_FILES, ...FONT_LICENSES].sort());
+      for (const family of ['instrument-sans', 'newsreader', 'jetbrains-mono']) {
+        const licence = join(ROOT, 'web', 'fonts', `OFL-${family}.txt`);
+        expect(existsSync(licence), licence).toBe(true);
+        expect(readFileSync(licence, 'utf8')).toContain('SIL OPEN FONT LICENSE Version 1.1');
+        expect((FONT_FILES as string[]).some((f) => f.startsWith(family))).toBe(true);
+      }
+    });
+
+    it("points Astryx's font tokens at the three faces, each with a system fallback stack", () => {
+      expect(token('font-family-body')).toMatch(/^"Instrument Sans", -apple-system, .*sans-serif$/);
+      expect(token('font-family-heading')).toBe('var(--font-family-body)');
+      expect(token('font-family-code')).toMatch(/^"JetBrains Mono", ui-monospace, .*monospace$/);
+      expect(token('font-family-display')).toMatch(/^"Newsreader", .*Georgia, serif$/);
+    });
+
+    it('preloads the body face from its stable path, as a font the stylesheet can reuse', () => {
+      const link = [...HTML.matchAll(/<link\b[^>]*>/g)].map((m) => m[0]).find((l) => l.includes('rel="preload"'));
+      expect(link).toContain('href="/fonts/instrument-sans-latin-wght-normal.woff2"');
+      expect(link).toContain('as="font"');
+      expect(link).toContain('type="font/woff2"');
+      // A font fetch is always anonymous; without this the preload is fetched and then thrown away.
+      expect(link).toContain('crossorigin');
+    });
+
+    it('sets a reply at 15 to 16px on a 1.55 to 1.6 line, a step up from the interface size', () => {
+      const px = Number.parseFloat(token('quail-reading-size')) * 16;
+      expect(px).toBeGreaterThanOrEqual(15);
+      expect(px).toBeLessThanOrEqual(16);
+      expect(px).toBeGreaterThan(Number.parseFloat(neutralTheme.tokens['--font-size-base']) * 16);
+      expect(Number(token('quail-reading-leading'))).toBeGreaterThanOrEqual(1.55);
+      expect(Number(token('quail-reading-leading'))).toBeLessThanOrEqual(1.6);
+      expect(rule('.md')).toContain('font-size: var(--quail-reading-size)');
+      expect(rule('.md')).toContain('line-height: var(--quail-reading-leading)');
+    });
+
+    it('tracks headings tighter than text, and shows code without ligatures', () => {
+      expect(Number.parseFloat(token('quail-tracking-heading'))).toBeLessThan(0);
+      expect(Number.parseFloat(token('quail-tracking-display'))).toBeLessThan(
+        Number.parseFloat(token('quail-tracking-heading')),
+      );
+      expect(ASTRYX).toMatch(/h1,\s*h2,\s*h3\s*\{\s*letter-spacing:\s*var\(--quail-tracking-heading\);/);
+      expect(ASTRYX).toMatch(/code,\s*pre,\s*kbd,\s*samp\s*\{\s*font-variant-ligatures:\s*none;/);
+    });
+
+    it('keeps the display serif to the home greeting and page titles, never a heading inside a reply', () => {
+      const users = [...CSS.matchAll(/([^{}]+)\{([^}]*)\}/g)]
+        .filter((m) => m[2].includes('var(--font-family-display)'))
+        .flatMap((m) => m[1].split(',').map((s) => s.trim()));
+      expect(users.sort()).toEqual(['.home-greeting', '.page-head h1', '.sign-in h1']);
+      expect(rule('.home-greeting')).toContain('letter-spacing: var(--quail-tracking-display)');
+      expect(rule('.md h1')).toContain('font-family: var(--font-family-heading)');
+      // The serif is set a step larger than Astryx's first heading, so a title outranks the sans headings under it.
+      expect(rule('.page-head h1')).toContain('font-size: var(--font-size-3xl)');
+      expect(Number.parseFloat(neutralTheme.tokens['--font-size-3xl'])).toBeGreaterThan(
+        Number.parseFloat(neutralTheme.tokens['--font-size-2xl']),
+      );
+    });
+
+    it('gives the status line figures of one width, so a changing count does not shift the row', () => {
+      expect(rule('.status')).toContain('font-variant-numeric: tabular-nums');
+    });
+  });
+
+  it('paints the page by the device before the app draws, unless <html> carries a chosen theme', () => {
+    const root = ASTRYX.match(/(?:^|\n):root\s*\{([^}]*)\}/)?.[1] ?? '';
+    expect(root).toMatch(/color-scheme:\s*light dark;/);
+    expect(lightDark(root.match(/background-color:\s*([^;]+);/)?.[1].trim() ?? '')).toEqual(THEME_COLOR);
+    for (const theme of THEMES) {
+      expect(ASTRYX).toMatch(new RegExp(`:root\\[data-theme="${theme}"\\]\\s*\\{\\s*color-scheme:\\s*${theme};`));
+    }
+    // The script that writes data-theme from the stored choice runs before the stylesheet and the app.
+    const script = HTML.indexOf('<script src="/theme.js"></script>');
+    expect(script).toBeGreaterThan(HTML.indexOf('<meta name="theme-color"'));
+    expect(script).toBeLessThan(HTML.indexOf('href="/app.css"'));
+    expect(HTML).not.toMatch(/<script(?![^>]*\bsrc=)[^>]*>/);
   });
 
   it('keeps a marked section for each area, so tasks add rules without colliding', () => {

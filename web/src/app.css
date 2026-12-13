@@ -462,6 +462,26 @@ button.shell-account:focus-visible {
   overflow-wrap: anywhere;
 }
 
+/*
+ * A page's title is set in the display serif, like the home greeting: the two places a page introduces itself. The
+ * serif reads lighter than the sans at one weight, so it takes medium, and large type tracks tighter. Section
+ * headings and a reply's own headings stay in the interface face.
+ */
+.page-head h1,
+.sign-in h1,
+.home-greeting {
+  font-family: var(--font-family-display);
+  font-weight: var(--font-weight-medium);
+  letter-spacing: var(--quail-tracking-display);
+}
+
+/* A serif looks smaller than a sans of the same size, so a title steps up to stay above its section headings. */
+.page-head h1,
+.sign-in h1 {
+  font-size: var(--font-size-3xl);
+  line-height: var(--quail-heading-leading);
+}
+
 .page-actions {
   display: flex;
   flex-wrap: wrap;
@@ -1030,9 +1050,13 @@ button.row-title:disabled {
   color: var(--color-syntax-diff-header);
 }
 
-/* Markdown replies: Astryx's body type, headings and spacing, with links in the accent text colour. */
+/*
+ * Markdown replies: reading type (a step larger than the interface, on a looser line), Astryx's headings and
+ * spacing, with links in the accent text colour.
+ */
 .md {
-  font-size: var(--font-size-base);
+  font-size: var(--quail-reading-size);
+  line-height: var(--quail-reading-leading);
   overflow-wrap: anywhere;
 }
 
@@ -1075,6 +1099,7 @@ button.row-title:disabled {
   margin-block: var(--spacing-4) var(--spacing-2);
   font-family: var(--font-family-heading);
   font-weight: var(--font-weight-semibold);
+  line-height: var(--quail-heading-leading);
 }
 
 .md h1 {
@@ -1087,7 +1112,7 @@ button.row-title:disabled {
 
 .md h3,
 .md h4 {
-  font-size: var(--font-size-base);
+  font-size: var(--quail-reading-size);
 }
 
 .md a {
@@ -1234,6 +1259,8 @@ button.row-title:disabled {
   align-items: center;
   gap: var(--spacing-2);
   min-width: 0;
+  /* Figures of one width, so the context count does not shift the row as it ticks up. */
+  font-variant-numeric: tabular-nums;
 }
 
 .status .model {

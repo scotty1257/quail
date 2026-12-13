@@ -1,11 +1,12 @@
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, normalize } from 'node:path';
 import { build } from 'esbuild';
 import { describe, expect, it } from 'vitest';
 import { SLIDE_RULES_ID, slideRulesCss } from '../node_modules/@astryxdesign/core/dist/Layer/layerSlideRules.js';
 // @ts-expect-error: a plain .mjs build script with no type declarations.
-import { copyWebStatic, webBuildOptions } from '../scripts/web-build.mjs';
+import { copyWebStatic, FONT_FILES, FONT_LICENSES, webBuildOptions } from '../scripts/web-build.mjs';
+import { resolveStatic } from '../src/web/static';
 
 const ROOT = join(__dirname, '..');
 const WEB = join(ROOT, 'web', 'src');
@@ -67,6 +68,49 @@ describe('the browser client', () => {
     try {
       await copyWebStatic(outdir);
       expect(readFileSync(join(outdir, 'layer-rules.css'), 'utf8')).toBe(slideRulesCss());
+    } finally {
+      rmSync(outdir, { recursive: true, force: true });
+    }
+  });
+
+  it('leaves the font paths in app.css as written and bundles no font file, so the page loads them from /fonts/', async () => {
+    const result = await build({ ...webBuildOptions(join(ROOT, 'dist', 'web')), write: false, logLevel: 'silent' });
+    const outputs = result.outputFiles ?? [];
+    expect(outputs.filter((f) => f.path.endsWith('.woff2'))).toEqual([]);
+    const css = outputs.find((f) => f.path.endsWith('app.css'))?.text ?? '';
+    const urls = [...css.matchAll(/url\(["']?([^"')]+)["']?\)/g)]
+      .map((m) => m[1])
+      .filter((u) => !u.startsWith('data:'));
+    expect(urls.sort()).toEqual((FONT_FILES as string[]).map((f) => `/fonts/${f}`).sort());
+    // Astryx's Figtree is no longer shipped: every component reads quail's faces through the tokens.
+    expect(css).not.toMatch(/@font-face\s*\{[^}]*Figtree/);
+    expect(css).toContain('Instrument Sans');
+  });
+
+  it('copies exactly the vendored fonts, their licences and the theme script, and the server serves them', async () => {
+    const outdir = realpathSync(mkdtempSync(join(tmpdir(), 'quail-web-static-')));
+    try {
+      await copyWebStatic(outdir);
+      expect(readdirSync(join(outdir, 'fonts')).sort()).toEqual([...FONT_FILES, ...FONT_LICENSES].sort());
+      for (const file of FONT_FILES as string[]) {
+        expect(readFileSync(join(outdir, 'fonts', file)).equals(readFileSync(join(ROOT, 'web', 'fonts', file)))).toBe(
+          true,
+        );
+        expect(resolveStatic(outdir, `/fonts/${file}`)).toEqual({
+          ok: true,
+          file: join(outdir, 'fonts', file),
+          contentType: 'font/woff2',
+          cacheControl: 'public, max-age=300',
+        });
+      }
+      expect(resolveStatic(outdir, '/theme.js')).toMatchObject({
+        ok: true,
+        contentType: 'text/javascript; charset=utf-8',
+      });
+      // The fonts folder is no way out of the client's root, and a font that is not there is not the page.
+      expect(resolveStatic(outdir, '/fonts/../../etc/passwd')).toMatchObject({ ok: false, status: 400 });
+      expect(resolveStatic(outdir, '/fonts/%2e%2e/index.html')).toMatchObject({ ok: false, status: 400 });
+      expect(resolveStatic(outdir, '/fonts/missing.woff2')).toMatchObject({ ok: false, status: 404 });
     } finally {
       rmSync(outdir, { recursive: true, force: true });
     }

@@ -10,7 +10,7 @@ import { TextInput } from '@astryxdesign/core/TextInput';
 import { type ReactNode, useRef, useState } from 'react';
 import type { DesktopBridge, EngineInfo } from '../desktop';
 import type { FieldWithValue } from '../shapes';
-import { setTheme, type Theme, useTheme } from '../theme';
+import { setTheme, type ThemeChoice, useThemeChoice } from '../theme';
 import { ErrorLine, LoadError, Loading, Page, type Request, shortDate, useLoad, usePending } from './page';
 
 export type { FieldWithValue } from '../shapes';
@@ -184,10 +184,11 @@ function Field({
   );
 }
 
-/** The theme choices the Appearance selector offers; the value is what useTheme returns. */
-export const THEME_OPTIONS: { value: Theme; label: string }[] = [
-  { value: 'dark', label: 'Dark' },
+/** The theme choices the Appearance selector offers; the value is what useThemeChoice returns. */
+export const THEME_OPTIONS: { value: ThemeChoice; label: string }[] = [
+  { value: 'system', label: 'System' },
   { value: 'light', label: 'Light' },
+  { value: 'dark', label: 'Dark' },
 ];
 
 /** Applies a Theme selector choice; null (a cleared selector) or a value that is no theme changes nothing. */
@@ -196,12 +197,12 @@ export function chooseTheme(value: string | null): void {
   if (theme) setTheme(theme.value);
 }
 
-/** The Theme selector, showing `theme`; a choice is stored in this browser. */
-export function ThemeSelector({ theme }: { theme: Theme }): ReactNode {
+/** The Theme selector, showing the choice `theme`; a choice is stored in this browser. */
+export function ThemeSelector({ theme }: { theme: ThemeChoice }): ReactNode {
   return (
     <Selector
       label="Theme"
-      description="Kept in this browser. The terminal has its own setting, ui.background."
+      description="System follows this device's light or dark setting. Kept in this browser; the terminal has its own setting, ui.background."
       options={THEME_OPTIONS}
       value={theme}
       onChange={chooseTheme}
@@ -351,7 +352,7 @@ export function SettingsPage({
   desktop?: Pick<DesktopBridge, 'openSettingsFile' | 'engineInfo'>;
 }): ReactNode {
   const [error, setError] = useState<string>();
-  const theme = useTheme();
+  const theme = useThemeChoice();
   const fields = useLoad(async () => (await request('config.fields', {})).fields as FieldWithValue[], []);
   const engine = useLoad(async () => (desktop ? await desktop.engineInfo() : undefined), []);
   const onSet = (key: string, value: string | number | boolean) =>
