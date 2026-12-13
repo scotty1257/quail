@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { decide, type Rules } from '../src/settings';
 import { classifyCommand } from '../src/tools/classify';
 import { sensitiveTextReason } from '../src/tools/sensitive';
+import { parseShellLine } from '../src/tools/shellwords';
 
 // The always-ask layer that protects auto mode: what makes run_command ask even when auto mode would run it.
 const asks = (command: string) => classifyCommand(command).danger;
@@ -233,4 +234,78 @@ describe('commands that stop processes ask, pkill included (#182)', () => {
       expect(asks(command)).toBeUndefined();
     },
   );
+});
+
+// The Mac's volume is case-insensitive: the shell finds /bin/rm for RM, so a name in capitals runs the same program.
+describe('a program name in capitals is the same program (#193)', () => {
+  it.each([
+    'RM -rf src',
+    'Rm -rf src',
+    '/BIN/RM -rf src',
+    '/bin/RM -rf src',
+    'PKILL node',
+    'KILLALL node',
+    '/bin/KILL 1',
+    'SUDO ls',
+    'DOAS ls',
+    'GIT push',
+    'Git reset --hard',
+    'GIT --no-pager push',
+    'CHOWN me f',
+    'CHMOD -R 777 .',
+    'DD if=a.img of=b.img',
+    'LAUNCHCTL load x.plist',
+    'NPM publish',
+    'env RM -rf src',
+    'ENV FOO=1 RM -rf src',
+    'FOO=1 RM -rf src',
+    'command RM -rf src',
+    'COMMAND rm -rf src',
+    'nohup RM -rf src',
+    "sh -c 'RM -rf src'",
+    "SH -c 'rm -rf src'",
+    'find . -name x -exec RM -rf {} ;',
+    'FIND . -name x -delete',
+    'echo src | XARGS rm -rf',
+    'echo src | xargs RM -rf',
+    'RM -rf src; ls',
+    'ls && PKILL -f vite',
+    'echo x | SH',
+    'KILL $PID',
+    // The same volume finds /etc for /ETC.
+    'echo hi > /ETC/hosts',
+    'echo hi > /LIBRARY/LaunchAgents/x.plist',
+    'cat a >> /Usr/local/bin/x',
+  ])('%j asks', (command) => {
+    expect(asks(command)).toBeDefined();
+  });
+
+  it.each(['grep KILL src/a.ts', 'cat RM.md', 'ls SUDO', 'echo PKILL', 'ls RM -rf', 'node Kill.js', 'cat GIT/push'])(
+    '%j does not ask: only the program word is compared in lower case',
+    (command) => {
+      expect(asks(command)).toBeUndefined();
+    },
+  );
+
+  it('leaves the arguments as typed', () => {
+    const forms = parseShellLine('RM -rf Src/File.TS').commands.map((c) => c.argv);
+    expect(forms).toContainEqual(['rm', '-rf', 'Src/File.TS']);
+    expect(forms.flat()).not.toContain('src/file.ts');
+  });
+
+  it('deny and ask rules written in lower case match it', () => {
+    expect(run(rules(['run_command(rm*)']), 'RM notes.txt')).toBe('deny');
+    expect(run(rules(['run_command(rm*)']), '/BIN/RM notes.txt')).toBe('deny');
+    expect(run(rules([], ['run_command(docker*)']), 'DOCKER ps')).toBe('ask');
+  });
+
+  // On a case-sensitive volume CAT is whatever program has that name, so capitals never make a command safe.
+  it('does not make a command safe, and allow rules still match the line as typed', () => {
+    expect(classifyCommand('cat a.txt').safe).toBe(true);
+    expect(classifyCommand('CAT a.txt').safe).toBe(false);
+    expect(classifyCommand('LS').safe).toBe(false);
+    const allow: Rules = { allow: ['run_command(ls*)'], deny: [], ask: [] };
+    expect(run(allow, 'ls src')).toBe('allow');
+    expect(run(allow, 'LS src')).toBeUndefined();
+  });
 });

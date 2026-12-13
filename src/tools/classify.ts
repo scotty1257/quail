@@ -142,7 +142,8 @@ const DANGEROUS: [RegExp, string][] = [
   [/\b(mkfs|dd\s+if=|shutdown|reboot|launchctl|diskutil)\b/, 'system-level command'],
   [/\bchmod\s+-R\b|\bchown\b/, 'permission change'],
   [/\b(npm|pnpm|yarn)\s+publish\b/, 'publishes a package'],
-  [/>\s*\/(etc|usr|System|Library)\//, 'writes to a system path'],
+  // Without case: the Mac's volume finds /etc for /ETC.
+  [/>\s*\/(etc|usr|System|Library)\//i, 'writes to a system path'],
   // pkill by name: `\bkill` has no word boundary inside it, and `pkill -f node` stops far more than one process.
   [/\b(p?kill|killall)\b/, 'kills processes'],
 ];
@@ -970,8 +971,8 @@ const NETWORK_SUBCOMMANDS = subcommandMap([
 /** Programs that run inline code (`python -c`, `node -e`), which can open a connection as easily as curl. */
 const INLINE_CODE = new Set(['python', 'python3', 'node', 'perl', 'ruby', 'deno', 'bun', 'php']);
 
-/** A program's name without its folder (`/usr/bin/curl` is curl). */
-const programName = (path: string) => path.split('/').pop() ?? path;
+/** A program's name without its folder, in lower case as the reader's own forms have it (`/usr/bin/CURL` is curl). */
+const programName = (path: string) => (path.split('/').pop() ?? path).toLowerCase();
 
 /** Whether one command runs code given on its command line (`python -c`, `node -e`, `perl -e`). */
 function runsInlineCode([path, ...args]: string[]): boolean {

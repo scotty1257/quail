@@ -248,7 +248,15 @@ describe('unwrapCommand', () => {
   });
   it('is not fooled by Object prototype names', () => {
     expect(unwrapCommand(['constructor', 'x'])).toEqual([['constructor', 'x']]);
-    expect(unwrapCommand(['toString'])).toEqual([['toString']]);
+    // As written, and as the program it names: in lower case (see the next test). No wrapper is found for either.
+    expect(unwrapCommand(['toString'])).toEqual([['toString'], ['tostring']]);
+  });
+  it('reads the program name in lower case, and leaves the arguments as typed', () => {
+    expect(unwrapCommand(['RM', '-rf', 'Src/A.TS'])).toEqual([
+      ['RM', '-rf', 'Src/A.TS'],
+      ['rm', '-rf', 'Src/A.TS'],
+    ]);
+    expect(unwrapCommand(['SUDO', 'FOO=Bar', '/BIN/Rm', 'X'])).toContainEqual(['rm', 'X']);
   });
   it('handles assignments with nothing after them', () => {
     expect(unwrapCommand(['FOO=1'])).toEqual([['FOO=1']]);
@@ -301,7 +309,8 @@ describe('expandBraces', () => {
 
 describe('wrappers with options the reader does not know', () => {
   it('lists every later word as a possible program', () => {
-    expect(forms('env -iu X curl x')).toEqual(expect.arrayContaining(['X curl x', 'curl x']));
+    // Each later word as a program, so in lower case: X could be the program as well as -u's value.
+    expect(forms('env -iu X curl x')).toEqual(expect.arrayContaining(['x curl x', 'curl x']));
     expect(forms('xargs -tn 1 curl')).toContain('curl');
   });
 });
