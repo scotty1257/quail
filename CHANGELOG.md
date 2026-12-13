@@ -5,6 +5,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 ## [Unreleased]
 
 ### Added
+- **quail web and the desktop app: choose the model before you start.** The home page's composer now begins with a Model picker (then Mode and Project) showing that mode's default model; pick another and the conversation opens on it. The same picker opens from the model's name under a conversation's composer, with a filter box, Local and Remote chips, a Lab selector and a cost selector (Free, input under $1/M, input under $5/M). It says when a provider's list could not be read.
 - **Share from the page.** Every answer in quail web and the desktop app has a Share menu, and so does the conversation (top corner, beside the egg): Copy as Markdown, Download Markdown, Download HTML, and Share… where the system can be handed a file. The HTML is the same self-contained page `/export html` writes; one answer's page holds only that answer. Sharing the whole conversation waits for a running answer to finish. `/export html` typed in the composer now downloads a real `.html`, and the desktop app's File menu has Export as Markdown… and Export as HTML…. A conversation over 1 MB can't be sent to the page whole; share one answer instead.
 - `/model` now says each model's lab, whether it is local or remote, and its price, and typing `local`, `remote`, `free` or a lab name (`qwen`, `anthropic`…) narrows the list. A conversation opened on a model the engine does not offer is refused with a sentence that says so, instead of failing on its first message.
 - `/export html [path]` saves the conversation as one self-contained web page you can send to someone (no scripts, nothing loaded from the network, light and dark), and `/copy html` copies the last answer the same way. `/export [path]` still writes Markdown; a path ending in `.html` writes the page.
@@ -45,6 +46,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - `quail pull`, `/model`, `quail models` and `quail doctor` show a model's size and no longer judge whether it fits in memory: no "too big", "tight fit" or "fits" labels, no refusal or second enter for a big quant, and `quail pull --force` is gone. With no quant named, `quail pull` takes Q4_K_M, or lists the quants and their sizes when the repo has none.
 
 ### Fixed
+- After `/model <name>` or `/heavy`, every client's status line shows the new model at once, and switching by name now says when a hosted model sends your messages to its provider.
 - Continuing in a folder whose latest conversation is already open, in quail web or the desktop app, now joins that
   conversation instead of starting a second copy that could overwrite its save. A folder outside the ones quail web
   may use is refused with those folders named, instead of pointing at a `web.roots` setting that doesn't exist.

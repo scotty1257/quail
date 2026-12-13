@@ -245,9 +245,7 @@ Each memory has a kind (identity, preference, relationship, routine, goal, proje
 cloned onto the server), memory, settings and health. You sign in with a passkey; `quail web enroll`, run on the
 server, prints a one-time link that adds a device. Try it on the Mac with `quail web --origin http://localhost:4318`;
 anywhere else the address must be https. Set `web.origin` and `web.port` under `[web]`, or pass `--origin` and
-`--port`. docs/web/browser-contract.md lists what the browser does and what stays in the terminal. To change the
-model, click its name under the composer: the list holds every model quail can reach (all of OpenRouter, in the
-cloud) with a search box, and `/model save` keeps the choice for that mode.
+`--port`. docs/web/browser-contract.md lists what the browser does and what stays in the terminal. To choose the model, use the Model picker: it is first in the home page's composer, and in a conversation it opens from the model's name under the composer. It lists every model quail can reach, each with its lab, local or remote, and price, and narrows by typing, by Local or Remote, by lab, and by cost (Free, input under $1/M, input under $5/M). Typing `/model` still gives a plain list, and `/model save` keeps the choice for that mode.
 
 The page is built on Meta's Astryx design system: neutral greys with quail's purple and the terminal's pixel quail.
 The home page is a start screen: pick Chat, Code or Ask in the composer (Code also offers a project), type your first message and
