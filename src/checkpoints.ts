@@ -1,6 +1,6 @@
 import { execFile, spawn, spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { link, readdir, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, relative, sep } from 'node:path';
@@ -256,10 +256,13 @@ export class Checkpoints {
   /** `git add -A`, leaving out files over MAX_SNAPSHOT_FILE_BYTES (see excludeBigFiles). */
   private async stage() {
     await this.excludeBigFiles();
-    const skipped = await this.add(['add', '-A', '--ignore-errors', '.']);
+    const skipped = await this.add(['add', '-A', '--ignore-errors', '.'], ['--exclude-standard']);
     const adopted = [...this.adopted].filter((p) => existsSync(join(this.cwd, p)));
-    for (const chunk of chunks(adopted))
-      skipped.push(...(await this.add(['--literal-pathspecs', 'add', '-f', '--ignore-errors', '--', ...chunk])));
+    // Adopted files are ignored ones, so they are listed by name, without the ignore rules.
+    for (const chunk of chunks(adopted)) {
+      const add = ['--literal-pathspecs', 'add', '-f', '--ignore-errors', '--', ...chunk];
+      skipped.push(...(await this.add(add, ['--', ...chunk])));
+    }
     this.noteLeftOut(skipped);
   }
 
@@ -294,21 +297,43 @@ export class Checkpoints {
   }
 
   /**
-   * `git add --ignore-errors`, returning the paths git said it left out. With that flag git stages everything it can
-   * and still exits 1 when it had to skip a file: one it can't read, or a nested repository with no commit yet. That
-   * is a snapshot without those files, not a failed one; treating it as failed left such a project with no
-   * checkpoints at all (#183). Anything else (a locked index, a timeout) still throws.
+   * `git add --ignore-errors`, returning the paths it left out. With that flag git stages everything it can and
+   * still exits 1 when it had to skip a file: one it can't read, or a nested repository with no commit yet. That is
+   * a snapshot without those files, not a failed one; treating it as failed left such a project with no checkpoints
+   * at all (#183). Anything else (a locked index, a timeout) still throws.
    *
    * It also throws when a skipped file is one the index already holds. Its staged copy is then an older one, and a
    * snapshot built from it would call the file restorable and let a rewind write the old copy over the newer one.
+   *
+   * `others` are the `git ls-files` arguments that list the untracked files this add was asked to take.
    */
-  private async add(args: string[]): Promise<string[]> {
+  private async add(args: string[], others: string[]): Promise<string[]> {
+    let stderr: string;
     try {
-      return skippedPaths((await this.git(args)).stderr);
+      stderr = (await this.git(args)).stderr;
     } catch (e) {
       if (!skippedFilesOnly(e) || (await this.holdsStaleCopy())) throw e;
-      return skippedPaths((e as { stderr?: string }).stderr ?? '');
+      stderr = (e as { stderr?: string }).stderr ?? '';
     }
+    return this.leftOutBy(stderr, others);
+  }
+
+  /**
+   * What an add left out, given what it wrote to stderr. git's messages say that something was skipped; they are
+   * not trusted for what: a file name is part of the message, and one holding a quote and a line break writes a
+   * second message that names a file git added without trouble. So:
+   * - a file or a repository with no commit is named when git still lists it as untracked after the add, under
+   *   exactly the name the message gives ("unable to index file");
+   * - a folder git could not open ("could not open directory", a warning; the add still succeeds) is named when it
+   *   really can't be listed. Folders keep git's trailing slash.
+   */
+  private async leftOutBy(stderr: string, others: string[]): Promise<string[]> {
+    const names = unopenedFolders(stderr).filter((folder) => isClosedFolder(join(this.cwd, folder)));
+    if (!stderr.includes(NOT_INDEXED)) return names;
+    const { stdout } = await this.git(['--literal-pathspecs', 'ls-files', '--others', '-z', ...others]);
+    const untracked = stdout.split('\0').filter(Boolean);
+    // A file made since the add is untracked too; the message, with the name as git prints it, tells them apart.
+    return [...names, ...untracked.filter((path) => stderr.includes(`${NOT_INDEXED}'${asGitPrints(path)}'\n`))];
   }
 
   /**
@@ -389,8 +414,10 @@ export class Checkpoints {
     await this.excludeBigFiles();
     const skipped: string[] = [];
     // A folder that is gone has nothing to stage, and git refuses a pathspec that matches nothing.
-    for (const chunk of chunks(stale.filter((p) => existsSync(join(this.cwd, p)))))
-      skipped.push(...(await this.add(['--literal-pathspecs', 'add', '-A', '--ignore-errors', '--', ...chunk])));
+    for (const chunk of chunks(stale.filter((p) => existsSync(join(this.cwd, p))))) {
+      const add = ['--literal-pathspecs', 'add', '-A', '--ignore-errors', '--', ...chunk];
+      skipped.push(...(await this.add(add, ['--exclude-standard', '--', ...chunk])));
+    }
     return skipped;
   }
 
@@ -1306,18 +1333,31 @@ function overlaps(a: string, b: string): boolean {
   return x === y || x.startsWith(`${y}/`) || y.startsWith(`${x}/`);
 }
 
+/** How git's message about a file or repository it could not add starts; the name follows in quotes. */
+const NOT_INDEXED = 'error: unable to index file ';
+
 /**
- * The paths a `git add --ignore-errors` reported leaving out, from its stderr: "unable to index file" for a file it
- * can't read or a repository with no commit, "could not open directory" for a folder (a warning; the add still
- * succeeds). Folders keep git's trailing slash. A name may run over a line: git prints a line break in one as it is
- * (other control characters come as `?`).
+ * The folders git's stderr says it could not open, as candidates only: the name comes out of a message a file name
+ * can forge (see leftOutBy), so the caller checks each one on disk.
  */
-function skippedPaths(stderr: string): string[] {
-  const named = [
-    ...stderr.matchAll(/^error: unable to index file '([\s\S]+?)'$/gm),
-    ...stderr.matchAll(/^warning: could not open directory '([\s\S]+?)': /gm),
-  ];
-  return named.map((m) => m[1]);
+function unopenedFolders(stderr: string): string[] {
+  return [...stderr.matchAll(/^warning: could not open directory '([\s\S]+?)': /gm)].map((m) => m[1]);
+}
+
+/** Whether `path` is a folder whose entries can't be read. A path that is not there is not one. */
+function isClosedFolder(path: string): boolean {
+  try {
+    if (!lstatSync(path).isDirectory()) return false;
+    readdirSync(path);
+    return false;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === 'EACCES' || (e as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
+/** A name as git writes it into a message: control characters but tab and line feed become `?`. */
+function asGitPrints(name: string): string {
+  return name.replace(/[\x00-\x08\x0b-\x1f\x7f]/g, '?');
 }
 
 /** How many paths a notice names before it counts the rest. */

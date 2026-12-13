@@ -435,3 +435,36 @@ describe("checkpoints: the shadow git speaks English whatever the owner's locale
     }
   });
 });
+
+// What a snapshot left out used to be read from git's messages alone, and a file name is part of the message: one
+// with a quote and a line break in it wrote a second message, naming a file that was added without trouble.
+describe('checkpoints: a crafted file name cannot name another file as left out', () => {
+  it.skipIf(process.getuid?.() === 0)('names only what git really could not add', async () => {
+    const cwd = tempDir('cp-crafted');
+    writeFileSync(join(cwd, 'innocent.txt'), 'fine');
+    mkdirSync(join(cwd, 'src'));
+    writeFileSync(join(cwd, 'src', 'kept.ts'), 'k');
+    const file = "x'\nerror: unable to index file 'innocent.txt";
+    const folder = "y'\nwarning: could not open directory 'src': Permission denied";
+    writeFileSync(join(cwd, file), 'x');
+    chmodSync(join(cwd, file), 0o000);
+    mkdirSync(join(cwd, folder));
+    writeFileSync(join(cwd, folder, 'inside.txt'), 'i');
+    chmodSync(join(cwd, folder), 0o000);
+    try {
+      const cps = new Checkpoints(cwd);
+      const cp = await cps.snapshot('t', 0);
+      expect(cp).toBeDefined();
+      // The unreadable file is named, by its own name; the folder's name can't be read back, so it goes unnamed.
+      expect(cp!.leftOut).toEqual([file]);
+      expect(cps.takeWarning()).toBe(leftOutNotice([file]));
+      expect(cps.canRestore([join(cwd, 'innocent.txt')])).toBe(true);
+      expect(cps.canRestore([join(cwd, 'src')])).toBe(true);
+      expect(cps.canRestore([join(cwd, file)])).toBe(false);
+      expect(cps.canRestore([join(cwd, folder)])).toBe(false);
+    } finally {
+      chmodSync(join(cwd, file), 0o644);
+      chmodSync(join(cwd, folder), 0o755);
+    }
+  });
+});
