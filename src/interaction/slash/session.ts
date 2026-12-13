@@ -31,7 +31,9 @@ export function cmdSwitchMode(ctx: CommandContext) {
   const next = switchMode(s, mode);
   host.replaceSession(next);
   const model = next.model === s.model ? '' : ` Model → ${next.model}.`;
-  notice(SWITCHED[mode](model), 'ok');
+  // Auto mode carries over; plan mode exists only in code mode, so say when the switch turned it off.
+  const plan = s.planMode && !next.planMode ? ' Plan mode is off.' : '';
+  notice(`${SWITCHED[mode](model)}${plan}`, 'ok');
   host.refresh();
 }
 

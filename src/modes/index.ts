@@ -95,8 +95,9 @@ export function toolsFor(mode: Mode, c: Config): ToolDef[] {
       return [...builtins, ...mcpTools(namesOf(builtins))];
     }
     case 'work': {
-      // Nine or ten tools, all declared directly: nothing here is rare enough to hide behind tool_search. No plan,
-      // code_nav, jobs or screen tool: work is documents and research, and a small model picks badly from more.
+      // Ten or eleven tools, all declared directly: nothing here is rare enough to hide behind tool_search. No plan,
+      // code_nav or screen tool: work is documents and research, and a small model picks badly from more. jobs
+      // stays because run_command's description, its background result and the job notices all point at it.
       const builtins = [
         readFileTool,
         listDirTool,
@@ -104,6 +105,7 @@ export function toolsFor(mode: Mode, c: Config): ToolDef[] {
         editFileTool,
         writeFileTool,
         runCommandTool,
+        jobsTool,
         ...webTools(c),
         calculateTool,
         nowTool,
@@ -343,9 +345,9 @@ function howToWorkOnDocuments(c: Config): string {
       : '7. For facts you are not sure of, read a page with fetch_url when you know its URL. Web search is not set up: say when you could not check a fact.',
     '8. Cite every fact you took from a source: the URL for a web page, the file name for a file. Never invent a source or a quote.',
     '9. Use calculate for any arithmetic. Use now for the current date and time.',
-    '10. Run a command with run_command when a tool is the best way (pandoc, git, a script). The user approves it in a dialog.',
+    '10. Run a command with run_command when a tool is the best way (pandoc, git, a script).',
     "11. If a tool call fails, read the error and change the call. Don't repeat it.",
-    '12. Do the work yourself with your tools. Never tell the user to make the edits.',
+    "12. Do the work yourself with your tools. Never tell the user to make the edits. Edits and commands may need the user's approval. If one is refused, ask what to change.",
     '13. Never ask the user to paste an API key, password or token. Never read shell startup files (~/.zshrc) for one.',
     '14. Finish by saying what you changed and in which file. If you changed nothing, say so.',
     'Example edit_file call:',
@@ -435,12 +437,13 @@ export function createSession(o: {
    * on the user's skill folders, so runs stay reproducible and comparable with earlier ones.
    */
   skills?: boolean;
-  /** Declare the screen tool in chat and code mode (default true); `quail serve` passes false. */
+  /** Declare the screen tool in chat and code mode (default true); `quail serve` passes false. Work mode has none. */
   screen?: boolean;
 }): Session {
   const prompt = PROMPTS[o.mode];
   // Build the code-mode prompt once per session (repo map + git calls are not free).
   // It's built once per session and never changes afterwards, so model servers can cache its tokens.
+  // The other modes' prompts (work's included) are cheap to build, and the session freezes the first one it gets.
   let cached: string | undefined;
   const systemPrompt =
     o.mode === 'code'

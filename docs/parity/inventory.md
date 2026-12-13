@@ -249,6 +249,17 @@ Classifications:
 | tool:code:screen | tool | screen |  |
 | tool:code:web_search | tool | web_search |  |
 | tool:code:write_file | tool | write_file |  |
+| tool:work:calculate | tool | calculate |  |
+| tool:work:edit_file | tool | edit_file |  |
+| tool:work:fetch_url | tool | fetch_url |  |
+| tool:work:grep | tool | grep |  |
+| tool:work:jobs | tool | jobs |  |
+| tool:work:list_dir | tool | list_dir |  |
+| tool:work:now | tool | now |  |
+| tool:work:read_file | tool | read_file |  |
+| tool:work:run_command | tool | run_command |  |
+| tool:work:web_search | tool | web_search |  |
+| tool:work:write_file | tool | write_file |  |
 
 # In the browser
 
@@ -422,6 +433,17 @@ talks to, and every `not-in-browser` id is explained in docs/web/browser-contrac
 | tool:code:run_command | tool |  |
 | tool:code:web_search | tool |  |
 | tool:code:write_file | tool |  |
+| tool:work:calculate | tool |  |
+| tool:work:edit_file | tool |  |
+| tool:work:fetch_url | tool |  |
+| tool:work:grep | tool |  |
+| tool:work:jobs | tool |  |
+| tool:work:list_dir | tool |  |
+| tool:work:now | tool |  |
+| tool:work:read_file | tool |  |
+| tool:work:run_command | tool |  |
+| tool:work:web_search | tool |  |
+| tool:work:write_file | tool |  |
 
 ## web: not-in-browser
 

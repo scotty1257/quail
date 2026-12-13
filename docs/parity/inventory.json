@@ -2882,5 +2882,137 @@
     "web": {
       "status": "engine-only"
     }
+  },
+  {
+    "id": "tool:work:calculate",
+    "kind": "tool",
+    "label": "calculate",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "engine-only"
+    }
+  },
+  {
+    "id": "tool:work:edit_file",
+    "kind": "tool",
+    "label": "edit_file",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "engine-only"
+    }
+  },
+  {
+    "id": "tool:work:fetch_url",
+    "kind": "tool",
+    "label": "fetch_url",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "engine-only"
+    }
+  },
+  {
+    "id": "tool:work:grep",
+    "kind": "tool",
+    "label": "grep",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "engine-only"
+    }
+  },
+  {
+    "id": "tool:work:jobs",
+    "kind": "tool",
+    "label": "jobs",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "engine-only"
+    }
+  },
+  {
+    "id": "tool:work:list_dir",
+    "kind": "tool",
+    "label": "list_dir",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "engine-only"
+    }
+  },
+  {
+    "id": "tool:work:now",
+    "kind": "tool",
+    "label": "now",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "engine-only"
+    }
+  },
+  {
+    "id": "tool:work:read_file",
+    "kind": "tool",
+    "label": "read_file",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "engine-only"
+    }
+  },
+  {
+    "id": "tool:work:run_command",
+    "kind": "tool",
+    "label": "run_command",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "engine-only"
+    }
+  },
+  {
+    "id": "tool:work:web_search",
+    "kind": "tool",
+    "label": "web_search",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "engine-only"
+    }
+  },
+  {
+    "id": "tool:work:write_file",
+    "kind": "tool",
+    "label": "write_file",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "engine-only"
+    }
   }
 ]

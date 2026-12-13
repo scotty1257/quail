@@ -13,12 +13,15 @@ import { createSession, toolsFor, workPrompt } from '../src/modes';
 import { configPath } from '../src/paths';
 import { trustProject } from '../src/settings';
 import { chooseFrontEnd, continueMode, startMode } from '../src/startup';
+import * as store from '../src/store/db';
+import { killJobsIn, runCommandTool } from '../src/tools/shell';
 import { bannerTip } from '../src/ui/items';
 import { nextMode } from '../src/ui/keys';
 import { findCommand, runSlash, type SlashHost } from '../src/ui/slash';
 import { modeParts } from '../src/ui/statusbar';
 import { shouldOfferTrust } from '../src/ui/trustpicker';
 import { FakeOllama } from './fake-ollama';
+import { toolCtx } from './helpers';
 
 const fake = new FakeOllama();
 beforeAll(async () => {
@@ -72,6 +75,7 @@ describe('work mode tools', () => {
       'edit_file',
       'write_file',
       'run_command',
+      'jobs',
       'fetch_url',
       'calculate',
       'now',
@@ -87,6 +91,22 @@ describe('work mode tools', () => {
     expect(toolsFor('work', testConfig()).every((t) => t.tier !== 'extra')).toBe(true);
   });
 
+  // run_command's description, its background result and the finished-job notices all point at the jobs tool.
+  it('include jobs, so a background command names only tools the mode has', async () => {
+    const tools = toolsFor('work', testConfig());
+    const cwd = projectDir();
+    try {
+      const started = await runCommandTool.run({ command: 'sleep 30', background: true }, toolCtx(cwd) as never);
+      const output = typeof started === 'string' ? started : started.output;
+      const named = [...output.matchAll(/Read more with ([a-z_]+) action=/g)].map((m) => m[1]);
+      expect(named).toEqual(['jobs']);
+      for (const name of named) expect(names(tools)).toContain(name);
+      expect(runCommandTool.description).toMatch(/the jobs tool/);
+    } finally {
+      killJobsIn(cwd);
+    }
+  });
+
   it('leave out the plan tools, code navigation, API docs, subagents and the screen tool in a session', () => {
     const cwd = projectDir();
     mkdirSync(join(cwd, '.quail', 'agents'), { recursive: true });
@@ -96,7 +116,7 @@ describe('work mode tools', () => {
     const code = createSession({ config: testConfig(), mode: 'code', cwd, skills: false });
     expect(names(code.tools)).toContain('task');
     const tools = names(workSession(cwd, { apiDocs: { paths: ['docs'], auto: true } }).tools);
-    for (const name of ['plan', 'exit_plan', 'code_nav', 'api_docs', 'task', 'screen', 'jobs', 'memory', 'todos'])
+    for (const name of ['plan', 'exit_plan', 'code_nav', 'api_docs', 'task', 'screen', 'memory', 'todos'])
       expect(tools).not.toContain(name);
     expect(tools).toContain('edit_file');
   });
@@ -112,6 +132,9 @@ describe('work mode system prompt', () => {
     expect(p).toMatch(/Keep the user's voice/);
     expect(p).toMatch(/cite/i);
     expect(p).toMatch(/saying what you changed and in which file/);
+    // True in auto mode too: nothing may claim every edit or command is approved in a dialog.
+    expect(p).not.toMatch(/approves (it|each)/);
+    expect(p).toMatch(/If one is refused, ask what to change/);
   });
 
   it('says nothing about tests, the repo map, code navigation or the plan tool', () => {
@@ -294,7 +317,9 @@ describe('switching to and from work mode', () => {
     const chat = createSession({ config, mode: 'chat', cwd, skills: false });
     chat.messages.push({ role: 'user', content: 'hi' });
     chat.allowed.add('write_file');
+    chat.auto = true;
     const work = switchMode(chat, 'work');
+    expect(work.auto).toBe(true);
     expect(work.mode).toBe('work');
     expect(work.id).toBe(chat.id);
     expect(work.messages).toBe(chat.messages);
@@ -311,6 +336,38 @@ describe('switching to and from work mode', () => {
     expect(work.planMode).toBe(false);
     expect(work.plan).toEqual([]);
     expect(work.checkpoints).toBe(code.checkpoints);
+  });
+
+  it('/work says plan mode is off when it was on, since auto carries over and plan mode cannot', async () => {
+    const code = createSession({ config: testConfig(), mode: 'code', cwd: projectDir(), skills: false });
+    code.planMode = true;
+    const notice = vi.fn();
+    const host = { s: code, busy: false, notice, switchSession: vi.fn(), rerender: vi.fn() } as unknown as SlashHost;
+    await runSlash('/work', host);
+    expect(notice).toHaveBeenCalledWith(expect.stringMatching(/^Work mode: .* Plan mode is off\.$/), 'ok');
+
+    const plain = createSession({ config: testConfig(), mode: 'code', cwd: projectDir(), skills: false });
+    const quiet = vi.fn();
+    await runSlash('/work', { ...host, s: plain, notice: quiet } as unknown as SlashHost);
+    expect(quiet).toHaveBeenCalledWith(expect.not.stringMatching(/Plan mode/), 'ok');
+  });
+
+  it('quail work -c picks the newest work conversation over a newer code one in the same folder', () => {
+    const cwd = projectDir();
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const work = workSession(cwd);
+      work.messages.push({ role: 'user', content: 'draft the letter' });
+      work.save();
+      vi.setSystemTime(Date.now() + 60_000);
+      const code = createSession({ config: testConfig(), mode: 'code', cwd, skills: false });
+      code.messages.push({ role: 'user', content: 'fix the bug' });
+      code.save();
+      expect(store.latestSession(continueMode('work'), cwd)?.id).toBe(work.id);
+      expect(store.latestSession(continueMode(undefined), cwd)?.id).toBe(code.id);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('/resume opens a saved work conversation in work mode', () => {

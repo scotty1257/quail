@@ -1,7 +1,7 @@
 import type { AgentEvent, ApprovalAnswer } from '../../src/agent/events';
 import { OPTIONS } from '../../src/cli/args';
 import { COMMANDS, SESSION_COMMANDS } from '../../src/cli/commands';
-import { DEFAULTS, type Mode } from '../../src/config';
+import { DEFAULTS, MODES } from '../../src/config';
 import { CONFIG_FIELDS } from '../../src/configfields';
 import { toolsFor } from '../../src/modes';
 import { SLASH_COMMANDS } from '../../src/ui/slash';
@@ -80,9 +80,6 @@ type ExtraAnswer = Exclude<AnswerName, AnswerShapeName<ApprovalAnswer>>;
 /** Fails to compile when ApprovalAnswer gains a shape this list doesn't name, or loses one it does. */
 const answerNamesExact: [MissingAnswer, ExtraAnswer] extends [never, never] ? true : never = true;
 void answerNamesExact;
-
-/** Modes whose tool lists the inventory records. */
-const MODES: Mode[] = ['code', 'chat', 'ask'];
 
 /** Environment variables that add a web search provider: the caller unsets them so the tool lists are the defaults. */
 export const WEB_SEARCH_ENV = ['TINYFISH_API_KEY', 'OLLAMA_API_KEY', 'BRAVE_API_KEY', 'FIRECRAWL_API_KEY'];

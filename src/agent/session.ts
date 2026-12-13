@@ -189,7 +189,7 @@ export class Session {
   /** Permission rules, hooks and checks for this project. */
   settings: Settings;
   ephemeral: boolean;
-  /** Git branch and the last status the model was shown (code mode sends it again when it changes). */
+  /** Git branch and the last status the model was shown (code and work mode send it again when it changes). */
   gitBranch = '';
   /** Files with uncommitted changes at the last snapshot (the fullscreen header shows it). */
   gitChanges = 0;

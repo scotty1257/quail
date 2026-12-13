@@ -92,7 +92,7 @@ function projectSettingsPath(cwd: string) {
 
 const SETTINGS_FILE = '.quail/settings.toml';
 /**
- * The project's instruction files, read into code mode's system prompt. They steer the model as much as a skill does,
+ * The project's instruction files, read into code and work mode's system prompts. They steer the model as much as a skill does,
  * so they are part of what /trust covers and stay out of the prompt until the project is trusted with them.
  */
 export const PROJECT_INSTRUCTION_FILES = ['QUAIL.md', 'AGENTS.md', 'CLAUDE.md', '.quail/instructions.md'];
