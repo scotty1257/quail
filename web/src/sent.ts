@@ -99,10 +99,12 @@ export function recallSend(state: SentState, text: string, images: string[]): Se
 
 /**
  * The transcript was rebuilt from the saved conversation (`transcript.reset`), which has no images: the messages and
- * what was looked at go. Sends that have not shown yet stay, for a message still to come.
+ * what was looked at go. Only a send still waiting for its reply stays, since the reply binds it to its own turn. A
+ * queued one goes, and its message shows without images: it is matched by its words, and every message in the
+ * rebuilt transcript is new to the page, so an earlier message with the same words would take its images.
  */
 export function resetSent(state: SentState): SentState {
-  return { pending: state.pending.filter((s) => s.turnId === undefined), seen: new Set(), byBlock: {} };
+  return { pending: state.pending.filter((s) => s.turnId === undefined && !s.queued), seen: new Set(), byBlock: {} };
 }
 
 /**

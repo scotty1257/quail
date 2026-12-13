@@ -137,13 +137,36 @@ describe('how much the page keeps', () => {
     expect(Object.keys(state.byBlock)).not.toContain('t0:1');
   });
 
-  it('lets the images under messages go when the transcript is rebuilt, and keeps sends still on their way', () => {
+  it('lets the images under messages go when the transcript is rebuilt, and keeps a send still waiting for its reply', () => {
     let state = settled(3, 10);
-    state = queued(state, 'later', ['Q']);
+    const waiting = send('later', ['W']);
+    state = rememberSend(state, waiting);
     state = resetSent(state);
     expect(state.byBlock).toEqual({});
     expect(state.seen.size).toBe(0);
     expect(state.pending.map((s) => s.text)).toEqual(['later']);
+    // Its reply still binds it to its turn.
+    state = settleSent(answerSend(state, waiting.id, { turnId: 't9' }), [user('t9:1', 'later', 't9')]);
+    expect(state.byBlock).toEqual({ 't9:1': ['W'] });
+  });
+
+  it('never shows a queued image under an earlier message with the same words after the transcript is rebuilt', () => {
+    // "see this" with image 1 started a turn; "see this" with image 2 waits in the queue; then the transcript is
+    // rebuilt, and the old message comes back as a block not looked at yet.
+    let state = started(EMPTY_SENT, 'see this', ['IMAGE 1'], 't1');
+    state = settleSent(state, [user('t1:1', 'see this', 't1')]);
+    expect(state.byBlock).toEqual({ 't1:1': ['IMAGE 1'] });
+    state = queued(state, 'see this', ['IMAGE 2']);
+    state = settleSent(resetSent(state), [user('t1:1', 'see this', 't1')]);
+    expect(state.byBlock['t1:1'] ?? []).not.toContain('IMAGE 2');
+    expect(Object.values(state.byBlock).flat()).not.toContain('IMAGE 2');
+  });
+
+  it('drops sends bound to a turn when the transcript is rebuilt: the saved conversation has no images', () => {
+    let state = started(EMPTY_SENT, 'look', ['BOUND'], 't4');
+    state = resetSent(state);
+    expect(state.pending).toEqual([]);
+    expect(settleSent(state, [user('t4:1', 'look', 't4')]).byBlock).toEqual({});
   });
 });
 
