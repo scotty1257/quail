@@ -132,8 +132,8 @@ export function startJob(command: string, cwd: string, sandboxed: boolean, offli
     sandboxed,
     offline: cutOff?.note,
   };
-  const onData = (d: Buffer) => {
-    job.out += d.toString();
+  const onData = (d: string) => {
+    job.out += d;
     if (job.out.length > 400_000) {
       const cut = job.out.length - 200_000;
       job.out = job.out.slice(cut);
@@ -321,8 +321,8 @@ export const runCommandTool = defineTool({
       const stopLabel = { timeout: `timed out after ${timeout_sec}s`, abort: 'interrupted' };
       let out = '';
       let lastProgress = 0;
-      const onData = (d: Buffer) => {
-        out += d.toString();
+      const onData = (d: string) => {
+        out += d;
         if (out.length > 2_000_000) out = out.slice(-1_000_000);
         // Show the latest output line while it runs (at most a few times a second).
         const now = Date.now();

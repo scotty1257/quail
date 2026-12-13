@@ -968,13 +968,13 @@ export function runShell(
     const { child } = run;
     let stdout = '';
     let stderr = '';
-    child.stdout.on('data', (d: Buffer) => {
-      stdout = (stdout + d.toString()).slice(-400_000);
-      o.onOutput?.(d.toString());
+    child.stdout.on('data', (d: string) => {
+      stdout = (stdout + d).slice(-400_000);
+      o.onOutput?.(d);
     });
-    child.stderr.on('data', (d: Buffer) => {
-      stderr = (stderr + d.toString()).slice(-400_000);
-      o.onOutput?.(d.toString());
+    child.stderr.on('data', (d: string) => {
+      stderr = (stderr + d).slice(-400_000);
+      o.onOutput?.(d);
     });
     child.on('error', (e) =>
       resolve({ code: 127, stdout, stderr: e.message, timedOut: run.timedOut, startFailed: true }),
