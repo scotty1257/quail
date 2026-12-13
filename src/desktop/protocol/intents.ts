@@ -86,6 +86,8 @@ function dataMethodSchemas() {
       query: z.string().optional(),
       limit: z.number().int().min(1).max(500).optional(),
     }),
+    /** 1.3: one saved conversation at a glance (its row, a message count, its first and last messages). Read-only. */
+    'sessions.inspect': z.strictObject({ sessionId }),
     'sessions.rename': z.strictObject({ sessionId, title: z.string().min(1).max(200) }),
     'sessions.delete': z.strictObject({ sessionIds: z.array(sessionId).min(1).max(100) }),
     'memory.list': z.strictObject({

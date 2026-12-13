@@ -391,6 +391,8 @@ export interface SelectItem<T> {
   label: string;
   value: T;
   hint?: string;
+  /** A sentence about the row, shown dimmed on the line under it and cut at the panel's width. */
+  detail?: string;
 }
 
 /**
@@ -402,12 +404,12 @@ export function digitPrefix(index: number, filter: string): string {
   return index < 9 ? `${index + 1}. ` : '   ';
 }
 
-/** Items whose label or hint contains every word of `filter` (any case), in their original order. */
+/** Items whose label, hint or detail contains every word of `filter` (any case), in their original order. */
 export function filterItems<T>(items: SelectItem<T>[], filter: string): SelectItem<T>[] {
   const words = filter.toLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length) return items;
   return items.filter((it) => {
-    const hay = `${it.label} ${it.hint ?? ''}`.toLowerCase();
+    const hay = `${it.label} ${it.hint ?? ''} ${it.detail ?? ''}`.toLowerCase();
     return words.every((w) => hay.includes(w));
   });
 }
@@ -429,7 +431,8 @@ export function Select<T>({
   // Typing narrows the list. Digits pick an item by number until you start typing a filter.
   const [filter, setFilter] = useState('');
   const shown = filterItems(items, filter);
-  const visible = 12;
+  // A row with a detail is two lines tall, so half as many fit in the same height.
+  const visible = shown.some((it) => it.detail) ? 6 : 12;
   const cur = Math.min(i, Math.max(0, shown.length - 1));
   const offset = Math.max(0, Math.min(cur - Math.floor(visible / 2), shown.length - visible));
   useInput((input, key) => {
@@ -468,13 +471,22 @@ export function Select<T>({
       {shown.slice(offset, offset + visible).map((it, k) => {
         const idx = offset + k;
         const sel = idx === cur;
+        const prefix = digitPrefix(idx, filter);
         return (
-          <Text key={idx}>
-            <Text color={sel ? theme.accent : theme.faint}>{sel ? '❯ ' : '  '}</Text>
-            <Text color={theme.faint}>{digitPrefix(idx, filter)}</Text>
-            <Text color={sel ? theme.cream : theme.text}>{it.label}</Text>
-            {it.hint ? <Text color={theme.faint}> {it.hint}</Text> : null}
-          </Text>
+          <Box key={idx} flexDirection="column">
+            <Text>
+              <Text color={sel ? theme.accent : theme.faint}>{sel ? '❯ ' : '  '}</Text>
+              <Text color={theme.faint}>{prefix}</Text>
+              <Text color={sel ? theme.cream : theme.text}>{it.label}</Text>
+              {it.hint ? <Text color={theme.faint}> {it.hint}</Text> : null}
+            </Text>
+            {it.detail ? (
+              <Text color={theme.faint} wrap="truncate-end">
+                {' '.repeat(2 + prefix.length)}
+                {it.detail}
+              </Text>
+            ) : null}
+          </Box>
         );
       })}
       <Text color={theme.faint}>

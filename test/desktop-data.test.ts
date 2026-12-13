@@ -7,6 +7,7 @@ import { type DataContext, serveData } from '../src/desktop/data';
 import { type HubConnection, SessionHub } from '../src/desktop/hub';
 import { decodeFrame, type Frame } from '../src/desktop/protocol/frames';
 import { DEFAULT_PROVIDERS, localProvider, setProviders } from '../src/llm/providers';
+import { storeEpisode } from '../src/memory/episodes';
 import { configPath } from '../src/paths';
 import * as store from '../src/store/db';
 import { addRecord, supersedeRecord } from '../src/store/memory';
@@ -71,6 +72,72 @@ describe('sessions', () => {
     expect(store.loadSession('s-one')?.title).toBe('Porto trip');
     expect(await result('sessions.delete', { sessionIds: ['s-two'] })).toEqual({ deleted: 1 });
     expect(store.loadSession('s-two')).toBeUndefined();
+  });
+
+  it('lists each conversation with one sentence about it, when there is more to say than its title', async () => {
+    saveSession('s-episode', 'Lisbon', 'hi');
+    storeEpisode({
+      sessionId: 's-episode',
+      title: 'Lisbon',
+      summary: 'The user planned four days in Lisbon. Flights were booked.',
+      topics: ['lisbon'],
+      mode: 'chat',
+      cwd: project,
+      at: 1,
+    });
+    const typed = 'Compare the ferry and the bridge for getting from Lisbon to Almada with two bicycles on a Sunday';
+    saveSession('s-first', 'Renamed', `<context>\nnow\n</context>\n\n${typed}`);
+    saveSession('s-same', 'hello', 'hello');
+    type Row = { id: string; title: string; description?: string };
+    const byId = (rows: Row[]) => Object.fromEntries(rows.map((r) => [r.id, r.description]));
+    expect(byId((await result('sessions.list', {})).sessions as Row[])).toEqual({
+      's-episode': 'The user planned four days in Lisbon.',
+      's-first': typed,
+      's-same': undefined,
+    });
+    // A search's rows are described the same way.
+    expect(byId((await result('sessions.list', { query: 'almada' })).sessions as Row[])).toEqual({ 's-first': typed });
+  });
+
+  it('inspects one saved conversation by its whole id, without opening it', async () => {
+    store.saveSession({ id: 's-look', mode: 'code', model: 'small', title: 'Parser', cwd: project }, [
+      { role: 'user', content: 'Why does the parser drop the last token of a file that has no final newline?' },
+      { role: 'assistant', content: 'It stops at the final newline.' },
+      { role: 'user', content: '[automatic check] npm test failed' },
+      { role: 'assistant', content: 'Fixed: the loop now runs to the end of the input.' },
+    ]);
+    expect(await result('sessions.inspect', { sessionId: 's-look' })).toEqual({
+      session: expect.objectContaining({
+        id: 's-look',
+        mode: 'code',
+        model: 'small',
+        title: 'Parser',
+        cwd: project,
+        description: 'Why does the parser drop the last token of a file that has no final newline?',
+      }),
+      messages: 3,
+      first: 'Why does the parser drop the last token of a file that has no final newline?',
+      last: { role: 'assistant', text: 'Fixed: the loop now runs to the end of the input.' },
+    });
+    // Only what the dialog shows is sent: never the messages themselves, the egress mark or the checkpoints.
+    const sent = (await result('sessions.inspect', { sessionId: 's-look' })).session as Record<string, unknown>;
+    expect(Object.keys(sent).sort()).toEqual([
+      'created',
+      'cwd',
+      'description',
+      'id',
+      'mode',
+      'model',
+      'title',
+      'updated',
+    ]);
+    // A prefix names no conversation here, as with delete; nor does an id that is not saved.
+    for (const sessionId of ['s-lo', 'nope']) {
+      const refused = await call('sessions.inspect', { sessionId });
+      expect(refused.ok === false && refused.error.code).toBe('notFound');
+    }
+    // It opened nothing: the conversation is not running afterwards.
+    expect(ctx.isLive('s-look')).toBe(false);
   });
 
   it('deletes only whole ids, and never a conversation that is running', async () => {

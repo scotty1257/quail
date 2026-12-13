@@ -66,3 +66,14 @@ The helper never opens a listening socket. It talks only over its stdin and stdo
   turn to end. A document that would not fit in one frame is refused with `tooLarge`, never cut short.
 - A `client.effect` that saves a file carries an optional `mime` (`text/html` for `/export html`). A save that would
   not fit in one frame is not sent: the conversation gets a notice that says so instead.
+
+## Protocol 1.3
+
+1.3 adds to 1.2 without changing any earlier shape.
+
+- Each row of `sessions.list` carries an optional `description`: one sentence about the conversation, taken from its
+  saved episode summary or else from the start of the first message the owner typed. A row whose description would
+  only repeat its title has none. It costs no model call.
+- `sessions.inspect` takes a `sessionId` and replies with that row as `session`, the number of `messages` there are
+  to read, and the `first` message the owner typed and the `last` message of either side, each cut to 600 characters.
+  It reads the saved conversation and opens nothing. The id must be whole, as for `sessions.delete`.

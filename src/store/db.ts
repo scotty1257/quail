@@ -2,6 +2,7 @@ import { closeSync, existsSync, openSync, renameSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { Message } from 'ollama';
 import type { PinnedFacts } from '../agent/compaction';
+import { describeConversation } from '../interaction/describe';
 import { dbPath } from '../paths';
 import { ensurePrivateDir, PRIVATE_FILE_MODE } from '../privatefs';
 import * as journal from './memory';
@@ -385,6 +386,53 @@ export function searchSessions(q: string, limit = 20): SessionRow[] {
        ) ORDER BY updated DESC LIMIT ?`,
     )
     .all(like, like, limit) as unknown as SessionRow[];
+}
+
+/** A saved conversation as a list shows it: the row, and a sentence about it when there is one to give. */
+export type DescribedSession = SessionRow & { description?: string };
+
+/**
+ * How many user-role messages a description may read from one conversation. The first is nearly always the one the
+ * owner typed; the ones before it can only be messages quail sent in their role, or an attachment with no words.
+ */
+const DESCRIPTION_READS = 5;
+
+/**
+ * The rows of a list, each with its one-sentence description (src/interaction/describe.ts). It costs no model call
+ * and no scan: each row is found by its primary key, twice at most. A conversation with an episode is described from
+ * that and its messages are never opened. One without has its first user message read, alone: SQLite parses the
+ * stored JSON to find it (about 0.1 ms for a 200 KB conversation), but only that message's text is copied out.
+ * So describe the page of rows a list shows, after its LIMIT, never a whole table: put in the listing query itself,
+ * the read would run for every saved conversation before the sort (measured with 300 saved: 25 ms whatever the
+ * limit, against 1 ms for a page of 20 described afterwards).
+ * A conversation whose JSON is damaged is listed without a description.
+ */
+export function describeSessions(rows: SessionRow[]): DescribedSession[] {
+  if (!rows.length) return [];
+  const handle = getDb();
+  const episode = handle.prepare('SELECT summary FROM episodes WHERE session_id = ?');
+  const userMessage = handle.prepare(
+    `SELECT json_extract(m.value, '$.content') AS content FROM sessions s, json_each(s.messages) m
+     WHERE s.id = ? AND json_extract(m.value, '$.role') = 'user' LIMIT 1 OFFSET ?`,
+  );
+  /** The conversation's user messages, each read only when the one before it was not what the owner typed. */
+  function* userMessages(id: string): Generator<string> {
+    for (let n = 0; n < DESCRIPTION_READS; n++) {
+      const row = userMessage.get(id, n) as { content: unknown } | undefined;
+      if (!row) return;
+      if (typeof row.content === 'string') yield row.content;
+    }
+  }
+  return rows.map((row) => {
+    let description: string | undefined;
+    try {
+      const summary = (episode.get(row.id) as { summary: string } | undefined)?.summary;
+      description = describeConversation({ title: row.title, summary, userMessages: userMessages(row.id) });
+    } catch {
+      // Malformed JSON in this row's messages: the row is still listed, and opening it reports the damage.
+    }
+    return description ? { ...row, description } : row;
+  });
 }
 
 /** The newest session saved in `cwd`, in `mode`, or in any mode when it is undefined. */

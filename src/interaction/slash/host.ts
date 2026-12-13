@@ -8,6 +8,11 @@ export interface PickItem {
   label: string;
   value: string;
   hint?: string;
+  /**
+   * A sentence about the row, which the terminal shows dimmed on the line under it (a saved conversation's
+   * description). The hub's prompt.requested frame does not carry it: its clients list conversations on a page.
+   */
+  detail?: string;
 }
 
 /** A local model the /model list offers, for a front end that has a richer model browser than a plain pick. */

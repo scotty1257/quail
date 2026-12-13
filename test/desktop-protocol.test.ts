@@ -56,6 +56,7 @@ describe('valid and invalid frame fixtures', () => {
       'request-session-open-today.json',
       'request-session-open.json',
       'request-session-share.json',
+      'request-sessions-inspect.json',
       'request-sessions-list.json',
       'request-turn-interrupt.json',
       'request-turn-submit-queued.json',
@@ -112,9 +113,9 @@ describe('request params are checked against their method', () => {
   });
 
   it('has a params schema for each method, the hub and data methods included', () => {
-    expect(Object.keys(methodSchemas)).toHaveLength(36);
+    expect(Object.keys(methodSchemas)).toHaveLength(37);
     expect(Object.keys(methodSchemas)).toEqual(
-      expect.arrayContaining(['session.attach', 'session.share', 'config.set', 'files.complete']),
+      expect.arrayContaining(['session.attach', 'session.share', 'sessions.inspect', 'config.set', 'files.complete']),
     );
   });
 });

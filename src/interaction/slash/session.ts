@@ -42,8 +42,10 @@ export async function cmdResume(ctx: CommandContext) {
   const s = host.session();
   const notice = host.notice;
   store.repairTitles(stripContext);
-  const sessions = (cmd === '/sessions' && arg ? store.searchSessions(arg, 20) : store.listSessions(s.mode, 20)).filter(
-    (x) => x.id !== s.id,
+  const sessions = store.describeSessions(
+    (cmd === '/sessions' && arg ? store.searchSessions(arg, 20) : store.listSessions(s.mode, 20)).filter(
+      (x) => x.id !== s.id,
+    ),
   );
   if (!sessions.length) return notice(arg ? `No sessions mention “${arg}”` : 'No earlier sessions', 'info');
   const load = async (id: string) => {
@@ -61,6 +63,7 @@ export async function cmdResume(ctx: CommandContext) {
       label: x.title ?? '(untitled)',
       value: x.id,
       hint: `${x.mode} · ${ago(x.updated)} · ${tildify(x.cwd)}`,
+      detail: x.description,
     })),
   });
   if (id !== undefined) await load(id);

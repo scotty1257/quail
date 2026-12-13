@@ -4,6 +4,7 @@ import type { TomlScalar } from '../configedit';
 import { CONFIG_FIELDS, type ConfigField, fieldValue, saveField } from '../configfields';
 import { doctorMarkdown, runDoctor } from '../doctor';
 import type { Check } from '../doctor/check';
+import { inspectConversation } from '../interaction/describe';
 import { completePaths, createPathCache } from '../interaction/mentionpaths';
 import { listModelChoices } from '../interaction/modellist';
 import { saveMemory } from '../memory';
@@ -35,6 +36,7 @@ type RequestFrame = Extract<Frame, { kind: 'request' }>;
 /** The methods this module serves: the pages' data, as opposed to a conversation's turns. */
 export const DATA_METHODS = [
   'sessions.list',
+  'sessions.inspect',
   'sessions.rename',
   'sessions.delete',
   'memory.list',
@@ -114,6 +116,8 @@ async function dispatch(ctx: DataContext, frame: DataRequest): Promise<DataResul
   switch (frame.method) {
     case 'sessions.list':
       return sessionsList(frame.params);
+    case 'sessions.inspect':
+      return sessionsInspect(frame.params.sessionId);
     case 'sessions.rename':
       return store.renameSession(frame.params.sessionId, frame.params.title)
         ? ok({ renamed: true })
@@ -184,12 +188,30 @@ async function modelsList(ctx: DataContext): Promise<DataResult> {
   return ok({ models, defaults, ...(incomplete ? { incomplete: true } : {}) });
 }
 
+/**
+ * The saved conversations, newest first, each with its optional one-sentence `description`. Only the rows that are
+ * sent are described, after the limit and the mode filter (see describeSessions for what a description costs).
+ */
 function sessionsList(params: { mode?: string; query?: string; limit?: number }): DataResult {
   const limit = params.limit ?? 50;
   const query = params.query?.trim();
   const rows = query ? store.searchSessions(query, limit) : store.listSessions(params.mode, limit);
   const sessions = query && params.mode ? rows.filter((r) => r.mode === params.mode) : rows;
-  return ok({ sessions });
+  return ok({ sessions: store.describeSessions(sessions) });
+}
+
+/**
+ * One saved conversation at a glance, for a list's Quick inspect: the row sessions.list sends, how many messages
+ * there are to read, and the first and last of them, each cut short. It reads the saved row and opens nothing, so
+ * the conversation does not start running. The id must be whole: loadSession also matches a prefix, and a page must
+ * never be shown a conversation it did not name.
+ */
+function sessionsInspect(id: string): DataResult {
+  const saved = store.loadSession(id);
+  if (saved?.id !== id) return failure('notFound', 'No saved conversation has that id.');
+  const { mode, model, title, cwd, created, updated } = saved;
+  const [session] = store.describeSessions([{ id, mode, model, title, cwd, created, updated }]);
+  return ok({ session, ...inspectConversation(saved.messages) });
 }
 
 /**

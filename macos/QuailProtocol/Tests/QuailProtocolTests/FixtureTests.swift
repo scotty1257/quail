@@ -34,7 +34,7 @@ private func decodes(_ line: String) -> Bool {
 struct FixtureTests {
     @Test func everyValidFrameFixtureDecodes() throws {
         let files = try fixtureFiles("frames/valid", extensions: ["json"])
-        #expect(files.count == 32)
+        #expect(files.count == 33)
         for file in files {
             let line = try text(of: file)
             #expect(decodes(line), "\(file.lastPathComponent) should decode")
@@ -43,7 +43,7 @@ struct FixtureTests {
 
     @Test func everyInvalidFrameFixtureFailsWithTheCodeInItsName() throws {
         let files = try fixtureFiles("frames/invalid", extensions: ["json"])
-        #expect(files.count == 18)
+        #expect(files.count == 19)
         for file in files {
             let expected = file.lastPathComponent.components(separatedBy: "--")[0]
             let line = try text(of: file)
