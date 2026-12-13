@@ -860,12 +860,13 @@ Make the "Quail Local Signing" certificate once in Keychain Access ([docs/deskto
 steps) and every build is signed the same way, so macOS keeps Quail's Screen Recording, Accessibility and Reminders
 permissions across rebuilds. Without it the build signs ad hoc, warns, and macOS asks again after each rebuild.
 
-Open a folder with ⌘O, Open Recent, Home's folder picker or Projects, or drop it on the Dock icon. Closing a window
-never stops its conversation: an approval waits for you, the Dock badge counts the approvals waiting in every
-conversation, and a notification (following `ui.notify` and `ui.notifyAfter`) names the folder, never a file, a
-command or the model's words. ⌘Q asks first while a turn runs. Settings can change the machine settings a browser
-can't (`local.*`, auto-approve, the sandbox, permissions) and shows the engine's last output when it stopped. `/say`
-reads answers aloud, and macOS Dictation types for you.
+Open a folder with ⌘O, Open Recent, Home's folder picker or Projects, or drop it on the Dock icon or a window.
+Closing a window never stops its conversation: an approval waits for you, the Dock badge counts the approvals
+waiting in every conversation, and a notification (following `ui.notify` and `ui.notifyAfter`) names the folder,
+never a file, a command or the model's words. ⌘Q asks first while a turn runs. Settings can change the machine
+settings a browser can't (`local.*`, auto-approve, the sandbox, permissions), shows where config.toml is, and shows
+the engine's last output whenever it has stopped unexpectedly. `/say` reads answers aloud, and macOS Dictation types
+for you.
 
 The SwiftUI Mac app it replaces (`npm run mac:app`, [docs/desktop/swift-app.md](docs/desktop/swift-app.md)) stays
 buildable until it is removed.

@@ -17,9 +17,9 @@ notarised or distributed. It is an Electron app; the SwiftUI app it replaces is 
 packages them with `@electron/packager` (`scripts/desktop-package.mjs`): Electron, `dist/desktop-main.mjs`,
 `dist/desktop-preload.cjs`, `dist/desktop-engine.mjs`, `dist/screen-helper.swift`, `dist/web` and quail's
 production dependencies (the same set `scripts/production-deps.mjs` finds for the Swift app's helper). Nothing else
-from the checkout goes in: no sources, source maps, tests, `macos/` or dev dependencies. It takes about ten seconds and makes an app
-of about 360 MB. Electron itself comes from the download cache in `~/Library/Caches/electron`; the first build
-downloads it there if `npm run desktop` hasn't already.
+from the checkout goes in: no sources, source maps, tests, `macos/` or dev dependencies. It takes about ten seconds
+and makes an app of about 360 MB. Electron itself comes from the download cache in `~/Library/Caches/electron`; the
+first build downloads it there if `npm run desktop` hasn't already.
 
 The build signs the app with the "Quail Local Signing" certificate when your keychain has it. Without it the build
 signs ad hoc and prints a warning, and macOS will forget the app's permissions every time you rebuild; the next
@@ -79,8 +79,8 @@ and Health says the keys exported in `~/.zshrc` are missing.
 
 **Settings for the person at the Mac.** Settings can change the machine settings a browser can't: `local.*`,
 auto-approve, the sandbox and permissions. It shows where config.toml is, with **Open config.toml**, the app's
-version, and the engine's last output whenever the engine has stopped unexpectedly since Quail opened. Passkeys and devices aren't in the app; memory sync
-with quail.fly still works once `quail remote login` has been run.
+version, and the engine's last output whenever the engine has stopped unexpectedly since Quail opened. Passkeys and
+devices aren't in the app; memory sync with quail.fly still works once `quail remote login` has been run.
 
 **Voice.** `/say` reads each answer aloud when its turn ends. To talk instead of typing, use macOS Dictation in the
 message box (Edit ▸ Start Dictation, or the Dictation key); macOS asks for its own permission.
@@ -99,9 +99,9 @@ new one.
   `notify = false` under `[ui]` turns off all but the engine's. Clicking one brings forward a window showing that
   conversation, or opens one.
 
-**Menus.** Quail ▸ Settings… (⌘,) opens Settings in the front window, keeping what you were typing there. File has New Conversation (⌘N), New Window (⇧⌘N), Open Folder… (⌘O)
-and Open Recent. The Conversation menu has Stop (⌘.), Allow Once (⌘Return), Decline and Reveal in Finder (⇧⌘R),
-each enabled when the conversation in front can use it.
+**Menus.** Quail ▸ Settings… (⌘,) opens Settings in the front window, keeping what you were typing there. File has
+New Conversation (⌘N), New Window (⇧⌘N), Open Folder… (⌘O) and Open Recent. The Conversation menu has Stop (⌘.),
+Allow Once (⌘Return), Decline and Reveal in Finder (⇧⌘R), each enabled when the conversation in front can use it.
 
 **Quitting.** ⌘Q asks first while a turn runs in any conversation, shown or not. Quitting saves every conversation and
 stops what the engine started: background commands, MCP servers and language servers. A save that hangs gets five
@@ -115,12 +115,12 @@ reopen Quail.
 **Its own permissions.** macOS asks for Screen Recording, Accessibility and Reminders in Quail's name, and lists Quail
 under System Settings ▸ Privacy & Security. The app asks for no camera, microphone or Bluetooth access.
 
-**Electron's runAsNode fuse stays on.** Electron can be built so its binary never runs as plain Node
-(`ELECTRON_RUN_AS_NODE=1`). Quail leaves that on, because it needs it twice: the app reads your login shell's
-environment by running its own binary as Node from that shell, and the engine runs quail's own TypeScript language
-server the same way. It means a program already running as you could run code as Quail, and so with Quail's Screen
-Recording and Accessibility grants. That gives such a program no reach it doesn't already have: it could as well edit
-config.toml or `~/.zshrc`, which Quail runs.
+**Electron's runAsNode fuse stays on.** Electron can be built so its binary refuses to run as plain Node
+(`ELECTRON_RUN_AS_NODE=1`). Quail is not built that way, because it runs as Node twice: the app reads your login
+shell's environment by running its own binary as Node from that shell, and the engine runs quail's own TypeScript
+language server the same way. It means a program already running as you could run code as Quail, and so with
+Quail's Screen Recording and Accessibility grants. That gives such a program no reach it doesn't already have: it
+could as well edit config.toml or `~/.zshrc`, which Quail runs.
 
 **Where it keeps things.** Open windows and recent folders are in `~/Library/Application Support/Quail`
 (`windows.json`, `recent.json`). The engine's output is in `~/Library/Logs/Quail/engine.log`. Everything else (config,
