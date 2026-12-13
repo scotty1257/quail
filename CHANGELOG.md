@@ -59,6 +59,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - `quail pull`, `/model`, `quail models` and `quail doctor` show a model's size and no longer judge whether it fits in memory: no "too big", "tight fit" or "fits" labels, no refusal or second enter for a big quant, and `quail pull --force` is gone. With no quant named, `quail pull` takes Q4_K_M, or lists the quants and their sizes when the repo has none.
 
 ### Fixed
+- **Conversations whose saved messages are damaged.** One can now be deleted from the Conversations page, alone or with Delete selected (before, only `quail sessions rm` could). It no longer breaks search for every other conversation, in `quail sessions search`, `/sessions <words>` and the page. Continuing one (`quail -r`, `quail -c`, `/resume`, Continue conversation and Quick inspect) says that it cannot be read and how to delete it, in place of a JSON parser error; `quail -c` names it and does not carry on with an older conversation.
 - Auto mode asks before `rm -f` on a file made or changed since the turn started, yours or quail's: `/rewind` could not bring it back as it was. Before, a file you saved while quail was working could be deleted unasked.
 - Auto mode asks before a capital `RM -rf` behind a wrapper (`find -execdir`, `env -C`, `ssh`, `sh -c`, `arch`, `script`), as it does for `rm`.
 - `/rewind` and `/retry` name the nested git repositories they left alone, and no longer count them as restored or deleted files.
