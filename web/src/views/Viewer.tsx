@@ -14,6 +14,7 @@ import { sessionViewerSource, type ViewerSource } from '../viewer/link';
 import { CameraSync, EchoSync, nextSelection, orbit, panBy, zoomBy } from '../viewer/orbit';
 import { PartRenderer, type ViewerColors } from '../viewer/renderer';
 import { snapshotAnswer } from '../viewer/snapshot';
+import { FlagBar, type FlagEditing, flagSave } from './FlagBar';
 
 /** How long the pane waits after the last hand move before telling the engine the camera. */
 const SEND_AFTER_MS = 150;
@@ -52,8 +53,10 @@ export function ViewerPane({
 }
 
 /**
- * The 3D viewer pane: the part drawn with WebGL, preset views, a selection filter and a clip. Drag orbits, right-drag
- * or shift-drag pans, the wheel zooms, a click selects (shift-click adds). Hand moves go to the engine 150 ms after the
+ * The 3D viewer pane: the part drawn with WebGL, preset views, a selection filter, a clip and flags. Drag orbits,
+ * right-drag or shift-drag pans, the wheel zooms, a click selects (shift-click adds), and a click on a flag's box opens
+ * it in the flag editor. Flags are drawn from the engine's scene only: the editor sends viewer.flag and the scene that
+ * comes back shows the change. Hand moves go to the engine 150 ms after the
  * last one (at once when the pointer comes up), so the next snapshot is the view on screen. The clip controls set the
  * engine's clip with viewer.clip, and the pane draws the scene's clip, so a snapshot shows the cut the owner sees. It
  * answers the engine's snapshot requests only while it can draw (see canDraw): with no WebGL, a lost context, no part
@@ -83,6 +86,9 @@ export function Viewer({ source }: { source: ViewerSource }): ReactNode {
   const [kind, setKind] = useState<PieceKind>('face');
   /** The clip the controls show: the owner's while sends are on the way, else the engine's. */
   const [clip, setClip] = useState<Clip | null>(null);
+  /** The engine's selection, for Add flag. */
+  const [selection, setSelection] = useState<readonly string[]>([]);
+  const [editing, setEditing] = useState<FlagEditing>();
   // The latest filter, for listeners made once.
   const kindRef = useRef(kind);
   kindRef.current = kind;
@@ -213,6 +219,9 @@ export function Viewer({ source }: { source: ViewerSource }): ReactNode {
       scene.current = next;
       sceneMesh.current = next ? nextMesh : undefined;
       if (!next) return;
+      setSelection(next.selection);
+      // A flag removed while open in the editor (by the model, or another window) closes it.
+      setEditing((e) => (e?.id !== undefined && !next.flags.some((f) => f.id === e.id) ? undefined : e));
       const engineClip = clipSync.current.fromEngine({ clip: next.clip ?? null });
       if (engineClip) setClip(engineClip.clip);
       renderer.current?.setScene(next);
@@ -301,8 +310,15 @@ export function Viewer({ source }: { source: ViewerSource }): ReactNode {
       // The drag is over: its camera goes now, so a snapshot asked next shows it.
       flushCamera();
       if (sync.current.dragEnd()) takeEngineCamera();
+      if (!clicked || e.button === 2) return;
+      const flagId = renderer.current?.flagAt(e.offsetX, e.offsetY);
+      const flag = scene.current?.flags.find((f) => f.id === flagId);
+      if (flag) {
+        setEditing({ id: flag.id, target: flag.target, text: flag.text });
+        return;
+      }
       // While the part cannot be picked (loading, another mesh, a lost context) a click would clear the selection.
-      if (!clicked || e.button === 2 || !renderer.current?.ready) return;
+      if (!renderer.current?.ready) return;
       const piece = renderer.current?.pieceAt(e.offsetX, e.offsetY, kindRef.current);
       const now = scene.current?.selection ?? [];
       source.sendSelection(nextSelection(now, piece, was.shift));
@@ -424,6 +440,21 @@ export function Viewer({ source }: { source: ViewerSource }): ReactNode {
           </>
         )}
       </div>
+      <FlagBar
+        selection={selection}
+        editing={editing}
+        disabled={disabled}
+        onEdit={setEditing}
+        onSave={(e) => {
+          const request = flagSave(e);
+          if (request) source.sendFlag(request);
+          setEditing(undefined);
+        }}
+        onRemove={(id) => {
+          source.sendFlag({ id, remove: true });
+          setEditing(undefined);
+        }}
+      />
     </section>
   );
 }

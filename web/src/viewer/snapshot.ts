@@ -16,6 +16,9 @@ export const SMALLER_SCALE = 0.75;
 /** The most visible pieces an answer may list (the engine refuses more). */
 const MAX_VISIBLE = 400;
 
+/** The most hidden flags an answer may list (the engine refuses more). */
+const MAX_HIDDEN_FLAGS = 200;
+
 /** The longest error an answer may carry. */
 const MAX_ERROR = 300;
 
@@ -45,7 +48,12 @@ export function snapshotAnswer(snapshotId: string, capture: (scale: number) => C
     for (const scale of [1, SMALLER_SCALE]) {
       const c = capture(scale);
       if (c.png.length <= MAX_PNG_BASE64)
-        return { snapshotId, png: c.png, visible: c.visible.slice(0, MAX_VISIBLE), hiddenFlags: c.hiddenFlags };
+        return {
+          snapshotId,
+          png: c.png,
+          visible: c.visible.slice(0, MAX_VISIBLE),
+          hiddenFlags: c.hiddenFlags.slice(0, MAX_HIDDEN_FLAGS),
+        };
     }
     return failed(snapshotId, 'too large');
   } catch {

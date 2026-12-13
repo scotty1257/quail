@@ -1244,7 +1244,14 @@ button.row-title:disabled {
   min-width: calc(var(--spacing-8) * 3);
 }
 
-/* The canvases fill the stage; the numbers' canvas lies over the part's and lets the pointer through. */
+/* The flag editor's text field takes the bar's spare width. */
+.viewer-flag-text {
+  flex: 1;
+  min-width: calc(var(--spacing-8) * 4);
+}
+
+/* The canvases fill the stage; the numbers' and flags' canvas lies over the part's and lets the pointer through (the
+   pane finds a click on a flag's box itself). */
 .viewer-stage {
   position: relative;
   flex: 1;

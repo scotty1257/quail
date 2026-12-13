@@ -48,9 +48,11 @@ import {
   meshBuffers,
   rgbOf,
 } from './drawlist';
+import { drawFlags, flagMeasure } from './flagdraw';
+import { type FlagBox, flagAt, flagBoxesToAvoid, flagPins, layoutFlags, outlineOf } from './flaglayout';
 import { idColor, nearestOfKind, pieceOfColor } from './idcolor';
 import { type Anchor, pieceAnchors, placeTags, TAG_FONT, type TagBox } from './labels';
-import { cameraMatrices } from './orbit';
+import { cameraMatrices, projectInPane } from './orbit';
 import { type Capture, canDraw, pngBase64 } from './snapshot';
 
 /**
@@ -138,6 +140,8 @@ export class PartRenderer {
     if (o) this.setPart(o.part, o.meshId);
     this.onContext?.(false);
   };
+  /** The flags drawn on the pane's overlay, in CSS pixels, for flagAt. */
+  private paneFlags: FlagBox[] = [];
   private colors: ViewerColors = { background: '#ffffff', accent: '#7c3aed' };
   private size = { width: 1, height: 1, ratio: 1 };
   private readonly targets = new Map<string, WebGLRenderTarget>();
@@ -248,14 +252,17 @@ export class PartRenderer {
     return nearestOfKind(pixels, w, h, x * ratio, h - 1 - y * ratio, kind, Math.round(PICK_RADIUS * ratio));
   }
 
+  /** The id of the flag whose box is under CSS pixel (x, y) of the pane, as last drawn; undefined elsewhere. */
+  flagAt(x: number, y: number): number | undefined {
+    return flagAt(this.paneFlags, x, y);
+  }
+
   /**
    * Draws the scene's camera to an off-screen picture of exactly SNAPSHOT.width × SNAPSHOT.height, whatever the pane's
    * size or the display's pixel ratio, with piece numbers of the kind asked for on top. `scale` below 1 draws at that
    * resolution and stretches it to the full size, for a PNG too large at full detail. `visible` comes from the id
-   * pass (the kinds idKinds names), with slivers and specks left out as pieceAnchors leaves them out.
-   *
-   * Flags (the next item) go on top of the picture here, and those whose piece is hidden are returned in
-   * `hiddenFlags`; it is empty until then.
+   * pass (the kinds idKinds names for the numbers asked), with slivers and specks left out as pieceAnchors leaves
+   * them out. The scene's flags go on top, and those whose piece the id pass does not show are `hiddenFlags`.
    */
   capture(numbers: Scene['numbers'], scale = 1): Capture {
     this.scalePoints(capturePointScale(this.renderer.getPixelRatio()));
@@ -283,9 +290,11 @@ export class PartRenderer {
     const camera = scene.camera;
     const { width, height } = SNAPSHOT;
     const aspect = width / height;
-    const ids = topFirst(this.idPass(camera, width, height, idKinds(numbers)), width, height);
+    const ids = topFirst(this.idPass(camera, width, height, idKinds(numbers, flagged(list))), width, height);
     const anchors = anchorsFor(ids, width, height, list, camera, aspect);
-    const visible = anchors.map(({ name, share }) => ({ name, share }));
+    // Edges or vertices drawn only for flags are not reported: a flag must not change what a snapshot lists.
+    const reported = new Set(idKinds(numbers).map((k) => k[0]));
+    const visible = anchors.filter((a) => reported.has(a.name[0])).map(({ name, share }) => ({ name, share }));
 
     const w = Math.round(width * scale);
     const h = Math.round(height * scale);
@@ -310,8 +319,11 @@ export class PartRenderer {
     if (!ctx) throw new Error('the browser gave no 2D canvas');
     if (out !== picture) ctx.drawImage(picture, 0, 0, width, height);
 
-    drawTags(ctx, tagsFor(anchors, list, ids, width, height, 1), 1);
-    return { png: pngBase64(out.toDataURL('image/png')), visible, hiddenFlags: [] };
+    const flags = flagsFor(ids, width, height, 1, anchors, list, camera, aspect, flagMeasure(ctx));
+    drawTags(ctx, tagsFor(anchors, list, ids, width, height, 1, flags), 1);
+    drawFlags(ctx, flags, 1);
+    const hiddenFlags = flags.filter((f) => f.hidden).map((f) => f.id);
+    return { png: pngBase64(out.toDataURL('image/png')), visible, hiddenFlags };
   }
 
   /** Frees every GPU resource: the part's buffers, the off-screen targets, and the WebGL context itself. */
@@ -442,11 +454,15 @@ export class PartRenderer {
   }
 
   private clearLabels(): void {
+    this.paneFlags = [];
     const ctx = this.labels?.getContext('2d');
     if (this.labels && ctx) ctx.clearRect(0, 0, this.labels.width, this.labels.height);
   }
 
-  /** The pane's piece numbers on the overlay canvas, for visible pieces only, when the scene asks for numbers. */
+  /**
+   * The pane's piece numbers (for visible pieces only, when the scene asks for numbers) and the scene's flags on the
+   * overlay canvas, from one id pass at the overlay's resolution.
+   */
   private drawPaneLabels(aspect: number): void {
     const canvas = this.labels;
     const ctx = canvas?.getContext('2d');
@@ -460,11 +476,15 @@ export class PartRenderer {
       canvas.height = h;
     }
     ctx.clearRect(0, 0, w, h);
-    if (this.list.labels.length === 0) return;
+    this.paneFlags = [];
+    const list = this.list;
+    if (list.labels.length === 0 && list.flags.length === 0) return;
     const camera = this.currentCamera();
-    const ids = topFirst(this.idPass(camera, w, h, idKinds(this.scene.numbers)), w, h);
-    const anchors = anchorsFor(ids, w, h, this.list, camera, aspect);
-    drawTags(ctx, tagsFor(anchors, this.list, ids, w, h, ratio), ratio);
+    const ids = topFirst(this.idPass(camera, w, h, idKinds(this.scene.numbers, flagged(list))), w, h);
+    const anchors = anchorsFor(ids, w, h, list, camera, aspect);
+    this.paneFlags = flagsFor(ids, w, h, ratio, anchors, list, camera, aspect, flagMeasure(ctx));
+    drawTags(ctx, tagsFor(anchors, list, ids, w, h, ratio, this.paneFlags), ratio);
+    drawFlags(ctx, this.paneFlags, ratio);
   }
 
   private freePart(): void {
@@ -495,20 +515,58 @@ function topFirst(pixels: Uint8Array, w: number, h: number): Uint8Array {
   return out;
 }
 
+/** The pieces the scene's flags are on. */
+function flagged(list: DrawList): string[] {
+  return list.flags.map((f) => f.target);
+}
+
 /**
- * The pieces an id picture shows, with anchors aimed at each label's projected point (a face's centre, an edge's
- * middle), so a number sits as near its geometric place as the piece's own pixels allow.
+ * The pieces an id picture shows, with anchors aimed at each label's and flag's projected point (a face's centre, an
+ * edge's middle), so a number or a pin sits as near its geometric place as the piece's own pixels allow.
  */
 function anchorsFor(ids: Uint8Array, w: number, h: number, list: DrawList, camera: Camera, aspect: number): Anchor[] {
-  const all = new Set(list.labels.map((l) => l.name));
-  const hints = new Map(
-    labelsOnScreen(list.labels, all, camera, aspect).map((l) => [l.name, { x: l.x * w, y: l.y * h }]),
-  );
+  const points = [...list.labels, ...list.flags.map((f) => ({ name: f.target, at: f.at }))];
+  const all = new Set(points.map((l) => l.name));
+  const hints = new Map(labelsOnScreen(points, all, camera, aspect).map((l) => [l.name, { x: l.x * w, y: l.y * h }]));
   return pieceAnchors(ids, w, h, hints);
 }
 
-/** The numbered pieces' tags, placed so none overlaps another and each sits on its own piece. */
-function tagsFor(anchors: Anchor[], list: DrawList, ids: Uint8Array, w: number, h: number, scale: number): TagBox[] {
+/**
+ * The scene's flags laid out over an id picture of w × h pixels, `ratio` pixels to a layout unit: pinned at their
+ * pieces' anchors (hidden, at their projected points, when the picture shows no anchor), boxed beside the part's
+ * outline. In layout units.
+ */
+function flagsFor(
+  ids: Uint8Array,
+  w: number,
+  h: number,
+  ratio: number,
+  anchors: Anchor[],
+  list: DrawList,
+  camera: Camera,
+  aspect: number,
+  measure: (text: string) => number,
+): FlagBox[] {
+  if (list.flags.length === 0) return [];
+  const frame = { width: w / ratio, height: h / ratio };
+  const seen = new Map(anchors.map((a) => [a.name, { x: a.x / ratio, y: a.y / ratio }]));
+  const projected = list.flags.map((f) => {
+    const p = projectInPane(camera, aspect, f.at);
+    return { ...f, at: { x: p.x * frame.width, y: p.y * frame.height } };
+  });
+  return layoutFlags(flagPins(projected, seen, frame), frame, outlineOf(ids, w, h, ratio), measure);
+}
+
+/** The numbered pieces' tags, placed so none overlaps another or a flag's box, and each sits on its own piece. */
+function tagsFor(
+  anchors: Anchor[],
+  list: DrawList,
+  ids: Uint8Array,
+  w: number,
+  h: number,
+  scale: number,
+  flags: FlagBox[],
+): TagBox[] {
   const numbered = new Set(list.labels.map((l) => l.name));
   const owns = (name: string, x: number, y: number) => {
     const i = 4 * (y * w + x);
@@ -520,6 +578,7 @@ function tagsFor(anchors: Anchor[], list: DrawList, ids: Uint8Array, w: number, 
     w,
     h,
     scale,
+    flagBoxesToAvoid(flags, scale),
   );
 }
 

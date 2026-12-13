@@ -18,6 +18,8 @@ export interface DrawList {
   clip?: { normal: Vec3; constant: number };
   /** Where each number of the kind `scene.numbers` names sits: a face's centre, an edge's middle, a vertex. */
   labels: { name: string; at: Vec3 }[];
+  /** The scene's flags on pieces the part has, each with its piece's own point (as `labels` places a number). */
+  flags: { id: number; target: string; text: string; at: Vec3 }[];
 }
 
 /** '#rrggbb' as rgb 0–1. The scene's schema holds every colour to that form. */
@@ -42,7 +44,22 @@ export function drawList(scene: Scene, part: WirePart): DrawList {
     highlighted: [...scene.selection],
     ...(scene.clip ? { clip: clipPlane(scene.clip, part.bounds) } : {}),
     labels: labelsFor(scene.numbers, part),
+    flags: scene.flags.flatMap((f) => {
+      const at = pointOf(f.target, part);
+      return at ? [{ ...f, at }] : [];
+    }),
   };
+}
+
+/** A piece's own point: a face's centre, an edge's middle, a vertex; undefined for a piece the part lacks. */
+function pointOf(name: string, part: WirePart): Vec3 | undefined {
+  const match = /^([fev])([1-9]\d*)$/.exec(name);
+  if (!match) return undefined;
+  const i = Number(match[2]) - 1;
+  if (match[1] === 'f') return part.faces[i]?.centre;
+  if (match[1] === 'v') return part.vertices[i]?.position;
+  const edge = part.edges[i];
+  return edge && middleOf(edge.points);
 }
 
 /** The face index (f1 is 0) a name stands for, or undefined for another kind or a face past the end. */
@@ -186,13 +203,15 @@ export function faceOutline(part: WirePart, face: number): Float32Array {
 }
 
 /**
- * The kinds the id pass draws for a picture numbering `numbers`: faces always (they are what the part is), and edges
- * or vertices when those are numbered, since they would otherwise take pixels from the faces they lie on.
+ * The kinds the id pass draws for a picture numbering `numbers` with flags on `flagged` pieces: faces always (they are
+ * what the part is), and edges or vertices when those are numbered, or flagged, since whether a flag's piece is seen
+ * is read from the id pass (and an edge or vertex not drawn in it would never be).
  */
-export function idKinds(numbers: Scene['numbers']): PieceKind[] {
-  if (numbers === 'edges') return ['face', 'edge'];
-  if (numbers === 'vertices') return ['face', 'vertex'];
-  return ['face'];
+export function idKinds(numbers: Scene['numbers'], flagged: readonly string[] = []): PieceKind[] {
+  const kinds: PieceKind[] = ['face'];
+  if (numbers === 'edges' || flagged.some((n) => n.startsWith('e'))) kinds.push('edge');
+  if (numbers === 'vertices' || flagged.some((n) => n.startsWith('v'))) kinds.push('vertex');
+  return kinds;
 }
 
 /**

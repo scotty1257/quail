@@ -37,6 +37,13 @@ describe('the snapshot answer', () => {
     expect(answer?.visible[0].name).toBe('f1');
   });
 
+  it('passes the hidden flags on, at most the 200 the engine takes', () => {
+    const answer = snapshotAnswer('s', () => ({ ...capture('AAAA'), hiddenFlags: [2, 5] }));
+    expect(answer?.hiddenFlags).toEqual([2, 5]);
+    const many = Array.from({ length: 250 }, (_, i) => i + 1);
+    expect(snapshotAnswer('s', () => ({ ...capture('AAAA'), hiddenFlags: many }))?.hiddenFlags).toHaveLength(200);
+  });
+
   it('stays silent when drawing fails, so another viewer can answer', () => {
     const answer = snapshotAnswer('s', () => {
       throw new Error('the GPU went away');

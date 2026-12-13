@@ -136,6 +136,30 @@ describe('what the id pass draws', () => {
     expect(idKinds('edges')).toEqual(['face', 'edge']);
     expect(idKinds('vertices')).toEqual(['face', 'vertex']);
   });
+
+  it('adds the kinds of flagged pieces, so a flag on an edge or vertex can be seen or found hidden', () => {
+    expect(idKinds('none', ['f2'])).toEqual(['face']);
+    expect(idKinds('faces', ['e3'])).toEqual(['face', 'edge']);
+    expect(idKinds('none', ['v1', 'e3'])).toEqual(['face', 'edge', 'vertex']);
+    expect(idKinds('edges', ['e3'])).toEqual(['face', 'edge']);
+  });
+});
+
+describe('flags in the draw list', () => {
+  it("gives each flag its piece's own point and leaves out flags on pieces the part lacks", () => {
+    const flags = [
+      { id: 1, target: 'f1', text: 'top' },
+      { id: 2, target: 'e2', text: 'edge' },
+      { id: 3, target: 'v3', text: 'corner' },
+      { id: 4, target: 'f9999', text: 'gone' },
+    ];
+    const list = drawList({ ...scene, flags }, part);
+    expect(list.flags.map((f) => f.id)).toEqual([1, 2, 3]);
+    expect(list.flags[0]).toEqual({ id: 1, target: 'f1', text: 'top', at: part.faces[0].centre });
+    expect(list.flags[2].at).toEqual(part.vertices[2].position);
+    const edgeLabels = drawList({ ...scene, numbers: 'edges' }, part).labels;
+    expect(list.flags[1].at).toEqual(edgeLabels[1].at);
+  });
 });
 
 describe('points in a capture', () => {

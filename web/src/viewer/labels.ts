@@ -186,7 +186,9 @@ const TAG_GAP = 2;
  * Places number tags so none overlaps another. Anchors come largest piece first, and that order is the priority: each
  * tag goes centred on its anchor if it fits there, else at the nearest of a few nudged spots, kept inside the picture,
  * whose centre pixel still belongs to its piece (`owns`), so a tag never names a piece it isn't on. A tag with no such
- * spot is dropped: a missing number is better than one that reads as another piece's.
+ * spot is dropped: a missing number is better than one that reads as another piece's. Tags also keep clear of
+ * `avoid` (flags' boxes, given as centred boxes like tags), which are placed first: a flag is a note someone wrote and
+ * must stay readable, while a number can be asked for again.
  */
 export function placeTags(
   anchors: readonly Anchor[],
@@ -194,13 +196,13 @@ export function placeTags(
   width: number,
   height: number,
   scale: number,
+  avoid: readonly TagBox[] = [],
 ): TagBox[] {
   const placed: TagBox[] = [];
   const gap = TAG_GAP * scale;
-  const clear = (b: TagBox) =>
-    placed.every(
-      (p) => Math.abs(p.x - b.x) * 2 >= p.w + b.w + 2 * gap || Math.abs(p.y - b.y) * 2 >= p.h + b.h + 2 * gap,
-    );
+  const apart = (p: TagBox, b: TagBox) =>
+    Math.abs(p.x - b.x) * 2 >= p.w + b.w + 2 * gap || Math.abs(p.y - b.y) * 2 >= p.h + b.h + 2 * gap;
+  const clear = (b: TagBox) => placed.every((p) => apart(p, b)) && avoid.every((p) => apart(p, b));
   for (const a of anchors) {
     const { w, h } = tagSize(a.name, scale);
     if (w > width || h > height) continue;
