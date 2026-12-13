@@ -112,4 +112,14 @@ describe('the browser stylesheet', () => {
     const markers = [...raw.matchAll(/\/\* == ([\w ]+) == \*\//g)].map((m) => m[1]);
     expect(markers).toEqual(['Frame', 'Pages', 'Conversation', 'Composer', 'Sign in']);
   });
+
+  it('caps field rows at the form width on wide pages, so a text field is not stretched across the page', () => {
+    const cap = 'max-width: calc(var(--spacing-8) * 24)';
+    for (const selector of ['.inline-form', '.field-row']) {
+      const rule =
+        CSS.match(new RegExp(`(?:^|\\n)[^{}]*${selector.replace('.', '\\.')}[^{}]*\\{([^}]*)\\}`))?.[1] ?? '';
+      expect(rule).toContain(cap);
+    }
+    expect(CSS).toMatch(/\.inline-form > :where\(div, label\)\s*\{[^}]*flex: 1 1/);
+  });
 });

@@ -1,4 +1,5 @@
 import { EmptyState } from '@astryxdesign/core/EmptyState';
+import { List } from '@astryxdesign/core/List';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
@@ -7,7 +8,7 @@ import { ApproveView, approveDevice, pendingDevice } from '../web/src/views/Appr
 import { SUGGESTIONS } from '../web/src/views/Brand';
 import { HealthPage } from '../web/src/views/Health';
 import { HomePage } from '../web/src/views/Home';
-import { MemoryPage, MemoryView, memoryActions } from '../web/src/views/Memory';
+import { Fact, MemoryPage, MemoryView, memoryActions } from '../web/src/views/Memory';
 import { cloneParams, ProjectsPage } from '../web/src/views/Projects';
 import { PromptDialog } from '../web/src/views/PromptDialog';
 import { ErrorLine, guardPending, LoadError, Loading, Page, saveAndClose } from '../web/src/views/page';
@@ -277,9 +278,69 @@ describe('the memory page', () => {
     expect(out).toContain('You added this');
     expect(out).not.toContain('class="badge sensitive"');
     expect(out.match(/>Sensitive</g)).toHaveLength(1);
-    expect(out.indexOf('>Sensitive<')).toBeGreaterThan(out.indexOf('Has a bank PIN'));
-    expect(out.indexOf('>Sensitive<')).toBeLessThan(out.indexOf('Has a bank PIN') + 400);
     expect(out).toContain('A developer in Leeds.');
+  });
+});
+
+/** Block elements found inside an inline or paragraph one: the nesting browsers reject. */
+function badNesting(markup: string): string[] {
+  const inline = new Set(['p', 'span', 'label', 'a', 'button']);
+  const block = new Set(['form', 'ol', 'ul', 'div', 'section', 'h2', 'h3', 'textarea']);
+  const stack: string[] = [];
+  const bad: string[] = [];
+  for (const m of markup.matchAll(/<(\/?)([a-z0-9]+)\b[^>]*?(\/?)>/g)) {
+    const [, close, tag, selfClose] = m;
+    if (['input', 'br', 'img', 'hr'].includes(tag) || selfClose) continue;
+    if (close) {
+      stack.length = Math.max(0, stack.lastIndexOf(tag));
+      continue;
+    }
+    const parent = stack.find((t) => inline.has(t));
+    if (parent && block.has(tag)) bad.push(`<${tag}> in <${parent}>`);
+    stack.push(tag);
+  }
+  return bad;
+}
+
+describe('a fact row', () => {
+  const row = (start: Record<string, unknown> = {}, over: Record<string, unknown> = {}) =>
+    html(
+      createElement(List, null, createElement(Fact, { memory: memory(over) as never, actions: {} as never, start })),
+    );
+
+  it('puts the sensitive badge on the sensitive fact only', () => {
+    expect(row({}, { sensitive: true })).toContain('>Sensitive<');
+    expect(row({}, { sensitive: false })).not.toContain('Sensitive');
+  });
+
+  it('keeps its action buttons valid inside the row (a span wrapper)', () => {
+    expect(badNesting(row())).toEqual([]);
+  });
+
+  it('shows the edit form in its own row, labelled, with valid nesting', () => {
+    const out = row({ editing: true });
+    expect(out).toMatch(/<li class="fact-more"[^>]*><form/);
+    expect(out).toMatch(/>Fact<\/span><\/label>|>Fact<\/label>/);
+    expect(out).toContain('Save');
+    expect(badNesting(out)).toEqual([]);
+  });
+
+  it('shows the history and an error in their own row, with valid nesting', () => {
+    const events = [{ uid: 'e1', op: 'edit', at: 1, origin: 'laptop', record: { text: 'Lives in Leeds' } }];
+    const out = row({ history: events, error: 'No connection' });
+    expect(out).toContain('<ol class="history"');
+    expect(out).toContain('Edited');
+    expect(out).toContain('No connection');
+    expect(out.indexOf('fact-more')).toBeGreaterThan(out.indexOf('Saved automatically'));
+    expect(badNesting(out)).toEqual([]);
+  });
+
+  it('keeps the wide pages search and add fields at the form width', () => {
+    const memoryPage = html(createElement(MemoryPage, { request: never, query: '', onQuery: () => {} }));
+    const sessions = html(createElement(SessionsPage, { request: never, query: '', onQuery: () => {} }));
+    expect(memoryPage).toContain('<div class="field-row">');
+    expect(sessions).toContain('<div class="field-row">');
+    expect(memoryPage).toContain('class="inline-form"');
   });
 });
 

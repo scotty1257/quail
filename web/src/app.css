@@ -99,6 +99,23 @@
   margin-block-start: var(--spacing-6);
 }
 
+/* Field rows stay one form width on a wide page; a text field fills its row with the button beside it. */
+.inline-form,
+.field-row {
+  max-width: calc(var(--spacing-8) * 24);
+}
+
+.inline-form > :where(div, label) {
+  flex: 1 1 calc(var(--spacing-8) * 6);
+  min-width: 0;
+}
+
+/* A fact's edit form, history and error, in a row under it. */
+.fact-more {
+  list-style: none;
+  padding-block: var(--spacing-2);
+}
+
 .inline-form,
 .start {
   display: flex;

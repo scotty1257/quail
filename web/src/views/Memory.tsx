@@ -115,44 +115,43 @@ export function MemoryView({
   );
 }
 
-function Fact({ memory, actions }: { memory: MemoryRecord; actions: MemoryActions }) {
-  const [editing, setEditing] = useState(false);
+/** A fact's state when it first renders; a static render can start a row open to check its markup. */
+export interface FactStart {
+  editing?: boolean;
+  history?: MemoryEvent[];
+  error?: string;
+}
+
+/**
+ * One remembered fact as a list row. The edit form, the history and the error sit in a second list item under the
+ * row, not in ListItem's label or description, which are inline or paragraph elements that cannot hold them.
+ */
+export function Fact({
+  memory,
+  actions,
+  start = {},
+}: {
+  memory: MemoryRecord;
+  actions: MemoryActions;
+  start?: FactStart;
+}) {
+  const [editing, setEditing] = useState(start.editing ?? false);
   const [text, setText] = useState(memory.text);
-  const [history, setHistory] = useState<MemoryEvent[]>();
-  const [error, setError] = useState<string>();
+  const [history, setHistory] = useState<MemoryEvent[] | undefined>(start.history);
+  const [error, setError] = useState<string | undefined>(start.error);
   const [saving, runSave] = usePending();
   const [forgetting, runForget] = usePending();
   const run = (p: Promise<unknown>) => p.catch((e: Error) => setError(e.message));
-  const label = editing ? (
-    <form
-      onSubmit={(e) => {
-        e.preventDefault();
-        if (text.trim())
-          void run(
-            saveAndClose(
-              runSave,
-              () => actions.edit(memory.uid, text.trim()),
-              () => setEditing(false),
-            ),
-          );
-      }}
-    >
-      <TextArea label="Fact" value={text} onChange={setText} />
-      <div className="row-actions">
-        <Button variant="ghost" label="Cancel" onClick={() => setEditing(false)} />
-        <Button type="submit" variant="primary" label={saving ? 'Saving…' : 'Save'} isDisabled={saving} />
-      </div>
-    </form>
-  ) : (
-    <span className="row-title">
-      {memory.text} {memory.sensitive && <Badge variant="warning" label="Sensitive" />}
-    </span>
-  );
+  const hasMore = editing || !!history || !!error;
   return (
-    <ListItem
-      label={label}
-      description={
-        <>
+    <>
+      <ListItem
+        label={
+          <span className="row-title">
+            {memory.text} {memory.sensitive && <Badge variant="warning" label="Sensitive" />}
+          </span>
+        }
+        description={
           <Text type="supporting">
             {SOURCE_TEXT[memory.source] ?? memory.source}, {shortDate(memory.created)}
             {memory.sessionId && (
@@ -162,38 +161,66 @@ function Fact({ memory, actions }: { memory: MemoryRecord; actions: MemoryAction
               </>
             )}
           </Text>
+        }
+        endContent={
+          !editing && (
+            <span className="row-actions">
+              <Button variant="ghost" label="Edit" onClick={() => setEditing(true)} />
+              <Button
+                variant="ghost"
+                label="History"
+                aria-expanded={!!history}
+                onClick={() => void run(actions.history(memory.uid).then(setHistory))}
+              />
+              <Button
+                variant="destructive"
+                label={forgetting ? 'Forgetting…' : 'Forget'}
+                isDisabled={forgetting}
+                onClick={() => void run(runForget(() => actions.forget(memory.uid)))}
+              />
+            </span>
+          )
+        }
+      />
+      {hasMore && (
+        <li className="fact-more">
+          {editing && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (text.trim())
+                  void run(
+                    saveAndClose(
+                      runSave,
+                      () => actions.edit(memory.uid, text.trim()),
+                      () => setEditing(false),
+                    ),
+                  );
+              }}
+            >
+              <TextArea label="Fact" value={text} onChange={setText} />
+              <div className="row-actions">
+                <Button variant="ghost" label="Cancel" onClick={() => setEditing(false)} />
+                <Button type="submit" variant="primary" label={saving ? 'Saving…' : 'Save'} isDisabled={saving} />
+              </div>
+            </form>
+          )}
           {history && (
-            <ol className="history">
-              {history.map((e) => (
-                <li key={e.uid}>
-                  {OP_TEXT[e.op] ?? e.op} {shortDate(e.at)} on {e.origin}: {e.record.text}
-                </li>
-              ))}
-            </ol>
+            <Section variant="muted">
+              <Heading level={3}>History</Heading>
+              <ol className="history">
+                {history.map((e) => (
+                  <li key={e.uid}>
+                    {OP_TEXT[e.op] ?? e.op} {shortDate(e.at)} on {e.origin}: {e.record.text}
+                  </li>
+                ))}
+              </ol>
+            </Section>
           )}
           <ErrorLine text={error} onDismiss={() => setError(undefined)} />
-        </>
-      }
-      endContent={
-        !editing && (
-          <div className="row-actions">
-            <Button variant="ghost" label="Edit" onClick={() => setEditing(true)} />
-            <Button
-              variant="ghost"
-              label="History"
-              aria-expanded={!!history}
-              onClick={() => void run(actions.history(memory.uid).then(setHistory))}
-            />
-            <Button
-              variant="destructive"
-              label={forgetting ? 'Forgetting…' : 'Forget'}
-              isDisabled={forgetting}
-              onClick={() => void run(runForget(() => actions.forget(memory.uid)))}
-            />
-          </div>
-        )
-      }
-    />
+        </li>
+      )}
+    </>
   );
 }
 
@@ -317,7 +344,9 @@ export function MemoryPage({
           isDisabled={!adding.trim() || addPending}
         />
       </form>
-      <TextInput type="search" label="Search memory" value={query} onChange={onQuery} />
+      <div className="field-row">
+        <TextInput type="search" label="Search memory" value={query} onChange={onQuery} />
+      </div>
       <LoadError what="memory" error={loaded.error} onRetry={loaded.reload} />
       {data ? (
         <MemoryView memories={data.memories} profile={data.profile} actions={actions} />

@@ -168,7 +168,9 @@ export function SessionsPage({
   const actions = sessionActions(request, found.reload, setError);
   return (
     <Page title="Conversations" width="wide">
-      <TextInput type="search" label="Search conversations" value={query} onChange={onQuery} />
+      <div className="field-row">
+        <TextInput type="search" label="Search conversations" value={query} onChange={onQuery} />
+      </div>
       <ErrorLine text={error} onDismiss={() => setError(undefined)} />
       <LoadError what="conversations" error={found.error} onRetry={found.reload} />
       {found.data ? (
