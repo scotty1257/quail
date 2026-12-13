@@ -122,9 +122,9 @@ describe('captureFromSession', () => {
     expect(transcript).not.toContain('automatic check');
   });
 
-  it('runs in code mode too', async () => {
+  it('in code mode, saves what it is asked to remember', async () => {
     replies({ facts: ['Prefers tabs.'] });
-    const s = { ...chat('s7', 'I prefer tabs.'), mode: 'code' as const };
+    const s = { ...chat('s7', 'Remember that I prefer tabs.'), mode: 'code' as const };
     expect((await capture.captureFromSession(config(), s)).map((r) => r.text)).toEqual(['Prefers tabs.']);
   });
 });
@@ -191,8 +191,8 @@ describe('looksSecret', () => {
 
 describe('the notice and the exit review', () => {
   it('says how many and how to undo', () => {
-    expect(capture.captureNotice(2)).toBe('Remembered 2 things about you. /memory undo takes them back.');
-    expect(capture.captureNotice(1)).toBe('Remembered 1 thing about you. /memory undo takes it back.');
+    expect(capture.captureNotice([{}, {}])).toBe('Remembered 2 things about you. /memory undo takes them back.');
+    expect(capture.captureNotice([{}])).toBe('Remembered 1 thing about you. /memory undo takes it back.');
   });
 
   it('ask keeps the exit review', () => {

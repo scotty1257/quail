@@ -50,15 +50,25 @@ export function sameWording(a: string, b: string, name = ''): boolean {
 const topicWords = (text: string, name: string) =>
   new Set(words(text, name).filter((w) => !FUNCTION_WORDS.has(w) && !FRAME_WORDS.has(w)));
 
+/** How two facts' topic words overlap. */
+export interface TopicMatch {
+  /** How many topic words both have. */
+  shared: number;
+  /** The share of the shorter fact's topic the longer one covers: "Has a cat." in "Owns a cat that needs feeding." is 1. */
+  coverage: number;
+  /** Shared words over all words (Jaccard): near 1 only when the two facts are about the same size and topic. */
+  jaccard: number;
+}
+
 /**
- * How much of the shorter fact's topic the longer one covers, from 0 to 1: "Has a cat." against "Owns a cat that
- * needs feeding." is 1. Zero when either has no topic words.
+ * Compare two facts' topic words. `coverage` alone is fooled by a one-word memory ("Lives in Leeds." is fully covered
+ * by anything that mentions Leeds), so candidates pass on coverage and are ranked by `shared`, then `jaccard`.
  */
-export function topicOverlap(a: string, b: string, name = ''): number {
+export function topicMatch(a: string, b: string, name = ''): TopicMatch {
   const x = topicWords(a, name);
   const y = topicWords(b, name);
-  if (!x.size || !y.size) return 0;
   let shared = 0;
   for (const w of x) if (y.has(w)) shared++;
-  return shared / Math.min(x.size, y.size);
+  if (!shared) return { shared: 0, coverage: 0, jaccard: 0 };
+  return { shared, coverage: shared / Math.min(x.size, y.size), jaccard: shared / (x.size + y.size - shared) };
 }

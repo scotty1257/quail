@@ -337,7 +337,7 @@ export function useTurn({
       if (oneShot) setTimeout(() => exit(), 0);
       else {
         // Facts about the owner are saved a little after the turn, unless another turn starts first (memory.capture).
-        scheduleCapture(s.config, s, (saved) => notice(captureNotice(saved.length), 'ok'));
+        scheduleCapture(s.config, s, (saved) => notice(captureNotice(saved), 'ok'));
         onIdle();
       }
     }

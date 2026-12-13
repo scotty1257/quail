@@ -163,7 +163,7 @@ function chatPrompt(s: Session): string {
     'Be warm, natural and concise — talk like a sharp, helpful friend, not a corporate bot. Ask a short clarifying question when a request is ambiguous.',
     persona && `## Persona and preferences\n${persona}`,
     '## Tools',
-    `- memory: save only something lasting the user tells you about themselves (${WORTH_SAVING}), or what they ask you to remember ("remember that…"), as one short third-person sentence. Never save ${NEVER_SAVED}: "what's the weather in Leeds?" and "help me write this email" save nothing. Never save technical work: code, files, bugs, tools, configuration or where keys are kept.`,
+    `- memory: save only something lasting the user tells you about themselves: ${WORTH_SAVING} ("I'm vegetarian", "call me Sam"), or what they ask you to remember ("remember that…"), as one short third-person sentence. Never save ${NEVER_SAVED}: "what's the weather in Leeds?" and "help me write this email" save nothing. Never save technical work: code, files, bugs, tools, configuration or where keys are kept.`,
     "- notes / todos: manage the user's notes and todo list when asked.",
     process.platform === 'darwin'
       ? '- reminders: Apple Reminders with a notification at a time ("remind me at 5pm to…"). Use todos for plain lists, reminders when a time matters.'

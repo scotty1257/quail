@@ -2,10 +2,11 @@ import type { Message } from 'ollama';
 import type { Config } from '../config';
 import { capturedUpto, type MemoryRecord, setCapturedUpto } from '../store/memory';
 import { summariseEpisode } from './episodes';
-import { saveMemory, suggestMemories } from './index';
+import { rememberFact, suggestMemories } from './index';
 import { profileIsStale, rebuildProfile } from './profile';
 import { looksSecret } from './secret';
 import { syncMemory } from './sync';
+import { CAPTURE_FACTS } from './worth';
 
 /** How long after a turn ends capture waits, so a quick follow-up message cancels it instead of racing it. */
 const CAPTURE_DELAY_MS = 20_000;
@@ -20,16 +21,26 @@ export interface CaptureSource {
   messages: Message[];
 }
 
+/** A memory a capture created. */
+export interface Captured extends MemoryRecord {
+  /** The uid of the older memory this one replaced, when the fact updated a memory instead of adding one. */
+  replaces?: string;
+}
+
 /**
  * Save the facts about the owner from what was said since the last capture. Reads from the session's cursor (from the
  * start when the conversation was compacted below it; duplicates are recognised), drops any fact that looks like a
  * secret, and saves the rest with `source: 'auto'` and the session id. The cursor moves even when nothing was saved,
  * so the same messages are never read twice. With `memory.capture` other than auto it does nothing.
  *
- * Most turns save nothing, by design: suggestMemories reads only the owner's own statements about themselves
- * (src/memory/worth.ts), so a question, a lookup or a task never reaches the model that picks facts.
+ * Most turns save nothing, by design. suggestMemories reads only the owner's own messages, and of those only what
+ * passes the gate for the session's mode (src/memory/worth.ts): in chat a statement about themselves, which still
+ * lets "I need a login page" through to the extraction prompt; in code, work and ask only a request to remember.
+ *
+ * Returns the memories it created: a fact that was already known adds nothing, and two facts that turn out to be one
+ * memory count once.
  */
-export async function captureFromSession(c: Config, s: CaptureSource): Promise<MemoryRecord[]> {
+export async function captureFromSession(c: Config, s: CaptureSource): Promise<Captured[]> {
   if (c.memory.capture !== 'auto') return [];
   const total = s.messages.length;
   let from = capturedUpto(s.id);
@@ -41,11 +52,17 @@ export async function captureFromSession(c: Config, s: CaptureSource): Promise<M
   }
   // What the conversation is about, replaced as it grows (src/memory/episodes.ts); a failure costs only the episode.
   await summariseEpisode(c, s).catch(() => undefined);
-  const facts = await suggestMemories(c, fresh);
-  const saved: MemoryRecord[] = [];
+  const facts = await suggestMemories(c, fresh, { mode: s.mode, limit: CAPTURE_FACTS });
+  const saved: Captured[] = [];
   for (const fact of facts) {
     if (looksSecret(fact)) continue;
-    saved.push(await saveMemory(c, fact, { source: 'auto', sessionId: s.id }));
+    const { record, outcome, replaced } = await rememberFact(c, fact, { source: 'auto', sessionId: s.id });
+    if (outcome === 'duplicate') continue;
+    // A fact that rewords one saved a moment ago takes its place in the list: one memory, reported once.
+    const earlier = saved.findIndex((r) => r.uid === replaced?.uid);
+    const replaces = earlier >= 0 ? saved[earlier].replaces : replaced?.uid;
+    if (earlier >= 0) saved.splice(earlier, 1);
+    saved.push(replaces ? { ...record, replaces } : record);
   }
   setCapturedUpto(s.id, total);
   return saved;
@@ -62,7 +79,7 @@ const pending = new Map<string, Pending>();
  * runs while a turn does; scheduling again restarts the wait. `onSaved` hears what was saved (only when something
  * was) so the front end can show captureNotice. Failures are dropped: capture is a background nicety.
  */
-export function scheduleCapture(c: Config, s: CaptureSource, onSaved: (saved: MemoryRecord[]) => void): void {
+export function scheduleCapture(c: Config, s: CaptureSource, onSaved: (saved: Captured[]) => void): void {
   cancelCapture(s.id);
   if (c.memory.capture !== 'auto') return;
   const run = async () => {
@@ -111,9 +128,17 @@ export function captureScheduled(sessionId: string): boolean {
   return pending.has(sessionId);
 }
 
-/** The notice after a capture. Display only: it never enters the conversation. */
-export function captureNotice(n: number): string {
-  return n === 1
-    ? 'Remembered 1 thing about you. /memory undo takes it back.'
-    : `Remembered ${n} things about you. /memory undo takes them back.`;
+const things = (n: number) => (n === 1 ? '1 thing' : `${n} things`);
+
+/**
+ * The notice after a capture, from the memories it created. One that replaced an older memory is reported as an
+ * update, not as something new. Display only: it never enters the conversation.
+ */
+export function captureNotice(saved: Pick<Captured, 'replaces'>[]): string {
+  const updated = saved.filter((r) => r.replaces).length;
+  const added = saved.length - updated;
+  const undo = `/memory undo takes ${saved.length === 1 ? 'it' : 'them'} back.`;
+  if (!updated) return `Remembered ${things(added)} about you. ${undo}`;
+  if (!added) return `Updated ${things(updated)} I remember about you. ${undo}`;
+  return `Remembered ${things(added)} about you and updated ${updated}. ${undo}`;
 }
