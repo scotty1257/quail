@@ -1,4 +1,4 @@
-import { mkdtempSync } from 'node:fs';
+import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -119,5 +119,46 @@ describe('a session', () => {
     await exited(job);
     expect(await turn(b)).not.toContain('Background job');
     expect(await turn(a)).toContain(`Background job #${job.id}`);
+  });
+
+  // A subagent is a session in its parent's folder (#194): taking the notice there used it up where it meant nothing.
+  it('leaves a job that ends while a subagent runs for the main conversation', async () => {
+    const { createSession } = await import('../src/modes');
+    const cwd = folder('jobs-sub');
+    writeFileSync(join(cwd, 'a.txt'), 'hello\n');
+    const s = createSession({ config: config(), mode: 'code', cwd, model: 'small' });
+    const job = startJob('while [ ! -f go ]; do sleep 0.05; done', s.cwd, false);
+    const isSubagent = (r: { messages: { content: string }[] }) =>
+      r.messages.some((m) => m.content.includes('[subagent:'));
+    // The job ends while the subagent's first reply is on its way: its second request is the first chance to hear.
+    fake.responder = (r) => {
+      if (isSubagent(r) && !existsSync(join(cwd, 'go'))) writeFileSync(join(cwd, 'go'), '');
+      return undefined;
+    };
+    fake.script = [
+      { tool_calls: [{ function: { name: 'task', arguments: { task: 'read a.txt', agent: 'explore' } } }] },
+      // delayMs holds back each word of the content: time for the job to see the file and end.
+      {
+        content: 'reading',
+        tool_calls: [{ function: { name: 'read_file', arguments: { path: 'a.txt' } } }],
+        delayMs: 600,
+      },
+      { content: 'a.txt says hello' },
+      { content: JSON.stringify({ conclusion: 'a.txt says hello', evidence: [], files: ['a.txt'] }) },
+      { content: 'done' },
+    ];
+    const approve = async () => 'yes' as const;
+    for await (const _ of s.run('go on', { signal: new AbortController().signal, approve })) {
+      // run to the end
+    }
+    expect(runningJobs()).not.toContain(job);
+    const told = (r: { messages: { content: string }[] }) =>
+      r.messages.some((m) => m.content.includes('Background job'));
+    const fromSubagent = fake.requests.filter(isSubagent);
+    expect(fromSubagent.length).toBeGreaterThanOrEqual(2);
+    expect(fromSubagent.filter(told)).toEqual([]);
+    const last = fake.requests.at(-1)!;
+    expect(isSubagent(last)).toBe(false);
+    expect(last.messages.at(-1)!.content).toContain(`Background job #${job.id}`);
   });
 });

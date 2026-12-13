@@ -651,7 +651,9 @@ export class Session {
       );
     else if (this.plan.length && this.plan.some((p) => p.status !== 'done'))
       parts.push(`Your plan (update it with the plan tool as you go):\n${renderPlan(this.plan)}`);
-    if (isProjectMode(this.mode) || this.ephemeral) parts.push(...takeJobNotices(this.cwd));
+    // Not a subagent: it shares its parent's folder, and a notice taken there is used up in a conversation that never
+    // started the job, so the parent would not hear that its server died (#194). It is told after the task instead.
+    if (isProjectMode(this.mode) && !this.ephemeral) parts.push(...takeJobNotices(this.cwd));
     // The date in the frozen system prompt went stale (a session running past midnight).
     if (this.prefix && this.prefixDate && todayString() !== this.prefixDate)
       parts.push(`Today is now ${todayString()}.`);
