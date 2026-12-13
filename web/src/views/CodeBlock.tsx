@@ -1,3 +1,5 @@
+import { Icon } from '@astryxdesign/core/Icon';
+import { IconButton } from '@astryxdesign/core/IconButton';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { type CodeToken, highlight, type TokenKind } from '../highlight';
 
@@ -53,7 +55,10 @@ function colour(node: Node, text: string, lang: string | undefined): () => void 
   };
 }
 
-/** A fenced code block: its language, a Copy button, and the code coloured through the Custom Highlight API. */
+/**
+ * A fenced code block: its language, a copy button and the code coloured through the Custom Highlight API. The
+ * button says "Copy code" and shows a tick for a moment after it has written `text` to the clipboard.
+ */
 export function CodeBlock({ text, lang }: { text: string; lang?: string }): ReactNode {
   const ref = useRef<HTMLElement>(null);
   const [copied, setCopied] = useState(false);
@@ -76,9 +81,13 @@ export function CodeBlock({ text, lang }: { text: string; lang?: string }): Reac
     <div className="code-block">
       <div className="code-head">
         <span className="code-lang">{lang || 'text'}</span>
-        <button type="button" className="quiet copy" onClick={copy}>
-          {copied ? 'Copied' : 'Copy'}
-        </button>
+        <IconButton
+          size="sm"
+          variant="ghost"
+          label="Copy code"
+          icon={<Icon icon={copied ? 'check' : 'copy'} />}
+          onClick={copy}
+        />
       </div>
       <pre className="code">
         <code ref={ref} data-lang={lang || undefined}>

@@ -1,11 +1,10 @@
+import { ChatMessage, ChatMessageBubble, ChatSystemMessage } from '@astryxdesign/core/Chat';
+import { Collapsible } from '@astryxdesign/core/Collapsible';
+import { Spinner } from '@astryxdesign/core/Spinner';
+import { StatusDot } from '@astryxdesign/core/StatusDot';
 import type { ReactNode } from 'react';
-import { FRAME_MS } from '../../../src/art/motion';
 import type { Block } from '../../../src/interaction/blocks';
 import { Markdown } from '../markdown';
-import { useFrame } from '../pixel/frame';
-import { PixelStatus } from '../pixel/PixelStatus';
-import { Shimmer } from '../pixel/Shimmer';
-import { Twinkle } from '../pixel/Twinkle';
 import { type Answer, ApprovalCard } from './ApprovalCard';
 
 type ToolBlock = Extract<Block, { kind: 'tool' }>;
@@ -65,29 +64,7 @@ export function Transcript({
 
 const STEP_WORDS = { done: 'Done', in_progress: 'In progress', pending: 'To do' } as const;
 
-/** The thinking row's title: a twinkling star and a shimmering word while it streams, still words once it is done. */
-function ThinkingSummary({ streaming }: { streaming: boolean }): ReactNode {
-  return streaming ? (
-    <LiveThinking />
-  ) : (
-    <>
-      <span className="twinkle" aria-hidden="true">
-        ✻
-      </span>{' '}
-      Thought
-    </>
-  );
-}
-
-/** Split out so a finished thought never subscribes to the page clock. */
-function LiveThinking(): ReactNode {
-  const frame = useFrame(FRAME_MS, true);
-  return (
-    <>
-      <Twinkle frame={frame} /> <Shimmer text="Thinking" frame={frame} />
-    </>
-  );
-}
+const STEP_DOT = { done: 'success', in_progress: 'accent', pending: 'neutral' } as const;
 
 function BlockView({
   block,
@@ -100,27 +77,45 @@ function BlockView({
 }): ReactNode {
   switch (block.kind) {
     case 'user':
-      return <p className="user-text">{block.text}</p>;
+      return (
+        <ChatMessage sender="user">
+          <ChatMessageBubble className="user-bubble">{block.text}</ChatMessageBubble>
+        </ChatMessage>
+      );
     case 'assistant':
       return (
-        <div className={block.streaming ? 'assistant streaming' : 'assistant'}>
-          <Markdown text={block.text} />
-        </div>
+        <ChatMessage sender="assistant">
+          <div className={block.streaming ? 'assistant streaming' : 'assistant'}>
+            <Markdown text={block.text} />
+          </div>
+        </ChatMessage>
       );
     case 'thinking':
+      // Keyed on streaming so the row opens while it streams and folds once, when the thought is done.
       return (
-        <details className="thinking" open={block.streaming}>
-          <summary>
-            <ThinkingSummary streaming={block.streaming} />
-          </summary>
-          <p>{block.text}</p>
-        </details>
+        <Collapsible
+          key={String(block.streaming)}
+          className="thinking"
+          chevronPosition="start"
+          defaultIsOpen={block.streaming}
+          trigger={
+            <span className="thinking-title">
+              {block.streaming && <Spinner size="sm" aria-label="Thinking" />}
+              {block.streaming ? 'Thinking…' : 'Thought'}
+            </span>
+          }
+        >
+          <p className="thinking-text">{block.text}</p>
+        </Collapsible>
       );
     case 'plan':
       return (
         <ul className="plan" aria-label="Plan">
           {block.steps.map((step, i) => (
             <li key={i} className={`step step-${step.status}`}>
+              <span aria-hidden="true">
+                <StatusDot variant={STEP_DOT[step.status]} label={STEP_WORDS[step.status]} />
+              </span>
               <span className="sr-only">{STEP_WORDS[step.status]}: </span>
               {step.text}
             </li>
@@ -128,20 +123,20 @@ function BlockView({
         </ul>
       );
     case 'notice':
-      return <p className="notice">{block.text}</p>;
+      return <ChatSystemMessage>{block.text}</ChatSystemMessage>;
     case 'compaction':
       return (
-        <p className="notice">
+        <ChatSystemMessage>
           {block.state === 'running'
             ? 'Making room: summarising the earlier conversation…'
             : `Summarised the earlier conversation${block.before ? ` (${block.before.toLocaleString('en')} tokens)` : ''}.`}
-        </p>
+        </ChatSystemMessage>
       );
     case 'escalation':
       return (
-        <p className="notice">
+        <ChatSystemMessage>
           Switched from {block.from} to {block.to}: {block.reason}.
-        </p>
+        </ChatSystemMessage>
       );
     case 'approval':
       return <ApprovalCard block={block} onAnswer={onAnswer} autoFocus={focused} />;
@@ -178,35 +173,52 @@ function toolMore(block: ToolBlock, detail: string | undefined, output: LastOutp
   return isMine(block, output) ? `${lines.join('\n')}\n\n${output.text}` : lines.join('\n');
 }
 
+/** The status mark of a tool row: a spinner while it runs, a green or red dot after, each with its word. */
+function ToolStatus({ state }: { state: ToolBlock['state'] }): ReactNode {
+  const mark =
+    state === 'running' ? (
+      <Spinner size="sm" aria-label="Running" />
+    ) : state === 'error' ? (
+      <StatusDot variant="error" label="Failed" />
+    ) : (
+      <StatusDot variant="success" label="Done" />
+    );
+  return <span className="tool-status">{mark}</span>;
+}
+
+/**
+ * One tool call. A row with something more to show is a Collapsible whose trigger holds the cells; one without is
+ * a plain row with the same cells and an empty slot the width of the chevron, so both line up.
+ */
 function ToolLine({ block, output }: { block: ToolBlock; output?: LastOutput }): ReactNode {
   const running = block.state === 'running';
-  const frame = useFrame(FRAME_MS, running);
   const time = block.ms === undefined ? '' : block.ms < 1000 ? `${block.ms} ms` : `${(block.ms / 1000).toFixed(1)} s`;
   const detail = running ? (block.progress ?? 'running') : block.summary;
   const more = toolHasMore(block, detail, output);
   const cells = (
     <>
-      <span className="tool-caret" aria-hidden="true">
-        {more ? '▸' : null}
-      </span>
-      <PixelStatus state={block.state} />
-      <span className="tool-name">{running ? <Shimmer text={block.name} frame={frame} /> : block.name}</span>
-      <span className="tool-label">{block.label}</span>
-      <span className="tool-detail">{detail}</span>
-      {time && <span className="tool-time">{time}</span>}
+      <ToolStatus state={block.state} />
+      <span className="tool-cell tool-name">{block.name}</span>
+      <span className="tool-cell tool-label">{block.label}</span>
+      <span className="tool-cell tool-detail">{detail}</span>
+      {time && <span className="tool-cell tool-time">{time}</span>}
     </>
   );
   if (!more) {
     return (
       <div className={`tool tool-${block.state}`} data-kind="tool">
-        <div className="tool-row">{cells}</div>
+        <div className="tool-row">
+          <span className="tool-chevron-slot" aria-hidden="true" />
+          {cells}
+        </div>
       </div>
     );
   }
   return (
-    <details className={`tool tool-${block.state}`} data-kind="tool">
-      <summary className="tool-row">{cells}</summary>
-      <pre className="code tool-more">{toolMore(block, detail, output)}</pre>
-    </details>
+    <div className={`tool tool-${block.state}`} data-kind="tool">
+      <Collapsible chevronPosition="start" defaultIsOpen={false} trigger={<span className="tool-row">{cells}</span>}>
+        <pre className="tool-more">{toolMore(block, detail, output)}</pre>
+      </Collapsible>
+    </div>
   );
 }

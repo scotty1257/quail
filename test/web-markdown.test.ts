@@ -81,7 +81,7 @@ describe('renderMarkdown', () => {
   it('wraps a fence with its language, a Copy button and the code as one plain text node', () => {
     const out = html('```ts\nconst x = 1 < 2;\n```');
     expect(out).toContain('<span class="code-lang">ts</span>');
-    expect(out).toMatch(/<button[^>]*class="quiet copy"[^>]*>Copy<\/button>/);
+    expect(out).toMatch(/<button[^>]*aria-label="Copy code"/);
     expect(out).toMatch(/<code[^>]*>const x = 1 &lt; 2;<\/code>/);
     expect(html('```\nplain\n```')).toContain('<span class="code-lang">text</span>');
   });

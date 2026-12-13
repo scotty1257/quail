@@ -1,6 +1,10 @@
+import { Button } from '@astryxdesign/core/Button';
+import { Card } from '@astryxdesign/core/Card';
+import { Text } from '@astryxdesign/core/Text';
+import { TextArea } from '@astryxdesign/core/TextArea';
 import { type ReactNode, useEffect, useState } from 'react';
 import type { Block } from '../../../src/interaction/blocks';
-import { answeredText, approvalButtons, approvalKey } from '../approval';
+import { answeredText, approvalButtons, approvalKey, type ButtonAnswer } from '../approval';
 
 type Approval = Extract<Block, { kind: 'approval' }>;
 
@@ -12,6 +16,16 @@ const RISK_TEXT: Record<string, string> = {
   write: 'Changes files',
   exec: 'Runs a command',
   network: 'Uses the network',
+};
+
+/** Yes is the one primary button; declining is destructive; the wider grants and the edit and note flows are quiet. */
+const BUTTON_VARIANT: Record<ButtonAnswer, 'primary' | 'secondary' | 'destructive'> = {
+  yes: 'primary',
+  always: 'secondary',
+  project: 'secondary',
+  edit: 'secondary',
+  feedback: 'secondary',
+  no: 'destructive',
 };
 
 /** Whether a key press belongs to a text field the owner is typing in, where Escape should not decline. */
@@ -68,7 +82,7 @@ export function ApprovalCard({
   }
 
   return (
-    <section
+    <Card
       className={`approval risk-${block.risk}`}
       data-waiting={waiting ? '' : undefined}
       aria-label={`Approve ${block.tool}`}
@@ -76,11 +90,11 @@ export function ApprovalCard({
       <p className="approval-what">
         <span className="tool-name">{block.tool}</span> {block.label}
       </p>
-      <p className="approval-why">
+      <Text as="p" type="supporting">
         {RISK_TEXT[block.risk] ?? block.risk}
         {block.reason && <>. quail asks because it {block.reason}</>}
-      </p>
-      {block.preview && <pre className="code approval-preview">{block.preview}</pre>}
+      </Text>
+      {block.preview && <pre className="approval-preview">{block.preview}</pre>}
       {!waiting ? (
         <p className="approval-answer">{answeredText(block.answer ?? '')}</p>
       ) : open ? (
@@ -91,40 +105,37 @@ export function ApprovalCard({
             sendText();
           }}
         >
-          <textarea
+          <TextArea
+            label={open === 'edit' ? 'The command to run' : 'What quail should do instead'}
+            isLabelHidden
             value={text}
             rows={open === 'edit' ? 2 : 1}
-            onChange={(e) => setText(e.target.value)}
-            aria-label={open === 'edit' ? 'The command to run' : 'What quail should do instead'}
+            onChange={setText}
             placeholder={open === 'edit' ? '' : 'Tell quail what to do instead'}
-            className={open === 'edit' ? 'note-field code' : 'note-field'}
           />
           <div className="approval-choices">
-            <button type="button" className="quiet" onClick={() => setOpen(undefined)}>
-              Back
-            </button>
-            <button type="submit" className={open === 'edit' ? 'primary' : 'deny'} disabled={!text.trim()}>
-              {open === 'edit' ? 'Run the edited command' : 'Decline with this note'}
-            </button>
+            <Button variant="ghost" label="Back" onClick={() => setOpen(undefined)} />
+            <Button
+              type="submit"
+              variant={open === 'edit' ? 'primary' : 'destructive'}
+              label={open === 'edit' ? 'Run the edited command' : 'Decline with this note'}
+              isDisabled={!text.trim()}
+            />
           </div>
         </form>
       ) : (
         <div className="approval-choices">
           {approvalButtons(block).map((b) => (
-            <button
+            <Button
               key={b.answer}
-              type="button"
-              className={
-                b.answer === 'no' || b.answer === 'feedback' ? 'deny' : b.answer === 'yes' ? 'primary' : undefined
-              }
+              variant={BUTTON_VARIANT[b.answer]}
+              label={b.label}
               onClick={() => choose(b.answer)}
-            >
-              {b.label}
-            </button>
+            />
           ))}
         </div>
       )}
       {waiting && !open && autoFocus && <p className="approval-keys">Ctrl+Enter allows once. Esc declines.</p>}
-    </section>
+    </Card>
   );
 }

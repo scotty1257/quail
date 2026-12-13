@@ -192,6 +192,384 @@ button.row-title:disabled {
 
 /* == Conversation == */
 
+/* The transcript: one column of rows with room between them. */
+.transcript {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.transcript > li {
+  min-width: 0;
+}
+
+/* The owner's turns carry quail's purple as a tint; the text keeps its line breaks and breaks long words. */
+.user-bubble {
+  background-color: var(--color-accent-muted);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.assistant {
+  width: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Thinking: a Collapsible whose trigger is at least a target tall, with the thought in muted text under it. */
+.thinking > .astryx-collapsible-trigger {
+  min-block-size: var(--size-element-sm);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+}
+
+.thinking-title {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-2);
+  color: var(--color-text-secondary);
+}
+
+.thinking-text {
+  margin: 0;
+  padding-inline-start: var(--spacing-6);
+  color: var(--color-text-secondary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* The plan: a dot per step, the words only for a screen reader. */
+.plan {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.plan .step {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
+}
+
+.plan .step-done {
+  color: var(--color-text-secondary);
+}
+
+/* Tool calls: a group is one column of rows. Every row, open or not, has a chevron-wide slot, then the status, the
+   name, the label, what it reported and the time; the label and detail give way first and end in an ellipsis. */
+.tools {
+  display: flex;
+  flex-direction: column;
+}
+
+.tool {
+  min-width: 0;
+  font-size: var(--font-size-sm);
+}
+
+.tool-row {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--spacing-2);
+  min-width: 0;
+  min-block-size: var(--size-element-sm);
+}
+
+/* Astryx's own chevron and the empty slot of a row that does not open share one width, so the columns line up. */
+.tool-chevron-slot,
+.tool .astryx-collapsible-trigger > .astryx-icon {
+  flex: none;
+  width: var(--spacing-4);
+}
+
+/* The trigger draws the row like a plain one: the same type, and its label span may shrink so the cells can cut. */
+.tool .astryx-collapsible-trigger {
+  min-width: 0;
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-normal);
+}
+
+.tool .astryx-collapsible-trigger > :last-child {
+  min-width: 0;
+}
+
+.tool > .astryx-collapsible > .astryx-collapsible-trigger {
+  min-block-size: var(--size-element-sm);
+}
+
+/* The status mark sits in a fixed box, so a spinner and a dot start the name at the same place. */
+.tool-status {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--spacing-4);
+}
+
+.tool-cell {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tool-name {
+  flex: none;
+  font-family: var(--font-family-code);
+  font-weight: var(--font-weight-medium);
+}
+
+.tool-label {
+  flex: 1 1 auto;
+  color: var(--color-text-primary);
+}
+
+.tool-detail {
+  flex: 0 1 auto;
+  color: var(--color-text-secondary);
+}
+
+.tool-time {
+  flex: none;
+  color: var(--color-text-secondary);
+}
+
+.tool-error .tool-detail {
+  color: var(--color-text-error);
+}
+
+.tool-more {
+  margin: 0;
+  padding: var(--spacing-2) var(--spacing-3);
+  border-radius: var(--radius-element);
+  background-color: var(--color-background-muted);
+  font-family: var(--font-family-code);
+  font-size: var(--font-size-xs);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* A system line (notice, compaction, escalation) stays inside its column. */
+.transcript .astryx-chat-system-message {
+  overflow-wrap: anywhere;
+}
+
+/* The busy line: a spinner and the word. */
+.busy-line {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
+  margin: 0;
+  color: var(--color-text-secondary);
+}
+
+/* An approval: a card with its risk on the edge (warning for a change or the network, error for a command). */
+.approval {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-2);
+  min-width: 0;
+}
+
+.approval.risk-write,
+.approval.risk-network {
+  box-shadow: var(--shadow-inset-warning);
+}
+
+.approval.risk-exec {
+  box-shadow: var(--shadow-inset-error);
+}
+
+.approval p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.approval-preview {
+  max-height: calc(var(--spacing-8) * 8);
+  margin: 0;
+  padding: var(--spacing-2) var(--spacing-3);
+  overflow: auto;
+  border-radius: var(--radius-element);
+  background-color: var(--color-background-muted);
+  font-family: var(--font-family-code);
+  font-size: var(--font-size-xs);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.approval-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-2);
+}
+
+.approval-note {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-2);
+}
+
+.approval-keys,
+.approval-answer {
+  color: var(--color-text-secondary);
+}
+
+/* Code blocks: a card surface, the code font and Astryx's syntax colours on the Custom Highlight ranges. */
+.code-block {
+  margin-block: var(--spacing-3);
+  overflow: hidden;
+  border-radius: var(--radius-container);
+  background-color: var(--color-background-card);
+}
+
+.code-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-2);
+  padding: var(--spacing-1) var(--spacing-2) var(--spacing-1) var(--spacing-3);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-xs);
+}
+
+.code-block .code {
+  margin: 0;
+  padding: var(--spacing-2) var(--spacing-3) var(--spacing-3);
+  overflow-x: auto;
+  font-family: var(--font-family-code);
+  font-size: var(--font-size-sm);
+}
+
+.code-block code::highlight(tok-keyword) {
+  color: var(--color-syntax-keyword);
+}
+
+.code-block code::highlight(tok-string) {
+  color: var(--color-syntax-string);
+}
+
+.code-block code::highlight(tok-number) {
+  color: var(--color-syntax-number);
+}
+
+.code-block code::highlight(tok-comment) {
+  color: var(--color-syntax-comment);
+}
+
+.code-block code::highlight(tok-added) {
+  color: var(--color-syntax-added);
+}
+
+.code-block code::highlight(tok-removed) {
+  color: var(--color-syntax-removed);
+}
+
+.code-block code::highlight(tok-meta) {
+  color: var(--color-syntax-diff-header);
+}
+
+/* Markdown replies: Astryx's body type, headings and spacing, with links in the accent text colour. */
+.md {
+  font-size: var(--font-size-base);
+  overflow-wrap: anywhere;
+}
+
+.md > :first-child {
+  margin-block-start: 0;
+}
+
+.md > :last-child {
+  margin-block-end: 0;
+}
+
+.md p,
+.md ul,
+.md ol,
+.md blockquote {
+  margin-block: var(--spacing-2);
+}
+
+.md ul,
+.md ol {
+  padding-inline-start: var(--spacing-5);
+}
+
+.md ul {
+  list-style: disc;
+}
+
+.md ol {
+  list-style: decimal;
+}
+
+.md li + li {
+  margin-block-start: var(--spacing-1);
+}
+
+.md h1,
+.md h2,
+.md h3,
+.md h4 {
+  margin-block: var(--spacing-4) var(--spacing-2);
+  font-family: var(--font-family-heading);
+  font-weight: var(--font-weight-semibold);
+}
+
+.md h1 {
+  font-size: var(--font-size-xl);
+}
+
+.md h2 {
+  font-size: var(--font-size-lg);
+}
+
+.md h3,
+.md h4 {
+  font-size: var(--font-size-base);
+}
+
+.md a {
+  color: var(--color-text-accent);
+}
+
+.md :not(pre) > code {
+  padding: var(--spacing-0-5) var(--spacing-1);
+  border-radius: var(--radius-inner);
+  background-color: var(--color-background-muted);
+  font-family: var(--font-family-code);
+  font-size: var(--font-size-sm);
+}
+
+.md blockquote {
+  padding-inline-start: var(--spacing-3);
+  border-inline-start: var(--spacing-0-5) solid var(--color-border);
+  color: var(--color-text-secondary);
+}
+
+.table-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.md table {
+  border-collapse: collapse;
+}
+
+.md th,
+.md td {
+  padding: var(--spacing-1) var(--spacing-3);
+  border-block-end: var(--spacing-0-5) solid var(--color-border);
+  text-align: start;
+}
+
 /* == Composer == */
 
 /* == Sign in == */

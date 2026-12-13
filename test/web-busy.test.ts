@@ -12,10 +12,17 @@ describe('the busy line', () => {
     expect(busyVerb(-1)).toBe(VERBS[VERBS.length - 1]);
   });
 
-  it('is a status with the verb said once, and no inline style', () => {
+  it('is a status with a spinner and "Working", and no inline style of its own', () => {
     const out = renderToStaticMarkup(createElement(BusyLine, { turn: 0 }));
     expect(out).toMatch(/^<p class="busy-line" role="status">/);
-    expect(out.split(`<span class="sr-only">${VERBS[0]}…</span>`)).toHaveLength(2);
-    expect(out).not.toMatch(/\sstyle=/);
+    expect(out).toContain('astryx-spinner');
+    expect(out).toContain('Working');
+    const styled = out.match(/<[^>]*\sstyle=[^>]*>/g) ?? [];
+    for (const tag of styled) expect(tag, tag).toContain('astryx-spinner');
+  });
+
+  it('says which turn it is working on', () => {
+    expect(renderToStaticMarkup(createElement(BusyLine, { turn: 3 }))).toContain('turn 3');
+    expect(renderToStaticMarkup(createElement(BusyLine, { turn: 0 }))).not.toContain('turn');
   });
 });

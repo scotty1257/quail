@@ -34,9 +34,9 @@ describe('the approval card waiting state', () => {
     const waiting = card(approval());
     const answered = card(approval({ answer: 'yes' }));
     expect(waiting).toContain('data-waiting=""');
-    expect(waiting).toContain('class="approval risk-exec"');
+    expect(waiting).toMatch(/class="[^"]*\bapproval risk-exec\b/);
     expect(answered).not.toContain('data-waiting');
-    expect(answered).toContain('class="approval risk-exec"');
+    expect(answered).toMatch(/class="[^"]*\bapproval risk-exec\b/);
   });
 });
 

@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
@@ -75,7 +77,7 @@ describe('the transcript', () => {
   });
 
   it('offers the answers an approval allows, and shows the one given', () => {
-    expect(render([FIXTURES.approval])).toMatch(/<button[^>]*>Yes<\/button>/);
+    expect(render([FIXTURES.approval])).toMatch(/<button[^>]*>.*Yes.*<\/button>/);
     const answered = render([{ ...FIXTURES.approval, answer: 'yes' } as Block]);
     expect(answered).not.toContain('<button');
     expect(answered).toContain('Allowed');
@@ -93,33 +95,38 @@ const tool = (over: Record<string, unknown>) => ({ ...FIXTURES.tool, ...over }) 
 const count = (haystack: string, needle: string) => haystack.split(needle).length - 1;
 
 describe('tool rows, plan steps and thinking', () => {
-  it('draws a short tool as a plain row with a pixel status square and its words', () => {
+  it('draws a short tool as a plain row with a status dot, an empty chevron slot and its words', () => {
     const out = render([FIXTURES.tool]);
     expect(out).toMatch(/<div class="tool tool-done" data-kind="tool"><div class="tool-row">/);
-    expect(out).not.toContain('<details');
-    expect(out).not.toContain('tool-more');
-    expect(out).toContain('<span class="tool-caret" aria-hidden="true"></span>');
-    expect(out).toContain('px-status px-status-done');
-    expect(out).toContain('<span class="sr-only">Done</span>');
-    expect(render([tool({ state: 'running' })])).toContain('px-status-running');
-    expect(render([tool({ state: 'running' })])).toContain('>Running<');
-    expect(render([tool({ state: 'error' })])).toContain('px-status-error');
-    expect(render([tool({ state: 'error' })])).toContain('>Failed<');
+    expect(out).not.toContain('astryx-collapsible');
+    expect(out).toContain('<span class="tool-chevron-slot" aria-hidden="true"></span>');
+    expect(out).toMatch(/role="img" aria-label="Done"[^>]*data-variant="success"/);
+    const running = render([tool({ state: 'running' })]);
+    expect(running).toMatch(/role="progressbar" aria-label="Running"/);
+    expect(running).toContain('data-size="sm"');
+    expect(render([tool({ state: 'error' })])).toMatch(/role="img" aria-label="Failed"[^>]*data-variant="error"/);
   });
 
-  it('shimmers the name of a running tool and says it once to a screen reader', () => {
+  it('names a running tool once', () => {
     const out = render([tool({ state: 'running', ms: undefined, progress: 'reading' })]);
-    expect(out).toMatch(/<span class="tool-name"><span class="shimmer">/);
-    expect(count(out, '<span class="sr-only">read_file</span>')).toBe(1);
-    expect(render([FIXTURES.tool])).toContain('<span class="tool-name">read_file</span>');
+    expect(count(out, '<span class="tool-cell tool-name">read_file</span>')).toBe(1);
+    expect(out).toContain('reading');
   });
 
-  it('opens a row with the last output, its caret and the full call', () => {
+  it('puts a 200-character label in a cell that truncates, whole in the opened row', () => {
+    const label = 'x'.repeat(200);
+    const out = render([tool({ label })]);
+    expect(out).toContain(`<span class="tool-cell tool-label">${label}</span>`);
+    expect(out).toContain(`read_file ${label}`);
+  });
+
+  it('opens a row with the last output, a chevron and the full call', () => {
     const output = { name: 'read_file', label: 'src/parser.ts', text: 'PARSER BODY' };
     const out = renderWith([FIXTURES.tool], output);
-    expect(out).toMatch(/<details class="tool tool-done" data-kind="tool"><summary class="tool-row">/);
-    expect(out).toContain('aria-hidden="true">▸</span>');
-    expect(out).toContain('<pre class="code tool-more">read_file src/parser.ts\nread 3 lines\n\nPARSER BODY</pre>');
+    expect(out).toMatch(/<div class="tool tool-done" data-kind="tool"><div class="astryx-collapsible/);
+    expect(out).toContain('aria-expanded="false"');
+    expect(out).not.toContain('tool-chevron-slot');
+    expect(out).toContain('<pre class="tool-more">read_file src/parser.ts\nread 3 lines\n\nPARSER BODY</pre>');
   });
 
   it('decides whether a row has more to show', () => {
@@ -141,14 +148,14 @@ describe('tool rows, plan steps and thinking', () => {
     const out = renderWith([FIXTURES.tool, second], output);
     expect(count(out, 'LEXER BODY')).toBe(1);
     expect(out).toContain('read 3 lines\n\nLEXER BODY</pre>');
-    expect(count(out, '<details')).toBe(1);
+    expect(count(out, 'astryx-collapsible-trigger')).toBe(1);
     // The same output offered for the first row, or for a different label, is not shown.
     expect(renderWith([FIXTURES.tool, second], { ...output, label: 'src/parser.ts' })).not.toContain('LEXER BODY');
     expect(renderWith([FIXTURES.tool, second], { ...output, name: 'grep' })).not.toContain('LEXER BODY');
     expect(renderWith([FIXTURES.tool], output)).not.toContain('LEXER BODY');
   });
 
-  it('hides the plan step state in words for a screen reader', () => {
+  it('shows plan steps with a status dot each and the state in words for a screen reader', () => {
     const out = render([
       {
         ...FIXTURES.plan,
@@ -162,23 +169,99 @@ describe('tool rows, plan steps and thinking', () => {
     expect(out).toContain('<span class="sr-only">Done: </span>a');
     expect(out).toContain('<span class="sr-only">In progress: </span>b');
     expect(out).toContain('<span class="sr-only">To do: </span>c');
+    expect(out).toMatch(/data-variant="success"[^>]*><\/span><\/span><span class="sr-only">Done: /);
+    expect(out).toMatch(/data-variant="accent"[^>]*><\/span><\/span><span class="sr-only">In progress: /);
+    expect(out).toMatch(/data-variant="neutral"[^>]*><\/span><\/span><span class="sr-only">To do: /);
   });
 
-  it('twinkles while thinking and settles to a still star when done', () => {
+  it('opens a thinking row with a spinner while it streams, and folds it to "Thought" when done', () => {
     const live = render([FIXTURES.thinking]);
-    expect(live).toContain('class="twinkle"');
-    expect(live).toContain('class="shimmer"');
-    expect(live).toContain('Thinking');
+    expect(live).toContain('Thinking…');
+    expect(live).toContain('role="progressbar"');
+    expect(live).toContain('aria-expanded="true"');
+    expect(live).toContain('Weighing two fixes');
     const done = render([{ ...FIXTURES.thinking, streaming: false } as Block]);
-    expect(done).toContain('<span class="twinkle" aria-hidden="true">✻</span> Thought');
-    expect(done).not.toContain('shimmer');
+    expect(done).toContain('Thought');
+    expect(done).not.toContain('Thinking…');
+    expect(done).not.toContain('role="progressbar"');
+    expect(done).toContain('aria-expanded="false"');
   });
 
-  it('sets no inline style anywhere', () => {
+  it('draws notices, compaction and escalation as system messages and the owner as a purple bubble', () => {
+    const out = render([FIXTURES.user, FIXTURES.notice, FIXTURES.compaction, FIXTURES.escalation]);
+    expect(count(out, 'astryx-chat-system-message')).toBe(3);
+    expect(out).toContain('data-sender="user"');
+    expect(out).toMatch(/class="astryx-chat-message-bubble[^"]*user-bubble"/);
+    expect(render([FIXTURES.assistant])).toContain('data-sender="assistant"');
+  });
+
+  it('sets no inline style of quail’s own (Astryx sets its own on the spinner)', () => {
     const everything = render([...Object.values(FIXTURES), tool({ state: 'running' })]);
-    expect(everything).not.toMatch(/\sstyle=/);
+    const styled = everything.match(/<[^>]*\sstyle=[^>]*>/g) ?? [];
+    for (const tag of styled) expect(tag, tag).toContain('astryx-');
+  });
+
+  it('nests validly: no block inside a paragraph, span or button', () => {
+    const output = { name: 'read_file', label: 'src/parser.ts', text: 'PARSER BODY' };
+    const withCode = {
+      ...FIXTURES.assistant,
+      text: 'Here:\n\n```ts\nconst x = 1;\n```\n\n- a\n- b\n\n| h |\n|---|\n| c |',
+    } as Block;
+    const running = tool({ id: 'r', callId: 'c9', state: 'running', progress: 'x'.repeat(80) });
+    const blocks = [...Object.values(FIXTURES), withCode, running, FIXTURES.tool];
+    expect(badNesting(renderWith(blocks, output))).toEqual([]);
+    expect(badNesting(render([{ ...FIXTURES.approval, preview: 'diff', command: 'npm test' } as Block]))).toEqual([]);
   });
 });
+
+describe('the transcript stylesheet', () => {
+  const css = readFileSync(join(__dirname, '../web/src/app.css'), 'utf8');
+  const rule = (selector: string) =>
+    css.match(new RegExp(`${selector.replace(/[.>]/g, '\\$&')}\\s*[,{][^}]*}`))?.[0] ?? '';
+
+  it('gives the thinking trigger and the tool row trigger a minimum target size', () => {
+    expect(rule('.thinking > .astryx-collapsible-trigger')).toMatch(/min-block-size:\s*var\(--size-element-sm\)/);
+    expect(rule('.tool > .astryx-collapsible > .astryx-collapsible-trigger')).toMatch(
+      /min-block-size:\s*var\(--size-element-sm\)/,
+    );
+  });
+
+  it('gives the chevron slot a fixed width from tokens, the same as Astryx’s own chevron', () => {
+    const slot = rule('.tool-chevron-slot');
+    expect(slot).toMatch(/width:\s*var\(--spacing-\d+\)/);
+    expect(slot).toMatch(/flex:\s*none/);
+    expect(css).toMatch(/\.tool \.astryx-collapsible-trigger > \.astryx-icon[^{]*\{[^}]*width:\s*var\(--spacing-\d+\)/);
+  });
+
+  it('truncates the tool cells with an ellipsis', () => {
+    expect(rule('.tool-cell')).toMatch(/text-overflow:\s*ellipsis/);
+  });
+
+  it('uses tokens only in the conversation section', () => {
+    const section = css.slice(css.indexOf('/* == Conversation == */'), css.indexOf('/* == Composer == */'));
+    expect(section).not.toMatch(/#[0-9a-f]{3,8}\b|\d+(px|rem|em|ms)\b|\d+s\b/i);
+  });
+});
+
+/** Block elements found inside an inline one: the nesting browsers reject. */
+function badNesting(markup: string): string[] {
+  const inline = new Set(['p', 'span', 'label', 'a', 'button']);
+  const block = new Set(['form', 'ol', 'ul', 'div', 'section', 'pre', 'table', 'h2', 'h3', 'textarea', 'article']);
+  const stack: string[] = [];
+  const bad: string[] = [];
+  for (const m of markup.matchAll(/<(\/?)([a-z0-9]+)\b[^>]*?(\/?)>/g)) {
+    const [, close, tag, selfClose] = m;
+    if (['input', 'br', 'img', 'hr', 'circle', 'path'].includes(tag) || selfClose) continue;
+    if (close) {
+      stack.length = Math.max(0, stack.lastIndexOf(tag));
+      continue;
+    }
+    const parent = stack.find((t) => inline.has(t));
+    if (parent && block.has(tag)) bad.push(`<${tag}> in <${parent}>`);
+    stack.push(tag);
+  }
+  return bad;
+}
 
 describe('the status bar', () => {
   it('shows mode, model, auto, plan mode and context use', () => {
