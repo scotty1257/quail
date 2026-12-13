@@ -4,6 +4,7 @@ import { StatusDot } from '@astryxdesign/core/StatusDot';
 import { type ReactNode, useEffect, useRef } from 'react';
 import { FRAME_MS } from '../../../src/art/motion';
 import type { Block } from '../../../src/interaction/blocks';
+import { type Activity, activityIsRunning, activitySummary, currentStep, foldActivity } from '../activity';
 import { Markdown } from '../markdown';
 import { FlowSpinner } from '../pixel/FlowSpinner';
 import { useFrame } from '../pixel/frame';
@@ -54,10 +55,25 @@ interface MessageRow {
   onError?: (message: string) => void;
 }
 
+/** What every row needs from the transcript, whether it is drawn at the top or inside an activity line. */
+interface Drawing {
+  onAnswer: (decisionId: string, answer: Answer) => void;
+  /** The newest tool call, which can open to its full output. */
+  lastToolId?: string;
+  lastOutput?: LastOutput;
+  /** The approval waiting for an answer, which takes focus. */
+  waiting?: string;
+  /** A turn is running, so the newest turn's activity line may be. */
+  live: boolean;
+  row: MessageRow;
+}
+
 export function Transcript({
   blocks,
   onAnswer,
   lastOutput,
+  fold = false,
+  live = false,
   actionsFor,
   now,
   locale,
@@ -66,33 +82,130 @@ export function Transcript({
   blocks: Block[];
   onAnswer: (decisionId: string, answer: Answer) => void;
   lastOutput?: LastOutput;
+  /**
+   * Fold each turn's thoughts and tool calls into one activity line (chat and ask; see foldsActivity). Left out,
+   * every step is a row, as code and work show them.
+   */
+  fold?: boolean;
+  /** A turn is running: the newest turn's activity line names the step at work. */
+  live?: boolean;
 } & MessageRow): ReactNode {
-  const lastToolId = blocks.findLast((b) => b.kind === 'tool')?.id;
-  const waiting = blocks.findLast((b) => b.kind === 'approval' && b.answer === undefined)?.id;
   const list = useRef<HTMLOListElement>(null);
   useEffect(() => (list.current ? offerCopyOnClick(list.current) : undefined), []);
-  const row: MessageRow = { actionsFor, now, locale, onError };
+  const drawing: Drawing = {
+    onAnswer,
+    lastToolId: blocks.findLast((b) => b.kind === 'tool')?.id,
+    lastOutput,
+    waiting: blocks.findLast((b) => b.kind === 'approval' && b.answer === undefined)?.id,
+    live,
+    row: { actionsFor, now, locale, onError },
+  };
   return (
     <ol className="transcript" ref={list}>
-      {groupBlocks(blocks).map((g) =>
-        Array.isArray(g) ? (
-          <li key={g[0].id} className="tools">
-            {g.map((b) => (
-              <ToolLine key={b.id} block={b} output={b.id === lastToolId ? lastOutput : undefined} />
-            ))}
-          </li>
-        ) : (
-          <li
-            key={g.id}
-            className={`row row-${g.kind}`}
-            data-kind={g.kind}
-            data-message={g.kind === 'user' || g.kind === 'assistant' ? '' : undefined}
-          >
-            <BlockView block={g} onAnswer={onAnswer} focused={g.id === waiting} row={row} />
-          </li>
-        ),
-      )}
+      <Rows rows={fold ? foldActivity(blocks) : blocks} drawing={drawing} />
     </ol>
+  );
+}
+
+/** The list items for a run of rows: each tool group, each activity line and each other block. */
+function Rows({ rows, drawing }: { rows: (Block | Activity)[]; drawing: Drawing }): ReactNode {
+  return groupRows(rows).map((g) => {
+    if (Array.isArray(g)) {
+      return (
+        <li key={g[0].id} className="tools">
+          {g.map((b) => (
+            <ToolLine key={b.id} block={b} output={b.id === drawing.lastToolId ? drawing.lastOutput : undefined} />
+          ))}
+        </li>
+      );
+    }
+    return (
+      <li
+        key={g.id}
+        className={`row row-${g.kind}`}
+        data-kind={g.kind}
+        data-message={g.kind === 'user' || g.kind === 'assistant' ? '' : undefined}
+      >
+        {g.kind === 'activity' ? (
+          <ActivityLine activity={g} drawing={drawing} />
+        ) : (
+          <BlockView block={g} onAnswer={drawing.onAnswer} focused={g.id === drawing.waiting} row={drawing.row} />
+        )}
+      </li>
+    );
+  });
+}
+
+/** groupBlocks for rows that may hold activity lines: each line stands alone, and the blocks between are grouped. */
+function groupRows(rows: (Block | Activity)[]): (Block | ToolBlock[] | Activity)[] {
+  const out: (Block | ToolBlock[] | Activity)[] = [];
+  let run: Block[] = [];
+  const flush = () => {
+    out.push(...groupBlocks(run));
+    run = [];
+  };
+  for (const row of rows) {
+    if (row.kind !== 'activity') run.push(row);
+    else {
+      flush();
+      out.push(row);
+    }
+  }
+  flush();
+  return out;
+}
+
+/**
+ * A running activity line's words, as a live thought draws its own: the twinkling star, then the step at work with
+ * a bright band sweeping across it. Split out so only a running line listens to the page clock.
+ */
+function LiveActivity({ text }: { text: string }): ReactNode {
+  const frame = useFrame(FRAME_MS);
+  return (
+    <>
+      <Twinkle frame={frame} />
+      <span className="activity-text">
+        <Shimmer text={text} frame={frame} />
+      </span>
+    </>
+  );
+}
+
+/**
+ * One turn's steps as a single line (chat and ask). While the turn runs it names the step at work; once the answer
+ * arrives it is a summary of what was done, with anything that failed, was declined or was stopped said in the
+ * error colour. It is a disclosure like a tool row, closed until the owner opens it, and opened it shows the steps
+ * as the transcript draws them unfolded (a lone thought as its text).
+ */
+function ActivityLine({ activity, drawing }: { activity: Activity; drawing: Drawing }): ReactNode {
+  const running = activityIsRunning(activity, drawing.live);
+  const summary = activitySummary(activity.steps);
+  const title = running ? (
+    <LiveActivity text={currentStep(activity.steps)} />
+  ) : (
+    <span className="activity-text">
+      {summary.text}
+      {summary.text && summary.trouble ? ', ' : ''}
+      {summary.trouble && <span className="activity-trouble">{summary.trouble}</span>}
+    </span>
+  );
+  // A turn that only thought opens straight to the thought: a "Thought" row inside would be a second thing to open.
+  const only = activity.steps.length === 1 ? activity.steps[0] : undefined;
+  return (
+    <Collapsible
+      className={`activity activity-${running ? 'running' : 'done'}`}
+      chevronPosition="start"
+      defaultIsOpen={false}
+      trigger={<span className="activity-title">{title}</span>}
+    >
+      {only?.kind === 'thinking' ? (
+        <p className="thinking-text">{only.text}</p>
+      ) : (
+        <ol className="activity-steps">
+          <Rows rows={activity.steps} drawing={drawing} />
+        </ol>
+      )}
+    </Collapsible>
   );
 }
 

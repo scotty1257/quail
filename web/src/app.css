@@ -1447,6 +1447,67 @@ button.row-title:disabled {
   overflow-wrap: anywhere;
 }
 
+/*
+ * An activity line (chat and ask): one turn's thoughts and tool calls folded into a single disclosure. It is set like
+ * a thought's title, small and grey, so the answer under it is what the eye lands on. Its words stay on one line and
+ * are cut when they do not fit (a long address being read), and its steps open under it as the rows they are.
+ */
+.activity > .astryx-collapsible-trigger {
+  min-width: 0;
+  max-width: 100%;
+  min-block-size: var(--size-element-sm);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+}
+
+.activity > .astryx-collapsible-trigger > :last-child {
+  min-width: 0;
+}
+
+/* While the turn runs, the words shimmer from their grey to the primary text, after the twilight's star. */
+.activity-title {
+  --quail-shimmer-bright: var(--color-text-primary);
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
+  min-width: 0;
+  color: var(--color-text-secondary);
+}
+
+/* The star's frames differ in width; a fixed box keeps the words from shuffling sideways as it twinkles. */
+.activity-title .twinkle {
+  flex: none;
+  width: var(--spacing-3);
+  color: var(--tw-4);
+  text-align: center;
+}
+
+.activity-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* A step that failed, was declined or was stopped shows in the closed line, in words and in the error colour. */
+.activity-trouble {
+  color: var(--color-text-error);
+}
+
+/* The opened steps: the transcript's own rows, stood in under the line's words so they read as belonging to it. */
+.activity-steps {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-1);
+  margin: 0;
+  padding: var(--spacing-1) 0 var(--spacing-1) var(--spacing-6);
+  list-style: none;
+}
+
+.activity-steps > li {
+  min-width: 0;
+}
+
 /* The plan: a dot per step, the words only for a screen reader. */
 .plan {
   display: flex;

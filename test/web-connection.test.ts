@@ -497,6 +497,12 @@ describe('what a page keeps for commands', () => {
     expect(s.lastOutput).toEqual({ name: 'run_command', label: 'npm test', text: 'all 12 passed' });
   });
 
+  it("keeps a work conversation's mode from the open reply, so the page does not draw it as a chat", async () => {
+    const conversations = new Conversations(connect().connection);
+    const id = await conversations.open({ cwd: project(), mode: 'work' });
+    expect(conversations.get(id)?.status.mode).toBe('work');
+  });
+
   it('keeps whether the owner wants notifications (ui.notify) from the open reply', async () => {
     const { connection } = connect();
     const conversations = new Conversations(connection);

@@ -614,6 +614,41 @@ describe('the browser stylesheet', () => {
     });
   });
 
+  describe('the activity line of a chat turn', () => {
+    it('is set like a thought, small and grey, at least a target tall', () => {
+      const trigger = '.activity > .astryx-collapsible-trigger';
+      expect(declared(trigger, 'font-size')).toBe(declared('.thinking > .astryx-collapsible-trigger', 'font-size'));
+      expect(declared(trigger, 'min-block-size')).toBe('var(--size-element-sm)');
+      expect(declared('.activity-title', 'color')).toBe('var(--color-text-secondary)');
+      expect(declared('.activity-title', '--quail-shimmer-bright')).toBe(
+        declared('.thinking-title', '--quail-shimmer-bright'),
+      );
+    });
+
+    it('keeps its words on one line and cuts what does not fit, so a long address never widens the page', () => {
+      expect(declared('.activity-text', 'white-space')).toBe('nowrap');
+      expect(declared('.activity-text', 'overflow')).toBe('hidden');
+      expect(declared('.activity-text', 'text-overflow')).toBe('ellipsis');
+      // Every box from the trigger down to the words may shrink, or the cut never happens.
+      for (const box of [
+        '.activity > .astryx-collapsible-trigger',
+        '.activity > .astryx-collapsible-trigger > :last-child',
+        '.activity-title',
+        '.activity-text',
+      ]) {
+        expect(declared(box, 'min-width'), box).toBe('0');
+      }
+      expect(declared('.activity > .astryx-collapsible-trigger', 'max-width')).toBe('100%');
+    });
+
+    it('says trouble in the error colour, and stands the opened steps in under the words', () => {
+      expect(declared('.activity-trouble', 'color')).toBe('var(--color-text-error)');
+      expect(declared('.activity-steps', 'list-style')).toBe('none');
+      expect(declared('.activity-steps', 'padding')).toMatch(/var\(--spacing-6\)$/);
+      expect(declared('.activity-steps > li', 'min-width')).toBe('0');
+    });
+  });
+
   it('leaves room above the first message, clear of the Share button and the egg in the corner', () => {
     expect(declared('.transcript', 'padding')).toBe('var(--spacing-4) 0 0');
     // The corner is a row of its own above the conversation, so the room is all that parts them.

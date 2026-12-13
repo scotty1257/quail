@@ -227,6 +227,159 @@ type LastOutput = { name: string; label: string; text: string };
 const renderWith = (blocks: Block[], lastOutput?: LastOutput) =>
   renderToStaticMarkup(createElement(Transcript, { blocks, onAnswer: () => {}, lastOutput }));
 
+describe("a turn's steps folded into one line (chat and ask)", () => {
+  const step = (over: Record<string, unknown>) => ({ ...FIXTURES.tool, ...over }) as Block;
+  const search = (id: string, label: string, over: Record<string, unknown> = {}) =>
+    step({ id, callId: id, name: 'web_search', label, summary: '5 results', ...over });
+  const page = (id: string, label: string, over: Record<string, unknown> = {}) =>
+    step({ id, callId: id, name: 'fetch_url', label, summary: 'Census · 6,112 chars', ...over });
+  const thought = (id: string, streaming = false) => ({ ...FIXTURES.thinking, id, streaming }) as Block;
+  const words = (id: string, text: string, toolCalls: string[] = []) =>
+    ({ ...FIXTURES.assistant, id, text, toolCalls }) as Block;
+  const TURN: Block[] = [
+    FIXTURES.user,
+    thought('k1'),
+    words('w1', '', ['web_search']),
+    search('s1', 'quail census 2026'),
+    thought('k2'),
+    words('w2', 'Let me read the report.', ['web_search', 'web_search', 'fetch_url', 'fetch_url']),
+    search('s2', 'bobwhite covey count'),
+    search('s3', 'hedgerow scheme funding'),
+    page('p1', 'https://example.org/report'),
+    page('p2', 'https://example.org/news'),
+    thought('k3'),
+    words('w3', 'The count found **12% more coveys**.'),
+  ];
+  const draw = (blocks: Block[], o: { fold?: boolean; live?: boolean } = { fold: true }) =>
+    renderToStaticMarkup(createElement(Transcript, { blocks, onAnswer: () => {}, ...o }));
+  const rowKinds = (out: string) =>
+    [...out.matchAll(/<li[^>]*class="(?:row row-(\w+)|(tools))"/g)].map((m) => m[1] ?? m[2]);
+
+  it('draws the whole turn as the message, one line and the answer', () => {
+    const out = draw(TURN);
+    expect(count(out, 'data-kind="activity"')).toBe(1);
+    expect(out).toContain('<span class="activity-text">Searched the web 3 times, read 2 pages</span>');
+    // Only the answer's words are outside the line.
+    const [before, after] = out.split('</ol></div></div></div></li>');
+    expect(before).toContain('data-kind="activity"');
+    expect(after).toContain('<strong>12% more coveys</strong>');
+    expect(after).not.toMatch(/data-kind="(tool|thinking)"/);
+    expect(out.indexOf('data-kind="user"')).toBeLessThan(out.indexOf('data-kind="activity"'));
+  });
+
+  it('is a disclosure like a tool row: closed, a button that says so, and the steps as they were drawn', () => {
+    const out = draw(TURN);
+    const line = out.slice(out.indexOf('data-kind="activity"'));
+    expect(line).toMatch(
+      /^[^>]*>\s*<div class="astryx-collapsible[^"]* activity activity-done"><button type="button" aria-expanded="false"/,
+    );
+    const steps = line.slice(line.indexOf('<ol class="activity-steps">'), line.indexOf('</ol>'));
+    // The same rows as code mode draws for these blocks, in the same order.
+    const plain = draw(TURN.slice(1, 11), { fold: false });
+    expect(rowKinds(steps)).toEqual(rowKinds(plain));
+    expect(rowKinds(steps)).toEqual(['thinking', 'tools', 'thinking', 'assistant', 'tools', 'thinking']);
+    expect(count(steps, 'data-kind="tool"')).toBe(5);
+    expect(steps).toContain('Let me read the report.');
+    expect(steps).toContain('quail census 2026');
+  });
+
+  it('shows every step, unfolded, when the conversation does not fold (code and work)', () => {
+    for (const o of [{}, { fold: false }]) {
+      const out = draw(TURN, o);
+      expect(out).not.toContain('activity');
+      expect(rowKinds(out)).toEqual([
+        'user',
+        'thinking',
+        'tools',
+        'thinking',
+        'assistant',
+        'tools',
+        'thinking',
+        'assistant',
+      ]);
+    }
+  });
+
+  it('names the step at work while the turn runs, twinkling and shimmering like a live thought', () => {
+    const running = [...TURN.slice(0, 3), search('s1', 'quail census 2026', { state: 'running', summary: undefined })];
+    const out = draw(running, { fold: true, live: true });
+    expect(out).toContain('activity activity-running');
+    expect(out).toContain(
+      `<span class="activity-title"><span class="twinkle" aria-hidden="true">${TWINKLE[0]}</span><span class="activity-text"><span class="shimmer"><span class="sr-only">Searching the web: quail census 2026</span>`,
+    );
+    expect(out).toContain('aria-expanded="false"');
+    // The same blocks with no turn running are a summary, with the cut-off step said.
+    const stopped = draw(running, { fold: true, live: false });
+    expect(stopped).toContain(
+      '<span class="activity-text"><span class="activity-trouble">1 step stopped</span></span>',
+    );
+    expect(stopped).not.toMatch(/activity-title[^/]*twinkle/);
+  });
+
+  it('says "Thinking…" for a thought, without opening it', () => {
+    const out = draw([FIXTURES.user, thought('k1', true)], { fold: true, live: true });
+    expect(out).toContain('<span class="sr-only">Thinking…</span>');
+    expect(out).toContain('aria-expanded="false"');
+  });
+
+  it('opens a turn that only thought straight to the thought, with no second row to open', () => {
+    const out = draw([FIXTURES.user, thought('k1'), words('w9', 'A covey is a small flock.')]);
+    expect(out).toContain('<span class="activity-text">Thought for a moment</span>');
+    expect(count(out, 'aria-expanded')).toBe(1);
+    expect(out).toContain('<p class="thinking-text">Weighing two fixes</p>');
+    expect(out).not.toContain('activity-steps');
+  });
+
+  it('marks a failed step in the summary, in words and in the error colour', () => {
+    const failed = page('p9', 'https://council.example.org', { state: 'error', summary: 'HTTP 503' });
+    const out = draw([
+      FIXTURES.user,
+      search('s9', 'council hedgerows'),
+      failed,
+      words('w9', 'The council page is down.'),
+    ]);
+    expect(out).toContain(
+      '<span class="activity-text">Searched the web, <span class="activity-trouble">1 step failed</span></span>',
+    );
+    const css = readFileSync(join(import.meta.dirname, '..', 'web', 'src', 'app.css'), 'utf8');
+    expect(css).toMatch(/\.activity-trouble\s*\{[^}]*color:\s*var\(--color-text-error\)/);
+  });
+
+  it('never folds an approval card: it is a row of its own after the line, with its buttons', () => {
+    const asking = [
+      FIXTURES.user,
+      search('s1', 'quail census 2026'),
+      page('p1', 'https://example.org/private', { state: 'running', summary: undefined }),
+      { ...FIXTURES.approval, tool: 'fetch_url', label: 'https://example.org/private' } as Block,
+    ];
+    const out = draw(asking, { fold: true, live: true });
+    expect(rowKinds(out.replace(/<ol class="activity-steps">.*?<\/ol>/, ''))).toEqual(['user', 'activity', 'approval']);
+    const card = out.slice(out.indexOf('data-kind="approval"'));
+    expect(card).toContain('Approve fetch_url');
+    expect(card).toMatch(/<button[^>]*>.*Yes.*<\/button>/);
+    expect(out.indexOf('</ol>')).toBeLessThan(out.indexOf('data-kind="approval"'));
+  });
+
+  it('leaves a turn with no steps alone', () => {
+    const out = draw([FIXTURES.user, FIXTURES.assistant]);
+    expect(out).not.toContain('activity');
+    expect(rowKinds(out)).toEqual(['user', 'assistant']);
+  });
+
+  it("keeps the newest tool's full output reachable inside the line", () => {
+    const blocks = [FIXTURES.user, search('s1', 'quail census 2026'), words('w9', 'Here.')];
+    const out = renderToStaticMarkup(
+      createElement(Transcript, {
+        blocks,
+        onAnswer: () => {},
+        fold: true,
+        lastOutput: { name: 'web_search', label: 'quail census 2026', text: '1. Quail count 2026 report' },
+      }),
+    );
+    expect(out).toContain('1. Quail count 2026 report');
+  });
+});
+
 describe('tool rows, plan steps and thinking', () => {
   it('draws a short tool as a plain row with a status dot, an empty chevron slot and its words', () => {
     const out = render([FIXTURES.tool]);

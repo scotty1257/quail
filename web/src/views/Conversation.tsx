@@ -3,6 +3,7 @@ import { Card } from '@astryxdesign/core/Card';
 import { ChatLayout, useChatLayoutContext } from '@astryxdesign/core/Chat';
 import { Text } from '@astryxdesign/core/Text';
 import { type ReactNode, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { foldsActivity } from '../activity';
 import { answerError } from '../approval';
 import { showsBusyLine } from '../busy';
 import type { Connection, EventFrame } from '../connection';
@@ -185,6 +186,8 @@ export function Conversation({
                 blocks={blocks}
                 onAnswer={answer}
                 lastOutput={state.lastOutput}
+                fold={foldsActivity(state.status.mode)}
+                live={state.status.busy}
                 actionsFor={actionsFor}
                 onError={setError}
               />
