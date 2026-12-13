@@ -81,6 +81,11 @@ export interface Drawing {
   font?: string;
   /** The encoding Done is drawing for; the screen gives none. */
   encoding?: Encoding;
+  /**
+   * The least block black-outs are drawn on, for screen and Done alike: a JPEG's, once Done has found a screenshot
+   * too large to send as a PNG (exportEdit's `widened`).
+   */
+  block?: number;
 }
 
 /**
@@ -90,7 +95,11 @@ export interface Drawing {
  */
 export function drawShown(ctx: Surface, ops: Op[], pending: Pending, base: Size, how: Drawing): void {
   const drawing = how.encoding ? drawingFor(how.encoding) : { block: redactionBlock(how.mime) };
-  render(shownOps(ops, pending), ctx, base, { font: how.font, ...drawing });
+  render(shownOps(ops, pending), ctx, base, {
+    font: how.font,
+    ...drawing,
+    block: Math.max(drawing.block, how.block ?? 1),
+  });
 }
 
 /** What one pointer, or two, is in the middle of. */
@@ -178,6 +187,11 @@ export const SAVE_FAILED = 'The browser could not save the edited image. Choose 
 export const TOO_SMALL_TO_BLACK_OUT =
   'That area was too small to black out. Drag across what to hide, or zoom in first.';
 
+/** Said when Done found it must save on coarser blocks than the screen showed, and now shows them. */
+export const WIDER_BLACK_OUTS =
+  'This image is too large to send as a PNG, so it will be sent as a JPEG, whose black-outs cover a little more. ' +
+  'They are shown now: check them and choose Done again.';
+
 /** A canvas to draw the export on, and its encoder. The viewer gives a real one; a test gives a recorder. */
 export interface Easel {
   ctx: Surface;
@@ -189,6 +203,11 @@ export type Exported =
   /** No marks: the attachment stays as it is, bytes and name. */
   | { kind: 'unchanged' }
   | { kind: 'saved'; picture: Picture }
+  /**
+   * Nothing was saved: the image fits only in an encoding whose black-outs cover more than the screen showed (a
+   * screenshot too large for a PNG). The screen is to draw them on `block` from now on, and the owner to look again.
+   */
+  | { kind: 'widened'; block: number; message: string }
   /** Nothing was saved and the attachment is untouched; `message` says what to do. */
   | { kind: 'refused'; message: string };
 
@@ -199,7 +218,9 @@ export type Exported =
  * dragged is black, and a highlight being drawn or a label being moved is where the screen shows it (Done can be
  * chosen from the keyboard, or by a second finger, in the middle of a drag). A crop waiting for Apply is not: the
  * screen still shows what it would cut, so Done is refused until it is applied or cancelled. The canvas is drawn
- * again for each kind of encoding tried (drawingFor), and an image that fits no encoding is refused.
+ * again for each kind of encoding tried (drawingFor), and an image that fits no encoding is refused. One that fits
+ * only on coarser blocks than the screen drew its black-outs on is not saved yet (`widened`): the screen shows those
+ * blocks first.
  */
 export async function exportEdit(edit: {
   /** The attachment as it is: its name and type decide the saved name and the encodings tried. */
@@ -208,6 +229,8 @@ export async function exportEdit(edit: {
   ops: Op[];
   /** What the canvas shows beside the marks at the moment Done is chosen. */
   pending?: Pending;
+  /** The least block the screen draws black-outs on (Drawing's `block`). */
+  block?: number;
   /** The image the marks are drawn over, at its working size: what the canvas draws, with its width and height. */
   base: Size;
   /** How many base64 characters the saved image may be. */
@@ -225,13 +248,24 @@ export async function exportEdit(edit: {
   const mime = edit.picture.mime;
   const encoding = await pickExport(mime, edit.room, async (attempt) => {
     if (drawnFor !== attempt.mime) {
-      drawShown(easel.ctx, edit.ops, pending, edit.base, { mime, font: edit.font, encoding: attempt });
+      drawShown(easel.ctx, edit.ops, pending, edit.base, {
+        mime,
+        font: edit.font,
+        encoding: attempt,
+        block: edit.block,
+      });
       drawnFor = attempt.mime;
     }
     saved = await easel.encode(attempt);
     return saved.length;
   });
   if (!encoding || !saved) return { kind: 'refused', message: TOO_LARGE_AFTER_EDIT };
+  // What is sent is what was shown: black-outs on coarser blocks than the screen's are shown before they are sent.
+  const shown = Math.max(redactionBlock(mime), edit.block ?? 1);
+  const needs = drawingFor(encoding).block;
+  if (needs > shown && ops.some((op) => op.kind === 'redact')) {
+    return { kind: 'widened', block: needs, message: WIDER_BLACK_OUTS };
+  }
   const name = editedName(edit.picture.name, encoding.mime);
   return { kind: 'saved', picture: { name, mime: encoding.mime, data: bytesBase64(saved) } };
 }

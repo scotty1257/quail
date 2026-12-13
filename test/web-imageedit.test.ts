@@ -12,6 +12,7 @@ import {
   LEAST_BOX,
   type Pending,
   shownOps,
+  WIDER_BLACK_OUTS,
 } from '../web/src/imageedit';
 
 type Call = [name: string, ...args: unknown[]];
@@ -320,15 +321,62 @@ describe('Done: the image that replaces the attachment', () => {
 
   it('turns a screenshot into a JPEG before refusing it, drawn again for that encoding', async () => {
     const s = studio((e) => (e.mime === 'image/png' ? 2_000_000 : 200_000));
-    const out = await exportEdit({ picture: PNG, ops: [redact()], base: BASE, room: imageRoom([]), easel: s.easel });
+    const out = await exportEdit({
+      picture: PNG,
+      ops: [stroke, redact()],
+      block: JPEG_BLOCK,
+      base: BASE,
+      room: imageRoom([]),
+      easel: s.easel,
+    });
     expect(out).toMatchObject({ kind: 'saved', picture: { name: 'shot-edited.jpg', mime: 'image/jpeg' } });
     expect(s.encoded.map((e) => e.encoding.mime)).toEqual(['image/png', 'image/jpeg']);
-    // One canvas, drawn twice: a JPEG needs its black areas on the encoder's blocks, and paper under see-through parts.
+    // One canvas, drawn twice: a JPEG has no see-through pixels, so paper goes under the image for it alone.
     expect(s.surfaces).toHaveLength(1);
-    expect(black(s.encoded[0].drawn)[0].rect).toEqual([233, 217, 239, 37]);
-    expect(black(s.encoded[1].drawn)[0].rect).toEqual([224, 208, 256, 48]);
     expect(fills(s.encoded[1].drawn)[0]).toEqual({ rect: [0, 0, 1280, 800], style: '#ffffff', alpha: 1 });
     expect(fills(s.encoded[0].drawn).some((f) => f.style === '#ffffff')).toBe(false);
+    // The black-outs on the blocks the screen shows them on, for both.
+    expect(black(s.encoded[0].drawn)[0].rect).toEqual([224, 208, 256, 48]);
+    expect(black(s.encoded[1].drawn)[0].rect).toEqual([224, 208, 256, 48]);
+  });
+
+  it('shows the wider black-outs a JPEG needs before saving a screenshot too large for a PNG as one', async () => {
+    // The screen showed the black-out exactly where it was dragged; a JPEG grows it to the 16-pixel block lines.
+    // That is not saved unseen: Done says so, the screen draws the JPEG's blocks, and the next Done saves them.
+    const bytes = (e: Encoding) => (e.mime === 'image/png' ? 2_000_000 : 200_000);
+    const first = studio(bytes);
+    const out = await exportEdit({
+      picture: PNG,
+      ops: [redact()],
+      base: BASE,
+      room: imageRoom([]),
+      easel: first.easel,
+    });
+    expect(out).toEqual({ kind: 'widened', block: JPEG_BLOCK, message: WIDER_BLACK_OUTS });
+    const { ctx, calls } = recorder();
+    drawShown(ctx, [redact()], {}, BASE, { mime: PNG.mime, block: JPEG_BLOCK });
+    expect(black(calls)[0].rect).toEqual([224, 208, 256, 48]);
+    const again = studio(bytes);
+    const saved = await exportEdit({
+      picture: PNG,
+      ops: [redact()],
+      block: JPEG_BLOCK,
+      base: BASE,
+      room: imageRoom([]),
+      easel: again.easel,
+    });
+    expect(saved).toMatchObject({ kind: 'saved', picture: { mime: 'image/jpeg' } });
+    expect(black(again.encoded.at(-1)?.drawn ?? [])).toEqual(black(calls));
+    expect(WIDER_BLACK_OUTS).toBe(
+      'This image is too large to send as a PNG, so it will be sent as a JPEG, whose black-outs cover a little more. ' +
+        'They are shown now: check them and choose Done again.',
+    );
+  });
+
+  it('saves a screenshot too large for a PNG as a JPEG at once when it has nothing blacked out', async () => {
+    const s = studio((e) => (e.mime === 'image/png' ? 2_000_000 : 200_000));
+    const out = await exportEdit({ picture: PNG, ops: [stroke], base: BASE, room: imageRoom([]), easel: s.easel });
+    expect(out).toMatchObject({ kind: 'saved', picture: { mime: 'image/jpeg' } });
   });
 
   it('keeps a blacked-out area black at every quality a JPEG is tried at', async () => {

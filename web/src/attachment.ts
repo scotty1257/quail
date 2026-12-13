@@ -170,8 +170,8 @@ export function drawingFor(encoding: Pick<Encoding, 'mime'>): { block: number; p
 
 /**
  * The block the screen draws an image's blacked-out areas on: that of the first encoding it will be tried in, so
- * what is sent is what was shown. Only a drawing too large for a PNG is saved on a coarser block than it was shown
- * on, and then with more black, never less.
+ * what is sent is what was shown. Only a drawing too large for a PNG needs a coarser block, and Done shows it on the
+ * screen before it saves it (imageedit.ts, exportEdit's `widened`).
  */
 export function redactionBlock(sourceMime: string): number {
   return drawingFor(exportAttempts(sourceMime)[0]).block;

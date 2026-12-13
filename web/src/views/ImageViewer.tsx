@@ -217,6 +217,8 @@ export function ViewerPanel({
   const [error, setError] = useState<string>();
   /** The last area dragged to black out was too small to tell from a press: the hint line says so until the next. */
   const [tooSmall, setTooSmall] = useState(false);
+  /** The least block black-outs are drawn on: a JPEG's once Done found a screenshot too large to send as a PNG. */
+  const [block, setBlock] = useState(1);
   /** Bumped to draw the canvas again for a change that is not in state: a stroke or a rectangle mid-drag. */
   const [tick, setTick] = useState(0);
 
@@ -314,8 +316,8 @@ export function ViewerPanel({
     if (canvas.height !== content.height) canvas.height = content.height;
     const ctx = canvas.getContext('2d');
     // Drawn as Done draws it, black-outs on the saved encoding's blocks, so the screen shows all they cover.
-    if (ctx) drawShown(ctx, doc.ops, pending(), base.source, { mime: image.mime, font: family.current });
-  }, [base, doc.ops, box, tick, draft?.index, content.width, content.height, image.mime]);
+    if (ctx) drawShown(ctx, doc.ops, pending(), base.source, { mime: image.mime, font: family.current, block });
+  }, [base, doc.ops, box, tick, draft?.index, content.width, content.height, image.mime, block]);
 
   /** Asks for one redraw at the next frame, however many pointer moves arrive before it. */
   function redraw() {
@@ -515,6 +517,7 @@ export function ViewerPanel({
         picture: image,
         ops: final.ops,
         pending: live,
+        block,
         base: base.source,
         room,
         font: family.current,
@@ -522,6 +525,11 @@ export function ViewerPanel({
       });
       if (out.kind === 'unchanged') return onClose();
       if (out.kind === 'refused') return setError(out.message);
+      if (out.kind === 'widened') {
+        // Nothing is sent yet: the screen draws the wider black-outs, and the owner looks before choosing Done again.
+        setBlock(out.block);
+        return setError(out.message);
+      }
       onSave(out.picture);
     } catch {
       setError(SAVE_FAILED);
