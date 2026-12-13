@@ -297,7 +297,7 @@ describe('agent loop', () => {
     const said = evs.flatMap((e) => (e.type === 'notice' ? [e.text] : []));
     expect(readFileSync(join(s.cwd, 'keep.txt'), 'utf8'), JSON.stringify({ ran, said })).toBe('v2');
     const cp = s.checkpoints!.list[0];
-    const changed = await s.checkpoints!.restore(cp);
+    const { changed } = await s.checkpoints!.restore(cp);
     expect(changed.length).toBe(2);
     expect(readFileSync(join(s.cwd, 'keep.txt'), 'utf8')).toBe('v1');
     expect(() => readFileSync(join(s.cwd, 'new.txt'))).toThrow();

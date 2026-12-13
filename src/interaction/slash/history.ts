@@ -1,7 +1,7 @@
 import { isAbsolute, relative } from 'node:path';
 import { compactNotice } from '../../agent/compaction';
 import { isHarnessMessage, stripContext } from '../../attachments';
-import { type Checkpoint, type Checkpoints, RestoreError, rewindReport } from '../../checkpoints';
+import { type Checkpoint, type Checkpoints, RestoreError, rewindReport, untouchedLines } from '../../checkpoints';
 import { isProjectMode } from '../../config';
 import { type Conflict, sameConflicts } from '../../fileside';
 import { runShell } from '../../settings';
@@ -120,6 +120,7 @@ export async function cmdRetry(ctx: CommandContext) {
   const images = (last as { images?: string[] }).images;
   const cp = s.checkpoints?.list.findLast((c) => c.messageCount === s.position(at));
   let changed: string[] = [];
+  let left: string[] = [];
   if (cp) {
     try {
       // /retry has no dialog: changes made outside quail since are never overwritten here; /rewind asks about them.
@@ -129,7 +130,9 @@ export async function cmdRetry(ctx: CommandContext) {
           `Didn't retry: ${plural(conflicts.length, 'file')} changed outside quail during or since the turn (${conflicts.slice(0, 5).join(', ')}${conflicts.length > 5 ? ', …' : ''}), and retrying would overwrite them. /rewind shows what would be lost and can keep them.`,
           'warn',
         );
-      changed = await s.checkpoints!.restore(cp);
+      const done = await s.checkpoints!.restore(cp);
+      changed = done.changed;
+      left = untouchedLines(done.untouched, '/retry');
     } catch (e) {
       return notice(`Retry failed: couldn't restore files — ${(e as Error).message}`, 'error');
     }
@@ -142,6 +145,8 @@ export async function cmdRetry(ctx: CommandContext) {
     `Retrying${changed.length ? ` — restored ${changed.length} file${changed.length === 1 ? '' : 's'} first` : ''}`,
     'info',
   );
+  // A nested repository's files were not restored: the retry starts from them as they are, and the owner should know.
+  if (left.length) notice(left.join(' '), 'warn');
   // Through the normal path, so @file mentions are attached again; pasted images ride along as they were.
   void host.submit(text, images?.length ? { images } : undefined);
 }
@@ -210,7 +215,8 @@ async function rewindTo(ctx: CommandContext, cps: Checkpoints, cp: Checkpoint, k
   const notice = host.notice;
   try {
     const kept = new Set(keep);
-    const changed = (await cps.restore(cp, { keep })).filter((c) => !kept.has(c.split('\t').at(-1) ?? ''));
+    const done = await cps.restore(cp, { keep });
+    const changed = done.changed.filter((c) => !kept.has(c.split('\t').at(-1) ?? ''));
     // A turn compaction summarised away has no index any more: the files go back, the conversation stays.
     const at = s.indexAt(cp.messageCount);
     if (at !== undefined) {
@@ -219,7 +225,7 @@ async function rewindTo(ctx: CommandContext, cps: Checkpoints, cp: Checkpoint, k
     }
     s.save();
     await host.resetTranscript();
-    const report = rewindReport(changed);
+    const report = rewindReport(changed, done.untouched);
     const left = keep.length
       ? `, kept ${plural(keep.length, 'file')} as ${keep.length === 1 ? 'it was' : 'they were'}`
       : '';

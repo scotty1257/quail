@@ -495,11 +495,13 @@ describe('/export', () => {
 
 describe('/rewind to a turn that a compaction summarised away', () => {
   /** A session whose checkpoint's position maps (through indexAt) to `index`, or to nothing once it was summarised. */
-  function rewindHost(index: number | undefined) {
+  function rewindHost(index: number | undefined, nested: string[] = []) {
     const cp = { sha: 'abc123', label: 'first question', messageCount: 0, time: Date.now() };
-    const restore = vi.fn(async () => ['a.txt\tmodified']);
+    const untouched = { nested, former: [], lost: [] };
+    const restore = vi.fn(async () => ({ changed: ['M\ta.txt'], untouched }));
     const truncate = vi.fn();
-    const checkpoints = { list: [cp], planRestore: vi.fn(async () => ({ conflicts: [], changed: [] })), restore };
+    const planRestore = vi.fn(async () => ({ conflicts: [], changed: [], untouched }));
+    const checkpoints = { list: [cp], planRestore, restore };
     const indexAt = vi.fn(() => index);
     const host = fakeHost({}, { checkpoints, indexAt, truncate, save: vi.fn(), messages: [] } as never);
     return { host, cp, restore, truncate };
@@ -515,6 +517,22 @@ describe('/rewind to a turn that a compaction summarised away', () => {
     expect(vi.mocked(host.notice).mock.calls[0][0]).toContain(
       'the conversation from before that turn was already summarised, so it was left as it is',
     );
+  });
+
+  // A nested repository's files are not restored, and a plain "restored 1 file" would read as a clean rewind (#191).
+  it('names the nested repositories it left alone', async () => {
+    const { host, cp } = rewindHost(1, ['app']);
+    await runSlash('/rewind', host);
+    await vi.mocked(host.setPicker).mock.calls[0][0]!.onSelect(cp.sha);
+    await vi.waitFor(() => expect(host.notice).toHaveBeenCalled());
+    expect(vi.mocked(host.notice).mock.calls[0][0]).toBe(
+      'Rewound to before “first question” — restored 1 file, left 1 folder as it is, conversation trimmed',
+    );
+    const said = vi
+      .mocked(host.md)
+      .mock.calls.map((c) => c[0])
+      .join('\n');
+    expect(said).toContain('/rewind left `app/` as it is: it is a git repository of its own.');
   });
 
   it('trims the conversation to the turn’s position when the turn is still there', async () => {

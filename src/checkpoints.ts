@@ -145,6 +145,11 @@ export class Checkpoints {
    * repository with no commit. No snapshot holds these, so canRestore answers false for them.
    */
   private leftOut: string[] = [];
+  /**
+   * The folders the index holds as nested repositories (gitlinks), as last read from it (see noteNestedRepos). A
+   * rewind names them as left alone.
+   */
+  private nested: string[] = [];
   /** By kind of notice: the list the owner was last told about, and the notice waiting to be taken (see announce). */
   private told = new Map<string, string>();
   private notices = new Map<string, string>();
@@ -303,13 +308,23 @@ export class Checkpoints {
   }
 
   /**
-   * Tell the owner which folders the snapshot just staged holds as nested repositories (#191): /rewind restores
-   * nothing inside them, and nothing else says so. A gitlink whose folder no longer has a `.git` is left for #192.
+   * Read which folders the index holds as nested repositories, and tell the owner (#191): /rewind restores nothing
+   * inside them, and nothing else says so. Run at every snapshot and before a rewind is planned.
+   *
+   * A failure here is not the snapshot's: the list stays as it was. What reads the list is safe without it, since
+   * canRestore reads the index itself and a rewind leaves alone whatever git reports as a gitlink.
    */
   private async noteNestedRepos() {
-    const { stdout } = await this.git(['ls-files', '--stage', '-z']);
-    const nested = gitlinkPaths(stdout).filter((p) => existsSync(join(this.cwd, p, '.git')));
-    this.announce('nested', nested.sort(), nestedRepoNotice);
+    try {
+      const { stdout } = await this.git(['ls-files', '--stage', '-z']);
+      // A gitlink whose folder no longer has a `.git` is left for #192.
+      this.nested = gitlinkPaths(stdout)
+        .filter((p) => existsSync(join(this.cwd, p, '.git')))
+        .sort();
+    } catch {
+      return;
+    }
+    this.announce('nested', this.nested, nestedRepoNotice);
   }
 
   /**
@@ -620,13 +635,35 @@ export class Checkpoints {
   }
 
   private async changedNow(cp: Checkpoint): Promise<string[]> {
+    return (await this.changesNow(cp)).map(statusLine);
+  }
+
+  /**
+   * Every path that differs between a checkpoint and the work tree as staged now, with its mode on each side: the
+   * mode is how a nested repository's entry (a gitlink) is told from a file.
+   */
+  private async changesNow(cp: Checkpoint): Promise<Change[]> {
     await this.stage();
+    await this.noteNestedRepos();
     // -z: git quotes unusual names without it (`"caf\303\251.txt"`), and no quoting keeps names as they are.
-    const { stdout } = await this.git(['diff', '--cached', '--name-status', '--no-renames', '-z', cp.sha]);
-    const fields = stdout.split('\0').filter(Boolean);
-    const changes: string[] = [];
-    for (let i = 0; i + 1 < fields.length; i += 2) changes.push(`${fields[i]}\t${fields[i + 1]}`);
-    return changes;
+    const { stdout } = await this.git(['diff', '--cached', '--raw', '--no-renames', '-z', cp.sha]);
+    return rawChanges(stdout);
+  }
+
+  /**
+   * What a rewind to the checkpoint these changes lead to leaves alone (see Untouched). The nested repositories are
+   * the ones the changes name and the ones the last snapshot found: a repository whose own commit did not move
+   * shows in no diff, however many of its files changed.
+   */
+  private untouchedBy(changes: Change[]): Untouched {
+    const nested = new Set(this.nested);
+    const former: string[] = [];
+    const lost: string[] = [];
+    for (const c of changes) {
+      if (c.now === GITLINK_MODE) nested.add(c.path);
+      else if (c.was === GITLINK_MODE) (existsSync(join(this.cwd, c.path)) ? former : lost).push(c.path);
+    }
+    return { nested: [...nested].sort(), former: former.sort(), lost: lost.sort() };
   }
 
   /** The patch from a checkpoint to the current work tree (new files included). */
@@ -691,13 +728,17 @@ export class Checkpoints {
    * quail since: after a turn ended, or between turns (before a later checkpoint was taken). Those are the conflicts
    * the user must see before anything is overwritten. A git failure throws, so the caller restores nothing.
    */
-  planRestore(cp: Checkpoint): Promise<{ changed: string[]; conflicts: string[] }> {
+  planRestore(cp: Checkpoint): Promise<{ changed: string[]; conflicts: string[]; untouched: Untouched }> {
     return this.exclusive(() => this.planNow(cp));
   }
 
-  private async planNow(cp: Checkpoint): Promise<{ changed: string[]; conflicts: string[] }> {
-    const changed = await this.changedNow(cp);
-    const rewinding = await this.names(['diff', '--cached', cp.sha]);
+  private async planNow(cp: Checkpoint): Promise<{ changed: string[]; conflicts: string[]; untouched: Untouched }> {
+    const changes = await this.changesNow(cp);
+    const untouched = this.untouchedBy(changes);
+    // What the rewind leaves alone it can't overwrite, so there is nothing to ask about there.
+    const touched = changes.filter((c) => !inUntouched(c.path, untouched));
+    const changed = touched.map(statusLine);
+    const rewinding = touched.map((c) => c.path);
     const at = this.list.indexOf(cp);
     const outside: string[][] = [];
     for (let i = at + 1; i < this.list.length; i++) {
@@ -709,7 +750,7 @@ export class Checkpoints {
     }
     const baseline = this.settled ?? this.list.at(-1)?.sha;
     if (baseline) outside.push(await this.names(['diff', '--cached', baseline]));
-    return { changed, conflicts: rewindConflicts(rewinding, outside) };
+    return { changed, conflicts: rewindConflicts(rewinding, outside), untouched };
   }
 
   /**
@@ -757,14 +798,20 @@ export class Checkpoints {
 
   /**
    * Restore the work tree to a checkpoint, including deleting files created since. Paths in `keep` (the conflicts
-   * the user chose to skip) are left exactly as they are; everything else goes back to the checkpoint.
+   * the user chose to skip) are left exactly as they are; everything else goes back to the checkpoint. Everything,
+   * that is, but nested repositories and what stands where one was (see Untouched): the checkpoint holds none of
+   * their files, so the rewind keeps its hands off them and `untouched` says which they were. `changed` lists what
+   * it did restore or delete, and the kept paths.
    */
-  restore(cp: Checkpoint, opts: { keep?: string[] } = {}): Promise<string[]> {
+  restore(cp: Checkpoint, opts: { keep?: string[] } = {}): Promise<Restored> {
     return this.exclusive(() => this.restoreNow(cp, opts.keep ?? []));
   }
 
-  private async restoreNow(cp: Checkpoint, keepPaths: string[]): Promise<string[]> {
-    const changed = await this.changedNow(cp);
+  private async restoreNow(cp: Checkpoint, keepPaths: string[]): Promise<Restored> {
+    const changes = await this.changesNow(cp);
+    const untouched = this.untouchedBy(changes);
+    const guarded = changes.filter((c) => inUntouched(c.path, untouched)).map((c) => c.path);
+    const changed = changes.filter((c) => !inUntouched(c.path, untouched)).map(statusLine);
     // Save the current state first so a rewind can itself be undone via the shadow repo's history.
     await this.git([
       'commit',
@@ -775,7 +822,8 @@ export class Checkpoints {
       `before rewind to ${cp.sha.slice(0, 8)}`,
     ]);
     const before = (await this.git(['rev-parse', 'HEAD'])).stdout.trim();
-    const keep = new Set(keepPaths);
+    // Guarded paths go the way of kept ones: `reset --hard` would delete the files standing where a repository was.
+    const keep = new Set([...keepPaths, ...guarded]);
     const targets = changed.map((c) => c.split('\t').at(-1) ?? '').filter((p) => !keep.has(p));
     try {
       if (!keep.size) await this.git(['reset', '--hard', '--quiet', cp.sha]);
@@ -788,7 +836,7 @@ export class Checkpoints {
     this.settled = cp.sha;
     this.turnTree = undefined;
     this.list = this.list.filter((c) => c.time <= cp.time);
-    return changed;
+    return { changed, untouched };
   }
 
   /**
@@ -845,6 +893,57 @@ export class Checkpoints {
     for (const chunk of chunks(added)) await this.git(['--literal-pathspecs', 'rm', '-q', '-f', '--', ...chunk]);
     for (const chunk of chunks(back)) await this.git(['--literal-pathspecs', 'checkout', cp.sha, '--', ...chunk]);
   }
+}
+
+/** One path that differs between a checkpoint and the staged work tree: git's status letter and the mode on each side. */
+interface Change {
+  status: string;
+  path: string;
+  /** The mode in the checkpoint; `000000` when the checkpoint has no such path. */
+  was: string;
+  /** The mode staged now; `000000` when the path is gone. */
+  now: string;
+}
+
+/** `git diff --raw -z` output as changes: `:<was> <now> <id> <id> <status>`, NUL, the path, NUL. */
+function rawChanges(stdout: string): Change[] {
+  const fields = stdout.split('\0');
+  const changes: Change[] = [];
+  for (let i = 0; i + 1 < fields.length; i += 2) {
+    const m = /^:(\d{6}) (\d{6}) \S+ \S+ ([A-Z])/.exec(fields[i]);
+    // Fail closed: a record that can't be read stops the rewind before anything is touched.
+    if (!m) throw new Error(`could not read git's list of changes (${fields[i].slice(0, 40)})`);
+    changes.push({ was: m[1], now: m[2], status: m[3], path: fields[i + 1] });
+  }
+  return changes;
+}
+
+/** A change as the `status<TAB>path` line changedSince and restore report. */
+const statusLine = (c: Change) => `${c.status}\t${c.path}`;
+
+/**
+ * The folders a rewind leaves exactly as they are, because the checkpoint holds none of their files: a nested
+ * repository is one commit id in a snapshot (#191).
+ * - `nested`: git repositories of their own, now. Nothing in them is restored.
+ * - `former`: a repository when the checkpoint was taken, plain files now (#192). To the checkpoint those files were
+ *   "made since", so an ordinary rewind would delete them; they are kept.
+ * - `lost`: a repository when the checkpoint was taken, gone now. The rewind can't bring it back.
+ */
+export interface Untouched {
+  nested: string[];
+  former: string[];
+  lost: string[];
+}
+
+/** What restore() did: the `status<TAB>path` lines it restored, deleted or kept, and what it left alone. */
+export interface Restored {
+  changed: string[];
+  untouched: Untouched;
+}
+
+/** Whether a path is one of the untouched folders or lies inside one. */
+function inUntouched(path: string, u: Untouched): boolean {
+  return [...u.nested, ...u.former, ...u.lost].some((folder) => path === folder || path.startsWith(`${folder}/`));
 }
 
 /**
@@ -1044,15 +1143,20 @@ const MAX_RESTORED_LISTED = 15;
  * deleted by the rewind, the one change that can't be seen by opening the file, so they come first and all of them
  * are named; restored files follow, cut at MAX_RESTORED_LISTED.
  */
-export function rewindReport(changed: string[]): { summary: string; lines: string[] } {
-  if (!changed.length) return { summary: 'no file changes', lines: [] };
+export function rewindReport(
+  changed: string[],
+  untouched: Untouched = { nested: [], former: [], lost: [] },
+): { summary: string; lines: string[] } {
   const split = changed.map((c) => ({ status: c.split('\t')[0], path: c.split('\t').at(-1) ?? '' }));
   const deleted = split.filter((c) => c.status === 'A').map((c) => c.path);
   const restored = split.filter((c) => c.status !== 'A').map((c) => c.path);
+  const left = untouched.nested.length + untouched.former.length + untouched.lost.length;
   const count = (n: number) => `${n} file${n === 1 ? '' : 's'}`;
   const parts = [
     restored.length && `restored ${count(restored.length)}`,
     deleted.length && `deleted ${count(deleted.length)} made since`,
+    !changed.length && 'no file changes',
+    left && `left ${left} folder${left === 1 ? ' as it is' : 's as they are'}`,
   ];
   const lines: string[] = [];
   if (deleted.length) lines.push('Deleted (made since that turn):', ...deleted.map((p) => `- \`${p}\``));
@@ -1061,5 +1165,24 @@ export function rewindReport(changed: string[]): { summary: string; lines: strin
     const more = restored.length - MAX_RESTORED_LISTED;
     if (more > 0) lines.push(`- …and ${more} more restored`);
   }
+  lines.push(...untouchedLines(untouched));
   return { summary: parts.filter(Boolean).join(', '), lines };
+}
+
+/**
+ * One sentence for each kind of folder a rewind left alone (see Untouched), so a rewind that restored nothing in a
+ * nested repository never reads as a clean one.
+ */
+export function untouchedLines(u: Untouched, command = '/rewind'): string[] {
+  const folders = (paths: string[]) => nameList(paths.map((p) => `\`${displayText(p)}/\``));
+  const was = (paths: string[]) =>
+    `${paths.length === 1 ? 'it was' : 'each was'} a git repository of its own at that checkpoint, so the checkpoint holds none of ${paths.length === 1 ? 'its' : 'their'} files.`;
+  const lines: string[] = [];
+  if (u.nested.length)
+    lines.push(
+      `${command} left ${folders(u.nested)} as ${u.nested.length === 1 ? 'it is: it is' : 'they are: each is'} a git repository of its own.`,
+    );
+  if (u.former.length) lines.push(`${command} kept the files in ${folders(u.former)} as they are: ${was(u.former)}`);
+  if (u.lost.length) lines.push(`${command} could not bring back ${folders(u.lost)}: ${was(u.lost)}`);
+  return lines;
 }

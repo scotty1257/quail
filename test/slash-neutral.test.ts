@@ -77,7 +77,7 @@ describe('commands without the terminal UI', () => {
       now: { kind: 'file', bytes: Buffer.from('mine\n') },
       restored: { kind: 'file', bytes: Buffer.from('theirs\n') },
     };
-    const restore = vi.fn(async () => []);
+    const restore = vi.fn(async () => ({ changed: [], untouched: { nested: [], former: [], lost: [] } }));
     const checkpoints = {
       list: [cp],
       planRestore: vi.fn(async () => ({ conflicts: ['a.txt'] })),
