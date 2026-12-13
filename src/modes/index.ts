@@ -459,7 +459,8 @@ export function createSession(o: {
       : prompt;
   const checkpoints = isProjectMode(o.mode) && o.config.checkpoints ? new Checkpoints(o.cwd) : undefined;
   // A resumed conversation keeps its checkpoints, so /rewind still reaches the turns before the resume (#42).
-  if (checkpoints && o.id) void checkpoints.resume(loadCheckpoints(o.id));
+  const savedCheckpoints = checkpoints && o.id ? loadCheckpoints(o.id) : [];
+  if (checkpoints && o.id) void checkpoints.resume(savedCheckpoints);
 
   async function* beforeTurn(
     s: Session,
@@ -553,6 +554,10 @@ export function createSession(o: {
     },
   });
   session.checkpoints = checkpoints;
+  // Saved without the count, a conversation whose checkpoints name positions past its end had its oldest turns
+  // dropped by an older quail (no summary to tell): its positions are not the ones they recorded (#211).
+  if (o.compacted === null && savedCheckpoints.some((cp) => cp.messageCount > session.messages.length))
+    session.positionsKnown = false;
   if (isProjectMode(o.mode)) {
     const git = gitSnapshot(o.cwd);
     session.gitBranch = git?.branch ?? '';

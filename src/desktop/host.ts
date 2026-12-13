@@ -13,6 +13,7 @@ import { expandCommand, loadCommands, parseSlash } from '../commands';
 import { type Config, isMode, type Mode, routeModel } from '../config';
 import { acceptedAnswers } from '../interaction/approvals';
 import { COMMAND_DESCRIPTORS } from '../interaction/commands';
+import { savedConversation } from '../interaction/lifecycle';
 import { type OfferedModels, offeredModels } from '../interaction/modellist';
 import { type ReplayBody, replayFrames } from '../interaction/replay';
 import { reviseConversation } from '../interaction/revise';
@@ -323,13 +324,7 @@ export class SessionHost {
       mode,
       cwd: params.cwd,
       model,
-      id: resumed?.id,
-      messages: resumed?.messages,
-      title: resumed?.title,
-      egress: resumed?.egress,
-      pinned: resumed?.pinned,
-      summary: resumed?.summary,
-      compacted: resumed?.compacted,
+      ...savedConversation(resumed),
     });
     const live: Live = {
       session,

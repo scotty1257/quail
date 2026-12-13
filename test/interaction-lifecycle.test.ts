@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { closePlan, exitSteps } from '../src/interaction/lifecycle';
+import { closePlan, exitSteps, savedConversation } from '../src/interaction/lifecycle';
 
 const idle = { busy: false, pendingDecision: false, mode: 'chat' as const, userTurns: 3, hasJobs: false };
 
@@ -15,6 +15,37 @@ describe('exitSteps', () => {
   });
   it('never offers memories in code mode', () => {
     expect(exitSteps({ busy: false, mode: 'code', userTurns: 5 })).toEqual({ abortTurn: false, offerMemories: false });
+  });
+});
+
+describe('savedConversation', () => {
+  it('carries every saved part a reopened conversation needs, its compaction count included (#211)', () => {
+    const saved = {
+      id: 's1',
+      mode: 'code',
+      model: 'small',
+      title: 'Three files',
+      messages: [{ role: 'user', content: 'write three.txt' }],
+      egress: '',
+      pinned: { task: 'three files', constraints: [], decisions: [], files: [], progress: '' },
+      summary: 'Task: three files',
+      compacted: { away: 4, turns: 1 },
+    };
+    expect(savedConversation(saved)).toEqual({
+      id: 's1',
+      title: 'Three files',
+      messages: saved.messages,
+      egress: '',
+      pinned: saved.pinned,
+      summary: 'Task: three files',
+      compacted: { away: 4, turns: 1 },
+    });
+  });
+
+  it('reads an unknown taint as unknown, and gives nothing for no saved conversation', () => {
+    const saved = { id: 's1', mode: 'chat', model: 'small', title: null, messages: [], compacted: null };
+    expect(savedConversation(saved)).toMatchObject({ egress: null, compacted: null });
+    expect(savedConversation(undefined)).toEqual({});
   });
 });
 

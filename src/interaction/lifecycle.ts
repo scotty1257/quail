@@ -35,6 +35,25 @@ export interface SavedSession {
 }
 
 /**
+ * The parts of a saved conversation that the Session carrying it on is made from; nothing when there is none. Every
+ * way back into a conversation (/resume, `quail -r` and `-c`, the hub's open and its reopen after an idle close) passes
+ * these, so none of them can leave one out: a reopened conversation without its compaction count put back the wrong
+ * turn's files (#211).
+ */
+export function savedConversation(saved: SavedSession | undefined) {
+  if (!saved) return {};
+  return {
+    id: saved.id,
+    messages: saved.messages,
+    title: saved.title,
+    egress: saved.egress ?? null,
+    pinned: saved.pinned,
+    summary: saved.summary,
+    compacted: saved.compacted,
+  };
+}
+
+/**
  * The session /resume switches to: the saved conversation, with this run's choices kept. The --allow and --deny
  * rules, auto mode, plan mode (code mode only) and the think setting were picked for this run, not for the session
  * on disk, so resuming another conversation mustn't reset them.
@@ -46,13 +65,7 @@ export function resumeSession(current: Session, saved: SavedSession): Session {
     mode,
     cwd: current.cwd,
     model: saved.model,
-    id: saved.id,
-    messages: saved.messages,
-    title: saved.title,
-    egress: saved.egress ?? null,
-    pinned: saved.pinned,
-    summary: saved.summary,
-    compacted: saved.compacted,
+    ...savedConversation(saved),
     rules: current.cliRules,
   });
   next.auto = current.auto;

@@ -608,3 +608,53 @@ describe('a turn that wrote files, in the hub', () => {
     expect(a.userBlocks()).toEqual([[1, 'first']]);
   });
 });
+
+describe('a compacted conversation the hub opens again', () => {
+  const writes = (path: string, times = 1) => ({
+    tool_calls: [{ function: { name: 'write_file', arguments: { path, content: `${path} `.repeat(times) } } }],
+  });
+  const isCompaction = (r: { messages: { content: string }[] }) =>
+    r.messages.at(-1)!.content.startsWith('[compaction]');
+  const facts = JSON.stringify({ task: 'three files', constraints: [], decisions: [], files: [], progress: '' });
+
+  /**
+   * #211 as the page meets it: one.txt (long enough that /compact summarises its turn away), two.txt, /compact,
+   * three.txt; then the conversation is closed and opened again from its saved copy.
+   */
+  async function compactedAndReopened() {
+    await hubWith({
+      checkpoints: true,
+      context: { default: 6000 },
+      watchdog: { ...DEFAULTS.watchdog, requestSec: 0, maxTokens: 1000 },
+      compaction: { trigger: 50, target: 0.3, cooldownSteps: 100 },
+    });
+    const cwd = projectDir();
+    const a = client();
+    const sessionId = (await a.result('session.open', { cwd, mode: 'code' })).sessionId as string;
+    await a.result('session.setAuto', { sessionId, auto: true });
+    fake.script = [writes('one.txt', 400), { content: 'wrote one' }, writes('two.txt'), { content: 'wrote two' }];
+    for (const [k, text] of ['write one.txt', 'write two.txt'].entries()) {
+      await a.result('turn.submit', { sessionId, text });
+      await waitFor(() => a.ended() === k + 1, `turn ${k + 1}`);
+    }
+    fake.responder = (r) => (isCompaction(r) ? { content: facts } : undefined);
+    expect((await a.call('command.invoke', { sessionId, line: '/compact' })).ok).toBe(true);
+    expect(a.texts().at(-1)).toBe('Conversation summarized');
+    fake.responder = undefined;
+    fake.script = [writes('three.txt'), { content: 'wrote three' }];
+    await a.result('turn.submit', { sessionId, text: 'write three.txt' });
+    await waitFor(() => a.ended() === 3, 'turn 3');
+    await a.result('session.close', { sessionId });
+    const b = client();
+    await b.result('session.open', { cwd, resume: sessionId });
+    return { b, sessionId, cwd };
+  }
+
+  it('keeps the message numbers it had: the summarised first message is still counted', async () => {
+    const { b } = await compactedAndReopened();
+    expect(b.userBlocks()).toEqual([
+      [2, 'write two.txt'],
+      [3, 'write three.txt'],
+    ]);
+  });
+});

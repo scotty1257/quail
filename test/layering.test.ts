@@ -33,6 +33,18 @@ describe('module layering', () => {
     expect(importers.sort()).toEqual(UI_IMPORTERS);
   });
 
+  // `quail -r` and `-c`, the hub's open and reopen, and /resume each made a Session from a saved one field by field,
+  // and one of them leaving out a new field (the compaction count, #211) went unseen. They share one function now.
+  it('builds every conversation opened from its saved copy with savedConversation', () => {
+    for (const [file, from] of [
+      ['cli/session.ts', 'resumed'],
+      ['desktop/host.ts', 'resumed'],
+      ['interaction/lifecycle.ts', 'saved'],
+    ]) {
+      expect(readFileSync(join(SRC, file), 'utf8'), file).toContain(`...savedConversation(${from}),`);
+    }
+  });
+
   it('keeps the front-end-neutral layers (src/interaction, src/desktop) free of Ink, React and src/ui', () => {
     // These are the seam a second front end (the Mac app today, a web page later) is built on: see docs/web-seam.md.
     const layers = readdirSync(SRC, { recursive: true, encoding: 'utf8' }).filter(

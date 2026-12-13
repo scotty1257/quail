@@ -771,6 +771,92 @@ describe('cutting a session', () => {
         expect(old.messages).toEqual(messages);
         expect(on(old, 'one.txt')).toBe(true);
       });
+      describe('one saved compacted by an older quail, whose positions are unknown', () => {
+        /** A code conversation whose turn wrote one.txt, saved as an older quail saved one it had compacted. */
+        async function old() {
+          const s = await session({ checkpoints: true });
+          fake.script = [writes('one.txt'), { content: 'wrote one' }];
+          await go(s, 'write one.txt');
+          await s.checkpoints!.idle();
+          store.getDb().prepare('UPDATE sessions SET compacted = NULL, summary = ? WHERE id = ?').run('Task: x', s.id);
+          const back = resumeSession(s, store.loadSession(s.id)!);
+          await back.checkpoints!.idle();
+          expect(back.positionsKnown).toBe(false);
+          return back;
+        }
+        const savedCount = (id: string) =>
+          (store.getDb().prepare('SELECT compacted FROM sessions WHERE id = ?').get(id) as { compacted: string | null })
+            .compacted;
+
+        // Saving 0 would claim positions it can't vouch for, and the next reopen would believe it.
+        it('stays unknown however often it is saved and opened again', async () => {
+          const first = await old();
+          first.save();
+          expect(savedCount(first.id)).toBeNull();
+          const second = resumeSession(first, store.loadSession(first.id)!);
+          expect(second.positionsKnown).toBe(false);
+          second.save();
+          expect(resumeSession(second, store.loadSession(second.id)!).positionsKnown).toBe(false);
+        });
+
+        it('stays unknown in another mode, which carries the same conversation on', async () => {
+          const s = await old();
+          const chat = switchMode(s, 'chat');
+          expect(chat.positionsKnown).toBe(false);
+          expect(switchMode(chat, 'code').positionsKnown).toBe(false);
+        });
+
+        it('is known again after /clear: a new conversation starts counting from its first message', async () => {
+          const s = await old();
+          s.clear();
+          expect(s.positionsKnown).toBe(true);
+          s.messages.push(user('a'), said('b'));
+          s.save();
+          expect(JSON.parse(savedCount(s.id)!)).toEqual({ away: 0, turns: 0 });
+        });
+
+        it('a delete says /rewind cannot put the files back, and why', async () => {
+          const s = await old();
+          const host = hostOf(s);
+          expect(await reviseConversation(host, { action: 'delete' })).toMatchObject({ ok: true });
+          expect(host.notice).toHaveBeenCalledWith(
+            'Deleted message 1. The files that turn changed are as it left them. /rewind cannot put them back in a conversation summarised by an older quail.',
+            'ok',
+          );
+        });
+      });
+
+      // An older quail that dropped the oldest turns to make room kept no summary: its checkpoints then name positions
+      // past the end of what was saved.
+      it('saved before the count was kept, with checkpoints past its end, its positions are unknown', async () => {
+        const s = await session({ checkpoints: true });
+        fake.script = [writes('one.txt'), { content: 'wrote one' }, { content: 'two' }];
+        await go(s, 'write one.txt');
+        await go(s, 'say two');
+        await s.checkpoints!.idle();
+        // The first turn (four messages) dropped: the second turn's checkpoint, at 4, is past the two that are left.
+        const kept = s.messages.slice(-2);
+        store.saveSession({ id: s.id, mode: 'code', model: 'small', title: null, cwd: s.cwd }, kept, '', {
+          checkpoints: s.checkpoints!.list,
+        });
+        store.getDb().prepare('UPDATE sessions SET compacted = NULL WHERE id = ?').run(s.id);
+        expect(s.checkpoints!.list.some((cp) => cp.messageCount > kept.length)).toBe(true);
+        const back = resumeSession(s, store.loadSession(s.id)!);
+        expect(back.positionsKnown).toBe(false);
+        await back.checkpoints!.idle();
+        expect(await reviseConversation(hostOf(back), { action: 'retry' })).toMatchObject({
+          ok: false,
+          reason: 'files',
+        });
+      });
+    });
+
+    it('saving without the count keeps the one the conversation has', () => {
+      const id = `kept-${Date.now()}`;
+      const row = { id, mode: 'code', model: 'small', title: null, cwd: tmpdir() };
+      store.saveSession(row, [user('a'), said('b')], '', { compacted: { away: 4, turns: 1 } });
+      store.saveSession(row, [user('a'), said('b'), user('c')], '');
+      expect(store.loadSession(id)!.compacted).toEqual({ away: 4, turns: 1 });
     });
 
     it('a resumed conversation that was emptied still carries its summary', async () => {

@@ -2,6 +2,7 @@ import chalk from 'chalk';
 import type { Session } from '../agent/session';
 import { type Config, isMode, type Mode, routeModel } from '../config';
 import { type OutputFormat, runHeadless } from '../headless';
+import { savedConversation } from '../interaction/lifecycle';
 import { offerTrust, runInteractive } from '../interactive';
 import { managedLocal } from '../llamastart';
 import { listModels, OllamaUnavailable } from '../llm/client';
@@ -142,13 +143,7 @@ export async function sessionCommand(config: Config, { sub, positionals, values,
     mode,
     cwd,
     model,
-    id: resumed?.id,
-    messages: resumed?.messages,
-    title: resumed?.title,
-    egress: resumed?.egress,
-    pinned: resumed?.pinned,
-    summary: resumed?.summary,
-    compacted: resumed?.compacted,
+    ...savedConversation(resumed),
     rules: { allow: values.allow ?? [], deny: values.deny ?? [] },
   });
   if (values.think) session.think = true;
