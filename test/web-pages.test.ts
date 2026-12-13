@@ -991,4 +991,14 @@ describe("the desktop app's pages", () => {
     );
     expect(locked).toContain('Set in config.toml on the machine');
   });
+
+  it('shows a failed engine or recent-folders load instead of dropping it', () => {
+    const read = (f: string) => readFileSync(join(__dirname, '..', 'web', 'src', 'views', f), 'utf8');
+    expect(read('Settings.tsx')).toMatch(
+      /<LoadError what="engine details" error=\{engine\.error\} onRetry=\{engine\.reload\} \/>/,
+    );
+    expect(read('Home.tsx')).toMatch(
+      /<LoadError what="recent folders" error=\{recent\.error\} onRetry=\{recent\.reload\} \/>/,
+    );
+  });
 });

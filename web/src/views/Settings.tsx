@@ -360,6 +360,7 @@ export function SettingsPage({
       ) : (
         !fields.error && <Loading text="Loading settings…" />
       )}
+      {desktop && <LoadError what="engine details" error={engine.error} onRetry={engine.reload} />}
       {desktop ? (
         <EngineSection info={engine.data} onOpenConfig={desktop.openSettingsFile} />
       ) : (

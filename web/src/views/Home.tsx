@@ -19,6 +19,8 @@ export interface StartOptions {
   today?: boolean;
   /** Open the folder's latest conversation instead of a new one (the app's Projects page). */
   continue?: boolean;
+  /** The folder is the server's first root because none was chosen, so the app does not list it as recent. */
+  fromRoot?: boolean;
 }
 
 /**
@@ -168,7 +170,7 @@ export function HomePage({
     const where = folder(project);
     if ('error' in where) throw new Error(where.error);
     const started = await run(async () => {
-      await onStart({ cwd: where.cwd, mode }, { text, images, send: true });
+      await onStart({ cwd: where.cwd, mode, fromRoot: !project }, { text, images, send: true });
       return true;
     });
     if (!started) throw new Error('A conversation is already starting. Send this once it opens.');
@@ -177,7 +179,9 @@ export function HomePage({
     const where = folder('');
     if ('error' in where) return setError(where.error);
     const carried = leftover(box.current.text, box.current.images);
-    run(() => onStart({ cwd: where.cwd, mode: 'chat', today: true }, carried)).catch((e: Error) => setError(e.message));
+    run(() => onStart({ cwd: where.cwd, mode: 'chat', today: true, fromRoot: true }, carried)).catch((e: Error) =>
+      setError(e.message),
+    );
   };
 
   const pickers = (
@@ -221,6 +225,7 @@ export function HomePage({
       <div className="home-compose">
         <ErrorLine text={error} onDismiss={() => setError(undefined)} />
         <LoadError what="projects" error={loaded.error} onRetry={loaded.reload} />
+        <LoadError what="recent folders" error={recent.error} onRetry={recent.reload} />
         <Composer
           connection={connection}
           onSend={send}

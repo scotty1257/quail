@@ -5,7 +5,7 @@ import './astryx.css';
 import './app.css';
 import { Attention, attentionTitle } from '../../src/interaction/attention';
 import { Connection, type ConnectionState, readSignedIn } from './connection';
-import { type CommandView, commandAction, desktopBridge, offlineText, windowView } from './desktop';
+import { type CommandView, commandAction, desktopBridge, offlineText, recordsFolder, windowView } from './desktop';
 import { portSocket } from './portsocket';
 import { loadRecent, recentItems, type SavedConversation } from './recent';
 import { desktopRoute, parseRoute, type Route, routePath, scrollKey } from './router';
@@ -160,9 +160,11 @@ function App() {
     (o: StartOptions, handover?: Handover) =>
       startConversation(
         {
-          open: async (params) => {
+          open: async ({ fromRoot, ...params }) => {
             const id = await conversations.open(params);
-            bridge?.opened({ path: params.cwd, mode: conversations.get(id)?.status.mode ?? params.mode });
+            if (bridge && recordsFolder({ fromRoot })) {
+              bridge.opened({ path: params.cwd, mode: conversations.get(id)?.status.mode ?? params.mode });
+            }
             return id;
           },
           show: (id) => go({ page: 'conversation', id }),

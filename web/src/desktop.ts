@@ -142,3 +142,11 @@ export function windowView(
     pending,
   };
 }
+
+/**
+ * Whether a conversation's folder goes on the recent list: only a folder the owner chose. A chat started from Home
+ * with no project falls back to the engine's root (the home folder), which nobody picked.
+ */
+export function recordsFolder(o: { fromRoot?: boolean }): boolean {
+  return !o.fromRoot;
+}

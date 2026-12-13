@@ -6,6 +6,7 @@ import {
   offlineText,
   PORT_CLOSED_MESSAGE,
   PORT_MESSAGE,
+  recordsFolder,
   windowView,
 } from '../web/src/desktop';
 import { portSocket } from '../web/src/portsocket';
@@ -207,3 +208,11 @@ describe('offlineText', () => {
 // Keeps the DesktopBridge import honest: the socket needs only requestPort.
 const _bridgeShape: Pick<DesktopBridge, 'requestPort'> = { requestPort: () => {} };
 void _bridgeShape;
+
+describe('which folders the recent list records', () => {
+  it('records a folder the owner gave, in any mode, and not the home folder a chat fell back to', () => {
+    expect(recordsFolder({})).toBe(true);
+    expect(recordsFolder({ fromRoot: false })).toBe(true);
+    expect(recordsFolder({ fromRoot: true })).toBe(false);
+  });
+});
