@@ -81,7 +81,12 @@ export interface Job {
 const jobs = new Map<number, Job>();
 let nextJobId = 1;
 
-export const listJobs = () => [...jobs.values()];
+/**
+ * The background jobs started in `cwd`, or every job when no folder is given. A job belongs to the folder it was
+ * started in: quail web, the desktop app and quail serve run several conversations in one process, and one project's
+ * model must not be told about, read or stop another project's job. Sessions in the same folder share its jobs.
+ */
+export const listJobs = (cwd?: string) => [...jobs.values()].filter((j) => cwd === undefined || j.cwd === cwd);
 
 /**
  * Whether a process group still has a live process. EPERM means one exists that quail may not signal, so it is alive
@@ -108,7 +113,8 @@ function isRunning(j: Job): boolean {
   j.groupGone = true;
   return false;
 }
-export const runningJobs = () => listJobs().filter(isRunning);
+/** The jobs still running, in `cwd` or everywhere (see listJobs). */
+export const runningJobs = (cwd?: string) => listJobs(cwd).filter(isRunning);
 
 /** Start a background job; `offline` (set after a taint) runs a sandboxed one with the network off. */
 export function startJob(command: string, cwd: string, sandboxed: boolean, offline?: Offline): Job {
@@ -147,10 +153,13 @@ export function startJob(command: string, cwd: string, sandboxed: boolean, offli
   return job;
 }
 
-/** Stop a running job's whole process group; false when the job is not running (see isRunning). */
-export function killJob(id: number): boolean {
+/**
+ * Stop a running job's whole process group; false when the job is not running (see isRunning) or, with `cwd`, was
+ * started in another folder.
+ */
+export function killJob(id: number, cwd?: string): boolean {
   const j = jobs.get(id);
-  if (!j || !isRunning(j) || !j.pid) return false;
+  if (!j || (cwd !== undefined && j.cwd !== cwd) || !isRunning(j) || !j.pid) return false;
   return stopProcessGroup(j.pid);
 }
 
@@ -183,10 +192,14 @@ export function killAllJobs() {
 }
 process.once('exit', killAllJobs);
 
-/** Jobs that finished since the model last heard about them (marks them reported). */
-export function takeJobNotices(): string[] {
+/**
+ * Jobs started in `cwd` that finished since the model last heard about them (marks them reported). Another folder's
+ * jobs are left for a session there: taking them would tell this model about a job it never started, and the
+ * conversation that started it would never hear that it ended.
+ */
+export function takeJobNotices(cwd: string): string[] {
   const out: string[] = [];
-  for (const j of jobs.values()) {
+  for (const j of listJobs(cwd)) {
     if (isRunning(j) || j.reported) continue;
     j.reported = true;
     out.push(
@@ -210,22 +223,19 @@ export const jobsTool = defineTool({
   }),
   risk: 'safe',
   label: (a) => `${a.action}${a.id ? ` #${a.id}` : ''}`,
-  async run({ action, id }) {
+  async run({ action, id }, ctx) {
+    // Only this folder's jobs: another conversation's job is not this model's to read or stop (see listJobs).
+    const mine = listJobs(ctx.cwd);
     if (action === 'list') {
-      const all = listJobs();
       return {
-        output: all.length ? all.map(jobLine).join('\n') : 'No background jobs.',
-        summary: `${runningJobs().length} running`,
+        output: mine.length ? mine.map(jobLine).join('\n') : 'No background jobs.',
+        summary: `${runningJobs(ctx.cwd).length} running`,
       };
     }
-    const j = id !== undefined ? jobs.get(id) : runningJobs().at(-1);
+    const j = id !== undefined ? mine.find((x) => x.id === id) : runningJobs(ctx.cwd).at(-1);
     if (!j)
       return {
-        output: `No job ${id ?? ''}. Jobs: ${
-          listJobs()
-            .map((x) => `#${x.id}`)
-            .join(', ') || 'none'
-        }`,
+        output: `No job ${id ?? ''}. Jobs: ${mine.map((x) => `#${x.id}`).join(', ') || 'none'}`,
         isError: true,
         summary: 'no such job',
       };

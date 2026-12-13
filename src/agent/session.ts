@@ -649,7 +649,7 @@ export class Session {
       );
     else if (this.plan.length && this.plan.some((p) => p.status !== 'done'))
       parts.push(`Your plan (update it with the plan tool as you go):\n${renderPlan(this.plan)}`);
-    if (isProjectMode(this.mode) || this.ephemeral) parts.push(...takeJobNotices());
+    if (isProjectMode(this.mode) || this.ephemeral) parts.push(...takeJobNotices(this.cwd));
     // The date in the frozen system prompt went stale (a session running past midnight).
     if (this.prefix && this.prefixDate && todayString() !== this.prefixDate)
       parts.push(`Today is now ${todayString()}.`);
