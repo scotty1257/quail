@@ -94,11 +94,11 @@ interface Live {
   turns: number;
   turn?: RunningTurn;
   /**
-   * Commands that are changing the conversation right now (/compact while its summary is written), each with the
-   * controller Stop aborts. Like a running turn they hold the conversation: a message waits or is refused, and
-   * nothing else may cut or rewrite it.
+   * Commands that are changing the conversation right now (/compact while its summary is written): the controller
+   * Stop aborts, and a promise that settles when the command has ended. Like a running turn they hold the
+   * conversation: a message waits or is refused, and nothing else may cut or rewrite it.
    */
-  working: Set<AbortController>;
+  working: Map<AbortController, Promise<void>>;
   /** Messages sent with `queue: true` while a turn ran, oldest first; each runs when the turn before it ends. */
   queue: Input[];
   /** Prompts a slash command is waiting on (pick or confirm), by id, with the values they offered. */
@@ -335,7 +335,7 @@ export class SessionHost {
       session,
       seq: 0,
       turns: 0,
-      working: new Set(),
+      working: new Map(),
       queue: [],
       prompts: new Map(),
       promptCount: 0,
@@ -608,13 +608,20 @@ export class SessionHost {
       diff: (patch) => say(`\`\`\`diff\n${patch}\n\`\`\``),
       working: async (_phase, run) => {
         const stop = new AbortController();
-        live.working.add(stop);
+        let ended = () => {};
+        live.working.set(
+          stop,
+          new Promise<void>((resolve) => {
+            ended = resolve;
+          }),
+        );
         // A page knows a turn is running from turn.started and turn.ended; a command says so in the status frame.
         this.statusChanged(live, { busy: true });
         try {
           return await run(stop.signal);
         } finally {
           live.working.delete(stop);
+          ended();
           this.statusChanged(live, { busy: held(live) });
           // As after a turn: what was queued runs next, unless the owner stopped the command (Stop keeps the queue).
           if (!stop.signal.aborted) this.runQueued(live);
@@ -754,7 +761,7 @@ export class SessionHost {
   private interrupt(live: Live): Served {
     const turn = live.turn;
     if (!turn && !live.working.size) return ok({ interrupted: false });
-    for (const stop of live.working) stop.abort();
+    for (const stop of live.working.keys()) stop.abort();
     if (turn) {
       turn.controller.abort();
       this.broker.cancelAll(live.session.id);
@@ -884,14 +891,20 @@ export class SessionHost {
     return settled;
   }
 
-  /** Stops a running turn, settles its decisions 'no', and waits for it to end, so the session can be saved. */
+  /**
+   * Stops a running turn and any command changing the conversation (/compact), settles the turn's decisions 'no',
+   * and waits for them to end, so the session can be saved as they left it.
+   */
   private async retire(live: Live): Promise<void> {
     live.queue = [];
     this.withdrawPrompts(live);
     const running = live.turn;
     running?.controller.abort();
+    const commands = [...live.working];
+    for (const [stop] of commands) stop.abort();
     this.broker.cancelAll(live.session.id);
     await running?.done;
+    await Promise.all(commands.map(([, ended]) => ended));
     live.session.save();
   }
 

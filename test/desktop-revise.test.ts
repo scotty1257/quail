@@ -470,6 +470,19 @@ describe('session.revise when something else is going on', () => {
     expect(queues.at(-1)).toEqual(['fourth, queued']);
   });
 
+  it('closing the conversation stops a /compact that is waiting for its summary', async () => {
+    const { a, sessionId } = await threeTurns();
+    const before = store.loadSession(sessionId)!.messages;
+    fake.responder = (r) => (isCompaction(r) ? { hang: true } : undefined);
+    const compacting = a.call('command.invoke', { sessionId, line: '/compact' });
+    await waitFor(() => fake.requests.some(isCompaction), 'the summary request');
+    expect(await a.result('session.close', { sessionId })).toEqual({ closed: true });
+    // The summary request was given up, not left to run until the watchdog.
+    await waitFor(() => fake.aborted > 0, 'the summary request to be given up');
+    expect((await compacting).ok).toBe(true);
+    expect(store.loadSession(sessionId)!.messages).toEqual(before);
+  });
+
   it('two clients revising at once: one goes ahead, the other is told the conversation changed', async () => {
     const { a, sessionId } = await threeTurns();
     const b = client();
