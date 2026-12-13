@@ -102,9 +102,12 @@ const UNSIGNED = [
  * The environment for the shadow repository's git: quail's own, without the user's system and global git config.
  * Those can define filters (git-lfs's clean and smudge), hooks (core.hooksPath), fsmonitor and line-ending rewrites,
  * which would run programs on every snapshot and change what a rewind writes back.
+ *
+ * The locale is C: quail reads git's messages (which files an add skipped, whether it died), and a git with
+ * translations answers in the owner's language otherwise. File names are bytes to git and are not affected.
  */
 function shadowGitEnv(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
-  return { ...process.env, ...extra, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' };
+  return { ...process.env, ...extra, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', LC_ALL: 'C' };
 }
 
 export class Checkpoints {

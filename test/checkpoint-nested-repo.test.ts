@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Checkpoints, leftOutNotice, nestedRepoNotice } from '../src/checkpoints';
 import { tempDir } from './helpers';
 
@@ -377,4 +377,30 @@ describe('checkpoints: names in notices are made safe to print', () => {
       }
     },
   );
+});
+
+// The notices and the skipped-file check read git's messages, which git translates when its locale files are there
+// (Homebrew's git has them; `git add` then says "Fehler: Datei 'x' kann nicht indiziert werden").
+describe("checkpoints: the shadow git speaks English whatever the owner's locale", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it.skipIf(process.getuid?.() === 0)('still names what a snapshot leaves out under a German locale', async () => {
+    vi.stubEnv('LC_ALL', 'de_DE.UTF-8');
+    vi.stubEnv('LANG', 'de_DE.UTF-8');
+    vi.stubEnv('LANGUAGE', 'de');
+    const cwd = tempDir('cp-locale');
+    writeFileSync(join(cwd, 'a.txt'), 'one');
+    writeFileSync(join(cwd, 'café.txt'), 'x');
+    chmodSync(join(cwd, 'café.txt'), 0o000);
+    nestedRepo(cwd, 'box', false);
+    try {
+      const cps = new Checkpoints(cwd);
+      expect(await cps.snapshot('t', 0)).toBeDefined();
+      expect(cps.takeWarning()).toMatch(/^Checkpoints leave out box\/ and café\.txt because/);
+      expect(cps.canRestore([join(cwd, 'café.txt')])).toBe(false);
+      expect(cps.canRestore([join(cwd, 'a.txt')])).toBe(true);
+    } finally {
+      chmodSync(join(cwd, 'café.txt'), 0o644);
+    }
+  });
 });
