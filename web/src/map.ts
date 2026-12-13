@@ -1,4 +1,4 @@
-import { type MapBounds, type MapDisplay, type MapPoint, placeLink, shortLabel } from '../../src/interaction/map';
+import { type MapDisplay, type MapPoint, placeLink, shortLabel } from '../../src/interaction/map';
 
 /**
  * The geometry of the page's map, apart from the drawing so a test can call it: the Web Mercator projection every
@@ -85,9 +85,16 @@ export function fromScreen(point: Pixel, view: View, size: Size): LatLon {
   return unproject({ x: centre.x + point.x - size.width / 2, y: centre.y + point.y - size.height / 2 }, view.zoom);
 }
 
-/** The box to fit: the one the tool gave, or the one round every point, the origin and the route. */
-export function extent(map: MapDisplay): MapBounds {
-  if (map.bounds) return map.bounds;
+/** A box on the ground to fit the view to. */
+export interface Bounds {
+  south: number;
+  west: number;
+  north: number;
+  east: number;
+}
+
+/** The box to fit: the one round every point, the origin and the route. */
+export function extent(map: MapDisplay): Bounds {
   const places: LatLon[] = [
     ...map.points,
     ...(map.origin ? [map.origin] : []),
@@ -103,7 +110,7 @@ export function extent(map: MapDisplay): MapBounds {
  * edge of the box is whole and its label has room. One place alone is centred at PLACE_ZOOM. A drawing smaller than
  * twice the padding keeps half its size for the box.
  */
-export function fitView(bounds: MapBounds, size: Size, padding: number): View {
+export function fitView(bounds: Bounds, size: Size, padding: number): View {
   const topLeft = project({ lat: bounds.north, lon: bounds.west }, 0);
   const bottomRight = project({ lat: bounds.south, lon: bounds.east }, 0);
   const across = bottomRight.x - topLeft.x;

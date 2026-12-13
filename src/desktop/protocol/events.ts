@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type { AgentEvent } from '../../agent/events';
-import { MAP_MAX_LABEL, MAP_MAX_POINTS, MAP_MAX_ROUTE } from '../../interaction/map';
+import { MAP_MAX_LABEL, MAP_MAX_MEASURE, MAP_MAX_POINTS, MAP_MAX_ROUTE } from '../../interaction/map';
 import { answerSchema, modeSchema } from './intents';
 
 const count = z.number().int().nonnegative();
@@ -51,11 +51,18 @@ const statsSchema = z.looseObject({
 
 const latitude = z.number().min(-90).max(90);
 const longitude = z.number().min(-180).max(180);
-/** One line of plain text: no control characters, so nothing a tool found can steer a terminal or break a row. */
+/**
+ * One line of plain text: no control characters, so nothing a tool found can steer a terminal or break a row, and
+ * none of the marks that turn the reading direction round (see BIDI in src/interaction/map.ts), so a name reads as it
+ * is written. zod's `.max()` counts code points, which would let 41 to 80 emoji through; the cap is in UTF-16 units,
+ * as readMapDisplay and the Swift decoder measure it, so the three never disagree about one label.
+ */
 const mapLabel = z
   .string()
-  .max(MAP_MAX_LABEL)
-  .regex(/^[^\u0000-\u001f\u007f-\u009f\u2028\u2029]*$/);
+  .refine((text) => text.length <= MAP_MAX_LABEL)
+  .regex(/^[^\u0000-\u001f\u007f-\u009f\u2028\u2029\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]*$/);
+/** A route's length in metres or its time in seconds. */
+const mapMeasure = z.number().min(0).max(MAP_MAX_MEASURE);
 const mapPoint = { lat: latitude, lon: longitude, label: mapLabel };
 
 /**
@@ -74,10 +81,8 @@ const mapDisplaySchema = z
       .max(MAP_MAX_ROUTE)
       .optional(),
     travel: z.enum(['car', 'bike', 'foot']).optional(),
-    bounds: z
-      .strictObject({ south: latitude, west: longitude, north: latitude, east: longitude })
-      .refine((b) => b.south <= b.north && b.west <= b.east)
-      .optional(),
+    distance: mapMeasure.optional(),
+    duration: mapMeasure.optional(),
   })
   .refine((map) => map.points.length > 0 || map.origin !== undefined);
 

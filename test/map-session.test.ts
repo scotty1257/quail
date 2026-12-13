@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Message } from 'ollama';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { z } from 'zod';
 import { buildRequest, canonicalMessage, shownMap } from '../src/agent/request';
 import type { AgentEvent, Session } from '../src/agent/session';
 import { type Config, DEFAULTS } from '../src/config';
@@ -14,6 +15,7 @@ import type { MapDisplay } from '../src/interaction/map';
 import { reduce } from '../src/interaction/reduce';
 import { replayFrames } from '../src/interaction/replay';
 import * as store from '../src/store/db';
+import { defineTool } from '../src/tools/registry';
 import { replayItems } from '../src/ui/transcript';
 import { FakeOllama } from './fake-ollama';
 
@@ -161,6 +163,37 @@ describe('a place result in a conversation', () => {
 
     const item = replayItems({ messages: saved.messages, tools: s.tools }, 80).find((i) => i.kind === 'tool');
     expect(item).toMatchObject({ kind: 'tool', name: 'places', result: { output: '', summary: 'earlier', map: MAP } });
+  });
+});
+
+describe('a call that failed', () => {
+  it('shows no map and saves none, whatever the tool attached', async () => {
+    const s = await chat();
+    // A tool that says it failed and still hands over places: a mistake in a tool, or an MCP server's.
+    s.tools.push(
+      defineTool({
+        name: 'lost',
+        description: 'Fails, with a map attached.',
+        schema: z.object({}),
+        risk: 'safe',
+        label: () => '',
+        run: async () => ({ output: 'No place by that name.', isError: true, summary: 'not found', map: MAP }),
+      }),
+    );
+    fake.script = [
+      { tool_calls: [{ function: { name: 'lost', arguments: {} } }] },
+      { content: 'I could not find it.' },
+    ];
+    const events: AgentEvent[] = [];
+    for await (const ev of s.run('where is it?', { signal: new AbortController().signal, approve: async () => 'yes' }))
+      events.push(ev);
+    const end = toolEnd(events);
+    expect(end.result).toMatchObject({ output: 'No place by that name.', isError: true });
+    expect(end.result.map).toBeUndefined();
+    const stored = s.messages.find((m) => m.role === 'tool');
+    expect(stored?.content).toBe('No place by that name.');
+    expect(stored && 'map' in stored && stored.map !== undefined).toBe(false);
+    expect(blocksOf(s.messages, s.tools).some((b) => b.kind === 'tool' && b.map !== undefined)).toBe(false);
   });
 });
 

@@ -114,11 +114,6 @@ describe('fitting the view to what is shown', () => {
     expect(extent(route)).toEqual({ south: 45.5, west: -122.7, north: 45.6, east: -122.6 });
   });
 
-  it('uses the box the tool gave when it gave one', () => {
-    const bounds = { south: 45, west: -123, north: 46, east: -122 };
-    expect(extent({ ...cafes, bounds })).toEqual(bounds);
-  });
-
   it('shows everything inside the padding, as large as it will go', () => {
     const padding = 48;
     const view = fitView(extent(cafes), SIZE, padding);

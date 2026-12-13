@@ -13,8 +13,13 @@
 export const MAP_MAX_POINTS = 50;
 /** The most vertices a route keeps. A cross-country drive has tens of thousands; 500 still follows every bend drawn. */
 export const MAP_MAX_ROUTE = 500;
-/** The longest label, in UTF-16 units. OpenStreetMap display names run to a whole address. */
+/**
+ * The longest label, in UTF-16 units (a string's `length`), which is how every reader of a map measures it: this
+ * file, the frame's zod schema and the Swift decoder. OpenStreetMap display names run to a whole address.
+ */
 export const MAP_MAX_LABEL = 80;
+/** The longest route, in metres, and the longest time, in seconds, a map says: past any road there is. */
+export const MAP_MAX_MEASURE = 1e8;
 
 /** A place on the map. `label` is plain text of one line: no control characters, at most MAP_MAX_LABEL long. */
 export interface MapPoint {
@@ -28,14 +33,6 @@ export interface MapOrigin extends MapPoint {
   you: boolean;
 }
 
-/** A box to fit the view to, when the tool knows better than "everything shown". */
-export interface MapBounds {
-  south: number;
-  west: number;
-  north: number;
-  east: number;
-}
-
 /** How a route is travelled, as the `route` tool names it. */
 export type MapTravel = 'car' | 'bike' | 'foot';
 const TRAVEL: readonly string[] = ['car', 'bike', 'foot'];
@@ -43,7 +40,8 @@ const TRAVEL: readonly string[] = ['car', 'bike', 'foot'];
 /**
  * What a place or route result shows on a map. `points` are numbered in order, as the tool's text numbers them.
  * `origin` is drawn as a dot of its own and is what the legend's distances are from; without one they are from the
- * first point. `route` is the line travelled, as [lat, lon] pairs, from the first point to the last.
+ * first point. `route` is the line travelled, as [lat, lon] pairs, from the first point to the last; `distance` (in
+ * metres) and `duration` (in seconds) are the route's own, along the road, as the routing server gave them.
  */
 export interface MapDisplay {
   kind: 'map';
@@ -51,7 +49,8 @@ export interface MapDisplay {
   origin?: MapOrigin;
   route?: [number, number][];
   travel?: MapTravel;
-  bounds?: MapBounds;
+  distance?: number;
+  duration?: number;
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -64,7 +63,17 @@ const isLon = (v: unknown): v is number => inRange(v, 180);
 
 /** A control character, a line break included: none may sit in a label. */
 const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
-const isLabel = (v: unknown): v is string => typeof v === 'string' && v.length <= MAP_MAX_LABEL && !CONTROL.test(v);
+/**
+ * The marks that turn the reading direction round (the Arabic letter mark, the left-to-right and right-to-left
+ * marks, the embeddings and overrides, the isolates). A name holding one can display as other than it is written,
+ * "gnp.exe" after an override reading "exe.png", on the map, in the legend and in the terminal's line. Text that is
+ * itself written right to left needs none of them.
+ */
+const BIDI = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/;
+const isLabel = (v: unknown): v is string =>
+  typeof v === 'string' && v.length <= MAP_MAX_LABEL && !CONTROL.test(v) && !BIDI.test(v);
+const isMeasure = (v: unknown): v is number =>
+  typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= MAP_MAX_MEASURE;
 
 function readPoint(v: unknown, keys: readonly string[]): MapPoint | undefined {
   if (!isRecord(v) || !onlyKeys(v, keys)) return undefined;
@@ -79,13 +88,6 @@ function readOrigin(v: unknown): MapOrigin | undefined {
 
 function readVertex(v: unknown): [number, number] | undefined {
   return Array.isArray(v) && v.length === 2 && isLat(v[0]) && isLon(v[1]) ? [v[0], v[1]] : undefined;
-}
-
-function readBounds(v: unknown): MapBounds | undefined {
-  if (!isRecord(v) || !onlyKeys(v, ['south', 'west', 'north', 'east'])) return undefined;
-  const { south, west, north, east } = v;
-  if (!isLat(south) || !isLat(north) || !isLon(west) || !isLon(east)) return undefined;
-  return south <= north && west <= east ? { south, west, north, east } : undefined;
 }
 
 /** Every item read, or undefined when the list is too long or any one item cannot be read. */
@@ -103,11 +105,12 @@ function readList<T>(v: unknown, max: number, read: (item: unknown) => T | undef
 /**
  * The map a frame, a saved message or a tool result carries, as a fresh copy, or undefined when any part of it is not
  * exactly a MapDisplay. It fails closed: an unknown key, a coordinate out of range, a label with a control character
- * or a list over its cap means no map at all, never a repaired one, because the page draws what this returns.
+ * or a mark that turns its direction round, or a list over its cap means no map at all, never a repaired one, because
+ * the page draws what this returns.
  */
 export function readMapDisplay(value: unknown): MapDisplay | undefined {
   if (!isRecord(value) || value.kind !== 'map') return undefined;
-  if (!onlyKeys(value, ['kind', 'points', 'origin', 'route', 'travel', 'bounds'])) return undefined;
+  if (!onlyKeys(value, ['kind', 'points', 'origin', 'route', 'travel', 'distance', 'duration'])) return undefined;
   const points = readList(value.points, MAP_MAX_POINTS, (p) => readPoint(p, ['lat', 'lon', 'label']));
   if (!points) return undefined;
   const map: MapDisplay = { kind: 'map', points };
@@ -125,20 +128,26 @@ export function readMapDisplay(value: unknown): MapDisplay | undefined {
     if (typeof value.travel !== 'string' || !TRAVEL.includes(value.travel)) return undefined;
     map.travel = value.travel as MapTravel;
   }
-  if (value.bounds !== undefined) {
-    const bounds = readBounds(value.bounds);
-    if (!bounds) return undefined;
-    map.bounds = bounds;
+  for (const key of ['distance', 'duration'] as const) {
+    const measure = value[key];
+    if (measure === undefined) continue;
+    if (!isMeasure(measure)) return undefined;
+    map[key] = measure;
   }
   return points.length > 0 || map.origin ? map : undefined;
 }
 
 /**
- * A name as a label: control characters and line breaks become spaces, runs of space collapse, and anything past
- * MAP_MAX_LABEL is cut with an ellipsis. Cut by code point, so an emoji is never left as half a surrogate pair.
+ * A name as a label: control characters and line breaks become spaces, the marks that turn the reading direction
+ * round are taken out, runs of space collapse, and anything past MAP_MAX_LABEL is cut with an ellipsis. Cut by code
+ * point, so an emoji is never left as half a surrogate pair.
  */
 export function plainLabel(text: string): string {
-  const flat = text.replace(new RegExp(CONTROL.source, 'g'), ' ').replace(/\s+/g, ' ').trim();
+  const flat = text
+    .replace(new RegExp(BIDI.source, 'g'), '')
+    .replace(new RegExp(CONTROL.source, 'g'), ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
   if (flat.length <= MAP_MAX_LABEL) return flat;
   let cut = '';
   for (const char of flat) {
@@ -167,16 +176,41 @@ function offSegment(p: Vertex, a: Vertex, b: Vertex): number {
   return Math.hypot(p[0] - (a[0] + t * dx), p[1] - (a[1] + t * dy));
 }
 
-/** Douglas–Peucker with an explicit stack: which vertices lie further than `tolerance` from the line without them. */
-function keptAt(sheet: Vertex[], tolerance: number): boolean[] {
-  const keep = sheet.map(() => false);
-  keep[0] = true;
-  keep[sheet.length - 1] = true;
-  const spans: [number, number][] = [[0, sheet.length - 1]];
+/**
+ * The most vertices the simplifier weighs. A routing server can send hundreds of thousands, and a line of nothing
+ * but corners costs Douglas–Peucker the square of its length, so a longer route is first thinned to this many, evenly
+ * along its list. Four times what is kept, so the thinning leaves the bends to choose from; at this size the worst
+ * line there is (two million distances) takes a few milliseconds.
+ */
+const SIMPLIFY_INPUT = 2000;
+
+/** A metre in degrees: a vertex that bends the line by less is left out even when there is room for it. */
+const BEND_FLOOR = 1e-5;
+
+/** At most `max` of a route's vertices, evenly spaced along its list, with both ends. */
+function thinned(route: Vertex[], max: number): Vertex[] {
+  if (route.length <= max) return route;
+  const step = (route.length - 1) / (max - 1);
+  return Array.from({ length: max }, (_, i) => route[Math.round(i * step)]);
+}
+
+/**
+ * How much each vertex bends the line: one Douglas–Peucker pass that splits every span at the vertex furthest from
+ * its chord and writes down that distance, never more than the split above it. Keeping every vertex whose number is
+ * over a tolerance is then exactly Douglas–Peucker at that tolerance, for any tolerance, without running it again.
+ * The two ends are infinitely important.
+ */
+function bends(sheet: Vertex[]): Float64Array {
+  const bend = new Float64Array(sheet.length);
+  bend[0] = Number.POSITIVE_INFINITY;
+  bend[sheet.length - 1] = Number.POSITIVE_INFINITY;
+  const spans: [number, number, number][] = [[0, sheet.length - 1, Number.POSITIVE_INFINITY]];
   while (spans.length > 0) {
-    const [from, to] = spans.pop() as [number, number];
-    let far = -1;
-    let most = tolerance;
+    const [from, to, above] = spans.pop() as [number, number, number];
+    if (to - from < 2) continue;
+    // A span of vertices all on the chord splits in the middle, so the stack stays shallow.
+    let far = (from + to) >> 1;
+    let most = 0;
     for (let i = from + 1; i < to; i++) {
       const d = offSegment(sheet[i], sheet[from], sheet[to]);
       if (d > most) {
@@ -184,46 +218,26 @@ function keptAt(sheet: Vertex[], tolerance: number): boolean[] {
         far = i;
       }
     }
-    if (far < 0) continue;
-    keep[far] = true;
-    spans.push([from, far], [far, to]);
+    bend[far] = Math.min(most, above);
+    spans.push([from, far, bend[far]], [far, to, bend[far]]);
   }
-  return keep;
+  return bend;
 }
 
 /**
  * A route with at most `max` vertices: the same line with the vertices that bend it least left out
- * (Douglas–Peucker). The tolerance doubles from a metre until the line fits, then is halved back towards the smallest
- * one that still does, so a winding road keeps nearly `max` vertices and not a handful. The two ends always stay. A
- * route already short enough is returned as it is.
+ * (Douglas–Peucker), so a winding road keeps `max` of them and a straight one only its corners. The two ends always
+ * stay, and a route already short enough is returned as it is. The work is bounded whatever the route: a long one is
+ * thinned first (SIMPLIFY_INPUT), and the vertices are weighed in a single pass.
  */
 export function simplifyRoute(route: Vertex[], max: number): Vertex[] {
   if (route.length <= max) return route;
-  const cos = Math.max(0.01, Math.cos((route[0][0] * Math.PI) / 180));
-  const sheet = route.map((v) => flat(v, cos));
-  const at = (tolerance: number) => {
-    const keep = keptAt(sheet, tolerance);
-    return route.filter((_, k) => keep[k]);
-  };
-  // A metre in degrees. Forty doublings pass the size of the planet, where only the two ends are left.
-  let loose = 1e-5;
-  let fits = at(loose);
-  for (let i = 0; i < 40 && fits.length > max; i++) {
-    loose *= 2;
-    fits = at(loose);
-  }
-  if (fits.length > max) return [route[0], route[route.length - 1]];
-  let tight = loose / 2;
-  for (let i = 0; i < 8; i++) {
-    const middle = (tight + loose) / 2;
-    const tried = at(middle);
-    if (tried.length > max) tight = middle;
-    else {
-      loose = middle;
-      fits = tried;
-    }
-  }
-  return fits;
+  const few = thinned(route, SIMPLIFY_INPUT);
+  const cos = Math.max(0.01, Math.cos((few[0][0] * Math.PI) / 180));
+  const bend = bends(few.map((v) => flat(v, cos)));
+  const byBend = few.map((_, i) => i).sort((a, b) => bend[b] - bend[a] || a - b);
+  const kept = byBend.slice(0, Math.max(2, max)).filter((i) => bend[i] > BEND_FLOOR);
+  return kept.sort((a, b) => a - b).map((i) => few[i]);
 }
 
 /** What a tool hands over: whatever it found, not yet checked. */
@@ -232,6 +246,9 @@ export interface MapInput {
   origin?: MapOrigin;
   route?: Vertex[];
   travel?: MapTravel;
+  /** The route's length along the road in metres, and how long it takes in seconds. */
+  distance?: number;
+  duration?: number;
 }
 
 const placed = (p: { lat: number; lon: number }) => isLat(p.lat) && isLon(p.lon);
@@ -239,9 +256,9 @@ const tidy = (p: MapPoint): MapPoint => ({ lat: round(p.lat), lon: round(p.lon),
 
 /**
  * The map for a tool result, from what the tool found: points it cannot place are dropped, coordinates are rounded
- * to six decimal places, labels are made plain, and the lists are held to their caps (the first MAP_MAX_POINTS points; a
- * route simplified to MAP_MAX_ROUTE vertices). Undefined when there is nothing to show, so a tool can attach the
- * result as it is.
+ * to six decimal places, labels are made plain, and the lists are held to their caps (the first MAP_MAX_POINTS
+ * points; a route simplified to MAP_MAX_ROUTE vertices, with its distance and time when the tool has them). Undefined
+ * when there is nothing to show, so a tool can attach the result as it is.
  */
 export function buildMapDisplay(input: MapInput): MapDisplay | undefined {
   const map: MapDisplay = { kind: 'map', points: input.points.filter(placed).slice(0, MAP_MAX_POINTS).map(tidy) };
@@ -251,6 +268,9 @@ export function buildMapDisplay(input: MapInput): MapDisplay | undefined {
     map.route = simplifyRoute(route, MAP_MAX_ROUTE).map(([lat, lon]): Vertex => [round(lat), round(lon)]);
   }
   if (input.travel && map.route) map.travel = input.travel;
+  // A route's length and time describe its line, so they go with it or not at all, in whole metres and seconds.
+  if (map.route && isMeasure(input.distance)) map.distance = Math.round(input.distance);
+  if (map.route && isMeasure(input.duration)) map.duration = Math.round(input.duration);
   // The reader is the one definition of a valid map, so what a tool attaches is what a client will accept.
   return readMapDisplay(map);
 }

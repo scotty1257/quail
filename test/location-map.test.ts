@@ -243,6 +243,8 @@ describe('route', () => {
         [43.252, -126.453],
       ],
       travel: 'car',
+      distance: 2140,
+      duration: 420,
     });
   });
 
@@ -252,6 +254,8 @@ describe('route', () => {
     expect(routing).toHaveLength(1);
     expect(routing[0].pathname).toBe('/routed-foot/route/v1/driving/-122.674194,45.5202471;-122.6813295,45.5230622');
     expect(routing[0].searchParams.get('overview')).toBe('full');
+    // The format is asked for by name, so the line is the one decodePolyline reads whatever the server's default is.
+    expect(routing[0].searchParams.get('geometries')).toBe('polyline');
     expect(routing[0].searchParams.get('steps')).toBe('false');
     await run('location', { place: "Powell's Books" });
     await run('places', { what: 'coffee' });
@@ -288,6 +292,20 @@ describe('route', () => {
     expect(decodePolyline('_p~iF~ps|U_ulL')).toEqual([]);
     expect(decodePolyline(undefined)).toEqual([]);
     expect(decodePolyline({ type: 'LineString' })).toEqual([]);
+  });
+
+  it('reads a long line, and none of one longer than any road', () => {
+    // '??' is one vertex that moves nowhere. Two million characters is a million vertices: more than any route.
+    expect(decodePolyline('??'.repeat(500_000))).toHaveLength(500_000);
+    expect(decodePolyline('??'.repeat(1_000_001))).toEqual([]);
+  });
+
+  it('answers with the stops and no line when the server sends a line too long to read', async () => {
+    route = { ...ROUTE, routes: [{ ...ROUTE.routes[0], geometry: '??'.repeat(1_000_001) }] };
+    const result = await run('route', { to: "Powell's Books" });
+    expect(result.output).toContain('By car: 2.1 km, about 7 min');
+    expect((result.map as MapDisplay).route).toBeUndefined();
+    expect((result.map as MapDisplay).points).toHaveLength(2);
   });
 });
 

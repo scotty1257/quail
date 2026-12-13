@@ -41,7 +41,21 @@ describe('reading a map value', () => {
       ],
       travel: 'car',
     },
-    'given bounds': { kind: 'map', points: [cafe], bounds: { south: 45, west: -123, north: 46, east: -122 } },
+    'a route with its own distance and time': {
+      kind: 'map',
+      points: [cafe, { lat: 45.6, lon: -122.5, label: 'Airport' }],
+      route: [
+        [45.5231, -122.6765],
+        [45.6, -122.5],
+      ],
+      travel: 'car',
+      distance: 16400,
+      duration: 1260,
+    },
+    'a distance of nothing': { kind: 'map', points: [cafe], distance: 0, duration: 0 },
+    // 40 emoji are 80 UTF-16 units: the longest label there is, measured the way every reader measures it.
+    'a label of 40 emoji': { kind: 'map', points: [{ ...cafe, label: '😀'.repeat(40) }] },
+    'a name written right to left': { kind: 'map', points: [{ ...cafe, label: 'مقهى القدس קפה' }] },
     'the poles and the date line': { kind: 'map', points: [{ lat: -90, lon: 180, label: '' }] },
   };
 
@@ -86,8 +100,22 @@ describe('reading a map value', () => {
     },
     'an origin without you': { kind: 'map', points: [cafe], origin: { lat: 1, lon: 2, label: 'x' } },
     'an unknown way to travel': { kind: 'map', points: [cafe], travel: 'plane' },
-    'bounds upside down': { kind: 'map', points: [cafe], bounds: { south: 46, west: -123, north: 45, east: -122 } },
-    'bounds with a key missing': { kind: 'map', points: [cafe], bounds: { south: 45, west: -123, north: 46 } },
+    // No tool gives a box to fit to, so the key is unknown like any other.
+    bounds: { kind: 'map', points: [cafe], bounds: { south: 45, west: -123, north: 46, east: -122 } },
+    // 41 emoji are 41 code points and 82 UTF-16 units: over the cap however zod would count them by default.
+    'a label of 41 emoji': { kind: 'map', points: [{ ...cafe, label: '😀'.repeat(41) }] },
+    'a label with a right-to-left override': { kind: 'map', points: [{ ...cafe, label: 'Caf\u202egnp.exe' }] },
+    'a label with a left-to-right mark': { kind: 'map', points: [{ ...cafe, label: 'Caf\u200e' }] },
+    'a label with a right-to-left mark': { kind: 'map', points: [{ ...cafe, label: 'Caf\u200f' }] },
+    'a label with an Arabic letter mark': { kind: 'map', points: [{ ...cafe, label: 'Caf\u061c' }] },
+    'a label with a bidi embedding': { kind: 'map', points: [{ ...cafe, label: '\u202aCaf\u202c' }] },
+    'a label with a bidi isolate': { kind: 'map', points: [{ ...cafe, label: '\u2066Caf\u2069' }] },
+    'an origin whose label has a bidi override': { kind: 'map', points: [], origin: { ...you, label: 'a\u202db' } },
+    'a negative distance': { kind: 'map', points: [cafe], distance: -1 },
+    'a distance round the planet many times': { kind: 'map', points: [cafe], distance: 1e9 },
+    'a distance that is not a number': { kind: 'map', points: [cafe], distance: '16 km' },
+    'a duration that is not finite': { kind: 'map', points: [cafe], duration: Number.POSITIVE_INFINITY },
+    'a negative duration': { kind: 'map', points: [cafe], duration: -5 },
   };
 
   it.each(Object.entries(VALID))('accepts %s, and so does the hub frame', (_name, value) => {
@@ -154,6 +182,10 @@ describe('building a map value from what a tool found', () => {
     const long = plainLabel('a'.repeat(300));
     expect(long).toHaveLength(MAP_MAX_LABEL);
     expect(long.endsWith('…')).toBe(true);
+    // The marks that turn the reading direction round are taken out: a name must read as it is written.
+    expect(plainLabel('Caf\u202egnp.exe')).toBe('Cafgnp.exe');
+    expect(plainLabel('\u2066a\u2069\u200e\u200f\u061c\u202a\u202b\u202c\u202d b')).toBe('a b');
+    expect(plainLabel('مقهى القدس')).toBe('مقهى القدس');
     // Cut by code point, so an emoji is never left as half a pair.
     expect(plainLabel('😀'.repeat(200))).not.toMatch(/[\ud800-\udbff](?![\udc00-\udfff])/);
     const map = buildMapDisplay({ points: [{ ...cafe, label: `Powell's\r\nBooks ${'x'.repeat(200)}` }] });
@@ -193,6 +225,67 @@ describe('building a map value from what a tool found', () => {
     expect(simple.length).toBeGreaterThan(MAP_MAX_ROUTE / 4);
     expect(simple[0]).toEqual(winding[0]);
     expect(simple.at(-1)).toEqual(winding.at(-1));
+  });
+
+  it('simplifies the worst line a routing server could send in a moment, not a minute', () => {
+    // A sawtooth: every vertex is a corner, so a simplifier that starts again for each tolerance it tries does the
+    // most work it can. 20,000 of these took over a minute and held the whole engine while they did.
+    const sawtooth = Array.from({ length: 20000 }, (_, i) => [45 + (i % 2) * 0.01, -122 + i / 1e5] as [number, number]);
+    const started = performance.now();
+    const simple = simplifyRoute(sawtooth, MAP_MAX_ROUTE);
+    const map = buildMapDisplay({ points: [cafe], route: sawtooth, travel: 'car' });
+    expect(performance.now() - started).toBeLessThan(2000);
+    expect(simple.length).toBeLessThanOrEqual(MAP_MAX_ROUTE);
+    expect(simple[0]).toEqual(sawtooth[0]);
+    expect(simple.at(-1)).toEqual(sawtooth.at(-1));
+    expect(map?.route?.length).toBeLessThanOrEqual(MAP_MAX_ROUTE);
+    // The longest sawtooth that is weighed whole (a longer one is thinned first): every one of its vertices is a
+    // corner, and it keeps as many as it may.
+    const short = sawtooth.slice(0, 2000);
+    const before = performance.now();
+    expect(simplifyRoute(short, MAP_MAX_ROUTE)).toHaveLength(MAP_MAX_ROUTE);
+    expect(performance.now() - before).toBeLessThan(2000);
+    // A real road of 300,000 vertices (a drive across a continent) is the same moment.
+    const road = Array.from(
+      { length: 300000 },
+      (_, i) => [45 + Math.sin(i / 900) / 10 + i / 1e5, -122 + Math.cos(i / 700) / 10 + i / 1e5] as [number, number],
+    );
+    const again = performance.now();
+    const drive = simplifyRoute(road, MAP_MAX_ROUTE);
+    expect(performance.now() - again).toBeLessThan(2000);
+    expect(drive.length).toBeLessThanOrEqual(MAP_MAX_ROUTE);
+    expect(drive[0]).toEqual(road[0]);
+    expect(drive.at(-1)).toEqual(road.at(-1));
+  });
+
+  it('keeps exactly as many vertices as it may when the line has that many bends', () => {
+    const winding = Array.from(
+      { length: 1500 },
+      (_, i) => [45 + Math.sin(i / 3) / 100 + i / 1e4, -122 + Math.cos(i / 5) / 100] as [number, number],
+    );
+    const simple = simplifyRoute(winding, 500);
+    expect(simple).toHaveLength(500);
+    // In the route's own order, and only vertices the route had.
+    const at = simple.map((v) => winding.indexOf(v));
+    expect(at.every((i) => i >= 0)).toBe(true);
+    expect([...at].sort((a, b) => a - b)).toEqual(at);
+  });
+
+  it("carries a route's own distance and time, whole metres and seconds, and none without a line", () => {
+    const route: [number, number][] = [
+      [45, -122],
+      [45.01, -122.01],
+    ];
+    const map = buildMapDisplay({ points: [cafe], route, travel: 'car', distance: 16431.6, duration: 1259.5 });
+    expect(map).toMatchObject({ distance: 16432, duration: 1260 });
+    expect(readMapDisplay(map)).toEqual(map);
+    expect(buildMapDisplay({ points: [cafe], distance: 16431.6, duration: 1259.5 })).toEqual({
+      kind: 'map',
+      points: [cafe],
+    });
+    // A figure the server could not have meant is left out; the line is still drawn.
+    const odd = buildMapDisplay({ points: [cafe], route, distance: Number.NaN, duration: -3 });
+    expect(odd).toEqual({ kind: 'map', points: [cafe], route });
   });
 
   it('leaves a short route as it is, and drops one with fewer than two usable vertices', () => {

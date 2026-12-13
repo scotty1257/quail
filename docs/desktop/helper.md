@@ -102,7 +102,11 @@ The helper never opens a listening socket. It talks only over its stdin and stdo
   which no real value met, so the stdio transport refused the frame.) A `compacting` with no `compacted` before the
   next `request` or the end of the turn is a summary that did not finish: nothing was summarised.
 - A `tool_end` event's `result` carries an optional `map` when the tool found places or a route:
-  `{ kind: "map", points: [{ lat, lon, label }], origin?, route?, travel?, bounds? }`, at most 50 points and 500 route
-  vertices (`[lat, lon]` pairs), every coordinate in range and every label one line of plain text. Unlike the rest of
-  a tool result it is strict: a frame whose map has an unknown key or a value out of range is refused. The model never
+  `{ kind: "map", points: [{ lat, lon, label }], origin?, route?, travel?, distance?, duration? }`. It has at least
+  one point or an `origin` (a point with `you: boolean`, where the tool measured from), at most 50 points, and a
+  `route` of 2 to 500 vertices (`[lat, lon]` pairs). Every coordinate is in range. Every `label` is one line of plain
+  text of at most 80 UTF-16 units, with no control character and none of the marks that turn the reading direction
+  round (U+061C, U+200E, U+200F, U+202A to U+202E, U+2066 to U+2069). `travel` is `car`, `bike` or `foot`;
+  `distance` (metres) and `duration` (seconds) are the route's own, each from 0 to 100,000,000. Unlike the rest of a
+  tool result it is strict: a frame whose map has an unknown key or a value out of range is refused. The model never
   sees it. A line replayed from a saved conversation carries the map its result was saved with.
