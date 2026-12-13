@@ -227,8 +227,8 @@ These are switches in the same components, not copies:
 `SessionHub` runs a conversation only inside its roots. In the app the root is the owner's home folder, the same
 reach the terminal has. The lead's reasoning: what keeps the model in check is each tool's path rules and the
 approvals, not the hub's root, and the page only offers folders from the native dialog, a drop or the recent list. A
-folder outside home (another volume) gets the hub's existing refusal, which says to add it to `web.roots`. Desktop
-mode reads its roots from the same setting.
+folder outside home (another volume) gets the hub's refusal, which names the folders quail may use. There is no
+setting that adds roots (an earlier version of the refusal named a `web.roots` setting that never existed).
 
 ### The engine's environment
 
