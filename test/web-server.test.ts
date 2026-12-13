@@ -192,11 +192,59 @@ describe('quail web', () => {
     expect(seen.find((f) => f.requestId === 'bad')).toMatchObject({ ok: false, error: { code: 'invalid' } });
     ws.send('not json');
     ws.send('{"kind":"nope"}');
+    // The fourth invalid frame is answered and the socket stays open; only the fifth cuts it off.
+    const answered = seen.length;
+    await waitFor(() => (seen.length >= answered + 2 ? true : undefined), 'the fourth invalid reply');
     expect(ws.readyState).toBe(WebSocket.OPEN);
     ws.send('[]');
     const code = await Promise.race([closed, new Promise((r) => setTimeout(() => r('still open'), 2000))]);
     if (code === 'still open') ws.close();
     expect(code).toBe(1008);
+  });
+
+  it('a browser socket is never the operator: machine settings are refused however the request is made', async () => {
+    const ws = await connect({ origin: ORIGIN, cookie: signedInCookie() });
+    try {
+      const seen = frames(ws);
+      ws.send(hello);
+      await waitFor(() => seen.find((f) => f.kind === 'ready'), 'ready');
+      const set = {
+        kind: 'request',
+        requestId: 'set',
+        method: 'config.set',
+        params: { key: 'autoApprove', value: true },
+      };
+      ws.send(JSON.stringify(set));
+      const reply = await waitFor(() => seen.find((f) => f.requestId === 'set'), 'the config.set reply');
+      expect(reply).toMatchObject({ ok: false, error: { code: 'untrusted' } });
+      ws.send(JSON.stringify({ kind: 'request', requestId: 'fields', method: 'config.fields', params: {} }));
+      const fields = await waitFor(() => seen.find((f) => f.requestId === 'fields'), 'the config.fields reply');
+      const autoApprove = (fields.result as { fields: { key: string; editable: boolean }[] }).fields.find(
+        (f) => f.key === 'autoApprove',
+      );
+      expect(autoApprove?.editable).toBe(false);
+    } finally {
+      ws.close();
+    }
+  });
+
+  it('a binary frame counts as invalid, so five of them close the socket', async () => {
+    const ws = await connect({ origin: ORIGIN, cookie: signedInCookie() });
+    try {
+      const seen = frames(ws);
+      ws.send(hello);
+      await waitFor(() => seen.find((f) => f.kind === 'ready'), 'ready');
+      const closed = new Promise<number>((resolve) => ws.on('close', (code) => resolve(code)));
+      // A binary hello is refused, not read as a second hello.
+      ws.send(Buffer.from(hello), { binary: true });
+      const warning = await waitFor(() => seen.find((f) => f.kind === 'log'), 'the warning for the binary frame');
+      expect(warning).toMatchObject({ level: 'warn', text: expect.stringMatching(/not binary/) });
+      for (let i = 0; i < 4; i++) ws.send(Buffer.from([1, 2, 3]), { binary: true });
+      const code = await Promise.race([closed, new Promise((r) => setTimeout(() => r('still open'), 2000))]);
+      expect(code).toBe(1008);
+    } finally {
+      ws.close();
+    }
   });
 
   it('static files never serve a path outside staticDir', async () => {
