@@ -151,7 +151,7 @@ describe('sessions', () => {
     expect(cut.ok === false && cut.error).toEqual({
       code: 'unavailable',
       message:
-        "That conversation's saved messages are damaged and cannot be read. Delete it from the Conversations page, or with quail sessions rm s-cut.",
+        "That conversation's saved messages are damaged and cannot be read. Delete it from the Conversations page, or run: quail sessions rm s-cut",
     });
     // Messages that parse but are not a list of messages are damaged too.
     saveSession('s-shape', 'Wrong shape');

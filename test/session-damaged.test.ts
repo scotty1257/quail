@@ -15,7 +15,7 @@ const CUT_ID = 'aaaa1111-0000-4000-8000-000000000000';
 const SHAPE_ID = 'bbbb2222-0000-4000-8000-000000000000';
 const GOOD_ID = 'cccc3333-0000-4000-8000-000000000000';
 const SENTENCE = (id: string) =>
-  `That conversation's saved messages are damaged and cannot be read. Delete it from the Conversations page, or with quail sessions rm ${id.slice(0, 8)}.`;
+  `That conversation's saved messages are damaged and cannot be read. Delete it from the Conversations page, or run: quail sessions rm ${id.slice(0, 8)}`;
 
 beforeEach(() => {
   vi.stubEnv('QUAIL_DB', join(mkdtempSync(join(tmpdir(), 'quail-damaged-')), 'q.db'));

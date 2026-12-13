@@ -289,10 +289,12 @@ export type LoadedSession = SessionRow & SavedKept & { messages: Message[]; egre
 /**
  * What every surface says about a saved conversation whose messages cannot be read: `quail -r`, `quail -c`, /resume,
  * the pages' Quick inspect and Continue conversation. One sentence, so it names both ways to delete the conversation:
- * the page, and the command with the start of the id as `quail sessions list` prints it.
+ * the page, and the command with the start of the id as `quail sessions list` prints it. The command comes last with
+ * no full stop after it: a double or triple click copies to the end of the line, and `quail sessions rm 1a2b3c4d.`
+ * matches no conversation.
  */
 export function damagedSessionText(id: string): string {
-  return `That conversation's saved messages are damaged and cannot be read. Delete it from the Conversations page, or with quail sessions rm ${id.slice(0, 8)}.`;
+  return `That conversation's saved messages are damaged and cannot be read. Delete it from the Conversations page, or run: quail sessions rm ${id.slice(0, 8)}`;
 }
 
 /**

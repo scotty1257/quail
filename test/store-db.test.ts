@@ -255,10 +255,17 @@ describe('loading a session whose saved messages are damaged', () => {
     return undefined;
   };
 
-  it('says the same sentence everywhere, with the way to delete the conversation', () => {
+  // The sentence ends with the command and no full stop: a double or triple click copies to the end of the line, and
+  // `quail sessions rm 1a2b3c4d.` matches no conversation.
+  it('says the same sentence everywhere, ending with the command that deletes the conversation', () => {
     expect(store.damagedSessionText('1a2b3c4d-0000-4000-8000-000000000000')).toBe(
-      "That conversation's saved messages are damaged and cannot be read. Delete it from the Conversations page, or with quail sessions rm 1a2b3c4d.",
+      "That conversation's saved messages are damaged and cannot be read. Delete it from the Conversations page, or run: quail sessions rm 1a2b3c4d",
     );
+    const command = store.damagedSessionText('1a2b3c4d-0000-4000-8000-000000000000').split('run: ')[1];
+    store.getDb(tempDb());
+    save('1a2b3c4d-0000-4000-8000-000000000000', { messages: 'not json' });
+    expect(command).toBe('quail sessions rm 1a2b3c4d');
+    expect(store.deleteSessions(command.split(' ').slice(3))).toEqual({ deleted: 1, ambiguous: [] });
   });
 
   it.each(DAMAGED)('loadSession throws DamagedSession for messages that are %s', (_why, messages) => {
