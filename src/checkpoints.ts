@@ -141,9 +141,9 @@ export class Checkpoints {
    * repository with no commit. No snapshot holds these, so canRestore answers false for them.
    */
   private leftOut: string[] = [];
-  /** The left-out list the owner was last told about (see noteLeftOut); the notice waits here until it is taken. */
-  private leftOutTold = '';
-  private leftOutWarning?: string;
+  /** By kind of notice: the list the owner was last told about, and the notice waiting to be taken (see announce). */
+  private told = new Map<string, string>();
+  private notices = new Map<string, string>();
   list: Checkpoint[] = [];
 
   constructor(private cwd: string) {
@@ -268,16 +268,31 @@ export class Checkpoints {
     }
   }
 
-  /**
-   * Remember what the last staging left out, and queue a notice for the owner the first time a list is seen: staging
-   * runs before and after every tool call, and the same files must not be announced each time.
-   */
+  /** Remember what the last staging left out, and tell the owner the first time a list is seen. */
   private noteLeftOut(skipped: string[]) {
     this.leftOut = [...new Set(skipped)].sort();
-    const key = this.leftOut.join('\0');
-    if (!this.leftOut.length || key === this.leftOutTold) return;
-    this.leftOutTold = key;
-    this.leftOutWarning = leftOutNotice(this.leftOut);
+    this.announce('left out', this.leftOut, leftOutNotice);
+  }
+
+  /**
+   * Queue a notice about `paths` for the owner, unless this same list was the last one announced under `kind`.
+   * Staging runs before and after every tool call and a snapshot every turn: the same paths are announced once.
+   */
+  private announce(kind: string, paths: string[], notice: (paths: string[]) => string) {
+    const key = paths.join('\0');
+    if (!paths.length || key === this.told.get(kind)) return;
+    this.told.set(kind, key);
+    this.notices.set(kind, notice(paths));
+  }
+
+  /**
+   * Tell the owner which folders the snapshot just staged holds as nested repositories (#191): /rewind restores
+   * nothing inside them, and nothing else says so. A gitlink whose folder no longer has a `.git` is left for #192.
+   */
+  private async noteNestedRepos() {
+    const { stdout } = await this.git(['ls-files', '--stage', '-z']);
+    const nested = gitlinkPaths(stdout).filter((p) => existsSync(join(this.cwd, p, '.git')));
+    this.announce('nested', nested.sort(), nestedRepoNotice);
   }
 
   /**
@@ -332,14 +347,19 @@ export class Checkpoints {
   }
 
   /**
-   * What the owner should hear, once: the first snapshot failure of the session, or else which files snapshots leave
-   * out (once per list, see noteLeftOut). Undefined when there is nothing new to say.
+   * What the owner should hear, once: the first snapshot failure of the session, or else what snapshots don't hold
+   * (files git could not add, nested repositories; once per list, see announce), one notice per line. Undefined when
+   * there is nothing new to say.
    */
   takeWarning(): string | undefined {
-    const w = this.warning ?? this.leftOutWarning;
-    if (this.warning) this.warning = undefined;
-    else this.leftOutWarning = undefined;
-    return w;
+    if (this.warning) {
+      const w = this.warning;
+      this.warning = undefined;
+      return w;
+    }
+    const waiting = [...this.notices.values()].join('\n');
+    this.notices.clear();
+    return waiting || undefined;
   }
 
   /**
@@ -393,6 +413,7 @@ export class Checkpoints {
     if (!(await this.init())) return;
     try {
       await this.stage();
+      await this.noteNestedRepos();
       // --allow-empty keeps one checkpoint per turn even when nothing changed.
       await this.git(['commit', '--quiet', '--allow-empty', '--no-verify', '-m', label.slice(0, 200)]);
       const { stdout } = await this.git(['rev-parse', 'HEAD']);
@@ -860,16 +881,27 @@ function skippedPaths(stderr: string): string[] {
   return named.map((m) => m[1]);
 }
 
-/** How many left-out paths the notice names before it counts the rest. */
+/** How many paths a notice names before it counts the rest. */
 const LEFT_OUT_NAMED = 3;
+
+/** `a, b and c`, or the first few names and how many more: `a, b, c and 2 more`. */
+function nameList(paths: string[]): string {
+  const named = paths.length > LEFT_OUT_NAMED ? paths.slice(0, LEFT_OUT_NAMED) : paths.slice(0, -1);
+  const last = paths.length > LEFT_OUT_NAMED ? `${paths.length - LEFT_OUT_NAMED} more` : paths.at(-1);
+  return named.length ? `${named.join(', ')} and ${last}` : `${last}`;
+}
 
 /** The notice that snapshots leave these paths out: the first few by name, then how many more. */
 export function leftOutNotice(paths: string[]): string {
-  const named = paths.length > LEFT_OUT_NAMED ? paths.slice(0, LEFT_OUT_NAMED) : paths.slice(0, -1);
-  const last = paths.length > LEFT_OUT_NAMED ? `${paths.length - LEFT_OUT_NAMED} more` : paths.at(-1);
-  const list = named.length ? `${named.join(', ')} and ${last}` : last;
   const them = paths.length === 1 ? 'it' : 'them';
-  return `Checkpoints leave out ${list} because git could not read ${them}, so /rewind can't restore ${them}.`;
+  return `Checkpoints leave out ${nameList(paths)} because git could not read ${them}, so /rewind can't restore ${them}.`;
+}
+
+/** The notice that these folders are repositories of their own, which a snapshot holds as a commit id with no files. */
+export function nestedRepoNotice(paths: string[]): string {
+  const [each, them] = paths.length === 1 ? ['it', 'it'] : ['each', 'them'];
+  const folders = nameList(paths.map((p) => `${p}/`));
+  return `Checkpoints don't cover ${folders}: ${each} is a git repository of its own, so /rewind can't restore files in ${them}. Commit there before a risky change.`;
 }
 
 /**

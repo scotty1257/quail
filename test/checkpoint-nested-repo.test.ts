@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { Checkpoints, leftOutNotice } from '../src/checkpoints';
+import { Checkpoints, leftOutNotice, nestedRepoNotice } from '../src/checkpoints';
 import { tempDir } from './helpers';
 
 /** git in `cwd` with no user or system config, so the developer's settings (signing, hooks) can't change a result. */
@@ -265,5 +265,69 @@ describe('checkpoints: the owner is told which files a snapshot leaves out (#183
     );
     expect(leftOutNotice(['a', 'b', 'c', 'd'])).toMatch(/^Checkpoints leave out a, b, c and 1 more because/);
     expect(leftOutNotice(['a', 'b', 'c'])).toMatch(/^Checkpoints leave out a, b and c because/);
+  });
+});
+
+// A nested repository is one gitlink entry in a snapshot, so /rewind restores none of its files (#191). The owner is
+// told which folders that is, once per session, before relying on a rewind there.
+describe('checkpoints: the owner is told which folders are repositories of their own (#191)', () => {
+  it('names them at the first snapshot, and not again while the list is the same', async () => {
+    const cwd = tempDir('cp-nested-notice');
+    writeFileSync(join(cwd, 'a.txt'), 'one');
+    nestedRepo(cwd, 'app');
+    const cps = new Checkpoints(cwd);
+    expect(await cps.snapshot('t', 0)).toBeDefined();
+    expect(cps.takeWarning()).toBe(
+      "Checkpoints don't cover app/: it is a git repository of its own, so /rewind can't restore files in it. Commit there before a risky change.",
+    );
+    const before = await cps.beginTool();
+    writeFileSync(join(cwd, 'app', 'src', 'f.txt'), 'v2');
+    await cps.endTool(before);
+    await cps.settle();
+    expect(await cps.snapshot('t2', 1)).toBeDefined();
+    expect(cps.takeWarning()).toBeUndefined();
+
+    mkdirSync(join(cwd, 'vendor'));
+    nestedRepo(cwd, join('vendor', 'lib'));
+    expect(await cps.snapshot('t3', 2)).toBeDefined();
+    expect(cps.takeWarning()).toMatch(
+      /^Checkpoints don't cover app\/ and vendor\/lib\/: each is a git repository of its own, so \/rewind can't restore files in them\./,
+    );
+    // A new session on the same project is told again: the notice is per session, not per shadow repository.
+    const next = new Checkpoints(cwd);
+    expect(await next.snapshot('t', 0)).toBeDefined();
+    expect(next.takeWarning()).toMatch(/^Checkpoints don't cover app\/ and vendor\/lib\/:/);
+  });
+
+  it('says nothing in a project without one', async () => {
+    const cwd = tempDir('cp-plain');
+    writeFileSync(join(cwd, 'a.txt'), 'one');
+    const cps = new Checkpoints(cwd);
+    expect(await cps.snapshot('t', 0)).toBeDefined();
+    expect(cps.takeWarning()).toBeUndefined();
+  });
+
+  it.skipIf(process.getuid?.() === 0)('comes with the left-out files in one notice', async () => {
+    const cwd = tempDir('cp-both');
+    writeFileSync(join(cwd, 'locked.txt'), 'x');
+    chmodSync(join(cwd, 'locked.txt'), 0o000);
+    nestedRepo(cwd, 'app');
+    try {
+      const cps = new Checkpoints(cwd);
+      expect(await cps.snapshot('t', 0)).toBeDefined();
+      const notice = cps.takeWarning() ?? '';
+      expect(notice.split('\n')).toHaveLength(2);
+      expect(notice).toMatch(/^Checkpoints leave out locked\.txt because/);
+      expect(notice).toMatch(/\nCheckpoints don't cover app\/:/);
+      expect(cps.takeWarning()).toBeUndefined();
+    } finally {
+      chmodSync(join(cwd, 'locked.txt'), 0o644);
+    }
+  });
+
+  it('lists a few folders and counts the rest', () => {
+    expect(nestedRepoNotice(['a', 'b', 'c', 'd', 'e'])).toMatch(
+      /^Checkpoints don't cover a\/, b\/, c\/ and 2 more: each is a git repository of its own,/,
+    );
   });
 });
