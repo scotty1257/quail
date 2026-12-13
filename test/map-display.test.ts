@@ -271,6 +271,52 @@ describe('building a map value from what a tool found', () => {
     expect([...at].sort((a, b) => a - b)).toEqual(at);
   });
 
+  it('keeps the tip of a long spur drawn in a few vertices among many dense ones', () => {
+    // A dense 2 km city stretch of 18,000 vertices, then a road 50 km north and straight back in 40, then 1,960 east.
+    // Picking every k-th vertex before simplifying cut 5 km off the spur's tip.
+    const route: [number, number][] = [];
+    for (let i = 0; i < 18000; i++) route.push([45 + (i / 18000) * 0.02, -122 + 0.0005 * Math.sin(i / 30)]);
+    const [baseLat, baseLon] = route[route.length - 1];
+    for (let k = 1; k <= 20; k++) route.push([baseLat + k * 0.0225, baseLon + k * 0.0001]);
+    for (let k = 19; k >= 0; k--) route.push([baseLat + k * 0.0225, baseLon + 0.004 - k * 0.0001]);
+    const [endLat, endLon] = route[route.length - 1];
+    for (let k = 1; k < 1960; k++) route.push([endLat, endLon + k * 0.0005]);
+    const tip = Math.max(...route.map(([lat]) => lat));
+    // Whichever vertex the dense stretch starts on, the tip stays within about a metre.
+    for (let shift = 0; shift < 12; shift++) {
+      const simple = simplifyRoute(route.slice(shift), MAP_MAX_ROUTE);
+      expect(simple.length).toBeLessThanOrEqual(MAP_MAX_ROUTE);
+      expect(tip - Math.max(...simple.map(([lat]) => lat))).toBeLessThan(1e-5);
+    }
+  });
+
+  it('keeps a short hairpin in a long straight route', () => {
+    // 400 km of straight road in 60,000 vertices with a road 3.3 km out and back on itself half way along.
+    const route: [number, number][] = [];
+    for (let i = 0; i < 30000; i++) route.push([45, -122 + (i / 30000) * 2]);
+    const [, turn] = route[route.length - 1];
+    for (let k = 1; k <= 10; k++) route.push([45 + k * 0.003, turn]);
+    for (let k = 9; k >= 0; k--) route.push([45 + k * 0.003, turn + 0.0001]);
+    for (let i = 1; i < 30000; i++) route.push([45, turn + 0.0001 + (i / 30000) * 2]);
+    for (const shift of [0, 7, 13, 29]) {
+      const from = route.slice(shift);
+      const simple = simplifyRoute(from, MAP_MAX_ROUTE);
+      expect(Math.max(...simple.map(([lat]) => lat))).toBeCloseTo(45.03, 6);
+      expect(simple[0]).toEqual(from[0]);
+      expect(simple.at(-1)).toEqual(from.at(-1));
+    }
+  });
+
+  it('keeps a long zigzag a zigzag', () => {
+    // Every vertex a corner, 20,000 of them: an even stride picked only the bottoms and drew a straight line.
+    const zigzag = Array.from({ length: 20000 }, (_, i) => [45 + (i % 2) * 0.01, -122 + i * 1e-4] as [number, number]);
+    const simple = simplifyRoute(zigzag, MAP_MAX_ROUTE);
+    expect(simple).toHaveLength(MAP_MAX_ROUTE);
+    const tops = simple.filter(([lat]) => lat > 45.005).length;
+    expect(tops).toBeGreaterThan(MAP_MAX_ROUTE / 4);
+    expect(simple.length - tops).toBeGreaterThan(MAP_MAX_ROUTE / 4);
+  });
+
   it("carries a route's own distance and time, whole metres and seconds, and none without a line", () => {
     const route: [number, number][] = [
       [45, -122],

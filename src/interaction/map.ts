@@ -178,20 +178,56 @@ function offSegment(p: Vertex, a: Vertex, b: Vertex): number {
 
 /**
  * The most vertices the simplifier weighs. A routing server can send hundreds of thousands, and a line of nothing
- * but corners costs Douglas–Peucker the square of its length, so a longer route is first thinned to this many, evenly
- * along its list. Four times what is kept, so the thinning leaves the bends to choose from; at this size the worst
- * line there is (two million distances) takes a few milliseconds.
+ * but corners costs Douglas–Peucker the square of its length, so a longer route is first thinned to this many
+ * by `thinned`. Four times what is kept, so the thinning leaves the bends to choose from; at this size the worst line
+ * there is (two million distances) takes a few milliseconds.
  */
 const SIMPLIFY_INPUT = 2000;
 
 /** A metre in degrees: a vertex that bends the line by less is left out even when there is room for it. */
 const BEND_FLOOR = 1e-5;
 
-/** At most `max` of a route's vertices, evenly spaced along its list, with both ends. */
-function thinned(route: Vertex[], max: number): Vertex[] {
+/**
+ * At most `max` of a route's vertices, with both ends, in one pass (Largest-Triangle-Three-Buckets): the vertices
+ * between the ends are cut into `max - 2` buckets along the list, and each bucket keeps the vertex furthest from the
+ * segment between the vertex kept before it and the middle of the next bucket. So the far end of a spur or a hairpin
+ * drawn in a handful of vertices among thousands is kept, and so is every other corner of a zigzag, where picking
+ * every k-th vertex left out the one and drew the other straight. The distance is from the segment, not the triangle's
+ * area (its distance from the whole line): a hairpin's tip lies on the line through the bend and the road it returns
+ * to, so the area passed it over for a vertex beside it.
+ */
+function thinned(route: Vertex[], max: number, cos: number): Vertex[] {
   if (route.length <= max) return route;
-  const step = (route.length - 1) / (max - 1);
-  return Array.from({ length: max }, (_, i) => route[Math.round(i * step)]);
+  const sheet = (i: number) => flat(route[i], cos);
+  const inner = max - 2;
+  const size = (route.length - 2) / inner;
+  const start = (bucket: number) => Math.min(route.length - 1, 1 + Math.floor(bucket * size));
+  const kept: Vertex[] = [route[0]];
+  let last = sheet(0);
+  for (let bucket = 0; bucket < inner; bucket++) {
+    const [from, to] = [start(bucket), start(bucket + 1)];
+    // The next bucket's middle, or the last vertex after the last bucket.
+    const [nextFrom, nextTo] = bucket === inner - 1 ? [route.length - 1, route.length] : [to, start(bucket + 2)];
+    const ahead: Vertex = [0, 0];
+    for (let i = nextFrom; i < nextTo; i++) {
+      const [x, y] = sheet(i);
+      ahead[0] += x / (nextTo - nextFrom);
+      ahead[1] += y / (nextTo - nextFrom);
+    }
+    let best = from;
+    let most = -1;
+    for (let i = from; i < to; i++) {
+      const off = offSegment(sheet(i), last, ahead);
+      if (off > most) {
+        most = off;
+        best = i;
+      }
+    }
+    kept.push(route[best]);
+    last = sheet(best);
+  }
+  kept.push(route[route.length - 1]);
+  return kept;
 }
 
 /**
@@ -232,8 +268,8 @@ function bends(sheet: Vertex[]): Float64Array {
  */
 export function simplifyRoute(route: Vertex[], max: number): Vertex[] {
   if (route.length <= max) return route;
-  const few = thinned(route, SIMPLIFY_INPUT);
-  const cos = Math.max(0.01, Math.cos((few[0][0] * Math.PI) / 180));
+  const cos = Math.max(0.01, Math.cos((route[0][0] * Math.PI) / 180));
+  const few = thinned(route, SIMPLIFY_INPUT, cos);
   const bend = bends(few.map((v) => flat(v, cos)));
   const byBend = few.map((_, i) => i).sort((a, b) => bend[b] - bend[a] || a - b);
   const kept = byBend.slice(0, Math.max(2, max)).filter((i) => bend[i] > BEND_FLOOR);
