@@ -4,7 +4,7 @@ import { Text } from '@astryxdesign/core/Text';
 import { type ReactNode, useCallback, useMemo, useRef, useState } from 'react';
 import type { DesktopBridge, RecentFolder } from '../desktop';
 import { type Draft, setDraft } from '../draft';
-import { type Mode, pickMode, showsProject } from '../pickers';
+import { type Mode, pickMode, projectFor, showsProject } from '../pickers';
 import { Bird, ChatCorner } from './Bird';
 import { Suggestions } from './Brand';
 import { Composer } from './Composer';
@@ -178,10 +178,11 @@ export function HomePage({
   // A rejection here puts the text back in the composer and shows the sentence above it. While a start is pending
   // the composer is held, so this is not called again until the conversation opens or fails to.
   const send = async (text: string, images: string[]) => {
-    const where = folder(project);
+    const chosen = projectFor({ mode, project });
+    const where = folder(chosen);
     if ('error' in where) throw new Error(where.error);
     const started = await run(async () => {
-      await onStart({ cwd: where.cwd, mode, fromRoot: !project }, { text, images, send: true });
+      await onStart({ cwd: where.cwd, mode, fromRoot: !chosen }, { text, images, send: true });
       return true;
     });
     if (!started) throw new Error('A conversation is already starting. Send this once it opens.');
@@ -224,7 +225,7 @@ export function HomePage({
           ]}
         />
       )}
-      {!data && !loaded.error && <Loading text="Loading projects…" />}
+      {showsProject(mode) && !data && !loaded.error && <Loading text="Loading projects…" />}
     </>
   );
 

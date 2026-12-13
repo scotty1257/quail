@@ -253,6 +253,73 @@ describe('signing out', () => {
     expect(retries).toEqual([]);
   });
 
+  /** A socket the test drives by hand. */
+  const manual = (): WebSocketLike => ({
+    onopen: null,
+    onmessage: null,
+    onclose: null,
+    onerror: null,
+    send() {},
+    close() {},
+  });
+  const READY = JSON.stringify({
+    kind: 'ready',
+    protocol: { major: PROTOCOL.major, minor: PROTOCOL.minor },
+    engine: { version: 'test' },
+    capabilities: [...CAPABILITIES],
+    limits: { maxFrameBytes: MAX_FRAME_BYTES },
+  });
+
+  it('lets go of the socket, so a frame or a close that arrives late cannot bring the page back', () => {
+    const socket = manual();
+    const states: ConnectionState[] = [];
+    const retries: number[] = [];
+    const connection = new Connection({
+      url: 'wss://quail.example/ws',
+      socket: () => socket,
+      schedule: (ms) => retries.push(ms),
+    });
+    connection.onState((s) => states.push(s));
+    connection.connect();
+    socket.onopen?.();
+    socket.onmessage?.({ data: READY });
+    expect(states.at(-1)).toBe('ready');
+    // What the browser may still hold a reference to and call after the page signed out.
+    const late = { message: socket.onmessage, close: socket.onclose };
+    connection.signedOut();
+    expect(socket.onmessage).toBeNull();
+    expect(socket.onclose).toBeNull();
+    late.message?.({ data: READY });
+    late.close?.({ code: 1006 });
+    expect(states.at(-1)).toBe('signedOut');
+    expect(states.filter((s) => s === 'ready')).toHaveLength(1);
+    expect(retries).toEqual([]);
+  });
+
+  it('cancels a reconnect that was already waiting, so a quick sign-in opens one socket, not two', () => {
+    const sockets: WebSocketLike[] = [];
+    const timers: (() => void)[] = [];
+    const connection = new Connection({
+      url: 'wss://quail.example/ws',
+      socket: () => {
+        sockets.push(manual());
+        return sockets[sockets.length - 1];
+      },
+      schedule: (_ms, fn) => timers.push(fn),
+    });
+    connection.connect();
+    sockets[0].onopen?.();
+    // The network drops: a reconnect is armed.
+    sockets[0].onclose?.({ code: 1006 });
+    expect(timers).toHaveLength(1);
+    connection.signedOut();
+    connection.connect();
+    expect(sockets).toHaveLength(2);
+    // The old timer fires after the new sign-in has its own socket.
+    timers[0]();
+    expect(sockets).toHaveLength(2);
+  });
+
   it('connects again after the next sign-in', async () => {
     const { connection, sockets, states } = connect();
     await waitFor(() => (states.at(-1) === 'ready' ? 1 : undefined), 'ready');

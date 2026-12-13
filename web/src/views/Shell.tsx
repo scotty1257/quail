@@ -1,6 +1,6 @@
 import { AppShell } from '@astryxdesign/core/AppShell';
 import { Banner } from '@astryxdesign/core/Banner';
-import { DropdownMenu } from '@astryxdesign/core/DropdownMenu';
+import { DropdownMenu, DropdownMenuItem } from '@astryxdesign/core/DropdownMenu';
 import { Icon } from '@astryxdesign/core/Icon';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import {
@@ -19,14 +19,16 @@ import {
   ChevronRight,
   Folder,
   History,
+  Laptop,
   LogOut,
   type LucideIcon,
   MessagesSquare,
   Settings,
   SquarePen,
+  User,
 } from 'lucide-react';
 import { type ReactNode, useId } from 'react';
-import { accountFor, type Client, GEAR_LABEL, GEAR_MENU, gearHolds } from '../foot';
+import { type AvatarMark, accountFor, type Client, GEAR_LABEL, type GEAR_MENU, gearHolds, gearItems } from '../foot';
 import { type RecentItem, recentGroups } from '../recent';
 import { type Route, routePath } from '../router';
 import { disclosure, useCollapsible } from '../sidebar';
@@ -160,11 +162,15 @@ function Recent(props: { recent: RecentItem[]; currentId?: string }): ReactNode 
   );
 }
 
-/** The avatar: the account's initial in a circle. The name beside it (or the row's label) says who it is. */
-function Avatar({ initial }: { initial: string }): ReactNode {
+/** The icons an avatar shows when the account has no name to take an initial from. */
+const AVATAR_ICON: Record<'user' | 'laptop', LucideIcon> = { user: User, laptop: Laptop };
+
+/** The avatar: a circle with the account's initial or its icon. The name beside it, or the row's label, says who. */
+function Avatar({ mark }: { mark: AvatarMark }): ReactNode {
+  const Glyph = 'icon' in mark ? AVATAR_ICON[mark.icon] : undefined;
   return (
     <span className="shell-avatar" aria-hidden="true">
-      {initial}
+      {Glyph ? <Glyph className="shell-avatar-icon" aria-hidden /> : 'initial' in mark && mark.initial}
     </span>
   );
 }
@@ -177,7 +183,7 @@ function AccountRow({ client, isRail, onSignOut }: { client: Client; isRail: boo
   const account = accountFor(client);
   const inside = (
     <>
-      <Avatar initial={account.initial} />
+      <Avatar mark={account.avatar} />
       {!isRail && <span className="shell-account-name">{account.name}</span>}
     </>
   );
@@ -205,19 +211,14 @@ function AccountRow({ client, isRail, onSignOut }: { client: Client; isRail: boo
 /**
  * The gear: an icon button that opens Settings and Health, which left the page list. Its rows are links, so the
  * page's own link handling opens them without a reload, as it does a sidebar row. On either page the gear is marked
- * as the current page, to the eye and to a screen reader, since no row in the list is.
+ * as the current page, to the eye and to a screen reader, since no row in the list is; so is that page's row in the
+ * menu, once it is open.
  */
 function Gear({ current }: { current: Route['page'] }): ReactNode {
   return (
     <DropdownMenu
       placement="above"
       alignment="end"
-      items={GEAR_MENU.map((item) => ({
-        id: item.page,
-        label: item.label,
-        icon: GEAR_ICON[item.page],
-        href: routePath({ page: item.page }),
-      }))}
       renderTrigger={(trigger) => (
         <IconButton
           variant="ghost"
@@ -228,7 +229,17 @@ function Gear({ current }: { current: Route['page'] }): ReactNode {
           {...trigger}
         />
       )}
-    />
+    >
+      {gearItems(current).map((item) => (
+        <DropdownMenuItem
+          key={item.page}
+          label={item.label}
+          icon={GEAR_ICON[item.page]}
+          href={item.href}
+          aria-current={item.current ? 'page' : undefined}
+        />
+      ))}
+    </DropdownMenu>
   );
 }
 
@@ -238,11 +249,11 @@ function Gear({ current }: { current: Route['page'] }): ReactNode {
  */
 export function ShellFoot({
   current,
-  client = 'browser',
+  client,
   onSignOut,
 }: {
   current: Route['page'];
-  client?: Client;
+  client: Client;
   onSignOut?: () => void;
 }): ReactNode {
   const mode = useSideNavRenderMode();
@@ -270,7 +281,7 @@ export function Shell({
   recent,
   currentId,
   title,
-  client,
+  client = 'browser',
   onSignOut,
   children,
 }: {

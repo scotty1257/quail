@@ -6,7 +6,7 @@ import './app.css';
 import { Attention, attentionTitle } from '../../src/interaction/attention';
 import { Connection, type ConnectionState, readSignedIn } from './connection';
 import { type CommandView, desktopBridge, offlineText, recordsFolder, runCommand, windowView } from './desktop';
-import { signOut } from './foot';
+import { leave } from './foot';
 import { portSocket } from './portsocket';
 import { loadRecent, recentItems, type SavedConversation } from './recent';
 import { desktopRoute, parseRoute, type Route, routePath, scrollKey } from './router';
@@ -183,13 +183,14 @@ function App() {
     go({ page: 'home' });
   };
 
-  // The server ends the session and clears the cookie; then the socket goes and the sign-in page shows. A refusal
-  // leaves the page signed in and says why.
-  const leave = () =>
-    void signOut((url, init) => fetch(url, init)).then(
-      () => connection.signedOut(),
-      (e: Error) => setError(e.message),
-    );
+  // The server ends the session and clears the cookie; then the socket goes and the document is replaced, so the
+  // sign-in page starts with nothing of the session in memory. A refusal leaves the page signed in and says why.
+  const signOutAndLeave = () =>
+    void leave({
+      post: (url, init) => fetch(url, init),
+      close: () => connection.signedOut(),
+      replace: (url) => location.replace(url),
+    }).catch((e: Error) => setError(e.message));
 
   if (route.page === 'enroll') return <Enroll onSignedIn={signedIn} />;
   if (state === 'signedOut') return <SignIn onSignedIn={signedIn} />;
@@ -203,7 +204,7 @@ function App() {
       currentId={openId}
       title={openId ? liveTitle?.trim() || 'Untitled conversation' : undefined}
       client={bridge ? 'desktop' : 'browser'}
-      onSignOut={leave}
+      onSignOut={signOutAndLeave}
     >
       <Body route={route} open={open} go={go} search={search} />
     </Shell>

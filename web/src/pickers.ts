@@ -15,6 +15,14 @@ export interface Picked {
 }
 
 /**
+ * The project a conversation started now opens in: the chosen one when the mode has a project, else none. The mode
+ * decides, not only the picker: the desktop app's folder dialog can answer after the mode has changed.
+ */
+export function projectFor(picked: Picked): string {
+  return showsProject(picked.mode) ? picked.project : '';
+}
+
+/**
  * The pickers after the owner chooses a mode. A mode without a project drops the one chosen, so a chat started after
  * a look at Code does not quietly open in that project's folder with no picker left to show it.
  */

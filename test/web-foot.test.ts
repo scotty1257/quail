@@ -1,5 +1,14 @@
 import { describe, expect, it, vi } from 'vitest';
-import { accountFor, avatarInitial, GEAR_LABEL, GEAR_MENU, gearHolds, signOut } from '../web/src/foot';
+import {
+  accountFor,
+  avatarInitial,
+  GEAR_LABEL,
+  GEAR_MENU,
+  gearHolds,
+  gearItems,
+  leave,
+  signOut,
+} from '../web/src/foot';
 
 describe("the avatar's initial", () => {
   it('is the first letter or digit of the name, in capitals', () => {
@@ -18,16 +27,24 @@ describe("the avatar's initial", () => {
 });
 
 describe('the account row', () => {
-  it('names the owner in a browser and offers Sign out', () => {
+  it('names the owner in a browser, with a person in the circle, and offers Sign out', () => {
+    // The initial of "Owner" would read as an empty ring.
     expect(accountFor('browser')).toEqual({
       name: 'Owner',
-      initial: 'O',
+      avatar: { icon: 'user' },
       menu: [{ id: 'signOut', label: 'Sign out' }],
     });
   });
 
-  it('says This Mac in the desktop app, which has no sign-in, and offers nothing', () => {
-    expect(accountFor('desktop')).toEqual({ name: 'This Mac', initial: 'T', menu: [] });
+  it('says This Mac in the desktop app, with a laptop in the circle, and offers nothing: it has no sign-in', () => {
+    expect(accountFor('desktop')).toEqual({ name: 'This Mac', avatar: { icon: 'laptop' }, menu: [] });
+  });
+
+  it("shows a real name's initial once the server gives one, and keeps Owner for a blank one", () => {
+    expect(accountFor('browser', 'scotty')).toMatchObject({ name: 'scotty', avatar: { initial: 'S' } });
+    expect(accountFor('browser', '  ')).toMatchObject({ name: 'Owner', avatar: { icon: 'user' } });
+    // The app has nobody signed in, whatever it is told.
+    expect(accountFor('desktop', 'scotty')).toMatchObject({ name: 'This Mac', avatar: { icon: 'laptop' } });
   });
 });
 
@@ -46,6 +63,47 @@ describe('the gear', () => {
     for (const page of ['home', 'sessions', 'projects', 'memory', 'conversation', 'notFound'] as const) {
       expect(gearHolds(page), page).toBe(false);
     }
+  });
+});
+
+describe("the gear's menu rows", () => {
+  it('link to their pages, and the one for the current page says so', () => {
+    expect(gearItems('health')).toEqual([
+      { page: 'settings', label: 'Settings', href: '/settings', current: false },
+      { page: 'health', label: 'Health', href: '/health', current: true },
+    ]);
+    expect(gearItems('settings').map((i) => i.current)).toEqual([true, false]);
+    expect(gearItems('home').map((i) => i.current)).toEqual([false, false]);
+  });
+});
+
+describe('leaving the page on sign-out', () => {
+  const ok = async () => new Response('{"signedOut":true}', { status: 200 });
+
+  it('signs out, closes the socket, then replaces the document, so nothing of the session stays', async () => {
+    const steps: string[] = [];
+    await leave({
+      post: async () => {
+        steps.push('post');
+        return ok();
+      },
+      close: () => steps.push('close'),
+      replace: (url) => steps.push(`replace ${url}`),
+    });
+    expect(steps).toEqual(['post', 'close', 'replace /']);
+  });
+
+  it('stays on the page, signed in and connected, when the server refuses or is not reached', async () => {
+    const close = vi.fn();
+    const replace = vi.fn();
+    const refused = async () => new Response('{"error":"This request came from another site."}', { status: 403 });
+    await expect(leave({ post: refused, close, replace })).rejects.toThrow('This request came from another site.');
+    const unreachable = async () => {
+      throw new TypeError('Failed to fetch');
+    };
+    await expect(leave({ post: unreachable, close, replace })).rejects.toThrow("Sign out didn't reach the server.");
+    expect(close).not.toHaveBeenCalled();
+    expect(replace).not.toHaveBeenCalled();
   });
 });
 

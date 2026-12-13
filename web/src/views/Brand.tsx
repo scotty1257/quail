@@ -12,9 +12,10 @@ export const SUGGESTIONS = [
 ];
 
 /**
- * What an empty conversation shows: the bird (its egg spins in the corner of the chat area), the version, then mode and model, then the folder
- * (each left out when unknown; the folder is cut from the start because its end says which project), a line saying
- * what to do, and the suggested prompts. The terminal's header card, redrawn for a browser.
+ * What an empty conversation shows: the bird (its egg spins in the corner of the chat area), the version, then mode
+ * and model, then the folder (each left out when unknown; the folder is cut from the start because its end says
+ * which project), a line saying what to do, and the suggested prompts. The terminal's header card, redrawn for a
+ * browser.
  */
 export function EmptyConversation({
   version,

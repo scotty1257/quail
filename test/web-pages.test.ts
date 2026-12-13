@@ -151,7 +151,11 @@ describe('labels, loading and empty states', () => {
 
   it('says what each page is loading', () => {
     const loading = (el: Parameters<typeof html>[0]) => /role="progressbar" aria-label="([^"]+)"/.exec(html(el))?.[1];
-    expect(loading(createElement(HomePage, { request: never, onStart: async () => {} }))).toBe('Loading projects…');
+    expect(loading(createElement(HomePage, { request: never, onStart: async () => {}, startMode: 'code' }))).toBe(
+      'Loading projects…',
+    );
+    // A chat has no Project picker, so it has no projects to wait for.
+    expect(loading(createElement(HomePage, { request: never, onStart: async () => {} }))).toBeUndefined();
     expect(loading(createElement(SessionsPage, { request: never, query: '', onQuery: () => {} }))).toBe(
       'Loading conversations…',
     );

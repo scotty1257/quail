@@ -1,11 +1,19 @@
 import { describe, expect, it } from 'vitest';
-import { pickMode, showsProject } from '../web/src/pickers';
+import { pickMode, projectFor, showsProject } from '../web/src/pickers';
 
 describe("home's pickers", () => {
   it('offers a project for Code alone: a chat and a question have none', () => {
     expect(showsProject('code')).toBe(true);
     expect(showsProject('chat')).toBe(false);
     expect(showsProject('ask')).toBe(false);
+  });
+
+  it('starts a conversation in the chosen project only when the mode has one', () => {
+    expect(projectFor({ mode: 'code', project: '/srv/quail' })).toBe('/srv/quail');
+    expect(projectFor({ mode: 'code', project: '' })).toBe('');
+    // A folder that arrives after the mode changed (the app's folder dialog answers late) opens no chat in it.
+    expect(projectFor({ mode: 'chat', project: '/srv/quail' })).toBe('');
+    expect(projectFor({ mode: 'ask', project: '/srv/quail' })).toBe('');
   });
 
   it('keeps the chosen project while the mode still has one', () => {

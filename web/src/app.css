@@ -341,7 +341,10 @@ button.shell-account:focus-visible {
   outline-offset: var(--focus-outline-offset);
 }
 
-/* The avatar: one initial in a circle, a step up from the sidebar, the size of a small icon button (24px). */
+/*
+ * The avatar: a circle a step up from the sidebar, the size of a small icon button (24px), holding one initial or a
+ * 16px icon (a person for the owner, a laptop for the desktop app).
+ */
 .shell-avatar {
   display: flex;
   flex: none;
@@ -354,6 +357,11 @@ button.shell-account:focus-visible {
   font-size: var(--text-supporting-size);
   font-weight: var(--font-weight-semibold);
   line-height: 1;
+}
+
+.shell-avatar-icon {
+  width: var(--spacing-4);
+  height: var(--spacing-4);
 }
 
 .shell-account-name {
@@ -372,7 +380,8 @@ button.shell-account:focus-visible {
 /*
  * The chat area's corner: the spinning egg at the top right, in a row of its own so nothing scrolls under it. In a
  * conversation the row is the egg's height, above the conversation's column and as wide as the main area. On home it
- * takes no height: the egg hangs from it into the corner, where the centred column has nothing, and lets clicks through.
+ * takes no height: the egg hangs from it into the corner, where the centred column has nothing, and lets clicks
+ * through.
  */
 .chat-area {
   display: flex;

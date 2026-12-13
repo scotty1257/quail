@@ -1,5 +1,6 @@
-import { SideNavRenderContext } from '@astryxdesign/core/SideNav';
-import { createElement } from 'react';
+import { MobileNav } from '@astryxdesign/core/MobileNav';
+import { SideNav, SideNavRenderContext, SideNavSection } from '@astryxdesign/core/SideNav';
+import { createElement, type ReactElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { loadSidebar } from '../web/src/sidebar';
@@ -350,7 +351,11 @@ describe("the sidebar's foot", () => {
     expect(row).toContain('aria-haspopup="menu"');
     expect(row).toContain('aria-expanded="false"');
     expect(row).toContain('aria-label="Account: Owner"');
-    expect(row).toMatch(/<span class="shell-avatar" aria-hidden="true">O<\/span>/);
+    // A person in the circle: the initial of "Owner" would read as an empty ring.
+    expect(row).toMatch(
+      /<span class="shell-avatar" aria-hidden="true"><svg[^>]*\blucide-user\b[^>]*\bshell-avatar-icon\b/,
+    );
+    expect(row).not.toContain('>O<');
     expect(row).toMatch(/<span class="shell-account-name">Owner<\/span>/);
   });
 
@@ -375,7 +380,9 @@ describe("the sidebar's foot", () => {
     const html = foot(render({ current: 'home', client: 'desktop' }));
     expect(account(html)).toBeUndefined();
     expect(html).toMatch(/<div class="shell-account"[^>]*>/);
-    expect(html).toMatch(/<span class="shell-avatar" aria-hidden="true">T<\/span>/);
+    expect(html).toMatch(
+      /<span class="shell-avatar" aria-hidden="true"><svg[^>]*\blucide-laptop\b[^>]*\bshell-avatar-icon\b/,
+    );
     expect(html).toMatch(/<span class="shell-account-name">This Mac<\/span>/);
     expect(html).not.toContain('Sign out');
     expect(html).not.toContain('Owner');
@@ -388,7 +395,7 @@ describe("the sidebar's foot", () => {
     expect(html).toMatch(/^<div class="shell-foot shell-foot-rail"/);
     const row = account(html);
     expect(row).toContain('aria-label="Account: Owner"');
-    expect(row).toContain('>O<');
+    expect(row).toContain('lucide-user');
     expect(row).not.toContain('shell-account-name');
     expect(gear(html)).toContain('aria-current="page"');
     // The app's row is not a button, so the name is kept for a screen reader.
@@ -400,7 +407,11 @@ describe("the sidebar's foot", () => {
   it("shows both in the phone drawer, name and all, and neither on the phone's top bar", () => {
     const inMode = (mode: 'topbar' | 'drawer') =>
       renderToStaticMarkup(
-        createElement(SideNavRenderContext, { value: mode }, createElement(ShellFoot, { current: 'health' })),
+        createElement(
+          SideNavRenderContext,
+          { value: mode },
+          createElement(ShellFoot, { current: 'health', client: 'browser' }),
+        ),
       );
     const drawer = inMode('drawer');
     expect(account(drawer)).toContain('shell-account-name');
@@ -409,6 +420,39 @@ describe("the sidebar's foot", () => {
     stored({ 'quail.sidebar.collapsed': 'true' });
     expect(inMode('drawer')).not.toContain('shell-foot-rail');
     expect(inMode('topbar')).toBe('');
+  });
+
+  it("is held by a direct child of the drawer's nav, which the stylesheet's rule for the drawer relies on", () => {
+    // app.css pins the foot with `.astryx-mobile-nav-drawer nav > :has(> .shell-foot)`: Astryx's wrapper has no
+    // class, so an upgrade that nests it differently must fail here and not silently unpin the foot.
+    // Astryx loads the drawer only in a browser, so a static render cannot go through AppShell. This composes
+    // the same two parts: MobileNav, the drawer itself, around what SideNav hands a drawer (its `drawer-content`
+    // mode, which lists the same children as its `drawer` mode).
+    // createElement's types want Astryx's required `children` in the props object; they are passed as arguments.
+    const h = createElement as (type: unknown, props: object, ...children: ReactNode[]) => ReactElement;
+    const foot = createElement(ShellFoot, { current: 'home', client: 'browser' });
+    const sideNav = h(SideNav, { footer: foot }, h(SideNavSection, { title: 'Pages', isHeaderHidden: true }));
+    const html = renderToStaticMarkup(
+      h(
+        MobileNav,
+        { isOpen: true, onOpenChange: () => {}, header: 'Quail' },
+        h(SideNavRenderContext, { value: 'drawer-content' }, sideNav),
+      ),
+    );
+    expect(html).toMatch(/class="[^"]*\bastryx-mobile-nav-drawer\b/);
+    const nav = html.slice(html.indexOf('<nav'));
+    const footAt = nav.indexOf('<div class="shell-foot');
+    expect(footAt).toBeGreaterThan(-1);
+    // The tags still open where the foot starts, from the nav inwards.
+    const open: string[] = [];
+    for (const tag of nav.slice(0, footAt).matchAll(/<(\/?)([a-z][\w-]*)[^>]*?(\/?)>/g)) {
+      if (tag[3]) continue;
+      if (tag[1]) open.pop();
+      else open.push(tag[2]);
+    }
+    expect(open).toEqual(['nav', 'div']);
+    // And the wrapper opens right before the foot: the foot is its child, not a deeper descendant.
+    expect(nav.slice(0, footAt)).toMatch(/<div[^>]*>$/);
   });
 });
 

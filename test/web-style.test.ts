@@ -345,10 +345,14 @@ describe('the browser stylesheet', () => {
     expect(declared(wrapper, 'background-color')).toBe('var(--color-background-surface)');
   });
 
-  it('draws the avatar as a circle that holds one initial, and never squeezes it', () => {
+  it('draws the avatar as a circle that holds one initial or an icon, and never squeezes it', () => {
     expect(declared('.shell-avatar', 'border-radius')).toBe('50%');
     expect(declared('.shell-avatar', 'width')).toBe(declared('.shell-avatar', 'height'));
     expect(declared('.shell-avatar', 'flex')).toBe('none');
+    // Its icon is 16px in the 24px circle.
+    expect(lengthPx(declared('.shell-avatar-icon', 'width'))).toBe(16);
+    expect(lengthPx(declared('.shell-avatar-icon', 'height'))).toBe(16);
+    expect(lengthPx(declared('.shell-avatar', 'width'))).toBe(24);
   });
 
   it('gives the account button a focus ring and a hover, and fills the gear like a selected row on its pages', () => {
