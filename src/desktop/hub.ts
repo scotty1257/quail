@@ -107,6 +107,7 @@ export class SessionHub {
   /** Read-only watchers of every conversation's event frames. They are not clients and are never in `clients`. */
   private readonly observers = new Set<(e: ObservedEvent) => void>();
 
+  /** Passed to every host this hub builds; undefined on the cloud engine, which has no voice. */
   private readonly speak?: (markdown: string) => void;
 
   constructor(o: HubOptions) {

@@ -585,7 +585,13 @@ export class SessionHost {
     }
     if (live.turn === turn) live.turn = undefined;
     this.emitController(live, turnId, { kind: 'turn.ended', turnId, outcome });
-    if (outcome === 'done' && answer && live.session.config.voice.speak) this.speak?.(answer);
+    if (outcome === 'done' && answer && live.session.config.voice.speak) {
+      try {
+        this.speak?.(answer);
+      } catch {
+        // Speech is best-effort: a failing voice (a missing speaker, say) must never stop a turn or the queue.
+      }
+    }
     // Facts about the owner are saved a little after the turn, unless another turn starts first (memory.capture).
     scheduleCapture(live.session.config, live.session, (saved) =>
       this.emitEvent(live, undefined, { type: 'notice', text: captureNotice(saved.length) }),

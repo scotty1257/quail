@@ -435,6 +435,24 @@ describe('session host', () => {
       expect(spoken).toEqual([]);
     });
 
+    it('runs the queued message next when speak throws, as a missing speaker would', async () => {
+      const config = testConfig();
+      config.voice.speak = true;
+      host = new SessionHost({
+        config,
+        send: (f) => frames.push(f),
+        speak: () => {
+          throw new Error('say: command not found');
+        },
+      });
+      const { sessionId } = await openSession(projectDir(), { mode: 'chat' });
+      fake.script = [{ content: 'one two three four five', delayMs: 20 }, { content: 'second' }];
+      await submit(sessionId, 'first');
+      await host.handle(request('turn.submit', { sessionId, text: 'next', queue: true }));
+      await waitFor(() => (controllers('turn.ended').length >= 2 ? true : undefined), 'the queued turn to end');
+      expect(controllers('turn.ended').map((c) => c.outcome)).toEqual(['done', 'done']);
+    });
+
     it('does not speak without a speak option (the cloud hub passes none)', async () => {
       speakingHost(true, undefined);
       fake.script = [{ content: 'Done.' }];
