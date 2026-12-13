@@ -1,7 +1,19 @@
-import { closeSync, existsSync, ftruncateSync, mkdirSync, mkdtempSync, openSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import {
+  chmodSync,
+  closeSync,
+  existsSync,
+  ftruncateSync,
+  mkdirSync,
+  mkdtempSync,
+  openSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { Checkpoints } from '../src/checkpoints';
 
 /** A file of `bytes` zeros, sparse so the test writes almost nothing to disk. */
@@ -143,16 +155,121 @@ describe('checkpoints: a file made or changed since the turn started is not rest
     expect(can('src')).toBe(true);
   });
 
-  // The fail-closed reading: quail's own files of this turn ask too. A rewind would not bring them back as they are.
-  it("answers false for a file quail's own tool call made or changed this turn", async () => {
+  it('answers false for a file the checkpoint holds that quail changed this turn', async () => {
+    const { cwd, cps, can } = await project();
+    await toolCall(cps, () => writeFileSync(join(cwd, 'b.txt'), 'b2'));
+    expect(can('b.txt')).toBe(false);
+    expect(can('a.txt')).toBe(true);
+  });
+
+  // Asking before each `rm -f tmp.txt` of a file quail wrote a moment ago taught the owner to approve unread. A
+  // file the checkpoint lacks, still as quail's own tool call left it, has nothing of the owner's in it to lose.
+  it("answers true for a scratch file quail's own tool call made this turn, and for a folder of them", async () => {
     const { cwd, cps, can } = await project();
     await toolCall(cps, () => {
       writeFileSync(join(cwd, 'scratch.py'), 'print(1)');
-      writeFileSync(join(cwd, 'b.txt'), 'b2');
+      mkdirSync(join(cwd, 'tmp', 'deep'), { recursive: true });
+      writeFileSync(join(cwd, 'tmp', 'deep', 'out.txt'), 'out');
+      writeFileSync(join(cwd, 'docs', 'draft.md'), 'draft');
     });
+    expect(can('scratch.py')).toBe(true);
+    expect(can('tmp')).toBe(true);
+    // A folder the checkpoint holds, with a file of quail's in it and nothing else changed.
+    expect(can('docs')).toBe(true);
+    expect(cps.canRestore([join(cwd, 'scratch.py'), join(cwd, 'a.txt'), join(cwd, 'tmp')])).toBe(true);
+    // Later tool calls leave the answer alone, as long as they leave the file alone.
+    await toolCall(cps, () => writeFileSync(join(cwd, 'other.txt'), 'x'));
+    expect(can('scratch.py')).toBe(true);
+    await toolCall(cps, () => writeFileSync(join(cwd, 'scratch.py'), 'print(2)'));
+    expect(can('scratch.py')).toBe(true);
+  });
+
+  it("answers false for a scratch file of quail's that the owner then edited", async () => {
+    const { cwd, cps, can } = await project();
+    await toolCall(cps, () => {
+      writeFileSync(join(cwd, 'scratch.py'), 'print(1)');
+      writeFileSync(join(cwd, 'two.py'), 'print(2)');
+    });
+    writeFileSync(join(cwd, 'scratch.py'), 'print(1)  # and my own line');
+    // Before anything stages the edit, and after a tool call did.
     expect(can('scratch.py')).toBe(false);
-    expect(can('b.txt')).toBe(false);
+    expect(can('two.py')).toBe(true);
+    await toolCall(cps);
+    expect(can('scratch.py')).toBe(false);
+    // Even once a later tool call of quail's writes the file again: the owner's part went into it.
+    await toolCall(cps, () => writeFileSync(join(cwd, 'scratch.py'), 'print(3)'));
+    expect(can('scratch.py')).toBe(false);
+    expect(can('two.py')).toBe(true);
+  });
+
+  it('answers false for a file the owner made in a folder quail made', async () => {
+    const { cwd, cps, can } = await project();
+    await toolCall(cps, () => {
+      mkdirSync(join(cwd, 'tmp'));
+      writeFileSync(join(cwd, 'tmp', 'out.txt'), 'out');
+    });
+    writeFileSync(join(cwd, 'tmp', 'mine.txt'), 'mine');
+    expect(can('tmp')).toBe(false);
+    await toolCall(cps);
+    expect(can('tmp')).toBe(false);
+    expect(can('tmp', 'out.txt')).toBe(true);
+  });
+
+  // None of these changes what a rewind would bring back.
+  it('answers true for a checkpointed file that was only touched, rewritten with the same bytes, or chmodded', async () => {
+    const { cwd, cps, can } = await project();
+    const later = new Date(Date.now() + 5000);
+    utimesSync(join(cwd, 'a.txt'), later, later);
+    writeFileSync(join(cwd, 'b.txt'), 'b1');
+    chmodSync(join(cwd, 'src', 'x.ts'), 0o755);
+    for (const round of ['before a tool call stages them', 'after']) {
+      expect(can('a.txt'), round).toBe(true);
+      expect(can('b.txt'), round).toBe(true);
+      expect(can('src'), round).toBe(true);
+      await toolCall(cps);
+    }
+  });
+
+  it('answers true for a folder one of whose files is already gone', async () => {
+    const { cwd, cps, can } = await project();
+    writeFileSync(join(cwd, 'docs', 'two.md'), 'two');
+    await cps.settle();
+    await cps.snapshot('t2', 1);
+    await toolCall(cps, () => rmSync(join(cwd, 'docs', 'old.md')));
+    expect(can('docs')).toBe(true);
+  });
+
+  it('answers false for a folder in which a git repository was made this turn', async () => {
+    const { cwd, cps, can } = await project();
+    await toolCall(cps, () => {
+      mkdirSync(join(cwd, 'tmp', 'lib'), { recursive: true });
+      writeFileSync(join(cwd, 'tmp', 'lib', 'f.txt'), 'f');
+      const run = (...args: string[]) =>
+        execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@localhost', ...args], {
+          cwd: join(cwd, 'tmp', 'lib'),
+          env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' },
+          stdio: 'ignore',
+        });
+      run('init', '--quiet');
+      run('add', '-A');
+      run('commit', '--quiet', '-m', 'init');
+    });
+    expect(can('tmp')).toBe(false);
+    // And once its .git is gone, while the index still holds the folder as one commit id.
+    await toolCall(cps, () => rmSync(join(cwd, 'tmp', 'lib', '.git'), { recursive: true, force: true }));
+    expect(can('tmp')).toBe(false);
+    expect(can('tmp', 'lib', 'f.txt')).toBe(false);
+  });
+
+  it('starts at most three git processes for one check', async () => {
+    const { cwd, cps, can } = await project();
+    await toolCall(cps, () => writeFileSync(join(cwd, 'scratch.py'), 'print(1)'));
+    const gitSync = vi.spyOn(cps as unknown as { gitSync: (args: string[]) => string }, 'gitSync');
+    expect(can('scratch.py')).toBe(true);
+    expect(gitSync.mock.calls.length).toBeLessThanOrEqual(3);
+    gitSync.mockClear();
     expect(can('a.txt')).toBe(true);
+    expect(gitSync.mock.calls.length).toBeLessThanOrEqual(2);
   });
 
   it('answers false once the turn is over: no snapshot of the files as they are now exists', async () => {

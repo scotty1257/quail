@@ -1,6 +1,6 @@
 import { execFile, spawn, spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, lstatSync, realpathSync, statSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { link, readdir, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, relative, sep } from 'node:path';
@@ -169,6 +169,8 @@ export class Checkpoints {
    * rewind names them as left alone.
    */
   private nested: string[] = [];
+  /** Whether `nested` is what the index held when it was last asked; false after a reading that failed. */
+  private nestedKnown = false;
   /** By kind of notice: the list the owner was last told about, and the notice waiting to be taken (see announce). */
   private told = new Map<string, string>();
   private notices = new Map<string, string>();
@@ -346,10 +348,12 @@ export class Checkpoints {
    * Read which folders the index holds as nested repositories, and tell the owner (#191): /rewind restores nothing
    * inside them, and nothing else says so. Run at every snapshot and before a rewind is planned.
    *
-   * A failure here is not the snapshot's: the list stays as it was. What reads the list is safe without it, since
-   * canRestore reads the index itself and a rewind leaves alone whatever git reports as a gitlink.
+   * A failure here is not the snapshot's: the list stays as it was and is marked unknown. What reads the list is
+   * safe without it: canRestore answers no until it is read again, and a rewind leaves alone whatever git reports as
+   * a gitlink.
    */
   private async noteNestedRepos() {
+    this.nestedKnown = false;
     try {
       const { stdout } = await this.git(['ls-files', '--stage', '-z']);
       this.nested = gitlinkPaths(stdout).sort();
@@ -359,6 +363,7 @@ export class Checkpoints {
     } catch {
       return;
     }
+    this.nestedKnown = true;
     this.announce('nested', this.nested, nestedRepoNotice);
   }
 
@@ -701,30 +706,78 @@ export class Checkpoints {
   }
 
   /**
-   * True when a rewind would put every file under these paths back as it is now. That needs a turn running with a
-   * checkpoint of its own, and then three things, each read from git:
+   * True when nothing would be lost by deleting these paths: a rewind would put every file under them back as it is
+   * now, or the file is quail's own work of this turn. That needs a turn running with a checkpoint of its own, and
+   * then, each read from git:
    * - no untracked file under them: such a file is ignored or was never staged, so no snapshot holds it;
    * - none of them in, or holding, a git repository of its own. A snapshot stores a nested repository as one gitlink
    *   entry, not as files, and git lists nothing untracked inside it, which would read as "all held" (#181). The
-   *   gitlinks come from the shadow index as well as the disk: the index keeps one after the folder's `.git` is
-   *   removed or the repository moved away, and the disk check covers a repository not staged yet;
-   * - nothing under them made or changed since the turn's checkpoint (#199). The index is staged again around every
-   *   tool call, so it knows files the checkpoint never held (a note the owner saved mid-turn) and newer contents
-   *   than it holds; a rewind brings back the checkpoint's copy or nothing. This is the strict reading: quail's own
-   *   files of this turn count too, though the turn's record could tell them from the owner's.
-   * What the last staging left out (see add) is in no snapshot either.
+   *   gitlinks are the ones the turn's snapshot found, the ones staged or dropped since (they show in the diff with
+   *   the checkpoint, and the index keeps one after the folder's `.git` is removed), and, on disk, a repository not
+   *   staged yet;
+   * - every file under them that differs from the turn's checkpoint (#199) is one the checkpoint lacks, still
+   *   exactly as quail's own tool calls left it (the turn's record, where a file the owner made or touched holds a
+   *   marker no file matches). The index is staged again around every tool call, so it knows files the checkpoint
+   *   never held (a note the owner saved mid-turn) and newer contents than it holds; a rewind brings back the
+   *   checkpoint's copy or nothing. A scratch file quail wrote and nobody else touched has nothing of the owner's
+   *   in it, so deleting it loses nothing, while a file the checkpoint holds that changed this turn still asks.
+   * A file that is only gone, touched, rewritten with the same bytes or chmodded does not differ in what a rewind
+   * would bring back. What the last staging left out (see add) is in no snapshot.
+   *
+   * At most three git processes: untracked files, the diff with the checkpoint, and, only when that shows a file
+   * the checkpoint lacks, the diff with the turn's record.
    */
   private snapshotHolds(relPaths: string[]): boolean {
     const cp = this.list.at(-1);
-    if (!this.ready || this.failed || !cp || !this.turnTree) return false;
-    if (relPaths.some((p) => this.inNestedRepo(p) || this.leftOut.some((skipped) => overlaps(p, skipped))))
-      return false;
+    if (!this.ready || this.failed || !cp || !this.turnTree || !this.nestedKnown) return false;
+    const touches = (path: string) => relPaths.some((p) => overlaps(p, path));
+    if (relPaths.some((p) => this.inNestedRepo(p)) || [...this.leftOut, ...this.nested].some(touches)) return false;
     try {
       if (this.gitSync(['ls-files', '--others', '-z', '--', ...relPaths]) !== '') return false;
-      const gitlinks = gitlinkPaths(this.gitSync(['ls-files', '--stage', '-z']));
-      if (relPaths.some((p) => gitlinks.some((link) => overlaps(p, link)))) return false;
-      // Against the work tree, not the index: an edit made after the last tool call is not staged yet.
-      return this.gitSync(['diff-index', '--name-only', '-z', cp.sha, '--', ...relPaths]) === '';
+      // Limited to the top folders of the paths, not to the paths: a gitlink above one of them must show too.
+      const tops = [...new Set(relPaths.map((p) => p.split('/')[0]))];
+      let made = false;
+      for (const c of this.changedSync(cp.sha, tops)) {
+        if (!touches(c.path)) continue;
+        if (c.was === GITLINK_MODE || c.now === GITLINK_MODE) return false;
+        if (c.status === 'A') made = true;
+        else if (c.status !== 'D' && !this.sameContent(c)) return false;
+      }
+      if (!made) return true;
+      // Against the turn's record: anything but quail's own work as its tool calls left it differs from it.
+      return this.changedSync(this.turnTree, relPaths).every((c) => c.status === 'D' || this.sameContent(c));
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * The paths under `paths` whose file in the work tree differs from `tree`, synchronously. The plumbing command
+   * takes no lock and writes nothing, which matters beside the staging another session may be running; it also lists
+   * a file whose content is the same but whose date or mode changed (see sameContent). A nested repository is
+   * compared by its commit alone, so git starts no status in it.
+   */
+  private changedSync(tree: string, paths: string[]): Change[] {
+    const diff = ['diff-index', '--raw', '-z', '--no-renames', '--ignore-submodules=dirty', tree, '--', ...paths];
+    return rawChanges(this.gitSync(diff));
+  }
+
+  /**
+   * Whether a path git lists as modified has the content the tree has: a plain file on both sides whose bytes hash
+   * to the tree's blob. git gives no id for a file whose date changed since it was staged, so the file is hashed
+   * here; files over MAX_DIFF_BYTES are not read and count as changed.
+   */
+  private sameContent(c: Change): boolean {
+    const plain = /^100(644|755)$/;
+    if (c.status !== 'M' || !plain.test(c.was) || !plain.test(c.now)) return false;
+    if (!/^0+$/.test(c.nowId)) return c.nowId === c.wasId;
+    try {
+      const file = join(this.cwd, c.path);
+      const st = lstatSync(file);
+      if (!st.isFile() || st.size > MAX_DIFF_BYTES) return false;
+      const bytes = readFileSync(file);
+      const hash = createHash(c.wasId.length === 64 ? 'sha256' : 'sha1');
+      return hash.update(`blob ${bytes.length}\0`).update(bytes).digest('hex') === c.wasId;
     } catch {
       return false;
     }
@@ -1120,6 +1173,9 @@ interface Change {
   was: string;
   /** The mode staged now; `000000` when the path is gone. */
   now: string;
+  /** The blob (or commit) id on each side, as git printed it: all zeros when there is none or git did not hash. */
+  wasId: string;
+  nowId: string;
 }
 
 /** `git diff --raw -z` output as changes: `:<was> <now> <id> <id> <status>`, NUL, the path, NUL. */
@@ -1127,10 +1183,10 @@ function rawChanges(stdout: string): Change[] {
   const fields = stdout.split('\0');
   const changes: Change[] = [];
   for (let i = 0; i + 1 < fields.length; i += 2) {
-    const m = /^:(\d{6}) (\d{6}) \S+ \S+ ([A-Z])/.exec(fields[i]);
+    const m = /^:(\d{6}) (\d{6}) ([0-9a-f]+) ([0-9a-f]+) ([A-Z])/.exec(fields[i]);
     // Fail closed: a record that can't be read stops the rewind before anything is touched.
     if (!m) throw new Error(`could not read git's list of changes (${fields[i].slice(0, 40)})`);
-    changes.push({ was: m[1], now: m[2], status: m[3], path: fields[i + 1] });
+    changes.push({ was: m[1], now: m[2], wasId: m[3], nowId: m[4], status: m[5], path: fields[i + 1] });
   }
   return changes;
 }
