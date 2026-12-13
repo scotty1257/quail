@@ -8,7 +8,7 @@ import type { DesktopCommand, RecentFolder, WindowState } from '../web/src/deskt
  */
 
 /** What a menu item asks for: a command for a window's page, or one the main process carries out itself. */
-export type MenuCommand = DesktopCommand | 'openFolderDialog' | 'newWindow' | 'settings';
+export type MenuCommand = DesktopCommand | 'openFolderDialog' | 'openFileDialog' | 'newWindow' | 'settings';
 
 export interface MenuState {
   recent: RecentFolder[];
@@ -56,9 +56,11 @@ export function menuTemplate(
       { label: 'New Window', accelerator: 'CmdOrCtrl+Shift+N', click: () => send('newWindow') },
       separator,
       { label: 'Open Folder…', accelerator: 'CmdOrCtrl+O', click: () => send('openFolderDialog') },
+      { label: 'Open File…', accelerator: 'CmdOrCtrl+Alt+O', click: () => send('openFileDialog') },
       { label: 'Open Recent', submenu: openRecent(s.recent, s.home, send) },
       separator,
       { role: 'close' },
+      { label: 'Save', accelerator: 'CmdOrCtrl+S', click: () => send({ kind: 'save' }) },
       ...(mac ? [] : [separator, settings, separator, { role: 'quit' } as const]),
     ],
   };

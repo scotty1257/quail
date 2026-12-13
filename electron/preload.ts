@@ -2,6 +2,8 @@ import { contextBridge, type IpcRendererEvent, ipcRenderer } from 'electron';
 import {
   type DesktopBridge,
   type DesktopCommand,
+  type DocumentRead,
+  type DocumentSaved,
   PORT_CLOSED_MESSAGE,
   PORT_MESSAGE,
   type RecentFolder,
@@ -26,6 +28,9 @@ const bridge: DesktopBridge = {
   reveal: (path) => ipcRenderer.send(IPC.reveal, path),
   openSettingsFile: () => ipcRenderer.send(IPC.openSettingsFile),
   engineInfo: () => ipcRenderer.invoke(IPC.engineInfo) as ReturnType<DesktopBridge['engineInfo']>,
+  readDocument: (path) => ipcRenderer.invoke(IPC.readDocument, path) as Promise<DocumentRead>,
+  saveDocument: (o) => ipcRenderer.invoke(IPC.saveDocument, o) as Promise<DocumentSaved>,
+  documentEdited: (edited) => ipcRenderer.send(IPC.documentEdited, edited === true),
   onCommand: (fn) => {
     const listener = (_event: IpcRendererEvent, command: DesktopCommand) => fn(command);
     ipcRenderer.on(IPC.command, listener);

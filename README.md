@@ -873,6 +873,12 @@ settings a browser can't (`local.*`, auto-approve, the sandbox, permissions), sh
 the engine's last output whenever it has stopped unexpectedly. `/say` reads answers aloud, and macOS Dictation types
 for you.
 
+**Markdown.** Quail is also a Markdown reader and editor. A `.md` file opened from Finder, with `open`, Open With or
+File ▸ Open File… (⌥⌘O) gets a window of its own showing it rendered; Edit puts an editor beside a live preview and
+⌘S saves. Closing with unsaved changes asks first, and a file another app saved meanwhile is never overwritten
+without asking. To make Quail the Mac's default app for Markdown, build it, then run `npm run
+desktop:default-markdown` once; it stays the default across rebuilds.
+
 The SwiftUI Mac app it replaces (`npm run mac:app`, [docs/desktop/swift-app.md](docs/desktop/swift-app.md)) stays
 buildable until it is removed.
 

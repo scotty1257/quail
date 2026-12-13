@@ -8,12 +8,13 @@ import { Connection, type ConnectionState, readSignedIn } from './connection';
 import { type CommandView, desktopBridge, offlineText, recordsFolder, runCommand, windowView } from './desktop';
 import { portSocket } from './portsocket';
 import { loadRecent, recentItems, type SavedConversation } from './recent';
-import { desktopRoute, parseRoute, type Route, routePath, scrollKey } from './router';
+import { desktopRoute, parseRoute, type Route, routePath, scrollKey, webRoute } from './router';
 import { Conversations } from './store';
 import { applyTheme, readTheme } from './theme';
 import { trackViewport } from './viewport';
 import { ApprovePage } from './views/Approve';
 import { Conversation } from './views/Conversation';
+import { DocumentPage } from './views/Document';
 import { HealthPage } from './views/Health';
 import { type Handover, HomePage, type StartOptions, startConversation } from './views/Home';
 import { MemoryPage } from './views/Memory';
@@ -29,7 +30,8 @@ import { Enroll, SignIn } from './views/SignIn';
 const bridge = desktopBridge();
 
 /** A route from an address; the app has no sign-in pages. */
-const routeFor = (address: string): Route => (bridge ? desktopRoute(parseRoute(address)) : parseRoute(address));
+const routeFor = (address: string): Route =>
+  bridge ? desktopRoute(parseRoute(address)) : webRoute(parseRoute(address));
 
 /** The one connection the page keeps: to the app's engine over a port, or to the server that served it. */
 function makeConnection(): Connection {
@@ -289,6 +291,8 @@ function Body({
       return <HealthPage request={request} version={connection.engineVersion} />;
     case 'approve':
       return <ApprovePage />;
+    // A document opens only as its own window's first page (the root render), never inside the app's shell.
+    case 'document':
     case 'notFound':
       return (
         <Page title="Not found">
@@ -300,7 +304,11 @@ function Body({
   }
 }
 
-connection.connect();
+/** A Markdown document the app opened shows in a window of its own, with no sidebar and no engine. */
+const startRoute = routeFor(location.pathname + location.search);
+const documentPath = bridge && startRoute.page === 'document' ? startRoute.path : undefined;
+
+if (documentPath === undefined) connection.connect();
 trackViewport();
 try {
   applyTheme(readTheme(localStorage));
@@ -311,6 +319,6 @@ const root = document.getElementById('root');
 if (root)
   createRoot(root).render(
     <Root>
-      <App />
+      {bridge && documentPath !== undefined ? <DocumentPage path={documentPath} desktop={bridge} /> : <App />}
     </Root>,
   );

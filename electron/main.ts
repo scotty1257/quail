@@ -39,6 +39,7 @@ import { configPath } from '../src/paths';
 import { QUAIL_VERSION } from '../src/version';
 import { SECURITY_HEADERS } from '../src/web/static';
 import type { DesktopCommand, EngineInfo, WindowState } from '../web/src/desktop';
+import { parseRoute } from '../web/src/router';
 import {
   conversationHidden,
   conversationPath,
@@ -48,6 +49,14 @@ import {
   quitStep,
   windowShowing,
 } from './attention';
+import {
+  asSaveRequest,
+  DocumentGrants,
+  documentPagePath,
+  isMarkdownFile,
+  readDocument,
+  saveDocument,
+} from './documents';
 import { type EngineChild, type EngineStopped, EngineSupervisor } from './engineproc';
 import { IPC } from './ipc';
 import { droppedFolder, linkAction } from './links';
@@ -161,7 +170,10 @@ const notifications = new Set<Notification>();
 /** The last engine-stopped notification, replaced by the next so a backing-off engine shows one, not six. */
 let engineNotice: Notification | undefined;
 
-/** Folders handed to the app (dropped on the Dock icon, Open With) before its windows could take them. */
+/** The Markdown documents each window may read and save: only those the app opened in it. */
+const documents = new DocumentGrants();
+
+/** Folders and documents handed to the app (dropped on the Dock icon, Open With) before its windows could take them. */
 const handedFolders: string[] = [];
 let launched = false;
 
@@ -241,7 +253,8 @@ async function launch(): Promise<void> {
     updateMenu();
   });
   app.on('browser-window-blur', updateMenu);
-  restoreWindows();
+  // A file or folder opened from Finder to launch the app gets its own window, so no empty Home window is added.
+  restoreWindows(handedFolders.length > 0);
   launched = true;
   for (const path of handedFolders.splice(0)) openHandedFolder(path);
   app.on('activate', () => {
@@ -303,10 +316,10 @@ function plainResponse(status: number, text: string): Response {
   });
 }
 
-/** Opens the windows open at the last Quit, or one Home window when there were none. */
-function restoreWindows(): void {
+/** Opens the windows open at the last Quit, or one Home window when there were none and nothing else will open. */
+function restoreWindows(opening: boolean): void {
   const records = restorable(readJson(windowsFile()));
-  if (records.length === 0) createWindow('/');
+  if (records.length === 0 && !opening) createWindow('/');
   for (const record of records) createWindow(record.path, record.bounds);
 }
 
@@ -371,6 +384,8 @@ function createWindow(path: string, bounds?: WindowRecord['bounds']): BrowserWin
   const contents = win.webContents;
   const id = contents.id;
   guardNavigation(contents);
+  const route = parseRoute(path);
+  if (route.page === 'document') showsDocument(win, route.path);
   win.once('ready-to-show', () => win.show());
   // A new page (a reload, Settings from the menu) shows nothing and hears no command until it says what it shows.
   contents.on('did-navigate', () => {
@@ -383,12 +398,45 @@ function createWindow(path: string, bounds?: WindowRecord['bounds']): BrowserWin
   win.on('moved', scheduleSaveWindows);
   win.on('resized', scheduleSaveWindows);
   win.on('closed', () => {
+    documents.closed(id);
     windowStates.delete(id);
     inbox.closed(id);
     scheduleSaveWindows();
   });
   void win.loadURL(`${APP_ORIGIN}${path}`);
   return win;
+}
+
+/**
+ * Lets a window read and save a document, and gives it the Mac's document-window touches: the file's icon in the
+ * title bar (⌘-click it for the folders above) and a question before closing with unsaved changes, which the page
+ * asks for by holding its unload while edited.
+ */
+function showsDocument(win: BrowserWindow, path: string): void {
+  documents.grant(win.webContents.id, path);
+  if (process.platform === 'darwin') win.setRepresentedFilename(path);
+  win.webContents.on('will-prevent-unload', (event) => {
+    const name = path.slice(path.lastIndexOf('/') + 1);
+    const choice = dialog.showMessageBoxSync(win, {
+      type: 'warning',
+      message: `Discard your changes to ${name}?`,
+      detail: 'They have not been saved.',
+      buttons: ['Discard Changes', 'Cancel'],
+      defaultId: 1,
+      cancelId: 1,
+    });
+    // preventDefault here lets the unload go ahead.
+    if (choice === 0) event.preventDefault();
+  });
+}
+
+/** Opens a Markdown document: brings forward the window already showing it, or opens a window on it. */
+function openDocument(path: string): void {
+  const id = documents.windowShowing(path);
+  const win = id === undefined ? undefined : windowWithContents(id);
+  if (win) bringToFront(win);
+  else createWindow(documentPagePath(path));
+  app.addRecentDocument(path);
 }
 
 /**
@@ -457,6 +505,20 @@ function listenToPages(): void {
     if (typeof path === 'string' && isAbsolute(path)) shell.showItemInFolder(path);
   });
   listen(IPC.openSettingsFile, () => openSettingsFile());
+  listen(IPC.documentEdited, (event, edited) => {
+    BrowserWindow.fromWebContents(event.sender)?.setDocumentEdited(edited === true);
+  });
+  answer(IPC.readDocument, (event, path) => {
+    if (typeof path !== 'string' || !documents.allows(event.sender.id, path))
+      return { ok: false, error: 'This window may only open the document it was opened on.' };
+    return readDocument(path);
+  });
+  answer(IPC.saveDocument, (event, value) => {
+    const save = asSaveRequest(value);
+    if (!save || !documents.allows(event.sender.id, save.path))
+      return { ok: false, error: 'This window may only save the document it was opened on.' };
+    return saveDocument(save.path, save.text, save.mtimeMs, save.force);
+  });
   answer(IPC.chooseFolder, (event) => chooseFolder(event.sender));
   answer(IPC.recentFolders, () => recentFolders().filter((f) => existsSync(f.path)));
   answer(IPC.forgetFolder, (_event, path) => {
@@ -617,6 +679,7 @@ function runMenuCommand(command: MenuCommand): void {
   if (command === 'newWindow') createWindow('/');
   else if (command === 'settings') showSettings();
   else if (command === 'openFolderDialog') void openFolderFromDialog();
+  else if (command === 'openFileDialog') void openFileFromDialog();
   else if (command.kind === 'openFolder') openInFrontWindow(command);
   else if (command.kind === 'openConversation') showConversation(command.sessionId);
   else sendToFocusedWindow(command);
@@ -631,6 +694,17 @@ function sendToFocusedWindow(command: DesktopCommand): void {
 async function openFolderFromDialog(): Promise<void> {
   const path = await pickFolder(BrowserWindow.getFocusedWindow() ?? undefined);
   if (path) openInFrontWindow({ kind: 'openFolder', path });
+}
+
+/** File ▸ Open File…: the native file dialog, for Markdown files, each chosen one in a window of its own. */
+async function openFileFromDialog(): Promise<void> {
+  const options: OpenDialogOptions = {
+    properties: ['openFile', 'multiSelections'],
+    filters: [{ name: 'Markdown', extensions: ['md', 'markdown', 'mdown', 'mkd'] }],
+  };
+  const win = BrowserWindow.getFocusedWindow();
+  const result = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options);
+  for (const path of result.filePaths) if (isMarkdownFile(path)) openDocument(path);
 }
 
 /** The Settings page in the focused window, without reloading its page when it can route there (settingsOpening). */
@@ -649,9 +723,13 @@ function openInFrontWindow(command: Extract<DesktopCommand, { kind: 'openFolder'
   inbox.send((front ?? createWindow('/')).webContents.id, command);
 }
 
-/** A path dropped on the Dock icon or opened with Quail: a folder starts a conversation, anything else is ignored. */
+/**
+ * A path dropped on the Dock icon or opened with Quail (Finder, `open`): a folder starts a conversation, a Markdown
+ * file opens in a document window, and anything else is ignored.
+ */
 function openHandedFolder(path: string): void {
   if (isFolder(path)) openInFrontWindow({ kind: 'openFolder', path });
+  else if (isMarkdownFile(path)) openDocument(path);
 }
 
 function isFolder(path: string): boolean {

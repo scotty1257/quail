@@ -13,6 +13,10 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
   and `local.*`, `/say` reads answers aloud, and Health warns when the app couldn't read your login shell's
   environment. Make the "Quail Local Signing" certificate once and macOS keeps the app's permissions across
   rebuilds (docs/desktop/app.md). It replaces the SwiftUI Mac app, which stays buildable until it is removed.
+- **Quail reads and edits Markdown.** Open a `.md` file from Finder, with Open With or with File ▸ Open File… (⌥⌘O)
+  and it gets a Quail window of its own, rendered for reading. Edit shows an editor beside a live preview, ⌘S saves,
+  and closing with unsaved changes asks first. If another app saved the file meanwhile, Quail asks before
+  overwriting it. `npm run desktop:default-markdown` makes Quail the Mac's default app for Markdown.
 - `checks.tryIt = true` (off by default): when a turn changes UI files such as pages, components, styles or app views, quail sends the model back once to start what it built and use it, with the browser or screen tools it has, before it finishes.
 - quail remembers what it learns about you as you talk, without asking, and says so in one line (`/memory undo` takes it back). Set `memory.capture` to `ask` to review at the end of a chat instead, or `off`.
 - Every memory knows what kind of fact it is (who you are, a preference, a person, a routine, a goal, a project) and who it mentions. `/memory` lists them by kind; `/memory edit`, `/memory forget`, `/memory history` and `/memory undo` correct them, and `quail memory export` writes the whole history.

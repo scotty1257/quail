@@ -1,0 +1,177 @@
+import { Banner } from '@astryxdesign/core/Banner';
+import { Button } from '@astryxdesign/core/Button';
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import type { DesktopBridge } from '../desktop';
+import { documentTitle, documentView, splitMode } from '../document';
+import { Markdown } from '../markdown';
+import { LoadError, Loading } from './page';
+
+/** What the window knows about its file: the text on disk when last read or saved, and that moment's mtime. */
+interface OnDisk {
+  saved: string;
+  mtimeMs?: number;
+}
+
+/**
+ * A Markdown document in a window of its own, the page Quail shows for a .md file opened from Finder. It reads the
+ * file through the app's bridge, shows it rendered, and Edit puts an editor beside a live preview. Save (⌘S) writes
+ * it back; a file another app changed since is never overwritten without asking. It needs no engine.
+ */
+export function DocumentPage({ path, desktop }: { path: string; desktop: DesktopBridge }): ReactNode {
+  const [disk, setDisk] = useState<OnDisk>();
+  const [text, setText] = useState('');
+  const [error, setError] = useState<string>();
+  const [changedOnDisk, setChangedOnDisk] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const width = useWindowWidth();
+  const edited = disk !== undefined && documentView({ saved: disk.saved, text }).edited;
+
+  const load = useCallback(async () => {
+    const read = await desktop.readDocument(path);
+    if (!read.ok) {
+      setError(read.error);
+      return;
+    }
+    setError(undefined);
+    setChangedOnDisk(false);
+    setDisk({ saved: read.text, mtimeMs: read.mtimeMs });
+    setText(read.text);
+  }, [desktop, path]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  // Another app may have saved the file while this window was in the background: with nothing edited here, show
+  // theirs. With edits here, Save finds the change and asks.
+  const latest = useRef({ edited, disk });
+  latest.current = { edited, disk };
+  useEffect(() => {
+    const onFocus = async () => {
+      const { edited: dirty, disk: known } = latest.current;
+      if (dirty || !known) return;
+      const read = await desktop.readDocument(path);
+      if (read.ok && read.mtimeMs !== known.mtimeMs) {
+        setDisk({ saved: read.text, mtimeMs: read.mtimeMs });
+        setText(read.text);
+      }
+    };
+    addEventListener('focus', onFocus);
+    return () => removeEventListener('focus', onFocus);
+  }, [desktop, path]);
+
+  const save = useCallback(
+    async (force = false) => {
+      const { disk: known } = latest.current;
+      if (!known || saving) return;
+      setSaving(true);
+      const body = text;
+      const saved = await desktop.saveDocument({ path, text: body, mtimeMs: known.mtimeMs, force });
+      setSaving(false);
+      if (saved.ok) {
+        setDisk({ saved: body, mtimeMs: saved.mtimeMs });
+        setChangedOnDisk(false);
+        setError(undefined);
+      } else if (saved.changed) setChangedOnDisk(true);
+      else setError(saved.error);
+    },
+    [desktop, path, text, saving],
+  );
+
+  // A window's menu commands wait until its page says what it shows; a document has no conversation to report.
+  useEffect(() => desktop.state({ canStop: false, approvalWaiting: false }), [desktop]);
+
+  // ⌘S arrives as a menu command; it saves even with nothing edited, as a Mac app does, which is harmless.
+  const saveRef = useRef(save);
+  saveRef.current = save;
+  useEffect(() => desktop.onCommand((c) => c.kind === 'save' && void saveRef.current()), [desktop]);
+
+  useEffect(() => {
+    document.title = documentTitle(path, edited);
+    desktop.documentEdited(edited);
+    // Closing the window with unsaved changes asks first: the app's main process shows the question.
+    const guard = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    if (edited) addEventListener('beforeunload', guard);
+    return () => removeEventListener('beforeunload', guard);
+  }, [desktop, path, edited]);
+
+  const folder = path.slice(0, path.lastIndexOf('/')) || '/';
+  const layout = editing ? splitMode(width) : 'read';
+  return (
+    <div className="doc-window">
+      <header className="doc-bar">
+        <div className="doc-name">
+          <span className="doc-file">{documentTitle(path, false)}</span>
+          <span className="doc-folder">{folder}</span>
+        </div>
+        <div className="doc-actions">
+          {edited && <span className="doc-status">Edited</span>}
+          <Button
+            variant="secondary"
+            label={editing ? 'Done' : 'Edit'}
+            onClick={() => setEditing((e) => !e)}
+            isDisabled={disk === undefined}
+          />
+          <Button
+            variant="primary"
+            label={saving ? 'Saving…' : 'Save'}
+            onClick={() => void save()}
+            isDisabled={!edited || saving}
+          />
+        </div>
+      </header>
+      {changedOnDisk && (
+        <Banner
+          status="warning"
+          title={`${documentTitle(path, false)} changed on disk since you opened it.`}
+          description="Save anyway to keep your version, or reload to take the one on disk and lose your changes here."
+          collapsible={false}
+          endContent={
+            <>
+              <Button variant="ghost" size="sm" label="Reload from disk" onClick={() => void load()} />
+              <Button variant="secondary" size="sm" label="Save anyway" onClick={() => void save(true)} />
+            </>
+          }
+        />
+      )}
+      {error && <LoadError what="this document" error={error} onRetry={() => void load()} />}
+      {!disk && !error && <Loading text="Opening…" />}
+      {disk && (
+        <div className={`doc-body doc-${layout}`}>
+          {layout !== 'read' && (
+            <textarea
+              className="doc-editor"
+              aria-label={`Edit ${documentTitle(path, false)}`}
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              spellCheck
+              // biome-ignore lint/a11y/noAutofocus: Edit was just pressed, so the editor is where the owner is going.
+              autoFocus
+            />
+          )}
+          {layout !== 'stacked' && (
+            <article className="doc-preview">
+              <div className="doc-page">
+                <Markdown text={text} />
+              </div>
+            </article>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function useWindowWidth(): number {
+  const [width, setWidth] = useState(() => innerWidth);
+  useEffect(() => {
+    const onResize = () => setWidth(innerWidth);
+    addEventListener('resize', onResize);
+    return () => removeEventListener('resize', onResize);
+  }, []);
+  return width;
+}
