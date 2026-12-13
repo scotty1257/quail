@@ -26,11 +26,18 @@ export const MARKDOWN_TYPE = 'net.daringfireball.markdown';
 const MAIN = 'dist/desktop-main.mjs';
 
 /**
- * What the app runs from dist/: the main process, the preload, the engine, the screen helper's Swift source (the
- * engine compiles it on first use) and the web client. Nothing else from the checkout goes in: not the sources, the
- * tests, macos/, the CLI bundles or the source maps.
+ * What the app runs from dist/: the main process, the preload, the engine, the CAD reader's worker, the screen
+ * helper's Swift source (the engine compiles it on first use) and the web client. Nothing else from the checkout goes
+ * in: not the sources, the tests, macos/, the CLI bundles or the source maps.
  */
-const APP_FILES = [MAIN, 'dist/desktop-preload.cjs', 'dist/desktop-engine.mjs', 'dist/screen-helper.swift', 'dist/web'];
+const APP_FILES = [
+  MAIN,
+  'dist/desktop-preload.cjs',
+  'dist/desktop-engine.mjs',
+  'dist/cad-worker.js',
+  'dist/screen-helper.swift',
+  'dist/web',
+];
 
 /**
  * The app's Info.plist additions. Reminders goes through osascript, so macOS asks for Apple Events in Quail's name

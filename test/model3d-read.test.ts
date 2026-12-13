@@ -192,7 +192,7 @@ describe('readModel', () => {
     await expect(readModel(temp('empty.stl', 'solid e\nendsolid e\n'))).rejects.toThrow(/Check that it is the part/);
     await expect(readModel(temp('notes.stl', 'hello'))).rejects.toThrow(/Check that it is an STL file/);
     await expect(readModel(temp('part.dwg', 'x'))).rejects.toThrow(/Export the part as one of those/);
-    await expect(readModel(temp('part.step', 'x'))).rejects.toThrow(/Export it as STL, OBJ or PLY/);
+    await expect(readModel(temp('part.step', 'x'))).rejects.toThrow(/part\.step.*Check that it is a STEP file/);
     const locked = temp('locked.stl', readFileSync(fixture('cube.stl')));
     chmodSync(locked, 0o000);
     await expect(readModel(locked)).rejects.toThrow(/locked\.stl.*Check the file's permissions/);

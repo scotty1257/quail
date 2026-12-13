@@ -28,6 +28,18 @@ export class ModelError extends Error {
 export const EXPORT_AGAIN = 'Export it again from the program that made it.';
 
 /**
+ * A file system error reading `name` as a ModelError in words: the common codes plainly, anything else with the
+ * system's own message. It reads only the error's `code`, so this module still imports nothing from Node.
+ */
+export function unreadable(error: unknown, name: string): ModelError {
+  const code = (error as { code?: unknown }).code;
+  if (code === 'ENOENT') return new ModelError(`${name}: there is no such file. Check the path.`);
+  if (code === 'EACCES' || code === 'EPERM')
+    return new ModelError(`quail isn't allowed to read ${name}. Check the file's permissions.`);
+  return new ModelError(`quail can't read ${name}: ${(error as Error).message}. Check the path and try again.`);
+}
+
+/**
  * The largest file quail reads: 500 MB. It is just under V8's longest string (about 512 MiB), so a text STL, OBJ or
  * PLY of that size can still be decoded in one piece, and it holds a binary STL of 10 million triangles, double
  * MAX_TRIANGLES. Reading it into memory costs little against the 48 GB Mac quail runs on.

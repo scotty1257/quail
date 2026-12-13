@@ -142,6 +142,7 @@ describe('packagerOptions', () => {
       '/dist/desktop-main.mjs',
       '/dist/desktop-preload.cjs',
       '/dist/desktop-engine.mjs',
+      '/dist/cad-worker.js',
       '/dist/screen-helper.swift',
       '/dist/web',
       '/dist/web/index.html',
@@ -151,6 +152,7 @@ describe('packagerOptions', () => {
       '/node_modules/zod/package.json',
       '/node_modules/@vscode',
       '/node_modules/@vscode/tree-sitter-wasm/wasm/tree-sitter-typescript.wasm',
+      '/node_modules/occt-import-js/dist/occt-import-js.wasm',
     ])
       expect(ignore(kept), kept).toBe(false);
     for (const dropped of [
