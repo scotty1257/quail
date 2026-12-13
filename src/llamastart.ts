@@ -5,7 +5,7 @@ import { delimiter, dirname, isAbsolute, join } from 'node:path';
 import type { Config, LocalServer } from './config';
 import { isRouterList } from './llm/llamaserver';
 import { localBaseUrl } from './llm/providers';
-import { mtpModelIds } from './localmodels';
+import { mtpModelIds, noFlashAttnModelIds } from './localmodels';
 import { configPath, dataDir } from './paths';
 import { ensurePrivateDir, writePrivateFile } from './privatefs';
 
@@ -122,10 +122,11 @@ export async function llamaHealth(port: number, timeoutMs = 2000): Promise<Llama
  * The arguments quail starts llama-server with: router mode on the models folder, bound to this machine only, then
  * `[local] args`. `--models-max 1` keeps one model in memory: on the 48 GB Mac the 35B leaves no room for a second,
  * so asking for another unloads it first. The router passes the model arguments in `[local] args` (`-c`, `-np`,
- * `-fa`, `--jinja`, `-ngl`) on to the server it starts for each model, which it shows in `/v1/models` as
- * `--ctx-size 131072 --parallel 1 --flash-attn on --jinja --n-gpu-layers 99`; `--host` and `--port` stay its own (each
- * model's server gets a free port on 127.0.0.1). No `--mmproj`: the router gives a model the vision projector in its
- * folder by itself (src/localmodels.ts). `preset` is the `--models-preset` file from writeMtpPreset, when there is one.
+ * `--jinja`, `-ngl`) on to the server it starts for each model, which it shows in `/v1/models` as
+ * `--ctx-size 131072 --parallel 1 --jinja --n-gpu-layers 99`, plus `--flash-attn` from the preset; `--host` and
+ * `--port` stay its own (each model's server gets a free port on 127.0.0.1). No `--mmproj`: the router gives a model
+ * the vision projector in its folder by itself (src/localmodels.ts). `preset` is the `--models-preset` file from
+ * writeModelsPreset, when there is one.
  */
 export function llamaServerArgv(local: LocalServer, preset?: string): string[] {
   return [
@@ -144,34 +145,63 @@ export function llamaServerArgv(local: LocalServer, preset?: string): string[] {
 
 /**
  * Characters that would end a section name or start a key, value or comment in the preset INI. A model id with one
- * gets no section: it runs without MTP rather than risk the file saying something else.
+ * gets no section: it runs with the global settings rather than risk the file saying something else.
  */
 const INI_UNSAFE = /[[\]=;#\r\n]/;
 
+const iniSafe = (id: string) => Boolean(id) && id === id.trim() && !INI_UNSAFE.test(id);
+
+/** What the models preset sets: the global flash attention switch and the models that get their own keys. */
+export interface ModelsPreset {
+  /** Write `flash-attn = on` for every model (`[*]`) and `off` for each of `noFlashAttnIds`. */
+  flashAttn: boolean;
+  /** Models with MTP layers, which get `spec-type = draft-mtp`. */
+  mtpIds: string[];
+  /** Models whose architecture Metal has no flash-attention kernel for (NO_FLASH_ATTN_ARCHS, src/localmodels.ts). */
+  noFlashAttnIds: string[];
+}
+
 /**
- * The `--models-preset` INI that turns on MTP drafting (`--spec-type draft-mtp`) for each of `ids`, or undefined when
- * none can have it. The router adds a section's keys (long flag names without dashes) to the arguments of that
- * model's server only. Per model, because a model without MTP layers fails to load with the flag ("context type MTP
- * requested but model doesn't contain MTP layers"), so it can't go in `[local] args`. Measured on the 48 GB Mac:
- * Qwen3.8-27B Q6_K went from 11 to 20–23 tok/s and Ornith-1.5-35B-A3B from 85 to 88–108, prefill unchanged; draft
- * length 2 was slower and 4 no better, so llama.cpp's default of 3 stays.
+ * The `--models-preset` INI, or undefined when there is nothing to write. The router adds a section's keys (long flag
+ * names without dashes) to the arguments of that model's server; `[*]` applies to every model and a model's own
+ * section overrides it. A flag on the router's own command line wins over both, which is why flash attention isn't in
+ * the default `[local] args`: the preset could not turn it off for one model.
+ *
+ * MTP drafting is per model because a model without MTP layers fails to load with the flag ("context type MTP
+ * requested but model doesn't contain MTP layers"). Measured on the 48 GB Mac: Qwen3.8-27B Q6_K went from 11 to
+ * 20–23 tok/s and Ornith-1.5-35B-A3B from 85 to 88–108, prefill unchanged; draft length 2 was slower and 4 no better,
+ * so llama.cpp's default of 3 stays.
  */
-export function mtpPresetIni(ids: string[]): string | undefined {
-  const safe = ids.filter((id) => id && id === id.trim() && !INI_UNSAFE.test(id));
-  if (!safe.length) return undefined;
-  return safe.map((id) => `[${id}]\nspec-type = draft-mtp\n`).join('\n');
+export function modelsPresetIni({ flashAttn, mtpIds, noFlashAttnIds }: ModelsPreset): string | undefined {
+  const keys = new Map<string, string[]>();
+  const add = (id: string, line: string) => {
+    if (iniSafe(id)) keys.set(id, [...(keys.get(id) ?? []), line]);
+  };
+  for (const id of mtpIds) add(id, 'spec-type = draft-mtp');
+  if (flashAttn) for (const id of noFlashAttnIds) add(id, 'flash-attn = off');
+  const sections = [...keys].map(([id, lines]) => `[${id}]\n${lines.join('\n')}\n`);
+  if (flashAttn) sections.unshift('[*]\nflash-attn = on\n');
+  return sections.length ? sections.join('\n') : undefined;
 }
 
 /** Whether `[local] args` pick a speculative decoding type themselves (`--spec-type x` or `--spec-type=x`). */
 const choosesSpecType = (args: string[]) => args.some((a) => /^--?spec-type(=|$)/.test(a));
 
+/** Whether `[local] args` set flash attention themselves (`-fa x`, `--flash-attn x`, or either with `=x`). */
+const choosesFlashAttn = (args: string[]) => args.some((a) => /^(-fa|--flash-attn)(=|$)/.test(a));
+
 /**
- * Write the MTP preset for the models in the folder into the data folder and return its path; undefined when no
- * model has MTP layers or `[local] args` choose `--spec-type` (their choice wins over quail's).
+ * Write the models preset for the folder into the data folder and return its path; undefined when there is nothing to
+ * write. Where `[local] args` choose `--spec-type` or flash attention themselves, their choice wins over quail's.
  */
-function writeMtpPreset(local: LocalServer): string | undefined {
-  if (choosesSpecType(local.args)) return undefined;
-  const ini = mtpPresetIni(mtpModelIds(modelsFolderPath(local)));
+function writeModelsPreset(local: LocalServer): string | undefined {
+  const dir = modelsFolderPath(local);
+  const flashAttn = !choosesFlashAttn(local.args);
+  const ini = modelsPresetIni({
+    flashAttn,
+    mtpIds: choosesSpecType(local.args) ? [] : mtpModelIds(dir),
+    noFlashAttnIds: flashAttn ? noFlashAttnModelIds(dir) : [],
+  });
   if (!ini) return undefined;
   const path = join(dataDir(), 'llama-models.ini');
   writePrivateFile(path, ini);
@@ -248,7 +278,7 @@ function launch(local: LocalServer, o: LlamaStartOptions): Run {
   const logPath = llamaLogPath();
   ensurePrivateDir(dirname(logPath));
   const run: Run = { logFrom: existsSync(logPath) ? statSync(logPath).size : 0 };
-  const argv = llamaServerArgv(local, writeMtpPreset(local));
+  const argv = llamaServerArgv(local, writeModelsPreset(local));
   const fd = openSync(logPath, 'a', 0o600);
   writeSync(fd, `\n--- quail started llama-server ${new Date().toISOString()}: ${bin} ${argv.join(' ')}\n`);
   o.log?.(`Starting llama-server for the models in ${local.models} on port ${local.port} (log: ${logPath})…`);

@@ -14,7 +14,7 @@ import {
   llamaLogPath,
   llamaServerArgv,
   managedLocal,
-  mtpPresetIni,
+  modelsPresetIni,
 } from '../src/llamastart';
 import { localProvider } from '../src/llm/providers';
 import { gguf } from './gguf-builder';
@@ -79,8 +79,13 @@ describe('the [local] llama-server command line', () => {
       '127.0.0.1',
       '--port',
       '8090',
-      ...['-c', '131072', '-np', '1', '-fa', 'on', '--jinja', '-ngl', '99'],
+      ...['-c', '131072', '-np', '1', '--jinja', '-ngl', '99'],
     ]);
+  });
+
+  it('leaves flash attention out of the default args, so the preset can turn it off per model', () => {
+    expect(DEFAULTS.local.args).not.toContain('-fa');
+    expect(DEFAULTS.local.args).not.toContain('--flash-attn');
   });
 
   it('passes a models preset before [local] args when given one', () => {
@@ -90,11 +95,30 @@ describe('the [local] llama-server command line', () => {
   });
 
   it('writes an MTP section per model id, leaving out ids that could break the INI', () => {
-    expect(mtpPresetIni(['qwen3.8-27b-q6_k', 'ornith-35b-gguf'])).toBe(
-      '[qwen3.8-27b-q6_k]\nspec-type = draft-mtp\n\n[ornith-35b-gguf]\nspec-type = draft-mtp\n',
+    expect(
+      modelsPresetIni({ flashAttn: false, mtpIds: ['qwen3.8-27b-q6_k', 'ornith-35b-gguf'], noFlashAttnIds: [] }),
+    ).toBe('[qwen3.8-27b-q6_k]\nspec-type = draft-mtp\n\n[ornith-35b-gguf]\nspec-type = draft-mtp\n');
+    const unsafe = ['a]b', 'c=d', 'e;f', 'g#h', 'i\nj', 'k\rl', '[m', ' n', ''];
+    expect(modelsPresetIni({ flashAttn: false, mtpIds: unsafe, noFlashAttnIds: unsafe })).toBeUndefined();
+    expect(modelsPresetIni({ flashAttn: false, mtpIds: [], noFlashAttnIds: [] })).toBeUndefined();
+  });
+
+  it('turns flash attention on for every model and off for the ones Metal cannot run it for', () => {
+    expect(
+      modelsPresetIni({
+        flashAttn: true,
+        mtpIds: ['ornith-35b-gguf', 'both'],
+        noFlashAttnIds: ['inkling-2-mini-ud-q4_k_xl', 'both', 'x=y'],
+      }),
+    ).toBe(
+      [
+        '[*]\nflash-attn = on\n',
+        '[ornith-35b-gguf]\nspec-type = draft-mtp\n',
+        '[both]\nspec-type = draft-mtp\nflash-attn = off\n',
+        '[inkling-2-mini-ud-q4_k_xl]\nflash-attn = off\n',
+      ].join('\n'),
     );
-    expect(mtpPresetIni(['a]b', 'c=d', 'e;f', 'g#h', 'i\nj', 'k\rl', '[m'])).toBeUndefined();
-    expect(mtpPresetIni([])).toBeUndefined();
+    expect(modelsPresetIni({ flashAttn: true, mtpIds: [], noFlashAttnIds: [] })).toBe('[*]\nflash-attn = on\n');
   });
 
   it('finds the binary on PATH', () => {
@@ -164,7 +188,7 @@ describe('starting llama-server', () => {
     });
     expect(calls).toHaveLength(1);
     expect(calls[0].bin).toBe('/opt/bin/llama-server');
-    expect(calls[0].args).toEqual(llamaServerArgv(l));
+    expect(calls[0].args).toEqual(llamaServerArgv(l, join(process.env.QUAIL_DATA_DIR!, 'llama-models.ini')));
     expect(calls[0].opts.detached).toBe(true);
     expect(calls[0].opts.cwd).toBe(homedir());
     // Output goes to the log (a file descriptor), not to quail's terminal.
@@ -226,14 +250,15 @@ describe('starting llama-server', () => {
     ).rejects.toThrow(/didn't become ready within 0 s.*still be loading.*llama-server\.log/);
   });
 
-  describe('with MTP models in the folder', () => {
-    /** [local] whose folder has an MTP model in a folder, a top-level MTP model, and one without MTP. */
+  describe('with MTP and no-flash-attention models in the folder', () => {
+    /** [local] whose folder has an MTP model in a folder, a top-level MTP model, an inkling2_loop one and a plain one. */
     function mtpLocal(port: number, args = DEFAULTS.local.args): LocalServer {
       const l = { ...local(port), args };
       const mtp = gguf([['qwen35.nextn_predict_layers', { u32: 1 }]]);
       mkdirSync(join(l.models, 'qwen-mtp'));
       writeFileSync(join(l.models, 'qwen-mtp', 'Qwen-Q6_K.gguf'), mtp);
       writeFileSync(join(l.models, 'Ornith-Q4.gguf'), mtp);
+      writeFileSync(join(l.models, 'inkling.gguf'), gguf([['general.architecture', { str: 'inkling2_loop' }]]));
       writeFileSync(join(l.models, 'flint.gguf'), gguf([['general.architecture', { str: 'llama' }]]));
       return l;
     }
@@ -242,26 +267,46 @@ describe('starting llama-server', () => {
       await ensureLlamaServer(l, { findBin: () => '/opt/bin/llama-server', spawn, pollMs: 20 });
       return calls[0].args;
     };
+    const presetOf = (args: string[]) => readFileSync(args[args.indexOf('--models-preset') + 1], 'utf8');
 
-    it('turns on draft-mtp for those models only, through a private preset in the data folder', async () => {
+    it('turns on draft-mtp and flash attention per model, through a private preset in the data folder', async () => {
       const args = await start(mtpLocal(await freePort()));
       const path = args[args.indexOf('--models-preset') + 1];
       expect(path.startsWith(process.env.QUAIL_DATA_DIR!)).toBe(true);
-      expect(readFileSync(path, 'utf8')).toBe(
-        '[Ornith-Q4]\nspec-type = draft-mtp\n\n[qwen-mtp]\nspec-type = draft-mtp\n',
+      expect(presetOf(args)).toBe(
+        [
+          '[*]\nflash-attn = on\n',
+          '[Ornith-Q4]\nspec-type = draft-mtp\n',
+          '[qwen-mtp]\nspec-type = draft-mtp\n',
+          '[inkling]\nflash-attn = off\n',
+        ].join('\n'),
       );
       expect(statSync(path).mode & 0o777).toBe(0o600);
       expect(args).not.toContain('--spec-type');
     });
 
-    it('leaves presets out when [local] args choose --spec-type themselves', async () => {
+    it('leaves the MTP sections out when [local] args choose --spec-type themselves', async () => {
       const args = await start(mtpLocal(await freePort(), [...DEFAULTS.local.args, '--spec-type', 'ngram-simple']));
+      expect(presetOf(args)).toBe('[*]\nflash-attn = on\n\n[inkling]\nflash-attn = off\n');
+    });
+
+    it('leaves the flash attention keys out when [local] args choose it themselves', async () => {
+      for (const fa of [['-fa', 'off'], ['--flash-attn', 'on'], ['-fa=on'], ['--flash-attn=auto']]) {
+        const args = await start(mtpLocal(await freePort(), [...DEFAULTS.local.args, ...fa]));
+        expect(presetOf(args)).toBe('[Ornith-Q4]\nspec-type = draft-mtp\n\n[qwen-mtp]\nspec-type = draft-mtp\n');
+      }
+    });
+
+    it('passes no preset when the args choose both and so leave quail nothing to write', async () => {
+      const args = await start(
+        mtpLocal(await freePort(), [...DEFAULTS.local.args, '-fa', 'on', '--spec-type', 'none']),
+      );
       expect(args).not.toContain('--models-preset');
     });
 
-    it('passes no preset when no model has MTP layers', async () => {
+    it('still turns flash attention on when no model has MTP layers', async () => {
       const args = await start(local(await freePort()));
-      expect(args).not.toContain('--models-preset');
+      expect(presetOf(args)).toBe('[*]\nflash-attn = on\n');
     });
   });
 });

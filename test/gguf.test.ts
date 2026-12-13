@@ -2,7 +2,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { hasMtpLayers } from '../src/gguf';
+import { ggufArchitecture, hasMtpLayers } from '../src/gguf';
 import { gguf } from './gguf-builder';
 
 const dir = mkdtempSync(join(tmpdir(), 'quail-gguf-'));
@@ -52,5 +52,29 @@ describe('hasMtpLayers', () => {
     const badType = gguf([['a.b', { u32: 1 }]]);
     badType.writeUInt32LE(99, 24 + 8 + 3); // the pair's type
     expect(hasMtpLayers(file(badType))).toBe(false);
+  });
+});
+
+describe('ggufArchitecture', () => {
+  it('reads general.architecture, wherever it sits in the header', () => {
+    expect(ggufArchitecture(file(gguf([['general.architecture', { str: 'inkling2_loop' }]])))).toBe('inkling2_loop');
+    const late = gguf([
+      ['tokenizer.ggml.tokens', { strings: tokens }],
+      ['general.architecture', { str: 'qwen35' }],
+    ]);
+    expect(ggufArchitecture(file(late))).toBe('qwen35');
+  });
+
+  it('is undefined when the key is missing or not a string', () => {
+    expect(ggufArchitecture(file(gguf([['qwen35.nextn_predict_layers', { u32: 1 }]])))).toBeUndefined();
+    expect(ggufArchitecture(file(gguf([['general.architecture', { u32: 7 }]])))).toBeUndefined();
+  });
+
+  it('is undefined for a missing, foreign, truncated or absurdly long value', () => {
+    expect(ggufArchitecture(join(dir, 'missing.gguf'))).toBeUndefined();
+    expect(ggufArchitecture(file(Buffer.from('not a model at all, just some text')))).toBeUndefined();
+    const full = gguf([['general.architecture', { str: 'inkling2_loop' }]]);
+    expect(ggufArchitecture(file(full.subarray(0, full.length - 3)))).toBeUndefined();
+    expect(ggufArchitecture(file(gguf([['general.architecture', { str: 'x'.repeat(10_000) }]])))).toBeUndefined();
   });
 });

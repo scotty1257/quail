@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Config, LocalServer } from './config';
-import { hasMtpLayers } from './gguf';
+import { ggufArchitecture, hasMtpLayers } from './gguf';
 import {
   LlamaStartError,
   llamaLogPath,
@@ -24,7 +24,7 @@ import {
  * `--mmproj <folder>/mmproj-….gguf`, and lists the model in /v1/models with `architecture.input_modalities`
  * ["text", "image"]), so quail passes no `--mmproj`. It reads the folder once, when it starts: a projector added
  * later needs a restart of the router. quail's one `--models-preset` turns on MTP drafting for the models that can
- * (mtpModelIds, src/llamastart.ts).
+ * (mtpModelIds) and flash attention for the models Metal can run it for (noFlashAttnModelIds, src/llamastart.ts).
  */
 
 /** Whether the router has the model in memory, is loading it, or has it on disk only. */
@@ -145,6 +145,24 @@ export function scanModelsDir(dir: string): LocalModel[] {
 export function mtpModelIds(dir: string): string[] {
   return scanModelsDir(dir)
     .filter((m) => m.path && hasMtpLayers(m.path))
+    .map((m) => m.id);
+}
+
+/**
+ * GGUF architectures llama.cpp's Metal backend has no flash-attention kernel for, so with `--flash-attn on` every
+ * attention op falls back to the CPU (98 graph splits per token instead of 2). Measured with llama-bench on the 48 GB
+ * Mac, Inkling-2-Mini UD-Q4_K_XL (`inkling2_loop`): flash attention off gives pp512 500 t/s and tg 31 t/s (371 and
+ * 25 at 4096 depth); on gives 243 and 20 (66 and 8.6 at 4096 depth).
+ */
+export const NO_FLASH_ATTN_ARCHS: ReadonlySet<string> = new Set(['inkling2_loop']);
+
+/**
+ * The ids of the models in the folder whose architecture is in NO_FLASH_ATTN_ARCHS, which must run with flash
+ * attention off. Reads each model's header from disk, not the whole file.
+ */
+export function noFlashAttnModelIds(dir: string): string[] {
+  return scanModelsDir(dir)
+    .filter((m) => m.path && NO_FLASH_ATTN_ARCHS.has(ggufArchitecture(m.path) ?? ''))
     .map((m) => m.id);
 }
 

@@ -1,8 +1,9 @@
 import { closeSync, openSync, readSync } from 'node:fs';
 
 /**
- * Just enough of the GGUF header to answer one question: does the model carry multi-token-prediction (NextN) layers,
- * which llama-server can draft with (`--spec-type draft-mtp`). Model files are 20 GB and more, and the tokenizer
+ * Just enough of the GGUF header to answer two questions about a model before llama-server loads it: does it carry
+ * multi-token-prediction (NextN) layers, which llama-server can draft with (`--spec-type draft-mtp`), and what is its
+ * architecture (`general.architecture`), which decides whether Metal can run flash attention for it. Model files are 20 GB and more, and the tokenizer
  * arrays ahead of the key can be several MB, so the header is read in chunks and the read stops at the key.
  *
  * Layout (v2 and v3): magic `GGUF`, u32 version, u64 tensor count, u64 key/value count, then each pair as a
@@ -13,6 +14,8 @@ const CHUNK = 64 * 1024;
 /** Longer than any real key: a bigger length means the file isn't what it says. */
 const MAX_KEY = 64 * 1024;
 const MAX_KVS = 1_000_000;
+/** Longer than any real architecture name (`qwen35`, `inkling2_loop`). */
+const MAX_ARCH = 256;
 
 const STRING = 8;
 const ARRAY = 9;
@@ -104,36 +107,70 @@ function skipValue(r: ChunkReader, type: number): void {
 }
 
 /**
- * Whether the GGUF at `path` has MTP layers: a key ending in `.nextn_predict_layers` (`qwen35.nextn_predict_layers`)
- * with a value above 0. An unreadable or malformed file is false, so the model just runs without MTP.
+ * Scan the header's keys in order and return `read(r, type)` for the first key `wanted` accepts, reading no further;
+ * undefined when no key matches. A missing, foreign, truncated or malformed file is undefined too: callers treat
+ * "can't tell" as the plain case.
  */
-export function hasMtpLayers(path: string): boolean {
+function findKey<T>(
+  path: string,
+  wanted: (key: string) => boolean,
+  read: (r: ChunkReader, type: number) => T,
+): T | undefined {
   let fd: number;
   try {
     fd = openSync(path, 'r');
   } catch {
-    return false;
+    return undefined;
   }
   try {
     const r = new ChunkReader(fd);
-    if (r.take(4).toString('latin1') !== 'GGUF') return false;
+    if (r.take(4).toString('latin1') !== 'GGUF') return undefined;
     const version = r.u32();
-    if (version < 2) return false;
+    if (version < 2) return undefined;
     r.u64(); // tensor count
     const kvs = r.u64();
-    if (kvs > MAX_KVS) return false;
+    if (kvs > MAX_KVS) return undefined;
     for (let i = 0; i < kvs; i++) {
       const keyLength = r.u64();
-      if (keyLength > MAX_KEY) return false;
+      if (keyLength > MAX_KEY) return undefined;
       const key = r.take(keyLength).toString('utf8');
       const type = r.u32();
-      if (key.endsWith('.nextn_predict_layers')) return (readNumber(r, type) ?? 0) > 0;
+      if (wanted(key)) return read(r, type);
       skipValue(r, type);
     }
-    return false;
+    return undefined;
   } catch {
-    return false;
+    return undefined;
   } finally {
     closeSync(fd);
   }
+}
+
+/**
+ * Whether the GGUF at `path` has MTP layers: a key ending in `.nextn_predict_layers` (`qwen35.nextn_predict_layers`)
+ * with a value above 0. An unreadable or malformed file is false, so the model just runs without MTP.
+ */
+export function hasMtpLayers(path: string): boolean {
+  const layers = findKey(
+    path,
+    (key) => key.endsWith('.nextn_predict_layers'),
+    (r, type) => readNumber(r, type),
+  );
+  return (layers ?? 0) > 0;
+}
+
+/**
+ * The GGUF's `general.architecture` (`qwen35`, `inkling2_loop`); undefined when the file is unreadable or malformed,
+ * the key is missing or not a string, or the name is longer than any real one.
+ */
+export function ggufArchitecture(path: string): string | undefined {
+  return findKey(
+    path,
+    (key) => key === 'general.architecture',
+    (r, type) => {
+      if (type !== STRING) return undefined;
+      const length = r.u64();
+      return length > MAX_ARCH ? undefined : r.take(length).toString('utf8');
+    },
+  );
 }

@@ -252,8 +252,9 @@ export const DEFAULTS: Config = {
     models: '~/models',
     port: DEFAULT_LOCAL_PORT,
     // The setup measured on the 48 GB Mac (docs/performance.md): a 128k window, one slot so the whole cache serves
-    // the one conversation, flash attention, the model's own chat template (tool calls need it), all layers on the GPU.
-    args: ['-c', '131072', '-np', '1', '-fa', 'on', '--jinja', '-ngl', '99'],
+    // the one conversation, the model's own chat template (tool calls need it), all layers on the GPU. Flash attention
+    // isn't here: the models preset turns it on per model, and off where Metal can't run it (src/llamastart.ts).
+    args: ['-c', '131072', '-np', '1', '--jinja', '-ngl', '99'],
     start: true,
   },
   warmup: true,
@@ -499,7 +500,7 @@ export const CONFIG_TEMPLATE = `# quail configuration — every key is optional;
 [local]                       # quail's own llama-server for local/… models (only this file can set it)
 # models = "~/models"         # the GGUF folder: local/<name> is a file's name without .gguf, or its folder's name
 # port = 8080                 # on 127.0.0.1
-# args = ["-c", "131072", "-np", "1", "-fa", "on", "--jinja", "-ngl", "99"]   # extra llama-server arguments, for every model
+# args = ["-c", "131072", "-np", "1", "--jinja", "-ngl", "99"]   # extra llama-server arguments, for every model
 # start = true                # start llama-server in the background when it isn't running (brew install llama.cpp)
 
 [think]
