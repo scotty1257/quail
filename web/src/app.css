@@ -619,9 +619,7 @@ button.row-title:disabled {
 
 /* -- The settings page: the search box and the section list, beside the form (wide) or above it (narrow). -- */
 
-/* Astryx borders every field with --color-border-control; on this page it is a step lighter (astryx.css). */
 .settings {
-  --color-border-control: var(--quail-border-control);
   min-width: 0;
 }
 
@@ -649,8 +647,9 @@ button.row-title:disabled {
 }
 
 /*
- * Above the form they are one row, the search box taking the room, on the page's colour so the form passes under.
- * The main area pads its top and the row sticks below that padding, so a shadow in the same colour covers the strip.
+ * Above the form they are one row, the search box taking the room, on the page's colour so the form passes under,
+ * with a hairline where it does. The main area pads its top and the row sticks below that padding, so a shadow in
+ * the same colour covers the strip.
  */
 .settings-narrow .settings-tools {
   inset-block-start: 0;
@@ -658,8 +657,18 @@ button.row-title:disabled {
   align-items: center;
   margin-block-end: var(--spacing-2);
   padding-block: var(--spacing-2);
+  border-block-end: 1px solid var(--color-border);
   background-color: var(--color-background-surface);
   box-shadow: 0 calc(var(--spacing-4) * -1) 0 var(--color-background-surface);
+}
+
+/*
+ * What scrolls into view under that bar would be hidden by it: a section jumped to, or a field Shift+Tab reaches.
+ * The scrolling area is the shell's main area, so while this layout is in it, it keeps the bar's room clear: its own
+ * top padding, the bar's height and a little air.
+ */
+[role="main"]:has(.settings-narrow) {
+  scroll-padding-block-start: calc(var(--spacing-6) * 3);
 }
 
 .settings-narrow .settings-tools > :first-child {
@@ -722,9 +731,9 @@ button.row-title:disabled {
   scroll-margin-block-start: var(--spacing-4);
 }
 
-/* That padding, the bar's height and a little air under it. */
+/* The narrow layout's scrolling area already keeps the bar's room clear. */
 .settings-narrow .settings-section {
-  scroll-margin-block-start: calc(var(--spacing-6) * 3);
+  scroll-margin-block-start: 0;
 }
 
 /* The last section showing (a search hides the others) ends the form, so it has no line under it. */
@@ -733,18 +742,25 @@ button.row-title:disabled {
   border-block-end: none;
 }
 
-/* A section's heading is the button that folds it: the heading's own type, with a chevron after the name. */
+/* A section's heading is the button that folds it: the heading's own type, with a chevron after the name. It is as
+   wide as those two, so its focus ring and the area that takes a click are what looks like the control. */
 .settings-fold {
   display: flex;
   align-items: center;
   gap: var(--spacing-2);
-  width: 100%;
+  width: fit-content;
+  max-width: 100%;
   border-radius: var(--radius-element);
   color: inherit;
   font: inherit;
   letter-spacing: inherit;
   text-align: start;
   cursor: pointer;
+}
+
+/* A section pinned open (the engine's, while it shows why it stopped) keeps its heading but does not fold. */
+.settings-fold[aria-disabled="true"] {
+  cursor: default;
 }
 
 .settings-chevron {
@@ -758,7 +774,15 @@ button.row-title:disabled {
 .settings-nav-item:focus-visible,
 .settings-fold:focus-visible {
   outline: var(--focus-outline-width) var(--focus-outline-style) var(--focus-outline-color);
+}
+
+.settings-fold:focus-visible {
   outline-offset: var(--focus-outline-offset);
+}
+
+/* The list scrolls itself in a short window, which clips anything drawn outside it, so a row's ring is inside it. */
+.settings-nav-item:focus-visible {
+  outline-offset: calc(var(--focus-outline-width) * -1);
 }
 
 .settings-body {
@@ -776,7 +800,8 @@ button.row-title:disabled {
   display: none;
 }
 
-/* The line a search with no match leaves, level with the search box beside it. */
+/* The line a search with no match leaves, level with the search box beside it. It is always in the page and takes
+   no room while it has nothing to say. */
 .settings-empty {
   display: flex;
   flex-wrap: wrap;
@@ -784,10 +809,30 @@ button.row-title:disabled {
   gap: var(--spacing-2);
 }
 
+.settings-status {
+  margin: 0;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+}
+
+/* Astryx centres a switch on its whole label block and has no prop for it. A description that wraps (a phone)
+   leaves the switch beside its middle, so the row, which is the field's first element (a status line may follow
+   it), lines the switch up with the label's first line instead. */
+.settings .astryx-switch-field > :first-child {
+  align-items: flex-start;
+}
+
 /* A setting's dropdown is as wide as the choice it shows, from a least width so short ones line up, to the row. */
 .field-select {
   width: fit-content;
   min-width: calc(var(--spacing-8) * 5);
+  max-width: 100%;
+}
+
+/* A text field for a short value (a model id, a name, a colour) is one middle width; a path or an address keeps
+   the row (web/src/settingspage.ts textFieldWidth). */
+.field-text {
+  width: calc(var(--spacing-8) * 12);
   max-width: 100%;
 }
 
@@ -1625,12 +1670,17 @@ button.row-title:disabled {
 }
 
 /* The search box, the filter row and the list each stand clear of the next, and the search box of the title. */
+/* The picker fills the height the dialog has, which a short window caps, and gives way only in its list. The room
+   between the title, the filter box, the chips and the list is its full size in a window 600px tall or more, and
+   follows the height down from there: in the app's smallest window it is what leaves the list one whole row. */
 .model-picker {
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
-  gap: var(--spacing-4);
+  gap: clamp(var(--spacing-2), 3dvh, var(--spacing-4));
   min-width: 0;
-  padding-block-start: var(--spacing-3);
+  min-height: 0;
+  padding-block-start: clamp(var(--spacing-1), 2dvh, var(--spacing-3));
 }
 
 .model-filters,
@@ -1641,10 +1691,20 @@ button.row-title:disabled {
   gap: var(--spacing-2);
 }
 
-/* The rows scroll inside the dialog, so the filter box and the chips stay in reach above them. The height is fixed:
-   a filter that leaves three rows must not shrink the dialog and move the chips from under the pointer. */
+/* The chips are one group and the two selectors another, so a narrow dialog breaks the row between them. */
+.model-filter-group {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
+}
+
+/* The rows scroll inside the dialog, so the filter box and the chips stay in reach above them. The height does not
+   follow the rows: a filter that leaves three must not shrink the dialog and move the chips from under the pointer.
+   It does give way to a short window, so the title, the filter box and the chips stay in it. It has no least
+   height: Astryx's dialog clips what does not fit and cannot be scrolled by hand. */
 .model-rows {
-  height: calc(var(--spacing-8) * 11);
+  flex: 0 1 calc(var(--spacing-8) * 11);
+  min-height: 0;
   overflow-y: auto;
   overflow-wrap: anywhere;
 }

@@ -71,14 +71,11 @@
   --quail-tracking-display: -0.02em;
 
   /*
-   * Softer greys for the settings page's controls; app.css reads both. An on switch is a charcoal (light) or a pale
-   * grey (dark) in place of pure black or white: 9:1 and 7:1 against the surface the page is painted with, which is
-   * also the thumb's colour. A field's border on that page is a step lighter than Astryx's --color-border-control
-   * (#848484, #777777) and stays just over the 3:1 a control's boundary needs against the surface (3.1:1 in both
-   * themes), so it cannot go lighter. test/web-style.test.ts computes both.
+   * A softer grey for an on switch; app.css reads it. A charcoal (light) or a pale grey (dark) in place of pure
+   * black or white: 9:1 and 7:1 against the surface the page is painted with, which is also the thumb's colour.
+   * test/web-style.test.ts computes it.
    */
   --quail-switch-on: light-dark(#474747, #b9b9b9);
-  --quail-border-control: light-dark(#929292, #717171);
 }
 
 /*

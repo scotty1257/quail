@@ -5,6 +5,7 @@ import {
   currentSection,
   fieldSections,
   NO_MATCH_TEXT,
+  READ_ONLY_TEXT,
   searchWords,
   sectionId,
   sectionInView,
@@ -12,10 +13,19 @@ import {
   sectionOpen,
   sectionOptions,
   sectionsToShow,
+  textFieldWidth,
+  unfoldSection,
 } from '../web/src/settingspage';
 import type { FieldWithValue } from '../web/src/shapes';
 import { getCollapsed, loadSidebar, setCollapsed } from '../web/src/sidebar';
-import { SettingsPage, SettingsView } from '../web/src/views/Settings';
+import {
+  enginePinnedOpen,
+  fieldHolds,
+  fieldPageSections,
+  SettingsPage,
+  SettingsSections,
+  SettingsView,
+} from '../web/src/views/Settings';
 
 const field = (section: string, key: string, label: string, help: string, over: Partial<FieldWithValue> = {}) =>
   ({ section, key, label, help, kind: 'text', applies: 'now', value: '', editable: true, ...over }) as FieldWithValue;
@@ -40,7 +50,7 @@ const FIELDS: FieldWithValue[] = [
 ];
 
 /** The page's sections as the tests search them: the config sections, then one that holds no settings. */
-const SECTIONS = [...fieldSections(FIELDS), { title: 'Passkeys', items: [] }];
+const SECTIONS = [...fieldSections(FIELDS), { title: 'Passkeys', items: [], keywords: 'enroll add remove device' }];
 
 const titles = (sections: { title: string }[]) => sections.map((s) => s.title);
 const keys = (sections: { items: { key: string }[] }[]) => sections.flatMap((s) => s.items.map((i) => i.key));
@@ -138,8 +148,88 @@ describe('searching the settings', () => {
     expect(sectionOptions(shown).map((o) => o.label)).toEqual(['Models', 'Agent']);
   });
 
-  it('says what to do when nothing matches', () => {
-    expect(NO_MATCH_TEXT).toBe('No settings match. Clear the search.');
+  it('says so when nothing matches; the button beside the line is what clears the search', () => {
+    expect(NO_MATCH_TEXT).toBe('No settings match.');
+  });
+
+  it('finds a section that holds no settings by what it is for, not only by its name', () => {
+    expect(titles(sectionsToShow(SECTIONS, 'enroll'))).toEqual(['Passkeys']);
+    expect(titles(sectionsToShow(SECTIONS, 'remove DEVICE'))).toEqual(['Passkeys']);
+    // The words belong to the section: they do not pull in another section's settings.
+    expect(keys(sectionsToShow(SECTIONS, 'enroll'))).toEqual([]);
+  });
+
+  it('finds a setting only the machine may change by what its badge says', () => {
+    const fields = [
+      ...FIELDS,
+      field('Web', 'web.searxngUrl', 'SearXNG URL', 'Your SearXNG server.', { editable: false }),
+    ];
+    const sections = fieldSections(fields);
+    expect(READ_ONLY_TEXT).toBe('Set in config.toml on the machine');
+    expect(keys(sectionsToShow(sections, 'config.toml'))).toEqual(['web.searxngUrl']);
+    expect(keys(sectionsToShow(sections, 'set on the machine'))).toEqual(['web.searxngUrl']);
+  });
+
+  it('keeps a setting that holds an error or an unsaved value, whatever the search', () => {
+    const held = new Set(['models.code']);
+    const shown = sectionsToShow(SECTIONS, 'voice', held);
+    expect(titles(shown)).toEqual(['Models', 'Voice']);
+    expect(keys(shown)).toEqual(['models.code', 'voice.speak']);
+    // It is not a match of its own: a search that leaves nothing else still shows it, and no search shows everything.
+    expect(keys(sectionsToShow(SECTIONS, 'no such setting', held))).toEqual(['models.code']);
+    expect(sectionsToShow(SECTIONS, '', held)).toEqual(SECTIONS);
+  });
+});
+
+describe("a setting's row while it has something to show", () => {
+  const text = FIELDS[0];
+  const number = FIELDS[2];
+  const idle = { saved: '', saving: false, failed: false, entryError: false };
+
+  it('holds nothing before it is touched, or once what was typed is what is saved', () => {
+    expect(fieldHolds(text, idle)).toBe(false);
+    expect(fieldHolds(text, { ...idle, draft: '' })).toBe(false);
+    expect(fieldHolds(text, { ...idle, draft: 'local/qwen', saved: 'local/qwen' })).toBe(false);
+  });
+
+  it('holds a value that was typed and not saved yet', () => {
+    expect(fieldHolds(text, { ...idle, draft: 'local/qwen' })).toBe(true);
+    expect(fieldHolds(number, { ...idle, saved: 30, draft: 31 })).toBe(true);
+    expect(fieldHolds(number, { ...idle, saved: 30, draft: 30 })).toBe(false);
+  });
+
+  it('holds a save that is on its way, and one the server refused', () => {
+    expect(fieldHolds(text, { ...idle, saving: true })).toBe(true);
+    expect(fieldHolds(text, { ...idle, failed: true })).toBe(true);
+  });
+
+  it('holds a number field whose text is not a number', () => {
+    expect(fieldHolds(number, { ...idle, saved: 30, draft: null, entryError: true })).toBe(true);
+    expect(fieldHolds(number, { ...idle, saved: 30, draft: null })).toBe(false);
+  });
+});
+
+describe("a text setting's width", () => {
+  const width = (key: string, label: string) => textFieldWidth({ key, label });
+
+  it('is a middle width for a short value: a model id, a name, a colour', () => {
+    expect(width('models.code', 'Code model')).toBe('middle');
+    expect(width('theme.accent', 'Accent colour')).toBe('middle');
+    expect(width('voice.name', 'Voice name')).toBe('middle');
+    expect(width('userName', 'Your name')).toBe('middle');
+    expect(width('location', 'Weather location')).toBe('middle');
+  });
+
+  it('is the whole row for a path, an address or a command', () => {
+    expect(width('local.models', 'Models folder')).toBe('full');
+    expect(width('web.searxngUrl', 'SearXNG URL')).toBe('full');
+    expect(width('local.binaryPath', 'llama-server')).toBe('full');
+    expect(width('hooks.stop', 'Stop command')).toBe('full');
+  });
+
+  it('reads whole words, so a name that only contains one is still short', () => {
+    expect(width('profile', 'Profile')).toBe('middle');
+    expect(width('direction', 'Reading direction')).toBe('middle');
   });
 });
 
@@ -166,6 +256,23 @@ describe('a folded section', () => {
     expect(getCollapsed('settings.voice')).toBe(true);
     expect(getCollapsed('settings.agent')).toBe(false);
     expect(getCollapsed('sidebar')).toBe(false);
+  });
+
+  it('opens when the owner jumps to it from the section list, and that is remembered', () => {
+    const storage = memory({ 'quail.settings.local-server.collapsed': 'true' });
+    vi.stubGlobal('localStorage', storage);
+    loadSidebar(storage);
+    unfoldSection('Local server');
+    expect(getCollapsed('settings.local-server')).toBe(false);
+    expect(storage.values['quail.settings.local-server.collapsed']).toBe('false');
+  });
+
+  it('is left as it is by a jump when it is already open: nothing is written', () => {
+    const storage = memory();
+    vi.stubGlobal('localStorage', storage);
+    loadSidebar(storage);
+    unfoldSection('Models');
+    expect(storage.values).toEqual({});
   });
 });
 
@@ -272,11 +379,63 @@ describe('the settings page', () => {
     expect(isHidden(tag(out, 'settings-agent-body'))).toBe(false);
   });
 
-  it('says what to do when the search matches nothing, with a button that clears it', () => {
+  it('says so when the search matches nothing, with a button that clears it', () => {
     const out = view({ startQuery: 'no such setting' });
     expect(out).toContain(NO_MATCH_TEXT);
     expect(out).toMatch(/<button\b[^>]*>.*?Clear search.*?<\/button>/s);
     expect(view()).not.toContain(NO_MATCH_TEXT);
+    expect(view()).not.toMatch(/Clear search/);
+  });
+
+  it('announces it from an element that is always there, with the button outside what is read out', () => {
+    /** The status element inside the empty line: a screen reader announces a change to one it already knows. */
+    const status = (out: string) =>
+      out.match(/<div class="settings-empty">\s*<([a-z]+)\b[^>]*role="status"[^>]*>(.*?)<\/\1>(.*?)<\/div>/s);
+    const none = status(view());
+    expect(none?.[2]).toBe('');
+    expect(none?.[3]).toBe('');
+    const empty = status(view({ startQuery: 'no such setting' }));
+    expect(empty?.[2].replace(/<[^>]+>/g, '')).toBe(NO_MATCH_TEXT);
+    expect(empty?.[2]).not.toMatch(/<button/);
+    expect(empty?.[3]).toMatch(/<button\b[^>]*>.*?Clear search.*?<\/button>/s);
+  });
+
+  it('keeps a row showing while it holds an error or an unsaved value, though the search does not match it', () => {
+    const out = renderToStaticMarkup(
+      createElement(SettingsSections, {
+        sections: fieldPageSections(FIELDS, async () => undefined),
+        query: 'voice',
+        onQuery: () => {},
+        layout: 'wide',
+        held: new Set(['models.code']),
+      }),
+    );
+    expect(isHidden(tag(out, 'settings-models'))).toBe(false);
+    expect(isHidden(tag(out, 'settings-voice'))).toBe(false);
+    expect(isHidden(tag(out, 'settings-agent'))).toBe(true);
+    const rows = [...out.matchAll(/<div\b[^>]*class="field-row field-block"[^>]*>/g)].map((m) => m[0]);
+    // Code model (held) and Speak replies (the match); Subagent model, in the same section, stays hidden.
+    expect(rows.map((row) => !isHidden(row))).toEqual([true, false, false, false, false, true]);
+    const nav = out.match(/<nav\b[^>]*>(.*?)<\/nav>/s)?.[1] ?? '';
+    expect([...nav.matchAll(/<button\b[^>]*>(.*?)<\/button>/g)].map((m) => m[1])).toEqual(['Models', 'Voice']);
+  });
+
+  it('keeps a pinned section open and says it cannot be folded, whatever was remembered', () => {
+    loadSidebar(memory({ 'quail.settings.engine.collapsed': 'true' }));
+    const engine = (isPinnedOpen: boolean) =>
+      view({ after: [{ title: 'Engine', items: [], isPinnedOpen, body: () => 'The engine stopped.' }] });
+    const folded = engine(false);
+    expect(isHidden(tag(folded, 'settings-engine-body'))).toBe(true);
+    expect(fold(folded, 'settings-engine')).toContain('aria-expanded="false"');
+    const pinned = engine(true);
+    expect(isHidden(tag(pinned, 'settings-engine-body'))).toBe(false);
+    expect(fold(pinned, 'settings-engine')).toContain('aria-expanded="true"');
+    expect(fold(pinned, 'settings-engine')).toContain('aria-disabled="true"');
+    // The chevron says a heading folds; a pinned one has none.
+    const heading = (out: string) =>
+      out.match(/<h2\b[^>]*><button\b[^>]*aria-controls="settings-engine-body".*?<\/h2>/s)?.[0];
+    expect(heading(folded)).toContain('settings-chevron');
+    expect(heading(pinned)).not.toContain('settings-chevron');
   });
 
   it('draws a switch at the small size', () => {
@@ -293,6 +452,28 @@ describe('the settings page', () => {
     expect(selectors).toHaveLength(2);
     expect(selectors[0]).not.toContain('field-select');
     expect(selectors[1]).toMatch(/class="[^"]* field-select"/);
+  });
+
+  it("draws a setting's dropdown as Astryx's filled, borderless trigger, like the selectors on Home", () => {
+    const out = view({ layout: 'narrow' });
+    const selectors = [...out.matchAll(/<div\b[^>]*class="astryx-selector [^"]*"[^>]*>/g)].map((m) => m[0]);
+    expect(selectors[1]).toContain('data-variant="secondary"');
+    // The section selector sits beside the search box in the bar, so it keeps a field's border like its neighbour.
+    expect(selectors[0]).not.toContain('data-variant="secondary"');
+  });
+
+  it('marks a text field that holds a short value, and leaves one that holds a path the whole row', () => {
+    const fields = [
+      field('Models', 'models.code', 'Code model', 'The model that edits and runs code.'),
+      field('Local server', 'local.models', 'Models folder', 'The folder of GGUF models.'),
+    ];
+    const out = view({ fields });
+    const inputs = [...out.matchAll(/<div\b[^>]*class="astryx-text-input [^"]*"[^>]*>/g)].map((m) => m[0]);
+    // The search box, then the two fields.
+    expect(inputs).toHaveLength(3);
+    expect(inputs[0]).not.toContain('field-text');
+    expect(inputs[1]).toMatch(/class="[^"]* field-text"/);
+    expect(inputs[2]).not.toContain('field-text');
   });
 
   it('marks a number field, which holds a few digits and is drawn as narrow as a dropdown', () => {
@@ -315,5 +496,43 @@ describe('the settings page', () => {
     const passkeys = page('passkeys');
     expect(isHidden(tag(passkeys, 'settings-passkeys'))).toBe(false);
     expect(isHidden(tag(passkeys, 'settings-appearance'))).toBe(true);
+  });
+
+  it('finds the sections that are not settings by what they are for', () => {
+    const never = (() => new Promise(() => {})) as never;
+    const desktop = { openSettingsFile: () => {}, engineInfo: never };
+    const shown = (query: string, inApp = false) => {
+      const out = renderToStaticMarkup(
+        createElement(SettingsPage, { request: never, startQuery: query, desktop: inApp ? desktop : undefined }),
+      );
+      return ['appearance', 'passkeys', 'signed-in-devices', 'engine'].filter((id) => {
+        const section = tag(out, `settings-${id}`);
+        return section !== '' && !isHidden(section);
+      });
+    };
+    expect(shown('enroll')).toEqual(['passkeys']);
+    expect(shown('add a device')).toEqual(['passkeys']);
+    expect(shown('sign out')).toEqual(['signed-in-devices']);
+    expect(shown('log out')).toEqual(['signed-in-devices']);
+    for (const query of ['config.toml', 'log', 'version', 'crash'])
+      expect(shown(query, true), query).toEqual(['engine']);
+  });
+});
+
+describe("the app's Engine section", () => {
+  const info = { appVersion: '1.0.0', configPath: '~/.config/quail/config.toml', log: '' };
+
+  it('folds like any other while the engine has run without a stop', () => {
+    expect(enginePinnedOpen({ data: info as never })).toBe(false);
+    expect(enginePinnedOpen({})).toBe(false);
+  });
+
+  it('stays open while it shows why the engine stopped: the notification sends the owner here to read it', () => {
+    expect(enginePinnedOpen({ data: { ...info, failure: 'The engine would not start.' } as never })).toBe(true);
+    expect(enginePinnedOpen({ data: { ...info, lastExit: { at: 0, code: 1 } } as never })).toBe(true);
+  });
+
+  it('stays open while its details could not be read, so the reason and Retry are in sight', () => {
+    expect(enginePinnedOpen({ error: 'The app did not answer.' })).toBe(true);
   });
 });

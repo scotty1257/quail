@@ -148,35 +148,41 @@ function ModelRows({
         onChange={(text) => change({ ...filter, text })}
         onKeyDown={onKeyDown}
       />
+      {/* Two groups, so a narrow dialog wraps between them: the chips on one row, both selectors on the next. */}
       <div className="model-filters">
-        {showsLocation(list.models) &&
-          LOCATIONS.map((l) => (
-            <ToggleButton
-              key={l.value}
-              size="sm"
-              label={l.label}
-              isPressed={filter.location === l.value}
-              onPressedChange={() => change(toggleLocation(filter, l.value))}
-            />
-          ))}
-        <Selector
-          label="Lab"
-          isLabelHidden
-          size="sm"
-          variant="ghost"
-          value={filter.lab}
-          onChange={(lab) => change({ ...filter, lab: lab ?? '' })}
-          options={labOptions(list.models)}
-        />
-        <Selector
-          label="Cost"
-          isLabelHidden
-          size="sm"
-          variant="ghost"
-          value={filter.cost}
-          onChange={(cost) => change({ ...filter, cost: (cost ?? 'any') as CostChoice })}
-          options={COST_OPTIONS.map(({ value, label }) => ({ value, label }))}
-        />
+        {showsLocation(list.models) && (
+          <div className="model-filter-group">
+            {LOCATIONS.map((l) => (
+              <ToggleButton
+                key={l.value}
+                size="sm"
+                label={l.label}
+                isPressed={filter.location === l.value}
+                onPressedChange={() => change(toggleLocation(filter, l.value))}
+              />
+            ))}
+          </div>
+        )}
+        <div className="model-filter-group">
+          <Selector
+            label="Lab"
+            isLabelHidden
+            size="sm"
+            variant="ghost"
+            value={filter.lab}
+            onChange={(lab) => change({ ...filter, lab: lab ?? '' })}
+            options={labOptions(list.models)}
+          />
+          <Selector
+            label="Cost"
+            isLabelHidden
+            size="sm"
+            variant="ghost"
+            value={filter.cost}
+            onChange={(cost) => change({ ...filter, cost: (cost ?? 'any') as CostChoice })}
+            options={COST_OPTIONS.map(({ value, label }) => ({ value, label }))}
+          />
+        </div>
       </div>
       {list.incomplete && <Text type="supporting">{INCOMPLETE_TEXT}</Text>}
       <div ref={listRef} className="model-rows">
@@ -207,10 +213,18 @@ function ModelRows({
 }
 
 /**
+ * How tall the picker's dialog may be. Astryx caps a dialog at three quarters of the window, which in a short one
+ * (the app's window can be 292px) leaves the list a row or two under the title, the filter box and the chips. So a
+ * short window gives the dialog all of itself but a margin, up to the height where the whole picker fits anyway.
+ */
+const PICKER_MAX_HEIGHT = 'max(75dvh, min(100dvh - var(--spacing-8), calc(var(--spacing-8) * 17)))';
+
+/**
  * The model picker as a dialog, the same on home and from a conversation's status line. Escape closes it, and so
  * does a click or tap on the page behind it: `purpose="info"` is the Astryx dialog that takes a press on its
- * backdrop as a dismissal (a press that starts inside and is dragged out does not count). Focus then goes back to
- * the button that opened it. Its contents mount when it opens, so each opening starts with no filter and the
+ * backdrop as a dismissal (a press that starts inside and is dragged out does not count). It is Astryx's default,
+ * named here so the picker never becomes a `form` or `required` dialog, which ignore that press. Focus then goes
+ * back to the button that opened it. Its contents mount when it opens, so each opening starts with no filter and the
  * highlight on the current model.
  */
 export function ModelPicker({
@@ -228,7 +242,7 @@ export function ModelPicker({
     if (!isOpen) onClose();
   };
   return (
-    <Dialog isOpen={open} onOpenChange={onOpenChange} purpose="info" width={560}>
+    <Dialog isOpen={open} onOpenChange={onOpenChange} purpose="info" width={560} maxHeight={PICKER_MAX_HEIGHT}>
       <DialogHeader title={<span className="model-title">Model</span>} onOpenChange={onOpenChange} />
       {open && <ModelPickerPanel {...panel} />}
     </Dialog>

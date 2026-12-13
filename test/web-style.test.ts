@@ -380,14 +380,20 @@ describe('the browser stylesheet', () => {
   it('turns an on switch a soft dark grey, not black: 3:1 against the page and under its thumb in both themes', () => {
     const rule = CSS.match(/\.astryx-switch\[data-checked\]\s*\{([^}]*)\}/)?.[1] ?? '';
     expect(rule).toMatch(/background-color:\s*var\(--quail-switch-on\)/);
+    // Astryx paints the off track --color-background-gray, and the neutral theme points that, for a switch alone, at
+    // the stronger border colour. The comparison below follows whatever the theme says.
+    const base = neutralTheme.components?.switch?.base as Record<string, string> | undefined;
+    const offToken = base?.['--color-background-gray'] ?? '';
+    expect(offToken).toBe('var(--color-border-emphasized)');
+    const off = neutral(offToken.replace(/^var\(--(.*)\)$/, '$1'));
     for (const theme of THEMES) {
       const on = accentToken('quail-switch-on')[theme];
       const surface = neutral('color-background-surface')[theme];
       // Astryx draws the on thumb with --color-background-surface, which is also what the main area is painted.
       expect(contrast(on, surface), `${theme}: thumb and page`).toBeGreaterThanOrEqual(3);
       expect(contrast(on, neutral('color-background-body')[theme]), `${theme}: body`).toBeGreaterThanOrEqual(3);
-      // On reads apart from the off track, which Astryx paints --color-background-gray.
-      expect(contrast(on, neutral('color-background-gray')[theme]), `${theme}: off track`).toBeGreaterThanOrEqual(3);
+      // On reads apart from off by more than the thumb's place: 6.27 light, 3.98 dark.
+      expect(contrast(on, off[theme]), `${theme}: off track`).toBeGreaterThanOrEqual(3);
       // Softer than the primary text colour (black, or white in the dark theme) it was painted with.
       expect(contrast(on, surface), `${theme}: softer`).toBeLessThan(
         contrast(neutral('color-text-primary')[theme], surface) * 0.6,
@@ -680,15 +686,17 @@ describe('the twilight gradient', () => {
 });
 
 describe('the settings page', () => {
-  it("draws a field's border a step lighter than Astryx does, still 3:1 against the page in both themes", () => {
-    // Astryx borders every text field, number field and dropdown with this token; the page re-points it for itself.
-    expect(ASTRYX_CORE).toContain('var(--color-border-control)');
-    expect(declared('.settings', '--color-border-control')).toBe('var(--quail-border-control)');
+  it("fills a setting's dropdown instead of bordering it: its value and its chevron are what must be read", () => {
+    // The page no longer repaints Astryx's field border: a border light enough to look lighter fell under 3:1.
+    expect(declared('.settings', '--color-border-control')).toBeUndefined();
+    expect(ASTRYX).not.toContain('--quail-border-control');
+    // The settings' dropdowns are Astryx's secondary trigger (test/web-settings.test.ts): no border, filled with
+    // --color-neutral. What identifies the control is then its value text and its chevron, which Astryx draws in the
+    // primary and the secondary text colours, so those are held to their ratios over the fill on the page.
     for (const theme of THEMES) {
-      const ours = accentToken('quail-border-control')[theme];
-      const surface = neutral('color-background-surface')[theme];
-      expect(contrast(ours, surface), theme).toBeGreaterThanOrEqual(3);
-      expect(contrast(ours, surface), theme).toBeLessThan(contrast(neutral('color-border-control')[theme], surface));
+      const fill = composite(neutral('color-neutral')[theme], neutral('color-background-surface')[theme]);
+      expect(contrast(neutral('color-text-primary')[theme], fill), `${theme}: value`).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(neutral('color-text-secondary')[theme], fill), `${theme}: chevron`).toBeGreaterThanOrEqual(3);
     }
   });
 
@@ -700,6 +708,26 @@ describe('the settings page', () => {
     // A number field holds a few digits: it is the dropdown's least width, so the two line up.
     expect(declared('.field-number', 'width')).toBe(declared('.field-select', 'min-width'));
     expect(declared('.field-number', 'max-width')).toBe('100%');
+  });
+
+  it('gives a text field that holds a short value one middle width, between a dropdown and the row', () => {
+    const width = lengthPx(declared('.field-text', 'width'));
+    expect(width).toBeGreaterThan(lengthPx(declared('.field-select', 'min-width')) * 2);
+    expect(width).toBeLessThan(640);
+    expect(declared('.field-text', 'max-width')).toBe('100%');
+  });
+
+  it("sizes a section's fold button to its name and chevron, so the ring and the hit area are what looks clickable", () => {
+    expect(declared('.settings-fold', 'width')).toBe('fit-content');
+    expect(declared('.settings-fold', 'max-width')).toBe('100%');
+    // A pinned section's heading is not a control: no pointer.
+    expect(declared('.settings-fold[aria-disabled="true"]', 'cursor')).toBe('default');
+  });
+
+  it('lines a switch up with the first line of its label, not the middle of a description that wraps', () => {
+    // Astryx centres the track on the whole label block and has no prop for it. The row is the field's first
+    // element, whether or not the switch is disabled (a disabled one is not marked pressable).
+    expect(declared('.settings .astryx-switch-field > :first-child', 'align-items')).toBe('flex-start');
   });
 
   it('lays a wide window out as the section list beside a form of one reading width', () => {
@@ -722,10 +750,14 @@ describe('the settings page', () => {
     );
     // The selector keeps one width, so the search box does not change size as the section in view changes.
     expect(lengthPx(declared('.settings-narrow .settings-tools > :nth-child(2)', 'width'))).toBe(160);
-    // A section jumped to stops below the bar, not under it.
+    // The bar is ruled off from the form that scrolls under it.
+    expect(declared('.settings-narrow .settings-tools', 'border-block-end')).toBe('1px solid var(--color-border)');
+    // What scrolls into view stops below the bar, not under it: a section jumped to, and a field Shift+Tab reaches.
+    // The scrolling area is the shell's main area, so the room is its scroll padding while this layout is in it.
     expect(
-      lengthPx(declared('.settings-narrow .settings-section', 'scroll-margin-block-start')),
+      lengthPx(declared('[role="main"]:has(.settings-narrow)', 'scroll-padding-block-start')),
     ).toBeGreaterThanOrEqual(56);
+    expect(declared('.settings-narrow .settings-section', 'scroll-margin-block-start')).toBe('0');
   });
 
   it('takes a hidden section, folded contents and a filtered row out of the layout, whatever display they set', () => {
@@ -742,13 +774,71 @@ describe('the settings page', () => {
       expect(declared(selector, 'outline'), selector).toContain('var(--focus-outline-width)');
     }
   });
+
+  it("draws a section button's focus ring inside it, where the list's own scrolling cannot clip it", () => {
+    // The list scrolls itself in a short window, which clips what is drawn outside it on every side.
+    expect(declared('.settings-wide .settings-tools', 'overflow-y')).toBe('auto');
+    expect(declared('.settings-nav-item:focus-visible', 'outline-offset')).toBe(
+      'calc(var(--focus-outline-width) * -1)',
+    );
+    expect(declared('.settings-fold:focus-visible', 'outline-offset')).toBe('var(--focus-outline-offset)');
+  });
 });
+
+/** A `clamp(least, fluid, most)` declaration as its three parts. */
+function clamped(value: string | undefined): { least: string; fluid: string; most: string } {
+  const [least, fluid, most] = (/^clamp\((.*)\)$/.exec(value ?? '')?.[1] ?? '').split(/,\s*/);
+  return { least, fluid, most };
+}
 
 describe("the model picker's spacing", () => {
   it('parts the search box, the filter row and the list by 16px, and the search box from the title above it', () => {
-    expect(lengthPx(declared('.model-picker', 'gap'))).toBe(16);
-    expect(lengthPx(declared('.model-picker', 'padding-block-start'))).toBeGreaterThanOrEqual(8);
+    // The room is 16px and 12px wherever the window has it; it shrinks with a short window's height (see below).
+    expect(lengthPx(clamped(declared('.model-picker', 'gap')).most)).toBe(16);
+    expect(lengthPx(clamped(declared('.model-picker', 'padding-block-start')).most)).toBeGreaterThanOrEqual(8);
     // The chips keep their own, closer spacing: they are one row.
     expect(lengthPx(declared('.model-filters', 'gap'))).toBe(8);
+  });
+
+  it('wraps the filters as two groups, so a phone has the chips on one row and both selectors on the next', () => {
+    expect(declared('.model-filters', 'flex-wrap')).toBe('wrap');
+    expect(declared('.model-filter-group', 'display')).toBe('flex');
+    expect(declared('.model-filter-group', 'flex-wrap')).toBeUndefined();
+    expect(lengthPx(declared('.model-filter-group', 'gap'))).toBe(8);
+    const picker = readFileSync(join(ROOT, 'web', 'src', 'views', 'ModelPicker.tsx'), 'utf8');
+    const filters = picker.slice(picker.indexOf('className="model-filters"'), picker.indexOf('className="model-rows"'));
+    const groups = filters.split('className="model-filter-group"').slice(1);
+    expect(groups).toHaveLength(2);
+    expect(groups[0]).toContain('<ToggleButton');
+    expect(groups[0]).not.toContain('<Selector');
+    expect(groups[1].match(/<Selector\b/g)).toHaveLength(2);
+  });
+});
+
+describe("the model picker's height", () => {
+  it('gives up some of its spacing in a short window, where every pixel is a part of a row', () => {
+    for (const property of ['gap', 'padding-block-start']) {
+      const { least, fluid, most } = clamped(declared('.model-picker', property));
+      // It follows the window's height between a least and the full spacing, which a window of 600px already has.
+      expect(fluid, property).toMatch(/^[\d.]+dvh$/);
+      expect((Number.parseFloat(fluid) / 100) * 600, property).toBeGreaterThanOrEqual(lengthPx(most));
+      expect(lengthPx(least), property).toBeLessThan(lengthPx(most));
+      expect(lengthPx(least), property).toBeGreaterThanOrEqual(4);
+    }
+  });
+
+  it('lets the list give way in a short window, so the title, the search box and the filters stay in it', () => {
+    // The dialog is capped by the window; the picker fills what the dialog has and only the list shrinks.
+    expect(declared('.model-picker', 'flex')).toBe('1 1 auto');
+    expect(declared('.model-picker', 'min-height')).toBe('0');
+    const [grow, shrink, basis] = (declared('.model-rows', 'flex') ?? '').split(/\s+(?![^(]*\))/);
+    expect([grow, shrink]).toEqual(['0', '1']);
+    // Eleven rows when there is room: a filter that leaves three must not shrink the dialog under the pointer.
+    expect(lengthPx(basis)).toBe(352);
+    // No least height: Astryx's dialog clips what does not fit and cannot be scrolled by hand, so a list that
+    // refused to shrink would push the title out for good.
+    expect(declared('.model-rows', 'min-height')).toBe('0');
+    expect(declared('.model-rows', 'height')).toBeUndefined();
+    expect(declared('.model-rows', 'overflow-y')).toBe('auto');
   });
 });

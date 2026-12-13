@@ -3,26 +3,35 @@
  * sections remain for the sidebar and the phone's selector, whether a section is open, and which section the reader
  * is in.
  */
-import type { SettingsPart } from './sidebar';
+import { getCollapsed, type SettingsPart, setCollapsed } from './sidebar';
 
-/** What a search reads of one setting: its name, its config key ('' for one kept in this browser) and its description. */
+/**
+ * What a search reads of one setting: its name, its config key ('' for one kept in this browser) and its
+ * description. `editable: false` is a setting only the machine may change, which the page badges with READ_ONLY_TEXT.
+ */
 export interface Searchable {
   label: string;
   key: string;
   help: string;
+  editable?: boolean;
 }
 
 /**
  * A section of the settings page: its heading and the settings under it. A section that is not settings (the
- * passkeys, the engine) has none, and a search finds it by its name alone.
+ * passkeys, the engine) has none, and a search finds it by its name or by `keywords`: the words for what it is for,
+ * which are on its buttons and in its text ('enroll', 'sign out', 'config.toml').
  */
 export interface SettingsSection<T extends Searchable = Searchable> {
   title: string;
   items: T[];
+  keywords?: string;
 }
 
-/** The line in place of the sections when a search matches nothing. */
-export const NO_MATCH_TEXT = 'No settings match. Clear the search.';
+/** The line in place of the sections when a search matches nothing; the Clear search button stands beside it. */
+export const NO_MATCH_TEXT = 'No settings match.';
+
+/** The badge on a setting only config.toml on the machine may change. A search reads it with the setting. */
+export const READ_ONLY_TEXT = 'Set in config.toml on the machine';
 
 /** The config fields grouped under their sections, sections and fields both in the order config.fields sends them. */
 export function fieldSections<T extends Searchable & { section: string }>(fields: T[]): SettingsSection<T>[] {
@@ -41,23 +50,47 @@ const hasWords = (text: string, words: string[]): boolean => {
   return words.every((word) => haystack.includes(word));
 };
 
+/** Everything a search reads of a setting: its section's name, its own name, key and description, and its badge. */
+const settingText = (section: string, item: Searchable): string =>
+  [section, item.label, item.key, item.help, item.editable === false ? READ_ONLY_TEXT : ''].join(' ');
+
+const NONE: ReadonlySet<string> = new Set();
+
 /**
  * The sections a search leaves, each with the settings that match: every word of the search must be in the setting's
- * name, key or description, or in its section's name (so a section's name keeps all of it). A section with no match
- * is left out. An empty search leaves everything, the sections that hold no settings included.
+ * name, key, description or badge, or in its section's name (so a section's name keeps all of it). A section with no
+ * match is left out, unless its name or its keywords match. An empty search leaves everything.
+ *
+ * `held` are the keys of settings that stay whatever the search: a row showing an error, or a value not saved yet,
+ * must not go out of sight because the owner started typing in the search box.
  */
 export function sectionsToShow<T extends Searchable>(
   sections: SettingsSection<T>[],
   query: string,
+  held: ReadonlySet<string> = NONE,
 ): SettingsSection<T>[] {
   const words = searchWords(query);
   if (words.length === 0) return sections;
   return sections
     .map((section) => ({
-      title: section.title,
-      items: section.items.filter((i) => hasWords(`${section.title} ${i.label} ${i.key} ${i.help}`, words)),
+      ...section,
+      items: section.items.filter((i) => held.has(i.key) || hasWords(settingText(section.title, i), words)),
     }))
-    .filter((section) => section.items.length > 0 || hasWords(section.title, words));
+    .filter((section) => section.items.length > 0 || hasWords(`${section.title} ${section.keywords ?? ''}`, words));
+}
+
+/** Words in a text setting's name that say its value is long: somewhere on disk, an address, a command line. */
+const LONG_VALUE_NAME = /\b(url|path|folder|directory|file|address|command)\b/i;
+/** The same, as the last word of a config key: `web.searxngUrl`, `local.binaryPath`. */
+const LONG_VALUE_KEY = /(Url|Path|Folder|Dir|File|Command)$/;
+
+/**
+ * How wide a text setting's field is. config.fields says only that the value is text, so the name and the key
+ * decide: a path, an address or a command takes the whole row, and everything else (a model id, a name, a colour)
+ * a middle width that fits it without stretching across the page.
+ */
+export function textFieldWidth(field: { key: string; label: string }): 'middle' | 'full' {
+  return LONG_VALUE_NAME.test(field.label) || LONG_VALUE_KEY.test(field.key) ? 'full' : 'middle';
 }
 
 /** A section's name as a slug: 'Local server' is 'local-server'. */
@@ -75,6 +108,15 @@ export function sectionId(title: string): string {
 /** The name a section's fold is remembered under (web/src/sidebar.ts). */
 export function sectionPart(title: string): SettingsPart {
   return `settings.${slug(title)}`;
+}
+
+/**
+ * Opens a section the owner jumps to from the section list, and remembers it open: a jump that lands on a folded
+ * heading shows nothing of what was asked for. An open section is left alone, so nothing is written.
+ */
+export function unfoldSection(title: string): void {
+  const part = sectionPart(title);
+  if (getCollapsed(part)) setCollapsed(part, false);
 }
 
 /** The sidebar's list: each section's name with the id to jump to. */
