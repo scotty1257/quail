@@ -1,0 +1,94 @@
+import type { WindowState } from '../web/src/desktop';
+import { parseRoute, type Route } from '../web/src/router';
+import { linkAction } from './links';
+
+/**
+ * The app's windows as saved between launches (userData/windows.json), and what a page may say about its window.
+ * Both come from outside the main process's own code (a file on disk, a renderer), so each is read field by field and
+ * anything malformed is dropped rather than trusted.
+ */
+
+export interface WindowRecord {
+  /** The page's path and query, as the address bar shows it: /c/<id>, /sessions?q=… */
+  path: string;
+  bounds?: { x: number; y: number; width: number; height: number };
+}
+
+/** The most windows a launch reopens, so a runaway file can't open hundreds. */
+export const MAX_WINDOWS = 10;
+
+/** Pages never reopened: the app has no sign-in, and an unknown page is better replaced by Home. */
+const NOT_RESTORED = new Set<Route['page']>(['signin', 'enroll', 'approve', 'notFound']);
+
+/** The windows to reopen from what windows.json held: at most MAX_WINDOWS, each a page of the app. */
+export function restorable(saved: unknown): WindowRecord[] {
+  if (!Array.isArray(saved)) return [];
+  const records: WindowRecord[] = [];
+  for (const item of saved) {
+    if (records.length === MAX_WINDOWS) break;
+    const record = asRecord(item);
+    if (record) records.push(record);
+  }
+  return records;
+}
+
+/** A saved window, or undefined when its path isn't a page of the app. Bounds that are malformed are left out. */
+function asRecord(item: unknown): WindowRecord | undefined {
+  if (typeof item !== 'object' || item === null) return undefined;
+  const { path, bounds } = item as { path?: unknown; bounds?: unknown };
+  if (typeof path !== 'string' || !path.startsWith('/')) return undefined;
+  if (NOT_RESTORED.has(parseRoute(path).page)) return undefined;
+  const checked = asBounds(bounds);
+  return checked ? { path, bounds: checked } : { path };
+}
+
+function asBounds(value: unknown): WindowRecord['bounds'] {
+  if (typeof value !== 'object' || value === null) return undefined;
+  const { x, y, width, height } = value as Record<string, unknown>;
+  const finite = [x, y, width, height].every((n) => typeof n === 'number' && Number.isFinite(n));
+  if (!finite || (width as number) <= 0 || (height as number) <= 0) return undefined;
+  return { x: x as number, y: y as number, width: width as number, height: height as number };
+}
+
+type Bounds = NonNullable<WindowRecord['bounds']>;
+
+/** How much of a reopened window must be on a screen, in points each way, for it to be found and dragged. */
+const MIN_VISIBLE = 50;
+
+/**
+ * Where to reopen a saved window: its bounds when enough of it lands on one of the screens' work areas, else only its
+ * size, so a window saved on a display that is now unplugged opens where the system puts new windows.
+ */
+export function visibleBounds(bounds: Bounds, workAreas: Bounds[]): Bounds | Pick<Bounds, 'width' | 'height'> {
+  const shows = (area: Bounds) => {
+    const across = Math.min(bounds.x + bounds.width, area.x + area.width) - Math.max(bounds.x, area.x);
+    const down = Math.min(bounds.y + bounds.height, area.y + area.height) - Math.max(bounds.y, area.y);
+    return across >= MIN_VISIBLE && down >= MIN_VISIBLE;
+  };
+  return workAreas.some(shows) ? bounds : { width: bounds.width, height: bounds.height };
+}
+
+/** The path and query of one of the app's own pages, the part a WindowRecord keeps; undefined for any other address. */
+export function pagePath(url: string): string | undefined {
+  if (linkAction(url) !== 'internal') return undefined;
+  const parsed = new URL(url);
+  return parsed.pathname + parsed.search;
+}
+
+/** What a page said about its window (DesktopBridge.state), or undefined when it isn't that shape. */
+export function asWindowState(value: unknown): WindowState | undefined {
+  if (typeof value !== 'object' || value === null) return undefined;
+  const { sessionId, cwd, canStop, approvalWaiting } = value as Record<string, unknown>;
+  if (typeof canStop !== 'boolean' || typeof approvalWaiting !== 'boolean') return undefined;
+  if (!optionalString(sessionId) || !optionalString(cwd)) return undefined;
+  return {
+    ...(sessionId === undefined ? {} : { sessionId }),
+    ...(cwd === undefined ? {} : { cwd }),
+    canStop,
+    approvalWaiting,
+  };
+}
+
+function optionalString(value: unknown): value is string | undefined {
+  return value === undefined || typeof value === 'string';
+}

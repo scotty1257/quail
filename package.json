@@ -10,6 +10,8 @@
     "format": "biome format --write .",
     "lint": "biome lint .",
     "check": "biome check . && tsc --noEmit && tsc --noEmit -p web && tsc --noEmit -p electron && vitest run",
+    "desktop": "node scripts/desktop-build.mjs && electron dist/desktop-main.mjs",
+    "desktop:build": "node scripts/desktop-build.mjs",
     "mac:app": "node scripts/build-mac-app.mjs",
     "icon": "UPDATE_ICON=1 vitest run test/web-pixel.test.ts",
     "parity": "UPDATE_PARITY=1 vitest run test/parity-inventory.test.ts",

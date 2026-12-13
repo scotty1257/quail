@@ -1,0 +1,256 @@
+import type { EngineToMain, MainToEngine } from './messages';
+
+/**
+ * The main process's side of the engine: it starts the utility process, hands it each window's port, restarts it
+ * when it dies and shuts it down at Quit. No import from the `electron` package: electron/main.ts adapts the real
+ * utility process to EngineChild, and the tests drive a fake one.
+ */
+
+/** Exits this recent count towards backing off. */
+export const RESTART_WINDOW_MS = 60_000;
+
+/** The wait before each restart, by how many exits fell in the last minute; a sixth stops restarting. */
+const RESTART_DELAYS_MS = [0, 1_000, 2_000, 4_000, 8_000];
+
+/** How long Quit waits for the engine to save and close before killing it, as the stdio helper allows. */
+export const SHUTDOWN_WAIT_MS = 5_000;
+
+/** How much of the engine's output the app keeps to show in Settings. */
+export const LOG_LINES = 200;
+
+/** A line longer than this with no newline yet is kept as it is, so one runaway write can't grow without end. */
+const MAX_PARTIAL_LINE = 10_000;
+
+/**
+ * How long to wait before restarting an engine that exited, given the times of its exits (the latest included):
+ * 0, 1, 2, 4 then 8 seconds for one to five exits in the last minute, and undefined for a sixth, which means stop.
+ * A config.toml that makes the engine exit at once therefore backs off instead of looping.
+ */
+export function restartDelayMs(recentExits: number[], now: number): number | undefined {
+  const recent = recentExits.filter((t) => now - t < RESTART_WINDOW_MS).length;
+  return RESTART_DELAYS_MS[Math.max(recent, 1) - 1];
+}
+
+/** The last lines of the engine's output, kept across restarts for engineInfo. */
+export class LogTail {
+  private lines: string[] = [];
+  private partial = '';
+
+  constructor(private readonly max = LOG_LINES) {}
+
+  push(chunk: string): void {
+    const parts = (this.partial + chunk).split('\n');
+    this.partial = parts.pop() ?? '';
+    if (this.partial.length > MAX_PARTIAL_LINE) {
+      parts.push(this.partial);
+      this.partial = '';
+    }
+    this.lines.push(...parts);
+    if (this.lines.length > this.max) this.lines.splice(0, this.lines.length - this.max);
+  }
+
+  text(): string {
+    const all = this.partial ? [...this.lines, this.partial] : this.lines;
+    return all.slice(-this.max).join('\n');
+  }
+}
+
+/** The part of Electron's UtilityProcess the supervisor uses. `P` is the port type, MessagePortMain in the app. */
+export interface EngineChild<P> {
+  postMessage(msg: MainToEngine, ports?: P[]): void;
+  onMessage(fn: (data: unknown) => void): void;
+  onExit(fn: (code: number) => void): void;
+  onStderr(fn: (text: string) => void): void;
+  kill(): void;
+}
+
+/** An unexpected exit: when the engine comes back, or why it won't. */
+export interface EngineStopped {
+  code: number;
+  restartInMs?: number;
+  failure?: string;
+}
+
+export interface SupervisorOptions<P> {
+  /** Starts a new engine process. A throw counts as an engine that exited at once. */
+  fork(): EngineChild<P>;
+  /** Every message the engine posts (ready, attention, closed). */
+  onMessage?(msg: EngineToMain): void;
+  /** The engine exited without being asked to: every window's port is dead, so the main process tells them. */
+  onStopped?(stopped: EngineStopped): void;
+  /** The engine's stderr and the supervisor's own notes, for engine.log. */
+  onLog?(text: string): void;
+  /** Closes a window's port that will never reach an engine. */
+  closePort?(port: P): void;
+  now?(): number;
+}
+
+/**
+ * Keeps one engine running for every window. A port asked for while the engine starts or restarts waits for its
+ * `ready`; ports still waiting when an engine dies are closed, since the windows are told to ask again. An unexpected
+ * exit restarts the engine after restartDelayMs; when that gives up, the reason stays for engineInfo. Shutdown asks
+ * the engine to save and close, and kills it only if neither `closed` nor its exit comes within SHUTDOWN_WAIT_MS:
+ * the engine has no SIGTERM handler, so killing it first would lose unsaved work.
+ */
+export class EngineSupervisor<P> {
+  private child?: EngineChild<P>;
+  private ready = false;
+  private waiting: P[] = [];
+  private exits: number[] = [];
+  private restartTimer?: ReturnType<typeof setTimeout>;
+  private stopping = false;
+  private stopped?: Promise<void>;
+  private finishShutdown?: () => void;
+  private failure?: string;
+  private readonly tail = new LogTail();
+
+  constructor(private readonly o: SupervisorOptions<P>) {}
+
+  /** Starts the engine, unless one is running, a restart is pending or shutdown has begun. */
+  start(): void {
+    if (this.stopping || this.child || this.restartTimer) return;
+    this.spawn();
+  }
+
+  /** Hands a window's port to the engine now if it is ready, else when it is. After shutdown began, closes it. */
+  connect(port: P): void {
+    if (this.stopping) {
+      this.o.closePort?.(port);
+      return;
+    }
+    if (this.child && this.ready) this.child.postMessage({ type: 'connect' }, [port]);
+    else this.waiting.push(port);
+  }
+
+  /** The engine's recent output, and why the app stopped restarting it if it did. */
+  info(): { log: string; failure?: string } {
+    const log = this.tail.text();
+    return this.failure ? { log, failure: this.failure } : { log };
+  }
+
+  /** Saves and closes the engine for Quit. Every call gets the same run, and no restart follows. */
+  shutdown(): Promise<void> {
+    if (!this.stopped) {
+      this.stopping = true;
+      this.stopped = this.stop();
+    }
+    return this.stopped;
+  }
+
+  private stop(): Promise<void> {
+    clearTimeout(this.restartTimer);
+    this.restartTimer = undefined;
+    this.closeWaiting();
+    const child = this.child;
+    if (!child) return Promise.resolve();
+    this.note('Asking the engine to save every conversation and close.');
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        this.note(`The engine did not close within ${SHUTDOWN_WAIT_MS / 1000} seconds, so Quail stopped it.`);
+        this.finishShutdown = undefined;
+        child.kill();
+        resolve();
+      }, SHUTDOWN_WAIT_MS);
+      this.finishShutdown = () => {
+        this.finishShutdown = undefined;
+        clearTimeout(timer);
+        resolve();
+      };
+      child.postMessage({ type: 'shutdown' });
+    });
+  }
+
+  private spawn(): void {
+    this.restartTimer = undefined;
+    if (this.stopping) return;
+    this.ready = false;
+    this.note('Starting the engine.');
+    let child: EngineChild<P>;
+    try {
+      child = this.o.fork();
+    } catch (e) {
+      this.note(`Quail could not start its engine: ${e instanceof Error ? e.message : String(e)}`);
+      this.exited(-1);
+      return;
+    }
+    this.child = child;
+    child.onStderr((text) => this.log(text));
+    child.onMessage((data) => {
+      if (child === this.child) this.received(data);
+    });
+    child.onExit((code) => {
+      if (child !== this.child) return;
+      this.child = undefined;
+      this.exited(code);
+    });
+  }
+
+  private received(data: unknown): void {
+    const msg = asEngineToMain(data);
+    if (!msg) return;
+    if (msg.type === 'ready') {
+      this.ready = true;
+      this.note(`The engine is ready (quail ${msg.version}).`);
+      this.flush();
+    }
+    if (msg.type === 'closed') this.finishShutdown?.();
+    this.o.onMessage?.(msg);
+  }
+
+  private exited(code: number): void {
+    this.ready = false;
+    if (this.stopping) {
+      this.note(`The engine exited with code ${code}.`);
+      this.finishShutdown?.();
+      return;
+    }
+    this.closeWaiting();
+    const now = this.now();
+    this.exits = [...this.exits.filter((t) => now - t < RESTART_WINDOW_MS), now];
+    const delay = restartDelayMs(this.exits, now);
+    if (delay === undefined) {
+      this.failure =
+        `Quail's engine stopped ${this.exits.length} times in a minute, so Quail stopped restarting it. ` +
+        'Its output says why: fix that, then quit and reopen Quail.';
+      this.note(`The engine exited with code ${code}. ${this.failure}`);
+      this.o.onStopped?.({ code, failure: this.failure });
+      return;
+    }
+    this.note(`The engine exited with code ${code}. Restarting it${delay ? ` in ${delay / 1000} s` : ''}.`);
+    this.restartTimer = setTimeout(() => this.spawn(), delay);
+    this.o.onStopped?.({ code, restartInMs: delay });
+  }
+
+  private flush(): void {
+    const ports = this.waiting;
+    this.waiting = [];
+    for (const port of ports) this.connect(port);
+  }
+
+  private closeWaiting(): void {
+    const ports = this.waiting;
+    this.waiting = [];
+    for (const port of ports) this.o.closePort?.(port);
+  }
+
+  private log(text: string): void {
+    this.tail.push(text);
+    this.o.onLog?.(text);
+  }
+
+  /** A line of the app's own about the engine, marked so it stands apart from what the engine wrote. */
+  private note(text: string): void {
+    this.log(`--- ${new Date(this.now()).toISOString()} ${text}\n`);
+  }
+
+  private now(): number {
+    return this.o.now?.() ?? Date.now();
+  }
+}
+
+/** A message from the engine, or undefined when it isn't one the main process knows. */
+function asEngineToMain(data: unknown): EngineToMain | undefined {
+  if (typeof data !== 'object' || data === null) return undefined;
+  const type = (data as { type?: unknown }).type;
+  return type === 'ready' || type === 'attention' || type === 'closed' ? (data as EngineToMain) : undefined;
+}
