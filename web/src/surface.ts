@@ -19,7 +19,7 @@ export function surfaceAction(surface: string, arg?: string): SurfaceAction {
     case 'connect': {
       const key = `${(arg || 'openrouter').toUpperCase()}_API_KEY`;
       return {
-        error: `The model key is a secret on the server. Set it there with fly secrets set ${key}=… and restart quail.`,
+        error: `The model key is a secret on the server. Set it there with fly secrets set ${key}=… and restart Quail.`,
       };
     }
     default:

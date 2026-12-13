@@ -17,7 +17,7 @@ function SignInFrame({ children }: { children: ReactNode }): ReactNode {
     <main className="sign-in">
       <Card className="sign-in-card" padding={6}>
         <Bird size="lg" />
-        <Heading level={1}>quail</Heading>
+        <Heading level={1}>Quail</Heading>
         {children}
       </Card>
     </main>

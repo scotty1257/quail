@@ -107,6 +107,18 @@ describe('the approval card', () => {
     const html = card(approval({ reason: 'reads a secret file' }));
     expect(html).toContain('reads a secret file');
     expect(html).toContain('SECRET-PREVIEW');
+    expect(html).toContain('Quail asks because it');
+  });
+
+  it('names the app Quail on the decline button, whatever the terminal calls it', () => {
+    const labels = (block: Approval) => approvalButtons(block).map((b) => b.label);
+    expect(labels(approval())).toContain('No, tell Quail what to do instead');
+    expect(labels(approval()).join(' ')).not.toContain('quail');
+    // A command or rule shown on a button is never re-cased.
+    const project = approvalButtons(
+      approval({ command: 'quail web enroll', rule: 'quail web *', choices: ['project', 'no'] }),
+    ).find((b) => b.answer === 'project');
+    expect(project?.label).toContain('quail web *');
   });
 });
 
@@ -125,9 +137,18 @@ describe('attention', () => {
     }
   });
 
+  it('names the app Quail in every notification title', () => {
+    const block = approval();
+    expect(notificationFor({ kind: 'approval', block }, '/p/site').title).toBe('Quail is waiting for you');
+    expect(notificationFor({ kind: 'done' }, '/p/site').title).toBe('Quail has finished');
+    expect(notificationFor({ kind: 'error' }, '/p/site').title).toBe('Quail stopped with an error');
+    // With no folder to name, the body names the app.
+    expect(notificationFor({ kind: 'done' }, '/').body).toBe('The reply in Quail is ready.');
+  });
+
   it('puts the number waiting in the tab title', () => {
-    expect(attentionTitle('quail', 0)).toBe('quail');
-    expect(attentionTitle('quail', 2)).toBe('(2) quail');
+    expect(attentionTitle('Quail', 0)).toBe('Quail');
+    expect(attentionTitle('Quail', 2)).toBe('(2) Quail');
   });
 });
 
@@ -141,7 +162,7 @@ describe('the attention tracker', () => {
       now: () => now,
       notify: (n) => sent.push(n.body),
       setTitle: (t) => titles.push(t),
-      baseTitle: 'quail',
+      baseTitle: 'Quail',
       notifyAfterMs: 20_000,
     });
     const frame = (seq: number, controller: object) =>
@@ -153,9 +174,9 @@ describe('the attention tracker', () => {
     const hidden = setup(true);
     hidden.frame(1, { kind: 'approval.requested', decisionId: 'd1', tool: 'x', label: 'y', risk: 'exec', choices: [] });
     expect(hidden.sent).toEqual(['An approval is waiting in site.']);
-    expect(hidden.titles.at(-1)).toBe('(1) quail');
+    expect(hidden.titles.at(-1)).toBe('(1) Quail');
     hidden.frame(2, { kind: 'approval.answered', decisionId: 'd1', answer: 'yes' });
-    expect(hidden.titles.at(-1)).toBe('quail');
+    expect(hidden.titles.at(-1)).toBe('Quail');
     const shown = setup(false);
     shown.frame(1, { kind: 'approval.requested', decisionId: 'd1', tool: 'x', label: 'y', risk: 'exec', choices: [] });
     expect(shown.sent).toEqual([]);
@@ -168,7 +189,7 @@ describe('the attention tracker', () => {
       now: () => 0,
       notify: (n) => sent.push(n.body),
       setTitle: () => {},
-      baseTitle: 'quail',
+      baseTitle: 'Quail',
       notifyAfterMs: 0,
       wants: (id) => id !== 'quiet',
     });

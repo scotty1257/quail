@@ -88,7 +88,7 @@ export function ApprovalCard({
       </p>
       <Text as="p" type="supporting">
         {RISK_TEXT[block.risk] ?? block.risk}
-        {block.reason && <>. quail asks because it {block.reason}</>}
+        {block.reason && <>. Quail asks because it {block.reason}</>}
       </Text>
       {block.preview && <pre className="approval-preview">{block.preview}</pre>}
       {!waiting ? (
@@ -102,12 +102,12 @@ export function ApprovalCard({
           }}
         >
           <TextArea
-            label={open === 'edit' ? 'The command to run' : 'What quail should do instead'}
+            label={open === 'edit' ? 'The command to run' : 'What Quail should do instead'}
             isLabelHidden
             value={text}
             rows={open === 'edit' ? 2 : 1}
             onChange={setText}
-            placeholder={open === 'edit' ? '' : 'Tell quail what to do instead'}
+            placeholder={open === 'edit' ? '' : 'Tell Quail what to do instead'}
           />
           <div className="approval-choices">
             <Button variant="ghost" label="Back" onClick={() => setOpen(undefined)} />

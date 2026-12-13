@@ -3,7 +3,7 @@ export type AttentionEvent = { kind: 'approval'; block: unknown } | { kind: 'don
 
 /** The project's folder name, which is all a notification may say about where. */
 function projectName(cwd: string): string {
-  return cwd.split('/').filter(Boolean).at(-1) ?? 'quail';
+  return cwd.split('/').filter(Boolean).at(-1) ?? 'Quail';
 }
 
 /**
@@ -14,15 +14,15 @@ export function notificationFor(event: AttentionEvent, cwd: string): { title: st
   const project = projectName(cwd);
   switch (event.kind) {
     case 'approval':
-      return { title: 'quail is waiting for you', body: `An approval is waiting in ${project}.` };
+      return { title: 'Quail is waiting for you', body: `An approval is waiting in ${project}.` };
     case 'done':
-      return { title: 'quail has finished', body: `The reply in ${project} is ready.` };
+      return { title: 'Quail has finished', body: `The reply in ${project} is ready.` };
     case 'error':
-      return { title: 'quail stopped with an error', body: `Open ${project} to see what went wrong.` };
+      return { title: 'Quail stopped with an error', body: `Open ${project} to see what went wrong.` };
   }
 }
 
-/** The tab title with how many things wait for the owner in front, as "(2) quail". */
+/** The tab title with how many things wait for the owner in front, as "(2) Quail". */
 export function attentionTitle(base: string, waiting: number): string {
   return waiting > 0 ? `(${waiting}) ${base}` : base;
 }

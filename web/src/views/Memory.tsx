@@ -95,7 +95,7 @@ export function MemoryView({
         </Section>
       )}
       {memories.length === 0 && (
-        <Text type="supporting">Nothing remembered yet. Add a fact, or just talk to quail.</Text>
+        <Text type="supporting">Nothing remembered yet. Add a fact, or just talk to Quail.</Text>
       )}
       {KINDS.map(([kind, heading]) => {
         const facts = memories.filter((m) => m.kind === kind);
@@ -293,7 +293,7 @@ export function MemoryPage({
     if (!data) return;
     const lines = data.memories.map((m) => `- ${m.text} (${m.kind}, ${shortDate(m.created)})`);
     const url = URL.createObjectURL(
-      new Blob([`# What quail remembers\n\n${lines.join('\n')}\n`], { type: 'text/markdown' }),
+      new Blob([`# What Quail remembers\n\n${lines.join('\n')}\n`], { type: 'text/markdown' }),
     );
     const link = document.createElement('a');
     link.href = url;

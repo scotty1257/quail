@@ -12,9 +12,18 @@ const WEB = join(ROOT, 'web', 'src');
 
 /**
  * Packages the browser client may use (src/art is dependency-free, so it adds none): React to draw, zod through the
- * protocol schemas, marked for Markdown, and Astryx for the components and the neutral theme.
+ * protocol schemas, marked for Markdown, Astryx for the components and the neutral theme, and Lucide, the icon set
+ * that theme draws its own icons from, for the sidebar's icons.
  */
-const PACKAGES = new Set(['react', 'react-dom', 'react-dom/client', 'react/jsx-runtime', 'zod', 'marked']);
+const PACKAGES = new Set([
+  'react',
+  'react-dom',
+  'react-dom/client',
+  'react/jsx-runtime',
+  'zod',
+  'marked',
+  'lucide-react',
+]);
 const isAllowedPackage = (spec: string) =>
   PACKAGES.has(spec) || spec.startsWith('@astryxdesign/core/') || spec === '@astryxdesign/theme-neutral/built';
 

@@ -44,7 +44,7 @@ export function ApproveView({ link, onApprove }: { link: PendingDevice; onApprov
         <Bird size="lg" />
         <Heading level={1}>Link a device</Heading>
         <Text>
-          <strong>{link.device}</strong> wants to sync memory with this quail. Approve it only if its terminal shows{' '}
+          <strong>{link.device}</strong> wants to sync memory with this Quail. Approve it only if its terminal shows{' '}
           <strong>{link.check}</strong>.
         </Text>
         <Button variant="primary" label={`Approve ${link.device}`} onClick={onApprove} />

@@ -168,7 +168,7 @@ function Field({
     if (value === undefined) return;
     const error = await onSet(field.key, value);
     if (!error) setSaved(value);
-    setResult(error ?? (field.applies === 'restart' ? 'Saved. It applies when quail restarts.' : 'Saved.'));
+    setResult(error ?? (field.applies === 'restart' ? 'Saved. It applies when Quail restarts.' : 'Saved.'));
   };
   return (
     <div className="field-row field-block">

@@ -1,7 +1,8 @@
 import { SideNavRenderContext } from '@astryxdesign/core/SideNav';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
+import { loadSidebar } from '../web/src/sidebar';
 import { viewportHeight } from '../web/src/viewport';
 import { Shell, ShellHeading } from '../web/src/views/Shell';
 
@@ -10,12 +11,27 @@ const render = (props: Partial<Parameters<typeof Shell>[0]> & { current: Paramet
     createElement(Shell, props as Parameters<typeof Shell>[0], createElement('div', { className: 'page' }, 'body')),
   );
 
+/** The sidebar's item links with what is inside them: the icon and the label. */
+const navItems = (html: string) =>
+  [...html.matchAll(/<a ([^>]*)>([\s\S]*?)<\/a>/g)]
+    .filter((m) => /class="astryx-side-nav-item\b/.test(m[1]))
+    .map((m) => ({ href: m[1].match(/href="([^"]*)"/)?.[1], inner: m[2], tag: m[0] }));
+
+/** The stored state the sidebar starts from, as this browser would have it. */
+const stored = (values: Record<string, string>) => loadSidebar({ getItem: (key: string) => values[key] ?? null });
+
+/** Recent's own row in the wide sidebar: the button that opens and closes its list. */
+const recentRow = (html: string) =>
+  html.match(/<button\b[^>]*aria-controls="[^"]+"[^>]*>(?:(?!<\/button>)[\s\S])*?>Recent<\/span>/)?.[0];
+
 const links = (html: string) =>
   [...html.matchAll(/<a [^>]*?href="([^"]*)"[^>]*>/g)].map((m) => ({
     href: m[1],
     current: /aria-current="page"/.test(m[0]),
     tag: m[0],
   }));
+
+afterEach(() => loadSidebar(undefined));
 
 describe('the app shell', () => {
   it("has exactly one main landmark, the shell's own", () => {
@@ -47,11 +63,66 @@ describe('the app shell', () => {
     }
   });
 
-  it('puts the bird and the name quail in the sidebar heading, linking home', () => {
+  it('gives every page an icon beside its label', () => {
+    const items = navItems(render({ current: 'home' }));
+    const labels: Record<string, string> = {
+      '/': 'New',
+      '/sessions': 'Conversations',
+      '/projects': 'Projects',
+      '/memory': 'Memory',
+      '/settings': 'Settings',
+      '/health': 'Health',
+    };
+    for (const [href, label] of Object.entries(labels)) {
+      const item = items.find((i) => i.href === href);
+      expect(item, href).toBeDefined();
+      expect(item?.inner, href).toMatch(/<svg\b[^>]*aria-hidden="true"/);
+      expect(item?.inner, href).toContain(`>${label}<`);
+    }
+  });
+
+  it('puts the bird and the name Quail in the sidebar heading, linking home', () => {
     const html = render({ current: 'home' });
     expect(html.match(/class="pixel-sprite[ "]/g)).toHaveLength(1);
-    expect(html).toContain('quail');
-    expect(links(html).some((l) => l.href === '/')).toBe(true);
+    const heading = html.match(/<a [^>]*class="astryx-side-nav-heading[^"]*"[^>]*>[\s\S]*?<\/a>/)?.[0] ?? '';
+    expect(heading).toContain('href="/"');
+    expect(heading).toContain('pixel-sprite');
+    expect(heading).toContain('>Quail<');
+    expect(html).not.toContain('>quail<');
+  });
+
+  it('marks the heading so the stylesheet can set the name on the bird', () => {
+    expect(render({ current: 'home' })).toMatch(/<a [^>]*class="astryx-side-nav-heading[^"]*\bshell-heading\b/);
+  });
+
+  it('has a toggle that collapses the sidebar, starting open', () => {
+    const html = render({ current: 'home' });
+    const toggle = html.match(/<button[^>]*aria-label="Collapse sidebar"[^>]*>/)?.[0];
+    expect(toggle).toBeDefined();
+    expect(toggle).toContain('aria-expanded="true"');
+  });
+
+  it('renders the icon rail when this browser left the sidebar collapsed', () => {
+    stored({ 'quail.sidebar.collapsed': 'true' });
+    const html = render({ current: 'memory', recent: [{ id: 'a', title: 'Alpha' }], currentId: 'a' });
+    const toggle = html.match(/<button[^>]*aria-label="Expand sidebar"[^>]*>/)?.[0];
+    expect(toggle).toContain('aria-expanded="false"');
+    // Each page is its icon alone, named by its label (which Astryx shows as a tooltip); the open page is still marked.
+    const items = navItems(html);
+    expect(items).toHaveLength(6);
+    for (const item of items) {
+      expect(item.tag).toMatch(/aria-label="(New|Conversations|Projects|Memory|Settings|Health)"/);
+      expect(item.inner).toMatch(/^<svg\b[\s\S]*<\/svg>$/);
+    }
+    expect(links(html).find((l) => l.current)?.href).toBe('/memory');
+    // The heading is the bird alone, linking home.
+    const heading = html.match(/<a [^>]*class="astryx-side-nav-heading[^"]*"[^>]*>[\s\S]*?<\/a>/)?.[0] ?? '';
+    expect(heading).toContain('aria-label="Quail"');
+    expect(heading).toContain('href="/"');
+    expect(heading).toContain('pixel-sprite');
+    expect(heading).not.toContain('>Quail<');
+    // Recent is a button that opens its conversations beside the rail.
+    expect(html).toMatch(/<button[^>]*aria-label="Recent"/);
   });
 
   it('shows the connection notice and an error as banners', () => {
@@ -64,7 +135,7 @@ describe('the app shell', () => {
     expect(quiet).not.toContain('role="alert"');
   });
 
-  it('lists recent conversations under Recent, the open one selected', () => {
+  it('lists recent conversations under Recent, which opens and closes, the open one selected', () => {
     const html = render({
       current: 'conversation',
       currentId: 'b',
@@ -73,7 +144,16 @@ describe('the app shell', () => {
         { id: 'b', title: 'Beta' },
       ],
     });
-    expect(html).toContain('Recent');
+    const row = recentRow(html);
+    expect(row).toBeDefined();
+    expect(row).toContain('aria-expanded="true"');
+    expect(row).toMatch(/<svg\b/);
+    expect(row).not.toContain('href=');
+    // The conversations are in the group Recent controls.
+    const group = row?.match(/aria-controls="([^"]+)"/)?.[1] ?? '';
+    const inside = html.slice(html.indexOf(`id="${group}"`));
+    expect(inside).toContain('href="/c/a"');
+    expect(inside).toContain('href="/c/b"');
     const recent = links(html).filter((l) => l.href.startsWith('/c/'));
     expect(recent.map((l) => [l.href, l.current])).toEqual([
       ['/c/a', false],
@@ -81,6 +161,14 @@ describe('the app shell', () => {
     ]);
     expect(html).toContain('Alpha');
     expect(html).toContain('Beta');
+  });
+
+  it('renders Recent closed when this browser left it closed', () => {
+    stored({ 'quail.sidebar.recentCollapsed': 'true' });
+    const html = render({ current: 'home', recent: [{ id: 'a', title: 'Alpha' }] });
+    expect(recentRow(html)).toContain('aria-expanded="false"');
+    const group = recentRow(html)?.match(/aria-controls="([^"]+)"/)?.[1] ?? '';
+    expect(html).toMatch(new RegExp(`id="${group}"[^>]*inert`));
   });
 
   it('leaves Recent out when there are none', () => {

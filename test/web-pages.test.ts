@@ -164,14 +164,14 @@ describe('labels, loading and empty states', () => {
     expect(home.lastIndexOf('</div>')).toBeGreaterThan(first);
   });
 
-  it('sign-in pages show the bird once, with the quail heading and no egg', () => {
+  it('sign-in pages show the bird once, with the Quail heading and no egg', () => {
     const pages = [
       createElement(Enroll, { onSignedIn: () => {}, token: 'abc' }),
       createElement(SignIn, { onSignedIn: () => {} }),
     ];
     for (const page of pages) {
       const out = html(page);
-      expect(out).toMatch(/<h1[^>]*>quail<\/h1>/);
+      expect(out).toMatch(/<h1[^>]*>Quail<\/h1>/);
       expect(out.match(/class="pixel-sprite /g)).toHaveLength(1);
       expect(out).not.toContain('pixel-egg');
       expect(badNesting(out)).toEqual([]);
@@ -566,7 +566,7 @@ describe('the passkey ceremony in the page', () => {
 describe('the health page', () => {
   it('names the engine version, as quail --version does', () => {
     const out = html(createElement(HealthPage, { request: (async () => ({})) as never, version: '0.42.0' }));
-    expect(out).toContain('quail 0.42.0');
+    expect(out).toContain('Quail 0.42.0');
     expect(badNesting(out)).toEqual([]);
   });
 

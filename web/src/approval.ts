@@ -18,6 +18,12 @@ export interface ApprovalButton {
 const ORDER: ButtonAnswer[] = ['no', 'feedback', 'edit', 'project', 'always', 'yes'];
 
 /**
+ * A label in the web app's spelling of the name: the terminal writes "quail", the web app "Quail". Only the decline
+ * label passes through here, since a grant's label can quote a command or rule, which must show exactly as it is.
+ */
+const webName = (label: string): string => label.replace(/\bquail\b/g, 'Quail');
+
+/**
  * The buttons for an approval: exactly the answers its frame offered, labelled as the terminal labels them
  * (src/interaction/approvals.ts) so the two never word a grant differently.
  */
@@ -32,7 +38,7 @@ export function approvalButtons(block: Approval): ApprovalButton[] {
   );
   labels.set('no', 'No');
   labels.set('edit', 'Edit the command first');
-  labels.set('feedback', labels.get('feedback') ?? 'No, tell quail what to do instead');
+  labels.set('feedback', webName(labels.get('feedback') ?? 'No, tell Quail what to do instead'));
   return ORDER.filter((a) => block.choices.includes(a)).map((answer) => ({
     answer,
     label: labels.get(answer) ?? answer,

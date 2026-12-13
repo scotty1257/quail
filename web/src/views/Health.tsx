@@ -40,7 +40,7 @@ export function HealthPage({ request, version }: { request: Request; version?: s
     >
       {version && (
         <MetadataList>
-          <MetadataListItem label="Engine">quail {version}</MetadataListItem>
+          <MetadataListItem label="Engine">Quail {version}</MetadataListItem>
         </MetadataList>
       )}
       <div className="page-section">

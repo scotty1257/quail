@@ -49,10 +49,33 @@
   height: calc(var(--spacing-8) * 2);
 }
 
-/* The phone bar: the name, then the open conversation's title, cut with an ellipsis rather than widening the bar. */
+/*
+ * The sidebar heading: the name stands on the bird's belly line instead of centring on the whole box (which put it
+ * level with the crest), one size up, and close beside it, since the art already ends in two empty pixel columns.
+ * Astryx gives the name's spans no class of their own (StyleX generates them), so the name is reached by position:
+ * the heading's second child holds it. The collapsed rail's heading is the bird alone, so these rules leave it be.
+ */
+.shell-heading {
+  align-items: flex-end;
+  gap: var(--spacing-1);
+}
+
+.shell-heading > :nth-child(2) {
+  padding-block-end: var(--spacing-0-5);
+}
+
+.shell-heading > :nth-child(2) span {
+  font-size: var(--font-size-xl);
+  line-height: 1;
+}
+
+/*
+ * The phone bar: the name, then the open conversation's title, cut with an ellipsis rather than widening the bar. The
+ * title sits on the bottom edge with the name's line height and padding, so the two words share a baseline.
+ */
 .shell-phone-head {
   display: flex;
-  align-items: center;
+  align-items: flex-end;
   gap: var(--spacing-2);
   min-width: 0;
   flex: 1;
@@ -63,6 +86,8 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  line-height: 1;
+  padding-block-end: var(--spacing-0-5);
   color: var(--color-text-secondary);
 }
 

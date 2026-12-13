@@ -28,7 +28,7 @@ export function applyTheme(theme: Theme, doc: Document | undefined = globalThis.
 }
 
 /** localStorage, or undefined where the browser blocks it (reading the property can throw). */
-function browserStorage(): Storage | undefined {
+export function browserStorage(): Storage | undefined {
   try {
     return globalThis.localStorage;
   } catch {
