@@ -243,12 +243,12 @@ describe('displayText', () => {
     expect(displayText('a\x1b[31mb\x1b]8;;http://x\x07c\x1b]8;;\x07\x9b2Jd\x85e\nf\tg\x00h')).toBe('abcde f gh');
   });
 
-  // A right-to-left override makes `evil‮txt.sh` show as `evilhs.txt`: a name that reads as another file.
+  // A right-to-left override makes `evil` U+202E `txt.sh` show as `evilhs.txt`: a name that reads as another file.
   it('strips the bidirectional controls that reorder what follows them', () => {
-    const bidi = ['؜', '‎', '‏', '‪', '‫', '‬', '‭', '‮'];
-    const isolates = ['⁦', '⁧', '⁨', '⁩'];
+    const bidi = ['\u061C', '\u200E', '\u200F', '\u202A', '\u202B', '\u202C', '\u202D', '\u202E'];
+    const isolates = ['\u2066', '\u2067', '\u2068', '\u2069'];
     expect(displayText(`a${[...bidi, ...isolates].join('b')}c`)).toBe('abbbbbbbbbbbc');
-    expect(displayText('evil‮txt.sh')).toBe('eviltxt.sh');
+    expect(displayText('evil\u202Etxt.sh')).toBe('eviltxt.sh');
     // Right-to-left letters themselves stay.
     expect(displayText('שלום.txt')).toBe('שלום.txt');
   });

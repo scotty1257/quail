@@ -111,8 +111,8 @@ describe('file names in what /rewind says', () => {
   });
 
   it('a right-to-left override in a name does not reach the terminal', () => {
-    const r = rewindReport(['A\tevil‮txt.sh'], { ...NONE, leftOut: ['note⁦s⁩.md'] });
-    expect(r.lines.join('\n')).not.toMatch(/[؜‎‏‪-‮⁦-⁩]/);
+    const r = rewindReport(['A\tevil\u202Etxt.sh'], { ...NONE, leftOut: ['note\u2066s\u2069.md'] });
+    expect(r.lines.join('\n')).not.toMatch(/[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/);
     expect(codeSpans(r.lines)).toEqual(expect.arrayContaining(['eviltxt.sh', 'notes.md']));
   });
 

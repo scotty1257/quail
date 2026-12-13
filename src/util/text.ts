@@ -53,8 +53,11 @@ export function tailText(s: string, max: number): string {
 const C1_CSI = /\x9b[0-?]*[ -/]*[@-~]/g;
 // eslint-disable-next-line no-control-regex
 const ANY_CONTROL = /[\x00-\x1f\x7f-\x9f]/g;
-/** The bidirectional marks, embeddings, overrides and isolates: they reorder what follows (`evil‮txt.sh`). */
-const BIDI_CONTROL = /[؜‎‏‪-‮⁦-⁩]/g;
+/**
+ * The bidirectional marks, embeddings, overrides and isolates: they reorder what follows (`evil` U+202E `txt.sh`
+ * shows as `evilhs.txt`). Written as escapes, since the characters themselves are invisible in source (Trojan Source).
+ */
+const BIDI_CONTROL = /[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/g;
 
 /**
  * One line of untrusted text made safe to print: terminal escapes (including the 8-bit CSI), C0 and C1 controls and
