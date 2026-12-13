@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { addOp, EMPTY_DOC, JPEG_BLOCK, type Op, REDACT_COLOR, type Rect, render } from '../web/src/annotate';
-import { type Encoding, EXPORT_ATTEMPTS, imageRoom, redactionBlock, TOO_LARGE_AFTER_EDIT } from '../web/src/attachment';
+import { addOp, EMPTY_DOC, JPEG_BLOCK, type Op, REDACT_COLOR, type Rect } from '../web/src/annotate';
+import { type Encoding, EXPORT_ATTEMPTS, imageRoom, TOO_LARGE_AFTER_EDIT } from '../web/src/attachment';
 import {
   APPLY_CROP_FIRST,
   type Box,
   closeAction,
   DRAG_SLOP,
+  drawShown,
   exportEdit,
   finishGesture,
   LEAST_BOX,
@@ -73,10 +74,10 @@ function studio(bytes: (encoding: Encoding) => number = () => 1000) {
   return { easel, surfaces, encoded };
 }
 
-/** What the screen draws for the same marks: `render` of what shows, as ImageViewer's canvas does. */
+/** What the screen draws for the same marks: drawShown, as ImageViewer's canvas calls it. */
 function screen(ops: Op[], pending: Pending, mime: string): Call[] {
   const { ctx, calls } = recorder();
-  render(shownOps(ops, pending), ctx, BASE, { block: redactionBlock(mime) });
+  drawShown(ctx, ops, pending, BASE, { mime });
   return calls;
 }
 
@@ -127,6 +128,45 @@ describe('what shows on the canvas', () => {
     expect(shownOps([label], { redact: SECRET })).toEqual([label, redact()]);
     expect(shownOps([label], { move: { index: 0, to: { x: 50, y: 60 } } })).toEqual([{ ...label, x: 50, y: 60 }]);
     expect(shownOps([label, stroke], { hide: 0 })).toEqual([stroke]);
+  });
+
+  it("draws a photo's black-outs on the JPEG's 16-pixel blocks, as Done will save them", () => {
+    // A photo is saved as a JPEG, whose blocks a black-out grows to: the screen shows all that will be black.
+    for (const mime of ['image/jpeg', 'image/webp', 'image/heic']) {
+      const { ctx, calls } = recorder();
+      drawShown(ctx, [redact()], {}, BASE, { mime, font: 'Inter' });
+      expect(black(calls), mime).toEqual([{ rect: [224, 208, 256, 48], style: REDACT_COLOR, alpha: 1 }]);
+    }
+    // The same blocks for an area still being dragged.
+    const { ctx, calls } = recorder();
+    drawShown(ctx, [], { redact: SECRET }, BASE, { mime: 'image/jpeg' });
+    expect(black(calls)[0].rect).toEqual([224, 208, 256, 48]);
+  });
+
+  it("draws a screenshot's black-outs exactly where they were dragged, as a PNG saves them", () => {
+    const { ctx, calls } = recorder();
+    drawShown(ctx, [redact()], {}, BASE, { mime: 'image/png' });
+    expect(black(calls)).toEqual([{ rect: [233, 217, 239, 37], style: REDACT_COLOR, alpha: 1 }]);
+  });
+
+  it('draws text in the font it is given, over the working image', () => {
+    const label: Op = {
+      kind: 'text',
+      x: 5,
+      y: 5,
+      text: 'a',
+      color: '#111111',
+      size: 20,
+      width: 9,
+      height: 24,
+      baseline: 19,
+    };
+    const { ctx, calls } = recorder();
+    drawShown(ctx, [label], {}, BASE, { mime: 'image/png', font: 'Inter' });
+    expect(calls.find((c) => c[0] === 'drawImage')?.[1]).toBe(BASE);
+    expect(calls.filter((c) => c[0] === 'set' && c[1] === 'font').map((c) => c[2])).toEqual([
+      expect.stringContaining('Inter'),
+    ]);
   });
 });
 

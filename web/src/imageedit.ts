@@ -30,6 +30,7 @@ import {
   editedName,
   type Picture,
   pickExport,
+  redactionBlock,
   TOO_LARGE_AFTER_EDIT,
 } from './attachment';
 
@@ -70,6 +71,26 @@ export function shownOps(ops: Op[], pending: Pending): Op[] {
   if (pending.redact) shown = [...shown, { kind: 'redact', rect: pending.redact }];
   if (pending.box?.kind === 'redact') shown = [...shown, { kind: 'redact', rect: pending.box.rect }];
   return shown;
+}
+
+/** How drawShown draws: for the screen by the attachment's type, for Done by the encoding being tried. */
+export interface Drawing {
+  /** The attachment's type: the screen draws black-outs on the blocks of the first encoding it will be tried in. */
+  mime: string;
+  /** The font family text is drawn in: the page's own. */
+  font?: string;
+  /** The encoding Done is drawing for; the screen gives none. */
+  encoding?: Encoding;
+}
+
+/**
+ * Draws what shows, the marks and what is pending, over the working image. The screen's canvas and Done's both draw
+ * through here, so they cannot differ: black-outs sit on the blocks of the encoding the image is saved in (a photo's
+ * are a JPEG's 16-pixel blocks), and the screen shows all that will be black.
+ */
+export function drawShown(ctx: Surface, ops: Op[], pending: Pending, base: Size, how: Drawing): void {
+  const drawing = how.encoding ? drawingFor(how.encoding) : { block: redactionBlock(how.mime) };
+  render(shownOps(ops, pending), ctx, base, { font: how.font, ...drawing });
 }
 
 /** What one pointer, or two, is in the middle of. */
@@ -172,7 +193,7 @@ export type Exported =
   | { kind: 'refused'; message: string };
 
 /**
- * Done: the image that replaces the attachment. It is `render` of exactly what the canvas shows (`shownOps`), drawn
+ * Done: the image that replaces the attachment. It is drawShown, exactly as the canvas on screen draws it, done
  * on a fresh canvas of the visible size and encoded, so it has no layers, no metadata and nothing under a black
  * area. What is pending is on the screen, so it is in the image: a rectangle to black out still being placed or
  * dragged is black, and a highlight being drawn or a label being moved is where the screen shows it (Done can be
@@ -201,9 +222,10 @@ export async function exportEdit(edit: {
   const easel = edit.easel(visibleSize(ops, edit.base));
   let drawnFor: Encoding['mime'] | undefined;
   let saved: Uint8Array | undefined;
-  const encoding = await pickExport(edit.picture.mime, edit.room, async (attempt) => {
+  const mime = edit.picture.mime;
+  const encoding = await pickExport(mime, edit.room, async (attempt) => {
     if (drawnFor !== attempt.mime) {
-      render(ops, easel.ctx, edit.base, { font: edit.font, ...drawingFor(attempt) });
+      drawShown(easel.ctx, edit.ops, pending, edit.base, { mime, font: edit.font, encoding: attempt });
       drawnFor = attempt.mime;
     }
     saved = await easel.encode(attempt);

@@ -39,7 +39,6 @@ import {
   rectFrom,
   rectKey,
   redo,
-  render,
   resetDoc,
   type Size,
   STROKE_WIDTHS,
@@ -49,19 +48,12 @@ import {
   textFont,
   undo,
 } from '../annotate';
-import {
-  base64Bytes,
-  type Encoding,
-  imageRoom,
-  type Picture,
-  redactionBlock,
-  scaledNotice,
-  workingSize,
-} from '../attachment';
+import { base64Bytes, type Encoding, imageRoom, type Picture, scaledNotice, workingSize } from '../attachment';
 import {
   type Box,
   closeAction,
   DRAG_SLOP,
+  drawShown,
   type Easel,
   exportEdit,
   finishGesture,
@@ -69,7 +61,6 @@ import {
   LEAST_BOX,
   type Pending,
   SAVE_FAILED,
-  shownOps,
   TOO_SMALL_TO_BLACK_OUT,
 } from '../imageedit';
 import {
@@ -322,12 +313,8 @@ export function ViewerPanel({
     if (canvas.width !== content.width) canvas.width = content.width;
     if (canvas.height !== content.height) canvas.height = content.height;
     const ctx = canvas.getContext('2d');
-    // Blacked-out areas sit on the blocks of the encoding the image is saved in, so the screen shows all they cover.
-    if (ctx)
-      render(shownOps(doc.ops, pending()), ctx, base.source, {
-        font: family.current,
-        block: redactionBlock(image.mime),
-      });
+    // Drawn as Done draws it, black-outs on the saved encoding's blocks, so the screen shows all they cover.
+    if (ctx) drawShown(ctx, doc.ops, pending(), base.source, { mime: image.mime, font: family.current });
   }, [base, doc.ops, box, tick, draft?.index, content.width, content.height, image.mime]);
 
   /** Asks for one redraw at the next frame, however many pointer moves arrive before it. */
