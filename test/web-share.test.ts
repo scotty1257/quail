@@ -8,11 +8,14 @@ import {
   conversationTarget,
   engineFile,
   isShareCancel,
+  prepareShare,
   runShare,
   type ShareBrowser,
+  ShareCache,
+  type ShareDocuments,
   type SharedFile,
-  type ShareTarget,
   savedFile,
+  shareAnnouncement,
   shareItems,
   shareLabel,
 } from '../web/src/share';
@@ -72,70 +75,175 @@ function recorder() {
   return { did, browser };
 }
 
-describe('runShare', () => {
-  const target: ShareTarget = {
-    markdown: async () => 'the **answer**',
-    file: async (format) => ({ name: `a.${format}`, mime: 'x', text: '' }),
-  };
+const DOCS: ShareDocuments = {
+  markdown: 'the **answer**',
+  markdownFile: { name: 'a.md', mime: 'text/markdown', text: '# a' },
+  htmlFile: { name: 'a.html', mime: 'text/html', text: '<!doctype html>' },
+};
+const ACTIONS = ['copyMarkdown', 'downloadMarkdown', 'downloadHtml', 'shareSheet'] as const;
 
+/** A target whose documents arrive only when the test says so. */
+function slowTarget() {
+  let arrive: (d: ShareDocuments) => void = () => {};
+  let fail: (e: Error) => void = () => {};
+  const documents = new Promise<ShareDocuments>((resolve, reject) => {
+    arrive = resolve;
+    fail = reject;
+  });
+  const asked = vi.fn(() => documents);
+  return { target: { documents: asked }, asked, arrive, fail };
+}
+
+describe('prepareShare', () => {
+  it('asks for the documents at once, and holds them when they arrive', async () => {
+    const slow = slowTarget();
+    const prepared = prepareShare(slow.target);
+    expect(slow.asked).toHaveBeenCalledTimes(1);
+    expect(prepared.settled()).toBeUndefined();
+    slow.arrive(DOCS);
+    await prepared.documents;
+    expect(prepared.settled()).toBe(DOCS);
+    expect(prepared.failed()).toBe(false);
+  });
+
+  it('remembers a failure, without an unhandled rejection', async () => {
+    const slow = slowTarget();
+    const prepared = prepareShare(slow.target);
+    slow.fail(new Error('Wait for the answer to finish, then share.'));
+    await expect(prepared.documents).rejects.toThrow('Wait for the answer');
+    expect(prepared.settled()).toBeUndefined();
+    expect(prepared.failed()).toBe(true);
+  });
+});
+
+describe('ShareCache', () => {
+  const target = () => ({ documents: vi.fn(async () => DOCS) });
+
+  it('keeps the documents while what is shared stays the same, so every row reuses one fetch', async () => {
+    const cache = new ShareCache();
+    const t = target();
+    const first = cache.get(7, t);
+    await first.documents;
+    expect(cache.get(7, target())).toBe(first);
+    expect(t.documents).toHaveBeenCalledTimes(1);
+  });
+
+  it('asks again once the transcript has changed', async () => {
+    const cache = new ShareCache();
+    const first = cache.get(7, target());
+    const next = target();
+    expect(cache.get(8, next)).not.toBe(first);
+    expect(next.documents).toHaveBeenCalledTimes(1);
+  });
+
+  it('asks again after a failure, so a refusal while a turn ran does not stick', async () => {
+    const cache = new ShareCache();
+    const failing = cache.get(7, { documents: async () => Promise.reject(new Error('busy')) });
+    await failing.documents.catch(() => {});
+    const next = target();
+    expect(cache.get(7, next)).not.toBe(failing);
+    expect(next.documents).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('runShare', () => {
   it('does what each row says: copies the Markdown, downloads either file, shares the page', async () => {
     const { did, browser } = recorder();
-    for (const action of ['copyMarkdown', 'downloadMarkdown', 'downloadHtml', 'shareSheet'] as const)
-      await runShare(action, target, browser);
+    const prepared = prepareShare({ documents: async () => DOCS });
+    await prepared.documents;
+    for (const action of ACTIONS) await runShare(action, prepared, browser);
     expect(did).toEqual([
       ['copy', 'the **answer**'],
-      ['download', 'a.markdown'],
+      ['download', 'a.md'],
       ['download', 'a.html'],
       ['share', 'a.html'],
     ]);
   });
 
-  it('starts the copy before the text has arrived, so the write happens inside the click', () => {
-    const copy = vi.fn(async (_text: Promise<string>) => {});
-    void runShare(
-      'copyMarkdown',
-      { ...target, markdown: () => new Promise(() => {}) },
-      { ...recorder().browser, copy },
-    );
-    expect(copy).toHaveBeenCalledTimes(1);
+  it('calls the browser before it returns once the documents are here, so the tap still counts', async () => {
+    const prepared = prepareShare({ documents: async () => DOCS });
+    await prepared.documents;
+    for (const action of ACTIONS) {
+      const called: unknown[] = [];
+      const browser: ShareBrowser = {
+        copy: async (text) => void called.push(text),
+        download: (file) => void called.push(file),
+        share: async (file) => void called.push(file),
+      };
+      void runShare(action, prepared, browser);
+      // No await between the call and this line: the browser was reached synchronously, with the value itself.
+      expect(called, action).toEqual([action === 'copyMarkdown' ? DOCS.markdown : expect.objectContaining({})]);
+    }
   });
 
-  it('fails when the document could not be made, and saves nothing', async () => {
+  it('a row chosen before the documents arrive waits for them; a copy still starts inside the tap', async () => {
+    const slow = slowTarget();
+    const prepared = prepareShare(slow.target);
     const { did, browser } = recorder();
-    const failing: ShareTarget = { ...target, file: async () => Promise.reject(new Error('too large')) };
-    await expect(runShare('downloadHtml', failing, browser)).rejects.toThrow('too large');
+    const copy = vi.fn(browser.copy);
+    const copying = runShare('copyMarkdown', prepared, { ...browser, copy });
+    expect(copy).toHaveBeenCalledTimes(1);
+    expect(copy.mock.calls[0][0]).toBeInstanceOf(Promise);
+    const sharing = runShare('shareSheet', prepared, browser);
     expect(did).toEqual([]);
+    slow.arrive(DOCS);
+    await Promise.all([copying, sharing]);
+    expect(did).toEqual(
+      expect.arrayContaining([
+        ['copy', 'the **answer**'],
+        ['share', 'a.html'],
+      ]),
+    );
+    expect(did).toHaveLength(2);
+  });
+
+  it("fails with the engine's own sentence when the documents could not be made, and saves nothing", async () => {
+    const refusal = new Error('This conversation is too large to send to the page whole.');
+    for (const action of ACTIONS) {
+      const { did, browser } = recorder();
+      // A browser reports a failed promised write in its own words; the owner must still read the engine's.
+      const copy = async (text: string | Promise<string>) => {
+        await Promise.resolve(text).catch(() => {});
+        throw new DOMException('Write permission denied.', 'NotAllowedError');
+      };
+      const prepared = prepareShare({ documents: async () => Promise.reject(refusal) });
+      await expect(runShare(action, prepared, { ...browser, copy }), action).rejects.toBe(refusal);
+      await prepared.documents.catch(() => {});
+      await expect(runShare(action, prepared, { ...browser, copy }), `${action} again`).rejects.toBe(refusal);
+      expect(did).toEqual([]);
+    }
   });
 });
 
 describe('answerTarget', () => {
   const source = { title: 'Sums', model: 'small' };
-  const target = answerTarget('It is **4**.\n\n<script>alert(1)</script>', source, () => DATE);
+  const answer = 'It is **4**.\n\n<script>alert(1)</script>';
+  const target = answerTarget(answer, source, () => DATE);
 
   it('copies the answer as it was written', async () => {
-    expect(await target.markdown()).toBe('It is **4**.\n\n<script>alert(1)</script>');
+    expect((await target.documents()).markdown).toBe(answer);
   });
 
   it("makes the files /copy html makes: that answer only, under the conversation's title", async () => {
-    const page = await target.file('html');
-    expect(page).toEqual(answerFile('It is **4**.\n\n<script>alert(1)</script>', source, 'html', DATE));
-    expect(page.name).toMatch(/^quail-[\d-]+\.html$/);
-    expect(page.mime).toBe('text/html');
-    expect(page.text).toBe(
-      shareDocument([{ role: 'assistant', content: 'It is **4**.\n\n<script>alert(1)</script>' }], {
+    const { htmlFile, markdownFile } = await target.documents();
+    expect(htmlFile).toEqual(answerFile(answer, source, 'html', DATE));
+    expect(htmlFile.name).toMatch(/^quail-[\d-]+\.html$/);
+    expect(htmlFile.mime).toBe('text/html');
+    expect(htmlFile.text).toBe(
+      shareDocument([{ role: 'assistant', content: answer }], {
         format: 'html',
         title: 'Sums',
         model: 'small',
         date: DATE,
       }),
     );
-    expect(page.text).not.toContain('<script>');
-    expect((await target.file('markdown')).name).toMatch(/\.md$/);
+    expect(htmlFile.text).not.toContain('<script>');
+    expect(markdownFile).toEqual(answerFile(answer, source, 'markdown', DATE));
   });
 
   it('titles the page of an untitled conversation as the terminal does', async () => {
-    const page = await answerTarget('Hi.', { title: null }, () => DATE).file('html');
-    expect(page.text).toContain('<title>quail answer</title>');
+    const { htmlFile } = await answerTarget('Hi.', { title: null }, () => DATE).documents();
+    expect(htmlFile.text).toContain('<title>quail answer</title>');
   });
 });
 
@@ -145,11 +253,12 @@ describe('conversationTarget', () => {
       ? { name: 'quail-2026-12-13-09-30.html', mime: 'text/html', text: '<!doctype html>' }
       : { name: 'quail-2026-12-13-09-30.md', mime: 'text/markdown', text: '# Sums' };
 
-  it('asks the engine for the conversation it shows, in the format the row needs', async () => {
+  it('asks the engine for both documents of the conversation it shows', async () => {
     const request = vi.fn(async (_method: string, params: { format: string }) => reply(params.format));
-    const target = conversationTarget(request, 's1');
-    expect(await target.markdown()).toBe('# Sums');
-    expect((await target.file('html')).text).toBe('<!doctype html>');
+    const docs = await conversationTarget(request, 's1').documents();
+    expect(docs.markdown).toBe('# Sums');
+    expect(docs.markdownFile.name).toBe('quail-2026-12-13-09-30.md');
+    expect(docs.htmlFile.text).toBe('<!doctype html>');
     expect(request.mock.calls).toEqual([
       ['session.share', { sessionId: 's1', format: 'markdown' }],
       ['session.share', { sessionId: 's1', format: 'html' }],
@@ -158,7 +267,7 @@ describe('conversationTarget', () => {
 
   it("passes on the engine's refusal as it is", async () => {
     const target = conversationTarget(async () => Promise.reject(new Error('This conversation is too large')), 's1');
-    await expect(target.file('html')).rejects.toThrow('This conversation is too large');
+    await expect(target.documents()).rejects.toThrow('This conversation is too large');
   });
 });
 
@@ -214,12 +323,31 @@ describe('savedFile', () => {
     expect(file({ name: 'out/my notes.html', mime: 'text/html' }).name).toBe('my notes.html');
     expect(file({ name: '~/notes.md' }).name).toBe('notes.md');
     expect(file({ name: 'out/', mime: 'text/html' }).name).toBe('quail.html');
-    expect(file({ name: '..' }).name).toBe('quail.md');
   });
 
   it('saves a type it does not share as plain text, never as a page', () => {
-    expect(file({ name: 'x.svg', mime: 'image/svg+xml' }).mime).toBe('text/plain');
-    expect(file({ name: 'x', mime: '' }).mime).toBe('text/plain');
+    expect(file({ name: 'x.svg', mime: 'image/svg+xml' })).toEqual({ name: 'x.svg.txt', mime: 'text/plain' });
+    expect(file({ name: 'x', mime: '' })).toEqual({ name: 'x', mime: 'text/plain' });
+  });
+
+  it.each([
+    // name, type sent, name saved, type saved
+    ['x.html', 'image/svg+xml', 'x.html.txt', 'text/plain'],
+    ['a.html', 'text/markdown', 'a.html.md', 'text/markdown'],
+    ['a.HTM', undefined, 'a.HTM.md', 'text/markdown'],
+    ['a.xhtml', 'text/markdown', 'a.xhtml.md', 'text/markdown'],
+    ['a.md', 'text/html', 'a.md.html', 'text/html'],
+    ['a.htm', 'text/html', 'a.htm.html', 'text/html'],
+    ['a.HTML', 'text/html', 'a.HTML', 'text/html'],
+    ['a\0b\r\n.md', 'text/markdown', 'ab.md', 'text/markdown'],
+    ['\u202Egpj.html', 'text/markdown', 'gpj.html.md', 'text/markdown'],
+    ['notes\u202Elmth.md', 'text/html', 'noteslmth.md.html', 'text/html'],
+    ['...', 'text/markdown', 'quail.md', 'text/markdown'],
+    ['..', 'text/html', 'quail.html', 'text/html'],
+    ['\u200B', 'text/html', 'quail.html', 'text/html'],
+    ['', undefined, 'quail.md', 'text/markdown'],
+  ])('makes the name %j agree with the type %j: %j', (name, mime, savedName, savedMime) => {
+    expect(file({ name, mime })).toEqual({ name: savedName, mime: savedMime });
   });
 });
 
@@ -230,21 +358,53 @@ describe('isShareCancel and shareLabel', () => {
     expect(isShareCancel('AbortError')).toBe(false);
   });
 
-  it('names the button for what it shares, and says Copied after a copy', () => {
-    expect(shareLabel('answer', false)).toBe('Share this answer');
-    expect(shareLabel('conversation', false)).toBe('Share this conversation');
-    expect(shareLabel('answer', true)).toBe('Copied');
+  it('names the button for what it shares, or says why it cannot yet', () => {
+    expect(shareLabel('answer')).toBe('Share this answer');
+    expect(shareLabel('conversation')).toBe('Share this conversation');
+    expect(shareLabel('conversation', true)).toBe('Wait for the answer to finish, then share.');
+  });
+
+  it('says Copied to a screen reader after a copy, and nothing otherwise', () => {
+    expect(shareAnnouncement(true)).toBe('Copied');
+    expect(shareAnnouncement(false)).toBe('');
   });
 });
 
 describe('ShareMenu', () => {
+  const menu = (props: Partial<Parameters<typeof ShareMenu>[0]> = {}) =>
+    renderToStaticMarkup(
+      createElement(ShareMenu, {
+        what: 'conversation',
+        target: answerTarget('Hi.', {}),
+        version: 1,
+        onError: () => {},
+        ...props,
+      }),
+    );
+
   it('is one labelled button that opens a menu, reachable by keyboard', () => {
-    const target = answerTarget('Hi.', {});
-    const out = renderToStaticMarkup(createElement(ShareMenu, { what: 'answer', target, onError: () => {} }));
+    const out = menu({ what: 'answer' });
     expect(out.match(/<button/g)).toHaveLength(1);
     expect(out).toMatch(/<button[^>]*aria-label="Share this answer"/);
     expect(out).toMatch(/<button[^>]*aria-haspopup="menu"/);
     expect(out).toMatch(/<button[^>]*aria-expanded="false"/);
     expect(out).not.toMatch(/tabindex="-1"/);
+    expect(out).not.toMatch(/<button[^>]*disabled/);
+  });
+
+  it('has a polite live region for Copied, empty until a copy', () => {
+    expect(menu()).toContain('<span class="sr-only" role="status" aria-live="polite"></span>');
+  });
+
+  it('is disabled while a turn runs, and says to wait for the answer', () => {
+    const out = menu({ busy: true });
+    expect(out).toMatch(/<button[^>]*aria-label="Wait for the answer to finish, then share\."/);
+    expect(out).toMatch(/<button[^>]*(disabled|aria-disabled="true")/);
+  });
+
+  it('asks for nothing until its menu opens', () => {
+    const documents = vi.fn(async () => DOCS);
+    menu({ target: { documents } });
+    expect(documents).not.toHaveBeenCalled();
   });
 });

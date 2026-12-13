@@ -247,7 +247,7 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = [
     waitsForIdle: true,
     category: 'output',
     args: 'path',
-    destination: 'File → Export Conversation',
+    destination: 'File → Export as Markdown… and Export as HTML…',
   }),
   command('/memory', {
     aliases: ['/memories'],

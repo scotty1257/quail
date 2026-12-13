@@ -527,6 +527,11 @@ describe('the browser stylesheet', () => {
     expect(missing).toEqual([]);
   });
 
+  it("stands an answer's Share button in from the column's edge, so its focus ring is not clipped", () => {
+    const actions = CSS.match(/(?:^|\n)\.message-actions\s*\{([^}]*)\}/)?.[1] ?? '';
+    expect(actions).toMatch(/padding-inline-start:\s*var\(--spacing-1\)/);
+  });
+
   it('gives a code block the code font and a scrolling line, on a background that shows against a card', () => {
     const rule = (selector: string) =>
       CSS.match(new RegExp(`(?:^|\\n)${selector.replace(/[.]/g, '\\.')}\\s*\\{([^}]*)\\}`))?.[1] ?? '';

@@ -23,6 +23,8 @@ enum Methods {
         ],
         "session.snapshot": [sessionId],
         "session.close": [sessionId],
+        // 1.2: the whole conversation as the file /export writes, for a client's Share menu. Read-only.
+        "session.share": [sessionId, req("format", .oneOf(["html", "markdown"]))],
         "turn.submit": [sessionId, req("text", .string), opt("images", .array(.string)), opt("queue", .bool)],
         "turn.interrupt": [sessionId],
         "session.setAuto": [sessionId, req("auto", .bool)],

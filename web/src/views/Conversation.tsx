@@ -76,7 +76,7 @@ export function Conversation({
   // An answer is shared under the conversation's title and model, as /copy html writes them.
   const source = { title: state.status.title, model: state.status.model || undefined };
   const answerActions = (markdown: string) => (
-    <ShareMenu what="answer" target={answerTarget(markdown, source)} onError={setError} />
+    <ShareMenu what="answer" target={answerTarget(markdown, source)} version={markdown} onError={setError} />
   );
   const turns = blocks.filter((b) => b.kind === 'user').length;
   const approvalWaiting = blocks.some((b) => b.kind === 'approval' && b.answer === undefined);
@@ -88,7 +88,13 @@ export function Conversation({
     <div className="chat-area">
       <ChatCorner>
         {blocks.length > 0 && (
-          <ShareMenu what="conversation" target={conversationTarget(request, sessionId)} onError={setError} />
+          <ShareMenu
+            what="conversation"
+            target={conversationTarget(request, sessionId)}
+            version={state?.lastSeq}
+            busy={state?.status.busy}
+            onError={setError}
+          />
         )}
       </ChatCorner>
       <div className="conversation">

@@ -76,8 +76,7 @@ export function menuTemplate(
 
 /**
  * Export as Markdown… and Export as HTML…: the open conversation as a file, by the `/export` the composer would
- * run.
- * Enabled only when the focused window shows a conversation.
+ * run. Enabled only when the focused window shows a conversation.
  */
 function exportItems(focused: WindowState | undefined, send: (c: MenuCommand) => void): MenuItemConstructorOptions[] {
   const enabled = focused?.sessionId !== undefined;

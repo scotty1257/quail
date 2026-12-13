@@ -298,19 +298,52 @@ describe('the session hub', () => {
       });
     });
 
-    it('refuses a document that would not fit in one frame, and says what to do instead', async () => {
-      const { a, sessionId } = await answered('x'.repeat(MAX_FRAME_BYTES));
-      const r = await a.call('session.share', { sessionId, format: 'markdown' });
-      expect(r.ok === false && r.error.code).toBe('tooLarge');
-      expect(r.ok === false && r.error.message).toMatch(/too large to share from here .*\/export html <path>/);
+    it('answers busy while a turn runs, as /export waits: the document would stop before the answer', async () => {
+      fake.script = [slowReply()];
+      const a = client();
+      const sessionId = (await a.result('session.open', { cwd: projectDir(), mode: 'chat' })).sessionId as string;
+      await a.result('turn.submit', { sessionId, text: 'count' });
+      const during = await a.call('session.share', { sessionId, format: 'html' });
+      expect(during.ok === false && during.error).toEqual({
+        code: 'busy',
+        message: 'Wait for the answer to finish, then share.',
+      });
+      await waitFor(() => controllerOf(a.events(), 'turn.ended'), 'the turn to end');
+      expect((await a.call('session.share', { sessionId, format: 'html' })).ok).toBe(true);
     });
 
-    it('keeps every reply it does send within the frame limit', async () => {
-      // Just under the limit once the page's own markup and the reply's fields are added.
-      const { a, sessionId } = await answered('x'.repeat(MAX_FRAME_BYTES - 4096));
-      await a.call('session.share', { sessionId, format: 'html' });
-      const reply = a.frames.findLast((f) => f.kind === 'reply');
-      expect(Buffer.byteLength(JSON.stringify(reply), 'utf8')).toBeLessThanOrEqual(MAX_FRAME_BYTES);
+    // A quote is one byte in a message and six in a page (&quot;), so these sizes are the page's, not the message's.
+    it('refuses a page that would not fit in one frame, and says what to do instead', async () => {
+      const { a, sessionId } = await answered('"'.repeat(200_000));
+      const r = await a.call('session.share', { sessionId, format: 'html' });
+      expect(r.ok === false && r.error.code).toBe('tooLarge');
+      expect(r.ok === false && r.error.message).toMatch(
+        /^This conversation is too large to send to the page whole \(1\.\d MB; the limit is 1 MB\)\. Share one answer/,
+      );
+      expect(r.ok === false && r.error.message).not.toMatch(/terminal/);
+      // The same conversation as Markdown is a fifth of the size, and goes.
+      expect((await a.call('session.share', { sessionId, format: 'markdown' })).ok).toBe(true);
+    });
+
+    it('sends a page just under the limit whole, in a reply that fits the frame', async () => {
+      const { a, sessionId } = await answered('"'.repeat(173_500));
+      const r = await a.call('session.share', { sessionId, format: 'html' });
+      expect(r.ok).toBe(true);
+      const bytes = Buffer.byteLength(JSON.stringify(r), 'utf8');
+      expect(bytes).toBeLessThanOrEqual(MAX_FRAME_BYTES);
+      // Close enough to the edge that a looser check would let the next few kilobytes through.
+      expect(bytes).toBeGreaterThan(MAX_FRAME_BYTES - 8192);
+      expect(r.ok && String(r.result.text)).toMatch(/<\/html>\n$/);
+    });
+
+    it('/export refuses the same way instead of sending a frame the transport would drop', async () => {
+      const { a, sessionId } = await answered('"'.repeat(200_000));
+      expect(await a.result('command.invoke', { sessionId, line: '/export html' })).toEqual({ ran: true });
+      expect(controllerOf(a.events(), 'client.effect')).toBeUndefined();
+      const notices = a.events().flatMap((f) => (f.event?.type === 'notice' ? [f.event.text] : []));
+      expect(notices.at(-1)).toMatch(/^This conversation is too large to send to the page whole .* Share one answer/);
+      for (const f of a.frames)
+        expect(Buffer.byteLength(JSON.stringify(f), 'utf8')).toBeLessThanOrEqual(MAX_FRAME_BYTES);
     });
   });
 

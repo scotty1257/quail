@@ -90,7 +90,7 @@ let controllerFields: [String: [Field]] = [
     "command.output": [req("kind", .literal("command.output")), req("markdown", .string)],
     "client.effect": [
         req("kind", .literal("client.effect")), req("effect", .oneOf(["copy", "save", "open"])), opt("text", .string),
-        opt("name", .string), opt("surface", .string), opt("arg", .string),
+        opt("name", .string), opt("mime", .string), opt("surface", .string), opt("arg", .string),
     ],
 ]
 

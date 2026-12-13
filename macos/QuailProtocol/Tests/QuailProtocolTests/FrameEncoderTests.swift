@@ -19,7 +19,7 @@ struct FrameEncoderTests {
     @Test func helloRoundTrips() throws {
         let line = FrameEncoder.hello(clientName: "Quail.app", clientVersion: "0.1.0")
         let frame = try FrameDecoder.decode(line).get()
-        #expect(frame == .hello(major: 1, minor: 1, clientName: "Quail.app", clientVersion: "0.1.0", requires: []))
+        #expect(frame == .hello(major: 1, minor: 2, clientName: "Quail.app", clientVersion: "0.1.0", requires: []))
     }
 
     /// Every method's example params go out and come back equal: integers stay integers, booleans stay booleans,
@@ -28,6 +28,7 @@ struct FrameEncoderTests {
         ("session.open", ["cwd": JSONValue.string("/tmp/x"), "mode": .string("code")]),
         ("session.snapshot", ["sessionId": .string("s1")]),
         ("session.close", ["sessionId": .string("s1")]),
+        ("session.share", ["sessionId": .string("s1"), "format": .string("html")]),
         ("turn.interrupt", ["sessionId": .string("s1")]),
         ("session.setAuto", ["sessionId": .string("s1"), "auto": .bool(false)]),
         ("queue.recall", ["sessionId": .string("s1")]),

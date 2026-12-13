@@ -894,7 +894,9 @@ describe('menuTemplate', () => {
   it('exports the conversation in front as Markdown or HTML from File, beside Close', () => {
     const m = menu({ focused: state({ sessionId: 'a' }) });
     const file = items(m.template[1].submenu as MenuItemConstructorOptions[]).map((i) => i.role ?? i.label ?? i.type);
-    expect(file.slice(file.indexOf('Export as Markdown…') - 1)).toEqual([
+    // Only the items around the pair: what follows Close is not this test's business.
+    const at = file.indexOf('Export as Markdown…');
+    expect(file.slice(at - 1, at + 4)).toEqual([
       'separator',
       'Export as Markdown…',
       'Export as HTML…',

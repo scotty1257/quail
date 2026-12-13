@@ -50,12 +50,19 @@ The helper never opens a listening socket. It talks only over its stdin and stdo
   (`/model` with no name, `/rewind`) sends `prompt.requested` and waits for `prompt.answer`, which accepts only an
   offered value or `null` to cancel. Copy, save and "open settings" arrive as `client.effect`, because only the client
   can do them. `/retry` and `/rewind` send `transcript.reset` before the rewritten conversation.
-- `session.share` takes a `format` (`html` or `markdown`) and replies with the whole conversation as the file `/export`
-  writes: `{ name, mime, text }`. It changes nothing. A document that would not fit in one frame is refused with
-  `tooLarge`.
 - The capability `hub` belongs to the session hub behind `quail web` (`src/desktop/hub.ts`), not to this helper. The hub
   runs many conversations in one process and keeps the last 5000 event frames of each. `session.attach` follows a
   conversation from a given seq: the reply is a snapshot, and the missed frames follow it. When the hub no longer holds
   them, the reply says `reset: true` and the saved conversation follows instead. `session.live` lists the running
   conversations. The hub runs a conversation only in a folder inside its roots, after symlinks are resolved, and a
   conversation nobody watches is saved and closed after 30 minutes.
+
+## Protocol 1.2
+
+1.2 adds to 1.1 without changing any earlier shape.
+
+- `session.share` takes a `format` (`html` or `markdown`) and replies with the whole conversation as the file `/export`
+  writes: `{ name, mime, text }`. It changes nothing. While a turn runs it answers `busy`, as `/export` waits for the
+  turn to end. A document that would not fit in one frame is refused with `tooLarge`, never cut short.
+- A `client.effect` that saves a file carries an optional `mime` (`text/html` for `/export html`). A save that would
+  not fit in one frame is not sent: the conversation gets a notice that says so instead.

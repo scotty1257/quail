@@ -314,7 +314,16 @@ describe("the page's stylesheet", () => {
     const style = page.match(/<style>([\s\S]*?)<\/style>/)?.[1] ?? '';
     const label = style.match(/([^{}]*)\{[^{}]*text-transform: uppercase[^{}]*\}/)?.[1].trim();
     expect(label).toBe('section > h2:first-child');
-    expect(style).toContain('section h2:not(:first-child)');
+    expect(style).toContain('section > h2:not(:first-child)');
+  });
+
+  it('keeps heading margins on a ## that opens a quote or a list item, where it is a first child too', () => {
+    const page = html([{ role: 'assistant', content: '> ## Quoted\n\n- ## Listed' }]);
+    expect(body(page)).toContain('<blockquote>\n<h2>Quoted</h2>');
+    expect(body(page)).toContain('<li><h2>Listed</h2></li>');
+    const style = page.match(/<style>([\s\S]*?)<\/style>/)?.[1] ?? '';
+    const margins = style.match(/([^{}]*)\{\s*margin: 1\.2em 0 0\.4em;[^{}]*\}/)?.[1] ?? '';
+    expect(margins.split(',').map((sel) => sel.trim())).toContain('section :not(section) > h2');
   });
 });
 

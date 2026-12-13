@@ -768,11 +768,12 @@ button.row-title:disabled {
  * An answer's actions (the Share menu), under its text at the start of the line. They stay out of the way until the
  * answer is pointed at, a key reaches them or their menu is open; a touch screen has no hover, so there they always
  * show. The button reaches into the gap under its row, so an answer is not parted from the next turn by much more
- * than before.
+ * than before, and stands a focus ring's width in from the column's edge, which would otherwise clip the ring.
  */
 .message-actions {
   display: flex;
   margin-block: var(--spacing-0-5) calc(-1 * var(--spacing-2));
+  padding-inline-start: var(--spacing-1);
 }
 
 .share-button {

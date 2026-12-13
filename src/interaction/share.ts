@@ -196,12 +196,12 @@ const STYLE = [
   'h1 { font-size: 1.6rem; margin: 0 0 0.25rem; }',
   '.meta { color: var(--dim); font-size: 0.875rem; margin: 0 0 1rem; }',
   'section { margin: 0 0 1.5rem; }',
-  // The first h2 of a section is its label (You, quail). A `##` heading the answer wrote comes after it and is a
-  // heading.
+  // The first h2 directly in a section is its label (You, quail). Any other h2 is a heading the answer wrote: one
+  // after the label, or the first thing in a quote or a list item.
   'section > h2:first-child { font-size: 0.8rem; letter-spacing: 0.06em; text-transform: uppercase;',
   '  color: var(--dim); margin: 0 0 0.4rem; }',
-  'section h1, section h2:not(:first-child), section h3, section h4, section h5, section h6 {',
-  '  margin: 1.2em 0 0.4em; }',
+  'section h1, section > h2:not(:first-child), section :not(section) > h2, section h3, section h4, section h5,',
+  '  section h6 { margin: 1.2em 0 0.4em; }',
   '.you { background: var(--panel); border-radius: 8px; padding: 0.75rem 1rem; }',
   '.typed { white-space: pre-wrap; overflow-wrap: anywhere; }',
   '.note, .tool { color: var(--dim); font-size: 0.875rem; margin: 0 0 0.75rem; overflow-wrap: anywhere; }',

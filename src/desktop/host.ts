@@ -197,6 +197,8 @@ export class SessionHost {
       case 'session.snapshot':
         return this.snapshot(live);
       case 'session.share':
+        // As /export, which waits for idle: mid-turn the document would stop before the answer being written.
+        if (live.turn) return busy('Wait for the answer to finish, then share.');
         return shared(live.session, frame.params.format);
       case 'session.close':
         return this.close(live);
@@ -510,7 +512,11 @@ export class SessionHost {
         effect({ effect: 'copy', text });
         return true;
       },
-      save: (name, text, mime) => effect({ effect: 'save', name, text, ...optional({ mime }) }),
+      save: (name, text, mime) => {
+        const refusal = tooLargeToSend({ name, text, ...optional({ mime }) });
+        if (refusal) return this.emitEvent(live, live.turn?.turnId, { type: 'notice', text: refusal });
+        effect({ effect: 'save', name, text, ...optional({ mime }) });
+      },
       diff: (patch) => say(`\`\`\`diff\n${patch}\n\`\`\``),
       working: (_phase, run) => run(),
       leave: async () => effect({ effect: 'open', surface: 'home' }),
@@ -803,30 +809,35 @@ function messageOf(e: unknown): string {
 }
 
 /**
- * Room left in a session.share reply for everything but the document: the frame's own fields and the request id,
- * which the hub lengthens with the client's number.
+ * Room left in a frame that carries a document for everything but the document: the frame's own fields, and a
+ * request id the hub lengthens with the client's number.
  */
-const SHARE_REPLY_OVERHEAD_BYTES = 1024;
+const DOCUMENT_FRAME_OVERHEAD_BYTES = 1024;
+
+/**
+ * Why a document can't go to the client in one frame, or undefined when it fits. A frame over the limit is dropped
+ * by the transport (the stdio helper logs it and the client hears nothing), and a document cut to fit would be sent
+ * on as if it were whole, so both session.share and /export's save refuse with this sentence instead.
+ */
+export function tooLargeToSend(file: { name: string; text: string; mime?: string }): string | undefined {
+  const bytes = Buffer.byteLength(JSON.stringify(file), 'utf8');
+  if (bytes + DOCUMENT_FRAME_OVERHEAD_BYTES <= MAX_FRAME_BYTES) return undefined;
+  const size = (bytes / MAX_FRAME_BYTES).toFixed(1);
+  return [
+    `This conversation is too large to send to the page whole (${size} MB; the limit is 1 MB).`,
+    'Share one answer from its own menu instead.',
+  ].join(' ');
+}
 
 /**
  * What session.share replies: the conversation as the file `/export` writes, for a client to save, copy or pass to
- * the system's share sheet. It reads the session and changes nothing. A document that would not fit in one frame is
- * refused with what to do instead; it is never cut short, because a page that ends mid-answer would be sent as whole.
+ * the system's share sheet. It reads the session and changes nothing.
  */
 function shared(session: Session, format: ShareFormat): Served {
   if (!session.messages.length) return failure('unavailable', 'Nothing to share yet. Send a message first.');
   const file = conversationFile(session.messages, session, format);
-  const bytes = Buffer.byteLength(JSON.stringify(file), 'utf8');
-  if (bytes + SHARE_REPLY_OVERHEAD_BYTES > MAX_FRAME_BYTES) {
-    return failure(
-      'tooLarge',
-      [
-        `This conversation is too large to share from here (${(bytes / MAX_FRAME_BYTES).toFixed(1)} MB; the limit is 1 MB).`,
-        'Share one answer from its own menu, or run /export html <path> in the terminal.',
-      ].join(' '),
-    );
-  }
-  return ok({ ...file });
+  const refusal = tooLargeToSend(file);
+  return refusal ? failure('tooLarge', refusal) : ok({ ...file });
 }
 
 function ok(result: Record<string, unknown>, after?: () => void): Served {

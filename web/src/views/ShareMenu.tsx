@@ -2,7 +2,7 @@ import { DropdownMenu } from '@astryxdesign/core/DropdownMenu';
 import { Icon } from '@astryxdesign/core/Icon';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { Check, ClipboardCopy, FileCode, FileText, type LucideIcon, Share, Share2 } from 'lucide-react';
-import { type ReactNode, useEffect, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 import {
   asFile,
   canShareFiles,
@@ -10,9 +10,11 @@ import {
   runShare,
   type ShareAction,
   type ShareBrowser,
+  ShareCache,
   type SharedFile,
   type ShareNavigator,
   type ShareTarget,
+  shareAnnouncement,
   shareItems,
   shareLabel,
 } from '../share';
@@ -26,18 +28,26 @@ const ICON: Record<ShareAction, LucideIcon> = {
 
 /**
  * The Share menu of one answer or of the whole conversation: a quiet icon button that opens Copy as Markdown, the two
- * downloads and, where the system takes a file, Share…. The button shows a tick and says "Copied" for a moment after
- * a copy; the menu opens towards the page's middle from either place (an answer's button is at the start of its
- * line, the conversation's in the far corner). Anything that fails is reported through `onError`, except the owner
- * closing the share sheet.
+ * downloads and, where the system takes a file, Share…. The menu opens below its button, from the button's own edge
+ * towards the page's middle (an answer's button is at the start of its line, the conversation's in the far corner).
+ *
+ * The documents are made when the menu opens and kept until `version` changes, so a row acts inside the tap that
+ * chose it (see PreparedShare). After a copy the button shows a tick and a live region says "Copied". Anything that
+ * fails is reported through `onError` in the engine's own words, except the owner closing the share sheet. While
+ * `busy` the button is disabled and says why: a conversation shared mid-turn would stop before its answer.
  */
 export function ShareMenu({
   what,
   target,
+  version,
+  busy = false,
   onError,
 }: {
   what: 'answer' | 'conversation';
   target: ShareTarget;
+  /** Changes whenever what is shared does: the answer's Markdown, the conversation's last frame. */
+  version: unknown;
+  busy?: boolean;
   onError: (message: string) => void;
 }): ReactNode {
   const [copied, setCopied] = useState(false);
@@ -47,8 +57,12 @@ export function ShareMenu({
     return () => clearTimeout(timer);
   }, [copied]);
 
+  const cache = useRef<ShareCache>(null);
+  cache.current ??= new ShareCache();
+  const prepared = () => (cache.current as ShareCache).get(version, target);
+
   const run = (action: ShareAction) =>
-    void runShare(action, target, BROWSER).then(
+    void runShare(action, prepared(), BROWSER).then(
       () => setCopied(action === 'copyMarkdown'),
       (e: unknown) => {
         if (!isShareCancel(e)) onError(e instanceof Error ? e.message : String(e));
@@ -56,30 +70,46 @@ export function ShareMenu({
     );
 
   return (
-    <DropdownMenu
-      alignment={what === 'answer' ? 'start' : 'end'}
-      items={shareItems(canShareFiles(shareNavigator())).map((item) => ({
-        id: item.id,
-        label: item.label,
-        icon: ICON[item.id],
-        onClick: () => run(item.id),
-      }))}
-      renderTrigger={(trigger) => (
-        <IconButton
-          size="sm"
-          variant="ghost"
-          className="share-button"
-          label={shareLabel(what, copied)}
-          icon={<Icon icon={copied ? Check : Share} />}
-          {...trigger}
-        />
-      )}
-    />
+    <>
+      <DropdownMenu
+        placement="below"
+        alignment={what === 'answer' ? 'start' : 'end'}
+        onOpenChange={(open) => {
+          // A failure waits for the row that needs the documents; opening the menu alone reports nothing.
+          if (open) prepared().documents.catch(() => {});
+        }}
+        items={shareItems(systemSharesFiles()).map((item) => ({
+          id: item.id,
+          label: item.label,
+          icon: ICON[item.id],
+          onClick: () => run(item.id),
+        }))}
+        renderTrigger={(trigger) => (
+          <IconButton
+            size="sm"
+            variant="ghost"
+            className="share-button"
+            label={shareLabel(what, busy)}
+            tooltip={shareLabel(what, busy)}
+            isDisabled={busy}
+            icon={<Icon icon={copied ? Check : Share} />}
+            {...trigger}
+          />
+        )}
+      />
+      <span className="sr-only" role="status" aria-live="polite">
+        {shareAnnouncement(copied)}
+      </span>
+    </>
   );
 }
 
-function shareNavigator(): ShareNavigator | undefined {
-  return (globalThis as { navigator?: ShareNavigator }).navigator;
+let sharesFiles: boolean | undefined;
+
+/** Whether this browser's share sheet takes a file. It is asked once: the answer can't change while the page is open. */
+function systemSharesFiles(): boolean {
+  sharesFiles ??= canShareFiles((globalThis as { navigator?: ShareNavigator }).navigator);
+  return sharesFiles;
 }
 
 /** Saves a document as a download, under its own name and type. */
@@ -93,12 +123,14 @@ export function downloadFile(file: SharedFile): void {
 }
 
 /**
- * Puts text on the clipboard. The text may still be on its way from the engine; where the browser takes a promise
- * (ClipboardItem), the write starts inside the click that asked for it, which Safari requires.
+ * Puts text on the clipboard. Text that is already here is written at once. Text still on its way from the engine
+ * goes in as a promise where the browser takes one (ClipboardItem), so the write still starts inside the tap, which
+ * Safari requires.
  */
-async function copyText(text: Promise<string>): Promise<void> {
+async function copyText(text: string | Promise<string>): Promise<void> {
   const clipboard = navigator.clipboard;
   if (!clipboard) throw new Error('This browser did not let the page copy. Use Download Markdown instead.');
+  if (typeof text === 'string') return clipboard.writeText(text);
   if (typeof ClipboardItem === 'function' && typeof clipboard.write === 'function') {
     const blob = text.then((t) => new Blob([t], { type: 'text/plain' }));
     return clipboard.write([new ClipboardItem({ 'text/plain': blob })]);
