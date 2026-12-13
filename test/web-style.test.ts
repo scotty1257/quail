@@ -539,9 +539,85 @@ describe('the browser stylesheet', () => {
     expect(missing).toEqual([]);
   });
 
-  it("stands an answer's Share button in from the column's edge, so its focus ring is not clipped", () => {
-    const actions = CSS.match(/(?:^|\n)\.message-actions\s*\{([^}]*)\}/)?.[1] ?? '';
-    expect(actions).toMatch(/padding-inline-start:\s*var\(--spacing-1\)/);
+  describe('the conversation scrolls at the window edge, never under its own scrollbar', () => {
+    const scroller = '.conversation > .astryx-chat-layout';
+    const column = '.conversation > .astryx-chat-layout > *';
+
+    it("stretches the scrolling element into the main area's padding, which the shell sets", () => {
+      // An overlay scrollbar is drawn on the last pixels of the element that scrolls. That element reaches the
+      // window's edge, so the bar is drawn in the margin, not on the text.
+      const shell = readFileSync(join(ROOT, 'web', 'src', 'views', 'Shell.tsx'), 'utf8');
+      expect(shell).toMatch(/<AppShell[^>]*contentPadding=\{4\}/);
+      expect(declared('.conversation', 'margin-inline')).toBe('calc(-1 * var(--spacing-4))');
+      // The column's cap moved to the parts inside the scroller: capped here, the scroller would be the column.
+      expect(declared('.conversation', 'max-width')).toBeUndefined();
+    });
+
+    it('insets the reading column by that padding on both sides, wider than any scrollbar', () => {
+      expect(declared(column, 'padding-inline')).toBe('var(--spacing-4)');
+      expect(tokenPx('spacing-4')).toBeGreaterThanOrEqual(16);
+      expect(declared(column, 'box-sizing')).toBe('border-box');
+      expect(declared(column, 'margin-inline')).toBe('auto');
+      // The cap counts the inset, so the text column itself is the width it was.
+      expect(declared(column, 'max-width')).toBe('calc(var(--spacing-8) * 26 + var(--spacing-4) * 2)');
+    });
+
+    it('keeps the room of a scrollbar that takes room, so the column does not shift when one appears', () => {
+      expect(declared(scroller, 'scrollbar-gutter')).toBe('stable');
+    });
+  });
+
+  describe('the row under a message', () => {
+    it("draws its buttons smaller than Astryx's small size, and no taller than the row", () => {
+      expect(lengthPx(declared('.message-actions', '--size-element-sm'))).toBe(24);
+      expect(lengthPx(declared('.message-actions', '--size-element-sm'))).toBeLessThan(
+        Number.parseFloat(ASTRYX_CORE.match(/--size-element-sm:\s*([\d.]+)px/)?.[1] ?? '0'),
+      );
+      // The button's height is that token, so the override is what shrinks it.
+      expect(ASTRYX_CORE).toMatch(/height:max\(var\(--size-element-sm\),1lh\)/);
+      expect(declared('.message-meta', 'display')).toBe('flex');
+      expect(declared('.message-meta', 'align-items')).toBe('center');
+      // No band is kept free under a message: the row has no height of its own and a small gap above it.
+      for (const property of ['height', 'min-height', 'block-size', 'min-block-size', 'margin-block-end']) {
+        expect(declared('.message-meta', property), property).toBeUndefined();
+      }
+      expect(lengthPx(declared('.message-meta', 'margin-block-start'))).toBeLessThanOrEqual(4);
+    });
+
+    it("lines the first icon under an answer up with the answer's text", () => {
+      // A 24px button holds a 16px icon, so the icon sits 4px inside the button's box.
+      expect(declared('.message-meta-assistant .message-actions', 'margin-inline-start')).toBe(
+        'calc(-1 * var(--spacing-1))',
+      );
+      expect(tokenPx('spacing-1')).toBe(4);
+    });
+
+    it("puts the time opposite the actions: at the start for the owner's message, at the end for quail's", () => {
+      // Quail's row is actions then time; the owner's is the same markup reversed.
+      expect(declared('.message-meta', 'justify-content')).toBe('space-between');
+      expect(declared('.message-meta', 'flex-direction')).toBeUndefined();
+      expect(declared('.message-meta-user', 'flex-direction')).toBe('row-reverse');
+    });
+
+    it('sets the time small and translucent in the supporting colour, in figures of one width', () => {
+      expect(declared('.message-time', 'color')).toBe('var(--color-text-secondary)');
+      expect(declared('.message-time', 'font-size')).toBe('var(--font-size-xs)');
+      expect(declared('.message-time', 'font-variant-numeric')).toBe('tabular-nums');
+      const opacity = Number(declared('.message-time', 'opacity'));
+      expect(opacity).toBeGreaterThanOrEqual(0.6);
+      expect(opacity).toBeLessThan(1);
+    });
+
+    it('marks the Copy button whenever it has focus, since a click on the message moves focus there', () => {
+      expect(declared('.copy-button:focus', 'outline')).toContain('var(--focus-outline-width)');
+      expect(declared('.copy-button:focus', 'color')).toBe('var(--color-text-primary)');
+    });
+  });
+
+  it('leaves room above the first message, clear of the Share button and the egg in the corner', () => {
+    expect(declared('.transcript', 'padding')).toBe('var(--spacing-4) 0 0');
+    // The corner is a row of its own above the conversation, so the room is all that parts them.
+    expect(declared('.chat-corner', 'position')).toBeUndefined();
   });
 
   it('gives a code block the code font and a scrolling line, on a background that shows against a card', () => {

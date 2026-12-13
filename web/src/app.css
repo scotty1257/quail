@@ -1226,23 +1226,39 @@ button.row-title:disabled {
 /* == Conversation == */
 
 /*
- * The conversation: a centred column that fills the chat area under the corner's row. ChatLayout scrolls inside it
- * and docks the composer.
+ * The conversation fills the chat area under the corner's row; ChatLayout scrolls inside it and docks the composer.
+ *
+ * The element that scrolls is as wide as the main area and reaches into the main area's own padding (Shell sets
+ * contentPadding to spacing-4), so its scrollbar is at the window's edge. The reading column is the two parts inside
+ * it (the messages and the docked composer): centred, capped at the reading width, and inset by the padding the
+ * scroller reached into. When the scroller was the column itself, with no inset, an overlay scrollbar (the Mac's
+ * default) was drawn on top of the ends of full lines, code blocks and the owner's bubbles.
  */
 .conversation {
   display: flex;
   flex: 1;
   flex-direction: column;
-  width: 100%;
-  max-width: calc(var(--spacing-8) * 26);
   min-width: 0;
   min-height: 0;
-  margin-inline: auto;
+  margin-inline: calc(-1 * var(--spacing-4));
 }
 
 .conversation > * {
   flex: 1;
   min-height: 0;
+}
+
+/* A scrollbar that takes room (a mouse, or "always show") has it kept, so the column does not shift when one appears. */
+.conversation > .astryx-chat-layout {
+  scrollbar-gutter: stable;
+}
+
+.conversation > .astryx-chat-layout > * {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: calc(var(--spacing-8) * 26 + var(--spacing-4) * 2);
+  margin-inline: auto;
+  padding-inline: var(--spacing-4);
 }
 
 /* The mode badge is one of the few places quail's purple accent shows. */
@@ -1304,13 +1320,16 @@ button.row-title:disabled {
   gap: var(--spacing-2);
 }
 
-/* The transcript: one column of rows with room between them. */
+/*
+ * The transcript: one column of rows with room between them. The room above the first row keeps the first message
+ * clear of the Share button and the egg in the corner, and scrolls away with it.
+ */
 .transcript {
   display: flex;
   flex-direction: column;
   gap: var(--spacing-3);
   margin: 0;
-  padding: 0;
+  padding: var(--spacing-4) 0 0;
   list-style: none;
 }
 
@@ -1337,32 +1356,63 @@ button.row-title:disabled {
 }
 
 /*
- * An answer's actions (the Share menu), under its text at the start of the line. They stay out of the way until the
- * answer is pointed at, a key reaches them or their menu is open; a touch screen has no hover, so there they always
- * show. The button reaches into the gap under its row, so an answer is not parted from the next turn by much more
- * than before, and stands a focus ring's width in from the column's edge, which would otherwise clip the ring.
+ * The row under a message: its actions on the message's own side and its time on the other. It is always shown and
+ * only as tall as its buttons, so the row that follows a message sits right under it.
  */
-.message-actions {
+.message-meta {
   display: flex;
-  margin-block: var(--spacing-0-5) calc(-1 * var(--spacing-2));
-  padding-inline-start: var(--spacing-1);
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-2);
+  min-width: 0;
+  margin-block-start: var(--spacing-1);
 }
 
+/* The owner's bubble is at the end of the line, so its actions are too and its time takes the start. */
+.message-meta-user {
+  flex-direction: row-reverse;
+}
+
+/* The buttons are Astryx's small icon buttons a step smaller still: the size token they read is set for this row. */
+.message-actions {
+  --size-element-sm: var(--spacing-6);
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-0-5);
+}
+
+/*
+ * Under an answer the first icon lines up with the answer's text, not the button's box, which is wider than its icon
+ * by this much each side. The column's own inset leaves the focus ring room.
+ */
+.message-meta-assistant .message-actions {
+  margin-inline-start: calc(-1 * var(--spacing-1));
+}
+
+.message-action,
 .share-button {
   color: var(--color-text-secondary);
 }
 
-@media (hover: hover) {
-  .message-actions {
-    opacity: 0;
-    transition: opacity var(--duration-fast);
-  }
+/*
+ * A click on a message moves focus to its Copy button (Transcript's offerCopyOnClick). A pointer does not draw the
+ * keyboard's focus ring, so the button is marked whenever it has focus: that is how the click offers Copy.
+ */
+.copy-button:focus {
+  outline: var(--focus-outline-width) var(--focus-outline-style) var(--focus-outline-color);
+  outline-offset: var(--focus-outline-offset);
+  background-color: var(--color-overlay-hover);
+  color: var(--color-text-primary);
+}
 
-  .row-assistant:hover .message-actions,
-  .row-assistant:focus-within .message-actions,
-  .row-assistant:has([aria-expanded="true"]) .message-actions {
-    opacity: 1;
-  }
+/* When the message was said: small, quiet and translucent, in figures of one width. */
+.message-time {
+  flex: none;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-xs);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  opacity: 0.7;
 }
 
 /* Thinking: a Collapsible whose trigger is at least a target tall, with the thought in muted text under it. */

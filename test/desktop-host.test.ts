@@ -786,6 +786,39 @@ describe('session host', () => {
     ]);
   });
 
+  it('stamps every live frame with the time, and a resumed conversation keeps the time of each message', async () => {
+    const cwd = projectDir();
+    fake.script = [{ content: 'Hello there.' }];
+    const before = Date.now();
+    const { sessionId } = await openSession(cwd, { mode: 'chat' });
+    await submit(sessionId, 'hi');
+    await waitForController('turn.ended');
+    const live = frames.filter((f): f is EventFrame => f.kind === 'event');
+    expect(live.length).toBeGreaterThan(2);
+    for (const f of live) {
+      expect(f.at, `seq ${f.seq}`).toBeGreaterThanOrEqual(before);
+      expect(f.at, `seq ${f.seq}`).toBeLessThanOrEqual(Date.now());
+    }
+    const asked = live.find((f) => f.controller?.kind === 'turn.started')?.at as number;
+    const answered = live.find((f) => f.event?.type === 'assistant')?.at as number;
+    const close = request('session.close', { sessionId });
+    await host.handle(close);
+
+    host = newHost();
+    const open = request('session.open', { cwd, resume: sessionId });
+    await host.handle(open);
+    const from = frames.findIndex((f) => f.kind === 'reply' && f.requestId === open.requestId);
+    const replayed = frames.slice(from + 1).filter((f): f is EventFrame => f.kind === 'event');
+    // The saved messages were stamped a moment after their frames, in the same turn.
+    const near = (at: number | undefined, live: number) =>
+      at !== undefined && at >= before && Math.abs(at - live) < 5000;
+    expect(near(replayed.find((f) => f.controller?.kind === 'turn.started')?.at, asked)).toBe(true);
+    expect(near(replayed.find((f) => f.event?.type === 'text')?.at, answered)).toBe(true);
+    // The line that closes a saved turn has no message behind it, so it says no time: none is made up.
+    expect(replayed.find((f) => f.controller?.kind === 'turn.ended')).not.toHaveProperty('at');
+    for (const f of replayed) expect(decodeFrame(JSON.stringify(f)).ok).toBe(true);
+  });
+
   it('projects a long tool output to 16384 characters, flagged truncated, and drops display', () => {
     const event: AgentEvent = {
       type: 'tool_end',

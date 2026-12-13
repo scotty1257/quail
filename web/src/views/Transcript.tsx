@@ -1,7 +1,7 @@
 import { ChatMessage, ChatMessageBubble, ChatSystemMessage } from '@astryxdesign/core/Chat';
 import { Collapsible } from '@astryxdesign/core/Collapsible';
 import { StatusDot } from '@astryxdesign/core/StatusDot';
-import type { ReactNode } from 'react';
+import { type ReactNode, useEffect, useRef } from 'react';
 import { FRAME_MS } from '../../../src/art/motion';
 import type { Block } from '../../../src/interaction/blocks';
 import { Markdown } from '../markdown';
@@ -10,8 +10,12 @@ import { useFrame } from '../pixel/frame';
 import { Shimmer } from '../pixel/Shimmer';
 import { Twinkle } from '../pixel/Twinkle';
 import { type Answer, ApprovalCard } from './ApprovalCard';
+import { type MessageAction, MessageActions } from './MessageActions';
 
 type ToolBlock = Extract<Block, { kind: 'tool' }>;
+
+/** A message: the owner's own words, or one of quail's replies. */
+export type MessageBlock = Extract<Block, { kind: 'user' | 'assistant' }>;
 
 /** The newest tool result in full, as the store keeps it. The last tool row it belongs to can expand to show it. */
 export interface LastOutput {
@@ -24,11 +28,14 @@ export type { Answer } from './ApprovalCard';
 
 /**
  * The transcript's rows with each run of tool calls folded into one group, as the Mac app draws them: a turn that
- * reads six files is one card of six lines, not six cards.
+ * reads six files is one card of six lines, not six cards. A reply with no words (a step that only called tools) has
+ * nothing to draw, so it is left out: an empty row would part the tool calls either side of it and leave a gap under
+ * the message before them.
  */
 export function groupBlocks(blocks: Block[]): (Block | ToolBlock[])[] {
   const out: (Block | ToolBlock[])[] = [];
   for (const block of blocks) {
+    if (block.kind === 'assistant' && block.text.trim() === '') continue;
     const last = out.at(-1);
     if (block.kind === 'tool' && Array.isArray(last)) last.push(block);
     else out.push(block.kind === 'tool' ? [block] : block);
@@ -36,22 +43,37 @@ export function groupBlocks(blocks: Block[]): (Block | ToolBlock[])[] {
   return out;
 }
 
+/** What the transcript needs to draw the row under a message; the same for every message. */
+interface MessageRow {
+  /** What a message offers after Copy (the Share menu today), given the message. */
+  actionsFor?: (message: MessageBlock) => MessageAction[];
+  /** The reader's clock and locale for the times; the browser's own when left out (the tests pass both). */
+  now?: number;
+  locale?: string;
+  /** Where a refused copy is reported. */
+  onError?: (message: string) => void;
+}
+
 export function Transcript({
   blocks,
   onAnswer,
   lastOutput,
-  answerActions,
+  actionsFor,
+  now,
+  locale,
+  onError,
 }: {
   blocks: Block[];
   onAnswer: (decisionId: string, answer: Answer) => void;
   lastOutput?: LastOutput;
-  /** What a finished answer offers under its text (the Share menu), given the answer's Markdown. */
-  answerActions?: (markdown: string) => ReactNode;
-}): ReactNode {
+} & MessageRow): ReactNode {
   const lastToolId = blocks.findLast((b) => b.kind === 'tool')?.id;
   const waiting = blocks.findLast((b) => b.kind === 'approval' && b.answer === undefined)?.id;
+  const list = useRef<HTMLOListElement>(null);
+  useEffect(() => (list.current ? offerCopyOnClick(list.current) : undefined), []);
+  const row: MessageRow = { actionsFor, now, locale, onError };
   return (
-    <ol className="transcript">
+    <ol className="transcript" ref={list}>
       {groupBlocks(blocks).map((g) =>
         Array.isArray(g) ? (
           <li key={g[0].id} className="tools">
@@ -60,8 +82,13 @@ export function Transcript({
             ))}
           </li>
         ) : (
-          <li key={g.id} className={`row row-${g.kind}`} data-kind={g.kind}>
-            <BlockView block={g} onAnswer={onAnswer} focused={g.id === waiting} answerActions={answerActions} />
+          <li
+            key={g.id}
+            className={`row row-${g.kind}`}
+            data-kind={g.kind}
+            data-message={g.kind === 'user' || g.kind === 'assistant' ? '' : undefined}
+          >
+            <BlockView block={g} onAnswer={onAnswer} focused={g.id === waiting} row={row} />
           </li>
         ),
       )}
@@ -70,11 +97,45 @@ export function Transcript({
 }
 
 /**
- * Whether an answer has its actions yet: only once it has finished and has words, so a half-written one is never
- * shared.
+ * Whether an answer has its row yet: only once it has finished and has words, so a half-written one is never
+ * copied or shared.
  */
 export function hasActions(block: { streaming: boolean; text: string }): boolean {
   return !block.streaming && block.text.trim() !== '';
+}
+
+/**
+ * Whether a click on a message offers its Copy button. A click that ends a drag across the text leaves a selection,
+ * and the second click of a double click selects a word: neither offers, so selecting text works as it always did. A
+ * click on a link, a button or another control is that control's own.
+ */
+export function clickOffersCopy(click: { clicks: number; selecting: boolean; onControl: boolean }): boolean {
+  return click.clicks === 1 && !click.selecting && !click.onControl;
+}
+
+/** What a click may land on inside a message that already does something of its own. */
+const CONTROLS = 'a, button, input, textarea, select, summary, [role="button"], [role="menuitem"], [contenteditable]';
+
+/**
+ * Makes a click or tap on a message offer Copy: focus moves to the message's Copy button, which the stylesheet marks
+ * while it has focus, so Enter, Space or a second tap copies. One listener on the list serves every message, and the
+ * rows stay plain list items with no click handler of their own for a screen reader to trip over (the button is
+ * reachable by Tab as it is). Returns the undo.
+ */
+function offerCopyOnClick(list: HTMLElement): () => void {
+  const onClick = (event: MouseEvent) => {
+    const target = event.target instanceof Element ? event.target : undefined;
+    const message = target?.closest('[data-message]');
+    if (!target || !message) return;
+    const offers = clickOffersCopy({
+      clicks: event.detail,
+      selecting: !(document.getSelection()?.isCollapsed ?? true),
+      onControl: target.closest(CONTROLS) !== null,
+    });
+    if (offers) message.querySelector<HTMLElement>('.copy-button')?.focus({ preventScroll: true });
+  };
+  list.addEventListener('click', onClick);
+  return () => list.removeEventListener('click', onClick);
 }
 
 const STEP_WORDS = { done: 'Done', in_progress: 'In progress', pending: 'To do' } as const;
@@ -98,32 +159,52 @@ function LiveThinking(): ReactNode {
   );
 }
 
+/** The row under one message: Copy, what the conversation adds for it, and its time. */
+function MessageRowView({ block, row }: { block: MessageBlock; row: MessageRow }): ReactNode {
+  return (
+    <MessageActions
+      side={block.kind}
+      copy={block.text}
+      actions={row.actionsFor?.(block)}
+      at={block.at}
+      now={row.now}
+      locale={row.locale}
+      onError={row.onError}
+    />
+  );
+}
+
 function BlockView({
   block,
   onAnswer,
   focused,
-  answerActions,
+  row,
 }: {
   block: Block;
   onAnswer: (id: string, a: Answer) => void;
   focused: boolean;
-  answerActions?: (markdown: string) => ReactNode;
+  row: MessageRow;
 }): ReactNode {
   switch (block.kind) {
     case 'user':
       return (
-        <ChatMessage sender="user">
-          <ChatMessageBubble className="user-bubble">{block.text}</ChatMessageBubble>
-        </ChatMessage>
+        <>
+          <ChatMessage sender="user">
+            <ChatMessageBubble className="user-bubble">{block.text}</ChatMessageBubble>
+          </ChatMessage>
+          <MessageRowView block={block} row={row} />
+        </>
       );
     case 'assistant':
       return (
-        <ChatMessage sender="assistant">
-          <div className={block.streaming ? 'assistant streaming' : 'assistant'}>
-            <Markdown text={block.text} />
-          </div>
-          {answerActions && hasActions(block) && <div className="message-actions">{answerActions(block.text)}</div>}
-        </ChatMessage>
+        <>
+          <ChatMessage sender="assistant">
+            <div className={block.streaming ? 'assistant streaming' : 'assistant'}>
+              <Markdown text={block.text} />
+            </div>
+          </ChatMessage>
+          {hasActions(block) && <MessageRowView block={block} row={row} />}
+        </>
       );
     case 'thinking':
       // Keyed on streaming so the row opens while it streams and folds once, when the thought is done.

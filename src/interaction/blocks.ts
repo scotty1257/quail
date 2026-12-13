@@ -4,11 +4,21 @@ import type { PlanStep, Risk } from '../tools/registry';
 /**
  * One row of the transcript, as both the terminal and the Mac app draw it. Plain data, so a client can render it
  * with any toolkit. `id` is `${turnId}:${seq}` for the frame that created the block, which keeps it stable as the
- * block changes while the turn streams.
+ * block changes while the turn streams. A message's `at` is when it was said, in milliseconds since 1970: the time
+ * of the frame that opened the turn, or of the one that finished the answer (its first words, while it streams). A
+ * message replayed from a conversation saved without times has none.
  */
 export type Block =
-  | { id: string; kind: 'user'; turnId: string; text: string }
-  | { id: string; kind: 'assistant'; turnId: string; text: string; streaming: boolean; toolCalls: string[] }
+  | { id: string; kind: 'user'; turnId: string; text: string; at?: number }
+  | {
+      id: string;
+      kind: 'assistant';
+      turnId: string;
+      text: string;
+      streaming: boolean;
+      toolCalls: string[];
+      at?: number;
+    }
   | { id: string; kind: 'thinking'; turnId: string; text: string; streaming: boolean }
   | {
       id: string;
@@ -68,8 +78,11 @@ export type ControllerLine =
   /** The conversation was rewritten (/retry, /rewind): start over from the frames that follow. */
   | { kind: 'transcript.reset' };
 
-/** One line of a replay stream. `seq` numbers the lines in order, so a missing or repeated one can be spotted. */
-export type Frame = { seq: number; event: AgentEvent } | { seq: number; controller: ControllerLine };
+/**
+ * One line of a replay stream. `seq` numbers the lines in order, so a missing or repeated one can be spotted; `at` is
+ * when the line happened (milliseconds since 1970), when the engine said.
+ */
+export type Frame = { seq: number; at?: number } & ({ event: AgentEvent } | { controller: ControllerLine });
 
 /** The whole transcript as the reducer folds it. Immutable: every change returns a new state. */
 export interface TranscriptState {

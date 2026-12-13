@@ -105,6 +105,10 @@ const replyFrame = z.discriminatedUnion('ok', [
 /**
  * An event frame carries one body: an AgentEvent (`event`) or a session-level change (`controller`). The refinement
  * rejects a frame with both or neither.
+ *
+ * `at` (1.3) is when the frame's body happened, in milliseconds since 1970: every live frame carries it, and a line
+ * replayed from a saved conversation carries the time of the message it stands for, when that message was saved
+ * with one. A client shows it beside the message; a frame without it has no time to show.
  */
 const eventFrame = z
   .strictObject({
@@ -112,6 +116,7 @@ const eventFrame = z
     sessionId: z.string().min(1),
     seq: z.number().int().min(1),
     turnId: z.string().optional(),
+    at: count.optional(),
     extensions: extensionsSchema.optional(),
     event: agentEventSchema.optional(),
     controller: controllerSchema.optional(),

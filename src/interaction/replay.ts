@@ -1,5 +1,6 @@
 import type { Message } from 'ollama';
 import type { AgentEvent } from '../agent/events';
+import { saidAt } from '../agent/request';
 import { isHarnessMessage } from '../attachments';
 import type { Risk, ToolDef } from '../tools/registry';
 import type { ControllerLine } from './blocks';
@@ -40,8 +41,15 @@ export function replayedCall(
   return { name: unwrapped.name, label, risk: replayedRisk(tool, unwrapped.args), args: unwrapped.args };
 }
 
-/** One line for the app to replay: an agent event or a controller line, and the turn it belongs to when it has one. */
-export type ReplayBody = { turnId?: string; body: { event: AgentEvent } | { controller: ControllerLine } };
+/**
+ * One line for the app to replay: an agent event or a controller line, the turn it belongs to when it has one, and
+ * when the message it stands for was said, when the saved message says (see StoredMessage).
+ */
+export type ReplayBody = {
+  turnId?: string;
+  at?: number;
+  body: { event: AgentEvent } | { controller: ControllerLine };
+};
 
 /** A harness notice shows its first line, cut to this many characters. */
 const NOTICE_MAX = 160;
@@ -50,7 +58,8 @@ const NOTICE_MAX = 160;
  * A stored conversation as the event lines the app folds into its transcript, so a resumed session shows what was
  * said before. Each user message opens a turn (`saved-1`, `saved-2`, …) and the next one closes it. Tool calls
  * replay as a start and an end with no output (`summary: 'earlier'`), because the stored conversation doesn't keep
- * what a tool printed. Tool-role messages are skipped: the calls already stand for them.
+ * what a tool printed. Tool-role messages are skipped: the calls already stand for them. The owner's message and
+ * quail's text carry the time their message was saved with; a message saved without one gets none, never a guess.
  */
 export function replayFrames(messages: Message[], tools: ToolDef[]): ReplayBody[] {
   const out: ReplayBody[] = [];
@@ -64,9 +73,9 @@ export function replayFrames(messages: Message[], tools: ToolDef[]): ReplayBody[
       if (turnId !== undefined) out.push(turnEnded(turnId));
       turns += 1;
       turnId = `saved-${turns}`;
-      out.push({ turnId, body: { controller: { kind: 'turn.started', turnId, input: m.content } } });
+      out.push({ turnId, ...timeOf(m), body: { controller: { kind: 'turn.started', turnId, input: m.content } } });
     } else if (m.role === 'assistant') {
-      if (m.content.trim()) out.push({ turnId, body: { event: { type: 'text', text: m.content } } });
+      if (m.content.trim()) out.push({ turnId, ...timeOf(m), body: { event: { type: 'text', text: m.content } } });
       for (const [k, raw] of (m.tool_calls ?? []).entries()) {
         out.push(...replayedToolCall(raw, byName, turnId, k, index));
       }
@@ -74,6 +83,11 @@ export function replayFrames(messages: Message[], tools: ToolDef[]): ReplayBody[
   });
   if (turnId !== undefined) out.push(turnEnded(turnId));
   return out;
+}
+
+function timeOf(m: Message): { at?: number } {
+  const at = saidAt(m);
+  return at === undefined ? {} : { at };
 }
 
 function turnEnded(turnId: string): ReplayBody {

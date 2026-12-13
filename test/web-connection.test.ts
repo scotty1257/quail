@@ -128,7 +128,8 @@ function project(): string {
 
 const slowReply = () => ({ content: 'one two three four five six seven eight nine ten', delayMs: 15 });
 const ended = (s: ConversationState | undefined) => (s?.transcript.outcome ? s : undefined);
-const shape = (s: ConversationState) => s.transcript.blocks.map((b) => ({ ...b, id: undefined }));
+/** The blocks without what differs between two runs of the same turn: their ids and the time they were said. */
+const shape = (s: ConversationState) => s.transcript.blocks.map((b) => ({ ...b, id: undefined, at: undefined }));
 
 describe('Connection', () => {
   it('request resolves with its reply and rejects on an error reply', async () => {
@@ -387,6 +388,21 @@ describe('applyFrame', () => {
     expect(JSON.parse(JSON.stringify(state.transcript.blocks))).toEqual(golden.blocks);
   });
 
+  it("keeps a frame's time on the message it makes, and shows none for a frame without one", () => {
+    const frame = (seq: number, at: number | undefined, body: object) =>
+      ({ kind: 'event', sessionId: 's1', seq, ...(at === undefined ? {} : { at }), ...body }) as EventFrame;
+    let s = emptyConversation();
+    s = applyFrame(s, frame(1, 1000, { controller: { kind: 'turn.started', turnId: 't1', input: 'hi' } }));
+    s = applyFrame(s, frame(2, 2000, { event: { type: 'text', text: 'Hello.' } }));
+    s = applyFrame(s, frame(3, undefined, { controller: { kind: 'turn.started', turnId: 't2', input: 'again' } }));
+    expect(s.transcript.blocks).toMatchObject([
+      { kind: 'user', at: 1000 },
+      { kind: 'assistant', at: 2000 },
+      { kind: 'user', text: 'again' },
+    ]);
+    expect(s.transcript.blocks[2]).not.toHaveProperty('at');
+  });
+
   it('tracks approvals, prompts, the queue and the status line', () => {
     let s = emptyConversation();
     const at = (seq: number, controller: unknown) =>
@@ -430,6 +446,36 @@ describe('context use', () => {
       event: { type: 'request', promptTokens: 12000, newTokens: 300 },
     } as EventFrame);
     expect(s.status.contextUsed).toBe(12000);
+  });
+});
+
+describe('waiting for the first token', () => {
+  const frame = (seq: number, body: object) => ({ kind: 'event', sessionId: 's1', seq, ...body }) as EventFrame;
+  const request = { event: { type: 'request', promptTokens: 900, newTokens: 100 } };
+
+  it('begins when a model request starts and ends when any of its output arrives', () => {
+    let s = applyFrame(
+      emptyConversation(),
+      frame(1, { controller: { kind: 'turn.started', turnId: 't1', input: 'hi' } }),
+    );
+    expect(s.awaiting).toBe(false);
+    s = applyFrame(s, frame(2, request));
+    expect(s.awaiting).toBe(true);
+    s = applyFrame(s, frame(3, { event: { type: 'thinking', text: 'hm' } }));
+    expect(s.awaiting).toBe(false);
+    s = applyFrame(s, frame(4, request));
+    s = applyFrame(s, frame(5, { event: { type: 'text', text: 'Hello.' } }));
+    expect(s.awaiting).toBe(false);
+  });
+
+  it('ends with the turn, whatever was pending (an interrupt before the first token)', () => {
+    let s = applyFrame(
+      emptyConversation(),
+      frame(1, { controller: { kind: 'turn.started', turnId: 't1', input: 'hi' } }),
+    );
+    s = applyFrame(s, frame(2, request));
+    s = applyFrame(s, frame(3, { controller: { kind: 'turn.ended', turnId: 't1', outcome: 'interrupted' } }));
+    expect(s.awaiting).toBe(false);
   });
 });
 

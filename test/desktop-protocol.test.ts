@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { decodeFrame, LineSplitter, MAX_FRAME_BYTES, methodSchemas } from '../src/desktop/protocol';
+import { decodeFrame, LineSplitter, MAX_FRAME_BYTES, methodSchemas, PROTOCOL } from '../src/desktop/protocol';
 
 const ROOT = join(__dirname, 'fixtures', 'desktop', 'v1');
 const FRAMES = join(ROOT, 'frames');
@@ -38,6 +38,7 @@ describe('valid and invalid frame fixtures', () => {
       'event-tool-start.json',
       'event-transcript-reset.json',
       'event-turn-ended.json',
+      'event-turn-started-at.json',
       'hello.json',
       'log.json',
       'ready-hub.json',
@@ -117,6 +118,25 @@ describe('request params are checked against their method', () => {
     expect(Object.keys(methodSchemas)).toEqual(
       expect.arrayContaining(['session.attach', 'session.share', 'sessions.inspect', 'config.set', 'files.complete']),
     );
+  });
+});
+
+describe('when a frame was sent (1.3)', () => {
+  const line = (at: unknown) =>
+    JSON.stringify({ kind: 'event', sessionId: 's1', seq: 1, at, event: { type: 'text', text: 'hi' } });
+
+  it('lets an event frame say when it was sent, in whole milliseconds since 1970', () => {
+    const result = decodeFrame(line(1_797_170_700_000));
+    expect(result.ok).toBe(true);
+    if (result.ok && result.frame.kind === 'event') expect(result.frame.at).toBe(1_797_170_700_000);
+  });
+
+  it('refuses a time that is not a whole, non-negative number', () => {
+    for (const at of [-1, 1.5, '2026-12-13T14:05:00Z', null]) expect(decodeFrame(line(at)).ok, String(at)).toBe(false);
+  });
+
+  it('speaks protocol 1.3', () => {
+    expect(PROTOCOL).toEqual({ major: 1, minor: 3 });
   });
 });
 

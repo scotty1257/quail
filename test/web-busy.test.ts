@@ -2,7 +2,8 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { flowT, SPINNER, VERBS } from '../src/art/motion';
-import { busyVerb } from '../web/src/busy';
+import type { Block } from '../src/interaction/blocks';
+import { busyVerb, showsBusyLine } from '../web/src/busy';
 import { bandIndex } from '../web/src/pixel/bands';
 import { BusyLine } from '../web/src/views/BusyLine';
 
@@ -41,5 +42,65 @@ describe('the busy line', () => {
       .replace(/<[^>]+>/g, '')
       .trim();
     expect(heard).toBe('');
+  });
+});
+
+describe('when the busy line shows', () => {
+  const user: Block = { id: 'u', kind: 'user', turnId: 't1', text: 'hi' };
+  const thinking: Block = { id: 't', kind: 'thinking', turnId: 't1', text: 'hm', streaming: true };
+  const tool: Block = {
+    id: 'c',
+    kind: 'tool',
+    turnId: 't1',
+    callId: 'c1',
+    name: 'web_search',
+    label: 'q',
+    state: 'running',
+  };
+  const answer = (text: string, streaming: boolean, toolCalls: string[] = []): Block => ({
+    id: 'a',
+    kind: 'assistant',
+    turnId: 't1',
+    text,
+    streaming,
+    toolCalls,
+  });
+  const shows = (blocks: Block[], o: { busy?: boolean; approvalWaiting?: boolean; awaiting?: boolean } = {}) =>
+    showsBusyLine({ busy: true, approvalWaiting: false, awaiting: false, blocks, ...o });
+
+  it('shows while quail waits for the first token, thinks or runs a tool', () => {
+    expect(shows([], { awaiting: true })).toBe(true);
+    expect(shows([user], { awaiting: true })).toBe(true);
+    expect(shows([user])).toBe(true);
+    expect(shows([user, thinking])).toBe(true);
+    expect(shows([user, thinking, tool])).toBe(true);
+  });
+
+  it('hides while the answer is receiving text: the words arriving already say quail is working', () => {
+    expect(shows([user, answer('A covey is', true)])).toBe(false);
+    expect(shows([user, thinking, tool, answer('A covey is', true)])).toBe(false);
+  });
+
+  it("stays hidden between the answer's last word and the end of the turn, so it does not flash under it", () => {
+    expect(shows([user, answer('A covey is a small flock.', false)])).toBe(false);
+  });
+
+  it('shows again once the text is complete and it called tools: the turn goes on', () => {
+    expect(shows([user, answer('Let me look.', false, ['web_search'])])).toBe(true);
+    expect(shows([user, answer('Let me look.', false, ['web_search']), tool])).toBe(true);
+  });
+
+  it('shows again when the turn asks the model once more after an answer (a check sent it back)', () => {
+    expect(shows([user, answer('Done.', false)], { awaiting: true })).toBe(true);
+  });
+
+  it('still shows for an answer block with no words yet', () => {
+    expect(shows([user, answer(' \n', true)])).toBe(true);
+  });
+
+  it('never shows when no turn runs, or while an approval waits for the owner', () => {
+    expect(shows([user, thinking], { busy: false })).toBe(false);
+    expect(shows([user], { busy: false, awaiting: true })).toBe(false);
+    expect(shows([user, tool], { approvalWaiting: true })).toBe(false);
   });
 });

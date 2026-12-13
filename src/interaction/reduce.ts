@@ -15,8 +15,7 @@ import { stripContext } from './strip';
 export function reduce(state: TranscriptState, frame: Frame): TranscriptState {
   if (frame.seq <= state.lastSeq) return state;
   const gap = frame.seq !== state.lastSeq + 1;
-  const applied =
-    'controller' in frame ? applyController(state, frame.seq, frame.controller) : applyEvent(state, frame);
+  const applied = 'controller' in frame ? applyController(state, frame, frame.controller) : applyEvent(state, frame);
   return { ...applied, lastSeq: frame.seq, gapDetected: state.gapDetected || gap };
 }
 
@@ -64,10 +63,20 @@ function closeStreamingThinking(blocks: Block[]): Block[] {
   return blocks.map((b) => (b.kind === 'thinking' ? stopStreaming(b) : b));
 }
 
-function applyController(state: TranscriptState, seq: number, line: ControllerLine | undefined): TranscriptState {
+/** `{ at }` for a block made or finished by a frame that says when it happened; nothing for a frame that does not. */
+function saidAt(frame: { at?: number }): { at?: number } {
+  return typeof frame.at === 'number' ? { at: frame.at } : {};
+}
+
+function applyController(
+  state: TranscriptState,
+  frame: { seq: number; at?: number },
+  line: ControllerLine | undefined,
+): TranscriptState {
+  const { seq } = frame;
   switch (line?.kind) {
     case 'turn.started':
-      return startTurn(state, seq, line);
+      return startTurn(state, frame, line);
     case 'turn.ended':
       return { ...state, outcome: line.outcome, blocks: state.blocks.map(stopStreaming) };
     case 'approval.requested':
@@ -100,9 +109,13 @@ function applyController(state: TranscriptState, seq: number, line: ControllerLi
  * The user's words are shown without the harness context in front of them. `hiddenDropped` counts those messages, so
  * the UI can say that some context was left out.
  */
-function startTurn(state: TranscriptState, seq: number, line: { turnId: string; input: string }): TranscriptState {
+function startTurn(
+  state: TranscriptState,
+  frame: { seq: number; at?: number },
+  line: { turnId: string; input: string },
+): TranscriptState {
   const text = stripContext(line.input);
-  const user: Block = { id: idFor(line.turnId, seq), kind: 'user', turnId: line.turnId, text };
+  const user: Block = { id: idFor(line.turnId, frame.seq), kind: 'user', turnId: line.turnId, text, ...saidAt(frame) };
   return {
     ...state,
     turnId: line.turnId,
@@ -119,7 +132,7 @@ function answerApproval(state: TranscriptState, decisionId: string, answer: stri
   return withBlocks(state, state.blocks.with(at, { ...approval, answer }));
 }
 
-function applyEvent(state: TranscriptState, frame: { seq: number; event: AgentEvent }): TranscriptState {
+function applyEvent(state: TranscriptState, frame: { seq: number; at?: number; event: AgentEvent }): TranscriptState {
   const event = frame.event;
   const turn = turnOf(state);
   const id = idFor(turn, frame.seq);
@@ -132,13 +145,13 @@ function applyEvent(state: TranscriptState, frame: { seq: number; event: AgentEv
     case 'thinking':
       return appendThinking(state, id, event.text);
     case 'text':
-      return appendText(state, id, event.text);
+      return appendText(state, id, event.text, saidAt(frame));
     case 'assistant':
-      return finishAssistant(state, id, event.message);
+      return finishAssistant(state, id, event.message, saidAt(frame));
     case 'notice':
       return addNotice(state, id, event);
     case 'tool_start':
-      return append(state, {
+      return append(endDraft(state, turn), {
         id,
         kind: 'tool',
         turnId: turn,
@@ -172,6 +185,17 @@ function applyEvent(state: TranscriptState, frame: { seq: number; event: AgentEv
   }
 }
 
+/**
+ * A tool call ends the text before it: the model's message was complete when its tools started. Live, the
+ * `assistant` event has already closed that draft. A replayed conversation has no such event (replay.ts), so without
+ * this the answer that follows the tools would be appended to the words before them, above the tool rows.
+ */
+function endDraft(state: TranscriptState, turn: string): TranscriptState {
+  const index = findLastIndex(state.blocks, (b) => b.kind === 'assistant' && b.streaming && b.turnId === turn);
+  const draft = state.blocks[index];
+  return draft ? withBlocks(state, state.blocks.with(index, stopStreaming(draft))) : state;
+}
+
 /** Thinking streams into one block. It stays open until the text or the final reply starts. */
 function appendThinking(state: TranscriptState, id: string, text: string): TranscriptState {
   const turn = turnOf(state);
@@ -184,36 +208,40 @@ function appendThinking(state: TranscriptState, id: string, text: string): Trans
 
 /**
  * Streamed text goes into one open assistant block. The final assistant event replaces that draft, so the reader
- * never sees the answer twice.
+ * never sees the answer twice. The block takes the time of its first words.
  */
-function appendText(state: TranscriptState, id: string, text: string): TranscriptState {
+function appendText(state: TranscriptState, id: string, text: string, at: { at?: number }): TranscriptState {
   const turn = turnOf(state);
   const blocks = closeStreamingThinking(state.blocks);
-  const at = findLastIndex(blocks, (b) => b.kind === 'assistant' && b.streaming && b.turnId === turn);
-  const draft = blocks[at];
-  if (draft?.kind === 'assistant') return withBlocks(state, blocks.with(at, { ...draft, text: draft.text + text }));
-  return withBlocks(state, [...blocks, { id, kind: 'assistant', turnId: turn, text, streaming: true, toolCalls: [] }]);
+  const index = findLastIndex(blocks, (b) => b.kind === 'assistant' && b.streaming && b.turnId === turn);
+  const draft = blocks[index];
+  if (draft?.kind === 'assistant') return withBlocks(state, blocks.with(index, { ...draft, text: draft.text + text }));
+  return withBlocks(state, [
+    ...blocks,
+    { id, kind: 'assistant', turnId: turn, text, streaming: true, toolCalls: [], ...at },
+  ]);
 }
 
 /**
  * The model's final message for a step. It replaces the streamed draft (if there was one) with the complete text and
  * the names of the tools it called. Without a draft, a reply that only calls tools still gets a block, so the calls
- * are visible.
+ * are visible. The finished block takes this frame's time: when the answer was complete, which is also the time a
+ * saved conversation keeps for it.
  */
-function finishAssistant(state: TranscriptState, id: string, message: Message) {
+function finishAssistant(state: TranscriptState, id: string, message: Message, at: { at?: number }) {
   const turn = turnOf(state);
   const content = message?.content ?? '';
   const toolCalls = (message?.tool_calls ?? []).flatMap((c) => (c.function?.name ? [c.function.name] : []));
   const blocks = closeStreamingThinking(state.blocks);
-  const at = findLastIndex(blocks, (b) => b.kind === 'assistant' && b.streaming && b.turnId === turn);
-  const draft = blocks[at];
+  const index = findLastIndex(blocks, (b) => b.kind === 'assistant' && b.streaming && b.turnId === turn);
+  const draft = blocks[index];
   if (draft?.kind === 'assistant') {
-    return withBlocks(state, blocks.with(at, { ...draft, text: content, streaming: false, toolCalls }));
+    return withBlocks(state, blocks.with(index, { ...draft, text: content, streaming: false, toolCalls, ...at }));
   }
   if (!content && toolCalls.length === 0) return withBlocks(state, blocks);
   return withBlocks(state, [
     ...blocks,
-    { id, kind: 'assistant', turnId: turn, text: content, streaming: false, toolCalls },
+    { id, kind: 'assistant', turnId: turn, text: content, streaming: false, toolCalls, ...at },
   ]);
 }
 

@@ -59,6 +59,44 @@ describe('replayFrames', () => {
     expect(replayFrames([], [])).toEqual([]);
   });
 
+  it("carries each stored message's time, and none for a message saved without one", () => {
+    const timed = [
+      { role: 'user', content: 'old question' },
+      { role: 'assistant', content: 'Old answer.' },
+      { role: 'user', content: 'new question', at: 1000 },
+      { role: 'assistant', content: 'Looking.', tool_calls: [{ function: { name: 'now', arguments: {} } }], at: 2000 },
+      { role: 'tool', content: 'noon' },
+      { role: 'assistant', content: 'New answer.', at: 3000 },
+    ] as Message[];
+    const items = replayFrames(timed, []);
+    const times = items.map((item) => [
+      'controller' in item.body ? item.body.controller.kind : item.body.event.type,
+      item.at,
+    ]);
+    expect(times).toEqual([
+      ['turn.started', undefined],
+      ['text', undefined],
+      ['turn.ended', undefined],
+      ['turn.started', 1000],
+      ['text', 2000],
+      ['tool_start', undefined],
+      ['tool_end', undefined],
+      ['text', 3000],
+      ['turn.ended', undefined],
+    ]);
+    const frames = items.map(
+      (item, i) => ({ seq: i + 1, ...(item.at === undefined ? {} : { at: item.at }), ...item.body }) as Frame,
+    );
+    const blocks = replay(frames).blocks.filter((b) => b.kind === 'user' || b.kind === 'assistant');
+    expect(blocks.map((b) => [b.text, b.at])).toEqual([
+      ['old question', undefined],
+      ['Old answer.', undefined],
+      ['new question', 1000],
+      ['Looking.', 2000],
+      ['New answer.', 3000],
+    ]);
+  });
+
   it('keeps the reducer applying frames in sequence', () => {
     const frames = framesOf(replayFrames(conversation, []));
     const last = frames.reduce(reduce, replay([]));

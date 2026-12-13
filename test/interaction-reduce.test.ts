@@ -174,6 +174,55 @@ describe('transcript reducer rules', () => {
     expect(state.hiddenDropped).toBe(1);
   });
 
+  it('keeps when a message was said: the frame that opened the turn, and the one that finished the answer', () => {
+    const stats = {} as never;
+    const state = replay([
+      { seq: 1, at: 1000, controller: { kind: 'turn.started', turnId: 't1', input: 'hi' } },
+      { seq: 2, at: 2000, event: { type: 'text', text: 'Hel' } },
+      { seq: 3, at: 3000, event: { type: 'text', text: 'lo.' } },
+      { seq: 4, at: 4000, event: { type: 'assistant', message: { role: 'assistant', content: 'Hello.' }, stats } },
+    ]);
+    expect(state.blocks).toMatchObject([
+      { kind: 'user', text: 'hi', at: 1000 },
+      { kind: 'assistant', text: 'Hello.', at: 4000 },
+    ]);
+    // While the answer streams it carries the time its first words arrived.
+    const streaming = replay([
+      { seq: 1, at: 1000, controller: { kind: 'turn.started', turnId: 't1', input: 'hi' } },
+      { seq: 2, at: 2000, event: { type: 'text', text: 'Hel' } },
+      { seq: 3, at: 3000, event: { type: 'text', text: 'lo.' } },
+    ]);
+    expect(streaming.blocks[1]).toMatchObject({ kind: 'assistant', streaming: true, at: 2000 });
+  });
+
+  it('starts a new block for text that follows a tool call, as a replayed conversation sends it', () => {
+    // replayFrames sends each saved reply as one text event with no assistant event to close it.
+    const tool = { id: 'c1', name: 'read_file', label: 'a.ts' };
+    const state = replay([
+      { seq: 1, controller: { kind: 'turn.started', turnId: 'saved-1', input: 'fix it' } },
+      { seq: 2, event: { type: 'text', text: 'Looking.' } },
+      { seq: 3, event: { type: 'tool_start', ...tool } },
+      { seq: 4, event: { type: 'tool_end', ...tool, result: { output: '', summary: 'earlier' }, ms: 0 } },
+      { seq: 5, event: { type: 'text', text: 'Fixed.' } },
+      { seq: 6, controller: { kind: 'turn.ended', turnId: 'saved-1', outcome: 'done' } },
+    ]);
+    expect(summarise(state)).toEqual([
+      ['user', 'fix it'],
+      ['assistant', 'Looking.'],
+      ['tool', 'read_file:done'],
+      ['assistant', 'Fixed.'],
+    ]);
+  });
+
+  it('gives a message no time when its frame carries none (a conversation saved before times were kept)', () => {
+    const state = replay([
+      { seq: 1, controller: { kind: 'turn.started', turnId: 'saved-1', input: 'hi' } },
+      { seq: 2, event: { type: 'text', text: 'Hello.' } },
+      { seq: 3, controller: { kind: 'turn.ended', turnId: 'saved-1', outcome: 'done' } },
+    ]);
+    for (const block of state.blocks) expect(block).not.toHaveProperty('at');
+  });
+
   it('does not mutate its input, even when the input is deeply frozen', () => {
     const frames = load('edit-approval');
     const before = replay(frames.slice(0, 5));

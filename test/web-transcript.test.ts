@@ -1,12 +1,22 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { RotateCcw } from 'lucide-react';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { SPINNER, TWINKLE } from '../src/art/motion';
 import type { Block } from '../src/interaction/blocks';
+import { type MessageAction, MessageActions } from '../web/src/views/MessageActions';
 import { StatusBar } from '../web/src/views/StatusBar';
-import { DETAIL_FITS, groupBlocks, hasActions, LABEL_FITS, Transcript, toolHasMore } from '../web/src/views/Transcript';
+import {
+  clickOffersCopy,
+  DETAIL_FITS,
+  groupBlocks,
+  hasActions,
+  LABEL_FITS,
+  Transcript,
+  toolHasMore,
+} from '../web/src/views/Transcript';
 
 const t = 't1';
 const FIXTURES: Record<Block['kind'], Block> = {
@@ -49,6 +59,8 @@ const FIXTURES: Record<Block['kind'], Block> = {
 };
 
 const render = (blocks: Block[]) => renderToStaticMarkup(createElement(Transcript, { blocks, onAnswer: () => {} }));
+const tool = (over: Record<string, unknown>) => ({ ...FIXTURES.tool, ...over }) as Block;
+const count = (haystack: string, needle: string) => haystack.split(needle).length - 1;
 
 describe('the transcript', () => {
   it.each(Object.entries(FIXTURES))('each block kind renders: %s', (kind, block) => {
@@ -93,35 +105,127 @@ describe('the transcript', () => {
   });
 });
 
-describe("an answer's actions", () => {
+describe('the row under a message', () => {
+  const now = new Date(2026, 11, 13, 16, 30).getTime();
+  const share = (text: string): MessageAction => ({
+    id: 'share',
+    render: () => createElement('button', { type: 'button', className: 'share' }, `share:${text}`),
+  });
   const withActions = (blocks: Block[]) =>
     renderToStaticMarkup(
       createElement(Transcript, {
         blocks,
         onAnswer: () => {},
-        answerActions: (markdown) => createElement('button', { type: 'button' }, `share:${markdown}`),
+        now,
+        locale: 'en-GB',
+        actionsFor: (m) => (m.kind === 'assistant' ? [share(m.text)] : []),
       }),
     );
+  /** Each message's row, cut out of the markup. */
+  const rows = (out: string) =>
+    out
+      .split('<div class="message-meta')
+      .slice(1)
+      .map((part) => part.split('</li>')[0]);
 
-  it('puts them under a finished answer, given the Markdown it shows', () => {
-    const out = withActions([FIXTURES.user, FIXTURES.assistant, FIXTURES.thinking, FIXTURES.tool]);
-    expect(out.match(/class="message-actions"/g)).toHaveLength(1);
-    expect(out).toContain('<div class="message-actions"><button type="button">share:Done: **all green**.</button>');
+  it("gives every message a Copy button, the owner's own included", () => {
+    const out = render([FIXTURES.user, FIXTURES.assistant]);
+    expect(rows(out)).toHaveLength(2);
+    expect(count(out, 'aria-label="Copy message"')).toBe(2);
+    expect(out).toMatch(/<div class="message-meta message-meta-user">/);
+    expect(out).toMatch(/<div class="message-meta message-meta-assistant">/);
   });
 
-  it('leaves them off an answer that is still streaming or has no words, and off when none are given', () => {
-    expect(withActions([{ ...FIXTURES.assistant, streaming: true } as Block])).not.toContain('message-actions');
-    expect(withActions([{ ...FIXTURES.assistant, text: ' \n' } as Block])).not.toContain('message-actions');
-    expect(render([FIXTURES.assistant])).not.toContain('message-actions');
+  it('puts Copy first, then the actions the conversation adds, given the message they act on', () => {
+    const out = withActions([FIXTURES.user, FIXTURES.assistant, FIXTURES.thinking, FIXTURES.tool]);
+    const [user, answer] = rows(out);
+    expect(user).not.toContain('share:');
+    expect(answer).toContain('share:Done: **all green**.');
+    expect(answer.indexOf('aria-label="Copy message"')).toBeGreaterThan(0);
+    expect(answer.indexOf('aria-label="Copy message"')).toBeLessThan(answer.indexOf('share:'));
+  });
+
+  it('draws a plain action as a small ghost icon button with its name', () => {
+    const retry: MessageAction = { id: 'retry', label: 'Try again', icon: RotateCcw, onAct: () => {} };
+    const out = renderToStaticMarkup(
+      createElement(MessageActions, { side: 'assistant', copy: 'x', actions: [retry], now, locale: 'en-GB' }),
+    );
+    expect(out).toMatch(/<button[^>]*aria-label="Try again"/);
+    expect(count(out, '<button')).toBe(2);
+  });
+
+  it('is always in the markup: nothing waits for a hover', () => {
+    const css = readFileSync(join(__dirname, '../web/src/app.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+    const hidden = [...css.matchAll(/([^{}]*message-(?:actions|meta)[^{}]*)\{([^}]*)\}/g)].filter((m) =>
+      /opacity:\s*0\b|visibility:\s*hidden|display:\s*none/.test(m[2]),
+    );
+    expect(hidden.map((m) => m[1].trim())).toEqual([]);
+  });
+
+  it('leaves the row off an answer that is still streaming or has no words', () => {
+    expect(rows(render([{ ...FIXTURES.assistant, streaming: true } as Block]))).toEqual([]);
+    expect(rows(render([{ ...FIXTURES.assistant, text: ' \n' } as Block]))).toEqual([]);
     expect(hasActions({ streaming: false, text: 'x' })).toBe(true);
+  });
+
+  it('draws no row at all for a reply with no words: a step that only called tools', () => {
+    const silent = { ...FIXTURES.assistant, id: 'b0', text: '', toolCalls: ['read_file'] } as Block;
+    const out = render([FIXTURES.user, silent, FIXTURES.tool, FIXTURES.assistant]);
+    expect(count(out, 'data-kind="assistant"')).toBe(1);
+    // With no empty row between them, the two tool calls either side of a silent step are one group.
+    const two = render([FIXTURES.tool, silent, tool({ id: 'd2', callId: 'c2' })]);
+    expect(count(two, 'class="tools"')).toBe(1);
+  });
+
+  it('shows when each message was said: the time alone today, the date too before that', () => {
+    const today = new Date(2026, 11, 13, 14, 5).getTime();
+    const yesterday = new Date(2026, 11, 12, 9, 15).getTime();
+    const out = withActions([
+      { ...FIXTURES.user, at: yesterday } as Block,
+      { ...FIXTURES.assistant, at: today } as Block,
+    ]);
+    const [user, answer] = rows(out);
+    expect(user).toContain(`<time class="message-time" dateTime="${new Date(yesterday).toISOString()}"`);
+    expect(user).toContain('>12 Dec, 09:15</time>');
+    expect(answer).toContain('>14:05</time>');
+  });
+
+  it('shows no time for a message that has none, and makes none up', () => {
+    const out = withActions([FIXTURES.user, FIXTURES.assistant]);
+    expect(out).not.toContain('<time');
+    expect(rows(out)).toHaveLength(2);
+  });
+
+  it('marks each message so a click on it can offer its Copy button', () => {
+    const out = render([FIXTURES.user, FIXTURES.assistant, FIXTURES.notice]);
+    expect(count(out, 'data-message=""')).toBe(2);
+    expect(count(out, 'copy-button')).toBe(2);
+  });
+});
+
+describe('a click on a message', () => {
+  const click = { clicks: 1, selecting: false, onControl: false };
+
+  it('offers Copy', () => {
+    expect(clickOffersCopy(click)).toBe(true);
+  });
+
+  it('does not when it ends a drag that selected text, so selecting still works', () => {
+    expect(clickOffersCopy({ ...click, selecting: true })).toBe(false);
+  });
+
+  it('does not on the second click of a double click, which selects a word', () => {
+    expect(clickOffersCopy({ ...click, clicks: 2 })).toBe(false);
+  });
+
+  it('does not when the click was on a link, a button or another control', () => {
+    expect(clickOffersCopy({ ...click, onControl: true })).toBe(false);
   });
 });
 
 type LastOutput = { name: string; label: string; text: string };
 const renderWith = (blocks: Block[], lastOutput?: LastOutput) =>
   renderToStaticMarkup(createElement(Transcript, { blocks, onAnswer: () => {}, lastOutput }));
-const tool = (over: Record<string, unknown>) => ({ ...FIXTURES.tool, ...over }) as Block;
-const count = (haystack: string, needle: string) => haystack.split(needle).length - 1;
 
 describe('tool rows, plan steps and thinking', () => {
   it('draws a short tool as a plain row with a status dot, an empty chevron slot and its words', () => {

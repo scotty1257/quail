@@ -70,6 +70,20 @@ export function canonicalToolCall(tc: ToolCall): ToolCall {
 }
 
 /**
+ * A message as the session keeps and saves it: the model's fields, and when it was said (`at`, milliseconds since
+ * 1970) on the owner's messages and quail's replies. The time is for the transcript a client draws. It never reaches
+ * a model: canonicalMessage copies only the fields below, so the request and the cached prefix are the same bytes
+ * with or without it.
+ */
+export type StoredMessage = Message & { at?: number };
+
+/** When a stored message was said, or undefined for one saved before messages carried a time. */
+export function saidAt(m: Message): number | undefined {
+  const at = (m as StoredMessage).at;
+  return typeof at === 'number' && Number.isSafeInteger(at) && at >= 0 ? at : undefined;
+}
+
+/**
  * One message in canonical form: fixed key order (role, content, thinking, images, tool_calls, tool_name),
  * empty optional fields left out, tool-call arguments as ordered objects.
  */

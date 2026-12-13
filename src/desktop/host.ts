@@ -5,7 +5,7 @@ import { type Config, isMode, type Mode, routeModel } from '../config';
 import { acceptedAnswers } from '../interaction/approvals';
 import { COMMAND_DESCRIPTORS } from '../interaction/commands';
 import { type OfferedModels, offeredModels } from '../interaction/modellist';
-import { replayFrames } from '../interaction/replay';
+import { type ReplayBody, replayFrames } from '../interaction/replay';
 import { conversationFile, type ShareFormat } from '../interaction/share';
 import { type CommandHost, type PickItem, runCommand } from '../interaction/slash';
 import { mcpPromptCommands } from '../mcp';
@@ -283,11 +283,7 @@ export class SessionHost {
     // The earlier conversation follows the reply as event frames, so the app window shows it. They go after the
     // reply, which the app needs first to know the session id.
     return ok({ ...reply, resumed: true }, () => {
-      for (const item of replayFrames(session.messages, session.tools)) {
-        // replayFrames only emits turn lines, which read the same under the protocol's Controller type; its
-        // approval lines are never in a replay, so the wider ControllerLine choices type never reaches the app.
-        this.sendEvent(live, item.body as { event: AgentEvent } | { controller: Controller }, item.turnId);
-      }
+      for (const item of replayFrames(session.messages, session.tools)) this.sendReplayed(live, item);
     });
   }
 
@@ -537,9 +533,18 @@ export class SessionHost {
 
   /** Send the saved conversation as event frames to every client, as an open with resume does. */
   private replayInto(live: Live): void {
-    for (const item of replayFrames(live.session.messages, live.session.tools)) {
-      this.sendEvent(live, item.body as { event: AgentEvent } | { controller: Controller }, item.turnId);
-    }
+    for (const item of replayFrames(live.session.messages, live.session.tools)) this.sendReplayed(live, item);
+  }
+
+  /**
+   * One line of the saved conversation as an event frame. It says the time its message was saved with, or none:
+   * a replayed line happened earlier, so it is never stamped with now.
+   */
+  private sendReplayed(live: Live, item: ReplayBody): void {
+    // replayFrames only emits turn lines, which read the same under the protocol's Controller type; its approval
+    // lines are never in a replay, so the wider ControllerLine choices type never reaches the app.
+    const body = item.body as { event: AgentEvent } | { controller: Controller };
+    this.sendEvent(live, body, item.turnId, { at: item.at });
   }
 
   /** The conversation this host serves, for the hub; undefined before session.open. */
@@ -588,6 +593,7 @@ export class SessionHost {
           sessionId: live.session.id,
           seq: first + i,
           ...(item.turnId === undefined ? {} : { turnId: item.turnId }),
+          ...(item.at === undefined ? {} : { at: item.at }),
           ...(item.body as object),
         }) as EventFrame,
     );
@@ -743,13 +749,24 @@ export class SessionHost {
     if (live) this.emitController(live, undefined, controller);
   }
 
-  private sendEvent(live: Live, body: { event: AgentEvent } | { controller: Controller }, turnId?: string): void {
+  /**
+   * Sends one event frame. A live frame is stamped with the time now; a replayed line passes `replayed` with the time
+   * its saved message has, which may be none.
+   */
+  private sendEvent(
+    live: Live,
+    body: { event: AgentEvent } | { controller: Controller },
+    turnId?: string,
+    replayed?: { at: number | undefined },
+  ): void {
     live.seq += 1;
+    const at = replayed ? replayed.at : Date.now();
     const frame = {
       kind: 'event' as const,
       sessionId: live.session.id,
       seq: live.seq,
       ...(turnId === undefined ? {} : { turnId }),
+      ...(at === undefined ? {} : { at }),
       ...body,
     };
     this.send(frame as EventFrame);

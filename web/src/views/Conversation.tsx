@@ -4,6 +4,7 @@ import { ChatLayout, useChatLayoutContext } from '@astryxdesign/core/Chat';
 import { Text } from '@astryxdesign/core/Text';
 import { type ReactNode, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { answerError } from '../approval';
+import { showsBusyLine } from '../busy';
 import type { Connection, EventFrame } from '../connection';
 import { setDraft } from '../draft';
 import { Markdown } from '../markdown';
@@ -15,12 +16,13 @@ import { ChatCorner } from './Bird';
 import { EmptyConversation } from './Brand';
 import { BusyLine } from './BusyLine';
 import { Composer } from './Composer';
+import type { MessageAction } from './MessageActions';
 import { SessionModelPicker } from './ModelPicker';
 import { PromptDialog } from './PromptDialog';
 import { ErrorLine, Loading } from './page';
 import { downloadFile, ShareMenu } from './ShareMenu';
 import { StatusBar } from './StatusBar';
-import { type Answer, Transcript } from './Transcript';
+import { type Answer, type MessageBlock, Transcript } from './Transcript';
 
 /**
  * One conversation: the egg in the corner, then the transcript, the composer and the status line. ChatLayout follows
@@ -78,13 +80,29 @@ export function Conversation({
   const request: ShareRequest = (method, params) => connection.request(method, params);
   // An answer is shared under the conversation's title and model, as /copy html writes them.
   const source = { title: state.status.title, model: state.status.model || undefined };
-  const answerActions = (markdown: string) => (
-    <ShareMenu what="answer" target={answerTarget(markdown, source)} version={markdown} onError={setError} />
-  );
+  // What a message offers after Copy: an answer can be shared; the owner's own words only copied.
+  const actionsFor = (message: MessageBlock): MessageAction[] =>
+    message.kind === 'assistant'
+      ? [
+          {
+            id: 'share',
+            render: () => (
+              <ShareMenu
+                what="answer"
+                target={answerTarget(message.text, source)}
+                version={message.text}
+                onError={setError}
+              />
+            ),
+          },
+        ]
+      : [];
   const turns = blocks.filter((b) => b.kind === 'user').length;
   const approvalWaiting = blocks.some((b) => b.kind === 'approval' && b.answer === undefined);
 
-  const busyLine = state.status.busy && !approvalWaiting && <BusyLine turn={turns} />;
+  const busyLine = showsBusyLine({ busy: state.status.busy, approvalWaiting, awaiting: state.awaiting, blocks }) && (
+    <BusyLine turn={turns} />
+  );
   const empty = blocks.length === 0 && state.outputs.length === 0 && !showOutput;
 
   return (
@@ -167,7 +185,8 @@ export function Conversation({
                 blocks={blocks}
                 onAnswer={answer}
                 lastOutput={state.lastOutput}
-                answerActions={answerActions}
+                actionsFor={actionsFor}
+                onError={setError}
               />
               {busyLine}
               {state.outputs.map((markdown, i) => (

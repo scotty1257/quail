@@ -66,6 +66,8 @@ public enum FrameDecoder {
         req("sessionId", .nonEmptyString),
         req("seq", .sequence),
         opt("turnId", .string),
+        // 1.3: when the frame's body happened, in milliseconds since 1970. Checked here; the app does not read it yet.
+        opt("at", .count),
         opt("event", .agentEvent),
         opt("controller", .controllerEvent),
         extensions,

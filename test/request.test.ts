@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Message } from 'ollama';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { buildRequest, canonicalMessage, freezeTools, stableStringify } from '../src/agent/request';
+import { buildRequest, canonicalMessage, freezeTools, saidAt, stableStringify } from '../src/agent/request';
 import type { AgentEvent } from '../src/agent/session';
 import { type Config, DEFAULTS } from '../src/config';
 import { normalizeText } from '../src/util/text';
@@ -76,6 +76,16 @@ describe('canonical serialization', () => {
     const twice = canonicalMessage(structuredClone(once));
     expect(JSON.stringify(twice)).toBe(JSON.stringify(once));
     expect(Object.keys(once.tool_calls![0].function.arguments)).toEqual(['path', 'old', 'new']);
+  });
+
+  it('never sends when a stored message was said: the time is for the transcript, not the model', () => {
+    const stored = { role: 'user', content: 'hi', at: 1_797_170_700_000 } as Message;
+    expect(JSON.stringify(canonicalMessage(stored))).toBe('{"role":"user","content":"hi"}');
+    expect(saidAt(stored)).toBe(1_797_170_700_000);
+    expect(saidAt({ role: 'user', content: 'hi' })).toBeUndefined();
+    expect(saidAt({ role: 'user', content: 'hi', at: 'noon' } as unknown as Message)).toBeUndefined();
+    const sent = buildRequest({ prefix: { system: 's', tools: [] }, history: [stored], reasoning: 'preserve' });
+    expect(JSON.stringify(sent.messages)).not.toContain('"at"');
   });
 
   it('uses a fixed key order and drops empty fields', () => {

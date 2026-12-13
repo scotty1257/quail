@@ -125,9 +125,9 @@ export function downloadFile(file: SharedFile): void {
 /**
  * Puts text on the clipboard. Text that is already here is written at once. Text still on its way from the engine
  * goes in as a promise where the browser takes one (ClipboardItem), so the write still starts inside the tap, which
- * Safari requires.
+ * Safari requires. A message's own Copy button uses it too.
  */
-async function copyText(text: string | Promise<string>): Promise<void> {
+export async function copyText(text: string | Promise<string>): Promise<void> {
   const clipboard = navigator.clipboard;
   if (!clipboard) throw new Error('This browser did not let the page copy. Use Download Markdown instead.');
   if (typeof text === 'string') return clipboard.writeText(text);

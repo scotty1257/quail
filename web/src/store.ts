@@ -42,6 +42,11 @@ export interface ConversationState {
   outputs: string[];
   /** The newest tool result in full, which /output shows. */
   lastOutput?: { name: string; label: string; text: string };
+  /**
+   * A model request has gone out and none of its output has come back: the wait for the first token. The busy line
+   * shows through it, whatever the transcript ends with.
+   */
+  awaiting: boolean;
   /** The last seq folded. */
   lastSeq: number;
 }
@@ -53,6 +58,7 @@ export function emptyConversation(status?: Partial<StatusLine>): ConversationSta
     pending: [],
     queue: [],
     outputs: [],
+    awaiting: false,
     lastSeq: 0,
   };
 }
@@ -67,8 +73,13 @@ export function emptyConversation(status?: Partial<StatusLine>): ConversationSta
 export function applyFrame(s: ConversationState, f: EventFrame): ConversationState {
   if (f.seq <= s.lastSeq) return s;
   const base = s.lastSeq === 0 ? { ...s.transcript, lastSeq: f.seq - 1 } : s.transcript;
-  const line = (f.event ? { seq: f.seq, event: f.event } : { seq: f.seq, controller: f.controller }) as ReplayFrame;
-  const next: ConversationState = { ...s, transcript: reduce(base, line), lastSeq: f.seq };
+  // The frame's time goes with it, so a message can show when it was said.
+  const stamp = { seq: f.seq, ...(f.at === undefined ? {} : { at: f.at }) };
+  const line = (f.event ? { ...stamp, event: f.event } : { ...stamp, controller: f.controller }) as ReplayFrame;
+  // A request starts the wait for the first token; whatever comes after it (a thought, a word, a tool call, the
+  // turn's end) is the end of that wait.
+  const awaiting = f.event?.type === 'request';
+  const next: ConversationState = { ...s, transcript: reduce(base, line), awaiting, lastSeq: f.seq };
   if (f.event?.type === 'tool_end') {
     const { name, label, result } = f.event;
     return { ...next, lastOutput: { name, label, text: result.output } };

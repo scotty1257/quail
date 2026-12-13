@@ -84,6 +84,7 @@ import {
   type FrozenPrefix,
   freezeTools,
   type ReasoningReplay,
+  type StoredMessage,
 } from './request';
 import { matchesRerunPrefix, RERUN_DECLINED, RERUN_NOTE, rerunPrefix } from './rerun';
 import { restartableServer } from './restart';
@@ -792,7 +793,8 @@ export class Session {
         extra = [extra, `<hook_context>\n${h.context.join('\n')}\n</hook_context>`].filter(Boolean).join('\n\n');
     }
 
-    const userMsg: Message = { role: 'user', content: extra ? `${extra}\n\n${input}` : input };
+    // `at` is for the transcript a client draws (StoredMessage); buildRequest never sends it.
+    const userMsg: StoredMessage = { role: 'user', content: extra ? `${extra}\n\n${input}` : input, at: Date.now() };
     if (opts.images?.length) userMsg.images = opts.images;
     this.messages.push(userMsg);
     // On disk before the first model call: a turn that is killed (kill -9, a crash) keeps what the user typed.
@@ -1140,8 +1142,10 @@ export class Session {
     const thinkTokens =
       thinking && o.reasoning === 'drop' ? stats.metrics.reasoningTokens || Math.round(thinking.length / 4) : 0;
     this.lastPromptTokens = stats.promptTokens + Math.max(0, stats.evalTokens - thinkTokens);
-    // Stored byte-exact, reasoning included; buildRequest decides what is sent back.
-    this.messages.push(canonicalMessage(m, 'preserve'));
+    // Stored byte-exact, reasoning included; buildRequest decides what is sent back. `at` is when the reply was
+    // complete, for the transcript a client draws; it is never sent back.
+    const stored: StoredMessage = { ...canonicalMessage(m, 'preserve'), at: Date.now() };
+    this.messages.push(stored);
     yield { type: 'assistant', message: m, stats };
   }
 

@@ -80,3 +80,7 @@ The helper never opens a listening socket. It talks only over its stdin and stdo
   to read, and the `first` message the owner typed and the `last` message of either side, each cut to 600 characters.
   It reads the saved conversation and opens nothing. The id must be whole, as for `sessions.delete`. A conversation
   whose saved messages cannot be read is refused with `unavailable`.
+- An `event` frame carries an optional `at`: when its body happened, in whole milliseconds since 1970. The engine
+  stamps every live frame. A line replayed from a saved conversation carries the time its message was saved with
+  (the owner's message and quail's reply each keep one), and none for a message saved before times were kept. A client
+  shows it beside the message and makes none up.
