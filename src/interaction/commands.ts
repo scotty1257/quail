@@ -69,6 +69,13 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = [
     args: 'none',
     destination: 'Conversation → Mode',
   }),
+  command('/work', {
+    help: 'switch this conversation to work mode (documents and research in this folder)',
+    waitsForIdle: true,
+    category: 'conversation',
+    args: 'none',
+    destination: 'Conversation → Mode',
+  }),
   command('/chat', {
     help: 'switch this conversation to chat mode (the personal assistant)',
     waitsForIdle: true,

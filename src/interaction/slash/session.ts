@@ -11,22 +11,27 @@ import { resumeSession, switchMode } from '../lifecycle';
 import { answerFile, conversationFile, type ShareFormat, shareFileName } from '../share';
 import type { CommandContext } from './host';
 
-/** /code and /chat: carry on this conversation in the other mode, with its prompt, tools and default model. */
+/** What each switch says once it is done; `model` is the " Model → x." part, empty when the model stayed. */
+const SWITCHED: Record<'code' | 'work' | 'chat', (model: string) => string> = {
+  code: (model) =>
+    `Code mode: quail can now edit files and run commands in this folder.${model} Type /chat to go back.`,
+  work: (model) =>
+    `Work mode: quail can now edit documents and run commands in this folder.${model} Type /chat to go back.`,
+  chat: (model) =>
+    `Chat mode: the personal assistant, with no file edits or commands.${model} Type /code or /work to go back.`,
+};
+
+/** /code, /work and /chat: carry on this conversation in that mode, with its prompt, tools and default model. */
 export function cmdSwitchMode(ctx: CommandContext) {
   const { host, cmd } = ctx;
   const s = host.session();
   const notice = host.notice;
-  const mode = cmd === '/code' ? 'code' : 'chat';
+  const mode = cmd === '/code' ? 'code' : cmd === '/work' ? 'work' : 'chat';
   if (s.mode === mode) return notice(`Already in ${mode} mode`, 'info');
   const next = switchMode(s, mode);
   host.replaceSession(next);
   const model = next.model === s.model ? '' : ` Model → ${next.model}.`;
-  notice(
-    mode === 'code'
-      ? `Code mode: quail can now edit files and run commands in this folder.${model} Type /chat to go back.`
-      : `Chat mode: the personal assistant, with no file edits or commands.${model} Type /code to go back.`,
-    'ok',
-  );
+  notice(SWITCHED[mode](model), 'ok');
   host.refresh();
 }
 

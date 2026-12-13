@@ -77,6 +77,18 @@ describe('quail serve', () => {
     }
   });
 
+  it('creates a work session, and names work among the modes when it refuses one', async () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'quail-srv-proj-'));
+    const post = (mode: string) =>
+      fetch(`${base}/sessions`, { method: 'POST', headers, body: JSON.stringify({ mode, cwd }) });
+    const created = await post('work');
+    expect(created.status).toBe(201);
+    expect(await created.json()).toMatchObject({ mode: 'work', auto: false });
+    const refused = await post('play');
+    expect(refused.status).toBe(400);
+    expect((await refused.json()).error).toMatch(/ask, chat, code, work/);
+  });
+
   it('rejects bad requests', async () => {
     expect(
       (await fetch(`${base}/sessions/nope/messages`, { method: 'POST', headers, body: '{"input":"x"}' })).status,

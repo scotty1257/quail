@@ -107,7 +107,7 @@ const waitForApprovals = (count: number) =>
 
 async function openSession(
   cwd: string,
-  params: { mode?: 'code' | 'chat' | 'ask'; resume?: string; continue?: boolean; model?: string } = {},
+  params: { mode?: 'code' | 'work' | 'chat' | 'ask'; resume?: string; continue?: boolean; model?: string } = {},
 ) {
   const open = request('session.open', { cwd, ...params });
   await host.handle(open);
@@ -439,6 +439,30 @@ describe('session host', () => {
     } finally {
       vi.restoreAllMocks();
     }
+  });
+
+  it('opens a work conversation, asks before its edit as code mode does, and resumes it in work mode', async () => {
+    const cwd = codeProject();
+    const { sessionId, mode } = await openSession(cwd, { mode: 'work' });
+    expect(mode).toBe('work');
+
+    editScript();
+    await submit(sessionId, 'change it');
+    const [req] = await waitForApprovals(1);
+    expect(req.tool).toBe('edit_file');
+    await answer(sessionId, req.decisionId, 'no');
+    await waitForController('turn.ended');
+    expect(readFileSync(join(cwd, 'a.txt'), 'utf8')).toBe('v1\n');
+    const sent = fake.requests[0].tools?.map((t) => t.function.name) ?? [];
+    expect(sent).toContain('write_file');
+    expect(sent).not.toContain('plan');
+    await host.closeAll();
+
+    host = newHost();
+    expect((await openSession(cwd, { resume: sessionId })).mode).toBe('work');
+    await host.closeAll();
+    host = newHost();
+    expect((await openSession(cwd, { mode: 'work', continue: true })).sessionId).toBe(sessionId);
   });
 
   it('answers a second turn.submit while one waits on an approval with busy', async () => {

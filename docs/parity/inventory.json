@@ -675,6 +675,20 @@
     }
   },
   {
+    "id": "config:models.work",
+    "kind": "config",
+    "label": "models.work",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Settings page, generated from config.fields",
+      "test": "test/web-pages.test.ts"
+    }
+  },
+  {
     "id": "config:permissions.askNetworkAfterSecrets",
     "kind": "config",
     "label": "permissions.askNetworkAfterSecrets",
@@ -800,6 +814,20 @@
     "id": "config:think.code",
     "kind": "config",
     "label": "think.code",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Settings page, generated from config.fields",
+      "test": "test/web-pages.test.ts"
+    }
+  },
+  {
+    "id": "config:think.work",
+    "kind": "config",
+    "label": "think.work",
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",
@@ -1856,6 +1884,19 @@
     }
   },
   {
+    "id": "session-command:work",
+    "kind": "session-command",
+    "label": "work",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "not-in-browser",
+      "reason": "Home's Mode picker does not offer Work yet; the engine already opens it."
+    }
+  },
+  {
     "id": "slash:/agents",
     "kind": "slash",
     "label": "list subagents (add your own in .quail/agents/)",
@@ -2347,6 +2388,20 @@
     "id": "slash:/web",
     "kind": "slash",
     "label": "web grounding: off → auto → always",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Type it in the composer; the hub runs it and shows its output",
+      "test": "test/web-contract.test.ts"
+    }
+  },
+  {
+    "id": "slash:/work",
+    "kind": "slash",
+    "label": "switch this conversation to work mode (documents and research in this folder)",
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",

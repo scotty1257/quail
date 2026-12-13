@@ -106,6 +106,7 @@ describe('the slash-command registry', () => {
         '/heavy',
         '/export',
         '/code',
+        '/work',
         '/chat',
       ].sort(),
     );

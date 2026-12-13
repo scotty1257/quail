@@ -11,7 +11,7 @@ import { Checkpoints } from '../checkpoints';
 import { detectBuild, detectTest } from '../checks';
 import { nowString, todayString } from '../clock';
 import type { Config, Mode } from '../config';
-import { readPersona } from '../config';
+import { isProjectMode, readPersona } from '../config';
 import { mcpTools } from '../mcp';
 import { projectFiles, sh } from '../project';
 import { prepareRepoIndex, repoIndexSettled, repoMapText } from '../repomap';
@@ -91,6 +91,22 @@ export function toolsFor(mode: Mode, c: Config): ToolDef[] {
         planTool,
         exitPlanTool,
         ...[jobsTool, ...webTools(c), calculateTool, screenTool()].map(extra),
+      ];
+      return [...builtins, ...mcpTools(namesOf(builtins))];
+    }
+    case 'work': {
+      // Nine or ten tools, all declared directly: nothing here is rare enough to hide behind tool_search. No plan,
+      // code_nav, jobs or screen tool: work is documents and research, and a small model picks badly from more.
+      const builtins = [
+        readFileTool,
+        listDirTool,
+        grepTool,
+        editFileTool,
+        writeFileTool,
+        runCommandTool,
+        ...webTools(c),
+        calculateTool,
+        nowTool,
       ];
       return [...builtins, ...mcpTools(namesOf(builtins))];
     }
@@ -308,6 +324,98 @@ export function codePrompt(s: Session): string {
     .join('\n\n');
 }
 
+/**
+ * Work mode's rules, the same for every folder so they stay in the shared prompt prefix. Written for a small local
+ * model like code mode's: one short instruction per line, the edit rules that decided live-bench tasks kept word for
+ * word (copy old_string exactly, no placeholders, write_file only for new files), and one worked edit_file call.
+ */
+function howToWorkOnDocuments(c: Config): string {
+  return [
+    '## How to work',
+    '1. Read a file before you change it. Use list_dir, grep and read_file. Never guess what a file says.',
+    '2. Change a file with edit_file. Copy old_string exactly from read_file, without the line numbers.',
+    '3. Change only what the user asked for. Leave the rest of the text as it is.',
+    "4. Keep the user's voice: their words, tone, spelling and formatting. Do not rewrite text to sound like you.",
+    '5. Create new files with write_file. Never use it to rewrite an existing file.',
+    '6. Never write placeholders like "[rest of the text unchanged]". Write the full text.',
+    searchProvider(c)
+      ? '7. For facts you are not sure of, search with web_search and read the best pages with fetch_url. Do not answer from memory.'
+      : '7. For facts you are not sure of, read a page with fetch_url when you know its URL. Web search is not set up: say when you could not check a fact.',
+    '8. Cite every fact you took from a source: the URL for a web page, the file name for a file. Never invent a source or a quote.',
+    '9. Use calculate for any arithmetic. Use now for the current date and time.',
+    '10. Run a command with run_command when a tool is the best way (pandoc, git, a script). The user approves it in a dialog.',
+    "11. If a tool call fails, read the error and change the call. Don't repeat it.",
+    '12. Do the work yourself with your tools. Never tell the user to make the edits.',
+    '13. Never ask the user to paste an API key, password or token. Never read shell startup files (~/.zshrc) for one.',
+    '14. Finish by saying what you changed and in which file. If you changed nothing, say so.',
+    'Example edit_file call:',
+    '{"path": "notes/plan.md", "old_string": "We meet on Monday.", "new_string": "We meet on Tuesday."}',
+  ].join('\n');
+}
+
+/**
+ * Work mode's system prompt: documents and research in a project folder. It has no file list or repo map (the model
+ * calls list_dir, and a notes folder can hold thousands of files), so building it reads only the trusted instruction
+ * files. Everything in it is fixed for the session; the git status rides on the user's messages, as in code mode.
+ */
+export function workPrompt(s: Session): string {
+  const cwd = s.cwd;
+  const isGit = sh(cwd, 'git', ['rev-parse', '--is-inside-work-tree']) === 'true';
+  const denied = deniedInPrompt(s.settings.rules, cwd);
+  // Only once the project is trusted with them (they steer the model like a skill), and never one a deny rule covers.
+  const instructions = trustedInstructions(cwd)
+    .filter((f) => !denied?.(f.path))
+    .map((f) => `### ${basename(f.path)}\n${f.text.slice(0, 6000)}`)
+    .join('\n\n');
+
+  return [
+    `You are ${s.config.assistantName}, a careful writing and research assistant working in the user's folder through tools. You can read, search and edit files, run commands and read the web.`,
+    "The folder holds documents: notes, drafts, reports, research, data. Treat every file as the user's own work.",
+    howToWorkOnDocuments(s.config),
+    // Everything above is the same for every folder and session; what follows is this folder's.
+    [
+      '## Environment',
+      `- Working directory: ${cwd}`,
+      `- Platform: ${process.platform}, shell: ${process.env.SHELL ?? 'sh'}`,
+      `- Date: ${todayString()}`,
+      isGit
+        ? "- Git repository (the current branch and status come with the user's messages in <git_status>)"
+        : '- Not a git repository',
+    ].join('\n'),
+    instructions && `## Project instructions\n${instructions}`,
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+}
+
+const PROMPTS: Record<Mode, (s: Session) => string> = {
+  ask: askPrompt,
+  chat: chatPrompt,
+  code: codePrompt,
+  work: workPrompt,
+};
+
+/** Branch and status for a project mode's turn: updates the status bar's numbers, and returns the block when it changed. */
+function gitStatusBlock(s: Session): string | undefined {
+  const git = gitSnapshot(s.cwd);
+  if (!git) return;
+  s.gitBranch = git.branch;
+  s.gitChanges = git.changes;
+  if (git.text === s.lastGitStatus) return;
+  s.lastGitStatus = git.text;
+  return `<git_status>\n${git.text}\n</git_status>`;
+}
+
+/** Snapshot the folder before a project mode's turn, so /rewind and /undo can bring it back. */
+async function* checkpointTurn(s: Session, input: string): AsyncGenerator<AgentEvent, void> {
+  // s.checkpoints, not the one createSession made: a mode switch may hand this session the earlier instance.
+  const cps = s.checkpoints;
+  if (!cps) return;
+  if (await cps.snapshot(input.replace(/\s+/g, ' ').slice(0, 120), s.position())) yield { type: 'checkpoint' };
+  const warning = cps.takeWarning();
+  if (warning) yield { type: 'notice', text: warning };
+}
+
 export function createSession(o: {
   config: Config;
   mode: Mode;
@@ -330,7 +438,7 @@ export function createSession(o: {
   /** Declare the screen tool in chat and code mode (default true); `quail serve` passes false. */
   screen?: boolean;
 }): Session {
-  const prompt = o.mode === 'ask' ? askPrompt : o.mode === 'chat' ? chatPrompt : codePrompt;
+  const prompt = PROMPTS[o.mode];
   // Build the code-mode prompt once per session (repo map + git calls are not free).
   // It's built once per session and never changes afterwards, so model servers can cache its tokens.
   let cached: string | undefined;
@@ -343,7 +451,7 @@ export function createSession(o: {
           return p;
         }
       : prompt;
-  const checkpoints = o.mode === 'code' && o.config.checkpoints ? new Checkpoints(o.cwd) : undefined;
+  const checkpoints = isProjectMode(o.mode) && o.config.checkpoints ? new Checkpoints(o.cwd) : undefined;
   // A resumed conversation keeps its checkpoints, so /rewind still reaches the turns before the resume (#42).
   if (checkpoints && o.id) void checkpoints.resume(loadCheckpoints(o.id));
 
@@ -352,14 +460,13 @@ export function createSession(o: {
     input: string,
     signal: AbortSignal,
   ): AsyncGenerator<AgentEvent, string | undefined> {
+    if (s.mode === 'work') {
+      // No <context> block with the time: the model has the now tool, and the date is in the prompt, as in code mode.
+      yield* checkpointTurn(s, input);
+      return gitStatusBlock(s);
+    }
     if (s.mode === 'code') {
-      // s.checkpoints, not the one made here: /code may hand this session the instance from before a /chat.
-      const cps = s.checkpoints;
-      if (cps) {
-        if (await cps.snapshot(input.replace(/\s+/g, ' ').slice(0, 120), s.position())) yield { type: 'checkpoint' };
-        const warning = cps.takeWarning();
-        if (warning) yield { type: 'notice', text: warning };
-      }
+      yield* checkpointTurn(s, input);
       // The first turn waits (briefly) for the tree-sitter repo map so the system prompt is built once, from it.
       await Promise.race([
         prepareRepoIndex(s.cwd, () => projectFiles(s.cwd)),
@@ -368,15 +475,8 @@ export function createSession(o: {
       const blocks: string[] = [];
       // No profile here: measured against the code fixtures it adds 2.6–6% to a task's prefill, over the 2% budget
       // (docs/performance.md, "The profile in context"). Ask and chat carry it.
-      const git = gitSnapshot(s.cwd);
-      if (git) {
-        s.gitBranch = git.branch;
-        s.gitChanges = git.changes;
-        if (git.text !== s.lastGitStatus) {
-          s.lastGitStatus = git.text;
-          blocks.push(`<git_status>\n${git.text}\n</git_status>`);
-        }
-      }
+      const git = gitStatusBlock(s);
+      if (git) blocks.push(git);
       if (s.config.apiDocs?.auto !== false) {
         try {
           const idx = apiIndex(s.config, s.cwd);
@@ -415,7 +515,7 @@ export function createSession(o: {
   const tools = toolsFor(o.mode, o.config).filter((t) => o.screen !== false || t.name !== SCREEN_TOOL);
   if (o.mode === 'code' && hasApiDocs(o.config, o.cwd)) tools.splice(4, 0, apiDocsTool);
   // Skills are listed in the skill tool's description, part of the cached prefix: read once here, fixed for the session.
-  const skills = o.skills !== false && (o.mode === 'code' || o.mode === 'chat') ? loadSkills(o.cwd) : [];
+  const skills = o.skills !== false && o.mode !== 'ask' ? loadSkills(o.cwd) : [];
   if (skills.length) tools.splice(tools.indexOf(runCommandTool) + 1, 0, skillTool(skills));
   if (agents.length)
     tools.splice(
@@ -446,7 +546,7 @@ export function createSession(o: {
     },
   });
   session.checkpoints = checkpoints;
-  if (o.mode === 'code') {
+  if (isProjectMode(o.mode)) {
     const git = gitSnapshot(o.cwd);
     session.gitBranch = git?.branch ?? '';
     session.gitChanges = git?.changes ?? 0;

@@ -1,6 +1,6 @@
 import type { PinnedFacts } from '../agent/compaction';
 import type { Session } from '../agent/session';
-import { type Mode, routeModel } from '../config';
+import { isMode, type Mode, routeModel } from '../config';
 import { createSession } from '../modes';
 
 /**
@@ -37,7 +37,7 @@ export interface SavedSession {
  * on disk, so resuming another conversation mustn't reset them.
  */
 export function resumeSession(current: Session, saved: SavedSession): Session {
-  const mode: Mode = saved.mode === 'code' || saved.mode === 'ask' ? saved.mode : 'chat';
+  const mode: Mode = isMode(saved.mode) ? saved.mode : 'chat';
   const next = createSession({
     config: current.config,
     mode,
@@ -59,13 +59,13 @@ export function resumeSession(current: Session, saved: SavedSession): Session {
 }
 
 /**
- * The session /code or /chat switches to: this conversation (same id, title and messages) in the other mode, so it
- * gets that mode's system prompt and tools. Like /resume it keeps this run's rules, auto, think and worktree, and
+ * The session /code, /work or /chat switches to: this conversation (same id, title and messages) in the other mode,
+ * so it gets that mode's system prompt and tools. Like /resume it keeps this run's rules, auto, think and worktree, and
  * also what this conversation built up: tools answered "always", checkpoints and compaction facts. Plan mode and the
  * task plan carry over only into code mode. The model follows the new mode's default from config, unless this one was
  * picked by hand (/model, /heavy, -m or a resumed session's model), which the person meant to keep.
  */
-export function switchMode(current: Session, mode: 'chat' | 'code'): Session {
+export function switchMode(current: Session, mode: 'chat' | 'code' | 'work'): Session {
   const modeDefault = routeModel(current.config, current.config.models[current.mode]);
   const model = current.model === modeDefault ? current.config.models[mode] : current.model;
   const next = createSession({
@@ -86,7 +86,7 @@ export function switchMode(current: Session, mode: 'chat' | 'code'): Session {
   next.pinned = current.pinned;
   next.egress = current.egress; // the same conversation, so the same taint
   next.allowed = current.allowed; // shared, as with subagents: an "always" answered later counts in both
-  if (mode === 'code') next.plan = current.plan; // chat has no plan tool to keep it up to date
+  if (mode === 'code') next.plan = current.plan; // chat and work have no plan tool to keep it up to date
   next.checkpoints = current.checkpoints ?? next.checkpoints; // so /rewind reaches turns from before a round trip
   return next;
 }

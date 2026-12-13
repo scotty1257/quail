@@ -427,7 +427,7 @@ describe('the smoke run against a real engine', () => {
     vi.stubEnv('QUAIL_CONFIG_DIR', configDir);
     const config = loadConfig();
     expect(config.configIssues ?? []).toEqual([]);
-    expect(Object.values(config.models).filter(Boolean)).toEqual(Array(5).fill('smoke/fake'));
+    expect(Object.values(config.models).filter(Boolean)).toEqual(Array(6).fill('smoke/fake'));
     expect(config.local.start).toBe(false);
 
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'quail-smoke-home-')));

@@ -103,6 +103,7 @@ Classifications:
 | config:models.code | config | models.code |  |
 | config:models.fast | config | models.fast |  |
 | config:models.heavy | config | models.heavy |  |
+| config:models.work | config | models.work |  |
 | config:permissions.askNetworkAfterSecrets | config | permissions.askNetworkAfterSecrets |  |
 | config:sandbox | config | sandbox |  |
 | config:startOllama | config | startOllama |  |
@@ -113,6 +114,7 @@ Classifications:
 | config:think.ask | config | think.ask |  |
 | config:think.chat | config | think.chat |  |
 | config:think.code | config | think.code |  |
+| config:think.work | config | think.work |  |
 | config:tools.surface | config | tools.surface |  |
 | config:ui.background | config | ui.background |  |
 | config:ui.fullscreen | config | ui.fullscreen |  |
@@ -172,6 +174,7 @@ Classifications:
 | flag:--vision | flag | --vision |  |
 | flag:--worktree | flag | --worktree |  |
 | session-command:today | session-command | today |  |
+| session-command:work | session-command | work |  |
 | slash:/agents | slash | list subagents (add your own in .quail/agents/) |  |
 | slash:/chat | slash | switch this conversation to chat mode (the personal assistant) |  |
 | slash:/clear | slash | start a fresh conversation |  |
@@ -206,6 +209,7 @@ Classifications:
 | slash:/trust | slash | trust this project: .quail/settings.toml, shell in .quail/commands, its own language servers |  |
 | slash:/undo | slash | revert the last file change |  |
 | slash:/web | slash | web grounding: off → auto → always |  |
+| slash:/work | slash | switch this conversation to work mode (documents and research in this folder) |  |
 | tool:ask:calculate | tool | calculate |  |
 | tool:ask:fetch_url | tool | fetch_url |  |
 | tool:ask:location | tool | location |  |
@@ -293,12 +297,14 @@ talks to, and every `not-in-browser` id is explained in docs/web/browser-contrac
 | config:models.code | config | Settings page, generated from config.fields |
 | config:models.fast | config | Settings page, generated from config.fields |
 | config:models.heavy | config | Settings page, generated from config.fields |
+| config:models.work | config | Settings page, generated from config.fields |
 | config:permissions.askNetworkAfterSecrets | config | Settings page, generated from config.fields |
 | config:telemetry | config | Settings page, generated from config.fields |
 | config:telemetryDays | config | Settings page, generated from config.fields |
 | config:think.ask | config | Settings page, generated from config.fields |
 | config:think.chat | config | Settings page, generated from config.fields |
 | config:think.code | config | Settings page, generated from config.fields |
+| config:think.work | config | Settings page, generated from config.fields |
 | config:tools.surface | config | Settings page, generated from config.fields |
 | config:ui.notify | config | Settings page, generated from config.fields |
 | config:ui.notifyAfter | config | Settings page, generated from config.fields |
@@ -369,6 +375,7 @@ talks to, and every `not-in-browser` id is explained in docs/web/browser-contrac
 | slash:/trust | slash | Type it in the composer; the hub runs it and shows its output |
 | slash:/undo | slash | Type it in the composer; the hub runs it and shows its output |
 | slash:/web | slash | Type it in the composer; the hub runs it and shows its output |
+| slash:/work | slash | Type it in the composer; the hub runs it and shows its output |
 
 ## web: engine-only
 
@@ -472,6 +479,7 @@ talks to, and every `not-in-browser` id is explained in docs/web/browser-contrac
 | flag:--url | flag | Runs or tunes the local llama-server on the Mac; the cloud engine uses a remote model. |
 | flag:--vision | flag | Runs or tunes the local llama-server on the Mac; the cloud engine uses a remote model. |
 | flag:--worktree | flag | Each project on the server is its own clone, so there is no checkout of yours to keep apart from. |
+| session-command:work | session-command | Home's Mode picker does not offer Work yet; the engine already opens it. |
 | slash:/connect | slash | Model keys on the cloud engine are server secrets, set by whoever runs it, never from a page. |
 | slash:/say | slash | Reads answers aloud with macOS say, on the machine quail runs on. |
 | tool:chat:reminders | tool | A macOS tool; the cloud engine runs on Linux. |

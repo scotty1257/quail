@@ -14,8 +14,8 @@ const JSON_PATH = join(PARITY_DIR, 'inventory.json');
 const MD_PATH = join(PARITY_DIR, 'inventory.md');
 
 /** Slash commands with `waitsForIdle` set, counted in src/ui/slash.ts. Change this when a command gains or loses it. */
-const WAITS_FOR_IDLE_COUNT = 12;
-const SLASH_COUNT = 36;
+const WAITS_FOR_IDLE_COUNT = 13;
+const SLASH_COUNT = 37;
 const ALIAS_COUNT = 4;
 const CLASSIFICATIONS = ['native', 'engine-only', 'terminal-only', 'not-yet-mapped'];
 

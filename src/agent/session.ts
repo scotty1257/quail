@@ -9,6 +9,7 @@ import {
   type Config,
   DEFAULTS,
   type HookEvent,
+  isProjectMode,
   keepAlive,
   type Mode,
   numCtx,
@@ -234,7 +235,7 @@ export class Session {
     this.cwd = o.cwd;
     this.model = routeModel(o.config, o.model);
     this.think = o.config.think[o.mode];
-    this.auto = o.mode === 'code' && o.config.autoApprove;
+    this.auto = isProjectMode(o.mode) && o.config.autoApprove;
     this.tools = o.tools;
     this.messages = o.messages ?? [];
     // A session saved while a tool ran (quit or the terminal closed mid-call) ends in a call with no result, which
@@ -256,7 +257,8 @@ export class Session {
     const summarized = (m: Message) =>
       m.content.includes('<conversation_summary>') || (m.role === 'system' && m.content.startsWith('[summary]'));
     if (o.egress == null && this.messages.some(summarized)) this.egress.note(UNKNOWN_COMPACTED);
-    this.grounding = o.mode === 'code' ? 'off' : o.config.grounding;
+    // Code and work call the web tools themselves; automatic grounding is for ask and chat.
+    this.grounding = isProjectMode(o.mode) ? 'off' : o.config.grounding;
     this.escalateAfter = o.config.escalateAfter;
     setTelemetry(o.config.telemetry !== false);
     // Sessions saved before summaries moved into history kept them as a leading system message.
@@ -647,7 +649,7 @@ export class Session {
       );
     else if (this.plan.length && this.plan.some((p) => p.status !== 'done'))
       parts.push(`Your plan (update it with the plan tool as you go):\n${renderPlan(this.plan)}`);
-    if (this.mode === 'code' || this.ephemeral) parts.push(...takeJobNotices());
+    if (isProjectMode(this.mode) || this.ephemeral) parts.push(...takeJobNotices());
     // The date in the frozen system prompt went stale (a session running past midnight).
     if (this.prefix && this.prefixDate && todayString() !== this.prefixDate)
       parts.push(`Today is now ${todayString()}.`);

@@ -90,7 +90,7 @@ export function Banner({
 }
 
 /** The mode as the banner names it. */
-const bannerMode = (mode: string) => ({ ask: 'ask', chat: 'assistant', code: 'code' })[mode] ?? mode;
+const bannerMode = (mode: string) => ({ ask: 'ask', chat: 'assistant', code: 'code', work: 'work' })[mode] ?? mode;
 
 // ── transcript items ────────────────────────────────────────────────────────
 

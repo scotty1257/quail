@@ -7,14 +7,37 @@ import { configPath, personaPath } from './paths';
 import { writePrivateFile } from './privatefs';
 import { loadProfile, profilePath } from './profile';
 
-export type Mode = 'ask' | 'chat' | 'code';
+export type Mode = 'ask' | 'chat' | 'code' | 'work';
+
+/** Every mode a session can run in, in the order lists and error messages name them. */
+export const MODES: readonly Mode[] = ['ask', 'chat', 'code', 'work'];
+
+/** Whether a value read from outside (a subcommand, a saved session, a request body) names a mode. */
+export const isMode = (m: unknown): m is Mode => MODES.includes(m as Mode);
+
+/**
+ * The modes that work in a project folder: code, and work (documents and research). Both edit files and run
+ * commands there, so both get the same guards: approvals, auto mode with its sandbox, and checkpoints. Anything that
+ * protects code mode's folder asks this, so work mode can never be treated more loosely than code.
+ */
+export const isProjectMode = (m: unknown): m is 'code' | 'work' => m === 'code' || m === 'work';
 
 export interface Config {
   host: string;
   userName: string;
   assistantName: string;
   /** `agent` runs subagents (empty = the session's current model, so nothing has to swap in). */
-  models: { ask: string; chat: string; code: string; heavy: string; fast: string; embed: string; agent: string };
+  models: {
+    ask: string;
+    chat: string;
+    code: string;
+    /** Work mode's model. Left out of the config file, it follows `code` (see loadConfig). */
+    work: string;
+    heavy: string;
+    fast: string;
+    embed: string;
+    agent: string;
+  };
   think: Record<Mode, boolean>;
   /** "router": think on the first step after a user message and after failures, not when carrying on after a successful tool call. "fixed": always as `think` says. */
   thinking: { policy: 'router' | 'fixed' };
@@ -25,7 +48,7 @@ export interface Config {
   /** keep_alive per model; `default` applies to everything else. */
   keepAlive: Record<string, string>;
   temperature: Record<Mode, number>;
-  /** Start code mode with auto-approve on. Toggle any time with shift+tab or /auto. */
+  /** Start code and work mode with auto-approve on. Toggle any time with shift+tab or /auto. */
   autoApprove: boolean;
   /** Network tools (web_search, fetch_url) run without asking. */
   autoApproveNetwork: boolean;
@@ -34,7 +57,7 @@ export interface Config {
   escalateAfter: number;
   /** Ground ask/chat answers in a web search: off | auto (factual questions) | always. */
   grounding: 'off' | 'auto' | 'always';
-  /** Snapshot the project before each code-mode turn so /rewind can restore it. */
+  /** Snapshot the project before each code-mode or work-mode turn so /rewind can restore it. */
   checkpoints: boolean;
   /** Start `ollama serve` when the (local) server isn't running. */
   startOllama: boolean;
@@ -233,18 +256,21 @@ export const DEFAULTS: Config = {
     ask: 'local/ornith-35b-gguf',
     chat: 'local/ornith-35b-gguf',
     code: 'local/ornith-35b-gguf',
+    work: 'local/ornith-35b-gguf',
     heavy: 'local/ornith-35b-gguf',
     fast: 'local/ornith-35b-gguf',
     // Semantic memory is off until an embedding model is set (keyword recall still works).
     embed: '',
     agent: '',
   },
-  think: { ask: false, chat: false, code: true },
+  // work thinks like code: it edits files with exact old_string copies, where a step of reasoning pays.
+  think: { ask: false, chat: false, code: true, work: true },
   thinking: { policy: 'router' },
   watchdog: { requestSec: 300, maxTokens: 8192 },
   context: { default: 131072 },
   keepAlive: { default: '30m' },
-  temperature: { ask: 0.6, chat: 0.7, code: 0.2 },
+  // work sits between code (exact edits) and chat (prose): low enough to copy old_string exactly.
+  temperature: { ask: 0.6, chat: 0.7, code: 0.2, work: 0.3 },
   autoApprove: false,
   autoApproveNetwork: true,
   maxSteps: 30,
@@ -404,6 +430,7 @@ export function loadConfig(): Config {
       const { raw, skipped } = parseConfigText(readFileSync(path, 'utf8'));
       const issues = [...skipped, ...validateConfig(raw, DEFAULTS as unknown as Record<string, unknown>)];
       config = merge(defaults(), raw);
+      followCodeModel(config, raw);
       applyLocalProvider(config, raw);
       if (issues.length) config.configIssues = issues;
     } catch (e) {
@@ -413,6 +440,16 @@ export function loadConfig(): Config {
   config.host = normalizeHost(config.host);
   setProviders(config.providers);
   return config;
+}
+
+/**
+ * Work mode uses code mode's model unless `[models] work` is set: a config written before work mode existed (or
+ * one that only names a hosted model for code, as the cloud engine's does) must not send work to the built-in
+ * default, which may not exist there.
+ */
+function followCodeModel(config: Config, raw: Record<string, unknown>) {
+  const own = isObj(raw.models) ? raw.models.work : undefined;
+  if (typeof own !== 'string' || !own) config.models.work = config.models.code;
 }
 
 /**
@@ -478,12 +515,12 @@ export const CONFIG_TEMPLATE = `# quail configuration — every key is optional;
 # host = "http://127.0.0.1:11434"
 # userName = ""            # what the assistant calls you
 # assistantName = "quail"
-# autoApprove = false      # start code mode in auto mode (shift+tab toggles)
+# autoApprove = false      # start code and work mode in auto mode (shift+tab toggles)
 # autoApproveNetwork = true
 # maxSteps = 30
 # escalateAfter = 3        # failures before handing a turn to the heavy model (0 = never)
 # grounding = "auto"       # off | auto (the model searches when it needs to) | always (search before every answer)
-# checkpoints = true       # snapshot the project each code turn (/rewind)
+# checkpoints = true       # snapshot the project each code or work turn (/rewind)
 # checkpointDays = 30      # delete checkpoints of projects untouched this long (0 = never)
 # sandbox = true           # auto-mode commands can only write inside the project
 # startOllama = true       # start "ollama serve" when Ollama is not running (bare model names like qwen3.5:4b)
@@ -498,6 +535,7 @@ export const CONFIG_TEMPLATE = `# quail configuration — every key is optional;
 # ask   = "local/ornith-35b-gguf"
 # chat  = "local/ornith-35b-gguf"
 # code  = "local/ornith-35b-gguf"
+# work  = "local/ornith-35b-gguf"  # quail work: documents and research (left out, it follows code)
 # heavy = "local/ornith-35b-gguf"  # /heavy and escalation (the same model: one model is in memory at a time)
 # fast  = "local/ornith-35b-gguf"  # summaries, titles, grounding, shell commands
 # embed = ""                  # semantic memory, off when empty (e.g. "embeddinggemma" after ollama pull embeddinggemma)
@@ -513,6 +551,7 @@ export const CONFIG_TEMPLATE = `# quail configuration — every key is optional;
 # ask = false
 # chat = false
 # code = true
+# work = true
 
 [compaction]
 # trigger = 0.78           # compact when the last request filled this share of the usable context

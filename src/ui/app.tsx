@@ -4,6 +4,7 @@ import type { Session } from '../agent/session';
 import { FRAME_MS } from '../art/motion';
 import { noVisionNotice } from '../attachments';
 import { type CustomCommand, loadCommands } from '../commands';
+import { isProjectMode } from '../config';
 import { createPathCache } from '../interaction/mentionpaths';
 import { modelCapabilities } from '../llm/client';
 import { hasLocalProjector } from '../localmodels';
@@ -440,7 +441,7 @@ export function App({
         {approval ? (
           <Approval
             req={approval.req}
-            autoAvailable={session.mode === 'code'}
+            autoAvailable={isProjectMode(session.mode)}
             width={width}
             maxPreviewLines={Math.max(6, (rows || 24) - 16)}
             onAnswer={(a) => {
@@ -520,7 +521,9 @@ export function App({
                     ? 'Describe the change — quail will investigate and propose a plan'
                     : session.mode === 'code'
                       ? 'Ask quail to build, fix or explain something (@ for files, ! for shell)'
-                      : 'Message quail (@ to attach a file, ! for shell)'
+                      : session.mode === 'work'
+                        ? 'Ask quail to write, edit or research something (@ for files, ! for shell)'
+                        : 'Message quail (@ to attach a file, ! for shell)'
               }
             />
           </Inset>

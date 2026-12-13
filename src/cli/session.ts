@@ -1,6 +1,6 @@
 import chalk from 'chalk';
 import type { Session } from '../agent/session';
-import { type Config, routeModel } from '../config';
+import { type Config, isMode, routeModel } from '../config';
 import { type OutputFormat, runHeadless } from '../headless';
 import { offerTrust, runInteractive } from '../interactive';
 import { managedLocal } from '../llamastart';
@@ -43,7 +43,7 @@ export async function sessionCommand(config: Config, { sub, positionals, values,
   let resumed: ReturnType<typeof store.loadSession>;
   if (values.resume) resumed = store.loadSession(values.resume) ?? fail(`No session matching ${values.resume}`);
   let { mode, fromRepo } = modeFor(resumed?.mode);
-  const rest = sub === 'code' || sub === 'ask' || sub === 'chat' || today ? positionals.slice(1) : positionals;
+  const rest = isMode(sub) || today ? positionals.slice(1) : positionals;
   let prompt = (values.print ?? rest.join(' ')).trim();
 
   if (mode === 'ask') {
@@ -99,7 +99,7 @@ export async function sessionCommand(config: Config, { sub, positionals, values,
     resumed = store.latestSession(continueMode(sub), cwd);
     if (resumed) ({ mode, fromRepo } = modeFor(resumed.mode));
     if (values.plan && mode !== 'code')
-      fail('--plan is for code mode, and that session is a chat: quail code -c --plan');
+      fail(`--plan is for code mode, and that session is in ${mode} mode: quail code -c --plan`);
   }
 
   const model = routeModel(config, values.model ?? resumed?.model ?? config.models[mode]);

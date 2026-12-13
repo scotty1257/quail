@@ -2,6 +2,7 @@ import { isAbsolute, relative } from 'node:path';
 import { compactNotice } from '../../agent/compaction';
 import { isHarnessMessage, stripContext } from '../../attachments';
 import { type Checkpoint, type Checkpoints, RestoreError, rewindReport } from '../../checkpoints';
+import { isProjectMode } from '../../config';
 import { type Conflict, sameConflicts } from '../../fileside';
 import { runShell } from '../../settings';
 import { type UndoConflict, undoLast, undoOverwrite } from '../../tools/edit';
@@ -152,7 +153,7 @@ export async function cmdRewind(ctx: CommandContext) {
   const cps = s.checkpoints;
   if (!cps)
     return notice(
-      s.mode === 'code' ? 'Checkpoints are off (config: checkpoints = true)' : 'Rewind is for code mode',
+      isProjectMode(s.mode) ? 'Checkpoints are off (config: checkpoints = true)' : 'Rewind is for code and work mode',
       'info',
     );
   if (!cps.list.length) return notice('No checkpoints yet — one is taken at the start of every turn', 'info');

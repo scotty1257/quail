@@ -25,6 +25,7 @@ slash command typed in the composer, every page and every approval, is in the br
 | The shell widget | `cli:shell-init` `cli:cmd` `flag:--raw` | They put a `??` widget in your shell's prompt and print a bare command for it. A page does not own your shell. | Set it up with `eval "$(quail shell-init zsh)"` on the Mac. |
 | The local HTTP API | `cli:serve` | A local API on 127.0.0.1 for scripts on the Mac. | `quail web` is the browser's server. Scripts on the Mac keep using `quail serve`. |
 | Working in a git worktree | `flag:--worktree` | Each project on the server is its own clone, so there is no checkout of yours to keep apart from. | Clone the repository again under another name on the Projects page for a second working copy. |
+| Starting a work conversation (not yet: issue #167) | `session-command:work` | Home's Mode picker does not offer Work yet. The engine already opens work conversations, so this row goes when the picker gains it. | Start it with `quail work` in a terminal. |
 
 ## The model list
 

@@ -32,6 +32,7 @@ export { onOff, wantedOn } from './host';
 const HANDLERS: Record<string, CommandHandler> = {
   '/help': cmdHelp,
   '/code': cmdSwitchMode,
+  '/work': cmdSwitchMode,
   '/chat': cmdSwitchMode,
   '/model': cmdModel,
   '/connect': cmdConnect,

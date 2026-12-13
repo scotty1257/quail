@@ -32,7 +32,7 @@ function offline() {
 /** offline(), with every role on an Ollama model. */
 function onOllama() {
   const config = offline();
-  for (const role of ['ask', 'chat', 'code', 'heavy', 'fast'] as const) config.models[role] = 'qwen3.5:4b';
+  for (const role of ['ask', 'chat', 'code', 'work', 'heavy', 'fast'] as const) config.models[role] = 'qwen3.5:4b';
   return config;
 }
 

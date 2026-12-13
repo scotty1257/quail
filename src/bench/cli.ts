@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import chalk from 'chalk';
-import { type Config, keepAlive, numCtx, reasoningReplay, requestCtx } from '../config';
+import { type Config, isMode, keepAlive, numCtx, reasoningReplay, requestCtx } from '../config';
 import { BackendError } from '../llm/backend';
 import { dataDir } from '../paths';
 import { theme } from '../style';
@@ -193,7 +193,7 @@ async function runSubcommand(sub: string, positionals: string[], run: BenchRun) 
       for (const id of ids) {
         const row = store.loadSession(id);
         if (!row) fail(`no session matching ${id}`);
-        const mode = (row.mode === 'ask' || row.mode === 'chat' ? row.mode : 'code') as Fixture['mode'];
+        const mode: Fixture['mode'] = isMode(row.mode) ? row.mode : 'code';
         const cwd = row.cwd && existsSync(row.cwd) ? row.cwd : process.cwd();
         const s = createSession({
           config,

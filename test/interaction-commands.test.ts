@@ -11,8 +11,8 @@ const ALIASES = {
 };
 
 describe('command descriptors', () => {
-  it('has the 36 built-in commands', () => {
-    expect(COMMAND_DESCRIPTORS).toHaveLength(36);
+  it('has the 37 built-in commands', () => {
+    expect(COMMAND_DESCRIPTORS).toHaveLength(37);
   });
 
   it('gives each command a unique id of slash: plus its name', () => {
@@ -26,8 +26,8 @@ describe('command descriptors', () => {
     expect(Object.fromEntries(withAliases.map((d) => [d.name, [...d.aliases]]))).toEqual(ALIASES);
   });
 
-  it('marks twelve commands as waiting for idle', () => {
-    expect(COMMAND_DESCRIPTORS.filter((d) => d.waitsForIdle)).toHaveLength(12);
+  it('marks thirteen commands as waiting for idle', () => {
+    expect(COMMAND_DESCRIPTORS.filter((d) => d.waitsForIdle)).toHaveLength(13);
   });
 
   it('never gives an alias the same text as a command name', () => {

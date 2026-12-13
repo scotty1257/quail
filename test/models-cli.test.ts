@@ -30,7 +30,7 @@ describe('quail models', () => {
     await modelsCommand(config, { rest: [], values: {} } as unknown as CliArgs);
     const text = out.join('\n').replace(/\x1b\[[0-9;]*m/g, '');
     expect(text).toContain(`local  ✓ ready  llama-server on port 9 · ${models}`);
-    expect(text).toMatch(/local\/ornith-35b-gguf {2}ask, chat, code, heavy, fast/);
+    expect(text).toMatch(/local\/ornith-35b-gguf {2}ask, chat, code, work, heavy, fast/);
     expect(text).toMatch(/local\/Other-9B\n/);
   });
 });

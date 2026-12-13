@@ -1,6 +1,7 @@
 import { Box, Text } from 'ink';
 import { type RefObject, useCallback, useState } from 'react';
 import type { Session } from '../agent/session';
+import { isProjectMode } from '../config';
 import { runShell } from '../settings';
 import { planProgress } from '../tools/plan';
 import { runningJobs } from '../tools/shell';
@@ -52,18 +53,18 @@ export function useStatusLine(sessionRef: RefObject<Session>): [string, () => vo
 }
 
 /**
- * The start of the status bar: which mode this is (chat or code, so the two can be told apart; /code and /chat switch
- * the conversation between them) and how actions are approved: plan mode wins over auto, and code mode otherwise asks
- * first. Ask mode answers once, so it shows neither.
+ * The start of the status bar: which mode this is (chat, code or work, so they can be told apart; /code, /work and
+ * /chat switch the conversation between them) and how actions are approved: plan mode wins over auto, and code and
+ * work mode otherwise ask first. Ask mode answers once, so it shows neither.
  */
 export function modeParts(s: Pick<Session, 'mode' | 'auto' | 'planMode'>): {
-  mode?: 'chat' | 'code';
+  mode?: 'chat' | 'code' | 'work';
   badge?: 'plan' | 'auto' | 'ask first';
 } {
   if (s.mode === 'ask') return {};
   if (s.planMode) return { mode: s.mode, badge: 'plan' };
   if (s.auto) return { mode: s.mode, badge: 'auto' };
-  return s.mode === 'code' ? { mode: s.mode, badge: 'ask first' } : { mode: s.mode };
+  return isProjectMode(s.mode) ? { mode: s.mode, badge: 'ask first' } : { mode: s.mode };
 }
 
 /** A run of text in the status bar with one style. `text` may already carry colour escapes (the meter, a spinner). */
@@ -83,7 +84,7 @@ export interface BarGroup {
 
 /** What the status bar shows, gathered from the session and the UI so the layout can be tested without either. */
 export interface BarState {
-  mode?: 'chat' | 'code';
+  mode?: 'chat' | 'code' | 'work';
   badge?: 'plan' | 'auto' | 'ask first';
   model: string;
   /** The spinner frame while the model loads in the background. */
@@ -120,7 +121,7 @@ export function barState(
     model: s.model,
     loading: ui.modelReady ? undefined : flow(spinner(ui.frame), ui.frame),
     think: s.think,
-    web: s.mode !== 'code' && s.grounding !== 'off' && searchProvider(s.config) ? s.grounding : undefined,
+    web: !isProjectMode(s.mode) && s.grounding !== 'off' && searchProvider(s.config) ? s.grounding : undefined,
     ctxPct: ui.ctxPct,
     tps: ui.tps,
     reuse: s.perf.requests > 1 ? s.perf.reuse : undefined,

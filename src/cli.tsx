@@ -42,7 +42,7 @@ function startupConfig({ sub, values }: CliArgs): Config {
   setLinks(config.ui.links);
 
   const tui =
-    (!sub || sub === 'code' || sub === 'chat') &&
+    (!sub || sub === 'code' || sub === 'chat' || sub === 'work') &&
     values.print === undefined &&
     !!process.stdin.isTTY &&
     !!process.stdout.isTTY;

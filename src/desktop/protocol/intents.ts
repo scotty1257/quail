@@ -13,8 +13,11 @@ export const answerSchema = z.union(
   { error: 'must be yes, always, project, no, {"feedback": text} or {"edit": object}' },
 );
 
-/** The session modes a client can open: code, chat (the personal assistant) and ask (one-shot answers). */
-export const modeSchema = z.enum(['code', 'chat', 'ask']);
+/**
+ * The session modes a client can open: code, work (documents and research in a project folder, with code mode's
+ * approvals), chat (the personal assistant) and ask (one-shot answers).
+ */
+export const modeSchema = z.enum(['code', 'work', 'chat', 'ask']);
 
 const sessionId = z.string().min(1);
 const decisionId = z.string().min(1);

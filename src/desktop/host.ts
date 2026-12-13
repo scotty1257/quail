@@ -1,7 +1,7 @@
 import { statSync } from 'node:fs';
 import type { AgentEvent, ApprovalAnswer, ApprovalRequest, Session } from '../agent/session';
 import { expandCommand, loadCommands, parseSlash } from '../commands';
-import { type Config, type Mode, routeModel } from '../config';
+import { type Config, isMode, type Mode, routeModel } from '../config';
 import { acceptedAnswers } from '../interaction/approvals';
 import { COMMAND_DESCRIPTORS } from '../interaction/commands';
 import { type OfferedModels, offeredModels } from '../interaction/modellist';
@@ -789,7 +789,7 @@ function resumedSession(params: Extract<RequestFrame, { method: 'session.open' }
 
 /** The saved mode when it is one a client can open; anything else falls back to chat. */
 function savedMode(mode: string | undefined): Mode | undefined {
-  return mode === 'code' || mode === 'chat' || mode === 'ask' ? mode : undefined;
+  return isMode(mode) ? mode : undefined;
 }
 
 function isDirectory(path: string): boolean {
