@@ -389,6 +389,36 @@ Script Editor, Automator or Shortcuts always ask, since there they amount to run
 sends input to the terminal it runs in, and refuses terminals altogether when it can't tell which one that is. The
 screen tool isn't available to `quail serve` clients.
 
+### 3D parts: `view3d`
+
+In chat and code mode the model has a `view3d` tool for looking at a 3D part with you. Ask "open bracket.step and
+show me the underside", or type `/view3d bracket.step` yourself.
+
+- **Formats.** STEP (`.step`, `.stp`), IGES (`.iges`, `.igs`), BREP, STL (text and binary), OBJ and PLY. CAD files
+  keep the faces their author drew; for mesh files quail groups triangles into faces where the surface bends by less
+  than 30°. Files up to 500 MB and 5 million triangles open; a large STEP file can take a minute or two.
+- **Names.** Every face, edge and vertex gets a short name, `f12`, `e40`, `v7`, the same each time the file is
+  opened. The model uses them and so can you ("colour f12 red").
+- **What the model can do.** `open` a file and read its size and largest faces; `view` from the front, back, left,
+  right, top, bottom or an isometric corner, or at any angle; `zoom` and `pan`; `clip` the part along x, y or z to
+  see inside; `color` faces or the whole part; `select` faces, edges and vertices by name or by a point in the
+  picture; `flag` a piece with a note; `reset`; and `snapshot`, which sends it a 1024×768 picture with the pieces
+  numbered if it asks, and a list of what is visible.
+- **The viewer.** In the Quail app and quail web the part appears in a pane beside the conversation. In the
+  terminal, `/view3d` opens a viewer window in your browser, served to this Mac only. In quail web the part is a file
+  on the server, such as one in a repository cloned there; there is no upload. Drag to turn the part, scroll
+  to zoom, right-drag to pan; click to select pieces (Face, Edge or Vertex), turn on Clip to cut it, and use Add
+  flag to pin a note to the selected piece. What you select is told to the model with your next message.
+- **Flags.** A flag is a numbered note with a line to the piece it is pinned to. Flags show in the viewer and in
+  every snapshot; a flag whose piece is hidden from the current view is drawn dimmed with a dashed line. When many
+  flags crowd a picture, some show only their number; the model still gets every flag's text in words.
+- **Pictures need a viewer.** The viewer draws the snapshots. With no viewer open (a `-p` run, `quail serve`), the
+  model can still open a part, read its faces and change the scene, but `snapshot` answers that the viewer is not
+  open. Pictures go to a model that can see images; once more than three collect, the older ones are dropped from
+  the conversation.
+- **Rules.** Opening a part is a file read: your read `allow`, `ask` and `deny` rules apply, and a part a deny rule
+  covers is never drawn or described. A resumed conversation opens its part again with its view, colours and flags.
+
 ### Local API: `quail serve`
 
 `quail serve [port]` starts an HTTP API on 127.0.0.1 (default port 4317) and prints a token. Start it in the directory

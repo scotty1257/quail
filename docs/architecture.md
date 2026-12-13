@@ -51,8 +51,8 @@ config template, and the README. Run `npm run parity` to regenerate `docs/parity
 never copy the default as a fallback.
 
 **A slash command.** Add its descriptor (name, help, aliases, whether it waits for idle) to `COMMAND_DESCRIPTORS` in
-`src/interaction/commands.ts`, and its handler to the matching file in `src/ui/slash/` and to `HANDLERS` in
-`src/ui/slash.ts`. A missing handler fails at load. Run `npm run parity`.
+`src/interaction/commands.ts`, and its handler to the matching file in `src/interaction/slash/` and to `HANDLERS`
+in `src/interaction/slash/index.ts`. A missing handler fails at load. Run `npm run parity`.
 
 **A desktop frame.** Add the zod schema in `src/desktop/protocol/` (events, requests or replies), a fixture under
 `test/fixtures/desktop/v1/frames/`, and the matching shape in `macos/QuailProtocol/Sources/QuailProtocol/`

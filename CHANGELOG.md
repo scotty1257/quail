@@ -5,6 +5,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 ## [Unreleased]
 
 ### Added
+- **A 3D viewer.** Ask quail to open a STEP, IGES, BREP, STL, OBJ or PLY file, or type `/view3d part.step`, and the part appears beside the conversation in the Quail app and quail web, or in a browser window from the terminal. The model's new `view3d` tool turns, zooms, pans and clips the part, colours faces, selects faces, edges and vertices by name (`f12`, `e40`, `v7`), pins numbered flags with notes to them, and takes pictures that show the numbers and flags. You can do the same with the mouse, and what you select is told to the model (README, "3D parts").
 - **The Quail desktop app.** `npm run desktop:app` builds Quail.app, which runs quail's engine on this Mac and shows
   quail web's pages in native windows: the local model, your MCP servers, any folder in your home folder, screen
   control and Reminders, with no sign-in and no network port. Closing a window keeps its conversation running; the
