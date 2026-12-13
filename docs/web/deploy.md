@@ -38,6 +38,9 @@ steps to run yourself, in order.
    repositories you want, and nothing else: `fly secrets set GITHUB_TOKEN=github_pat_…`. git hands it to
    github.com only.
 
+   For web search, add a TinyFish key the same way: `fly secrets set TINYFISH_API_KEY=…`. Without one, quail web
+   searches DuckDuckGo.
+
 4. Deploy, then point your domain at it:
 
    ```sh

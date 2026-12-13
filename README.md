@@ -267,13 +267,18 @@ wins on both and the earlier stays in its history. Changes made offline wait and
 
 `fetch_url` works without any setup, and so does web search: with nothing configured, `web_search` uses DuckDuckGo's
 lite page. For better results set one of these (`quail setup search` explains each and tests it); the first one found is used:
+- a TinyFish key (TinyFish's search API; its free plan allows 12,000 searches a day, reset at 00:00 UTC)
 - `OLLAMA_API_KEY` (Ollama's web search)
 - `BRAVE_API_KEY`
 - `FIRECRAWL_API_KEY`
 - a SearXNG instance set as `web.searxngUrl` in the config
 
-To pick one outright, set `provider` under `[web]` to `ollama`, `brave`, `firecrawl`, `searxng` or `duckduckgo`. Set
-`provider = "none"` to turn web search off.
+For TinyFish, create a key on the API keys page at https://agent.tinyfish.ai, then run `quail setup tinyfish` and
+paste it. quail checks the key with one search and saves it to credentials.json, readable only by you;
+`quail setup tinyfish --remove` forgets it. `TINYFISH_API_KEY` in your environment works too, and wins over a saved key.
+
+To pick one outright, set `provider` under `[web]` to `tinyfish`, `ollama`, `brave`, `firecrawl`, `searxng` or
+`duckduckgo`. Set `provider = "none"` to turn web search off.
 
 `fetch_url` asks before reaching this machine or your local network, even in auto mode and with `autoApproveNetwork`
 on: localhost, private, link-local and CGNAT addresses, single-label names, and names under `.local`, `.internal`,
