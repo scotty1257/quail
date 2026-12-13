@@ -250,9 +250,10 @@ model, click its name under the composer: the list holds every model quail can r
 cloud) with a search box, and `/model save` keeps the choice for that mode.
 
 The page is built on Meta's Astryx design system: neutral greys with quail's purple and the terminal's pixel quail.
-The home page is a start screen: pick Chat, Code or Ask and a project in the composer, type your first message and
-press Enter. The sidebar has an icon for each page and collapses to a rail of icons (the button at its foot). Recent
-lists your latest conversations by day; click its label to fold it. The browser remembers both. On a phone, open the
+The home page is a start screen: pick Chat, Code or Ask in the composer (Code also offers a project), type your first message and
+press Enter; the + at the left of the box attaches an image. The sidebar has an icon for each page and collapses to a
+rail of icons (the button at its foot). At its foot, the account row signs you out and the gear opens Settings and
+Health. Recent lists your latest conversations by day; click its label to fold it. The browser remembers both. On a phone, open the
 menu. It is dark by default; choose Light under Settings, Appearance, Theme. The choice is kept in that browser and does not change the terminal's `ui.background`.
 
 To run it on Fly.io with a remote model, follow docs/web/deploy.md: the image keeps everything on one volume, and in

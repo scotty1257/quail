@@ -60,7 +60,8 @@ keys or models; macOS still keeps the app's preferences file, `~/Library/Prefere
 
 **One app, one engine.** Opening Quail starts quail's engine in the background and opens a window on Home. There is
 no sign-in: the app owns its engine. Every window shows the same pages as quail web (Home, a conversation,
-Conversations, Projects, Memory, Settings and Health), and every window talks to the one engine. Nothing listens on a
+Conversations, Projects, Memory, and Settings and Health under the sidebar's gear), and every window talks to the one
+engine. The sidebar's account row says "This Mac" and has no Sign out. Nothing listens on a
 network port.
 
 **Any folder.** File ▸ Open Folder… (⌘O), File ▸ Open Recent, a folder dropped on the Dock icon and Quail in Finder's
