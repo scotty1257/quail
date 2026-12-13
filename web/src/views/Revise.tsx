@@ -2,7 +2,7 @@ import { Button } from '@astryxdesign/core/Button';
 import { Icon } from '@astryxdesign/core/Icon';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { Pencil, RotateCcw, SendHorizontal, Trash2 } from 'lucide-react';
-import { type KeyboardEvent, type ReactNode, useCallback, useId, useReducer, useRef } from 'react';
+import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useId, useReducer, useRef } from 'react';
 import type { Block } from '../../../src/interaction/blocks';
 import type { Connection } from '../connection';
 import { setDraft } from '../draft';
@@ -137,9 +137,13 @@ export function useRevisions({
     const before = store.current;
     const { state, fill } = reviseStep(before, event);
     store.current = state;
-    if (fill) setDraft(fill.text, state.sessionId, { images: fill.images });
+    if (fill) setDraft(fill.text, state.sessionId, { images: fill.images, replace: true });
     if (redrawn(before, state)) redraw();
   }, []);
+
+  // The page reuses this view for the next conversation it opens: an edit, a question or a draft set aside belongs to
+  // the conversation it was made in.
+  useEffect(() => step({ type: 'session', sessionId }), [step, sessionId]);
 
   const revise = async (action: Revision, turn: number, text?: string) => {
     step({ type: 'pending', on: true });

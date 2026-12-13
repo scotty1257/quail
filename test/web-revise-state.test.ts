@@ -72,15 +72,52 @@ describe('the revision state', () => {
   });
 
   it('gives the composer back what it held when the edit is cancelled', () => {
-    const { state, fill } = run([typed('half a thought'), edit(TWO, 'u1'), typed('Fix the lexer'), { type: 'cancel' }]);
+    const { state, fill } = run([
+      typed('half a thought', ['png1']),
+      edit(TWO, 'u1'),
+      typed('Fix the lexer'),
+      { type: 'cancel' },
+    ]);
     expect(state.editing).toBeUndefined();
-    expect(fill?.text).toBe('half a thought');
+    expect(fill).toEqual({ text: 'half a thought', images: ['png1'] });
   });
 
   it('changes nothing when Cancel comes with no edit open', () => {
     const { state, fill } = run([typed('a draft'), { type: 'cancel' }]);
     expect(fill).toBeUndefined();
     expect(state.held.text).toBe('a draft');
+  });
+
+  it('sets aside the images in the composer with its words when Edit is pressed', () => {
+    const { state, fill } = run([typed('look at these', ['png1']), edit(TWO, 'u1')]);
+    expect(fill).toEqual({ text: 'Fix the parser', images: [] });
+    expect(state.editing?.aside).toEqual({ text: 'look at these', images: ['png1'] });
+  });
+
+  it('gives the composer back what it held once the engine took the edit', () => {
+    const { fill } = run([
+      typed('look at these', ['png1']),
+      edit(TWO, 'u1'),
+      { type: 'sending' },
+      typed(''),
+      { type: 'edited' },
+    ]);
+    expect(fill).toEqual({ text: 'look at these', images: ['png1'] });
+  });
+
+  it('gives it back too when the owner clears the box to leave the edit, keeping images added meanwhile', () => {
+    const { state, fill } = run([typed('my note', ['png1']), edit(TWO, 'u1'), typed('', ['png2'])]);
+    expect(state.editing).toBeUndefined();
+    expect(fill).toEqual({ text: 'my note', images: ['png1', 'png2'] });
+  });
+
+  it('ends an edit when the page moves to another conversation, putting the draft back in its composer', () => {
+    const { state, fill } = run([typed('my note'), edit(TWO, 'u1'), { type: 'session', sessionId: 's2' }]);
+    expect(state.sessionId).toBe('s2');
+    expect(state.editing).toBeUndefined();
+    expect(fill).toEqual({ text: 'my note', images: [] });
+    // The same conversation again changes nothing.
+    expect(run([edit(TWO, 'u1'), { type: 'session', sessionId: 's1' }]).state.editing?.id).toBe('u1');
   });
 
   it('ends the edit when the owner clears the box, but not when sending cleared it', () => {
@@ -287,6 +324,19 @@ describe('the revisions hook', () => {
     expect(d.revisions.composer.onSend).toBeUndefined();
     // With nothing being edited, Escape is the composer's.
     expect(d.key('Escape')).toBe(false);
+  });
+
+  it("puts in place of the box's contents, images too, and gives the draft back after the edit", async () => {
+    const d = drive();
+    d.revisions.composer.onDraftChange('my note', ['png1']);
+    d.press('u1', 'edit');
+    expect(d.fills.at(-1)).toEqual({ text: 'Fix the parser', images: [], send: false, replace: true });
+    d.revisions.composer.onDraftChange('Fix the parser', []);
+    // The composer starts the send, then clears its box.
+    const sent = d.revisions.composer.onSend?.('Fix the lexer', []);
+    d.revisions.composer.onDraftChange('', []);
+    await sent;
+    expect(d.fills.at(-1)).toEqual({ text: 'my note', images: ['png1'], send: false, replace: true });
   });
 
   it('asks before a delete, and deletes only on the answer', async () => {

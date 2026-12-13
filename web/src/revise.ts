@@ -200,9 +200,14 @@ export type RevisingEvent =
   | { type: 'unask' }
   /** The Delete question's Delete, or another revision pressed while it was open. */
   | { type: 'answered' }
-  | { type: 'pending'; on: boolean };
+  | { type: 'pending'; on: boolean }
+  /** The page now shows this conversation: the same Conversation view is reused for the next one. */
+  | { type: 'session'; sessionId: string };
 
-/** A step's new state, and what to put in the composer in place of what it holds, if anything. */
+/**
+ * A step's new state, and what to put in the composer in place of what it holds, if anything: its words and its
+ * images both replace the box's.
+ */
 export interface RevisingStep {
   state: Revising;
   fill?: Held;
@@ -219,8 +224,8 @@ export function reviseStep(state: Revising, event: RevisingEvent): RevisingStep 
     case 'typed': {
       const sending = state.sending && event.held.text.trim() === '';
       const next = { ...state, held: event.held, sending };
-      if (state.editing && editEndsOn(event.held.text, sending)) return { state: { ...next, editing: undefined } };
-      return { state: next };
+      if (!state.editing || !editEndsOn(event.held.text, sending)) return { state: next };
+      return { state: { ...next, editing: undefined }, fill: putBack(state.editing, event.held) };
     }
     case 'edit': {
       const { message } = event;
@@ -237,11 +242,12 @@ export function reviseStep(state: Revising, event: RevisingEvent): RevisingStep 
     }
     case 'cancel':
       if (!state.editing) return { state };
-      return { state: { ...state, editing: undefined }, fill: state.editing.aside };
+      return { state: { ...state, editing: undefined }, fill: putBack(state.editing, state.held) };
     case 'sending':
       return { state: { ...state, sending: true } };
     case 'edited':
-      return { state: { ...state, editing: undefined, sending: false } };
+      if (!state.editing) return { state: { ...state, sending: false } };
+      return { state: { ...state, editing: undefined, sending: false }, fill: putBack(state.editing, state.held) };
     case 'ask':
       return { state: { ...state, confirming: event.id } };
     case 'unask':
@@ -249,7 +255,20 @@ export function reviseStep(state: Revising, event: RevisingEvent): RevisingStep 
       return { state: { ...state, confirming: undefined } };
     case 'pending':
       return { state: { ...state, pending: event.on } };
+    case 'session': {
+      if (event.sessionId === state.sessionId) return { state };
+      const next = { ...revising(event.sessionId), held: state.held };
+      return state.editing ? { state: next, fill: putBack(state.editing, state.held) } : { state: next };
+    }
   }
+}
+
+/**
+ * What the composer holds once an edit ends, however it ends: what it held when Edit was pressed, with any images
+ * added during the edit after those (an edit can't send them, and they were not the owner's to lose).
+ */
+function putBack(editing: Editing, held: Held): Held {
+  return { text: editing.aside.text, images: [...editing.aside.images, ...held.images] };
 }
 
 /** Whether Escape in the composer's dock leaves the edit: one is open and nothing nearer (a menu) used the key. */

@@ -4,7 +4,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { Connection } from '../web/src/connection';
-import { type Draft, receiveDraft, setDraft, subscribeDraft, takeDraft } from '../web/src/draft';
+import { type Draft, filledImages, receiveDraft, setDraft, subscribeDraft, takeDraft } from '../web/src/draft';
 import { Composer } from '../web/src/views/Composer';
 
 const connection = { request: () => new Promise(() => {}) } as unknown as Connection;
@@ -20,6 +20,15 @@ describe('the draft store', () => {
     setDraft('hello');
     expect(takeDraft()).toEqual({ text: 'hello', images: [], send: false });
     expect(takeDraft()).toBeUndefined();
+  });
+
+  it("adds a draft's images to the ones in the box, or puts them in place of those when it replaces the box", () => {
+    takeDraft();
+    setDraft('back', 's1', { images: ['b'], replace: true });
+    const replacing = takeDraft('s1');
+    expect(replacing).toEqual({ text: 'back', images: ['b'], send: false, replace: true });
+    expect(filledImages(['a'], replacing as Draft)).toEqual(['b']);
+    expect(filledImages(['a'], { text: 'hi', images: ['b'], send: false })).toEqual(['a', 'b']);
   });
 
   it('tells subscribers until they unsubscribe', () => {
