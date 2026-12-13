@@ -98,8 +98,8 @@ describe('the revision state', () => {
   });
 
   it('opens and closes the Delete question', () => {
-    const asked = run([{ type: 'ask', id: 'u2', turn: 2 }]).state;
-    expect(asked.confirming).toBe(2);
+    const asked = run([{ type: 'ask', id: 'u2' }]).state;
+    expect(asked.confirming).toBe('u2');
     expect(run([{ type: 'unask' }], asked).state.confirming).toBeUndefined();
     expect(run([{ type: 'answered' }], asked).state.confirming).toBeUndefined();
   });
@@ -277,6 +277,16 @@ describe('the revisions hook', () => {
     await tick();
     expect(d.requests).toEqual([]);
     expect(d.row('u2').map((a) => a.id)).toEqual(['edit', 'retry', 'delete']);
+  });
+
+  it('keeps the Delete question on the message it was asked about: a message that took its number gets none', () => {
+    const d = drive();
+    d.press('u2', 'delete');
+    expect(d.row('u2').map((a) => a.id)).toEqual(['confirm']);
+    // Another client deleted message 2 and sent a new one: the engine reset the transcript, so every block is new,
+    // and the new message is number 2 too.
+    const theirs = user('u9', 't9', 'B new message', 2) as UserBlock;
+    expect(d.revisions.actionsFor(theirs).map((a) => a.id)).not.toContain('confirm');
   });
 
   it("retries at once and says the engine's refusal", async () => {

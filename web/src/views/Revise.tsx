@@ -155,7 +155,7 @@ export function useRevisions({
   const say = (refused: string | undefined) => refused && latest.current.onError(refused);
 
   const act = (offer: RevisionOffer) => {
-    if (offer.action === 'delete') return step({ type: 'ask', id: offer.id, turn: offer.turn });
+    if (offer.action === 'delete') return step({ type: 'ask', id: offer.id });
     step({ type: 'answered' });
     if (offer.action === 'retry') return void revise('retry', offer.turn).then(say);
     const message = latest.current.blocks.find((b) => b.id === offer.id);
@@ -179,7 +179,10 @@ export function useRevisions({
   const state = store.current;
   const actionsFor = (message: MessageBlock): MessageAction[] => {
     const now = store.current;
-    if (message.kind === 'user' && message.turn !== undefined && message.turn === now.confirming) {
+    if (message.kind === 'user' && message.turn !== undefined && message.id === now.confirming) {
+      // The number is this block's: a reset replaces every block, so the question can't outlive the numbering it
+      // was asked under. A change another client makes after this page last heard is still a race the protocol
+      // would have to close (session.revise names a message by number alone).
       const turn = message.turn;
       return [
         {

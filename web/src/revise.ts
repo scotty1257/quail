@@ -156,8 +156,12 @@ export interface Revising {
   sessionId: string;
   /** A session.revise this page sent is unanswered. */
   pending: boolean;
-  /** The message whose Delete question is open, by number. */
-  confirming?: number;
+  /**
+   * The message whose Delete question is open, by its block. Not by number: a reset (another client's edit or delete,
+   * then their new message) can give another message the same number, and the question must not move to it. Every
+   * reset replays the conversation as new blocks, so the question closes with it.
+   */
+  confirming?: string;
   editing?: Editing;
   /** What the composer holds now, as it last said. */
   held: Held;
@@ -181,7 +185,7 @@ export type RevisingEvent =
   /** The engine took the edit. */
   | { type: 'edited' }
   /** Delete under a message: ask first. */
-  | { type: 'ask'; id: string; turn: number }
+  | { type: 'ask'; id: string }
   /** The Delete question's Cancel (or Escape). */
   | { type: 'unask' }
   /** The Delete question's Delete, or another revision pressed while it was open. */
@@ -225,7 +229,7 @@ export function reviseStep(state: Revising, event: RevisingEvent): RevisingStep 
     case 'edited':
       return { state: { ...state, editing: undefined, sending: false } };
     case 'ask':
-      return { state: { ...state, confirming: event.turn } };
+      return { state: { ...state, confirming: event.id } };
     case 'unask':
     case 'answered':
       return { state: { ...state, confirming: undefined } };
