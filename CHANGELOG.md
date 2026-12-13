@@ -28,6 +28,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 ### Fixed
 - An HTTP MCP server that rejects a header with a 400 now says which `$NAME` in its `headers` isn't set, as a 401 already did. GitHub's hosted server answers a missing `$GITHUB_TOKEN` that way.
 - quail web: every field has a visible label; pages say what they are loading and offer Retry when a load fails; buttons show their progress and can't be pressed twice; a failed rename or fact edit keeps its form open with what you typed; the Conversations and Memory searches stay in the address (`?q=`) through a refresh and Back; Projects says "Remove" throughout; and a signed-out visit no longer logs a failed WebSocket or 401 in the browser console.
+- quail web: refreshing the Health page, or opening `/health` directly, shows the page instead of `{"ok":true}`. Fly's machine check now calls `/healthz` (fly.toml), so `fly deploy` to pick up both.
 - `quail pull` and downloads from `/model` are about 15 times faster: they now read Hugging Face at the connection's full speed (about 85 MB/s where they used to get about 5 MB/s).
 - `/clear` now leaves a completely blank screen. In fullscreen it used to wipe the banner's text but leave the spinning egg behind; the banner is gone too now. `/retry`, `/rewind` and `/resume` redraw the screen cleanly in fullscreen as well.
 

@@ -32,6 +32,12 @@ const SECURITY_HEADERS: Record<string, string> = {
   'Strict-Transport-Security': 'max-age=31536000',
 };
 
+/**
+ * The path of the machine health check in fly.toml. Not /health: that is the browser's Health page, and opening or
+ * refreshing it must get the app rather than this JSON.
+ */
+const HEALTH_CHECK_PATH = '/healthz';
+
 const CONTENT_TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
@@ -85,7 +91,7 @@ export async function startWebServer(_config: Config, o: WebOptions): Promise<Se
 async function route(req: IncomingMessage, res: ServerResponse, host: string, auth: AuthOptions, staticRoot: string) {
   const path = (req.url ?? '/').split('?')[0];
   // The health check is answered on any Host: Fly's checker calls the machine's own address, and it says nothing.
-  if (path === '/health') return json(res, 200, { ok: true });
+  if (path === HEALTH_CHECK_PATH) return json(res, 200, { ok: true });
   if (req.headers.host?.toLowerCase() !== host) {
     return json(res, 403, { error: `This server answers only at ${host}.` });
   }

@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { request as httpRequest, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -221,7 +221,7 @@ describe('quail web', () => {
       "default-src 'self'; connect-src 'self'; img-src 'self' data: blob:; style-src 'self'; frame-ancestors 'none'; base-uri 'none'";
     for (const res of [
       await get('/'),
-      await get('/health'),
+      await get('/healthz'),
       await get('/missing.js'),
       await get('/', { host: 'evil.example' }),
     ]) {
@@ -241,7 +241,24 @@ describe('quail web', () => {
 
   it('refuses a request for another Host name', async () => {
     expect((await get('/', { host: 'evil.example' })).status).toBe(403);
-    expect((await get('/health', { host: '10.0.0.5:8080' })).status).toBe(200);
+    expect((await get('/health', { host: 'evil.example' })).status).toBe(403);
+  });
+
+  it('serves the Health page to a browser that opens or refreshes /health', async () => {
+    const res = await get('/health', { accept: 'text/html,application/xhtml+xml,*/*;q=0.8' });
+    expect(res.status).toBe(200);
+    expect(res.headers['content-type']).toMatch(/^text\/html/);
+    expect(res.body).toMatch(/<title>quail/);
+  });
+
+  it('answers the health check fly.toml configures, on the machine address and with no Accept', async () => {
+    const check = /\[\[http_service\.checks\]\][^[]*?path\s*=\s*"([^"]+)"/.exec(
+      readFileSync(join(__dirname, '..', 'fly.toml'), 'utf8'),
+    );
+    expect(check?.[1]).toBeDefined();
+    const res = await get(check?.[1] ?? '', { host: '10.0.0.5:8080' });
+    expect(res.status).toBe(200);
+    expect(JSON.parse(res.body)).toEqual({ ok: true });
   });
 });
 
