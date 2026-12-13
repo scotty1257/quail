@@ -287,9 +287,7 @@ describe('the map of a route', () => {
     expect(out).toContain(
       'href="https://maps.apple.com/?saddr=45.52025,-122.67419&amp;daddr=45.52306,-122.68133&amp;dirflg=d"',
     );
-    expect(out).toMatch(
-      /aria-label="Open the route to Powell&#x27;s City of Books in Maps"[^>]*>Open the route in Maps<\/a>/,
-    );
+    expect(out).toMatch(/>Open the route to Powell&#x27;s City of Books in Maps<\/a>/);
     expect(out).toContain('Distances are straight lines from Portland.');
     expect(out).toMatch(/<figure class="map" aria-label="Map: route from Portland to Powell&#x27;s City of Books"/);
   });
@@ -315,6 +313,84 @@ describe('the map of one place', () => {
     expect(out).not.toContain('Distances are');
     expect(out).not.toContain('class="map-route"');
     expect(out).toMatch(/<figure class="map" aria-label="Map: Powell&#x27;s City of Books"/);
+  });
+});
+
+describe('the names of the links', () => {
+  /** Each link's accessible name and the words it shows. */
+  const links = (out: string) =>
+    [...out.matchAll(/<a ([^>]*)>([^<]*)<\/a>/g)].map(([, attributes, shown]) => ({
+      name: /aria-label="([^"]*)"/.exec(attributes)?.[1] ?? shown,
+      shown,
+    }));
+
+  it('hold the words each link shows, so a speech user can say what they see', () => {
+    const named = { ...CAFES, origin: { ...YOU, label: 'Union Station, Portland', you: false } };
+    for (const map of [CAFES, named, ROUTE, PLACE, { ...ROUTE, distance: 2140, duration: 420 }]) {
+      const all = links(draw(map));
+      expect(all.length).toBeGreaterThan(0);
+      for (const link of all) expect(link.name, link.shown).toContain(link.shown);
+    }
+    expect(draw(CAFES)).toMatch(/aria-label="Open You: Portland, Oregon in Maps"[^>]*>You: Portland, Oregon<\/a>/);
+  });
+});
+
+describe('two places at one spot', () => {
+  const spot = { lat: 45.5223, lon: -122.6734 };
+  const SAME: MapDisplay = {
+    kind: 'map',
+    points: [
+      { ...spot, label: 'Stumptown Coffee Roasters' },
+      { ...spot, label: 'Stumptown Coffee (upstairs)' },
+    ],
+  };
+
+  it('draws both markers, the second beside the first, and says they are the same place', () => {
+    for (const map of [SAME, { ...SAME, origin: YOU }]) {
+      const out = draw(map);
+      const at = [...out.matchAll(/class="map-marker" data-key="p\d" transform="translate\(([\d.]+) ([\d.]+)\)"/g)].map(
+        ([, x, y]) => ({ x: Number(x), y: Number(y) }),
+      );
+      expect(at).toHaveLength(2);
+      expect(Math.hypot(at[1].x - at[0].x, at[1].y - at[0].y)).toBeGreaterThanOrEqual(17);
+      expect(out).not.toMatch(/map-legend-detail">0 (m|ft)/);
+    }
+    // Measured from the first of them, the second is the same place, in no direction.
+    expect(draw(SAME)).toContain('<span class="map-legend-detail">same place</span>');
+  });
+});
+
+describe('the name of a lit marker in a crowd', () => {
+  // Ten cafés a few metres apart and one across the river: the ten crowd into a few pixels, and most of their names
+  // have no free side, so a lit one's name is written over where its neighbours' would be.
+  const CROWD: MapDisplay = {
+    kind: 'map',
+    points: [
+      ...Array.from({ length: 10 }, (_, i) => ({
+        lat: 45.5223 + (i % 5) * 0.0004,
+        lon: -122.6734 + Math.floor(i / 5) * 0.0009,
+        label: `Coffee number ${i + 1}`,
+      })),
+      { lat: 45.53, lon: -122.64, label: 'Across the river' },
+    ],
+  };
+
+  it('hides every other name its plate would cross', () => {
+    for (let i = 0; i < CROWD.points.length; i++) {
+      const out = draw(CROWD, { picked: `p${i}` });
+      const plate = /<rect class="map-label-back" x="([\d.-]+)" y="([\d.-]+)" width="([\d.]+)" height="([\d.]+)"/.exec(
+        out,
+      );
+      expect(plate, `p${i}`).not.toBeNull();
+      const [x, y, width, height] = (plate as RegExpExecArray).slice(1).map(Number);
+      const names = labelsOf(out);
+      const lit = names.pop();
+      expect(lit?.text).toBe(CROWD.points[i].label);
+      for (const name of names) {
+        const crosses = name.left < x + width && x < name.right && name.top < y + height && y < name.bottom;
+        expect(crosses, `${name.text} under ${lit?.text}`).toBe(false);
+      }
+    }
   });
 });
 

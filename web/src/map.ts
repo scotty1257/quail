@@ -387,8 +387,26 @@ export interface PlacedLabel {
   text: string;
 }
 
-/** The longest name written on the drawing; the legend has every name whole. */
+/** The longest name written on the drawing, in characters as a reader counts them; the legend has every name whole. */
 const LABEL_CHARS = 26;
+
+/**
+ * A text's characters as a reader counts them: a family emoji joined by zero-width joiners, a flag or a letter with
+ * its accent is one. Where the browser cannot segment text, by code point, so a surrogate pair is never split.
+ */
+function characters(text: string): string[] {
+  if (typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function') {
+    return Array.from(new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(text), (s) => s.segment);
+  }
+  return Array.from(text);
+}
+
+/** A name cut to LABEL_CHARS characters with an ellipsis, between whole characters. */
+function cutName(text: string): string {
+  if (text.length <= LABEL_CHARS) return text;
+  const chars = characters(text);
+  return chars.length > LABEL_CHARS ? `${chars.slice(0, LABEL_CHARS).join('').trimEnd()}…` : text;
+}
 /**
  * A label's width before the page has measured its text (and in a test): measured in the page, the drawing's small
  * text runs from 5.5px a letter ("Barista") to 6.5px ("Stumptown Coffee Roast…"); this allows the widest.
@@ -469,7 +487,7 @@ export function layoutLabels(
   const taken: Area[] = [...kept];
   return marks.map((m) => {
     if (m.x < 0 || m.x > size.width || m.y < 0 || m.y > size.height || m.text === '') return undefined;
-    const text = m.text.length > LABEL_CHARS ? `${m.text.slice(0, LABEL_CHARS).trimEnd()}…` : m.text;
+    const text = cutName(m.text);
     const width = measure(text) + 2;
     const beside = m.y - LABEL_HEIGHT / 2;
     const sides: PlacedLabel[] = [
@@ -504,6 +522,55 @@ export function labelAnchor(label: PlacedLabel): number {
 /** The plate drawn behind the name of the marker that is lit, so it reads over its neighbours' names. */
 export function labelPlate(label: PlacedLabel): { x: number; y: number; width: number; height: number } {
   return { x: tenth(label.x - 2), y: tenth(label.y - 1), width: tenth(label.width + 4), height: label.height + 2 };
+}
+
+/**
+ * The names drawn beside the lit one: all but the lit marker's own (`lit`, its index, is drawn on its plate after
+ * them) and any its plate crosses. The lit name may have been placed over its neighbours' when its marker had no free
+ * side, and a plate only half over another name leaves the rest of that name sticking out from under it.
+ */
+export function labelsBesideLit(
+  labels: (PlacedLabel | undefined)[],
+  lit: number,
+  litLabel: PlacedLabel | undefined,
+): (PlacedLabel | undefined)[] {
+  const plate = litLabel && labelPlate(litLabel);
+  const covered = (l: PlacedLabel) =>
+    plate !== undefined &&
+    crosses(
+      { left: plate.x, right: plate.x + plate.width, top: plate.y, bottom: plate.y + plate.height },
+      { left: l.x, right: l.x + l.width, top: l.y, bottom: l.y + l.height },
+    );
+  return labels.map((label, i) => (label === undefined || i === lit || covered(label) ? undefined : label));
+}
+
+/**
+ * Two places nearer than this, in metres, are one spot: the legend says "same place" with no direction, and the
+ * drawing sets the second marker beside the first (fanOut). A metre is the six decimal places a map's coordinates
+ * keep, ten times over.
+ */
+export const SAME_PLACE = 1;
+/** How far from its spot a marker sharing it is drawn: past the first marker's number, still plainly beside it. */
+const FAN = 20;
+
+/**
+ * How far to move each place's marker on the drawing, in pixels, so places at one spot do not hide each other's
+ * numbers: the first at a spot stays where it is, and each one after it is set round it, the first up and to the
+ * right, then on round clockwise, a ring further out every six.
+ */
+export function fanOut(places: LatLon[]): Pixel[] {
+  const spots: { at: LatLon; count: number }[] = [];
+  return places.map((place) => {
+    const spot = spots.find((s) => distance(s.at, place) < SAME_PLACE);
+    if (!spot) {
+      spots.push({ at: place, count: 1 });
+      return { x: 0, y: 0 };
+    }
+    const k = spot.count++ - 1;
+    const angle = -Math.PI / 4 + ((k % 6) * Math.PI) / 3;
+    const reach = FAN * (1 + Math.floor(k / 6));
+    return { x: tenth(reach * Math.cos(angle)), y: tenth(reach * Math.sin(angle)) };
+  });
 }
 
 /** One row of the legend: its mark (a number, or the origin's), the whole name, and where "Open in Maps" goes. */
@@ -552,6 +619,12 @@ export function tripText(map: MapDisplay, miles: boolean): string | undefined {
   return `${formatDistance(map.distance, miles)}${how}${time}`;
 }
 
+/** How far and which way `to` is from `from`: "240 m NE", or "same place" under a metre, where a bearing means nothing. */
+function distanceText(from: LatLon, to: LatLon, miles: boolean): string {
+  const metres = distance(from, to);
+  return metres < SAME_PLACE ? 'same place' : `${formatDistance(metres, miles)} ${compass(bearing(from, to))}`;
+}
+
 /**
  * The legend: every place of the map as a list, which is what a screen reader reads in place of the drawing.
  * Distances are straight lines from the origin when the tool gave one ("you" when it is where the owner is), else
@@ -576,9 +649,7 @@ export function legendRows(map: MapDisplay, miles: boolean): { from?: string; tr
       key: `p${i}`,
       mark: String(i + 1),
       name: nameOf(point),
-      ...(measured
-        ? { detail: `${formatDistance(distance(reference, point), miles)} ${compass(bearing(reference, point))}` }
-        : {}),
+      ...(measured ? { detail: distanceText(reference, point, miles) } : {}),
       href: placeLink(point),
     });
   });

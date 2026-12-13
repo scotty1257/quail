@@ -10,6 +10,7 @@ import {
   estimateWidth,
   extent,
   FIT_MAX_ZOOM,
+  fanOut,
   fittedView,
   fitView,
   formatDistance,
@@ -18,6 +19,7 @@ import {
   furniture,
   graticule,
   labelPlate,
+  labelsBesideLit,
   layoutLabels,
   legendRows,
   MAX_LATITUDE,
@@ -28,6 +30,7 @@ import {
   pinchView,
   project,
   routePath,
+  SAME_PLACE,
   SCALE_ROOM,
   type Size,
   scaleBar,
@@ -527,6 +530,22 @@ describe('labels beside the markers', () => {
     );
   });
 
+  it('cuts a long name between whole characters, never inside an emoji', () => {
+    const family = '\u{1F468}\u200D\u{1F469}\u200D\u{1F467}\u200D\u{1F466}';
+    const flag = '\u{1F1F5}\u{1F1F9}';
+    for (const name of [`Caf\u00e9 ${family.repeat(30)}`, `Bar ${flag.repeat(30)}`, `${family}${'x'.repeat(40)}`]) {
+      const [label] = layoutLabels([mark(100, 100, name)], { width: 2000, height: 360 });
+      const text = label?.text ?? '';
+      expect(text.endsWith('\u2026')).toBe(true);
+      const kept = text.slice(0, -1);
+      // What is kept is the name's own start, ending on a whole character.
+      expect(name.startsWith(kept)).toBe(true);
+      const rest = name.slice(kept.length);
+      expect(rest.startsWith(family) || rest.startsWith(flag) || /^[ x]/.test(rest)).toBe(true);
+      expect([...new Intl.Segmenter().segment(kept)].length).toBeLessThanOrEqual(26);
+    }
+  });
+
   it('allows a name the room its widest letters take, so it never runs under the next marker', () => {
     // Measured in the page: the small text of the drawing averages 6.5px a letter for a name like this one.
     const [label] = layoutLabels([mark(100, 100, 'Stumptown Coffee Roast…')], SIZE);
@@ -539,6 +558,24 @@ describe('labels beside the markers', () => {
 
 describe('the plate behind a lit name', () => {
   const label = { x: 116, y: 93, width: 82.5, height: 14, text: 'Courier Coffee' };
+
+  it('leaves out the names its plate would cross, and only those, while a name is lit', () => {
+    const at = (x: number, y: number, text: string) => ({
+      x,
+      y,
+      width: 80,
+      height: 14,
+      anchor: 'start' as const,
+      text,
+    });
+    const labels = [at(100, 100, 'One'), at(150, 106, 'Two'), at(400, 100, 'Three'), undefined];
+    // The first name is lit and drawn on its plate, so the second, which it crosses, is left out; the third is kept.
+    expect(labelsBesideLit(labels, 0, labels[0])).toEqual([undefined, undefined, labels[2], undefined]);
+    // A lit name placed on its own (its marker had no free side) clears the names under it too.
+    expect(labelsBesideLit(labels, 3, at(380, 95, 'Four'))).toEqual([labels[0], labels[1], undefined, undefined]);
+    // With nothing lit, every name is drawn.
+    expect(labelsBesideLit(labels, -1, undefined)).toEqual(labels);
+  });
 
   it("is the name's box with a little room, whichever side of its marker it is on", () => {
     for (const anchor of ['start', 'end', 'middle'] as const) {
@@ -688,8 +725,43 @@ describe('the legend', () => {
     expect(legendRows({ kind: 'map', points: [], origin }, false).from).toBeUndefined();
   });
 
+  it('says two places at the same spot are the same place, with no direction', () => {
+    const upstairs = { ...stumptown, label: 'Stumptown Coffee (upstairs)' };
+    const legend = legendRows({ kind: 'map', points: [stumptown, upstairs] }, true);
+    expect(legend.rows[1].detail).toBe('same place');
+    // Under a metre apart is the same place; a few metres is a distance with a direction.
+    const near = { ...stumptown, lat: stumptown.lat + 0.5 / 111_000 };
+    expect(legendRows({ kind: 'map', origin, points: [near] }, false).rows[1].detail).not.toBe('same place');
+    expect(legendRows({ kind: 'map', points: [stumptown, near] }, false).rows[1].detail).toBe('same place');
+    const apart = { ...stumptown, lat: stumptown.lat + 3 / 111_000 };
+    expect(legendRows({ kind: 'map', points: [stumptown, apart] }, false).rows[1].detail).toBe('3 m N');
+    expect(SAME_PLACE).toBe(1);
+  });
+
   it('names a place with no label by its coordinates', () => {
     const legend = legendRows({ kind: 'map', points: [{ lat: 45.5, lon: -122.6, label: '' }] }, false);
     expect(legend.rows[0].name).toBe('45.50000, -122.60000');
+  });
+});
+
+describe('places at the same spot', () => {
+  const cafe = { lat: 45.5223, lon: -122.6734 };
+
+  it('draws the second marker beside the first, so both numbers show', () => {
+    const offsets = fanOut([cafe, cafe, { lat: 45.53, lon: -122.68 }]);
+    expect(offsets[0]).toEqual({ x: 0, y: 0 });
+    expect(offsets[2]).toEqual({ x: 0, y: 0 });
+    // A marker is 12 pixels round and its number about 4 either side of its centre: the second disc stops short of it.
+    expect(Math.hypot(offsets[1].x, offsets[1].y)).toBeGreaterThanOrEqual(12 + 5);
+    expect(Math.hypot(offsets[1].x, offsets[1].y)).toBeLessThanOrEqual(30);
+  });
+
+  it('gives each of several at one spot a place of its own, and treats under a metre apart as one spot', () => {
+    const nearly = { lat: cafe.lat + 0.5 / 111_000, lon: cafe.lon };
+    const offsets = fanOut([cafe, nearly, cafe, cafe, cafe]);
+    const seen = new Set(offsets.map((o) => `${Math.round(o.x)},${Math.round(o.y)}`));
+    expect(seen.size).toBe(5);
+    // A place a few metres off is a place of its own, drawn where it is.
+    expect(fanOut([cafe, { lat: cafe.lat + 5 / 111_000, lon: cafe.lon }])[1]).toEqual({ x: 0, y: 0 });
   });
 });

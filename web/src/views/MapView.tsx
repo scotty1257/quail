@@ -20,12 +20,14 @@ import {
   cachedMeasure,
   EDGE,
   estimateWidth,
+  fanOut,
   fittedView,
   furniture,
   graticule,
   type LatLon,
   labelAnchor,
   labelPlate,
+  labelsBesideLit,
   layoutLabels,
   legendRows,
   MAX_ZOOM,
@@ -294,8 +296,14 @@ export function MapView({
 
   const miles = usesMiles(locale ?? browserLocale());
   const legend = legendRows(map, miles);
-  const at = (place: LatLon) => toScreen(place, view, size);
-  const markers = map.points.map((point, i) => ({ key: `p${i}`, number: i + 1, point, ...at(point) }));
+  // Places at one spot are set round it, so each number shows; the origin, drawn first, stays on its spot.
+  const offsets = fanOut([...(map.origin ? [map.origin] : []), ...map.points]);
+  const nudge = offsets.slice(map.origin ? 1 : 0);
+  const at = (place: LatLon, by = { x: 0, y: 0 }) => {
+    const screen = toScreen(place, view, size);
+    return { x: screen.x + by.x, y: screen.y + by.y };
+  };
+  const markers = map.points.map((point, i) => ({ key: `p${i}`, number: i + 1, point, ...at(point, nudge[i]) }));
   const origin = map.origin
     ? { ...at(map.origin), text: map.origin.you ? 'You' : shortLabel(map.origin.label) }
     : undefined;
@@ -311,6 +319,7 @@ export function MapView({
   // The lit marker's name is always written, over its neighbours' if it must be: it is the one being asked about.
   const litLabel =
     litIndex < 0 ? undefined : (labels[litIndex] ?? layoutLabels([marks[litIndex]], size, { measure, taken })[0]);
+  const beside = labelsBesideLit(labels, litIndex, litLabel);
   const grid = graticule(view, size);
   const bar = scaleBar(view, SCALE_ROOM, miles);
   const target = mapsTarget(map);
@@ -398,8 +407,8 @@ export function MapView({
           </Decoration>
           <Decoration className="map-labels">
             <text className="map-label" ref={probe} />
-            {labels.map((label, i) =>
-              label && i !== litIndex ? (
+            {beside.map((label, i) =>
+              label ? (
                 <text
                   key={markers[i]?.key ?? 'origin'}
                   className="map-label"
@@ -512,7 +521,7 @@ export function MapView({
                 href={row.href}
                 target="_blank"
                 rel="noreferrer noopener"
-                aria-label={`Open ${numbered ? row.name : shortLabel(map.origin?.label ?? '') || 'this place'} in Maps`}
+                aria-label={`Open ${row.name} in Maps`}
               >
                 {row.name}
               </a>
@@ -535,14 +544,8 @@ export function MapView({
       )}
       <p className="map-foot">
         {map.route && (
-          <a
-            className="page-link"
-            href={target.url}
-            target="_blank"
-            rel="noreferrer noopener"
-            aria-label={`Open ${target.name} in Maps`}
-          >
-            Open the route in Maps
+          <a className="page-link" href={target.url} target="_blank" rel="noreferrer noopener">
+            {`Open ${target.name} in Maps`}
           </a>
         )}
         <span className="map-note">{POSITIONS_ONLY}</span>
