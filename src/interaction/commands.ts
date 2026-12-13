@@ -274,6 +274,13 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = [
     args: 'none',
     destination: 'Quail → Settings',
   }),
+  command('/view3d', {
+    help: 'open a 3D part (STEP, IGES, STL, OBJ, PLY) for quail to look at: /view3d <path>; alone, says what is open',
+    waitsForIdle: true,
+    category: 'conversation',
+    args: 'path',
+    destination: 'Conversation → 3D Viewer',
+  }),
   command('/doctor', {
     help: 'check Ollama, models, config, git, sandbox and terminal',
     category: 'setup',

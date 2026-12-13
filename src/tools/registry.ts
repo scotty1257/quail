@@ -1,6 +1,7 @@
 import type { Tool } from 'ollama';
 import { z } from 'zod';
 import type { Config } from '../config';
+import type { Viewer3d } from '../model3d/viewer';
 import type { Offline } from '../sandbox';
 
 /**
@@ -50,6 +51,8 @@ export interface ToolContext {
   readBlocked?: (tool: string, abs: string) => boolean;
   /** Whether the session's current model can see images (the screen tool's screenshot answers in words when not). */
   canSeeImages?: () => Promise<boolean>;
+  /** The conversation's 3D viewer (the part and scene view3d works on); kept across /code and /chat. */
+  viewer3d?: Viewer3d;
 }
 
 export interface ToolResult {

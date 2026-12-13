@@ -29,6 +29,8 @@ export interface SavedSession {
   /** The pinned facts compaction carried forward, and the summary rendered from them; absent before they were kept. */
   pinned?: PinnedFacts;
   summary?: string;
+  /** The 3D viewer's scene as saved (JSON text, checked when restored); null or absent when no part was open. */
+  view3d?: string | null;
 }
 
 /**
@@ -49,6 +51,7 @@ export function resumeSession(current: Session, saved: SavedSession): Session {
     egress: saved.egress ?? null,
     pinned: saved.pinned,
     summary: saved.summary,
+    view3d: saved.view3d,
     rules: current.cliRules,
   });
   next.auto = current.auto;
@@ -77,6 +80,8 @@ export function switchMode(current: Session, mode: 'chat' | 'code'): Session {
     messages: current.messages,
     title: current.title,
     rules: current.cliRules,
+    // The same conversation, so the same open part and scene.
+    viewer3d: current.viewer3d,
   });
   next.auto = current.auto;
   next.think = current.think;

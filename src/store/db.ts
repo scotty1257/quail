@@ -76,6 +76,8 @@ function initSchema(handle: DB): void {
     addColumn(handle, 'sessions', 'summary', 'TEXT');
     // The session's /rewind checkpoints (JSON), so a resumed conversation can still rewind its earlier turns (#42).
     addColumn(handle, 'sessions', 'checkpoints', 'TEXT');
+    // The 3D viewer's scene (JSON, checked against sceneSchema when it is read back); NULL when no part was open.
+    addColumn(handle, 'sessions', 'view3d', 'TEXT');
     // Kinds, sources, soft deletes and the memory journal (src/store/memory.ts); adopts rows from before it.
     journal.migrateMemorySchema(handle, addColumn);
     handle.exec('COMMIT');
@@ -198,22 +200,24 @@ export interface SessionRow {
  * Save a session, or update a saved one. The mode is updated too: /code and /chat move a conversation between modes.
  * `egress` is the egress guard's taint ('' when it read nothing), restored on /resume (see src/agent/egress.ts).
  * `kept` is what compaction carried forward (the pinned facts and the summary rendered from them). Without it the
- * saved row has none, which is how a session saved before this was kept looks too.
+ * saved row has none, which is how a session saved before this was kept looks too. `kept.view3d` is the 3D viewer's
+ * scene; with none open the saved one is kept, so a part whose file went missing is tried again at the next resume.
  */
 export function saveSession(
   s: Omit<SessionRow, 'created' | 'updated'>,
   messages: Message[],
   egress = '',
-  kept: SavedKept = {},
+  kept: SavedKept & { view3d?: object } = {},
 ) {
   const now = Date.now();
   getDb()
     .prepare(
-      `INSERT INTO sessions (id, mode, model, title, cwd, created, updated, messages, egress, pinned, summary, checkpoints) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO sessions (id, mode, model, title, cwd, created, updated, messages, egress, pinned, summary, checkpoints, view3d) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(id) DO UPDATE SET mode = excluded.mode, model = excluded.model, title = COALESCE(excluded.title, sessions.title),
          updated = excluded.updated, messages = excluded.messages, egress = excluded.egress,
          pinned = excluded.pinned, summary = excluded.summary,
-         checkpoints = COALESCE(excluded.checkpoints, sessions.checkpoints)`,
+         checkpoints = COALESCE(excluded.checkpoints, sessions.checkpoints),
+         view3d = COALESCE(excluded.view3d, sessions.view3d)`,
     )
     .run(
       s.id,
@@ -228,6 +232,7 @@ export function saveSession(
       kept.pinned ? JSON.stringify(kept.pinned) : null,
       kept.summary || null,
       kept.checkpoints ? JSON.stringify(kept.checkpoints) : null,
+      kept.view3d ? JSON.stringify(kept.view3d) : null,
     );
 }
 
@@ -279,12 +284,20 @@ export function loadSession(idPrefix: string):
       SavedKept & {
         messages: Message[];
         egress: string | null;
+        /** The 3D viewer's scene as saved (JSON text, unchecked: Viewer3d.restoreSaved checks it); null for none. */
+        view3d: string | null;
       })
   | undefined {
   const row = getDb()
     .prepare(`SELECT * FROM sessions WHERE ${ID_PREFIX} ORDER BY updated DESC LIMIT 1`)
     .get(idPrefix, idPrefix) as
-    | (SessionRow & { messages: string; egress?: string | null; pinned?: string | null; summary?: string | null })
+    | (SessionRow & {
+        messages: string;
+        egress?: string | null;
+        pinned?: string | null;
+        summary?: string | null;
+        view3d?: string | null;
+      })
     | undefined;
   if (!row) return;
   return {
@@ -293,6 +306,7 @@ export function loadSession(idPrefix: string):
     egress: row.egress ?? null,
     pinned: parsePinnedJson(row.pinned),
     summary: row.summary ?? undefined,
+    view3d: row.view3d ?? null,
   };
 }
 

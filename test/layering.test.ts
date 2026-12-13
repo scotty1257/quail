@@ -53,7 +53,15 @@ describe('module layering', () => {
 
   it('runs slash commands from src/interaction/slash, which imports no Ink, React or src/ui', () => {
     const files = readdirSync(join(SRC, 'interaction', 'slash')).filter((f) => f.endsWith('.ts'));
-    expect(files.sort()).toEqual(['general.ts', 'history.ts', 'host.ts', 'index.ts', 'model.ts', 'session.ts']);
+    expect(files.sort()).toEqual([
+      'general.ts',
+      'history.ts',
+      'host.ts',
+      'index.ts',
+      'model.ts',
+      'session.ts',
+      'view3d.ts',
+    ]);
     for (const f of files) {
       const file = join('interaction', 'slash', f);
       expect(

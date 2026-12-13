@@ -256,6 +256,7 @@ describe('scene', () => {
     expect(sceneSchema.safeParse({ ...s, extra: 1 }).success).toBe(false);
     expect(sceneSchema.safeParse({ ...s, camera: { ...s.camera, roll: 3 } }).success).toBe(false);
     expect(sceneSchema.safeParse({ ...s, colors: { f1: 'red' } }).success).toBe(false);
+    expect(sceneSchema.safeParse({ ...s, file: { ...s.file, path: 'parts/cube.stl' } }).success).toBe(false);
     expect(sceneSchema.safeParse({ ...s, camera: { ...s.camera, distance: Number.NaN } }).success).toBe(false);
     expect(sceneSchema.safeParse(JSON.parse(JSON.stringify(s))).data).toEqual(s);
   });

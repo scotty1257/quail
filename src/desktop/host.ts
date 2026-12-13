@@ -214,6 +214,7 @@ export class SessionHost {
       egress: resumed?.egress,
       pinned: resumed?.pinned,
       summary: resumed?.summary,
+      view3d: resumed?.view3d,
     });
     const live: Live = { session, seq: 0, turns: 0, queue: [], prompts: new Map(), promptCount: 0 };
     this.live = live;

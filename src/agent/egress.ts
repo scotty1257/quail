@@ -3,12 +3,14 @@ import { type BigIntStats, closeSync, fstatSync, openSync, readSync, statSync } 
 import type { Message } from 'ollama';
 import type { Config } from '../config';
 import { READ_RESOURCE, resourceReadTaint } from '../mcp/resources';
+import type { Viewer3d } from '../model3d/viewer';
 import { realTarget, resolvePath } from '../pathutil';
 import { commandNetworkReason, commandReadTaint, commandRunsCode } from '../tools/classify';
 import type { Risk, ToolDef } from '../tools/registry';
 import { SCREEN_TOOL, screenReadTaint } from '../tools/screen';
 import { readTaintReason, secretReadReason } from '../tools/sensitive';
 import { SKILL_TOOL } from '../tools/skill';
+import { VIEW3D_TOOL, view3dReadTaint } from '../tools/view3d';
 import { unwrapCall } from './request';
 
 /**
@@ -157,6 +159,8 @@ export interface TaintContext {
   tool?: Pick<ToolDef, 'sendsOut' | 'readsFiles' | 'readTaint'>;
   /** Whether this conversation wrote the file at a real path itself and nothing changed it since (EgressGuard.owns). */
   owns?: (real: string) => boolean;
+  /** The conversation's 3D viewer: which part a view3d call other than open looked at (see view3dReadTaint). */
+  viewer3d?: Viewer3d;
 }
 
 /**
@@ -179,6 +183,9 @@ export function callTaint(name: string, args: Record<string, unknown>, c: TaintC
     const read = readTaintReason(resolvePath(cwd, path), cwd, { search: reader.search, scratch, owns: own });
     return read && `${reader.verb} ${read}`;
   }
+  // view3d's reads depend on the part open in the conversation's viewer, which only the context knows; without it
+  // (a saved conversation scanned on resume) a call on the open part taints (fails closed).
+  if (name === VIEW3D_TOOL) return view3dReadTaint(args, cwd, c.viewer3d);
   if (c.tool?.readTaint) return c.tool.readTaint(args, cwd);
   // A skill file read in a saved conversation whose skill tool isn't here now: quail can't see what it was
   // (fails closed).

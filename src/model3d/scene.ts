@@ -46,7 +46,7 @@ export interface Scene {
 export const MAX_FLAG_TEXT = 120;
 
 /** A neutral light grey: colours put on faces stand out against it, and shading still reads on it. */
-const PART_COLOR = '#b8bcc2';
+export const DEFAULT_PART_COLOR = '#b8bcc2';
 
 const HEX = /^#[0-9a-f]{6}$/;
 const PIECE = /^[fev][1-9]\d*$/;
@@ -58,7 +58,12 @@ const vec3 = z.tuple([finite, finite, finite]);
  * field quail doesn't know is refused rather than carried along, and every number finite.
  */
 export const sceneSchema: z.ZodType<Scene> = z.strictObject({
-  file: z.strictObject({ path: z.string().min(1), size: z.number().int().nonnegative(), mtimeMs: finite }),
+  // Absolute: the engine resolves a path before it opens it, so a relative one came from somewhere else.
+  file: z.strictObject({
+    path: z.string().startsWith('/'),
+    size: z.number().int().nonnegative(),
+    mtimeMs: finite,
+  }),
   camera: z.strictObject({
     azimuth: finite,
     elevation: finite.refine((e) => e >= -90 && e <= 90, 'must be between -90 and 90'),
@@ -112,7 +117,7 @@ export function newScene(file: Scene['file'], part: Part): Scene {
   return {
     file: { ...file },
     camera: fittedCamera(PRESETS.iso, part.bounds),
-    partColor: PART_COLOR,
+    partColor: DEFAULT_PART_COLOR,
     colors: {},
     selection: [],
     flags: [],
@@ -253,7 +258,7 @@ export function setClip(s: Scene, clip: Clip | undefined): Scene {
 
 /** Colours pieces or the whole part (`'part'`); an undefined colour takes theirs off (the part's goes back to grey). */
 export function setColor(s: Scene, targets: string[] | 'part', color: string | undefined): Scene {
-  if (targets === 'part') return { ...s, partColor: color ?? PART_COLOR };
+  if (targets === 'part') return { ...s, partColor: color ?? DEFAULT_PART_COLOR };
   const colors = { ...s.colors };
   for (const name of targets) {
     if (color === undefined) delete colors[name];

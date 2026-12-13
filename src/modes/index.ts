@@ -13,6 +13,7 @@ import { nowString, todayString } from '../clock';
 import type { Config, Mode } from '../config';
 import { readPersona } from '../config';
 import { mcpTools } from '../mcp';
+import { Viewer3d } from '../model3d/viewer';
 import { projectFiles, sh } from '../project';
 import { prepareRepoIndex, repoIndexSettled, repoMapText } from '../repomap';
 import { decide, type Rules, trustedInstructions } from '../settings';
@@ -27,8 +28,10 @@ import { memoryTool, notesTool, nowTool, todosTool } from '../tools/personal';
 import { exitPlanTool, planTool } from '../tools/plan';
 import type { ToolDef } from '../tools/registry';
 import { SCREEN_TOOL, screenTool } from '../tools/screen';
+import { displayPath } from '../tools/sensitive';
 import { jobsTool, runCommandTool } from '../tools/shell';
 import { SKILL_TOOL, skillTool } from '../tools/skill';
+import { readPartFile, VIEW3D_TOOL, view3dTool } from '../tools/view3d';
 import { fetchUrlTool, searchProvider, webSearchTool } from '../tools/web';
 
 export { projectFiles };
@@ -75,6 +78,7 @@ export function toolsFor(mode: Mode, c: Config): ToolDef[] {
         grepTool,
         runCommandTool,
         screenTool(),
+        view3dTool,
       ];
       return [...mcpTools(namesOf(builtins)), ...builtins];
     }
@@ -90,7 +94,7 @@ export function toolsFor(mode: Mode, c: Config): ToolDef[] {
         runCommandTool,
         planTool,
         exitPlanTool,
-        ...[jobsTool, ...webTools(c), calculateTool, screenTool()].map(extra),
+        ...[jobsTool, ...webTools(c), calculateTool, screenTool(), view3dTool].map(extra),
       ];
       return [...builtins, ...mcpTools(namesOf(builtins))];
     }
@@ -117,6 +121,48 @@ export const SCREEN_GUIDE = [
 
 /** Whether the session has the screen tool (`quail serve` sessions don't), so the prompt only teaches tools it has. */
 const hasScreen = (s: Session) => s.tools.some((t) => t.name === SCREEN_TOOL);
+
+/**
+ * How to work in the 3D viewer, for chat and code mode. Fixed text (part of the cached prefix); what is open and
+ * what the user selected come with each message in <context>. Written for small models: numbers first, then act on
+ * the numbers, then look again.
+ */
+export const VIEW3D_GUIDE = [
+  '- view3d: look at a 3D part (STEP, IGES, STL, OBJ) when the user asks about one.',
+  "  1. open the file first. It lists the part's size and its largest faces.",
+  '  2. snapshot with numbers faces to see which face is which. Refer to pieces by name: f12, e40, v7.',
+  '  3. view, zoom, clip and color change what the next snapshot shows. flag pins a note to a piece.',
+  '  4. After changing the view, snapshot again to check it.',
+].join('\n');
+
+/** Whether the session has the view3d tool, so the prompt only teaches it when it does. */
+const hasView3d = (s: Session) => s.tools.some((t) => t.name === VIEW3D_TOOL);
+
+/**
+ * The viewer's lines for a message's <context>: the open part, what the user selected in the viewer since the last
+ * message (once), and notices from restoring a saved part. Per message, never in the system prompt, so opening a part
+ * doesn't change the cached prefix.
+ */
+function view3dContext(s: Session, notices: string[]): string[] {
+  const viewer = s.viewer3d;
+  if (!viewer || !hasView3d(s)) return [];
+  const lines: string[] = [];
+  const scene = viewer.scene;
+  if (scene) lines.push(`3D part open in view3d: ${displayPath(s.cwd, scene.file.path)}`);
+  const picked = viewer.takeOwnerSelection();
+  if (picked?.length) lines.push(`In the 3D viewer the user selected ${picked.join(', ')}`);
+  for (const notice of notices) lines.push(`3D viewer: ${notice}`);
+  return lines;
+}
+
+/** Waits for a saved part to be opened again, and shows the person what that restore had to say, once. */
+async function* settleViewer(s: Session): AsyncGenerator<AgentEvent, string[]> {
+  if (!s.viewer3d || !hasView3d(s)) return [];
+  await s.viewer3d.settled();
+  const notices = s.viewer3d.takeNotices();
+  for (const text of notices) yield { type: 'notice', text };
+  return notices;
+}
 
 const webLine = (c: Config) =>
   searchProvider(c)
@@ -155,6 +201,7 @@ function chatPrompt(s: Session): string {
     "- read_file / list_dir / grep: look at files on the user's computer when they ask about them (paths are relative to where quail started, ~ works).",
     '- run_command: run a shell command when it is the best way to answer (the user approves each one).',
     hasScreen(s) ? SCREEN_GUIDE : '',
+    hasView3d(s) ? VIEW3D_GUIDE : '',
     '- Chain tools freely: search, then read pages, then calculate, before you answer.',
     '- now: the current time.',
     'Chat has no file-editing tools. When asked to build or change code, tell the user to type /code to switch this conversation to code mode.',
@@ -182,7 +229,7 @@ function repoMap(files: string[], maxEntries = 120): string {
 }
 
 /** Per-turn facts for chat mode. They ride on the user's message so the system prompt stays byte-stable (cacheable). */
-function chatContext(s: Session): string {
+function chatContext(s: Session, viewer: string[] = []): string {
   const memories = (s.turn.memories as Memory[] | undefined) ?? allMemories(40);
   const todos = listTodos().slice(0, 10);
   // With a profile, it says who the user is and the list holds what is relevant to this message; without one, the
@@ -197,6 +244,7 @@ function chatContext(s: Session): string {
     todos.length
       ? `Open todos:\n${todos.map((t) => `- #${t.id} ${t.text}${t.due ? ` (due ${t.due})` : ''}`).join('\n')}`
       : '',
+    ...viewer,
     '</context>',
   ]
     .filter(Boolean)
@@ -283,6 +331,7 @@ export function codePrompt(s: Session): string {
     `You are ${s.config.assistantName}, an expert software engineer working in the user's project through tools. You can read, search, edit files and run commands.`,
     howToWork(docs),
     hasScreen(s) ? `## Apps on screen\n${SCREEN_GUIDE}` : '',
+    hasView3d(s) ? `## 3D parts\n${VIEW3D_GUIDE}` : '',
     // Everything above is the same for every project and session; what follows is this project's. Servers can
     // then reuse the shared part of the prompt across sessions.
     [
@@ -329,6 +378,10 @@ export function createSession(o: {
   skills?: boolean;
   /** Declare the screen tool in chat and code mode (default true); `quail serve` passes false. */
   screen?: boolean;
+  /** The conversation's 3D viewer, when the conversation already has one (/code, /chat); else a new one. */
+  viewer3d?: Viewer3d;
+  /** The scene a resumed session saved (JSON text), opened again in a new viewer (see Viewer3d.restoreSaved). */
+  view3d?: string | null;
 }): Session {
   const prompt = o.mode === 'ask' ? askPrompt : o.mode === 'chat' ? chatPrompt : codePrompt;
   // Build the code-mode prompt once per session (repo map + git calls are not free).
@@ -352,6 +405,7 @@ export function createSession(o: {
     input: string,
     signal: AbortSignal,
   ): AsyncGenerator<AgentEvent, string | undefined> {
+    const viewer = view3dContext(s, yield* settleViewer(s));
     if (s.mode === 'code') {
       // s.checkpoints, not the one made here: /code may hand this session the instance from before a /chat.
       const cps = s.checkpoints;
@@ -366,6 +420,7 @@ export function createSession(o: {
         new Promise((r) => setTimeout(r, 15000)),
       ]);
       const blocks: string[] = [];
+      if (viewer.length) blocks.push(['<context>', ...viewer, '</context>'].join('\n'));
       // No profile here: measured against the code fixtures it adds 2.6–6% to a task's prefill, over the 2% budget
       // (docs/performance.md, "The profile in context"). Ask and chat carry it.
       const git = gitSnapshot(s.cwd);
@@ -389,7 +444,7 @@ export function createSession(o: {
     let context: string | undefined;
     if (s.mode === 'chat') {
       s.turn.memories = await memoriesForPrompt(s.config, input);
-      context = chatContext(s);
+      context = chatContext(s, viewer);
     } else {
       const about = profileForPrompt(s.mode);
       context = ['<context>', `Current time: ${nowString()}`, about ? `About the user:\n${about}` : '', '</context>']
@@ -440,6 +495,7 @@ export function createSession(o: {
     egress: o.egress,
     pinned: o.pinned,
     summary: o.summary,
+    viewer3d: o.viewer3d ?? newViewer(o.view3d),
     makeAgent: (parent, name) => {
       const def = agents.find((a) => a.name === name);
       return def ? createAgentSession(parent, def) : undefined;
@@ -452,6 +508,16 @@ export function createSession(o: {
     session.gitChanges = git?.changes ?? 0;
   }
   return session;
+}
+
+/**
+ * A viewer for a conversation that has none yet. A resumed one's saved part is opened again in the background: the
+ * first turn and the first view3d call wait for it, and what it had to say is shown then.
+ */
+function newViewer(saved: string | null | undefined): Viewer3d {
+  const viewer = new Viewer3d(readPartFile);
+  if (saved) void viewer.restoreSaved(saved);
+  return viewer;
 }
 
 /**
@@ -472,6 +538,7 @@ function createAgentSession(parent: Session, def: AgentDef): Session {
     tools: parent.tools,
     systemPrompt: () => parent.system().content,
     ephemeral: true,
+    viewer3d: parent.viewer3d,
   });
   child.inheritPrefix(parent);
   child.settings = parent.settings;

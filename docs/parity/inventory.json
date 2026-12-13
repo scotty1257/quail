@@ -2344,6 +2344,20 @@
     }
   },
   {
+    "id": "slash:/view3d",
+    "kind": "slash",
+    "label": "open a 3D part (STEP, IGES, STL, OBJ, PLY) for quail to look at: /view3d <path>; alone, says what is open",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Type it in the composer; the hub runs it and shows its output",
+      "test": "test/web-contract.test.ts"
+    }
+  },
+  {
     "id": "slash:/web",
     "kind": "slash",
     "label": "web grounding: off → auto → always",
@@ -2636,6 +2650,18 @@
     }
   },
   {
+    "id": "tool:chat:view3d",
+    "kind": "tool",
+    "label": "view3d",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "engine-only"
+    }
+  },
+  {
     "id": "tool:chat:weather",
     "kind": "tool",
     "label": "weather",
@@ -2802,6 +2828,18 @@
     "web": {
       "status": "not-in-browser",
       "reason": "A macOS tool; the cloud engine runs on Linux."
+    }
+  },
+  {
+    "id": "tool:code:view3d",
+    "kind": "tool",
+    "label": "view3d",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "engine-only"
     }
   },
   {

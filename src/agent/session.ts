@@ -22,6 +22,7 @@ import { chatStream, listModels, loadedModelsWithin, makeRoomFor, modelSeesImage
 import { lastModelUse, type ModelUse, modelsUsed, modelsUsedSince } from '../llm/modeluse';
 import { missingKey, remoteModel } from '../llm/providers';
 import { stopLspIn } from '../lsp';
+import type { Viewer3d } from '../model3d/viewer';
 import { canSandbox, pathRunsFromWritable } from '../sandbox';
 import { loadSettings, type Rules, readBlocked, runHooks, type Settings, saveRule, suggestRule } from '../settings';
 import { saveSession } from '../store/db';
@@ -124,6 +125,8 @@ export interface SessionInit {
   ephemeral?: boolean;
   /** Extra permission rules from the command line. */
   rules?: Partial<Rules>;
+  /** The conversation's 3D viewer, shared by every Session the conversation passes through (/code, /chat). */
+  viewer3d?: Viewer3d;
 }
 
 /** What a running turn needs from its caller: a way to cancel it, and a human to approve calls. */
@@ -173,6 +176,8 @@ export class Session {
   unsandboxed: string[][] = [];
   /** Whether this conversation has read a secret or a file outside the project (shared with its subagents). */
   egress = new EgressGuard();
+  /** The conversation's 3D part and scene (view3d); saved with the session. */
+  viewer3d?: Viewer3d;
   /** The egress guard's rules for this session's calls, commands and checks (see egresspolicy.ts). */
   private policy = new EgressPolicy(this);
   /** Web grounding for ask/chat. */
@@ -247,6 +252,7 @@ export class Session {
     this.makeAgent = o.makeAgent;
     this.ephemeral = !!o.ephemeral;
     this.cliRules = o.rules;
+    this.viewer3d = o.viewer3d;
     this.settings = loadSettings(o.config, o.cwd, o.rules);
     // A resumed or mode-switched conversation may already hold what it read. A saved one also carries its taint; one
     // saved before quail kept it ('egress' null) that has been summarized may have read anything (fails closed).
@@ -370,7 +376,12 @@ export class Session {
         { id: this.id, mode: this.mode, model: this.model, title: this.title, cwd: this.cwd },
         this.messages,
         this.egress.taint ?? '',
-        { pinned: this.pinned, summary: this.summary, checkpoints: this.checkpoints?.list },
+        {
+          pinned: this.pinned,
+          summary: this.summary,
+          checkpoints: this.checkpoints?.list,
+          view3d: this.viewer3d?.scene,
+        },
       );
     } catch {
       // Persistence is best-effort; never break the conversation over it.
@@ -614,6 +625,7 @@ export class Session {
       setPlan: (p) => (this.plan = p),
       readBlocked: (tool, abs) => readBlocked(this.settings.rules, tool, abs, this.cwd, approved),
       canSeeImages: () => modelSeesImages(this.config.host, this.model),
+      viewer3d: this.viewer3d,
       // Without checkpoints nothing can bring a deleted file back, so `rm -rf` keeps asking (see classifyCommand).
       deleteRecoverable: this.checkpoints ? (paths) => this.checkpoints?.canRestore(paths) ?? false : undefined,
       // Reminders may be appended to a stored tool result, hence startsWith.

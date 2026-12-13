@@ -205,6 +205,7 @@ Classifications:
 | slash:/todos | slash | show open todos |  |
 | slash:/trust | slash | trust this project: .quail/settings.toml, shell in .quail/commands, its own language servers |  |
 | slash:/undo | slash | revert the last file change |  |
+| slash:/view3d | slash | open a 3D part (STEP, IGES, STL, OBJ, PLY) for quail to look at: /view3d <path>; alone, says what is open |  |
 | slash:/web | slash | web grounding: off → auto → always |  |
 | tool:ask:calculate | tool | calculate |  |
 | tool:ask:fetch_url | tool | fetch_url |  |
@@ -229,6 +230,7 @@ Classifications:
 | tool:chat:run_command | tool | run_command |  |
 | tool:chat:screen | tool | screen |  |
 | tool:chat:todos | tool | todos |  |
+| tool:chat:view3d | tool | view3d |  |
 | tool:chat:weather | tool | weather |  |
 | tool:chat:web_search | tool | web_search |  |
 | tool:code:calculate | tool | calculate |  |
@@ -243,6 +245,7 @@ Classifications:
 | tool:code:read_file | tool | read_file |  |
 | tool:code:run_command | tool | run_command |  |
 | tool:code:screen | tool | screen |  |
+| tool:code:view3d | tool | view3d |  |
 | tool:code:web_search | tool | web_search |  |
 | tool:code:write_file | tool | write_file |  |
 
@@ -368,6 +371,7 @@ talks to, and every `not-in-browser` id is explained in docs/web/browser-contrac
 | slash:/todos | slash | Type it in the composer; the hub runs it and shows its output |
 | slash:/trust | slash | Type it in the composer; the hub runs it and shows its output |
 | slash:/undo | slash | Type it in the composer; the hub runs it and shows its output |
+| slash:/view3d | slash | Type it in the composer; the hub runs it and shows its output |
 | slash:/web | slash | Type it in the composer; the hub runs it and shows its output |
 
 ## web: engine-only
@@ -400,6 +404,7 @@ talks to, and every `not-in-browser` id is explained in docs/web/browser-contrac
 | tool:chat:route | tool |  |
 | tool:chat:run_command | tool |  |
 | tool:chat:todos | tool |  |
+| tool:chat:view3d | tool |  |
 | tool:chat:weather | tool |  |
 | tool:chat:web_search | tool |  |
 | tool:code:calculate | tool |  |
@@ -413,6 +418,7 @@ talks to, and every `not-in-browser` id is explained in docs/web/browser-contrac
 | tool:code:plan | tool |  |
 | tool:code:read_file | tool |  |
 | tool:code:run_command | tool |  |
+| tool:code:view3d | tool |  |
 | tool:code:web_search | tool |  |
 | tool:code:write_file | tool |  |
 

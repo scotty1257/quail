@@ -2,6 +2,7 @@ import { join } from 'node:path';
 import type { Message } from 'ollama';
 import { detectBuild, detectTest } from '../checks';
 import type { Config } from '../config';
+import type { Viewer3d } from '../model3d/viewer';
 import { canSandbox, type Offline, sandboxRootProblem } from '../sandbox';
 import type { Settings } from '../settings';
 import { scratchRoot } from '../tools/output';
@@ -16,6 +17,7 @@ export interface EgressHost {
   readonly settings: Settings;
   readonly messages: Message[];
   readonly egress: EgressGuard;
+  readonly viewer3d?: Viewer3d;
 }
 
 /**
@@ -32,9 +34,18 @@ export class EgressPolicy {
     return this.egressTaint() ?? callTaint(t.name, args, this.taintContext(t));
   }
 
-  /** Where callTaint looks: the project, this session's own scratch folder, the tool, and the files it wrote. */
+  /**
+   * Where callTaint looks: the project, this session's own scratch folder, the tool, the files it wrote, and the 3D
+   * part open in the conversation's viewer.
+   */
   taintContext(tool: ToolDef): TaintContext {
-    return { cwd: this.s.cwd, scratch: join(scratchRoot(), this.s.id), tool, owns: this.s.egress.owns };
+    return {
+      cwd: this.s.cwd,
+      scratch: join(scratchRoot(), this.s.id),
+      tool,
+      owns: this.s.egress.owns,
+      viewer3d: this.s.viewer3d,
+    };
   }
 
   /**

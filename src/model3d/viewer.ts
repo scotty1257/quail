@@ -1,0 +1,167 @@
+import { type Mesh, ModelError } from './mesh';
+import { buildPart, type Part } from './part';
+import { newScene, reconcile, type Scene, sceneSchema, select } from './scene';
+
+/** What a viewer sends back for a snapshot: the picture, the pieces it shows and how much of it each covers. */
+export interface SnapshotAnswer {
+  /** Base64 PNG, SNAPSHOT size. */
+  png: string;
+  /** Largest share first; share is 0–1 of the picture. */
+  visible: { name: string; share: number }[];
+  /** Flags whose piece is hidden (behind the part or clipped away), drawn dimmed. */
+  hiddenFlags: number[];
+}
+
+/** The way to a viewer that draws the scene. Set by a host that has clients (Task 4); absent means no viewer. */
+export interface ViewerLink {
+  sceneChanged(scene: Scene | undefined, part: Part | undefined): void;
+  /** Rejects with a ModelError (no viewer answered, the picture was too big…) whose message the model reads. */
+  snapshot(numbers: Scene['numbers'], signal: AbortSignal): Promise<SnapshotAnswer>;
+}
+
+/**
+ * Reads a part file for the viewer: the mesh as the file has it, and the file's size and modified time (the
+ * fingerprint a resumed session compares). Injected, because reading files needs Node and this module is also
+ * loaded by the browser client.
+ */
+export type ReadPartFile = (
+  path: string,
+  signal?: AbortSignal,
+) => Promise<{ mesh: Mesh; size: number; mtimeMs: number }>;
+
+/** The last part of a path, for messages. */
+const fileName = (path: string) => path.split('/').pop() || path;
+
+/**
+ * One conversation's part and scene, and the link to whoever draws them. Created once per conversation and handed to
+ * every Session that conversation passes through (/code and /chat build a new Session), so the open part survives a
+ * mode switch; never kept in a tool's closure.
+ */
+export class Viewer3d {
+  link?: ViewerLink;
+  private current?: { part: Part; scene: Scene };
+  private ownerPicked?: string[];
+  private notices: string[] = [];
+  private restoring: Promise<string[]> = Promise.resolve([]);
+  /** Counts opens and restores, so one that finishes after a newer one started doesn't replace it. */
+  private generation = 0;
+
+  constructor(private readonly read: ReadPartFile) {}
+
+  get part(): Part | undefined {
+    return this.current?.part;
+  }
+
+  get scene(): Scene | undefined {
+    return this.current?.scene;
+  }
+
+  /** Reads an absolute path, numbers its pieces and starts a fresh scene. A ModelError says what was wrong. */
+  async open(path: string, signal?: AbortSignal): Promise<Part> {
+    const generation = ++this.generation;
+    const { mesh, size, mtimeMs } = await this.read(path, signal);
+    const part = buildPart(mesh);
+    if (generation !== this.generation) throw new ModelError(`Opening ${fileName(path)} was overtaken by another.`);
+    this.set({ part, scene: newScene({ path, size, mtimeMs }, part) });
+    this.ownerPicked = undefined;
+    return part;
+  }
+
+  /**
+   * Opens a saved scene's file again and puts the scene back: re-read, because the mesh is never saved. Returns
+   * notices in words, also kept for the next turn (takeNotices): the file is gone or unreadable (no part then), or
+   * it changed (the view kept; flags, colours and selection on pieces it no longer has dropped).
+   */
+  restore(saved: Scene, signal?: AbortSignal): Promise<string[]> {
+    const generation = ++this.generation;
+    this.restoring = this.reopen(saved, generation, signal).then((notices) => {
+      this.notices.push(...notices);
+      return notices;
+    });
+    return this.restoring;
+  }
+
+  /**
+   * Restores a scene as the session database saved it (JSON text). A saved scene is checked against sceneSchema
+   * first and never trusted: one that doesn't parse or doesn't match is dropped, with a notice saying so.
+   */
+  restoreSaved(json: string, signal?: AbortSignal): Promise<string[]> {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(json);
+    } catch {
+      parsed = undefined;
+    }
+    const checked = sceneSchema.safeParse(parsed);
+    if (checked.success) return this.restore(checked.data, signal);
+    const notices = [
+      "The saved 3D view for this conversation couldn't be read, so it was dropped. Open the part again with /view3d <path>.",
+    ];
+    this.notices.push(...notices);
+    this.restoring = Promise.resolve(notices);
+    return this.restoring;
+  }
+
+  private async reopen(saved: Scene, generation: number, signal?: AbortSignal): Promise<string[]> {
+    const name = fileName(saved.file.path);
+    let read: Awaited<ReturnType<ReadPartFile>>;
+    let part: Part;
+    try {
+      read = await this.read(saved.file.path, signal);
+      part = buildPart(read.mesh);
+    } catch (e) {
+      // Never a rejection: restore runs unawaited when a session is built, and its failure is a notice, not a crash.
+      if (generation === this.generation) this.set(undefined);
+      const why = e instanceof ModelError ? e.message : `quail couldn't read ${name}: ${(e as Error).message}.`;
+      return [`The 3D part this conversation had open couldn't be opened again. ${why}`];
+    }
+    if (generation !== this.generation) return [];
+    const changed = read.size !== saved.file.size || read.mtimeMs !== saved.file.mtimeMs;
+    const { scene, dropped } = reconcile({ ...saved, file: { path: saved.file.path, ...sizeAndTime(read) } }, part);
+    this.set({ part, scene });
+    if (!changed && dropped.length === 0) return [];
+    const what = changed
+      ? `${name} changed since this conversation last had it open. The view is kept`
+      : 'The view is kept';
+    return [`${what}${dropped.length ? `; dropped ${dropped.join(', ')}, on pieces it no longer has` : ''}.`];
+  }
+
+  /** Resolves once a restore in progress has finished, to that restore's notices (none when there was none). */
+  settled(): Promise<string[]> {
+    return this.restoring;
+  }
+
+  /** Notices not yet shown (from a restore), once. */
+  takeNotices(): string[] {
+    const out = this.notices;
+    this.notices = [];
+    return out;
+  }
+
+  /** Sets the scene (the part stays) and tells the link. Ignored with no part open: a scene needs its part. */
+  update(next: Scene): void {
+    if (!this.current) return;
+    this.set({ part: this.current.part, scene: next });
+  }
+
+  /** The owner's selection since the last call, once (for <context>). */
+  takeOwnerSelection(): string[] | undefined {
+    const picked = this.ownerPicked;
+    this.ownerPicked = undefined;
+    return picked;
+  }
+
+  /** The owner selected these pieces in a viewer: the scene's selection becomes them, and the next turn is told. */
+  ownerSelected(names: string[]): void {
+    if (!this.current) return;
+    this.update(select(this.current.scene, names));
+    this.ownerPicked = [...this.current.scene.selection];
+  }
+
+  private set(next: { part: Part; scene: Scene } | undefined): void {
+    this.current = next;
+    this.link?.sceneChanged(next?.scene, next?.part);
+  }
+}
+
+const sizeAndTime = (r: { size: number; mtimeMs: number }) => ({ size: r.size, mtimeMs: r.mtimeMs });

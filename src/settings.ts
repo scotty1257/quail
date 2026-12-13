@@ -633,7 +633,7 @@ function untrustedNotice(needs: string[], again: boolean, caveat?: string, note?
 // ── permission rules ────────────────────────────────────────────────────────
 
 /** Tools that read files: read_file's deny and ask rules cover their path too, so a grep can't read what they block. */
-const READ_TOOLS = new Set(['read_file', 'grep', 'list_dir', 'code_nav']);
+const READ_TOOLS = new Set(['read_file', 'grep', 'list_dir', 'code_nav', 'view3d']);
 /** Tools that read a whole folder at `path` (default `.`): a rule covering everything below that folder covers them. */
 const FOLDER_TOOLS = new Set(['grep', 'list_dir']);
 /** A name below a folder, to ask whether a rule covers the folder's whole contents (`secrets/**` covers `secrets`). */

@@ -24,6 +24,7 @@ import { cmdCompact, cmdDiff, cmdRetry, cmdRewind, cmdUndo } from './history';
 import type { CommandHandler, CommandHost } from './host';
 import { cmdConnect, cmdHeavy, cmdModel } from './model';
 import { cmdConfig, cmdCopy, cmdExport, cmdMemory, cmdResume, cmdSwitchMode, cmdTodos } from './session';
+import { cmdView3d } from './view3d';
 
 export type { CommandContext, CommandHandler, CommandHost, ModelChoices, PickItem, Tone } from './host';
 export { onOff, wantedOn } from './host';
@@ -65,6 +66,7 @@ const HANDLERS: Record<string, CommandHandler> = {
   '/config': cmdConfig,
   '/settings': (c) => c.host.open('settings'),
   '/doctor': cmdDoctor,
+  '/view3d': cmdView3d,
   '/exit': cmdExit,
 };
 
