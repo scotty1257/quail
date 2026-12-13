@@ -4,7 +4,6 @@ import { createRoot } from 'react-dom/client';
 import './astryx.css';
 import './app.css';
 import { Attention } from './attention';
-import { sendLine } from './composer';
 import { Connection, type ConnectionState, readSignedIn } from './connection';
 import { loadRecent, recentItems } from './recent';
 import { parseRoute, type Route, routePath, scrollKey } from './router';
@@ -14,7 +13,7 @@ import { trackViewport } from './viewport';
 import { ApprovePage } from './views/Approve';
 import { Conversation } from './views/Conversation';
 import { HealthPage } from './views/Health';
-import { type FirstMessage, HomePage, type StartOptions, startConversation } from './views/Home';
+import { type Handover, HomePage, type StartOptions, startConversation } from './views/Home';
 import { MemoryPage } from './views/Memory';
 import { ProjectsPage } from './views/Projects';
 import { Page } from './views/page';
@@ -139,19 +138,13 @@ function App() {
     }
   }, [route]);
 
-  // A conversation opens, shows, and then takes the first line typed on home; a failed first send is reported here,
-  // since home has gone by then, and its text waits in the new conversation's composer.
+  // A conversation opens and shows; what home hands it (its first message) waits for its composer, which sends it.
   const open = useCallback(
-    (o: StartOptions, first?: FirstMessage) =>
+    (o: StartOptions, handover?: Handover) =>
       startConversation(
-        {
-          open: (params) => conversations.open(params),
-          show: (id) => go({ page: 'conversation', id }),
-          send: (id, text, images) => sendLine(connection, id, text, { images }),
-          fail: setError,
-        },
+        { open: (params) => conversations.open(params), show: (id) => go({ page: 'conversation', id }) },
         o,
-        first,
+        handover,
       ),
     [go],
   );
@@ -184,7 +177,7 @@ function Body({
   search,
 }: {
   route: Route;
-  open: (o: StartOptions, first?: FirstMessage) => Promise<void>;
+  open: (o: StartOptions, handover?: Handover) => Promise<void>;
   go: (route: Route) => void;
   search: (route: Route) => void;
 }) {

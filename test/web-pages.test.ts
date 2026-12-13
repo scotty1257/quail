@@ -10,7 +10,7 @@ import { parseRoute, routePath, scrollKey } from '../web/src/router';
 import { ApproveView, approveDevice, pendingDevice } from '../web/src/views/Approve';
 import { SUGGESTIONS } from '../web/src/views/Brand';
 import { HealthPage, HealthStats } from '../web/src/views/Health';
-import { HomePage, loadHome, type StartSteps, startConversation, startFolder } from '../web/src/views/Home';
+import { HomePage, leftover, loadHome, type StartSteps, startConversation, startFolder } from '../web/src/views/Home';
 import { Fact, MemoryPage, MemoryView, memoryActions } from '../web/src/views/Memory';
 import { cloneParams, ProjectItem, ProjectsPage } from '../web/src/views/Projects';
 import { PromptDialog } from '../web/src/views/PromptDialog';
@@ -263,7 +263,7 @@ describe('the home page', () => {
 });
 
 describe('starting a conversation from home', () => {
-  /** Steps that write down what happens, with any of them replaced. */
+  /** Steps that write down what happens and, at the moment it is shown, what the new conversation's composer finds. */
   const record = (over: Partial<StartSteps> = {}) => {
     const log: string[] = [];
     const steps: StartSteps = {
@@ -271,11 +271,10 @@ describe('starting a conversation from home', () => {
         log.push(`open ${o.mode}${o.today ? ' today' : ''} in ${o.cwd}`);
         return 's1';
       },
-      show: (id) => log.push(`show ${id}`),
-      send: async (id, text, images) => {
-        log.push(`send ${text} to ${id} with ${images.length} images`);
+      show: (id) => {
+        const draft = takeDraft(id);
+        log.push(`show ${id}${draft ? ` with ${JSON.stringify(draft)}` : ''}`);
       },
-      fail: (message) => log.push(`fail: ${message}`),
       ...over,
     };
     return { log, steps };
@@ -294,44 +293,47 @@ describe('starting a conversation from home', () => {
     });
   });
 
-  it('opens the conversation, shows it, then sends the first line to it', async () => {
+  it("sends nothing itself: it hands the first message to the new conversation's composer, then shows it", async () => {
+    takeDraft('s1');
     const { log, steps } = record();
-    await startConversation(steps, { cwd: '/srv/p', mode: 'code' }, { text: 'fix the test', images: ['aGk='] });
-    expect(log).toEqual(['open code in /srv/p', 'show s1', 'send fix the test to s1 with 1 images']);
+    await startConversation(
+      steps,
+      { cwd: '/srv/p', mode: 'code' },
+      { text: 'fix the test', images: ['aGk='], send: true },
+    );
+    expect(log).toEqual(['open code in /srv/p', 'show s1 with {"text":"fix the test","images":["aGk="],"send":true}']);
   });
 
-  it("opens today's briefing without sending anything", async () => {
+  it("carries what was left in home's box into today's briefing, unsent", async () => {
     const { log, steps } = record();
-    await startConversation(steps, { cwd: '/srv/p', mode: 'chat', today: true });
-    expect(log).toEqual(['open chat today in /srv/p', 'show s1']);
+    await startConversation(steps, { cwd: '/srv/p', mode: 'chat', today: true }, leftover('half a thought', []));
+    expect(log).toEqual([
+      'open chat today in /srv/p',
+      'show s1 with {"text":"half a thought","images":[],"send":false}',
+    ]);
+    const bare = record();
+    await startConversation(bare.steps, { cwd: '/srv/p', mode: 'chat', today: true }, leftover('  ', []));
+    expect(bare.log).toEqual(['open chat today in /srv/p', 'show s1']);
   });
 
-  it('rejects when the conversation does not open, so the home composer keeps the text', async () => {
+  it('keeps an empty box out of the handover, and attached images in it', () => {
+    expect(leftover('', [])).toBeUndefined();
+    expect(leftover(' \n ', [])).toBeUndefined();
+    expect(leftover('', ['aGk='])).toEqual({ text: '', images: ['aGk='], send: false });
+    expect(leftover('note', [])).toEqual({ text: 'note', images: [], send: false });
+  });
+
+  it('rejects when the conversation does not open, and hands nothing over, so home keeps the text', async () => {
     takeDraft();
     const { log, steps } = record({
       open: async () => {
         throw new Error('No such folder.');
       },
     });
-    await expect(startConversation(steps, { cwd: '/srv/p', mode: 'chat' }, { text: 'hi', images: [] })).rejects.toThrow(
-      'No such folder.',
-    );
+    const first = { text: 'hi', images: [], send: true };
+    await expect(startConversation(steps, { cwd: '/srv/p', mode: 'chat' }, first)).rejects.toThrow('No such folder.');
     expect(log).toEqual([]);
     expect(takeDraft()).toBeUndefined();
-  });
-
-  it('puts the text back in the new conversation and tells the banner when the first send fails', async () => {
-    takeDraft('s1');
-    const { log, steps } = record({
-      send: async () => {
-        throw new Error('The engine is busy.');
-      },
-    });
-    await startConversation(steps, { cwd: '/srv/p', mode: 'chat' }, { text: 'hello', images: [] });
-    expect(log).toEqual(['open chat in /srv/p', 'show s1', 'fail: The engine is busy.']);
-    // Home's composer must not take it on its way out: the draft waits for the conversation's.
-    expect(takeDraft()).toBeUndefined();
-    expect(takeDraft('s1')).toBe('hello');
   });
 });
 

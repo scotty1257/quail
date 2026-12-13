@@ -16,7 +16,7 @@ import {
   submitLine,
 } from '../composer';
 import type { Connection } from '../connection';
-import { subscribeDraft, takeDraft } from '../draft';
+import { receiveDraft, subscribeDraft } from '../draft';
 
 interface Suggestion {
   value: string;
@@ -54,7 +54,8 @@ function readImage(file: File): Promise<string> {
  * images come in by paste, drop or the picker. Stop interrupts the turn.
  *
  * On the home page it runs before a conversation exists: no `sessionId`, so no `@` menu (paths complete in a
- * conversation's folder), and `onSend` takes each line in place of the conversation's own request.
+ * conversation's folder), and `onSend` takes each line in place of the conversation's own request. A conversation's
+ * composer sends the first message home hands it (a draft marked to send) as soon as it mounts.
  */
 export function Composer({
   connection,
@@ -64,6 +65,8 @@ export function Composer({
   onError,
   footer,
   onSend,
+  held = false,
+  onDraftChange,
 }: {
   connection: Pick<Connection, 'request'>;
   /** The conversation it writes to; none on the home page. */
@@ -75,6 +78,10 @@ export function Composer({
   /** The footer row: the status line in a conversation, the Mode and Project pickers on home. */
   footer?: ReactNode;
   onSend?: ComposerTarget['onSend'];
+  /** Home is opening a conversation: the box is read-only and nothing sends or attaches until it opens. */
+  held?: boolean;
+  /** Hears what is in the box as it changes: home carries what is left there into a conversation it opens. */
+  onDraftChange?: (text: string, images: string[]) => void;
 }): ReactNode {
   const [text, setText] = useState('');
   const [images, setImages] = useState<string[]>([]);
@@ -84,21 +91,37 @@ export function Composer({
   const area = useRef<HTMLTextAreaElement>(null);
   const areaId = useId();
   const menuRef = useRef<HTMLDivElement>(null);
-  const placeholder = composerPlaceholder({ busy, files: sessionId !== undefined });
+  const placeholder = composerPlaceholder({ busy, files: sessionId !== undefined, held });
   const picker = useRef<HTMLInputElement>(null);
 
-  // A suggested prompt leaves its text as a draft: show it in the box and focus it, but never send it. A draft meant
-  // for one conversation (a first message from home that failed to send) waits for that conversation's composer.
+  // A draft waiting for this composer: a suggested prompt is shown in the box, unsent; the first message home handed
+  // to this conversation is sent at once, by the same path as Enter, so a failure leaves it here with this
+  // conversation's error line. The draft is taken, so it is sent once however often this runs. Either way the box
+  // takes focus, which home's box had until the page moved on.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: drafts are looked for on mount, on a new conversation and when one arrives.
   useEffect(() => {
-    const take = () => {
-      const draft = takeDraft(sessionId);
-      if (draft === undefined) return;
-      setText(draft);
-      area.current?.focus();
-    };
+    const take = () =>
+      receiveDraft(sessionId, {
+        fill: (draft) => {
+          setText(draft.text);
+          if (draft.images.length) setImages((now) => [...now, ...draft.images]);
+          area.current?.focus();
+        },
+        send: (draft) => {
+          area.current?.focus();
+          // React runs this effect just before Conversation's, which subscribes to the effects a command asks for
+          // (/settings), in one synchronous flush; a microtask starts the send after that flush, so the reply can
+          // never arrive before the subscription.
+          queueMicrotask(() => void deliver(draft.text, draft.images, busy));
+        },
+      });
     take();
     return subscribeDraft(take);
   }, [sessionId]);
+
+  useEffect(() => {
+    onDraftChange?.(text, images);
+  }, [text, images, onDraftChange]);
 
   // The arrow keys move the highlight through a menu that scrolls; keep the highlighted row in view.
   // biome-ignore lint/correctness/useExhaustiveDependencies: the row moves with the selection or the list alone.
@@ -134,12 +157,18 @@ export function Composer({
 
   async function send(queued: boolean) {
     const line = text.trim();
-    if (!line) return;
+    if (!line || held) return;
     setText('');
     setImages([]);
     setMenu('none');
-    await submitLine({ connection, sessionId, onSend }, line, { images, queue: queued }, (back, message) => {
-      setText(back);
+    await deliver(line, images, queued);
+  }
+
+  /** Sends a line and its images; when that fails, both go back in the box and onError says why. */
+  async function deliver(line: string, sent: string[], queued: boolean) {
+    await submitLine({ connection, sessionId, onSend }, line, { images: sent, queue: queued }, (back, message) => {
+      setText(back.text);
+      setImages((now) => [...back.images, ...now]);
       onError(message);
     });
   }
@@ -152,7 +181,7 @@ export function Composer({
 
   async function addImages(files: Iterable<File>) {
     const pictures = [...files].filter((f) => f.type.startsWith('image/'));
-    if (!pictures.length) return;
+    if (!pictures.length || held) return;
     const read = await Promise.all(pictures.map(readImage));
     setImages((now) => [...now, ...read]);
   }
@@ -166,7 +195,7 @@ export function Composer({
     }
     const action = composerKey(
       { key: e.key, shiftKey: e.shiftKey, composing: e.nativeEvent.isComposing },
-      { text, busy, menu },
+      { text, busy, menu, held },
     );
     switch (action.type) {
       case 'send':
@@ -230,6 +259,7 @@ export function Composer({
           if (sessionId) void connection.request('turn.interrupt', { sessionId }).catch(() => {});
         }}
         isStopShown={busy}
+        isDisabled={held}
         placeholder={placeholder}
         drawer={
           images.length > 0 && (
@@ -261,6 +291,7 @@ export function Composer({
               variant="ghost"
               label="Attach an image"
               icon={<Icon icon="upload" />}
+              isDisabled={held}
               onClick={() => picker.current?.click()}
             />
           </>
@@ -277,6 +308,7 @@ export function Composer({
               className="composer-text"
               value={text}
               rows={1}
+              readOnly={held}
               placeholder={placeholder}
               onChange={(e) => setText(e.target.value)}
               onKeyDown={onKeyDown}

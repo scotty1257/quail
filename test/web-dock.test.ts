@@ -4,7 +4,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { Connection } from '../web/src/connection';
-import { setDraft, subscribeDraft, takeDraft } from '../web/src/draft';
+import { type Draft, receiveDraft, setDraft, subscribeDraft, takeDraft } from '../web/src/draft';
 import { Composer } from '../web/src/views/Composer';
 
 const connection = { request: () => new Promise(() => {}) } as unknown as Connection;
@@ -18,7 +18,7 @@ describe('the draft store', () => {
   it('hands a draft over once', () => {
     takeDraft();
     setDraft('hello');
-    expect(takeDraft()).toBe('hello');
+    expect(takeDraft()).toEqual({ text: 'hello', images: [], send: false });
     expect(takeDraft()).toBeUndefined();
   });
 
@@ -39,11 +39,42 @@ describe('the draft store', () => {
     // Home's composer has no conversation, and another conversation's is not the one it is for.
     expect(takeDraft()).toBeUndefined();
     expect(takeDraft('s2')).toBeUndefined();
-    expect(takeDraft('s1')).toBe('the first message');
+    expect(takeDraft('s1')?.text).toBe('the first message');
     expect(takeDraft('s1')).toBeUndefined();
     // A draft meant for no conversation in particular goes to whichever composer takes it first.
     setDraft('a suggestion');
-    expect(takeDraft('s2')).toBe('a suggestion');
+    expect(takeDraft('s2')?.text).toBe('a suggestion');
+  });
+
+  /** Receives the waiting draft for `sessionId`, writing down what the composer was asked to do with it. */
+  const receive = (sessionId: string | undefined, log: string[]) =>
+    receiveDraft(sessionId, {
+      fill: (d: Draft) => log.push(`fill ${d.text} ${d.images.join(',')}`),
+      send: (d: Draft) => log.push(`send ${d.text} ${d.images.join(',')}`),
+    });
+
+  it('sends a draft marked to send exactly once, with its images, however often the composer looks', () => {
+    takeDraft('s1');
+    setDraft('fix the test', 's1', { send: true, images: ['aGk='] });
+    const log: string[] = [];
+    // Mounting, an effect run again (React's StrictMode runs each twice), and a later draft arriving all call it.
+    receive('s1', log);
+    receive('s1', log);
+    receive('s1', log);
+    expect(log).toEqual(['send fix the test aGk=']);
+  });
+
+  it("leaves a draft marked to send to its own conversation's composer, and fills the box with one that is not", () => {
+    takeDraft();
+    setDraft('fix the test', 's1', { send: true });
+    const log: string[] = [];
+    receive(undefined, log);
+    receive('s2', log);
+    expect(log).toEqual([]);
+    receive('s1', log);
+    setDraft('find the failing test here and fix it');
+    receive('s2', log);
+    expect(log).toEqual(['send fix the test ', 'fill find the failing test here and fix it ']);
   });
 });
 
@@ -90,6 +121,21 @@ describe('the composer markup', () => {
     expect(html).toContain('Mode and Project');
     expect(html).toMatch(/aria-label="Send/);
     expect(html).not.toContain('Waiting to send');
+  });
+
+  it('holds while a conversation opens: the box is read-only, and send and attach are off', () => {
+    const held = renderToStaticMarkup(
+      createElement(Composer, { connection, onSend: async () => {}, onError: () => {}, held: true }),
+    );
+    expect(held).toMatch(/<textarea[^>]*\sreadonly=""/i);
+    expect(held).toContain('placeholder="Opening the conversation…"');
+    expect(held).toMatch(
+      /<button[^>]*aria-label="Attach an image"[^>]*aria-disabled="true"|<button[^>]*aria-disabled="true"[^>]*aria-label="Attach an image"/,
+    );
+    const free = renderToStaticMarkup(
+      createElement(Composer, { connection, onSend: async () => {}, onError: () => {} }),
+    );
+    expect(free).not.toMatch(/<textarea[^>]*\sreadonly/i);
   });
 
   it('lists the messages waiting to send', () => {
@@ -139,6 +185,18 @@ function badNesting(markup: string): string[] {
   }
   return bad;
 }
+
+describe("the composer's drafts", () => {
+  it('takes only the drafts meant for its own conversation, and sends one that is marked to send', () => {
+    // A static render runs no effects, so the wiring is read here; the behaviour is tested on receiveDraft above.
+    const source = readFileSync(join(__dirname, '..', 'web', 'src', 'views', 'Composer.tsx'), 'utf8');
+    expect(source).toMatch(/receiveDraft\(sessionId, \{/);
+    expect(source).not.toMatch(/takeDraft\(/);
+    expect(source).toMatch(
+      /send: \(draft\) => \{[^}]*queueMicrotask\(\(\) => void deliver\(draft\.text, draft\.images/,
+    );
+  });
+});
 
 describe('the suggestion menu', () => {
   it('holds focus in the message box while a row is pressed, so a phone keeps its keyboard up', () => {

@@ -33,6 +33,13 @@ describe('composerKey', () => {
     expect(composerKey(key('Escape'), state({ menu: 'commands' }))).toEqual({ type: 'closeMenu' });
   });
 
+  it('while a conversation opens from home, no key acts, so the box keeps its text and nothing sends twice', () => {
+    for (const k of [key('Enter'), key('Enter', { shiftKey: true }), key('/'), key('ArrowUp'), key('Tab')])
+      expect(composerKey(k, state({ held: true, text: 'more' }))).toEqual({ type: 'none' });
+    expect(composerKey(key('Enter'), state({ held: true, menu: 'commands' }))).toEqual({ type: 'none' });
+    expect(composerKey(key('Enter'), state({ held: false }))).toEqual({ type: 'send' });
+  });
+
   it('sending while busy queues, and up brings the last queued message back', () => {
     expect(composerKey(key('Enter'), state({ busy: true }))).toEqual({ type: 'queue' });
     expect(composerKey(key('ArrowUp'), state({ busy: true, text: '' }))).toEqual({ type: 'recall' });
@@ -116,23 +123,23 @@ describe('sending a line', () => {
       },
       'hello',
       { images: ['aGk='], queue: false },
-      (text) => failed.push(text),
+      (back) => failed.push(back.text),
     );
     expect(taken).toEqual([['hello', ['aGk=']]]);
     expect(sent).toEqual([]);
     expect(failed).toEqual([]);
   });
 
-  it('gives the text back with the reason when onSend refuses it', async () => {
+  it('gives the text and the images back with the reason when onSend refuses it', async () => {
     const { connection } = recording();
-    const failed: [string, string][] = [];
+    const failed: [{ text: string; images: string[] }, string][] = [];
     const onSend = async () => {
       throw new Error('Quail is still loading. Send again in a moment.');
     };
-    await submitLine({ connection, onSend }, 'hello', { images: [], queue: false }, (text, message) =>
-      failed.push([text, message]),
+    await submitLine({ connection, onSend }, 'hello', { images: ['aGk='], queue: false }, (back, message) =>
+      failed.push([back, message]),
     );
-    expect(failed).toEqual([['hello', 'Quail is still loading. Send again in a moment.']]);
+    expect(failed).toEqual([[{ text: 'hello', images: ['aGk='] }, 'Quail is still loading. Send again in a moment.']]);
   });
 
   it('sends to the conversation without onSend, and gives the text back when the engine refuses it', async () => {
@@ -140,20 +147,21 @@ describe('sending a line', () => {
     await submitLine({ connection: ok.connection, sessionId: 's1' }, 'hi', { images: [], queue: true }, () => {});
     expect(ok.sent).toEqual([['turn.submit', { sessionId: 's1', text: 'hi', queue: true }]]);
     const refused = recording('The engine is busy.');
-    const failed: [string, string][] = [];
+    const failed: [{ text: string; images: string[] }, string][] = [];
     await submitLine(
       { connection: refused.connection, sessionId: 's1' },
-      '/help',
-      { images: [], queue: false },
-      (text, message) => failed.push([text, message]),
+      'look at this',
+      { images: ['aGk=', 'aGkh'], queue: false },
+      (back, message) => failed.push([back, message]),
     );
-    expect(failed).toEqual([['/help', 'The engine is busy.']]);
+    // The images go back with the text, so a failed send loses nothing the owner attached.
+    expect(failed).toEqual([[{ text: 'look at this', images: ['aGk=', 'aGkh'] }, 'The engine is busy.']]);
   });
 
   it('keeps the text when there is neither a conversation nor onSend, rather than dropping it', async () => {
     const { sent, connection } = recording();
     const failed: string[] = [];
-    await submitLine({ connection }, 'hello', { images: [], queue: false }, (text) => failed.push(text));
+    await submitLine({ connection }, 'hello', { images: [], queue: false }, (back) => failed.push(back.text));
     expect(failed).toEqual(['hello']);
     expect(sent).toEqual([]);
   });
@@ -164,5 +172,9 @@ describe('the placeholder', () => {
     expect(composerPlaceholder({ busy: false, files: true })).toBe('Message Quail, / for commands, @ for files');
     expect(composerPlaceholder({ busy: false, files: false })).toBe('Message Quail, / for commands');
     expect(composerPlaceholder({ busy: true, files: true })).toBe('Quail is working. Type to queue a message');
+  });
+
+  it('says the conversation is opening while home holds the box', () => {
+    expect(composerPlaceholder({ busy: false, files: false, held: true })).toBe('Opening the conversation…');
   });
 });

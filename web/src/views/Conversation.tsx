@@ -124,7 +124,7 @@ export function Conversation({
               mode={state.status.mode}
               model={state.status.model || undefined}
               cwd={state.status.cwd}
-              onPick={setDraft}
+              onPick={(text) => setDraft(text)}
             />
             {/* Between sending and the first block arriving, the welcome still shows and quail says it is working. */}
             {busyLine}

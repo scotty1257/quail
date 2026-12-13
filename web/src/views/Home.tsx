@@ -1,8 +1,8 @@
 import { Button } from '@astryxdesign/core/Button';
 import { Selector } from '@astryxdesign/core/Selector';
 import { Text } from '@astryxdesign/core/Text';
-import { type ReactNode, useMemo, useState } from 'react';
-import { setDraft } from '../draft';
+import { type ReactNode, useCallback, useMemo, useRef, useState } from 'react';
+import { type Draft, setDraft } from '../draft';
 import { Bird } from './Bird';
 import { Suggestions } from './Brand';
 import { Composer } from './Composer';
@@ -18,10 +18,16 @@ export interface StartOptions {
   today?: boolean;
 }
 
-/** The owner's first line, typed on home, and the images attached to it. */
-export interface FirstMessage {
-  text: string;
-  images: string[];
+/**
+ * What home hands the conversation it opens, for that conversation's composer: the first message, marked to send, or
+ * what was left unsent in home's box when today's briefing opened.
+ */
+export type Handover = Draft;
+
+/** What is left in home's box, to carry into a conversation it opens; nothing when the box is empty. */
+export function leftover(text: string, images: string[]): Handover | undefined {
+  if (!text.trim() && !images.length) return undefined;
+  return { text, images, send: false };
 }
 
 interface HomeData {
@@ -58,33 +64,24 @@ export function startFolder(
   return cwd ? { cwd } : { error: 'The server has no folder to work in. Check QUAIL_PROJECTS_DIR.' };
 }
 
-/** The parts of starting a conversation from home, which main.tsx wires to the store, the router and the banner. */
+/** The parts of starting a conversation from home, which main.tsx wires to the store and the router. */
 export interface StartSteps {
   /** Opens the conversation and resolves with its id. */
   open: (o: StartOptions) => Promise<string>;
   /** Shows the conversation in place of home. */
   show: (sessionId: string) => void;
-  /** Sends a line to it: a command or a message. */
-  send: (sessionId: string, text: string, images: string[]) => Promise<unknown>;
-  /** Reports a failure home can no longer show, because the page has moved on: the app's error banner. */
-  fail: (message: string) => void;
 }
 
 /**
- * Opens a conversation, shows it, then sends the owner's first line to it. It rejects only when the conversation did
- * not open, so the home composer puts the text back and says why. After that home is gone, so a failed first send
- * leaves the text as a draft for the new conversation's composer and reports through the app's banner instead.
+ * Opens a conversation, leaves `handover` for its composer, then shows it. Home sends nothing itself: the
+ * conversation's composer sends a first message when it mounts, which is no earlier than the conversation listens for
+ * the effects a command asks for (/settings), and a failed send stays in that composer with its own error line. This
+ * rejects only when the conversation did not open, so home's composer puts the text back and says why.
  */
-export async function startConversation(steps: StartSteps, o: StartOptions, first?: FirstMessage): Promise<void> {
+export async function startConversation(steps: StartSteps, o: StartOptions, handover?: Handover): Promise<void> {
   const sessionId = await steps.open(o);
+  if (handover) setDraft(handover.text, sessionId, { send: handover.send, images: handover.images });
   steps.show(sessionId);
-  if (!first) return;
-  try {
-    await steps.send(sessionId, first.text, first.images);
-  } catch (e) {
-    setDraft(first.text, sessionId);
-    steps.fail((e as Error).message);
-  }
 }
 
 const MODES = [
@@ -103,7 +100,7 @@ export function HomePage({
   onStart,
 }: {
   request: Request;
-  onStart: (o: StartOptions, first?: FirstMessage) => Promise<void>;
+  onStart: (o: StartOptions, handover?: Handover) => Promise<void>;
 }): ReactNode {
   const [mode, setMode] = useState<Mode>('chat');
   const [project, setProject] = useState('');
@@ -113,13 +110,19 @@ export function HomePage({
   const [starting, run] = usePending();
   const connection = useMemo(() => ({ request }), [request]);
   const folder = (chosen: string) => startFolder(chosen, data?.roots, loaded.error !== undefined);
+  // What is in the box now, carried into today's briefing so nothing typed here is lost when the page moves on.
+  const box = useRef<{ text: string; images: string[] }>({ text: '', images: [] });
+  const onDraftChange = useCallback((text: string, images: string[]) => {
+    box.current = { text, images };
+  }, []);
 
-  // A rejection here puts the text back in the composer and shows the sentence above it.
+  // A rejection here puts the text back in the composer and shows the sentence above it. While a start is pending
+  // the composer is held, so this is not called again until the conversation opens or fails to.
   const send = async (text: string, images: string[]) => {
     const where = folder(project);
     if ('error' in where) throw new Error(where.error);
     const started = await run(async () => {
-      await onStart({ cwd: where.cwd, mode }, { text, images });
+      await onStart({ cwd: where.cwd, mode }, { text, images, send: true });
       return true;
     });
     if (!started) throw new Error('A conversation is already starting. Send this once it opens.');
@@ -127,7 +130,8 @@ export function HomePage({
   const briefing = () => {
     const where = folder('');
     if ('error' in where) return setError(where.error);
-    run(() => onStart({ cwd: where.cwd, mode: 'chat', today: true })).catch((e: Error) => setError(e.message));
+    const carried = leftover(box.current.text, box.current.images);
+    run(() => onStart({ cwd: where.cwd, mode: 'chat', today: true }, carried)).catch((e: Error) => setError(e.message));
   };
 
   const pickers = (
@@ -167,7 +171,14 @@ export function HomePage({
       <div className="home-compose">
         <ErrorLine text={error} onDismiss={() => setError(undefined)} />
         <LoadError what="projects" error={loaded.error} onRetry={loaded.reload} />
-        <Composer connection={connection} onSend={send} onError={setError} footer={pickers} />
+        <Composer
+          connection={connection}
+          onSend={send}
+          onError={setError}
+          footer={pickers}
+          held={starting}
+          onDraftChange={onDraftChange}
+        />
       </div>
       <Button variant="secondary" label="Today's briefing" isDisabled={!data || starting} onClick={briefing} />
       <Suggestions disabled={!data || starting} onPick={(text) => setDraft(text)} />

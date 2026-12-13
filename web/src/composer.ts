@@ -7,6 +7,11 @@ export interface ComposerState {
   busy: boolean;
   /** The open menu: the slash commands, the @ file paths, or none. */
   menu: 'none' | 'commands' | 'files';
+  /**
+   * Home is opening a conversation with the last line sent. No key acts until it opens: a second Enter would start a
+   * second conversation, and text typed now would vanish with home, so the box is read-only and keeps what it has.
+   */
+  held?: boolean;
 }
 
 export type ComposerAction =
@@ -29,7 +34,7 @@ export function composerKey(
   e: { key: string; shiftKey: boolean; composing: boolean },
   state: ComposerState,
 ): ComposerAction {
-  if (e.composing) return { type: 'none' };
+  if (e.composing || state.held) return { type: 'none' };
   if (state.menu !== 'none') {
     if (e.key === 'Escape') return { type: 'closeMenu' };
     if ((e.key === 'Enter' && !e.shiftKey) || e.key === 'Tab') return { type: 'pick' };
@@ -79,9 +84,11 @@ export function holdFocus(e: { preventDefault: () => void }): void {
 
 /**
  * The composer's hint. `@` completes paths in a conversation's folder, so it is offered only where there is one (not
- * on the home page, before a conversation exists); while a turn runs, the hint says a message will wait its turn.
+ * on the home page, before a conversation exists); while a turn runs, the hint says a message will wait its turn, and
+ * while home holds the box it says why nothing can be typed.
  */
-export function composerPlaceholder(o: { busy: boolean; files: boolean }): string {
+export function composerPlaceholder(o: { busy: boolean; files: boolean; held?: boolean }): string {
+  if (o.held) return 'Opening the conversation…';
   if (o.busy) return 'Quail is working. Type to queue a message';
   return o.files ? 'Message Quail, / for commands, @ for files' : 'Message Quail, / for commands';
 }
@@ -116,20 +123,21 @@ export interface ComposerTarget {
 
 /**
  * Sends what the owner typed: to `onSend` when the page gave one, else to the conversation (sendLine). The composer
- * has already cleared its box, so a failure hands the text and the reason to `failed`, which puts the text back and
- * shows why; the owner never loses what they wrote. With neither a conversation nor `onSend` that is a failure too.
+ * has already cleared its box, so a failure hands the text, the images and the reason to `failed`, which puts them
+ * back and shows why; the owner never loses what they wrote or attached. With neither a conversation nor `onSend`
+ * that is a failure too.
  */
 export async function submitLine(
   target: ComposerTarget,
   line: string,
   o: { images: string[]; queue: boolean },
-  failed: (text: string, message: string) => void,
+  failed: (back: { text: string; images: string[] }, message: string) => void,
 ): Promise<void> {
   try {
     if (target.onSend) await target.onSend(line, o.images);
     else if (target.sessionId) await sendLine(target.connection, target.sessionId, line, o);
     else throw new Error('There is no conversation to send this to. Start one from New.');
   } catch (e) {
-    failed(line, (e as Error).message);
+    failed({ text: line, images: o.images }, (e as Error).message);
   }
 }
