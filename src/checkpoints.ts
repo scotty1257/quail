@@ -230,12 +230,31 @@ export class Checkpoints {
    * file: one it can't read, or a nested repository with no commit yet. That is a snapshot without those files, not a
    * failed one; treating it as failed left such a project with no checkpoints at all (#183). The skipped files stay
    * untracked, so canRestore never calls them recoverable. Anything else (a locked index, a timeout) still throws.
+   *
+   * It also throws when a skipped file is one the index already holds. Its staged copy is then an older one, and a
+   * snapshot built from it would call the file restorable and let a rewind write the old copy over the newer one.
    */
   private async add(args: string[]) {
     try {
       await this.git(args);
     } catch (e) {
-      if (!skippedFilesOnly(e)) throw e;
+      if (!skippedFilesOnly(e) || (await this.holdsStaleCopy())) throw e;
+    }
+  }
+
+  /**
+   * After an add that skipped files: whether the index holds a file whose content on disk it could not take. Such a
+   * path shows in `git diff-files`; staging it once more tells a file git still can't read from one that merely
+   * changed in the moment between the two commands (a log a running server writes).
+   */
+  private async holdsStaleCopy(): Promise<boolean> {
+    const stale = await this.names(['diff-files']);
+    try {
+      for (const chunk of chunks(stale))
+        await this.git(['--literal-pathspecs', 'add', '--ignore-errors', '--', ...chunk]);
+      return false;
+    } catch {
+      return true;
     }
   }
 

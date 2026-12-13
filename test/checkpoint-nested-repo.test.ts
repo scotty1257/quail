@@ -173,4 +173,32 @@ describe('checkpoints: files git cannot stage are skipped, not fatal (#183)', ()
     expect(await cps.snapshot('t2', 1)).toBeUndefined();
     expect(cps.takeWarning()).toMatch(/Couldn't save a checkpoint/);
   });
+
+  // A file a snapshot already holds is different: the staged copy is the old one, and nothing says so. Counting that
+  // as "skipped" called the file restorable and let a rewind write the old copy over the newer, unread one.
+  it.skipIf(process.getuid?.() === 0)(
+    'fails the snapshot when a file it already holds changed and can no longer be read',
+    async () => {
+      const cwd = tempDir('cp-stale');
+      writeFileSync(join(cwd, 'a.txt'), 'v1');
+      writeFileSync(join(cwd, 'b.txt'), 'b1');
+      const cps = new Checkpoints(cwd);
+      const first = await cps.snapshot('t', 0);
+      expect(first).toBeDefined();
+      await cps.settle();
+      writeFileSync(join(cwd, 'a.txt'), 'v2');
+      chmodSync(join(cwd, 'a.txt'), 0o000);
+      try {
+        expect(await cps.snapshot('t2', 1)).toBeUndefined();
+        expect(cps.takeWarning()).toMatch(/Couldn't save a checkpoint.*a\.txt/);
+        expect(cps.canRestore([join(cwd, 'a.txt')])).toBe(false);
+        // A rewind can't tell what it would overwrite, so it restores nothing.
+        await expect(cps.planRestore(first!)).rejects.toThrow();
+        await expect(cps.restore(first!)).rejects.toThrow();
+      } finally {
+        chmodSync(join(cwd, 'a.txt'), 0o644);
+      }
+      expect(readFileSync(join(cwd, 'a.txt'), 'utf8')).toBe('v2');
+    },
+  );
 });
