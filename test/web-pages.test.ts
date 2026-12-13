@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { parseRoute, routePath } from '../web/src/router';
 import { ApproveView, approveDevice, pendingDevice } from '../web/src/views/Approve';
 import { SUGGESTIONS } from '../web/src/views/Brand';
-import { HealthPage } from '../web/src/views/Health';
+import { HealthPage, HealthStats } from '../web/src/views/Health';
 import { HomePage } from '../web/src/views/Home';
 import { Fact, MemoryPage, MemoryView, memoryActions } from '../web/src/views/Memory';
 import { cloneParams, ProjectItem, ProjectsPage } from '../web/src/views/Projects';
@@ -413,9 +413,36 @@ describe('the settings page', () => {
         onSet: async () => undefined,
       }),
     );
-    expect(out).toMatch(/<input[^>]*id="field-maxSteps"(?![^>]*disabled)[^>]*>/);
-    expect(out).toMatch(/<input[^>]*id="field-autoApprove"[^>]*disabled=""[^>]*>/);
+    expect(out).toMatch(/<input(?![^>]*(disabled|aria-disabled))[^>]*value="40"[^>]*>/);
+    // Astryx keeps a disabled control focusable and says so with aria-disabled, not the disabled attribute.
+    expect(out).toMatch(/<input[^>]*aria-disabled="true"[^>]*>/);
     expect(out).toContain('Set in config.toml on the machine');
+    expect(out).toContain('Steps per turn.');
+  });
+
+  it('settings nests validly and labels every field, for each kind', () => {
+    const base = { section: 'Agent', help: 'Some help.', applies: 'restart' as const, editable: true };
+    const out = html(
+      createElement(SettingsView, {
+        fields: [
+          { ...base, key: 'a', label: 'Text one', kind: 'text', value: 'x' },
+          { ...base, key: 'b', label: 'Number one', kind: 'number', value: 3 },
+          { ...base, key: 'c', label: 'Switch one', kind: 'bool', value: true },
+          { ...base, key: 'd', label: 'Choice one', kind: 'choice', choices: ['x', 'y'], value: 'x' },
+          { ...base, key: 'e', label: 'Locked', kind: 'bool', value: false, editable: false },
+        ],
+        onSet: async () => undefined,
+      }),
+    );
+    expect(badNesting(out)).toEqual([]);
+    expect(unlabelledFields(out)).toEqual([]);
+    for (const label of ['Text one', 'Number one', 'Switch one', 'Choice one', 'Locked']) expect(out).toContain(label);
+  });
+
+  it('the settings page nests validly and labels its fields', () => {
+    const out = html(createElement(SettingsPage, { request: never }));
+    expect(badNesting(out)).toEqual([]);
+    expect(unlabelledFields(out)).toEqual([]);
   });
 });
 
@@ -475,6 +502,20 @@ describe('the health page', () => {
   it('names the engine version, as quail --version does', () => {
     const out = html(createElement(HealthPage, { request: (async () => ({})) as never, version: '0.42.0' }));
     expect(out).toContain('quail 0.42.0');
+    expect(badNesting(out)).toEqual([]);
+  });
+
+  it('shows the usage numbers as a stats list and a table', () => {
+    const out = html(
+      createElement(HealthStats, {
+        models: [{ model: 'ornith', backend: 'llama', requests: 12, reuse: 0.874, decodeTps: 41.26 }],
+      }),
+    );
+    expect(out).toContain('<table');
+    for (const text of ['Model', 'Requests', 'Cache reuse', 'Tokens a second', 'ornith', '12', '87%', '41.3'])
+      expect(out).toContain(text);
+    expect(badNesting(out)).toEqual([]);
+    expect(html(createElement(HealthStats, { models: [] }))).toContain('No requests in the last 7 days.');
   });
 });
 

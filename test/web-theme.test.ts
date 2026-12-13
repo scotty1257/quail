@@ -2,7 +2,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { applyTheme, getTheme, readTheme, setTheme, subscribeTheme, THEME_COLOR } from '../web/src/theme';
-import { SettingsPage } from '../web/src/views/Settings';
+import { chooseTheme, SettingsPage, THEME_OPTIONS } from '../web/src/views/Settings';
 
 const storing = (value: string | null) => ({ getItem: () => value });
 const throwing = () => {
@@ -69,10 +69,24 @@ describe('setTheme', () => {
 });
 
 describe('the settings page', () => {
-  it('has the Theme select with Dark and Light', () => {
+  it('has the Theme selector with Dark and Light, showing the current theme', () => {
     const html = renderToStaticMarkup(createElement(SettingsPage, { request: (() => new Promise(() => {})) as never }));
-    expect(html).toContain('<label for="field-theme">Theme</label>');
-    expect(html).toContain('<option value="dark" selected="">Dark</option>');
-    expect(html).toContain('<option value="light">Light</option>');
+    expect(html).toMatch(/Theme/);
+    expect(html).toContain('Dark');
+    expect(html).not.toContain('<select');
+    expect(THEME_OPTIONS).toEqual([
+      { value: 'dark', label: 'Dark' },
+      { value: 'light', label: 'Light' },
+    ]);
+  });
+
+  it('choosing Light stores the light theme, and an unknown value changes nothing', () => {
+    setTheme('dark');
+    chooseTheme('light');
+    expect(getTheme()).toBe('light');
+    chooseTheme('purple');
+    chooseTheme(null);
+    expect(getTheme()).toBe('light');
+    setTheme('dark');
   });
 });

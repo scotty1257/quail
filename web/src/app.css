@@ -110,6 +110,19 @@
   min-width: 0;
 }
 
+/* A settings field: its control, then the badge and the save result, one under the other. */
+.field-block {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--spacing-2);
+  margin-block-end: var(--spacing-4);
+}
+
+.field-block > :where(div, label) {
+  align-self: stretch;
+}
+
 /* A row's edit form, history and error, in a list item under it. */
 .fact-more {
   list-style: none;

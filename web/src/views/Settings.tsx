@@ -1,9 +1,20 @@
+import { Badge } from '@astryxdesign/core/Badge';
+import { Button } from '@astryxdesign/core/Button';
+import { Heading } from '@astryxdesign/core/Heading';
+import { List, ListItem } from '@astryxdesign/core/List';
+import { NumberInput } from '@astryxdesign/core/NumberInput';
+import { Selector } from '@astryxdesign/core/Selector';
+import { Switch } from '@astryxdesign/core/Switch';
+import { Text } from '@astryxdesign/core/Text';
+import { TextInput } from '@astryxdesign/core/TextInput';
 import { type ReactNode, useState } from 'react';
 import type { FieldWithValue } from '../shapes';
 import { setTheme, type Theme, useTheme } from '../theme';
 import { ErrorLine, LoadError, Loading, Page, type Request, shortDate, useLoad, usePending } from './page';
 
 export type { FieldWithValue } from '../shapes';
+
+type Value = string | number | boolean;
 
 /**
  * The settings, generated from config.fields with the labels and help /settings shows, grouped by section. A
@@ -15,22 +26,89 @@ export function SettingsView({
   onSet,
 }: {
   fields: FieldWithValue[];
-  onSet: (key: string, value: string | number | boolean) => Promise<string | undefined>;
+  onSet: (key: string, value: Value) => Promise<string | undefined>;
 }): ReactNode {
   const sections = [...new Set(fields.map((f) => f.section))];
   return (
     <>
       {sections.map((section) => (
-        <section key={section} className="settings-section">
-          <h2>{section}</h2>
+        <div key={section} className="page-section">
+          <Heading level={2}>{section}</Heading>
           {fields
             .filter((f) => f.section === section)
             .map((f) => (
               <Field key={f.key} field={f} onSet={onSet} />
             ))}
-        </section>
+        </div>
       ))}
     </>
+  );
+}
+
+/** The one-line control for a field's kind, wired to save. A machine-only field is disabled, so it only shows. */
+function FieldControl({ field, save }: { field: FieldWithValue; save: (value: Value) => void }) {
+  const disabled = !field.editable;
+  const [text, setText] = useState(field.value === undefined || field.value === null ? '' : String(field.value));
+  const [flag, setFlag] = useState(field.value === true);
+  const [choice, setChoice] = useState(String(field.value ?? ''));
+  const [number, setNumber] = useState(typeof field.value === 'number' ? field.value : null);
+  if (field.kind === 'bool') {
+    return (
+      <Switch
+        label={field.label}
+        description={field.help}
+        value={flag}
+        isDisabled={disabled}
+        onChange={(checked) => {
+          setFlag(checked);
+          save(checked);
+        }}
+      />
+    );
+  }
+  if (field.kind === 'choice') {
+    return (
+      <Selector
+        label={field.label}
+        description={field.help}
+        options={(field.choices ?? []).map((c) => ({ value: c, label: c }))}
+        value={choice}
+        isDisabled={disabled}
+        onChange={(value) => {
+          if (value === null) return;
+          setChoice(value);
+          save(value);
+        }}
+      />
+    );
+  }
+  if (field.kind === 'number') {
+    return (
+      <NumberInput
+        label={field.label}
+        description={field.help}
+        value={number}
+        min={field.min}
+        max={field.max}
+        isDisabled={disabled}
+        onChange={(value) => {
+          setNumber(value);
+          if (value !== field.value) save(value);
+        }}
+      />
+    );
+  }
+  return (
+    <TextInput
+      label={field.label}
+      description={field.help}
+      value={text}
+      isDisabled={disabled}
+      onChange={setText}
+      onBlur={() => {
+        if (text !== String(field.value ?? '')) save(text);
+      }}
+    />
   );
 }
 
@@ -39,68 +117,36 @@ function Field({
   onSet,
 }: {
   field: FieldWithValue;
-  onSet: (k: string, v: string | number | boolean) => Promise<string | undefined>;
+  onSet: (k: string, v: Value) => Promise<string | undefined>;
 }) {
   const [result, setResult] = useState<string>();
-  const id = `field-${field.key}`;
-  const save = async (value: string | number | boolean) => {
+  const save = async (value: Value) => {
     const error = await onSet(field.key, value);
     setResult(error ?? (field.applies === 'restart' ? 'Saved. It applies when quail restarts.' : 'Saved.'));
   };
-  const disabled = !field.editable;
-  let control: ReactNode;
-  if (field.kind === 'bool') {
-    control = (
-      <input
-        id={id}
-        type="checkbox"
-        defaultChecked={field.value === true}
-        disabled={disabled}
-        onChange={(e) => void save(e.target.checked)}
-      />
-    );
-  } else if (field.kind === 'choice') {
-    control = (
-      <select
-        id={id}
-        defaultValue={String(field.value ?? '')}
-        disabled={disabled}
-        onChange={(e) => void save(e.target.value)}
-      >
-        {(field.choices ?? []).map((c) => (
-          <option key={c} value={c}>
-            {c}
-          </option>
-        ))}
-      </select>
-    );
-  } else {
-    control = (
-      <input
-        id={id}
-        type={field.kind === 'number' ? 'number' : 'text'}
-        defaultValue={field.value === undefined || field.value === null ? '' : String(field.value)}
-        min={field.min}
-        max={field.max}
-        disabled={disabled}
-        onBlur={(e) => {
-          if (e.target.value === String(field.value ?? '')) return;
-          void save(field.kind === 'number' ? Number(e.target.value) : e.target.value);
-        }}
-      />
-    );
-  }
   return (
-    <div className={field.kind === 'bool' ? 'field field-bool' : 'field'}>
-      <label htmlFor={id}>{field.label}</label>
-      {control}
-      <p className="field-help">
-        {field.help}
-        {disabled && <span className="badge">Set in config.toml on the machine</span>}
-      </p>
-      {result && <p className="field-result">{result}</p>}
+    <div className="field-row field-block">
+      <FieldControl field={field} save={(value) => void save(value)} />
+      {!field.editable && <Badge variant="neutral" label="Set in config.toml on the machine" />}
+      {result && (
+        <Text type="supporting" role="status">
+          {result}
+        </Text>
+      )}
     </div>
   );
+}
+
+/** The theme choices the Appearance selector offers; the value is what useTheme returns. */
+export const THEME_OPTIONS: { value: Theme; label: string }[] = [
+  { value: 'dark', label: 'Dark' },
+  { value: 'light', label: 'Light' },
+];
+
+/** Applies a Theme selector choice; null (a cleared selector) or a value that is no theme changes nothing. */
+export function chooseTheme(value: string | null): void {
+  const theme = THEME_OPTIONS.find((o) => o.value === value);
+  if (theme) setTheme(theme.value);
 }
 
 interface Devices {
@@ -125,12 +171,19 @@ async function auth(path: string, body?: object): Promise<Record<string, unknown
 function RevokeRow({ label, action, onRevoke }: { label: ReactNode; action: string; onRevoke: () => Promise<void> }) {
   const [revoking, run] = usePending();
   return (
-    <li className="row-between">
-      <span>{label}</span>
-      <button type="button" className="quiet danger" disabled={revoking} onClick={() => void run(onRevoke)}>
-        {revoking ? `${action}…` : action}
-      </button>
-    </li>
+    <ListItem
+      label={<span className="row-title">{label}</span>}
+      endContent={
+        <span className="row-actions">
+          <Button
+            variant="destructive"
+            label={revoking ? `${action}…` : action}
+            isDisabled={revoking}
+            onClick={() => void run(onRevoke)}
+          />
+        </span>
+      }
+    />
   );
 }
 
@@ -152,58 +205,65 @@ export function SettingsPage({ request }: { request: Request }): ReactNode {
   return (
     <Page title="Settings">
       <ErrorLine text={error} onDismiss={() => setError(undefined)} />
-      <section className="settings-section">
-        <h2>Appearance</h2>
-        <div className="field">
-          <label htmlFor="field-theme">Theme</label>
-          <select id="field-theme" value={theme} onChange={(e) => setTheme(e.target.value as Theme)}>
-            <option value="dark">Dark</option>
-            <option value="light">Light</option>
-          </select>
-          <p className="field-help">Kept in this browser. The terminal has its own setting, ui.background.</p>
+      <div className="page-section">
+        <Heading level={2}>Appearance</Heading>
+        <div className="field-row field-block">
+          <Selector
+            label="Theme"
+            description="Kept in this browser. The terminal has its own setting, ui.background."
+            options={THEME_OPTIONS}
+            value={theme}
+            onChange={chooseTheme}
+          />
         </div>
-      </section>
+      </div>
       <LoadError what="settings" error={fields.error} onRetry={fields.reload} />
       {fields.data ? (
         <SettingsView fields={fields.data} onSet={onSet} />
       ) : (
         !fields.error && <Loading text="Loading settings…" />
       )}
-      <section className="settings-section">
-        <h2>Passkeys</h2>
+      <div className="page-section">
+        <Heading level={2}>Passkeys</Heading>
         <LoadError what="passkeys and devices" error={devices.error} onRetry={devices.reload} />
         {!devices.data && !devices.error && <Loading text="Loading passkeys and devices…" />}
-        <ul className="plain-list">
-          {devices.data?.passkeys.map((p) => (
-            <RevokeRow
-              key={p.id}
-              label={
-                <>
-                  {p.device} <span className="muted">added {shortDate(p.created)}</span>
-                </>
-              }
-              action="Remove"
-              onRevoke={() => revoke({ passkey: p.id })}
-            />
-          ))}
-        </ul>
-        <p className="field-help">To add a device, run quail web enroll on the server and open the link it prints.</p>
-        <h2>Signed-in devices</h2>
-        <ul className="plain-list">
-          {devices.data?.devices.map((d) => (
-            <RevokeRow
-              key={d.device}
-              label={
-                <>
-                  {d.device} {d.current && <span className="badge">This device</span>}
-                </>
-              }
-              action="Sign out"
-              onRevoke={() => revoke({ device: d.device })}
-            />
-          ))}
-        </ul>
-      </section>
+        {devices.data && (
+          <List hasDividers>
+            {devices.data.passkeys.map((p) => (
+              <RevokeRow
+                key={p.id}
+                label={
+                  <>
+                    {p.device} <Text type="supporting">added {shortDate(p.created)}</Text>
+                  </>
+                }
+                action="Remove"
+                onRevoke={() => revoke({ passkey: p.id })}
+              />
+            ))}
+          </List>
+        )}
+        <Text type="supporting">To add a device, run quail web enroll on the server and open the link it prints.</Text>
+      </div>
+      <div className="page-section">
+        <Heading level={2}>Signed-in devices</Heading>
+        {devices.data && (
+          <List hasDividers>
+            {devices.data.devices.map((d) => (
+              <RevokeRow
+                key={d.device}
+                label={
+                  <>
+                    {d.device} {d.current && <Badge variant="neutral" label="This device" />}
+                  </>
+                }
+                action="Sign out"
+                onRevoke={() => revoke({ device: d.device })}
+              />
+            ))}
+          </List>
+        )}
+      </div>
     </Page>
   );
 }

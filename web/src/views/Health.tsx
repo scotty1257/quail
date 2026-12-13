@@ -1,13 +1,31 @@
+import { Button } from '@astryxdesign/core/Button';
+import { Heading } from '@astryxdesign/core/Heading';
+import { MetadataList, MetadataListItem } from '@astryxdesign/core/MetadataList';
+import { Table, type TableColumn } from '@astryxdesign/core/Table';
+import { Text } from '@astryxdesign/core/Text';
 import type { ReactNode } from 'react';
 import { Markdown } from '../markdown';
 import { LoadError, Loading, Page, type Request, useLoad } from './page';
 
-interface ModelRow {
+type ModelRow = {
   model: string;
   backend: string;
   requests: number;
   reuse: number;
   decodeTps: number;
+};
+
+const COLUMNS: TableColumn<ModelRow>[] = [
+  { key: 'model', header: 'Model', renderCell: (m: ModelRow) => <span className="row-title">{m.model}</span> },
+  { key: 'requests', header: 'Requests', renderCell: (m: ModelRow) => m.requests },
+  { key: 'reuse', header: 'Cache reuse', renderCell: (m: ModelRow) => `${Math.round(m.reuse * 100)}%` },
+  { key: 'decodeTps', header: 'Tokens a second', renderCell: (m: ModelRow) => m.decodeTps.toFixed(1) },
+];
+
+/** The last 7 days of requests, one row a model; says so plainly when there were none. */
+export function HealthStats({ models }: { models: ModelRow[] }): ReactNode {
+  if (!models.length) return <Text type="supporting">No requests in the last 7 days.</Text>;
+  return <Table data={models} columns={COLUMNS} idKey={(m) => `${m.backend}/${m.model}`} />;
 }
 
 /** quail doctor and quail stats, for the engine this page talks to, with its version. */
@@ -17,49 +35,25 @@ export function HealthPage({ request, version }: { request: Request; version?: s
   return (
     <Page
       title="Health"
-      actions={
-        <button type="button" onClick={doctor.reload}>
-          Check again
-        </button>
-      }
+      width="wide"
+      actions={<Button variant="secondary" label="Check again" onClick={doctor.reload} />}
     >
-      {version && <p className="muted">quail {version}</p>}
-      <section className="settings-section">
-        <h2>Checks</h2>
+      {version && (
+        <MetadataList>
+          <MetadataListItem label="Engine">quail {version}</MetadataListItem>
+        </MetadataList>
+      )}
+      <div className="page-section">
+        <Heading level={2}>Checks</Heading>
         <LoadError what="the checks" error={doctor.error} onRetry={doctor.reload} />
         {doctor.data ? <Markdown text={doctor.data} /> : !doctor.error && <Loading text="Running checks…" />}
-      </section>
-      <section className="settings-section">
-        <h2>The last 7 days</h2>
+      </div>
+      <div className="page-section">
+        <Heading level={2}>The last 7 days</Heading>
         <LoadError what="the usage numbers" error={stats.error} onRetry={stats.reload} />
         {!stats.data && !stats.error && <Loading text="Loading usage…" />}
-        {stats.data?.length ? (
-          <div className="table-scroll">
-            <table className="stats">
-              <thead>
-                <tr>
-                  <th>Model</th>
-                  <th>Requests</th>
-                  <th>Cache reuse</th>
-                  <th>Tokens a second</th>
-                </tr>
-              </thead>
-              <tbody>
-                {stats.data.map((m) => (
-                  <tr key={`${m.backend}/${m.model}`}>
-                    <td>{m.model}</td>
-                    <td>{m.requests}</td>
-                    <td>{Math.round(m.reuse * 100)}%</td>
-                    <td>{m.decodeTps.toFixed(1)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        ) : (
-          stats.data && <p className="empty">No requests in the last 7 days.</p>
-        )}
-      </section>
+        {stats.data && <HealthStats models={stats.data} />}
+      </div>
     </Page>
   );
 }
