@@ -2,7 +2,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { attachmentFrom } from '../web/src/attachment';
-import { Attachments, Composer } from '../web/src/views/Composer';
+import { Attachments, Composer, takeFiles, thumbnailKey } from '../web/src/views/Composer';
 
 const render = (props: Partial<Parameters<typeof Composer>[0]> = {}) =>
   renderToStaticMarkup(
@@ -78,5 +78,52 @@ describe("the composer's attached images", () => {
     const html = list([shot]);
     expect(html).toContain('<img src="data:image/png;base64,iVBORw0KGgo=" alt=""/>');
     expect(html).not.toContain('select to remove');
+  });
+});
+
+/** Every element in a tree of React elements, depth first: Attachments uses no hooks, so it can be called directly. */
+function elements(node: unknown): { props: Record<string, unknown> }[] {
+  if (Array.isArray(node)) return node.flatMap(elements);
+  if (!node || typeof node !== 'object' || !('props' in node)) return [];
+  const el = node as { props: Record<string, unknown> };
+  return [el, ...elements(el.props.children)];
+}
+
+describe('a key on a focused thumbnail', () => {
+  it('removes that image when the key is Delete or Backspace, and nothing else', () => {
+    const shot = attachmentFrom('iVBORw0KGgo=', 0, 'shot.png');
+    const removed: string[] = [];
+    const tree = Attachments({ attachments: [shot], onOpen: () => {}, onRemove: (id) => removed.push(id) });
+    const thumbnail = elements(tree).find((e) => e.props['data-attachment'] === shot.id);
+    expect(thumbnail).toBeDefined();
+    const press = (key: string) => {
+      let prevented = false;
+      ((thumbnail as { props: Record<string, unknown> }).props.onKeyDown as (e: unknown) => void)({
+        key,
+        preventDefault: () => (prevented = true),
+      });
+      return prevented;
+    };
+    expect(press('Delete')).toBe(true);
+    expect(press('Backspace')).toBe(true);
+    expect(press('Enter')).toBe(false);
+    expect(removed).toEqual([shot.id, shot.id]);
+  });
+
+  it('removes the image with Delete or Backspace, and leaves other keys to the button', () => {
+    expect(thumbnailKey('Delete')).toBe('remove');
+    expect(thumbnailKey('Backspace')).toBe('remove');
+    expect(thumbnailKey('Enter')).toBeUndefined();
+    expect(thumbnailKey(' ')).toBeUndefined();
+  });
+});
+
+describe("the picker's files", () => {
+  it('are taken out of the picker, so the same file can be picked again', () => {
+    const file = new File(['x'], 'shot.png', { type: 'image/png' });
+    const input = { files: [file], value: 'C:\\fakepath\\shot.png' };
+    expect(takeFiles(input)).toEqual([file]);
+    expect(input.value).toBe('');
+    expect(takeFiles({ files: null, value: '' })).toEqual([]);
   });
 });

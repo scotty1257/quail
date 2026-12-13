@@ -62,6 +62,22 @@ function readImage(file: File): Promise<string> {
   });
 }
 
+/** What a key does on a focused thumbnail: Delete and Backspace remove the image, as they would a character. */
+export function thumbnailKey(key: string): 'remove' | undefined {
+  if (key === 'Delete' || key === 'Backspace') return 'remove';
+  return undefined;
+}
+
+/**
+ * The files the picker was given, taken out of it: the picker is emptied, so choosing the same file again (after
+ * removing it, or to attach it twice) still reports a change.
+ */
+export function takeFiles(input: { files: FileList | File[] | null; value: string }): File[] {
+  const files = [...(input.files ?? [])];
+  input.value = '';
+  return files;
+}
+
 /**
  * The images attached to the message being written. Each is two buttons: the thumbnail opens the image in the viewer,
  * and a small one at its corner removes it. Delete or Backspace on a focused thumbnail removes it too.
@@ -87,7 +103,7 @@ export function Attachments({
             data-attachment={a.id}
             onClick={() => onOpen(a.id)}
             onKeyDown={(e) => {
-              if (e.key !== 'Delete' && e.key !== 'Backspace') return;
+              if (thumbnailKey(e.key) !== 'remove') return;
               e.preventDefault();
               onRemove(a.id);
             }}
@@ -391,7 +407,7 @@ export function Composer({
               accept="image/*"
               multiple
               hidden
-              onChange={(e) => void addImages(e.target.files ?? [])}
+              onChange={(e) => void addImages(takeFiles(e.target))}
             />
             <IconButton
               variant="ghost"
