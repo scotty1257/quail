@@ -242,6 +242,16 @@ describe('displayText', () => {
   it('strips terminal escapes, C0 and C1 controls and newlines', () => {
     expect(displayText('a\x1b[31mb\x1b]8;;http://x\x07c\x1b]8;;\x07\x9b2Jd\x85e\nf\tg\x00h')).toBe('abcde f gh');
   });
+
+  // A right-to-left override makes `evil‮txt.sh` show as `evilhs.txt`: a name that reads as another file.
+  it('strips the bidirectional controls that reorder what follows them', () => {
+    const bidi = ['؜', '‎', '‏', '‪', '‫', '‬', '‭', '‮'];
+    const isolates = ['⁦', '⁧', '⁨', '⁩'];
+    expect(displayText(`a${[...bidi, ...isolates].join('b')}c`)).toBe('abbbbbbbbbbbc');
+    expect(displayText('evil‮txt.sh')).toBe('eviltxt.sh');
+    // Right-to-left letters themselves stay.
+    expect(displayText('שלום.txt')).toBe('שלום.txt');
+  });
 });
 
 describe('licenseFromTags', () => {

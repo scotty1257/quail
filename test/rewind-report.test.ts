@@ -110,6 +110,12 @@ describe('file names in what /rewind says', () => {
     expect(untouchedLines(everywhere, '/retry').join('\n')).not.toMatch(UNSAFE);
   });
 
+  it('a right-to-left override in a name does not reach the terminal', () => {
+    const r = rewindReport(['A\tevil‮txt.sh'], { ...NONE, leftOut: ['note⁦s⁩.md'] });
+    expect(r.lines.join('\n')).not.toMatch(/[؜‎‏‪-‮⁦-⁩]/);
+    expect(codeSpans(r.lines)).toEqual(expect.arrayContaining(['eviltxt.sh', 'notes.md']));
+  });
+
   it('and out of a rewind that stopped', () => {
     const err = new RestoreError('git said no', [NASTY], [NASTY, 'b.txt'], 'abc123', '/shadow.git');
     expect(err.message).not.toMatch(UNSAFE);

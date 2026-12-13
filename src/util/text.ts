@@ -53,18 +53,22 @@ export function tailText(s: string, max: number): string {
 const C1_CSI = /\x9b[0-?]*[ -/]*[@-~]/g;
 // eslint-disable-next-line no-control-regex
 const ANY_CONTROL = /[\x00-\x1f\x7f-\x9f]/g;
+/** The bidirectional marks, embeddings, overrides and isolates: they reorder what follows (`evil‮txt.sh`). */
+const BIDI_CONTROL = /[؜‎‏‪-‮⁦-⁩]/g;
 
 /**
- * One line of untrusted text made safe to print: terminal escapes (including the 8-bit CSI), C0 and C1 controls
- * removed, and tabs and line breaks turned into spaces. For strings from the network, such as a model card, that
- * could otherwise move the cursor, retitle the terminal or plant a hyperlink.
+ * One line of untrusted text made safe to print: terminal escapes (including the 8-bit CSI), C0 and C1 controls and
+ * bidirectional controls removed, and tabs and line breaks turned into spaces. For strings from the network, such as
+ * a model card, or a file name, that could otherwise move the cursor, retitle the terminal, plant a hyperlink or read
+ * as another name.
  */
 export function displayText(s: string): string {
   return s
     .replace(ANSI, '')
     .replace(C1_CSI, '')
     .replace(/[\t\n\r]/g, ' ')
-    .replace(ANY_CONTROL, '');
+    .replace(ANY_CONTROL, '')
+    .replace(BIDI_CONTROL, '');
 }
 
 /**
