@@ -96,8 +96,18 @@ export function splitLineSuffix<A extends { path: string; offset?: number }>(arg
   if (args.offset !== undefined) return args;
   const m = /^(.+?):(\d+)(?::\d+)?$/.exec(args.path);
   if (!m) return args;
-  return { ...args, path: m[1], offset: Math.max(1, Number(m[2]) - LINES_ABOVE) };
+  const split = { ...args, path: m[1], offset: Math.max(1, Number(m[2]) - LINES_ABOVE) };
+  namedLine.set(split, Number(m[2]));
+  return split;
 }
+
+/**
+ * The line a `path:line` location named, by the arguments splitLineSuffix made from it. read_file's "nothing at line
+ * N" then names that line, not the offset ten above it. Kept beside the arguments, not in them: hooks, telemetry and
+ * the repeated-call guard see only what the schema declares. Arguments copied on the way lose it, and the message
+ * falls back to the offset.
+ */
+const namedLine = new WeakMap<object, number>();
 
 export const readFileTool = defineTool({
   name: 'read_file',
@@ -112,7 +122,8 @@ export const readFileTool = defineTool({
   fixArgs: splitLineSuffix,
   label: (a) => rel(a.path),
   alwaysAsk: (a, ctx) => secretPathReason(resolvePath(ctx.cwd, a.path), ctx.cwd),
-  async run({ path, offset = 1, limit = READ_LIMIT }, ctx) {
+  async run(args, ctx) {
+    const { path, offset = 1, limit = READ_LIMIT } = args;
     const abs = resolvePath(ctx.cwd, path);
     const info = await stat(abs).catch(() => undefined);
     if (!info)
@@ -131,7 +142,7 @@ export const readFileTool = defineTool({
     if (start > lines.length) {
       const length = `${lines.length} line${lines.length === 1 ? '' : 's'}`;
       return {
-        output: `${path} has ${length}, so there is nothing at line ${start}. Read it from an earlier offset.`,
+        output: `${path} has ${length}, so there is nothing at line ${namedLine.get(args) ?? start}. Read it from an earlier offset.`,
         summary: 'past the end',
       };
     }
