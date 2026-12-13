@@ -260,11 +260,15 @@ export class SessionHub {
   }
 
   /**
-   * The saved session an open names: its resume id, or with continue the folder's latest one. The lookup uses the
-   * folder exactly as the client sent it, as the host's own continue lookup does, so both find the same session.
+   * The saved session an open names, by its whole id: the one its resume id stands for, or with continue the
+   * folder's latest one. The hub keeps its running conversations by whole id, so the start of an id is resolved
+   * here, before anything is looked up by it. Left as it came, it matched no running conversation, a second engine
+   * was started for one that was running, and the first engine's clients stopped hearing from it. An id that
+   * stands for no saved session is passed on for the host to refuse. The continue lookup uses the folder exactly as
+   * the client sent it, as the host's own does, so both find the same session.
    */
   private sessionToResume(params: Extract<RequestFrame, { method: 'session.open' }>['params']): string | undefined {
-    if (params.resume !== undefined) return params.resume;
+    if (params.resume !== undefined) return store.sessionIdFor(params.resume) ?? params.resume;
     if (!params.continue) return undefined;
     return store.latestSession(params.mode, params.cwd)?.id;
   }

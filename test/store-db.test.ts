@@ -150,6 +150,32 @@ describe('a session is found and deleted by its whole id', () => {
   });
 });
 
+describe('a session id written in full means that session', () => {
+  const save = (id: string, title = id) =>
+    store.saveSession({ id, mode: 'chat', model: 'm', title, cwd: '/x' }, [{ role: 'user', content: title }]);
+
+  it('loads the session with exactly that id, though a newer one has an id that starts with it', () => {
+    store.getDb(tempDb());
+    save('abcd1111');
+    save('abcd1111-longer');
+    store.getDb().prepare(`UPDATE sessions SET updated = updated + 1000 WHERE id = 'abcd1111-longer'`).run();
+    expect(store.sessionIdFor('abcd1111')).toBe('abcd1111');
+    expect(store.loadSession('abcd1111')?.id).toBe('abcd1111');
+    // The start of an id that is nobody's whole id still means the newest session it starts.
+    expect(store.sessionIdFor('abcd')).toBe('abcd1111-longer');
+    expect(store.loadSession('abcd1111-')?.id).toBe('abcd1111-longer');
+    expect(store.sessionIdFor('nobody')).toBeUndefined();
+    expect(store.sessionIdFor('%')).toBeUndefined();
+  });
+
+  it('finds the id of a session whose saved messages are damaged, without reading them', () => {
+    store.getDb(tempDb());
+    save('abcd1111');
+    store.getDb().prepare(`UPDATE sessions SET messages = 'not json'`).run();
+    expect(store.sessionIdFor('abcd')).toBe('abcd1111');
+  });
+});
+
 describe('searching sessions matches the text of messages, not their JSON', () => {
   it('finds quoted text as the user typed it, and ignores JSON keys', () => {
     store.getDb(tempDb());

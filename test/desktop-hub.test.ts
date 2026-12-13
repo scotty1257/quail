@@ -219,6 +219,51 @@ describe('the session hub', () => {
     expect((await b.result('session.attach', { sessionId, afterSeq: 0 })).sessionId).toBe(sessionId);
   });
 
+  it('session.open with the start of a running id joins that conversation, and starts no second engine', async () => {
+    fake.script = [{ content: 'Hello.' }];
+    const a = client();
+    const cwd = projectDir();
+    const sessionId = (await a.result('session.open', { cwd, mode: 'chat' })).sessionId as string;
+    await a.result('turn.submit', { sessionId, text: 'hi' });
+    await waitFor(() => controllerOf(a.events(), 'turn.ended'), 'the turn to end');
+
+    const b = client();
+    const joined = await b.result('session.open', { cwd, resume: sessionId.slice(0, 8) });
+    expect(joined.sessionId).toBe(sessionId);
+    expect(hub.live()).toEqual([expect.objectContaining({ sessionId, clients: 2 })]);
+    // The first client still follows it: a turn the second one runs reaches both.
+    const seen = a.events().length;
+    fake.script = [{ content: 'Second answer.' }];
+    await b.result('turn.submit', { sessionId, text: 'again' });
+    await waitFor(
+      () =>
+        a
+          .events()
+          .slice(seen)
+          .find((f) => f.controller?.kind === 'turn.ended'),
+      'the first client to see the second turn end',
+    );
+    expect(blocksOf(a.events()).map((x) => ('text' in x ? x.text : ''))).toContain('Second answer.');
+  });
+
+  it('session.open with the start of a saved id opens that conversation under its whole id', async () => {
+    fake.script = [{ content: 'Hello.' }];
+    const a = client();
+    const cwd = projectDir();
+    const sessionId = (await a.result('session.open', { cwd, mode: 'chat' })).sessionId as string;
+    await a.result('turn.submit', { sessionId, text: 'hi' });
+    await waitFor(() => controllerOf(a.events(), 'turn.ended'), 'the turn to end');
+    await a.result('session.close', { sessionId });
+    expect(hub.live()).toEqual([]);
+
+    const b = client();
+    expect((await b.result('session.open', { cwd, resume: sessionId.slice(0, 8) })).sessionId).toBe(sessionId);
+    // A second open by another start of the id joins it, as one by the whole id does.
+    const c = client();
+    expect((await c.result('session.open', { cwd, resume: sessionId.slice(0, 13) })).sessionId).toBe(sessionId);
+    expect(hub.live()).toEqual([expect.objectContaining({ sessionId, clients: 2 })]);
+  });
+
   it('lists the conversations running in it', async () => {
     const a = client();
     const cwd = projectDir();

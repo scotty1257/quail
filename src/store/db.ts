@@ -381,14 +381,25 @@ function loaded(row: StoredSession | undefined, which?: (row: SessionRow) => str
 }
 
 /**
- * The saved session whose id starts with `idPrefix` (the newest of them), or undefined when there is none. Throws
+ * The whole id a typed id stands for: the session with exactly that id when there is one, else the newest session
+ * whose id starts with it, or undefined when none does. It reads ids only, never messages. A caller that keeps
+ * sessions by id (the hub's running conversations) asks this first, so that the start of an id and the whole id
+ * name the same session to it.
+ */
+export function sessionIdFor(idPrefix: string): string | undefined {
+  const row = getDb()
+    .prepare(`SELECT id FROM sessions WHERE ${ID_PREFIX} ORDER BY id = ? DESC, updated DESC LIMIT 1`)
+    .get(idPrefix, idPrefix, idPrefix) as { id: string } | undefined;
+  return row?.id;
+}
+
+/**
+ * The saved session a typed id stands for (see sessionIdFor), or undefined when there is none. Throws
  * DamagedSession when that session's saved messages are not a list of messages.
  */
 export function loadSession(idPrefix: string): LoadedSession | undefined {
-  const row = getDb()
-    .prepare(`SELECT * FROM sessions WHERE ${ID_PREFIX} ORDER BY updated DESC LIMIT 1`)
-    .get(idPrefix, idPrefix) as StoredSession | undefined;
-  return loaded(row);
+  const id = sessionIdFor(idPrefix);
+  return id === undefined ? undefined : loadSessionById(id);
 }
 
 /**
