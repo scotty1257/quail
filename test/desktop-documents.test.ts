@@ -1,0 +1,178 @@
+import {
+  chmodSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  statSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { beforeEach, describe, expect, it } from 'vitest';
+import {
+  asSaveRequest,
+  DocumentGrants,
+  documentPagePath,
+  isMarkdownFile,
+  MAX_DOCUMENT_BYTES,
+  readDocument,
+  saveDocument,
+} from '../electron/documents';
+import { menuTemplate } from '../electron/menu';
+import { commandAction } from '../web/src/desktop';
+import { documentTitle, documentView, splitMode } from '../web/src/document';
+import { parseRoute, routePath } from '../web/src/router';
+
+let dir: string;
+beforeEach(() => {
+  dir = realpathSync(mkdtempSync(join(tmpdir(), 'quail-docs-')));
+});
+
+describe('isMarkdownFile', () => {
+  it('takes the Markdown extensions, in any case, and only absolute paths', () => {
+    for (const p of ['/a/b.md', '/a/B.MD', '/a/b.markdown', '/a/b.mdown', '/a/b.mkd'])
+      expect(isMarkdownFile(p)).toBe(true);
+    for (const p of ['/a/b.txt', '/a/md', '/a/b.md.exe', 'b.md', '', '/a/.md/x']) expect(isMarkdownFile(p)).toBe(false);
+  });
+});
+
+describe('the document route', () => {
+  it('round-trips an absolute path through /doc?path=', () => {
+    const path = '/Users/me/notes/a b#c.md';
+    const address = routePath({ page: 'document', path });
+    expect(address.startsWith('/doc?path=')).toBe(true);
+    expect(parseRoute(address)).toEqual({ page: 'document', path });
+    expect(documentPagePath(path)).toBe(address);
+  });
+
+  it('is notFound without an absolute path', () => {
+    expect(parseRoute('/doc')).toEqual({ page: 'notFound' });
+    expect(parseRoute('/doc?path=notes.md')).toEqual({ page: 'notFound' });
+  });
+});
+
+describe('DocumentGrants', () => {
+  it('lets a window read only the documents the app opened in it, until it closes', () => {
+    const grants = new DocumentGrants();
+    grants.grant(1, '/a/x.md');
+    expect(grants.allows(1, '/a/x.md')).toBe(true);
+    expect(grants.allows(2, '/a/x.md')).toBe(false);
+    expect(grants.allows(1, '/a/y.md')).toBe(false);
+    expect(grants.windowShowing('/a/x.md')).toBe(1);
+    grants.closed(1);
+    expect(grants.allows(1, '/a/x.md')).toBe(false);
+    expect(grants.windowShowing('/a/x.md')).toBeUndefined();
+  });
+
+  it('never grants a path that is not a Markdown file', () => {
+    const grants = new DocumentGrants();
+    grants.grant(1, '/etc/passwd');
+    expect(grants.allows(1, '/etc/passwd')).toBe(false);
+  });
+});
+
+describe('readDocument and saveDocument', () => {
+  it('reads the text and its modification time', () => {
+    const file = join(dir, 'a.md');
+    writeFileSync(file, '# Hi\n');
+    const read = readDocument(file);
+    expect(read).toEqual({ ok: true, text: '# Hi\n', mtimeMs: statSync(file).mtimeMs });
+  });
+
+  it('says plainly when the file is missing, a folder or too big', () => {
+    expect(readDocument(join(dir, 'gone.md'))).toMatchObject({ ok: false, error: expect.stringContaining('gone.md') });
+    writeFileSync(join(dir, 'big.md'), 'x'.repeat(MAX_DOCUMENT_BYTES + 1));
+    expect(readDocument(join(dir, 'big.md'))).toMatchObject({ ok: false, error: expect.stringContaining('too big') });
+  });
+
+  it('saves, keeping the file mode, and returns the new modification time', () => {
+    const file = join(dir, 'a.md');
+    writeFileSync(file, 'old');
+    chmodSync(file, 0o640);
+    const { mtimeMs } = readDocument(file) as { mtimeMs: number };
+    const saved = saveDocument(file, 'new', mtimeMs, false);
+    expect(saved).toEqual({ ok: true, mtimeMs: statSync(file).mtimeMs });
+    expect(readFileSync(file, 'utf8')).toBe('new');
+    expect(statSync(file).mode & 0o777).toBe(0o640);
+  });
+
+  it('refuses to overwrite a file changed on disk since it was read, unless told to', () => {
+    const file = join(dir, 'a.md');
+    writeFileSync(file, 'one');
+    const { mtimeMs } = readDocument(file) as { mtimeMs: number };
+    writeFileSync(file, 'two');
+    utimesSync(file, new Date(), new Date(Date.now() + 5000));
+    expect(saveDocument(file, 'mine', mtimeMs, false)).toEqual({ ok: false, changed: true, error: expect.any(String) });
+    expect(readFileSync(file, 'utf8')).toBe('two');
+    expect(saveDocument(file, 'mine', mtimeMs, true)).toMatchObject({ ok: true });
+    expect(readFileSync(file, 'utf8')).toBe('mine');
+  });
+
+  it('writes through a symlink to the real file, leaving the link in place', () => {
+    const real = join(dir, 'real.md');
+    const link = join(dir, 'link.md');
+    writeFileSync(real, 'a');
+    symlinkSync(real, link);
+    const { mtimeMs } = readDocument(link) as { mtimeMs: number };
+    expect(saveDocument(link, 'b', mtimeMs, false)).toMatchObject({ ok: true });
+    expect(readFileSync(real, 'utf8')).toBe('b');
+    expect(realpathSync(link)).toBe(real);
+  });
+});
+
+describe('asSaveRequest', () => {
+  it('reads a save request field by field', () => {
+    expect(asSaveRequest({ path: '/a.md', text: 'x', mtimeMs: 1, force: false })).toEqual({
+      path: '/a.md',
+      text: 'x',
+      mtimeMs: 1,
+      force: false,
+    });
+    expect(asSaveRequest({ path: '/a.md', text: 'x' })).toEqual({ path: '/a.md', text: 'x', force: false });
+    for (const bad of [
+      null,
+      'x',
+      { path: 1, text: 'x' },
+      { path: '/a.md', text: 2 },
+      { path: '/a.md', text: 'x', mtimeMs: 'n' },
+    ])
+      expect(asSaveRequest(bad)).toBeUndefined();
+  });
+});
+
+describe('documentView', () => {
+  it('is edited when the text differs from what was last read or saved', () => {
+    expect(documentView({ saved: 'a', text: 'a' }).edited).toBe(false);
+    expect(documentView({ saved: 'a', text: 'ab' }).edited).toBe(true);
+  });
+
+  it('titles the window with the file name, marked while edited', () => {
+    expect(documentTitle('/x/notes.md', false)).toBe('notes.md');
+    expect(documentTitle('/x/notes.md', true)).toBe('notes.md — Edited');
+  });
+
+  it('shows the editor beside the preview on a wide window, alone on a narrow one', () => {
+    expect(splitMode(1100)).toBe('split');
+    expect(splitMode(600)).toBe('stacked');
+  });
+});
+
+describe('Save in the menu', () => {
+  it('sends save to the focused window with ⌘S', () => {
+    const sent: unknown[] = [];
+    const file = menuTemplate({ recent: [] }, 'darwin', (c) => sent.push(c)).find((m) => m.label === 'File');
+    const items = file?.submenu as { label?: string; accelerator?: string; click?: () => void }[];
+    const save = items.find((i) => i.label === 'Save');
+    expect(save?.accelerator).toBe('CmdOrCtrl+S');
+    save?.click?.();
+    const open = items.find((i) => i.label === 'Open File…');
+    open?.click?.();
+    expect(sent).toEqual([{ kind: 'save' }, 'openFileDialog']);
+  });
+
+  it('is nothing for a page that is not a document', () => {
+    expect(commandAction({ kind: 'save' }, {})).toBeUndefined();
+  });
+});

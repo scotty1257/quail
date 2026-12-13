@@ -15,4 +15,7 @@ export const IPC = {
   openSettingsFile: 'quail:open-settings-file',
   engineInfo: 'quail:engine-info',
   command: 'quail:command',
+  readDocument: 'quail:read-document',
+  saveDocument: 'quail:save-document',
+  documentEdited: 'quail:document-edited',
 } as const;

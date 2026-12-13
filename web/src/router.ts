@@ -10,6 +10,7 @@ export type Route =
   | { page: 'signin' }
   | { page: 'enroll' }
   | { page: 'approve' }
+  | { page: 'document'; path: string }
   | { page: 'notFound' };
 
 const PAGES = ['sessions', 'projects', 'memory', 'settings', 'health', 'signin', 'enroll', 'approve'] as const;
@@ -28,6 +29,7 @@ export function parseRoute(address: string): Route {
   const [pathname, search = ''] = address.split('?', 2);
   const path = pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname;
   if (path === '/' || path === '') return { page: 'home' };
+  if (path === '/doc') return documentRoute(new URLSearchParams(search).get('path'));
   const conversation = /^\/c\/([^/]+)$/.exec(path);
   if (conversation)
     return ID.test(conversation[1]) ? { page: 'conversation', id: conversation[1] } : { page: 'notFound' };
@@ -45,6 +47,8 @@ export function routePath(route: Route): string {
       return '/';
     case 'conversation':
       return `/c/${route.id}`;
+    case 'document':
+      return `/doc?${new URLSearchParams({ path: route.path })}`;
     case 'sessions':
     case 'memory':
       return route.q ? `/${route.page}?${new URLSearchParams({ q: route.q })}` : `/${route.page}`;
@@ -54,15 +58,35 @@ export function routePath(route: Route): string {
 }
 
 /**
+ * A Markdown document the desktop app opened, by its absolute path. The page can only show what the app granted its
+ * window (electron/documents.ts), so the path here decides nothing on its own.
+ */
+function documentRoute(path: string | null): Route {
+  return path?.startsWith('/') ? { page: 'document', path } : { page: 'notFound' };
+}
+
+/**
  * What makes a route a different page to look at: the page, and the open conversation. The shell's main area is one
  * scroller that lives across routes, so it goes back to the top when this changes. A search page's `q` is left out,
  * since typing in the search box must not jump the page.
  */
 export function scrollKey(route: Route): string {
-  return route.page === 'conversation' ? `conversation:${route.id}` : route.page;
+  if (route.page === 'conversation') return `conversation:${route.id}`;
+  return route.page === 'document' ? `document:${route.path}` : route.page;
 }
 
-/** The route in the desktop app, which has no sign-in, enrolment or device approval: those addresses are not pages. */
+/** The pages only the desktop app has: quail web can't open a file on the server's disk. */
+const DESKTOP_ONLY = new Set<Route['page']>(['document']);
+
+/** The pages only quail web has: the app has no sign-in, enrolment or device approval. */
+const WEB_ONLY = new Set<Route['page']>(['signin', 'enroll', 'approve']);
+
+/** The route in the desktop app, where the web's sign-in pages are not pages. */
 export function desktopRoute(route: Route): Route {
-  return route.page === 'signin' || route.page === 'enroll' || route.page === 'approve' ? { page: 'notFound' } : route;
+  return WEB_ONLY.has(route.page) ? { page: 'notFound' } : route;
+}
+
+/** The route in quail web, where the app's document pages are not pages. */
+export function webRoute(route: Route): Route {
+  return DESKTOP_ONLY.has(route.page) ? { page: 'notFound' } : route;
 }

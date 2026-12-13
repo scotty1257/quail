@@ -19,6 +19,9 @@ export const LOCAL_IDENTITY = 'Quail Local Signing';
 /** The app's bundle id. TCC records grants under it, so it must never change between builds. */
 export const APP_BUNDLE_ID = 'dev.quail.desktop';
 
+/** The uniform type identifier macOS files Markdown under (John Gruber's, as every Markdown app declares it). */
+export const MARKDOWN_TYPE = 'net.daringfireball.markdown';
+
 /** The main process, as the app's package.json names it. */
 const MAIN = 'dist/desktop-main.mjs';
 
@@ -36,7 +39,10 @@ const APP_FILES = [MAIN, 'dist/desktop-preload.cjs', 'dist/desktop-engine.mjs', 
  * string, because nothing in the app records audio (system Dictation asks on its own), and withoutElectronUsageStrings
  * removes the ones Electron's own Info.plist carries. Folders are a document type
  * so a folder dropped on the Dock icon, Open With and `open -a Quail <folder>` reach the app's `open-file` handler;
- * the rank is Alternate so Quail is offered for folders but never becomes their default app.
+ * the rank is Alternate so Quail is offered for folders but never becomes their default app. Markdown is a document
+ * type Quail edits, ranked Default so Launch Services offers it first; `npm run desktop:default-markdown` makes it
+ * the default. The Markdown type is imported too, by its usual identifier and extensions, so a Mac that has no app
+ * declaring it still files .md under it.
  */
 const INFO = {
   NSAppleEventsUsageDescription: 'Quail uses Reminders when you ask it to add or read one.',
@@ -46,6 +52,23 @@ const INFO = {
       CFBundleTypeRole: 'Viewer',
       LSHandlerRank: 'Alternate',
       LSItemContentTypes: ['public.folder'],
+    },
+    {
+      CFBundleTypeName: 'Markdown document',
+      CFBundleTypeRole: 'Editor',
+      LSHandlerRank: 'Default',
+      LSItemContentTypes: [MARKDOWN_TYPE],
+    },
+  ],
+  UTImportedTypeDeclarations: [
+    {
+      UTTypeIdentifier: MARKDOWN_TYPE,
+      UTTypeDescription: 'Markdown document',
+      UTTypeConformsTo: ['public.plain-text'],
+      UTTypeTagSpecification: {
+        'public.filename-extension': ['md', 'markdown', 'mdown', 'mkd'],
+        'public.mime-type': ['text/markdown'],
+      },
     },
   ],
 };

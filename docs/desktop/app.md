@@ -103,9 +103,25 @@ new one.
   `notify = false` under `[ui]` turns off all but the engine's. Clicking one brings forward a window showing that
   conversation, or opens one.
 
+**Markdown documents.** Quail is the Mac's Markdown reader and editor too. A `.md` (or `.markdown`, `.mdown`,
+`.mkd`) file opened from Finder, with `open`, Open With or File ▸ Open File… (⌥⌘O) gets a window of its own, with no
+sidebar and no engine: the file rendered for reading, with its name and folder above. Edit puts an editor beside a
+live preview (the editor alone in a narrow window), and Save or ⌘S writes it back, keeping the file's permissions and
+writing through a symlink to its target. The title bar shows the file's icon (⌘-click it for its folders) and the
+close button's dot while there are unsaved changes; closing then asks before discarding them. If another app saved
+the file since, Save asks whether to keep your version or reload theirs, and a window with nothing edited picks up
+their changes when you come back to it. Opening a file that is already open brings its window forward, and document
+windows reopen at the next launch. A window may read and save only the files the app opened in it. Relative links and
+images show as text.
+
+To make Quail the default app for Markdown files, run `npm run desktop:default-markdown` once after building. It
+registers the built app with Launch Services and makes it the default for `net.daringfireball.markdown`, the type the
+app declares for those extensions; rebuilding keeps the default.
+
 **Menus.** Quail ▸ Settings… (⌘,) opens Settings in the front window, keeping what you were typing there. File has
-New Conversation (⌘N), New Window (⇧⌘N), Open Folder… (⌘O), Open Recent, and Export as Markdown… and Export as HTML…,
-which save the conversation in front as `/export` and `/export html` do. The Conversation menu has Stop (⌘.),
+New Conversation (⌘N), New Window (⇧⌘N), Open Folder… (⌘O), Open File… (⌥⌘O), Open Recent, Save (⌘S), and Export as
+Markdown… and Export as HTML…, which save the conversation in front as `/export` and `/export html` do. The
+Conversation menu has Stop (⌘.),
 Allow Once (⌘Return), Decline and Reveal in Finder (⇧⌘R), each enabled when the conversation in front can use it.
 
 **Quitting.** ⌘Q asks first while a turn runs in any conversation, shown or not. Quitting saves every conversation and

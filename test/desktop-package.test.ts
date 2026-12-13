@@ -8,6 +8,8 @@ import { type Engine, type MainPortLike, type ParentChannel, startEngine } from 
 import type { MainToEngine } from '../electron/messages';
 import { SMOKE_PROMPT, type SmokePort, smokeLine, smokePortFrom, smokeTurn } from '../electron/smoke';
 // @ts-expect-error: a plain .mjs build script with no type declarations.
+import { defaultAppProgram } from '../scripts/desktop-default-markdown.mjs';
+// @ts-expect-error: a plain .mjs build script with no type declarations.
 import { appPackageJson, LOCAL_IDENTITY, packagerOptions, signingIdentity } from '../scripts/desktop-package.mjs';
 // @ts-expect-error: a plain .mjs build script with no type declarations.
 import { runApp, smokeConfig, smokeEnv } from '../scripts/desktop-smoke.mjs';
@@ -90,7 +92,7 @@ describe('packagerOptions', () => {
     },
   );
 
-  it('declares folders as a document type, so a folder dropped on the Dock icon reaches the app', () => {
+  it('declares folders and Markdown as document types, so both reach the app from Finder', () => {
     expect(options(LOCAL_IDENTITY).extendInfo.CFBundleDocumentTypes).toEqual([
       {
         CFBundleTypeName: 'Folder',
@@ -98,7 +100,22 @@ describe('packagerOptions', () => {
         LSHandlerRank: 'Alternate',
         LSItemContentTypes: ['public.folder'],
       },
+      {
+        CFBundleTypeName: 'Markdown document',
+        CFBundleTypeRole: 'Editor',
+        LSHandlerRank: 'Default',
+        LSItemContentTypes: ['net.daringfireball.markdown'],
+      },
     ]);
+  });
+
+  it('imports the Markdown type with its extensions, so every .md file is one Quail can open', () => {
+    const [type] = options(LOCAL_IDENTITY).extendInfo.UTImportedTypeDeclarations as {
+      UTTypeIdentifier: string;
+      UTTypeTagSpecification: Record<string, string[]>;
+    }[];
+    expect(type.UTTypeIdentifier).toBe('net.daringfireball.markdown');
+    expect(type.UTTypeTagSpecification['public.filename-extension']).toEqual(['md', 'markdown', 'mdown', 'mkd']);
   });
 
   it('signs with the given identity, even one macOS does not trust, and stops the build when signing fails', () => {
@@ -174,6 +191,15 @@ describe('packagerOptions', () => {
     expect(pkg.dependencies).toEqual(repoPackage.dependencies);
     expect(pkg).not.toHaveProperty('devDependencies');
     expect(pkg).not.toHaveProperty('scripts');
+  });
+});
+
+describe('defaultAppProgram', () => {
+  it('makes the app the default for the Markdown type the app declares, with the path quoted for Swift', () => {
+    const program = defaultAppProgram('/Users/me/a "b"/Quail.app');
+    expect(program).toContain('URL(fileURLWithPath: "/Users/me/a \\"b\\"/Quail.app")');
+    expect(program).toContain('UTType("net.daringfireball.markdown")');
+    expect(program).toContain('setDefaultApplication(at: app, toOpen: type)');
   });
 });
 

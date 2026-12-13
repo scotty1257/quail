@@ -616,6 +616,93 @@ button.row-title:disabled {
   color: var(--color-text-secondary);
 }
 
+/* A Markdown document window in the desktop app: a bar with the file and its buttons, then the rendered page, or an
+   editor beside a live preview while editing. */
+.doc-window {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  background-color: var(--color-background-body);
+  color: var(--color-text-primary);
+}
+
+.doc-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-3);
+  padding: var(--spacing-2) var(--spacing-4);
+  border-block-end: 1px solid var(--color-border);
+}
+
+.doc-name {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.doc-file {
+  font-weight: var(--font-weight-semibold);
+}
+
+.doc-folder,
+.doc-status {
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+}
+
+.doc-folder {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.doc-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
+  flex-shrink: 0;
+}
+
+.doc-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.doc-preview {
+  flex: 1;
+  overflow-y: auto;
+  padding: var(--spacing-6) var(--spacing-5);
+}
+
+/* A document reads one size up from a reply, at a reading width. */
+.doc-page {
+  --quail-md-size: var(--font-size-lg);
+  max-width: var(--quail-page-width);
+  margin-inline: auto;
+  line-height: 1.6;
+}
+
+.doc-split > .doc-preview {
+  border-inline-start: 1px solid var(--color-border);
+}
+
+.doc-editor {
+  flex: 1;
+  min-width: 0;
+  padding: var(--spacing-5);
+  border: none;
+  outline: none;
+  resize: none;
+  background-color: var(--color-background-body);
+  color: var(--color-text-primary);
+  font-family: var(--font-family-code);
+  font-size: var(--font-size-sm);
+  line-height: 1.6;
+  tab-size: 4;
+}
+
 /* == Home == */
 
 /*

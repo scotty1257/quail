@@ -1,7 +1,8 @@
 /**
  * The desktop app's bridge: what its preload script (electron/preload.ts) puts on `window.quailDesktop`, typed here so
  * the preload and the page share one definition. Its presence is how the page knows it runs in the app. Nothing on it
- * runs a command, reads a file or reaches the engine: conversations go over the MessagePort, under the hub's rules.
+ * runs a command or reaches the engine: conversations go over the MessagePort, under the hub's rules. It reads and
+ * saves only the Markdown documents the main process opened in the asking window (electron/documents.ts).
  */
 
 import type { Route } from './router';
@@ -24,7 +25,8 @@ export type DesktopCommand =
   | { kind: 'openConversation'; sessionId: string }
   | { kind: 'settings' }
   /** File ▸ Export as Markdown… and Export as HTML…: save the open conversation, as `/export` does. */
-  | { kind: 'export'; format: 'markdown' | 'html' };
+  | { kind: 'export'; format: 'markdown' | 'html' }
+  | { kind: 'save' };
 
 /** What a window shows, so the main process can enable the Conversation menu and skip a notification it's showing. */
 export interface WindowState {
@@ -33,6 +35,12 @@ export interface WindowState {
   canStop: boolean;
   approvalWaiting: boolean;
 }
+
+/** A document's text and when it last changed on disk, or the sentence that says why it couldn't be read. */
+export type DocumentRead = { ok: true; text: string; mtimeMs: number } | { ok: false; error: string };
+
+/** The outcome of a save. `changed` means the file changed on disk since it was read and nothing was written. */
+export type DocumentSaved = { ok: true; mtimeMs: number } | { ok: false; error: string; changed?: true };
 
 /** What the main process says about the engine, for Settings and the offline line. */
 export interface EngineInfo {
@@ -63,6 +71,15 @@ export interface DesktopBridge {
   openSettingsFile(): void;
   /** The app's version, config.toml's path, the engine's recent output, and why it stopped, if it did. */
   engineInfo(): Promise<EngineInfo>;
+  /** A document this window was opened on: its text and modification time, or why it can't be read. */
+  readDocument(path: string): Promise<DocumentRead>;
+  /**
+   * Saves a document this window was opened on. Refused with `changed` when the file changed on disk since
+   * `mtimeMs`, unless `force`.
+   */
+  saveDocument(o: { path: string; text: string; mtimeMs?: number; force?: boolean }): Promise<DocumentSaved>;
+  /** Tells the window whether its document has unsaved changes: the close button's dot, and a question on close. */
+  documentEdited(edited: boolean): void;
   /** Listens for menu commands; the returned function stops listening. */
   onCommand(fn: (c: DesktopCommand) => void): () => void;
 }
@@ -123,6 +140,9 @@ export function commandAction(c: DesktopCommand, view: CommandView): CommandActi
       return view.sessionId
         ? { request: ['command.invoke', { sessionId: view.sessionId, line: EXPORT_LINE[c.format] }] }
         : undefined;
+    case 'save':
+      // A document page handles Save itself; nothing else has anything to save.
+      return undefined;
   }
 }
 
