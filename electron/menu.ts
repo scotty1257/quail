@@ -58,6 +58,8 @@ export function menuTemplate(
       { label: 'Open Folder…', accelerator: 'CmdOrCtrl+O', click: () => send('openFolderDialog') },
       { label: 'Open Recent', submenu: openRecent(s.recent, s.home, send) },
       separator,
+      ...exportItems(s.focused, send),
+      separator,
       { role: 'close' },
       ...(mac ? [] : [separator, settings, separator, { role: 'quit' } as const]),
     ],
@@ -69,6 +71,19 @@ export function menuTemplate(
     conversationMenu(s.focused, mac, send),
     viewMenu(s.development === true),
     { role: 'windowMenu', label: 'Window' },
+  ];
+}
+
+/**
+ * Export as Markdown… and Export as HTML…: the open conversation as a file, by the `/export` the composer would
+ * run.
+ * Enabled only when the focused window shows a conversation.
+ */
+function exportItems(focused: WindowState | undefined, send: (c: MenuCommand) => void): MenuItemConstructorOptions[] {
+  const enabled = focused?.sessionId !== undefined;
+  return [
+    { label: 'Export as Markdown…', enabled, click: () => send({ kind: 'export', format: 'markdown' }) },
+    { label: 'Export as HTML…', enabled, click: () => send({ kind: 'export', format: 'html' }) },
   ];
 }
 

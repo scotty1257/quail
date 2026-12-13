@@ -37,6 +37,11 @@ export const methodSchemas = {
     today: z.boolean().optional(),
   }),
   'session.snapshot': z.strictObject({ sessionId }),
+  /**
+   * The whole conversation as a document to send to someone: the file `/export` writes, as a web page or Markdown.
+   * Read-only. The reply is `{ name, mime, text }`, or `tooLarge` when the document would not fit in one frame.
+   */
+  'session.share': z.strictObject({ sessionId, format: z.enum(['html', 'markdown']) }),
   'session.close': z.strictObject({ sessionId }),
   'turn.submit': z.strictObject({
     sessionId,

@@ -6,6 +6,7 @@ import { acceptedAnswers } from '../interaction/approvals';
 import { COMMAND_DESCRIPTORS } from '../interaction/commands';
 import { type OfferedModels, offeredModels } from '../interaction/modellist';
 import { replayFrames } from '../interaction/replay';
+import { conversationFile, type ShareFormat } from '../interaction/share';
 import { type CommandHost, type PickItem, runCommand } from '../interaction/slash';
 import { mcpPromptCommands } from '../mcp';
 import { expandPromptCommand } from '../mcp/prompts';
@@ -21,6 +22,7 @@ import { DecisionBroker } from './broker';
 import { isDataRequest } from './data';
 import type { ErrorCode } from './protocol/errors';
 import type { Frame } from './protocol/frames';
+import { MAX_FRAME_BYTES } from './protocol/version';
 
 type RequestFrame = Extract<Frame, { kind: 'request' }>;
 type EventFrame = Extract<Frame, { kind: 'event' }>;
@@ -194,6 +196,8 @@ export class SessionHost {
     switch (frame.method) {
       case 'session.snapshot':
         return this.snapshot(live);
+      case 'session.share':
+        return shared(live.session, frame.params.format);
       case 'session.close':
         return this.close(live);
       case 'turn.submit':
@@ -796,6 +800,33 @@ function optional<T extends Record<string, unknown>>(fields: T): Partial<T> {
 
 function messageOf(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
+}
+
+/**
+ * Room left in a session.share reply for everything but the document: the frame's own fields and the request id,
+ * which the hub lengthens with the client's number.
+ */
+const SHARE_REPLY_OVERHEAD_BYTES = 1024;
+
+/**
+ * What session.share replies: the conversation as the file `/export` writes, for a client to save, copy or pass to
+ * the system's share sheet. It reads the session and changes nothing. A document that would not fit in one frame is
+ * refused with what to do instead; it is never cut short, because a page that ends mid-answer would be sent as whole.
+ */
+function shared(session: Session, format: ShareFormat): Served {
+  if (!session.messages.length) return failure('unavailable', 'Nothing to share yet. Send a message first.');
+  const file = conversationFile(session.messages, session, format);
+  const bytes = Buffer.byteLength(JSON.stringify(file), 'utf8');
+  if (bytes + SHARE_REPLY_OVERHEAD_BYTES > MAX_FRAME_BYTES) {
+    return failure(
+      'tooLarge',
+      [
+        `This conversation is too large to share from here (${(bytes / MAX_FRAME_BYTES).toFixed(1)} MB; the limit is 1 MB).`,
+        'Share one answer from its own menu, or run /export html <path> in the terminal.',
+      ].join(' '),
+    );
+  }
+  return ok({ ...file });
 }
 
 function ok(result: Record<string, unknown>, after?: () => void): Served {

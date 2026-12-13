@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { SPINNER, TWINKLE } from '../src/art/motion';
 import type { Block } from '../src/interaction/blocks';
 import { StatusBar } from '../web/src/views/StatusBar';
-import { DETAIL_FITS, groupBlocks, LABEL_FITS, Transcript, toolHasMore } from '../web/src/views/Transcript';
+import { DETAIL_FITS, groupBlocks, hasActions, LABEL_FITS, Transcript, toolHasMore } from '../web/src/views/Transcript';
 
 const t = 't1';
 const FIXTURES: Record<Block['kind'], Block> = {
@@ -90,6 +90,30 @@ describe('the transcript', () => {
 
   it('shows the user text as text, never as markup', () => {
     expect(render([{ ...FIXTURES.user, text: '<script>alert(1)</script>' } as Block])).toContain('&lt;script&gt;');
+  });
+});
+
+describe("an answer's actions", () => {
+  const withActions = (blocks: Block[]) =>
+    renderToStaticMarkup(
+      createElement(Transcript, {
+        blocks,
+        onAnswer: () => {},
+        answerActions: (markdown) => createElement('button', { type: 'button' }, `share:${markdown}`),
+      }),
+    );
+
+  it('puts them under a finished answer, given the Markdown it shows', () => {
+    const out = withActions([FIXTURES.user, FIXTURES.assistant, FIXTURES.thinking, FIXTURES.tool]);
+    expect(out.match(/class="message-actions"/g)).toHaveLength(1);
+    expect(out).toContain('<div class="message-actions"><button type="button">share:Done: **all green**.</button>');
+  });
+
+  it('leaves them off an answer that is still streaming or has no words, and off when none are given', () => {
+    expect(withActions([{ ...FIXTURES.assistant, streaming: true } as Block])).not.toContain('message-actions');
+    expect(withActions([{ ...FIXTURES.assistant, text: ' \n' } as Block])).not.toContain('message-actions');
+    expect(render([FIXTURES.assistant])).not.toContain('message-actions');
+    expect(hasActions({ streaming: false, text: 'x' })).toBe(true);
   });
 });
 

@@ -33,6 +33,7 @@ function requestFor<M extends Method>(method: M) {
 const requestFrame = z.discriminatedUnion('method', [
   requestFor('session.open'),
   requestFor('session.snapshot'),
+  requestFor('session.share'),
   requestFor('session.close'),
   requestFor('turn.submit'),
   requestFor('turn.interrupt'),

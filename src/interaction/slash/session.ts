@@ -8,7 +8,7 @@ import { searchProvider } from '../../tools/web';
 import { ago, tildify } from '../../util/format';
 import { pickCopy } from '../copy';
 import { resumeSession, switchMode } from '../lifecycle';
-import { SHARE_MIME, type ShareFormat, shareDocument, shareFileName } from '../share';
+import { answerFile, conversationFile, type ShareFormat, shareFileName } from '../share';
 import type { CommandContext } from './host';
 
 /** /code and /chat: carry on this conversation in the other mode, with its prompt, tools and default model. */
@@ -67,8 +67,7 @@ export function cmdCopy(ctx: CommandContext) {
   if (!last) return notice('Nothing to copy yet', 'info');
   if (arg === 'html') {
     // Only the answer's words: the tool calls it made are not part of what the owner is passing on.
-    const answer = { role: 'assistant', content: last.content };
-    const page = shareDocument([answer], { format: 'html', title: s.title ?? 'quail answer', model: s.model });
+    const page = answerFile(last.content, s, 'html').text;
     const copied = host.copy(page);
     return notice(
       copied ? `Copied answer as HTML (${page.length.toLocaleString()} chars)` : 'Clipboard unavailable',
@@ -112,8 +111,8 @@ export function cmdExport(ctx: CommandContext) {
   const s = host.session();
   if (!s.messages.length) return host.notice('Nothing to export yet', 'info');
   const { format, name } = exportTarget(args);
-  const title = s.title ?? 'quail conversation';
-  host.save(name, shareDocument(s.messages, { format, title, model: s.model }), SHARE_MIME[format]);
+  const file = conversationFile(s.messages, s, format);
+  host.save(name, file.text, file.mime);
 }
 
 /** /memory and its subcommands (src/memory/commands.ts). */

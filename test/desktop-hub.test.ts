@@ -5,6 +5,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { type Config, DEFAULTS } from '../src/config';
 import { type ObservedEvent, SessionHub } from '../src/desktop/hub';
 import { decodeFrame, type Frame } from '../src/desktop/protocol/frames';
+import { MAX_FRAME_BYTES } from '../src/desktop/protocol/version';
 import type { Frame as ReplayFrame } from '../src/interaction/blocks';
 import { replay } from '../src/interaction/reduce';
 import * as store from '../src/store/db';
@@ -247,6 +248,70 @@ describe('the session hub', () => {
     expect(effect).toMatchObject({ effect: 'save', mime: 'text/html' });
     expect(String(effect?.name)).toMatch(/^quail-[\d-]+\.html$/);
     expect(String(effect?.text)).toMatch(/^<!doctype html>/);
+  });
+
+  describe('session.share', () => {
+    async function answered(text = 'count') {
+      fake.script = [{ content: 'It is **4**.' }];
+      const a = client();
+      const sessionId = (await a.result('session.open', { cwd: projectDir(), mode: 'chat' })).sessionId as string;
+      await a.result('turn.submit', { sessionId, text });
+      await waitFor(() => controllerOf(a.events(), 'turn.ended'), 'the turn to end');
+      return { a, sessionId };
+    }
+
+    it('replies with the page /export html saves, and sends no event', async () => {
+      const { a, sessionId } = await answered();
+      const before = a.events().length;
+      const file = await a.result('session.share', { sessionId, format: 'html' });
+      expect(a.events()).toHaveLength(before);
+      expect(file.mime).toBe('text/html');
+      expect(String(file.name)).toMatch(/^quail-[\d-]+\.html$/);
+      expect(String(file.text)).toMatch(/^<!doctype html>/);
+      expect(String(file.text)).toContain('<p>It is <strong>4</strong>.</p>');
+      await a.result('command.invoke', { sessionId, line: '/export html' });
+      expect(file.text).toBe(controllerOf(a.events(), 'client.effect')?.text);
+    });
+
+    it('replies with the Markdown /export saves', async () => {
+      const { a, sessionId } = await answered();
+      const file = await a.result('session.share', { sessionId, format: 'markdown' });
+      expect(file.mime).toBe('text/markdown');
+      expect(String(file.name)).toMatch(/\.md$/);
+      expect(String(file.text)).toContain('## quail\n\nIt is **4**.');
+    });
+
+    it('refuses a conversation the client does not follow', async () => {
+      const { sessionId } = await answered();
+      const r = await client().call('session.share', { sessionId, format: 'html' });
+      expect(r.ok === false && r.error.code).toBe('notFound');
+      expect(JSON.stringify(r)).not.toContain('It is');
+    });
+
+    it('says there is nothing to share before the first message', async () => {
+      const a = client();
+      const sessionId = (await a.result('session.open', { cwd: projectDir(), mode: 'chat' })).sessionId as string;
+      const r = await a.call('session.share', { sessionId, format: 'html' });
+      expect(r.ok === false && r.error).toEqual({
+        code: 'unavailable',
+        message: 'Nothing to share yet. Send a message first.',
+      });
+    });
+
+    it('refuses a document that would not fit in one frame, and says what to do instead', async () => {
+      const { a, sessionId } = await answered('x'.repeat(MAX_FRAME_BYTES));
+      const r = await a.call('session.share', { sessionId, format: 'markdown' });
+      expect(r.ok === false && r.error.code).toBe('tooLarge');
+      expect(r.ok === false && r.error.message).toMatch(/too large to share from here .*\/export html <path>/);
+    });
+
+    it('keeps every reply it does send within the frame limit', async () => {
+      // Just under the limit once the page's own markup and the reply's fields are added.
+      const { a, sessionId } = await answered('x'.repeat(MAX_FRAME_BYTES - 4096));
+      await a.call('session.share', { sessionId, format: 'html' });
+      const reply = a.frames.findLast((f) => f.kind === 'reply');
+      expect(Buffer.byteLength(JSON.stringify(reply), 'utf8')).toBeLessThanOrEqual(MAX_FRAME_BYTES);
+    });
   });
 
   it('/model with no argument emits prompt.requested, and prompt.answer applies it', async () => {

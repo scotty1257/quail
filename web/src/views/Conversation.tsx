@@ -8,6 +8,7 @@ import type { Connection, EventFrame } from '../connection';
 import { setDraft } from '../draft';
 import { Markdown } from '../markdown';
 import type { Route } from '../router';
+import { answerTarget, conversationTarget, type ShareRequest, savedFile } from '../share';
 import type { Conversations } from '../store';
 import { surfaceAction } from '../surface';
 import { ChatCorner } from './Bird';
@@ -16,6 +17,7 @@ import { BusyLine } from './BusyLine';
 import { Composer } from './Composer';
 import { PromptDialog } from './PromptDialog';
 import { ErrorLine, Loading } from './page';
+import { downloadFile, ShareMenu } from './ShareMenu';
 import { StatusBar } from './StatusBar';
 import { type Answer, Transcript } from './Transcript';
 
@@ -70,6 +72,12 @@ export function Conversation({
       .catch((e: Error) =>
         setError(answerError(conversations.get(sessionId)?.transcript.blocks ?? [], decisionId, e.message)),
       );
+  const request: ShareRequest = (method, params) => connection.request(method, params);
+  // An answer is shared under the conversation's title and model, as /copy html writes them.
+  const source = { title: state.status.title, model: state.status.model || undefined };
+  const answerActions = (markdown: string) => (
+    <ShareMenu what="answer" target={answerTarget(markdown, source)} onError={setError} />
+  );
   const turns = blocks.filter((b) => b.kind === 'user').length;
   const approvalWaiting = blocks.some((b) => b.kind === 'approval' && b.answer === undefined);
 
@@ -78,7 +86,11 @@ export function Conversation({
 
   return (
     <div className="chat-area">
-      <ChatCorner />
+      <ChatCorner>
+        {blocks.length > 0 && (
+          <ShareMenu what="conversation" target={conversationTarget(request, sessionId)} onError={setError} />
+        )}
+      </ChatCorner>
       <div className="conversation">
         <ChatLayout
           composer={
@@ -136,7 +148,12 @@ export function Conversation({
         >
           {!empty && (
             <Followed>
-              <Transcript blocks={blocks} onAnswer={answer} lastOutput={state.lastOutput} />
+              <Transcript
+                blocks={blocks}
+                onAnswer={answer}
+                lastOutput={state.lastOutput}
+                answerActions={answerActions}
+              />
               {busyLine}
               {state.outputs.map((markdown, i) => (
                 <Card key={i} className="command-output">
@@ -184,12 +201,7 @@ function clientEffect(f: EventFrame, onOpen?: (surface: string, arg?: string) =>
   const effect = f.controller;
   if (effect.effect === 'copy' && effect.text !== undefined) void navigator.clipboard?.writeText(effect.text);
   if (effect.effect === 'save' && effect.text !== undefined) {
-    const url = URL.createObjectURL(new Blob([effect.text], { type: 'text/markdown' }));
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = effect.name ?? 'quail.md';
-    link.click();
-    URL.revokeObjectURL(url);
+    downloadFile(savedFile({ name: effect.name, mime: effect.mime, text: effect.text }));
   }
   if (effect.effect === 'open' && effect.surface) onOpen?.(effect.surface, effect.arg);
 }

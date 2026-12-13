@@ -891,6 +891,33 @@ describe('menuTemplate', () => {
     expect(items(m.template).some((i) => i.role === 'about')).toBe(false);
   });
 
+  it('exports the conversation in front as Markdown or HTML from File, beside Close', () => {
+    const m = menu({ focused: state({ sessionId: 'a' }) });
+    const file = items(m.template[1].submenu as MenuItemConstructorOptions[]).map((i) => i.role ?? i.label ?? i.type);
+    expect(file.slice(file.indexOf('Export as Markdown…') - 1)).toEqual([
+      'separator',
+      'Export as Markdown…',
+      'Export as HTML…',
+      'separator',
+      'close',
+    ]);
+    expect(m.find('Export as Markdown…').enabled).toBe(true);
+    expect(m.find('Export as HTML…').enabled).toBe(true);
+    m.click('Export as Markdown…');
+    m.click('Export as HTML…');
+    expect(m.sent).toEqual([
+      { kind: 'export', format: 'markdown' },
+      { kind: 'export', format: 'html' },
+    ]);
+  });
+
+  it('disables the Export items when no conversation is in front', () => {
+    for (const m of [menu(), menu({ focused: state({ cwd: '/w' }) })]) {
+      expect(m.find('Export as Markdown…').enabled).toBe(false);
+      expect(m.find('Export as HTML…').enabled).toBe(false);
+    }
+  });
+
   it('offers the developer tools only in a development run', () => {
     expect(items(menu().template).some((i) => i.role === 'toggleDevTools')).toBe(false);
     expect(items(menu({ development: true }).template).some((i) => i.role === 'toggleDevTools')).toBe(true);

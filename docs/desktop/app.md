@@ -101,7 +101,8 @@ new one.
   conversation, or opens one.
 
 **Menus.** Quail ▸ Settings… (⌘,) opens Settings in the front window, keeping what you were typing there. File has
-New Conversation (⌘N), New Window (⇧⌘N), Open Folder… (⌘O) and Open Recent. The Conversation menu has Stop (⌘.),
+New Conversation (⌘N), New Window (⇧⌘N), Open Folder… (⌘O), Open Recent, and Export as Markdown… and Export as HTML…,
+which save the conversation in front as `/export` and `/export html` do. The Conversation menu has Stop (⌘.),
 Allow Once (⌘Return), Decline and Reveal in Finder (⇧⌘R), each enabled when the conversation in front can use it.
 
 **Quitting.** ⌘Q asks first while a turn runs in any conversation, shown or not. Quitting saves every conversation and

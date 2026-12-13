@@ -22,7 +22,9 @@ export type DesktopCommand =
   | { kind: 'newConversation' }
   | { kind: 'openFolder'; path: string; mode?: RecentFolder['mode'] }
   | { kind: 'openConversation'; sessionId: string }
-  | { kind: 'settings' };
+  | { kind: 'settings' }
+  /** File ▸ Export as Markdown… and Export as HTML…: save the open conversation, as `/export` does. */
+  | { kind: 'export'; format: 'markdown' | 'html' };
 
 /** What a window shows, so the main process can enable the Conversation menu and skip a notification it's showing. */
 export interface WindowState {
@@ -116,6 +118,11 @@ export function commandAction(c: DesktopCommand, view: CommandView): CommandActi
       return { go: { page: 'conversation', id: c.sessionId } };
     case 'settings':
       return { go: { page: 'settings' } };
+    case 'export':
+      // The command the composer would send: the engine builds the file and the page saves it (a `save` effect).
+      return view.sessionId
+        ? { request: ['command.invoke', { sessionId: view.sessionId, line: EXPORT_LINE[c.format] }] }
+        : undefined;
   }
 }
 
@@ -143,6 +150,9 @@ export function runCommand(c: DesktopCommand, view: CommandView, h: CommandHandl
   if (action.reveal) h.reveal(action.reveal);
   if (action.open) h.open(action.open).catch(failed);
 }
+
+/** The slash command each Export menu item runs. */
+const EXPORT_LINE = { markdown: '/export', html: '/export html' } as const;
 
 function answerAction(view: CommandView, answer: 'yes' | 'no'): CommandAction | undefined {
   const { sessionId, pending } = view;

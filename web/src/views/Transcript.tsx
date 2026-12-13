@@ -40,10 +40,13 @@ export function Transcript({
   blocks,
   onAnswer,
   lastOutput,
+  answerActions,
 }: {
   blocks: Block[];
   onAnswer: (decisionId: string, answer: Answer) => void;
   lastOutput?: LastOutput;
+  /** What a finished answer offers under its text (the Share menu), given the answer's Markdown. */
+  answerActions?: (markdown: string) => ReactNode;
 }): ReactNode {
   const lastToolId = blocks.findLast((b) => b.kind === 'tool')?.id;
   const waiting = blocks.findLast((b) => b.kind === 'approval' && b.answer === undefined)?.id;
@@ -58,12 +61,20 @@ export function Transcript({
           </li>
         ) : (
           <li key={g.id} className={`row row-${g.kind}`} data-kind={g.kind}>
-            <BlockView block={g} onAnswer={onAnswer} focused={g.id === waiting} />
+            <BlockView block={g} onAnswer={onAnswer} focused={g.id === waiting} answerActions={answerActions} />
           </li>
         ),
       )}
     </ol>
   );
+}
+
+/**
+ * Whether an answer has its actions yet: only once it has finished and has words, so a half-written one is never
+ * shared.
+ */
+export function hasActions(block: { streaming: boolean; text: string }): boolean {
+  return !block.streaming && block.text.trim() !== '';
 }
 
 const STEP_WORDS = { done: 'Done', in_progress: 'In progress', pending: 'To do' } as const;
@@ -91,10 +102,12 @@ function BlockView({
   block,
   onAnswer,
   focused,
+  answerActions,
 }: {
   block: Block;
   onAnswer: (id: string, a: Answer) => void;
   focused: boolean;
+  answerActions?: (markdown: string) => ReactNode;
 }): ReactNode {
   switch (block.kind) {
     case 'user':
@@ -109,6 +122,7 @@ function BlockView({
           <div className={block.streaming ? 'assistant streaming' : 'assistant'}>
             <Markdown text={block.text} />
           </div>
+          {answerActions && hasActions(block) && <div className="message-actions">{answerActions(block.text)}</div>}
         </ChatMessage>
       );
     case 'thinking':

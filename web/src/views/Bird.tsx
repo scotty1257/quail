@@ -34,11 +34,12 @@ export function BirdAndEgg(): ReactNode {
  * The spinning egg in the top right corner of the chat area, 2x. In a conversation it has a slim row of its own above
  * the transcript, so no text scrolls under it at any width and it stays below the phone's top bar. Home's column
  * has nothing in that corner (the bird stands on its left edge), so with `over` the row takes no height and the
- * column still centres in the whole main area.
+ * column still centres in the whole main area. A conversation puts its own actions (the Share menu) before the egg.
  */
-export function ChatCorner({ over = false }: { over?: boolean }): ReactNode {
+export function ChatCorner({ over = false, children }: { over?: boolean; children?: ReactNode }): ReactNode {
   return (
     <div className={over ? 'chat-corner chat-corner-over' : 'chat-corner'}>
+      {children}
       <Egg className="egg-sm" />
     </div>
   );

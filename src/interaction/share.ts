@@ -36,6 +36,47 @@ export function shareFileName(format: ShareFormat, date = new Date()): string {
   return `quail-${date.toISOString().slice(0, 16).replace(/[:T]/g, '-')}${SHARE_EXTENSION[format]}`;
 }
 
+/** A document ready to save, copy or hand to the system's share sheet: its file name, its type and its text. */
+export interface SharedFile {
+  name: string;
+  mime: string;
+  text: string;
+}
+
+/** What a shared file says about where it came from: the conversation's title, when it has one, and its model. */
+export interface ShareSource {
+  title?: string | null;
+  model?: string;
+}
+
+/**
+ * The whole conversation as the file `/export` writes. The terminal's command and the engine's `session.share` (the
+ * page's Share menu) both call this, so every surface hands over the same document.
+ */
+export function conversationFile(
+  messages: readonly Message[],
+  source: ShareSource,
+  format: ShareFormat,
+  date = new Date(),
+): SharedFile {
+  const title = source.title || 'quail conversation';
+  return sharedFile(shareDocument(messages, { format, title, model: source.model, date }), format, date);
+}
+
+/**
+ * One answer as the document `/copy html` copies: only the answer's words, with no question, tool call or thinking.
+ * The page's Share menu on a message calls this with the Markdown it shows, so what is sent is what was on screen.
+ */
+export function answerFile(answer: string, source: ShareSource, format: ShareFormat, date = new Date()): SharedFile {
+  const title = source.title || 'quail answer';
+  const text = shareDocument([{ role: 'assistant', content: answer }], { format, title, model: source.model, date });
+  return sharedFile(text, format, date);
+}
+
+function sharedFile(text: string, format: ShareFormat, date: Date): SharedFile {
+  return { name: shareFileName(format, date), mime: SHARE_MIME[format], text };
+}
+
 /**
  * Render messages as a document to share. Tool calls are one line each and tool output is left out, as is the
  * model's thinking and the context quail adds to a message.
@@ -155,9 +196,12 @@ const STYLE = [
   'h1 { font-size: 1.6rem; margin: 0 0 0.25rem; }',
   '.meta { color: var(--dim); font-size: 0.875rem; margin: 0 0 1rem; }',
   'section { margin: 0 0 1.5rem; }',
-  'section > h2 { font-size: 0.8rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--dim);',
-  '  margin: 0 0 0.4rem; }',
-  'section h1, section h3, section h4, section h5, section h6, section :not(section) > h2 { margin: 1.2em 0 0.4em; }',
+  // The first h2 of a section is its label (You, quail). A `##` heading the answer wrote comes after it and is a
+  // heading.
+  'section > h2:first-child { font-size: 0.8rem; letter-spacing: 0.06em; text-transform: uppercase;',
+  '  color: var(--dim); margin: 0 0 0.4rem; }',
+  'section h1, section h2:not(:first-child), section h3, section h4, section h5, section h6 {',
+  '  margin: 1.2em 0 0.4em; }',
   '.you { background: var(--panel); border-radius: 8px; padding: 0.75rem 1rem; }',
   '.typed { white-space: pre-wrap; overflow-wrap: anywhere; }',
   '.note, .tool { color: var(--dim); font-size: 0.875rem; margin: 0 0 0.75rem; overflow-wrap: anywhere; }',

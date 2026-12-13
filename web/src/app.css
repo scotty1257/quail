@@ -396,6 +396,12 @@ button.shell-account:focus-visible {
   justify-content: flex-end;
 }
 
+/* The conversation's Share button sits before the egg, centred on it. */
+.chat-corner {
+  align-items: center;
+  gap: var(--spacing-1);
+}
+
 .chat-corner-over {
   block-size: 0;
   pointer-events: none;
@@ -756,6 +762,34 @@ button.row-title:disabled {
   width: 100%;
   min-width: 0;
   overflow-wrap: anywhere;
+}
+
+/*
+ * An answer's actions (the Share menu), under its text at the start of the line. They stay out of the way until the
+ * answer is pointed at, a key reaches them or their menu is open; a touch screen has no hover, so there they always
+ * show. The button reaches into the gap under its row, so an answer is not parted from the next turn by much more
+ * than before.
+ */
+.message-actions {
+  display: flex;
+  margin-block: var(--spacing-0-5) calc(-1 * var(--spacing-2));
+}
+
+.share-button {
+  color: var(--color-text-secondary);
+}
+
+@media (hover: hover) {
+  .message-actions {
+    opacity: 0;
+    transition: opacity var(--duration-fast);
+  }
+
+  .row-assistant:hover .message-actions,
+  .row-assistant:focus-within .message-actions,
+  .row-assistant:has([aria-expanded="true"]) .message-actions {
+    opacity: 1;
+  }
 }
 
 /* Thinking: a Collapsible whose trigger is at least a target tall, with the thought in muted text under it. */
