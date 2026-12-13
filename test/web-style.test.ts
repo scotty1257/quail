@@ -2,7 +2,8 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { neutralTheme } from '@astryxdesign/theme-neutral/built';
 import { describe, expect, it } from 'vitest';
-import { DARK_PALETTE, LIGHT_PALETTE } from '../src/art/palette';
+import { bands } from '../src/art/colour';
+import { DARK_PALETTE, LIGHT_PALETTE, twilightStops } from '../src/art/palette';
 import { THEME_COLOR } from '../web/src/theme';
 
 const ROOT = join(__dirname, '..');
@@ -360,5 +361,96 @@ describe('the browser stylesheet', () => {
     expect(CSS.match(/calc\(var\(--spacing-8\) \* 24\)/g)).toHaveLength(1);
     expect(CSS).toMatch(/:root\s*\{[^}]*--quail-page-width:\s*calc\(var\(--spacing-8\) \* 24\)/);
     expect(CSS.match(/max-width:\s*var\(--quail-page-width\)/g)?.length).toBeGreaterThanOrEqual(2);
+  });
+});
+
+/** Every declaration of `property` in rules whose selector list names `selector` as written; the last one wins. */
+function declared(selector: string, property: string): string | undefined {
+  const values = [...CSS.matchAll(/([^{}]+)\{([^}]*)\}/g)]
+    .filter((m) => m[1].split(',').some((s) => s.trim() === selector))
+    .flatMap((m) => [...m[2].matchAll(/(?:^|;)\s*([\w-]+):\s*([^;]+)/g)].filter((d) => d[1] === property))
+    .map((d) => d[2].trim());
+  return values.at(-1);
+}
+
+/** Astryx's spacing tokens in CSS pixels, read from its own stylesheet (1rem is 16px). */
+const ASTRYX_CORE = readFileSync(join(ROOT, 'node_modules', '@astryxdesign', 'core', 'dist', 'astryx.css'), 'utf8');
+const tokenPx = (name: string): number => {
+  const rem = ASTRYX_CORE.match(new RegExp(`--${name}:\\s*([\\d.]+)rem`))?.[1];
+  if (rem === undefined) throw new Error(`--${name} is not an Astryx rem token`);
+  return Number(rem) * 16;
+};
+
+/** A length from app.css in CSS pixels: a token, or a calc() that multiplies tokens and numbers. */
+function lengthPx(value: string | undefined, vars: Record<string, number> = {}): number {
+  if (value === undefined) throw new Error('no such declaration');
+  const body = value.replace(/^calc\((.*)\)$/, '$1');
+  return body.split('*').reduce((product, term) => {
+    const name = /^var\(--([\w-]+)\)$/.exec(term.trim())?.[1];
+    const n = name ? (vars[name] ?? tokenPx(name)) : Number(term.trim());
+    if (Number.isNaN(n)) throw new Error(`cannot evaluate ${value}`);
+    return product * n;
+  }, 1);
+}
+
+describe('the pixel art', () => {
+  /** One art pixel, in CSS pixels, at a size class. */
+  const pixel = (selector: string) => lengthPx(declared(selector, '--quail-pixel'));
+  /** An art element's box in CSS pixels when one art pixel is `scale` CSS pixels. */
+  const box = (selector: string, scale: number) =>
+    ['width', 'height'].map((side) => lengthPx(declared(selector, side), { 'quail-pixel': scale }));
+
+  it('draws the bird 6x on the start screens, 3x in the sidebar heading and 2x in the rail, in whole pixels', () => {
+    expect(pixel('.bird-lg')).toBe(6);
+    expect(pixel('.bird-md')).toBe(3);
+    expect(pixel('.bird-sm')).toBe(2);
+    expect(box('.pixel-sprite', pixel('.bird-lg'))).toEqual([120, 96]);
+    expect(box('.pixel-sprite', pixel('.bird-md'))).toEqual([60, 48]);
+    expect(box('.pixel-sprite', pixel('.bird-sm'))).toEqual([40, 32]);
+  });
+
+  it("draws the egg at the 6x bird's own pixel size, standing on the same line beside it", () => {
+    expect(pixel('.egg-lg')).toBe(pixel('.bird-lg'));
+    expect(box('.pixel-egg', pixel('.egg-lg'))).toEqual([84, 96]);
+    for (const selector of ['.pixel-sprite', '.pixel-egg']) {
+      expect(declared(selector, 'image-rendering'), selector).toBe('pixelated');
+      expect(declared(selector, 'flex'), selector).toBe('none');
+    }
+    expect(declared('.bird-and-egg', 'display')).toBe('flex');
+    expect(declared('.bird-and-egg', 'align-items')).toBe('flex-end');
+  });
+
+  it("gives the 3x bird room in the phone drawer's 48px header, as the wide sidebar's padding does above it", () => {
+    expect(lengthPx(declared('.astryx-mobile-nav-drawer .shell-heading', 'padding-block'))).toBe(8);
+  });
+
+  it('stands the name on the belly line of the 3x heading bird, one art pixel up', () => {
+    expect(lengthPx(declared('.shell-heading > :nth-child(2)', 'padding-block-end'))).toBe(pixel('.bird-sm'));
+    expect(lengthPx(declared('.shell-heading:has(.bird-md) > :nth-child(2)', 'padding-block-end'))).toBe(
+      pixel('.bird-md'),
+    );
+  });
+});
+
+describe('the twilight gradient', () => {
+  it('sets --tw-0 to --tw-9 beside the accent: the ten bands of the twilight, light then dark', () => {
+    const light = bands(twilightStops(LIGHT_PALETTE), 10);
+    const dark = bands(twilightStops(DARK_PALETTE), 10);
+    for (let i = 0; i < 10; i++)
+      expect(accentToken(`tw-${i}`), `--tw-${i}`).toEqual({ light: light[i], dark: dark[i] });
+  });
+
+  it('colours each band class with its own token', () => {
+    for (let i = 0; i < 10; i++) expect(declared(`.tw-${i}`, 'color'), `.tw-${i}`).toBe(`var(--tw-${i})`);
+  });
+
+  it('lights the shimmer from tokens, fading from the bright colour back to the text', () => {
+    expect(declared('.shim-0', 'color')).toBe('var(--quail-shimmer-bright)');
+    expect(declared('.shim-1', 'color')).toBe('color-mix(in srgb, var(--quail-shimmer-bright) 67%, currentColor)');
+    expect(declared('.shim-2', 'color')).toBe('color-mix(in srgb, var(--quail-shimmer-bright) 33%, currentColor)');
+    // Thinking brightens from its secondary grey to the primary text; a running tool's name catches the twilight's peach.
+    expect(declared('.thinking-title', '--quail-shimmer-bright')).toBe('var(--color-text-primary)');
+    expect(declared('.tool-running .tool-name', '--quail-shimmer-bright')).toBe('var(--tw-8)');
+    expect(declared('.thinking-title .twinkle', 'color')).toBe('var(--tw-4)');
   });
 });

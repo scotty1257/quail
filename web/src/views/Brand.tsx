@@ -1,7 +1,7 @@
 import { List, ListItem } from '@astryxdesign/core/List';
 import { Text } from '@astryxdesign/core/Text';
 import type { ReactNode } from 'react';
-import { Bird } from './Bird';
+import { BirdAndEgg } from './Bird';
 
 /** Prompts worth trying first. Choosing one leaves its text in the composer; the owner sends it. */
 export const SUGGESTIONS = [
@@ -12,9 +12,9 @@ export const SUGGESTIONS = [
 ];
 
 /**
- * What an empty conversation shows: the bird, the version, then mode and model, then the folder (each left out when
- * unknown; the folder is cut from the start because its end says which project), a line saying what to do, and the
- * suggested prompts. The terminal's header card, redrawn for a browser.
+ * What an empty conversation shows: the bird and its spinning egg, the version, then mode and model, then the folder
+ * (each left out when unknown; the folder is cut from the start because its end says which project), a line saying
+ * what to do, and the suggested prompts. The terminal's header card, redrawn for a browser.
  */
 export function EmptyConversation({
   version,
@@ -32,7 +32,7 @@ export function EmptyConversation({
   const facts = [mode, model].filter(Boolean).join(' · ');
   return (
     <div className="empty-conversation">
-      <Bird size="lg" />
+      <BirdAndEgg />
       <Text type="large">{version ? `Quail v${version}` : 'Quail'}</Text>
       {facts && <Text type="supporting">{facts}</Text>}
       {cwd && (

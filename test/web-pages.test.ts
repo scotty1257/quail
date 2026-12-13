@@ -154,7 +154,7 @@ describe('labels, loading and empty states', () => {
     expect(loading(createElement(HealthPage, { request: never }))).toBe('Running checks…');
   });
 
-  it('sign-in pages show the bird once, with the Quail heading and no egg', () => {
+  it('sign-in pages show the bird once with the spinning egg beside it, over the Quail heading', () => {
     const pages = [
       createElement(Enroll, { onSignedIn: () => {}, token: 'abc' }),
       createElement(SignIn, { onSignedIn: () => {} }),
@@ -163,9 +163,21 @@ describe('labels, loading and empty states', () => {
       const out = html(page);
       expect(out).toMatch(/<h1[^>]*>Quail<\/h1>/);
       expect(out.match(/class="pixel-sprite /g)).toHaveLength(1);
-      expect(out).not.toContain('pixel-egg');
+      expect(out.match(/class="pixel-egg /g)).toHaveLength(1);
+      expect(out).toMatch(
+        /<div class="bird-and-egg"><svg class="pixel-sprite bird-lg"[^>]*>[\s\S]*?<\/svg><canvas class="pixel-egg egg-lg"/,
+      );
+      expect(out.indexOf('pixel-egg')).toBeLessThan(out.search(/<h1/));
       expect(badNesting(out)).toEqual([]);
     }
+  });
+
+  it('the approve view shows the 6x bird alone, with no egg', () => {
+    const out = html(
+      createElement(ApproveView, { link: { device: 'studio mac', check: 'A1B2C3' }, onApprove: () => {} }),
+    );
+    expect(out.match(/class="pixel-sprite bird-lg"/g)).toHaveLength(1);
+    expect(out).not.toContain('pixel-egg');
   });
 
   it('SignIn and Enroll are the page, so each has one main landmark; the approve view sits in the shell and has none', () => {
@@ -212,8 +224,14 @@ describe('the home page', () => {
     expect(home).toMatch(/^<div class="home">/);
     expect(home).not.toContain('page-frame');
     expect(home.match(/class="pixel-sprite bird-lg"/g)).toHaveLength(1);
+    // The spinning egg stands beside the bird, the same size, as on the terminal's header card.
+    expect(home.match(/class="pixel-egg egg-lg"/g)).toHaveLength(1);
+    expect(home).toMatch(
+      /<div class="bird-and-egg"><svg class="pixel-sprite bird-lg"[^>]*>[\s\S]*?<\/svg><canvas class="pixel-egg egg-lg"/,
+    );
     const order = [
       home.search(/pixel-sprite bird-/),
+      home.indexOf('pixel-egg'),
       home.indexOf('home-greeting'),
       home.indexOf('<textarea'),
       home.search(/Today&#x27;s briefing/),

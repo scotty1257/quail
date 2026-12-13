@@ -112,6 +112,33 @@ describe('the app shell', () => {
     expect(html).not.toContain('>quail<');
   });
 
+  describe('the heading bird', () => {
+    /** The size class of the bird in the sidebar heading's link. */
+    const headingBird = (html: string) =>
+      html
+        .match(/<a [^>]*class="astryx-side-nav-heading[^"]*"[^>]*>[\s\S]*?<\/a>/)?.[0]
+        .match(/class="pixel-sprite (bird-\w+)"/)?.[1];
+    const inMode = (mode: 'topbar' | 'drawer') =>
+      renderToStaticMarkup(createElement(SideNavRenderContext, { value: mode }, createElement(ShellHeading, {})));
+
+    it('is 3x where the sidebar has room: the wide sidebar and the phone drawer', () => {
+      expect(headingBird(render({ current: 'home' }))).toBe('bird-md');
+      expect(headingBird(inMode('drawer'))).toBe('bird-md');
+    });
+
+    it('stays 2x in the 48px rail and on the phone bar', () => {
+      stored({ 'quail.sidebar.collapsed': 'true' });
+      expect(headingBird(render({ current: 'home' }))).toBe('bird-sm');
+      expect(headingBird(inMode('topbar'))).toBe('bird-sm');
+    });
+
+    it('has no egg beside it, open or collapsed', () => {
+      expect(render({ current: 'home' })).not.toContain('pixel-egg');
+      stored({ 'quail.sidebar.collapsed': 'true' });
+      expect(render({ current: 'home' })).not.toContain('pixel-egg');
+    });
+  });
+
   it('marks the heading so the stylesheet can set the name on the bird', () => {
     expect(render({ current: 'home' })).toMatch(/<a [^>]*class="astryx-side-nav-heading[^"]*\bshell-heading\b/);
   });

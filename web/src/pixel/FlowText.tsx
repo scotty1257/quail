@@ -1,0 +1,27 @@
+import { flowT } from '../../../src/art/motion';
+import { bandIndex } from './bands';
+
+/**
+ * Text whose letters flow through the twilight gradient, each in the tw-N class of its band. A screen reader gets the
+ * plain words once; the coloured copy is hidden from it.
+ */
+export function FlowText({ text, frame }: { text: string; frame: number }) {
+  const chars = Array.from(text);
+  const n = Math.max(1, chars.length);
+  return (
+    <span className="flow">
+      <span className="sr-only">{text}</span>
+      <span aria-hidden="true">
+        {chars.map((ch, i) =>
+          ch === ' ' ? (
+            ' '
+          ) : (
+            <span key={i} className={`tw-${bandIndex(flowT(i, n, frame))}`}>
+              {ch}
+            </span>
+          ),
+        )}
+      </span>
+    </span>
+  );
+}

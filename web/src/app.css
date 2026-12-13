@@ -1,7 +1,8 @@
 /*
- * What quail adds on top of Astryx (astryx.css loads first): the screen-reader-only text, the pixel bird, and a
- * section for each area of the app. Rules use Astryx tokens only (var(--spacing-4), var(--color-text-secondary)),
- * never raw colours or sizes; the accent is the one place those live, in astryx.css.
+ * What quail adds on top of Astryx (astryx.css loads first): the screen-reader-only text, the pixel art, the twilight
+ * gradient, and a section for each area of the app. Rules use Astryx tokens only (var(--spacing-4),
+ * var(--color-text-secondary)), never raw colours or sizes; quail's own colours (the accent and the twilight) live in
+ * astryx.css.
  */
 
 .sr-only {
@@ -13,13 +14,82 @@
   white-space: nowrap;
 }
 
-/* The bird is 20 by 16 art pixels, drawn at two device pixels each so its edges stay hard. */
-.pixel-sprite {
+/*
+ * The pixel art: the bird is 20 by 16 art pixels and the egg 14 by 16. --quail-pixel is one art pixel, a whole number
+ * of CSS pixels so the edges stay hard; a size class in the Frame section sets it.
+ */
+.pixel-sprite,
+.pixel-egg {
   display: block;
   flex: none;
-  width: var(--spacing-10);
-  height: var(--spacing-8);
   image-rendering: pixelated;
+}
+
+.pixel-sprite {
+  width: calc(var(--quail-pixel) * 20);
+  height: calc(var(--quail-pixel) * 16);
+}
+
+.pixel-egg {
+  width: calc(var(--quail-pixel) * 14);
+  height: calc(var(--quail-pixel) * 16);
+}
+
+/*
+ * The twilight gradient and the shimmer, a character at a time as the terminal draws them. A tw-N class colours one
+ * character with the Nth of the ten bands (astryx.css sets --tw-0 to --tw-9). A shim-N class lights a character N
+ * steps from the shimmer's head, fading from --quail-shimmer-bright, which the row sets, back to the text's colour.
+ */
+.tw-0 {
+  color: var(--tw-0);
+}
+
+.tw-1 {
+  color: var(--tw-1);
+}
+
+.tw-2 {
+  color: var(--tw-2);
+}
+
+.tw-3 {
+  color: var(--tw-3);
+}
+
+.tw-4 {
+  color: var(--tw-4);
+}
+
+.tw-5 {
+  color: var(--tw-5);
+}
+
+.tw-6 {
+  color: var(--tw-6);
+}
+
+.tw-7 {
+  color: var(--tw-7);
+}
+
+.tw-8 {
+  color: var(--tw-8);
+}
+
+.tw-9 {
+  color: var(--tw-9);
+}
+
+.shim-0 {
+  color: var(--quail-shimmer-bright);
+}
+
+.shim-1 {
+  color: color-mix(in srgb, var(--quail-shimmer-bright) 67%, currentColor);
+}
+
+.shim-2 {
+  color: color-mix(in srgb, var(--quail-shimmer-bright) 33%, currentColor);
 }
 
 /* == Frame == */
@@ -38,22 +108,39 @@
   height: var(--viewport-height, 100dvh);
 }
 
-/* The bird at 2x and 4x its 20 by 16 grid, always a whole multiple so its edges stay hard. */
+/*
+ * The art's sizes, always a whole multiple of its grid: 2x (an art pixel is --spacing-0-5, 2px) in the collapsed rail
+ * and the phone bar, 3x in the sidebar heading, and 6x on the start screens, where the egg matches the bird.
+ */
 .bird-sm {
-  width: var(--spacing-10);
-  height: var(--spacing-8);
+  --quail-pixel: var(--spacing-0-5);
 }
 
-.bird-lg {
-  width: calc(var(--spacing-10) * 2);
-  height: calc(var(--spacing-8) * 2);
+.bird-md {
+  --quail-pixel: calc(var(--spacing-0-5) * 1.5);
+}
+
+.bird-lg,
+.egg-lg {
+  --quail-pixel: calc(var(--spacing-0-5) * 3);
 }
 
 /*
- * The sidebar heading: the name stands on the bird's belly line instead of centring on the whole box (which put it
- * level with the crest), one size up, and close beside it, since the art already ends in two empty pixel columns.
- * Astryx gives the name's spans no class of their own (StyleX generates them), so the name is reached by position:
- * the heading's second child holds it. The collapsed rail's heading is the bird alone, so these rules leave it be.
+ * The 6x bird with the egg beside it, both standing on one line as on the terminal's header card. The bird's art ends
+ * in two empty columns and the egg's begins with one, so they need only a small gap.
+ */
+.bird-and-egg {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--spacing-3);
+}
+
+/*
+ * The sidebar heading: the name stands on the bird's belly line, one art pixel up from the bottom of the box, instead
+ * of centring on the whole box (which put it level with the crest), one size up, and close beside it, since the art
+ * already ends in two empty pixel columns. Astryx gives the name's spans no class of their own (StyleX generates
+ * them), so the name is reached by position: the heading's second child holds it. The collapsed rail's heading is the
+ * bird alone, so these rules leave it be.
  */
 .shell-heading {
   align-items: flex-end;
@@ -67,6 +154,23 @@
 .shell-heading > :nth-child(2) span {
   font-size: var(--font-size-xl);
   line-height: 1;
+}
+
+/* Beside the 3x bird of the wide sidebar and the drawer, the name is a step larger and its art pixel is 3px. */
+.shell-heading:has(.bird-md) > :nth-child(2) {
+  padding-block-end: calc(var(--spacing-0-5) * 1.5);
+}
+
+.shell-heading:has(.bird-md) > :nth-child(2) span {
+  font-size: var(--font-size-2xl);
+}
+
+/*
+ * The phone drawer's header is 48px tall with no padding of its own, so the 48px bird would touch its top edge and
+ * the line under it. This gives it the 8px the wide sidebar leaves above the heading.
+ */
+.astryx-mobile-nav-drawer .shell-heading {
+  padding-block: var(--spacing-2);
 }
 
 /*
@@ -285,9 +389,10 @@
 }
 
 /*
- * Links are one of the five places quail's purple shows. Astryx's reset makes `a` inherit its colour and only Markdown
- * sets one, so each link outside Markdown carries a class: the row titles, and `page-link` for the rest. A bare `a`
- * rule would beat the sidebar items' own colour. A row title that is an action (a button) matches them.
+ * Links are one of the few places quail's purple accent shows (the twilight on the live rows is a gradient of its
+ * own). Astryx's reset makes `a` inherit its colour and only Markdown sets one, so each link outside Markdown carries
+ * a class: the row titles, and `page-link` for the rest. A bare `a` rule would beat the sidebar items' own colour. A
+ * row title that is an action (a button) matches them.
  */
 a.row-title,
 a.page-link {
@@ -388,7 +493,7 @@ button.row-title:disabled {
   min-height: 0;
 }
 
-/* The mode badge is one of the five places quail's purple shows. */
+/* The mode badge is one of the few places quail's purple accent shows. */
 .mode-badge {
   background-color: var(--color-accent-muted);
   color: var(--color-text-accent);
@@ -481,11 +586,21 @@ button.row-title:disabled {
   font-weight: var(--font-weight-medium);
 }
 
+/* While it streams, the title shimmers from its grey to the primary text, after the star in the twilight's orchid. */
 .thinking-title {
+  --quail-shimmer-bright: var(--color-text-primary);
   display: inline-flex;
   align-items: center;
   gap: var(--spacing-2);
   color: var(--color-text-secondary);
+}
+
+/* The star's frames differ in width; a fixed box keeps "Thinking…" from shuffling sideways as it twinkles. */
+.thinking-title .twinkle {
+  display: inline-block;
+  width: var(--spacing-3);
+  color: var(--tw-4);
+  text-align: center;
 }
 
 .thinking-text {
@@ -560,7 +675,7 @@ button.row-title:disabled {
   min-block-size: var(--size-element-sm);
 }
 
-/* The status mark sits in a fixed box, so a spinner and a dot start the name at the same place. */
+/* The status mark sits in a fixed box, so the spinner and a dot start the name at the same place. */
 .tool-status {
   display: inline-flex;
   flex: none;
@@ -580,6 +695,11 @@ button.row-title:disabled {
   flex: none;
   font-family: var(--font-family-code);
   font-weight: var(--font-weight-medium);
+}
+
+/* A running tool's name shimmers towards the twilight's peach, as the terminal's catches its colour. */
+.tool-running .tool-name {
+  --quail-shimmer-bright: var(--tw-8);
 }
 
 .tool-label {
@@ -617,13 +737,13 @@ button.row-title:disabled {
   overflow-wrap: anywhere;
 }
 
-/* The busy line: a spinner and the word. */
+/* The busy line: the spinner and the turn's verb, each letter in its twilight band, bold like the terminal's. */
 .busy-line {
   display: flex;
   align-items: center;
   gap: var(--spacing-2);
   margin: 0;
-  color: var(--color-text-secondary);
+  font-weight: var(--font-weight-semibold);
 }
 
 /* An approval: a card with its risk on the edge (warning for a change or the network, error for a command). */

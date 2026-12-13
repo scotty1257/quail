@@ -4,6 +4,7 @@ import {
   SideNav,
   SideNavHeading,
   SideNavItem,
+  type SideNavRenderMode,
   SideNavSection,
   useSideNavCollapse,
   useSideNavRenderMode,
@@ -24,7 +25,7 @@ import { type ReactNode, useId } from 'react';
 import { type RecentItem, recentGroups } from '../recent';
 import { type Route, routePath } from '../router';
 import { disclosure, useCollapsible } from '../sidebar';
-import { Bird } from './Bird';
+import { Bird, type BirdSize } from './Bird';
 
 /**
  * The pages, with Lucide icons: the set Astryx's neutral theme draws its own icons from, so the strokes match. Each
@@ -41,16 +42,23 @@ const NAV: [Route['page'], string, LucideIcon][] = [
 ];
 
 /**
+ * The heading bird's size: 3x where the sidebar has room (the wide sidebar and the phone's drawer), 2x in the 48px
+ * rail, where a 60px bird would not fit, and on the phone's top bar, which stays one slim row.
+ */
+const headingBirdSize = (mode: SideNavRenderMode, collapsed: boolean): BirdSize =>
+  collapsed || mode === 'topbar' ? 'sm' : 'md';
+
+/**
  * The sidebar's heading: the bird and the name, linking home. SideNav draws its header in three places (the wide
  * sidebar, the phone's top bar and the drawer), and only the phone bar has room to name the open conversation, so
  * the title is added there alone. It sits in its own element so one long line truncates instead of widening the bar.
  * In the collapsed rail Astryx shows the bird alone, still linking home, with the name as its label.
  */
 export function ShellHeading({ title }: { title?: string }): ReactNode {
-  const heading = (
-    <SideNavHeading heading="Quail" headingHref="/" icon={<Bird size="sm" />} className="shell-heading" />
-  );
-  if (useSideNavRenderMode() !== 'topbar' || !title) return heading;
+  const mode = useSideNavRenderMode();
+  const bird = <Bird size={headingBirdSize(mode, useSideNavCollapse().isCollapsed)} />;
+  const heading = <SideNavHeading heading="Quail" headingHref="/" icon={bird} className="shell-heading" />;
+  if (mode !== 'topbar' || !title) return heading;
   return (
     <div className="shell-phone-head">
       {heading}

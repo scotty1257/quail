@@ -1,10 +1,14 @@
 import { ChatMessage, ChatMessageBubble, ChatSystemMessage } from '@astryxdesign/core/Chat';
 import { Collapsible } from '@astryxdesign/core/Collapsible';
-import { Spinner } from '@astryxdesign/core/Spinner';
 import { StatusDot } from '@astryxdesign/core/StatusDot';
 import type { ReactNode } from 'react';
+import { FRAME_MS } from '../../../src/art/motion';
 import type { Block } from '../../../src/interaction/blocks';
 import { Markdown } from '../markdown';
+import { FlowSpinner } from '../pixel/FlowSpinner';
+import { useFrame } from '../pixel/frame';
+import { Shimmer } from '../pixel/Shimmer';
+import { Twinkle } from '../pixel/Twinkle';
 import { type Answer, ApprovalCard } from './ApprovalCard';
 
 type ToolBlock = Extract<Block, { kind: 'tool' }>;
@@ -64,8 +68,24 @@ export function Transcript({
 
 const STEP_WORDS = { done: 'Done', in_progress: 'In progress', pending: 'To do' } as const;
 
-/** In progress is a pulsing neutral dot: purple stays out of the transcript, and the step's text colour marks it too. */
+/**
+ * In progress is a pulsing neutral dot, not the accent: the plan stays grey beside the twilight of the live rows, and
+ * the step's text colour marks it too.
+ */
 const STEP_DOT = { done: 'success', in_progress: 'neutral', pending: 'neutral' } as const;
+
+/**
+ * A streaming thought's title, as the terminal draws it: the twinkling star and "Thinking…" with a bright band
+ * sweeping across it. Split out so only a live thought listens to the page clock; a finished one is plain "Thought".
+ */
+function LiveThinking(): ReactNode {
+  const frame = useFrame(FRAME_MS);
+  return (
+    <>
+      <Twinkle frame={frame} /> <Shimmer text="Thinking…" frame={frame} />
+    </>
+  );
+}
 
 function BlockView({
   block,
@@ -99,12 +119,7 @@ function BlockView({
           className="thinking"
           chevronPosition="start"
           defaultIsOpen={block.streaming}
-          trigger={
-            <span className="thinking-title">
-              {block.streaming && <Spinner size="sm" shade="subtle" aria-label="Thinking" />}
-              {block.streaming ? 'Thinking…' : 'Thought'}
-            </span>
-          }
+          trigger={<span className="thinking-title">{block.streaming ? <LiveThinking /> : 'Thought'}</span>}
         >
           <p className="thinking-text">{block.text}</p>
         </Collapsible>
@@ -178,11 +193,14 @@ function toolMore(block: ToolBlock, detail: string | undefined, output: LastOutp
   return isMine(block, output) ? `${lines.join('\n')}\n\n${output.text}` : lines.join('\n');
 }
 
-/** The status mark of a tool row: a spinner while it runs, a green or red dot after, each with its word. */
-function ToolStatus({ state }: { state: ToolBlock['state'] }): ReactNode {
+/**
+ * The status mark of a tool row, each with its word: while it runs, the terminal's braille spinner flowing through
+ * the twilight; after, a green or red dot.
+ */
+function ToolStatus({ state, frame }: { state: ToolBlock['state']; frame: number }): ReactNode {
   const mark =
     state === 'running' ? (
-      <Spinner size="sm" shade="subtle" aria-label="Running" />
+      <FlowSpinner frame={frame} label="Running" />
     ) : state === 'error' ? (
       <StatusDot variant="error" label="Failed" />
     ) : (
@@ -193,17 +211,19 @@ function ToolStatus({ state }: { state: ToolBlock['state'] }): ReactNode {
 
 /**
  * One tool call. A row with something more to show is a Collapsible whose trigger holds the cells; one without is
- * a plain row with the same cells and an empty slot the width of the chevron, so both line up.
+ * a plain row with the same cells and an empty slot the width of the chevron, so both line up. While it runs, its
+ * name shimmers as the terminal's does; only a running row listens to the page clock.
  */
 function ToolLine({ block, output }: { block: ToolBlock; output?: LastOutput }): ReactNode {
   const running = block.state === 'running';
+  const frame = useFrame(FRAME_MS, running);
   const time = block.ms === undefined ? '' : block.ms < 1000 ? `${block.ms} ms` : `${(block.ms / 1000).toFixed(1)} s`;
   const detail = running ? (block.progress ?? 'running') : block.summary;
   const more = toolHasMore(block, detail, output);
   const cells = (
     <>
-      <ToolStatus state={block.state} />
-      <span className="tool-cell tool-name">{block.name}</span>
+      <ToolStatus state={block.state} frame={frame} />
+      <span className="tool-cell tool-name">{running ? <Shimmer text={block.name} frame={frame} /> : block.name}</span>
       <span className="tool-cell tool-label">{block.label}</span>
       <span className="tool-cell tool-detail">{detail}</span>
       {time && <span className="tool-cell tool-time">{time}</span>}

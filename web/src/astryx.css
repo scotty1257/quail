@@ -29,6 +29,22 @@
   --radius-container: 0.5rem;
   --radius-page: 0.75rem;
   --radius-chat: 0.75rem;
+
+  /*
+   * The twilight, light then dark: bands(twilightStops(palette), 10) from src/art/colour.ts, sky through lavender,
+   * orchid and rose to peach. The busy line, a live thought and a running tool flow through these ten hard steps, as
+   * the terminal colours them a cell at a time; app.css's .tw-N classes read them.
+   */
+  --tw-0: light-dark(#0284c7, #7dd3fc);
+  --tw-1: light-dark(#3f5fda, #9ab3f9);
+  --tw-2: light-dark(#7c3aed, #b794f6);
+  --tw-3: light-dark(#9e30e0, #d087f8);
+  --tw-4: light-dark(#c026d3, #e879f9);
+  --tw-5: light-dark(#ce27a5, #ee76d8);
+  --tw-6: light-dark(#db2777, #f472b6);
+  --tw-7: light-dark(#e34042, #f99695);
+  --tw-8: light-dark(#ea580c, #fdba74);
+  --tw-9: light-dark(#766e6a, #bdc7b8);
 }
 
 /*

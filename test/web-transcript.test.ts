@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
+import { SPINNER, TWINKLE } from '../src/art/motion';
 import type { Block } from '../src/interaction/blocks';
 import { StatusBar } from '../web/src/views/StatusBar';
 import { DETAIL_FITS, groupBlocks, LABEL_FITS, Transcript, toolHasMore } from '../web/src/views/Transcript';
@@ -106,15 +107,32 @@ describe('tool rows, plan steps and thinking', () => {
     expect(out).toContain('<span class="tool-chevron-slot" aria-hidden="true"></span>');
     expect(out).toMatch(/role="img" aria-label="Done"[^>]*data-variant="success"/);
     const running = render([tool({ state: 'running' })]);
-    expect(running).toMatch(/role="progressbar" aria-label="Running"/);
-    expect(running).toContain('data-size="sm"');
+    // Running is the terminal's braille spinner flowing through the twilight, still named for a screen reader.
+    expect(running).toMatch(
+      new RegExp(
+        `<span class="tool-status"><span role="progressbar" aria-label="Running" class="flow-spinner tw-\\d">${SPINNER[0]}</span></span>`,
+      ),
+    );
+    expect(running).not.toContain('astryx-spinner');
     expect(render([tool({ state: 'error' })])).toMatch(/role="img" aria-label="Failed"[^>]*data-variant="error"/);
   });
 
-  it('names a running tool once', () => {
+  it("shimmers a running tool's name, said once, and leaves a finished one plain", () => {
     const out = render([tool({ state: 'running', ms: undefined, progress: 'reading' })]);
-    expect(count(out, '<span class="tool-cell tool-name">read_file</span>')).toBe(1);
+    expect(out).toContain(
+      '<span class="tool-cell tool-name"><span class="shimmer"><span class="sr-only">read_file</span>',
+    );
+    expect(count(out, 'read_file')).toBe(1);
+    const letters = out.match(
+      /<span class="shimmer"><span class="sr-only">read_file<\/span><span aria-hidden="true">(.*?)<\/span><\/span><\/span>/,
+    )?.[1];
+    expect(letters?.replace(/<[^>]+>/g, '')).toBe('read_file');
     expect(out).toContain('reading');
+    for (const state of ['done', 'error']) {
+      const finished = render([tool({ state })]);
+      expect(finished).toContain('<span class="tool-cell tool-name">read_file</span>');
+      expect(finished).not.toMatch(/shimmer|flow-spinner|aria-hidden="true">.<\/span>/);
+    }
   });
 
   it('puts a 200-character label in a cell that truncates, whole in the opened row', () => {
@@ -182,16 +200,23 @@ describe('tool rows, plan steps and thinking', () => {
     expect(out).toMatch(/data-variant="neutral"[^>]*><\/span><\/span><span class="sr-only">To do: /);
   });
 
-  it('opens a thinking row with a spinner while it streams, and folds it to "Thought" when done', () => {
+  it('opens a thinking row with the twinkling star and a shimmering "Thinking…" while it streams', () => {
     const live = render([FIXTURES.thinking]);
-    expect(live).toContain('Thinking…');
-    expect(live).toContain('role="progressbar"');
+    expect(live).toContain(
+      `<span class="thinking-title"><span class="twinkle" aria-hidden="true">${TWINKLE[0]}</span> <span class="shimmer"><span class="sr-only">Thinking…</span><span aria-hidden="true">`,
+    );
+    expect(count(live, 'Thinking…')).toBe(1);
+    expect(live).not.toContain('role="progressbar"');
+    expect(live).not.toContain('astryx-spinner');
     expect(live).toContain('aria-expanded="true"');
     expect(live).toContain('Weighing two fixes');
+  });
+
+  it('folds a finished thought to a plain "Thought", with no star and no shimmer', () => {
     const done = render([{ ...FIXTURES.thinking, streaming: false } as Block]);
-    expect(done).toContain('Thought');
+    expect(done).toContain('<span class="thinking-title">Thought</span>');
     expect(done).not.toContain('Thinking…');
-    expect(done).not.toContain('role="progressbar"');
+    expect(done).not.toMatch(/twinkle|shimmer|role="progressbar"/);
     expect(done).toContain('aria-expanded="false"');
   });
 
@@ -203,7 +228,7 @@ describe('tool rows, plan steps and thinking', () => {
     expect(render([FIXTURES.assistant])).toContain('data-sender="assistant"');
   });
 
-  it('sets no inline style of quail’s own (Astryx sets its own on the spinner)', () => {
+  it('sets no inline style of quail’s own', () => {
     const everything = render([...Object.values(FIXTURES), tool({ state: 'running' })]);
     const styled = everything.match(/<[^>]*\sstyle=[^>]*>/g) ?? [];
     for (const tag of styled) expect(tag, tag).toContain('astryx-');

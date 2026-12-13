@@ -5,18 +5,19 @@ import { Text } from '@astryxdesign/core/Text';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { type ReactNode, useState } from 'react';
 import { enrolPasskey, signInWithPasskey } from '../webauthn';
-import { Bird } from './Bird';
+import { BirdAndEgg } from './Bird';
 import { ErrorLine, usePending } from './page';
 
 /**
- * The window's one landmark for a page that stands alone (sign in, enrol): a centred card with the bird and the
- * name. The card margin centres it on both axes and, unlike align-items, lets a short window scroll to the top.
+ * The window's one landmark for a page that stands alone (sign in, enrol): a centred card with the bird, its spinning
+ * egg and the name. The card margin centres it on both axes and, unlike align-items, lets a short window scroll to
+ * the top.
  */
 function SignInFrame({ children }: { children: ReactNode }): ReactNode {
   return (
     <main className="sign-in">
       <Card className="sign-in-card" padding={6}>
-        <Bird size="lg" />
+        <BirdAndEgg />
         <Heading level={1}>Quail</Heading>
         {children}
       </Card>

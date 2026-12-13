@@ -3,7 +3,7 @@ import { Selector } from '@astryxdesign/core/Selector';
 import { Text } from '@astryxdesign/core/Text';
 import { type ReactNode, useCallback, useMemo, useRef, useState } from 'react';
 import { type Draft, setDraft } from '../draft';
-import { Bird } from './Bird';
+import { BirdAndEgg } from './Bird';
 import { Suggestions } from './Brand';
 import { Composer } from './Composer';
 import { ErrorLine, LoadError, Loading, type Request, useLoad, usePending } from './page';
@@ -102,10 +102,10 @@ const MODES = [
 ];
 
 /**
- * Where a visit starts, like a chat app's start screen: the bird and a greeting over the composer, in a column centred
- * in the main area with its contents on the column's left edge. The first line sent opens a conversation (with the
- * mode and project picked in the composer's footer) and goes to it as its first turn. A suggested prompt only fills
- * the composer; today's briefing opens a chat of its own.
+ * Where a visit starts, like a chat app's start screen: the bird with its spinning egg and a greeting over the
+ * composer, in a column centred in the main area with its contents on the column's left edge. The first line sent
+ * opens a conversation (with the mode and project picked in the composer's footer) and goes to it as its first turn.
+ * A suggested prompt only fills the composer; today's briefing opens a chat of its own.
  */
 export function HomePage({
   request,
@@ -176,7 +176,7 @@ export function HomePage({
   return (
     <div className="home">
       <h1 className="sr-only">New conversation</h1>
-      <Bird size="lg" />
+      <BirdAndEgg />
       <Text as="p" type="display-3" className="home-greeting">
         {greeting(new Date().getHours())}
       </Text>

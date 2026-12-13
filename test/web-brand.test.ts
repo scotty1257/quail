@@ -14,9 +14,13 @@ describe('the empty conversation', () => {
   const facts = { version: '0.4.0', mode: 'code', model: 'qwen3-coder', cwd: '/srv/projects/parser' };
   const card = html(createElement(EmptyConversation, { ...facts, onPick: () => {} }));
 
-  it('holds one bird and none of the old pixel wordmark, egg or ground strip', () => {
+  it('holds the bird with the spinning egg beside it, both 6x, and none of the old wordmark or ground strip', () => {
     expect(count(card, 'pixel-sprite')).toBe(1);
-    for (const gone of ['pixel-wordmark', 'pixel-egg', 'step-gradient', 'brand-card']) expect(card).not.toContain(gone);
+    expect(count(card, 'pixel-egg')).toBe(1);
+    expect(card).toMatch(
+      /<div class="bird-and-egg"><svg class="pixel-sprite bird-lg"[^>]*>[\s\S]*?<\/svg><canvas class="pixel-egg egg-lg"/,
+    );
+    for (const gone of ['pixel-wordmark', 'step-gradient', 'brand-card']) expect(card).not.toContain(gone);
   });
 
   it('shows the version, mode and model, the folder, the line and the prompts', () => {
@@ -70,6 +74,7 @@ describe('the conversation page', () => {
   it('greets an empty conversation with the bird, a line and the prompts', () => {
     const out = page(emptyConversation({ mode: 'ask' }));
     expect(count(out, 'pixel-sprite')).toBe(1);
+    expect(count(out, 'pixel-egg')).toBe(1);
     expect(out).toContain('Quail v');
     expect(out).toContain('ask');
     expect(out).toContain('Ask Quail something, or type / for commands.');
@@ -88,6 +93,7 @@ describe('the conversation page', () => {
     const out = page({ ...emptyConversation(), outputs: ['The help text'] });
     expect(out).toContain('The help text');
     expect(out).not.toContain('pixel-sprite');
+    expect(out).not.toContain('pixel-egg');
     expect(out).not.toContain('Ask Quail something');
   });
 
