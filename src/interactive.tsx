@@ -14,6 +14,7 @@ import { inkOptions } from './ui/inkoptions';
 import { captureMouse, setMouseReporting } from './ui/mouse';
 import { applyLightPalette, setAccent, theme } from './ui/theme';
 import { shouldOfferTrust } from './ui/trustpicker';
+import { openInBrowser, setTermViewer, TermViewer } from './web/termviewer';
 import type { Worktree } from './worktree';
 
 /** What the Ink front end needs besides the session. */
@@ -42,6 +43,12 @@ export interface InteractiveOptions {
 export async function runInteractive(session: Session, o: InteractiveOptions): Promise<never> {
   const { config, interactive, worktree } = o;
   let current = session;
+  // The terminal has no page, so a conversation's 3D viewer opens in the browser (/view3d, or the model's first open).
+  // Only a conversation: ask mode and `quail today` never open a browser, and neither do headless runs.
+  const viewerWindow = interactive ? new TermViewer({ session: () => current, open: openInBrowser }) : undefined;
+  viewerWindow?.follow(session.viewer3d);
+  setTermViewer(viewerWindow);
+  if (viewerWindow) shutdown.onShutdown(() => viewerWindow.close());
   void backfillEmbeddings(config).catch(() => {});
   // Memory syncs with quail web at start when memory.remote is set; only a failure says anything.
   const memorySync = config.memory.remote ? import('./memory/sync').then((m) => m.backgroundSync(config)) : undefined;
@@ -110,6 +117,7 @@ export async function runInteractive(session: Session, o: InteractiveOptions): P
       trustedNotice={o.trustedNotice}
       onSession={(s) => {
         current = s;
+        viewerWindow?.follow(s.viewer3d);
         o.onSession(s);
       }}
     />,

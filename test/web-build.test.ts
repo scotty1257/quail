@@ -51,6 +51,22 @@ describe('the browser client', () => {
     // value imported from a module that builds zod schemas, such as src/model3d/scene.ts, brings that probe in.
     const app = result.outputFiles?.find((f) => f.path.endsWith('app.js'))?.text ?? '';
     expect(app.includes('jitless'), "the page's code carries zod's eval probe").toBe(false);
+    // The terminal's viewer window is a second entry, with its own script and styles and the same limits.
+    expect(names).toEqual(expect.arrayContaining(['viewer.js', 'viewer.css']));
+    const viewer = result.outputFiles?.find((f) => f.path.endsWith('/viewer.js'))?.text ?? '';
+    expect(viewer.includes('jitless'), "the viewer page's code carries zod's eval probe").toBe(false);
+  });
+
+  it("keeps the terminal's viewer page to its own files, with no inline script or style", () => {
+    const html = readFileSync(join(ROOT, 'web', 'viewer.html'), 'utf8');
+    expect(html).not.toMatch(/<style\b|\sstyle=|\son[a-z]+=/i);
+    const scripts = [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/g)];
+    expect(scripts.map((m) => m[1].trim())).toEqual(['']);
+    expect(scripts.map((m) => /src="([^"]+)"/.exec(m[0])?.[1])).toEqual(['/viewer.js']);
+    const sheets = [...html.matchAll(/<link\b[^>]*rel="stylesheet"[^>]*>/g)].map(
+      (m) => /href="([^"]+)"/.exec(m[0])?.[1],
+    );
+    expect(sheets).toEqual(['/viewer.css', '/layer-rules.css']);
   });
 
   it('imports only from src/interaction, src/desktop/protocol, src/art and src/model3d (not its readers), and the packages it needs', () => {

@@ -4,7 +4,9 @@ import { join } from 'node:path';
 const LAYER_RULES_MODULE = new URL('../node_modules/@astryxdesign/core/dist/Layer/layerSlideRules.js', import.meta.url);
 
 /**
- * The esbuild options for the browser client (web/ → dist/web/app.js and app.css). The client imports only
+ * The esbuild options for the browser client (web/ → dist/web/app.js and app.css), and the terminal's 3D viewer
+ * window (web/src/viewer-page.tsx → viewer.js and viewer.css, loaded by web/viewer.html and served by
+ * src/web/termviewer.ts), a second entry so that page loads only its own script and styles. The client imports only
  * src/interaction, src/desktop/protocol, src/art (the dependency-free art and motion data) and src/model3d (the 3D
  * part and scene, but not src/model3d/read, the file readers) from the engine (test/web-build.test.ts holds it to
  * that), so it bundles for the browser with no Node built-ins. It also bundles
@@ -13,7 +15,7 @@ const LAYER_RULES_MODULE = new URL('../node_modules/@astryxdesign/core/dist/Laye
  */
 export function webBuildOptions(outdir) {
   return {
-    entryPoints: { app: 'web/src/main.tsx' },
+    entryPoints: { app: 'web/src/main.tsx', viewer: 'web/src/viewer-page.tsx' },
     outdir,
     bundle: true,
     platform: 'browser',
@@ -46,10 +48,13 @@ async function layerRulesCss() {
   }
 }
 
-/** The files the client serves as they are (the page, the web app manifest and the icon), and the popover rules sheet. */
+/**
+ * The files the client serves as they are (the page, the terminal's viewer page, the web app manifest and the icon),
+ * and the popover rules sheet.
+ */
 export async function copyWebStatic(outdir) {
   mkdirSync(outdir, { recursive: true });
-  for (const file of ['index.html', 'manifest.webmanifest', 'icon.svg'])
+  for (const file of ['index.html', 'viewer.html', 'manifest.webmanifest', 'icon.svg'])
     copyFileSync(join('web', file), join(outdir, file));
   writeFileSync(join(outdir, 'layer-rules.css'), (await layerRulesCss()).css);
 }

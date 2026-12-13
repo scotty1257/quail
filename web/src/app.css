@@ -1289,3 +1289,15 @@ button.row-title:disabled {
   display: none;
   color: var(--color-accent);
 }
+
+/* The terminal's viewer window (web/viewer.html): the pane alone, filling the browser window. */
+.viewer-window {
+  display: flex;
+  height: 100dvh;
+  align-items: stretch;
+  justify-content: center;
+}
+
+.viewer-window > .viewer {
+  border-inline-start: none;
+}

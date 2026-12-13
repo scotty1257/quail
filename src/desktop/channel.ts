@@ -29,14 +29,15 @@ export interface FramePort {
 /**
  * Serves one port as one hub client. It speaks the desktop protocol exactly as the Mac helper does over stdio: hello
  * first, then requests, each line decoded by decodeFrame, so the size limit and the strict schemas apply to every
- * transport. The client's conversations keep running when the port closes. `operator` is the transport's claim that
- * this client is the machine's owner (the desktop app's own windows); it is never read from a frame. `signedIn` is
- * asked before each request and every 30 seconds; once it says no the port closes. With no `signedIn` there is no
- * check.
+ * transport. `hub` is anything that attaches clients: the session hub, or the terminal's viewer-only server
+ * (src/web/termviewer.ts), which serves only the viewer's methods. The client's conversations keep running when the
+ * port closes. `operator` is the transport's claim that this client is the machine's owner (the desktop app's own
+ * windows); it is never read from a frame. `signedIn` is asked before each request and every 30 seconds; once it says
+ * no the port closes. With no `signedIn` there is no check.
  */
 export function serveChannel(
   port: FramePort,
-  hub: SessionHub,
+  hub: Pick<SessionHub, 'attach'>,
   o: { operator: boolean; signedIn?: () => boolean },
 ): void {
   let helloSeen = false;

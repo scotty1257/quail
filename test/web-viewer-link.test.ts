@@ -9,7 +9,7 @@ import type { Scene } from '../src/model3d/scene';
 import * as store from '../src/store/db';
 import { Connection, type EventFrame, type WebSocketLike } from '../web/src/connection';
 import { Conversations } from '../web/src/store';
-import { sessionViewerSource, type ViewerConnection } from '../web/src/viewer/link';
+import { heldSnapshots, sessionViewerSource, type ViewerConnection } from '../web/src/viewer/link';
 import { FakeOllama } from './fake-ollama';
 
 const fake = new FakeOllama();
@@ -311,5 +311,49 @@ describe('snapshot requests', () => {
       { method: 'viewer.flag', params: { sessionId: 's1', target: 'f1', text: 'here' } },
       { method: 'viewer.clip', params: { sessionId: 's1', clip: { axis: 'y', position: 0.5, flip: false } } },
     ]);
+  });
+});
+
+describe('heldSnapshots', () => {
+  const request = (snapshotId: string) =>
+    ({ kind: 'viewer.snapshot.requested', snapshotId, numbers: 'faces' }) as NonNullable<EventFrame['controller']>;
+
+  /** A source whose part arrives when the test says, as a page that has only just connected fetches it. */
+  function loading() {
+    const { connection, emit } = fakeConnection();
+    const inner = sessionViewerSource(connection, 's1');
+    let arrive: () => void = () => {};
+    const part = new Promise<never>((resolve) => {
+      arrive = () => resolve({ meshId: 'm' } as never);
+    });
+    return { source: heldSnapshots({ ...inner, fetchPart: () => part }), emit, arrive: () => arrive() };
+  }
+
+  it('asks again, once the part has arrived, for a snapshot the pane could not draw yet', async () => {
+    const { source, emit, arrive } = loading();
+    const asked: string[] = [];
+    source.onSnapshotRequest((id) => asked.push(id));
+    void source.fetchPart();
+    emit('s1', request('a'));
+    expect(asked).toEqual(['a']);
+    arrive();
+    await new Promise((r) => setTimeout(r, 0));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(asked).toEqual(['a', 'a']);
+  });
+
+  it('does not ask again for a snapshot the pane answered', async () => {
+    const { source, emit, arrive } = loading();
+    const asked: string[] = [];
+    source.onSnapshotRequest((id) => {
+      asked.push(id);
+      source.answerSnapshot({ snapshotId: id, png: 'AAAA', visible: [], hiddenFlags: [] });
+    });
+    void source.fetchPart();
+    emit('s1', request('a'));
+    arrive();
+    await new Promise((r) => setTimeout(r, 0));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(asked).toEqual(['a']);
   });
 });

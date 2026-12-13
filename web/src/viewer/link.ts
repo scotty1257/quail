@@ -134,3 +134,50 @@ export function sessionViewerSource(
     },
   };
 }
+
+/**
+ * How long a snapshot request is worth asking again: the engine waits 15 s (SNAPSHOT_TIMEOUT_MS in
+ * src/desktop/viewerlink.ts) and then calls a late answer stale.
+ */
+const HELD_SNAPSHOT_MS = 15_000;
+
+/**
+ * A source that asks the pane again, once the part has arrived, for each snapshot it was asked for and has not
+ * answered. The pane stays silent while it can't draw (the part still loading), which is right when other viewers
+ * may answer; the terminal's viewer page is the only one, and it is told of a waiting snapshot the moment it
+ * connects, before its part is in, so without this the snapshot would wait out its timeout.
+ */
+export function heldSnapshots<S extends ViewerSource>(source: S): S {
+  const waiting = new Map<string, { numbers: Scene['numbers']; at: number }>();
+  const listeners = new Set<(snapshotId: string, numbers: Scene['numbers']) => void>();
+  source.onSnapshotRequest((snapshotId, numbers) => {
+    waiting.set(snapshotId, { numbers, at: Date.now() });
+    for (const fn of listeners) fn(snapshotId, numbers);
+  });
+  const askAgain = () => {
+    for (const [snapshotId, w] of waiting) {
+      if (Date.now() - w.at > HELD_SNAPSHOT_MS) waiting.delete(snapshotId);
+      else for (const fn of listeners) fn(snapshotId, w.numbers);
+    }
+  };
+  return {
+    ...source,
+    onSnapshotRequest: (fn) => {
+      listeners.add(fn);
+      return () => listeners.delete(fn);
+    },
+    answerSnapshot: (a) => {
+      waiting.delete(a.snapshotId);
+      source.answerSnapshot(a);
+    },
+    fetchPart: () => {
+      const part = source.fetchPart();
+      // After the pane's own handler has put the part in place, which runs in the same turn as this one.
+      part.then(
+        () => setTimeout(askAgain, 0),
+        () => {},
+      );
+      return part;
+    },
+  };
+}

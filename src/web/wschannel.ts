@@ -20,9 +20,14 @@ export const WS_MAX_BINARY_BYTES = 64 * 1024 * 1024;
  * Serves one browser socket as one hub client: an adapter onto serveChannel, which holds the frame loop the desktop
  * app's message ports share. A browser is never an operator, so machine settings stay refused. `signedIn` is asked
  * before each request and every 30 seconds; once it says no, the socket closes with 1008. Binary messages from the
- * browser are refused as invalid frames; the engine sends one only for a 3D part the browser asked for.
+ * browser are refused as invalid frames; the engine sends one only for a 3D part the browser asked for. `hub` is
+ * the session hub, or the terminal's viewer-only server (src/web/termviewer.ts).
  */
-export function serveSocket(ws: WebSocket, hub: SessionHub, signedIn: () => boolean = () => true): void {
+export function serveSocket(
+  ws: WebSocket,
+  hub: Pick<SessionHub, 'attach'>,
+  signedIn: () => boolean = () => true,
+): void {
   const port: FramePort = {
     post: (text) => {
       if (ws.readyState === ws.OPEN) ws.send(text);
