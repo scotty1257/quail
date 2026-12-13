@@ -47,7 +47,7 @@ export const methodSchemas = {
   'session.share': z.strictObject({ sessionId, format: z.enum(['html', 'markdown']) }),
   'session.close': z.strictObject({ sessionId }),
   /**
-   * 1.3: change an idle conversation at a message the owner typed, named by the `turn` number its turn.started
+   * 1.3: change an idle conversation at a message the owner typed, named by the `turn` number its turn.ended
    * carried. `retry` runs the last message again (`turn`, when given, must be the last); `edit` sends `text` in the
    * message's place; `delete` removes it. Each takes everything after the message with it. The reply is
    * `{ action, turn, later }`; a transcript.reset and the conversation that is left follow as events.

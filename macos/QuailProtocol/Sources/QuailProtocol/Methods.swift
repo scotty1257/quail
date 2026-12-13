@@ -24,7 +24,7 @@ enum Methods {
         "session.snapshot": [sessionId],
         "session.close": [sessionId],
         // 1.3: retry the last message, send one again with new text, or delete one, named by the `turn` number its
-        // turn.started carried. Each takes everything after the message with it.
+        // turn.ended carried. Each takes everything after the message with it.
         "session.revise": [
             sessionId,
             req("action", .oneOf(["retry", "edit", "delete"])),
