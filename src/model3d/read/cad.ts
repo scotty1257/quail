@@ -13,6 +13,13 @@ export type CadFormat = 'step' | 'iges' | 'brep';
 const FORMAT_NAME: Record<CadFormat, string> = { step: 'a STEP file', iges: 'an IGES file', brep: 'a BREP file' };
 
 /**
+ * How long a read may take before quail gives up on it: 10 minutes. OpenCascade can spin on a malformed file, and a
+ * read that never ends would hold the tool call for ever. A large STEP assembly tessellates in well under a minute on
+ * the 48 GB Mac, so ten is generous; past it the part wants simplifying, not more waiting.
+ */
+export const CAD_READ_TIMEOUT_MS = 10 * 60 * 1000;
+
+/**
  * Reads a STEP, IGES or BREP file into a mesh whose `cadFace` gives each triangle's CAD face, and whose `units` names
  * the file's length unit (STEP and IGES state one; BREP has none). OpenCascade runs in a worker thread, one per read,
  * ended when the read is done or `signal` aborts it, so the engine keeps answering while a large part is tessellated.
@@ -26,16 +33,52 @@ export async function readCad(path: string, format: CadFormat, signal?: AbortSig
     if (signal?.aborted) throw error;
     throw unreadable(error, name);
   });
-  const reply = await inWorker(format, ownBytes(bytes), name, signal);
-  if (!reply.ok && reply.tooMany !== undefined) checkTriangleCount(reply.tooMany, name);
-  if (!reply.ok) {
+  if (!startsAs(format, bytes)) throw notThisFormat(name, format);
+  if (isCutShort(format, bytes)) {
     throw new ModelError(
-      `${name} can't be read: OpenCascade found no part in it. Check that it is ${FORMAT_NAME[format]}. ${EXPORT_AGAIN}`,
+      `${name} looks cut short: it ends before ${FORMAT_NAME[format]}'s closing section, so part of it is missing. ` +
+        EXPORT_AGAIN,
     );
   }
+  const reply = await inWorker(format, ownBytes(bytes), name, signal);
+  if (!reply.ok && reply.tooMany !== undefined) checkTriangleCount(reply.tooMany, name);
+  if (!reply.ok) throw notThisFormat(name, format);
   const mesh: Mesh = { positions: reply.positions, triangles: reply.triangles, cadFace: reply.cadFace };
   if (reply.units) mesh.units = reply.units;
   return mesh;
+}
+
+/** The refusal of a file OpenCascade finds no part in, or that doesn't start as its format does. */
+function notThisFormat(name: string, format: CadFormat): ModelError {
+  return new ModelError(
+    `${name} can't be read: no part was found in it. Check that it is ${FORMAT_NAME[format]}. ${EXPORT_AGAIN}`,
+  );
+}
+
+/**
+ * Whether a STEP or IGES file starts as one does (`ISO-10303-21;`, or an IGES start section, S in column 73), so a
+ * file of another kind is told apart from one cut short. BREP is left to OpenCascade.
+ */
+function startsAs(format: CadFormat, bytes: Uint8Array): boolean {
+  if (format === 'brep') return true;
+  const head = Buffer.from(bytes.buffer, bytes.byteOffset, Math.min(bytes.byteLength, 512)).toString('latin1');
+  if (format === 'step') return /^\s*ISO-10303-21\s*;/i.test(head);
+  return head.split(/\r?\n/)[0][72] === 'S';
+}
+
+/**
+ * Whether a STEP or IGES file is missing the line that closes it: `END-ISO-10303-21;` for STEP, the terminate section
+ * (T in column 73) for IGES. OpenCascade reads what it can of a truncated IGES and reports success with faces missing,
+ * so the end is checked here. Only the last few hundred bytes are looked at. BREP has no such line.
+ */
+function isCutShort(format: CadFormat, bytes: Uint8Array): boolean {
+  if (format === 'brep') return false;
+  const tail = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+    .toString('latin1', Math.max(0, bytes.byteLength - 512))
+    .trimEnd();
+  if (format === 'step') return !/END-ISO-10303-21\s*;$/i.test(tail);
+  const last = tail.slice(tail.lastIndexOf('\n') + 1);
+  return last[72] !== 'T';
 }
 
 /** The bytes in an ArrayBuffer of their own, so the worker can be handed it without a copy. */
@@ -51,16 +94,26 @@ function inWorker(format: CadFormat, bytes: Uint8Array, name: string, signal?: A
     transferList: [bytes.buffer as ArrayBuffer],
   });
   let onAbort = () => {};
+  let timer: NodeJS.Timeout | undefined;
   return new Promise<CadReply>((resolve, reject) => {
+    timer = setTimeout(() => reject(tooSlow()), CAD_READ_TIMEOUT_MS);
     onAbort = () => reject(signal?.reason);
     signal?.addEventListener('abort', onAbort, { once: true });
     worker.once('message', resolve);
     worker.once('error', (error: unknown) => reject(stopped(error instanceof Error ? error.message : String(error))));
     worker.once('exit', (code) => reject(stopped(`its worker ended with code ${code}`)));
   }).finally(() => {
+    clearTimeout(timer);
     signal?.removeEventListener('abort', onAbort);
     void worker.terminate();
   });
+
+  function tooSlow(): ModelError {
+    return new ModelError(
+      `${name} took longer than ${CAD_READ_TIMEOUT_MS / 60_000} minutes to read, so quail stopped. ` +
+        'Simplify the part or export it again, then open it again.',
+    );
+  }
 
   function stopped(why: string): ModelError {
     return new ModelError(`OpenCascade stopped while reading ${name} (${why}). ${EXPORT_AGAIN}`);

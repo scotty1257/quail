@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ModelError } from '../src/model3d/mesh';
 import { buildPart } from '../src/model3d/part';
 import { readModel } from '../src/model3d/read';
-import { readCad } from '../src/model3d/read/cad';
+import { CAD_READ_TIMEOUT_MS, readCad } from '../src/model3d/read/cad';
 
 /** Every worker thread started in this file, with whether it has exited, so a test can see none is left running. */
 const workers = vi.hoisted(() => [] as { worker: NodeWorker; exited: boolean }[]);
@@ -14,11 +14,15 @@ const workers = vi.hoisted(() => [] as { worker: NodeWorker; exited: boolean }[]
 /** Called with each worker as it starts, so a test can act at a known point of a read. */
 const onStart = vi.hoisted(() => ({ current: (_worker: NodeWorker) => {} }));
 
+/** When set, the next worker runs a script that never answers in place of the CAD worker. */
+const hang = vi.hoisted(() => ({ current: false }));
+
 vi.mock('node:worker_threads', async (original) => {
   const actual = await original<typeof import('node:worker_threads')>();
   class TrackedWorker extends actual.Worker {
     constructor(...args: ConstructorParameters<typeof actual.Worker>) {
-      super(...args);
+      if (hang.current) super('setInterval(() => {}, 1000);', { eval: true });
+      else super(...args);
       const entry = { worker: this as NodeWorker, exited: false };
       workers.push(entry);
       this.on('exit', () => {
@@ -37,6 +41,7 @@ beforeEach(() => {
   tmp = mkdtempSync(join(tmpdir(), 'quail-model3d-cad-'));
   workers.length = 0;
   onStart.current = () => {};
+  hang.current = false;
 });
 afterEach(() => {
   rmSync(tmp, { recursive: true, force: true });
@@ -125,6 +130,47 @@ describe('readCad', () => {
       vi.doUnmock('../src/model3d/mesh');
       vi.resetModules();
     }
+  });
+
+  it.each([
+    ['block.iges', 0.6],
+    ['block.iges', 0.9],
+    ['block.step', 0.6],
+  ])('refuses %s cut short to %s of its length, naming the file', async (f, share) => {
+    const text = readFileSync(fixture(f), 'utf8');
+    const name = `cut-${f}`;
+    const error = await readModel(temp(name, text.slice(0, Math.floor(text.length * share)))).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ModelError);
+    expect((error as Error).message).toContain(name);
+    expect((error as Error).message).toMatch(/cut short/);
+  });
+
+  it.each(['block.iges', 'block.step'])('still reads %s with CRLF line endings and trailing whitespace', async (f) => {
+    const text = `${readFileSync(fixture(f), 'utf8').replace(/\n/g, '\r\n')}  \r\n\n`;
+    const p = buildPart(await readModel(temp(`crlf-${f}`, text)));
+    expect(p.faces).toHaveLength(6);
+  });
+
+  it('gives up on a read that takes longer than CAD_READ_TIMEOUT_MS, in words, and ends its worker', async () => {
+    hang.current = true;
+    let started = () => {};
+    const workerStarted = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    onStart.current = () => started();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const reading = readCad(fixture('block.step'), 'step').catch((e: unknown) => e);
+      await workerStarted;
+      vi.advanceTimersByTime(CAD_READ_TIMEOUT_MS);
+      const error = await reading;
+      expect(error).toBeInstanceOf(ModelError);
+      expect((error as Error).message).toMatch(/block\.step took longer than \d+ minutes/);
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(workers).toHaveLength(1);
+    expect(await allExited()).toBe(true);
   });
 
   it('starts one worker per read and none is left once it is done', async () => {
