@@ -8,6 +8,7 @@ import { Switch } from '@astryxdesign/core/Switch';
 import { Text } from '@astryxdesign/core/Text';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { type ReactNode, useRef, useState } from 'react';
+import type { DesktopBridge } from '../desktop';
 import type { FieldWithValue } from '../shapes';
 import { setTheme, type Theme, useTheme } from '../theme';
 import { ErrorLine, LoadError, Loading, Page, type Request, shortDate, useLoad, usePending } from './page';
@@ -246,36 +247,15 @@ function RevokeRow({ label, action, onRevoke }: { label: ReactNode; action: stri
   );
 }
 
-/** The settings page: the config fields, then the passkeys and signed-in devices with revoke. */
-export function SettingsPage({ request }: { request: Request }): ReactNode {
-  const [error, setError] = useState<string>();
-  const theme = useTheme();
-  const fields = useLoad(async () => (await request('config.fields', {})).fields as FieldWithValue[], []);
+/** The passkeys and signed-in devices of a quail web server, with revoke. Not shown in the app, which has neither. */
+function DeviceSections({ onError }: { onError: (message: string) => void }): ReactNode {
   const devices = useLoad(async () => (await auth('/auth/devices')) as unknown as Devices, []);
   const revoke = (body: object) =>
     auth('/auth/revoke', body)
       .then(devices.reload)
-      .catch((e: Error) => setError(e.message));
-  const onSet = (key: string, value: string | number | boolean) =>
-    request('config.set', { key, value }).then(
-      () => undefined,
-      (e: Error) => e.message,
-    );
+      .catch((e: Error) => onError(e.message));
   return (
-    <Page title="Settings">
-      <ErrorLine text={error} onDismiss={() => setError(undefined)} />
-      <div className="page-section">
-        <Heading level={2}>Appearance</Heading>
-        <div className="field-row field-block">
-          <ThemeSelector theme={theme} />
-        </div>
-      </div>
-      <LoadError what="settings" error={fields.error} onRetry={fields.reload} />
-      {fields.data ? (
-        <SettingsView fields={fields.data} onSet={onSet} />
-      ) : (
-        !fields.error && <Loading text="Loading settings…" />
-      )}
+    <>
       <div className="page-section">
         <Heading level={2}>Passkeys</Heading>
         <LoadError what="passkeys and devices" error={devices.error} onRetry={devices.reload} />
@@ -317,6 +297,74 @@ export function SettingsPage({ request }: { request: Request }): ReactNode {
           </List>
         )}
       </div>
+    </>
+  );
+}
+
+/** What the app says about its engine: the app's version, a way into config.toml, and why it stopped, if it did. */
+export function EngineSection({
+  info,
+  onOpenConfig,
+}: {
+  info?: { appVersion: string; log: string; failure?: string };
+  onOpenConfig: () => void;
+}): ReactNode {
+  return (
+    <div className="page-section">
+      <Heading level={2}>Engine</Heading>
+      {info && <Text type="supporting">Quail {info.appVersion}</Text>}
+      <div className="field-row field-block">
+        <Button variant="secondary" label="Open config.toml" onClick={onOpenConfig} />
+      </div>
+      {info?.failure && (
+        <>
+          <Text>{info.failure}</Text>
+          <pre className="approval-preview">
+            <code>{info.log}</code>
+          </pre>
+        </>
+      )}
+    </div>
+  );
+}
+
+/** The settings page: the config fields, then the passkeys and signed-in devices with revoke (the app shows its engine). */
+export function SettingsPage({
+  request,
+  desktop,
+}: {
+  request: Request;
+  desktop?: Pick<DesktopBridge, 'openSettingsFile' | 'engineInfo'>;
+}): ReactNode {
+  const [error, setError] = useState<string>();
+  const theme = useTheme();
+  const fields = useLoad(async () => (await request('config.fields', {})).fields as FieldWithValue[], []);
+  const engine = useLoad(async () => (desktop ? await desktop.engineInfo() : undefined), []);
+  const onSet = (key: string, value: string | number | boolean) =>
+    request('config.set', { key, value }).then(
+      () => undefined,
+      (e: Error) => e.message,
+    );
+  return (
+    <Page title="Settings">
+      <ErrorLine text={error} onDismiss={() => setError(undefined)} />
+      <div className="page-section">
+        <Heading level={2}>Appearance</Heading>
+        <div className="field-row field-block">
+          <ThemeSelector theme={theme} />
+        </div>
+      </div>
+      <LoadError what="settings" error={fields.error} onRetry={fields.reload} />
+      {fields.data ? (
+        <SettingsView fields={fields.data} onSet={onSet} />
+      ) : (
+        !fields.error && <Loading text="Loading settings…" />
+      )}
+      {desktop ? (
+        <EngineSection info={engine.data} onOpenConfig={desktop.openSettingsFile} />
+      ) : (
+        <DeviceSections onError={setError} />
+      )}
     </Page>
   );
 }

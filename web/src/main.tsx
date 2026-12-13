@@ -17,7 +17,7 @@ import { Conversation } from './views/Conversation';
 import { HealthPage } from './views/Health';
 import { type Handover, HomePage, type StartOptions, startConversation } from './views/Home';
 import { MemoryPage } from './views/Memory';
-import { ProjectsPage } from './views/Projects';
+import { LocalProjectsPage, ProjectsPage } from './views/Projects';
 import { Page } from './views/page';
 import { Root } from './views/Root';
 import { SessionsPage } from './views/Sessions';
@@ -272,11 +272,15 @@ function Body({
     case 'sessions':
       return <SessionsPage request={request} query={route.q ?? ''} onQuery={(q) => search({ page: 'sessions', q })} />;
     case 'projects':
-      return <ProjectsPage request={request} onOpen={(cwd) => open({ cwd, mode: 'code' })} />;
+      return bridge ? (
+        <LocalProjectsPage desktop={bridge} onOpen={(cwd, o) => open({ cwd, mode: 'code', ...o })} />
+      ) : (
+        <ProjectsPage request={request} onOpen={(cwd) => open({ cwd, mode: 'code' })} />
+      );
     case 'memory':
       return <MemoryPage request={request} query={route.q ?? ''} onQuery={(q) => search({ page: 'memory', q })} />;
     case 'settings':
-      return <SettingsPage request={request} />;
+      return <SettingsPage request={request} desktop={bridge} />;
     case 'health':
       return <HealthPage request={request} version={connection.engineVersion} />;
     case 'approve':
@@ -288,7 +292,7 @@ function Body({
         </Page>
       );
     default:
-      return <HomePage request={request} onStart={open} />;
+      return <HomePage request={request} onStart={open} desktop={bridge} />;
   }
 }
 

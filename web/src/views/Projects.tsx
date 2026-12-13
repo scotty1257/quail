@@ -4,6 +4,8 @@ import { List, ListItem } from '@astryxdesign/core/List';
 import { Text } from '@astryxdesign/core/Text';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { type ReactNode, useState } from 'react';
+import type { DesktopBridge, RecentFolder } from '../desktop';
+import { folderName } from './Home';
 import { ErrorLine, LoadError, Loading, Page, type Request, useLoad, usePending } from './page';
 
 interface ProjectRow {
@@ -133,6 +135,112 @@ export function ProjectsPage({
           />
         ))}
       </List>
+    </Page>
+  );
+}
+
+/** One folder opened in the app: open it, continue its latest conversation, reveal it in Finder or forget it. */
+function LocalFolderItem({
+  folder,
+  onOpen,
+  onReveal,
+  onForget,
+}: {
+  folder: RecentFolder;
+  onOpen: (o: { continue?: boolean }) => Promise<void>;
+  onReveal: () => void;
+  onForget: () => Promise<void>;
+}) {
+  const [opening, run] = usePending();
+  const open = (o: { continue?: boolean }) => void run(() => onOpen(o));
+  return (
+    <ListItem
+      label={
+        <button type="button" className="row-title" disabled={opening} onClick={() => open({})}>
+          {folderName(folder.path)}
+        </button>
+      }
+      description={<Text type="supporting">{folder.path}</Text>}
+      endContent={
+        <span className="row-actions">
+          <Button variant="ghost" label="Open" isDisabled={opening} onClick={() => open({})} />
+          <Button variant="ghost" label="Continue" isDisabled={opening} onClick={() => open({ continue: true })} />
+          <Button variant="ghost" label="Reveal in Finder" onClick={onReveal} />
+          <Button variant="ghost" label="Forget" onClick={() => void onForget()} />
+        </span>
+      }
+    />
+  );
+}
+
+/** The recent folders and the button that picks another: what the app's Projects page shows once they are loaded. */
+export function LocalProjectsView({
+  folders,
+  onOpen,
+  onChoose,
+  onReveal,
+  onForget,
+}: {
+  folders: RecentFolder[];
+  onOpen: (cwd: string, o: { continue?: boolean }) => Promise<void>;
+  onChoose: () => Promise<void>;
+  onReveal: (path: string) => void;
+  onForget: (path: string) => Promise<void>;
+}): ReactNode {
+  return (
+    <>
+      <div className="inline-form">
+        <Button variant="primary" label="Open folder…" onClick={() => void onChoose()} />
+      </div>
+      {folders.length === 0 && <Text type="supporting">No folders yet. Open a folder to work in it.</Text>}
+      <List hasDividers>
+        {folders.map((f) => (
+          <LocalFolderItem
+            key={f.path}
+            folder={f}
+            onOpen={(o) => onOpen(f.path, o)}
+            onReveal={() => onReveal(f.path)}
+            onForget={() => onForget(f.path)}
+          />
+        ))}
+      </List>
+    </>
+  );
+}
+
+/**
+ * The app's Projects page: the folders opened on this computer, instead of clones on a server. Opening goes through
+ * `onOpen`, the same path as every other way in, so the recent list stays current.
+ */
+export function LocalProjectsPage({
+  desktop,
+  onOpen,
+}: {
+  desktop: Pick<DesktopBridge, 'recentFolders' | 'forgetFolder' | 'chooseFolder' | 'reveal'>;
+  onOpen: (cwd: string, o: { continue?: boolean }) => Promise<void>;
+}): ReactNode {
+  const [error, setError] = useState<string>();
+  const folders = useLoad(() => desktop.recentFolders(), []);
+  const fail = (e: Error) => setError(e.message);
+  const open = (cwd: string, o: { continue?: boolean }) => onOpen(cwd, o).catch(fail);
+  const choose = async () => {
+    const path = await desktop.chooseFolder().catch((e: Error) => void fail(e));
+    if (path) await open(path, {});
+  };
+  return (
+    <Page title="Projects" width="wide">
+      <ErrorLine text={error} onDismiss={() => setError(undefined)} />
+      <LoadError what="folders" error={folders.error} onRetry={folders.reload} />
+      {!folders.data && !folders.error && <Loading text="Loading folders…" />}
+      {folders.data && (
+        <LocalProjectsView
+          folders={folders.data}
+          onOpen={open}
+          onChoose={choose}
+          onReveal={desktop.reveal}
+          onForget={(path) => desktop.forgetFolder(path).then(folders.reload, fail)}
+        />
+      )}
     </Page>
   );
 }

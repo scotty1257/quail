@@ -2,6 +2,7 @@ import { Button } from '@astryxdesign/core/Button';
 import { Selector } from '@astryxdesign/core/Selector';
 import { Text } from '@astryxdesign/core/Text';
 import { type ReactNode, useCallback, useMemo, useRef, useState } from 'react';
+import type { DesktopBridge, RecentFolder } from '../desktop';
 import { type Draft, setDraft } from '../draft';
 import { BirdAndEgg } from './Bird';
 import { Suggestions } from './Brand';
@@ -16,6 +17,8 @@ export interface StartOptions {
   cwd: string;
   mode: Mode;
   today?: boolean;
+  /** Open the folder's latest conversation instead of a new one (the app's Projects page). */
+  continue?: boolean;
 }
 
 /**
@@ -95,6 +98,22 @@ export function greeting(hour: number): string {
   return "Working late? Let's get into it.";
 }
 
+/** The project picker's value for its last entry, which opens the native folder dialog instead of choosing a folder. */
+export const CHOOSE_FOLDER = '\0choose-folder';
+
+/** The last segment of a folder's path, which names it in a list; the full path is its hint. */
+export function folderName(path: string): string {
+  return path.split('/').filter(Boolean).pop() ?? path;
+}
+
+/** The app's folder picker: the recent folders by name with the path as the hint, then Choose folder…. */
+export function folderChoices(recent: Pick<RecentFolder, 'path'>[]) {
+  return [
+    ...recent.map((f) => ({ value: f.path, label: folderName(f.path), description: f.path })),
+    { value: CHOOSE_FOLDER, label: 'Choose folder…' },
+  ];
+}
+
 const MODES = [
   { value: 'chat', label: 'Chat' },
   { value: 'code', label: 'Code' },
@@ -110,15 +129,30 @@ const MODES = [
 export function HomePage({
   request,
   onStart,
+  desktop,
 }: {
   request: Request;
   onStart: (o: StartOptions, handover?: Handover) => Promise<void>;
+  /** In the desktop app: the picker lists recent folders and the folder dialog, not the server's projects. */
+  desktop?: Pick<DesktopBridge, 'recentFolders' | 'chooseFolder'>;
 }): ReactNode {
   const [mode, setMode] = useState<Mode>('chat');
   const [project, setProject] = useState('');
   const [error, setError] = useState<string>();
   const loaded = useLoad(() => loadHome(request), []);
   const data = loaded.data;
+  const recent = useLoad(async () => (desktop ? await desktop.recentFolders() : []), []);
+  // Folders picked in the dialog that are not in the recent list yet, newest first.
+  const [picked, setPicked] = useState<string[]>([]);
+  const recentPaths = recent.data?.map((f) => f.path) ?? [];
+  const folders = [...picked.filter((p) => !recentPaths.includes(p)), ...recentPaths];
+  const choose = async (value: string) => {
+    if (value !== CHOOSE_FOLDER) return setProject(value);
+    const path = await desktop?.chooseFolder();
+    if (!path) return;
+    setPicked((now) => [path, ...now.filter((p) => p !== path)]);
+    setProject(path);
+  };
   const [starting, run] = usePending();
   const connection = useMemo(() => ({ request }), [request]);
   const folder = (chosen: string) => startFolder(chosen, data?.roots, loaded.error !== undefined);
@@ -163,10 +197,14 @@ export function HomePage({
         size="sm"
         variant="ghost"
         value={project}
-        onChange={(v) => setProject(v ?? '')}
+        onChange={(v) =>
+          desktop ? void choose(v ?? '').catch((e: Error) => setError(e.message)) : setProject(v ?? '')
+        }
         options={[
           { value: '', label: 'No project' },
-          ...(data?.projects.map((p) => ({ value: p.path, label: p.name })) ?? []),
+          ...(desktop
+            ? folderChoices(folders.map((path) => ({ path })))
+            : (data?.projects.map((p) => ({ value: p.path, label: p.name })) ?? [])),
         ]}
       />
       {!data && !loaded.error && <Loading text="Loading projects…" />}

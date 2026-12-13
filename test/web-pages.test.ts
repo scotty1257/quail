@@ -11,6 +11,8 @@ import { ApproveView, approveDevice, pendingDevice } from '../web/src/views/Appr
 import { SUGGESTIONS } from '../web/src/views/Brand';
 import { HealthPage, HealthStats } from '../web/src/views/Health';
 import {
+  CHOOSE_FOLDER,
+  folderChoices,
   greeting,
   HomePage,
   leftover,
@@ -20,11 +22,18 @@ import {
   startFolder,
 } from '../web/src/views/Home';
 import { Fact, MemoryPage, MemoryView, memoryActions } from '../web/src/views/Memory';
-import { cloneParams, ProjectItem, ProjectsPage } from '../web/src/views/Projects';
+import {
+  cloneParams,
+  LocalProjectsPage,
+  LocalProjectsView,
+  ProjectItem,
+  ProjectsPage,
+} from '../web/src/views/Projects';
 import { PromptDialog } from '../web/src/views/PromptDialog';
 import { ErrorLine, guardPending, LoadError, Loading, Page, saveAndClose } from '../web/src/views/page';
 import { findSessions, SessionItem, SessionList, SessionsPage, sessionActions } from '../web/src/views/Sessions';
 import {
+  EngineSection,
   entryErrorAfterKey,
   numberEntryMessage,
   SettingsPage,
@@ -865,5 +874,121 @@ describe('a number field saves on commit', () => {
     expect(onChange).not.toMatch(/\bchange\(/);
     expect(field).toMatch(/onBlur=\{\(\) => change\(/);
     expect(field).toMatch(/onEnter=\{\(\) => change\(/);
+  });
+});
+
+describe("the desktop app's pages", () => {
+  const recents = [
+    { path: '/Users/me/My Projects/site', mode: 'code' as const, openedAt: 2 },
+    { path: '/Users/me/notes', mode: 'chat' as const, openedAt: 1 },
+  ];
+  const bridge = {
+    recentFolders: async () => recents,
+    forgetFolder: async () => {},
+    chooseFolder: async () => undefined,
+    reveal: () => {},
+  };
+
+  it('Home in the app offers recent folders and Choose folder…', () => {
+    const choices = folderChoices(recents);
+    expect(choices.map((c) => c.label)).toEqual(['site', 'notes', 'Choose folder…']);
+    expect(choices[0]).toMatchObject({
+      value: '/Users/me/My Projects/site',
+      description: '/Users/me/My Projects/site',
+    });
+    expect(choices[2].value).toBe(CHOOSE_FOLDER);
+    // Home still starts without a folder, which falls back to the home folder.
+    const out = html(createElement(HomePage, { request: never, onStart: async () => {}, desktop: bridge }));
+    expect(out).toContain('No project');
+    expect(unlabelledFields(out)).toEqual([]);
+  });
+
+  it('LocalProjectsPage lists recent folders with Open, Continue, Reveal in Finder and Forget, and says so when empty', () => {
+    const noop = async () => {};
+    const out = html(
+      createElement(LocalProjectsView, {
+        folders: recents,
+        onOpen: noop,
+        onChoose: noop,
+        onReveal: () => {},
+        onForget: noop,
+      }),
+    );
+    expect(out).toContain('site');
+    expect(out).toContain('/Users/me/My Projects/site');
+    expect(out.match(/>Continue</g)).toHaveLength(2);
+    expect(out.match(/>Reveal in Finder</g)).toHaveLength(2);
+    expect(out.match(/>Forget</g)).toHaveLength(2);
+    expect(out.match(/>Open</g)).toHaveLength(2);
+    expect(out).toContain('Open folder…');
+    expect(badNesting(out)).toEqual([]);
+    const empty = html(
+      createElement(LocalProjectsView, {
+        folders: [],
+        onOpen: noop,
+        onChoose: noop,
+        onReveal: () => {},
+        onForget: noop,
+      }),
+    );
+    expect(empty).toContain('No folders yet. Open a folder to work in it.');
+    const page = html(createElement(LocalProjectsPage, { desktop: bridge, onOpen: noop }));
+    expect(page).toContain('Projects');
+  });
+
+  it('Settings in the app shows the engine section and no devices, and fetches nothing from /auth', () => {
+    const fetched = vi.fn();
+    vi.stubGlobal('fetch', fetched);
+    try {
+      const desktop = { openSettingsFile: () => {}, engineInfo: async () => ({ appVersion: '1.2.3', log: '' }) };
+      const app = html(createElement(SettingsPage, { request: never, desktop }));
+      expect(app).toContain('Engine');
+      expect(app).toContain('Open config.toml');
+      expect(app).not.toContain('Passkeys');
+      expect(app).not.toContain('Signed-in devices');
+      expect(fetched).not.toHaveBeenCalled();
+      const web = html(createElement(SettingsPage, { request: never }));
+      expect(web).toContain('Passkeys');
+      expect(web).not.toContain('Open config.toml');
+      const source = readFileSync(join(__dirname, '..', 'web', 'src', 'views', 'Settings.tsx'), 'utf8');
+      expect(source.match(/\/auth\/devices/g)).toHaveLength(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('the engine section shows the version, and the failure and log when the engine stopped', () => {
+    const ok = html(createElement(EngineSection, { info: { appVersion: '1.2.3', log: 'hi' }, onOpenConfig: () => {} }));
+    expect(ok).toContain('1.2.3');
+    expect(ok).not.toContain('<pre');
+    const failed = html(
+      createElement(EngineSection, {
+        info: { appVersion: '1.2.3', log: 'line one\nline two', failure: 'The engine stopped: bad config.' },
+        onOpenConfig: () => {},
+      }),
+    );
+    expect(failed).toContain('The engine stopped: bad config.');
+    expect(failed).toMatch(/<pre[^>]*><code[^>]*>line one\nline two/);
+  });
+
+  it('operator-only settings render editable when config.fields says so', () => {
+    const field = {
+      key: 'autoApprove',
+      section: 'Agent',
+      label: 'Auto-approve',
+      help: 'Approve without asking.',
+      kind: 'bool' as const,
+      applies: 'now' as const,
+      value: false,
+    };
+    const open = html(
+      createElement(SettingsView, { fields: [{ ...field, editable: true }], onSet: async () => undefined }),
+    );
+    expect(open).not.toContain('Set in config.toml on the machine');
+    expect(open).not.toMatch(/aria-disabled="true"/);
+    const locked = html(
+      createElement(SettingsView, { fields: [{ ...field, editable: false }], onSet: async () => undefined }),
+    );
+    expect(locked).toContain('Set in config.toml on the machine');
   });
 });
