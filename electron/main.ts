@@ -55,6 +55,7 @@ import { DEFAULT_NOTIFY, type EngineToMain } from './messages';
 import { asOpenedFolder, recentFrom, withOpened, withoutFolder } from './recent';
 import { APP_ORIGIN, SCHEME, schemeTarget } from './scheme';
 import { loginShellEnv } from './shellenv';
+import { type SmokeResult, smokeLine, smokePortFrom, smokeTurn } from './smoke';
 import { asWindowState, CommandInbox, pagePath, restorable, visibleBounds, type WindowRecord } from './windows';
 
 /**
@@ -77,11 +78,21 @@ const PAGE_PERMISSIONS = new Set(['clipboard-sanitized-write']);
 /** How long window moves and navigations settle before windows.json is written. */
 const SAVE_WINDOWS_DELAY_MS = 500;
 
+/**
+ * QUAIL_DESKTOP_SMOKE=1: run one chat turn headless and quit (electron/smoke.ts). scripts/desktop-smoke.mjs sets it,
+ * with a temp HOME.
+ */
+const SMOKE = process.env.QUAIL_DESKTOP_SMOKE === '1';
+
 // Run from the checkout (`electron dist/desktop-main.mjs`), Electron would call the app "Electron" and keep its files
-// under that name, so it is named before anything reads a path.
+// under that name, so it is named before anything reads a path. A smoke run keeps its files under its own HOME, so it
+// never shares the real app's windows, recent folders or single-instance lock.
 app.setName('Quail');
-app.setPath('userData', join(app.getPath('appData'), 'Quail'));
-app.setAppLogsPath();
+app.setPath(
+  'userData',
+  SMOKE ? join(homedir(), 'Library', 'Application Support', 'Quail') : join(app.getPath('appData'), 'Quail'),
+);
+app.setAppLogsPath(SMOKE ? join(homedir(), 'Library', 'Logs', 'Quail') : undefined);
 
 // Standard, so the client's history routes (/c/<id>) and same-origin module scripts work; secure, so the page is a
 // secure context (clipboard). Must happen before `ready`.
@@ -156,8 +167,11 @@ let saveTimer: ReturnType<typeof setTimeout> | undefined;
 let engineLog: WriteStream | undefined;
 
 // Two copies of the app would run two engines on one database and the same conversations, each overwriting the
-// other's saves, so a second launch only brings this one forward.
-if (app.requestSingleInstanceLock()) {
+// other's saves, so a second launch only brings this one forward. A smoke run has a HOME of its own, so it takes no
+// lock and can run beside the real app.
+if (SMOKE) {
+  startSmokeRun();
+} else if (app.requestSingleInstanceLock()) {
   app.on('before-quit', (event) => {
     if (engineClosed) return;
     event.preventDefault();
@@ -659,6 +673,57 @@ function openSettingsFile(): void {
   // .toml has no default app on a stock Mac, so it opens in the default text editor there, as the Mac app did.
   if (process.platform === 'darwin') execFile('/usr/bin/open', ['-t', file], () => {});
   else void shell.openPath(file);
+}
+
+/** Smoke mode: no window and no Dock icon; the run starts once Electron is ready. */
+function startSmokeRun(): void {
+  app.dock?.hide();
+  app
+    .whenReady()
+    .then(runSmoke)
+    .then((result) => {
+      console.log(smokeLine(result));
+      app.exit(result.ok ? 0 : 1);
+    })
+    .catch((e: unknown) => {
+      console.log(smokeLine({ ok: false, reason: e instanceof Error ? e.message : String(e) }));
+      app.exit(1);
+    });
+}
+
+/**
+ * Starts the engine as the app does, with the login shell's environment, takes one port to it the way a window does
+ * and runs one chat turn in the home folder. The engine's output goes to stderr. A login shell that can't be read
+ * fails the run, since the app would then start without the owner's keys and PATH; in a packaged app the likely cause
+ * is Electron's runAsNode fuse turned off, which shellenv.ts needs. The engine is shut down as Quit does before the
+ * result is returned.
+ */
+async function runSmoke(): Promise<SmokeResult> {
+  const shellEnv = await loginShellEnv({
+    shell: process.env.SHELL,
+    execPath: process.execPath,
+    home: homedir(),
+    base: process.env,
+  });
+  if (shellEnv.source === 'fallback') return { ok: false, reason: "the login shell's environment could not be read" };
+  let stopped: (stop: EngineStopped) => void = () => {};
+  const engineStops = new Promise<SmokeResult>((resolve) => {
+    stopped = ({ code }) => resolve({ ok: false, reason: `the engine exited with code ${code}` });
+  });
+  const supervisor = new EngineSupervisor<MessagePortMain>({
+    fork: () => forkEngine(shellEnv.env),
+    onLog: (text) => process.stderr.write(text),
+    onStopped: (stop) => stopped(stop),
+    closePort: (port) => port.close(),
+  });
+  supervisor.start();
+  const { port1, port2 } = new MessageChannelMain();
+  supervisor.connect(port1);
+  const turn = smokeTurn(smokePortFrom(port2), { cwd: homedir(), version: QUAIL_VERSION });
+  const result = await Promise.race([turn, engineStops]);
+  port2.close();
+  await supervisor.shutdown();
+  return result;
 }
 
 /**

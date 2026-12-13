@@ -1,0 +1,186 @@
+// Packages the desktop app as dist/Quail-darwin-arm64/Quail.app: Electron, the bundles scripts/desktop-build.mjs
+// writes, the web client and quail's production dependencies, signed so macOS keeps its permissions across builds.
+//
+//   npm run desktop:app      builds first (scripts/desktop-build.mjs), then runs this
+//
+// macOS ties Screen Recording, Accessibility and Automation grants to the app's code signature. An ad-hoc signature
+// changes with every build, so macOS forgets the grants; one self-signed certificate made once on this Mac (named
+// "Quail Local Signing", see docs/desktop/app.md) gives every build the same signature.
+
+import { execFileSync } from 'node:child_process';
+import { existsSync, readFileSync, renameSync, rmSync } from 'node:fs';
+import { join, relative } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { productionPackageDirs } from './production-deps.mjs';
+
+/** The keychain identity a build signs with when it exists; docs/desktop/app.md says how to make it. */
+export const LOCAL_IDENTITY = 'Quail Local Signing';
+
+/** The app's bundle id. TCC records grants under it, so it must never change between builds. */
+export const APP_BUNDLE_ID = 'dev.quail.desktop';
+
+/** The main process, as the app's package.json names it. */
+const MAIN = 'dist/desktop-main.mjs';
+
+/**
+ * What the app runs from dist/: the main process, the preload, the engine, the screen helper's Swift source (the
+ * engine compiles it on first use) and the web client. Nothing else from the checkout goes in: not the sources, the
+ * tests, macos/, the CLI bundles or the source maps.
+ */
+const APP_FILES = [MAIN, 'dist/desktop-preload.cjs', 'dist/desktop-engine.mjs', 'dist/screen-helper.swift', 'dist/web'];
+
+/**
+ * The app's Info.plist additions. Reminders goes through osascript, so macOS asks for Apple Events in Quail's name
+ * and needs a reason to show. Apple's list of usage-description keys (Bundle Resources, "Protected resources") has
+ * none for screen capture or Accessibility: macOS asks for those without one. There is no microphone or speech
+ * string, because nothing in the app records audio (system Dictation asks on its own), and withoutElectronUsageStrings
+ * removes the ones Electron's own Info.plist carries. Folders are a document type
+ * so a folder dropped on the Dock icon, Open With and `open -a Quail <folder>` reach the app's `open-file` handler;
+ * the rank is Alternate so Quail is offered for folders but never becomes their default app.
+ */
+const INFO = {
+  NSAppleEventsUsageDescription: 'Quail uses Reminders when you ask it to add or read one.',
+  CFBundleDocumentTypes: [
+    {
+      CFBundleTypeName: 'Folder',
+      CFBundleTypeRole: 'Viewer',
+      LSHandlerRank: 'Alternate',
+      LSItemContentTypes: ['public.folder'],
+    },
+  ],
+};
+
+/**
+ * The options for @electron/packager. The files stay on disk rather than in an asar archive, because programs the
+ * engine starts read them by path (swiftc compiles the screen helper's source, node runs TypeScript's language
+ * server). `prune` is off because the ignore filter already keeps exactly the production set bundle-helper ships.
+ * Signing never validates the identity, since a self-signed certificate is "not trusted" and osx-sign would skip it,
+ * and a signing failure stops the build instead of leaving an app macOS would treat as new. No hardened runtime
+ * (Apple Events would then need an entitlement) and no timestamp (it needs Apple's server and isn't needed here).
+ * With no identity the app is signed ad hoc.
+ */
+export function packagerOptions({ repo, out, identity }) {
+  const pkg = readJson(join(repo, 'package.json'));
+  return {
+    dir: repo,
+    out,
+    name: 'Quail',
+    appBundleId: APP_BUNDLE_ID,
+    appVersion: pkg.version,
+    electronVersion: readJson(join(repo, 'node_modules', 'electron', 'package.json')).version,
+    platform: 'darwin',
+    arch: 'arm64',
+    asar: false,
+    prune: false,
+    overwrite: true,
+    ignore: ignoredPath(repo),
+    afterCopy: [withoutElectronUsageStrings],
+    sanitizePackageJson: [appPackageJson],
+    extendInfo: INFO,
+    osxSign: {
+      identity: identity ?? '-',
+      identityValidation: false,
+      continueOnError: false,
+      optionsForFile: () => ({ hardenedRuntime: false, timestamp: 'none' }),
+    },
+  };
+}
+
+/**
+ * A packager hook that removes every usage-description string from the unzipped Electron.app's Info.plist (Electron
+ * ships generic ones for the camera, the microphone, Bluetooth and audio capture), so the app asks only for what
+ * INFO names. It runs after the app's files are copied, with `buildPath` the app folder in Contents/Resources, and
+ * before the packager reads the Info.plist to add INFO. plutil keeps the file's format.
+ */
+export function withoutElectronUsageStrings({ buildPath }) {
+  const plist = join(buildPath, '..', '..', 'Info.plist');
+  const keys = Object.keys(
+    JSON.parse(execFileSync('plutil', ['-convert', 'json', '-o', '-', plist], { encoding: 'utf8' })),
+  );
+  for (const key of keys.filter((k) => k.endsWith('UsageDescription'))) execFileSync('plutil', ['-remove', key, plist]);
+}
+
+/**
+ * The package.json inside the app: what Electron and the engine read at run time (the main script, the version, the
+ * module type) and the dependencies, without the scripts and devDependencies.
+ */
+export function appPackageJson(pkg) {
+  return {
+    name: pkg.name,
+    productName: 'Quail',
+    version: pkg.version,
+    type: pkg.type,
+    main: MAIN,
+    dependencies: pkg.dependencies ?? {},
+  };
+}
+
+/**
+ * The packager's ignore filter. It is given each path under the repo as `/dist/web/index.html` (the repo itself as
+ * '') and says true to leave it out. A path is kept when it is package.json, one of APP_FILES or a production
+ * package (scripts/production-deps.mjs), inside one, or a folder on the way to one.
+ */
+function ignoredPath(repo) {
+  const root = repo.replace(/\/$/, '');
+  const kept = [
+    '/package.json',
+    ...APP_FILES.map((file) => `/${file}`),
+    ...productionPackageDirs(root).map((dir) => `/${relative(root, dir)}`),
+  ];
+  return (path) => path !== '' && !kept.some((k) => path === k || path.startsWith(`${k}/`) || k.startsWith(`${path}/`));
+}
+
+/**
+ * The identity to sign with: LOCAL_IDENTITY when `security find-identity -p codesigning` lists it, else undefined.
+ * The list is read without -v, which would hide a self-signed certificate macOS doesn't trust; codesign can still
+ * sign with one, and the signature stays the same from build to build.
+ */
+export function signingIdentity(listing) {
+  return listing.includes(`"${LOCAL_IDENTITY}"`) ? LOCAL_IDENTITY : undefined;
+}
+
+function readJson(file) {
+  return JSON.parse(readFileSync(file, 'utf8'));
+}
+
+function keychainIdentities() {
+  try {
+    return execFileSync('security', ['find-identity', '-p', 'codesigning'], { encoding: 'utf8' });
+  } catch {
+    return '';
+  }
+}
+
+async function main() {
+  const repo = fileURLToPath(new URL('..', import.meta.url)).replace(/\/$/, '');
+  if (!existsSync(join(repo, MAIN))) {
+    console.error(`There is no ${MAIN}. Build the app with npm run desktop:app, which builds it first.`);
+    process.exit(1);
+  }
+  const identity = signingIdentity(keychainIdentities());
+  if (!identity) {
+    console.warn(
+      `Signing Quail.app ad hoc: your keychain has no "${LOCAL_IDENTITY}" certificate, so macOS will forget Quail's ` +
+        'Screen Recording, Accessibility and Reminders permissions every time you rebuild. Make the certificate once ' +
+        '(docs/desktop/app.md, "The signing certificate"), then run npm run desktop:app again.',
+    );
+  }
+
+  // The packager refuses an output folder that holds the app's own files, so it writes beside them and the result
+  // is moved into place. A rename keeps the signature intact.
+  const staging = join(repo, 'dist', '.package');
+  const target = join(repo, 'dist', 'Quail-darwin-arm64');
+  rmSync(staging, { recursive: true, force: true });
+  const { packager } = await import('@electron/packager');
+  const [built] = await packager(packagerOptions({ repo, out: staging, identity }));
+  rmSync(target, { recursive: true, force: true });
+  renameSync(built, target);
+  rmSync(staging, { recursive: true, force: true });
+
+  const app = join(target, 'Quail.app');
+  console.log(`\nBuilt ${relative(repo, app)}, signed ${identity ? `with "${identity}"` : 'ad hoc'}.`);
+  console.log(`Open it with: open ${relative(repo, app)}`);
+  console.log('Check it headless with: node scripts/desktop-smoke.mjs');
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await main();

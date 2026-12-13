@@ -59,8 +59,8 @@ How the pieces fit today:
   last window closes, as Mac apps do.
 - **Its own macOS permissions.** Screen Recording, Accessibility, microphone and speech recognition are granted to
   Quail, not borrowed from the terminal.
-- **The Swift app is gone** once this app covers everything in docs/desktop/app.md. The repo has one desktop front
-  end, and it is the web client.
+- **The Swift app is gone** once this app covers everything in docs/desktop/swift-app.md (the Swift app's page,
+  formerly docs/desktop/app.md). The repo has one desktop front end, and it is the web client.
 
 ## Non-goals
 
@@ -285,8 +285,8 @@ front window, or in a new window when none is open.
 
 ### Retiring the Swift app
 
-This happens last, after the owner has used the new app and it covers every item in docs/desktop/app.md's "Using
-it":
+This happens last, after the owner has used the new app and it covers every item in docs/desktop/swift-app.md's
+"Using it":
 
 - Remove `macos/`, `scripts/build-mac-app.mjs`, `scripts/mac-app-icon.swift` and the Mac step of
   `scripts/build-all.mjs`.

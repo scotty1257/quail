@@ -1,0 +1,419 @@
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { type Engine, type MainPortLike, type ParentChannel, startEngine } from '../electron/engine-core';
+import type { MainToEngine } from '../electron/messages';
+import { SMOKE_PROMPT, type SmokePort, smokeLine, smokePortFrom, smokeTurn } from '../electron/smoke';
+// @ts-expect-error: a plain .mjs build script with no type declarations.
+import { appPackageJson, LOCAL_IDENTITY, packagerOptions, signingIdentity } from '../scripts/desktop-package.mjs';
+// @ts-expect-error: a plain .mjs build script with no type declarations.
+import { smokeConfig, smokeEnv } from '../scripts/desktop-smoke.mjs';
+import { loadConfig } from '../src/config';
+import type { FramePort } from '../src/desktop/channel';
+import { FakeOpenAI } from './fake-openai';
+
+const ROOT = join(__dirname, '..');
+
+type Options = {
+  name: string;
+  appBundleId: string;
+  platform: string;
+  arch: string;
+  asar: boolean;
+  prune: boolean;
+  dir: string;
+  out: string;
+  extendInfo: Record<string, unknown>;
+  osxSign: {
+    identity: string;
+    identityValidation: boolean;
+    continueOnError: boolean;
+    optionsForFile: (file: string) => Record<string, unknown>;
+  };
+  ignore: (path: string) => boolean;
+  afterCopy: ((o: { buildPath: string }) => Promise<void> | void)[];
+  sanitizePackageJson: ((pkg: Record<string, unknown>) => Record<string, unknown>)[];
+};
+
+const options = (identity?: string): Options => packagerOptions({ repo: ROOT, out: '/tmp/quail-out', identity });
+
+describe('packagerOptions', () => {
+  it('names the app Quail with its own bundle id, for this Mac, with its files on disk rather than in an asar', () => {
+    const o = options(LOCAL_IDENTITY);
+    expect(o).toMatchObject({
+      name: 'Quail',
+      appBundleId: 'dev.quail.desktop',
+      platform: 'darwin',
+      arch: 'arm64',
+      asar: false,
+      dir: ROOT,
+      out: '/tmp/quail-out',
+    });
+  });
+
+  it('carries the Reminders usage string and no microphone or speech-recognition string', () => {
+    const info = options(LOCAL_IDENTITY).extendInfo;
+    expect(info.NSAppleEventsUsageDescription).toBe('Quail uses Reminders when you ask it to add or read one.');
+    expect(Object.keys(info)).not.toContain('NSMicrophoneUsageDescription');
+    expect(Object.keys(info)).not.toContain('NSSpeechRecognitionUsageDescription');
+  });
+
+  it("drops the camera, microphone and Bluetooth strings Electron's own Info.plist carries", async () => {
+    // The packager's afterCopy hooks get the app folder inside the unzipped Electron.app, before it merges extendInfo.
+    const contents = join(mkdtempSync(join(tmpdir(), 'quail-plist-')), 'Electron.app', 'Contents');
+    const buildPath = join(contents, 'Resources', 'app');
+    mkdirSync(buildPath, { recursive: true });
+    const plist = join(contents, 'Info.plist');
+    writeFileSync(
+      plist,
+      JSON.stringify({
+        CFBundleName: 'Electron',
+        NSHighResolutionCapable: true,
+        NSMicrophoneUsageDescription: 'This app needs access to the microphone',
+        NSCameraUsageDescription: 'This app needs access to the camera',
+        NSAudioCaptureUsageDescription: 'This app needs access to audio capture',
+        NSBluetoothAlwaysUsageDescription: 'This app needs access to Bluetooth',
+      }),
+    );
+    execFileSync('plutil', ['-convert', 'xml1', plist]);
+
+    for (const hook of options(LOCAL_IDENTITY).afterCopy) await hook({ buildPath });
+
+    const kept = JSON.parse(execFileSync('plutil', ['-convert', 'json', '-o', '-', plist], { encoding: 'utf8' }));
+    expect(kept).toEqual({ CFBundleName: 'Electron', NSHighResolutionCapable: true });
+  });
+
+  it('declares folders as a document type, so a folder dropped on the Dock icon reaches the app', () => {
+    expect(options(LOCAL_IDENTITY).extendInfo.CFBundleDocumentTypes).toEqual([
+      {
+        CFBundleTypeName: 'Folder',
+        CFBundleTypeRole: 'Viewer',
+        LSHandlerRank: 'Alternate',
+        LSItemContentTypes: ['public.folder'],
+      },
+    ]);
+  });
+
+  it('signs with the given identity, even one macOS does not trust, and stops the build when signing fails', () => {
+    const sign = options('Quail Local Signing').osxSign;
+    expect(LOCAL_IDENTITY).toBe('Quail Local Signing');
+    expect(sign.identity).toBe('Quail Local Signing');
+    // A self-signed certificate is "not trusted", and osx-sign's validation would skip it.
+    expect(sign.identityValidation).toBe(false);
+    expect(sign.continueOnError).toBe(false);
+    // No hardened runtime (it would need entitlements for Apple Events) and no network timestamp.
+    expect(sign.optionsForFile('/x/Quail.app')).toMatchObject({ hardenedRuntime: false, timestamp: 'none' });
+  });
+
+  it('signs ad hoc when no identity is given', () => {
+    expect(options().osxSign.identity).toBe('-');
+  });
+
+  it('packs the bundles, the web client and production dependencies, never macos/, test/ or dev dependencies', () => {
+    const { ignore } = options(LOCAL_IDENTITY);
+    for (const kept of [
+      '',
+      '/package.json',
+      '/dist',
+      '/dist/desktop-main.mjs',
+      '/dist/desktop-preload.cjs',
+      '/dist/desktop-engine.mjs',
+      '/dist/screen-helper.swift',
+      '/dist/web',
+      '/dist/web/index.html',
+      '/node_modules',
+      '/node_modules/zod',
+      '/node_modules/zod/package.json',
+      '/node_modules/@vscode',
+      '/node_modules/@vscode/tree-sitter-wasm/wasm/tree-sitter-typescript.wasm',
+    ])
+      expect(ignore(kept), kept).toBe(false);
+    for (const dropped of [
+      '/macos',
+      '/macos/QuailApp/Package.swift',
+      '/test',
+      '/test/desktop-package.test.ts',
+      '/src',
+      '/electron',
+      '/scripts',
+      '/docs',
+      '/package-lock.json',
+      '/node_modules/vitest',
+      '/node_modules/electron',
+      '/node_modules/@electron',
+      '/node_modules/@electron/packager',
+      '/node_modules/@biomejs',
+      '/node_modules/.bin',
+      '/dist/app.js',
+      '/dist/desktop-helper.js',
+      '/dist/desktop-main.mjs.map',
+      '/dist/Quail.app',
+      '/dist/Quail-darwin-arm64',
+      '/dist/helper',
+    ])
+      expect(ignore(dropped), dropped).toBe(true);
+  });
+
+  it('gives the app a package.json that starts the main process and lists no dev dependencies or scripts', () => {
+    const repoPackage = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
+    const sanitize = options(LOCAL_IDENTITY).sanitizePackageJson;
+    const pkg = sanitize.reduce((p, fn) => fn(p), structuredClone(repoPackage));
+    expect(pkg).toEqual(appPackageJson(repoPackage));
+    expect(pkg).toMatchObject({ main: 'dist/desktop-main.mjs', type: 'module', version: repoPackage.version });
+    expect(pkg.dependencies).toEqual(repoPackage.dependencies);
+    expect(pkg).not.toHaveProperty('devDependencies');
+    expect(pkg).not.toHaveProperty('scripts');
+  });
+});
+
+describe('signingIdentity', () => {
+  it('uses Quail Local Signing when the keychain lists it, trusted or not', () => {
+    const listed = [
+      '  1) 0123456789ABCDEF0123456789ABCDEF01234567 "Quail Local Signing" (CSSMERR_TP_NOT_TRUSTED)',
+      '     1 identities found',
+    ].join('\n');
+    expect(signingIdentity(listed)).toBe('Quail Local Signing');
+  });
+
+  it('is undefined when the keychain has no such identity', () => {
+    expect(signingIdentity('     0 identities found\n')).toBeUndefined();
+    expect(signingIdentity('  1) ABC "Quail Local Signing Old" \n')).toBeUndefined();
+  });
+});
+
+/** Two FramePorts joined in memory, delivering each message on a later tick as a MessagePort does. */
+function portPair(): [FramePort, FramePort] {
+  type End = { listener?: (text: string) => void; closers: (() => void)[] };
+  const a: End = { closers: [] };
+  const b: End = { closers: [] };
+  let closed = false;
+  const hangUp = () => {
+    if (closed) return;
+    closed = true;
+    for (const fn of [...a.closers, ...b.closers]) fn();
+  };
+  const end = (me: End, other: End): FramePort => ({
+    post: (text) => {
+      if (!closed) setImmediate(() => other.listener?.(text));
+    },
+    onMessage: (fn) => {
+      me.listener = fn;
+    },
+    onClose: (fn) => {
+      me.closers.push(fn);
+    },
+    close: hangUp,
+  });
+  return [end(a, b), end(b, a)];
+}
+
+/** An engine's side the test scripts: every frame the smoke run sends, and a way to answer. */
+function scriptedEngine(answer: (frame: Record<string, unknown>, reply: (f: unknown) => void) => void) {
+  const sent: Record<string, unknown>[] = [];
+  let listener: (text: string) => void = () => {};
+  let closers: (() => void)[] = [];
+  const port: SmokePort = {
+    post: (text) => {
+      const frame = JSON.parse(text) as Record<string, unknown>;
+      sent.push(frame);
+      setImmediate(() => answer(frame, (f) => listener(JSON.stringify(f))));
+    },
+    onMessage: (fn) => {
+      listener = fn;
+    },
+    onClose: (fn) => {
+      closers.push(fn);
+    },
+  };
+  const hangUp = () => {
+    for (const fn of closers) fn();
+    closers = [];
+  };
+  return { port, sent, hangUp };
+}
+
+const READY = {
+  kind: 'ready',
+  protocol: { major: 1, minor: 1 },
+  engine: { version: '0' },
+  capabilities: [],
+  limits: { maxFrameBytes: 1 },
+};
+
+/** An engine that answers hello, opens session s1 and runs the turn, ending it with `outcome` after `events`. */
+function engineEnding(outcome: string, events: unknown[] = [assistant('OK.')]) {
+  return scriptedEngine((frame, reply) => {
+    if (frame.kind === 'hello') return reply(READY);
+    if (frame.method === 'session.open')
+      return reply({ kind: 'reply', requestId: frame.requestId, ok: true, result: { sessionId: 's1' } });
+    if (frame.method !== 'turn.submit') return;
+    reply({ kind: 'reply', requestId: frame.requestId, ok: true, result: { turnId: 't1' } });
+    let seq = 0;
+    for (const event of events) reply({ kind: 'event', sessionId: 's1', seq: ++seq, turnId: 't1', event });
+    reply({ kind: 'event', sessionId: 's1', seq: ++seq, controller: { kind: 'turn.ended', turnId: 't1', outcome } });
+  });
+}
+
+function assistant(content: string) {
+  return { type: 'assistant', message: { role: 'assistant', content }, stats: {} };
+}
+
+describe('smokeTurn', () => {
+  const CWD = '/Users/someone';
+
+  it('says hello, opens a chat in the folder, sends the prompt and is ok when the turn ends done with a reply', async () => {
+    const engine = engineEnding('done');
+    expect(await smokeTurn(engine.port, { cwd: CWD, version: '1' })).toEqual({ ok: true });
+    expect(engine.sent.map((f) => f.method ?? f.kind)).toEqual(['hello', 'session.open', 'turn.submit']);
+    expect(engine.sent[1].params).toEqual({ cwd: CWD, mode: 'chat' });
+    expect(engine.sent[2].params).toEqual({ sessionId: 's1', text: 'Say OK.' });
+    expect(SMOKE_PROMPT).toBe('Say OK.');
+  });
+
+  it('names the outcome and the notice that came with it when the turn does not end done', async () => {
+    const notice = { type: 'notice', text: 'smoke 500: the model is down' };
+    const result = await smokeTurn(engineEnding('error', [notice]).port, { cwd: CWD, version: '1' });
+    expect(result).toEqual({ ok: false, reason: 'the turn ended with error: smoke 500: the model is down' });
+  });
+
+  it('fails a turn that ends done without a reply from the model', async () => {
+    const result = await smokeTurn(engineEnding('done', []).port, { cwd: CWD, version: '1' });
+    expect(result).toEqual({ ok: false, reason: 'the turn ended without a reply from the model' });
+  });
+
+  it("passes on the engine's words when it refuses the hello or the folder", async () => {
+    const rejecting = scriptedEngine((_frame, reply) =>
+      reply({ kind: 'reject', error: { code: 'incompatible', message: 'Reinstall Quail.app.' } }),
+    );
+    expect(await smokeTurn(rejecting.port, { cwd: CWD, version: '1' })).toEqual({
+      ok: false,
+      reason: 'the engine refused the hello: Reinstall Quail.app.',
+    });
+
+    const refusing = scriptedEngine((frame, reply) => {
+      if (frame.kind === 'hello') return reply(READY);
+      reply({
+        kind: 'reply',
+        requestId: frame.requestId,
+        ok: false,
+        error: { code: 'untrusted', message: 'Quail runs conversations only inside your home folder.' },
+      });
+    });
+    expect(await smokeTurn(refusing.port, { cwd: CWD, version: '1' })).toEqual({
+      ok: false,
+      reason: 'the engine could not open a conversation: Quail runs conversations only inside your home folder.',
+    });
+  });
+
+  it('says what it was waiting for when the channel closes or nothing comes', async () => {
+    const closing = scriptedEngine(() => {});
+    const closed = smokeTurn(closing.port, { cwd: CWD, version: '1' });
+    closing.hangUp();
+    expect(await closed).toEqual({
+      ok: false,
+      reason: 'the engine closed the channel while Quail waited for the answer to hello',
+    });
+
+    const silent = scriptedEngine((frame, reply) => {
+      if (frame.kind === 'hello') reply(READY);
+    });
+    expect(await smokeTurn(silent.port, { cwd: CWD, version: '1', timeoutMs: 50 })).toEqual({
+      ok: false,
+      reason: 'nothing came for 0.05 seconds while Quail waited for a conversation to open',
+    });
+  });
+
+  it('prints one line the smoke script looks for', () => {
+    expect(smokeLine({ ok: true })).toBe('smoke: ok');
+    expect(smokeLine({ ok: false, reason: 'the turn ended with error' })).toBe('smoke: the turn ended with error');
+  });
+});
+
+describe('smokePortFrom', () => {
+  it("adapts the main process's MessagePort: text out, text in once started, and its close", () => {
+    const listeners: Record<string, ((e: { data: unknown }) => void)[]> = { message: [], close: [] };
+    const posted: string[] = [];
+    let started = false;
+    const port = smokePortFrom({
+      on: ((event: string, fn: (e: { data: unknown }) => void) => listeners[event].push(fn)) as MainPortLike['on'],
+      postMessage: (text: string) => posted.push(text),
+      start: () => {
+        started = true;
+      },
+      close: () => {},
+    });
+    const received: string[] = [];
+    let closed = 0;
+    port.onMessage((text) => received.push(text));
+    port.onClose(() => closed++);
+    port.post('{"kind":"hello"}');
+    for (const fn of listeners.message) fn({ data: '{"kind":"ready"}' });
+    for (const fn of listeners.message) fn({ data: 42 });
+    for (const fn of listeners.close) fn({ data: undefined });
+
+    expect(started).toBe(true);
+    expect(posted).toEqual(['{"kind":"hello"}']);
+    expect(received).toEqual(['{"kind":"ready"}', '']);
+    expect(closed).toBe(1);
+  });
+});
+
+describe('the smoke run against a real engine', () => {
+  let fake: FakeOpenAI | undefined;
+  let engine: Engine | undefined;
+  afterEach(async () => {
+    await engine?.shutdown();
+    engine = undefined;
+    fake?.close();
+    fake = undefined;
+    vi.unstubAllEnvs();
+  });
+
+  it("the smoke script's config sends every model to the fake server, and the turn comes back ok", async () => {
+    fake = await new FakeOpenAI('openai').start();
+    fake.script = [{ content: 'OK.' }];
+    const configDir = mkdtempSync(join(tmpdir(), 'quail-smoke-config-'));
+    writeFileSync(join(configDir, 'config.toml'), smokeConfig(fake.base));
+    vi.stubEnv('QUAIL_CONFIG_DIR', configDir);
+    const config = loadConfig();
+    expect(config.configIssues ?? []).toEqual([]);
+    expect(Object.values(config.models).filter(Boolean)).toEqual(Array(5).fill('smoke/fake'));
+    expect(config.local.start).toBe(false);
+
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'quail-smoke-home-')));
+    let onMessage: (msg: MainToEngine, port?: FramePort) => void = () => {};
+    const parent: ParentChannel = {
+      post: () => {},
+      onMessage: (fn) => {
+        onMessage = fn;
+      },
+    };
+    engine = startEngine({ config, parent, roots: [root], speak: () => {}, closeDb: () => {} });
+    const [window, served] = portPair();
+    onMessage({ type: 'connect' }, served);
+
+    expect(await smokeTurn(window, { cwd: root, version: '1' })).toEqual({ ok: true });
+    const asked = JSON.stringify(fake.requests.at(-1)?.messages);
+    expect(asked).toContain(SMOKE_PROMPT);
+  });
+
+  it("the smoke script runs the app with a temp HOME and nothing from the developer's shell", () => {
+    vi.stubEnv('OPENROUTER_API_KEY', 'sk-secret');
+    vi.stubEnv('ELECTRON_RUN_AS_NODE', '1');
+    const home = '/tmp/quail-desktop-smoke-test';
+    const env = smokeEnv(home);
+    expect(env).toMatchObject({
+      HOME: home,
+      QUAIL_DESKTOP_SMOKE: '1',
+      QUAIL_CONFIG_DIR: join(home, '.config', 'quail'),
+      QUAIL_DATA_DIR: join(home, '.local', 'share', 'quail'),
+      XDG_CONFIG_HOME: join(home, '.config'),
+      XDG_DATA_HOME: join(home, '.local', 'share'),
+      SHELL: '/bin/zsh',
+    });
+    expect(env).not.toHaveProperty('OPENROUTER_API_KEY');
+    expect(env).not.toHaveProperty('ELECTRON_RUN_AS_NODE');
+  });
+});

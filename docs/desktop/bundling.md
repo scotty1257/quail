@@ -155,5 +155,7 @@ These were not measured here. They are assumptions until each is tested in a sig
 ## Files
 
 - `scripts/bundle-helper.mjs`: stages `dist/helper`.
+- `scripts/production-deps.mjs`: the `package.json` walk that picks the production packages, shared with the desktop
+  app's package (`scripts/desktop-package.mjs`).
 - `scripts/spike/helper-stub.mjs`: the stub helper that runs the five checks.
 - `scripts/spike/verify-bundle.mjs`: copies, runs and reports.

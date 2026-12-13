@@ -1,81 +1,133 @@
-# The Mac app
+# The desktop app
 
-Quail.app is a second front end to quail's engine. Each window runs its own engine process (the desktop helper, see
-[helper.md](helper.md)), so a stuck or crashed engine affects one conversation, not the app. The app reads the same
-config, keys and sessions as the terminal.
+Quail.app runs quail's engine on this Mac and shows quail web's pages in native windows. A conversation in the app
+can use everything the terminal can here: the local model on llama-server, the MCP servers in config.toml, any folder,
+screen control, Reminders and the sandbox. It reads the same config.toml, keys, sessions and memory as the terminal.
 
-It is macOS only and a personal build: it isn't signed, notarised or distributed, and you build it yourself with
-Xcode. What the terminal does that the app doesn't is listed in [terminal-only.md](terminal-only.md) and
-`docs/parity/inventory.md`.
+It is a personal build for this Mac: built from this checkout, signed with a certificate you make once, never
+notarised or distributed. It is an Electron app; the SwiftUI app it replaces is described in
+[swift-app.md](swift-app.md) until that app is removed.
 
 ## Building it
 
-You need Xcode (SwiftUI's property wrappers are macros whose plugin ships only with Xcode; the Command Line Tools
-alone can build the protocol package but not the app) and the repo's `node_modules`.
+    npm run desktop:app
+    open dist/Quail-darwin-arm64/Quail.app
 
-    npm run mac:app
-    open dist/Quail.app
+`npm run desktop:app` builds the CLI, the web client and the app's three bundles (`scripts/desktop-build.mjs`), then
+packages them with `@electron/packager` (`scripts/desktop-package.mjs`): Electron, `dist/desktop-main.mjs`,
+`dist/desktop-preload.cjs`, `dist/desktop-engine.mjs`, `dist/screen-helper.swift`, `dist/web` and quail's
+production dependencies (the same set `scripts/production-deps.mjs` finds for the Swift app's helper). Nothing else
+from the checkout goes in: no sources, tests, `macos/` or dev dependencies. It takes about ten seconds and makes an app
+of about 375 MB. Electron itself comes from the download cache in `~/Library/Caches/electron`; the first build
+downloads it there if `npm run desktop` hasn't already.
 
-This is a development build: it runs this checkout's `dist/desktop-helper.js` with the Node that ran the build, so it
-works on this Mac while the checkout stays where it is. For a build that carries its own engine, pass an official
-nodejs.org Node (Homebrew's can't be bundled, see [bundling.md](bundling.md)):
+The build signs the app with the "Quail Local Signing" certificate when your keychain has it. Without it the build
+signs ad hoc and prints a warning, and macOS will forget the app's permissions every time you rebuild; the next
+section fixes that once.
 
-    node scripts/build-mac-app.mjs --bundle-node ~/Downloads/node-v24/bin/node
+To try a change without packaging, `npm run desktop` runs the app from the checkout. That run is Electron's own app
+under the name Quail: macOS asks for permissions in Electron's name, and the Dock won't take a dropped folder.
 
-The build script uses `/Applications/Xcode.app` even when `xcode-select` points at the Command Line Tools. Set
-`DEVELOPER_DIR` to use another Xcode.
+## The signing certificate
+
+macOS records Screen Recording, Accessibility and Reminders grants against the app's code signature. An ad-hoc
+signature is different on every build, so each rebuild is a new app to macOS and the grants are gone. A self-signed
+certificate gives every build the same signature. Make it once:
+
+1. Open Keychain Access and choose Keychain Access ▸ Certificate Assistant ▸ Create a Certificate….
+2. Name it `Quail Local Signing`, set Identity Type to Self Signed Root and Certificate Type to Code Signing, and click
+   Create. Continue past the warning about a self-signed certificate, then click Done.
+3. Check it: `security find-identity -p codesigning` lists `"Quail Local Signing"`, marked `CSSMERR_TP_NOT_TRUSTED`.
+   That is expected and fine: codesign signs with it anyway, and macOS only needs the signature to stay the same. (With
+   `-v` the command lists valid identities only, so it hides this one.)
+4. Run `npm run desktop:app`. The first signed build asks to use the certificate's key in your login keychain: enter
+   your login password and click Always Allow, or the build asks on every run. The build ends with
+   `signed with "Quail Local Signing"`.
+
+The first signed build is new to macOS, so it asks for each permission once more. Every build after that keeps them.
+
+## Checking a build
+
+    node scripts/desktop-smoke.mjs
+
+This runs the packaged app's binary with no window and no Dock icon (`QUAIL_DESKTOP_SMOKE=1`). It gets a temporary
+HOME whose config.toml sends every model to the fake OpenAI server from the tests. The app reads that HOME's login
+shell, starts its engine, opens a chat in the home folder, sends "Say OK." and waits for the reply. It prints
+`smoke: ok` and the script exits 0, or `smoke:` and what went wrong, and exits 1. It never touches your quail folders,
+keys or models; macOS still keeps the app's preferences file, `~/Library/Preferences/dev.quail.desktop.plist`.
 
 ## Using it
 
-A new window offers a mode (Code, Chat or Ask), **Open Folder…** (⌘O), **New Chat** (in your home folder) and the
-folders you opened recently; you can also drop a folder on it, on the Dock icon, or pick Quail in Finder's Open With. A
-conversation window is named after its folder, with the mode and model under the name, and the app keeps one window per
-folder and mode: File ▸ Open Folder… and Open Recent bring that window forward rather than start a second engine on the
-folder. Return sends, Shift-Return starts a new line, and **Stop** (⌘.) interrupts a turn. The Conversation menu holds
-Stop, Allow Once (⌘Return), Decline and Reveal in Finder (⇧⌘R).
+**One app, one engine.** Opening Quail starts quail's engine in the background and opens a window on Home. There is
+no sign-in: the app owns its engine. Every window shows the same pages as quail web (Home, a conversation,
+Conversations, Projects, Memory, Settings and Health), and every window talks to the one engine. Nothing listens on a
+network port.
 
-The switch under the message box (and Conversation ▸ Auto Mode) switches auto mode, as shift+tab does in the
-terminal: it reads **Ask first** when Quail asks before every change and an orange **Auto** when edits and safe
-commands run without asking. With `autoApprove = true`, code mode opens with it on.
-The switch is disabled while an approval waits: the engine refuses the change then, so turning auto on can't answer
-the waiting request.
+**Any folder.** File ▸ Open Folder… (⌘O), File ▸ Open Recent, a folder dropped on the Dock icon and Quail in Finder's
+Open With all start a conversation in that folder. Home's folder picker lists recent folders and Choose folder…; a
+chat with no folder starts in your home folder. Projects lists the folders you opened, each with Open, Continue (its
+latest conversation, as `quail -c` does), Reveal in Finder and Forget. Conversations run inside your home folder
+only: a folder on another volume is refused, and the refusal names the folder quail may use.
 
-Quitting while a turn runs asks first; each conversation is saved up to where it stops. When the app opens again, macOS
-brings back the windows that were open, and each one resumes its own conversation with the earlier turns shown. A
-window whose conversation had no turns yet, or was deleted, starts a new one in the same folder.
+**Everything the terminal has on this Mac.** The local model and `/model`, the MCP servers in config.toml, screen
+control, Reminders and the sandbox all work in the app, through the same engine. The engine gets your login shell's
+environment, so PATH and the keys you export in `~/.zshrc` are there as in Terminal. If the shell doesn't answer
+within five seconds, the engine gets the app's own environment with Homebrew's and `~/.local/bin`'s folders on PATH,
+and Health says the keys exported in `~/.zshrc` are missing.
 
-When the app is in the background it bounces the Dock icon and posts a notification when a window needs an approval,
-finishes a reply, hits an error or loses its engine; the Dock badge counts the approvals waiting. A notification
-names the folder, never the file or command. `notify = false` under `[ui]` turns notifications off (the Dock still
-bounces), and a reply quicker than `notifyAfter` seconds isn't notified; `notifyStyle` applies to the terminal only.
-Quail ▸ Settings… shows whether macOS allows Quail's notifications. Notifications need the bundled app (`swift run
-Quail` can't post them).
+**Settings for the person at the Mac.** Settings can change the machine settings a browser can't: `local.*`,
+auto-approve, the sandbox and permissions. It shows where config.toml is, with **Open config.toml**, the app's
+version, and the engine's last output when the engine stopped. Passkeys and devices aren't in the app; memory sync
+with quail.fly still works once `quail remote login` has been run.
 
-When the engine wants to change a file or run a command, a card above the message box shows what it wants to do, how
-risky it is and the diff, with exactly the answers the terminal would offer: declining on the left, allowing on the
-right. Return never allows: click **Allow once** (or press ⌘Return), and Escape declines. An approval waits for you
-however long you take; Stop or closing the window declines it.
+**Voice.** `/say` reads each answer aloud when its turn ends. To talk instead of typing, use macOS Dictation in the
+message box (Edit ▸ Start Dictation, or the Dictation key); macOS asks for its own permission.
 
-In the conversation, a run of tool calls is one card, one line per call, with a shield on calls you approved. The
-transcript follows new output while you are at its end; scroll up and it stays put, with **Jump to latest** to go back.
+**Closing a window never stops work.** The conversation keeps running in the engine and stays under Recent, and an
+approval waits for you however long you take. The app keeps running with no window open; click the Dock icon for a
+new one.
 
-Hover over a recent folder and click **Continue** (or use its context menu) to pick up the folder's latest saved
-conversation, as `quail -c` does; the window shows it as it was, with tool output from before marked as earlier.
+**Telling you when something needs you,** in every conversation, whether or not a window shows it:
 
-For a command, **Edit command…** opens the command in a text field: change it and click **Run edited command**, or
-Cancel. Running it unchanged counts as Allow once.
+- The Dock badge counts the approvals waiting, and the Dock icon bounces when one more starts waiting while Quail is in
+  the background.
+- A notification says when an approval is waiting, when a reply is ready (one that took longer than `notifyAfter`
+  seconds under `[ui]`), when a turn stops with an error, and when the engine stops. It names the folder only, never a
+  file, a command or the model's words. You get none for the conversation in the window you're looking at, and
+  `notify = false` under `[ui]` turns off all but the engine's. Clicking one brings forward a window showing that
+  conversation, or opens one.
 
-Not in this version yet: choosing an older saved session, slash commands and images.
-Settings live in config.toml, shared with the terminal; Quail ▸ Settings… (⌘,) shows where it is and opens it. It
-also shows the engine's version and, when a window's engine failed, the reason and the engine's last output, which
-are kept in `~/Library/Logs/Quail/helper.log`.
+**Menus.** Quail ▸ Settings… (⌘,) opens Settings. File has New Conversation (⌘N), New Window (⇧⌘N), Open Folder… (⌘O)
+and Open Recent. The Conversation menu has Stop (⌘.), Allow Once (⌘Return), Decline and Reveal in Finder (⇧⌘R),
+each enabled when the conversation in front can use it.
 
-## Developing it
+**Quitting.** ⌘Q asks first while a turn runs in any conversation, shown or not. Quitting saves every conversation and
+waits at most five seconds for the engine to close. The next launch reopens the windows that were open, on the pages
+they showed.
 
-    DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test --package-path macos/QuailApp
+**When the engine stops.** If the engine exits unexpectedly, the app restarts it and every window reconnects; a
+notification says so. If it stops six times in a minute (a config.toml it can't read, say), the app stops restarting
+it and Settings shows why. Fix the cause, then quit and reopen Quail.
 
-`macos/QuailApp` holds three targets. QuailStore folds frames into the transcript; it's a port of
-`src/interaction/reduce.ts`, checked against the golden files in `test/fixtures/desktop/v1/transcripts`. QuailClient
-runs the helper. Quail is the SwiftUI app. Its client tests include one against the real `dist/desktop-helper.js`
-(run `npm run build` first). To run the app against a helper of your choice without building a bundle, set
-`QUAIL_HELPER_NODE` and `QUAIL_HELPER_SCRIPT` and use `swift run --package-path macos/QuailApp Quail`.
+**Its own permissions.** macOS asks for Screen Recording, Accessibility and Reminders in Quail's name, and lists Quail
+under System Settings ▸ Privacy & Security. The app asks for no camera, microphone or Bluetooth access.
+
+**Where it keeps things.** Open windows and recent folders are in `~/Library/Application Support/Quail`
+(`windows.json`, `recent.json`). The engine's output is in `~/Library/Logs/Quail/engine.log`. Everything else (config,
+sessions, memory, llama-server's log) is in quail's usual folders, shared with the terminal.
+
+## Live checks
+
+These need the screen and your permission prompts, so they are done by hand after a build. They assume the signing
+certificate exists.
+
+1. **Permissions are Quail's.** Open the app, start a chat and ask it to look at the screen ("What's on my screen?").
+   macOS asks for Screen Recording and for Accessibility for **Quail**, not Terminal or Electron. Grant both in System
+   Settings ▸ Privacy & Security (reopen Quail if macOS asks you to), ask again, and it describes the screen.
+2. **Permissions survive a rebuild.** Quit Quail, run `npm run desktop:app`, open the new build and ask again. No
+   prompt comes: the stable signature kept the grants.
+3. **Local tools.** With llama-server not running, start a chat on the local model: the app starts llama-server, the
+   answer comes, and its log is in quail's data folder (`~/.local/share/quail/llama-server.log`). An MCP server in
+   config.toml that runs with `npx` lists its tools (`/mcp`).
+4. **The Dock takes folders.** Drop a folder on Quail's Dock icon, once with the app running and once with it quit: a
+   conversation starts in that folder each time.

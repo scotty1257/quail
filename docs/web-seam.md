@@ -1,7 +1,9 @@
 # The front-end seam
 
-quail has three front ends: the terminal UI (Ink, in `src/ui`), the Mac app (SwiftUI, in `macos/`) and the browser
-client behind `quail web` (React, in `web/`). This page records where each attaches and which layers they share.
+quail has three front ends: the terminal UI (Ink, in `src/ui`), the browser client (React, in `web/`) and the SwiftUI
+Mac app (in `macos/`). The browser client has two homes: `quail web` serves it to a browser, and the desktop app
+(Electron, in `electron/`, see docs/desktop/app.md) shows it in its windows, which replaces the SwiftUI app. This page
+records where each attaches and which layers they share.
 
 ## The layers
 
@@ -9,9 +11,10 @@ client behind `quail web` (React, in `web/`). This page records where each attac
 |---|---|---|
 | Engine | `src/agent`, `src/modes`, `src/tools`, `src/store` | sessions, tools, models; no front end |
 | Interaction | `src/interaction` | what a front end shows and accepts: transcript blocks (`blocks.ts`, `reduce.ts`), approval answers (`approvals.ts`), slash commands (`commands.ts`), input rules, replay of a saved session |
-| Desktop protocol | `src/desktop` | the JSON-lines protocol the Mac app speaks to its helper (`protocol/`), the session host, the approval broker, the session hub that runs many conversations (`hub.ts`) and the pages' data methods (`data.ts`) |
+| Desktop protocol | `src/desktop` | the protocol every front end but the terminal speaks (`protocol/`), the frame loop any transport serves (`channel.ts`), the session host, the approval broker, the session hub that runs many conversations (`hub.ts`) and the pages' data methods (`data.ts`) |
 | Terminal UI | `src/ui` | Ink and React |
-| Mac app | `macos/` | SwiftUI; talks only to the desktop helper |
+| Mac app | `macos/` | SwiftUI; talks only to the desktop helper. Replaced by the desktop app |
+| Desktop app | `electron/` | Electron's main process (windows, menus, the Dock, notifications, the `quail://` scheme) and the engine it runs in a utility process (`engine.ts`, one hub for every window). Nothing in `src/` imports it |
 | Web server | `src/web` | passkeys, sessions and device tokens (`auth.ts`, `passkeys.ts`), the socket (`wschannel.ts`), memory sync and device links (`api.ts`) |
 | Browser client | `web/` | React; imports only `src/interaction` and `src/desktop/protocol` (`test/web-build.test.ts`) |
 
@@ -24,12 +27,27 @@ The desktop protocol is transport-neutral: frames are JSON objects with a size l
 (`src/desktop/protocol/frames.ts`), and neither the session host (`src/desktop/host.ts`) nor the hub
 (`src/desktop/hub.ts`) cares where they come from. The Mac helper carries them over stdin and stdout; `quail web`
 carries the same frames over a WebSocket, with the hub behind it so a tab can leave and come back to a running turn.
-The browser renders `src/interaction`'s blocks with the same reducer the terminal and the Mac app use.
+The socket and the desktop app's ports are both served by `serveChannel` (`src/desktop/channel.ts`), so the hello,
+the size limit and the invalid-frame cut-off are one piece of code for both. The browser renders `src/interaction`'s blocks with the same reducer the terminal and
+the Mac app use.
 
 The hub fails closed: a conversation runs only in a folder inside its roots after symlinks are resolved, a client
 acts only on conversations it opened or attached to, and an approval is answered once whichever tab answers it.
 Settings that widen what runs without a person (auto-approval, the sandbox, permissions, `local.*`) can't be changed
 from a browser.
+
+## How the desktop app attaches
+
+The desktop app serves the same client from a `quail://app` scheme and runs one hub in an Electron utility process
+(`electron/engine.ts`). Nothing listens on the network. When a window's page loads, the main process makes a
+MessageChannel, hands one end to the engine and the other to that window through its preload, and the engine serves
+its end with `serveChannel`. Only the app's own windows get a port, so the engine marks those clients as the
+operator: they may change the settings a browser can't. That trust comes from the transport (`attach(out, { operator:
+true })`), never from anything a frame says, and the WebSocket transport never sets it. A read-only observer on the
+hub tells the main process about approvals and turns in every conversation, which drives the Dock badge,
+notifications and Quit's question even for conversations no window shows.
+
+## Signing in to quail web
 
 Two kinds of sign-in reach the server. A passkey sign-in (the session cookie) may do anything: open the socket,
 approve a device, sign devices out. A device token (`quail remote login`, `quail web token`) only syncs memory

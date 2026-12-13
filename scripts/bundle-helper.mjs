@@ -2,9 +2,10 @@
 // Finder-launched app would ship (issue #116). See docs/desktop/bundling.md for what the spike proves.
 
 import { execFileSync } from 'node:child_process';
-import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, join, relative, sep } from 'node:path';
+import { chmodSync, copyFileSync, cpSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { productionPackageDirs } from './production-deps.mjs';
 
 const repo = fileURLToPath(new URL('..', import.meta.url));
 const helper = join(repo, 'dist', 'helper');
@@ -56,66 +57,14 @@ function stageNode(source) {
 }
 
 /**
- * Copies the production dependency tree (see productionPackageDirs) under node_modules at the same relative path.
+ * Copies the production dependency tree (see scripts/production-deps.mjs) under node_modules at the same relative
+ * path.
  */
 function stageNodeModules() {
   const source = join(repo, 'node_modules');
-  for (const dir of productionPackageDirs()) {
+  for (const dir of productionPackageDirs(repo)) {
     const inside = relative(source, dir);
     cpSync(dir, join(modules, inside), { recursive: true, dereference: true });
-  }
-}
-
-/**
- * The package directories a production install needs: the dependencies and optionalDependencies of the root and,
- * transitively, of each package found, each resolved the way Node resolves it (up through the node_modules folders).
- * devDependencies are never followed. This replaces `npm ls --omit=dev`, which in this checkout marks most transitive
- * production packages as "extraneous" and still lists dev-only tools such as @biomejs/cli-darwin-arm64.
- */
-function productionPackageDirs() {
-  const found = new Set();
-  const pending = [repo];
-  while (pending.length > 0) {
-    const packageDir = pending.pop();
-    for (const name of runtimeDependencyNames(packageDir)) {
-      const dir = resolvePackageDir(name, packageDir);
-      if (!dir) {
-        if (isOptional(packageDir, name)) continue;
-        throw new Error(`cannot resolve ${name} needed by ${packageDir}`);
-      }
-      if (found.has(dir)) continue;
-      found.add(dir);
-      pending.push(dir);
-    }
-  }
-  return [...found];
-}
-
-function readPackageJson(dir) {
-  return JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'));
-}
-
-function runtimeDependencyNames(dir) {
-  const pkg = readPackageJson(dir);
-  return [...Object.keys(pkg.dependencies ?? {}), ...Object.keys(pkg.optionalDependencies ?? {})];
-}
-
-function isOptional(dir, name) {
-  return Object.hasOwn(readPackageJson(dir).optionalDependencies ?? {}, name);
-}
-
-/**
- * The folder `name` resolves to from `fromDir`, searching each node_modules up to the repo root. It stops there: a
- * node_modules in a folder above the checkout isn't part of this install, and copying it would land outside the bundle.
- */
-function resolvePackageDir(name, fromDir) {
-  let dir = fromDir;
-  for (;;) {
-    const candidate = join(dir, 'node_modules', name);
-    if (existsSync(join(candidate, 'package.json'))) return candidate;
-    const parent = dirname(dir);
-    if (dir === repo.replace(/\/$/, '') || parent === dir) return undefined;
-    dir = parent;
   }
 }
 

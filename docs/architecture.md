@@ -8,8 +8,8 @@ measurements are in docs/performance.md.
 
 | Layer | Where | What it does |
 |---|---|---|
-| Entry points | `src/cli.tsx`, `src/cli/`, `src/interactive.tsx`, `src/headless.ts`, `src/server.ts`, `src/desktop/main.ts` | Parse flags, load config, pick a front end. |
-| Front ends | `src/ui/` (Ink TUI), `macos/` (SwiftUI, through the desktop helper) | Show the conversation and ask the human. |
+| Entry points | `src/cli.tsx`, `src/cli/`, `src/interactive.tsx`, `src/headless.ts`, `src/server.ts`, `src/desktop/main.ts`, `electron/main.ts` | Parse flags, load config, pick a front end. |
+| Front ends | `src/ui/` (Ink TUI), `web/` (the browser client, served by `quail web` and shown by the desktop app), `electron/` (the desktop app: windows, menus, the Dock and its engine process; docs/desktop/app.md), `macos/` (SwiftUI, through the desktop helper; replaced by the desktop app) | Show the conversation and ask the human. |
 | Front-end-neutral | `src/interaction/`, `src/desktop/` | Transcript blocks, approval answers, slash command catalogue, the desktop protocol. No Ink, React or `src/ui`. |
 | Agent | `src/agent/` | One conversation: `session.ts` runs turns; `request.ts` freezes the prefix; `turn.ts` decides retries; `approval.ts` decides what asks; `egress.ts` / `egresspolicy.ts` guard secrets; `compaction.ts`, `continuation.ts`, `subagent.ts`. |
 | Modes and prompts | `src/modes/` | Which tools each mode gets (`toolsFor`) and the system prompt, as arrays of lines. |
@@ -77,5 +77,5 @@ or config key shows up there. Don't edit it by hand.
 - Other operating systems and other hardware: quail is built for one 48 GB Apple-silicon Mac. The one exception is
   `quail web` in a Linux container on Fly.io (docs/web-seam.md), for the same single owner.
 - Accounts for anyone but the owner: `quail web` signs in one person with a passkey.
-- Publishing to npm, notarizing the Mac app, migrations and backwards compatibility.
+- Publishing to npm, notarizing or distributing the desktop app, migrations and backwards compatibility.
 - Exact token counting in the agent loop: budgets use calibrated estimates (docs/performance.md 4.1).
