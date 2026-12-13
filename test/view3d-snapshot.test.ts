@@ -253,6 +253,23 @@ describe('snapshot through a viewer', () => {
   });
 });
 
+describe('a short picture header', () => {
+  it('a png whose header decodes to fewer than 24 bytes is refused at once, with an invalid reply', async () => {
+    // 32 base64 characters ending in "==": the pattern holds, but it decodes to 22 bytes.
+    const c = await conversation({ png: 'iVBORw0KGgoAAAANSUhEUgAABAAAAw==' });
+    const started = Date.now();
+    const { finished } = await startSnapshot(c);
+    const outcome = await Promise.race([finished, new Promise<'waited'>((r) => setTimeout(() => r('waited'), 3_000))]);
+    expect(outcome).not.toBe('waited');
+    const { sent, result } = outcome as Awaited<typeof finished>;
+    expect(Date.now() - started).toBeLessThan(SNAPSHOT_TIMEOUT_MS);
+    expect(result.result.isError).toBe(true);
+    expect(sent.content).toMatch(/^The 3D viewer sent a snapshot quail couldn't read\./);
+    const reply = await waitFor(() => c.viewer.answerReplies[0], 'the answer reply');
+    expect(!reply.ok && reply.error.code).toBe('invalid');
+  });
+});
+
 describe('snapshot in a session', () => {
   async function session() {
     const { createSession } = await import('../src/modes');

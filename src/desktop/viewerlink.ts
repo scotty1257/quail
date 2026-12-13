@@ -232,7 +232,13 @@ export class ViewerBridge implements ViewerLink {
       waiting.reject(new ModelError(`The 3D viewer couldn't take the snapshot: ${oneLine(p.error)}. Try again.`));
       return ok({ accepted: true });
     }
-    const problem = this.answerProblem(p);
+    let problem: string | undefined;
+    try {
+      problem = this.answerProblem(p);
+    } catch {
+      // Whatever went wrong judging it, the snapshot must not be left waiting out its timeout.
+      problem = 'The snapshot answer could not be checked.';
+    }
     if (problem) {
       waiting.reject(
         new ModelError("The 3D viewer sent a snapshot quail couldn't read. Reload the viewer, then try again."),
@@ -303,8 +309,9 @@ function meshIdOf(scene: Scene): string {
  */
 function isSnapshotPng(text: string): boolean {
   if (text.length < 32 || text.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(text)) return false;
-  const head = Buffer.from(text.slice(0, 32), 'base64'); // 24 bytes: signature, IHDR length and type, width, height
-  if (!PNG_HEAD.every((b, i) => head[i] === b)) return false;
+  // 24 bytes: signature, IHDR length and type, width, height. Padding can make 32 characters decode to fewer.
+  const head = Buffer.from(text.slice(0, 32), 'base64');
+  if (head.length < 24 || !PNG_HEAD.every((b, i) => head[i] === b)) return false;
   return head.readUInt32BE(16) === SNAPSHOT.width && head.readUInt32BE(20) === SNAPSHOT.height;
 }
 
