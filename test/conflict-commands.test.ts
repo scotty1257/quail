@@ -193,7 +193,7 @@ describe('what /retry says', () => {
         { role: 'assistant', content: 'hi' },
         { role: 'user', content: 'x' },
       ],
-      truncate: vi.fn(),
+      cutTo: vi.fn(),
       save: vi.fn(),
     } as never);
     return { host, restore };
@@ -204,6 +204,7 @@ describe('what /retry says', () => {
     const { host, restore } = retryHost({ conflicts: ['x\x1b]0;TITLE\x07y\nz', 'b.txt'] });
     await runSlash('/retry', host);
     expect(restore).not.toHaveBeenCalled();
+    expect(host.s.cutTo).not.toHaveBeenCalled();
     expect(vi.mocked(host.notice).mock.calls[0][0]).toMatch(
       /^Didn't retry: 2 files changed outside quail during or since the turn \(xy z, b\.txt\), and/,
     );
@@ -215,7 +216,7 @@ describe('what /retry says', () => {
     await runSlash('/retry', host);
     expect(restore).toHaveBeenCalledOnce();
     expect(vi.mocked(host.notice).mock.calls).toEqual([
-      ['Retrying — restored 1 file first', 'info'],
+      ['Retrying — restored 1 file first.', 'info'],
       ['/retry left `app/` as it is: it is a git repository of its own.', 'warn'],
     ]);
   });
@@ -223,7 +224,7 @@ describe('what /retry says', () => {
   it('says nothing more when everything went back', async () => {
     const { host } = retryHost({ conflicts: [] });
     await runSlash('/retry', host);
-    expect(vi.mocked(host.notice).mock.calls).toEqual([['Retrying — restored 1 file first', 'info']]);
+    expect(vi.mocked(host.notice).mock.calls).toEqual([['Retrying — restored 1 file first.', 'info']]);
   });
 });
 
