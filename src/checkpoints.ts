@@ -394,7 +394,10 @@ export class Checkpoints {
     });
   }
 
-  /** Note the first failure for the user: without snapshots, /rewind and /retry have nothing to restore. */
+  /**
+   * Note the first failure for the user: without snapshots, /rewind and /retry have nothing to restore. `failed`
+   * lasts until a snapshot succeeds (see recover), and canRestore answers no meanwhile.
+   */
   private fail(e: unknown) {
     if (this.failed) return;
     this.failed = true;
@@ -404,9 +407,19 @@ export class Checkpoints {
   }
 
   /**
-   * What the owner should hear, once: the first snapshot failure of the session, or else what snapshots don't hold
-   * (files git could not add, nested repositories; once per list, see announce), one notice per line. Undefined when
-   * there is nothing new to say.
+   * A snapshot succeeded after one failed: say so once, and let canRestore answer again. The new checkpoint holds the
+   * project as it is now, so nothing about the failed turns is taken on trust. A later failure is reported afresh.
+   */
+  private recover() {
+    if (!this.failed) return;
+    this.failed = false;
+    this.notices.set('recovered', 'Checkpoints are working again.');
+  }
+
+  /**
+   * What the owner should hear, once: a snapshot failure (the first, or the first since snapshots last worked), or
+   * else that they work again and what they don't hold (files git could not add, nested repositories; once per list,
+   * see announce), one notice per line. Undefined when there is nothing new to say.
    */
   takeWarning(): string | undefined {
     if (this.warning) {
@@ -481,6 +494,7 @@ export class Checkpoints {
       this.turnTree = (await this.git(['rev-parse', `${cp.sha}^{tree}`])).stdout.trim();
       this.userTouched.clear();
       this.list.push(cp);
+      this.recover();
       return cp;
     } catch (e) {
       this.turnTree = undefined;

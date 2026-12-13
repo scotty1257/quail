@@ -175,6 +175,37 @@ describe('checkpoints: files git cannot stage are skipped, not fatal (#183)', ()
     expect(cps.takeWarning()).toMatch(/Couldn't save a checkpoint/);
   });
 
+  // The failure used to last the whole session: a snapshot taken after the owner fixed the git error still left
+  // every `rm -f` asking, and nothing said that /rewind was back.
+  it('says once that checkpoints are working again, and calls files restorable again', async () => {
+    const cwd = tempDir('cp-back');
+    writeFileSync(join(cwd, 'a.txt'), 'one');
+    const cps = new Checkpoints(cwd);
+    expect(await cps.snapshot('t', 0)).toBeDefined();
+    const lock = join((cps as unknown as { gitDir: string }).gitDir, 'index.lock');
+    writeFileSync(lock, '');
+    await cps.settle();
+    expect(await cps.snapshot('t2', 1)).toBeUndefined();
+    expect(cps.takeWarning()).toMatch(/Couldn't save a checkpoint/);
+    expect(cps.canRestore([join(cwd, 'a.txt')])).toBe(false);
+    rmSync(lock);
+    await cps.settle();
+    const back = await cps.snapshot('t3', 2);
+    expect(back).toBeDefined();
+    expect(cps.takeWarning()).toBe('Checkpoints are working again.');
+    expect(cps.canRestore([join(cwd, 'a.txt')])).toBe(true);
+    writeFileSync(join(cwd, 'a.txt'), 'two');
+    expect((await cps.restore(back!)).changed).toEqual(['M\ta.txt']);
+    expect(readFileSync(join(cwd, 'a.txt'), 'utf8')).toBe('one');
+    // Said once, and a later failure is reported like the first.
+    expect(await cps.snapshot('t4', 3)).toBeDefined();
+    expect(cps.takeWarning()).toBeUndefined();
+    writeFileSync(lock, '');
+    await cps.settle();
+    expect(await cps.snapshot('t5', 4)).toBeUndefined();
+    expect(cps.takeWarning()).toMatch(/Couldn't save a checkpoint/);
+  });
+
   // A file a snapshot already holds is different: the staged copy is the old one, and nothing says so. Counting that
   // as "skipped" called the file restorable and let a rewind write the old copy over the newer, unread one.
   it.skipIf(process.getuid?.() === 0)(
