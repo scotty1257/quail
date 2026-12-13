@@ -84,3 +84,10 @@ The helper never opens a listening socket. It talks only over its stdin and stdo
   stamps every live frame. A line replayed from a saved conversation carries the time its message was saved with
   (the owner's message and quail's reply each keep one), and none for a message saved before times were kept. A client
   shows it beside the message and makes none up.
+- `status.changed`, and the replies to `session.open`, `session.snapshot` and `session.attach`, carry how full the
+  context is: `contextUsed` (the tokens the conversation holds as the engine counts them, 0 before the first request),
+  `contextLimit` (the window the engine budgets for the session's model, from `[context]`) and `contextCompactAt` (the
+  count past which it compacts before the next request). During a turn the count follows each `request` event's
+  `promptTokens`; a `status.changed` follows a change no request reports: another model (`/model`, `/heavy`, a turn
+  handed to the heavy model and back), `/compact`, `/clear`. A window that is not a whole number above zero is left
+  out with the compaction point, and a client then shows the count alone.

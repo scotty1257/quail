@@ -157,6 +157,17 @@ export function compactionNeed(
   return usage > 0.95 ? 'trim' : false;
 }
 
+/**
+ * The largest token count compactionNeed leaves alone in a context of `budget` usable tokens: a conversation one
+ * token past it is summarized before its next request (or, inside the cooldown, soon after). It is what a client's
+ * context meter is told, so "quail will compact soon" is said from the engine's own rule. Undefined when the budget
+ * or the trigger gives no whole count above zero.
+ */
+export function compactionPoint(budget: number, c: Config['compaction']): number | undefined {
+  const point = Math.floor(budget * c.trigger);
+  return Number.isSafeInteger(point) && point > 0 ? point : undefined;
+}
+
 /** A message's size as the model will see it: thinking counts only when reasoning is replayed. */
 export function messageTokens(model: string, reasoning: ReasoningReplay): (m: Message) => number {
   return (m) =>

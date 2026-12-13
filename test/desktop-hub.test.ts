@@ -347,6 +347,33 @@ describe('the session hub', () => {
     });
   });
 
+  it("says each conversation's context window, to every client and to one that attaches later, and follows /model", async () => {
+    await hub.closeAll();
+    hub = new SessionHub({ config: { ...testConfig(), context: { default: 131_072, big: 32_768 } }, roots: [root] });
+    const a = client();
+    const opened = await a.result('session.open', { cwd: projectDir(), mode: 'chat' });
+    const sessionId = opened.sessionId as string;
+    expect(opened).toMatchObject({ contextUsed: 0, contextLimit: 131_072, contextCompactAt: 95_846 });
+
+    const b = client();
+    expect(await b.result('session.attach', { sessionId, afterSeq: 0 })).toMatchObject({ contextLimit: 131_072 });
+
+    await a.result('command.invoke', { sessionId, line: '/model big' });
+    for (const watcher of [a, b]) {
+      expect(controllerOf(watcher.events(), 'status.changed')).toMatchObject({
+        model: 'big',
+        contextUsed: 0,
+        contextLimit: 32_768,
+        contextCompactAt: 19_169,
+      });
+    }
+    // A tab that opens the conversation after the change reads the new window from its snapshot.
+    expect(await client().result('session.attach', { sessionId, afterSeq: 0 })).toMatchObject({
+      model: 'big',
+      contextLimit: 32_768,
+    });
+  });
+
   it('/model with no argument emits prompt.requested, and prompt.answer applies it', async () => {
     const a = client();
     const sessionId = (await a.result('session.open', { cwd: projectDir(), mode: 'chat' })).sessionId as string;

@@ -35,6 +35,7 @@ describe('valid and invalid frame fixtures', () => {
       'event-command-output.json',
       'event-prompt-closed.json',
       'event-prompt-requested.json',
+      'event-status-changed-context.json',
       'event-tool-start.json',
       'event-transcript-reset.json',
       'event-turn-ended.json',
@@ -137,6 +138,37 @@ describe('when a frame was sent (1.3)', () => {
 
   it('speaks protocol 1.3', () => {
     expect(PROTOCOL).toEqual({ major: 1, minor: 3 });
+  });
+});
+
+describe('how full the context is (1.3)', () => {
+  const status = { kind: 'status.changed', mode: 'chat', auto: false, planMode: false, model: 'm', think: false };
+  const line = (extra: object) =>
+    JSON.stringify({ kind: 'event', sessionId: 's1', seq: 1, controller: { ...status, ...extra } });
+
+  it("lets status.changed say the tokens in use, the model's window and where compaction starts", () => {
+    const result = decodeFrame(line({ contextUsed: 12_400, contextLimit: 131_072, contextCompactAt: 95_846 }));
+    expect(result.ok).toBe(true);
+    if (result.ok && result.frame.kind === 'event') {
+      expect(result.frame.controller).toMatchObject({
+        contextUsed: 12_400,
+        contextLimit: 131_072,
+        contextCompactAt: 95_846,
+      });
+    }
+  });
+
+  it('takes a status with none of them, and one with the count alone when the window is not known', () => {
+    expect(decodeFrame(line({})).ok).toBe(true);
+    expect(decodeFrame(line({ contextUsed: 0 })).ok).toBe(true);
+  });
+
+  it('refuses a window or a compaction point that is not a whole number above zero, and a count below zero', () => {
+    for (const bad of [0, -1, 1.5, '131072', null]) {
+      expect(decodeFrame(line({ contextLimit: bad })).ok, `limit ${bad}`).toBe(false);
+      expect(decodeFrame(line({ contextCompactAt: bad })).ok, `compactAt ${bad}`).toBe(false);
+    }
+    for (const bad of [-1, 1.5, '12400', null]) expect(decodeFrame(line({ contextUsed: bad })).ok).toBe(false);
   });
 });
 

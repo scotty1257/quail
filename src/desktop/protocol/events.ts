@@ -3,6 +3,7 @@ import type { AgentEvent } from '../../agent/events';
 import { answerSchema, modeSchema } from './intents';
 
 const count = z.number().int().nonnegative();
+const positive = z.number().int().positive();
 const riskSchema = z.enum(['safe', 'network', 'write', 'exec']);
 const thinkSchema = z.union([z.boolean(), z.enum(['low', 'medium', 'high'])]);
 const choiceSchema = z.enum(['yes', 'always', 'project', 'no', 'feedback', 'edit']);
@@ -141,6 +142,12 @@ export const controllerSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('approval.answered'), decisionId: z.string(), answer: answerSchema }),
   z.strictObject({ kind: z.literal('approval.expired'), decisionId: z.string() }),
   z.strictObject({ kind: z.literal('queue.updated'), items: z.array(z.string()) }),
+  /**
+   * The last three (1.3) are how full the context is, for a client's meter. `contextUsed` is the tokens the
+   * conversation holds as the engine counts them (0 before the first request and after /clear). `contextLimit` is the
+   * window the engine budgets for the session's model, and `contextCompactAt` the count past which it compacts before
+   * the next request. A limit the engine cannot state is left out, and a client then shows the count alone.
+   */
   z.strictObject({
     kind: z.literal('status.changed'),
     mode: modeSchema,
@@ -148,6 +155,9 @@ export const controllerSchema = z.discriminatedUnion('kind', [
     planMode: z.boolean(),
     model: z.string(),
     think: thinkSchema,
+    contextUsed: count.optional(),
+    contextLimit: positive.optional(),
+    contextCompactAt: positive.optional(),
   }),
   z.strictObject({ kind: z.literal('session.saved'), sessionId: z.string() }),
   z.strictObject({ kind: z.literal('session.closed'), sessionId: z.string(), outcome: z.string() }),

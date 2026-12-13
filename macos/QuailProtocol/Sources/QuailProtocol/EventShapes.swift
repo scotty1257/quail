@@ -74,6 +74,8 @@ let controllerFields: [String: [Field]] = [
         req("kind", .literal("status.changed")), req("mode", .oneOf(modes)), req("auto", .bool),
         req("planMode", .bool), req("model", .string),
         req("think", .anyOf([.bool, .oneOf(["low", "medium", "high"])])),
+        // 1.3: how full the context is. A window or a compaction point is a whole number above zero, or left out.
+        opt("contextUsed", .count), opt("contextLimit", .sequence), opt("contextCompactAt", .sequence),
     ],
     "session.saved": [req("kind", .literal("session.saved")), req("sessionId", .string)],
     "session.closed": [

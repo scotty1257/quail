@@ -1,6 +1,13 @@
 import type { Message } from 'ollama';
 import { describe, expect, it } from 'vitest';
-import { compactionNeed, dropOldToolOutput, keepFrom, keptTurns, withSummary } from '../src/agent/compaction';
+import {
+  compactionNeed,
+  compactionPoint,
+  dropOldToolOutput,
+  keepFrom,
+  keptTurns,
+  withSummary,
+} from '../src/agent/compaction';
 import { DEFAULTS } from '../src/config';
 
 /** One token per character keeps the arithmetic readable. */
@@ -16,6 +23,24 @@ describe('compactionNeed', () => {
     expect(compactionNeed(0.8, c.cooldownSteps, c)).toBe('summarize');
     expect(compactionNeed(0.8, 0, c)).toBe(false);
     expect(compactionNeed(0.97, 0, c)).toBe('trim');
+  });
+});
+
+describe('compactionPoint', () => {
+  const c = DEFAULTS.compaction;
+  it('is the last count compactionNeed leaves alone: one token more and the conversation is summarized', () => {
+    const budget = 122_880;
+    const point = compactionPoint(budget, c) ?? 0;
+    expect(point).toBe(95_846);
+    expect(compactionNeed(point / budget, 99, c)).toBe(false);
+    expect(compactionNeed((point + 1) / budget, 99, c)).toBe('summarize');
+  });
+
+  it('is undefined when the budget or the trigger gives no whole count above zero', () => {
+    expect(compactionPoint(0, c)).toBeUndefined();
+    expect(compactionPoint(Number.NaN, c)).toBeUndefined();
+    expect(compactionPoint(1000, { ...c, trigger: 0 })).toBeUndefined();
+    expect(compactionPoint(Number.POSITIVE_INFINITY, c)).toBeUndefined();
   });
 });
 

@@ -920,6 +920,171 @@ describe('session host', () => {
   });
 });
 
+describe('how full the context is', () => {
+  /** A host whose `big` model has a quarter of the default window. */
+  const hostWith = (context: Config['context']): SessionHost =>
+    new SessionHost({
+      config: { ...testConfig(), context },
+      send: (f) => frames.push(f),
+      offeredModels: async () => ({ ids: OFFERED }),
+    });
+  const WINDOWS = { default: 131_072, big: 32_768 };
+  /** Where compaction starts in each: 78% of the window less the 8,192 tokens kept for the reply. */
+  const COMPACT_AT = { default: 95_846, big: 19_169 };
+
+  async function invoke(sessionId: string, line: string) {
+    const inv = request('command.invoke', { sessionId, line });
+    await host.handle(inv);
+    return replyFor(inv.requestId);
+  }
+
+  async function snapshot(sessionId: string) {
+    const snap = request('session.snapshot', { sessionId });
+    await host.handle(snap);
+    const reply = replyFor(snap.requestId);
+    if (!reply.ok) throw new Error(reply.error.message);
+    return reply.result;
+  }
+
+  it("session.open says the model's window and where compaction starts, with nothing used yet", async () => {
+    host = hostWith(WINDOWS);
+    expect(await openSession(projectDir(), { mode: 'chat' })).toMatchObject({
+      contextUsed: 0,
+      contextLimit: WINDOWS.default,
+      contextCompactAt: COMPACT_AT.default,
+    });
+  });
+
+  it('opens on a model with its own [context] entry at that window', async () => {
+    host = hostWith(WINDOWS);
+    expect(await openSession(projectDir(), { mode: 'chat', model: 'big' })).toMatchObject({
+      contextLimit: WINDOWS.big,
+      contextCompactAt: COMPACT_AT.big,
+    });
+  });
+
+  it('tells the client the new window when /model moves the conversation to a model with another', async () => {
+    host = hostWith(WINDOWS);
+    const { sessionId } = await openSession(projectDir(), { mode: 'chat' });
+    expect(await invoke(sessionId, '/model big')).toMatchObject({ ok: true });
+    const changes = controllers('status.changed');
+    // Once: the command's own status frame carries the window, so nothing follows it.
+    expect(changes).toHaveLength(1);
+    expect(changes[0]).toMatchObject({ model: 'big', contextLimit: WINDOWS.big, contextCompactAt: COMPACT_AT.big });
+  });
+
+  it('follows /heavy to the heavy model and back', async () => {
+    host = new SessionHost({
+      config: { ...testConfig(), context: WINDOWS, models: { ...testConfig().models, heavy: 'big' } },
+      send: (f) => frames.push(f),
+      offeredModels: async () => ({ ids: OFFERED }),
+    });
+    const { sessionId } = await openSession(projectDir(), { mode: 'chat' });
+    await invoke(sessionId, '/heavy on');
+    expect(controllers('status.changed').at(-1)).toMatchObject({ model: 'big', contextLimit: WINDOWS.big });
+    await invoke(sessionId, '/heavy off');
+    expect(controllers('status.changed').at(-1)).toMatchObject({ model: 'small', contextLimit: WINDOWS.default });
+  });
+
+  it('leaves the window out, in the reply and in status frames, when [context] is not a whole number above zero', async () => {
+    for (const unknown of [0, 4096.5, -1]) {
+      frames = [];
+      host = hostWith({ default: unknown });
+      const opened = await openSession(projectDir(), { mode: 'chat' });
+      expect(opened, String(unknown)).toMatchObject({ contextUsed: 0 });
+      expect(opened).not.toHaveProperty('contextLimit');
+      expect(opened).not.toHaveProperty('contextCompactAt');
+      await invoke(opened.sessionId, '/model big');
+      const [changed] = controllers('status.changed');
+      expect(changed).toMatchObject({ model: 'big', contextUsed: 0 });
+      expect(changed).not.toHaveProperty('contextLimit');
+      expect(changed).not.toHaveProperty('contextCompactAt');
+      await host.closeAll();
+    }
+  });
+
+  it('a snapshot says what the conversation holds after a turn, as the engine counts it', async () => {
+    host = hostWith(WINDOWS);
+    const { sessionId } = await openSession(projectDir(), { mode: 'chat' });
+    fake.script = [{ content: 'A covey is a small flock.' }];
+    await submit(sessionId, 'What is a covey?');
+    await waitForController('turn.ended');
+    const snap = await snapshot(sessionId);
+    expect(snap).toMatchObject({ contextLimit: WINDOWS.default, contextCompactAt: COMPACT_AT.default });
+    expect(snap.contextUsed).toBeGreaterThan(0);
+    expect(Number.isInteger(snap.contextUsed)).toBe(true);
+    // The turn itself adds no status frame: its requests carry the count as it grows.
+    expect(controllers('status.changed')).toEqual([]);
+  });
+
+  it('tells the client the smaller count after /compact, and nothing after a command that leaves it alone', async () => {
+    host = hostWith(WINDOWS);
+    const { sessionId } = await openSession(projectDir(), { mode: 'chat' });
+    fake.script = [{ content: 'A covey is a small flock.' }];
+    await submit(sessionId, 'What is a covey?');
+    await waitForController('turn.ended');
+    const before = (await snapshot(sessionId)).contextUsed as number;
+
+    await invoke(sessionId, '/help');
+    expect(controllers('status.changed')).toEqual([]);
+
+    vi.spyOn(Session.prototype, 'compact').mockImplementation(async function (this: Session) {
+      this.lastPromptTokens = 7;
+      return 'compacted';
+    });
+    try {
+      expect(await invoke(sessionId, '/compact')).toMatchObject({ ok: true });
+    } finally {
+      vi.restoreAllMocks();
+    }
+    const changes = controllers('status.changed');
+    expect(changes).toHaveLength(1);
+    expect(changes[0]).toMatchObject({ model: 'small', contextUsed: 7, contextLimit: WINDOWS.default });
+    expect(before).toBeGreaterThan(7);
+  });
+
+  it('says nothing is used once /clear has emptied the conversation', async () => {
+    host = hostWith(WINDOWS);
+    const { sessionId } = await openSession(projectDir(), { mode: 'chat' });
+    fake.script = [{ content: 'A covey is a small flock.' }];
+    await submit(sessionId, 'What is a covey?');
+    await waitForController('turn.ended');
+    await invoke(sessionId, '/clear');
+    expect(controllers('status.changed').at(-1)).toMatchObject({ contextUsed: 0, contextLimit: WINDOWS.default });
+  });
+
+  it('follows a turn handed to the heavy model, and back when the turn ends', async () => {
+    host = hostWith(WINDOWS);
+    vi.spyOn(Session.prototype, 'run').mockImplementation(async function* (this: Session) {
+      const from = this.model;
+      this.model = 'big';
+      yield { type: 'escalated', from, to: 'big', reason: 'two failed edits' } as AgentEvent;
+      yield { type: 'request', promptTokens: 900, newTokens: 100 } as AgentEvent;
+      this.model = from;
+    });
+    try {
+      const { sessionId } = await openSession(projectDir(), { mode: 'chat' });
+      await submit(sessionId, 'fix it');
+      await waitForController('turn.ended');
+    } finally {
+      vi.restoreAllMocks();
+    }
+    const kinds = frames.flatMap((f) => (f.kind === 'event' ? [f.event?.type ?? f.controller?.kind] : []));
+    // The heavy model's window arrives before the request that goes to it; the first model's after the turn's end.
+    expect(kinds).toEqual(['turn.started', 'escalated', 'status.changed', 'request', 'turn.ended', 'status.changed']);
+    const changes = controllers('status.changed');
+    expect(changes[0]).toMatchObject({ model: 'big', contextLimit: WINDOWS.big, contextCompactAt: COMPACT_AT.big });
+    expect(changes[1]).toMatchObject({ model: 'small', contextLimit: WINDOWS.default });
+  });
+
+  it('every frame it sends about the context decodes', async () => {
+    host = hostWith(WINDOWS);
+    const { sessionId } = await openSession(projectDir(), { mode: 'chat' });
+    await invoke(sessionId, '/model big');
+    for (const f of frames) expect(decodeFrame(JSON.stringify(f)).ok, JSON.stringify(f)).toBe(true);
+  });
+});
+
 describe('session host: MCP prompts', () => {
   beforeAll(async () => {
     const fakeMcp = { command: process.execPath, args: [join(__dirname, 'fixtures', 'fake-mcp.mjs')] };
