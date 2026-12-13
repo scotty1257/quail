@@ -7,7 +7,7 @@ import { Selector } from '@astryxdesign/core/Selector';
 import { Switch } from '@astryxdesign/core/Switch';
 import { Text } from '@astryxdesign/core/Text';
 import { TextInput } from '@astryxdesign/core/TextInput';
-import { type ReactNode, useState } from 'react';
+import { type ReactNode, useRef, useState } from 'react';
 import type { FieldWithValue } from '../shapes';
 import { setTheme, type Theme, useTheme } from '../theme';
 import { ErrorLine, LoadError, Loading, Page, type Request, shortDate, useLoad, usePending } from './page';
@@ -84,6 +84,8 @@ function FieldControl({ field, change }: { field: FieldWithValue; change: (next:
   const [flag, setFlag] = useState(field.value === true);
   const [choice, setChoice] = useState(String(field.value ?? ''));
   const [number, setNumber] = useState(typeof field.value === 'number' ? field.value : null);
+  // The latest value the number field reports, read by the commit that follows it in the same event.
+  const numberRef = useRef(number);
   const [entryError, setEntryError] = useState<string>();
   if (field.kind === 'bool') {
     return (
@@ -128,11 +130,15 @@ function FieldControl({ field, change }: { field: FieldWithValue; change: (next:
         status={entryError ? { type: 'error', message: entryError } : undefined}
         onEntryErrorChange={(error) => setEntryError(numberEntryMessage(error))}
         onKeyDown={(e) => setEntryError((current) => entryErrorAfterKey(current, e.key))}
+        // Astryx calls onChange for every arrow-key, wheel or stepper step, but main saved on commit (blur or Enter), so
+        // a run of steps is one save and one "Saved." rather than a write per step.
         onChange={(value) => {
           setEntryError(undefined);
           setNumber(value);
-          change(value);
+          numberRef.current = value;
         }}
+        onBlur={() => change(numberRef.current)}
+        onEnter={() => change(numberRef.current)}
       />
     );
   }

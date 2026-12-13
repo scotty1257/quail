@@ -97,7 +97,6 @@ export function Conversation({
               busy={state.status.busy}
               queue={state.queue}
               onError={setError}
-              waiting={approvalWaiting}
               footer={
                 <StatusBar
                   status={state.status}

@@ -65,3 +65,12 @@ export function mentionAt(text: string, caret: number): { start: number; prefix:
   if (!match) return undefined;
   return { start: before.length - match[2].length - 1, prefix: match[2] };
 }
+
+/**
+ * For a menu's onMouseDown: stops the press from moving focus off the message box. Without it, choosing a row blurs
+ * the textarea, which on a phone hides the keyboard and shows it again when the click refocuses the box. The click
+ * still happens, and the arrow keys never left the box.
+ */
+export function holdFocus(e: { preventDefault: () => void }): void {
+  e.preventDefault();
+}

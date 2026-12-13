@@ -5,7 +5,7 @@ import { IconButton } from '@astryxdesign/core/IconButton';
 import { List, ListItem } from '@astryxdesign/core/List';
 import { Text } from '@astryxdesign/core/Text';
 import { type ClipboardEvent, type DragEvent, type ReactNode, useEffect, useRef, useState } from 'react';
-import { type CommandEntry, commandMatches, composerKey, mentionAt } from '../composer';
+import { type CommandEntry, commandMatches, composerKey, holdFocus, mentionAt } from '../composer';
 import type { Connection } from '../connection';
 import { subscribeDraft, takeDraft } from '../draft';
 
@@ -50,7 +50,6 @@ export function Composer({
   busy,
   queue,
   onError,
-  waiting = false,
   footer,
 }: {
   connection: Connection;
@@ -58,8 +57,6 @@ export function Composer({
   busy: boolean;
   queue: string[];
   onError: (message: string) => void;
-  /** An approval waits: the composer says so with `data-waiting`, so the approval stays the loudest thing on screen. */
-  waiting?: boolean;
   /** The status line, shown in the composer's footer. */
   footer?: ReactNode;
 }): ReactNode {
@@ -184,7 +181,7 @@ export function Composer({
   }
 
   return (
-    <div className="composer" data-busy={busy ? 'true' : undefined} data-waiting={waiting ? 'true' : undefined}>
+    <div className="composer">
       {queue.length > 0 && (
         <ul className="queued" aria-label="Waiting to send">
           {queue.map((q, i) => (
@@ -195,7 +192,7 @@ export function Composer({
         </ul>
       )}
       {menu !== 'none' && (
-        <Card ref={menuRef} className="menu" padding={1}>
+        <Card ref={menuRef} className="menu" padding={1} onMouseDown={holdFocus}>
           <List aria-label={menu === 'commands' ? 'Commands' : 'Files'}>
             {suggestions.map((s, i) => (
               <ListItem

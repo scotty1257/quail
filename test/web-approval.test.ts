@@ -30,13 +30,12 @@ const card = (block: Approval) =>
   renderToStaticMarkup(createElement(ApprovalCard, { block, onAnswer: () => {}, autoFocus: false }));
 
 describe('the approval card waiting state', () => {
-  it('marks a waiting card for the stylesheet and not an answered one', () => {
+  it('carries its risk class whether it waits or has been answered, with no attribute no rule reads', () => {
     const waiting = card(approval());
     const answered = card(approval({ answer: 'yes' }));
-    expect(waiting).toContain('data-waiting=""');
     expect(waiting).toMatch(/class="[^"]*\bapproval risk-exec\b/);
-    expect(answered).not.toContain('data-waiting');
     expect(answered).toMatch(/class="[^"]*\bapproval risk-exec\b/);
+    expect(waiting).not.toContain('data-waiting');
   });
 });
 

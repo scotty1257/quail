@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { type ComposerState, commandMatches, composerKey, mentionAt } from '../web/src/composer';
+import { type ComposerState, commandMatches, composerKey, holdFocus, mentionAt } from '../web/src/composer';
 
 const state = (o: Partial<ComposerState> = {}): ComposerState => ({ text: 'hello', busy: false, menu: 'none', ...o });
 const key = (k: string, o: { shiftKey?: boolean; composing?: boolean } = {}) => ({
@@ -46,5 +46,13 @@ describe('the menus', () => {
     expect(mentionAt('look at @src/ma', 15)).toEqual({ start: 8, prefix: 'src/ma' });
     expect(mentionAt('mail me@example.com', 19)).toBeUndefined();
     expect(mentionAt('@', 1)).toEqual({ start: 0, prefix: '' });
+  });
+});
+
+describe('a menu row press', () => {
+  it('is kept from taking focus off the message box', () => {
+    let prevented = false;
+    holdFocus({ preventDefault: () => (prevented = true) });
+    expect(prevented).toBe(true);
   });
 });

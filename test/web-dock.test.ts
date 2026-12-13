@@ -9,7 +9,7 @@ import { Composer } from '../web/src/views/Composer';
 
 const connection = { request: () => new Promise(() => {}) } as unknown as Connection;
 
-const composer = (props: { busy?: boolean; waiting?: boolean; queue?: string[] } = {}) =>
+const composer = (props: { busy?: boolean; queue?: string[] } = {}) =>
   renderToStaticMarkup(
     createElement(Composer, { connection, sessionId: 's', busy: false, queue: [], onError: () => {}, ...props }),
   );
@@ -52,19 +52,13 @@ describe('the composer markup', () => {
     expect(styled.filter((tag) => !/class="astryx-/.test(tag))).toEqual([]);
   });
 
-  it('says it is busy or waiting on an approval with data attributes, and swaps Send for Stop while busy', () => {
+  it('swaps Send for Stop while busy, and carries no state attribute that no rule reads', () => {
     const idle = composer();
-    expect(idle).not.toContain('data-busy');
-    expect(idle).not.toContain('data-waiting');
     expect(idle).toMatch(/aria-label="Send/);
     const busy = composer({ busy: true });
-    expect(busy).toContain('data-busy="true"');
-    expect(busy).not.toContain('data-waiting');
     expect(busy).toContain('placeholder="quail is working. Type to queue a message"');
     expect(busy).toMatch(/aria-label="Stop/);
-    const waiting = composer({ busy: true, waiting: true });
-    expect(waiting).toContain('data-busy="true"');
-    expect(waiting).toContain('data-waiting="true"');
+    for (const out of [idle, busy]) expect(out).not.toMatch(/data-busy|data-waiting/);
   });
 
   it('lists the messages waiting to send', () => {
@@ -114,3 +108,11 @@ function badNesting(markup: string): string[] {
   }
   return bad;
 }
+
+describe('the suggestion menu', () => {
+  it('holds focus in the message box while a row is pressed, so a phone keeps its keyboard up', () => {
+    const source = readFileSync(join(__dirname, '..', 'web', 'src', 'views', 'Composer.tsx'), 'utf8');
+    // A menu only renders after the engine answers, which a static render cannot reach, so the wiring is read here.
+    expect(source).toMatch(/<Card[^>]*className="menu"[^>]*onMouseDown=\{holdFocus\}/);
+  });
+});

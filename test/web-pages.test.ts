@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { List } from '@astryxdesign/core/List';
 import { createElement } from 'react';
@@ -674,5 +676,17 @@ describe('a failed save keeps the form open', () => {
     await expect(actions.edit('u1', 'Prefers coffee')).rejects.toThrow('The engine is busy.');
     await expect(actions.forget('u1')).rejects.toThrow('The engine is busy.');
     expect(reloads).toBe(0);
+  });
+});
+
+describe('a number field saves on commit', () => {
+  it('saves on blur or Enter, not on each step Astryx reports through onChange', () => {
+    const source = readFileSync(join(__dirname, '..', 'web', 'src', 'views', 'Settings.tsx'), 'utf8');
+    const field = source.slice(source.indexOf('<NumberInput'), source.indexOf('/>', source.indexOf('<NumberInput')));
+    const onChange = field.slice(field.indexOf('onChange='), field.indexOf('onBlur='));
+    // NumberInput's onChange fires on every arrow-key step; saving there wrote the config once per step.
+    expect(onChange).not.toMatch(/\bchange\(/);
+    expect(field).toMatch(/onBlur=\{\(\) => change\(/);
+    expect(field).toMatch(/onEnter=\{\(\) => change\(/);
   });
 });
