@@ -1,5 +1,5 @@
 import { isAbsolute } from 'node:path';
-import type { RecentFolder } from '../web/src/desktop';
+import type { DesktopCommand, RecentFolder } from '../web/src/desktop';
 
 /**
  * The folders opened in the app, newest first, as saved in userData/recent.json. Home and Projects list them. A
@@ -30,6 +30,25 @@ export function recentFrom(saved: unknown): RecentFolder[] {
 export function withOpened(list: RecentFolder[], folder: Omit<RecentFolder, 'openedAt'>, now: number): RecentFolder[] {
   const entry = { path: folder.path, mode: folder.mode, openedAt: now };
   return [entry, ...list.filter((f) => f.path !== folder.path)].slice(0, MAX_RECENT);
+}
+
+/**
+ * The mode a folder was last opened in, or undefined for one the list does not hold. The path is matched exactly, as
+ * withOpened matches it when it replaces an entry.
+ */
+export function modeFor(list: RecentFolder[], path: string): RecentFolder['mode'] | undefined {
+  return list.find((f) => f.path === path)?.mode;
+}
+
+/**
+ * The command that opens a folder when nothing names a mode: File ▸ Open Folder…, a folder dropped on a window or the
+ * Dock icon, and Open With. A folder the list holds opens in the mode it was last opened in. Without that, opening a
+ * work folder this way started a code conversation, which replaced its entry, and Continue no longer found the work
+ * conversation. A folder new to the list carries no mode, and the page opens it in code mode.
+ */
+export function folderCommand(list: RecentFolder[], path: string): Extract<DesktopCommand, { kind: 'openFolder' }> {
+  const mode = modeFor(list, path);
+  return { kind: 'openFolder', path, ...(mode ? { mode } : {}) };
 }
 
 export function withoutFolder(list: RecentFolder[], path: string): RecentFolder[] {

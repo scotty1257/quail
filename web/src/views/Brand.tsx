@@ -18,7 +18,7 @@ export const SUGGESTIONS = [
 export const WORK_SUGGESTIONS = [
   'summarise the documents in this folder',
   'proofread … and keep it in my voice',
-  'research … on the web and write it up with sources',
+  'research … and write it up with sources',
   '/resume',
 ];
 

@@ -5,12 +5,13 @@
  * saves only the Markdown documents the main process opened in the asking window (electron/documents.ts).
  */
 
+import type { Mode } from './pickers';
 import type { Route } from './router';
 
 /** A folder opened in the app, with the mode it was opened in: Home and Projects offer these, newest first. */
 export interface RecentFolder {
   path: string;
-  mode: 'code' | 'work' | 'chat' | 'ask';
+  mode: Mode;
   openedAt: number;
 }
 

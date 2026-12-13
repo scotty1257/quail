@@ -20,6 +20,20 @@ export function cloneParams(url: string, name: string): { url: string; name?: st
   return name.trim() ? { url: url.trim(), name: name.trim() } : { url: url.trim() };
 }
 
+/** The modes a cloned project opens in: the two that work in a project. */
+type ProjectMode = 'code' | 'work';
+
+/**
+ * A project row's open buttons, in order: each one's label and the mode it starts, kept together so a button cannot
+ * start a mode other than the one it names. While one opens (`openingIn`), that one says so.
+ */
+export function projectOpenActions(openingIn?: ProjectMode): { mode: ProjectMode; label: string }[] {
+  return (['code', 'work'] as const).map((mode) => ({
+    mode,
+    label: openingIn === mode ? 'Opening…' : `Open in ${mode} mode`,
+  }));
+}
+
 /** One cloned repository: open it in code mode or in work mode, or remove the clone after asking. */
 export function ProjectItem({
   project,
@@ -30,19 +44,18 @@ export function ProjectItem({
   project: ProjectRow;
   startConfirming?: boolean;
   /** Starts a conversation in the clone, in the mode asked for; the row's name opens it in code mode. */
-  onOpen: (mode: 'code' | 'work') => Promise<void>;
+  onOpen: (mode: ProjectMode) => Promise<void>;
   onRemove: () => Promise<void>;
 }) {
   const [confirming, setConfirming] = useState(startConfirming);
   const [opening, runOpen] = usePending();
   const [removing, runRemove] = usePending();
   // Which button was pressed, so that one says Opening… while both wait.
-  const [openingIn, setOpeningIn] = useState<'code' | 'work'>('code');
-  const open = (mode: 'code' | 'work') => {
+  const [openingIn, setOpeningIn] = useState<ProjectMode>('code');
+  const open = (mode: ProjectMode) => {
     if (!opening) setOpeningIn(mode);
     void runOpen(() => onOpen(mode));
   };
-  const openLabel = (mode: 'code' | 'work') => (opening && openingIn === mode ? 'Opening…' : `Open in ${mode} mode`);
   return (
     <ListItem
       className="project-row"
@@ -70,8 +83,15 @@ export function ProjectItem({
           </span>
         ) : (
           <span className="row-actions">
-            <Button variant="ghost" label={openLabel('code')} isDisabled={opening} onClick={() => open('code')} />
-            <Button variant="ghost" label={openLabel('work')} isDisabled={opening} onClick={() => open('work')} />
+            {projectOpenActions(opening ? openingIn : undefined).map((action) => (
+              <Button
+                key={action.mode}
+                variant="ghost"
+                label={action.label}
+                isDisabled={opening}
+                onClick={() => open(action.mode)}
+              />
+            ))}
             <Button variant="destructive" label="Remove" onClick={() => setConfirming(true)} />
           </span>
         )
@@ -86,7 +106,7 @@ export function ProjectsPage({
   onOpen,
 }: {
   request: Request;
-  onOpen: (cwd: string, mode: 'code' | 'work') => Promise<void>;
+  onOpen: (cwd: string, mode: ProjectMode) => Promise<void>;
 }): ReactNode {
   const [url, setUrl] = useState('');
   const [name, setName] = useState('');
@@ -159,7 +179,25 @@ export function folderStart(folder: RecentFolder, o: { continue?: boolean }): Fo
   return { cwd: folder.path, mode: folder.mode, ...(o.continue ? { continue: true } : {}) };
 }
 
-/** One folder opened in the app: open it, continue its latest conversation, reveal it in Finder or forget it. */
+/**
+ * What Open folder… starts: a conversation in the folder the owner picks in the native dialog, or nothing when the
+ * dialog is cancelled. A folder the recent list holds opens in the mode it was last opened in, so picking a work
+ * folder here does not turn it into a code one; a folder new to the list opens in code mode. The list is read when
+ * the folder is picked, because another window may have opened it since this page loaded.
+ */
+export async function chosenFolderStart(
+  desktop: Pick<DesktopBridge, 'chooseFolder' | 'recentFolders'>,
+): Promise<FolderStart | undefined> {
+  const path = await desktop.chooseFolder();
+  if (!path) return undefined;
+  const known = (await desktop.recentFolders()).find((f) => f.path === path);
+  return { cwd: path, mode: known?.mode ?? 'code' };
+}
+
+/**
+ * One folder opened in the app: open it, continue its latest conversation, reveal it in Finder or forget it. The mode
+ * before the path is the one Open and Continue use.
+ */
 function LocalFolderItem({
   folder,
   onOpen,
@@ -180,7 +218,11 @@ function LocalFolderItem({
           {folderName(folder.path)}
         </button>
       }
-      description={<Text type="supporting">{folder.path}</Text>}
+      description={
+        <Text type="supporting">
+          {folder.mode} · {folder.path}
+        </Text>
+      }
       endContent={
         <span className="row-actions">
           <Button variant="ghost" label="Open" isDisabled={opening} onClick={() => open({})} />
@@ -230,8 +272,8 @@ export function LocalProjectsView({
 
 /**
  * The app's Projects page: the folders opened on this computer, instead of clones on a server. Opening goes through
- * `onOpen`, the same path as every other way in, so the recent list stays current. A folder new to the list opens in
- * code mode.
+ * `onOpen`, the same path as every other way in, so the recent list stays current. Open folder… opens a folder the
+ * list holds in the mode it was last opened in, and a folder new to the list in code mode (chosenFolderStart).
  */
 export function LocalProjectsPage({
   desktop,
@@ -245,8 +287,8 @@ export function LocalProjectsPage({
   const fail = (e: Error) => setError(e.message);
   const open = (start: FolderStart) => onOpen(start).catch(fail);
   const choose = async () => {
-    const path = await desktop.chooseFolder().catch((e: Error) => void fail(e));
-    if (path) await open({ cwd: path, mode: 'code' });
+    const start = await chosenFolderStart(desktop).catch((e: Error) => void fail(e));
+    if (start) await open(start);
   };
   return (
     <Page title="Projects" width="wide">

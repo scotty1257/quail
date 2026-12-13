@@ -4,13 +4,21 @@ import { List } from '@astryxdesign/core/List';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import type { Connection } from '../web/src/connection';
+import { MODES as ENGINE_MODES } from '../src/config';
+import { modeSchema } from '../src/desktop/protocol/intents';
+import type { Connection, EventFrame } from '../web/src/connection';
 import { commandAction } from '../web/src/desktop';
 import { MODES, pickMode, projectFor, showsProject } from '../web/src/pickers';
-import { Conversations } from '../web/src/store';
+import { applyFrame, Conversations, emptyConversation } from '../web/src/store';
 import { EmptyConversation, SUGGESTIONS, Suggestions, WORK_SUGGESTIONS } from '../web/src/views/Brand';
 import { folderChoices, HomePage } from '../web/src/views/Home';
-import { folderStart, ProjectItem } from '../web/src/views/Projects';
+import {
+  chosenFolderStart,
+  folderStart,
+  LocalProjectsView,
+  ProjectItem,
+  projectOpenActions,
+} from '../web/src/views/Projects';
 import { SessionItem } from '../web/src/views/Sessions';
 import { StatusBar } from '../web/src/views/StatusBar';
 
@@ -30,6 +38,12 @@ describe("home's pickers, for Work", () => {
       { value: 'work', label: 'Work' },
       { value: 'ask', label: 'Ask' },
     ]);
+  });
+
+  it('lists exactly the modes the engine opens, so a new mode cannot be left out of the picker', () => {
+    const offered = MODES.map((m) => m.value).sort();
+    expect(offered).toEqual([...modeSchema.options].sort());
+    expect(offered).toEqual([...ENGINE_MODES].sort());
   });
 
   it('offers a project for Work, as for Code', () => {
@@ -77,6 +91,21 @@ describe('a work conversation in the page', () => {
     const conversations = new Conversations(connection({ sessionId: 's1', mode: 'plan', model: 'm' }));
     const id = await conversations.open({ cwd: '/srv/notes', mode: 'work' });
     expect(conversations.get(id)?.status.mode).toBe('chat');
+  });
+
+  it('follows /work in a conversation, and keeps the mode it had when a status event names one it does not know', () => {
+    const changed = (seq: number, mode: string) =>
+      ({
+        kind: 'event',
+        sessionId: 's1',
+        seq,
+        controller: { kind: 'status.changed', mode, auto: true, planMode: false, model: 'm2', think: false },
+      }) as unknown as EventFrame;
+    const work = applyFrame(emptyConversation({ mode: 'code' }), changed(1, 'work'));
+    expect(work.status).toMatchObject({ mode: 'work', auto: true, model: 'm2' });
+    // The rest of the event still applies: only the mode the page cannot name is left as it was.
+    const unknown = applyFrame(work, changed(2, 'plan'));
+    expect(unknown.status).toMatchObject({ mode: 'work', auto: true, model: 'm2' });
   });
 
   it("names the mode in the status line's badge, with the auto switch code mode has", () => {
@@ -127,6 +156,11 @@ describe('an empty work conversation', () => {
     }
   });
 
+  it('keeps every work prompt as short as the general ones, which fit a phone on one line', () => {
+    const longest = (prompts: string[]) => Math.max(...prompts.map((p) => p.length));
+    expect(longest(WORK_SUGGESTIONS)).toBeLessThanOrEqual(longest(SUGGESTIONS));
+  });
+
   it("home's prompts follow the Mode picker to Work", () => {
     const labels = (out: string) =>
       [...out.matchAll(/<button[^>]*><span[^>]*>([^<]*)<\/span><\/button>/g)].map((m) => m[1]);
@@ -150,6 +184,18 @@ describe('opening a project in work mode', () => {
     expect(row).toContain('Open in code mode');
     expect(row).toContain('Open in work mode');
     expect(row.indexOf('Open in code mode')).toBeLessThan(row.indexOf('Open in work mode'));
+  });
+
+  it('each open button starts the mode its label names, and the one pressed says Opening…', () => {
+    expect(projectOpenActions()).toEqual([
+      { mode: 'code', label: 'Open in code mode' },
+      { mode: 'work', label: 'Open in work mode' },
+    ]);
+    expect(projectOpenActions('work')).toEqual([
+      { mode: 'code', label: 'Open in code mode' },
+      { mode: 'work', label: 'Opening…' },
+    ]);
+    expect(projectOpenActions('code').map((a) => a.label)).toEqual(['Opening…', 'Open in work mode']);
   });
 
   it('wraps that row on a phone, where its three actions are wider than the screen, so the name stays readable', () => {
@@ -181,6 +227,45 @@ describe('opening a project in work mode', () => {
   it("the app's Open Recent opens a work folder in work mode", () => {
     expect(commandAction({ kind: 'openFolder', path: '/Users/me/notes', mode: 'work' }, {})).toEqual({
       open: { cwd: '/Users/me/notes', mode: 'work' },
+    });
+  });
+
+  describe("the app's Projects page", () => {
+    const recent = [
+      { path: '/Users/me/notes', mode: 'work' as const, openedAt: 2 },
+      { path: '/Users/me/src/site', mode: 'code' as const, openedAt: 1 },
+    ];
+    const bridge = (chosen: string | undefined) => ({
+      chooseFolder: async () => chosen,
+      recentFolders: async () => recent,
+    });
+
+    it('Open folder… opens a folder it knows in the mode it was last opened in, not always code', async () => {
+      expect(await chosenFolderStart(bridge('/Users/me/notes'))).toEqual({ cwd: '/Users/me/notes', mode: 'work' });
+      expect(await chosenFolderStart(bridge('/Users/me/src/site'))).toEqual({
+        cwd: '/Users/me/src/site',
+        mode: 'code',
+      });
+    });
+
+    it('Open folder… opens a folder new to the list in code mode, and nothing when the dialog is cancelled', async () => {
+      expect(await chosenFolderStart(bridge('/Users/me/essays'))).toEqual({ cwd: '/Users/me/essays', mode: 'code' });
+      expect(await chosenFolderStart(bridge(undefined))).toBeUndefined();
+    });
+
+    it('says on each row which mode Open and Continue use, before the path', () => {
+      const noop = async () => {};
+      const page = html(
+        createElement(LocalProjectsView, {
+          folders: recent,
+          onOpen: noop,
+          onChoose: noop,
+          onReveal: () => {},
+          onForget: noop,
+        }),
+      );
+      expect(page).toContain('work · /Users/me/notes');
+      expect(page).toContain('code · /Users/me/src/site');
     });
   });
 });

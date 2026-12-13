@@ -2,7 +2,7 @@ import type { ControllerLine, Frame as ReplayFrame, TranscriptState } from '../.
 import { EMPTY_TRANSCRIPT } from '../../src/interaction/blocks';
 import { reduce } from '../../src/interaction/reduce';
 import type { Connection, EventFrame, MethodParams } from './connection';
-import { isMode } from './pickers';
+import { isMode, type Mode } from './pickers';
 
 type Controller = NonNullable<EventFrame['controller']>;
 export type PendingDecision = Extract<Controller, { kind: 'approval.requested' }>;
@@ -10,7 +10,7 @@ export type PromptRequest = Extract<Controller, { kind: 'prompt.requested' }>;
 
 /** The status line: what the terminal shows under the input. */
 export interface StatusLine {
-  mode: 'code' | 'work' | 'chat' | 'ask';
+  mode: Mode;
   model: string;
   auto: boolean;
   planMode: boolean;
@@ -99,11 +99,14 @@ function applyController(s: ConversationState, c: Controller): ConversationState
       return s.prompt?.promptId === c.promptId ? { ...s, prompt: undefined } : s;
     case 'queue.updated':
       return { ...s, queue: c.items };
-    case 'status.changed':
+    case 'status.changed': {
+      // A mode the page cannot name keeps the one it had, as the open and attach replies do (statusFrom).
+      const mode = isMode(c.mode) ? c.mode : s.status.mode;
       return {
         ...s,
-        status: { ...s.status, mode: c.mode, auto: c.auto, planMode: c.planMode, model: c.model, think: c.think },
+        status: { ...s.status, mode, auto: c.auto, planMode: c.planMode, model: c.model, think: c.think },
       };
+    }
     case 'command.output':
       return { ...s, outputs: [...s.outputs, c.markdown] };
     default:
