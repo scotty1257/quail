@@ -84,6 +84,17 @@ export async function startConversation(steps: StartSteps, o: StartOptions, hand
   steps.show(sessionId);
 }
 
+/**
+ * The line home greets the owner with, by the browser's hour (0 to 23): morning from 5, afternoon from 12, evening
+ * from 17, and a late night from 22 to 4.
+ */
+export function greeting(hour: number): string {
+  if (hour >= 5 && hour < 12) return 'Good morning. What are we working on?';
+  if (hour >= 12 && hour < 17) return "Good afternoon. What's next?";
+  if (hour >= 17 && hour < 22) return 'Good evening. What are we working on?';
+  return "Working late? Let's get into it.";
+}
+
 const MODES = [
   { value: 'chat', label: 'Chat' },
   { value: 'code', label: 'Code' },
@@ -91,9 +102,10 @@ const MODES = [
 ];
 
 /**
- * Where a visit starts, like a chat app's start screen: the bird and the name over the composer, centred in the main
- * area. The first line sent opens a conversation (with the mode and project picked in the composer's footer) and goes
- * to it as its first turn. A suggested prompt only fills the composer; today's briefing opens a chat of its own.
+ * Where a visit starts, like a chat app's start screen: the bird and a greeting over the composer, in a column centred
+ * in the main area with its contents on the column's left edge. The first line sent opens a conversation (with the
+ * mode and project picked in the composer's footer) and goes to it as its first turn. A suggested prompt only fills
+ * the composer; today's briefing opens a chat of its own.
  */
 export function HomePage({
   request,
@@ -165,8 +177,8 @@ export function HomePage({
     <div className="home">
       <h1 className="sr-only">New conversation</h1>
       <Bird size="lg" />
-      <Text as="p" type="display-3">
-        Quail
+      <Text as="p" type="display-3" className="home-greeting">
+        {greeting(new Date().getHours())}
       </Text>
       <div className="home-compose">
         <ErrorLine text={error} onDismiss={() => setError(undefined)} />

@@ -138,9 +138,41 @@ describe('the browser stylesheet', () => {
     expect(rule).toMatch(/min-block-size:\s*100%/);
     expect(rule).toMatch(/justify-content:\s*center/);
     expect(rule).toMatch(/margin-inline:\s*auto/);
-    expect(rule).toMatch(/max-width:\s*calc\(var\(--spacing-8\) \* \d+\)/);
+    expect(rule).toMatch(/max-width:\s*(calc\(var\(--spacing-8\) \* \d+\)|var\(--quail-page-width\))/);
     expect(rule).not.toMatch(/(?:^|[\s;])(height|block-size|max-block-size):/);
     expect(rule).not.toMatch(/overflow/);
+  });
+
+  it("lines the home column's contents up on its left edge, with no centred text", () => {
+    const rule = CSS.match(/(?:^|\n)\.home\s*\{([^}]*)\}/)?.[1] ?? '';
+    expect(rule).toMatch(/align-items:\s*(flex-)?start/);
+    expect(rule).not.toMatch(/text-align:\s*center/);
+    const home = readFileSync(join(ROOT, 'web', 'src', 'app.css'), 'utf8');
+    const section = stripComments(
+      home.slice(home.indexOf('/* == Home == */'), home.indexOf('/* == Conversation == */')),
+    );
+    expect(section).not.toMatch(/text-align:\s*center|align-self:\s*center/);
+  });
+
+  it('draws the composer flat everywhere: a box a step up from the page, a hairline border and no shadow', () => {
+    const raw = readFileSync(join(ROOT, 'web', 'src', 'app.css'), 'utf8');
+    const section = stripComments(raw.slice(raw.indexOf('/* == Composer == */'), raw.indexOf('/* == Sign in == */')));
+    const rule = section.match(/\.astryx-chat-composer > :has\(\.composer-text\)\s*\{([^}]*)\}/)?.[1] ?? '';
+    // The main area is painted the surface colour. Light has nothing lighter than its white, so the box stays white
+    // there and the hairline shows it; dark takes the gray, a step lighter than its surface.
+    expect(rule).toMatch(
+      /background-color:\s*light-dark\(var\(--color-background-surface\),\s*var\(--color-background-gray\)\)/,
+    );
+    const level = (hex: string) => Number.parseInt(hex.slice(1, 3), 16);
+    expect(level(neutral('color-background-gray').dark)).toBeGreaterThan(
+      level(neutral('color-background-surface').dark),
+    );
+    expect(rule).toMatch(/border-color:\s*var\(--color-border\)/);
+    expect(rule).toMatch(/box-shadow:\s*none/);
+    // Astryx draws the border (inside the padding) only for a flat composer.
+    const composer = readFileSync(join(ROOT, 'web', 'src', 'views', 'Composer.tsx'), 'utf8');
+    const props = composer.slice(composer.indexOf('<ChatComposer'), composer.indexOf('drawer={'));
+    expect(props).toContain('elevation="none"');
   });
 
   it('sets text fields to the large size on a coarse pointer, so iOS Safari does not zoom on focus', () => {

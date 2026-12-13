@@ -260,6 +260,7 @@ export function Composer({
         }}
         isStopShown={busy}
         isDisabled={held}
+        elevation="none"
         placeholder={placeholder}
         drawer={
           images.length > 0 && (

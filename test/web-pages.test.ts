@@ -4,13 +4,21 @@ import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { List } from '@astryxdesign/core/List';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { takeDraft } from '../web/src/draft';
 import { parseRoute, routePath, scrollKey } from '../web/src/router';
 import { ApproveView, approveDevice, pendingDevice } from '../web/src/views/Approve';
 import { SUGGESTIONS } from '../web/src/views/Brand';
 import { HealthPage, HealthStats } from '../web/src/views/Health';
-import { HomePage, leftover, loadHome, type StartSteps, startConversation, startFolder } from '../web/src/views/Home';
+import {
+  greeting,
+  HomePage,
+  leftover,
+  loadHome,
+  type StartSteps,
+  startConversation,
+  startFolder,
+} from '../web/src/views/Home';
 import { Fact, MemoryPage, MemoryView, memoryActions } from '../web/src/views/Memory';
 import { cloneParams, ProjectItem, ProjectsPage } from '../web/src/views/Projects';
 import { PromptDialog } from '../web/src/views/PromptDialog';
@@ -200,13 +208,13 @@ const literal = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 describe('the home page', () => {
   const home = html(createElement(HomePage, { request: never, onStart: async () => {} }));
 
-  it('is one centred column: the bird, the name, the composer, the briefing, then the prompts', () => {
+  it('is one column: the bird, a greeting, the composer, the briefing, then the prompts', () => {
     expect(home).toMatch(/^<div class="home">/);
     expect(home).not.toContain('page-frame');
     expect(home.match(/class="pixel-sprite bird-lg"/g)).toHaveLength(1);
     const order = [
-      home.indexOf('bird-lg'),
-      home.indexOf('>Quail<'),
+      home.search(/pixel-sprite bird-/),
+      home.indexOf('home-greeting'),
       home.indexOf('<textarea'),
       home.search(/Today&#x27;s briefing/),
       home.indexOf(SUGGESTIONS[0]),
@@ -216,10 +224,41 @@ describe('the home page', () => {
     expect(badNesting(home)).toEqual([]);
   });
 
-  it('names the New page as the nav does, for a screen reader, and shows Quail as the name', () => {
-    expect(home.match(/<h1\b/g)).toHaveLength(1);
-    expect(home).toMatch(/<h1 class="sr-only">New conversation<\/h1>/);
-    expect(home).not.toMatch(/>quail</);
+  it('greets the owner by the time of day, under the hidden heading that names the page as the nav does', () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      // A local time, so the hour is 9 in any time zone.
+      vi.setSystemTime(new Date(2026, 11, 12, 9, 30));
+      const morning = html(createElement(HomePage, { request: never, onStart: async () => {} }));
+      expect(morning.match(/<h1\b/g)).toHaveLength(1);
+      expect(morning).toMatch(/<h1 class="sr-only">New conversation<\/h1>/);
+      expect(morning).toMatch(
+        /<p class="[^"]*\bhome-greeting\b[^"]*"[^>]*>Good morning. What are we working on\?<\/p>/,
+      );
+      // The product's name is in the sidebar; the pane no longer repeats it as a title.
+      expect(morning).not.toMatch(/>Quail</);
+      vi.setSystemTime(new Date(2026, 11, 12, 23, 5));
+      expect(html(createElement(HomePage, { request: never, onStart: async () => {} }))).toContain(
+        'Working late? Let&#x27;s get into it.',
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('says good morning, afternoon or evening by the hour, and notices a late night', () => {
+    const lines = Array.from({ length: 24 }, (_, hour) => greeting(hour));
+    const morning = 'Good morning. What are we working on?';
+    const afternoon = "Good afternoon. What's next?";
+    const evening = 'Good evening. What are we working on?';
+    const late = "Working late? Let's get into it.";
+    expect(lines).toEqual([
+      ...Array(5).fill(late), // 0 to 4
+      ...Array(7).fill(morning), // 5 to 11
+      ...Array(5).fill(afternoon), // 12 to 16
+      ...Array(5).fill(evening), // 17 to 21
+      ...Array(2).fill(late), // 22 and 23
+    ]);
   });
 
   it('writes in the real composer, with no @ for files and the Mode and Project pickers in its footer', () => {
