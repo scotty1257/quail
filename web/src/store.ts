@@ -20,6 +20,10 @@ export interface StatusLine {
   busy: boolean;
   /** Tokens the last model request sent: how full the context is. */
   contextUsed?: number;
+  /** The context window of the conversation's model, when the engine can state one. */
+  contextLimit?: number;
+  /** The count past which the engine compacts before the next request. */
+  contextCompactAt?: number;
   /** The conversation's folder, which a notification names by its last part. */
   cwd?: string;
   /** ui.notify: whether the owner wants to hear when quail needs them. */
@@ -132,9 +136,19 @@ function applyController(s: ConversationState, c: Controller): ConversationState
     case 'status.changed': {
       // A mode the page cannot name keeps the one it had, as the open and attach replies do (statusFrom).
       const mode = isMode(c.mode) ? c.mode : s.status.mode;
+      // The window belongs to the model the frame names: one it leaves out is unknown, not the last model's.
+      const { contextLimit: _limit, contextCompactAt: _compactAt, ...kept } = s.status;
       return {
         ...s,
-        status: { ...s.status, mode, auto: c.auto, planMode: c.planMode, model: c.model, think: c.think },
+        status: {
+          ...kept,
+          mode,
+          auto: c.auto,
+          planMode: c.planMode,
+          model: c.model,
+          think: c.think,
+          ...contextFrom(c),
+        },
       };
     }
     case 'command.output':
@@ -154,6 +168,20 @@ function notifyAfterFrom(notify: unknown): { notify?: boolean; notifyAfter?: num
   };
 }
 
+/**
+ * The context figures in a reply or a status frame, each kept only when it is a whole number in range: a count from
+ * zero, a window and a compaction point above it. Anything else is left out, as if the engine had not sent it.
+ */
+function contextFrom(
+  from: Record<string, unknown>,
+): Pick<StatusLine, 'contextUsed' | 'contextLimit' | 'contextCompactAt'> {
+  const whole = (key: string, least: number) => {
+    const v = from[key];
+    return typeof v === 'number' && Number.isSafeInteger(v) && v >= least ? { [key]: v } : {};
+  };
+  return { ...whole('contextUsed', 0), ...whole('contextLimit', 1), ...whole('contextCompactAt', 1) };
+}
+
 function statusFrom(result: Record<string, unknown>): Partial<StatusLine> {
   const pick = <T>(key: string, ok: (v: unknown) => boolean) => (ok(result[key]) ? { [key]: result[key] as T } : {});
   return {
@@ -164,6 +192,7 @@ function statusFrom(result: Record<string, unknown>): Partial<StatusLine> {
     ...pick<string | null>('title', (v) => typeof v === 'string' || v === null),
     ...pick<boolean>('busy', (v) => typeof v === 'boolean'),
     ...pick<string>('cwd', (v) => typeof v === 'string'),
+    ...contextFrom(result),
     ...notifyAfterFrom(result.notify),
   };
 }

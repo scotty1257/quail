@@ -651,6 +651,55 @@ button.shell-account:focus-visible {
   }
 }
 
+/*
+ * The context meter (issue #175): before Share and the egg in the chat area's corner, the pixel bar and then the
+ * tokens used out of the model's window. The bar is 63 by 7 art pixels at the corner egg's pixel size, 126 by 14px.
+ * Its colours are in web/src/pixel/meter.ts, with the bird's and the egg's.
+ *
+ * The box is one line tall and wraps: where the corner has no room for both, the count wraps under the bar, a whole
+ * box below it and so outside the clip, and the bar stays (the tooltip still says the count). The bar's margin makes
+ * it as tall as the box, so it stands at the same height wrapped or not. Nothing here moves: the meter changes once
+ * per request.
+ */
+.meter-sm {
+  --quail-pixel: var(--spacing-0-5);
+}
+
+.pixel-meter {
+  display: block;
+  flex: none;
+  width: calc(var(--quail-pixel) * 63);
+  height: calc(var(--quail-pixel) * 7);
+  margin-block: calc((var(--spacing-6) - var(--quail-pixel) * 7) / 2);
+  image-rendering: pixelated;
+}
+
+.context-meter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  column-gap: var(--spacing-2);
+  row-gap: var(--spacing-6);
+  block-size: var(--spacing-6);
+  min-inline-size: min-content;
+  margin-inline-end: var(--spacing-1);
+  overflow: hidden;
+  /* Figures of one width, so the count does not shift the bar as it ticks up. */
+  font-variant-numeric: tabular-nums;
+}
+
+/* The meter takes keyboard focus for its tooltip: the ring stands off it, so it does not touch the bar or the count. */
+.context-meter:focus-visible {
+  outline: var(--focus-outline-width) var(--focus-outline-style) var(--focus-outline-color);
+  outline-offset: var(--focus-outline-offset);
+  border-radius: var(--radius-inner);
+}
+
+.context-count {
+  white-space: nowrap;
+}
+
 /* == Pages == */
 
 .page-section {
@@ -2396,15 +2445,13 @@ li:hover > .message-meta > .message-actions {
   border-radius: var(--radius-container);
 }
 
-/* The status line under the box: mode, model, auto, plan and context use in a wrapping row. */
+/* The status line under the box: mode, model, auto and plan in a wrapping row. */
 .status {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--spacing-2);
   min-width: 0;
-  /* Figures of one width, so the context count does not shift the row as it ticks up. */
-  font-variant-numeric: tabular-nums;
 }
 
 .status .model {

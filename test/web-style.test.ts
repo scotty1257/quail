@@ -303,8 +303,10 @@ describe('the browser stylesheet', () => {
       );
     });
 
-    it('gives the status line figures of one width, so a changing count does not shift the row', () => {
-      expect(rule('.status')).toContain('font-variant-numeric: tabular-nums');
+    it('gives the context count figures of one width, so a changing count does not shift the corner', () => {
+      expect(rule('.context-meter')).toContain('font-variant-numeric: tabular-nums');
+      // The status line holds no figure now that the count has its own meter.
+      expect(rule('.status')).not.toContain('tabular-nums');
     });
   });
 
@@ -568,7 +570,7 @@ describe('the browser stylesheet', () => {
   });
 
   // Structural names the tests read (or that mark a part) and that need no rule of their own.
-  const HOOKS = new Set(['approval-what', 'code-lang', 'prompt-items', 'context']);
+  const HOOKS = new Set(['approval-what', 'code-lang', 'prompt-items']);
 
   it('every class a view names has a rule in app.css, so no markup is left without its look', () => {
     const defined = new Set([...CSS.matchAll(/\.([a-z][\w-]*)/g)].map((m) => m[1]));

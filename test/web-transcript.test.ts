@@ -742,14 +742,22 @@ function badNesting(markup: string): string[] {
 }
 
 describe('the status bar', () => {
-  it('shows mode, model, auto, plan mode and context use', () => {
+  it('shows mode, model, auto and plan mode, and leaves the context count to the meter in the corner', () => {
     const out = renderToStaticMarkup(
       createElement(StatusBar, {
-        status: { mode: 'code', model: 'ornith', auto: true, planMode: true, busy: false },
-        context: { used: 12000, limit: 32768 },
+        status: {
+          mode: 'code',
+          model: 'ornith',
+          auto: true,
+          planMode: true,
+          busy: false,
+          contextUsed: 12000,
+          contextLimit: 32768,
+        },
       }),
     );
-    for (const text of ['code', 'ornith', 'auto', 'plan', '37%']) expect(out).toContain(text);
+    for (const text of ['code', 'ornith', 'auto', 'plan']) expect(out).toContain(text);
+    for (const gone of ['37%', '12k', 'tokens', 'context']) expect(out).not.toContain(gone);
   });
 
   it('wears the mode as a badge the stylesheet tints purple', () => {

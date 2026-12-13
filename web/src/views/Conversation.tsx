@@ -17,6 +17,7 @@ import { ChatCorner } from './Bird';
 import { EmptyConversation } from './Brand';
 import { BusyLine, Held } from './BusyLine';
 import { Composer } from './Composer';
+import { ContextMeter } from './ContextMeter';
 import type { MessageAction } from './MessageActions';
 import { SessionModelPicker } from './ModelPicker';
 import { PromptDialog } from './PromptDialog';
@@ -124,6 +125,7 @@ export function Conversation({
   return (
     <div className="chat-area">
       <ChatCorner>
+        <ContextMeter status={state.status} />
         {blocks.length > 0 && (
           <ShareMenu
             what="conversation"
@@ -167,7 +169,6 @@ export function Conversation({
                 footer={
                   <StatusBar
                     status={state.status}
-                    context={state.status.contextUsed ? { used: state.status.contextUsed } : undefined}
                     approvalWaiting={approvalWaiting}
                     // A command's question is in the way: the picker waits until it is answered.
                     onPickModel={() => setPickingModel(!state.prompt)}

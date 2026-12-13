@@ -447,6 +447,33 @@ describe('context use', () => {
     } as EventFrame);
     expect(s.status.contextUsed).toBe(12000);
   });
+
+  it('has the window from the engine before the first request, the count once a turn has run, and follows /model', async () => {
+    hub = new SessionHub({ config: { ...testConfig(), context: { default: 131_072, big: 32_768 } }, roots: [root] });
+    const conversations = new Conversations(connect().connection);
+    const id = await conversations.open({ cwd: project(), mode: 'chat' });
+    expect(conversations.get(id)?.status).toMatchObject({
+      contextUsed: 0,
+      contextLimit: 131_072,
+      contextCompactAt: 95_846,
+    });
+    fake.script = [{ content: 'A covey is a small flock.' }];
+    await conversations.submit(id, 'What is a covey?');
+    const after = await waitFor(() => ended(conversations.get(id)), 'the turn to end');
+    expect(after.status.contextUsed).toBeGreaterThan(0);
+    expect(after.status.contextLimit).toBe(131_072);
+
+    // Another tab changes the model: this one hears of the new window in a status frame.
+    const other = connect().connection;
+    await other.request('session.attach', { sessionId: id, afterSeq: 0 });
+    await other.request('command.invoke', { sessionId: id, line: '/model big' });
+    const moved = await waitFor(
+      () => (conversations.get(id)?.status.model === 'big' ? conversations.get(id) : undefined),
+      'the status frame',
+    );
+    expect(moved.status).toMatchObject({ contextLimit: 32_768, contextCompactAt: 19_169 });
+    expect(moved.status.contextUsed).toBeGreaterThan(0);
+  });
 });
 
 describe('waiting for the first token', () => {
