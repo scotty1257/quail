@@ -26,12 +26,27 @@ const row = (i: number) => ({
 /** One page of TinyFish results: always ten, since the API has no count parameter. */
 const PAGE = { query: 'q', results: Array.from({ length: 10 }, (_, i) => row(i + 1)), total_results: 10, page: 1 };
 
-/** Stand in for api.search.tinyfish.ai with one status and body; returns the mock to inspect the requests. */
+/**
+ * Stand in for api.search.tinyfish.ai with one status and body; returns the mock to inspect the requests. The headers
+ * are built as fetch builds them, so a header value fetch would reject throws here too, with fetch's own message.
+ */
 function stubTinyfish(status = 200, body: unknown = PAGE) {
-  const f = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) => Response.json(body, { status }));
+  const f = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+    new Headers(init?.headers);
+    return Response.json(body, { status });
+  });
   vi.stubGlobal('fetch', f);
   return f;
 }
+
+/**
+ * Keys with a character an HTTP header can't carry. fetch quotes a key with a newline verbatim in its error, which
+ * would reach the model, so each is refused before any request. The tail is what must never show up in a message.
+ */
+const STRAY_KEYS = [
+  ['a newline', 'tf-secret\nTAIL-7f3a9c'],
+  ['a non-Latin-1 character', 'tf-secret\u20acTAIL-7f3a9c'],
+];
 
 const headerOf = (f: ReturnType<typeof stubTinyfish>, name: string) =>
   new Headers(f.mock.calls[0]?.[1]?.headers).get(name);
@@ -124,6 +139,18 @@ describe('search with TinyFish', () => {
     stubTinyfish(status, { error: { code: 'X', message: 'no' }, request_id: 'r' });
     await expect(search(withProvider('tinyfish'), 'q', 5, signal)).rejects.toThrow(message);
   });
+
+  it.each(STRAY_KEYS)('refuses a key with %s without a request or echoing it', async (_, key) => {
+    vi.stubEnv('TINYFISH_API_KEY', key);
+    const f = stubTinyfish();
+    const error = await search(withProvider('tinyfish'), 'q', 5, signal).then(
+      () => undefined,
+      (e: Error) => e,
+    );
+    expect(error?.message).toMatch(/TINYFISH_API_KEY/);
+    expect(error?.message).not.toContain('TAIL-7f3a9c');
+    expect(f).not.toHaveBeenCalled();
+  });
 });
 
 describe('quail setup tinyfish', () => {
@@ -138,6 +165,23 @@ describe('quail setup tinyfish', () => {
     expect(headerOf(f, 'X-API-Key')).toBe('tf-good');
     stubTinyfish(401, { error: { code: 'INVALID_API_KEY', message: 'Invalid or expired API key' } });
     expect(await checkTinyfishKey('tf-bad')).toMatchObject({ ok: false, detail: expect.stringMatching(/401/) });
+  });
+
+  it.each(STRAY_KEYS)('refuses a key with %s without a request or echoing it', async (_, key) => {
+    const f = stubTinyfish();
+    const r = await checkTinyfishKey(key);
+    expect(r.ok).toBe(false);
+    expect(r.detail).toMatch(/can't contain/);
+    expect(r.detail).not.toContain('TAIL-7f3a9c');
+    expect(f).not.toHaveBeenCalled();
+  });
+
+  it('prints nothing of a refused key and saves nothing', async () => {
+    stubTinyfish();
+    const err = vi.mocked(process.stderr.write);
+    expect(await setupTinyfish(withProvider('auto'), false, async () => STRAY_KEYS[0][1])).toBe(1);
+    expect(err.mock.calls.map((c) => String(c[0])).join('')).not.toContain('TAIL-7f3a9c');
+    expect(storedKey('tinyfish')).toBeUndefined();
   });
 
   it('saves a key that works', async () => {

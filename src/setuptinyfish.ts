@@ -3,7 +3,7 @@ import type { Config } from './config';
 import { credentialsPath, maskKey, saveKey, storedKey } from './credentials';
 import { readSecret } from './setupprovider';
 import { theme } from './style';
-import { searchProvider, tinyfishSearch } from './tools/web';
+import { searchProvider, tinyfishKeyUsable, tinyfishSearch } from './tools/web';
 
 /** Where a TinyFish key is made (the dashboard's API keys page). */
 const KEY_PAGE = 'https://agent.tinyfish.ai';
@@ -13,6 +13,9 @@ const KEY_PAGE = 'https://agent.tinyfish.ai';
  * key-only endpoint, so the check spends one search of the daily allowance.
  */
 export async function checkTinyfishKey(key: string): Promise<{ ok: boolean; detail: string }> {
+  // Worded here and never echoed: a pasted key with a stray character is still mostly a secret.
+  if (!tinyfishKeyUsable(key))
+    return { ok: false, detail: `That key has a character an API key can't contain; copy it again from ${KEY_PAGE}` };
   try {
     const hits = await tinyfishSearch(key, 'local llm', AbortSignal.timeout(20000));
     return { ok: true, detail: `key accepted, a test search found ${hits.length} results` };

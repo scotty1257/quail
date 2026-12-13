@@ -112,10 +112,24 @@ function tinyfishHint(status: number): string {
 }
 
 /**
+ * Whether a key can go in the X-API-Key header: printable ASCII only. fetch quotes a header value with a newline
+ * verbatim in its error, and that error would reach the model (and, on quail web, a remote provider), so a key with
+ * any other character is refused before a request rather than echoed.
+ */
+export function tinyfishKeyUsable(key: string): boolean {
+  return /^[\x21-\x7e]+$/.test(key);
+}
+
+/**
  * One page of TinyFish results for `query` with this key. A failed request throws an Error carrying the HTTP `status`,
- * so `quail setup tinyfish` can word a rejected key its own way.
+ * so `quail setup tinyfish` can word a rejected key its own way. A key that can't be sent throws without a request,
+ * and the message never includes the key.
  */
 export async function tinyfishSearch(key: string, query: string, signal: AbortSignal): Promise<Hit[]> {
+  if (!tinyfishKeyUsable(key))
+    throw new Error(
+      "TinyFish search: the API key has a character an API key can't contain (check TINYFISH_API_KEY, or run quail setup tinyfish)",
+    );
   const r = await fetch(`https://api.search.tinyfish.ai/?query=${encodeURIComponent(query)}`, {
     headers: { 'X-API-Key': key, Accept: 'application/json' },
     signal,
