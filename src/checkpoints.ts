@@ -136,6 +136,14 @@ export class Checkpoints {
    */
   private queue: Promise<unknown> = Promise.resolve();
   private warning?: string;
+  /**
+   * What the last staging could not add, as git named it: a file it can't read, a folder it can't open, a nested
+   * repository with no commit. No snapshot holds these, so canRestore answers false for them.
+   */
+  private leftOut: string[] = [];
+  /** The left-out list the owner was last told about (see noteLeftOut); the notice waits here until it is taken. */
+  private leftOutTold = '';
+  private leftOutWarning?: string;
   list: Checkpoint[] = [];
 
   constructor(private cwd: string) {
@@ -219,26 +227,28 @@ export class Checkpoints {
         }
       });
     this.writeExcludes(big.map(literalPattern));
-    await this.add(['add', '-A', '--ignore-errors', '.']);
+    const skipped = await this.add(['add', '-A', '--ignore-errors', '.']);
     const adopted = [...this.adopted].filter((p) => existsSync(join(this.cwd, p)));
     for (const chunk of chunks(adopted))
-      await this.add(['--literal-pathspecs', 'add', '-f', '--ignore-errors', '--', ...chunk]);
+      skipped.push(...(await this.add(['--literal-pathspecs', 'add', '-f', '--ignore-errors', '--', ...chunk])));
+    this.noteLeftOut(skipped);
   }
 
   /**
-   * `git add --ignore-errors`. With that flag git stages everything it can and still exits 1 when it had to skip a
-   * file: one it can't read, or a nested repository with no commit yet. That is a snapshot without those files, not a
-   * failed one; treating it as failed left such a project with no checkpoints at all (#183). The skipped files stay
-   * untracked, so canRestore never calls them recoverable. Anything else (a locked index, a timeout) still throws.
+   * `git add --ignore-errors`, returning the paths git said it left out. With that flag git stages everything it can
+   * and still exits 1 when it had to skip a file: one it can't read, or a nested repository with no commit yet. That
+   * is a snapshot without those files, not a failed one; treating it as failed left such a project with no
+   * checkpoints at all (#183). Anything else (a locked index, a timeout) still throws.
    *
    * It also throws when a skipped file is one the index already holds. Its staged copy is then an older one, and a
    * snapshot built from it would call the file restorable and let a rewind write the old copy over the newer one.
    */
-  private async add(args: string[]) {
+  private async add(args: string[]): Promise<string[]> {
     try {
-      await this.git(args);
+      return skippedPaths((await this.git(args)).stderr);
     } catch (e) {
       if (!skippedFilesOnly(e) || (await this.holdsStaleCopy())) throw e;
+      return skippedPaths((e as { stderr?: string }).stderr ?? '');
     }
   }
 
@@ -256,6 +266,18 @@ export class Checkpoints {
     } catch {
       return true;
     }
+  }
+
+  /**
+   * Remember what the last staging left out, and queue a notice for the owner the first time a list is seen: staging
+   * runs before and after every tool call, and the same files must not be announced each time.
+   */
+  private noteLeftOut(skipped: string[]) {
+    this.leftOut = [...new Set(skipped)].sort();
+    const key = this.leftOut.join('\0');
+    if (!this.leftOut.length || key === this.leftOutTold) return;
+    this.leftOutTold = key;
+    this.leftOutWarning = leftOutNotice(this.leftOut);
   }
 
   /**
@@ -309,10 +331,14 @@ export class Checkpoints {
     this.warning = `Couldn't save a checkpoint, so /rewind and /retry can't restore files (git: ${why}). Fix the git error, or set checkpoints = false to stop trying.`;
   }
 
-  /** The first snapshot failure's warning, once per session; undefined after that and while snapshots work. */
+  /**
+   * What the owner should hear, once: the first snapshot failure of the session, or else which files snapshots leave
+   * out (once per list, see noteLeftOut). Undefined when there is nothing new to say.
+   */
   takeWarning(): string | undefined {
-    const w = this.warning;
-    this.warning = undefined;
+    const w = this.warning ?? this.leftOutWarning;
+    if (this.warning) this.warning = undefined;
+    else this.leftOutWarning = undefined;
     return w;
   }
 
@@ -502,10 +528,12 @@ export class Checkpoints {
    * The gitlinks are read from the shadow index as well as looked for on disk. The index keeps a gitlink after the
    * folder's `.git` is removed or the repository is moved away, and `git add -A` never replaces it, so the folder is
    * plain files on disk while no snapshot holds one of them. The disk check covers a repository not staged yet.
+   * What the last staging left out (see add) is in no snapshot either.
    */
   private snapshotHolds(relPaths: string[]): boolean {
     if (!this.ready || this.failed || this.list.length === 0) return false;
-    if (relPaths.some((p) => this.inNestedRepo(p))) return false;
+    if (relPaths.some((p) => this.inNestedRepo(p) || this.leftOut.some((skipped) => overlaps(p, skipped))))
+      return false;
     try {
       if (this.listFiles(['--others', '-z', '--', ...relPaths]) !== '') return false;
       const gitlinks = gitlinkPaths(this.listFiles(['--stage', '-z']));
@@ -817,6 +845,31 @@ function gitlinkPaths(staged: string): string[] {
 function overlaps(a: string, b: string): boolean {
   const [x, y] = [a, b].map((p) => p.normalize('NFC').toLowerCase().replace(/\/+$/, ''));
   return x === y || x.startsWith(`${y}/`) || y.startsWith(`${x}/`);
+}
+
+/**
+ * The paths a `git add --ignore-errors` reported leaving out, from its stderr: "unable to index file" for a file it
+ * can't read or a repository with no commit, "could not open directory" for a folder (a warning; the add still
+ * succeeds). Folders keep git's trailing slash.
+ */
+function skippedPaths(stderr: string): string[] {
+  const named = [
+    ...stderr.matchAll(/^error: unable to index file '(.+)'$/gm),
+    ...stderr.matchAll(/^warning: could not open directory '(.+)': /gm),
+  ];
+  return named.map((m) => m[1]);
+}
+
+/** How many left-out paths the notice names before it counts the rest. */
+const LEFT_OUT_NAMED = 3;
+
+/** The notice that snapshots leave these paths out: the first few by name, then how many more. */
+export function leftOutNotice(paths: string[]): string {
+  const named = paths.length > LEFT_OUT_NAMED ? paths.slice(0, LEFT_OUT_NAMED) : paths.slice(0, -1);
+  const last = paths.length > LEFT_OUT_NAMED ? `${paths.length - LEFT_OUT_NAMED} more` : paths.at(-1);
+  const list = named.length ? `${named.join(', ')} and ${last}` : last;
+  const them = paths.length === 1 ? 'it' : 'them';
+  return `Checkpoints leave out ${list} because git could not read ${them}, so /rewind can't restore ${them}.`;
 }
 
 /**

@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { Checkpoints } from '../src/checkpoints';
+import { Checkpoints, leftOutNotice } from '../src/checkpoints';
 import { tempDir } from './helpers';
 
 /** git in `cwd` with no user or system config, so the developer's settings (signing, hooks) can't change a result. */
@@ -127,7 +127,7 @@ describe('checkpoints: files git cannot stage are skipped, not fatal (#183)', ()
     nestedRepo(cwd, join('box', 'new'), false);
     const cps = new Checkpoints(cwd);
     const cp = await cps.snapshot('t', 0);
-    expect(cps.takeWarning()).toBeUndefined();
+    expect(cps.takeWarning()).toMatch(/^Checkpoints leave out app\/ and box\/new\/ because/);
     expect(cp).toBeDefined();
     writeFileSync(join(cwd, 'a.txt'), 'two');
     await cps.restore(cp!);
@@ -149,7 +149,7 @@ describe('checkpoints: files git cannot stage are skipped, not fatal (#183)', ()
       try {
         const cps = new Checkpoints(cwd);
         const cp = await cps.snapshot('t', 0);
-        expect(cps.takeWarning()).toBeUndefined();
+        expect(cps.takeWarning()).toMatch(/^Checkpoints leave out locked\.txt because git could not read it,/);
         expect(cp).toBeDefined();
         writeFileSync(join(cwd, 'a.txt'), 'two');
         expect(await cps.changedSince(cp!)).toEqual(['M\ta.txt']);
@@ -201,4 +201,69 @@ describe('checkpoints: files git cannot stage are skipped, not fatal (#183)', ()
       expect(readFileSync(join(cwd, 'a.txt'), 'utf8')).toBe('v2');
     },
   );
+});
+
+describe('checkpoints: the owner is told which files a snapshot leaves out (#183)', () => {
+  it.skipIf(process.getuid?.() === 0)('names them once, and again only when the list changes', async () => {
+    const cwd = tempDir('cp-notice');
+    writeFileSync(join(cwd, 'a.txt'), 'one');
+    writeFileSync(join(cwd, 'locked.txt'), 'x');
+    chmodSync(join(cwd, 'locked.txt'), 0o000);
+    mkdirSync(join(cwd, 'box'));
+    nestedRepo(cwd, join('box', 'new'), false);
+    try {
+      const cps = new Checkpoints(cwd);
+      expect(await cps.snapshot('t', 0)).toBeDefined();
+      expect(cps.takeWarning()).toBe(
+        "Checkpoints leave out box/new/ and locked.txt because git could not read them, so /rewind can't restore them.",
+      );
+      expect(cps.takeWarning()).toBeUndefined();
+      // Every tool call and every turn stages again: the same files are not announced again.
+      const before = await cps.beginTool();
+      writeFileSync(join(cwd, 'a.txt'), 'two');
+      await cps.endTool(before);
+      await cps.settle();
+      expect(await cps.snapshot('t2', 1)).toBeDefined();
+      expect(cps.takeWarning()).toBeUndefined();
+
+      writeFileSync(join(cwd, 'second.txt'), 'x');
+      chmodSync(join(cwd, 'second.txt'), 0o000);
+      expect(await cps.snapshot('t3', 2)).toBeDefined();
+      expect(cps.takeWarning()).toMatch(/^Checkpoints leave out box\/new\/, locked\.txt and second\.txt because/);
+      // What is left out is never called restorable, whatever git's own listing says.
+      expect(cps.canRestore([join(cwd, 'box')])).toBe(false);
+      expect(cps.canRestore([join(cwd, 'second.txt')])).toBe(false);
+      expect(cps.canRestore([join(cwd, 'a.txt')])).toBe(true);
+    } finally {
+      chmodSync(join(cwd, 'locked.txt'), 0o644);
+      try {
+        chmodSync(join(cwd, 'second.txt'), 0o644);
+      } catch {}
+    }
+  });
+
+  it.skipIf(process.getuid?.() === 0)('names a folder git could not open', async () => {
+    const cwd = tempDir('cp-notice-dir');
+    writeFileSync(join(cwd, 'a.txt'), 'one');
+    mkdirSync(join(cwd, 'pgdata'));
+    writeFileSync(join(cwd, 'pgdata', 'db'), 'rows');
+    chmodSync(join(cwd, 'pgdata'), 0o000);
+    try {
+      const cps = new Checkpoints(cwd);
+      expect(await cps.snapshot('t', 0)).toBeDefined();
+      expect(cps.takeWarning()).toBe(
+        "Checkpoints leave out pgdata/ because git could not read it, so /rewind can't restore it.",
+      );
+    } finally {
+      chmodSync(join(cwd, 'pgdata'), 0o755);
+    }
+  });
+
+  it('lists a few names and counts the rest', () => {
+    expect(leftOutNotice(['a', 'b', 'c', 'd', 'e', 'f'])).toBe(
+      "Checkpoints leave out a, b, c and 3 more because git could not read them, so /rewind can't restore them.",
+    );
+    expect(leftOutNotice(['a', 'b', 'c', 'd'])).toMatch(/^Checkpoints leave out a, b, c and 1 more because/);
+    expect(leftOutNotice(['a', 'b', 'c'])).toMatch(/^Checkpoints leave out a, b and c because/);
+  });
 });
