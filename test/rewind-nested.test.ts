@@ -32,7 +32,7 @@ function nestedRepo(project: string, name: string): string {
 }
 
 const read = (...parts: string[]) => (existsSync(join(...parts)) ? readFileSync(join(...parts), 'utf8') : 'MISSING');
-const NONE: Untouched = { nested: [], former: [], lost: [], leftOut: [], older: [] };
+const NONE: Untouched = { nested: [], former: [], lost: [], leftOut: [], older: [], tooBig: [] };
 
 /** A project with `a.txt` = one and a nested repository `app`, snapshotted once. */
 async function project(name: string) {

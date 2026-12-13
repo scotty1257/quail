@@ -30,7 +30,7 @@ function git(cwd: string, ...args: string[]) {
 }
 
 const read = (...parts: string[]) => (existsSync(join(...parts)) ? readFileSync(join(...parts), 'utf8') : 'MISSING');
-const NONE: Untouched = { nested: [], former: [], lost: [], leftOut: [], older: [] };
+const NONE: Untouched = { nested: [], former: [], lost: [], leftOut: [], older: [], tooBig: [] };
 const notRoot = process.getuid?.() !== 0;
 
 /** One tool call of quail's, which stages the work tree before and after it. */

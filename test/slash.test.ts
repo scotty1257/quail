@@ -497,7 +497,7 @@ describe('/rewind to a turn that a compaction summarised away', () => {
   /** A session whose checkpoint's position maps (through indexAt) to `index`, or to nothing once it was summarised. */
   function rewindHost(index: number | undefined, nested: string[] = []) {
     const cp = { sha: 'abc123', label: 'first question', messageCount: 0, time: Date.now() };
-    const untouched = { nested, former: [], lost: [], leftOut: [], older: [] };
+    const untouched = { nested, former: [], lost: [], leftOut: [], older: [], tooBig: [] };
     const restore = vi.fn(async () => ({ changed: ['M\ta.txt'], untouched }));
     const truncate = vi.fn();
     const planRestore = vi.fn(async () => ({ conflicts: [], changed: [], untouched }));

@@ -79,7 +79,7 @@ describe('commands without the terminal UI', () => {
     };
     const restore = vi.fn(async () => ({
       changed: [],
-      untouched: { nested: [], former: [], lost: [], leftOut: [], older: [] },
+      untouched: { nested: [], former: [], lost: [], leftOut: [], older: [], tooBig: [] },
     }));
     const checkpoints = {
       list: [cp],

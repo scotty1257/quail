@@ -29,8 +29,9 @@ export interface Checkpoint {
    */
   settled?: string;
   /**
-   * What this snapshot could not take, as git named it (see Checkpoints.leftOut): files that were on disk and are in
-   * no checkpoint. A rewind to here keeps whatever stands under these names (#205).
+   * What this snapshot did not take: what git could not add, as git named it, and files over the size limit (see
+   * Checkpoints.leftOut and tooBig). They were on disk and are in no checkpoint. A rewind to here keeps whatever
+   * stands under these names (#205).
    */
   leftOut?: string[];
 }
@@ -80,6 +81,8 @@ const GITLINK_MODE = '160000';
 
 /** A new file bigger than this is left out of snapshots: one would bloat the shadow repository on every turn. */
 const MAX_SNAPSHOT_FILE_BYTES = 50 * 1024 * 1024;
+/** That limit as notices say it. */
+const SIZE_LIMIT = '50 MB';
 
 /**
  * How many of a project's checkpoints keep a record of the files they held (see keepHeldRecord). A record is a copy
@@ -156,6 +159,8 @@ export class Checkpoints {
    * repository with no commit. No snapshot holds these, so canRestore answers false for them.
    */
   private leftOut: string[] = [];
+  /** The files the last staging left out for their size (see excludeBigFiles). In no snapshot, like `leftOut`. */
+  private tooBig: string[] = [];
   /**
    * The folders the index holds as nested repositories (gitlinks), as last read from it (see noteNestedRepos). A
    * rewind names them as left alone.
@@ -243,28 +248,44 @@ export class Checkpoints {
     writePrivateFile(join(this.gitDir, 'info', 'exclude'), [...EXCLUDES, ...extra].join('\n') + '\n');
   }
 
-  /**
-   * `git add -A`, leaving out new files over MAX_SNAPSHOT_FILE_BYTES. They are found among the untracked files git
-   * would add (so excluded folders like node_modules aren't walked) and written into the exclude file first.
-   */
+  /** `git add -A`, leaving out files over MAX_SNAPSHOT_FILE_BYTES (see excludeBigFiles). */
   private async stage() {
-    const { stdout } = await this.git(['ls-files', '--others', '--exclude-standard', '-z']);
-    const big = stdout
-      .split('\0')
-      .filter(Boolean)
-      .filter((f) => {
-        try {
-          return statSync(join(this.cwd, f)).size > MAX_SNAPSHOT_FILE_BYTES;
-        } catch {
-          return false;
-        }
-      });
-    this.writeExcludes(big.map(literalPattern));
+    await this.excludeBigFiles();
     const skipped = await this.add(['add', '-A', '--ignore-errors', '.']);
     const adopted = [...this.adopted].filter((p) => existsSync(join(this.cwd, p)));
     for (const chunk of chunks(adopted))
       skipped.push(...(await this.add(['--literal-pathspecs', 'add', '-f', '--ignore-errors', '--', ...chunk])));
     this.noteLeftOut(skipped);
+  }
+
+  /**
+   * Keep files over MAX_SNAPSHOT_FILE_BYTES out of the next `git add`: write them into the exclude file, and take
+   * out of the index one it holds that has grown past the limit. They are found among what git would add, the
+   * untracked files and the changed tracked ones, so excluded folders like node_modules aren't walked.
+   *
+   * The exclude file is first written without them: it also rules the listing, and a file it already hides would
+   * be missing from the list that rebuilds it, so the second staging took the file after all (#206).
+   */
+  private async excludeBigFiles() {
+    this.writeExcludes([]);
+    const { stdout } = await this.git(['ls-files', '--others', '--modified', '--exclude-standard', '-t', '-z']);
+    // `-t` tags each path: `?` untracked, `C` tracked and changed.
+    const listed = stdout
+      .split('\0')
+      .filter(Boolean)
+      .map((entry) => ({ tracked: entry[0] !== '?', path: entry.slice(2) }));
+    const big = listed.filter((f) => {
+      try {
+        return statSync(join(this.cwd, f.path)).size > MAX_SNAPSHOT_FILE_BYTES;
+      } catch {
+        return false;
+      }
+    });
+    for (const chunk of chunks(big.filter((f) => f.tracked).map((f) => f.path)))
+      await this.git(['update-index', '--force-remove', '--', ...chunk]);
+    this.tooBig = [...new Set(big.map((f) => f.path))].sort();
+    this.writeExcludes(this.tooBig.map(literalPattern));
+    this.announce('too big', this.tooBig, tooBigNotice);
   }
 
   /**
@@ -356,6 +377,8 @@ export class Checkpoints {
     // update-index, not `rm --cached`: it touches the index alone and has no "staged content differs" refusal.
     for (const chunk of chunks(stale)) await this.git(['update-index', '--force-remove', '--', ...chunk]);
     this.nested = this.nested.filter(isRepo);
+    // The folder's files are visible to the listing only now: the size limit holds for them too.
+    await this.excludeBigFiles();
     const skipped: string[] = [];
     // A folder that is gone has nothing to stage, and git refuses a pathspec that matches nothing.
     for (const chunk of chunks(stale.filter((p) => existsSync(join(this.cwd, p)))))
@@ -548,7 +571,7 @@ export class Checkpoints {
       await this.git(['commit', '--quiet', '--allow-empty', '--no-verify', '-m', label.slice(0, 200)]);
       const { stdout } = await this.git(['rev-parse', 'HEAD']);
       const cp: Checkpoint = { sha: stdout.trim(), label, messageCount, time: Date.now(), settled: this.settled };
-      if (this.leftOut.length) cp.leftOut = [...this.leftOut];
+      if (this.leftOut.length || this.tooBig.length) cp.leftOut = [...this.leftOut, ...this.tooBig];
       await this.keepHeldRecord(cp);
       this.settled = undefined; // the turn starts: quail's edits are measured from this snapshot until it settles
       this.turnTree = (await this.git(['rev-parse', `${cp.sha}^{tree}`])).stdout.trim();
@@ -781,6 +804,8 @@ export class Checkpoints {
       lost: lost.sort(),
       leftOut: [],
       older: [],
+      // Left out of the staging a moment ago, so not in the copy a rewind saves first: restoring over one loses it.
+      tooBig: changes.map((c) => c.path).filter((path) => this.tooBig.includes(path)),
     };
     const leftOut = new Set<string>();
     const older: { path: string; inode: number }[] = [];
@@ -1087,6 +1112,8 @@ const statusLine = (c: Change) => `${c.status}\t${c.path}`;
  * - `leftOut`: names the checkpoint recorded as left out (a file git could not read, a repository with no commit),
  *   as git gave them, under which something is staged now.
  * - `older`: files created before the checkpoint was taken that it does not hold.
+ * And files the rewind would have restored over or deleted, whose present content no snapshot holds (#206):
+ * - `tooBig`: files over the size limit now that the checkpoint holds an earlier, smaller copy of.
  */
 export interface Untouched {
   nested: string[];
@@ -1094,10 +1121,11 @@ export interface Untouched {
   lost: string[];
   leftOut: string[];
   older: string[];
+  tooBig: string[];
 }
 
 /** An Untouched with nothing in it. */
-const NOTHING_UNTOUCHED: Untouched = { nested: [], former: [], lost: [], leftOut: [], older: [] };
+const NOTHING_UNTOUCHED: Untouched = { nested: [], former: [], lost: [], leftOut: [], older: [], tooBig: [] };
 
 /** What restore() did: the `status<TAB>path` lines it restored, deleted or kept, and what it left alone. */
 export interface Restored {
@@ -1108,7 +1136,11 @@ export interface Restored {
 /** Whether a path is one of the untouched folders or files, or lies inside one. */
 function inUntouched(path: string, u: Untouched): boolean {
   const folders = [...u.nested, ...u.former, ...u.lost, ...u.leftOut.map((name) => name.replace(/\/+$/, ''))];
-  return u.older.includes(path) || folders.some((folder) => path === folder || path.startsWith(`${folder}/`));
+  return (
+    u.older.includes(path) ||
+    u.tooBig.includes(path) ||
+    folders.some((folder) => path === folder || path.startsWith(`${folder}/`))
+  );
 }
 
 /** Whether a project-relative path is `folder` (a name as git gave it, perhaps with a trailing slash) or inside it. */
@@ -1208,6 +1240,12 @@ function nameList(names: string[]): string {
 export function leftOutNotice(paths: string[]): string {
   const them = paths.length === 1 ? 'it' : 'them';
   return `Checkpoints leave out ${nameList(paths)} because git could not add ${them} (an unreadable file, or a repository with no commit yet), so /rewind can't restore ${them}. Make ${them} readable, or commit there, to include ${them}.`;
+}
+
+/** The notice that snapshots hold no copy of these files because of their size. */
+export function tooBigNotice(paths: string[]): string {
+  const [are, them] = paths.length === 1 ? ['it is', 'it'] : ['each is', 'them'];
+  return `Checkpoints leave out ${nameList(paths)} because ${are} over ${SIZE_LIMIT}, so /rewind can't restore ${them}.`;
 }
 
 /** The notice that these folders are repositories of their own, which a snapshot holds as a commit id with no files. */
@@ -1335,6 +1373,7 @@ export function rewindReport(
   const restored = split.filter((c) => c.status !== 'A').map((c) => c.path);
   const left = untouched.nested.length + untouched.former.length + untouched.lost.length;
   const kept = untouched.leftOut.length + untouched.older.length;
+  const big = untouched.tooBig.length;
   const count = (n: number) => `${n} file${n === 1 ? '' : 's'}`;
   const parts = [
     restored.length && `restored ${count(restored.length)}`,
@@ -1342,6 +1381,7 @@ export function rewindReport(
     !changed.length && 'no file changes',
     left && `left ${left} folder${left === 1 ? ' as it is' : 's as they are'}`,
     kept && `kept ${kept} path${kept === 1 ? '' : 's'} that checkpoint does not hold`,
+    big && `kept ${big} file${big === 1 ? '' : 's'} over ${SIZE_LIMIT}`,
   ];
   const lines: string[] = [];
   if (deleted.length) lines.push('Deleted (made since that turn):', ...deleted.map((p) => `- \`${p}\``));
@@ -1378,6 +1418,10 @@ export function untouchedLines(u: Untouched, command = '/rewind'): string[] {
   if (u.older.length)
     lines.push(
       `${command} kept ${files(u.older)} as ${one(u.older) ? 'it is: it is' : 'they are: they are'} older than that checkpoint, which does not hold ${one(u.older) ? 'it' : 'them'}.`,
+    );
+  if (u.tooBig.length)
+    lines.push(
+      `${command} kept ${files(u.tooBig)} as ${one(u.tooBig) ? 'it is: it is' : 'they are: each is'} over ${SIZE_LIMIT} now, so no checkpoint holds a copy of ${one(u.tooBig) ? 'it' : 'them'} to go back to.`,
     );
   return lines;
 }
