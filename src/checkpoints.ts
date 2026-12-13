@@ -69,6 +69,9 @@ const EXCLUDES = [
 /** Build and dependency folders from EXCLUDES: regenerable, so deleting them loses nothing worth a rewind. */
 const REGENERABLE_FOLDERS = EXCLUDES.filter((e) => e.endsWith('/') && e !== '.git/').map((e) => e.slice(0, -1));
 
+/** The mode git gives a nested repository's entry in a tree or the index: its commit id, with none of its files. */
+const GITLINK_MODE = '160000';
+
 /** A new file bigger than this is left out of snapshots: one would bloat the shadow repository on every turn. */
 const MAX_SNAPSHOT_FILE_BYTES = 50 * 1024 * 1024;
 
@@ -458,31 +461,49 @@ export class Checkpoints {
   }
 
   /**
-   * True when every path is in /rewind's reach: some snapshot exists and git lists no untracked file under them. Such a
-   * file is either ignored or was never staged, so no snapshot holds it.
+   * True when every path is in /rewind's reach: some snapshot exists, git lists no untracked file under them (such a
+   * file is either ignored or was never staged, so no snapshot holds it), and none of them is in, or holds, a git
+   * repository of its own. A snapshot stores a nested repository as one gitlink entry, not as files, and git then
+   * lists nothing untracked inside it, which would read as "all held" (#181).
    */
   private snapshotHolds(relPaths: string[]): boolean {
     if (!this.ready || this.failed || this.list.length === 0) return false;
+    if (relPaths.some((p) => this.inNestedRepo(p))) return false;
     try {
-      const out = execFileSync(
-        'git',
-        [
-          ...UNSIGNED,
-          `--git-dir=${this.gitDir}`,
-          `--work-tree=${this.cwd}`,
-          '--literal-pathspecs',
-          'ls-files',
-          '--others',
-          '-z',
-          '--',
-          ...relPaths,
-        ],
-        { cwd: this.cwd, timeout: 5000, encoding: 'utf8', env: shadowGitEnv() },
-      );
-      return out === '';
+      if (this.listFiles(['--others'], relPaths) !== '') return false;
+      const staged = this.listFiles(['--stage'], relPaths).split('\0');
+      return !staged.some((entry) => entry.startsWith(`${GITLINK_MODE} `));
     } catch {
       return false;
     }
+  }
+
+  /** `git ls-files` on the shadow repository for these paths, NUL-separated. Synchronous, for the approval check. */
+  private listFiles(options: string[], relPaths: string[]): string {
+    return execFileSync(
+      'git',
+      [
+        ...UNSIGNED,
+        `--git-dir=${this.gitDir}`,
+        `--work-tree=${this.cwd}`,
+        '--literal-pathspecs',
+        'ls-files',
+        ...options,
+        '-z',
+        '--',
+        ...relPaths,
+      ],
+      { cwd: this.cwd, timeout: 5000, encoding: 'utf8', maxBuffer: 50_000_000, env: shadowGitEnv() },
+    );
+  }
+
+  /**
+   * Whether a project-relative path is a git repository of its own or lies inside one: the folder, or a folder above
+   * it below the project root, has a `.git` (a directory, or the file a submodule or worktree has).
+   */
+  private inNestedRepo(rel: string): boolean {
+    const parts = rel.split('/');
+    return parts.some((_, i) => existsSync(join(this.cwd, ...parts.slice(0, i + 1), '.git')));
   }
 
   /** Files that differ between a checkpoint and the current work tree. */
