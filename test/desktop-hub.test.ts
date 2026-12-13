@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { type Config, DEFAULTS } from '../src/config';
-import { SessionHub } from '../src/desktop/hub';
+import { type ObservedEvent, SessionHub } from '../src/desktop/hub';
 import { decodeFrame, type Frame } from '../src/desktop/protocol/frames';
 import type { Frame as ReplayFrame } from '../src/interaction/blocks';
 import { replay } from '../src/interaction/reduce';
@@ -97,6 +97,19 @@ function projectDir() {
   return dir;
 }
 
+/** Scripts a code-mode turn whose edit of a.txt in `cwd` waits for the owner's approval, then replies "done". */
+function scriptApprovalTurn(cwd: string): void {
+  writeFileSync(join(cwd, 'a.txt'), 'v1\n');
+  fake.script = [
+    {
+      tool_calls: [
+        { function: { name: 'edit_file', arguments: { path: 'a.txt', old_string: 'v1', new_string: 'v2' } } },
+      ],
+    },
+    { content: 'done' },
+  ];
+}
+
 describe('the session hub', () => {
   it('a turn survives its client leaving', async () => {
     // An uninterrupted run, for comparison.
@@ -127,15 +140,7 @@ describe('the session hub', () => {
 
   it('a waiting approval is still waiting after reconnect', async () => {
     const cwd = projectDir();
-    writeFileSync(join(cwd, 'a.txt'), 'v1\n');
-    fake.script = [
-      {
-        tool_calls: [
-          { function: { name: 'edit_file', arguments: { path: 'a.txt', old_string: 'v1', new_string: 'v2' } } },
-        ],
-      },
-      { content: 'done' },
-    ];
+    scriptApprovalTurn(cwd);
     const a = client();
     const sessionId = (await a.result('session.open', { cwd, mode: 'code' })).sessionId as string;
     await a.result('turn.submit', { sessionId, text: 'edit it' });
@@ -169,15 +174,7 @@ describe('the session hub', () => {
 
   it('two clients see the same frames, and an approval is answered once', async () => {
     const cwd = projectDir();
-    writeFileSync(join(cwd, 'a.txt'), 'v1\n');
-    fake.script = [
-      {
-        tool_calls: [
-          { function: { name: 'edit_file', arguments: { path: 'a.txt', old_string: 'v1', new_string: 'v2' } } },
-        ],
-      },
-      { content: 'done' },
-    ];
+    scriptApprovalTurn(cwd);
     const a = client();
     const b = client();
     const sessionId = (await a.result('session.open', { cwd, mode: 'code' })).sessionId as string;
@@ -350,5 +347,116 @@ describe('the session hub', () => {
     const blocks = blocksOf(b.events()).map((x) => [x.kind, 'text' in x ? x.text : '']);
     expect(blocks).toContainEqual(['assistant', 'Hello.']);
     expect(b.events().some((f) => f.event?.type === 'notice' && /last save/.test(f.event.text))).toBe(true);
+  });
+});
+
+describe('an observer of the session hub', () => {
+  const kindOf = (e: ObservedEvent) => e.frame.controller?.kind;
+  const ended = (events: EventFrame[]) => events.filter((f) => f.controller?.kind === 'turn.ended').length;
+
+  it('an observer sees an approval in a conversation no client follows', async () => {
+    const cwd = projectDir();
+    scriptApprovalTurn(cwd);
+    const seen: ObservedEvent[] = [];
+    const clientsWhenAsked: number[] = [];
+    hub.observe((e) => {
+      seen.push(e);
+      if (kindOf(e) === 'approval.requested') clientsWhenAsked.push(hub.live()[0]?.clients ?? -1);
+    });
+    const a = client();
+    const sessionId = (await a.result('session.open', { cwd, mode: 'code' })).sessionId as string;
+    await a.result('turn.submit', { sessionId, text: 'edit it' });
+    a.conn.detach();
+
+    const asked = await waitFor(() => seen.find((e) => kindOf(e) === 'approval.requested'), 'the observed approval');
+    expect(asked).toMatchObject({ sessionId, cwd, frame: { kind: 'event', sessionId } });
+    expect(clientsWhenAsked).toEqual([0]);
+  });
+
+  it('an observer sees each frame once however many clients follow', async () => {
+    const cwd = projectDir();
+    scriptApprovalTurn(cwd);
+    const seen: ObservedEvent[] = [];
+    hub.observe((e) => seen.push(e));
+    const a = client();
+    const b = client();
+    const sessionId = (await a.result('session.open', { cwd, mode: 'code' })).sessionId as string;
+    await b.result('session.attach', { sessionId, afterSeq: 0 });
+    await a.result('turn.submit', { sessionId, text: 'edit it' });
+    const asked = await waitFor(() => controllerOf(b.events(), 'approval.requested'), 'b to see the approval');
+    await a.result('decision.answer', { sessionId, decisionId: asked.decisionId, answer: 'yes' });
+    await waitFor(() => (ended(b.events()) === 1 ? true : undefined), 'the turn to end');
+
+    expect(seen.map((e) => e.frame.seq)).toEqual(a.events().map((f) => f.seq));
+    expect(seen.map((e) => e.frame.seq)).toEqual(b.events().map((f) => f.seq));
+    expect(seen.filter((e) => kindOf(e) === 'approval.requested')).toHaveLength(1);
+    expect(seen.filter((e) => kindOf(e) === 'approval.answered')).toHaveLength(1);
+  });
+
+  it('an observer does not keep a conversation open', async () => {
+    hub = new SessionHub({ config: testConfig(), roots: [root], idleCloseMs: 50 });
+    const seen: ObservedEvent[] = [];
+    hub.observe((e) => seen.push(e));
+    fake.script = [{ content: 'Hello.' }];
+    const a = client();
+    const sessionId = (await a.result('session.open', { cwd: projectDir(), mode: 'chat' })).sessionId as string;
+    await a.result('turn.submit', { sessionId, text: 'hi' });
+    await waitFor(() => controllerOf(a.events(), 'turn.ended'), 'the turn to end');
+    a.conn.detach();
+
+    await waitFor(() => (hub.live().length === 0 ? true : undefined), 'the idle conversation to close');
+    expect(seen.some((e) => e.sessionId === sessionId && kindOf(e) === 'turn.ended')).toBe(true);
+  });
+
+  it('unsubscribing stops delivery', async () => {
+    const seqs: number[] = [];
+    const stop = hub.observe((e) => seqs.push(e.frame.seq));
+    fake.script = [{ content: 'Hello.' }, { content: 'Again.' }];
+    const a = client();
+    const sessionId = (await a.result('session.open', { cwd: projectDir(), mode: 'chat' })).sessionId as string;
+    await a.result('turn.submit', { sessionId, text: 'hi' });
+    await waitFor(() => (ended(a.events()) === 1 ? true : undefined), 'the first turn to end');
+    const before = [...seqs];
+    expect(before.length).toBeGreaterThan(0);
+
+    stop();
+    await a.result('turn.submit', { sessionId, text: 'again' });
+    await waitFor(() => (ended(a.events()) === 2 ? true : undefined), 'the second turn to end');
+    expect(seqs).toEqual(before);
+  });
+
+  it('an observer that throws misses nothing for clients or other observers', async () => {
+    hub.observe(() => {
+      throw new Error('a broken observer');
+    });
+    const seqs: number[] = [];
+    hub.observe((e) => seqs.push(e.frame.seq));
+    fake.script = [{ content: 'Hello.' }];
+    const a = client();
+    const sessionId = (await a.result('session.open', { cwd: projectDir(), mode: 'chat' })).sessionId as string;
+    await a.result('turn.submit', { sessionId, text: 'hi' });
+    await waitFor(() => controllerOf(a.events(), 'turn.ended'), 'the turn to end');
+    expect(seqs).toEqual(a.events().map((f) => f.seq));
+  });
+
+  it("an observer gets its own copy of each frame, so it can't change what clients are sent", async () => {
+    const kinds: (string | undefined)[] = [];
+    hub.observe((e) => {
+      kinds.push(kindOf(e));
+      e.frame.seq = 0;
+      delete e.frame.controller;
+      delete e.frame.event;
+    });
+    fake.script = [{ content: 'Hello.' }];
+    const a = client();
+    const sessionId = (await a.result('session.open', { cwd: projectDir(), mode: 'chat' })).sessionId as string;
+    await a.result('turn.submit', { sessionId, text: 'hi' });
+    await waitFor(() => (kinds.includes('turn.ended') ? true : undefined), 'the observer to see the turn end');
+
+    const b = client();
+    await b.result('session.attach', { sessionId, afterSeq: 0 });
+    expect(a.events().length).toBeGreaterThan(0);
+    expect(b.events().map((f) => f.seq)).toEqual(a.events().map((f) => f.seq));
+    for (const f of [...a.frames, ...b.frames]) expect(decodeFrame(JSON.stringify(f)).ok).toBe(true);
   });
 });

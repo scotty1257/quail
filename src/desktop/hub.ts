@@ -10,6 +10,16 @@ import type { Frame } from './protocol/frames';
 export type RequestFrame = Extract<Frame, { kind: 'request' }>;
 type EventFrame = Extract<Frame, { kind: 'event' }>;
 
+/**
+ * One event frame from any conversation, for an observer (see SessionHub.observe): the conversation it belongs to, the
+ * folder that conversation runs in (all a notification may name), and the frame itself.
+ */
+export interface ObservedEvent {
+  sessionId: string;
+  cwd: string;
+  frame: Extract<Frame, { kind: 'event' }>;
+}
+
 /** How long a conversation with no client attached and no turn running stays open before it is saved and closed. */
 export const IDLE_CLOSE_MS = 30 * 60_000;
 
@@ -71,7 +81,8 @@ interface Client {
  * Security: this is the gate between a browser and the engine. A conversation runs only in a folder inside the
  * configured roots after symlinks are resolved, and a client can act only on a conversation it opened or attached to.
  * An approval is still answered once (the host's broker), whichever client answers it. Only a client its transport
- * attached as the operator (the desktop app, never the WebSocket) may change the machine settings.
+ * attached as the operator (the desktop app, never the WebSocket) may change the machine settings. An observer sees
+ * every conversation's event frames but is handed only copies of them, never a way to act on a conversation.
  */
 export class SessionHub {
   private readonly config: Config;
@@ -91,6 +102,8 @@ export class SessionHub {
   private readonly closing = new Map<string, Promise<void>>();
   /** Conversations being reopened from their save, so a second attach waits for the same one. */
   private readonly reopening = new Map<string, Promise<Conversation | undefined>>();
+  /** Read-only watchers of every conversation's event frames. They are not clients and are never in `clients`. */
+  private readonly observers = new Set<(e: ObservedEvent) => void>();
 
   constructor(o: HubOptions) {
     this.config = o.config;
@@ -106,6 +119,22 @@ export class SessionHub {
     return {
       handle: (frame) => this.handle(client, frame),
       detach: () => this.detach(client),
+    };
+  }
+
+  /**
+   * Calls `fn` with every event frame of every conversation, followed or not, until the returned function is called.
+   * The desktop app's engine uses it for what needs the owner when no window shows a conversation (the Dock badge,
+   * notifications, Quit's question). An observer only reads: it is not a client, so it can't act on a conversation and
+   * doesn't keep one open, and it gets its own copy of each frame, so it can't change what clients are sent or
+   * replayed. It runs inside the conversation's own send, so it must be quick; one that throws misses that frame.
+   */
+  observe(fn: (e: ObservedEvent) => void): () => void {
+    // A wrapper per call, so passing the same function twice makes two subscriptions that end separately.
+    const observer = (e: ObservedEvent) => fn(e);
+    this.observers.add(observer);
+    return () => {
+      this.observers.delete(observer);
     };
   }
 
@@ -324,12 +353,33 @@ export class SessionHub {
     return conversation;
   }
 
-  /** Sends a host's event frame to every client following its conversation, and keeps it for reconnects. */
+  /**
+   * Sends a host's event frame to every client following its conversation, keeps it for reconnects, and shows it to
+   * the observers.
+   */
   private fanOut(conversation: Conversation, frame: Frame): void {
     if (frame.kind !== 'event') return;
     conversation.buffer.push(frame);
     if (conversation.buffer.length > this.eventBuffer) conversation.buffer.shift();
     for (const client of conversation.clients) send(client, frame);
+    this.tellObservers(conversation, frame);
+  }
+
+  /**
+   * Gives each observer its own copy of an event frame, with the conversation's folder. A frame from a host that no
+   * longer knows its folder is not reported: what can't be attributed to a folder is refused, not guessed.
+   */
+  private tellObservers(conversation: Conversation, frame: EventFrame): void {
+    if (this.observers.size === 0) return;
+    const cwd = conversation.host.info()?.cwd;
+    if (cwd === undefined) return;
+    for (const observer of this.observers) {
+      try {
+        observer({ sessionId: frame.sessionId, cwd, frame: structuredClone(frame) });
+      } catch {
+        // A failing observer misses this frame; the conversation, its clients and the other observers carry on.
+      }
+    }
   }
 
   private detach(client: Client): void {
