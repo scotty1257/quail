@@ -3,7 +3,7 @@ import type { Session } from '../agent/session';
 import { ModelError } from '../model3d/mesh';
 import { type Part, parseTargets, pieceOf } from '../model3d/part';
 import { SNAPSHOT } from '../model3d/pick';
-import { addFlag, editFlag, removeFlag, type Scene } from '../model3d/scene';
+import { addFlag, clipSchema, editFlag, removeFlag, type Scene, setClip } from '../model3d/scene';
 import type { SnapshotAnswer, Viewer3d, ViewerLink } from '../model3d/viewer';
 import { encodedPartBytes, encodePart } from '../model3d/wire';
 import { NO_VIEWER } from '../tools/view3d';
@@ -17,7 +17,7 @@ type Params<M extends RequestFrame['method']> = Extract<RequestFrame, { method: 
 /** The viewer methods a host serves; viewer.mesh is the hub's, because only the hub knows which client asked. */
 export type ViewerRequest = Extract<
   RequestFrame,
-  { method: 'viewer.snapshot' | 'viewer.camera' | 'viewer.select' | 'viewer.flag' }
+  { method: 'viewer.snapshot' | 'viewer.camera' | 'viewer.clip' | 'viewer.select' | 'viewer.flag' }
 >;
 
 /** What serving a viewer request produced, in the host's shape (see SessionHost's Served). */
@@ -178,6 +178,17 @@ export class ViewerBridge implements ViewerLink {
         case 'viewer.camera':
           this.viewer.update({ ...scene, camera: frame.params.camera });
           return ok({});
+        case 'viewer.clip': {
+          // Checked again here, not only when the frame was decoded: a clip outside the part is refused, never kept.
+          const clip = clipSchema.nullable().safeParse(frame.params.clip);
+          if (!clip.success)
+            return failure(
+              'invalid',
+              'That clip is not one quail can draw: give an axis x, y or z, a position from 0 to 1 and flip, or null for none.',
+            );
+          this.viewer.update(setClip(scene, clip.data ?? undefined));
+          return ok({});
+        }
         case 'viewer.select':
           for (const name of frame.params.selection) checkPiece(part, name);
           this.viewer.ownerSelected(frame.params.selection);

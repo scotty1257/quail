@@ -71,5 +71,6 @@ The helper never opens a listening socket. It talks only over its stdin and stdo
 - `viewer.snapshot.requested` (event, never replayed) asks every following client to draw; the first `viewer.snapshot`
   answer under its `snapshotId` wins, and a later or unknown one is answered `stale`. The engine gives up after 15
   seconds.
-- `viewer.camera`, `viewer.select` and `viewer.flag` carry the owner's actions. Piece names are checked against the
+- `viewer.camera`, `viewer.clip` (the scene's clip shape, or null for none), `viewer.select` and `viewer.flag` carry
+  the owner's actions, so a snapshot shows what the owner's pane shows. Piece names are checked against the
   open part first; an unknown one is an `invalid` reply and changes nothing.

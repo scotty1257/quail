@@ -71,6 +71,7 @@ describe('valid and invalid frame fixtures', () => {
       'request-turn-submit-queued.json',
       'request-turn-submit.json',
       'request-viewer-camera.json',
+      'request-viewer-clip.json',
       'request-viewer-flag.json',
       'request-viewer-mesh.json',
       'request-viewer-select.json',
@@ -128,7 +129,7 @@ describe('request params are checked against their method', () => {
   });
 
   it('has a params schema for each method, the hub and data methods included', () => {
-    expect(Object.keys(methodSchemas)).toHaveLength(40);
+    expect(Object.keys(methodSchemas)).toHaveLength(41);
     expect(Object.keys(methodSchemas)).toEqual(
       expect.arrayContaining(['session.attach', 'config.set', 'files.complete', 'viewer.mesh', 'viewer.snapshot']),
     );

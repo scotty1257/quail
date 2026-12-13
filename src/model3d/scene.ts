@@ -62,6 +62,13 @@ export const cameraSchema: z.ZodType<Camera> = z.strictObject({
   projection: z.enum(['perspective', 'orthographic']),
 });
 
+/** A clip as it may arrive from outside the engine (a viewer's clip control, a saved scene): strict and finite. */
+export const clipSchema: z.ZodType<Clip> = z.strictObject({
+  axis: z.enum(['x', 'y', 'z']),
+  position: finite.refine((p) => p >= 0 && p <= 1, 'must be between 0 and 1'),
+  flip: z.boolean(),
+});
+
 /**
  * The scene as it may arrive from outside the engine: a client's frame, or the saved session's column. Strict, so a
  * field quail doesn't know is refused rather than carried along, and every number finite.
@@ -74,13 +81,7 @@ export const sceneSchema: z.ZodType<Scene> = z.strictObject({
     mtimeMs: finite,
   }),
   camera: cameraSchema,
-  clip: z
-    .strictObject({
-      axis: z.enum(['x', 'y', 'z']),
-      position: finite.refine((p) => p >= 0 && p <= 1, 'must be between 0 and 1'),
-      flip: z.boolean(),
-    })
-    .optional(),
+  clip: clipSchema.optional(),
   partColor: z.string().regex(HEX),
   colors: z.record(z.string().regex(PIECE), z.string().regex(HEX)),
   selection: z.array(z.string().regex(PIECE)),

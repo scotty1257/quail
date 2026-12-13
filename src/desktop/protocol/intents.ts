@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { cameraSchema, MAX_FLAG_TEXT } from '../../model3d/scene';
+import { cameraSchema, clipSchema, MAX_FLAG_TEXT } from '../../model3d/scene';
 
 /**
  * The answer to an approval: a plain verb, a note the model should read instead, or the command with the user's
@@ -130,6 +130,8 @@ function viewerMethodSchemas() {
     }),
     /** The owner's camera after a hand move, so the next snapshot is the view on screen. */
     'viewer.camera': z.strictObject({ sessionId, camera: cameraSchema }),
+    /** The owner's clip from the pane's controls (null: off), so a snapshot shows the cut on the owner's screen. */
+    'viewer.clip': z.strictObject({ sessionId, clip: clipSchema.nullable() }),
     'viewer.select': z.strictObject({ sessionId, selection: z.array(piece).max(200) }),
     /** target and text add a flag; id and text change one; id and remove take one off. */
     'viewer.flag': z.strictObject({

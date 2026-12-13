@@ -213,6 +213,7 @@ export class SessionHost {
         return this.answerPrompt(live, frame.params.promptId, frame.params.value);
       case 'viewer.snapshot':
       case 'viewer.camera':
+      case 'viewer.clip':
       case 'viewer.select':
       case 'viewer.flag':
         return this.viewerRequest(frame);

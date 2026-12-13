@@ -69,6 +69,7 @@ const requestFrame = z.discriminatedUnion('method', [
   requestFor('viewer.mesh'),
   requestFor('viewer.snapshot'),
   requestFor('viewer.camera'),
+  requestFor('viewer.clip'),
   requestFor('viewer.select'),
   requestFor('viewer.flag'),
 ]);

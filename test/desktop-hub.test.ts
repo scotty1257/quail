@@ -527,7 +527,7 @@ describe('the 3D viewer through the hub', () => {
     expect(reply.ok).toBe(false);
     if (!reply.ok) expect(reply.error.code).toBe('notFound');
     expect(stranger.binaries).toHaveLength(0);
-    for (const method of ['viewer.select', 'viewer.camera', 'viewer.flag', 'viewer.snapshot']) {
+    for (const method of ['viewer.select', 'viewer.camera', 'viewer.clip', 'viewer.flag', 'viewer.snapshot']) {
       const refused = await stranger.call(method, { sessionId, selection: ['f1'] });
       expect(refused.ok, method).toBe(false);
     }
@@ -566,6 +566,31 @@ describe('the 3D viewer through the hub', () => {
     }
     expect((await viewer.call('viewer.flag', { sessionId, id: 1, remove: true })).ok).toBe(true);
     expect(latest(viewer).flags).toEqual([]);
+  });
+
+  it('viewer.clip sets and clears the scene clip and announces it to every follower', async () => {
+    const { owner, viewer, sessionId } = await withPart();
+    const clip = { axis: 'y', position: 0.25, flip: true };
+    expect((await viewer.call('viewer.clip', { sessionId, clip })).ok).toBe(true);
+    const ownerScenes = () =>
+      owner.events().flatMap((f) => (f.controller?.kind === 'viewer.scene' ? [f.controller] : []));
+    expect(viewer.scenes().at(-1)?.scene).toHaveProperty('clip', clip);
+    expect(ownerScenes().at(-1)?.scene).toHaveProperty('clip', clip);
+    expect((await viewer.call('viewer.clip', { sessionId, clip: null })).ok).toBe(true);
+    expect(viewer.scenes().at(-1)?.scene).not.toHaveProperty('clip');
+  });
+
+  it('viewer.clip is refused for a session the client does not follow, and out of range is invalid', async () => {
+    const { viewer, sessionId } = await withPart();
+    const stranger = new FakeViewer(hub);
+    const refused = await stranger.call('viewer.clip', { sessionId, clip: null });
+    expect(refused.ok).toBe(false);
+    if (!refused.ok) expect(refused.error.code).toBe('notFound');
+    const before = viewer.scenes().length;
+    const reply = await viewer.call('viewer.clip', { sessionId, clip: { axis: 'z', position: 1.5, flip: false } });
+    expect(reply.ok).toBe(false);
+    if (!reply.ok) expect(reply.error.code).toBe('invalid');
+    expect(viewer.scenes()).toHaveLength(before);
   });
 
   it('viewer.select with an unknown piece is an invalid reply and changes nothing', async () => {
