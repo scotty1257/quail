@@ -1,0 +1,143 @@
+import type { Config } from '../src/config';
+import { type FramePort, serveChannel } from '../src/desktop/channel';
+import { SessionHub } from '../src/desktop/hub';
+import { closeDb as closeStore } from '../src/store/db';
+import { QUAIL_VERSION } from '../src/version';
+import { type EngineToMain, isAttentionKind, type MainToEngine } from './messages';
+
+/**
+ * The engine's side of the desktop app: one SessionHub for every window, each window served over its own port as the
+ * browser's WebSocket is, and a line to the main process for what needs the owner. No import from the `electron`
+ * package, so vitest runs it under plain Node; electron/engine.ts plugs in the real ports.
+ */
+
+/** The engine's line to the main process: process.parentPort in the app, a fake in the tests. */
+export interface ParentChannel {
+  post(msg: EngineToMain): void;
+  /** `port` is the window's end of its channel; only a `connect` carries one. */
+  onMessage(fn: (msg: MainToEngine, port?: FramePort) => void): void;
+}
+
+export interface EngineOptions {
+  config: Config;
+  parent: ParentChannel;
+  /** The folders a conversation may run in: the owner's home folder in the app, a temp folder in the tests. */
+  roots: string[];
+  /** Reads an answer aloud after /say. The tests pass a fake, so nothing speaks. */
+  speak?: (md: string) => void;
+  /** Closes the memory database at shutdown. Default closeDb from src/store/db; the tests pass a fake. */
+  closeDb?: () => void;
+}
+
+export interface Engine {
+  hub: SessionHub;
+  /** Saves and closes every conversation, closes the database, then posts `closed`. Every call gets the same run. */
+  shutdown(): Promise<void>;
+}
+
+/**
+ * Starts the engine and posts `ready`. Each `connect` serves its port as the operator: only the main process hands
+ * out ports, and only to the app's own windows, so that client may change machine settings. Every conversation's
+ * attention frames go to the main process whether or not a window shows it, so closing a window never hides an
+ * approval. A port that arrives once shutdown has begun is closed: a conversation it opened would never be saved.
+ */
+export function startEngine(o: EngineOptions): Engine {
+  const hub = new SessionHub({ config: o.config, roots: o.roots, ...(o.speak ? { speak: o.speak } : {}) });
+  const stopObserving = hub.observe(({ sessionId, cwd, frame }) => {
+    const controller = frame.controller;
+    if (isAttentionKind(controller?.kind)) o.parent.post({ type: 'attention', sessionId, cwd, controller });
+  });
+
+  let stopping: Promise<void> | undefined;
+  const shutdown = () => {
+    stopping ??= closeEverything(hub, o.closeDb ?? closeStore, () => {
+      stopObserving();
+      o.parent.post({ type: 'closed' });
+    });
+    return stopping;
+  };
+
+  o.parent.onMessage((msg, port) => {
+    switch (msg.type) {
+      case 'connect':
+        if (!port) return;
+        if (stopping) return port.close('Quail is quitting.');
+        return serveChannel(port, hub, { operator: true });
+      case 'shutdown':
+        void shutdown();
+        return;
+    }
+  });
+
+  o.parent.post({
+    type: 'ready',
+    version: QUAIL_VERSION,
+    notify: { on: o.config.ui.notify, afterSeconds: o.config.ui.notifyAfter },
+  });
+  return { hub, shutdown };
+}
+
+/**
+ * Saves and closes every conversation, then the database, then calls `done`. Each step runs even when an earlier one
+ * failed, so a broken conversation can't keep the database open or the app from quitting. The attention frames
+ * closing sends (an interrupted turn ending) still reach the main process, so its counts come back to zero.
+ */
+async function closeEverything(hub: SessionHub, closeDb: () => void, done: () => void): Promise<void> {
+  try {
+    await hub.closeAll();
+  } catch (e) {
+    process.stderr.write(`The engine could not save every conversation: ${messageOf(e)}\n`);
+  }
+  try {
+    closeDb();
+  } catch (e) {
+    process.stderr.write(`The engine could not close the memory database: ${messageOf(e)}\n`);
+  }
+  done();
+}
+
+/** The part of Electron's MessagePortMain the adapter uses, so it runs and is tested without Electron. */
+export interface MainPortLike {
+  on(event: 'message', listener: (e: { data: unknown }) => void): unknown;
+  on(event: 'close', listener: () => void): unknown;
+  postMessage(message: string): void;
+  start(): void;
+  close(): void;
+}
+
+/**
+ * A window's MessagePortMain as a FramePort. Electron fires `close` only when the other end disconnects, not when this
+ * end calls close(), and serveChannel relies on onClose to detach its client and clear its timer, so close() runs the
+ * handlers itself. Either way they run once. Anything but a string arrives as binary, so the channel refuses and
+ * counts it. Messages wait in the port until a listener is added, so it starts there.
+ */
+export function messagePortFrames(port: MainPortLike): FramePort {
+  const closeHandlers: (() => void)[] = [];
+  let closed = false;
+  const hangUp = () => {
+    if (closed) return;
+    closed = true;
+    for (const fn of closeHandlers) fn();
+  };
+  port.on('close', hangUp);
+  return {
+    post: (text) => {
+      if (!closed) port.postMessage(text);
+    },
+    onMessage: (fn) => {
+      port.on('message', (e) => (typeof e.data === 'string' ? fn(e.data) : fn('', true)));
+      port.start();
+    },
+    onClose: (fn) => {
+      closeHandlers.push(fn);
+    },
+    close: () => {
+      port.close();
+      hangUp();
+    },
+  };
+}
+
+function messageOf(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}

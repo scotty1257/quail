@@ -1,0 +1,367 @@
+import { EventEmitter } from 'node:events';
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { type Engine, messagePortFrames, type ParentChannel, startEngine } from '../electron/engine-core';
+import { ATTENTION_KINDS, asMainToEngine, type EngineToMain, type MainToEngine } from '../electron/messages';
+import { type Config, DEFAULTS } from '../src/config';
+import type { FramePort } from '../src/desktop/channel';
+import { PROTOCOL } from '../src/desktop/protocol';
+import * as store from '../src/store/db';
+import { QUAIL_VERSION } from '../src/version';
+import { FakeOllama } from './fake-ollama';
+
+const fake = new FakeOllama();
+const TIMEOUT_MS = 15_000;
+let root = '';
+let engine: Engine | undefined;
+let nextId = 0;
+
+beforeAll(async () => {
+  await fake.start();
+});
+afterAll(() => fake.close());
+
+beforeEach(() => {
+  fake.reset();
+  root = realpathSync(mkdtempSync(join(tmpdir(), 'quail-engine-root-')));
+});
+afterEach(async () => {
+  await engine?.shutdown();
+  engine = undefined;
+});
+
+function testConfig(): Config {
+  const models = Object.fromEntries(Object.keys(DEFAULTS.models).map((k) => [k, 'small'])) as Config['models'];
+  return {
+    ...structuredClone(DEFAULTS),
+    host: fake.host,
+    grounding: 'off',
+    checkpoints: false,
+    models,
+    memory: { capture: 'off', remote: '' },
+  };
+}
+
+/**
+ * The main process's side of the engine: what the engine posted, and a way to send it a message. Posted messages go
+ * through structuredClone, as Electron's parentPort does, so one that can't cross the process boundary fails here.
+ */
+function fakeParent() {
+  const posted: EngineToMain[] = [];
+  let handler: (msg: MainToEngine, port?: FramePort) => void = () => {};
+  const parent: ParentChannel = {
+    post: (msg) => posted.push(structuredClone(msg)),
+    onMessage: (fn) => {
+      handler = fn;
+    },
+  };
+  const send = (msg: MainToEngine, port?: FramePort) => handler(msg, port);
+  return { parent, posted, send };
+}
+
+/** Starts an engine on the fake model with a fake voice and a fake closeDb; the test's afterEach shuts it down. */
+function start(o: { config?: Config; closeDb?: () => void } = {}) {
+  const p = fakeParent();
+  const closeDb = o.closeDb ?? (() => {});
+  engine = startEngine({ config: o.config ?? testConfig(), parent: p.parent, roots: [root], speak: () => {}, closeDb });
+  return { ...p, engine };
+}
+
+/** A window's end of a channel, in memory: what the engine sent it, a way to send frames, and how it was closed. */
+function memoryPort() {
+  const received: Record<string, unknown>[] = [];
+  let onMessage: (text: string, isBinary?: boolean) => void = () => {};
+  const closeHandlers: (() => void)[] = [];
+  const state = { closed: false, reason: undefined as string | undefined };
+  const port: FramePort = {
+    post: (text) => received.push(JSON.parse(text)),
+    onMessage: (fn) => {
+      onMessage = fn;
+    },
+    onClose: (fn) => {
+      closeHandlers.push(fn);
+    },
+    close: (reason) => {
+      state.closed = true;
+      state.reason = reason;
+      for (const fn of closeHandlers) fn();
+    },
+  };
+  const send = (frame: unknown) => onMessage(JSON.stringify(frame));
+  const hangUp = () => {
+    for (const fn of closeHandlers) fn();
+  };
+  const events = () => received.filter((f) => f.kind === 'event');
+  async function call(method: string, params: Record<string, unknown>) {
+    const requestId = `r${++nextId}`;
+    send({ kind: 'request', requestId, method, params });
+    return waitFor(
+      () => received.find((f) => f.kind === 'reply' && f.requestId === requestId),
+      `the reply to ${method}`,
+    ) as Promise<{ ok: boolean; result?: Record<string, unknown>; error?: { code: string } }>;
+  }
+  async function result(method: string, params: Record<string, unknown>) {
+    const reply = await call(method, params);
+    if (!reply.ok || !reply.result) throw new Error(`${method}: ${reply.error?.code}`);
+    return reply.result;
+  }
+  return { port, received, send, hangUp, events, call, result, state };
+}
+
+const hello = {
+  kind: 'hello',
+  protocol: { major: PROTOCOL.major, minor: PROTOCOL.minor },
+  client: { name: 'test', version: '0' },
+  requires: [],
+};
+
+/** A window connected to the engine that has said hello. */
+function connect(send: (msg: MainToEngine, port?: FramePort) => void) {
+  const window = memoryPort();
+  send({ type: 'connect' }, window.port);
+  window.send(hello);
+  return window;
+}
+
+async function waitFor<T>(pick: () => T | undefined, what: string): Promise<T> {
+  const deadline = Date.now() + TIMEOUT_MS;
+  for (;;) {
+    const found = pick();
+    if (found !== undefined) return found;
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
+    await new Promise((r) => setTimeout(r, 5));
+  }
+}
+
+function projectDir() {
+  const dir = join(root, `p${++nextId}`);
+  mkdirSync(dir);
+  return dir;
+}
+
+/** Scripts a code-mode turn whose edit of a.txt in `cwd` waits for the owner's approval, then replies "done". */
+function scriptApprovalTurn(cwd: string): void {
+  writeFileSync(join(cwd, 'a.txt'), 'v1\n');
+  fake.script = [
+    {
+      tool_calls: [
+        { function: { name: 'edit_file', arguments: { path: 'a.txt', old_string: 'v1', new_string: 'v2' } } },
+      ],
+    },
+    { content: 'done' },
+  ];
+}
+
+type Attention = Extract<EngineToMain, { type: 'attention' }>;
+const attentionOf = (posted: EngineToMain[]) => posted.filter((m): m is Attention => m.type === 'attention');
+const kindOf = (m: Attention) => (m.controller as { kind?: string }).kind;
+
+describe('the engine process', () => {
+  it('posts ready with the version and the notify settings', () => {
+    const config = testConfig();
+    config.ui.notify = false;
+    config.ui.notifyAfter = 42;
+    const { posted } = start({ config });
+    expect(posted).toEqual([{ type: 'ready', version: QUAIL_VERSION, notify: { on: false, afterSeconds: 42 } }]);
+  });
+
+  it('a connected port answers hello with ready and can open a conversation in a folder inside the root', async () => {
+    const { send } = start();
+    const window = connect(send);
+    expect(window.received[0]).toMatchObject({ kind: 'ready', protocol: { major: PROTOCOL.major } });
+
+    const cwd = projectDir();
+    const opened = await window.result('session.open', { cwd, mode: 'chat' });
+    expect(opened).toMatchObject({ cwd, mode: 'chat' });
+    expect(typeof opened.sessionId).toBe('string');
+
+    const outside = realpathSync(mkdtempSync(join(tmpdir(), 'quail-engine-outside-')));
+    const refused = await window.call('session.open', { cwd: outside, mode: 'chat' });
+    expect(refused.error?.code).toBe('untrusted');
+  });
+
+  it("a connected port is the app's own window, so it may change machine settings", async () => {
+    const { send } = start();
+    const window = connect(send);
+    const { fields } = (await window.result('config.fields', {})) as { fields: { key: string; editable: boolean }[] };
+    expect(fields.find((f) => f.key === 'autoApprove')?.editable).toBe(true);
+  });
+
+  it('an approval in a conversation with no port attached is posted as attention', async () => {
+    const { send, posted, engine } = start();
+    const cwd = projectDir();
+    scriptApprovalTurn(cwd);
+    const window = connect(send);
+    const sessionId = (await window.result('session.open', { cwd, mode: 'code' })).sessionId as string;
+    await window.result('turn.submit', { sessionId, text: 'edit it' });
+    window.hangUp();
+    expect(engine.hub.live()).toEqual([expect.objectContaining({ sessionId, clients: 0 })]);
+
+    const asked = await waitFor(
+      () => attentionOf(posted).find((m) => kindOf(m) === 'approval.requested'),
+      'the approval to be posted',
+    );
+    expect(asked).toEqual({
+      type: 'attention',
+      sessionId,
+      cwd,
+      controller: expect.objectContaining({ kind: 'approval.requested', decisionId: expect.any(String) }),
+    });
+    expect(window.events().some((f) => (f.controller as { kind?: string })?.kind === 'approval.requested')).toBe(false);
+  });
+
+  it("frames that aren't attention kinds are not posted", async () => {
+    const { send, posted } = start();
+    fake.script = [{ content: 'Hello.' }];
+    const window = connect(send);
+    const sessionId = (await window.result('session.open', { cwd: projectDir(), mode: 'chat' })).sessionId as string;
+    await window.result('turn.submit', { sessionId, text: 'hi' });
+    await waitFor(() => attentionOf(posted).find((m) => kindOf(m) === 'turn.ended'), 'the turn to end');
+    await window.result('command.invoke', { sessionId, line: '/context' });
+
+    const controllerKinds = window.events().map((f) => (f.controller as { kind?: string } | undefined)?.kind);
+    // The window saw the streamed answer (event frames) and a command's output (a controller kind that isn't attention).
+    expect(controllerKinds).toContain(undefined);
+    expect(controllerKinds).toContain('command.output');
+    expect(ATTENTION_KINDS).not.toContain('command.output');
+    expect(posted.map((m) => m.type)).toEqual(['ready', 'attention', 'attention']);
+    expect(attentionOf(posted).map(kindOf)).toEqual(['turn.started', 'turn.ended']);
+  });
+
+  it('shutdown saves and closes every conversation, then posts closed', async () => {
+    const atCloseDb: { live: number; posted: EngineToMain[] }[] = [];
+    const { send, posted, engine } = start({
+      closeDb: () => atCloseDb.push({ live: engine.hub.live().length, posted: [...posted] }),
+    });
+
+    fake.script = [{ content: 'Hello.' }];
+    const window = connect(send);
+    const chat = (await window.result('session.open', { cwd: projectDir(), mode: 'chat' })).sessionId as string;
+    await window.result('turn.submit', { sessionId: chat, text: 'hi' });
+    await waitFor(() => attentionOf(posted).find((m) => kindOf(m) === 'turn.ended'), 'the chat turn to end');
+
+    const cwd = projectDir();
+    scriptApprovalTurn(cwd);
+    const code = (await window.result('session.open', { cwd, mode: 'code' })).sessionId as string;
+    await window.result('turn.submit', { sessionId: code, text: 'edit it' });
+    await waitFor(() => attentionOf(posted).find((m) => kindOf(m) === 'approval.requested'), 'the approval');
+    expect(engine.hub.live()).toHaveLength(2);
+
+    send({ type: 'shutdown' });
+    await waitFor(() => posted.find((m) => m.type === 'closed'), 'closed');
+
+    // The database closed once, after closeAll had finished: the turn waiting on its approval had been interrupted
+    // and its end posted, so the main process's running count is back to zero. closed came after, and last.
+    expect(atCloseDb).toHaveLength(1);
+    expect(atCloseDb[0].live).toBe(0);
+    const codeKinds = attentionOf(atCloseDb[0].posted)
+      .filter((m) => m.sessionId === code)
+      .map(kindOf);
+    expect(codeKinds).toEqual(expect.arrayContaining(['turn.started', 'approval.requested', 'turn.ended']));
+    expect(atCloseDb[0].posted.some((m) => m.type === 'closed')).toBe(false);
+    expect(engine.hub.live()).toEqual([]);
+    expect(posted.filter((m) => m.type === 'closed')).toHaveLength(1);
+    expect(posted.at(-1)).toEqual({ type: 'closed' });
+    const saved = (id: string) => JSON.stringify(store.loadSession(id)?.messages ?? []);
+    expect(saved(chat)).toContain('Hello.');
+    expect(saved(code)).toContain('edit it');
+  });
+
+  it('a second shutdown waits for the first, and closed is posted once', async () => {
+    let closes = 0;
+    const { posted, engine } = start({ closeDb: () => closes++ });
+    await Promise.all([engine.shutdown(), engine.shutdown()]);
+    await engine.shutdown();
+    expect(closes).toBe(1);
+    expect(posted.filter((m) => m.type === 'closed')).toHaveLength(1);
+  });
+
+  it('a port that connects once shutdown has begun is closed, not served', async () => {
+    const { send, engine } = start();
+    const stopping = engine.shutdown();
+    const late = memoryPort();
+    send({ type: 'connect' }, late.port);
+    late.send(hello);
+    await stopping;
+    expect(late.state.closed).toBe(true);
+    expect(late.received).toEqual([]);
+  });
+
+  it('a connect without a port is ignored', () => {
+    const { send, posted } = start();
+    expect(() => send({ type: 'connect' })).not.toThrow();
+    expect(posted.map((m) => m.type)).toEqual(['ready']);
+  });
+});
+
+describe("the engine's messages from the main process", () => {
+  it('reads connect and shutdown, and refuses anything else', () => {
+    expect(asMainToEngine({ type: 'connect' })).toEqual({ type: 'connect' });
+    expect(asMainToEngine({ type: 'shutdown' })).toEqual({ type: 'shutdown' });
+    for (const bad of [undefined, null, 'connect', 42, [], {}, { type: 'quit' }, { type: 7 }]) {
+      expect(asMainToEngine(bad)).toBeUndefined();
+    }
+  });
+});
+
+/** Stands in for Electron's MessagePortMain: an emitter with postMessage, start and close. */
+class FakeMainPort extends EventEmitter {
+  posted: unknown[] = [];
+  started = false;
+  closed = false;
+  postMessage(message: unknown) {
+    this.posted.push(message);
+  }
+  start() {
+    this.started = true;
+  }
+  close() {
+    this.closed = true;
+  }
+}
+
+describe("a window's message port as a frame port", () => {
+  it('passes text through, and anything else as binary so the channel refuses it', () => {
+    const main = new FakeMainPort();
+    const port = messagePortFrames(main);
+    const got: [string, boolean | undefined][] = [];
+    port.onMessage((text, isBinary) => got.push([text, isBinary]));
+    expect(main.started).toBe(true);
+    main.emit('message', { data: '{"kind":"hello"}', ports: [] });
+    main.emit('message', { data: { kind: 'hello' }, ports: [] });
+    main.emit('message', { data: new Uint8Array([1, 2]), ports: [] });
+    expect(got).toEqual([
+      ['{"kind":"hello"}', undefined],
+      ['', true],
+      ['', true],
+    ]);
+    port.post('{"kind":"ready"}');
+    expect(main.posted).toEqual(['{"kind":"ready"}']);
+  });
+
+  it('closing it runs the close handlers once, even when the other end then disconnects', () => {
+    const main = new FakeMainPort();
+    const port = messagePortFrames(main);
+    let closes = 0;
+    port.onClose(() => closes++);
+    port.close('Too many invalid frames.');
+    expect(main.closed).toBe(true);
+    expect(closes).toBe(1);
+    main.emit('close');
+    expect(closes).toBe(1);
+    port.post('{"kind":"log"}');
+    expect(main.posted).toEqual([]);
+  });
+
+  it('the other end disconnecting runs the close handlers once', () => {
+    const main = new FakeMainPort();
+    const port = messagePortFrames(main);
+    let closes = 0;
+    port.onClose(() => closes++);
+    main.emit('close');
+    port.close();
+    expect(closes).toBe(1);
+  });
+});
