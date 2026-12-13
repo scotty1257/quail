@@ -261,6 +261,22 @@ const DANGER_PROGRAMS = new Set([
   ...['chmod', 'chown', 'npm', 'pnpm', 'yarn', 'kill', 'killall', 'pkill'],
 ]);
 
+/**
+ * `text` with the names the DANGEROUS patterns look for written in lower case wherever they stand as a word: the
+ * DANGER_PROGRAMS, and the shells a download is piped into. The Mac's volume finds /bin/rm for `RM` (#193). The
+ * reader lower-cases a program word it can find, but behind a wrapper it doesn't know (`arch -arm64 RM -rf src`), or
+ * on a line it can't read, only the whole-line patterns are left, and they match exactly. Only the names change:
+ * an option keeps its case (`git branch -D` deletes by force, `-d` does not), and so does every path.
+ */
+function namesInLowerCase(text: string): string {
+  return text.replace(DANGER_NAME, (name) => name.toLowerCase());
+}
+
+const DANGER_NAME = new RegExp(`\\b(?:${[...DANGER_PROGRAMS, 'sh', 'bash', 'zsh'].join('|')})\\b`, 'gi');
+
+/** Whether a DANGEROUS pattern matches `text` as typed, or with its program names in capitals read as the programs. */
+const matchesDanger = (pattern: RegExp, text: string) => pattern.test(text) || pattern.test(namesInLowerCase(text));
+
 /** Why a command with a variable in it may be dangerous: the variable could be the program, or the flag. */
 function unresolvedDanger(line: ShellLine): string | undefined {
   for (const { argv, unresolved } of line.commands) {
@@ -467,8 +483,10 @@ function recoverableDelete(
   recoverable: (paths: string[]) => boolean,
 ): boolean {
   if (line.opaqueOther) return false;
-  const forced = line.commands.filter((c) => RM_FORCED.test(c.raw) || RM_FORCED.test(c.argv.join(' ')));
-  if (!forced.length || forced.some((c) => c.argv[0] !== 'rm')) return false;
+  // In any case: `find app -execdir RM -rf src ;` is the same wrapper around the same rm, and its raw text must name
+  // it, or only the unwrapped `rm -rf src` is seen and the wrapper's danger is explained away with the wrong folder.
+  const forced = line.commands.filter((c) => matchesDanger(RM_FORCED, c.raw) || RM_FORCED.test(c.argv.join(' ')));
+  if (!forced.length || forced.some((c) => c.argv[0].toLowerCase() !== 'rm')) return false;
   const paths: string[] = [];
   for (const { argv, unresolved } of line.commands) {
     if (argv[0] !== 'rm') continue;
@@ -494,7 +512,7 @@ function classifyLine(cmd: string, cwd: string | undefined, root: string | undef
     recoverableDelete(line, cwd, root, o.deleteRecoverable);
   const danger =
     DANGEROUS.find(
-      ([pattern]) => !(rmExplained && pattern === RM_FORCED) && line.texts.some((text) => pattern.test(text)),
+      ([pattern]) => !(rmExplained && pattern === RM_FORCED) && line.texts.some((text) => matchesDanger(pattern, text)),
     )?.[1] ??
     argvDanger(line) ??
     unresolvedDanger(line) ??

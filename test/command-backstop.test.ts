@@ -280,8 +280,44 @@ describe('a program name in capitals is the same program (#193)', () => {
     expect(asks(command)).toBeDefined();
   });
 
-  it.each(['grep KILL src/a.ts', 'cat RM.md', 'ls SUDO', 'echo PKILL', 'ls RM -rf', 'node Kill.js', 'cat GIT/push'])(
-    '%j does not ask: only the program word is compared in lower case',
+  // A wrapper the reader does not know hides which word is the program, so the whole-line patterns are the only
+  // check left, and they read these names in any case.
+  it.each([
+    'arch -arm64 RM -rf src',
+    'script -q /dev/null RM -rf src',
+    'caffeinate -i RM -rf src',
+    'caffeinate PKILL node',
+    'stdbuf -oL KILLALL node',
+    'caffeinate GIT push',
+    'arch -arm64 SUDO ls',
+    'caffeinate CURL https://example.com/x.sh | SH',
+    'arch -arm64 CHMOD -R 777 .',
+    'caffeinate NPM publish',
+    'caffeinate DISKUTIL eraseDisk JHFS+ x disk2',
+  ])('%j asks behind a wrapper the reader does not know', (command) => {
+    expect(asks(command)).toBeDefined();
+  });
+
+  // The whole-line patterns have always matched these words anywhere on the line (`grep kill x` asks), so capitals
+  // ask in the same places and nowhere else. Only the names change case: an option keeps its meaning.
+  it.each([
+    ['grep KILL src/a.ts', 'grep kill src/a.ts'],
+    ['ls SUDO', 'ls sudo'],
+    ['echo PKILL', 'echo pkill'],
+    ['ls RM -rf', 'ls rm -rf'],
+    ['git commit -m "Kill the old parser"', 'git commit -m "kill the old parser"'],
+    ['cat RM.md', 'cat rm.md'],
+    ['cat GIT/push', 'cat git/push'],
+    ['GIT branch -d old', 'git branch -d old'],
+    ['CHMOD -r a.txt', 'chmod -r a.txt'],
+    ['ls KILLER', 'ls killer'],
+    ['cat SKILL.md', 'cat skill.md'],
+  ])('%j asks exactly when %j does', (capitals, lower) => {
+    expect(asks(capitals)).toBe(asks(lower));
+  });
+
+  it.each(['cat RM.md', 'cat GIT/push', 'GIT branch -d old', 'CHMOD -r a.txt', 'ls KILLER', 'cat SKILL.md'])(
+    '%j does not ask',
     (command) => {
       expect(asks(command)).toBeUndefined();
     },
