@@ -520,6 +520,8 @@ export function ViewerPanel({
       // Nothing is sent yet: the screen draws the black-outs on the block Done needs, and the owner looks again.
       setBlock(next.block);
       setMessage(next.said);
+      // A notice is read out by the viewer's own polite live region; an alert speaks for itself.
+      if (next.said.tone === 'notice') setSaid(next.said.text);
     } finally {
       setSaving(false);
     }
@@ -960,11 +962,7 @@ export function ViewerPanel({
           {base.notice}
         </Text>
       )}
-      {message && (
-        <p className="viewer-error" role="alert">
-          {message.text}
-        </p>
-      )}
+      <ViewerMessage said={message} />
       <div className="viewer-foot">
         {annotating && asking ? (
           // The question stands in the whole foot's place, zoom included, so on a phone it and its answers fit in the
@@ -1007,6 +1005,21 @@ export function ViewerPanel({
         {annotating ? KEYS_VIEW + KEYS_ANNOTATE : KEYS_VIEW}
       </p>
     </div>
+  );
+}
+
+/**
+ * The line under the image after a Done that sent nothing. A refusal or a failure is an alert, in the error colour;
+ * the wider black-outs are a notice in the body colour, read out by the viewer's polite live region, since nothing
+ * went wrong and the owner has only to look and choose Done again.
+ */
+export function ViewerMessage({ said }: { said: Said | undefined }): ReactNode {
+  if (!said) return null;
+  if (said.tone === 'notice') return <p className="viewer-notice">{said.text}</p>;
+  return (
+    <p className="viewer-error" role="alert">
+      {said.text}
+    </p>
   );
 }
 

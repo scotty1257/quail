@@ -372,9 +372,10 @@ describe('Done: the image that replaces the attachment', () => {
     });
     expect(saved).toMatchObject({ kind: 'saved', picture: { mime: 'image/jpeg' } });
     expect(black(again.encoded.at(-1)?.drawn ?? [])).toEqual(black(calls));
+    // Says that nothing was attached, why, what changed on the screen, and what to do next.
     expect(WIDER_BLACK_OUTS).toBe(
-      'This image is too large to send as a PNG, so it will be sent as a JPEG, whose black-outs cover a little more. ' +
-        'They are shown now: check them and choose Done again.',
+      'Not attached yet. As a PNG this image is too large, so it will be a JPEG, and its black-outs now reach the ' +
+        'next 16-pixel line, as shown. Check them, then choose Done again.',
     );
   });
 

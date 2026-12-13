@@ -3219,6 +3219,7 @@ li:hover > .message-meta > .message-actions {
 }
 
 .viewer-note,
+.viewer-notice,
 .viewer-error {
   flex: none;
   margin: 0;
@@ -3226,6 +3227,13 @@ li:hover > .message-meta > .message-actions {
 
 .viewer-error {
   color: var(--color-text-error);
+}
+
+/* What Done found to check before it sends (wider black-outs): read in the body colour, since nothing went wrong, and
+   wrapped so a phone's narrow line does not end on one word. */
+.viewer-notice {
+  color: var(--color-text-primary);
+  text-wrap: pretty;
 }
 
 /* The foot: zoom at the start, Cancel and Done at the end; in a narrow window the two wrap onto two rows. */

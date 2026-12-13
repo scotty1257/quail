@@ -1,10 +1,11 @@
+import { readFileSync } from 'node:fs';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { HIGHLIGHT_INKS, REDACT_COLOR, STROKE_WIDTHS, TEXT_INKS, TEXT_SIZES } from '../web/src/annotate';
-import { TOO_SMALL_TO_BLACK_OUT } from '../web/src/imageedit';
+import { SAVE_FAILED, TOO_SMALL_TO_BLACK_OUT, WIDER_BLACK_OUTS } from '../web/src/imageedit';
 import { AnnotateTools, stageKey, TOOLS, ToolOptions, ZoomControls } from '../web/src/views/ImageTools';
-import { ImageViewer, ViewerPanel } from '../web/src/views/ImageViewer';
+import { ImageViewer, ViewerMessage, ViewerPanel } from '../web/src/views/ImageViewer';
 
 /** What the viewer last handed Astryx's Dialog: a static render cannot press, so the test calls what a press would. */
 const seen = vi.hoisted(() => ({
@@ -260,6 +261,35 @@ describe('the viewer', () => {
   it('is closed, with nothing drawn, while there is no image', () => {
     html(createElement(ImageViewer, { image: undefined, onClose: noop }));
     expect(seen.dialog?.isOpen).toBe(false);
+  });
+});
+
+describe('what a Done that sent nothing says under the image', () => {
+  const line = (said: Parameters<typeof ViewerMessage>[0]['said']) => html(createElement(ViewerMessage, { said }));
+  /** Every declaration given to the class, in the rules that name it alone or with others. */
+  const rule = (name: string) =>
+    [...readFileSync('web/src/app.css', 'utf8').matchAll(new RegExp(`\\.${name}\\s*\\{([^}]*)\\}`, 'g'))]
+      .map((m) => m[1])
+      .join('');
+
+  it('shows the wider black-outs as a notice in the body colour, not as an error', () => {
+    const out = line({ tone: 'notice', text: WIDER_BLACK_OUTS });
+    expect(out).toBe(`<p class="viewer-notice">${WIDER_BLACK_OUTS}</p>`);
+    expect(out).not.toContain('role="alert"');
+    expect(out).not.toContain('viewer-error');
+    expect(rule('viewer-notice')).toContain('color: var(--color-text-primary)');
+    expect(rule('viewer-notice')).not.toContain('error');
+    // Wrapped so a phone's narrow line does not end on one word.
+    expect(rule('viewer-notice')).toContain('text-wrap: pretty');
+  });
+
+  it('keeps a refusal or a failure an alert in the error colour', () => {
+    expect(line({ tone: 'alert', text: SAVE_FAILED })).toBe(`<p class="viewer-error" role="alert">${SAVE_FAILED}</p>`);
+    expect(rule('viewer-error')).toContain('color: var(--color-text-error)');
+  });
+
+  it('shows nothing while there is nothing to say', () => {
+    expect(line(undefined)).toBe('');
   });
 });
 

@@ -240,10 +240,13 @@ export const SAVE_FAILED = 'The browser could not save the edited image. Choose 
 export const TOO_SMALL_TO_BLACK_OUT =
   'That area was too small to black out. Drag across what to hide, or zoom in first.';
 
-/** Said when Done found it must save on coarser blocks than the screen showed, and now shows them. */
+/**
+ * Said when Done found it must save on coarser blocks than the screen showed, and now shows them: a notice, not an
+ * error, since nothing went wrong and the owner has one thing to do.
+ */
 export const WIDER_BLACK_OUTS =
-  'This image is too large to send as a PNG, so it will be sent as a JPEG, whose black-outs cover a little more. ' +
-  'They are shown now: check them and choose Done again.';
+  'Not attached yet. As a PNG this image is too large, so it will be a JPEG, and its black-outs now reach the ' +
+  'next 16-pixel line, as shown. Check them, then choose Done again.';
 
 /** A canvas to draw the export on, and its encoder. The viewer gives a real one; a test gives a recorder. */
 export interface Easel {
