@@ -2,9 +2,9 @@ import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { List } from '@astryxdesign/core/List';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { parseRoute, routePath } from '../web/src/router';
-import { ApproveView, approveDevice, pendingDevice } from '../web/src/views/Approve';
+import { ApprovePage, ApproveView, approveDevice, pendingDevice } from '../web/src/views/Approve';
 import { SUGGESTIONS } from '../web/src/views/Brand';
 import { HealthPage } from '../web/src/views/Health';
 import { HomePage } from '../web/src/views/Home';
@@ -97,7 +97,7 @@ describe('labels, loading and empty states', () => {
     expect(html(pages[2])).toMatch(/>Search memory<\/span><\/label>/);
     expect(html(pages[3])).toMatch(/>Repository address<\/span><\/label>/);
     expect(html(pages[3])).toMatch(/>Folder name \(optional\)<\/span><\/label>/);
-    expect(html(pages[4])).toContain('<span class="field-label">Device name</span>');
+    expect(html(pages[4])).toMatch(/>Device name<\/span><\/label>/);
   });
 
   it("a long pick's search box has a visible label", () => {
@@ -145,7 +145,7 @@ describe('labels, loading and empty states', () => {
     expect(home.lastIndexOf('</div>')).toBeGreaterThan(first);
   });
 
-  it('sign-in pages keep their quail heading and add the bird and the egg', () => {
+  it('sign-in pages show the bird once, with the quail heading and no egg', () => {
     const pages = [
       createElement(Enroll, { onSignedIn: () => {}, token: 'abc' }),
       createElement(SignIn, { onSignedIn: () => {} }),
@@ -153,8 +153,28 @@ describe('labels, loading and empty states', () => {
     for (const page of pages) {
       const out = html(page);
       expect(out).toMatch(/<h1[^>]*>quail<\/h1>/);
-      expect(out.match(/class="pixel-sprite"/g)).toHaveLength(1);
-      expect(out.match(/class="pixel-egg"/g)).toHaveLength(1);
+      expect(out.match(/class="pixel-sprite /g)).toHaveLength(1);
+      expect(out).not.toContain('pixel-egg');
+      expect(badNesting(out)).toEqual([]);
+    }
+  });
+
+  it('SignIn and Enroll are the page, so each has one main landmark; the approve view sits in the shell and has none', () => {
+    for (const page of [
+      createElement(Enroll, { onSignedIn: () => {}, token: 'abc' }),
+      createElement(Enroll, { onSignedIn: () => {}, token: '' }),
+      createElement(SignIn, { onSignedIn: () => {} }),
+    ])
+      expect(html(page).match(/<main\b/g)).toHaveLength(1);
+    const link = { device: 'studio mac', check: 'A1B2C3' };
+    const approve = html(createElement(ApproveView, { link, onApprove: () => {} }));
+    expect(approve).not.toMatch(/<main\b/);
+    expect(badNesting(approve)).toEqual([]);
+    vi.stubGlobal('location', { hash: '#code' });
+    try {
+      expect(html(createElement(ApprovePage))).not.toMatch(/<main\b/);
+    } finally {
+      vi.unstubAllGlobals();
     }
   });
 

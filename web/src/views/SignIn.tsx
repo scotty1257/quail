@@ -1,20 +1,39 @@
+import { Button } from '@astryxdesign/core/Button';
+import { Card } from '@astryxdesign/core/Card';
+import { Heading } from '@astryxdesign/core/Heading';
+import { Text } from '@astryxdesign/core/Text';
+import { TextInput } from '@astryxdesign/core/TextInput';
 import { type ReactNode, useState } from 'react';
 import { enrolPasskey, signInWithPasskey } from '../webauthn';
-import { BrandMark } from './Brand';
-import { ErrorLine, InlineField, usePending } from './page';
+import { Bird } from './Bird';
+import { ErrorLine, usePending } from './page';
+
+/**
+ * The window's one landmark for a page that stands alone (sign in, enrol): a centred card with the bird and the
+ * name. The card margin centres it on both axes and, unlike align-items, lets a short window scroll to the top.
+ */
+function SignInFrame({ children }: { children: ReactNode }): ReactNode {
+  return (
+    <main className="sign-in">
+      <Card className="sign-in-card" padding={6}>
+        <Bird size="lg" />
+        <Heading level={1}>quail</Heading>
+        {children}
+      </Card>
+    </main>
+  );
+}
 
 /** Sign in with a passkey this device holds. */
 export function SignIn({ onSignedIn }: { onSignedIn: () => void }): ReactNode {
   const [error, setError] = useState<string>();
   const [working, setWorking] = useState(false);
   return (
-    <main className="home sign-in">
-      <BrandMark />
-      <h1 className="sr-only">quail</h1>
-      <button
-        type="button"
-        className="primary"
-        disabled={working}
+    <SignInFrame>
+      <Button
+        variant="primary"
+        label="Sign in with your passkey"
+        isDisabled={working}
         onClick={() => {
           setWorking(true);
           signInWithPasskey()
@@ -22,12 +41,10 @@ export function SignIn({ onSignedIn }: { onSignedIn: () => void }): ReactNode {
             .catch((e: Error) => setError(e.name === 'NotAllowedError' ? 'Sign-in was cancelled.' : e.message))
             .finally(() => setWorking(false));
         }}
-      >
-        Sign in with your passkey
-      </button>
+      />
       <ErrorLine text={error} />
-      <p className="muted">New device? Run quail web enroll on the server and open the link it prints here.</p>
-    </main>
+      <Text type="supporting">New device? Run quail web enroll on the server and open the link it prints here.</Text>
+    </SignInFrame>
   );
 }
 
@@ -47,19 +64,15 @@ export function Enroll({
   const [creating, run] = usePending();
   if (!token) {
     return (
-      <main className="home sign-in">
-        <BrandMark />
-        <h1 className="sr-only">quail</h1>
-        <p>This page needs a link from the server. Run quail web enroll there and open the link it prints.</p>
-      </main>
+      <SignInFrame>
+        <Text>This page needs a link from the server. Run quail web enroll there and open the link it prints.</Text>
+      </SignInFrame>
     );
   }
   return (
-    <main className="home sign-in">
-      <BrandMark />
-      <h1 className="sr-only">quail</h1>
+    <SignInFrame>
       <form
-        className="inline-form"
+        className="sign-in-form"
         onSubmit={(e) => {
           e.preventDefault();
           run(async () => {
@@ -74,14 +87,15 @@ export function Enroll({
             .catch((err: Error) => setError(err.message));
         }}
       >
-        <InlineField label="Device name">
-          <input value={device} onChange={(e) => setDevice(e.target.value)} placeholder="iPhone" />
-        </InlineField>
-        <button type="submit" className="primary" disabled={creating}>
-          {creating ? 'Creating…' : 'Create a passkey'}
-        </button>
+        <TextInput label="Device name" value={device} onChange={setDevice} placeholder="iPhone" />
+        <Button
+          type="submit"
+          variant="primary"
+          label={creating ? 'Creating…' : 'Create a passkey'}
+          isDisabled={creating}
+        />
       </form>
       <ErrorLine text={error} />
-    </main>
+    </SignInFrame>
   );
 }

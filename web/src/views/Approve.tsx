@@ -1,5 +1,9 @@
+import { Button } from '@astryxdesign/core/Button';
+import { Card } from '@astryxdesign/core/Card';
+import { Heading } from '@astryxdesign/core/Heading';
+import { Text } from '@astryxdesign/core/Text';
 import { type ReactNode, useEffect, useState } from 'react';
-import { BrandMark } from './Brand';
+import { Bird } from './Bird';
 import { ErrorLine } from './page';
 
 /** The device a `quail remote login` link is for, and the letters its terminal printed. */
@@ -33,19 +37,20 @@ export async function approveDevice(code: string, fetchFn: typeof fetch = fetch)
 
 /** The question the owner answers: this device, with these letters, may sync memory. */
 export function ApproveView({ link, onApprove }: { link: PendingDevice; onApprove: () => void }): ReactNode {
+  // A div, not main: this page renders inside the Shell, whose AppShell already is the page's main landmark.
   return (
-    <main className="home sign-in">
-      <BrandMark />
-      <h1>Link a device</h1>
-      <p>
-        <strong>{link.device}</strong> wants to sync memory with this quail. Approve it only if its terminal shows{' '}
-        <strong>{link.check}</strong>.
-      </p>
-      <button type="button" className="primary" onClick={onApprove}>
-        Approve {link.device}
-      </button>
-      <p className="muted">To remove it later, use Signed-in devices in Settings.</p>
-    </main>
+    <div className="sign-in sign-in-inline">
+      <Card className="sign-in-card" padding={6}>
+        <Bird size="lg" />
+        <Heading level={1}>Link a device</Heading>
+        <Text>
+          <strong>{link.device}</strong> wants to sync memory with this quail. Approve it only if its terminal shows{' '}
+          <strong>{link.check}</strong>.
+        </Text>
+        <Button variant="primary" label={`Approve ${link.device}`} onClick={onApprove} />
+        <Text type="supporting">To remove it later, use Signed-in devices in Settings.</Text>
+      </Card>
+    </div>
   );
 }
 
@@ -61,8 +66,8 @@ export function ApprovePage(): ReactNode {
   useEffect(() => {
     if (code) pendingDevice(code).then(setLink, (e: Error) => setError(e.message));
   }, [code]);
-  if (!code) return <p className="muted">This page needs the link quail remote login prints.</p>;
-  if (done) return <p>Approved. The terminal on {link?.device} carries on by itself.</p>;
+  if (!code) return <Text type="supporting">This page needs the link quail remote login prints.</Text>;
+  if (done) return <Text>Approved. The terminal on {link?.device} carries on by itself.</Text>;
   return (
     <>
       {link && (

@@ -182,3 +182,35 @@ button.row-title:disabled {
 /* == Composer == */
 
 /* == Sign in == */
+
+.sign-in {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  padding: var(--spacing-4);
+  overflow: auto;
+}
+
+/* Inside the shell the main area already scrolls and has its own height. */
+.sign-in-inline {
+  position: static;
+}
+
+.sign-in-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--spacing-4);
+  width: 100%;
+  max-width: calc(var(--spacing-8) * 12);
+  margin: auto;
+  text-align: center;
+}
+
+.sign-in-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-4);
+  width: 100%;
+  text-align: start;
+}
