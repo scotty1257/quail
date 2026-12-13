@@ -673,9 +673,15 @@ button.row-title:disabled {
   color: var(--color-text-secondary);
 }
 
-/* The row the arrow keys are on: the neutral hover tint, never Astryx's selected state, which is purple. */
+/* The row the arrow keys are on: the overlay a hovered Astryx row gets, never its selected state, which is purple. */
 .menu-selected {
-  background-color: var(--color-tint-hover);
+  background-color: var(--color-overlay-hover);
+}
+
+/* A long menu (every command) scrolls inside itself instead of growing up past the top of the page. */
+.menu {
+  max-height: calc(var(--spacing-8) * 10);
+  overflow-y: auto;
 }
 
 .queued {

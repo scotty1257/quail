@@ -81,8 +81,17 @@ describe('the highlighted menu row', () => {
     expect(readFileSync(join(root, 'views', 'Composer.tsx'), 'utf8')).not.toContain('isSelected');
     const css = readFileSync(join(root, 'app.css'), 'utf8');
     const rule = /\.menu-selected\s*\{([^}]*)\}/.exec(css)?.[1] ?? '';
-    expect(rule).toContain('background-color: var(--color-tint-hover)');
+    expect(rule).toContain('background-color: var(--color-overlay-hover)');
+    // --color-tint-hover is pure black or white, meant only to be mixed in at a few percent.
+    expect(rule).not.toContain('tint-hover');
     expect(rule).not.toContain('accent');
+  });
+
+  it('scrolls inside a capped menu, so the first rows are never above the top of the page', () => {
+    const css = readFileSync(join(__dirname, '..', 'web', 'src', 'app.css'), 'utf8');
+    const rule = /\n\.menu\s*\{([^}]*)\}/.exec(css)?.[1] ?? '';
+    expect(rule).toMatch(/max-height:\s*calc\(var\(--spacing-8\) \* \d+\)/);
+    expect(rule).toContain('overflow-y: auto');
   });
 });
 

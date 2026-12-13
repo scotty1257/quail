@@ -69,6 +69,7 @@ export function Composer({
   const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
   const [selected, setSelected] = useState(0);
   const area = useRef<HTMLTextAreaElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
   const placeholder = busy ? 'quail is working. Type to queue a message' : 'Message quail, / for commands, @ for files';
   const picker = useRef<HTMLInputElement>(null);
 
@@ -83,6 +84,12 @@ export function Composer({
     take();
     return subscribeDraft(take);
   }, []);
+
+  // The arrow keys move the highlight through a menu that scrolls; keep the highlighted row in view.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the row moves with the selection or the list alone.
+  useEffect(() => {
+    menuRef.current?.querySelector('.menu-selected')?.scrollIntoView?.({ block: 'nearest' });
+  }, [selected, suggestions]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: the menu follows the text alone.
   useEffect(() => {
@@ -188,7 +195,7 @@ export function Composer({
         </ul>
       )}
       {menu !== 'none' && (
-        <Card className="menu" padding={1}>
+        <Card ref={menuRef} className="menu" padding={1}>
           <List aria-label={menu === 'commands' ? 'Commands' : 'Files'}>
             {suggestions.map((s, i) => (
               <ListItem
@@ -196,7 +203,6 @@ export function Composer({
                 label={s.label}
                 description={s.hint && <Text type="supporting">{s.hint}</Text>}
                 className={i === selected ? 'menu-selected' : undefined}
-                aria-current={i === selected ? 'true' : undefined}
                 onClick={() => {
                   setText(s.value);
                   setMenu('none');
