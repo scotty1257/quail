@@ -201,6 +201,16 @@ describe('piece names', () => {
     expect(() => parseTargets(p, '  ')).toThrow(/f1 to f6/);
   });
 
+  it('says what to do next for a piece that is not there, whether or not the part has that kind', () => {
+    expect(() => parseTargets(p, 'f9999')).toThrow(/f1 to f6\. Name one of those\.$/);
+    expect(() => describePiece(p, 'e40')).toThrow(/e1 to e12\. Name one of those\.$/);
+    const triangle = buildPart({
+      positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]),
+      triangles: new Uint32Array([0, 1, 2]),
+    });
+    expect(() => parseTargets(triangle, 'v1')).toThrow(/no vertices\. Name a face or an edge instead\.$/);
+  });
+
   it('parseTargets says when a part has none of a kind', () => {
     const triangle = buildPart({
       positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]),

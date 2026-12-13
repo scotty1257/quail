@@ -423,11 +423,14 @@ function missingPiece(part: Part, name: string): ModelError {
     return new ModelError(`"${name}" isn't a piece name. Name pieces like f3, e12 or v7: ${allRanges(part)}.`);
   }
   const range = rangeOf(part, kind);
-  return new ModelError(
-    range.startsWith('no ')
-      ? `There is no ${name}: this part has ${range}.`
-      : `There is no ${name}: this part's ${PLURAL[kind]} are ${range}.`,
-  );
+  if (!range.startsWith('no ')) {
+    return new ModelError(`There is no ${name}: this part's ${PLURAL[kind]} are ${range}. Name one of those.`);
+  }
+  // Every part has a face, so there is always another kind to point to.
+  const others = (['face', 'edge', 'vertex'] as const)
+    .filter((k) => k !== kind && piecesOf(part, k).length > 0)
+    .map((k) => (k === 'edge' ? 'an edge' : `a ${k}`));
+  return new ModelError(`There is no ${name}: this part has ${range}. Name ${others.join(' or ')} instead.`);
 }
 
 /** Words that may stand before a number in place of a piece's letter. */
