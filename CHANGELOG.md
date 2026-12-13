@@ -5,6 +5,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 ## [Unreleased]
 
 ### Added
+- **Share from the page.** Every answer in quail web and the desktop app has a Share menu, and so does the conversation (top corner, beside the egg): Copy as Markdown, Download Markdown, Download HTML, and Share… where the system can be handed a file. The HTML is the same self-contained page `/export html` writes; one answer's page holds only that answer. Sharing the whole conversation waits for a running answer to finish. `/export html` typed in the composer now downloads a real `.html`, and the desktop app's File menu has Export as Markdown… and Export as HTML…. A conversation over 1 MB can't be sent to the page whole; share one answer instead.
 - `/model` now says each model's lab, whether it is local or remote, and its price, and typing `local`, `remote`, `free` or a lab name (`qwen`, `anthropic`…) narrows the list. A conversation opened on a model the engine does not offer is refused with a sentence that says so, instead of failing on its first message.
 - `/export html [path]` saves the conversation as one self-contained web page you can send to someone (no scripts, nothing loaded from the network, light and dark), and `/copy html` copies the last answer the same way. `/export [path]` still writes Markdown; a path ending in `.html` writes the page.
 - **The Quail desktop app.** `npm run desktop:app` builds Quail.app, which runs quail's engine on this Mac and shows
