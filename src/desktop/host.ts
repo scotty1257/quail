@@ -39,6 +39,11 @@ export interface HostOptions {
   broker?: DecisionBroker;
   /** Builds today's briefing prompt (session.open with today). Defaults to quail today's; the tests pass their own. */
   briefing?: (config: Config) => Promise<string>;
+  /**
+   * Reads a finished answer aloud (/say). Only an engine on a machine with a voice passes one; the cloud engine passes
+   * none, so voice.speak does nothing there. It is never awaited: speech must not hold up the next turn.
+   */
+  speak?: (markdown: string) => void;
 }
 
 type ErrorBody = { code: ErrorCode; message: string };
@@ -99,12 +104,14 @@ export class SessionHost {
   private readonly send: (frame: Frame) => void;
   private readonly briefing: (config: Config) => Promise<string>;
   private readonly broker: DecisionBroker;
+  private readonly speak?: (markdown: string) => void;
   private live?: Live;
 
   constructor(o: HostOptions) {
     this.config = o.config;
     this.send = o.send;
     this.briefing = o.briefing ?? briefingPrompt;
+    this.speak = o.speak;
     this.broker =
       o.broker ??
       new DecisionBroker({
@@ -559,6 +566,7 @@ export class SessionHost {
     cancelCapture(live.session.id);
     this.emitController(live, turnId, { kind: 'turn.started', turnId, input: text });
     let outcome: 'done' | 'interrupted' | 'error' = 'done';
+    let answer = ''; // this turn's last non-empty assistant message, as the terminal keeps it for /say
     try {
       const events = live.session.run(text, {
         signal: turn.controller.signal,
@@ -566,7 +574,10 @@ export class SessionHost {
         interactive: true,
         ...(images?.length ? { images } : {}),
       });
-      for await (const event of events) this.emitEvent(live, turnId, projectEvent(event));
+      for await (const event of events) {
+        if (event.type === 'assistant' && event.message.content.trim()) answer = event.message.content;
+        this.emitEvent(live, turnId, projectEvent(event));
+      }
       outcome = turn.controller.signal.aborted ? 'interrupted' : 'done';
     } catch (e) {
       outcome = 'error';
@@ -574,6 +585,7 @@ export class SessionHost {
     }
     if (live.turn === turn) live.turn = undefined;
     this.emitController(live, turnId, { kind: 'turn.ended', turnId, outcome });
+    if (outcome === 'done' && answer && live.session.config.voice.speak) this.speak?.(answer);
     // Facts about the owner are saved a little after the turn, unless another turn starts first (memory.capture).
     scheduleCapture(live.session.config, live.session, (saved) =>
       this.emitEvent(live, undefined, { type: 'notice', text: captureNotice(saved.length) }),

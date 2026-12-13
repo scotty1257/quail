@@ -368,6 +368,82 @@ describe('session host', () => {
     expect(controllers('queue.updated').at(-1)).toEqual({ kind: 'queue.updated', items: [] });
   });
 
+  describe('reading answers aloud (/say)', () => {
+    /** A host that has voice.speak set as given and a speak that records instead of speaking. */
+    function speakingHost(on: boolean, spoken: string[] | undefined): void {
+      const config = testConfig();
+      config.voice.speak = on;
+      host = new SessionHost({
+        config,
+        send: (f) => frames.push(f),
+        ...(spoken ? { speak: (markdown: string) => spoken.push(markdown) } : {}),
+      });
+    }
+
+    it("speaks the turn's last answer when voice.speak is on", async () => {
+      const spoken: string[] = [];
+      speakingHost(true, spoken);
+      fake.script = [{ content: 'Done.' }];
+      const { sessionId } = await openSession(projectDir(), { mode: 'chat' });
+      await submit(sessionId, 'hi');
+      await waitForController('turn.ended');
+      expect(spoken).toEqual(['Done.']);
+    });
+
+    it('speaks the last non-empty answer of a turn that used tools, not a later empty one', async () => {
+      const spoken: string[] = [];
+      speakingHost(true, spoken);
+      const cwd = codeProject();
+      editScript();
+      const { sessionId } = await openSession(cwd, { mode: 'code' });
+      await setAuto(sessionId, true);
+      await submit(sessionId, 'change it');
+      await waitForController('turn.ended');
+      expect(spoken).toEqual(['done']);
+    });
+
+    it('does not speak when voice.speak is off', async () => {
+      const spoken: string[] = [];
+      speakingHost(false, spoken);
+      fake.script = [{ content: 'Done.' }];
+      const { sessionId } = await openSession(projectDir(), { mode: 'chat' });
+      await submit(sessionId, 'hi');
+      await waitForController('turn.ended');
+      expect(spoken).toEqual([]);
+    });
+
+    it('does not speak when the turn is interrupted', async () => {
+      const spoken: string[] = [];
+      speakingHost(true, spoken);
+      const cwd = codeProject();
+      const { sessionId } = await openSession(cwd, { mode: 'code' });
+      editScript();
+      await submit(sessionId, 'change it');
+      await waitForApprovals(1);
+      await host.handle(request('turn.interrupt', { sessionId }));
+      expect(await waitForController('turn.ended')).toMatchObject({ outcome: 'interrupted' });
+      expect(spoken).toEqual([]);
+    });
+
+    it('does not speak when the turn fails', async () => {
+      const spoken: string[] = [];
+      speakingHost(true, spoken);
+      fake.script = [{ error: { status: 500, message: 'the model gave up' } }];
+      const { sessionId } = await openSession(projectDir(), { mode: 'chat' });
+      await submit(sessionId, 'hi');
+      expect(await waitForController('turn.ended')).toMatchObject({ outcome: 'error' });
+      expect(spoken).toEqual([]);
+    });
+
+    it('does not speak without a speak option (the cloud hub passes none)', async () => {
+      speakingHost(true, undefined);
+      fake.script = [{ content: 'Done.' }];
+      const { sessionId } = await openSession(projectDir(), { mode: 'chat' });
+      await submit(sessionId, 'hi');
+      expect(await waitForController('turn.ended')).toMatchObject({ outcome: 'done' });
+    });
+  });
+
   it('passes images from turn.submit to the model with the message', async () => {
     const { sessionId } = await openSession(projectDir(), { mode: 'chat' });
     fake.script = [{ content: 'A cat.' }];

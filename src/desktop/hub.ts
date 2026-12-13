@@ -31,6 +31,8 @@ export interface HubOptions {
   eventBuffer?: number;
   /** Default IDLE_CLOSE_MS; the tests shorten it. */
   idleCloseMs?: number;
+  /** Reads an answer aloud after /say, in every conversation (see HostOptions.speak). Only the desktop engine passes it. */
+  speak?: (markdown: string) => void;
 }
 
 /** Anything the hub can send frames to: a WebSocket, a test's array. */
@@ -105,8 +107,11 @@ export class SessionHub {
   /** Read-only watchers of every conversation's event frames. They are not clients and are never in `clients`. */
   private readonly observers = new Set<(e: ObservedEvent) => void>();
 
+  private readonly speak?: (markdown: string) => void;
+
   constructor(o: HubOptions) {
     this.config = o.config;
+    this.speak = o.speak;
     this.roots = o.roots.map(resolvedRoot).filter((r): r is string => r !== undefined);
     this.eventBuffer = o.eventBuffer ?? 5000;
     this.idleCloseMs = o.idleCloseMs ?? IDLE_CLOSE_MS;
@@ -259,6 +264,7 @@ export class SessionHub {
     let conversation: Conversation | undefined;
     const host = new SessionHost({
       config: this.config,
+      ...(this.speak ? { speak: this.speak } : {}),
       send: (frame) => {
         if (frame.kind === 'reply') {
           if (!conversation && frame.ok && typeof frame.result.sessionId === 'string') {

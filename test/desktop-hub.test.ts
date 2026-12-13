@@ -155,6 +155,19 @@ describe('the session hub', () => {
     expect(fake.requests.length).toBe(2);
   });
 
+  it('gives every conversation its speak option, so /say reads answers aloud', async () => {
+    const spoken: string[] = [];
+    const config = testConfig();
+    config.voice.speak = true;
+    hub = new SessionHub({ config, roots: [root], speak: (markdown) => spoken.push(markdown) });
+    fake.script = [{ content: 'Done.' }];
+    const a = client();
+    const sessionId = (await a.result('session.open', { cwd: projectDir(), mode: 'chat' })).sessionId as string;
+    await a.result('turn.submit', { sessionId, text: 'hi' });
+    await waitFor(() => controllerOf(a.events(), 'turn.ended'), 'the turn to end');
+    expect(spoken).toEqual(['Done.']);
+  });
+
   it('attach after the buffer rolled over resets and replays', async () => {
     hub = new SessionHub({ config: testConfig(), roots: [root], eventBuffer: 3 });
     fake.script = [slowReply()];
