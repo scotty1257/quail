@@ -5,6 +5,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 ## [Unreleased]
 
 ### Added
+- `/export html [path]` saves the conversation as one self-contained web page you can send to someone (no scripts, nothing loaded from the network, light and dark), and `/copy html` copies the last answer the same way. `/export [path]` still writes Markdown; a path ending in `.html` writes the page.
 - **The Quail desktop app.** `npm run desktop:app` builds Quail.app, which runs quail's engine on this Mac and shows
   quail web's pages in native windows: the local model, your MCP servers, any folder in your home folder, screen
   control and Reminders, with no sign-in and no network port. Closing a window keeps its conversation running; the
