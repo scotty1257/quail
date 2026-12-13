@@ -1,4 +1,4 @@
-import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const LAYER_RULES_MODULE = new URL('../node_modules/@astryxdesign/core/dist/Layer/layerSlideRules.js', import.meta.url);
@@ -21,7 +21,7 @@ export function webBuildOptions(outdir) {
     jsx: 'automatic',
     minify: true,
     sourcemap: 'linked',
-    loader: { '.css': 'css', '.woff2': 'file' },
+    loader: { '.css': 'css' },
     external: ['/fonts/*'],
     logLevel: 'warning',
   };
@@ -73,11 +73,27 @@ function copyFont(file, outdir) {
 }
 
 /**
+ * Removes font files an earlier build left in the client's folder: the neutral theme's Figtree, which esbuild used
+ * to emit beside app.css, or a face since dropped from FONT_FILES. dist/web is shipped whole in the packaged app, so
+ * a stale font would travel with it. Only regular files named *.woff2, directly in `outdir` or its fonts/ folder.
+ */
+function removeStaleFonts(outdir) {
+  for (const dir of [outdir, join(outdir, 'fonts')]) {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (!entry.isFile() || !entry.name.endsWith('.woff2')) continue;
+      if (dir !== outdir && FONT_FILES.includes(entry.name)) continue;
+      rmSync(join(dir, entry.name));
+    }
+  }
+}
+
+/**
  * The files the client serves as they are (the page, the script that sets the theme before the first paint, the web
  * app manifest, the icon and the fonts), and the popover rules sheet.
  */
 export async function copyWebStatic(outdir) {
   mkdirSync(join(outdir, 'fonts'), { recursive: true });
+  removeStaleFonts(outdir);
   for (const file of ['index.html', 'theme.js', 'manifest.webmanifest', 'icon.svg'])
     copyFileSync(join('web', file), join(outdir, file));
   for (const file of FONT_FILES) copyFont(file, outdir);

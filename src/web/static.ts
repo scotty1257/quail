@@ -20,6 +20,7 @@ export const CONTENT_TYPES: Record<string, string> = {
   '.png': 'image/png',
   '.ico': 'image/x-icon',
   '.woff2': 'font/woff2',
+  '.txt': 'text/plain; charset=utf-8',
   '.map': 'application/json',
 };
 
@@ -54,8 +55,20 @@ export function resolveStatic(staticRoot: string, rawPath: string): StaticTarget
     ok: true,
     file,
     contentType: CONTENT_TYPES[extname(file)] ?? 'application/octet-stream',
-    cacheControl: file.endsWith('index.html') ? 'no-cache' : 'public, max-age=300',
+    cacheControl: cacheControlFor(staticRoot, file),
   };
+}
+
+/**
+ * How long a browser may keep `file`, a real path already found under `staticRoot`. The page is always revalidated.
+ * A font directly in fonts/ is kept for a day: at five minutes the browser fetched each one again in full (there are
+ * no validators) and the text reflowed as it swapped back in. Their names carry no hash, so they are not immutable.
+ * Everything else keeps the short cache.
+ */
+function cacheControlFor(staticRoot: string, file: string): string {
+  if (file.endsWith('index.html')) return 'no-cache';
+  if (/^fonts\/[^/]+\.woff2$/.test(relative(staticRoot, file))) return 'public, max-age=86400';
+  return 'public, max-age=300';
 }
 
 /** The real path of the regular file at `path`; 'outside' when symlinks lead out of the root; undefined if none. */

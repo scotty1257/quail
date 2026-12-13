@@ -1,4 +1,4 @@
-import { mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, normalize } from 'node:path';
 import { build } from 'esbuild';
@@ -100,7 +100,7 @@ describe('the browser client', () => {
           ok: true,
           file: join(outdir, 'fonts', file),
           contentType: 'font/woff2',
-          cacheControl: 'public, max-age=300',
+          cacheControl: 'public, max-age=86400',
         });
       }
       expect(resolveStatic(outdir, '/theme.js')).toMatchObject({
@@ -114,6 +114,33 @@ describe('the browser client', () => {
     } finally {
       rmSync(outdir, { recursive: true, force: true });
     }
+  });
+
+  it('clears font files an earlier build left in its output, and nothing else there', async () => {
+    const outdir = realpathSync(mkdtempSync(join(tmpdir(), 'quail-web-static-')));
+    try {
+      mkdirSync(join(outdir, 'fonts', 'keep'), { recursive: true });
+      mkdirSync(join(outdir, 'folder.woff2'));
+      // The neutral theme's Figtree, as the build before this one emitted it beside app.css.
+      for (const stale of ['figtree-latin-400-normal-ABCDEFGH.woff2', 'fonts/old-face.woff2'])
+        writeFileSync(join(outdir, stale), 'wOF2');
+      for (const kept of ['app.js.map', 'notes.woff2.txt', 'other.woff', 'fonts/keep/nested.woff2', 'fonts/README.txt'])
+        writeFileSync(join(outdir, kept), 'x');
+      await copyWebStatic(outdir);
+      const all = (readdirSync(outdir, { recursive: true, encoding: 'utf8' }) as string[]).sort();
+      expect(all.filter((f) => f.endsWith('.woff2') && !f.startsWith('folder')).sort()).toEqual(
+        [...(FONT_FILES as string[]).map((f) => `fonts/${f}`), 'fonts/keep/nested.woff2'].sort(),
+      );
+      for (const kept of ['app.js.map', 'notes.woff2.txt', 'other.woff', 'fonts/README.txt', 'folder.woff2'])
+        expect(all, kept).toContain(kept);
+    } finally {
+      rmSync(outdir, { recursive: true, force: true });
+    }
+  });
+
+  it('names no loader for font files, since none is bundled', () => {
+    expect(webBuildOptions('out').loader).toEqual({ '.css': 'css' });
+    expect(webBuildOptions('out').external).toEqual(['/fonts/*']);
   });
 
   it("links that file under the id Astryx looks for, so it doesn't inject its own", () => {

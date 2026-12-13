@@ -741,7 +741,12 @@ button.row-title:disabled {
 }
 
 /* The owner's turns carry quail's purple as a tint; the text keeps its line breaks and breaks long words. */
+/* The user's own message is set in the reply's reading type (see .md), so question and answer match. */
 .user-bubble {
+  --text-body-size: var(--quail-reading-size);
+  --text-body-leading: var(--quail-reading-leading);
+  font-size: var(--quail-reading-size);
+  line-height: var(--quail-reading-leading);
   background-color: var(--color-accent-muted);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -1052,10 +1057,14 @@ button.row-title:disabled {
 
 /*
  * Markdown replies: reading type (a step larger than the interface, on a looser line), Astryx's headings and
- * spacing, with links in the accent text colour.
+ * spacing, with links in the accent text colour. The neutral theme sizes every <p> from its two body tokens rather
+ * than by inheritance, so they are re-pointed here too; otherwise a paragraph stays at the interface size beside
+ * list items and table cells at the reading size. A view can set --quail-md-size to size its Markdown differently.
  */
 .md {
-  font-size: var(--quail-reading-size);
+  --text-body-size: var(--quail-md-size, var(--quail-reading-size));
+  --text-body-leading: var(--quail-reading-leading);
+  font-size: var(--quail-md-size, var(--quail-reading-size));
   line-height: var(--quail-reading-leading);
   overflow-wrap: anywhere;
 }

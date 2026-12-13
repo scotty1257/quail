@@ -203,13 +203,19 @@ describe('the browser stylesheet', () => {
       expect(token('font-family-display')).toMatch(/^"Newsreader", .*Georgia, serif$/);
     });
 
-    it('preloads the body face from its stable path, as a font the stylesheet can reuse', () => {
-      const link = [...HTML.matchAll(/<link\b[^>]*>/g)].map((m) => m[0]).find((l) => l.includes('rel="preload"'));
-      expect(link).toContain('href="/fonts/instrument-sans-latin-wght-normal.woff2"');
-      expect(link).toContain('as="font"');
-      expect(link).toContain('type="font/woff2"');
-      // A font fetch is always anonymous; without this the preload is fetched and then thrown away.
-      expect(link).toContain('crossorigin');
+    it("preloads the body face and the greeting's serif from their stable paths, as fonts the stylesheet can reuse", () => {
+      const links = [...HTML.matchAll(/<link\b[^>]*>/g)].map((m) => m[0]).filter((l) => l.includes('rel="preload"'));
+      // The greeting is the first thing on the home page, so its face is fetched with the body's.
+      expect(links.map((l) => /href="([^"]+)"/.exec(l)?.[1])).toEqual([
+        '/fonts/instrument-sans-latin-wght-normal.woff2',
+        '/fonts/newsreader-latin-wght-normal.woff2',
+      ]);
+      for (const link of links) {
+        expect(link).toContain('as="font"');
+        expect(link).toContain('type="font/woff2"');
+        // A font fetch is always anonymous; without this the preload is fetched and then thrown away.
+        expect(link).toContain('crossorigin');
+      }
     });
 
     it('sets a reply at 15 to 16px on a 1.55 to 1.6 line, a step up from the interface size', () => {
@@ -219,8 +225,25 @@ describe('the browser stylesheet', () => {
       expect(px).toBeGreaterThan(Number.parseFloat(neutralTheme.tokens['--font-size-base']) * 16);
       expect(Number(token('quail-reading-leading'))).toBeGreaterThanOrEqual(1.55);
       expect(Number(token('quail-reading-leading'))).toBeLessThanOrEqual(1.6);
-      expect(rule('.md')).toContain('font-size: var(--quail-reading-size)');
+      expect(rule('.md')).toMatch(/font-size:[^;]*var\(--quail-reading-size\)/);
       expect(rule('.md')).toContain('line-height: var(--quail-reading-leading)');
+    });
+
+    it("reaches a reply's paragraphs and the user's own message, which the theme sizes by its body tokens", () => {
+      // The neutral theme's base rules set every <p> from these two tokens, so inheriting from .md is not enough: without the
+      // override a paragraph stays at the interface size while list items and table cells take the reading size.
+      const reset = readFileSync(join(ROOT, 'node_modules/@astryxdesign/theme-neutral/dist/theme.css'), 'utf8');
+      expect(reset).toMatch(/:where\(p\)\s*\{[^}]*font-size:\s*var\(--text-body-size\)/);
+      expect(reset).toMatch(/:where\(p\)\s*\{[^}]*line-height:\s*var\(--text-body-leading\)/);
+      for (const selector of ['.md', '.user-bubble']) {
+        expect(rule(selector), selector).toMatch(/--text-body-size:[^;]*var\(--quail-reading-size\)/);
+        expect(rule(selector), selector).toContain('--text-body-leading: var(--quail-reading-leading)');
+        expect(rule(selector), selector).toMatch(/(?:^|[\s;])font-size:[^;]*var\(--quail-reading-size\)/);
+        expect(rule(selector), selector).toMatch(/(?:^|[\s;])line-height:\s*var\(--quail-reading-leading\)/);
+      }
+      // A document view can set --quail-md-size; the paragraph override follows it too.
+      expect(rule('.md')).toContain('--text-body-size: var(--quail-md-size, var(--quail-reading-size))');
+      expect(rule('.md')).toMatch(/(?:^|[\s;])font-size: var\(--quail-md-size, var\(--quail-reading-size\)\)/);
     });
 
     it('tracks headings tighter than text, and shows code without ligatures', () => {
