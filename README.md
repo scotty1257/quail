@@ -247,9 +247,9 @@ anywhere else the address must be https. Set `web.origin` and `web.port` under `
 model, click its name under the composer: the list holds every model quail can reach (all of OpenRouter, in the
 cloud) with a search box, and `/model save` keeps the choice for that mode.
 
-The page is drawn from the terminal's own art: the pixel quail, the wordmark, the spinning egg and the twilight
-palette. The rail on the left lists your recent conversations (on a phone, open Menu). It is dark by default; choose Light under Settings, Appearance, Theme. The choice is kept in that browser
-and does not change the terminal's `ui.background`.
+The page is built on Meta's Astryx design system: neutral greys with quail's purple and the terminal's pixel quail.
+The sidebar lists your recent conversations (on a phone, open the menu). It is dark by default; choose Light under
+Settings, Appearance, Theme. The choice is kept in that browser and does not change the terminal's `ui.background`.
 
 To run it on Fly.io with a remote model, follow docs/web/deploy.md: the image keeps everything on one volume, and in
 the cloud `quail doctor` checks the volume, the address and the passkeys.
