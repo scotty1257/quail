@@ -194,4 +194,33 @@ describe('the browser stylesheet', () => {
     // 100dvh is Astryx's own height; iOS Safari does not shrink it for the keyboard, and trackViewport() writes the variable.
     expect(rule).toMatch(/height:\s*var\(--viewport-height,\s*100dvh\)/);
   });
+
+  // Structural names the tests read (or that mark a part) and that need no rule of their own.
+  const HOOKS = new Set(['approval-what', 'code-lang', 'prompt-items', 'context']);
+
+  it('every class a view names has a rule in app.css, so no markup is left without its look', () => {
+    const defined = new Set([...CSS.matchAll(/\.([a-z][\w-]*)/g)].map((m) => m[1]));
+    const missing = files(join(ROOT, 'web', 'src', 'views')).flatMap((file) =>
+      [...readFileSync(file, 'utf8').matchAll(/className="([^"]+)"/g)]
+        .flatMap((m) => m[1].split(/\s+/))
+        .filter((name) => !defined.has(name) && !HOOKS.has(name))
+        .map((name) => `${file.split('/').pop()}: ${name}`),
+    );
+    expect(missing).toEqual([]);
+  });
+
+  it('gives a code block the code font and a scrolling line, on a background that shows against a card', () => {
+    const rule = (selector: string) =>
+      CSS.match(new RegExp(`(?:^|\\n)${selector.replace(/[.]/g, '\\.')}\\s*\\{([^}]*)\\}`))?.[1] ?? '';
+    const code = rule('.code');
+    expect(code).toContain('font-family: var(--font-family-code)');
+    expect(code).toContain('overflow-x: auto');
+    // muted equals the card colour in the dark theme, so a box on a card needs another background.
+    for (const selector of ['.code', '.approval-preview']) {
+      expect(rule(selector), selector).toMatch(/background-color:\s*var\(--color-background-gray\)/);
+    }
+    for (const theme of THEMES) {
+      expect(neutral('color-background-gray')[theme], theme).not.toBe(neutral('color-background-card')[theme]);
+    }
+  });
 });

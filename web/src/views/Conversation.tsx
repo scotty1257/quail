@@ -1,5 +1,7 @@
 import { Button } from '@astryxdesign/core/Button';
+import { Card } from '@astryxdesign/core/Card';
 import { ChatLayout, useChatLayoutContext } from '@astryxdesign/core/Chat';
+import { Text } from '@astryxdesign/core/Text';
 import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { answerError } from '../approval';
 import type { Connection, EventFrame } from '../connection';
@@ -13,6 +15,7 @@ import { BusyLine } from './BusyLine';
 import { Composer } from './Composer';
 import { PromptDialog } from './PromptDialog';
 import { StatusBar } from './StatusBar';
+import { ErrorLine, Loading } from './page';
 import { type Answer, Transcript } from './Transcript';
 
 /**
@@ -58,7 +61,7 @@ export function Conversation({
 
   const blocks = state?.transcript.blocks ?? [];
 
-  if (!state) return <p className="empty">Opening the conversation…</p>;
+  if (!state) return <Loading text="Opening the conversation…" />;
 
   const answer = (decisionId: string, value: Answer) =>
     void connection
@@ -77,11 +80,7 @@ export function Conversation({
       <ChatLayout
         composer={
           <div className="dock">
-            {error && (
-              <p className="error" role="alert">
-                {error} <Button variant="ghost" size="sm" label="Dismiss" onClick={() => setError(undefined)} />
-              </p>
-            )}
+            <ErrorLine text={error} onDismiss={() => setError(undefined)} />
             {state.prompt && (
               <PromptDialog
                 prompt={state.prompt}
@@ -138,24 +137,26 @@ export function Conversation({
             <Transcript blocks={blocks} onAnswer={answer} lastOutput={state.lastOutput} />
             {busyLine}
             {state.outputs.map((markdown, i) => (
-              <section key={i} className="command-output">
+              <Card key={i} className="command-output">
                 <Markdown text={markdown} />
-              </section>
+              </Card>
             ))}
             {showOutput && (
-              <section className="command-output" aria-label="Last tool output">
+              <Card className="command-output" role="region" aria-label="Last tool output">
                 {state.lastOutput ? (
                   <>
-                    <p className="muted">
+                    <Text as="p" type="supporting">
                       {state.lastOutput.name} {state.lastOutput.label}
-                    </p>
+                    </Text>
                     <pre className="code">{state.lastOutput.text || '(no output)'}</pre>
                   </>
                 ) : (
-                  <p className="muted">No tool has run in this conversation yet.</p>
+                  <Text as="p" type="supporting">
+                    No tool has run in this conversation yet.
+                  </Text>
                 )}
                 <Button variant="ghost" size="sm" label="Close" onClick={() => setShowOutput(false)} />
-              </section>
+              </Card>
             )}
           </Followed>
         )}

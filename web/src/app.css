@@ -366,9 +366,6 @@ button.row-title:disabled {
   display: flex;
   align-items: center;
   gap: var(--spacing-2);
-}
-
-.plan .step {
   color: var(--color-text-secondary);
 }
 
@@ -513,7 +510,8 @@ button.row-title:disabled {
   padding: var(--spacing-2) var(--spacing-3);
   overflow: auto;
   border-radius: var(--radius-element);
-  background-color: var(--color-background-muted);
+  /* On a card: muted is the card colour in the dark theme and would hide the box. */
+  background-color: var(--color-background-gray);
   font-family: var(--font-family-code);
   font-size: var(--font-size-xs);
   white-space: pre-wrap;
@@ -555,12 +553,35 @@ button.row-title:disabled {
   font-size: var(--font-size-sm);
 }
 
-.code-block .code {
+/*
+ * A block of code or output on its own (a command's output, a patch in a prompt). Muted is the card colour in the
+ * dark theme, so a box on a card takes the gray background, which differs from the card in both themes.
+ */
+.code {
   margin: 0;
-  padding: var(--spacing-2) var(--spacing-3) var(--spacing-3);
+  padding: var(--spacing-2) var(--spacing-3);
   overflow-x: auto;
+  border-radius: var(--radius-element);
+  background-color: var(--color-background-gray);
   font-family: var(--font-family-code);
   font-size: var(--font-size-sm);
+}
+
+/* Inside a code block the block paints the surface and the header, so the code itself adds none. */
+.code-block .code {
+  padding-block-end: var(--spacing-3);
+  border-radius: 0;
+  background: none;
+}
+
+/* A command's output sits in a card, so the code blocks in it use the gray too. */
+.command-output {
+  margin-block-start: var(--spacing-3);
+  overflow-wrap: anywhere;
+}
+
+.command-output .code-block {
+  background-color: var(--color-background-gray);
 }
 
 .code-block code::highlight(tok-keyword) {
