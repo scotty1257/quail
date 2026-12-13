@@ -1,4 +1,4 @@
-import { asEngineToMain, type EngineToMain, type MainToEngine } from './messages';
+import { asEngineToMain, ENGINE_SHUTDOWN_GUARD_MS, type EngineToMain, type MainToEngine } from './messages';
 
 /**
  * The main process's side of the engine: it starts the utility process, hands it each window's port, restarts it
@@ -12,8 +12,13 @@ export const RESTART_WINDOW_MS = 60_000;
 /** The wait before each restart, by how many exits fell in the last minute; a sixth stops restarting. */
 const RESTART_DELAYS_MS = [0, 1_000, 2_000, 4_000, 8_000];
 
-/** How long Quit waits for the engine to save and close before killing it, as the stdio helper allows. */
-export const SHUTDOWN_WAIT_MS = 5_000;
+/**
+ * How long Quit waits for the engine to save and close before killing it: a second longer than the engine's own guard.
+ * That guard exits through process.exit, which runs quail's exit handlers (they stop run_command's background jobs,
+ * the MCP servers and the language servers); a kill that came first would leave those running after Quit. The kill
+ * is for an engine too stuck to exit at all.
+ */
+export const SHUTDOWN_WAIT_MS = ENGINE_SHUTDOWN_GUARD_MS + 1_000;
 
 /** How much of the engine's output the app keeps to show in Settings. */
 export const LOG_LINES = 200;
@@ -89,8 +94,8 @@ export interface SupervisorOptions<P> {
  * Keeps one engine running for every window. A port asked for while the engine starts or restarts waits for its
  * `ready`; ports still waiting when an engine dies are closed, since the windows are told to ask again. An unexpected
  * exit restarts the engine after restartDelayMs; when that gives up, the reason stays for engineInfo. Shutdown asks
- * the engine to save and close, and kills it only if neither `closed` nor its exit comes within SHUTDOWN_WAIT_MS:
- * the engine has no SIGTERM handler, so killing it first would lose unsaved work.
+ * the engine to save and close, and kills it only if neither `closed` nor its exit comes within SHUTDOWN_WAIT_MS,
+ * by which time the engine's own guard has had its turn.
  */
 export class EngineSupervisor<P> {
   private child?: EngineChild<P>;

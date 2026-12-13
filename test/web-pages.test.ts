@@ -984,7 +984,7 @@ describe("the desktop app's pages", () => {
     expect(failed).toMatch(/<pre[^>]*><code[^>]*>line one\nline two/);
   });
 
-  it('the engine section shows the last output after an unexpected stop Quail restarted from, as its notice says', () => {
+  it('the engine section shows the last output after a stop Quail restarted from, as its notice says', () => {
     const restarted = html(
       createElement(EngineSection, {
         info: { appVersion: '1.2.3', configPath, log: 'TypeError: boom', lastExit: { code: 1, at: Date.now() } },

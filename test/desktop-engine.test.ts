@@ -3,8 +3,21 @@ import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { type Engine, messagePortFrames, type ParentChannel, startEngine } from '../electron/engine-core';
-import { ATTENTION_KINDS, asMainToEngine, type EngineToMain, type MainToEngine } from '../electron/messages';
+import {
+  type Engine,
+  type EngineProcess,
+  messagePortFrames,
+  type ParentChannel,
+  runEngineProcess,
+  startEngine,
+} from '../electron/engine-core';
+import {
+  ATTENTION_KINDS,
+  asMainToEngine,
+  ENGINE_SHUTDOWN_GUARD_MS,
+  type EngineToMain,
+  type MainToEngine,
+} from '../electron/messages';
 import { type Config, DEFAULTS } from '../src/config';
 import type { FramePort } from '../src/desktop/channel';
 import { PROTOCOL } from '../src/desktop/protocol';
@@ -293,6 +306,67 @@ describe('the engine process', () => {
     const { send, posted } = start();
     expect(() => send({ type: 'connect' })).not.toThrow();
     expect(posted.map((m) => m.type)).toEqual(['ready']);
+  });
+});
+
+describe("the engine's own process", () => {
+  /** A fake of the engine's process: its exits, and a way to send it SIGTERM. */
+  function fakeProcess() {
+    const exits: number[] = [];
+    let terminate = () => {};
+    const proc: EngineProcess = {
+      exit: (code) => void exits.push(code),
+      onTerminate: (fn) => {
+        terminate = fn;
+      },
+    };
+    return { proc, exits, terminate: () => terminate() };
+  }
+
+  function run(o: { closeDb?: () => void; guardMs?: number } = {}) {
+    const p = fakeParent();
+    const f = fakeProcess();
+    engine = runEngineProcess(
+      { config: testConfig(), parent: p.parent, roots: [root], speak: () => {}, closeDb: o.closeDb ?? (() => {}) },
+      f.proc,
+      o.guardMs,
+    );
+    return { ...p, ...f };
+  }
+
+  it('saves, posts closed and exits through process.exit on a shutdown from the main process', async () => {
+    const r = run();
+    r.send({ type: 'shutdown' });
+    await waitFor(() => (r.exits.length ? true : undefined), 'the exit');
+    expect(r.posted.at(-1)).toEqual({ type: 'closed' });
+    expect(r.exits).toEqual([0]);
+  });
+
+  it('takes the same way out on SIGTERM, so the exit handlers stop background jobs and servers', async () => {
+    let dbClosed = false;
+    const r = run({ closeDb: () => (dbClosed = true) });
+    r.terminate();
+    await waitFor(() => (r.exits.length ? true : undefined), 'the exit');
+    expect(dbClosed).toBe(true);
+    expect(r.posted.at(-1)).toEqual({ type: 'closed' });
+    expect(r.exits).toEqual([0]);
+  });
+
+  it('exits anyway once the guard runs out while a save hangs', async () => {
+    const r = run({ closeDb: () => {}, guardMs: 50 });
+    const hanging = new Promise<void>(() => {});
+    if (!engine) throw new Error('no engine');
+    engine.hub.closeAll = () => hanging;
+    r.terminate();
+    await waitFor(() => (r.exits.length ? true : undefined), 'the guard exit');
+    expect(r.exits[0]).toBe(0);
+    expect(r.posted.some((m) => m.type === 'closed')).toBe(false);
+    // The afterEach shutdown would wait on the hanging save.
+    engine = undefined;
+  });
+
+  it("guards a shutdown with the engine's own five seconds", () => {
+    expect(ENGINE_SHUTDOWN_GUARD_MS).toBe(5_000);
   });
 });
 

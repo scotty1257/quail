@@ -94,6 +94,19 @@ function optionalString(value: unknown): value is string | undefined {
 }
 
 /**
+ * How Settings opens from ⌘, or the engine-stopped notification: a `settings` command when the focused window's page
+ * takes commands, so it routes there in place and keeps an unsent message and its images (which live only in the
+ * page); a load of the Settings page when that page can't take commands; a new window when no window is focused.
+ */
+export function settingsOpening(
+  focusedId: number | undefined,
+  listens: (id: number) => boolean,
+): 'command' | 'load' | 'newWindow' {
+  if (focusedId === undefined) return 'newWindow';
+  return listens(focusedId) ? 'command' : 'load';
+}
+
+/**
  * Commands for windows whose page may not be listening yet. A page listens for commands once it has said what it
  * shows (its first WindowState), so a folder dropped on the Dock at launch, or sent to a window that just opened or is
  * loading another page, waits for that rather than being lost. Windows are by webContents id.
@@ -111,6 +124,11 @@ export class CommandInbox<C> {
       return;
     }
     this.held.set(id, [...(this.held.get(id) ?? []), command]);
+  }
+
+  /** Whether the window's page takes commands now: it has said what it shows and hasn't since navigated or closed. */
+  listens(id: number): boolean {
+    return this.ready.has(id);
   }
 
   /** The window's page said what it shows, so it listens: what it was sent meanwhile goes now, in order. */

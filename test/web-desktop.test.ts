@@ -192,7 +192,7 @@ describe('runCommand', () => {
     };
   };
 
-  it('shows the refusal of a folder opened from the menu, Open Recent or the Dock, instead of doing nothing', async () => {
+  it('shows the refusal of a folder from ⌘O, Open Recent or the Dock, instead of doing nothing', async () => {
     const refusal = 'Quail can only work in folders inside /Users/me. /Volumes/disk/app is not one of them.';
     const { shown, h } = handlers({ open: () => Promise.reject(new Error(refusal)) });
     runCommand({ kind: 'openFolder', path: '/Volumes/disk/app' }, {}, h);

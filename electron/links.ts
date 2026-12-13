@@ -1,3 +1,6 @@
+import { isAbsolute } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
 /**
  * Where a link may go from one of the app's windows. The windows run a page with a port to an engine that has shell and
  * screen access, so the rule is an allow-list: the app's own pages stay in the window, the web and mail go to the
@@ -26,4 +29,23 @@ export function linkAction(url: string): 'internal' | 'external' | 'deny' {
     return plainHost ? 'internal' : 'deny';
   }
   return EXTERNAL.has(parsed.protocol) ? 'external' : 'deny';
+}
+
+/**
+ * The folder a window was about to show when a folder was dropped on it, or undefined. Chromium turns a drop outside
+ * the message box into a navigation to the dropped item's file: address, which linkAction denies; an absolute path to
+ * an existing directory is instead opened in that window, as ⌘O would. Anything else (a file, a missing path, a file:
+ * address with a host) stays denied. This widens nothing: the page can already open any folder, and the hub still
+ * refuses one outside its roots. `isDirectory` is the filesystem check, a fake in the tests.
+ */
+export function droppedFolder(url: string, isDirectory: (path: string) => boolean): string | undefined {
+  let path: string;
+  try {
+    if (new URL(url).protocol !== 'file:') return undefined;
+    path = fileURLToPath(url);
+  } catch {
+    return undefined;
+  }
+  const folder = path.length > 1 ? path.replace(/\/+$/, '') : path;
+  return isAbsolute(folder) && isDirectory(folder) ? folder : undefined;
 }

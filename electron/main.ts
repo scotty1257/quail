@@ -44,19 +44,28 @@ import {
   conversationPath,
   dockUpdate,
   engineStoppedNotice,
+  QuitQuestion,
   quitStep,
   windowShowing,
 } from './attention';
 import { type EngineChild, type EngineStopped, EngineSupervisor } from './engineproc';
 import { IPC } from './ipc';
-import { linkAction } from './links';
+import { droppedFolder, linkAction } from './links';
 import { type MenuCommand, menuTemplate } from './menu';
 import { DEFAULT_NOTIFY, type EngineToMain } from './messages';
 import { asOpenedFolder, recentFrom, withOpened, withoutFolder } from './recent';
 import { APP_ORIGIN, SCHEME, schemeTarget } from './scheme';
 import { loginShellEnv } from './shellenv';
 import { type SmokeResult, smokeLine, smokePortFrom, smokeTurn } from './smoke';
-import { asWindowState, CommandInbox, pagePath, restorable, visibleBounds, type WindowRecord } from './windows';
+import {
+  asWindowState,
+  CommandInbox,
+  pagePath,
+  restorable,
+  settingsOpening,
+  visibleBounds,
+  type WindowRecord,
+} from './windows';
 
 /**
  * The desktop app's main process: the quail:// scheme, the windows, the bridge each window's preload talks to, the
@@ -160,7 +169,7 @@ let launched = false;
 let lastFocusedId: number | undefined;
 
 let quitting = false;
-let askingToQuit = false;
+const quitQuestion = new QuitQuestion();
 let quitBySignal = false;
 let engineClosed = false;
 let saveTimer: ReturnType<typeof setTimeout> | undefined;
@@ -178,17 +187,17 @@ if (SMOKE) {
     // A turn may be running in a conversation no window shows, so the question counts every conversation.
     const step = quitStep({
       shuttingDown: quitting,
-      asking: askingToQuit,
+      asking: quitQuestion.asking,
       bySignal: quitBySignal,
       counts: attention.counts(),
     });
     if (step.kind === 'shutDown') shutDownAndQuit();
     if (step.kind !== 'ask') return;
-    askingToQuit = true;
-    void askToQuit(step.question).then((yes) => {
-      askingToQuit = false;
-      if (yes) shutDownAndQuit();
-    });
+    void quitQuestion
+      .ask(() => askToQuit(step.question))
+      .then((yes) => {
+        if (yes) shutDownAndQuit();
+      });
   });
   app.on('window-all-closed', () => {
     // Closing a window never stops work; on macOS the app also stays open with no window, as Mac apps do.
@@ -384,7 +393,8 @@ function createWindow(path: string, bounds?: WindowRecord['bounds']): BrowserWin
 
 /**
  * Links in a window go through linkAction: http, https and mailto open in the default browser, the app's own pages
- * load in place, and nothing else goes anywhere. No page opens a window of its own.
+ * load in place, and nothing else goes anywhere. A folder dropped on the window (droppedFolder) opens there, as ⌘O
+ * would. No page opens a window of its own.
  */
 function guardNavigation(contents: WebContents): void {
   contents.setWindowOpenHandler(({ url }) => {
@@ -394,7 +404,9 @@ function guardNavigation(contents: WebContents): void {
   contents.on('will-navigate', (event) => {
     if (linkAction(event.url) === 'internal') return;
     event.preventDefault();
-    openOutside(event.url);
+    const folder = droppedFolder(event.url, isFolder);
+    if (folder) inbox.send(contents.id, { kind: 'openFolder', path: folder });
+    else openOutside(event.url);
   });
 }
 
@@ -621,10 +633,12 @@ async function openFolderFromDialog(): Promise<void> {
   if (path) openInFrontWindow({ kind: 'openFolder', path });
 }
 
-/** The Settings page, in the focused window or a new one. */
+/** The Settings page in the focused window, without reloading its page when it can route there (settingsOpening). */
 function showSettings(): void {
   const win = BrowserWindow.getFocusedWindow();
-  if (win) void win.loadURL(`${APP_ORIGIN}/settings`);
+  const way = settingsOpening(win?.webContents.id, (id) => inbox.listens(id));
+  if (win && way === 'command') inbox.send(win.webContents.id, { kind: 'settings' });
+  else if (win && way === 'load') void win.loadURL(`${APP_ORIGIN}/settings`);
   else createWindow('/settings');
 }
 

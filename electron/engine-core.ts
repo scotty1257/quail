@@ -3,7 +3,7 @@ import { type FramePort, serveChannel } from '../src/desktop/channel';
 import { SessionHub } from '../src/desktop/hub';
 import { closeDb as closeStore } from '../src/store/db';
 import { QUAIL_VERSION } from '../src/version';
-import { type EngineToMain, isAttentionKind, type MainToEngine } from './messages';
+import { ENGINE_SHUTDOWN_GUARD_MS, type EngineToMain, isAttentionKind, type MainToEngine } from './messages';
 
 /**
  * The engine's side of the desktop app: one SessionHub for every window, each window served over its own port as the
@@ -75,6 +75,51 @@ export function startEngine(o: EngineOptions): Engine {
     notify: { on: o.config.ui.notify, afterSeconds: o.config.ui.notifyAfter },
   });
   return { hub, shutdown };
+}
+
+/** What runEngineProcess needs from the engine's own process: process.exit and its signals, a fake in the tests. */
+export interface EngineProcess {
+  exit(code: number): void;
+  /** Calls `fn` when the process is asked to stop by a signal (SIGTERM, or SIGINT from Ctrl-C on a development run). */
+  onTerminate(fn: () => void): void;
+}
+
+/**
+ * Starts the engine in its own process and ties the process's life to it. A `shutdown` from the main process and a
+ * signal take the same way out: save and close every conversation, post `closed`, then exit with 0, or exit anyway
+ * after `guardMs` while a save hangs. Either way the process ends through `proc.exit` (process.exit), which runs
+ * quail's exit handlers: they stop the background jobs run_command started, the MCP servers and the language servers.
+ * A signal with no handler would end the engine without them, and they would outlive Quit.
+ */
+export function runEngineProcess(o: EngineOptions, proc: EngineProcess, guardMs = ENGINE_SHUTDOWN_GUARD_MS): Engine {
+  let guarded = false;
+  // Ref'd on purpose, as the helper's guard is: it must fire even while a conversation's save hangs. One guard serves
+  // every later shutdown or signal.
+  const startGuard = () => {
+    if (guarded) return;
+    guarded = true;
+    setTimeout(() => proc.exit(0), guardMs);
+  };
+  const engine = startEngine({
+    ...o,
+    parent: {
+      post: (msg) => {
+        o.parent.post(msg);
+        // On the next turn of the event loop, not in this call, so the parent port has taken `closed` first.
+        if (msg.type === 'closed') setImmediate(() => proc.exit(0));
+      },
+      onMessage: (fn) =>
+        o.parent.onMessage((msg, port) => {
+          if (msg.type === 'shutdown') startGuard();
+          fn(msg, port);
+        }),
+    },
+  });
+  proc.onTerminate(() => {
+    startGuard();
+    void engine.shutdown();
+  });
+  return engine;
 }
 
 /**

@@ -2,7 +2,7 @@ import { homedir } from 'node:os';
 import { type Config, loadConfig } from '../src/config';
 import { closeDb } from '../src/store/db';
 import { speak, speakable } from '../src/voice';
-import { messagePortFrames, type ParentChannel, startEngine } from './engine-core';
+import { messagePortFrames, type ParentChannel, runEngineProcess } from './engine-core';
 import { asMainToEngine } from './messages';
 
 /**
@@ -11,34 +11,26 @@ import { asMainToEngine } from './messages';
  * shows when the engine stops, so a failure to start says why there and exits 1.
  */
 
-/** How long shutdown may take before the engine exits anyway, as the stdio helper allows. */
-const SHUTDOWN_GUARD_MS = 5_000;
-
 function main(): void {
   const config = startupConfig();
-  const parent = parentChannel();
-  startEngine({
-    config,
-    roots: [homedir()],
-    speak: (md) => {
-      speak(speakable(md), { voice: config.voice.name, rate: config.voice.rate });
-    },
-    closeDb,
-    parent: {
-      post: (msg) => {
-        parent.post(msg);
-        // On the next turn of the event loop, not in this call, so the parent port has taken `closed` first.
-        if (msg.type === 'closed') setImmediate(() => process.exit(0));
+  runEngineProcess(
+    {
+      config,
+      roots: [homedir()],
+      speak: (md) => {
+        speak(speakable(md), { voice: config.voice.name, rate: config.voice.rate });
       },
-      onMessage: (fn) =>
-        parent.onMessage((msg, port) => {
-          // Ref'd on purpose, as the helper's guard is: it must fire even while a conversation's save hangs. A second
-          // shutdown adds a later timer, which never matters: the first one exits.
-          if (msg.type === 'shutdown') setTimeout(() => process.exit(0), SHUTDOWN_GUARD_MS);
-          fn(msg, port);
-        }),
+      closeDb,
+      parent: parentChannel(),
     },
-  });
+    {
+      exit: (code) => process.exit(code),
+      onTerminate: (fn) => {
+        process.on('SIGTERM', fn);
+        process.on('SIGINT', fn);
+      },
+    },
+  );
 }
 
 /** The config as the CLI loads it: a config.toml that can't be read, or a missing profile, stops the engine. */

@@ -50,6 +50,25 @@ export function quitStep(s: {
 }
 
 /**
+ * Quit's question, one at a time. `asking` is true while the dialog is up and false again however it ends: a dialog
+ * that fails counts as Cancel, so quitStep can never be left waiting on a question nobody can answer.
+ */
+export class QuitQuestion {
+  asking = false;
+
+  async ask(show: () => Promise<boolean>): Promise<boolean> {
+    this.asking = true;
+    try {
+      return await show();
+    } catch {
+      return false;
+    } finally {
+      this.asking = false;
+    }
+  }
+}
+
+/**
  * Whether the owner can't see a conversation, so what it raises is worth a notification. `focused` is what the focused
  * window last said it shows, undefined when the app isn't focused: only that window showing that conversation hides
  * nothing.

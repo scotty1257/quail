@@ -5,6 +5,14 @@
  */
 
 /**
+ * How long the engine's shutdown may take before the engine exits anyway, as the stdio helper allows. The engine
+ * exits through process.exit, which runs quail's exit handlers; the main process waits longer than this before it
+ * kills the engine (SHUTDOWN_WAIT_MS in engineproc.ts), so that exit always comes first. Here because both sides read
+ * it and this module is the one both import.
+ */
+export const ENGINE_SHUTDOWN_GUARD_MS = 5_000;
+
+/**
  * The controller kinds the main process needs from every conversation: an approval waiting or settled, a turn running
  * or finished. They drive the Dock badge, notifications and Quit's question, so the engine forwards these and no
  * others (never the model's words).

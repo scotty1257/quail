@@ -9,17 +9,32 @@ import {
   dockUpdate,
   ENGINE_STOPPED,
   engineStoppedNotice,
+  QuitQuestion,
   quitQuestion,
   quitStep,
   windowShowing,
 } from '../electron/attention';
-import { type EngineChild, EngineSupervisor, LogTail, restartDelayMs } from '../electron/engineproc';
-import { linkAction } from '../electron/links';
+import { type EngineChild, EngineSupervisor, LogTail, restartDelayMs, SHUTDOWN_WAIT_MS } from '../electron/engineproc';
+import { droppedFolder, linkAction } from '../electron/links';
 import { type MenuCommand, type MenuState, menuTemplate } from '../electron/menu';
-import { asEngineToMain, DEFAULT_NOTIFY, type EngineToMain, type MainToEngine } from '../electron/messages';
+import {
+  asEngineToMain,
+  DEFAULT_NOTIFY,
+  ENGINE_SHUTDOWN_GUARD_MS,
+  type EngineToMain,
+  type MainToEngine,
+} from '../electron/messages';
 import { asOpenedFolder, MAX_RECENT, recentFrom, withOpened, withoutFolder } from '../electron/recent';
 import { APP_ORIGIN, schemeTarget } from '../electron/scheme';
-import { asWindowState, CommandInbox, MAX_WINDOWS, pagePath, restorable, visibleBounds } from '../electron/windows';
+import {
+  asWindowState,
+  CommandInbox,
+  MAX_WINDOWS,
+  pagePath,
+  restorable,
+  settingsOpening,
+  visibleBounds,
+} from '../electron/windows';
 import type { WindowState } from '../web/src/desktop';
 
 describe('linkAction', () => {
@@ -45,6 +60,27 @@ describe('linkAction', () => {
       '',
     ])
       expect(linkAction(url), url).toBe('deny');
+  });
+});
+
+describe('droppedFolder', () => {
+  const folders = new Set(['/Users/me/work/app', '/Users/me/My Projects/site']);
+  const isDirectory = (path: string) => folders.has(path);
+
+  it('reads a folder dropped on a window from the file: address the window would have loaded', () => {
+    expect(droppedFolder('file:///Users/me/work/app/', isDirectory)).toBe('/Users/me/work/app');
+    expect(droppedFolder('file:///Users/me/work/app', isDirectory)).toBe('/Users/me/work/app');
+    expect(droppedFolder('file:///Users/me/My%20Projects/site/', isDirectory)).toBe('/Users/me/My Projects/site');
+    expect(droppedFolder('file://localhost/Users/me/work/app/', isDirectory)).toBe('/Users/me/work/app');
+  });
+
+  it('opens nothing for a file, a missing folder, another host or another scheme, which stay denied', () => {
+    expect(droppedFolder('file:///Users/me/work/app/notes.md', isDirectory)).toBeUndefined();
+    expect(droppedFolder('file:///Users/me/gone/', isDirectory)).toBeUndefined();
+    expect(droppedFolder('file://server/Users/me/work/app/', isDirectory)).toBeUndefined();
+    expect(droppedFolder('https://example.com/Users/me/work/app/', isDirectory)).toBeUndefined();
+    expect(droppedFolder('quail://app/Users/me/work/app', isDirectory)).toBeUndefined();
+    expect(droppedFolder('not a url', isDirectory)).toBeUndefined();
   });
 });
 
@@ -519,12 +555,15 @@ describe('EngineSupervisor', () => {
     expect(s.children).toHaveLength(1);
   });
 
-  it('kills the engine only after waiting five seconds for it', async () => {
+  it("kills the engine only after the engine's own guard has had its turn, so its exit handlers run", async () => {
+    // The engine exits through process.exit after ENGINE_SHUTDOWN_GUARD_MS, which stops run_command's background
+    // jobs, MCP servers and language servers; a kill before that would leave them running after Quit.
+    expect(SHUTDOWN_WAIT_MS).toBeGreaterThan(ENGINE_SHUTDOWN_GUARD_MS);
     const s = supervise();
     s.supervisor.start();
     s.last().ready();
     const shutdown = s.supervisor.shutdown();
-    await vi.advanceTimersByTimeAsync(4_999);
+    await vi.advanceTimersByTimeAsync(SHUTDOWN_WAIT_MS - 1);
     expect(s.last().killed).toBe(false);
     await vi.advanceTimersByTimeAsync(1);
     await shutdown;
@@ -625,6 +664,24 @@ describe('quitStep', () => {
   it('waits once shutdown has begun', () => {
     expect(step({ shuttingDown: true })).toEqual({ kind: 'wait' });
     expect(step({ shuttingDown: true, bySignal: true })).toEqual({ kind: 'wait' });
+  });
+});
+
+describe('QuitQuestion', () => {
+  it('is asking while the dialog is up and not after it is answered', async () => {
+    const question = new QuitQuestion();
+    let answer: (yes: boolean) => void = () => {};
+    const asked = question.ask(() => new Promise((resolve) => (answer = resolve)));
+    expect(question.asking).toBe(true);
+    answer(true);
+    expect(await asked).toBe(true);
+    expect(question.asking).toBe(false);
+  });
+
+  it('counts a dialog that fails as Cancel, so Quit is never left waiting on it', async () => {
+    const question = new QuitQuestion();
+    expect(await question.ask(() => Promise.reject(new Error('no window')))).toBe(false);
+    expect(question.asking).toBe(false);
   });
 });
 
@@ -840,7 +897,30 @@ describe('menuTemplate', () => {
   });
 });
 
+describe('settingsOpening', () => {
+  it("routes the focused window's page to Settings when it takes commands, so an unsent draft survives", () => {
+    expect(settingsOpening(4, (id) => id === 4)).toBe('command');
+  });
+
+  it("loads Settings in a window whose page can't take commands, and opens a window when none is focused", () => {
+    expect(settingsOpening(4, () => false)).toBe('load');
+    expect(settingsOpening(undefined, () => true)).toBe('newWindow');
+  });
+});
+
 describe('CommandInbox', () => {
+  it('says whether a window takes commands now', () => {
+    const inbox = new CommandInbox<string>(() => {});
+    expect(inbox.listens(1)).toBe(false);
+    inbox.listening(1);
+    expect(inbox.listens(1)).toBe(true);
+    inbox.reloading(1);
+    expect(inbox.listens(1)).toBe(false);
+    inbox.listening(1);
+    inbox.closed(1);
+    expect(inbox.listens(1)).toBe(false);
+  });
+
   it('holds commands for a window until its page listens, then delivers them in order', () => {
     const delivered: [number, string][] = [];
     const inbox = new CommandInbox<string>((id, c) => delivered.push([id, c]));
