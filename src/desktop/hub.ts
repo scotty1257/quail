@@ -28,6 +28,15 @@ export interface HubClient {
   send(frame: Frame): void;
 }
 
+/** What the transport knows about a client that the client's frames can't be trusted to say. */
+export interface HubClientOptions {
+  /**
+   * The desktop app's own window on this machine, which may change machine settings (see OPERATOR_ONLY in data.ts).
+   * Only a transport that can't be reached from a browser sets it; the WebSocket never does. Default false.
+   */
+  operator?: boolean;
+}
+
 /** One client's connection to the hub. */
 export interface HubConnection {
   /** Serve one request. Always sends one reply for its requestId and never throws. */
@@ -48,6 +57,8 @@ interface Conversation {
 interface Client {
   id: number;
   out: HubClient;
+  /** Set by the transport when the client attached; nothing a frame says changes it. */
+  operator: boolean;
   /** The conversations this client follows: it opened or attached to them. */
   following: Set<string>;
 }
@@ -59,7 +70,8 @@ interface Client {
  *
  * Security: this is the gate between a browser and the engine. A conversation runs only in a folder inside the
  * configured roots after symlinks are resolved, and a client can act only on a conversation it opened or attached to.
- * An approval is still answered once (the host's broker), whichever client answers it.
+ * An approval is still answered once (the host's broker), whichever client answers it. Only a client its transport
+ * attached as the operator (the desktop app, never the WebSocket) may change the machine settings.
  */
 export class SessionHub {
   private readonly config: Config;
@@ -87,9 +99,10 @@ export class SessionHub {
     this.idleCloseMs = o.idleCloseMs ?? IDLE_CLOSE_MS;
   }
 
-  attach(out: HubClient): HubConnection {
+  /** Connects a client. It is an operator only when the transport says so (`o.operator === true`). */
+  attach(out: HubClient, o: HubClientOptions = {}): HubConnection {
     this.clientCount += 1;
-    const client: Client = { id: this.clientCount, out, following: new Set() };
+    const client: Client = { id: this.clientCount, out, operator: o.operator === true, following: new Set() };
     return {
       handle: (frame) => this.handle(client, frame),
       detach: () => this.detach(client),
@@ -166,14 +179,16 @@ export class SessionHub {
         client.following.has(sessionId) ? this.conversations.get(sessionId)?.host.info()?.cwd : undefined,
       isLive: (sessionId) => this.conversations.has(sessionId),
       liveCwds: () => this.live().map((c) => c.cwd),
+      operator: client.operator,
     };
   }
 
   private async open(client: Client, frame: Extract<RequestFrame, { method: 'session.open' }>): Promise<void> {
     const refusal = this.folderRefusal(frame.params.cwd);
     if (refusal) return reply(client, frame.requestId, 'untrusted', refusal);
-    // Resuming a conversation that is running joins it: a second engine on one session would overwrite its save.
-    const resume = frame.params.resume;
+    // Resuming or continuing a conversation that is running joins it: a second engine on one session would overwrite
+    // its save.
+    const resume = this.sessionToResume(frame.params);
     if (resume && (this.conversations.has(resume) || this.reopening.has(resume))) {
       return this.attachTo(client, {
         kind: 'request',
@@ -184,8 +199,20 @@ export class SessionHub {
     }
     const host = this.newHost(client);
     this.opening.add(host);
-    await host.handle(this.renamed(client, frame));
+    // The session continue found goes on as resume, so the host opens the very one this checked was not running.
+    const params = resume ? { ...frame.params, resume } : frame.params;
+    await host.handle(this.renamed(client, { ...frame, params }));
     this.opening.delete(host);
+  }
+
+  /**
+   * The saved session an open names: its resume id, or with continue the folder's latest one. The lookup uses the
+   * folder exactly as the client sent it, as the host's own continue lookup does, so both find the same session.
+   */
+  private sessionToResume(params: Extract<RequestFrame, { method: 'session.open' }>['params']): string | undefined {
+    if (params.resume !== undefined) return params.resume;
+    if (!params.continue) return undefined;
+    return store.latestSession(params.mode, params.cwd)?.id;
   }
 
   /** The request under a name unique in the hub; the host's reply to it goes back to this client under its own id. */
@@ -280,7 +307,7 @@ export class SessionHub {
     const saved = store.loadSession(sessionId);
     if (!saved || this.folderRefusal(saved.cwd)) return undefined;
     // Nobody is watching yet: the client that asked attaches once this returns, and gets the replay then.
-    const nobody: Client = { id: 0, out: { send: () => {} }, following: new Set() };
+    const nobody: Client = { id: 0, out: { send: () => {} }, operator: false, following: new Set() };
     const host = this.newHost(nobody);
     await host.handle(
       this.renamed(nobody, {
@@ -345,7 +372,7 @@ export class SessionHub {
       return `The folder ${cwd} does not exist. Choose an existing folder.`;
     }
     if (this.roots.some((root) => isInside(root, real))) return undefined;
-    return `${cwd} is outside the folders quail web may use. Add it to web.roots in config.toml.`;
+    return `${cwd} is outside the folders quail may use here (${this.roots.join(', ')}). Choose a folder inside one.`;
   }
 }
 

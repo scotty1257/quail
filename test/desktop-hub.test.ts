@@ -305,6 +305,36 @@ describe('the session hub', () => {
     expect(hub.live().filter((x) => x.sessionId === sessionId)).toEqual([expect.objectContaining({ clients: 2 })]);
   });
 
+  it("continue joins the folder's running conversation instead of opening a second engine", async () => {
+    fake.script = [{ content: 'Hello.' }, { content: 'Again.' }];
+    const a = client();
+    const sessionId = (await a.result('session.open', { cwd: root, mode: 'chat' })).sessionId as string;
+    await a.result('turn.submit', { sessionId, text: 'hi' });
+    await waitFor(() => controllerOf(a.events(), 'turn.ended'), 'the turn to end');
+
+    const b = client();
+    const reply = await b.result('session.open', { cwd: root, continue: true });
+    expect(reply.sessionId).toBe(sessionId);
+    expect(hub.live()).toHaveLength(1);
+    expect(hub.live()[0]).toMatchObject({ sessionId, clients: 2 });
+
+    const joinedAt = a.events().at(-1)?.seq ?? 0;
+    await a.result('turn.submit', { sessionId, text: 'again' });
+    const next = await waitFor(() => a.events().find((f) => f.seq > joinedAt), 'the next frame');
+    await waitFor(() => b.events().find((f) => f.seq === next.seq), 'b to receive the next frame');
+    const ended = (events: EventFrame[]) => events.filter((f) => f.controller?.kind === 'turn.ended').length;
+    await waitFor(() => (ended(b.events()) === 2 ? true : undefined), 'b to see the second turn end');
+  });
+
+  it('a folder outside the roots is refused with the roots named', async () => {
+    const outside = mkdtempSync(join(tmpdir(), 'quail-hub-outside-'));
+    const r = await client().call('session.open', { cwd: outside, mode: 'chat' });
+    expect(r.ok === false && r.error.code).toBe('untrusted');
+    const message = r.ok === false ? r.error.message : '';
+    expect(message).toContain(root);
+    expect(message).not.toContain('web.roots');
+  });
+
   it('reopens a saved conversation that is no longer running, with a notice', async () => {
     fake.script = [{ content: 'Hello.' }];
     const a = client();

@@ -76,6 +76,11 @@ export interface DataContext {
   liveCwds?: () => string[];
   /** Replaces the doctor's checks (the tests: the real ones probe the machine). */
   doctor?: () => Promise<Check[]>;
+  /**
+   * Whether the client is the desktop app on this machine (the hub's transport says so, never a frame). An operator
+   * may change the machine settings in OPERATOR_ONLY; absent means a browser client, which may not.
+   */
+  operator?: boolean;
 }
 
 export type DataResult =
@@ -85,7 +90,8 @@ export type DataResult =
 /**
  * Settings the browser may not change: they say what runs on the machine without a person (auto-approval, the
  * sandbox, permissions) or what the machine starts and listens on (local.*, startOllama, the search URL it fetches).
- * The owner sets those in config.toml on the machine; a stolen session cookie must not be enough to widen them.
+ * The owner sets those in config.toml on the machine, or in the desktop app (an operator client); a stolen session
+ * cookie must not be enough to widen them.
  */
 const OPERATOR_ONLY = /^(local\.|sandbox$|autoApprove|permissions\.|startOllama$|web\.searxngUrl$)/;
 
@@ -134,9 +140,9 @@ async function dispatch(ctx: DataContext, frame: DataRequest): Promise<DataResul
     case 'episodes.list':
       return ok({ episodes: frame.params.query ? searchEpisodes(frame.params.query, 20) : recentEpisodes(20) });
     case 'config.fields':
-      return ok({ fields: CONFIG_FIELDS.map((f) => fieldWithValue(ctx.config, f)) });
+      return ok({ fields: CONFIG_FIELDS.map((f) => fieldWithValue(ctx.config, f, ctx.operator === true)) });
     case 'config.set':
-      return configSet(ctx.config, frame.params.key, frame.params.value);
+      return configSet(ctx.config, frame.params.key, frame.params.value, ctx.operator === true);
     case 'doctor.run': {
       const checks = await (ctx.doctor ?? (() => runDoctor(ctx.config, { tty: { isTTY: false } })))();
       return ok({ checks, markdown: doctorMarkdown(checks) });
@@ -227,14 +233,16 @@ function withMemory(uid: string, then: (r: MemoryRecord) => DataResult): DataRes
   return record ? then(record) : failure('notFound', 'No memory has that id. Reload the memory page.');
 }
 
-function fieldWithValue(config: Config, field: ConfigField) {
-  return { ...field, value: fieldValue(config, field), editable: !OPERATOR_ONLY.test(field.key) };
+/** A setting as the settings page shows it: its value, and whether this client may change it. */
+function fieldWithValue(config: Config, field: ConfigField, operator: boolean) {
+  return { ...field, value: fieldValue(config, field), editable: operator || !OPERATOR_ONLY.test(field.key) };
 }
 
-function configSet(config: Config, key: string, value: TomlScalar): DataResult {
+/** Saves one setting to config.toml; a machine setting only for an operator client. */
+function configSet(config: Config, key: string, value: TomlScalar, operator: boolean): DataResult {
   const field = CONFIG_FIELDS.find((f) => f.key === key);
   if (!field) return failure('invalid', `There is no setting called ${key}.`);
-  if (OPERATOR_ONLY.test(key)) {
+  if (!operator && OPERATOR_ONLY.test(key)) {
     return failure('untrusted', `${key} can only be changed in config.toml on the machine quail runs on.`);
   }
   try {

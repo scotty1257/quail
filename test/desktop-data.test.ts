@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type Config, DEFAULTS } from '../src/config';
 import { type DataContext, serveData } from '../src/desktop/data';
-import { SessionHub } from '../src/desktop/hub';
+import { type HubConnection, SessionHub } from '../src/desktop/hub';
 import { decodeFrame, type Frame } from '../src/desktop/protocol/frames';
 import { configPath } from '../src/paths';
 import * as store from '../src/store/db';
@@ -140,6 +140,31 @@ describe('settings', () => {
     const bad = await call('config.set', { key: 'maxSteps', value: 'many' });
     expect(bad.ok === false && bad.error.code).toBe('invalid');
   });
+
+  it('an operator client may set autoApprove and local.port; a browser client still may not', async () => {
+    const editable = async (key: string) =>
+      ((await result('config.fields', {})).fields as { key: string; editable: boolean }[]).find((f) => f.key === key)
+        ?.editable;
+
+    for (const [key, value] of [
+      ['autoApprove', true],
+      ['local.port', 8090],
+    ] as const) {
+      const refused = await call('config.set', { key, value });
+      expect(refused.ok === false && refused.error, key).toEqual({
+        code: 'untrusted',
+        message: `${key} can only be changed in config.toml on the machine quail runs on.`,
+      });
+      expect(await editable(key), key).toBe(false);
+    }
+
+    ctx.operator = true;
+    expect(await result('config.set', { key: 'autoApprove', value: true })).toMatchObject({ saved: true });
+    expect(await result('config.set', { key: 'local.port', value: 8090 })).toMatchObject({ saved: true });
+    expect(readFileSync(configPath(), 'utf8')).toMatch(/autoApprove = true/);
+    expect(await editable('autoApprove')).toBe(true);
+    expect(await editable('local.port')).toBe(true);
+  });
 });
 
 describe('diagnostics', () => {
@@ -196,6 +221,29 @@ describe('through the hub', () => {
     const conn = hub.attach({ send: (f) => frames.push(f) });
     await conn.handle({ kind: 'request', requestId: 'r1', method: 'sessions.list', params: {} } as RequestFrame);
     expect(frames[0]).toMatchObject({ kind: 'reply', requestId: 'r1', ok: true, result: { sessions: [] } });
+    await hub.closeAll();
+  });
+
+  it('trusts a client with machine settings only when its transport attached it as the operator', async () => {
+    const hub = new SessionHub({ config: testConfig(), roots: [project] });
+    const setAutoApprove = async (conn: HubConnection, frames: Frame[]) => {
+      const frame = {
+        kind: 'request',
+        requestId: 'set',
+        method: 'config.set',
+        params: { key: 'autoApprove', value: true },
+      };
+      await conn.handle(frame as RequestFrame);
+      return frames.at(-1);
+    };
+    const browser: Frame[] = [];
+    expect(await setAutoApprove(hub.attach({ send: (f) => browser.push(f) }), browser)).toMatchObject({
+      ok: false,
+      error: { code: 'untrusted' },
+    });
+    const app: Frame[] = [];
+    const operator = hub.attach({ send: (f) => app.push(f) }, { operator: true });
+    expect(await setAutoApprove(operator, app)).toMatchObject({ ok: true, result: { saved: true } });
     await hub.closeAll();
   });
 });
