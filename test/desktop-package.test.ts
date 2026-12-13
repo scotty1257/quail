@@ -61,30 +61,34 @@ describe('packagerOptions', () => {
     expect(Object.keys(info)).not.toContain('NSSpeechRecognitionUsageDescription');
   });
 
-  it("drops the camera, microphone and Bluetooth strings Electron's own Info.plist carries", async () => {
-    // The packager's afterCopy hooks get the app folder inside the unzipped Electron.app, before it merges extendInfo.
-    const contents = join(mkdtempSync(join(tmpdir(), 'quail-plist-')), 'Electron.app', 'Contents');
-    const buildPath = join(contents, 'Resources', 'app');
-    mkdirSync(buildPath, { recursive: true });
-    const plist = join(contents, 'Info.plist');
-    writeFileSync(
-      plist,
-      JSON.stringify({
-        CFBundleName: 'Electron',
-        NSHighResolutionCapable: true,
-        NSMicrophoneUsageDescription: 'This app needs access to the microphone',
-        NSCameraUsageDescription: 'This app needs access to the camera',
-        NSAudioCaptureUsageDescription: 'This app needs access to audio capture',
-        NSBluetoothAlwaysUsageDescription: 'This app needs access to Bluetooth',
-      }),
-    );
-    execFileSync('plutil', ['-convert', 'xml1', plist]);
+  // plutil ships with macOS, where the app is packaged; the Linux CI runner has none.
+  it.runIf(process.platform === 'darwin')(
+    "drops the camera, microphone and Bluetooth strings Electron's own Info.plist carries",
+    async () => {
+      // The packager's afterCopy hooks get the app folder inside the unzipped Electron.app, before it merges extendInfo.
+      const contents = join(mkdtempSync(join(tmpdir(), 'quail-plist-')), 'Electron.app', 'Contents');
+      const buildPath = join(contents, 'Resources', 'app');
+      mkdirSync(buildPath, { recursive: true });
+      const plist = join(contents, 'Info.plist');
+      writeFileSync(
+        plist,
+        JSON.stringify({
+          CFBundleName: 'Electron',
+          NSHighResolutionCapable: true,
+          NSMicrophoneUsageDescription: 'This app needs access to the microphone',
+          NSCameraUsageDescription: 'This app needs access to the camera',
+          NSAudioCaptureUsageDescription: 'This app needs access to audio capture',
+          NSBluetoothAlwaysUsageDescription: 'This app needs access to Bluetooth',
+        }),
+      );
+      execFileSync('plutil', ['-convert', 'xml1', plist]);
 
-    for (const hook of options(LOCAL_IDENTITY).afterCopy) await hook({ buildPath });
+      for (const hook of options(LOCAL_IDENTITY).afterCopy) await hook({ buildPath });
 
-    const kept = JSON.parse(execFileSync('plutil', ['-convert', 'json', '-o', '-', plist], { encoding: 'utf8' }));
-    expect(kept).toEqual({ CFBundleName: 'Electron', NSHighResolutionCapable: true });
-  });
+      const kept = JSON.parse(execFileSync('plutil', ['-convert', 'json', '-o', '-', plist], { encoding: 'utf8' }));
+      expect(kept).toEqual({ CFBundleName: 'Electron', NSHighResolutionCapable: true });
+    },
+  );
 
   it('declares folders as a document type, so a folder dropped on the Dock icon reaches the app', () => {
     expect(options(LOCAL_IDENTITY).extendInfo.CFBundleDocumentTypes).toEqual([
