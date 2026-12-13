@@ -45,6 +45,78 @@ export async function findSessions(request: Request, query: string): Promise<Ses
   return reply.sessions as SessionRow[];
 }
 
+/**
+ * How long the search box waits after the last key before it asks the engine. A search reads every saved
+ * conversation's messages (50 to 80 ms on a large store), and a word typed at an ordinary pace is a key every 100 ms
+ * or so: asked on each key, most of those searches were for words already replaced.
+ */
+export const SEARCH_DELAY_MS = 150;
+
+/** What the engine's search came to, for the words it was asked about. */
+export interface SearchAnswer<T> {
+  text: string;
+  rows?: T;
+  /** Why the search failed, as a sentence to show. */
+  error?: string;
+}
+
+/** The engine's search as the search box drives it (see searchRunner). */
+export interface SearchRunner {
+  /** The box holds these words now. Called on every key, and again whenever the page is drawn. */
+  ask(text: string): void;
+  /** Ask at once for the words the box holds: a conversation was deleted or renamed, or the owner pressed Retry. */
+  again(): void;
+  /** The page is going away: nothing more is sent or delivered. */
+  stop(): void;
+}
+
+/**
+ * Runs the engine's search behind the search box, kept out of React so a test can drive it. It asks once the typing
+ * has paused for `delayMs`, for the words the box holds then, and it delivers only the answer to the request it
+ * sent last: one that comes back late, for words since replaced or cleared, is dropped. The box itself never waits
+ * on this; the page filters the rows it has loaded as each key is typed.
+ */
+export function searchRunner<T>(o: {
+  search: (text: string) => Promise<T>;
+  deliver: (answer: SearchAnswer<T>) => void;
+  delayMs?: number;
+}): SearchRunner {
+  let text = '';
+  // Counts what the box has held: an answer is delivered only while the count it was asked under still stands.
+  let asked = 0;
+  let waiting: ReturnType<typeof setTimeout> | undefined;
+  let stopped = false;
+  const send = () => {
+    clearTimeout(waiting);
+    waiting = undefined;
+    if (stopped || !text) return;
+    const [mine, words] = [asked, text];
+    const current = () => !stopped && mine === asked;
+    o.search(words).then(
+      (rows) => current() && o.deliver({ text: words, rows }),
+      (e: unknown) => current() && o.deliver({ text: words, error: e instanceof Error ? e.message : String(e) }),
+    );
+  };
+  return {
+    ask(next) {
+      const words = next.trim();
+      if (stopped || words === text) return;
+      text = words;
+      asked += 1;
+      clearTimeout(waiting);
+      waiting = text ? setTimeout(send, o.delayMs ?? SEARCH_DELAY_MS) : undefined;
+    },
+    again() {
+      asked += 1;
+      send();
+    },
+    stop() {
+      stopped = true;
+      clearTimeout(waiting);
+    },
+  };
+}
+
 /** What the page draws: a spinner until the list arrives, the empty state when nothing is saved, else the list. */
 export function pageState(loaded: SessionRow[] | undefined): 'loading' | 'empty' | 'list' {
   if (!loaded) return 'loading';

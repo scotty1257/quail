@@ -15,8 +15,10 @@ import {
   modeChoices,
   NO_FILTER,
   projectChoices,
+  SEARCH_DELAY_MS,
   SESSIONS_LIMIT,
   type SessionRow,
+  searchRunner,
   selectAllState,
   selectionLine,
   shownSessions,
@@ -463,6 +465,129 @@ describe('asking the engine', () => {
     };
     expect(await inspectSession(request as never, 's1')).toEqual(glance);
     expect(sent).toEqual([['sessions.inspect', { sessionId: 's1' }]]);
+  });
+});
+
+describe("the search box's engine search", () => {
+  afterEach(() => vi.useRealTimers());
+
+  /** A runner over a search the test answers by hand, with every request it sent and every answer it delivered. */
+  function runner() {
+    vi.useFakeTimers();
+    const sent: { text: string; answer: (rows: string[]) => void; fail: (e: Error) => void }[] = [];
+    const delivered: { text: string; rows?: string[]; error?: string }[] = [];
+    const search = (text: string) =>
+      new Promise<string[]>((answer, fail) => {
+        sent.push({ text, answer, fail });
+      });
+    const run = searchRunner<string[]>({ search, deliver: (answer) => delivered.push(answer) });
+    /** Lets the promises of the answers given so far run their handlers. */
+    const settle = () => vi.advanceTimersByTimeAsync(0);
+    return { run, sent, delivered, settle, texts: () => sent.map((s) => s.text) };
+  }
+
+  it('waits for a pause in the typing, then asks once for what the box holds', async () => {
+    const { run, texts } = runner();
+    for (const typed of ['l', 'li', 'lis', 'lisb']) {
+      run.ask(typed);
+      vi.advanceTimersByTime(SEARCH_DELAY_MS - 1);
+    }
+    expect(texts()).toEqual([]);
+    vi.advanceTimersByTime(1);
+    expect(texts()).toEqual(['lisb']);
+    // Drawing the page again with the same words in the box asks nothing more, and neither does a trailing space.
+    run.ask('lisb');
+    run.ask(' lisb ');
+    vi.advanceTimersByTime(SEARCH_DELAY_MS * 4);
+    expect(texts()).toEqual(['lisb']);
+  });
+
+  it('delivers the answer for the words in the box, and drops one that comes back late for earlier words', async () => {
+    const { run, sent, delivered, settle } = runner();
+    run.ask('lis');
+    vi.advanceTimersByTime(SEARCH_DELAY_MS);
+    run.ask('lisbon');
+    vi.advanceTimersByTime(SEARCH_DELAY_MS);
+    expect(sent.map((s) => s.text)).toEqual(['lis', 'lisbon']);
+    // The answers come back in the other order.
+    sent[1].answer(['the lisbon trip']);
+    await settle();
+    sent[0].answer(['the lisbon trip', 'a list']);
+    await settle();
+    expect(delivered).toEqual([{ text: 'lisbon', rows: ['the lisbon trip'] }]);
+  });
+
+  it('drops an answer that arrives while newer words wait to be asked for', async () => {
+    const { run, sent, delivered, settle } = runner();
+    run.ask('lis');
+    vi.advanceTimersByTime(SEARCH_DELAY_MS);
+    run.ask('lisb');
+    sent[0].answer(['a list']);
+    await settle();
+    expect(delivered).toEqual([]);
+  });
+
+  it('asks nothing for an empty box, and forgets what it was waiting to ask', async () => {
+    const { run, sent, delivered, settle, texts } = runner();
+    run.ask('lis');
+    run.ask('   ');
+    vi.advanceTimersByTime(SEARCH_DELAY_MS * 4);
+    expect(texts()).toEqual([]);
+    // An answer on its way when the box was cleared is dropped.
+    run.ask('porto');
+    vi.advanceTimersByTime(SEARCH_DELAY_MS);
+    run.ask('');
+    sent[0].answer(['porto']);
+    await settle();
+    expect(delivered).toEqual([]);
+    run.again();
+    expect(texts()).toEqual(['porto']);
+  });
+
+  it('asks again at once after a delete or a rename, for the words the box holds now', async () => {
+    const { run, sent, delivered, settle, texts } = runner();
+    run.ask('lis');
+    vi.advanceTimersByTime(SEARCH_DELAY_MS);
+    sent[0].answer(['one', 'two']);
+    await settle();
+    run.again();
+    expect(texts()).toEqual(['lis', 'lis']);
+    sent[1].answer(['one']);
+    await settle();
+    expect(delivered).toEqual([
+      { text: 'lis', rows: ['one', 'two'] },
+      { text: 'lis', rows: ['one'] },
+    ]);
+    // Asked for while the typing pause runs, it does not wait for the pause, and the pause does not ask twice.
+    run.ask('lisbon');
+    run.again();
+    vi.advanceTimersByTime(SEARCH_DELAY_MS * 4);
+    expect(texts()).toEqual(['lis', 'lis', 'lisbon']);
+  });
+
+  it('delivers a failure as its sentence, for the words it was about', async () => {
+    const { run, sent, delivered, settle } = runner();
+    run.ask('lis');
+    vi.advanceTimersByTime(SEARCH_DELAY_MS);
+    sent[0].fail(new Error('The engine is not connected.'));
+    await settle();
+    expect(delivered).toEqual([{ text: 'lis', error: 'The engine is not connected.' }]);
+  });
+
+  it('sends and delivers nothing once the page has gone', async () => {
+    const { run, sent, delivered, settle, texts } = runner();
+    run.ask('lis');
+    vi.advanceTimersByTime(SEARCH_DELAY_MS);
+    run.ask('lisbon');
+    run.stop();
+    sent[0].answer(['a list']);
+    await settle();
+    vi.advanceTimersByTime(SEARCH_DELAY_MS * 4);
+    run.ask('porto');
+    run.again();
+    vi.advanceTimersByTime(SEARCH_DELAY_MS * 4);
+    expect(texts()).toEqual(['lis']);
+    expect(delivered).toEqual([]);
   });
 });
 

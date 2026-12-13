@@ -30,10 +30,13 @@ import {
   pageState,
   projectChoices,
   SESSIONS_LIMIT,
+  type SearchAnswer,
+  type SearchRunner,
   type SessionFilter,
   type SessionGlance,
   type SessionRow,
   type ShownSession,
+  searchRunner,
   selectAllState,
   selectionLine,
   sessionName,
@@ -576,17 +579,27 @@ export function SessionsPage({
 
   const text = query.trim();
   const loaded = useLoad(() => findSessions(request, ''), []);
-  // The engine's search of every conversation's messages; kept with its text, so an answer for an earlier one is not shown.
-  const search = useLoad(async () => (text ? { text, rows: await findSessions(request, text) } : undefined), [text]);
+  // The engine's search of every conversation's messages. It is asked once the typing pauses, not on each key, and
+  // its answer is kept with its text, so one for earlier words is not shown (searchRunner has the rules).
+  const [found, setFound] = useState<SearchAnswer<SessionRow[]>>();
+  const [search, setSearch] = useState<SearchRunner>();
+  useEffect(() => {
+    const runner = searchRunner<SessionRow[]>({ search: (words) => findSessions(request, words), deliver: setFound });
+    setSearch(runner);
+    return () => runner.stop();
+  }, [request]);
+  useEffect(() => search?.ask(text), [search, text]);
+  const searchAgain = useCallback(() => search?.again(), [search]);
   const reload = useCallback(() => {
     loaded.reload();
-    search.reload();
+    searchAgain();
     onChanged();
-  }, [loaded.reload, search.reload, onChanged]);
+  }, [loaded.reload, searchAgain, onChanged]);
   // The same object from one render to the next, as the row callbacks below are, so a memoised row is not redrawn.
   const actions = useMemo(() => sessionActions(request, reload, setError), [request, reload]);
 
-  const hits = search.data?.text === text ? search.data.rows : undefined;
+  const answer = found?.text === text ? found : undefined;
+  const hits = answer?.rows;
   const shown = useMemo(
     () => shownSessions({ loaded: loaded.data ?? [], hits, text, filter }),
     [loaded.data, hits, text, filter],
@@ -648,7 +661,7 @@ export function SessionsPage({
       )}
       <ErrorLine text={error} onDismiss={() => setError(undefined)} />
       <LoadError what="conversations" error={loaded.error} onRetry={loaded.reload} />
-      <LoadError what="the search of your messages" error={text ? search.error : undefined} onRetry={search.reload} />
+      <LoadError what="the search of your messages" error={answer?.error} onRetry={searchAgain} />
       <DeleteResult result={done} onDismiss={() => setDone(undefined)} />
       {state === 'loading' && !loaded.error && <Loading text="Loading conversations…" />}
       {state === 'empty' && <SessionsEmpty />}
