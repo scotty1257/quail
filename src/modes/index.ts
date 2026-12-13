@@ -141,11 +141,15 @@ const hasView3d = (s: Session) => s.tools.some((t) => t.name === VIEW3D_TOOL);
 /**
  * The viewer's lines for a message's <context>: the open part, what the user selected in the viewer since the last
  * message (once), and notices from restoring a saved part. Per message, never in the system prompt, so opening a part
- * doesn't change the cached prefix.
+ * doesn't change the cached prefix. None at all while a deny rule covers the part: they all come from it.
  */
 function view3dContext(s: Session, notices: string[]): string[] {
   const viewer = s.viewer3d;
   if (!viewer || !hasView3d(s)) return [];
+  if (s.viewerDenied()) {
+    viewer.takeOwnerSelection();
+    return [];
+  }
   const lines: string[] = [];
   const scene = viewer.scene;
   if (scene) lines.push(`3D part open in view3d: ${displayPath(s.cwd, scene.file.path)}`);
@@ -155,11 +159,15 @@ function view3dContext(s: Session, notices: string[]): string[] {
   return lines;
 }
 
-/** Waits for a saved part to be opened again, and shows the person what that restore had to say, once. */
+/**
+ * Waits for a saved part to be opened again, and shows the person what that restore had to say, once. A restore's
+ * notices name the file and its pieces, so under a deny rule on the part they are dropped unseen.
+ */
 async function* settleViewer(s: Session): AsyncGenerator<AgentEvent, string[]> {
   if (!s.viewer3d || !hasView3d(s)) return [];
   await s.viewer3d.settled();
   const notices = s.viewer3d.takeNotices();
+  if (s.viewerDenied()) return [];
   for (const text of notices) yield { type: 'notice', text };
   return notices;
 }

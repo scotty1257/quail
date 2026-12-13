@@ -11,6 +11,11 @@ import { modelCapabilities, modelSeesImages } from '../src/llm/client';
 import { toOpenAIMessages } from '../src/llm/openai';
 import { DEFAULT_PROVIDERS, setProviders } from '../src/llm/providers';
 import type { ScreenElement } from '../src/screen';
+import {
+  MAX_IMAGES as MAX_SCREENSHOTS,
+  pruneImages as pruneScreenshots,
+  IMAGE_REMOVED as SCREENSHOT_REMOVED,
+} from '../src/tools/images';
 import { type ToolContext, type ToolDef, type ToolResult, toOllamaTool } from '../src/tools/registry';
 import {
   elementLine,
@@ -18,10 +23,7 @@ import {
   formatLook,
   isQuailTerminal,
   LOOK_MAX_CHARS,
-  MAX_SCREENSHOTS,
-  pruneScreenshots,
   roleName,
-  SCREENSHOT_REMOVED,
   screenTool,
 } from '../src/tools/screen';
 import { FakeOllama } from './fake-ollama';

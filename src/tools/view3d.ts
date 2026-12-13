@@ -79,7 +79,7 @@ export const NO_VIEWER =
 const DEFAULT_PAN = 0.25;
 
 /** The most visible pieces a snapshot names: the largest first, enough to orient by without a wall of names. */
-const MAX_VISIBLE_NAMED = 20;
+const MAX_VISIBLE_NAMED = 40;
 
 /** The most pieces a select answer describes one by one; beyond this it only names them. */
 const MAX_DESCRIBED = 10;
@@ -323,10 +323,14 @@ async function runOnPart(a: Args, viewer: Viewer3d, part: Part, scene: Scene, ct
   }
 }
 
+/** A piece's share of a snapshot as a whole percentage; a sliver that rounds to nothing still shows it is there. */
+const percent = (share: number) => (share > 0 && share < 0.005 ? '<1%' : `${Math.round(share * 100)}%`);
+
 /**
- * A picture from the connected viewer, with the visible pieces in words; the picture goes to the model only when it
- * can see images. With no viewer it is an error that says how to open one, followed by the view in words, so a model
- * still learns what the picture would have shown.
+ * A picture from the connected viewer: the view in words, then "Visible:" with the largest pieces first, then the
+ * flags on hidden pieces. The picture goes to the model only when it can see images. With no viewer, or none that
+ * answered, it is an error that says what to do, followed by the view in words, so a model still learns what the
+ * picture would have shown.
  */
 async function snapshot(a: Args, viewer: Viewer3d, part: Part, scene: Scene, ctx: ToolContext): Promise<ToolResult> {
   const next = a.numbers && a.numbers !== scene.numbers ? { ...scene, numbers: a.numbers } : scene;
@@ -340,14 +344,12 @@ async function snapshot(a: Args, viewer: Viewer3d, part: Part, scene: Scene, ctx
     if (!(e instanceof ModelError)) throw e;
     return { output: `${e.message}\n${describeView(next, part)}`, isError: true, summary: 'no snapshot' };
   }
-  const shown = answer.visible.slice(0, MAX_VISIBLE_NAMED).map((v) => `${v.name} ${Math.round(v.share * 100)}%`);
-  const more =
-    answer.visible.length > MAX_VISIBLE_NAMED ? `, and ${answer.visible.length - MAX_VISIBLE_NAMED} more` : '';
-  const lines = [
-    `Snapshot, ${SNAPSHOT.width}x${SNAPSHOT.height} pixels. Visible, largest first: ${shown.join(', ') || 'nothing'}${more}.`,
-  ];
-  if (answer.hiddenFlags.length) lines.push(`Flags on hidden pieces (drawn dimmed): ${answer.hiddenFlags.join(', ')}.`);
-  lines.push(describeView(next, part));
+  const visible = [...answer.visible].sort((a, b) => b.share - a.share);
+  const shown = visible.slice(0, MAX_VISIBLE_NAMED).map((v) => `${v.name} ${percent(v.share)}`);
+  const more = visible.length > MAX_VISIBLE_NAMED ? `, and ${visible.length - MAX_VISIBLE_NAMED} more` : '';
+  const lines = [describeView(next, part), `Visible: ${shown.join(', ') || 'nothing'}${more}.`];
+  if (answer.hiddenFlags.length) lines.push(`Hidden flags: ${answer.hiddenFlags.join(', ')}.`);
+  lines.push(`The snapshot is ${SNAPSHOT.width}x${SNAPSHOT.height} pixels; select near takes a point in it.`);
   const sees = await (ctx.canSeeImages ?? (async () => false))();
   return { output: lines.join('\n'), summary: 'snapshot', ...(sees ? { images: [answer.png] } : {}) };
 }

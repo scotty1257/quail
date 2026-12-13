@@ -284,8 +284,8 @@ describe('view3d', () => {
     await collect(s.run('show me', yes));
     const result = fake.requests.at(-1)!.messages.at(-1)!;
     expect(asked).toEqual(['vertices']);
-    expect(result.content).toMatch(/Visible, largest first: f3 42%/);
-    expect(result.content).toMatch(/Flags on hidden pieces \(drawn dimmed\): 2/);
+    expect(result.content).toMatch(/Visible: f3 42%/);
+    expect(result.content).toMatch(/Hidden flags: 2\./);
     expect(result.content).toMatch(/Snapshots show vertex numbers/);
     expect(result.images).toEqual(['iVBORw0K']);
     // The link heard about the part being opened and the numbers changing.
@@ -474,6 +474,40 @@ describe('view3d', () => {
       expect(out).toMatch(/deny rule/);
       expect(out).toMatch(/secret\/cube\.stl/);
       expect(out).not.toMatch(/6 faces/);
+    });
+
+    it('a deny rule on the open part keeps it out of <context>: no file, no selection, no restore notice', async () => {
+      // The saved scene has a flag on f6; the file comes back as a tetrahedron, so the restore has a notice to give.
+      mkdirSync(join(project, 'secret'));
+      copyFileSync(fixture('cube.stl'), join(project, 'secret', 'cube.stl'));
+      const s = await session();
+      await turn(s, { action: 'open', path: 'secret/cube.stl' }, { action: 'flag', target: 'f6', text: 'here' });
+      s.save();
+      writeFileSync(join(project, 'secret', 'cube.stl'), tetrahedron());
+      const store = await import('../src/store/db');
+      const ruled = await session('chat', { deny: ['read_file(secret/**)'] });
+      const next = resumeSession(ruled, store.loadSession(s.id)!);
+      await next.viewer3d!.settled();
+      expect(next.viewerDenied()).toBe(true);
+      next.viewer3d!.ownerSelected(['f1']);
+      fake.script = [{ content: 'ok' }];
+      const events = await collect(next.run('what is open?', yes));
+      const sent = userText(fake.requests.at(-1)!);
+      expect(sent).not.toMatch(/3D|cube\.stl|f1|flag/);
+      expect(
+        events
+          .filter((e) => e.type === 'notice')
+          .map((e) => (e as { text: string }).text)
+          .join('\n'),
+      ).not.toMatch(/cube\.stl|flag/);
+    });
+
+    it('without a rule on it, the same part is in <context>', async () => {
+      const next = await resumedUnder({ deny: ['read_file(other/**)'] });
+      expect(next.viewerDenied()).toBe(false);
+      fake.script = [{ content: 'ok' }];
+      await collect(next.run('what is open?', yes));
+      expect(userText(fake.requests.at(-1)!)).toContain('3D part open in view3d: secret/cube.stl');
     });
 
     it('an ask rule on the open part asks before a later action', async () => {

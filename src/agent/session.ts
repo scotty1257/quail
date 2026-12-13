@@ -28,6 +28,7 @@ import { loadSettings, type Rules, readBlocked, runHooks, type Settings, saveRul
 import { saveSession } from '../store/db';
 import { SessionPerf, type StepType, setTelemetry } from '../telemetry';
 import { estimateTokens } from '../tokens';
+import { pruneImages } from '../tools/images';
 import { toolSurface } from '../tools/meta';
 import { capOutput, scratchRoot } from '../tools/output';
 import { exitPlanTool, numberedSteps, renderPlan, stepsFromText } from '../tools/plan';
@@ -40,7 +41,7 @@ import {
   type ToolResult,
   toOllamaTool,
 } from '../tools/registry';
-import { pruneScreenshots, SCREEN_TOOL } from '../tools/screen';
+import { SCREEN_TOOL } from '../tools/screen';
 import { killJobsIn, runCommandTool, takeJobNotices } from '../tools/shell';
 import { view3dTool } from '../tools/view3d';
 import { normalizeText } from '../util/text';
@@ -1466,8 +1467,9 @@ export class Session {
       const message: Message = { role: 'tool', content: normalizeText(ran + content), tool_name: call.function.name };
       if (images?.length) message.images = images;
       this.messages.push(message);
-      // Old screenshots leave once a few have collected (see MAX_SCREENSHOTS): on purpose, so not a prefix break.
-      if (images?.length && pruneScreenshots(this.messages)) this.recorder.markRewritten();
+      // Old pictures (screenshots, 3D snapshots) leave once a few have collected (see MAX_IMAGES): on purpose, so not
+      // a prefix break.
+      if (images?.length && pruneImages(this.messages)) this.recorder.markRewritten();
     };
     const answer = new CallAnswer(randomUUID(), admitted.name, write, state.outcomes);
     if ('repairs' in admitted && admitted.repairs) answer.repairs = admitted.repairs;

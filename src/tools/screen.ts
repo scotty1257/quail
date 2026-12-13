@@ -1,6 +1,5 @@
 import { randomBytes } from 'node:crypto';
 import { readFileSync, rmSync } from 'node:fs';
-import type { Message } from 'ollama';
 import { z } from 'zod';
 import {
   click,
@@ -37,20 +36,6 @@ export const LOOK_MAX_ELEMENTS = 150;
 export const LOOK_MAX_CHARS = 6000;
 /** A text value longer than this is cut in a look line: the line is for finding the control, not reading a document. */
 const VALUE_CHARS = 100;
-
-/**
- * How many screenshots keep their image in the conversation. A screenshot costs about 1,000–1,500 prompt tokens on a
- * vision model, and quail's token estimate doesn't count images, so they can't pile up unbounded. But dropping an
- * image edits an earlier message, and the server then re-reads everything after it (the cache prefix breaks there).
- * Dropping the oldest at every new screenshot (keep the last 2) re-reads about two screenshots' worth of history each
- * time; letting them collect until there are more than this many and then dropping all but the newest re-reads that
- * history once per MAX_SCREENSHOTS shots instead, so it costs about a third as much prefill for at most ~5k tokens of
- * images held. Compaction-only pruning would never re-read, but the images would be invisible to the context budget
- * until then.
- */
-export const MAX_SCREENSHOTS = 3;
-/** What replaces a dropped screenshot's image, after its text. */
-export const SCREENSHOT_REMOVED = '[earlier screenshot removed]';
 
 /** What the tool remembers between calls in one session, so the model never handles snapshot ids or pids. */
 interface ScreenState {
@@ -511,20 +496,4 @@ export function screenTool(o: { session?: string } = {}): ToolDef {
       }
     },
   });
-}
-
-/**
- * Drops the images of all but the newest screenshot once more than MAX_SCREENSHOTS tool results carry one (see
- * MAX_SCREENSHOTS for why), keeping their text with SCREENSHOT_REMOVED after it. Replaces those messages in
- * `messages` and says whether it changed any, so the caller can tell the request recorder the history was rewritten
- * on purpose.
- */
-export function pruneScreenshots(messages: Message[], max = MAX_SCREENSHOTS): boolean {
-  const at = messages.flatMap((m, i) => (m.role === 'tool' && m.images?.length ? [i] : []));
-  if (at.length <= max) return false;
-  for (const i of at.slice(0, -1)) {
-    const { images: _images, ...rest } = messages[i];
-    messages[i] = { ...rest, content: `${rest.content}\n${SCREENSHOT_REMOVED}` };
-  }
-  return true;
 }
