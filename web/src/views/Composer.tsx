@@ -24,11 +24,12 @@ import {
   composerPlaceholder,
   holdFocus,
   mentionAt,
+  recalledFrom,
   submitLine,
 } from '../composer';
 import type { Connection } from '../connection';
 import { receiveDraft, subscribeDraft } from '../draft';
-import { rememberSent } from '../sent';
+import { recalledSent, rememberSent } from '../sent';
 import { ImageViewer } from './ImageViewer';
 
 interface Suggestion {
@@ -240,20 +241,31 @@ export function Composer({
   async function deliver(line: string, sent: string[], queued: boolean) {
     // Remembered before the request, so the transcript can show the images when the message appears in it. A command
     // takes no images, and before a conversation exists the conversation's own composer does the sending.
-    const forget =
+    // The engine's reply binds them to the turn it started, or says the message waits in the queue.
+    const remembered =
       sessionId && !onSend && sent.length && !line.startsWith('/') ? rememberSent(sessionId, line, sent) : undefined;
-    await submitLine({ connection, sessionId, onSend }, line, { images: sent, queue: queued }, (back, message) => {
-      forget?.();
-      setText(back.text);
-      addData(back.images, 'start');
-      onError(message);
-    });
+    const reply = await submitLine(
+      { connection, sessionId, onSend },
+      line,
+      { images: sent, queue: queued },
+      (back, message) => {
+        remembered?.failed();
+        setText(back.text);
+        addData(back.images, 'start');
+        onError(message);
+      },
+    );
+    if (reply) remembered?.answered(reply);
   }
 
   async function recall() {
     if (!sessionId) return;
-    const r = await connection.request('queue.recall', { sessionId }).catch(() => undefined);
-    if (typeof r?.text === 'string') setText(r.text);
+    const back = recalledFrom(await connection.request('queue.recall', { sessionId }).catch(() => undefined));
+    if (!back) return;
+    // The message will not show now, so its images are not on their way to it; they come back to the box.
+    recalledSent(sessionId, back.text, back.images);
+    setText(back.text);
+    if (back.images.length) addData(back.images, 'start');
   }
 
   async function addImages(files: Iterable<File>) {

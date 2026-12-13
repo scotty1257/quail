@@ -130,19 +130,33 @@ export interface ComposerTarget {
  * Sends what the owner typed: to `onSend` when the page gave one, else to the conversation (sendLine). The composer
  * has already cleared its box, so a failure hands the text, the images and the reason to `failed`, which puts them
  * back and shows why; the owner never loses what they wrote or attached. With neither a conversation nor `onSend`
- * that is a failure too.
+ * that is a failure too. Resolves with the engine's reply to a conversation's request (a `turn.submit` names the
+ * turn it started, or says the message was queued), and undefined otherwise.
  */
 export async function submitLine(
   target: ComposerTarget,
   line: string,
   o: { images: string[]; queue: boolean },
   failed: (back: { text: string; images: string[] }, message: string) => void,
-): Promise<void> {
+): Promise<Record<string, unknown> | undefined> {
   try {
-    if (target.onSend) await target.onSend(line, o.images);
-    else if (target.sessionId) await sendLine(target.connection, target.sessionId, line, o);
-    else throw new Error('There is no conversation to send this to. Start one from New.');
+    if (target.onSend) return void (await target.onSend(line, o.images));
+    if (target.sessionId) return await sendLine(target.connection, target.sessionId, line, o);
+    throw new Error('There is no conversation to send this to. Start one from New.');
   } catch (e) {
     failed({ text: line, images: o.images }, (e as Error).message);
+    return undefined;
   }
+}
+
+/**
+ * The message a `queue.recall` reply hands back to the composer: its words and the images that went with it, or
+ * undefined when nothing was queued. An image that is not a string is left out.
+ */
+export function recalledFrom(
+  reply: Record<string, unknown> | undefined,
+): { text: string; images: string[] } | undefined {
+  if (typeof reply?.text !== 'string') return undefined;
+  const images = Array.isArray(reply.images) ? reply.images.filter((i): i is string => typeof i === 'string') : [];
+  return { text: reply.text, images };
 }

@@ -19,7 +19,6 @@ import {
   TOO_LARGE_AFTER_EDIT,
   workingSize,
 } from '../web/src/attachment';
-import { EMPTY_SENT, forgetSend, rememberSend, settleSent } from '../web/src/sent';
 
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
 const JPEG =
@@ -182,55 +181,6 @@ describe('choosing how an edited image is saved', () => {
     // The screen draws as the first encoding tried will, so what is sent is what was shown.
     expect(redactionBlock('image/png')).toBe(1);
     expect(redactionBlock('image/webp')).toBe(16);
-  });
-});
-
-describe('the images a page remembers sending', () => {
-  const user = (id: string, text: string) => ({ id, kind: 'user' as const, text });
-
-  it('shows them under the message they went with, once the transcript shows that message', () => {
-    let state = settleSent(EMPTY_SENT, [user('a', 'hello')]);
-    state = rememberSend(state, { text: 'what is this?', images: ['AAA', 'BBB'] }).state;
-    expect(state.byBlock).toEqual({});
-    state = settleSent(state, [user('a', 'hello'), user('b', 'what is this?')]);
-    expect(state.byBlock).toEqual({ b: ['AAA', 'BBB'] });
-    expect(state.pending).toEqual([]);
-  });
-
-  it('does not give them to an earlier message with the same words', () => {
-    let state = settleSent(EMPTY_SENT, [user('a', 'what is this?')]);
-    state = rememberSend(state, { text: 'what is this?', images: ['AAA'] }).state;
-    state = settleSent(state, [user('a', 'what is this?')]);
-    expect(state.byBlock).toEqual({});
-    state = settleSent(state, [user('a', 'what is this?'), user('b', 'what is this?')]);
-    expect(state.byBlock).toEqual({ b: ['AAA'] });
-  });
-
-  it('matches queued messages in the order they were sent', () => {
-    let state = EMPTY_SENT;
-    state = rememberSend(state, { text: 'same', images: ['ONE'] }).state;
-    state = rememberSend(state, { text: 'same', images: ['TWO'] }).state;
-    state = settleSent(state, [user('a', 'same')]);
-    state = settleSent(state, [user('a', 'same'), user('b', 'same')]);
-    expect(state.byBlock).toEqual({ a: ['ONE'], b: ['TWO'] });
-  });
-
-  it('forgets a send that failed, so its images do not land on a later message', () => {
-    const remembered = rememberSend(EMPTY_SENT, { text: 'hi', images: ['AAA'] });
-    const state = settleSent(forgetSend(remembered.state, remembered.send), [user('a', 'hi')]);
-    expect(state.byBlock).toEqual({});
-  });
-
-  it('returns the same state when nothing changed, so a render can call it freely', () => {
-    const state = settleSent(EMPTY_SENT, [user('a', 'hello')]);
-    expect(settleSent(state, [user('a', 'hello')])).toBe(state);
-  });
-
-  it('keeps only the newest unmatched sends, so a message that never shows cannot pile up images', () => {
-    let state = EMPTY_SENT;
-    for (let i = 0; i < 40; i += 1) state = rememberSend(state, { text: `m${i}`, images: ['X'] }).state;
-    expect(state.pending.length).toBeLessThanOrEqual(16);
-    expect(state.pending.at(-1)?.text).toBe('m39');
   });
 });
 

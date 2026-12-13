@@ -3,6 +3,7 @@ import { EMPTY_TRANSCRIPT } from '../../src/interaction/blocks';
 import { reduce } from '../../src/interaction/reduce';
 import type { Connection, EventFrame, MethodParams } from './connection';
 import { isMode, type Mode } from './pickers';
+import { forgetSentImages, resetSentImages } from './sent';
 
 type Controller = NonNullable<EventFrame['controller']>;
 export type PendingDecision = Extract<Controller, { kind: 'approval.requested' }>;
@@ -212,6 +213,10 @@ export class Conversations {
 
   constructor(private readonly connection: Connection) {
     connection.onEvent((frame) => {
+      // The images this page sent are kept beside the transcript (sent.ts): a rebuilt transcript or a closed
+      // conversation lets them go.
+      if (frame.controller?.kind === 'transcript.reset') resetSentImages(frame.sessionId);
+      if (frame.controller?.kind === 'session.closed') forgetSentImages(frame.sessionId);
       const state = this.states.get(frame.sessionId) ?? emptyConversation();
       const next = applyFrame(state, frame);
       if (next !== state || !this.states.has(frame.sessionId)) this.set(frame.sessionId, next);
@@ -270,6 +275,7 @@ export class Conversations {
     const status = statusFrom(result);
     if (result.reset === true) {
       this.resetCounts.set(sessionId, this.resets(sessionId) + 1);
+      resetSentImages(sessionId);
       this.set(sessionId, emptyConversation(status));
       return;
     }

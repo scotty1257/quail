@@ -6,6 +6,7 @@ import {
   composerPlaceholder,
   holdFocus,
   mentionAt,
+  recalledFrom,
   sendLine,
   submitLine,
 } from '../web/src/composer';
@@ -158,12 +159,44 @@ describe('sending a line', () => {
     expect(failed).toEqual([[{ text: 'look at this', images: ['aGk=', 'aGkh'] }, 'The engine is busy.']]);
   });
 
+  it("resolves with the engine's reply, which names the turn a message started or says it was queued", async () => {
+    const connection = {
+      request: async (_: string, params: { queue?: boolean }) => (params.queue ? { queued: true } : { turnId: 't7' }),
+    } as unknown as Pick<Connection, 'request'>;
+    const target = { connection, sessionId: 's1' };
+    expect(await submitLine(target, 'now', { images: ['aGk='], queue: false }, () => {})).toEqual({ turnId: 't7' });
+    expect(await submitLine(target, 'later', { images: ['aGk='], queue: true }, () => {})).toEqual({ queued: true });
+    expect(
+      await submitLine(
+        { connection: recording('busy').connection, sessionId: 's1' },
+        'x',
+        { images: [], queue: false },
+        () => {},
+      ),
+    ).toBeUndefined();
+  });
+
   it('keeps the text when there is neither a conversation nor onSend, rather than dropping it', async () => {
     const { sent, connection } = recording();
     const failed: string[] = [];
     await submitLine({ connection }, 'hello', { images: [], queue: false }, (back) => failed.push(back.text));
     expect(failed).toEqual(['hello']);
     expect(sent).toEqual([]);
+  });
+});
+
+describe('a queued message recalled to the composer', () => {
+  it('comes back with its words and the images that went with it', () => {
+    expect(recalledFrom({ text: 'look', images: ['aGk=', 3, 'aGkh'] })).toEqual({
+      text: 'look',
+      images: ['aGk=', 'aGkh'],
+    });
+    expect(recalledFrom({ text: 'plain' })).toEqual({ text: 'plain', images: [] });
+  });
+
+  it('is nothing when the queue was empty or the request failed', () => {
+    expect(recalledFrom({ text: null })).toBeUndefined();
+    expect(recalledFrom(undefined)).toBeUndefined();
   });
 });
 
