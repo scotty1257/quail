@@ -368,9 +368,10 @@ export function applyEdit(text: string, oldStr: string, newStr: string, replaceA
   // An empty new_string deletes the lines: "".split('\n') is one blank line, which would be re-indented into the file.
   const body = newStr.replace(/\r?\n$/, '');
   // A blank line stays empty: indented like the rest it would be a line of spaces, which the model can't see in
-  // read_file and the project's formatter or linter then fails the edit for.
+  // read_file and the project's formatter or linter then fails the edit for. Blank means spaces and tabs only: a form
+  // feed or a no-break space is something the model wrote.
   const reindent = (l: string) => {
-    if (l.trim() === '') return '';
+    if (/^[ \t]*$/.test(l)) return '';
     return l.startsWith(givenIndent) ? actualIndent + l.slice(givenIndent.length) : l;
   };
   const newLines = body === '' ? [] : body.split(/\r?\n/).map((l) => reindent(l) + cr);

@@ -173,6 +173,16 @@ describe('edit_file for small models', () => {
     expect(r.ok && r.result).toBe(expected);
   });
 
+  // A form feed (a page break in C and Python sources) or a no-break space is content, not indentation.
+  it.each([
+    ['a form feed', '\f'],
+    ['a no-break space', '\u00a0'],
+  ])('keeps a line that holds only %s', (_name, char) => {
+    const r = applyEdit('a\n  foo();\nz\n', 'foo();  ', `foo();\n${char}\nbar();`);
+    expect(r).toMatchObject({ ok: true, fuzzy: true });
+    expect(r.ok && r.result).toBe(`a\n  foo();\n  ${char}\n  bar();\nz\n`);
+  });
+
   // #72: a real comment that starts with "Keep" or "existing" is not an elided placeholder.
   it.each([
     '# Keep the code path simple: one branch.',
