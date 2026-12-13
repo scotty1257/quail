@@ -1,4 +1,4 @@
-import { checkTriangleCount, type Mesh, ModelError } from '../mesh';
+import { checkTriangleCount, EXPORT_AGAIN, type Mesh, ModelError } from '../mesh';
 import { parseNumber } from './numbers';
 
 /** A binary STL: an 80-byte header, a uint32 triangle count, then 50 bytes a triangle. */
@@ -48,7 +48,7 @@ function truncatedBinary(bytes: Uint8Array, name: string): ModelError {
   return new ModelError(
     `${name} looks like a binary STL, but its header promises ${count.toLocaleString('en-US')} triangles ` +
       `(${needed.toLocaleString('en-US')} bytes) and the file has ${bytes.byteLength.toLocaleString('en-US')} bytes: ` +
-      'it is probably truncated. Export it again.',
+      `it is probably truncated. ${EXPORT_AGAIN}`,
   );
 }
 
@@ -79,7 +79,8 @@ function readTextStl(bytes: Uint8Array, name: string): Mesh {
   const text = new TextDecoder().decode(bytes);
   if (!/^\s*solid\b/.test(text)) {
     throw new ModelError(
-      `${name} isn't an STL file: a text STL starts with "solid", and it is too short to be binary.`,
+      `${name} isn't an STL file: a text STL starts with "solid", and it is too short to be binary. ` +
+        'Check that it is an STL file, or export the part again as STL.',
     );
   }
   const words = new Words(text);
@@ -91,17 +92,21 @@ function readTextStl(bytes: Uint8Array, name: string): Mesh {
   const expectWord = (word: string) => {
     const got = words.next();
     if (got === undefined)
-      throw new ModelError(`${name} ends in the middle of facet ${facet}: it is probably truncated.`);
+      throw new ModelError(`${name} ends in the middle of facet ${facet}: it is probably truncated. ${EXPORT_AGAIN}`);
     if (got.toLowerCase() !== word)
-      throw new ModelError(`${name} isn't a valid STL: facet ${facet} has "${got}" where "${word}" belongs.`);
+      throw new ModelError(
+        `${name} isn't a valid STL: facet ${facet} has "${got}" where "${word}" belongs. ${EXPORT_AGAIN}`,
+      );
   };
   const readNumber = () => {
     const got = words.next();
     if (got === undefined)
-      throw new ModelError(`${name} ends in the middle of facet ${facet}: it is probably truncated.`);
+      throw new ModelError(`${name} ends in the middle of facet ${facet}: it is probably truncated. ${EXPORT_AGAIN}`);
     const value = parseNumber(got);
     if (value === undefined)
-      throw new ModelError(`${name} isn't a valid STL: facet ${facet} has "${got}" where a number belongs.`);
+      throw new ModelError(
+        `${name} isn't a valid STL: facet ${facet} has "${got}" where a number belongs. ${EXPORT_AGAIN}`,
+      );
     return value;
   };
 
@@ -113,7 +118,7 @@ function readTextStl(bytes: Uint8Array, name: string): Mesh {
       continue;
     }
     if (keyword !== 'facet')
-      throw new ModelError(`${name} isn't a valid STL: it has "${word}" where a facet should start.`);
+      throw new ModelError(`${name} isn't a valid STL: it has "${word}" where a facet should start. ${EXPORT_AGAIN}`);
     facet++;
     expectWord('normal');
     for (let k = 0; k < 3; k++) readNumber();
@@ -124,11 +129,11 @@ function readTextStl(bytes: Uint8Array, name: string): Mesh {
     for (;;) {
       const next = words.next();
       if (next === undefined)
-        throw new ModelError(`${name} ends in the middle of facet ${facet}: it is probably truncated.`);
+        throw new ModelError(`${name} ends in the middle of facet ${facet}: it is probably truncated. ${EXPORT_AGAIN}`);
       if (next.toLowerCase() === 'endloop') break;
       if (next.toLowerCase() !== 'vertex') {
         throw new ModelError(
-          `${name} isn't a valid STL: facet ${facet} has "${next}" where "vertex" or "endloop" belongs.`,
+          `${name} isn't a valid STL: facet ${facet} has "${next}" where "vertex" or "endloop" belongs. ${EXPORT_AGAIN}`,
         );
       }
       positions.push(readNumber(), readNumber(), readNumber());
@@ -141,6 +146,8 @@ function readTextStl(bytes: Uint8Array, name: string): Mesh {
   }
   // Without its endsolid line the file was most likely cut off between two facets, and would show half a part.
   if (!ended)
-    throw new ModelError(`${name} ends after facet ${facet} without its "endsolid" line: it is probably truncated.`);
+    throw new ModelError(
+      `${name} ends after facet ${facet} without its "endsolid" line: it is probably truncated. ${EXPORT_AGAIN}`,
+    );
   return { positions: Float32Array.from(positions), triangles: Uint32Array.from(triangles) };
 }

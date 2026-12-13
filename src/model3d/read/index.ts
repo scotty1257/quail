@@ -37,7 +37,7 @@ export async function readModel(path: string, signal?: AbortSignal): Promise<Mes
   if (!format) {
     throw new ModelError(
       `${name} isn't a 3D model quail reads. It reads STL, OBJ and PLY meshes and STEP, IGES and BREP CAD files ` +
-        '(.stl, .obj, .ply, .step or .stp, .iges or .igs, .brep or .brp).',
+        '(.stl, .obj, .ply, .step or .stp, .iges or .igs, .brep or .brp). Export the part as one of those.',
     );
   }
   signal?.throwIfAborted();
@@ -47,7 +47,8 @@ export async function readModel(path: string, signal?: AbortSignal): Promise<Mes
   if (!info.isFile()) throw new ModelError(`${name} is a folder, not a file. Give the path of the part file.`);
   if (info.size > MAX_FILE_BYTES) {
     throw new ModelError(
-      `${name} is ${Math.ceil(info.size / 2 ** 20)} MB, and quail opens files of up to ${MAX_FILE_BYTES / 2 ** 20} MB.`,
+      `${name} is ${Math.ceil(info.size / 2 ** 20)} MB, and quail opens files of up to ${MAX_FILE_BYTES / 2 ** 20} MB. ` +
+        'Simplify the part, or export it as binary STL, and open it again.',
     );
   }
   const bytes = await readFile(path, { signal }).catch((error: unknown) => {
@@ -68,7 +69,9 @@ function parse(format: ModelFormat, bytes: Uint8Array, name: string): Mesh {
     case 'ply':
       return readPly(bytes, name);
     default:
-      throw new ModelError(`${name} is a ${format.toUpperCase()} file, and quail can't read CAD files yet.`);
+      throw new ModelError(
+        `${name} is a ${format.toUpperCase()} file, and quail can't read CAD files yet. Export it as STL, OBJ or PLY to open it.`,
+      );
   }
 }
 
@@ -76,6 +79,7 @@ function parse(format: ModelFormat, bytes: Uint8Array, name: string): Mesh {
 function unreadable(error: unknown, name: string): ModelError {
   const code = (error as NodeJS.ErrnoException).code;
   if (code === 'ENOENT') return new ModelError(`${name}: there is no such file. Check the path.`);
-  if (code === 'EACCES' || code === 'EPERM') return new ModelError(`quail isn't allowed to read ${name}.`);
-  return new ModelError(`quail can't read ${name}: ${(error as Error).message}`);
+  if (code === 'EACCES' || code === 'EPERM')
+    return new ModelError(`quail isn't allowed to read ${name}. Check the file's permissions.`);
+  return new ModelError(`quail can't read ${name}: ${(error as Error).message}. Check the path and try again.`);
 }

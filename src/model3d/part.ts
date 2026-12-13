@@ -1,4 +1,4 @@
-import { type Mesh, ModelError, weld } from './mesh';
+import { EXPORT_AGAIN, type Mesh, ModelError, weld } from './mesh';
 import { at, cross, distance, dot, lerp, normalize, sub, type Vec3 } from './vec';
 
 /**
@@ -30,7 +30,8 @@ export interface Face {
 
 /**
  * A chain of triangle edges between two faces, or bounding one (an open boundary), or shared by three or more (a
- * non-manifold seam). A closed loop, such as a hole's rim, has the same point first and last.
+ * non-manifold seam). A closed loop, such as a hole's rim, has the same point first and last (the same array), and
+ * `isLoop` tells it.
  */
 export interface Edge {
   name: string;
@@ -77,7 +78,8 @@ export function buildPart(input: Mesh): Part {
   const triangleCount = mesh.triangles.length / 3;
   if (triangleCount === 0) {
     throw new ModelError(
-      'The part has no triangles with any area once broken ones are dropped, so there is nothing to show.',
+      'The part has no triangles left once those with no area or a coordinate that is not a number are dropped, ' +
+        `so there is nothing to show. ${EXPORT_AGAIN}`,
     );
   }
   const geometry = triangleGeometry(mesh);
@@ -346,6 +348,8 @@ function compareFaces(a: number[], b: number[]): number {
 
 function toEdge(name: string, path: number[], faces: number[], mesh: Mesh): Edge {
   const points = path.map((v) => at(mesh.positions, v));
+  // A closed loop ends where it began: the last point is the first's own array, so `isLoop` and later code can tell.
+  if (path.length > 2 && path[0] === path.at(-1)) points[points.length - 1] = points[0];
   const steps = points.slice(1).map((p, i) => distance(points[i], p));
   const length = steps.reduce((sum, s) => sum + s, 0);
   return {
@@ -521,7 +525,11 @@ function faceFacts(face: Face, say: Numbers): string {
   return facts.join(', ');
 }
 
-function isLoop(edge: Edge): boolean {
+/**
+ * Whether an edge is a closed loop, such as a hole's rim. A loop built here has its first point as its last, the same
+ * array; this compares by value, so an edge rebuilt from elsewhere (a saved scene, the wire) is told the same way.
+ */
+export function isLoop(edge: Edge): boolean {
   return edge.points.length > 2 && samePoint(edge.points[0], edge.points.at(-1)!);
 }
 

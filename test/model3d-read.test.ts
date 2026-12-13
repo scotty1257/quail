@@ -1,8 +1,8 @@
-import { mkdtempSync, readFileSync, rmSync, truncateSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readFileSync, rmSync, truncateSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { checkMesh, MAX_FILE_BYTES, MAX_TRIANGLES, ModelError, weld } from '../src/model3d/mesh';
+import { checkMesh, EXPORT_AGAIN, MAX_FILE_BYTES, MAX_TRIANGLES, ModelError, weld } from '../src/model3d/mesh';
 import { formatOf, readModel } from '../src/model3d/read';
 
 const fixture = (name: string) => join(__dirname, 'fixtures', 'model3d', name);
@@ -134,6 +134,69 @@ describe('readModel', () => {
   it('refuses a PLY whose header claims more elements than the file could hold, without allocating them', async () => {
     const header = 'ply\nformat binary_little_endian 1.0\nelement vertex 4000000000\nproperty float x\nend_header\n';
     await expect(readModel(temp('huge.ply', header))).rejects.toThrow(/huge\.ply/);
+  });
+
+  it('reads past a PLY element with no properties, however many it claims, without hanging', async () => {
+    const ply = [
+      'ply',
+      'format ascii 1.0',
+      'element vertex 3',
+      'property float x',
+      'property float y',
+      'property float z',
+      'element junk 9000000000000000',
+      'element face 1',
+      'property list uchar int vertex_indices',
+      'end_header',
+      '0 0 0',
+      '1 0 0',
+      '0 1 0',
+      '3 0 1 2',
+      '',
+    ].join('\n');
+    const started = performance.now();
+    const mesh = await readModel(temp('junk.ply', ply));
+    expect(performance.now() - started).toBeLessThan(1000);
+    expect(Array.from(mesh.triangles)).toEqual([0, 1, 2]);
+  });
+
+  it('ends every refusal of a damaged or truncated file with the same next step', async () => {
+    const binary = readFileSync(fixture('cube-binary.stl'));
+    const text = readFileSync(fixture('cube.stl'), 'utf8');
+    const ply = binaryPlyCube();
+    const damaged: [string, string | Uint8Array][] = [
+      ['cut.stl', binary.subarray(0, 84 + 50 * 7 + 20)],
+      ['mid.stl', text.slice(0, text.indexOf('vertex', text.indexOf('facet', 400)) + 10)],
+      ['between.stl', text.slice(0, text.indexOf('endfacet', 400) + 'endfacet'.length)],
+      ['word.stl', text.replace('vertex 0 0 0', 'vertex 0 zero 0')],
+      ['facet.stl', text.replace('outer loop', 'outer hoop')],
+      ['bad.obj', 'v 0 0 0\nv 1 0 0\nf 1 2 3\n'],
+      ['bad-neg.obj', 'v 0 0 0\nf -1 -2 -3\n'],
+      ['short-v.obj', 'v 0 0\n'],
+      ['short.ply', ply.subarray(0, ply.length - 10)],
+      ['huge.ply', 'ply\nformat binary_little_endian 1.0\nelement vertex 4000000000\nproperty float x\nend_header\n'],
+      [
+        'index.ply',
+        'ply\nformat ascii 1.0\nelement vertex 3\nproperty float x\nproperty float y\nproperty float z\nelement face 1\nproperty list uchar int vertex_indices\nend_header\n0 0 0 1 0 0 0 1 0 3 0 1 7\n',
+      ],
+    ];
+    for (const [name, bytes] of damaged) {
+      const error = (await readModel(temp(name, bytes)).catch((e: unknown) => e)) as Error;
+      expect(error, name).toBeInstanceOf(ModelError);
+      expect(error.message, name).toContain(name);
+      expect(error.message.endsWith(EXPORT_AGAIN), `${name}: ${error.message}`).toBe(true);
+    }
+  });
+
+  it('tells what to do next when a file is empty, of another kind, or not readable', async () => {
+    await expect(readModel(temp('empty.stl', 'solid e\nendsolid e\n'))).rejects.toThrow(/Check that it is the part/);
+    await expect(readModel(temp('notes.stl', 'hello'))).rejects.toThrow(/Check that it is an STL file/);
+    await expect(readModel(temp('part.dwg', 'x'))).rejects.toThrow(/Export the part as one of those/);
+    await expect(readModel(temp('part.step', 'x'))).rejects.toThrow(/Export it as STL, OBJ or PLY/);
+    const locked = temp('locked.stl', readFileSync(fixture('cube.stl')));
+    chmodSync(locked, 0o000);
+    await expect(readModel(locked)).rejects.toThrow(/locked\.stl.*Check the file's permissions/);
+    chmodSync(locked, 0o644);
   });
 
   it('refuses a short binary STL that claims a huge triangle count as truncated, without allocating it', async () => {

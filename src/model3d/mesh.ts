@@ -22,6 +22,12 @@ export class ModelError extends Error {
 }
 
 /**
+ * The next step every refusal of a damaged or truncated file ends with, so they all read alike: a file cut short or
+ * mangled can only be fixed where it was made.
+ */
+export const EXPORT_AGAIN = 'Export it again from the program that made it.';
+
+/**
  * The largest file quail reads: 500 MB. It is just under V8's longest string (about 512 MiB), so a text STL, OBJ or
  * PLY of that size can still be decoded in one piece, and it holds a binary STL of 10 million triangles, double
  * MAX_TRIANGLES. Reading it into memory costs little against the 48 GB Mac quail runs on.
@@ -50,13 +56,18 @@ export function checkTriangleCount(count: number, name: string): void {
  */
 export function checkMesh(mesh: Mesh, name: string): void {
   const count = Math.floor(mesh.triangles.length / 3);
-  if (count === 0) throw new ModelError(`${name} has no triangles, so there is nothing to show.`);
+  if (count === 0) {
+    throw new ModelError(
+      `${name} has no triangles, so there is nothing to show. Check that it is the part you meant, or export it again.`,
+    );
+  }
   checkTriangleCount(count, name);
   const vertices = Math.floor(mesh.positions.length / 3);
   for (const index of mesh.triangles) {
     if (index >= vertices) {
       throw new ModelError(
-        `${name} has a triangle that refers to vertex ${index + 1}, but the file has only ${vertices} vertices.`,
+        `${name} has a triangle that refers to vertex ${index + 1}, but the file has only ${vertices} vertices. ` +
+          EXPORT_AGAIN,
       );
     }
   }

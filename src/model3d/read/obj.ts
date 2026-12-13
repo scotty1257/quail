@@ -1,4 +1,4 @@
-import { checkTriangleCount, type Mesh, ModelError } from '../mesh';
+import { checkTriangleCount, EXPORT_AGAIN, type Mesh, ModelError } from '../mesh';
 import { parseNumber } from './numbers';
 
 /**
@@ -25,7 +25,7 @@ export function readObj(bytes: Uint8Array, name: string): Mesh {
         const value = parseNumber(words[k]);
         if (value === undefined) {
           throw new ModelError(
-            `${name} line ${line}: a vertex needs three numbers, and "${text.trim()}" doesn't have them.`,
+            `${name} line ${line}: a vertex needs three numbers, and "${text.trim()}" doesn't have them. ${EXPORT_AGAIN}`,
           );
         }
         positions.push(value);
@@ -37,13 +37,13 @@ export function readObj(bytes: Uint8Array, name: string): Mesh {
     const corners = words.slice(1).map((word) => {
       const raw = Number.parseInt(word.split('/')[0], 10);
       if (!Number.isInteger(raw) || raw === 0) {
-        throw new ModelError(`${name} line ${line}: "${word}" isn't a vertex number.`);
+        throw new ModelError(`${name} line ${line}: "${word}" isn't a vertex number. ${EXPORT_AGAIN}`);
       }
       const index = raw < 0 ? vertexCount + raw : raw - 1;
       if (index < 0) {
         throw new ModelError(
           `${name} line ${line}: the face refers to vertex ${raw}, counting back from the last, but only ` +
-            `${vertexCount} vertices come before it.`,
+            `${vertexCount} vertices come before it. ${EXPORT_AGAIN}`,
         );
       }
       if (index >= vertexCount) forward.push({ index, line });
@@ -58,7 +58,7 @@ export function readObj(bytes: Uint8Array, name: string): Mesh {
   if (missing) {
     throw new ModelError(
       `${name} line ${missing.line}: the face refers to vertex ${missing.index + 1}, but the file has only ` +
-        `${vertexCount} vertices.`,
+        `${vertexCount} vertices. ${EXPORT_AGAIN}`,
     );
   }
   return { positions: Float32Array.from(positions), triangles: Uint32Array.from(triangles) };

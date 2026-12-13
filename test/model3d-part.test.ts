@@ -1,11 +1,12 @@
 import { join } from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { type Mesh, ModelError } from '../src/model3d/mesh';
+import { EXPORT_AGAIN, type Mesh, ModelError } from '../src/model3d/mesh';
 import {
   buildPart,
   describePart,
   describePiece,
   type Edge,
+  isLoop,
   kindOf,
   type Part,
   parseTargets,
@@ -68,6 +69,15 @@ describe('buildPart', () => {
     expect(rims.every((e) => e.faces.includes(curved[0].name) && e.points.length === 33)).toBe(true);
     expect([part.edges.length, part.vertices.length]).toEqual([14, 8]);
     expect(part.bounds).toEqual({ min: [-20, -10, 0], max: [20, 10, 5] });
+  });
+
+  it('isLoop tells a closed edge, whose last point is the very same array as its first', () => {
+    const part = buildPart(plate);
+    const loops = part.edges.filter(isLoop);
+    expect(loops.length).toBe(2);
+    expect(loops.every((e) => e.points[0] === e.points.at(-1))).toBe(true);
+    expect(part.edges.filter((e) => !isLoop(e)).every((e) => !isClosed(e))).toBe(true);
+    expect(p.edges.some(isLoop)).toBe(false);
   });
 
   it("puts a closed rim's midpoint on the rim, half way round, not at the hole's centre", () => {
@@ -143,6 +153,7 @@ describe('buildPart', () => {
   it('refuses a mesh with nothing left to draw once dirty triangles are dropped', () => {
     const mesh = { positions: new Float32Array([0, 0, 0, 1, 0, 0, 2, 0, 0]), triangles: new Uint32Array([0, 1, 2]) };
     expect(() => buildPart(mesh)).toThrow(ModelError);
+    expect(() => buildPart(mesh)).toThrow(EXPORT_AGAIN);
   });
 
   it('keeps units the file stated', () => {

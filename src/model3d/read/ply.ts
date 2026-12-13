@@ -1,4 +1,4 @@
-import { checkTriangleCount, type Mesh, ModelError } from '../mesh';
+import { checkTriangleCount, EXPORT_AGAIN, type Mesh, ModelError } from '../mesh';
 import { parseNumber } from './numbers';
 
 /** Bytes per PLY scalar type, under both its spellings. */
@@ -48,7 +48,7 @@ export function readPly(bytes: Uint8Array, name: string): Mesh {
     if (least > remaining) {
       throw new ModelError(
         `${name} says it has ${element.count.toLocaleString('en-US')} ${element.name} elements, more than its ` +
-          `${remaining.toLocaleString('en-US')} bytes could hold: the file is damaged or truncated.`,
+          `${remaining.toLocaleString('en-US')} bytes could hold: the file is damaged or truncated. ${EXPORT_AGAIN}`,
       );
     }
   }
@@ -60,7 +60,9 @@ export function readPly(bytes: Uint8Array, name: string): Mesh {
   for (const element of elements) {
     if (element.name === 'vertex') positions = readVertices(element, body, name);
     else if (element.name === 'face') readFaces(element, body, triangles, name);
-    else for (let i = 0; i < element.count; i++) readValues(element, body);
+    // An element with no properties takes no bytes, so its count can't be checked against the file's size; it holds
+    // nothing, and is skipped rather than looped over (a count of 2^53 would never finish).
+    else if (element.properties.length > 0) for (let i = 0; i < element.count; i++) readValues(element, body);
   }
   return { positions, triangles: Uint32Array.from(triangles) };
 }
@@ -69,7 +71,10 @@ function readHeader(bytes: Uint8Array, name: string) {
   const head = new TextDecoder('latin1').decode(bytes.subarray(0, Math.min(bytes.byteLength, 65536)));
   const end = /(^|\n)end_header\r?\n/.exec(head);
   if (!head.startsWith('ply') || !end) {
-    throw new ModelError(`${name} isn't a complete PLY file: it needs a "ply" line first and an "end_header" line.`);
+    throw new ModelError(
+      `${name} isn't a complete PLY file: it needs a "ply" line first and an "end_header" line. ` +
+        'Check that it is a PLY file, or export the part again as PLY.',
+    );
   }
   const bodyStart = end.index + end[0].length;
   const lines = head.slice(0, end.index).split(/\r?\n/);
@@ -88,19 +93,20 @@ function readHeader(bytes: Uint8Array, name: string) {
     } else if (words[0] === 'element') {
       const count = Number(words[2]);
       if (!words[1] || !Number.isSafeInteger(count) || count < 0) {
-        throw new ModelError(`${name}'s header has an element line it can't read: "${line.trim()}".`);
+        throw new ModelError(`${name}'s header has an element line it can't read: "${line.trim()}". ${EXPORT_AGAIN}`);
       }
       elements.push({ name: words[1], count, properties: [] });
     } else if (words[0] === 'property') {
       const element = elements.at(-1);
       const property = parseProperty(words);
       if (!element || !property) {
-        throw new ModelError(`${name}'s header has a property line it can't read: "${line.trim()}".`);
+        throw new ModelError(`${name}'s header has a property line it can't read: "${line.trim()}". ${EXPORT_AGAIN}`);
       }
       element.properties.push(property);
     }
   }
-  if (!format) throw new ModelError(`${name}'s header has no "format" line, so quail can't tell how to read it.`);
+  if (!format)
+    throw new ModelError(`${name}'s header has no "format" line, so quail can't tell how to read it. ${EXPORT_AGAIN}`);
   return { elements, format, bodyStart };
 }
 
@@ -124,7 +130,10 @@ function leastBytes(element: Element, format: 'ascii' | 'binary'): number {
 
 function readVertices(element: Element, body: Body, name: string): Float32Array {
   const axes = ['x', 'y', 'z'].map((axis) => element.properties.findIndex((p) => p.name === axis && !('list' in p)));
-  if (axes.some((i) => i < 0)) throw new ModelError(`${name}'s vertices have no x, y and z properties.`);
+  if (axes.some((i) => i < 0))
+    throw new ModelError(
+      `${name}'s vertices have no x, y and z properties. Export the part again with vertex positions.`,
+    );
   const positions = new Float32Array(element.count * 3);
   for (let i = 0; i < element.count; i++) {
     const values = readValues(element, body);
@@ -137,11 +146,14 @@ function readFaces(element: Element, body: Body, triangles: number[], name: stri
   const index = element.properties.findIndex(
     (p) => (p.name === 'vertex_indices' || p.name === 'vertex_index') && 'list' in p,
   );
-  if (index < 0) throw new ModelError(`${name}'s faces have no vertex_indices list.`);
+  if (index < 0)
+    throw new ModelError(`${name}'s faces have no vertex_indices list. Export the part again as a mesh with faces.`);
   for (let i = 0; i < element.count; i++) {
     const corners = readValues(element, body)[index] as number[];
     if (corners.some((c) => c < 0 || !Number.isInteger(c))) {
-      throw new ModelError(`${name}'s face ${i + 1} has a vertex index that isn't a whole number from 0.`);
+      throw new ModelError(
+        `${name}'s face ${i + 1} has a vertex index that isn't a whole number from 0. ${EXPORT_AGAIN}`,
+      );
     }
     for (let k = 1; k + 1 < corners.length; k++) triangles.push(corners[0], corners[k], corners[k + 1]);
   }
@@ -160,7 +172,9 @@ function readValues(element: Element, body: Body): (number | number[])[] {
 }
 
 function endsEarly(name: string): ModelError {
-  return new ModelError(`${name} ends early: it has fewer values than its header promises. It may be truncated.`);
+  return new ModelError(
+    `${name} ends early: it has fewer values than its header promises, so it is probably truncated. ${EXPORT_AGAIN}`,
+  );
 }
 
 function textBody(bytes: Uint8Array, name: string): Body {
@@ -171,7 +185,8 @@ function textBody(bytes: Uint8Array, name: string): Body {
       const match = words.exec(text);
       if (!match) throw endsEarly(name);
       const value = parseNumber(match[0]);
-      if (value === undefined) throw new ModelError(`${name} has "${match[0]}" where a number belongs.`);
+      if (value === undefined)
+        throw new ModelError(`${name} has "${match[0]}" where a number belongs. ${EXPORT_AGAIN}`);
       return value;
     },
   };
