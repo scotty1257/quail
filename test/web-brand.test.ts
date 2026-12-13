@@ -20,18 +20,18 @@ describe('the empty conversation', () => {
   });
 
   it('shows the version, mode and model, the folder, the line and the prompts', () => {
-    expect(card).toContain('quail v0.4.0');
+    expect(card).toContain('Quail v0.4.0');
     expect(card).toContain('code · qwen3-coder');
     expect(card).toContain('<bdi>/srv/projects/parser</bdi>');
-    expect(card).toContain('Ask quail something, or type / for commands.');
+    expect(card).toContain('Ask Quail something, or type / for commands.');
     for (const text of SUGGESTIONS) expect(card).toContain(text);
     expect(badNesting(card)).toEqual([]);
   });
 
   it('leaves out what it does not know', () => {
     const bare = html(createElement(EmptyConversation, { onPick: () => {} }));
-    expect(bare).toContain('>quail<');
-    expect(bare).not.toContain('quail v');
+    expect(bare).toContain('>Quail<');
+    expect(bare).not.toContain('Quail v');
     expect(bare).not.toContain('·');
     expect(bare).not.toContain('<bdi>');
     const modeOnly = html(createElement(EmptyConversation, { mode: 'ask', onPick: () => {} }));
@@ -70,9 +70,9 @@ describe('the conversation page', () => {
   it('greets an empty conversation with the bird, a line and the prompts', () => {
     const out = page(emptyConversation({ mode: 'ask' }));
     expect(count(out, 'pixel-sprite')).toBe(1);
-    expect(out).toContain('quail v');
+    expect(out).toContain('Quail v');
     expect(out).toContain('ask');
-    expect(out).toContain('Ask quail something, or type / for commands.');
+    expect(out).toContain('Ask Quail something, or type / for commands.');
     for (const text of SUGGESTIONS) expect(out).toContain(text);
     expect(out).not.toContain('<main');
     expect(badNesting(out)).toEqual([]);
@@ -88,7 +88,7 @@ describe('the conversation page', () => {
     const out = page({ ...emptyConversation(), outputs: ['The help text'] });
     expect(out).toContain('The help text');
     expect(out).not.toContain('pixel-sprite');
-    expect(out).not.toContain('Ask quail something');
+    expect(out).not.toContain('Ask Quail something');
   });
 
   it('shows the busy line while quail works, but not while an approval waits', () => {

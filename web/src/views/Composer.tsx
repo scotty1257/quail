@@ -4,8 +4,17 @@ import { Icon } from '@astryxdesign/core/Icon';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { List, ListItem } from '@astryxdesign/core/List';
 import { Text } from '@astryxdesign/core/Text';
-import { type ClipboardEvent, type DragEvent, type ReactNode, useEffect, useRef, useState } from 'react';
-import { type CommandEntry, commandMatches, composerKey, holdFocus, mentionAt } from '../composer';
+import { type ClipboardEvent, type DragEvent, type ReactNode, useEffect, useId, useRef, useState } from 'react';
+import {
+  type CommandEntry,
+  type ComposerTarget,
+  commandMatches,
+  composerKey,
+  composerPlaceholder,
+  holdFocus,
+  mentionAt,
+  submitLine,
+} from '../composer';
 import type { Connection } from '../connection';
 import { subscribeDraft, takeDraft } from '../draft';
 
@@ -18,7 +27,7 @@ interface Suggestion {
 /** Commands are the same for every conversation; asked for once per page. */
 let commandList: Promise<CommandEntry[]> | undefined;
 
-function commands(connection: Connection): Promise<CommandEntry[]> {
+function commands(connection: Pick<Connection, 'request'>): Promise<CommandEntry[]> {
   commandList ??= connection
     .request('command.list', {})
     .then((r) => (r.commands as CommandEntry[]) ?? [])
@@ -43,22 +52,29 @@ function readImage(file: File): Promise<string> {
  * Where the owner writes. Enter sends, Shift+Enter is a new line, and a message sent while quail works waits in the
  * queue (Up brings the last one back). `/` lists the commands, `@` completes paths in the conversation's folder, and
  * images come in by paste, drop or the picker. Stop interrupts the turn.
+ *
+ * On the home page it runs before a conversation exists: no `sessionId`, so no `@` menu (paths complete in a
+ * conversation's folder), and `onSend` takes each line in place of the conversation's own request.
  */
 export function Composer({
   connection,
   sessionId,
-  busy,
-  queue,
+  busy = false,
+  queue = [],
   onError,
   footer,
+  onSend,
 }: {
-  connection: Connection;
-  sessionId: string;
-  busy: boolean;
-  queue: string[];
+  connection: Pick<Connection, 'request'>;
+  /** The conversation it writes to; none on the home page. */
+  sessionId?: string;
+  busy?: boolean;
+  queue?: string[];
+  /** Says why a send failed; the text is already back in the box. */
   onError: (message: string) => void;
-  /** The status line, shown in the composer's footer. */
+  /** The footer row: the status line in a conversation, the Mode and Project pickers on home. */
   footer?: ReactNode;
+  onSend?: ComposerTarget['onSend'];
 }): ReactNode {
   const [text, setText] = useState('');
   const [images, setImages] = useState<string[]>([]);
@@ -66,21 +82,23 @@ export function Composer({
   const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
   const [selected, setSelected] = useState(0);
   const area = useRef<HTMLTextAreaElement>(null);
+  const areaId = useId();
   const menuRef = useRef<HTMLDivElement>(null);
-  const placeholder = busy ? 'quail is working. Type to queue a message' : 'Message quail, / for commands, @ for files';
+  const placeholder = composerPlaceholder({ busy, files: sessionId !== undefined });
   const picker = useRef<HTMLInputElement>(null);
 
-  // A suggested prompt leaves its text as a draft: show it in the box and focus it, but never send it.
+  // A suggested prompt leaves its text as a draft: show it in the box and focus it, but never send it. A draft meant
+  // for one conversation (a first message from home that failed to send) waits for that conversation's composer.
   useEffect(() => {
     const take = () => {
-      const draft = takeDraft();
+      const draft = takeDraft(sessionId);
       if (draft === undefined) return;
       setText(draft);
       area.current?.focus();
     };
     take();
     return subscribeDraft(take);
-  }, []);
+  }, [sessionId]);
 
   // The arrow keys move the highlight through a menu that scrolls; keep the highlighted row in view.
   // biome-ignore lint/correctness/useExhaustiveDependencies: the row moves with the selection or the list alone.
@@ -102,7 +120,7 @@ export function Composer({
       return;
     }
     const mention = mentionAt(value, caret);
-    if (!mention) return setMenu('none');
+    if (!mention || !sessionId) return setMenu('none');
     const r = await connection.request('files.complete', { sessionId, prefix: mention.prefix }).catch(() => undefined);
     const paths = (r?.paths as string[] | undefined) ?? [];
     setMenu(paths.length ? 'files' : 'none');
@@ -120,22 +138,14 @@ export function Composer({
     setText('');
     setImages([]);
     setMenu('none');
-    try {
-      if (line.startsWith('/')) await connection.request('command.invoke', { sessionId, line });
-      else
-        await connection.request('turn.submit', {
-          sessionId,
-          text: line,
-          ...(images.length ? { images } : {}),
-          ...(queued ? { queue: true } : {}),
-        });
-    } catch (e) {
-      setText(line);
-      onError((e as Error).message);
-    }
+    await submitLine({ connection, sessionId, onSend }, line, { images, queue: queued }, (back, message) => {
+      setText(back);
+      onError(message);
+    });
   }
 
   async function recall() {
+    if (!sessionId) return;
     const r = await connection.request('queue.recall', { sessionId }).catch(() => undefined);
     if (typeof r?.text === 'string') setText(r.text);
   }
@@ -216,7 +226,9 @@ export function Composer({
         // ChatComposer clears the box right after this call, but send() has already cleared it itself and puts the
         // text back only after its request fails, which is later, so the button behaves like Enter.
         onSubmit={() => void send(false)}
-        onStop={() => void connection.request('turn.interrupt', { sessionId }).catch(() => {})}
+        onStop={() => {
+          if (sessionId) void connection.request('turn.interrupt', { sessionId }).catch(() => {});
+        }}
         isStopShown={busy}
         placeholder={placeholder}
         drawer={
@@ -254,28 +266,34 @@ export function Composer({
           </>
         }
         input={
-          <textarea
-            ref={area}
-            className="composer-text"
-            value={text}
-            rows={1}
-            placeholder={placeholder}
-            aria-label="Message"
-            onChange={(e) => setText(e.target.value)}
-            onKeyDown={onKeyDown}
-            onDragOver={(e: DragEvent) => e.preventDefault()}
-            onDrop={(e: DragEvent) => {
-              e.preventDefault();
-              void addImages(e.dataTransfer.files);
-            }}
-            onPaste={(e: ClipboardEvent) => {
-              const files = [...e.clipboardData.files];
-              if (files.some((f) => f.type.startsWith('image/'))) {
+          <>
+            {/* A label element rather than aria-label, so the box is named the way every other field is. */}
+            <label htmlFor={areaId} className="sr-only">
+              Message
+            </label>
+            <textarea
+              ref={area}
+              id={areaId}
+              className="composer-text"
+              value={text}
+              rows={1}
+              placeholder={placeholder}
+              onChange={(e) => setText(e.target.value)}
+              onKeyDown={onKeyDown}
+              onDragOver={(e: DragEvent) => e.preventDefault()}
+              onDrop={(e: DragEvent) => {
                 e.preventDefault();
-                void addImages(files);
-              }
-            }}
-          />
+                void addImages(e.dataTransfer.files);
+              }}
+              onPaste={(e: ClipboardEvent) => {
+                const files = [...e.clipboardData.files];
+                if (files.some((f) => f.type.startsWith('image/'))) {
+                  e.preventDefault();
+                  void addImages(files);
+                }
+              }}
+            />
+          </>
         }
         footerActions={footer}
       />

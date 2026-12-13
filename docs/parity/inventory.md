@@ -320,7 +320,7 @@ talks to, and every `not-in-browser` id is explained in docs/web/browser-contrac
 | event:tool_start | event | The transcript |
 | flag:--allow | flag | /permissions in the composer |
 | flag:--auto | flag | Auto switch in the status line |
-| flag:--continue | flag | Home: Running now and Recent |
+| flag:--continue | flag | Sidebar: Recent, and the Conversations page |
 | flag:--days | flag | Health page: the last 7 days |
 | flag:--deny | flag | /permissions in the composer |
 | flag:--help | flag | /help in the composer |

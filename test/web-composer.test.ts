@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { type ComposerState, commandMatches, composerKey, holdFocus, mentionAt } from '../web/src/composer';
+import {
+  type ComposerState,
+  commandMatches,
+  composerKey,
+  composerPlaceholder,
+  holdFocus,
+  mentionAt,
+  sendLine,
+  submitLine,
+} from '../web/src/composer';
+import type { Connection } from '../web/src/connection';
 
 const state = (o: Partial<ComposerState> = {}): ComposerState => ({ text: 'hello', busy: false, menu: 'none', ...o });
 const key = (k: string, o: { shiftKey?: boolean; composing?: boolean } = {}) => ({
@@ -54,5 +64,105 @@ describe('a menu row press', () => {
     let prevented = false;
     holdFocus({ preventDefault: () => (prevented = true) });
     expect(prevented).toBe(true);
+  });
+});
+
+/** A connection that records each request and answers it, or refuses it with `refuse`. */
+function recording(refuse?: string) {
+  const sent: [string, unknown][] = [];
+  const connection = {
+    request: async (method: string, params: unknown) => {
+      sent.push([method, params]);
+      if (refuse) throw new Error(refuse);
+      return {};
+    },
+  } as unknown as Pick<Connection, 'request'>;
+  return { sent, connection };
+}
+
+describe('sending a line', () => {
+  it('runs a line that starts with / as a command, and sends anything else as a message', async () => {
+    const { sent, connection } = recording();
+    await sendLine(connection, 's1', '/resume');
+    await sendLine(connection, 's1', 'what changed?');
+    expect(sent).toEqual([
+      ['command.invoke', { sessionId: 's1', line: '/resume' }],
+      ['turn.submit', { sessionId: 's1', text: 'what changed?' }],
+    ]);
+  });
+
+  it('sends images and the queue flag with a message only when there are some', async () => {
+    const { sent, connection } = recording();
+    await sendLine(connection, 's1', 'look', { images: ['aGk='], queue: true });
+    await sendLine(connection, 's1', 'plain', { images: [], queue: false });
+    await sendLine(connection, 's1', '/model', { images: ['aGk='], queue: true });
+    expect(sent).toEqual([
+      ['turn.submit', { sessionId: 's1', text: 'look', images: ['aGk='], queue: true }],
+      ['turn.submit', { sessionId: 's1', text: 'plain' }],
+      ['command.invoke', { sessionId: 's1', line: '/model' }],
+    ]);
+  });
+
+  it('hands the line to onSend when the page gives one, and sends nothing to a conversation', async () => {
+    const { sent, connection } = recording();
+    const taken: [string, string[]][] = [];
+    const failed: string[] = [];
+    await submitLine(
+      {
+        connection,
+        onSend: async (text, images) => {
+          taken.push([text, images]);
+        },
+      },
+      'hello',
+      { images: ['aGk='], queue: false },
+      (text) => failed.push(text),
+    );
+    expect(taken).toEqual([['hello', ['aGk=']]]);
+    expect(sent).toEqual([]);
+    expect(failed).toEqual([]);
+  });
+
+  it('gives the text back with the reason when onSend refuses it', async () => {
+    const { connection } = recording();
+    const failed: [string, string][] = [];
+    const onSend = async () => {
+      throw new Error('Quail is still loading. Send again in a moment.');
+    };
+    await submitLine({ connection, onSend }, 'hello', { images: [], queue: false }, (text, message) =>
+      failed.push([text, message]),
+    );
+    expect(failed).toEqual([['hello', 'Quail is still loading. Send again in a moment.']]);
+  });
+
+  it('sends to the conversation without onSend, and gives the text back when the engine refuses it', async () => {
+    const ok = recording();
+    await submitLine({ connection: ok.connection, sessionId: 's1' }, 'hi', { images: [], queue: true }, () => {});
+    expect(ok.sent).toEqual([['turn.submit', { sessionId: 's1', text: 'hi', queue: true }]]);
+    const refused = recording('The engine is busy.');
+    const failed: [string, string][] = [];
+    await submitLine(
+      { connection: refused.connection, sessionId: 's1' },
+      '/help',
+      { images: [], queue: false },
+      (text, message) => failed.push([text, message]),
+    );
+    expect(failed).toEqual([['/help', 'The engine is busy.']]);
+  });
+
+  it('keeps the text when there is neither a conversation nor onSend, rather than dropping it', async () => {
+    const { sent, connection } = recording();
+    const failed: string[] = [];
+    await submitLine({ connection }, 'hello', { images: [], queue: false }, (text) => failed.push(text));
+    expect(failed).toEqual(['hello']);
+    expect(sent).toEqual([]);
+  });
+});
+
+describe('the placeholder', () => {
+  it('names Quail, and offers @ for files only where there is a folder to complete paths in', () => {
+    expect(composerPlaceholder({ busy: false, files: true })).toBe('Message Quail, / for commands, @ for files');
+    expect(composerPlaceholder({ busy: false, files: false })).toBe('Message Quail, / for commands');
+    expect(composerPlaceholder({ busy: true, files: true })).toBe('Quail is working. Type to queue a message');
   });
 });

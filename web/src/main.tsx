@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client';
 import './astryx.css';
 import './app.css';
 import { Attention } from './attention';
+import { sendLine } from './composer';
 import { Connection, type ConnectionState, readSignedIn } from './connection';
 import { loadRecent, recentItems } from './recent';
 import { parseRoute, type Route, routePath, scrollKey } from './router';
@@ -13,7 +14,7 @@ import { trackViewport } from './viewport';
 import { ApprovePage } from './views/Approve';
 import { Conversation } from './views/Conversation';
 import { HealthPage } from './views/Health';
-import { HomePage } from './views/Home';
+import { type FirstMessage, HomePage, type StartOptions, startConversation } from './views/Home';
 import { MemoryPage } from './views/Memory';
 import { ProjectsPage } from './views/Projects';
 import { Page } from './views/page';
@@ -138,9 +139,20 @@ function App() {
     }
   }, [route]);
 
+  // A conversation opens, shows, and then takes the first line typed on home; a failed first send is reported here,
+  // since home has gone by then, and its text waits in the new conversation's composer.
   const open = useCallback(
-    async (o: { cwd: string; mode: 'chat' | 'code' | 'ask'; today?: boolean }) =>
-      go({ page: 'conversation', id: await conversations.open(o) }),
+    (o: StartOptions, first?: FirstMessage) =>
+      startConversation(
+        {
+          open: (params) => conversations.open(params),
+          show: (id) => go({ page: 'conversation', id }),
+          send: (id, text, images) => sendLine(connection, id, text, { images }),
+          fail: setError,
+        },
+        o,
+        first,
+      ),
     [go],
   );
   const signedIn = () => {
@@ -172,7 +184,7 @@ function Body({
   search,
 }: {
   route: Route;
-  open: (o: { cwd: string; mode: 'chat' | 'code' | 'ask'; today?: boolean }) => Promise<void>;
+  open: (o: StartOptions, first?: FirstMessage) => Promise<void>;
   go: (route: Route) => void;
   search: (route: Route) => void;
 }) {

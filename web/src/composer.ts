@@ -1,3 +1,5 @@
+import type { Connection } from './connection';
+
 /** What the composer knows when a key goes down. */
 export interface ComposerState {
   text: string;
@@ -73,4 +75,61 @@ export function mentionAt(text: string, caret: number): { start: number; prefix:
  */
 export function holdFocus(e: { preventDefault: () => void }): void {
   e.preventDefault();
+}
+
+/**
+ * The composer's hint. `@` completes paths in a conversation's folder, so it is offered only where there is one (not
+ * on the home page, before a conversation exists); while a turn runs, the hint says a message will wait its turn.
+ */
+export function composerPlaceholder(o: { busy: boolean; files: boolean }): string {
+  if (o.busy) return 'Quail is working. Type to queue a message';
+  return o.files ? 'Message Quail, / for commands, @ for files' : 'Message Quail, / for commands';
+}
+
+/**
+ * Sends a line to a conversation as the terminal reads it: a line that starts with `/` runs as a command, anything
+ * else is a message for the model, with its images and, while a turn runs, the flag that queues it. The home page's
+ * first line goes through here too, so both split a line the same way.
+ */
+export function sendLine(
+  connection: Pick<Connection, 'request'>,
+  sessionId: string,
+  line: string,
+  o: { images?: string[]; queue?: boolean } = {},
+): Promise<Record<string, unknown>> {
+  if (line.startsWith('/')) return connection.request('command.invoke', { sessionId, line });
+  return connection.request('turn.submit', {
+    sessionId,
+    text: line,
+    ...(o.images?.length ? { images: o.images } : {}),
+    ...(o.queue ? { queue: true } : {}),
+  });
+}
+
+/** Where the composer sends: its conversation, or the page's own `onSend` when there is none yet. */
+export interface ComposerTarget {
+  connection: Pick<Connection, 'request'>;
+  sessionId?: string;
+  /** Takes the line in place of the conversation's request: the home page opens a conversation with it. */
+  onSend?: (text: string, images: string[]) => Promise<void>;
+}
+
+/**
+ * Sends what the owner typed: to `onSend` when the page gave one, else to the conversation (sendLine). The composer
+ * has already cleared its box, so a failure hands the text and the reason to `failed`, which puts the text back and
+ * shows why; the owner never loses what they wrote. With neither a conversation nor `onSend` that is a failure too.
+ */
+export async function submitLine(
+  target: ComposerTarget,
+  line: string,
+  o: { images: string[]; queue: boolean },
+  failed: (text: string, message: string) => void,
+): Promise<void> {
+  try {
+    if (target.onSend) await target.onSend(line, o.images);
+    else if (target.sessionId) await sendLine(target.connection, target.sessionId, line, o);
+    else throw new Error('There is no conversation to send this to. Start one from New.');
+  } catch (e) {
+    failed(line, (e as Error).message);
+  }
 }

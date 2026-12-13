@@ -5,11 +5,12 @@ import { List } from '@astryxdesign/core/List';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
+import { takeDraft } from '../web/src/draft';
 import { parseRoute, routePath, scrollKey } from '../web/src/router';
 import { ApproveView, approveDevice, pendingDevice } from '../web/src/views/Approve';
 import { SUGGESTIONS } from '../web/src/views/Brand';
 import { HealthPage, HealthStats } from '../web/src/views/Health';
-import { HomePage } from '../web/src/views/Home';
+import { HomePage, loadHome, type StartSteps, startConversation, startFolder } from '../web/src/views/Home';
 import { Fact, MemoryPage, MemoryView, memoryActions } from '../web/src/views/Memory';
 import { cloneParams, ProjectItem, ProjectsPage } from '../web/src/views/Projects';
 import { PromptDialog } from '../web/src/views/PromptDialog';
@@ -85,13 +86,15 @@ const never = (() => new Promise(() => {})) as never;
  * Every input, select and textarea in `out` is named by a label element or `aria-labelledby`, not a bare `aria-label`:
  * it sits inside `<label class="field-inline">`, or a `<label for="ID">` names its id (how Astryx fields are
  * labelled), or `aria-labelledby` points at one. This proves a label element exists in the markup, not that it is
- * visible: Astryx can hide a label (`isLabelHidden`) and `<label for>` still counts.
+ * visible: Astryx can hide a label (`isLabelHidden`) and `<label for>` still counts. An input with the `hidden`
+ * attribute (the composer's file picker, opened by its labelled button) is not a field anyone sees or reaches.
  */
 function unlabelledFields(out: string): string[] {
   const outside = out.replace(/<label class="field-inline">.*?<\/label>/gs, '');
   const labelled = new Set([...outside.matchAll(/<label\b[^>]*\bfor="([^"]+)"/g)].map((m) => m[1]));
   return [...outside.matchAll(/<(input|select|textarea)\b[^>]*>/g)]
     .map((m) => m[0])
+    .filter((tag) => !/\shidden(=""|\s|>|\/)/.test(tag))
     .filter((tag) => {
       const id = /\sid="([^"]+)"/.exec(tag)?.[1];
       return !(id && labelled.has(id)) && !/\saria-labelledby="[^"]+"/.test(tag);
@@ -109,8 +112,10 @@ describe('labels, loading and empty states', () => {
     ];
     for (const page of pages) expect(unlabelledFields(html(page))).toEqual([]);
     const home = html(pages[0]);
-    expect(home).toMatch(/>Mode<\/span><\/label>/);
-    expect(home).toMatch(/>Project<\/span><\/label>/);
+    // The pickers sit in the composer's footer with their labels hidden; the message box's label is hidden too.
+    expect(home).toMatch(/<label for="[^"]+"[^>]*>Mode<\/label>/);
+    expect(home).toMatch(/<label for="[^"]+"[^>]*>Project<\/label>/);
+    expect(home).toMatch(/<label for="[^"]+"[^>]*>Message<\/label>/);
     expect(html(pages[1])).toMatch(/>Search conversations<\/span><\/label>/);
     expect(html(pages[2])).toMatch(/>Add a fact<\/span><\/label>/);
     expect(html(pages[2])).toMatch(/>Search memory<\/span><\/label>/);
@@ -129,9 +134,7 @@ describe('labels, loading and empty states', () => {
 
   it('says what each page is loading', () => {
     const loading = (el: Parameters<typeof html>[0]) => /role="progressbar" aria-label="([^"]+)"/.exec(html(el))?.[1];
-    expect(loading(createElement(HomePage, { request: never, onStart: async () => {} }))).toBe(
-      'Loading conversations…',
-    );
+    expect(loading(createElement(HomePage, { request: never, onStart: async () => {} }))).toBe('Loading projects…');
     expect(loading(createElement(SessionsPage, { request: never, query: '', onQuery: () => {} }))).toBe(
       'Loading conversations…',
     );
@@ -141,27 +144,6 @@ describe('labels, loading and empty states', () => {
     expect(loading(createElement(ProjectsPage, { request: never, onOpen: async () => {} }))).toBe('Loading projects…');
     expect(loading(createElement(SettingsPage, { request: never }))).toBe('Loading settings…');
     expect(loading(createElement(HealthPage, { request: never }))).toBe('Running checks…');
-  });
-
-  it('opens Home on its form, with the four suggestions, disabled while it loads', () => {
-    const home = html(createElement(HomePage, { request: never, onStart: async () => {} }));
-    expect(home).not.toContain('brand-card');
-    for (const text of SUGGESTIONS)
-      expect(home).toMatch(
-        new RegExp(`<button[^>]*aria-disabled="true"[^>]*>.*?${text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`),
-      );
-  });
-
-  it('shows the start form, then the suggestions, inside the one page frame', () => {
-    const home = html(createElement(HomePage, { request: never, onStart: async () => {} }));
-    expect(home.match(/class="page-frame /g)).toHaveLength(1);
-    const form = home.indexOf('Start a conversation');
-    const first = home.indexOf(SUGGESTIONS[0]);
-    expect(form).toBeGreaterThan(-1);
-    expect(first).toBeGreaterThan(form);
-    // The frame's closing tag is the last </div>, so the suggestions sit before it and after its opening tag.
-    expect(home.indexOf('page-frame')).toBeLessThan(first);
-    expect(home.lastIndexOf('</div>')).toBeGreaterThan(first);
   });
 
   it('sign-in pages show the bird once, with the Quail heading and no egg', () => {
@@ -191,12 +173,6 @@ describe('labels, loading and empty states', () => {
     expect(badNesting(approve)).toEqual([]);
   });
 
-  it('names the New page as the nav does', () => {
-    expect(html(createElement(HomePage, { request: never, onStart: async () => {} }))).toMatch(
-      /<h1[^>]*>New conversation<\/h1>/,
-    );
-  });
-
   it('an empty list says what belongs there, and an empty search says what found nothing', () => {
     expect(html(createElement(SessionList, { sessions: [], actions: {} as never, query: '' }))).toContain(
       'No conversations yet. Start one from New.',
@@ -215,6 +191,147 @@ describe('labels, loading and empty states', () => {
     expect(out).toContain('<button');
     expect(out).toContain('role="alert"');
     expect(html(createElement(LoadError, { what: 'x', onRetry() {} }))).toBe('');
+  });
+});
+
+/** `text` as a pattern that matches it literally. */
+const literal = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+describe('the home page', () => {
+  const home = html(createElement(HomePage, { request: never, onStart: async () => {} }));
+
+  it('is one centred column: the bird, the name, the composer, the briefing, then the prompts', () => {
+    expect(home).toMatch(/^<div class="home">/);
+    expect(home).not.toContain('page-frame');
+    expect(home.match(/class="pixel-sprite bird-lg"/g)).toHaveLength(1);
+    const order = [
+      home.indexOf('bird-lg'),
+      home.indexOf('>Quail<'),
+      home.indexOf('<textarea'),
+      home.search(/Today&#x27;s briefing/),
+      home.indexOf(SUGGESTIONS[0]),
+    ];
+    for (const at of order) expect(at).toBeGreaterThan(-1);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+    expect(badNesting(home)).toEqual([]);
+  });
+
+  it('names the New page as the nav does, for a screen reader, and shows Quail as the name', () => {
+    expect(home.match(/<h1\b/g)).toHaveLength(1);
+    expect(home).toMatch(/<h1 class="sr-only">New conversation<\/h1>/);
+    expect(home).not.toMatch(/>quail</);
+  });
+
+  it('writes in the real composer, with no @ for files and the Mode and Project pickers in its footer', () => {
+    expect(home.match(/class="composer"/g)).toHaveLength(1);
+    expect(home).toContain('placeholder="Message Quail, / for commands"');
+    const box = home.indexOf('<textarea');
+    const send = home.search(/aria-label="Send/);
+    for (const label of ['Mode', 'Project']) {
+      const at = home.search(new RegExp(`<label[^>]*>${label}</label>`));
+      expect(at, label).toBeGreaterThan(box);
+      expect(at, label).toBeLessThan(send);
+    }
+    expect(home.match(/class="astryx-selector [^"]*" data-variant="ghost" data-size="sm"/g)).toHaveLength(2);
+    for (const option of ['Chat', 'No project']) expect(home).toContain(`>${option}</span>`);
+  });
+
+  it('shows the four suggestions and the briefing, disabled while it loads', () => {
+    for (const text of SUGGESTIONS)
+      expect(home).toMatch(new RegExp(`<button[^>]*aria-disabled="true"[^>]*><span[^>]*>${literal(text)}</span>`));
+    expect(home).toMatch(/<button[^>]*aria-disabled="true"[^>]*>(<span[^>]*>)*Today&#x27;s briefing/);
+  });
+
+  it('lists no conversations: the sidebar and the Conversations page do that', () => {
+    for (const gone of ['Running now', '>Recent<', 'All conversations', 'Start a conversation'])
+      expect(home).not.toContain(gone);
+  });
+
+  it('loads only the folders and the projects', async () => {
+    const asked: string[] = [];
+    const request = async (method: string) => {
+      asked.push(method);
+      if (method === 'session.live') return { roots: ['/srv/p'], sessions: [{ sessionId: 'old' }] };
+      return { projects: [{ name: 'site', path: '/srv/p/site' }] };
+    };
+    expect(await loadHome(request as never)).toEqual({
+      roots: ['/srv/p'],
+      projects: [{ name: 'site', path: '/srv/p/site' }],
+    });
+    expect(asked.sort()).toEqual(['projects.list', 'session.live']);
+  });
+});
+
+describe('starting a conversation from home', () => {
+  /** Steps that write down what happens, with any of them replaced. */
+  const record = (over: Partial<StartSteps> = {}) => {
+    const log: string[] = [];
+    const steps: StartSteps = {
+      open: async (o) => {
+        log.push(`open ${o.mode}${o.today ? ' today' : ''} in ${o.cwd}`);
+        return 's1';
+      },
+      show: (id) => log.push(`show ${id}`),
+      send: async (id, text, images) => {
+        log.push(`send ${text} to ${id} with ${images.length} images`);
+      },
+      fail: (message) => log.push(`fail: ${message}`),
+      ...over,
+    };
+    return { log, steps };
+  };
+
+  it("opens in the chosen project, else the server's first folder", () => {
+    expect(startFolder('/srv/p/site', ['/srv/p'])).toEqual({ cwd: '/srv/p/site' });
+    expect(startFolder('', ['/srv/p', '/srv/q'])).toEqual({ cwd: '/srv/p' });
+    expect(startFolder('', [])).toEqual({ error: 'The server has no folder to work in. Check QUAIL_PROJECTS_DIR.' });
+  });
+
+  it('says what to do when the folders have not loaded yet, or failed to', () => {
+    expect(startFolder('', undefined)).toEqual({ error: 'Quail is still loading. Send again in a moment.' });
+    expect(startFolder('/srv/p/site', undefined, true)).toEqual({
+      error: "The page didn't finish loading. Press Retry, then send again.",
+    });
+  });
+
+  it('opens the conversation, shows it, then sends the first line to it', async () => {
+    const { log, steps } = record();
+    await startConversation(steps, { cwd: '/srv/p', mode: 'code' }, { text: 'fix the test', images: ['aGk='] });
+    expect(log).toEqual(['open code in /srv/p', 'show s1', 'send fix the test to s1 with 1 images']);
+  });
+
+  it("opens today's briefing without sending anything", async () => {
+    const { log, steps } = record();
+    await startConversation(steps, { cwd: '/srv/p', mode: 'chat', today: true });
+    expect(log).toEqual(['open chat today in /srv/p', 'show s1']);
+  });
+
+  it('rejects when the conversation does not open, so the home composer keeps the text', async () => {
+    takeDraft();
+    const { log, steps } = record({
+      open: async () => {
+        throw new Error('No such folder.');
+      },
+    });
+    await expect(startConversation(steps, { cwd: '/srv/p', mode: 'chat' }, { text: 'hi', images: [] })).rejects.toThrow(
+      'No such folder.',
+    );
+    expect(log).toEqual([]);
+    expect(takeDraft()).toBeUndefined();
+  });
+
+  it('puts the text back in the new conversation and tells the banner when the first send fails', async () => {
+    takeDraft('s1');
+    const { log, steps } = record({
+      send: async () => {
+        throw new Error('The engine is busy.');
+      },
+    });
+    await startConversation(steps, { cwd: '/srv/p', mode: 'chat' }, { text: 'hello', images: [] });
+    expect(log).toEqual(['open chat in /srv/p', 'show s1', 'fail: The engine is busy.']);
+    // Home's composer must not take it on its way out: the draft waits for the conversation's.
+    expect(takeDraft()).toBeUndefined();
+    expect(takeDraft('s1')).toBe('hello');
   });
 });
 

@@ -180,7 +180,7 @@ const WEB: Record<string, WebMapping> = {
   'flag:--model': native('/model in the composer', T.approval),
   'flag:--think': native('/think in the composer', T.commands),
   'flag:--no-think': native('/think in the composer', T.commands),
-  'flag:--continue': native('Home: Running now and Recent', T.pages),
+  'flag:--continue': native('Sidebar: Recent, and the Conversations page', T.pages),
   'flag:--resume': native('Conversations page', T.pages),
   'flag:--allow': native('/permissions in the composer', T.commands),
   'flag:--deny': native('/permissions in the composer', T.commands),

@@ -116,7 +116,18 @@ describe('the browser stylesheet', () => {
   it('keeps a marked section for each area, so tasks add rules without colliding', () => {
     const raw = readFileSync(join(ROOT, 'web', 'src', 'app.css'), 'utf8');
     const markers = [...raw.matchAll(/\/\* == ([\w ]+) == \*\//g)].map((m) => m[1]);
-    expect(markers).toEqual(['Frame', 'Pages', 'Conversation', 'Composer', 'Sign in']);
+    expect(markers).toEqual(['Frame', 'Pages', 'Home', 'Conversation', 'Composer', 'Sign in']);
+  });
+
+  it('centres the home column in the main area, and lets a short window scroll rather than clip it', () => {
+    const rule = CSS.match(/(?:^|\n)\.home\s*\{([^}]*)\}/)?.[1] ?? '';
+    // At least the main area's height, so it can centre down the page, and free to grow past it.
+    expect(rule).toMatch(/min-block-size:\s*100%/);
+    expect(rule).toMatch(/justify-content:\s*center/);
+    expect(rule).toMatch(/margin-inline:\s*auto/);
+    expect(rule).toMatch(/max-width:\s*calc\(var\(--spacing-8\) \* \d+\)/);
+    expect(rule).not.toMatch(/(?:^|[\s;])(height|block-size|max-block-size):/);
+    expect(rule).not.toMatch(/overflow/);
   });
 
   it('sets text fields to the large size on a coarse pointer, so iOS Safari does not zoom on focus', () => {

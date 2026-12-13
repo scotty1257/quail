@@ -33,14 +33,14 @@ export function EmptyConversation({
   return (
     <div className="empty-conversation">
       <Bird size="lg" />
-      <Text type="large">{version ? `quail v${version}` : 'quail'}</Text>
+      <Text type="large">{version ? `Quail v${version}` : 'Quail'}</Text>
       {facts && <Text type="supporting">{facts}</Text>}
       {cwd && (
         <Text type="supporting" className="empty-folder">
           <bdi>{cwd}</bdi>
         </Text>
       )}
-      <Text type="supporting">Ask quail something, or type / for commands.</Text>
+      <Text type="supporting">Ask Quail something, or type / for commands.</Text>
       <Suggestions onPick={onPick} />
     </div>
   );

@@ -32,13 +32,29 @@ describe('the draft store', () => {
     expect(told).toBe(1);
     takeDraft();
   });
+
+  it("keeps a draft meant for one conversation for that conversation's composer", () => {
+    takeDraft();
+    setDraft('the first message', 's1');
+    // Home's composer has no conversation, and another conversation's is not the one it is for.
+    expect(takeDraft()).toBeUndefined();
+    expect(takeDraft('s2')).toBeUndefined();
+    expect(takeDraft('s1')).toBe('the first message');
+    expect(takeDraft('s1')).toBeUndefined();
+    // A draft meant for no conversation in particular goes to whichever composer takes it first.
+    setDraft('a suggestion');
+    expect(takeDraft('s2')).toBe('a suggestion');
+  });
 });
 
 describe('the composer markup', () => {
   it('is a labelled box with both placeholders, an image button, a Send button and no markup of the old look', () => {
     const html = composer();
-    expect(html).toContain('aria-label="Message"');
-    expect(html).toContain('placeholder="Message quail, / for commands, @ for files"');
+    // A label element, hidden but read out, so the box passes the same label check as every other field.
+    const id = /<textarea[^>]*\sid="([^"]+)"/.exec(html)?.[1];
+    expect(id).toBeTruthy();
+    expect(html).toContain(`<label for="${id}" class="sr-only">Message</label>`);
+    expect(html).toContain('placeholder="Message Quail, / for commands, @ for files"');
     expect(html).toContain('aria-label="Attach an image"');
     expect(html).toMatch(/aria-label="Send/);
     expect(html).not.toContain('prompt-glyph');
@@ -56,9 +72,24 @@ describe('the composer markup', () => {
     const idle = composer();
     expect(idle).toMatch(/aria-label="Send/);
     const busy = composer({ busy: true });
-    expect(busy).toContain('placeholder="quail is working. Type to queue a message"');
+    expect(busy).toContain('placeholder="Quail is working. Type to queue a message"');
     expect(busy).toMatch(/aria-label="Stop/);
     for (const out of [idle, busy]) expect(out).not.toMatch(/data-busy|data-waiting/);
+  });
+
+  it('runs before a conversation exists: no @ for files, and the footer the page gives', () => {
+    const html = renderToStaticMarkup(
+      createElement(Composer, {
+        connection,
+        onSend: async () => {},
+        onError: () => {},
+        footer: createElement('span', { className: 'pickers' }, 'Mode and Project'),
+      }),
+    );
+    expect(html).toContain('placeholder="Message Quail, / for commands"');
+    expect(html).toContain('Mode and Project');
+    expect(html).toMatch(/aria-label="Send/);
+    expect(html).not.toContain('Waiting to send');
   });
 
   it('lists the messages waiting to send', () => {
