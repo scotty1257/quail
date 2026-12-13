@@ -21,7 +21,8 @@ export type DesktopCommand =
   | { kind: 'reveal' }
   | { kind: 'newConversation' }
   | { kind: 'openFolder'; path: string; mode?: RecentFolder['mode'] }
-  | { kind: 'openConversation'; sessionId: string };
+  | { kind: 'openConversation'; sessionId: string }
+  | { kind: 'settings' };
 
 /** What a window shows, so the main process can enable the Conversation menu and skip a notification it's showing. */
 export interface WindowState {
@@ -29,6 +30,19 @@ export interface WindowState {
   cwd?: string;
   canStop: boolean;
   approvalWaiting: boolean;
+}
+
+/** What the main process says about the engine, for Settings and the offline line. */
+export interface EngineInfo {
+  appVersion: string;
+  /** config.toml's path: the file Open config.toml opens. */
+  configPath: string;
+  /** The engine's recent output, kept across restarts. */
+  log: string;
+  /** Why the app stopped restarting the engine, once it has. */
+  failure?: string;
+  /** The engine's latest unexpected exit since the app started, whether or not it came back: its code and when. */
+  lastExit?: { code: number; at: number };
 }
 
 export interface DesktopBridge {
@@ -45,8 +59,8 @@ export interface DesktopBridge {
   reveal(path: string): void;
   /** Opens config.toml in a text editor. */
   openSettingsFile(): void;
-  /** The app's version, the engine's recent output, and why the app stopped restarting it, if it did. */
-  engineInfo(): Promise<{ appVersion: string; log: string; failure?: string }>;
+  /** The app's version, config.toml's path, the engine's recent output, and why it stopped, if it did. */
+  engineInfo(): Promise<EngineInfo>;
   /** Listens for menu commands; the returned function stops listening. */
   onCommand(fn: (c: DesktopCommand) => void): () => void;
 }
@@ -100,7 +114,34 @@ export function commandAction(c: DesktopCommand, view: CommandView): CommandActi
       return { open: { cwd: c.path, mode: c.mode ?? 'code' } };
     case 'openConversation':
       return { go: { page: 'conversation', id: c.sessionId } };
+    case 'settings':
+      return { go: { page: 'settings' } };
   }
+}
+
+/** What carrying out a menu command needs from the page. */
+export interface CommandHandlers {
+  request(method: string, params: Record<string, unknown>): Promise<unknown>;
+  go(route: Route): void;
+  reveal(path: string): void;
+  open(o: { cwd: string; mode: string }): Promise<void>;
+  /** Shows an error on the page. */
+  fail(message: string): void;
+}
+
+/**
+ * Carries out a menu command. What the engine refuses is shown through `fail` rather than dropped: the hub's refusal
+ * of a folder outside the home folder (another volume, or /tmp, which is /private/tmp) names the folders quail may
+ * use, as Home and Projects already show it, and a Stop or an answer that failed says why.
+ */
+export function runCommand(c: DesktopCommand, view: CommandView, h: CommandHandlers): void {
+  const action = commandAction(c, view);
+  if (!action) return;
+  const failed = (e: unknown) => h.fail(e instanceof Error ? e.message : String(e));
+  if (action.request) h.request(...action.request).catch(failed);
+  if (action.go) h.go(action.go);
+  if (action.reveal) h.reveal(action.reveal);
+  if (action.open) h.open(action.open).catch(failed);
 }
 
 function answerAction(view: CommandView, answer: 'yes' | 'no'): CommandAction | undefined {

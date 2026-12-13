@@ -5,7 +5,7 @@ import './astryx.css';
 import './app.css';
 import { Attention, attentionTitle } from '../../src/interaction/attention';
 import { Connection, type ConnectionState, readSignedIn } from './connection';
-import { type CommandView, commandAction, desktopBridge, offlineText, recordsFolder, windowView } from './desktop';
+import { type CommandView, desktopBridge, offlineText, recordsFolder, runCommand, windowView } from './desktop';
 import { portSocket } from './portsocket';
 import { loadRecent, recentItems, type SavedConversation } from './recent';
 import { desktopRoute, parseRoute, type Route, routePath, scrollKey } from './router';
@@ -149,7 +149,9 @@ function App() {
     };
   }, [go]);
 
+  // An error belongs to the page it happened on (a refused folder, a conversation that didn't attach).
   useEffect(() => {
+    setError(undefined);
     if (route.page === 'conversation' && !conversations.get(route.id)) {
       conversations.attach(route.id).catch((e: Error) => setError(e.message));
     }
@@ -174,7 +176,7 @@ function App() {
       ),
     [go],
   );
-  useDesktopWindow(route, go, open);
+  useDesktopWindow(route, go, open, setError);
   const signedIn = () => {
     connection.connect();
     go({ page: 'home' });
@@ -216,9 +218,14 @@ function useEngineFailure(state: ConnectionState): { failure?: string } | undefi
 
 /**
  * The desktop app's window: tells the app what this window shows (for its menus, Dock and notifications) and carries
- * out the menu commands. Does nothing in a browser.
+ * out the menu commands, showing through `fail` what the engine refused. Does nothing in a browser.
  */
-function useDesktopWindow(route: Route, go: (route: Route) => void, open: (o: StartOptions) => Promise<void>): void {
+function useDesktopWindow(
+  route: Route,
+  go: (route: Route) => void,
+  open: (o: StartOptions) => Promise<void>,
+  fail: (message: string) => void,
+): void {
   const sessionId = route.page === 'conversation' ? route.id : undefined;
   // Select primitives and the approval's own reference, so a streamed frame doesn't re-render the page. A browser
   // subscribes to nothing.
@@ -235,24 +242,19 @@ function useDesktopWindow(route: Route, go: (route: Route) => void, open: (o: St
   // The commands read the latest view through a ref, so one listener serves the whole life of the window.
   const view = useRef<CommandView>({});
   view.current = { sessionId, cwd, pending: waiting && { decisionId: waiting.decisionId, choices: waiting.choices } };
-  const latest = useRef({ go, open });
-  latest.current = { go, open };
+  const latest = useRef({ go, open, fail });
+  latest.current = { go, open, fail };
   useEffect(
     () =>
-      bridge?.onCommand((command) => {
-        const action = commandAction(command, view.current);
-        if (!action) return;
-        if (action.request)
-          void (request as (m: string, p: Record<string, unknown>) => Promise<unknown>)(...action.request).catch(
-            () => {},
-          );
-        if (action.go) latest.current.go(action.go);
-        if (action.reveal) bridge.reveal(action.reveal);
-        if (action.open)
-          void latest.current
-            .open({ cwd: action.open.cwd, mode: action.open.mode as StartOptions['mode'] })
-            .catch(() => {});
-      }),
+      bridge?.onCommand((command) =>
+        runCommand(command, view.current, {
+          request: request as (m: string, p: Record<string, unknown>) => Promise<unknown>,
+          go: (next) => latest.current.go(next),
+          reveal: (path) => bridge.reveal(path),
+          open: (o) => latest.current.open({ cwd: o.cwd, mode: o.mode as StartOptions['mode'] }),
+          fail: (message) => latest.current.fail(message),
+        }),
+      ),
     [],
   );
 }
@@ -275,7 +277,7 @@ function Body({
       return <SessionsPage request={request} query={route.q ?? ''} onQuery={(q) => search({ page: 'sessions', q })} />;
     case 'projects':
       return bridge ? (
-        <LocalProjectsPage desktop={bridge} onOpen={(cwd, o) => open({ cwd, mode: 'code', ...o })} />
+        <LocalProjectsPage desktop={bridge} onOpen={open} />
       ) : (
         <ProjectsPage request={request} onOpen={(cwd) => open({ cwd, mode: 'code' })} />
       );

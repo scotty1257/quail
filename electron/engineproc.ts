@@ -102,6 +102,7 @@ export class EngineSupervisor<P> {
   private stopped?: Promise<void>;
   private finishShutdown?: () => void;
   private failure?: string;
+  private lastExit?: { code: number; at: number };
   private readonly tail = new LogTail();
 
   constructor(private readonly o: SupervisorOptions<P>) {}
@@ -130,10 +131,17 @@ export class EngineSupervisor<P> {
     return true;
   }
 
-  /** The engine's recent output, and why the app stopped restarting it if it did. */
-  info(): { log: string; failure?: string } {
-    const log = this.tail.text();
-    return this.failure ? { log, failure: this.failure } : { log };
+  /**
+   * The engine's recent output, its latest unexpected exit (a Quit's is not one) and why the app stopped restarting
+   * it, if it did. The exit is kept after a restart, because the engine-stopped notification sends the owner to
+   * Settings to see why it stopped whether or not it came back.
+   */
+  info(): { log: string; failure?: string; lastExit?: { code: number; at: number } } {
+    return {
+      log: this.tail.text(),
+      ...(this.failure ? { failure: this.failure } : {}),
+      ...(this.lastExit ? { lastExit: this.lastExit } : {}),
+    };
   }
 
   /** Saves and closes the engine for Quit. Every call gets the same run, and no restart follows. */
@@ -214,6 +222,7 @@ export class EngineSupervisor<P> {
     }
     this.closeWaiting();
     const now = this.now();
+    this.lastExit = { code, at: now };
     this.exits = [...this.exits.filter((t) => now - t < RESTART_WINDOW_MS), now];
     const delay = restartDelayMs(this.exits, now);
     if (delay === undefined) {

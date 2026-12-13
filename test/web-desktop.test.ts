@@ -7,6 +7,7 @@ import {
   PORT_CLOSED_MESSAGE,
   PORT_MESSAGE,
   recordsFolder,
+  runCommand,
   windowView,
 } from '../web/src/desktop';
 import { portSocket } from '../web/src/portsocket';
@@ -165,6 +166,59 @@ describe('commandAction', () => {
     expect(commandAction({ kind: 'openConversation', sessionId: 'abc' }, {})).toEqual({
       go: { page: 'conversation', id: 'abc' },
     });
+  });
+
+  it('routes to Settings in place, so the page keeps an unsent draft', () => {
+    expect(commandAction({ kind: 'settings' }, {})).toEqual({ go: { page: 'settings' } });
+  });
+});
+
+describe('runCommand', () => {
+  const pending = { decisionId: 'd1', choices: ['no', 'yes'] };
+  const view = { sessionId: 's1', cwd: '/work/app', pending };
+  const handlers = (o: { request?: () => Promise<unknown>; open?: () => Promise<void> } = {}) => {
+    const shown: string[] = [];
+    const went: unknown[] = [];
+    return {
+      shown,
+      went,
+      h: {
+        request: o.request ?? (async () => ({})),
+        open: o.open ?? (async () => {}),
+        go: (route: unknown) => void went.push(route),
+        reveal: () => {},
+        fail: (message: string) => void shown.push(message),
+      },
+    };
+  };
+
+  it('shows the refusal of a folder opened from the menu, Open Recent or the Dock, instead of doing nothing', async () => {
+    const refusal = 'Quail can only work in folders inside /Users/me. /Volumes/disk/app is not one of them.';
+    const { shown, h } = handlers({ open: () => Promise.reject(new Error(refusal)) });
+    runCommand({ kind: 'openFolder', path: '/Volumes/disk/app' }, {}, h);
+    await tick();
+    expect(shown).toEqual([refusal]);
+  });
+
+  it("shows why a Stop, Allow Once or Decline the engine refused didn't happen", async () => {
+    const { shown, h } = handlers({ request: () => Promise.reject(new Error('The conversation is closed.')) });
+    for (const kind of ['stop', 'allowOnce', 'decline'] as const) runCommand({ kind }, view, h);
+    await tick();
+    expect(shown).toEqual([
+      'The conversation is closed.',
+      'The conversation is closed.',
+      'The conversation is closed.',
+    ]);
+  });
+
+  it('shows nothing when the command works, and goes where it says', async () => {
+    const { shown, went, h } = handlers();
+    runCommand({ kind: 'openFolder', path: '/Users/me/app' }, {}, h);
+    runCommand({ kind: 'stop' }, view, h);
+    runCommand({ kind: 'settings' }, {}, h);
+    await tick();
+    expect(shown).toEqual([]);
+    expect(went).toEqual([{ page: 'settings' }]);
   });
 });
 

@@ -416,6 +416,32 @@ describe('EngineSupervisor', () => {
     expect(s.last().posted).toEqual([{ msg: { type: 'connect' }, ports: ['during restart'] }]);
   });
 
+  it('remembers the last unexpected exit after the engine came back, so Settings can show why it stopped', () => {
+    const s = supervise();
+    s.supervisor.start();
+    s.last().ready();
+    expect(s.supervisor.info().lastExit).toBeUndefined();
+    vi.setSystemTime(1_800_000_000_000);
+    s.last().stderr('TypeError: boom\n');
+    s.last().exit(3);
+    vi.advanceTimersByTime(0);
+    s.last().ready();
+    const info = s.supervisor.info();
+    expect(info.failure).toBeUndefined();
+    expect(info.lastExit).toEqual({ code: 3, at: 1_800_000_000_000 });
+    expect(info.log).toContain('TypeError: boom');
+  });
+
+  it('does not count the exit Quit asked for as a stop', async () => {
+    const s = supervise();
+    s.supervisor.start();
+    s.last().ready();
+    const shutdown = s.supervisor.shutdown();
+    s.last().exit(0);
+    await shutdown;
+    expect(s.supervisor.info().lastExit).toBeUndefined();
+  });
+
   it('closes ports that were waiting for an engine that then exited', () => {
     const s = supervise();
     s.supervisor.start();

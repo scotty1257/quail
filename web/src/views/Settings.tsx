@@ -8,7 +8,7 @@ import { Switch } from '@astryxdesign/core/Switch';
 import { Text } from '@astryxdesign/core/Text';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { type ReactNode, useRef, useState } from 'react';
-import type { DesktopBridge } from '../desktop';
+import type { DesktopBridge, EngineInfo } from '../desktop';
 import type { FieldWithValue } from '../shapes';
 import { setTheme, type Theme, useTheme } from '../theme';
 import { ErrorLine, LoadError, Loading, Page, type Request, shortDate, useLoad, usePending } from './page';
@@ -301,24 +301,38 @@ function DeviceSections({ onError }: { onError: (message: string) => void }): Re
   );
 }
 
-/** What the app says about its engine: the app's version, a way into config.toml, and why it stopped, if it did. */
-export function EngineSection({
-  info,
-  onOpenConfig,
-}: {
-  info?: { appVersion: string; log: string; failure?: string };
-  onOpenConfig: () => void;
-}): ReactNode {
+/**
+ * Why the engine section shows the engine's output: the supervisor gave up on it, or it exited unexpectedly since the
+ * app started and came back. The engine-stopped notification sends the owner here in both cases. Undefined when the
+ * engine has run without a stop.
+ */
+export function engineStopText(info: Pick<EngineInfo, 'failure' | 'lastExit'>): string | undefined {
+  if (info.failure) return info.failure;
+  if (!info.lastExit) return undefined;
+  const when = new Date(info.lastExit.at).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' });
+  return [
+    `The engine stopped unexpectedly at ${when} (exit code ${info.lastExit.code}), and Quail restarted it.`,
+    'Its last output is below, and in ~/Library/Logs/Quail/engine.log.',
+  ].join(' ');
+}
+
+/**
+ * What the app says about its engine: the app's version, where config.toml is with a way into it, and the engine's
+ * last output whenever it stopped unexpectedly.
+ */
+export function EngineSection({ info, onOpenConfig }: { info?: EngineInfo; onOpenConfig: () => void }): ReactNode {
+  const stopped = info && engineStopText(info);
   return (
     <div className="page-section">
       <Heading level={2}>Engine</Heading>
       {info && <Text type="supporting">Quail {info.appVersion}</Text>}
       <div className="field-row field-block">
         <Button variant="secondary" label="Open config.toml" onClick={onOpenConfig} />
+        {info && <Text type="supporting">{info.configPath}</Text>}
       </div>
-      {info?.failure && (
+      {stopped && (
         <>
-          <Text>{info.failure}</Text>
+          <Text>{stopped}</Text>
           <pre className="approval-preview">
             <code>{info.log}</code>
           </pre>

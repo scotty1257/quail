@@ -877,7 +877,16 @@ describe('a number field saves on commit', () => {
   });
 });
 
+/** The React elements under `node` that have a prop named `prop`, found without rendering. */
+function elementsWith(node: unknown, prop: string): { props: Record<string, unknown> }[] {
+  if (Array.isArray(node)) return node.flatMap((n) => elementsWith(n, prop));
+  if (typeof node !== 'object' || node === null || !('props' in node)) return [];
+  const el = node as { props: Record<string, unknown> };
+  return [...(prop in el.props ? [el] : []), ...elementsWith(el.props.children, prop)];
+}
+
 describe("the desktop app's pages", () => {
+  const configPath = '/Users/me/.config/quail/config.toml';
   const recents = [
     { path: '/Users/me/My Projects/site', mode: 'code' as const, openedAt: 2 },
     { path: '/Users/me/notes', mode: 'chat' as const, openedAt: 1 },
@@ -940,7 +949,10 @@ describe("the desktop app's pages", () => {
     const fetched = vi.fn();
     vi.stubGlobal('fetch', fetched);
     try {
-      const desktop = { openSettingsFile: () => {}, engineInfo: async () => ({ appVersion: '1.2.3', log: '' }) };
+      const desktop = {
+        openSettingsFile: () => {},
+        engineInfo: async () => ({ appVersion: '1.2.3', configPath, log: '' }),
+      };
       const app = html(createElement(SettingsPage, { request: never, desktop }));
       expect(app).toContain('Engine');
       expect(app).toContain('Open config.toml');
@@ -958,17 +970,60 @@ describe("the desktop app's pages", () => {
   });
 
   it('the engine section shows the version, and the failure and log when the engine stopped', () => {
-    const ok = html(createElement(EngineSection, { info: { appVersion: '1.2.3', log: 'hi' }, onOpenConfig: () => {} }));
+    const info = { appVersion: '1.2.3', configPath, log: 'hi' };
+    const ok = html(createElement(EngineSection, { info, onOpenConfig: () => {} }));
     expect(ok).toContain('1.2.3');
     expect(ok).not.toContain('<pre');
     const failed = html(
       createElement(EngineSection, {
-        info: { appVersion: '1.2.3', log: 'line one\nline two', failure: 'The engine stopped: bad config.' },
+        info: { ...info, log: 'line one\nline two', failure: 'The engine stopped: bad config.' },
         onOpenConfig: () => {},
       }),
     );
     expect(failed).toContain('The engine stopped: bad config.');
     expect(failed).toMatch(/<pre[^>]*><code[^>]*>line one\nline two/);
+  });
+
+  it('the engine section shows the last output after an unexpected stop Quail restarted from, as its notice says', () => {
+    const restarted = html(
+      createElement(EngineSection, {
+        info: { appVersion: '1.2.3', configPath, log: 'TypeError: boom', lastExit: { code: 1, at: Date.now() } },
+        onOpenConfig: () => {},
+      }),
+    );
+    expect(restarted).toMatch(/stopped unexpectedly/);
+    expect(restarted).toMatch(/exit code 1/);
+    expect(restarted).toMatch(/restarted it/);
+    expect(restarted).toMatch(/<pre[^>]*><code[^>]*>TypeError: boom/);
+  });
+
+  it('the engine section shows where config.toml is, beside the button that opens it', () => {
+    const out = html(
+      createElement(EngineSection, { info: { appVersion: '1.2.3', configPath, log: '' }, onOpenConfig: () => {} }),
+    );
+    expect(out).toContain('Open config.toml');
+    expect(out).toContain(configPath);
+  });
+
+  it("Projects' Open and Continue start in the mode each folder was last opened in", async () => {
+    const started: unknown[] = [];
+    const view = LocalProjectsView({
+      folders: recents,
+      onOpen: async (start) => void started.push(start),
+      onChoose: async () => {},
+      onReveal: () => {},
+      onForget: async () => {},
+    });
+    const rows = elementsWith(view, 'folder') as { props: { onOpen: (o: { continue?: boolean }) => Promise<void> } }[];
+    expect(rows).toHaveLength(2);
+    await rows[1].props.onOpen({});
+    await rows[1].props.onOpen({ continue: true });
+    await rows[0].props.onOpen({ continue: true });
+    expect(started).toEqual([
+      { cwd: '/Users/me/notes', mode: 'chat' },
+      { cwd: '/Users/me/notes', mode: 'chat', continue: true },
+      { cwd: '/Users/me/My Projects/site', mode: 'code', continue: true },
+    ]);
   });
 
   it('operator-only settings render editable when config.fields says so', () => {

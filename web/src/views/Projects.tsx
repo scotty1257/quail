@@ -139,6 +139,22 @@ export function ProjectsPage({
   );
 }
 
+/** What a conversation in a folder from the app's Projects page opens with. */
+export interface FolderStart {
+  cwd: string;
+  mode: RecentFolder['mode'];
+  /** Open the folder's latest conversation instead of a new one. */
+  continue?: boolean;
+}
+
+/**
+ * What Open and Continue start for a recent folder: a conversation in the mode it was last opened in, as Open Recent
+ * does, rather than always code.
+ */
+export function folderStart(folder: RecentFolder, o: { continue?: boolean }): FolderStart {
+  return { cwd: folder.path, mode: folder.mode, ...(o.continue ? { continue: true } : {}) };
+}
+
 /** One folder opened in the app: open it, continue its latest conversation, reveal it in Finder or forget it. */
 function LocalFolderItem({
   folder,
@@ -182,7 +198,7 @@ export function LocalProjectsView({
   onForget,
 }: {
   folders: RecentFolder[];
-  onOpen: (cwd: string, o: { continue?: boolean }) => Promise<void>;
+  onOpen: (start: FolderStart) => Promise<void>;
   onChoose: () => Promise<void>;
   onReveal: (path: string) => void;
   onForget: (path: string) => Promise<void>;
@@ -198,7 +214,7 @@ export function LocalProjectsView({
           <LocalFolderItem
             key={f.path}
             folder={f}
-            onOpen={(o) => onOpen(f.path, o)}
+            onOpen={(o) => onOpen(folderStart(f, o))}
             onReveal={() => onReveal(f.path)}
             onForget={() => onForget(f.path)}
           />
@@ -210,22 +226,23 @@ export function LocalProjectsView({
 
 /**
  * The app's Projects page: the folders opened on this computer, instead of clones on a server. Opening goes through
- * `onOpen`, the same path as every other way in, so the recent list stays current.
+ * `onOpen`, the same path as every other way in, so the recent list stays current. A folder new to the list opens in
+ * code mode.
  */
 export function LocalProjectsPage({
   desktop,
   onOpen,
 }: {
   desktop: Pick<DesktopBridge, 'recentFolders' | 'forgetFolder' | 'chooseFolder' | 'reveal'>;
-  onOpen: (cwd: string, o: { continue?: boolean }) => Promise<void>;
+  onOpen: (start: FolderStart) => Promise<void>;
 }): ReactNode {
   const [error, setError] = useState<string>();
   const folders = useLoad(() => desktop.recentFolders(), []);
   const fail = (e: Error) => setError(e.message);
-  const open = (cwd: string, o: { continue?: boolean }) => onOpen(cwd, o).catch(fail);
+  const open = (start: FolderStart) => onOpen(start).catch(fail);
   const choose = async () => {
     const path = await desktop.chooseFolder().catch((e: Error) => void fail(e));
-    if (path) await open(path, {});
+    if (path) await open({ cwd: path, mode: 'code' });
   };
   return (
     <Page title="Projects" width="wide">

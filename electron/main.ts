@@ -38,7 +38,7 @@ import { Attention } from '../src/interaction/attention';
 import { configPath } from '../src/paths';
 import { QUAIL_VERSION } from '../src/version';
 import { SECURITY_HEADERS } from '../src/web/static';
-import type { DesktopCommand, WindowState } from '../web/src/desktop';
+import type { DesktopCommand, EngineInfo, WindowState } from '../web/src/desktop';
 import {
   conversationHidden,
   conversationPath,
@@ -452,7 +452,7 @@ function listenToPages(): void {
     writeJson(recentFile(), withoutFolder(recentFolders(), path));
     updateMenu();
   });
-  answer(IPC.engineInfo, () => ({ appVersion: QUAIL_VERSION, ...engine.info() }));
+  answer(IPC.engineInfo, (): EngineInfo => ({ appVersion: QUAIL_VERSION, configPath: configPath(), ...engine.info() }));
 }
 
 function listen(channel: string, fn: (event: IpcMainEvent, ...args: unknown[]) => void): void {
