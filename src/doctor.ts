@@ -1,5 +1,6 @@
 import type { Config } from './config';
 import type { Check, CheckStatus } from './doctor/check';
+import { desktopEnvCheck } from './doctor/desktop';
 import { localChecks } from './doctor/local';
 import { mcpChecks } from './doctor/mcp';
 import { modelChecks, thinkingCheck } from './doctor/models';
@@ -38,6 +39,7 @@ export async function runDoctor(
     ...sandboxChecks(config),
     webSearchCheck(config),
     voiceCheck(config),
+    ...[desktopEnvCheck()].filter((c) => c !== undefined),
     await screenCheck(process.platform, o.progress),
     terminalCheck(config, o.tty ?? process.stdout),
     // The container sets QUAIL_CLOUD: only there do the volume, origin and passkeys decide whether quail works.
