@@ -89,7 +89,7 @@ export class FakeViewer {
     return reply;
   }
 
-  /** Sends a snapshot answer under this id, as the pane would (`with` overrides fields). */
+  /** Sends a snapshot answer under this id, as the pane would (`extra` overrides fields). */
   async answer(snapshotId: string, extra: Record<string, unknown> = {}): Promise<ReplyFrame> {
     const reply = await this.call('viewer.snapshot', {
       sessionId: this.sessionId,

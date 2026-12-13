@@ -292,7 +292,7 @@ function meshIdOf(scene: Scene): string {
 }
 
 /** Whether text is strict base64 of bytes that start with the PNG signature. */
-export function isPngBase64(text: string): boolean {
+function isPngBase64(text: string): boolean {
   if (text.length < 12 || text.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(text)) return false;
   const head = Buffer.from(text.slice(0, 12), 'base64');
   return PNG_SIGNATURE.every((b, i) => head[i] === b);

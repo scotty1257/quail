@@ -56,3 +56,20 @@ The helper never opens a listening socket. It talks only over its stdin and stdo
   them, the reply says `reset: true` and the saved conversation follows instead. `session.live` lists the running
   conversations. The hub runs a conversation only in a folder inside its roots, after symlinks are resolved, and a
   conversation nobody watches is saved and closed after 30 minutes.
+
+## Protocol 1.2
+
+1.2 adds the 3D viewer, capability `viewer3d`. Only the hub offers it; this helper does not, and answers its methods
+`unavailable`.
+
+- `viewer.scene` (event) carries the whole scene whenever it changes, with `meshId`, the part file's fingerprint. Both
+  are null with no part open, or when a deny rule covers the part. The attach snapshot carries the current one as
+  `viewer: { scene, meshId }`, and the hub keeps no `viewer.scene` in its replay buffer.
+- `viewer.mesh` is answered with a reply `{ meshId, bytes }` and then one binary message to that client alone: the
+  part as `encodePart` in `src/model3d/wire.ts` lays it out, read with `decodePart`. A part over 64 MiB, or a client
+  that takes no binary, gets an error in words instead. Binary from a client is still an invalid frame.
+- `viewer.snapshot.requested` (event, never replayed) asks every following client to draw; the first `viewer.snapshot`
+  answer under its `snapshotId` wins, and a later or unknown one is answered `stale`. The engine gives up after 15
+  seconds.
+- `viewer.camera`, `viewer.select` and `viewer.flag` carry the owner's actions. Piece names are checked against the
+  open part first; an unknown one is an `invalid` reply and changes nothing.
