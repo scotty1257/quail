@@ -1,5 +1,6 @@
 import type { Connection } from './connection';
 import { changesDefaults, forgetModels } from './modelpicker';
+import { rememberSent } from './sent';
 
 /** What the composer knows when a key goes down. */
 export interface ComposerState {
@@ -147,6 +148,28 @@ export async function submitLine(
     failed({ text: line, images: o.images }, (e as Error).message);
     return undefined;
   }
+}
+
+/**
+ * Sends a line as submitLine does, and keeps a message's images beside its conversation (sent.ts) so the transcript
+ * can show them under it: remembered before the request, so they are known when the message shows; bound to the
+ * turn the reply names, or noted as queued; and let go when the send fails, since they are back in the box. A
+ * command takes no images, and before a conversation exists the page's `onSend` does the sending.
+ */
+export async function deliverLine(
+  target: ComposerTarget,
+  line: string,
+  o: { images: string[]; queue: boolean },
+  failed: (back: { text: string; images: string[] }, message: string) => void,
+): Promise<void> {
+  const { sessionId } = target;
+  const remembers = sessionId && !target.onSend && o.images.length > 0 && !line.startsWith('/');
+  const remembered = remembers ? rememberSent(sessionId, line, o.images) : undefined;
+  const reply = await submitLine(target, line, o, (back, message) => {
+    remembered?.failed();
+    failed(back, message);
+  });
+  if (reply) remembered?.answered(reply);
 }
 
 /**

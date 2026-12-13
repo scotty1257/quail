@@ -92,6 +92,9 @@ describe('the images a page remembers sending', () => {
     const s = send('hi', ['AAA']);
     const state = settleSent(forgetSend(rememberSend(EMPTY_SENT, s), s.id), [user('a', 'hi')]);
     expect(state.byBlock).toEqual({});
+    expect(state.pending).toEqual([]);
+    // Nothing is waiting for a reply any more, so the message is looked at now and never matched again.
+    expect(state.seen.has('a')).toBe(true);
   });
 
   it('returns the same state when nothing changed, so a render can call it freely', () => {
@@ -198,6 +201,20 @@ describe("a conversation's sent images, as the page keeps them", () => {
     recalledSent('s-recall', 'look', ['ORIGINAL']);
     rememberSent('s-recall', 'look', ['EDITED']).answered({ turnId: 't2' });
     expect(sentImages('s-recall', [user('t2:1', 'look', 't2')]).get('t2:1')).toEqual(['EDITED']);
+  });
+
+  it('lets them go when attaching again finds the conversation rebuilt', async () => {
+    const connection = {
+      onEvent: () => {},
+      follow: () => {},
+      request: async () => ({ reset: true }),
+    } as unknown as Connection;
+    const conversations = new Conversations(connection);
+    rememberSent('s-attach', 'look', ['AAA']).answered({ turnId: 't1' });
+    expect(sentImages('s-attach', [user('t1:1', 'look', 't1')]).size).toBe(1);
+    await conversations.attach('s-attach');
+    expect(conversations.resets('s-attach')).toBe(1);
+    expect(sentImages('s-attach', [user('t1:1', 'look', 't1')]).size).toBe(0);
   });
 
   it('lets them go when the transcript is reset or the conversation closes', () => {

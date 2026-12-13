@@ -4,6 +4,7 @@ import {
   commandMatches,
   composerKey,
   composerPlaceholder,
+  deliverLine,
   holdFocus,
   mentionAt,
   recalledFrom,
@@ -11,6 +12,7 @@ import {
   submitLine,
 } from '../web/src/composer';
 import type { Connection } from '../web/src/connection';
+import { rememberSent, sentImages } from '../web/src/sent';
 
 const state = (o: Partial<ComposerState> = {}): ComposerState => ({ text: 'hello', busy: false, menu: 'none', ...o });
 const key = (k: string, o: { shiftKey?: boolean; composing?: boolean } = {}) => ({
@@ -182,6 +184,46 @@ describe('sending a line', () => {
     await submitLine({ connection }, 'hello', { images: [], queue: false }, (back) => failed.push(back.text));
     expect(failed).toEqual(['hello']);
     expect(sent).toEqual([]);
+  });
+});
+
+describe("a message's images on their way to the transcript", () => {
+  const user = (id: string, text: string, turnId: string) => ({ id, kind: 'user', text, turnId });
+  const answering = (reply: Record<string, unknown>) =>
+    ({ request: async () => reply }) as unknown as Pick<Connection, 'request'>;
+
+  it('are bound to the turn the reply names, so they show under that message', async () => {
+    const target = { connection: answering({ turnId: 't7' }), sessionId: 'c-bind' };
+    await deliverLine(target, 'what is this?', { images: ['AAA'], queue: false }, () => {});
+    expect(sentImages('c-bind', [user('t7:1', 'what is this?', 't7')]).get('t7:1')).toEqual(['AAA']);
+  });
+
+  it('are let go when the send fails, so a later queued message with the same words does not lend them', async () => {
+    const failed: string[] = [];
+    const target = { connection: recording('The engine is busy.').connection, sessionId: 'c-fail' };
+    await deliverLine(target, 'look', { images: ['OLD'], queue: false }, (back) => failed.push(back.text));
+    expect(failed).toEqual(['look']);
+    // An earlier message with the same words is looked at now; a send still waiting would have kept it unlooked at.
+    expect(sentImages('c-fail', [user('a:1', 'look', 'a')]).size).toBe(0);
+    rememberSent('c-fail', 'look', ['QUEUED']).answered({ queued: true });
+    expect(sentImages('c-fail', [user('a:1', 'look', 'a')]).get('a:1')).toBeUndefined();
+  });
+
+  it('are not remembered for a command, or when the page sends in place of a conversation', async () => {
+    await deliverLine(
+      { connection: answering({ turnId: 't1' }), sessionId: 'c-cmd' },
+      '/model',
+      { images: ['AAA'], queue: false },
+      () => {},
+    );
+    expect(sentImages('c-cmd', [user('t1:1', '/model', 't1')]).size).toBe(0);
+    await deliverLine(
+      { connection: answering({ turnId: 't1' }), sessionId: 'c-home', onSend: async () => {} },
+      'hi',
+      { images: ['AAA'], queue: false },
+      () => {},
+    );
+    expect(sentImages('c-home', [user('t1:1', 'hi', 't1')]).size).toBe(0);
   });
 });
 

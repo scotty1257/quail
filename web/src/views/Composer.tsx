@@ -22,14 +22,14 @@ import {
   commandMatches,
   composerKey,
   composerPlaceholder,
+  deliverLine,
   holdFocus,
   mentionAt,
   recalledFrom,
-  submitLine,
 } from '../composer';
 import type { Connection } from '../connection';
 import { receiveDraft, subscribeDraft } from '../draft';
-import { recalledSent, rememberSent } from '../sent';
+import { recalledSent } from '../sent';
 import { ImageViewer } from './ImageViewer';
 
 interface Suggestion {
@@ -262,23 +262,11 @@ export function Composer({
 
   /** Sends a line and its images; when that fails, both go back in the box and onError says why. */
   async function deliver(line: string, sent: string[], queued: boolean) {
-    // Remembered before the request, so the transcript can show the images when the message appears in it. A command
-    // takes no images, and before a conversation exists the conversation's own composer does the sending.
-    // The engine's reply binds them to the turn it started, or says the message waits in the queue.
-    const remembered =
-      sessionId && !onSend && sent.length && !line.startsWith('/') ? rememberSent(sessionId, line, sent) : undefined;
-    const reply = await submitLine(
-      { connection, sessionId, onSend },
-      line,
-      { images: sent, queue: queued },
-      (back, message) => {
-        remembered?.failed();
-        setText(back.text);
-        addData(back.images, 'start');
-        onError(message);
-      },
-    );
-    if (reply) remembered?.answered(reply);
+    await deliverLine({ connection, sessionId, onSend }, line, { images: sent, queue: queued }, (back, message) => {
+      setText(back.text);
+      addData(back.images, 'start');
+      onError(message);
+    });
   }
 
   async function recall() {
