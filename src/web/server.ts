@@ -1,6 +1,5 @@
-import { createReadStream, realpathSync, statSync } from 'node:fs';
+import { createReadStream, realpathSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
-import { extname, isAbsolute, join, relative, resolve } from 'node:path';
 import type { Duplex } from 'node:stream';
 import { WebSocketServer } from 'ws';
 import type { Config } from '../config';
@@ -8,6 +7,7 @@ import type { SessionHub } from '../desktop/hub';
 import { MAX_FRAME_BYTES } from '../desktop/protocol';
 import { handleApi } from './api';
 import { type AuthOptions, handleAuth, passkeyPrincipal } from './auth';
+import { resolveStatic, SECURITY_HEADERS } from './static';
 import { serveSocket } from './wschannel';
 
 export interface WebOptions {
@@ -23,33 +23,11 @@ export interface WebOptions {
   trustProxy?: boolean;
 }
 
-/** The page may load only its own scripts, styles and connections, and nothing may frame it. */
-const SECURITY_HEADERS: Record<string, string> = {
-  'Content-Security-Policy':
-    "default-src 'self'; connect-src 'self'; img-src 'self' data: blob:; style-src 'self'; frame-ancestors 'none'; base-uri 'none'",
-  'X-Content-Type-Options': 'nosniff',
-  'Referrer-Policy': 'no-referrer',
-  'Strict-Transport-Security': 'max-age=31536000',
-};
-
 /**
  * The path of the machine health check in fly.toml. Not /health: that is the browser's Health page, and opening or
  * refreshing it must get the app rather than this JSON.
  */
 const HEALTH_CHECK_PATH = '/healthz';
-
-const CONTENT_TYPES: Record<string, string> = {
-  '.html': 'text/html; charset=utf-8',
-  '.js': 'text/javascript; charset=utf-8',
-  '.css': 'text/css; charset=utf-8',
-  '.json': 'application/json',
-  '.webmanifest': 'application/manifest+json',
-  '.svg': 'image/svg+xml',
-  '.png': 'image/png',
-  '.ico': 'image/x-icon',
-  '.woff2': 'font/woff2',
-  '.map': 'application/json',
-};
 
 /**
  * `quail web`'s HTTP server: the browser client's files, passkey sign-in, and the protocol over a WebSocket at /ws
@@ -101,47 +79,13 @@ async function route(req: IncomingMessage, res: ServerResponse, host: string, au
   serveStatic(req, res, path, staticRoot);
 }
 
-/**
- * Serves a file from the built client. Paths are decoded once, and anything that could step outside (a `..`
- * segment, a backslash, a NUL, or a path that resolves outside after symlinks) is refused rather than normalised.
- * A path without an extension is a page of the app (/sessions/abc), so it gets index.html.
- */
+/** Streams the file `resolveStatic` picks for the path, or answers with why there is none. */
 function serveStatic(req: IncomingMessage, res: ServerResponse, rawPath: string, staticRoot: string) {
-  let path: string;
-  try {
-    path = decodeURIComponent(rawPath);
-  } catch {
-    return json(res, 400, { error: 'That path is not valid.' });
-  }
-  if (path.includes('\0') || path.includes('\\') || path.split('/').includes('..')) {
-    return json(res, 400, { error: 'That path is not valid.' });
-  }
-  const wanted = resolve(staticRoot, `.${path}`);
-  if (!inside(staticRoot, wanted)) return json(res, 400, { error: 'That path is not valid.' });
-  const file = existingFile(wanted, staticRoot) ?? (extname(path) === '' ? join(staticRoot, 'index.html') : undefined);
-  if (!file) return json(res, 404, { error: 'Not found.' });
-  const isIndex = file.endsWith('index.html');
-  res.writeHead(200, {
-    'Content-Type': CONTENT_TYPES[extname(file)] ?? 'application/octet-stream',
-    'Cache-Control': isIndex ? 'no-cache' : 'public, max-age=300',
-  });
+  const target = resolveStatic(staticRoot, rawPath);
+  if (!target.ok) return json(res, target.status, { error: target.error });
+  res.writeHead(200, { 'Content-Type': target.contentType, 'Cache-Control': target.cacheControl });
   if (req.method === 'HEAD') return res.end();
-  createReadStream(file).pipe(res);
-}
-
-/** The file at `path` when it is a regular file whose real path is inside the root; undefined otherwise. */
-function existingFile(path: string, root: string): string | undefined {
-  try {
-    const real = realpathSync(path);
-    return inside(root, real) && statSync(real).isFile() ? real : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-function inside(root: string, path: string): boolean {
-  const rel = relative(root, path);
-  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
+  createReadStream(target.file).pipe(res);
 }
 
 /** Why an upgrade to /ws is refused, or undefined to accept it. Order: path, Host, Origin, then who it is. */
