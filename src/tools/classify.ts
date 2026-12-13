@@ -330,8 +330,19 @@ const ASSIGNS = /^[A-Za-z_][A-Za-z0-9_]*\+?=/;
  */
 const NAMES_WHAT_RUNS = /^(?:path|commands|functions|aliases|builtins)/i;
 
-/** Whether `printf` is given `-v NAME` (alone or as `-vNAME`), which stores its output in a variable. */
-const setsVariable = (argv: string[]) => argv[0] === 'printf' && argv.slice(1).some((arg) => arg.startsWith('-v'));
+/**
+ * Whether `printf` is given `-v NAME` (alone, as `-vNAME`, or in a cluster), which stores its output in a variable.
+ * Options end, in bash and zsh alike, at `--`, at a lone `-` and at the first word that doesn't start with `-` (the
+ * format), so `printf -- "-v %s" x` and `printf '%s\n' -v` only print. Any option word with a `v` in it counts.
+ */
+function setsVariable(argv: string[]): boolean {
+  if (argv[0] !== 'printf') return false;
+  for (const arg of argv.slice(1)) {
+    if (arg === '--' || arg === '-' || !arg.startsWith('-')) return false;
+    if (arg.includes('v')) return true;
+  }
+  return false;
+}
 
 /**
  * Whether a command can change what a name on the line runs (#207): a RENAMES_PROGRAMS builtin, an assignment,

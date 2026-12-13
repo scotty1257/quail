@@ -75,6 +75,23 @@ describe('printf with a dangerous name in its arguments has no danger (#207)', (
     expect(asks(command)).toBeUndefined();
   });
 
+  // Options end at `--`, a lone `-` or the format: a `-v` after them is printed, not a variable to set.
+  it.each([
+    'printf -- "-v %s\\n" "rm -rf src"',
+    'printf - -v "kill 1"',
+    "printf '%s\\n' -v X sudo",
+    'printf "%s" -vPATH "rm -rf src"',
+  ])('%j: a -v after the options is only printed', (command) => {
+    expect(asks(command)).toBeUndefined();
+  });
+
+  it.each(['printf "-v %s" sudo', 'printf -xv X sudo', 'printf -v X "%s" "rm -rf src"'])(
+    '%j still asks: printf may take it as -v and set a variable',
+    (command) => {
+      expect(asks(command)).toBeDefined();
+    },
+  );
+
   it.each(['printf "rm -rf src" | sh', 'printf x > /etc/hosts', 'printf "%s" $(sudo ls)', 'PRINTF "kill 1"'])(
     '%j still asks',
     (command) => {
