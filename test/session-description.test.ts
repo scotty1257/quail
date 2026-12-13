@@ -421,6 +421,41 @@ describe('describeSessions', () => {
     });
   });
 
+  describe('a search with a damaged conversation saved', () => {
+    const damage = (id: string, messages: string) =>
+      store.getDb().prepare('UPDATE sessions SET messages = ? WHERE id = ?').run(messages, id);
+    beforeEach(() => {
+      save('aaaa1111', 'Lisbon', ['flights to lisbon']);
+      save('bbbb2222', 'Lost notes', ['hi']);
+      damage('bbbb2222', '[{"role":"user","content":"flights cut of');
+      save('cccc3333', 'Wrong shape', ['hi']);
+      damage('cccc3333', '{"role":"user","content":"flights"}');
+      save('dddd4444', 'Porto', ['trains to porto']);
+    });
+
+    it('quail sessions search prints the conversations that match', () => {
+      const lines: string[] = [];
+      vi.spyOn(console, 'log').mockImplementation((line = '') => void lines.push(String(line)));
+      sessionsCommand({} as never, { rest: ['search', 'flights'] } as never);
+      sessionsCommand({} as never, { rest: ['search', 'lost', 'notes'] } as never);
+      const rows = lines.map(stripVTControlCharacters).filter((l) => /^ {2}[a-d]{4}\d{4} /.test(l));
+      expect(rows.map((l) => l.trim().slice(0, 8))).toEqual(['aaaa1111', 'bbbb2222']);
+    });
+
+    it('/sessions <words> lists the conversations that match', async () => {
+      const picked = async (arg: string) => {
+        const pick = vi.fn(async () => undefined);
+        const notice = vi.fn();
+        const host = { session: () => ({ id: 'current', mode: 'chat' }), notice, pick } as unknown as CommandHost;
+        await cmdResume({ host, cmd: '/sessions', args: arg, arg, rest: arg.split(' ') });
+        expect(notice).not.toHaveBeenCalled();
+        return (pick.mock.calls[0] as unknown as [{ items: PickItem[] }])[0].items.map((i) => i.value);
+      };
+      expect(await picked('flights')).toEqual(['aaaa1111']);
+      expect(await picked('lost notes')).toEqual(['bbbb2222']);
+    });
+  });
+
   describe('/sessions and /resume', () => {
     it("carry each conversation's description to the picker", async () => {
       save('s-episode', 'Lisbon', ['hi']);

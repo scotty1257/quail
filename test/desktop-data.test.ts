@@ -290,6 +290,19 @@ describe('sessions', () => {
     expect(totalConversations(left, undefined)).toBe(2);
   });
 
+  it('searches the messages past a damaged conversation, and finds the damaged one by its title', async () => {
+    saveSession('s-one', 'First', 'about porto');
+    saveDamaged('s-cut', CUT);
+    saveDamaged('s-shape', WRONG_SHAPE);
+    saveSession('s-two', 'Second', 'about lisbon');
+    const found = async (query: string) =>
+      ((await result('sessions.list', { query })).sessions as { id: string }[]).map((s) => s.id).sort();
+    expect(await found('lisbon')).toEqual(['s-two']);
+    expect(await found('about')).toEqual(['s-one', 's-two']);
+    expect(await found('damaged s-cut')).toEqual(['s-cut']);
+    expect(await found('damaged')).toEqual(['s-cut', 's-shape']);
+  });
+
   it('renames a damaged conversation, and still says it cannot be read', async () => {
     saveDamaged('s-cut', CUT);
     expect(await result('sessions.rename', { sessionId: 's-cut', title: 'Lost notes' })).toEqual({ renamed: true });

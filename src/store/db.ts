@@ -401,12 +401,20 @@ export function searchSessions(q: string, limit = 20): SessionRow[] {
   const like = `%${q.replace(/[\\%_]/g, (m) => '\\' + m)}%`;
   // Match the messages' text, not the JSON around it: the JSON would match every session for `role` or `content`,
   // and it escapes quotes (\") so a quoted word in a message would never be found.
+  // One session's damaged messages must not fail the search for all the others: json_each throws "malformed JSON"
+  // on text that does not parse, and json_extract throws it on a list entry that is not an object. So only JSON
+  // that parses is opened, and only a message whose content is text is read; such a session is still found by its
+  // title. The guards are CASE expressions because SQLite promises their order of evaluation, and not AND's.
+  // They cost a second parse of each row (measured with 300 saved conversations of 200 KB: 65 ms, from 42 ms).
   return getDb()
     .prepare(
       `SELECT id, mode, model, title, cwd, created, updated FROM sessions
-       WHERE title LIKE ? ESCAPE '\\' OR EXISTS (
-         SELECT 1 FROM json_each(sessions.messages) WHERE json_extract(value, '$.content') LIKE ? ESCAPE '\\'
-       ) ORDER BY updated DESC LIMIT ?`,
+       WHERE title LIKE ? ESCAPE '\\' OR CASE WHEN json_valid(sessions.messages) THEN EXISTS (
+         SELECT 1 FROM json_each(sessions.messages) m
+         WHERE CASE WHEN m.type = 'object' THEN
+                 CASE WHEN json_type(m.value, '$.content') = 'text' THEN json_extract(m.value, '$.content') END
+               END LIKE ? ESCAPE '\\'
+       ) END ORDER BY updated DESC LIMIT ?`,
     )
     .all(like, like, limit) as unknown as SessionRow[];
 }

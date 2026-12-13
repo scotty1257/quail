@@ -176,6 +176,51 @@ describe('searching sessions matches the text of messages, not their JSON', () =
   });
 });
 
+describe('searching sessions when one has damaged saved messages', () => {
+  /** Stored messages that do not parse, and ones that parse but are not a list of messages. */
+  const DAMAGED = [
+    '[{"role":"user","content":"hello cut of',
+    '',
+    '{"role":"user","content":"hello"}',
+    '"hello"',
+    '7',
+    'null',
+    '["hello", 5, null, [], {"role":"user"}, {"role":"user","content":["hello"]}, {"content":{"text":"hello"}}]',
+  ];
+  const seed = () => {
+    store.getDb(tempDb());
+    store.saveSession({ id: 'good1111', mode: 'chat', model: 'm', title: 'greeting', cwd: '/x' }, [
+      { role: 'user', content: 'hello world' },
+    ]);
+    for (const [n, messages] of DAMAGED.entries()) {
+      const id = `bad${n}-0000`;
+      store.saveSession({ id, mode: 'chat', model: 'm', title: `Lost notes ${n}`, cwd: '/x' }, []);
+      store.getDb().prepare('UPDATE sessions SET messages = ? WHERE id = ?').run(messages, id);
+    }
+    store.saveSession({ id: 'good2222', mode: 'chat', model: 'm', title: 'later', cwd: '/x' }, [
+      { role: 'user', content: 'nothing' },
+      { role: 'assistant', content: 'hello again' },
+    ]);
+  };
+  const ids = (q: string) =>
+    store
+      .searchSessions(q, 50)
+      .map((s) => s.id)
+      .sort();
+
+  it('finds the healthy sessions that match, whatever the damaged ones hold', () => {
+    seed();
+    expect(ids('hello')).toEqual(['good1111', 'good2222']);
+    expect(ids('nobody wrote this')).toEqual([]);
+  });
+
+  it('finds a damaged session by its title', () => {
+    seed();
+    expect(ids('lost notes')).toEqual(DAMAGED.map((_, n) => `bad${n}-0000`));
+    expect(ids('notes 3')).toEqual(['bad3-0000']);
+  });
+});
+
 describe('pinned facts and summary are saved with the session', () => {
   const pinned = { task: 'add tabs', constraints: ['use tabs'], decisions: ['keep the API'], files: [], progress: '' };
   it('loads back the pinned facts and summary it was saved with', () => {
