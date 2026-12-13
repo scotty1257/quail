@@ -28,6 +28,13 @@ const isAllowedPackage = (spec: string) =>
   PACKAGES.has(spec) || spec.startsWith('@astryxdesign/core/') || spec === '@astryxdesign/theme-neutral/built';
 
 /**
+ * src/model3d is shared with the client (the part's types, the scene, the camera), but src/model3d/read parses files
+ * with Node's fs and stays on the engine: parsing never happens in the browser.
+ */
+const isBrowserModel3d = (target: string) =>
+  target.startsWith('src/model3d/') && target !== 'src/model3d/read' && !target.startsWith('src/model3d/read/');
+
+/**
  * The ways Astryx's code can put a style on the page at run time: a <style> element made by hand or through JSX, or an
  * inline style attribute set from script. The page's style-src 'self' refuses all of them.
  */
@@ -41,7 +48,7 @@ describe('the browser client', () => {
     expect(result.errors).toEqual([]);
   });
 
-  it('imports only from src/interaction, src/desktop/protocol and src/art, and the packages it needs', () => {
+  it('imports only from src/interaction, src/desktop/protocol, src/art and src/model3d (not its readers), and the packages it needs', () => {
     const files = readdirSync(WEB, { recursive: true, encoding: 'utf8' }).filter((f) => /\.tsx?$/.test(f));
     expect(files.length).toBeGreaterThan(0);
     const stray: string[] = [];
@@ -54,12 +61,23 @@ describe('the browser client', () => {
             target.startsWith('web/src') ||
             target.startsWith('src/interaction/') ||
             target.startsWith('src/desktop/protocol') ||
-            target.startsWith('src/art/');
+            target.startsWith('src/art/') ||
+            isBrowserModel3d(target);
           if (!allowed) stray.push(`${file} → ${spec}`);
         } else if (!isAllowedPackage(spec)) stray.push(`${file} → ${spec}`);
       }
     }
     expect(stray).toEqual([]);
+  });
+
+  it('lets the client import src/model3d, whose shared files import no Node built-ins, but not its readers', () => {
+    expect(['src/model3d/part', 'src/model3d/scene'].every(isBrowserModel3d)).toBe(true);
+    expect(['src/model3d/read', 'src/model3d/read/stl', 'src/model3d'].some(isBrowserModel3d)).toBe(false);
+    const dir = join(ROOT, 'src', 'model3d');
+    const shared = readdirSync(dir).filter((f) => f.endsWith('.ts'));
+    expect(shared.length).toBeGreaterThan(0);
+    const nodeImports = shared.filter((f) => /from 'node:|import\('node:/.test(readFileSync(join(dir, f), 'utf8')));
+    expect(nodeImports).toEqual([]);
   });
 
   it("ships Astryx's popover placement rules as a file, because the page's policy refuses the injected style", async () => {

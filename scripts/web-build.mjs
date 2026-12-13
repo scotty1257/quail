@@ -5,8 +5,9 @@ const LAYER_RULES_MODULE = new URL('../node_modules/@astryxdesign/core/dist/Laye
 
 /**
  * The esbuild options for the browser client (web/ → dist/web/app.js and app.css). The client imports only
- * src/interaction, src/desktop/protocol and src/art (the dependency-free art and motion data) from the engine
- * (test/web-build.test.ts holds it to that), so it bundles for the browser with no Node built-ins. It also bundles
+ * src/interaction, src/desktop/protocol, src/art (the dependency-free art and motion data) and src/model3d (the 3D
+ * part and scene, but not src/model3d/read, the file readers) from the engine (test/web-build.test.ts holds it to
+ * that), so it bundles for the browser with no Node built-ins. It also bundles
  * Astryx: its stylesheets are inlined into app.css, and the neutral theme's Figtree fonts (.woff2) are emitted
  * beside it as files the stylesheet links to.
  */
