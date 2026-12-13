@@ -170,7 +170,16 @@
   overflow-wrap: anywhere;
 }
 
-/* A row title that is an action (a button) reads like the other rows' links. */
+/*
+ * Links are one of the six places quail's purple shows. Astryx's reset makes `a` inherit its colour and only Markdown
+ * sets one, so each link outside Markdown carries a class: the row titles, and `page-link` for the rest. A bare `a`
+ * rule would beat the sidebar items' own colour. A row title that is an action (a button) matches them.
+ */
+a.row-title,
+a.page-link {
+  color: var(--color-text-accent);
+}
+
 button.row-title {
   padding: 0;
   border: 0;
@@ -184,6 +193,15 @@ button.row-title {
 button.row-title:disabled {
   color: var(--color-text-disabled);
   cursor: default;
+}
+
+/*
+ * An on switch is grey, not purple: Astryx paints the on track with the accent. This rule is unlayered, so it beats
+ * Astryx's layered one. text-primary is black (light) or white (dark) and the thumb is the surface colour, white or
+ * dark grey, so the thumb stands out from the track in both themes.
+ */
+.astryx-switch[data-checked] {
+  background-color: var(--color-text-primary);
 }
 
 /* The memory profile: each part's name over its text. */

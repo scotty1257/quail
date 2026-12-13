@@ -37,7 +37,7 @@ export function ProjectItem({
   return (
     <ListItem
       label={
-        <button type="button" className="link row-title" disabled={opening} onClick={open}>
+        <button type="button" className="row-title" disabled={opening} onClick={open}>
           {project.name}
         </button>
       }

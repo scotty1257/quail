@@ -107,7 +107,7 @@ export function LoadError({ what, error, onRetry }: { what: string; error?: stri
 
 /** The line a page shows while its data loads, naming what it is waiting for: "Loading conversations…". */
 export function Loading({ text }: { text: string }) {
-  return <Spinner label={text} aria-label={text} />;
+  return <Spinner shade="subtle" label={text} aria-label={text} />;
 }
 
 /** Runs an action and says it is pending: a promise of its result, or undefined when one was already running. */

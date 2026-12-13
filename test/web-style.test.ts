@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { neutralTheme } from '@astryxdesign/theme-neutral/built';
 import { describe, expect, it } from 'vitest';
@@ -53,6 +53,12 @@ function composite(fg: string, bg: string): string {
   const out = [1, 3, 5].map((i) => Math.round(channel(fg, i) * alpha + channel(bg, i) * (1 - alpha)));
   return `#${out.map((v) => v.toString(16).padStart(2, '0')).join('')}`;
 }
+
+/** Every .tsx file under `dir`. */
+const files = (dir: string): string[] =>
+  readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
+    e.isDirectory() ? files(join(dir, e.name)) : e.name.endsWith('.tsx') ? [join(dir, e.name)] : [],
+  );
 
 describe('the browser stylesheet', () => {
   it('loads Astryx fonts, reset, components and the neutral theme, in that order, before quail rules', () => {
@@ -142,5 +148,42 @@ describe('the browser stylesheet', () => {
     const rule = CSS.match(/\.sign-in\s*\{([^}]*)\}/)?.[1] ?? '';
     expect(rule).toMatch(/background-color:\s*var\(--color-background-body\)/);
     expect(rule).toMatch(/inset:\s*0/);
+  });
+  it('paints no spinner in the accent: every <Spinner> in web/src names a shade', () => {
+    const bare = files(join(ROOT, 'web', 'src')).flatMap((file) =>
+      [...readFileSync(file, 'utf8').matchAll(/<Spinner\b[^>]*>/g)]
+        .map((m) => m[0])
+        .filter((tag) => !/\bshade=/.test(tag))
+        .map((tag) => `${file}: ${tag}`),
+    );
+    expect(bare).toEqual([]);
+  });
+
+  it('turns an on switch grey, with a thumb that contrasts with its track in both themes', () => {
+    const rule = CSS.match(/\.astryx-switch\[data-checked\]\s*\{([^}]*)\}/)?.[1] ?? '';
+    expect(rule).toMatch(/background-color:\s*var\(--color-text-primary\)/);
+    // Astryx draws the on thumb with --color-background-surface; it has to stand out from the track.
+    for (const theme of THEMES) {
+      expect(
+        contrast(neutral('color-text-primary')[theme], neutral('color-background-surface')[theme]),
+        theme,
+      ).toBeGreaterThanOrEqual(3);
+    }
+  });
+
+  it('gives links outside Markdown the link colour, the same as a row title that is a button', () => {
+    const colour = /color:\s*var\(--color-text-accent\)/;
+    for (const selector of ['a.row-title', 'button.row-title', 'a.page-link']) {
+      const rule = CSS.match(new RegExp(`(?:^|\\n|,\\s*)${selector.replace('.', '\\.')}[^{}]*\\{([^}]*)\\}`))?.[1] ?? '';
+      expect(rule, selector).toMatch(colour);
+    }
+    // Every anchor outside Markdown (which has its own .md a rule) carries one of those classes.
+    const anchors = files(join(ROOT, 'web', 'src', 'views')).flatMap((file) =>
+      [...readFileSync(file, 'utf8').matchAll(/<a\b[^>]*>/g)].map((m) => m[0]),
+    );
+    expect(anchors.length).toBeGreaterThan(0);
+    for (const tag of anchors) expect(tag, tag).toMatch(/className="(row-title|page-link)"/);
+    // A bare `a` rule would beat the sidebar items' own colour.
+    expect(CSS).not.toMatch(/(?:^|\n)a\s*[{,]/);
   });
 });

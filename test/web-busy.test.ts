@@ -13,6 +13,12 @@ describe('the busy line', () => {
     for (const tag of styled) expect(tag, tag).toContain('astryx-spinner');
   });
 
+  it('is announced once: the spinner is hidden from assistive tech beside the visible word', () => {
+    const out = renderToStaticMarkup(createElement(BusyLine, { turn: 0 }));
+    expect(out).not.toContain('aria-label="Working"');
+    expect(out).toMatch(/<[^>]*astryx-spinner[^>]*aria-hidden="true"|<[^>]*aria-hidden="true"[^>]*astryx-spinner/);
+  });
+
   it('says which turn it is working on', () => {
     expect(renderToStaticMarkup(createElement(BusyLine, { turn: 3 }))).toContain('turn 3');
     expect(renderToStaticMarkup(createElement(BusyLine, { turn: 0 }))).not.toContain('turn');

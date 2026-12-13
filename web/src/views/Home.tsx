@@ -148,7 +148,7 @@ export function HomePage({
               />
             ))}
           </List>
-          <a href="/sessions">All conversations</a>
+          <a className="page-link" href="/sessions">All conversations</a>
         </section>
       )}
     </Page>

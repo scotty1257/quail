@@ -5,7 +5,7 @@ import type { ReactNode } from 'react';
 export function BusyLine({ turn }: { turn: number }): ReactNode {
   return (
     <p className="busy-line" role="status">
-      <Spinner size="sm" aria-label="Working" />
+      <Spinner size="sm" shade="subtle" aria-hidden="true" />
       <span>{turn > 0 ? `Working · turn ${turn}` : 'Working'}</span>
     </p>
   );

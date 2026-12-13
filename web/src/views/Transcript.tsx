@@ -101,7 +101,7 @@ function BlockView({
           defaultIsOpen={block.streaming}
           trigger={
             <span className="thinking-title">
-              {block.streaming && <Spinner size="sm" aria-label="Thinking" />}
+              {block.streaming && <Spinner size="sm" shade="subtle" aria-label="Thinking" />}
               {block.streaming ? 'Thinking…' : 'Thought'}
             </span>
           }
@@ -182,7 +182,7 @@ function toolMore(block: ToolBlock, detail: string | undefined, output: LastOutp
 function ToolStatus({ state }: { state: ToolBlock['state'] }): ReactNode {
   const mark =
     state === 'running' ? (
-      <Spinner size="sm" aria-label="Running" />
+      <Spinner size="sm" shade="subtle" aria-label="Running" />
     ) : state === 'error' ? (
       <StatusDot variant="error" label="Failed" />
     ) : (
