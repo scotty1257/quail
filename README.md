@@ -611,7 +611,7 @@ The `[local]` table says which folder and how to run it:
 [local]
 models = "~/models"      # ~ is expanded; a relative folder is under your home folder
 port   = 8080            # on 127.0.0.1
-args   = ["-c", "131072", "-np", "1", "-fa", "on", "--jinja", "-ngl", "99"]   # for every model
+args   = ["-c", "131072", "-np", "1", "--jinja", "-ngl", "99"]   # for every model
 start  = true
 ```
 
@@ -620,6 +620,12 @@ A model is `local/<name>`: `<name>` is the folder holding its GGUF (`~/models/or
 such as MLX models, are skipped, and a vision projector (`mmproj…`) isn't a model of its own. Asking for a model that isn't loaded unloads
 the current one and waits while the new one loads (about 5 s for the 35B), and its prompt cache starts cold; so point
 every role at the same model unless you mean to switch.
+
+Flash attention is on for every model except those whose architecture Metal has no flash-attention kernel for
+(Inkling-2-Mini's `inkling2_loop`): there it would run on the CPU and be several times slower, so quail reads each
+GGUF's header and turns it off for just those models, through the preset file `~/.local/share/quail/llama-models.ini`.
+It can't go in `args`, because a flag there wins over the preset for every model. Put `-fa` in `[local] args` to
+choose for all models yourself.
 
 When the server isn't running, quail starts it in the background, waits up to 180 s for it, and starts it again if it
 stops during a turn. It keeps running after quail exits, so the next session starts with a warm cache. Its output goes
