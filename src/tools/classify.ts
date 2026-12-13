@@ -143,7 +143,8 @@ const DANGEROUS: [RegExp, string][] = [
   [/\bchmod\s+-R\b|\bchown\b/, 'permission change'],
   [/\b(npm|pnpm|yarn)\s+publish\b/, 'publishes a package'],
   [/>\s*\/(etc|usr|System|Library)\//, 'writes to a system path'],
-  [/\bkill(all)?\b/, 'kills processes'],
+  // pkill by name: `\bkill` has no word boundary inside it, and `pkill -f node` stops far more than one process.
+  [/\b(p?kill|killall)\b/, 'kills processes'],
 ];
 
 /**
@@ -253,7 +254,7 @@ function argvDanger(line: ShellLine): string | undefined {
 /** The programs DANGEROUS is about: with a variable among their words, quail can't rule a pattern out. */
 const DANGER_PROGRAMS = new Set([
   ...['rm', 'sudo', 'doas', 'git', 'curl', 'wget', 'mkfs', 'dd', 'shutdown', 'reboot', 'launchctl', 'diskutil'],
-  ...['chmod', 'chown', 'npm', 'pnpm', 'yarn', 'kill', 'killall'],
+  ...['chmod', 'chown', 'npm', 'pnpm', 'yarn', 'kill', 'killall', 'pkill'],
 ]);
 
 /** Why a command with a variable in it may be dangerous: the variable could be the program, or the flag. */

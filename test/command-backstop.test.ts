@@ -212,3 +212,25 @@ describe('more read-only options that run code or write', () => {
     },
   );
 });
+
+describe('commands that stop processes ask, pkill included (#182)', () => {
+  it.each([
+    'kill 123',
+    'killall node',
+    'pkill -f node',
+    'pkill llama-server',
+    '/usr/bin/pkill -9 vite',
+    'lsof -ti:3000 | xargs pkill -P',
+    "sh -c 'pkill -f vite'",
+    'pkill -f "npm run dev"; npm run dev',
+    'pkill $NAME',
+  ])('%j', (command) => {
+    expect(asks(command)).toBeTruthy();
+  });
+  it.each(['cat skills/a.md', 'ls pkills', 'node killer.js', 'grep -n skill src/a.ts'])(
+    '%j only contains the letters, and does not ask',
+    (command) => {
+      expect(asks(command)).toBeUndefined();
+    },
+  );
+});
