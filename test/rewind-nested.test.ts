@@ -32,7 +32,7 @@ function nestedRepo(project: string, name: string): string {
 }
 
 const read = (...parts: string[]) => (existsSync(join(...parts)) ? readFileSync(join(...parts), 'utf8') : 'MISSING');
-const NONE: Untouched = { nested: [], former: [], lost: [] };
+const NONE: Untouched = { nested: [], former: [], lost: [], leftOut: [], older: [] };
 
 /** A project with `a.txt` = one and a nested repository `app`, snapshotted once. */
 async function project(name: string) {
@@ -268,7 +268,7 @@ describe('what /rewind says about folders it left alone', () => {
   });
 
   it('says why it kept the files of a folder that was a repository at the checkpoint, and what it could not bring back', () => {
-    const r = rewindReport([], { nested: [], former: ['app'], lost: ['gone'] });
+    const r = rewindReport([], { ...NONE, former: ['app'], lost: ['gone'] });
     expect(r.summary).toBe('no file changes, left 2 folders as they are');
     expect(r.lines).toEqual([
       '/rewind kept the files in `app/` as they are: it was a git repository of its own at that checkpoint, so the checkpoint holds none of its files.',
