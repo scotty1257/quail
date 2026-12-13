@@ -219,10 +219,24 @@ export class Checkpoints {
         }
       });
     this.writeExcludes(big.map(literalPattern));
-    await this.git(['add', '-A', '--ignore-errors', '.']);
+    await this.add(['add', '-A', '--ignore-errors', '.']);
     const adopted = [...this.adopted].filter((p) => existsSync(join(this.cwd, p)));
     for (const chunk of chunks(adopted))
-      await this.git(['--literal-pathspecs', 'add', '-f', '--ignore-errors', '--', ...chunk]);
+      await this.add(['--literal-pathspecs', 'add', '-f', '--ignore-errors', '--', ...chunk]);
+  }
+
+  /**
+   * `git add --ignore-errors`. With that flag git stages everything it can and still exits 1 when it had to skip a
+   * file: one it can't read, or a nested repository with no commit yet. That is a snapshot without those files, not a
+   * failed one; treating it as failed left such a project with no checkpoints at all (#183). The skipped files stay
+   * untracked, so canRestore never calls them recoverable. Anything else (a locked index, a timeout) still throws.
+   */
+  private async add(args: string[]) {
+    try {
+      await this.git(args);
+    } catch (e) {
+      if (!skippedFilesOnly(e)) throw e;
+    }
   }
 
   /**
@@ -766,6 +780,15 @@ export class RestoreError extends Error {
     );
     this.name = 'RestoreError';
   }
+}
+
+/**
+ * Whether a failed `git add --ignore-errors` only skipped files: it exited 1, the status git keeps for "some files
+ * could not be added", and never died (a `fatal:` line, exit 128). A timeout or a missing git has no exit code.
+ */
+function skippedFilesOnly(e: unknown): boolean {
+  const err = e as { code?: unknown; stderr?: string };
+  return err.code === 1 && !/^fatal:/m.test(err.stderr ?? '');
 }
 
 /**
