@@ -17,7 +17,7 @@ export function StatusBar({
   approvalWaiting?: boolean;
   /** Turns auto mode on or off; without it, auto shows only as a label. */
   onToggleAuto?: () => void;
-  /** Opens /model's picker; without it, the model shows only as a label. */
+  /** Opens the model picker; without it, the model shows only as a label. */
   onPickModel?: () => void;
   /** Tokens in use, and the window when known. */
   context?: { used: number; limit?: number };

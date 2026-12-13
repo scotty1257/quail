@@ -73,8 +73,9 @@ steps to run yourself, in order.
 
 - `fly deploy` ships a new version. Open conversations are saved first and reopen from their save, with a notice.
 - `fly logs` shows the server's output.
-- Change the model in the browser: click the model name under the composer (or type `/model`), search, pick, then
-  `/model save` keeps it for that mode.
+- Choose the model in the browser: on the home page the Model picker is first in the composer's footer, and in a
+  conversation the model's name under the composer opens the same picker (or type `/model`). Filter by lab, by input
+  price or by typing, pick, then `/model save` keeps it for that mode.
 - Share memory with the Mac: run `quail remote login https://quail.fly` there, open the link it prints in a
   signed-in browser, check the six letters match, and approve. Memory then syncs when the terminal starts, after
   each capture and on `/memory sync`; the cloud decides the order when both sides changed one memory.

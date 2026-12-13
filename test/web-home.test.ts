@@ -74,6 +74,14 @@ describe('the home page', () => {
     expect(footer).not.toContain('Project');
   });
 
+  it('puts the Model picker first in the footer, before Mode, and names no model until the list has loaded', () => {
+    home();
+    const footer = renderToStaticMarkup(createElement('div', null, seen.composer?.footer));
+    expect(footer).toContain('home-model');
+    expect(footer.indexOf('home-model')).toBeLessThan(footer.indexOf('Chat'));
+    expect(footer).toMatch(/home-model[^>]*>.*Model/);
+  });
+
   it('keeps the 6x bird over the greeting and puts the egg in the top right corner, over nothing', () => {
     const { html } = home();
     expect(html).toMatch(

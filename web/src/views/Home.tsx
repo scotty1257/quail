@@ -1,13 +1,16 @@
 import { Button } from '@astryxdesign/core/Button';
+import { Icon } from '@astryxdesign/core/Icon';
 import { Selector } from '@astryxdesign/core/Selector';
 import { Text } from '@astryxdesign/core/Text';
 import { type ReactNode, useCallback, useMemo, useRef, useState } from 'react';
 import type { DesktopBridge, RecentFolder } from '../desktop';
 import { type Draft, setDraft } from '../draft';
+import { chosenModel, modelLabel, modelToOpen } from '../modelpicker';
 import { type Mode, pickMode, projectFor, showsProject } from '../pickers';
 import { Bird, ChatCorner } from './Bird';
 import { Suggestions } from './Brand';
 import { Composer } from './Composer';
+import { loadModels, ModelPicker } from './ModelPicker';
 import { ErrorLine, LoadError, Loading, type Request, useLoad, usePending } from './page';
 
 /** A conversation's kind, defined beside the pickers' logic; named here too for the modules that start one. */
@@ -17,6 +20,8 @@ export type { Mode };
 export interface StartOptions {
   cwd: string;
   mode: Mode;
+  /** The model to open on; left out for the mode's own default. */
+  model?: string;
   today?: boolean;
   /** Open the folder's latest conversation instead of a new one (the app's Projects page). */
   continue?: boolean;
@@ -126,8 +131,8 @@ const MODES = [
 /**
  * Where a visit starts, like a chat app's start screen: the bird and a greeting over the composer, in a column
  * centred in the main area with its contents on the column's left edge, and the spinning egg in the area's top right
- * corner. The first line sent opens a conversation (with the mode picked in the composer's footer, and for Code the
- * project) and goes to it as its first turn. A suggested prompt only fills the composer; today's briefing opens a
+ * corner. The first line sent opens a conversation (on the model and in the mode picked in the composer's footer, and
+ * for Code in the project) and goes to it as its first turn. A suggested prompt only fills the composer; today's briefing opens a
  * chat of its own.
  */
 export function HomePage({
@@ -145,6 +150,12 @@ export function HomePage({
 }): ReactNode {
   const [mode, setMode] = useState<Mode>(startMode);
   const [project, setProject] = useState('');
+  // The model: the mode's default, which follows the Mode picker, until the owner picks one for this start.
+  const models = useLoad(() => loadModels(request), []);
+  const [pickedModel, setPickedModel] = useState<string>();
+  const [pickingModel, setPickingModel] = useState(false);
+  const model = chosenModel(mode, models.data?.defaults, pickedModel);
+  const modelName = modelLabel(models.data?.models, model);
   const [error, setError] = useState<string>();
   const loaded = useLoad(() => loadHome(request), []);
   const data = loaded.data;
@@ -182,7 +193,9 @@ export function HomePage({
     const where = folder(chosen);
     if ('error' in where) throw new Error(where.error);
     const started = await run(async () => {
-      await onStart({ cwd: where.cwd, mode, fromRoot: !chosen }, { text, images, send: true });
+      const opensOn = modelToOpen(mode, models.data?.defaults, pickedModel);
+      const options = { cwd: where.cwd, mode, fromRoot: !chosen, ...(opensOn ? { model: opensOn } : {}) };
+      await onStart(options, { text, images, send: true });
       return true;
     });
     if (!started) throw new Error('A conversation is already starting. Send this once it opens.');
@@ -198,6 +211,16 @@ export function HomePage({
 
   const pickers = (
     <>
+      <Button
+        className="home-model"
+        variant="ghost"
+        size="sm"
+        label={model ? `Model: ${modelName}` : 'Model'}
+        endContent={<Icon icon="chevronDown" size="sm" />}
+        onClick={() => setPickingModel(true)}
+      >
+        <span className="home-model-name">{modelName}</span>
+      </Button>
       <Selector
         label="Mode"
         isLabelHidden
@@ -242,6 +265,16 @@ export function HomePage({
           <ErrorLine text={error} onDismiss={() => setError(undefined)} />
           <LoadError what="projects" error={loaded.error} onRetry={loaded.reload} />
           <LoadError what="recent folders" error={recent.error} onRetry={recent.reload} />
+          <ModelPicker
+            open={pickingModel}
+            onClose={() => setPickingModel(false)}
+            loaded={models}
+            current={model}
+            onPick={(id) => {
+              setPickedModel(id);
+              setPickingModel(false);
+            }}
+          />
           <Composer
             connection={connection}
             onSend={send}

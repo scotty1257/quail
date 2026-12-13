@@ -120,6 +120,7 @@ const T = {
   commands: 'test/web-contract.test.ts',
   connection: 'test/web-connection.test.ts',
   server: 'test/web-server.test.ts',
+  models: 'test/web-modelpicker.test.ts',
 };
 
 const COMPOSER = 'Type it in the composer; the hub runs it and shows its output';
@@ -146,7 +147,7 @@ const WEB: Record<string, WebMapping> = {
   'slash:/settings': native('Settings page (the command opens it)', T.pages),
   'slash:/memory': native('Memory page, and /memory in the composer', T.pages),
   'slash:/doctor': native('Health page, and /doctor in the composer', T.pages),
-  'slash:/model': native('/model opens a pick list of models', T.approval),
+  'slash:/model': native("The model picker: the status line's model button, or /model for a plain list", T.models),
   'slash:/output': native("/output shows the last tool's full output under the transcript", T.commands),
   'slash:/exit': native('/exit leaves the conversation for the home page', T.commands),
   'slash:/say': notInBrowser('Reads answers aloud with macOS say, on the machine quail runs on.'),
@@ -168,7 +169,7 @@ const WEB: Record<string, WebMapping> = {
   'cli:sessions': native('Conversations page', T.pages),
   'cli:memory': native('Memory page', T.pages),
   'cli:memories': native('Memory page', T.pages),
-  'cli:models': native('/model lists the models the engine can use', T.approval),
+  'cli:models': native('The model picker lists the models the engine can use, with lab, place and price', T.models),
   'cli:help': native('/help, and the command list / opens in the composer', T.commands),
   'cli:trust': native('/trust in the composer', T.commands),
   'session-command:code': native('Home: Code', T.pages),
@@ -177,7 +178,7 @@ const WEB: Record<string, WebMapping> = {
   'session-command:today': native("Home: Today's briefing", T.commands),
   'flag:--auto': native('Auto switch in the status line', T.transcript),
   'flag:--plan': native('/plan in the composer', T.commands),
-  'flag:--model': native('/model in the composer', T.approval),
+  'flag:--model': native('Home: the Model picker in the composer, before Mode', T.models),
   'flag:--think': native('/think in the composer', T.commands),
   'flag:--no-think': native('/think in the composer', T.commands),
   'flag:--continue': native('Sidebar: Recent, and the Conversations page', T.pages),
@@ -211,7 +212,7 @@ const WEB: Record<string, WebMapping> = {
   'flag:--out': notInBrowser(BENCH),
   'flag:--raw': notInBrowser('Prints the bare command for the shell widget (quail cmd).'),
   'flag:--vision': notInBrowser(LOCAL_SERVER),
-  'flag:--refresh': native('/model fetches the current model list each time', T.approval),
+  'flag:--refresh': native('The model picker reads the current model list each time it opens', T.models),
   'flag:--remove': notInBrowser(PROVIDER_KEY),
   'flag:--url': notInBrowser(LOCAL_SERVER),
   'flag:--id': notInBrowser(LOCAL_SERVER),

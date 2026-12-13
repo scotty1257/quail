@@ -1314,6 +1314,47 @@ button.row-title:disabled {
   white-space: nowrap;
 }
 
+/* -- The model picker: the button in home's footer, and the dialog it and the status line's model button open. -- */
+
+/* The weight of the Mode and Project pickers beside it. */
+.home-model {
+  font-weight: var(--font-weight-normal);
+}
+
+/* A long model name cuts with an ellipsis before it pushes Mode and Project off the row. The padding gives the
+   clipped box room for descenders; the margin takes the same room back from the row. */
+.home-model-name {
+  max-width: calc(var(--spacing-8) * 7);
+  overflow: hidden;
+  padding-block: var(--spacing-1);
+  margin-block: calc(var(--spacing-1) * -1);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.model-picker {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-2);
+  min-width: 0;
+}
+
+.model-filters,
+.model-empty {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-2);
+}
+
+/* The rows scroll inside the dialog, so the filter box and the chips stay in reach above them. The height is fixed:
+   a filter that leaves three rows must not shrink the dialog and move the chips from under the pointer. */
+.model-rows {
+  height: calc(var(--spacing-8) * 11);
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+
 /* == Sign in == */
 
 .sign-in {

@@ -258,8 +258,8 @@
     "test": "",
     "web": {
       "status": "native",
-      "destination": "/model lists the models the engine can use",
-      "test": "test/web-approval.test.ts"
+      "destination": "The model picker lists the models the engine can use, with lab, place and price",
+      "test": "test/web-modelpicker.test.ts"
     }
   },
   {
@@ -1454,8 +1454,8 @@
     "test": "",
     "web": {
       "status": "native",
-      "destination": "/model in the composer",
-      "test": "test/web-approval.test.ts"
+      "destination": "Home: the Model picker in the composer, before Mode",
+      "test": "test/web-modelpicker.test.ts"
     }
   },
   {
@@ -1637,8 +1637,8 @@
     "test": "",
     "web": {
       "status": "native",
-      "destination": "/model fetches the current model list each time",
-      "test": "test/web-approval.test.ts"
+      "destination": "The model picker reads the current model list each time it opens",
+      "test": "test/web-modelpicker.test.ts"
     }
   },
   {
@@ -2130,8 +2130,8 @@
     "test": "",
     "web": {
       "status": "native",
-      "destination": "/model opens a pick list of models",
-      "test": "test/web-approval.test.ts"
+      "destination": "The model picker: the status line's model button, or /model for a plain list",
+      "test": "test/web-modelpicker.test.ts"
     }
   },
   {

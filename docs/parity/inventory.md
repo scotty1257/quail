@@ -270,7 +270,7 @@ talks to, and every `not-in-browser` id is explained in docs/web/browser-contrac
 | cli:help | cli | /help, and the command list / opens in the composer |
 | cli:memories | cli | Memory page |
 | cli:memory | cli | Memory page |
-| cli:models | cli | /model lists the models the engine can use |
+| cli:models | cli | The model picker lists the models the engine can use, with lab, place and price |
 | cli:remote | cli | The Mac side of a device link; the browser approves it at /approve |
 | cli:sessions | cli | Conversations page |
 | cli:settings | cli | Settings page |
@@ -324,10 +324,10 @@ talks to, and every `not-in-browser` id is explained in docs/web/browser-contrac
 | flag:--days | flag | Health page: the last 7 days |
 | flag:--deny | flag | /permissions in the composer |
 | flag:--help | flag | /help in the composer |
-| flag:--model | flag | /model in the composer |
+| flag:--model | flag | Home: the Model picker in the composer, before Mode |
 | flag:--no-think | flag | /think in the composer |
 | flag:--plan | flag | /plan in the composer |
-| flag:--refresh | flag | /model fetches the current model list each time |
+| flag:--refresh | flag | The model picker reads the current model list each time it opens |
 | flag:--resume | flag | Conversations page |
 | flag:--think | flag | /think in the composer |
 | flag:--version | flag | Health page: the checks name the version |
@@ -353,7 +353,7 @@ talks to, and every `not-in-browser` id is explained in docs/web/browser-contrac
 | slash:/jobs | slash | Type it in the composer; the hub runs it and shows its output |
 | slash:/mcp | slash | Type it in the composer; the hub runs it and shows its output |
 | slash:/memory | slash | Memory page, and /memory in the composer |
-| slash:/model | slash | /model opens a pick list of models |
+| slash:/model | slash | The model picker: the status line's model button, or /model for a plain list |
 | slash:/output | slash | /output shows the last tool's full output under the transcript |
 | slash:/perf | slash | Type it in the composer; the hub runs it and shows its output |
 | slash:/permissions | slash | Type it in the composer; the hub runs it and shows its output |

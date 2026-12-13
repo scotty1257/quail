@@ -2,7 +2,7 @@ import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
 import { ChatLayout, useChatLayoutContext } from '@astryxdesign/core/Chat';
 import { Text } from '@astryxdesign/core/Text';
-import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { type ReactNode, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { answerError } from '../approval';
 import type { Connection, EventFrame } from '../connection';
 import { setDraft } from '../draft';
@@ -15,6 +15,7 @@ import { ChatCorner } from './Bird';
 import { EmptyConversation } from './Brand';
 import { BusyLine } from './BusyLine';
 import { Composer } from './Composer';
+import { SessionModelPicker } from './ModelPicker';
 import { PromptDialog } from './PromptDialog';
 import { ErrorLine, Loading } from './page';
 import { downloadFile, ShareMenu } from './ShareMenu';
@@ -44,6 +45,8 @@ export function Conversation({
   );
   const [error, setError] = useState<string>();
   const [showOutput, setShowOutput] = useState(false);
+  const [pickingModel, setPickingModel] = useState(false);
+  const closeModelPicker = useCallback(() => setPickingModel(false), []);
 
   // Effects act once: a reconnect resends frames this page already saw, and a page opened later must not replay them.
   const effectSeq = useRef(conversations.get(sessionId)?.lastSeq ?? 0);
@@ -112,6 +115,15 @@ export function Conversation({
                   }
                 />
               )}
+              <SessionModelPicker
+                connection={connection}
+                sessionId={sessionId}
+                current={state.status.model}
+                open={pickingModel}
+                blocked={state.prompt !== undefined}
+                onClose={closeModelPicker}
+                onError={setError}
+              />
               <Composer
                 connection={connection}
                 sessionId={sessionId}
@@ -123,11 +135,8 @@ export function Conversation({
                     status={state.status}
                     context={state.status.contextUsed ? { used: state.status.contextUsed } : undefined}
                     approvalWaiting={approvalWaiting}
-                    onPickModel={() =>
-                      void connection
-                        .request('command.invoke', { sessionId, line: '/model' })
-                        .catch((e: Error) => setError(e.message))
-                    }
+                    // A command's question is in the way: the picker waits until it is answered.
+                    onPickModel={() => setPickingModel(!state.prompt)}
                     onToggleAuto={() =>
                       void connection
                         .request('session.setAuto', { sessionId, auto: !state.status.auto })
