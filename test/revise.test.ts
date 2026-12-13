@@ -358,17 +358,17 @@ describe('cutting a session', () => {
     expect(later.title).toBe('first question');
   });
 
-  it('estimates the context from what is left, and keeps what the conversation has read', async () => {
+  it('leaves the context count unmeasured until the next reply, and keeps what the conversation has read', async () => {
     const s = await threeTurns();
     s.egress.note('read ~/.ssh/id_rsa');
-    const before = s.lastPromptTokens;
-    expect(before).toBeGreaterThan(0);
-    s.cutTo(userTurns(s.messages)[1].index);
     expect(s.lastPromptTokens).toBeGreaterThan(0);
-    expect(s.lastPromptTokens).toBeLessThan(before);
-    expect(s.egress.taint).toBe('read ~/.ssh/id_rsa');
-    s.cutTo(0);
+    // The count is what the server measured (docs/desktop/helper.md): a cut has no measurement, as /clear has none.
+    s.cutTo(userTurns(s.messages)[1].index);
     expect(s.lastPromptTokens).toBe(0);
+    expect(s.egress.taint).toBe('read ~/.ssh/id_rsa');
+    fake.script = [{ content: 'two, again' }];
+    await go(s, 'second question, again');
+    expect(s.lastPromptTokens).toBeGreaterThan(0);
   });
 
   it('drops the plan when a dropped turn wrote it, and keeps one from an earlier turn', async () => {

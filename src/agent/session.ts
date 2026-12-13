@@ -638,7 +638,8 @@ export class Session {
    * - Checkpoints of dropped turns are kept, so /rewind can still put their files back, but they now point at the
    *   cut: left pointing past it, a later /rewind would truncate a regrown conversation in the middle of a turn.
    * - The plan goes when a dropped turn wrote or ticked it: its steps describe work the model can no longer see.
-   * - The context meter is estimated from what is left, so compaction decides from the shorter conversation.
+   * - The context count goes to 0 until the next reply is measured, as after /clear: it is the server's measurement
+   *   (docs/desktop/helper.md), and an estimate here would read about a fifth high on a client's meter.
    * - The saved copy is rewritten. With nothing left the saved conversation is removed, as a new one is not saved
    *   before its first message; one that still has a compaction summary is kept, empty, with the summary, and so
    *   is one whose first message is about to be sent again (`resending`: /retry, /edit), which keeps its row, id
@@ -659,8 +660,7 @@ export class Session {
     if (derivedTitle) this.title = titleFrom(this.messages);
     const end = this.position();
     for (const cp of this.checkpoints?.list ?? []) cp.messageCount = Math.min(cp.messageCount, end);
-    // Before the first request the prefix isn't frozen, and building it here would freeze a repo map too early.
-    this.lastPromptTokens = this.prefix && this.messages.length ? this.promptEstimate(this.model) : 0;
+    this.lastPromptTokens = 0;
     if (this.ephemeral) return;
     if (this.messages.length || this.summary || o.resending) return this.store();
     try {
