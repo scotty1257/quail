@@ -1,29 +1,39 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Connection } from '../web/src/connection';
-import { loadRecent, RECENT_LIMIT, recentItems } from '../web/src/recent';
+import { loadRecent, RECENT_LIMIT, type RecentItem, recentGroups, recentItems } from '../web/src/recent';
 
-const rows = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `s${i}`, title: `T${i}` as string | null }));
+/** A saved row's `updated`: any fixed time, since recentItems only carries it. */
+const SAVED_AT = 1_700_000_000_000;
+
+const rows = (n: number) =>
+  Array.from({ length: n }, (_, i) => ({ id: `s${i}`, title: `T${i}` as string | null, updated: SAVED_AT - i }));
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
 
 describe('recentItems', () => {
-  it('keeps the saved order and names an untitled one', () => {
+  it('keeps the saved order and when each was saved, and names an untitled one', () => {
     const saved = [
-      { id: 'a', title: 'Alpha' },
-      { id: 'b', title: null },
-      { id: 'c', title: '' },
+      { id: 'a', title: 'Alpha', updated: 3 },
+      { id: 'b', title: null, updated: 2 },
+      { id: 'c', title: '', updated: 1 },
     ];
     expect(recentItems(saved)).toEqual([
-      { id: 'a', title: 'Alpha' },
-      { id: 'b', title: 'Untitled conversation' },
-      { id: 'c', title: 'Untitled conversation' },
+      { id: 'a', title: 'Alpha', updated: 3 },
+      { id: 'b', title: 'Untitled conversation', updated: 2 },
+      { id: 'c', title: 'Untitled conversation', updated: 1 },
     ]);
   });
 
-  it('puts an unsaved open conversation first', () => {
-    expect(recentItems(rows(2), { id: 'new', title: null })).toEqual([
+  it('puts an unsaved open conversation first, with no saved time', () => {
+    const items = recentItems(rows(2), { id: 'new', title: null });
+    expect(items).toEqual([
       { id: 'new', title: 'Untitled conversation' },
-      { id: 's0', title: 'T0' },
-      { id: 's1', title: 'T1' },
+      { id: 's0', title: 'T0', updated: SAVED_AT },
+      { id: 's1', title: 'T1', updated: SAVED_AT - 1 },
     ]);
+    expect('updated' in items[0]).toBe(false);
   });
 
   it('lets the live title win over the saved one', () => {
@@ -43,17 +53,70 @@ describe('recentItems', () => {
 });
 
 describe('loadRecent', () => {
-  it('asks sessions.list for the limit and returns each id and title', async () => {
+  it('asks sessions.list for the limit and returns each id, title and when it was saved', async () => {
     const request = vi.fn(async () => ({
       sessions: [
-        { id: 'a', title: 'A', cwd: '/x' },
-        { id: 'b', title: null },
+        { id: 'a', title: 'A', cwd: '/x', updated: 20 },
+        { id: 'b', title: null, updated: 10 },
       ],
     }));
     expect(await loadRecent(request as unknown as Connection['request'])).toEqual([
-      { id: 'a', title: 'A' },
-      { id: 'b', title: null },
+      { id: 'a', title: 'A', updated: 20 },
+      { id: 'b', title: null, updated: 10 },
     ]);
     expect(request).toHaveBeenCalledWith('sessions.list', { limit: RECENT_LIMIT });
+  });
+});
+
+describe('recentGroups', () => {
+  /** A local time, so the day boundaries are the browser's own wherever the test runs. */
+  const at = (month: number, day: number, hour = 12, minute = 0) =>
+    new Date(2026, month - 1, day, hour, minute).getTime();
+  const item = (id: string, updated?: number): RecentItem =>
+    updated === undefined ? { id, title: id } : { id, title: id, updated };
+  const shape = (items: RecentItem[], now: number) =>
+    recentGroups(items, now).map((g) => [g.label, g.items.map((i) => i.id)]);
+
+  it('groups by local day: today, the seven days before it, and older, keeping the order', () => {
+    const now = at(12, 12, 0, 30);
+    const items = [
+      item('new'),
+      item('justNow', at(12, 12, 0, 10)),
+      item('midnight', at(12, 12, 0, 0)),
+      item('lastNight', at(12, 11, 23, 59)),
+      item('weekStart', at(12, 5, 0, 0)),
+      item('weekBefore', at(12, 4, 23, 59)),
+      item('lastYear', at(1, 3)),
+    ];
+    expect(shape(items, now)).toEqual([
+      ['Today', ['new', 'justNow', 'midnight']],
+      ['Last 7 days', ['lastNight', 'weekStart']],
+      ['Older', ['weekBefore', 'lastYear']],
+    ]);
+  });
+
+  it('leaves out a group with no conversations', () => {
+    const now = at(12, 12);
+    expect(shape([item('a', at(12, 12, 9)), item('b', at(11, 1))], now)).toEqual([
+      ['Today', ['a']],
+      ['Older', ['b']],
+    ]);
+    expect(shape([item('c', at(12, 10))], now)).toEqual([['Last 7 days', ['c']]]);
+    expect(recentGroups([], now)).toEqual([]);
+  });
+
+  it('puts the open conversation that is not saved yet, and a time ahead of the clock, under Today', () => {
+    const now = at(12, 12);
+    expect(shape([item('unsaved'), item('ahead', at(12, 13))], now)).toEqual([['Today', ['unsaved', 'ahead']]]);
+  });
+
+  it('counts days across a clock change, not 24-hour blocks', () => {
+    // Britain's clocks go forward on 29 March 2026, so the seven days before 2 April are 167 hours, not 168.
+    vi.stubEnv('TZ', 'Europe/London');
+    const now = at(4, 2, 12);
+    expect(shape([item('in', at(3, 26, 0, 0)), item('out', at(3, 25, 23, 30))], now)).toEqual([
+      ['Last 7 days', ['in']],
+      ['Older', ['out']],
+    ]);
   });
 });

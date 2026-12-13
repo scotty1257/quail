@@ -79,12 +79,80 @@
 
 /*
  * Recent sits apart from the pages by the gap Astryx puts between two sections (8px: each pads its block by
- * --spacing-1, and the pages' section already gives one), so it does not read as a seventh page. Astryx puts the
- * caller's class on the row's button, which comes before its list, so the margin opens above the row and its list
- * stays tight under it, in the sidebar and in the rail alike.
+ * --spacing-1, and the pages' section already gives one), so it does not read as a seventh page. In the wide sidebar
+ * the class is on Recent's own wrapper; in the rail Astryx puts it on the row's button, which comes before its list.
  */
 .shell-recent {
   margin-block-start: var(--spacing-1);
+}
+
+/*
+ * Recent's label, its date labels and its titles start where the pages' labels do: after a row's 8px padding, its
+ * 16px icon and the 8px gap, which is also the indent Astryx gives a nested row. So the pages' text and Recent read
+ * as one column, with the icons out in the margin. A date label is the title of one of Astryx's sections, whose header
+ * is the section's first child; StyleX gives it no class of its own.
+ */
+.shell-recent-label,
+.shell-recent-group > :first-child,
+.shell-recent-title {
+  padding-inline-start: calc(var(--spacing-2) + var(--spacing-6));
+}
+
+/*
+ * The label is a button that folds the list, drawn as Astryx draws a section's title (small, semibold, secondary
+ * text, the header's padding), so it reads as a heading over the conversations and not as another row. Astryx's
+ * reset leaves a button bare, so the focus ring is Astryx's own, added here.
+ */
+.shell-recent-label {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-1);
+  width: 100%;
+  padding-block: var(--spacing-1);
+  padding-inline-end: var(--spacing-2);
+  border-radius: var(--radius-element);
+  font-size: var(--text-supporting-size);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--text-supporting-leading);
+  color: var(--color-text-secondary);
+}
+
+.shell-recent-label:focus-visible {
+  outline: var(--focus-outline-width) var(--focus-outline-style) var(--focus-outline-color);
+  outline-offset: var(--focus-outline-offset);
+}
+
+/*
+ * The chevron says the label folds. It stays out of the way while the list is open, as a quiet label should, and
+ * shows on hover or keyboard focus; while the list is folded it always shows, so the fold is never hidden. A touch
+ * screen has no hover, so there it always shows.
+ */
+.shell-recent-chevron {
+  flex-shrink: 0;
+  width: var(--spacing-3);
+  height: var(--spacing-3);
+  opacity: 0;
+  transition: opacity var(--duration-fast);
+}
+
+.shell-recent-label[aria-expanded="false"] .shell-recent-chevron,
+.shell-recent-label:hover .shell-recent-chevron,
+.shell-recent-label:focus-visible .shell-recent-chevron {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .shell-recent-chevron {
+    opacity: 1;
+  }
+}
+
+/*
+ * A 1px line parts the sidebar from the main area, in the border colour, as Astryx's `section` shell draws it. That
+ * variant would also take away the sidebar's own background, so the line is drawn here instead.
+ */
+.astryx-app-shell-sidenav {
+  border-inline-end: 1px solid var(--color-border);
 }
 
 /*
@@ -217,7 +285,7 @@
 }
 
 /*
- * Links are one of the six places quail's purple shows. Astryx's reset makes `a` inherit its colour and only Markdown
+ * Links are one of the five places quail's purple shows. Astryx's reset makes `a` inherit its colour and only Markdown
  * sets one, so each link outside Markdown carries a class: the row titles, and `page-link` for the rest. A bare `a`
  * rule would beat the sidebar items' own colour. A row title that is an action (a button) matches them.
  */
@@ -320,7 +388,7 @@ button.row-title:disabled {
   min-height: 0;
 }
 
-/* The mode badge is one of the six places quail's purple shows. */
+/* The mode badge is one of the five places quail's purple shows. */
 .mode-badge {
   background-color: var(--color-accent-muted);
   color: var(--color-text-accent);

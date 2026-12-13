@@ -8,11 +8,22 @@ import {
   useSideNavCollapse,
   useSideNavRenderMode,
 } from '@astryxdesign/core/SideNav';
-import { Activity, Brain, Folder, History, type LucideIcon, MessagesSquare, Settings, SquarePen } from 'lucide-react';
-import type { ReactNode } from 'react';
-import type { RecentItem } from '../recent';
+import {
+  Activity,
+  Brain,
+  ChevronDown,
+  ChevronRight,
+  Folder,
+  History,
+  type LucideIcon,
+  MessagesSquare,
+  Settings,
+  SquarePen,
+} from 'lucide-react';
+import { type ReactNode, useId } from 'react';
+import { type RecentItem, recentGroups } from '../recent';
 import { type Route, routePath } from '../router';
-import { useCollapsible } from '../sidebar';
+import { disclosure, useCollapsible } from '../sidebar';
 import { Bird } from './Bird';
 
 /**
@@ -48,23 +59,62 @@ export function ShellHeading({ title }: { title?: string }): ReactNode {
   );
 }
 
+/** One conversation's row under Recent: its title alone, on the pages' text line, one line long. */
+function RecentRow({ item, currentId }: { item: RecentItem; currentId?: string }): ReactNode {
+  return (
+    <SideNavItem
+      label={item.title}
+      href={routePath({ page: 'conversation', id: item.id })}
+      isSelected={item.id === currentId}
+      className="shell-recent-title"
+    />
+  );
+}
+
 /**
- * Recent's row, holding the conversations: a row with children and no link of its own is a disclosure, and in the rail
- * it opens them beside its icon. While the open conversation's own row is out of sight (Recent folded, or the rail),
- * Recent stands in for it as the current page, to the eye and to a screen reader. While the list shows, only the
- * conversation is marked, so the disclosure button never claims to be the page. The rail state is read from the nav,
- * not storage: the phone's drawer never shows the rail, whatever the wide window chose.
+ * Recent in the wide sidebar and the phone's drawer: a quiet label, as Astryx titles a section, that opens and closes
+ * the conversations under it, which are grouped by the day each was last saved. Astryx's sections cannot fold, so the
+ * label is quail's own button. Folded, the open conversation's own row stays under the label, so the page you are on
+ * is never out of sight; nothing else stands in for it.
  */
-function RecentGroup({ recent, currentId }: { recent: RecentItem[]; currentId?: string }): ReactNode {
+function RecentSection({ recent, currentId }: { recent: RecentItem[]; currentId?: string }): ReactNode {
   const list = useCollapsible('recent');
-  const isHidden = useSideNavCollapse().isCollapsed || list.isCollapsed;
-  const standsIn = isHidden && recent.some((c) => c.id === currentId);
+  const listId = useId();
+  const open = list.isCollapsed ? recent.find((c) => c.id === currentId) : undefined;
+  const Chevron = list.isCollapsed ? ChevronRight : ChevronDown;
+  return (
+    <div className="shell-recent">
+      <button type="button" className="shell-recent-label" {...disclosure(list, listId)}>
+        Recent
+        <Chevron className="shell-recent-chevron" aria-hidden />
+      </button>
+      <div id={listId} hidden={list.isCollapsed}>
+        {!list.isCollapsed &&
+          recentGroups(recent, Date.now()).map((group) => (
+            <SideNavSection key={group.label} title={group.label} className="shell-recent-group">
+              {group.items.map((c) => (
+                <RecentRow key={c.id} item={c} currentId={currentId} />
+              ))}
+            </SideNavSection>
+          ))}
+      </div>
+      {open && <RecentRow item={open} currentId={currentId} />}
+    </div>
+  );
+}
+
+/**
+ * Recent in the collapsed rail: Astryx's row with children, whose icon opens the conversations beside the rail. The
+ * open conversation's row is out of sight there, so Recent stands in for it as the current page, to the eye and to a
+ * screen reader.
+ */
+function RecentRail({ recent, currentId }: { recent: RecentItem[]; currentId?: string }): ReactNode {
+  const standsIn = recent.some((c) => c.id === currentId);
   return (
     <SideNavItem
       label="Recent"
       icon={History}
       className="shell-recent"
-      collapsible={list}
       isSelected={standsIn}
       // Astryx sets aria-current for a selected row only outside the rail; the rail's flyout button needs it too.
       aria-current={standsIn ? 'page' : undefined}
@@ -82,10 +132,18 @@ function RecentGroup({ recent, currentId }: { recent: RecentItem[]; currentId?: 
 }
 
 /**
+ * The conversations listed under the pages. The rail state is read from the nav, not storage: the phone's drawer never
+ * shows the rail, whatever the wide window chose.
+ */
+function Recent(props: { recent: RecentItem[]; currentId?: string }): ReactNode {
+  return useSideNavCollapse().isCollapsed ? <RecentRail {...props} /> : <RecentSection {...props} />;
+}
+
+/**
  * The frame around every page: Astryx's AppShell with the pages in a sidebar on a desktop window, and on a phone a top
  * bar (the name and the open conversation's title) with the same sidebar in its drawer. AppShell owns the drawer's
  * open state, its Escape key and closing it when a link is followed. On a wide window the sidebar collapses to an icon
- * rail, and Recent folds under its row anywhere; this browser remembers both. The phone's drawer never shows the rail.
+ * rail, and Recent folds under its label anywhere; this browser remembers both. The phone's drawer never shows the rail.
  */
 export function Shell({
   current,
@@ -120,7 +178,7 @@ export function Shell({
           />
         ))}
       </SideNavSection>
-      {recent && recent.length > 0 && <RecentGroup recent={recent} currentId={currentId} />}
+      {recent && recent.length > 0 && <Recent recent={recent} currentId={currentId} />}
     </SideNav>
   );
   const banners =

@@ -111,6 +111,26 @@ describe('the browser stylesheet', () => {
     expect(contrast(accent, body), 'accent on body (focus ring)').toBeGreaterThanOrEqual(3);
   });
 
+  describe('the selected sidebar row', () => {
+    const rule = ASTRYX.match(/\.astryx-side-nav-item\[data-selected\]\s*\{([^}]*)\}/)?.[1] ?? '';
+    const fill = (token: string, theme: Theme) =>
+      composite(neutral(token)[theme], neutral('color-background-body')[theme]);
+
+    it('is a neutral fill with the primary text colour, not purple', () => {
+      expect(rule).toMatch(/background-color:\s*var\(--color-overlay-pressed\);/);
+      expect(rule).toMatch(/color:\s*var\(--color-text-primary\);/);
+      expect(rule).not.toContain('accent');
+    });
+
+    it.each(THEMES)('stands out from the sidebar more than a hovered row does, in the %s theme', (theme) => {
+      const body = neutral('color-background-body')[theme];
+      const selected = fill('color-overlay-pressed', theme);
+      const hovered = fill('color-overlay-hover', theme);
+      expect(contrast(selected, body)).toBeGreaterThan(contrast(hovered, body) * 1.05);
+      expect(contrast(neutral('color-text-primary')[theme], selected)).toBeGreaterThanOrEqual(4.5);
+    });
+  });
+
   it("uses only tokens in quail's own rules", () => {
     expect(CSS.match(/#[0-9a-f]{3,8}\b/gi) ?? []).toEqual([]);
     expect(CSS.match(/\b(rgba?|hsla?)\(/g) ?? []).toEqual([]);
@@ -262,6 +282,43 @@ describe('the browser stylesheet', () => {
     // Two sections sit 8px apart (each pads its block by --spacing-1); the pages' section already gives Recent one.
     const rule = CSS.match(/\.shell-recent\s*\{([^}]*)\}/)?.[1] ?? '';
     expect(rule).toMatch(/margin-block-start:\s*var\(--spacing-1\)/);
+  });
+
+  /** Every declaration that applies to `selector` as written, from each rule whose selector list names it. */
+  const declarations = (selector: string) =>
+    [...CSS.matchAll(/([^{}]+)\{([^}]*)\}/g)]
+      .filter((m) => m[1].split(',').some((s) => s.trim() === selector))
+      .map((m) => m[2])
+      .join('');
+
+  it("sets Recent's label, date labels and titles on the pages' text line: row padding, an icon and its gap", () => {
+    // A page row pads 8px (--spacing-2), then a 16px icon and an 8px gap: Astryx's own indent for a nested row.
+    const indent = /padding-inline-start:\s*calc\(var\(--spacing-2\) \+ var\(--spacing-6\)\)/;
+    for (const selector of ['.shell-recent-label', '.shell-recent-group > :first-child', '.shell-recent-title']) {
+      expect(declarations(selector), selector).toMatch(indent);
+    }
+  });
+
+  it("draws Recent's label as Astryx draws a section title: small, quiet and not a row", () => {
+    const rule = declarations('.shell-recent-label');
+    expect(rule).toContain('font-size: var(--text-supporting-size)');
+    expect(rule).toContain('font-weight: var(--font-weight-semibold)');
+    expect(rule).toContain('color: var(--color-text-secondary)');
+    expect(rule).not.toContain('background-color');
+  });
+
+  it('shows the chevron while Recent is folded, and on hover or keyboard focus while it is open', () => {
+    const shown = CSS.match(/([^{}]*)\{\s*opacity:\s*1;?\s*\}/)?.[1] ?? '';
+    expect(shown).toContain('.shell-recent-label[aria-expanded="false"] .shell-recent-chevron');
+    expect(shown).toContain('.shell-recent-label:hover .shell-recent-chevron');
+    expect(shown).toContain('.shell-recent-label:focus-visible .shell-recent-chevron');
+    // A touch screen has no hover to find it with.
+    expect(CSS).toMatch(/@media \(hover: none\)\s*\{\s*\.shell-recent-chevron\s*\{\s*opacity:\s*1;?\s*\}/);
+  });
+
+  it("parts the sidebar from the main area with Astryx's own divider: a 1px line in the border colour", () => {
+    const rule = CSS.match(/\.astryx-app-shell-sidenav\s*\{([^}]*)\}/)?.[1] ?? '';
+    expect(rule).toMatch(/border-inline-end:\s*1px solid var\(--color-border\)/);
   });
 
   it("leaves room above the phone bar's title, so its clipping box does not shave accents or emoji", () => {

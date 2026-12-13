@@ -64,8 +64,9 @@ export function subscribeSidebar(fn: () => void): () => void {
 }
 
 /**
- * A part's controlled `collapsible` config, the shape both Astryx's SideNav and SideNavItem take, re-rendering when it
- * changes. The server snapshot is the same state: the app never hydrates, and a test renders what it loaded.
+ * A part's controlled `collapsible` state: the shape Astryx's SideNav takes, and what `disclosure` reads. It
+ * re-renders when it changes. The server snapshot is the same state: the app never hydrates, and a test renders what
+ * it loaded.
  */
 export function useCollapsible(part: SidebarPart): {
   isCollapsed: boolean;
@@ -75,4 +76,19 @@ export function useCollapsible(part: SidebarPart): {
   const isCollapsed = useSyncExternalStore(subscribeSidebar, snapshot, snapshot);
   const onCollapsedChange = useCallback((next: boolean) => setCollapsed(part, next), [part]);
   return { isCollapsed, onCollapsedChange };
+}
+
+/**
+ * What makes a button the disclosure for a part: whether it is open, the element it shows and hides (by id), and the
+ * click that flips it. Recent's label in the wide sidebar is one; the rail's Recent is Astryx's own row instead.
+ */
+export function disclosure(
+  part: { isCollapsed: boolean; onCollapsedChange: (isCollapsed: boolean) => void },
+  controls: string,
+): { 'aria-expanded': boolean; 'aria-controls': string; onClick: () => void } {
+  return {
+    'aria-expanded': !part.isCollapsed,
+    'aria-controls': controls,
+    onClick: () => part.onCollapsedChange(!part.isCollapsed),
+  };
 }

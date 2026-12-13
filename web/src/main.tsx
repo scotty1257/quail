@@ -5,7 +5,7 @@ import './astryx.css';
 import './app.css';
 import { Attention } from './attention';
 import { Connection, type ConnectionState, readSignedIn } from './connection';
-import { loadRecent, recentItems } from './recent';
+import { loadRecent, recentItems, type SavedConversation } from './recent';
 import { parseRoute, type Route, routePath, scrollKey } from './router';
 import { Conversations } from './store';
 import { applyTheme, readTheme } from './theme';
@@ -82,7 +82,7 @@ function App() {
     (fn) => conversations.subscribe(fn),
     () => (openId ? conversations.get(openId)?.status.title : undefined),
   );
-  const [saved, setSaved] = useState<{ id: string; title: string | null }[]>([]);
+  const [saved, setSaved] = useState<SavedConversation[]>([]);
   const loads = useRef(0);
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new page, conversation or title is the trigger
   useEffect(() => {

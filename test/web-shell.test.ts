@@ -20,9 +20,20 @@ const navItems = (html: string) =>
 /** The stored state the sidebar starts from, as this browser would have it. */
 const stored = (values: Record<string, string>) => loadSidebar({ getItem: (key: string) => values[key] ?? null });
 
-/** Recent's own row in the wide sidebar: the button that opens and closes its list. */
-const recentRow = (html: string) =>
-  html.match(/<button\b[^>]*aria-controls="[^"]+"[^>]*>(?:(?!<\/button>)[\s\S])*?>Recent<\/span>/)?.[0];
+/** Recent's label in the wide sidebar and the drawer: the button that opens and closes its list. */
+const recentLabel = (html: string) =>
+  [...html.matchAll(/<button\b[^>]*>[\s\S]*?<\/button>/g)]
+    .map((m) => m[0])
+    .find((b) => /^[^>]*shell-recent-label/.test(b));
+
+/** The element Recent's label controls, and everything in the sidebar after it (Recent is the last thing listed). */
+const recentList = (html: string) => {
+  const id = recentLabel(html)?.match(/aria-controls="([^"]+)"/)?.[1];
+  if (!id) return undefined;
+  return html.slice(html.indexOf(`id="${id}"`) - '<div '.length, html.indexOf('</nav>'));
+};
+
+const DAY = 86_400_000;
 
 const links = (html: string) =>
   [...html.matchAll(/<a [^>]*?href="([^"]*)"[^>]*>/g)].map((m) => ({
@@ -135,94 +146,118 @@ describe('the app shell', () => {
     expect(quiet).not.toContain('role="alert"');
   });
 
-  it('lists recent conversations under Recent, which opens and closes, the open one selected', () => {
-    const html = render({
-      current: 'conversation',
-      currentId: 'b',
-      recent: [
-        { id: 'a', title: 'Alpha' },
-        { id: 'b', title: 'Beta' },
-      ],
-    });
-    const row = recentRow(html);
-    expect(row).toBeDefined();
-    expect(row).toContain('aria-expanded="true"');
-    expect(row).toMatch(/<svg\b/);
-    expect(row).not.toContain('href=');
-    // The conversations are in the group Recent controls.
-    const group = row?.match(/aria-controls="([^"]+)"/)?.[1] ?? '';
-    const inside = html.slice(html.indexOf(`id="${group}"`));
-    expect(inside).toContain('href="/c/a"');
-    expect(inside).toContain('href="/c/b"');
-    const recent = links(html).filter((l) => l.href.startsWith('/c/'));
-    expect(recent.map((l) => [l.href, l.current])).toEqual([
-      ['/c/a', false],
-      ['/c/b', true],
-    ]);
-    expect(html).toContain('Alpha');
-    expect(html).toContain('Beta');
-  });
-
-  it('renders Recent closed when this browser left it closed', () => {
-    stored({ 'quail.sidebar.recentCollapsed': 'true' });
-    const html = render({ current: 'home', recent: [{ id: 'a', title: 'Alpha' }] });
-    expect(recentRow(html)).toContain('aria-expanded="false"');
-    const group = recentRow(html)?.match(/aria-controls="([^"]+)"/)?.[1] ?? '';
-    expect(html).toMatch(new RegExp(`id="${group}"[^>]*inert`));
-  });
-
-  describe('while the open conversation is hidden under Recent', () => {
+  describe('Recent in the wide sidebar', () => {
     const conversation = {
       current: 'conversation' as const,
       currentId: 'b',
       recent: [
-        { id: 'a', title: 'Alpha' },
-        { id: 'b', title: 'Beta' },
+        { id: 'a', title: 'Alpha', updated: Date.now() },
+        { id: 'b', title: 'Beta', updated: Date.now() - 3 * DAY },
+        { id: 'c', title: 'Gamma', updated: Date.now() - 30 * DAY },
+      ],
+    };
+
+    it('is a quiet label that opens and closes its list, not a row or a link', () => {
+      const label = recentLabel(render(conversation));
+      expect(label).toBeDefined();
+      expect(label).toMatch(/^<button type="button"/);
+      expect(label).toContain('aria-expanded="true"');
+      expect(label).toMatch(/aria-controls="[^"]+"/);
+      expect(label).toContain('>Recent<');
+      expect(label).not.toContain('astryx-side-nav-item');
+      expect(label).not.toContain('aria-current');
+    });
+
+    it('lists the conversations under date labels, each title flush and without an icon', () => {
+      const list = recentList(render(conversation)) ?? '';
+      // Each date group is one of Astryx's sections, named by its label, which is plain text, not a link.
+      const groups = [...list.matchAll(/role="group" aria-labelledby="([^"]+)"/g)].map((m) => m[1]);
+      const labels = groups.map((id) => list.split(`id="${id}"`)[1]?.match(/^[^>]*>([^<]*)</)?.[1]);
+      expect(labels).toEqual(['Today', 'Last 7 days', 'Older']);
+      expect(list).not.toMatch(/<a [^>]*>(Today|Last 7 days|Older)</);
+      const titles = navItems(list);
+      expect(titles.map((t) => t.href)).toEqual(['/c/a', '/c/b', '/c/c']);
+      for (const title of titles) {
+        expect(title.inner).not.toContain('<svg');
+        expect(title.tag).toMatch(/class="astryx-side-nav-item[^"]*\bshell-recent-title\b/);
+      }
+      expect(
+        links(list)
+          .filter((l) => l.current)
+          .map((l) => l.href),
+      ).toEqual(['/c/b']);
+      // Text order follows the groups: Today's title comes before the next label.
+      expect(list.indexOf('Alpha')).toBeLessThan(list.indexOf('Last 7 days'));
+      expect(list.indexOf('Beta')).toBeLessThan(list.indexOf('Older'));
+    });
+
+    it('leaves out a date group with no conversations', () => {
+      const list = recentList(render({ current: 'home', recent: [{ id: 'a', title: 'Alpha', updated: Date.now() }] }));
+      expect(list).toContain('>Today<');
+      expect(list).not.toContain('Last 7 days');
+      expect(list).not.toContain('Older');
+    });
+
+    it('when folded, keeps only the open conversation in view under the label', () => {
+      stored({ 'quail.sidebar.recentCollapsed': 'true' });
+      const html = render(conversation);
+      const label = recentLabel(html);
+      expect(label).toContain('aria-expanded="false"');
+      expect(label).not.toContain('aria-current');
+      // The list it controls is hidden and empty; the open conversation's own row stays, marked as the page.
+      expect(recentList(html)).toMatch(/^<div id="[^"]+"[^>]*hidden=""[^>]*><\/div>/);
+      const conversations = links(html).filter((l) => l.href.startsWith('/c/'));
+      expect(conversations.map((l) => [l.href, l.current])).toEqual([['/c/b', true]]);
+      expect(navItems(html).find((i) => i.href === '/c/b')?.inner).not.toContain('<svg');
+    });
+
+    it('when folded on another page, shows no conversation at all', () => {
+      stored({ 'quail.sidebar.recentCollapsed': 'true' });
+      const html = render({ ...conversation, current: 'memory', currentId: undefined });
+      expect(recentLabel(html)).toContain('aria-expanded="false"');
+      expect(links(html).filter((l) => l.href.startsWith('/c/'))).toEqual([]);
+    });
+  });
+
+  describe('Recent in the rail', () => {
+    const conversation = {
+      current: 'conversation' as const,
+      currentId: 'b',
+      recent: [
+        { id: 'a', title: 'Alpha', updated: Date.now() },
+        { id: 'b', title: 'Beta', updated: Date.now() },
       ],
     };
     /** The rail's Recent button, which opens the list beside it. */
-    const railRecent = (html: string) => html.match(/<button[^>]*aria-label="Recent"[^>]*>/)?.[0];
+    const railRecent = (html: string) => html.match(/<button[^>]*aria-label="Recent"[^>]*>[\s\S]*?<\/button>/)?.[0];
 
-    it('marks Recent as the current page when the list is folded', () => {
-      stored({ 'quail.sidebar.recentCollapsed': 'true' });
-      const row = recentRow(render(conversation));
-      expect(row).toContain('aria-expanded="false"');
-      expect(row).toContain('data-selected="selected"');
-      expect(row).toContain('aria-current="page"');
+    it('is the History icon, opening the conversations beside the rail', () => {
+      stored({ 'quail.sidebar.collapsed': 'true' });
+      const html = render(conversation);
+      const button = railRecent(html);
+      expect(button).toContain('aria-haspopup="dialog"');
+      expect(button).toContain('lucide-history');
+      expect(recentLabel(html)).toBeUndefined();
     });
 
-    it('marks Recent as the current page in the rail', () => {
+    it('is marked as the current page when the open conversation is in it', () => {
       stored({ 'quail.sidebar.collapsed': 'true' });
       const button = railRecent(render(conversation));
       expect(button).toContain('data-selected="selected"');
       expect(button).toContain('aria-current="page"');
     });
 
-    it('leaves Recent unmarked while its list shows the open conversation', () => {
-      const html = render(conversation);
-      const row = recentRow(html);
-      expect(row).toContain('aria-expanded="true"');
-      expect(row).not.toContain('data-selected');
-      expect(row).not.toContain('aria-current');
-      expect(html.match(/aria-current="page"/g)).toHaveLength(1);
-      expect(links(html).find((l) => l.current)?.href).toBe('/c/b');
-    });
-
-    it('leaves Recent unmarked when the open page is not one of its conversations', () => {
+    it('is unmarked when the open page is not one of its conversations', () => {
       stored({ 'quail.sidebar.collapsed': 'true' });
       const elsewhere = railRecent(render({ ...conversation, current: 'memory', currentId: undefined }));
       expect(elsewhere).not.toContain('data-selected');
       expect(elsewhere).not.toContain('aria-current');
-      stored({ 'quail.sidebar.recentCollapsed': 'true' });
-      const notListed = recentRow(render({ ...conversation, currentId: 'zzz' }));
-      expect(notListed).not.toContain('data-selected');
-      expect(notListed).not.toContain('aria-current');
     });
   });
 
   it('marks Recent so the stylesheet can set it apart from the pages, in the sidebar and the rail', () => {
-    const recent = [{ id: 'a', title: 'Alpha' }];
-    expect(recentRow(render({ current: 'home', recent }))).toMatch(/class="[^"]*\bshell-recent\b/);
+    const recent = [{ id: 'a', title: 'Alpha', updated: Date.now() }];
+    expect(render({ current: 'home', recent })).toMatch(/<div class="shell-recent"/);
     stored({ 'quail.sidebar.collapsed': 'true' });
     const rail = render({ current: 'home', recent }).match(/<button[^>]*aria-label="Recent"[^>]*>/)?.[0];
     expect(rail).toMatch(/class="[^"]*\bshell-recent\b/);

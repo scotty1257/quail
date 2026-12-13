@@ -2,6 +2,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  disclosure,
   getCollapsed,
   loadSidebar,
   readCollapsed,
@@ -13,22 +14,34 @@ import { Shell } from '../web/src/views/Shell';
 
 type Collapsible = { isCollapsed: boolean; onCollapsedChange: (isCollapsed: boolean) => void };
 
-/** The collapse configs the shell last handed Astryx, by what they fold. */
-const handed = vi.hoisted(() => new Map<'sidebar' | 'recent', Collapsible>());
+/** What the shell last handed out: Astryx's SideNav its collapse config, and Recent's label its disclosure. */
+const handed = vi.hoisted(() => ({
+  sidebar: undefined as Collapsible | undefined,
+  recentLabel: undefined as { onClick: () => void } | undefined,
+}));
 
-// Pass-throughs that note the shell's collapse configs, so a test can work the toggles as a click on them would.
+// A pass-through that notes the shell's collapse config, so a test can work the toggle as a click on it would.
 vi.mock('@astryxdesign/core/SideNav', async (importOriginal) => {
   const real = await importOriginal<typeof import('@astryxdesign/core/SideNav')>();
   const react = await import('react');
   return {
     ...real,
     SideNav: (props: Parameters<typeof real.SideNav>[0]) => {
-      handed.set('sidebar', props.collapsible as Collapsible);
+      handed.sidebar = props.collapsible as Collapsible;
       return react.createElement(real.SideNav, props);
     },
-    SideNavItem: (props: Parameters<typeof real.SideNavItem>[0]) => {
-      if (props.label === 'Recent') handed.set('recent', props.collapsible as Collapsible);
-      return react.createElement(real.SideNavItem, props);
+  };
+});
+
+// A pass-through that notes the disclosure the shell builds for Recent's label, so a test can click it.
+vi.mock('../web/src/sidebar', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../web/src/sidebar')>();
+  return {
+    ...real,
+    disclosure: (...args: Parameters<typeof real.disclosure>) => {
+      const props = real.disclosure(...args);
+      handed.recentLabel = props;
+      return props;
     },
   };
 });
@@ -129,6 +142,21 @@ describe("the sidebar's state", () => {
   });
 });
 
+describe('disclosure', () => {
+  it("gives a label its state and the list it controls, and a click that flips the part's state", () => {
+    const onCollapsedChange = vi.fn();
+    const open = disclosure({ isCollapsed: false, onCollapsedChange }, 'list');
+    expect(open['aria-expanded']).toBe(true);
+    expect(open['aria-controls']).toBe('list');
+    open.onClick();
+    expect(onCollapsedChange).toHaveBeenLastCalledWith(true);
+    const folded = disclosure({ isCollapsed: true, onCollapsedChange }, 'list');
+    expect(folded['aria-expanded']).toBe(false);
+    folded.onClick();
+    expect(onCollapsedChange).toHaveBeenLastCalledWith(false);
+  });
+});
+
 describe('loading the page', () => {
   it('reads the stored choices, so a reload keeps them', async () => {
     vi.resetModules();
@@ -137,7 +165,8 @@ describe('loading the page', () => {
       'localStorage',
       memory({ 'quail.sidebar.collapsed': 'true', 'quail.sidebar.recentCollapsed': 'true' }),
     );
-    const fresh = await import('../web/src/sidebar');
+    // The module itself, as a fresh page loads it, not this file's pass-through of it.
+    const fresh = await vi.importActual<typeof import('../web/src/sidebar')>('../web/src/sidebar');
     expect(fresh.getCollapsed('sidebar')).toBe(true);
     expect(fresh.getCollapsed('recent')).toBe(true);
   });
@@ -157,18 +186,17 @@ describe("the shell's toggles", () => {
     const storage = memory();
     vi.stubGlobal('localStorage', storage);
     expect(render()).toContain('aria-label="Collapse sidebar"');
-    handed.get('sidebar')?.onCollapsedChange(true);
+    handed.sidebar?.onCollapsedChange(true);
     expect(storage.values['quail.sidebar.collapsed']).toBe('true');
     expect(render()).toContain('aria-label="Expand sidebar"');
   });
 
-  it('folding Recent is remembered and shows it folded', () => {
+  it('folding Recent from its label is remembered and shows it folded', () => {
     const storage = memory();
     vi.stubGlobal('localStorage', storage);
-    render();
-    expect(handed.get('recent')?.isCollapsed).toBe(false);
-    handed.get('recent')?.onCollapsedChange(true);
+    expect(render()).toMatch(/aria-expanded="true"[^>]*>Recent/);
+    handed.recentLabel?.onClick();
     expect(storage.values['quail.sidebar.recentCollapsed']).toBe('true');
-    expect(render()).toMatch(/<button[^>]*aria-expanded="false"[^>]*>(?:(?!<\/button>)[\s\S])*?>Recent</);
+    expect(render()).toMatch(/aria-expanded="false"[^>]*>Recent/);
   });
 });
