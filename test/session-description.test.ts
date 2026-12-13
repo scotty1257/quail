@@ -7,7 +7,9 @@ import { createElement } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { sessionsCommand } from '../src/cli/sessions';
 import {
+  clipToWords,
   DESCRIPTION_CHARS,
+  DESCRIPTION_READ_CHARS,
   describeConversation,
   INSPECT_CHARS,
   inspectConversation,
@@ -16,7 +18,8 @@ import type { CommandHost, PickItem } from '../src/interaction/slash';
 import { cmdResume } from '../src/interaction/slash/session';
 import { storeEpisode } from '../src/memory/episodes';
 import * as store from '../src/store/db';
-import { filterItems, Select } from '../src/ui/components';
+import { digitPick, filterItems, Select } from '../src/ui/components';
+import { displayWidth } from '../src/ui/graphemes';
 
 const LONG =
   'Please look at the parser in src/parse.ts and tell me why it drops the last token whenever the input ends without a trailing newline, then fix it and add a test';
@@ -84,18 +87,134 @@ describe('describeConversation', () => {
       '<attached_files>\n<file path="a.ts">x</file>\n</attached_files>',
     ].join('\n');
     const out = describeConversation({ title: 'Build failure', userMessages: [content] }) as string;
-    expect(out).toMatch(/^What is in and in that explains why the build/);
-    expect(out).not.toMatch(/context|attached_files|image:|pasted/);
+    // An attachment is named for what it is: taking its placeholder out would leave "What is in and in that".
+    expect(out).toMatch(/^What is in an image and in pasted text that explains why the build/);
+    expect(out).not.toMatch(/context|attached_files|image:|pasted #|\[/);
   });
 
   it('says nothing when the first message only repeats the title', () => {
     expect(
       describeConversation({ title: 'How do I reverse a list?', userMessages: ['How do I  reverse a list?'] }),
     ).toBe(undefined);
-    // A title is the first 70 characters of the first message: a longer message still adds to it.
-    expect(describeConversation({ title: LONG.slice(0, 70), userMessages: [LONG] })).toMatch(/whenever the input/);
     expect(describeConversation({ title: null, userMessages: [] })).toBe(undefined);
+    // A message that is only an attachment has no words to describe the conversation by.
     expect(describeConversation({ title: 'x', userMessages: ['[image: a.png]'] })).toBe(undefined);
+  });
+
+  describe('under a title that is the start of the same message', () => {
+    const typed =
+      'Why is the parser dropping the last token whenever the input ends without a trailing newline? Fix it and add a test';
+
+    it('carries on where the title stops, from the start of the word it was cut in', () => {
+      // A title is the first 70 characters of the first message, so it can stop inside a word, as here in "without".
+      const title = typed.slice(0, typed.indexOf('without') + 4);
+      expect(describeConversation({ title, userMessages: [typed] })).toBe(
+        '… without a trailing newline? Fix it and add a test',
+      );
+    });
+
+    it('carries on from the next word when the title stops between words', () => {
+      const title = 'Why is the parser dropping the last token';
+      expect(describeConversation({ title, userMessages: [typed] })).toBe(
+        '… whenever the input ends without a trailing newline? Fix it and add a test',
+      );
+      // The context quail put in front of the words is not part of the comparison.
+      expect(describeConversation({ title, userMessages: [`<context>\nnow\n</context>\n\n${typed}`] })).toMatch(
+        /^… whenever the input/,
+      );
+    });
+
+    it('shows nothing when nothing is left to add', () => {
+      expect(describeConversation({ title: typed.slice(0, 70), userMessages: [typed.slice(0, 70)] })).toBe(undefined);
+      // Only an attachment or a question mark is left: neither says what the conversation is about.
+      expect(describeConversation({ title: 'Compare these', userMessages: ['Compare these [image: a.png]'] })).toBe(
+        undefined,
+      );
+      expect(describeConversation({ title: 'Thanks', userMessages: ['Thanks!'] })).toBe(undefined);
+    });
+
+    it('names an attachment the title stopped inside, instead of printing the end of its placeholder', () => {
+      const message = 'Look at [image: screenshot-of-the-page.png] and say what is wrong with the layout';
+      expect(describeConversation({ title: 'Look at [image: screensh', userMessages: [message] })).toBe(
+        '… an image and say what is wrong with the layout',
+      );
+    });
+
+    it('cuts a long continuation like any description', () => {
+      const out = describeConversation({ title: LONG.slice(0, 70), userMessages: [`${LONG}, ${LONG}`] }) as string;
+      expect(out.startsWith('… ')).toBe(true);
+      expect(out.endsWith('…')).toBe(true);
+      expect(out.length).toBeLessThanOrEqual(DESCRIPTION_CHARS + 3);
+      expect(out).not.toMatch(/Please look at the parser in src/);
+    });
+
+    it('starts from the beginning under a title the owner wrote', () => {
+      expect(describeConversation({ title: 'Parser bug', userMessages: [typed] })).toMatch(/^Why is the parser/);
+    });
+  });
+
+  describe("the summary's first sentence", () => {
+    const first = (summary: string) => describeConversation({ summary });
+
+    it('does not stop at an abbreviation or an initial', () => {
+      expect(first('The U.S. Senate voted on the bill in March. Then it adjourned.')).toBe(
+        'The U.S. Senate voted on the bill in March.',
+      );
+      expect(first('Dr. Okafor explained the dosage to the user. More followed.')).toBe(
+        'Dr. Okafor explained the dosage to the user.',
+      );
+      expect(first('The user asked about St. Petersburg vs. Moscow for a week. They chose one.')).toBe(
+        'The user asked about St. Petersburg vs. Moscow for a week.',
+      );
+      expect(first('J. R. Hartley wrote a book about fly fishing. It sold.')).toBe(
+        'J. R. Hartley wrote a book about fly fishing.',
+      );
+    });
+
+    it('takes the next sentence too when the first says too little to describe anything', () => {
+      expect(first('Done. The parser now reads to the end of the input. More was said.')).toBe(
+        'Done. The parser now reads to the end of the input.',
+      );
+      // A summary that is one short sentence is still shown whole.
+      expect(first('Planned a trip.')).toBe('Planned a trip.');
+    });
+  });
+
+  describe('a message of many megabytes', () => {
+    /** The quickest of three runs, in ms: a busy machine slows one run, not all three. */
+    const quickest = (run: () => void) =>
+      Math.min(
+        ...[0, 1, 2].map(() => {
+          const start = performance.now();
+          run();
+          return performance.now() - start;
+        }),
+      );
+
+    it('is cut without reading it all: the time does not grow with the message', () => {
+      const pasted = 'A'.repeat(20_000_000);
+      expect(clipToWords(pasted, 120)).toBe(`${'A'.repeat(120)}…`);
+      // Spreading 20 MB into code points took about 290 ms; a bounded cut takes microseconds.
+      expect(quickest(() => clipToWords(pasted, 120))).toBeLessThan(60);
+      const spaced = `Summarise this log for me ${'lorem ipsum dolor '.repeat(1_200_000)}`;
+      expect(describeConversation({ userMessages: [spaced] })).toMatch(/^Summarise this log for me lorem/);
+      expect(quickest(() => describeConversation({ title: 'Log', userMessages: [spaced] }))).toBeLessThan(60);
+    });
+
+    it('still cuts between whole characters', () => {
+      expect(clipToWords('😀'.repeat(500), 10)).toBe(`${'😀'.repeat(10)}…`);
+    });
+
+    it('looks only at the start of a message: words past DESCRIPTION_READ_CHARS are never reached', () => {
+      const far = `${'x'.repeat(DESCRIPTION_READ_CHARS)} and the words out here`;
+      expect(describeConversation({ userMessages: [far] })).not.toMatch(/out here/);
+      // What quail attached after the words has lost its closing tag to the cut, and is still left out.
+      const attached = `Read this file\n\n<attached_files>\n${'y'.repeat(DESCRIPTION_READ_CHARS)}\n</attached_files>`;
+      expect(describeConversation({ title: 'Renamed', userMessages: [attached] })).toBe('Read this file');
+      // A block in front of the words that runs past the cut hides them: there is no description, not the block's text.
+      const buried = `<api_reference>\n${'z'.repeat(DESCRIPTION_READ_CHARS)}\n</api_reference>\n\nWhat does it say?`;
+      expect(describeConversation({ title: 'Renamed', userMessages: [buried] })).toBe(undefined);
+    });
   });
 });
 
@@ -125,6 +244,20 @@ describe('inspectConversation', () => {
     expect((out.first as string).length).toBeLessThanOrEqual(INSPECT_CHARS + 1);
     expect(out.first).toMatch(/word…$/);
     expect(out.last).toEqual({ role: 'user', text: out.first });
+  });
+
+  it('passes over a message whose content is not text, as a damaged row can hold', () => {
+    const damaged = [
+      { role: 'user', content: null },
+      { role: 'assistant', content: [{ type: 'text', text: 'not how quail saves it' }] },
+      { role: 'user', content: 'What is left to read?' },
+      { role: 'assistant' },
+    ] as unknown as { role: string; content: string }[];
+    expect(inspectConversation(damaged)).toEqual({
+      messages: 1,
+      first: 'What is left to read?',
+      last: { role: 'user', text: 'What is left to read?' },
+    });
   });
 
   it('has neither message for a conversation with nothing to read', () => {
@@ -181,6 +314,44 @@ describe('describeSessions', () => {
     ]);
   });
 
+  it('reads only the start of a first message that is megabytes long', () => {
+    save('s-huge', 'Renamed', [`Summarise this log for me ${'lorem ipsum dolor '.repeat(300_000)}`]);
+    const contents: unknown[] = [];
+    const db = store.getDb();
+    const prepare = db.prepare.bind(db);
+    vi.spyOn(db, 'prepare').mockImplementation((sql: string) => {
+      const statement = prepare(sql);
+      const get = statement.get.bind(statement) as (...args: unknown[]) => Record<string, unknown> | undefined;
+      statement.get = ((...args: unknown[]) => {
+        const row = get(...args);
+        if (row && 'content' in row) contents.push(row.content);
+        return row;
+      }) as typeof statement.get;
+      return statement;
+    });
+    const [row] = store.describeSessions(store.listSessions(undefined, 10));
+    expect(row.description).toMatch(/^Summarise this log for me lorem/);
+    expect(contents).toHaveLength(1);
+    expect((contents[0] as string).length).toBeLessThanOrEqual(DESCRIPTION_READ_CHARS);
+  });
+
+  it('does not describe a conversation by a message whose content is not text', () => {
+    save('s-odd', 'Odd', ['hello']);
+    store
+      .getDb()
+      .prepare(`UPDATE sessions SET messages = ? WHERE id = 's-odd'`)
+      .run(
+        JSON.stringify([
+          { role: 'user', content: [{ type: 'text', text: 'an array' }] },
+          { role: 'user', content: null },
+          { role: 'user', content: 'What was actually typed here?' },
+        ]),
+      );
+    expect(store.describeSessions(store.listSessions(undefined, 10))[0].description).toBe(
+      'What was actually typed here?',
+    );
+  });
+
   it('finds each row by its id and reads one message from it, never a scan of every conversation', () => {
     save('s1', 'One', [LONG]);
     save('s2', 'Two', ['hi']);
@@ -231,6 +402,22 @@ describe('describeSessions', () => {
       const under = lines[lines.findIndex((l) => l.includes('cccc3333')) + 1];
       expect(under.length).toBeLessThanOrEqual(70);
       expect(under.trim()).toMatch(/^Please look at the parser.*…$/);
+    });
+
+    it('measures that width in columns: a Japanese sentence takes two for each character', () => {
+      save('dddd4444', 'Tokyo', ['hi']);
+      episode(
+        'dddd4444',
+        '東京への四日間の旅行を計画し、航空券とホテルを比較して予約した。そのあと美術館の予定も決めた。',
+      );
+      Object.defineProperty(process.stdout, 'columns', { value: 60, configurable: true });
+      const lines = printed();
+      delete (process.stdout as { columns?: number }).columns;
+      const under = lines[lines.findIndex((l) => l.includes('dddd4444')) + 1];
+      expect(under.trim()).toMatch(/^東京への四日間.*…$/);
+      expect(displayWidth(under)).toBeLessThanOrEqual(60);
+      // It uses the room there is: no more than one wide character short of the edge.
+      expect(displayWidth(under)).toBeGreaterThanOrEqual(58);
     });
   });
 
@@ -284,5 +471,42 @@ describe('a picker row with a detail', () => {
 
   it('is found by a word of its detail', () => {
     expect(filterItems(items, 'lisbon four').map((i) => i.value)).toEqual(['a']);
+  });
+});
+
+describe('picking a row by its digit', () => {
+  // Rows with a detail are two lines tall, so the picker shows six of them at a time.
+  const six = { filter: '', offset: 0, visible: 6, count: 20 };
+
+  it('picks a row that is on screen', () => {
+    expect(digitPick('1', six)).toBe(0);
+    expect(digitPick('6', six)).toBe(5);
+  });
+
+  it('does not pick a row the window is not showing', () => {
+    expect(digitPick('7', six)).toBeUndefined();
+    expect(digitPick('8', six)).toBeUndefined();
+    // Scrolled down by three, rows 4 to 9 are the ones shown.
+    const scrolled = { ...six, offset: 3 };
+    expect(digitPick('8', scrolled)).toBe(7);
+    expect(digitPick('3', scrolled)).toBeUndefined();
+  });
+
+  it('picks nothing past the end of the list, while a filter is typed, or for another key', () => {
+    expect(digitPick('5', { filter: '', offset: 0, visible: 12, count: 3 })).toBeUndefined();
+    expect(digitPick('2', { ...six, filter: 'lis' })).toBeUndefined();
+    expect(digitPick('0', six)).toBeUndefined();
+    expect(digitPick('a', six)).toBeUndefined();
+    expect(digitPick('12', six)).toBeUndefined();
+  });
+
+  it('numbers only the rows a digit can reach', () => {
+    const many = Array.from({ length: 20 }, (_, n) => ({ label: `Row ${n + 1}`, value: n, detail: `About ${n + 1}` }));
+    const out = renderToString(
+      createElement(Select<number>, { title: 'Resume a session', items: many, onSelect() {}, onCancel() {} }),
+      { columns: 80 },
+    );
+    expect(out).toContain('6. Row 6');
+    expect(out).not.toContain('Row 7');
   });
 });

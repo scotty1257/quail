@@ -1,9 +1,9 @@
 import chalk from 'chalk';
 import { stripContext } from '../attachments';
 import type { Config } from '../config';
-import { clipToWords } from '../interaction/describe';
 import * as store from '../store/db';
 import { theme } from '../style';
+import { truncateEnd } from '../ui/graphemes';
 import { tildify } from '../util/format';
 import type { CliArgs } from './args';
 import { fail } from './fail';
@@ -33,13 +33,14 @@ function sessions(args: string[]) {
     );
     if (!rows.length) return console.log(dim('  No sessions yet.'));
     const { count } = store.sessionStats();
-    // A terminal cuts the description at its width; piped output keeps the whole sentence.
+    // A terminal cuts the description at its width, counted in columns (a CJK character or an emoji takes two);
+    // piped output keeps the whole sentence.
     const room = process.stdout.columns ? process.stdout.columns - TITLE_COLUMN - 1 : Number.POSITIVE_INFINITY;
     for (const r of rows) {
       console.log(
         `  ${chalk.hex(theme.accent)(r.id.slice(0, 8))}  ${r.mode.padEnd(4)}  ${(r.title ?? 'untitled').slice(0, 60).padEnd(60)}  ${dim(`${ago(r.updated)} · ${tildify(r.cwd)}`)}`,
       );
-      if (r.description) console.log(dim(`${' '.repeat(TITLE_COLUMN)}${clipToWords(r.description, room)}`));
+      if (r.description) console.log(dim(`${' '.repeat(TITLE_COLUMN)}${truncateEnd(r.description, room)}`));
     }
     console.log(
       dim(

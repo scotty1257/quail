@@ -404,6 +404,20 @@ export function digitPrefix(index: number, filter: string): string {
   return index < 9 ? `${index + 1}. ` : '   ';
 }
 
+/**
+ * The index of the row a typed digit picks, if any. A digit picks only while no filter is typed, and only a row the
+ * picker is showing: with two-line rows six fit, and 8 must not resume a conversation that is not on screen.
+ */
+export function digitPick(
+  input: string,
+  window: { filter: string; offset: number; visible: number; count: number },
+): number | undefined {
+  if (window.filter || !/^[1-9]$/.test(input)) return undefined;
+  const index = Number(input) - 1;
+  const end = Math.min(window.count, window.offset + window.visible);
+  return index >= window.offset && index < end ? index : undefined;
+}
+
 /** Items whose label, hint or detail contains every word of `filter` (any case), in their original order. */
 export function filterItems<T>(items: SelectItem<T>[], filter: string): SelectItem<T>[] {
   const words = filter.toLowerCase().split(/\s+/).filter(Boolean);
@@ -437,6 +451,7 @@ export function Select<T>({
   const offset = Math.max(0, Math.min(cur - Math.floor(visible / 2), shown.length - visible));
   useInput((input, key) => {
     const n = shown.length;
+    const digit = digitPick(input, { filter, offset, visible, count: n });
     if (key.upArrow || (key.ctrl && input === 'p')) setI(n ? (cur - 1 + n) % n : 0);
     else if (key.downArrow || (key.ctrl && input === 'n')) setI(n ? (cur + 1) % n : 0);
     else if (key.return) {
@@ -449,7 +464,7 @@ export function Select<T>({
     } else if (key.backspace || key.delete) {
       setFilter((f) => f.slice(0, -1));
       setI(0);
-    } else if (!filter && /^[1-9]$/.test(input) && Number(input) <= n) onSelect(shown[Number(input) - 1].value);
+    } else if (digit !== undefined) onSelect(shown[digit].value);
     else if (input && !key.ctrl && !key.meta && !key.tab && /^[\p{L}\p{N}\p{P}\p{S} ]+$/u.test(input)) {
       setFilter((f) => f + input);
       setI(0);

@@ -72,8 +72,11 @@ The helper never opens a listening socket. It talks only over its stdin and stdo
 1.3 adds to 1.2 without changing any earlier shape.
 
 - Each row of `sessions.list` carries an optional `description`: one sentence about the conversation, taken from its
-  saved episode summary or else from the start of the first message the owner typed. A row whose description would
-  only repeat its title has none. It costs no model call.
+  saved episode summary or else from the first message the owner typed. A title is the start of that same message
+  until the owner renames the conversation, so under such a title the description is what follows it, behind an
+  ellipsis ("… without a trailing newline? Fix it and add a test"). A row with nothing to add to its title has
+  none. It costs no model call.
 - `sessions.inspect` takes a `sessionId` and replies with that row as `session`, the number of `messages` there are
   to read, and the `first` message the owner typed and the `last` message of either side, each cut to 600 characters.
-  It reads the saved conversation and opens nothing. The id must be whole, as for `sessions.delete`.
+  It reads the saved conversation and opens nothing. The id must be whole, as for `sessions.delete`. A conversation
+  whose saved messages cannot be read is refused with `unavailable`.

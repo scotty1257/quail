@@ -204,11 +204,19 @@ function sessionsList(params: { mode?: string; query?: string; limit?: number })
  * One saved conversation at a glance, for a list's Quick inspect: the row sessions.list sends, how many messages
  * there are to read, and the first and last of them, each cut short. It reads the saved row and opens nothing, so
  * the conversation does not start running. The id must be whole: loadSession also matches a prefix, and a page must
- * never be shown a conversation it did not name.
+ * never be shown a conversation it did not name. A row whose saved messages cannot be read is refused in a sentence.
  */
 function sessionsInspect(id: string): DataResult {
-  const saved = store.loadSession(id);
+  const damaged = () => failure('unavailable', "That conversation's saved messages are damaged and cannot be read.");
+  let saved: ReturnType<typeof store.loadSession>;
+  try {
+    saved = store.loadSession(id);
+  } catch {
+    // The stored JSON does not parse. The page is told that, not the parser's own words.
+    return damaged();
+  }
   if (saved?.id !== id) return failure('notFound', 'No saved conversation has that id.');
+  if (!Array.isArray(saved.messages)) return damaged();
   const { mode, model, title, cwd, created, updated } = saved;
   const [session] = store.describeSessions([{ id, mode, model, title, cwd, created, updated }]);
   return ok({ session, ...inspectConversation(saved.messages) });

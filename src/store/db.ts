@@ -2,7 +2,7 @@ import { closeSync, existsSync, openSync, renameSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { Message } from 'ollama';
 import type { PinnedFacts } from '../agent/compaction';
-import { describeConversation } from '../interaction/describe';
+import { DESCRIPTION_READ_CHARS, describeConversation } from '../interaction/describe';
 import { dbPath } from '../paths';
 import { ensurePrivateDir, PRIVATE_FILE_MODE } from '../privatefs';
 import * as journal from './memory';
@@ -411,8 +411,12 @@ export function describeSessions(rows: SessionRow[]): DescribedSession[] {
   if (!rows.length) return [];
   const handle = getDb();
   const episode = handle.prepare('SELECT summary FROM episodes WHERE session_id = ?');
+  // Only the start of the message comes back, and only when it is text: a 20 MB paste is not copied out to be cut
+  // to a line, and a damaged message whose content is a list or null is not read as words.
   const userMessage = handle.prepare(
-    `SELECT json_extract(m.value, '$.content') AS content FROM sessions s, json_each(s.messages) m
+    `SELECT CASE WHEN json_type(m.value, '$.content') = 'text'
+              THEN substr(json_extract(m.value, '$.content'), 1, ${DESCRIPTION_READ_CHARS}) END AS content
+     FROM sessions s, json_each(s.messages) m
      WHERE s.id = ? AND json_extract(m.value, '$.role') = 'user' LIMIT 1 OFFSET ?`,
   );
   /** The conversation's user messages, each read only when the one before it was not what the owner typed. */

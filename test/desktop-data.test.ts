@@ -140,6 +140,41 @@ describe('sessions', () => {
     expect(ctx.isLive('s-look')).toBe(false);
   });
 
+  it('says a conversation is damaged instead of passing on a JavaScript error', async () => {
+    saveSession('s-cut', 'Cut short');
+    store
+      .getDb()
+      .prepare(`UPDATE sessions SET messages = '[{"role":"user","content":"cut of' WHERE id = 's-cut'`)
+      .run();
+    const cut = await call('sessions.inspect', { sessionId: 's-cut' });
+    expect(cut.ok === false && cut.error).toEqual({
+      code: 'unavailable',
+      message: "That conversation's saved messages are damaged and cannot be read.",
+    });
+    // Messages that parse but are not a list of messages are damaged too.
+    saveSession('s-shape', 'Wrong shape');
+    store.getDb().prepare(`UPDATE sessions SET messages = '{"role":"user"}' WHERE id = 's-shape'`).run();
+    const shape = await call('sessions.inspect', { sessionId: 's-shape' });
+    expect(shape.ok === false && shape.error.message).toBe(
+      "That conversation's saved messages are damaged and cannot be read.",
+    );
+    // A message with no text is passed over, and the rest is still shown.
+    saveSession('s-null', 'One bad message');
+    store
+      .getDb()
+      .prepare(`UPDATE sessions SET messages = ? WHERE id = 's-null'`)
+      .run(
+        JSON.stringify([
+          { role: 'user', content: null },
+          { role: 'user', content: 'What is left?' },
+        ]),
+      );
+    expect(await result('sessions.inspect', { sessionId: 's-null' })).toMatchObject({
+      messages: 1,
+      first: 'What is left?',
+    });
+  });
+
   it('deletes only whole ids, and never a conversation that is running', async () => {
     saveSession('s-abc', 'One');
     const prefix = await call('sessions.delete', { sessionIds: ['s-a'] });
