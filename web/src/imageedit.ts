@@ -3,9 +3,9 @@
  * finished drag does, whether closing would lose anything, and what Done hands back. One rule runs through it:
  *
  * **What is drawn is what is sent.** The export is rendered from exactly the marks the canvas shows, the pending ones
- * included: the canvas draws `shownOps`, and Done renders `shownOps` of the same marks and the same pending rectangle
- * onto the image that replaces the attachment. A rectangle to black out that is still being placed is painted black
- * on the screen, so Done blacks it out too. A crop still being placed is applied by Done only when the preview already
+ * included: the canvas draws `shownOps`, and Done renders `shownOps` of the same marks and the same pending state
+ * onto the image that replaces the attachment. A rectangle to black out that is still being placed or dragged is
+ * painted black on the screen, so Done blacks it out too. A crop still being placed is applied by Done only when the preview already
  * shows its result; this viewer's preview never does (it dims what the crop would cut, over the whole image), so Done
  * is refused with "Apply or cancel the crop first." until the owner settles it.
  */
@@ -174,17 +174,19 @@ export type Exported =
 /**
  * Done: the image that replaces the attachment. It is `render` of exactly what the canvas shows (`shownOps`), drawn
  * on a fresh canvas of the visible size and encoded, so it has no layers, no metadata and nothing under a black
- * area. A rectangle to black out that is still being placed is on the screen as black, so it is in the image. A
- * crop waiting for Apply is not: the screen still shows what it would cut, so Done is refused until it is applied
- * or cancelled. The canvas is drawn again for each kind of encoding tried (drawingFor), and an image that fits no
- * encoding is refused.
+ * area. What is pending is on the screen, so it is in the image: a rectangle to black out still being placed or
+ * dragged is black, and a highlight being drawn or a label being moved is where the screen shows it (Done can be
+ * chosen from the keyboard, or by a second finger, in the middle of a drag). A crop waiting for Apply is not: the
+ * screen still shows what it would cut, so Done is refused until it is applied or cancelled. The canvas is drawn
+ * again for each kind of encoding tried (drawingFor), and an image that fits no encoding is refused.
  */
 export async function exportEdit(edit: {
   /** The attachment as it is: its name and type decide the saved name and the encodings tried. */
   picture: Picture;
   /** The document's marks, with any text being typed already one of them. */
   ops: Op[];
-  box?: Box;
+  /** What the canvas shows beside the marks at the moment Done is chosen. */
+  pending?: Pending;
   /** The image the marks are drawn over, at its working size: what the canvas draws, with its width and height. */
   base: Size;
   /** How many base64 characters the saved image may be. */
@@ -192,8 +194,9 @@ export async function exportEdit(edit: {
   font?: string;
   easel: (size: Size) => Easel;
 }): Promise<Exported> {
-  if (edit.box?.kind === 'crop') return { kind: 'refused', message: APPLY_CROP_FIRST };
-  const ops = shownOps(edit.ops, { box: edit.box });
+  const pending = edit.pending ?? {};
+  if (pending.box?.kind === 'crop') return { kind: 'refused', message: APPLY_CROP_FIRST };
+  const ops = shownOps(edit.ops, pending);
   if (!ops.length) return { kind: 'unchanged' };
   const easel = edit.easel(visibleSize(ops, edit.base));
   let drawnFor: Encoding['mime'] | undefined;

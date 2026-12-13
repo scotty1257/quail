@@ -507,12 +507,18 @@ export function ViewerPanel({
 
   /**
    * Done: exportEdit renders what the canvas shows (the marks, words being typed, a rectangle to black out still being
-   * placed) onto a fresh canvas, and that canvas, encoded, takes the attachment's place. With no marks the attachment
-   * stays as it was; an image too large, or a crop not yet applied, is refused in words and the attachment is kept.
+   * placed, and whatever a drag is in the middle of) onto a fresh canvas, and that canvas, encoded, takes the
+   * attachment's place. With no marks the attachment stays as it was; an image too large, or a crop not yet applied,
+   * is refused in words and the attachment is kept.
    */
   async function save(): Promise<void> {
     if (!base || !onSave || saving) return;
     const final = withDraft(doc);
+    // Read before the drag is let go. The label being typed again is one of `final`'s marks now, so it is not hidden.
+    const live: Pending = { ...pending(), hide: undefined };
+    // The drag ends here: Done took what it showed, and the pointer's release must not add it a second time.
+    gesture.current = undefined;
+    redraw();
     setDraft(undefined);
     if (final !== doc) setDoc(final);
     setSaving(true);
@@ -521,7 +527,7 @@ export function ViewerPanel({
       const out = await exportEdit({
         picture: image,
         ops: final.ops,
-        box,
+        pending: live,
         base: base.source,
         room,
         font: family.current,

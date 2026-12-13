@@ -9,6 +9,7 @@ import {
   exportEdit,
   finishGesture,
   LEAST_BOX,
+  type Pending,
   shownOps,
 } from '../web/src/imageedit';
 
@@ -73,9 +74,9 @@ function studio(bytes: (encoding: Encoding) => number = () => 1000) {
 }
 
 /** What the screen draws for the same marks: `render` of what shows, as ImageViewer's canvas does. */
-function screen(ops: Op[], box: Box | undefined, mime: string): Call[] {
+function screen(ops: Op[], pending: Pending, mime: string): Call[] {
   const { ctx, calls } = recorder();
-  render(shownOps(ops, { box }), ctx, BASE, { block: redactionBlock(mime) });
+  render(shownOps(ops, pending), ctx, BASE, { block: redactionBlock(mime) });
   return calls;
 }
 
@@ -153,12 +154,19 @@ describe('Done: the image that replaces the attachment', () => {
     // Black out, Enter on the image, arrows over the secret, then Done instead of Enter. The screen shows black.
     const box: Box = { kind: 'redact', rect: SECRET };
     const s = studio();
-    const out = await exportEdit({ picture: PNG, ops: [], box, base: BASE, room: imageRoom([]), easel: s.easel });
+    const out = await exportEdit({
+      picture: PNG,
+      ops: [],
+      pending: { box },
+      base: BASE,
+      room: imageRoom([]),
+      easel: s.easel,
+    });
     expect(out.kind).toBe('saved');
     const drawn = s.encoded[0].drawn;
     expect(black(drawn)).toEqual([{ rect: [233, 217, 239, 37], style: REDACT_COLOR, alpha: 1 }]);
     // The same calls, in the same order, as the canvas on screen was given.
-    expect(drawn).toEqual(screen([], box, PNG.mime));
+    expect(drawn).toEqual(screen([], { box }, PNG.mime));
   });
 
   it('draws the export exactly as the screen for marks and a pending rectangle together', async () => {
@@ -166,9 +174,9 @@ describe('Done: the image that replaces the attachment', () => {
     const ops = [stroke, redact({ x: 600.4, y: 20.2, width: 31.3, height: 12.9 })];
     for (const picture of [PNG, PHOTO]) {
       const s = studio();
-      await exportEdit({ picture, ops, box, base: BASE, room: imageRoom([]), easel: s.easel });
+      await exportEdit({ picture, ops, pending: { box }, base: BASE, room: imageRoom([]), easel: s.easel });
       const drawn = s.encoded[0].drawn.filter((c) => !(c[0] === 'set' && c[1] === 'fillStyle' && c[2] === '#ffffff'));
-      const shown = screen(ops, box, picture.mime);
+      const shown = screen(ops, { box }, picture.mime);
       expect(black(drawn), picture.name).toEqual(black(shown));
       expect(drawn.filter((c) => c[0] === 'stroke' || c[0] === 'drawImage')).toEqual(
         shown.filter((c) => c[0] === 'stroke' || c[0] === 'drawImage'),
@@ -176,11 +184,60 @@ describe('Done: the image that replaces the attachment', () => {
     }
   });
 
+  it('sends what a drag is in the middle of when Done is chosen: an area being dragged is blacked out', async () => {
+    // Done from the keyboard (or a second finger) while the mouse still holds an area to black out: the screen
+    // paints it black, so the image sent has it black too.
+    const s = studio();
+    const out = await exportEdit({
+      picture: PNG,
+      ops: [stroke],
+      pending: { redact: SECRET },
+      base: BASE,
+      room: imageRoom([]),
+      easel: s.easel,
+    });
+    expect(out.kind).toBe('saved');
+    expect(black(s.encoded[0].drawn)).toEqual([{ rect: [233, 217, 239, 37], style: REDACT_COLOR, alpha: 1 }]);
+    expect(s.encoded[0].drawn).toEqual(screen([stroke], { redact: SECRET }, PNG.mime));
+  });
+
+  it('sends a highlight still being drawn and a label still being moved, where the screen shows them', async () => {
+    const label: Op = {
+      kind: 'text',
+      x: 5,
+      y: 5,
+      text: 'Gate B12',
+      color: '#111111',
+      size: 20,
+      width: 90,
+      height: 24,
+      baseline: 19,
+    };
+    const drawing = { ...stroke, points: [{ x: 300, y: 300 }] } as Extract<Op, { kind: 'stroke' }>;
+    const pending = { stroke: drawing, move: { index: 0, to: { x: 400, y: 500 } } };
+    const s = studio();
+    const out = await exportEdit({
+      picture: PNG,
+      ops: [label],
+      pending,
+      base: BASE,
+      room: imageRoom([]),
+      easel: s.easel,
+    });
+    expect(out.kind).toBe('saved');
+    const drawn = s.encoded[0].drawn;
+    expect(drawn.find((c) => c[0] === 'fillText')).toEqual(['fillText', 'Gate B12', 400, 519]);
+    expect(drawn.filter((c) => c[0] === 'moveTo')).toContainEqual(['moveTo', 300, 300]);
+    expect(drawn).toEqual(screen([label], pending, PNG.mime));
+  });
+
   it('refuses while a crop waits for Apply, since the screen still shows what the crop would cut', async () => {
     const box: Box = { kind: 'crop', rect: { x: 0, y: 0, width: 640, height: 400 } };
     for (const ops of [[], [stroke]]) {
       const s = studio();
-      expect(await exportEdit({ picture: PNG, ops, box, base: BASE, room: imageRoom([]), easel: s.easel })).toEqual({
+      expect(
+        await exportEdit({ picture: PNG, ops, pending: { box }, base: BASE, room: imageRoom([]), easel: s.easel }),
+      ).toEqual({
         kind: 'refused',
         message: APPLY_CROP_FIRST,
       });
