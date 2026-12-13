@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { PieceKind } from '../src/model3d/part';
+import { segmentHitsRect } from '../web/src/viewer/geometry';
 import { idColor, pieceOfColor } from '../web/src/viewer/idcolor';
-import { pieceAnchors, placeTags, segmentHitsRect, tagSize } from '../web/src/viewer/labels';
+import { pieceAnchors, placeTags, tagSize } from '../web/src/viewer/labels';
 
 /** An id picture `width`×`height`, top row first, painted by `paint(x, y)` (undefined: background). */
 function picture(width: number, height: number, paint: (x: number, y: number) => [PieceKind, number] | undefined) {

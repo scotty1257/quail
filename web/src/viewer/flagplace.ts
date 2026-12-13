@@ -1,5 +1,5 @@
 import type { FlagBox, FlagPin } from './flaglayout';
-import { segmentHitsRect } from './labels';
+import { inflate, segmentHitsRect } from './geometry';
 
 /**
  * What the two flag layouts (columns beside the part, flagcolumns.ts; rows above and below it, flagrows.ts) share:
@@ -11,6 +11,11 @@ import { segmentHitsRect } from './labels';
 export const GAP = 4;
 /** Space between the boxes and the part's outline, and between the boxes and the frame's edge. */
 export const MARGIN = 8;
+/**
+ * How far a leader keeps from another flag's box: half a gap, as spanAlong pads a leader's passage. A leader running
+ * a pixel under a box's edge reads as touching it, so it counts as crossing it.
+ */
+export const CLEARANCE = GAP / 2;
 
 export type Rect = FlagBox['box'];
 export type Size = { width: number; height: number };
@@ -234,8 +239,29 @@ function bestLeader(f: FlagBox, facing: Edge, all: readonly FlagBox[]): { x: num
   return scored[0].p;
 }
 
-/** How many other flags' boxes `f`'s leader runs through. */
+/**
+ * Whether `f`'s leader runs through, or within CLEARANCE of, another flag `o`'s box: the one crossing test the layout
+ * and leaderCrossings share.
+ */
+export function leaderHits(f: FlagBox, o: FlagBox, clearance = CLEARANCE): boolean {
+  if (o.id === f.id) return false;
+  const { x, y, width, height } = o.box;
+  // Most boxes are nowhere near a leader: a bounding-box test turns them away before the clipping.
+  if (Math.max(f.pin.x, f.leader.x) <= x - clearance || Math.min(f.pin.x, f.leader.x) >= x + width + clearance)
+    return false;
+  if (Math.max(f.pin.y, f.leader.y) <= y - clearance || Math.min(f.pin.y, f.leader.y) >= y + height + clearance)
+    return false;
+  return segmentHitsRect({ x1: f.pin.x, y1: f.pin.y, x2: f.leader.x, y2: f.leader.y }, inflate(o.box, clearance));
+}
+
+/** How many other flags' boxes `f`'s leader runs through or grazes. */
 export function crossingsOf(f: FlagBox, all: readonly FlagBox[]): number {
-  const leader = { x1: f.pin.x, y1: f.pin.y, x2: f.leader.x, y2: f.leader.y };
-  return all.filter((o) => o.id !== f.id && segmentHitsRect(leader, o.box)).length;
+  let n = 0;
+  for (const o of all) if (leaderHits(f, o)) n++;
+  return n;
+}
+
+/** How many (leader, other box) pairs cross in a layout. */
+export function crossingCount(flags: readonly FlagBox[]): number {
+  return flags.reduce((n, f) => n + crossingsOf(f, flags), 0);
 }

@@ -79,7 +79,10 @@ function balanceSides(items: Item[], room: number, stack: (side: Item['side']) =
   }
 }
 
-/** The x each column's boxes align to: the right edge of a left column, the left edge of a right one, innermost first. */
+/**
+ * The x each column's boxes align to: the right edge of a left column, the left edge of a right one, innermost
+ * first.
+ */
 function columnEdges(widths: number[], side: 'left' | 'right', area: Rect, frame: Size): number[] {
   const total = widths.reduce((sum, w) => sum + w + GAP, -GAP);
   if (side === 'left') {

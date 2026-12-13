@@ -1,7 +1,8 @@
 import { inColumns } from './flagcolumns';
-import { type Item, MARGIN, type Rect, type Size } from './flagplace';
+import { type Item, leaderHits, MARGIN, type Rect, type Size } from './flagplace';
 import { inRows } from './flagrows';
-import { type Segment, segmentHitsRect, type TagBox } from './labels';
+import type { Segment } from './geometry';
+import type { TagBox } from './labels';
 
 /**
  * Where flags go in a picture: each flag is a pin on its piece, a leader line and a box with its id and text. All of
@@ -171,25 +172,18 @@ export function flagAt(boxes: readonly FlagBox[], x: number, y: number): number 
     ?.id;
 }
 
-/** Where a flag's leader meets its box, as the layout chose. */
-export function leaderEnd(f: FlagBox): { x: number; y: number } {
-  return f.leader;
-}
-
 /** A flag's leader as a segment, `scale` pixels to a layout unit. */
 export function leaderOf(f: FlagBox, scale = 1): Segment {
   return { x1: f.pin.x * scale, y1: f.pin.y * scale, x2: f.leader.x * scale, y2: f.leader.y * scale };
 }
 
 /**
- * Every place a flag's leader runs through another flag's box, as (leader's flag, box's flag) pairs: what a reader
- * could misread as a leader ending at the wrong note, or a line struck through its text. The layout keeps these to
- * the ones it has no room to avoid.
+ * Every place a flag's leader runs through, or within a couple of units of, another flag's box, as (leader's flag,
+ * box's flag) pairs: what a reader could take for a leader ending at the wrong note. Leaders are drawn under boxes,
+ * so none strikes through text; the layout keeps these to the ones it cannot avoid without dropping notes' text.
  */
 export function leaderCrossings(flags: readonly FlagBox[]): { leader: number; box: number }[] {
-  return flags.flatMap((f) =>
-    flags.filter((o) => o.id !== f.id && segmentHitsRect(leaderOf(f), o.box)).map((o) => ({ leader: f.id, box: o.id })),
-  );
+  return flags.flatMap((f) => flags.filter((o) => leaderHits(f, o)).map((o) => ({ leader: f.id, box: o.id })));
 }
 
 /** The size of a pin's dot, in layout units, as number tags keep clear of it. */

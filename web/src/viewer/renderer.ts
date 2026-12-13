@@ -48,7 +48,7 @@ import {
   meshBuffers,
   rgbOf,
 } from './drawlist';
-import { drawFlags, flagMeasure } from './flagdraw';
+import { drawFlags, flagMeasure, leaderCasing } from './flagdraw';
 import { type FlagBox, flagAt, flagBoxesToAvoid, flagPins, layoutFlags, leaderOf, outlineOf } from './flaglayout';
 import { idColor, nearestOfKind, pieceOfColor } from './idcolor';
 import { type Anchor, pieceAnchors, placeTags, TAG_FONT, type TagBox } from './labels';
@@ -75,7 +75,10 @@ export interface ViewerColors {
 
 /** A snapshot's background: light and fixed, so the model sees the same picture whatever the owner's theme. */
 const SNAPSHOT_BACKGROUND = '#f4f5f7';
-/** The part's drawn edges: dark enough to read as lines on any part colour, soft enough not to look like a wireframe. */
+/**
+ * The part's drawn edges: dark enough to read as lines on any part colour, soft enough not to look like a
+ * wireframe.
+ */
 const EDGE_COLOR = '#3a3f47';
 /** How far around a click an edge or vertex is looked for, in CSS pixels. */
 const PICK_RADIUS = 8;
@@ -487,7 +490,7 @@ export class PartRenderer {
     const picture = { ids, w, h, ratio, anchors };
     this.paneFlags = flagsFor(picture, { list, camera, aspect }, flagMeasure(ctx));
     drawTags(ctx, tagsFor(picture, list, this.paneFlags), ratio);
-    drawFlags(ctx, this.paneFlags, ratio);
+    drawFlags(ctx, this.paneFlags, ratio, leaderCasing(this.colors.background));
   }
 
   private freePart(): void {

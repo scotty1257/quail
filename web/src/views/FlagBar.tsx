@@ -40,7 +40,8 @@ export function cancelOnEscape(cancel: () => void): (e: { key: string; preventDe
 /**
  * The viewer's flag controls, under the stage. Closed, "Add flag" opens an empty editor on the one selected piece.
  * Open (from Add flag, or from a click on a flag's box), a text field limited to FLAG_TEXT_LIMIT characters with Save,
- * Remove (for a flag that exists) and Cancel; Enter saves and Escape cancels. The flags drawn always come from the engine's scene; this only edits.
+ * Remove (for a flag that exists) and Cancel; Enter saves and Escape cancels. The flags drawn always come from the
+ * engine's scene; this only edits.
  */
 export function FlagBar({
   selection,

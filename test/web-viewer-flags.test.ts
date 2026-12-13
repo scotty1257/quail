@@ -2,6 +2,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { MAX_FLAG_TEXT } from '../src/model3d/scene';
+import { drawFlags, leaderCasing } from '../web/src/viewer/flagdraw';
 import {
   type FlagBox,
   type FlagPin,
@@ -10,12 +11,13 @@ import {
   flagPins,
   layoutFlags,
   leaderCrossings,
-  leaderEnd,
   leaderOf,
   outlineOf,
   wrapFlagText,
 } from '../web/src/viewer/flaglayout';
-import { placeTags, segmentHitsRect } from '../web/src/viewer/labels';
+import { KEEP_TEXT_UP_TO } from '../web/src/viewer/flagrows';
+import { segmentHitsRect } from '../web/src/viewer/geometry';
+import { placeTags } from '../web/src/viewer/labels';
 import { cancelOnEscape, FLAG_TEXT_LIMIT, FlagBar, flagSave } from '../web/src/views/FlagBar';
 
 /** A monospace measure, as the canvas gives for the tags' font: 7 pixels a character. */
@@ -169,7 +171,7 @@ describe('flag layout', () => {
     expect([...boxes].sort((a, b) => a.box.y - b.box.y).map((b) => b.id)).toEqual(byPin);
     // A leader to a box above its pin meets the box's bottom edge, straight up from the pin.
     const one = boxes.find((b) => b.id === 1)!;
-    expect(leaderEnd(one)).toEqual({ x: one.pin.x, y: one.box.y + one.box.height });
+    expect(one.leader).toEqual({ x: one.pin.x, y: one.box.y + one.box.height });
   });
 
   it("puts boxes in a band side by side in their pins' x order, so their leaders do not cross", () => {
@@ -271,11 +273,9 @@ describe('finding and reaching a box', () => {
     expect(flagAt([box], 90, 210)).toBeUndefined();
   });
 
-  it('ends a leader where the layout chose, on an edge facing the pin', () => {
-    expect(leaderEnd(box)).toEqual({ x: 180, y: 236 });
-    // Beside the part: the inner edge, at the pin's height when the box spans it (a level leader).
+  it('ends a leader beside the part on the inner edge, level with the pin when the box spans it', () => {
     const [beside] = layoutFlags([pin(1, 600, 300)], FRAME, OUTLINE, measure);
-    expect(leaderEnd(beside)).toEqual({ x: beside.box.x, y: 300 });
+    expect(beside.leader).toEqual({ x: beside.box.x, y: 300 });
   });
 
   it("finds every leader that runs through another flag's box, and not one that only touches its own", () => {
@@ -289,6 +289,20 @@ describe('finding and reaching a box', () => {
     expect(leaderCrossings([box, other])).toEqual([{ leader: 7, box: 8 }]);
     expect(leaderCrossings([box, { ...other, box: { x: 300, y: 400, width: 50, height: 40 } }])).toEqual([]);
     expect(segmentHitsRect(leaderOf(box), box.box)).toBe(false);
+  });
+
+  it('counts a leader that grazes another box, within two units of its edge, as crossing it', () => {
+    // The leader runs level at y 300 from x 180 to 400; a box whose bottom is 1 unit above it.
+    const flat: FlagBox = { ...box, pin: { x: 400, y: 300 }, leader: { x: 180, y: 300 } };
+    const above = (bottom: number): FlagBox => ({
+      ...box,
+      id: 8,
+      pin: { x: 0, y: 0 },
+      leader: { x: 0, y: 0 },
+      box: { x: 250, y: bottom - 40, width: 50, height: 40 },
+    });
+    expect(leaderCrossings([flat, above(299)])).toEqual([{ leader: 7, box: 8 }]);
+    expect(leaderCrossings([flat, above(297)])).toEqual([]);
   });
 });
 
@@ -358,7 +372,7 @@ describe('leaders and boxes', () => {
 
   for (const [mode, outline, ceiling] of [
     ['columns', OUTLINE, 0],
-    ['rows', WIDE, 3],
+    ['rows', WIDE, 20],
   ] as const)
     it(`40 scattered pins in ${mode}: at most ${ceiling} leaders run through another box`, () => {
       const boxes = layoutFlags(scattered(40, outline), FRAME, outline, measure);
@@ -371,7 +385,7 @@ describe('leaders and boxes', () => {
     for (const outline of [OUTLINE, WIDE])
       for (const b of layoutFlags(scattered(20, outline), FRAME, outline, measure)) {
         const { x, y, width, height } = b.box;
-        const end = leaderEnd(b);
+        const end = b.leader;
         const onEdge =
           ((end.x === x || end.x === x + width) && end.y >= y && end.y <= y + height) ||
           ((end.y === y || end.y === y + height) && end.x >= x && end.x <= x + width);
@@ -406,12 +420,37 @@ describe('leaders and boxes', () => {
     expect(leaderCrossings(boxes)).toEqual([]);
   });
 
-  it('rows: gives up text, highest ids first, rather than strike notes through with leaders', () => {
+  it('rows: the lowest ids keep their text, and only crossed boxes give it up', () => {
     const boxes = layoutFlags(scattered(40, WIDE), FRAME, WIDE, measure);
-    const whole = boxes.filter((b) => b.lines.length > 1).map((b) => b.id);
-    const idOnly = boxes.filter((b) => b.lines.length === 1).map((b) => b.id);
-    if (whole.length && idOnly.length) expect(Math.max(...whole)).toBeLessThan(Math.min(...idOnly));
+    for (const b of boxes.filter((f) => f.id <= KEEP_TEXT_UP_TO)) expect(b.lines.length, `#${b.id}`).toBeGreaterThan(1);
+    expect(boxes.filter((b) => b.lines.length > 1).length).toBeGreaterThanOrEqual(13);
+  });
+
+  it('rows: 12 scattered pins at 1024×768 all keep their text, and no leader crosses a box', () => {
+    const boxes = layoutFlags(scattered(12, WIDE), FRAME, WIDE, measure);
+    expect(boxes.filter((b) => b.lines.length > 1)).toHaveLength(12);
     expect(leaderCrossings(boxes)).toEqual([]);
+  });
+
+  describe('in the narrow pane (400×530, the part filling its width)', () => {
+    const frame = { width: 400, height: 530 };
+    const outline = { x: 77, y: 195, width: 265, height: 180 };
+    const kept = (n: number) => {
+      const boxes = layoutFlags(scattered(n, outline), frame, outline, measure);
+      expectNoOverlap(boxes);
+      expectInside(boxes, frame);
+      return { text: boxes.filter((b) => b.lines.length > 1).length, crossings: leaderCrossings(boxes).length };
+    };
+    // A crossing left here passes under the box: with 8 flags or fewer none gives up its text for one.
+    it('6 flags all keep their text (2 leaders pass under a box)', () => {
+      expect(kept(6)).toEqual({ text: 6, crossings: 2 });
+    });
+    it('8 flags all keep their text (4 leaders pass under a box)', () => {
+      expect(kept(8)).toEqual({ text: 8, crossings: 4 });
+    });
+    it('10 flags: at least 7 keep their text', () => {
+      expect(kept(10).text).toBeGreaterThanOrEqual(7);
+    });
   });
 
   it('measures each box once with its text and once without', () => {
@@ -534,5 +573,82 @@ describe('the flag controls', () => {
     expect([cancelled, prevented]).toEqual([0, 0]);
     onKey({ key: 'Escape', preventDefault: () => prevented++ });
     expect([cancelled, prevented]).toEqual([1, 1]);
+  });
+});
+
+describe('leaders on a dark pane', () => {
+  it('get a light casing on a dark background, in the forms a theme gives, and none on a light one', () => {
+    for (const dark of ['#1b1b1b', '#000', 'rgb(27, 27, 27)', 'rgba(20, 22, 28, 1)', 'rgb(27 27 27)'])
+      expect(leaderCasing(dark), dark).toBe('rgba(255, 255, 255, 0.6)');
+    for (const light of ['#ffffff', '#f4f5f7', 'rgb(244, 245, 247)', '#FFF'])
+      expect(leaderCasing(light), light).toBeUndefined();
+  });
+
+  it('get no casing from a colour it cannot read', () => {
+    for (const odd of ['', 'transparent', 'hsl(0 0% 10%)', 'rgb(300, 0, 0)', '#12345'])
+      expect(leaderCasing(odd)).toBeUndefined();
+  });
+
+  /** A canvas context that records each stroke's colour, width and dashes. */
+  function recorder() {
+    const strokes: { style: string; width: number; dashed: boolean }[] = [];
+    let dash: number[] = [];
+    const ctx = {
+      strokeStyle: '',
+      fillStyle: '',
+      lineWidth: 1,
+      globalAlpha: 1,
+      font: '',
+      textAlign: '',
+      textBaseline: '',
+      save() {},
+      restore() {},
+      beginPath() {},
+      moveTo() {},
+      lineTo() {},
+      roundRect() {},
+      arc() {},
+      fill() {},
+      fillText() {},
+      setLineDash(d: number[]) {
+        dash = d;
+      },
+      stroke() {
+        strokes.push({ style: ctx.strokeStyle, width: ctx.lineWidth, dashed: dash.length > 0 });
+      },
+    };
+    return { ctx: ctx as unknown as CanvasRenderingContext2D, strokes };
+  }
+
+  const seen: FlagBox = {
+    id: 1,
+    pin: { x: 10, y: 10 },
+    box: { x: 50, y: 50, width: 40, height: 25 },
+    hidden: false,
+    lines: ['#1'],
+    leader: { x: 50, y: 60 },
+  };
+  const hidden: FlagBox = { ...seen, id: 2, hidden: true };
+
+  it('stroke each leader, dashed ones too, first wide in the casing and then in ink on top', () => {
+    const { ctx, strokes } = recorder();
+    drawFlags(ctx, [seen, hidden], 2, 'rgba(255, 255, 255, 0.6)');
+    const leaders = strokes.slice(0, 4);
+    expect(leaders.map((s) => [s.style, s.width, s.dashed])).toEqual([
+      ['rgba(255, 255, 255, 0.6)', 7, false],
+      ['rgba(20, 22, 28, 0.9)', 3, false],
+      ['rgba(255, 255, 255, 0.6)', 7, true],
+      ['rgba(20, 22, 28, 0.9)', 3, true],
+    ]);
+  });
+
+  it('leave a snapshot as it was without a casing: one ink stroke a leader', () => {
+    const { ctx, strokes } = recorder();
+    drawFlags(ctx, [seen, hidden], 1);
+    expect(strokes.slice(0, 2).map((s) => [s.style, s.width])).toEqual([
+      ['rgba(20, 22, 28, 0.9)', 1.5],
+      ['rgba(20, 22, 28, 0.9)', 1.5],
+    ]);
+    expect(strokes.every((s) => !s.style.startsWith('rgba(255'))).toBe(true);
   });
 });
