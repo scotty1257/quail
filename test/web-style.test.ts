@@ -130,7 +130,7 @@ describe('the browser stylesheet', () => {
   });
 
   it('caps field rows at the form width on wide pages, so a text field is not stretched across the page', () => {
-    const cap = 'max-width: calc(var(--spacing-8) * 24)';
+    const cap = 'max-width: var(--quail-page-width)';
     for (const selector of ['.inline-form', '.field-row']) {
       const rule =
         CSS.match(new RegExp(`(?:^|\\n)[^{}]*${selector.replace('.', '\\.')}[^{}]*\\{([^}]*)\\}`))?.[1] ?? '';
@@ -174,7 +174,8 @@ describe('the browser stylesheet', () => {
   it('gives links outside Markdown the link colour, the same as a row title that is a button', () => {
     const colour = /color:\s*var\(--color-text-accent\)/;
     for (const selector of ['a.row-title', 'button.row-title', 'a.page-link']) {
-      const rule = CSS.match(new RegExp(`(?:^|\\n|,\\s*)${selector.replace('.', '\\.')}[^{}]*\\{([^}]*)\\}`))?.[1] ?? '';
+      const rule =
+        CSS.match(new RegExp(`(?:^|\\n|,\\s*)${selector.replace('.', '\\.')}[^{}]*\\{([^}]*)\\}`))?.[1] ?? '';
       expect(rule, selector).toMatch(colour);
     }
     // Every anchor outside Markdown (which has its own .md a rule) carries one of those classes.
@@ -222,5 +223,11 @@ describe('the browser stylesheet', () => {
     for (const theme of THEMES) {
       expect(neutral('color-background-gray')[theme], theme).not.toBe(neutral('color-background-card')[theme]);
     }
+  });
+
+  it('names the reading width once, and every rule that caps at it uses the name', () => {
+    expect(CSS.match(/calc\(var\(--spacing-8\) \* 24\)/g)).toHaveLength(1);
+    expect(CSS).toMatch(/:root\s*\{[^}]*--quail-page-width:\s*calc\(var\(--spacing-8\) \* 24\)/);
+    expect(CSS.match(/max-width:\s*var\(--quail-page-width\)/g)?.length).toBeGreaterThanOrEqual(2);
   });
 });

@@ -1,4 +1,4 @@
-import { mkdtempSync, readdirSync, readFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, normalize } from 'node:path';
 import { build } from 'esbuild';
@@ -17,6 +17,12 @@ const WEB = join(ROOT, 'web', 'src');
 const PACKAGES = new Set(['react', 'react-dom', 'react-dom/client', 'react/jsx-runtime', 'zod', 'marked']);
 const isAllowedPackage = (spec: string) =>
   PACKAGES.has(spec) || spec.startsWith('@astryxdesign/core/') || spec === '@astryxdesign/theme-neutral/built';
+
+/**
+ * The ways Astryx's code can put a style on the page at run time: a <style> element made by hand or through JSX, or an
+ * inline style attribute set from script. The page's style-src 'self' refuses all of them.
+ */
+const STYLE_WRITER = /createElement\(['"]style['"]\)|setAttribute\(['"]style['"]|jsxs?\(['"]style['"]/;
 
 describe('the browser client', () => {
   it('bundles for the browser without Node built-ins', async () => {
@@ -49,8 +55,12 @@ describe('the browser client', () => {
 
   it("ships Astryx's popover placement rules as a file, because the page's policy refuses the injected style", async () => {
     const outdir = mkdtempSync(join(tmpdir(), 'quail-web-static-'));
-    await copyWebStatic(outdir);
-    expect(readFileSync(join(outdir, 'layer-rules.css'), 'utf8')).toBe(slideRulesCss());
+    try {
+      await copyWebStatic(outdir);
+      expect(readFileSync(join(outdir, 'layer-rules.css'), 'utf8')).toBe(slideRulesCss());
+    } finally {
+      rmSync(outdir, { recursive: true, force: true });
+    }
   });
 
   it("links that file under the id Astryx looks for, so it doesn't inject its own", () => {
@@ -86,7 +96,7 @@ describe('the browser client', () => {
     const dist = join(ROOT, 'node_modules/@astryxdesign/core/dist');
     const injectors = (readdirSync(dist, { recursive: true, encoding: 'utf8' }) as string[])
       .filter((f) => f.endsWith('.js'))
-      .filter((f) => readFileSync(join(dist, f), 'utf8').includes("createElement('style')"))
+      .filter((f) => STYLE_WRITER.test(readFileSync(join(dist, f), 'utf8')))
       .sort();
     const known = [
       'CodeBlock/highlightRanges.js',

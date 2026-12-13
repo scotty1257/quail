@@ -2,7 +2,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { applyTheme, getTheme, readTheme, setTheme, subscribeTheme, THEME_COLOR } from '../web/src/theme';
-import { chooseTheme, SettingsPage, THEME_OPTIONS } from '../web/src/views/Settings';
+import { chooseTheme, SettingsPage, THEME_OPTIONS, ThemeSelector } from '../web/src/views/Settings';
 
 const storing = (value: string | null) => ({ getItem: () => value });
 const throwing = () => {
@@ -70,6 +70,13 @@ describe('setTheme', () => {
 
 describe('the settings page', () => {
   it('has the Theme selector with Dark and Light, showing the current theme', () => {
+    // Static rendering reads useTheme's server value (dark), so the stored theme is checked on the selector itself.
+    const shown = (theme: 'dark' | 'light') =>
+      /role="combobox"[^>]*><span[^>]*>([^<]*)<\/span>/.exec(
+        renderToStaticMarkup(createElement(ThemeSelector, { theme })),
+      )?.[1];
+    expect(shown('light')).toBe('Light');
+    expect(shown('dark')).toBe('Dark');
     const html = renderToStaticMarkup(createElement(SettingsPage, { request: (() => new Promise(() => {})) as never }));
     expect(html).toMatch(/Theme/);
     expect(html).toContain('Dark');

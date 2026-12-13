@@ -18,7 +18,7 @@ const links = (html: string) =>
   }));
 
 describe('the app shell', () => {
-  it('has exactly one main landmark, the shell\'s own', () => {
+  it("has exactly one main landmark, the shell's own", () => {
     const html = render({ current: 'home' });
     expect(html.match(/<main\b|role="main"/g)).toHaveLength(1);
   });

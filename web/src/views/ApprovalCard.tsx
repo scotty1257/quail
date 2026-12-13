@@ -82,11 +82,7 @@ export function ApprovalCard({
   }
 
   return (
-    <Card
-      className={`approval risk-${block.risk}`}
-      role="region"
-      aria-label={`Approve ${block.tool}`}
-    >
+    <Card className={`approval risk-${block.risk}`} role="region" aria-label={`Approve ${block.tool}`}>
       <p className="approval-what">
         <span className="tool-name">{block.tool}</span> {block.label}
       </p>

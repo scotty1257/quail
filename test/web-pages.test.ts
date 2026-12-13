@@ -82,9 +82,10 @@ describe('the router', () => {
 const never = (() => new Promise(() => {})) as never;
 
 /**
- * Every input, select and textarea in `out` has a visible label: it sits inside `<label class="field-inline">`, or
- * a `<label for="ID">` names its id (how Astryx fields are labelled), or `aria-labelledby` points at one. A bare
- * `aria-label` does not count: it is read aloud but never seen.
+ * Every input, select and textarea in `out` is named by a label element or `aria-labelledby`, not a bare `aria-label`:
+ * it sits inside `<label class="field-inline">`, or a `<label for="ID">` names its id (how Astryx fields are
+ * labelled), or `aria-labelledby` points at one. This proves a label element exists in the markup, not that it is
+ * visible: Astryx can hide a label (`isLabelHidden`) and `<label for>` still counts.
  */
 function unlabelledFields(out: string): string[] {
   const outside = out.replace(/<label class="field-inline">.*?<\/label>/gs, '');

@@ -157,7 +157,10 @@ export function Fact({
             {memory.sessionId && (
               <>
                 {' '}
-                in <a className="page-link" href={`/c/${memory.sessionId}`}>this conversation</a>
+                in{' '}
+                <a className="page-link" href={`/c/${memory.sessionId}`}>
+                  this conversation
+                </a>
               </>
             )}
           </Text>

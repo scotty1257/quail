@@ -14,8 +14,8 @@ import { EmptyConversation } from './Brand';
 import { BusyLine } from './BusyLine';
 import { Composer } from './Composer';
 import { PromptDialog } from './PromptDialog';
-import { StatusBar } from './StatusBar';
 import { ErrorLine, Loading } from './page';
+import { StatusBar } from './StatusBar';
 import { type Answer, Transcript } from './Transcript';
 
 /**

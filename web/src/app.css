@@ -24,6 +24,11 @@
 
 /* == Frame == */
 
+/* One reading width: a form page, and the field rows on a wide page, stop here. */
+:root {
+  --quail-page-width: calc(var(--spacing-8) * 24);
+}
+
 /*
  * The shell's root is Astryx's fill height, 100dvh, which iOS Safari does not shrink for the on-screen keyboard.
  * trackViewport() writes the visual viewport's height to --viewport-height, so the composer stays above the keys. The
@@ -33,15 +38,10 @@
   height: var(--viewport-height, 100dvh);
 }
 
-/* The bird at 2x, 3x and 4x its 20 by 16 grid, always a whole multiple of the 40 by 32 base. */
+/* The bird at 2x and 4x its 20 by 16 grid, always a whole multiple so its edges stay hard. */
 .bird-sm {
   width: var(--spacing-10);
   height: var(--spacing-8);
-}
-
-.bird-md {
-  width: calc(var(--spacing-10) * 3 / 2);
-  height: calc(var(--spacing-8) * 3 / 2);
 }
 
 .bird-lg {
@@ -76,7 +76,7 @@
 }
 
 .page-frame-form {
-  max-width: calc(var(--spacing-8) * 24);
+  max-width: var(--quail-page-width);
 }
 
 .page-frame-wide {
@@ -124,7 +124,7 @@
 /* Field rows stay one form width on a wide page; a text field fills its row with the button beside it. */
 .inline-form,
 .field-row {
-  max-width: calc(var(--spacing-8) * 24);
+  max-width: var(--quail-page-width);
 }
 
 .inline-form > :where(div, label) {

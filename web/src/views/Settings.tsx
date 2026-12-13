@@ -195,6 +195,19 @@ export function chooseTheme(value: string | null): void {
   if (theme) setTheme(theme.value);
 }
 
+/** The Theme selector, showing `theme`; a choice is stored in this browser. */
+export function ThemeSelector({ theme }: { theme: Theme }): ReactNode {
+  return (
+    <Selector
+      label="Theme"
+      description="Kept in this browser. The terminal has its own setting, ui.background."
+      options={THEME_OPTIONS}
+      value={theme}
+      onChange={chooseTheme}
+    />
+  );
+}
+
 interface Devices {
   passkeys: { id: string; device: string; created: number; lastUsed: number | null }[];
   devices: { device: string; sessions: number; tokens: number; current: boolean }[];
@@ -254,13 +267,7 @@ export function SettingsPage({ request }: { request: Request }): ReactNode {
       <div className="page-section">
         <Heading level={2}>Appearance</Heading>
         <div className="field-row field-block">
-          <Selector
-            label="Theme"
-            description="Kept in this browser. The terminal has its own setting, ui.background."
-            options={THEME_OPTIONS}
-            value={theme}
-            onChange={chooseTheme}
-          />
+          <ThemeSelector theme={theme} />
         </div>
       </div>
       <LoadError what="settings" error={fields.error} onRetry={fields.reload} />
