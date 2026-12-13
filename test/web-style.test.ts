@@ -1325,6 +1325,34 @@ describe('the image viewer and the attached images', () => {
     expect(rule('.viewer-stage[data-cursor="text"]')).toMatch(/cursor:\s*text/);
   });
 
+  it('shows the pixels of a zoomed image as squares, so the edge of a black-out reads sharp', () => {
+    expect(rule('.viewer-canvas[data-magnified]')).toMatch(/image-rendering:\s*pixelated/);
+    expect(rule('.viewer-canvas')).not.toContain('image-rendering');
+  });
+
+  it('gives a finger 40px each way on the tools, their options and the zoom', () => {
+    const coarse = block.match(/@media \(pointer: coarse\)\s*\{([\s\S]*?)\n\}/)?.[1] ?? '';
+    const sized = selectorsWith(coarse, /min-block-size:\s*var\(--spacing-10\)/);
+    expect(sized).toEqual(['.viewer-choices button', '.viewer-tools button', '.viewer-zoom button']);
+    expect(selectorsWith(coarse, /min-inline-size:\s*var\(--spacing-10\)/)).toEqual(sized);
+    const core = readFileSync(join(ROOT, 'node_modules/@astryxdesign/core/dist/astryx.css'), 'utf8');
+    expect(core).toMatch(/--spacing-10:\s*2\.5rem/);
+  });
+
+  it('keeps the answers to the question before marks are dropped together, under it in a narrow window', () => {
+    expect(rule('.viewer-ask')).toMatch(/flex-wrap:\s*wrap/);
+    expect(rule('.viewer-ask > .viewer-actions')).toMatch(/flex-wrap:\s*nowrap/);
+    expect(rule('.viewer-question')).toMatch(/white-space:\s*nowrap/);
+  });
+
+  it('marks an edited thumbnail in its corner, on the surface colour, without taking its presses', () => {
+    const mark = rule('.attachment-edited');
+    expect(mark).toMatch(/position:\s*absolute/);
+    expect(mark).toMatch(/background-color:\s*var\(--color-background-surface\)/);
+    expect(mark).toMatch(/color:\s*var\(--color-text-primary\)/);
+    expect(mark).toMatch(/pointer-events:\s*none/);
+  });
+
   it('dims what a crop will remove, and outlines the area with handles a finger can take', () => {
     expect(rule('.viewer-box[data-kind="crop"]')).toMatch(/box-shadow:\s*0 0 0 calc\([^;]+\) var\(--color-overlay\)/);
     const handle = rule('.viewer-handle');

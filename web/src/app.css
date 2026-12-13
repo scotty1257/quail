@@ -2890,7 +2890,7 @@ li:hover > .message-meta > .message-actions {
   background-color: var(--color-background-gray);
 }
 
-.attachment-remove svg {
+.attachment-remove .lucide {
   inline-size: var(--spacing-3);
   block-size: var(--spacing-3);
 }
@@ -2900,6 +2900,22 @@ li:hover > .message-meta > .message-actions {
   position: absolute;
   inset: 0;
   content: "";
+}
+
+/* An image marked up in the viewer says so at the bottom corner of its thumbnail, in small type on the surface
+   colour so it reads over any picture. The thumbnail button is described by it. */
+.attachment-edited {
+  position: absolute;
+  inset-block-end: var(--spacing-1);
+  inset-inline-start: var(--spacing-1);
+  padding: 0 var(--spacing-1);
+  border: 1px solid var(--color-border-emphasized);
+  border-radius: var(--radius-inner);
+  background-color: var(--color-background-surface);
+  color: var(--color-text-primary);
+  font-size: var(--font-size-sm);
+  line-height: var(--spacing-4);
+  pointer-events: none;
 }
 
 /* The images sent with a message, under its bubble at the owner's side of the column. */
@@ -2959,6 +2975,11 @@ li:hover > .message-meta > .message-actions {
   flex: 1 1 calc(var(--spacing-8) * 6);
   min-inline-size: 0;
   margin: 0;
+}
+
+/* What the last use of the tool did (an area too small to black out) reads in the body colour, not as a hint. */
+.viewer-hint[data-notice] {
+  color: var(--color-text-primary);
 }
 
 /* Parts the colours from the sizes. */
@@ -3039,6 +3060,12 @@ li:hover > .message-meta > .message-actions {
 
 .viewer-canvas[hidden] {
   display: none;
+}
+
+/* Past 100% each pixel of the image is a square, as an image editor shows it: the edge of a blacked-out area and
+   the pixels beside it stay sharp instead of being blurred into each other. */
+.viewer-canvas[data-magnified] {
+  image-rendering: pixelated;
 }
 
 /* A rectangle being placed. White with a dark edge shows on any picture; an area to black out is already drawn
@@ -3160,7 +3187,7 @@ li:hover > .message-meta > .message-actions {
   touch-action: none;
 }
 
-.viewer-grip svg {
+.viewer-grip .lucide {
   inline-size: var(--spacing-4);
   block-size: var(--spacing-4);
 }
@@ -3215,6 +3242,27 @@ li:hover > .message-meta > .message-actions {
   margin-inline-start: auto;
 }
 
+/* The question before marks are dropped takes the whole foot: the question, then its two answers at the end. In a
+   narrow window the answers go under the question together, never one under the other, so the foot is no taller
+   than with the zoom and Cancel and Done in it. */
+.viewer-ask {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--spacing-2);
+  min-inline-size: 0;
+}
+
+.viewer-ask > .viewer-actions {
+  flex-wrap: nowrap;
+}
+
+.viewer-question {
+  white-space: nowrap;
+}
+
 /* Astryx's reset leaves a button bare, so the focus ring is added here. */
 .attachment-open:focus-visible,
 .attachment-remove:focus-visible,
@@ -3248,6 +3296,20 @@ li:hover > .message-meta > .message-actions {
   .viewer-grip {
     inline-size: var(--spacing-8);
     block-size: var(--spacing-8);
+  }
+
+  /* The tools and the zoom are pressed with a finger: 40px each way at least. Eight tools that size fill a phone's
+     row, so the toolbar's own gaps go: each button's press area is its gap. */
+  .viewer-tools button,
+  .viewer-choices button,
+  .viewer-zoom button {
+    min-inline-size: var(--spacing-10);
+    min-block-size: var(--spacing-10);
+  }
+
+  .viewer-tools .astryx-toolbar,
+  .viewer-tools .astryx-toolbar > div {
+    gap: 0;
   }
 }
 

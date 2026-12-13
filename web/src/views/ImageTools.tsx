@@ -9,19 +9,7 @@ import { IconButton } from '@astryxdesign/core/IconButton';
 import { Text } from '@astryxdesign/core/Text';
 import { ToggleButton } from '@astryxdesign/core/ToggleButton';
 import { Toolbar } from '@astryxdesign/core/Toolbar';
-import {
-  Crop,
-  Hand,
-  Highlighter,
-  type LucideProps,
-  Redo2,
-  RotateCcw,
-  Square,
-  Type,
-  Undo2,
-  ZoomIn,
-  ZoomOut,
-} from 'lucide-react';
+import { Crop, Hand, Highlighter, Redo2, RotateCcw, Type, Undo2, ZoomIn, ZoomOut } from 'lucide-react';
 import { type ComponentType, memo, type ReactNode, type SVGProps } from 'react';
 import {
   HIGHLIGHT_INKS,
@@ -37,9 +25,27 @@ import { ZOOM_STEP } from '../imageview';
 /** What the pointer does on the image: move it, or make one kind of mark. */
 export type ToolId = 'move' | 'highlight' | 'text' | 'redact' | 'crop';
 
-/** Lucide's square, filled with the black the tool draws: in the dark theme it stays black, inside a light outline. */
-const BlackSquare: ComponentType<SVGProps<SVGSVGElement>> = (props) => (
-  <Square {...(props as LucideProps)} fill={REDACT_COLOR} />
+/**
+ * Black out's icon: lines of text with a black bar across the middle one, as a redacted document looks. The bar is the
+ * black the tool draws inside an outline in the text colour, so it reads in the dark theme too.
+ */
+const BlackOutIcon: ComponentType<SVGProps<SVGSVGElement>> = (props) => (
+  <svg
+    xmlns="http://www.w3.org/2000/svg"
+    width={24}
+    height={24}
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth={2}
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden="true"
+    {...props}
+  >
+    <path d="M4 4h16M4 20h10" />
+    <rect x="3" y="8" width="18" height="8" rx="1.5" strokeWidth={1.5} fill={REDACT_COLOR} />
+  </svg>
 );
 
 /** The tools, in toolbar order, each with the line that says how to use it. */
@@ -65,7 +71,7 @@ export const TOOLS: { id: ToolId; name: string; icon: ComponentType<SVGProps<SVG
   {
     id: 'redact',
     name: 'Black out',
-    icon: BlackSquare,
+    icon: BlackOutIcon,
     hint: 'Drag over what to hide. The saved image keeps nothing of what was under it.',
   },
   {

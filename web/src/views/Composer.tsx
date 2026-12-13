@@ -100,6 +100,8 @@ export function Attachments({
             type="button"
             className="attachment-open"
             aria-label={`Open ${a.name}`}
+            // The mark on an edited image is its description, so the keyboard hears it with the button.
+            aria-describedby={a.edited ? `${a.id}-edited` : undefined}
             data-attachment={a.id}
             onClick={() => onOpen(a.id)}
             onKeyDown={(e) => {
@@ -118,6 +120,11 @@ export function Attachments({
           >
             <X aria-hidden="true" />
           </button>
+          {a.edited && (
+            <span id={`${a.id}-edited`} className="attachment-edited">
+              Edited
+            </span>
+          )}
         </li>
       ))}
     </ul>
@@ -311,7 +318,7 @@ export function Composer({
 
   /** Done in the viewer: the marked-up image takes the attachment's place, under the same id. */
   function replaceAttachment(id: string, edited: Picture) {
-    setAttached((now) => now.map((a) => (a.id === id ? { ...edited, id } : a)));
+    setAttached((now) => now.map((a) => (a.id === id ? { ...edited, id, edited: true } : a)));
     closeViewer(id);
   }
 

@@ -180,6 +180,9 @@ type OverlayDrag = { kind: 'box'; handle: Handle | 'move'; last: Point } | { kin
 /** The smallest font the box for typing is set in. Below 16px iOS Safari zooms the page when it takes focus. */
 const LEAST_INPUT_FONT = 16;
 
+const OPENING = 'Opening the image…';
+const CANNOT_SHOW = 'This image cannot be shown here. It is still attached, and is sent as it is.';
+
 const KEYS_VIEW =
   'Plus and minus zoom, 0 switches between the fit and actual size, and the arrow keys move a zoomed image.';
 const KEYS_ANNOTATE = ' With Text, Black out or Crop chosen, Enter places it in the middle of the image.';
@@ -490,6 +493,11 @@ export function ViewerPanel({
   useEffect(() => {
     if (asking) keepRef.current?.focus();
   }, [asking]);
+  /** Back to the marks: the question goes, and the keyboard returns to the image. */
+  function keepEditing() {
+    setAsking(false);
+    canvasRef.current?.focus({ preventScroll: true });
+  }
 
   /**
    * Done: exportEdit renders what the canvas shows (the marks, words being typed, a rectangle to black out still being
@@ -800,14 +808,17 @@ export function ViewerPanel({
   const shown = toScreen(view, crop, crop);
   const boxAt = box && toScreen(view, crop, box.rect);
   const draftAt = draft && toScreen(view, crop, draft);
-  // The box for typing is set at 16px or more and scaled to the size the text will be, so iOS does not zoom the page.
+  // The box for typing is set at 16px or more, so iOS does not zoom the page and small text can be read while it is
+  // typed; the mark it becomes is drawn at its own size, which may be smaller.
   // A label typed again keeps its own size and colour.
   const draftSize = draft?.size ?? textSize;
   const draftInk = draft?.color ?? inks.text;
   const drawnFont = draftSize * view.scale;
   const inputFont = Math.max(LEAST_INPUT_FONT, drawnFont);
-  const inputScale = drawnFont / inputFont;
-  const draftWidth = draft ? Math.max(measureText(draft.text || 'Text', draftSize).width, draftSize) * view.scale : 0;
+  // The words are measured at the size they are typed in, which is the size they are drawn at or larger.
+  const draftWidth = draft
+    ? (Math.max(measureText(draft.text || 'Text', draftSize).width, draftSize) * view.scale * inputFont) / drawnFont
+    : 0;
 
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: keys pressed anywhere in the viewer reach undo and redo here.
@@ -855,6 +866,8 @@ export function ViewerPanel({
         <canvas
           ref={canvasRef}
           className="viewer-canvas"
+          // Past 100% each pixel of the image shows as a square, so a blacked-out edge reads sharp, not blurred.
+          data-magnified={view.scale > 1 ? '' : undefined}
           role="img"
           aria-label={image.name}
           aria-describedby={hintId}
@@ -932,17 +945,17 @@ export function ViewerPanel({
                 lineHeight: TEXT_LINE,
                 color: draftInk,
                 caretColor: draftInk,
-                width: `${draftWidth / inputScale + inputFont}px`,
+                width: `${draftWidth + inputFont}px`,
                 height: `${inputFont * TEXT_LINE}px`,
-                transform: `scale(${inputScale})`,
               }}
             />
           </div>
         )}
-        {!base && !failed && <Spinner shade="subtle" label="Opening the image…" aria-label="Opening the image…" />}
+        {/* Silent: the viewer's own live region says it is opening, and has nothing left to say once it has. */}
+        {!base && !failed && <Spinner shade="subtle" label={OPENING} aria-hidden />}
         {failed && (
           <Text as="p" type="supporting" className="viewer-failed">
-            This image cannot be shown here. It is still attached, and is sent as it is.
+            {CANNOT_SHOW}
           </Text>
         )}
       </div>
@@ -957,33 +970,42 @@ export function ViewerPanel({
         </p>
       )}
       <div className="viewer-foot">
-        <ZoomControls
-          label={zoomLabel(view)}
-          fitted={fitted}
-          canZoomIn={view.scale < MAX_SCALE}
-          canZoomOut={!fitted}
-          canToggle={!fits}
-          onZoomIn={() => zoomBy(ZOOM_STEP)}
-          onZoomOut={() => zoomBy(1 / ZOOM_STEP)}
-          onToggle={toggleFit}
-        />
-        {annotating &&
-          (asking ? (
-            // biome-ignore lint/a11y/useSemanticElements: a fieldset draws a frame; this is a question and its two answers.
-            <div className="viewer-actions" role="group" aria-label="Discard your marks?">
-              <Text type="supporting">Discard your marks?</Text>
-              <Button ref={keepRef} variant="ghost" label="Keep editing" onClick={() => setAsking(false)} />
+        {annotating && asking ? (
+          // The question stands in the whole foot's place, zoom included, so on a phone it and its answers fit in the
+          // foot's height: the question on one line, its two answers together on the next.
+          // biome-ignore lint/a11y/useSemanticElements: a fieldset draws a frame; this is a question and its two answers.
+          <div className="viewer-ask" role="group" aria-label="Discard your marks?">
+            <Text type="supporting" className="viewer-question">
+              Discard your marks?
+            </Text>
+            <div className="viewer-actions">
+              <Button ref={keepRef} variant="ghost" label="Keep editing" onClick={keepEditing} />
               <Button variant="destructive" label="Discard" onClick={onClose} />
             </div>
-          ) : (
-            <div className="viewer-actions">
-              <Button variant="ghost" label="Cancel" isDisabled={saving} onClick={requestClose} />
-              <Button variant="primary" label="Done" isLoading={saving} onClick={() => void save()} />
-            </div>
-          ))}
+          </div>
+        ) : (
+          <>
+            <ZoomControls
+              label={zoomLabel(view)}
+              fitted={fitted}
+              canZoomIn={view.scale < MAX_SCALE}
+              canZoomOut={!fitted}
+              canToggle={!fits}
+              onZoomIn={() => zoomBy(ZOOM_STEP)}
+              onZoomOut={() => zoomBy(1 / ZOOM_STEP)}
+              onToggle={toggleFit}
+            />
+            {annotating && (
+              <div className="viewer-actions">
+                <Button variant="ghost" label="Cancel" isDisabled={saving} onClick={requestClose} />
+                <Button variant="primary" label="Done" isLoading={saving} onClick={() => void save()} />
+              </div>
+            )}
+          </>
+        )}
       </div>
       <p className="sr-only" role="status" aria-live="polite">
-        {said}
+        {failed ? CANNOT_SHOW : base ? said : OPENING}
       </p>
       <p id={hintId} className="sr-only">
         {annotating ? KEYS_VIEW + KEYS_ANNOTATE : KEYS_VIEW}

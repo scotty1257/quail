@@ -60,15 +60,19 @@ describe("the viewer's tools", () => {
     for (const t of TOOLS) {
       expect(named(out, t.name), t.name).toMatch(/aria-pressed="(true|false)"/);
     }
-    for (const icon of ['lucide-hand', 'lucide-highlighter', 'lucide-type', 'lucide-square', 'lucide-crop']) {
+    for (const icon of ['lucide-hand', 'lucide-highlighter', 'lucide-type', 'lucide-crop']) {
       expect(out).toContain(icon);
     }
   });
 
-  it('draw the Black out icon in the black the tool paints, in either theme', () => {
-    // currentColor would make it a white square in the dark theme: the opposite of what the tool does.
-    expect(tools()).toContain(`fill="${REDACT_COLOR}"`);
-    expect(tools()).not.toContain('fill="currentColor"');
+  it('draw Black out as lines of text with a bar across one, in the black the tool paints, in either theme', () => {
+    const button = tools().match(/<button\b[^>]*aria-label="Black out"[\s\S]*?<\/button>/)?.[0] ?? '';
+    // Two lines of text in the text colour, and a bar across the line between them.
+    expect(button).toMatch(/<path d="M4 4h16M4 20h10"/);
+    // currentColor would make it a white bar in the dark theme: the opposite of what the tool does.
+    expect(button).toMatch(new RegExp(`<rect [^>]*fill="${REDACT_COLOR}"`));
+    expect(button).toContain('stroke="currentColor"');
+    expect(button).not.toContain('fill="currentColor"');
   });
 
   it('press exactly the chosen tool', () => {
@@ -218,6 +222,17 @@ describe('the viewer', () => {
   it('has one polite live region for what just happened', () => {
     const out = panel({ onSave: noop });
     expect(out.match(/<p class="sr-only" role="status" aria-live="polite">/g)).toHaveLength(1);
+  });
+
+  it('says it is opening the image in its own live region, and keeps the spinner silent so nothing stale is left', () => {
+    const out = panel({ onSave: noop });
+    expect(out).toContain('<p class="sr-only" role="status" aria-live="polite">Opening the image…</p>');
+    // Astryx's spinner announces through a page-wide region that keeps its last words after the image has opened.
+    expect(out).toMatch(/<div aria-hidden="true" class="astryx-spinner[^"]*"[^>]*><span role="progressbar"/);
+  });
+
+  it('draws the image smooth at the fit, and square-pixelled only past 100%', () => {
+    expect(panel().match(/<canvas\b[^>]*>/)?.[0]).not.toContain('data-magnified');
   });
 
   it('opens in a dialog a press outside closes, named after the file, and closes when the dialog is dismissed', () => {

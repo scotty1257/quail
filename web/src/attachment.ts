@@ -12,6 +12,8 @@ export interface Attachment {
   mime: string;
   /** The file's bytes as base64, with no `data:` prefix. */
   data: string;
+  /** Marked up in the viewer: the thumbnail says so. */
+  edited?: boolean;
 }
 
 /** What the viewer shows and hands back: an attachment without its place in the composer. */

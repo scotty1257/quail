@@ -74,6 +74,14 @@ describe("the composer's attached images", () => {
     expect(html).toContain('aria-label="Remove holiday &quot;24&quot;.jpg"');
   });
 
+  it('marks an edited image with a small "Edited" that the thumbnail is described by, and only an edited one', () => {
+    const html = list([{ ...shot, edited: true }, photo]);
+    expect(html.match(/class="attachment-edited"/g)).toHaveLength(1);
+    expect(html).toContain(`<span id="${shot.id}-edited" class="attachment-edited">Edited</span>`);
+    expect(buttons(html)[0]).toContain(`aria-describedby="${shot.id}-edited"`);
+    expect(buttons(html)[2]).not.toContain('aria-describedby');
+  });
+
   it("shows the thumbnail from the image's own bytes, with no words of its own: the button names it", () => {
     const html = list([shot]);
     expect(html).toContain('<img src="data:image/png;base64,iVBORw0KGgo=" alt=""/>');
