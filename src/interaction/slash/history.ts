@@ -242,6 +242,12 @@ export async function cmdRewind(ctx: CommandContext) {
     );
   if (!cps.list.length)
     return notice(cps.offReason ?? 'No checkpoints yet — one is taken at the start of every turn', 'info');
+  // Its checkpoints' positions may name other turns than they were taken before (#211): refuse rather than guess.
+  if (!s.positionsKnown)
+    return notice(
+      "Rewind can't be used here: this conversation was summarised before quail kept track of where its turns begin, so it can't tell which turn a checkpoint belongs to. Nothing was changed.",
+      'warn',
+    );
   const sha = await host.pick({
     title: 'Rewind to before…',
     items: [...cps.list].reverse().map((cp) => ({ label: cp.label, value: cp.sha, hint: ago(cp.time) })),

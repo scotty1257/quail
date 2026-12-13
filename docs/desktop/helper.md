@@ -116,8 +116,9 @@ The helper never opens a listening socket. It talks only over its stdin and stdo
   shell run. Messages quail sends itself (plan feedback, automatic checks) are never counted. The number does not
   change when older turns are summarised to save context, and a replayed conversation carries the same numbers as
   the live turns did, so a client keeps the number with the message that started the turn (the shared reducer puts
-  it on the user block). It is counted from the first message the conversation still holds when it is opened, so
-  read it from the events and never work it out from a position on the screen.
+  it on the user block). The numbers stay the same when the conversation is closed and opened again, except in one
+  an older quail summarised, which counts from the first message it still holds; so read the number from the events
+  and never work it out from a position on the screen.
 - `session.revise` takes a `sessionId`, an `action` and optionally a `turn` number and a `text`, and changes an idle
   conversation at that message:
 

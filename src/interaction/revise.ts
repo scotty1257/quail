@@ -121,6 +121,10 @@ function whatHappened(plan: Revision): string {
   return `Message ${n} was replaced and sent again${dropped}.`;
 }
 
+/** Why /retry won't put files back in a conversation saved compacted before its positions were kept (#211). */
+const UNKNOWN_POSITIONS_RETRY =
+  "Didn't retry: this conversation was summarised before quail kept track of where its turns begin, so it can't tell which files to put back. /edit sends the message again and leaves the files as they are.";
+
 /**
  * Put the files back as they were before the turn at `at` (/retry), and return how many changed and the sentences
  * for what the restore left alone (a nested repository), as /rewind says them. /retry has no
@@ -129,6 +133,7 @@ function whatHappened(plan: Revision): string {
  */
 async function restoreTurnFiles(s: Session, at: number): Promise<{ restored: number; left: string[] } | Refusal> {
   const cps = s.checkpoints;
+  if (cps?.list.length && !s.positionsKnown) return refusal('files', UNKNOWN_POSITIONS_RETRY);
   const cp = cps?.list.findLast((c) => c.messageCount === s.position(at));
   if (!cps || !cp) return { restored: 0, left: [] };
   try {
@@ -157,7 +162,8 @@ async function restoreTurnFiles(s: Session, at: number): Promise<{ restored: num
 async function filesLeft(s: Session, plan: Revision): Promise<string> {
   const at = plan.turn.index;
   const cps = s.checkpoints;
-  const cp = cps?.list.findLast((c) => c.messageCount === s.position(at));
+  // Positions this conversation can't vouch for could name another turn's checkpoint (#211).
+  const cp = s.positionsKnown ? cps?.list.findLast((c) => c.messageCount === s.position(at)) : undefined;
   let changed = calledWriteTool(s.messages.slice(at));
   if (cps && cp) {
     try {
@@ -172,7 +178,7 @@ async function filesLeft(s: Session, plan: Revision): Promise<string> {
   if (!changed) return '';
   const [turns, they, them] = plan.later ? ['those turns', 'they', 'them'] : ['that turn', 'it', 'it'];
   const left = `The files ${turns} changed are as ${they} left them.`;
-  return cp
-    ? `${left} /rewind puts them back.`
-    : `${left} No checkpoint was taken before ${them}, so /rewind cannot put them back.`;
+  if (cp) return `${left} /rewind puts them back.`;
+  if (!s.positionsKnown) return `${left} /rewind cannot put them back in a conversation summarised by an older quail.`;
+  return `${left} No checkpoint was taken before ${them}, so /rewind cannot put them back.`;
 }

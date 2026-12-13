@@ -329,6 +329,7 @@ export class SessionHost {
       egress: resumed?.egress,
       pinned: resumed?.pinned,
       summary: resumed?.summary,
+      compacted: resumed?.compacted,
     });
     const live: Live = {
       session,

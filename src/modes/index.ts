@@ -37,7 +37,7 @@ import { groundTurn } from '../grounding';
 import { memoriesForPrompt } from '../memory';
 import { profileForPrompt } from '../memory/profile';
 import { NEVER_SAVED, WORTH_SAVING } from '../memory/worth';
-import type { Memory } from '../store/db';
+import type { CompactedCount, Memory } from '../store/db';
 
 const extra = (t: ToolDef): ToolDef => ({ ...t, tier: 'extra' });
 
@@ -433,6 +433,8 @@ export function createSession(o: {
   /** The pinned facts and summary saved with a resumed session (see SessionInit.pinned). */
   pinned?: PinnedFacts;
   summary?: string;
+  /** What compaction had taken from a resumed session (see SessionInit.compacted). */
+  compacted?: CompactedCount | null;
   /**
    * Load the user's and the project's skills (default true). Bench and eval pass false: their tool list must not depend
    * on the user's skill folders, so runs stay reproducible and comparable with earlier ones.
@@ -544,6 +546,7 @@ export function createSession(o: {
     egress: o.egress,
     pinned: o.pinned,
     summary: o.summary,
+    compacted: o.compacted,
     makeAgent: (parent, name) => {
       const def = agents.find((a) => a.name === name);
       return def ? createAgentSession(parent, def) : undefined;

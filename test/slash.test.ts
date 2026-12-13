@@ -528,7 +528,14 @@ describe('/rewind to a turn that a compaction summarised away', () => {
     const planRestore = vi.fn(async () => ({ conflicts: [], changed: [], untouched }));
     const checkpoints = { list: [cp], planRestore, restore };
     const indexAt = vi.fn(() => index);
-    const host = fakeHost({}, { checkpoints, indexAt, cutTo, save: vi.fn(), messages: [] } as never);
+    const host = fakeHost({}, {
+      checkpoints,
+      indexAt,
+      cutTo,
+      save: vi.fn(),
+      messages: [],
+      positionsKnown: true,
+    } as never);
     return { host, cp, restore, cutTo };
   }
 

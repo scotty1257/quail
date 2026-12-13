@@ -9,7 +9,7 @@ import type { AgentEvent, Session } from '../src/agent/session';
 import { shellContext } from '../src/attachments';
 import type { Fixture } from '../src/bench/fixture';
 import { type Config, DEFAULTS } from '../src/config';
-import { switchMode } from '../src/interaction/lifecycle';
+import { resumeSession, switchMode } from '../src/interaction/lifecycle';
 import { reviseConversation } from '../src/interaction/revise';
 import { runCommand } from '../src/interaction/slash';
 import type { CommandHost } from '../src/interaction/slash/host';
@@ -648,6 +648,128 @@ describe('cutting a session', () => {
         expect(existsSync(join(s.cwd, 'made.txt'))).toBe(false);
         expect(s.messages).toHaveLength(turn.index);
         expect(userTurns(s.messages, s.compactedTurns).map((t) => t.number)).toEqual([2]);
+      });
+    });
+
+    // The hub reopens a conversation it closed for being idle, and /resume and `quail -r` open saved ones: the
+    // positions checkpoints recorded must still name the same turns there (#211).
+    describe('reopened from its saved copy', () => {
+      const writes = (path: string, times = 1) => ({
+        tool_calls: [{ function: { name: 'write_file', arguments: { path, content: `${path} `.repeat(times) } } }],
+      });
+      const hostOf = (s: Session, over: Partial<CommandHost> = {}) =>
+        ({
+          session: () => s,
+          busy: () => false,
+          commands: () => [],
+          notice: vi.fn(),
+          say: vi.fn(),
+          pick: async () => undefined,
+          confirm: async () => undefined,
+          resetTranscript: async () => {},
+          refresh: () => {},
+          submit: async () => {},
+          ...over,
+        }) as unknown as CommandHost;
+      const on = (s: Session, name: string) => existsSync(join(s.cwd, name));
+
+      /**
+       * one.txt, then two.txt, then a turn that is compacted at its start and writes three.txt (or, `third: 'answers'`,
+       * only answers); saved and reopened.
+       */
+      async function reopened(third: 'writes' | 'answers' = 'writes') {
+        const s = await session({
+          checkpoints: true,
+          context: { default: 6000 },
+          watchdog: { requestSec: 0, maxTokens: 1000 },
+          compaction: { trigger: 50, target: 0.3, cooldownSteps: 100 },
+        });
+        // The first turn is long enough that the summary takes it out; the second stays.
+        fake.script = [writes('one.txt', 400), { content: 'wrote one' }, writes('two.txt'), { content: 'wrote two' }];
+        await go(s, 'write one.txt');
+        await go(s, 'write two.txt');
+        s.config.compaction = { trigger: 0.01, target: 0.3, cooldownSteps: 100 }; // the next step summarises first
+        fake.responder = (r) => (isCompaction(r) ? facts : undefined);
+        fake.script = third === 'writes' ? [writes('three.txt'), { content: 'wrote three' }] : [{ content: 'three' }];
+        const evs = await go(s, third === 'writes' ? 'write three.txt' : 'say three');
+        expect(evs.some((e) => e.type === 'compacted')).toBe(true);
+        expect(s.position(0)).toBeGreaterThan(0);
+        expect(userTurns(s.messages, s.compactedTurns)).toHaveLength(2); // the second turn and the third
+        await s.checkpoints!.idle();
+        const resumed = resumeSession(s, store.loadSession(s.id)!);
+        await resumed.checkpoints!.idle();
+        expect([resumed.position(0), resumed.position()]).toEqual([s.position(0), s.position()]);
+        expect(resumed.compactedTurns).toBe(s.compactedTurns);
+        return resumed;
+      }
+
+      it('/retry puts back only the last turn’s files: none, for a turn that wrote nothing', async () => {
+        const s = await reopened('answers');
+        const host = hostOf(s);
+        expect(await reviseConversation(host, { action: 'retry' })).toMatchObject({ ok: true });
+        expect(host.notice).toHaveBeenCalledWith('Retrying.', 'info');
+        expect([on(s, 'one.txt'), on(s, 'two.txt')]).toEqual([true, true]);
+        expect(s.messages.at(-1)).toMatchObject({ role: 'assistant', content: 'wrote two' });
+      });
+
+      // A reopened conversation does not know which of the last turn's changes were quail's (#42), so they are asked
+      // about: what matters here is that it is the last turn's checkpoint, and only its file, that is compared.
+      it('/retry compares the files with the last turn’s checkpoint: only three.txt is in question', async () => {
+        const s = await reopened();
+        const messages = [...s.messages];
+        const refused = await reviseConversation(hostOf(s), { action: 'retry' });
+        expect(refused).toMatchObject({ ok: false, reason: 'files' });
+        if (!refused.ok)
+          expect(refused.message).toMatch(/^Didn't retry: 1 file changed outside quail .*\(three\.txt\)/);
+        expect([on(s, 'one.txt'), on(s, 'two.txt'), on(s, 'three.txt')]).toEqual([true, true, true]);
+        expect(s.messages).toEqual(messages);
+      });
+
+      it('/rewind to the last turn puts back only its file and cuts where that turn began', async () => {
+        const s = await reopened();
+        const cp = s.checkpoints!.list.at(-1)!;
+        expect(cp.label).toBe('write three.txt');
+        const turn = userTurns(s.messages, s.compactedTurns).at(-1)!;
+        expect(turn.text).toBe('write three.txt');
+        const confirm = vi.fn(async () => 'overwrite');
+        expect(await runCommand(hostOf(s, { pick: async () => cp.sha, confirm }), '/rewind')).toBe('ran');
+        expect(confirm).toHaveBeenCalledWith(
+          expect.objectContaining({ title: expect.stringMatching(/^1 file changed/) }),
+        );
+        expect([on(s, 'one.txt'), on(s, 'two.txt'), on(s, 'three.txt')]).toEqual([true, true, false]);
+        expect(s.messages).toHaveLength(turn.index);
+        expect(s.messages.at(-1)).toMatchObject({ role: 'assistant', content: 'wrote two' });
+      });
+
+      it('saved before the count was kept and never summarised, its positions are known', async () => {
+        const s = await session({ checkpoints: true });
+        fake.script = [writes('one.txt'), { content: 'wrote one' }];
+        await go(s, 'write one.txt');
+        store.getDb().prepare('UPDATE sessions SET compacted = NULL WHERE id = ?').run(s.id);
+        const old = resumeSession(s, store.loadSession(s.id)!);
+        expect(old.positionsKnown).toBe(true);
+        expect([old.position(0), old.compactedTurns]).toEqual([0, 0]);
+      });
+
+      it('saved before the count was kept, /retry and /rewind refuse rather than guess', async () => {
+        const s = await session({ checkpoints: true });
+        fake.script = [writes('one.txt'), { content: 'wrote one' }];
+        await go(s, 'write one.txt');
+        await s.checkpoints!.idle();
+        // As an older quail saved a conversation it had compacted: a summary, and no count.
+        store.getDb().prepare('UPDATE sessions SET compacted = NULL, summary = ? WHERE id = ?').run('Task: x', s.id);
+        const old = resumeSession(s, store.loadSession(s.id)!);
+        await old.checkpoints!.idle();
+        const host = hostOf(old, { pick: vi.fn(async () => old.checkpoints!.list[0].sha) });
+        const messages = [...old.messages];
+        const refused = await reviseConversation(host, { action: 'retry' });
+        expect(refused).toMatchObject({ ok: false, reason: 'files' });
+        if (!refused.ok) expect(refused.message).toMatch(/summarised.*before.*\/edit/);
+        expect(await runCommand(host, '/rewind')).toBe('ran');
+        expect(host.pick).not.toHaveBeenCalled();
+        expect(host.notice).toHaveBeenCalledWith(expect.stringMatching(/summarised/), 'warn');
+        expect(old.messages).toEqual(messages);
+        expect(on(old, 'one.txt')).toBe(true);
       });
     });
 

@@ -2,6 +2,7 @@ import type { PinnedFacts } from '../agent/compaction';
 import type { Session } from '../agent/session';
 import { isMode, type Mode, routeModel } from '../config';
 import { createSession } from '../modes';
+import type { CompactedCount } from '../store/db';
 
 /**
  * What /exit (or /quit, or a second ctrl+c) does. A running turn is aborted first so quail leaves at once instead of
@@ -29,6 +30,8 @@ export interface SavedSession {
   /** The pinned facts compaction carried forward, and the summary rendered from them; absent before they were kept. */
   pinned?: PinnedFacts;
   summary?: string;
+  /** What compaction had taken from its front; null when saved before quail kept that. */
+  compacted?: CompactedCount | null;
 }
 
 /**
@@ -49,6 +52,7 @@ export function resumeSession(current: Session, saved: SavedSession): Session {
     egress: saved.egress ?? null,
     pinned: saved.pinned,
     summary: saved.summary,
+    compacted: saved.compacted,
     rules: current.cliRules,
   });
   next.auto = current.auto;

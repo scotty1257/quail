@@ -87,10 +87,13 @@ describe('commands without the terminal UI', () => {
       conflicts: vi.fn(async () => [conflict]),
       restore,
     };
-    const { host } = recordingHost({ checkpoints, truncate: vi.fn(), save: vi.fn(), indexAt: () => 0 } as never, {
-      pick: vi.fn(async () => 'abc'),
-      confirm: vi.fn(async () => 'cancel'),
-    });
+    const { host } = recordingHost(
+      { checkpoints, truncate: vi.fn(), save: vi.fn(), indexAt: () => 0, positionsKnown: true } as never,
+      {
+        pick: vi.fn(async () => 'abc'),
+        confirm: vi.fn(async () => 'cancel'),
+      },
+    );
     await runCommand(host, '/rewind');
     expect(host.pick).toHaveBeenCalledWith(expect.objectContaining({ title: 'Rewind to before…' }));
     const asked = vi.mocked(host.confirm).mock.calls[0][0];

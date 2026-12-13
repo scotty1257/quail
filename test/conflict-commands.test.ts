@@ -18,6 +18,7 @@ function fakeHost(cwd: string, session: Partial<Session> = {}) {
     messages: [],
     position: (index = 0) => index,
     indexAt: (position: number) => position,
+    positionsKnown: true,
     ...session,
   } as unknown as Session;
   const host: SlashHost = {

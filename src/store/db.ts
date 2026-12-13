@@ -77,6 +77,9 @@ function initSchema(handle: DB): void {
     addColumn(handle, 'sessions', 'summary', 'TEXT');
     // The session's /rewind checkpoints (JSON), so a resumed conversation can still rewind its earlier turns (#42).
     addColumn(handle, 'sessions', 'checkpoints', 'TEXT');
+    // What compaction took from the front (JSON CompactedCount), so a resumed conversation's positions match its
+    // checkpoints (#211); NULL for sessions saved before it was kept.
+    addColumn(handle, 'sessions', 'compacted', 'TEXT');
     // Kinds, sources, soft deletes and the memory journal (src/store/memory.ts); adopts rows from before it.
     journal.migrateMemorySchema(handle, addColumn);
     handle.exec('COMMIT');
@@ -210,11 +213,12 @@ export function saveSession(
   const now = Date.now();
   getDb()
     .prepare(
-      `INSERT INTO sessions (id, mode, model, title, cwd, created, updated, messages, egress, pinned, summary, checkpoints) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO sessions (id, mode, model, title, cwd, created, updated, messages, egress, pinned, summary, checkpoints, compacted) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(id) DO UPDATE SET mode = excluded.mode, model = excluded.model, title = COALESCE(excluded.title, sessions.title),
          updated = excluded.updated, messages = excluded.messages, egress = excluded.egress,
          pinned = excluded.pinned, summary = excluded.summary,
-         checkpoints = COALESCE(excluded.checkpoints, sessions.checkpoints)`,
+         checkpoints = COALESCE(excluded.checkpoints, sessions.checkpoints),
+         compacted = COALESCE(excluded.compacted, sessions.compacted)`,
     )
     .run(
       s.id,
@@ -229,6 +233,7 @@ export function saveSession(
       kept.pinned ? JSON.stringify(kept.pinned) : null,
       kept.summary || null,
       kept.checkpoints ? JSON.stringify(kept.checkpoints) : null,
+      kept.compacted ? JSON.stringify(kept.compacted) : null,
     );
 }
 
@@ -281,6 +286,7 @@ type StoredSession = SessionRow & {
   egress?: string | null;
   pinned?: string | null;
   summary?: string | null;
+  compacted?: string | null;
 };
 
 /** A saved session as loadSession and latestSession return it, with its messages read. */
@@ -377,6 +383,7 @@ function loaded(row: StoredSession | undefined, which?: (row: SessionRow) => str
     egress: row.egress ?? null,
     pinned: parsePinnedJson(row.pinned),
     summary: row.summary ?? undefined,
+    compacted: parseCompacted(row.compacted),
   };
 }
 
@@ -418,6 +425,31 @@ interface SavedKept {
   summary?: string;
   /** Saved only: loadCheckpoints reads them back, for code-mode sessions that keep checkpoints. */
   checkpoints?: SavedCheckpoint[];
+  /**
+   * What compaction took from the front of the conversation. Null when it is not known: the session was saved
+   * before quail kept it (or the stored value is damaged). Saving without it keeps what the row has.
+   */
+  compacted?: CompactedCount | null;
+}
+
+/** Messages and owner's messages compaction has removed from the front of a conversation (Session.position). */
+export interface CompactedCount {
+  /** Messages removed (Session.compactedAway): what turns a checkpoint's position back into an index. */
+  away: number;
+  /** The owner's messages among them (Session.compactedTurns): what message numbers count on from. */
+  turns: number;
+}
+
+/** The stored count, or null when there is none or it is not two whole numbers. */
+function parseCompacted(raw: string | null | undefined): CompactedCount | null {
+  if (!raw) return null;
+  try {
+    const c = JSON.parse(raw) as Partial<CompactedCount>;
+    const whole = (n: unknown): n is number => Number.isSafeInteger(n) && (n as number) >= 0;
+    return whole(c?.away) && whole(c?.turns) ? { away: c.away, turns: c.turns } : null;
+  } catch {
+    return null;
+  }
 }
 
 /** The stored pinned facts; NULL or damaged JSON gives undefined, so the session starts with none. */

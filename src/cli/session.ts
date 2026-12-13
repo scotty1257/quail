@@ -148,6 +148,7 @@ export async function sessionCommand(config: Config, { sub, positionals, values,
     egress: resumed?.egress,
     pinned: resumed?.pinned,
     summary: resumed?.summary,
+    compacted: resumed?.compacted,
     rules: { allow: values.allow ?? [], deny: values.deny ?? [] },
   });
   if (values.think) session.think = true;

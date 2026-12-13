@@ -28,7 +28,7 @@ import { localSampling } from '../localmodels';
 import { stopLspIn } from '../lsp';
 import { canSandbox, pathRunsFromWritable } from '../sandbox';
 import { loadSettings, type Rules, readBlocked, runHooks, type Settings, saveRule, suggestRule } from '../settings';
-import { deleteSessions, saveSession } from '../store/db';
+import { type CompactedCount, deleteSessions, saveSession } from '../store/db';
 import { SessionPerf, type StepType, setTelemetry } from '../telemetry';
 import { estimateTokens } from '../tokens';
 import { toolSurface } from '../tools/meta';
@@ -126,6 +126,11 @@ export interface SessionInit {
   /** The pinned facts and summary a saved session carried (see saveSession); absent for one saved before they were kept. */
   pinned?: PinnedFacts;
   summary?: string;
+  /**
+   * What compaction had taken from the front of a saved session; null when it was saved before quail kept that, and
+   * absent for a new conversation.
+   */
+  compacted?: CompactedCount | null;
   /** Subagents: don't persist, don't run turn-level hooks or verify. */
   ephemeral?: boolean;
   /** Extra permission rules from the command line. */
@@ -179,6 +184,11 @@ export class Session {
    * buttons) count from the conversation's first message, so they stay the same across a compaction.
    */
   compactedTurns = 0;
+  /**
+   * False for a conversation saved compacted by a quail that did not keep compactedAway: its positions may not be
+   * the ones its checkpoints recorded, so /retry and /rewind refuse rather than put back another turn's files (#211).
+   */
+  positionsKnown = true;
   summary = '';
   title: string | null;
   lastPromptTokens = 0;
@@ -266,6 +276,13 @@ export class Session {
     this.title = o.title ?? null;
     if (o.pinned) this.pinned = o.pinned;
     if (o.summary) this.summary = o.summary;
+    if (o.compacted) {
+      this.compactedAway = o.compacted.away;
+      this.compactedTurns = o.compacted.turns;
+    } else if (o.compacted === null) {
+      // Saved without the count: one that never compacted has none to lose, and one that did holds a summary.
+      this.positionsKnown = !this.summary && !this.messages.some((m) => LEADING_SUMMARY.test(m.content));
+    }
     this.buildSystem = o.systemPrompt;
     this.beforeTurn = o.beforeTurn;
     this.makeAgent = o.makeAgent;
@@ -395,7 +412,13 @@ export class Session {
         { id: this.id, mode: this.mode, model: this.model, title: this.title, cwd: this.cwd },
         this.messages,
         this.egress.taint ?? '',
-        { pinned: this.pinned, summary: this.summary, checkpoints: this.checkpoints?.list },
+        {
+          pinned: this.pinned,
+          summary: this.summary,
+          checkpoints: this.checkpoints?.list,
+          // Unknown stays unknown: saving 0 would claim positions this conversation can't vouch for.
+          compacted: this.positionsKnown ? { away: this.compactedAway, turns: this.compactedTurns } : null,
+        },
       );
     } catch {}
   }
@@ -418,6 +441,7 @@ export class Session {
     this.messages = [];
     this.compactedAway = 0;
     this.compactedTurns = 0;
+    this.positionsKnown = true;
     this.recorder.markRewritten();
     this.perf = new SessionPerf();
     this.turns = 0;
@@ -609,6 +633,7 @@ export class Session {
    */
   continuePositions(from: Session) {
     this.compactedAway = from.compactedAway;
+    this.positionsKnown = from.positionsKnown;
   }
 
   /**
