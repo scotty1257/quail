@@ -140,7 +140,7 @@ describe('how much the page keeps', () => {
     expect(Object.keys(state.byBlock)).not.toContain('t0:1');
   });
 
-  it('lets the images under messages go when the transcript is rebuilt, and keeps a send still waiting for its reply', () => {
+  it('lets the images under messages go when the transcript is rebuilt, and keeps a send awaiting its reply', () => {
     let state = settled(3, 10);
     const waiting = send('later', ['W']);
     state = rememberSend(state, waiting);

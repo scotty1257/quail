@@ -3,11 +3,11 @@
  * finished drag does, whether closing would lose anything, and what Done hands back. One rule runs through it:
  *
  * **What is drawn is what is sent.** The export is rendered from exactly the marks the canvas shows, the pending ones
- * included: the canvas draws `shownOps`, and Done renders `shownOps` of the same marks and the same pending state
- * onto the image that replaces the attachment. A rectangle to black out that is still being placed or dragged is
- * painted black on the screen, so Done blacks it out too. A crop still being placed is applied by Done only when the preview already
- * shows its result; this viewer's preview never does (it dims what the crop would cut, over the whole image), so Done
- * is refused with "Apply or cancel the crop first." until the owner settles it.
+ * included: the canvas and Done both draw through `drawShown`, the same marks and the same pending state, so the
+ * image that replaces the attachment is what was on the screen. A rectangle to black out that is still being placed
+ * or dragged is painted black on the screen, so Done blacks it out too. A crop still being placed is applied by Done
+ * only when the preview already shows its result; this viewer's preview never does (it dims what the crop would cut,
+ * over the whole image), so Done is refused with "Apply or cancel the crop first." until the owner settles it.
  */
 import {
   type Action,
