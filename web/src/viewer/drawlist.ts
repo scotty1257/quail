@@ -194,3 +194,12 @@ export function idKinds(numbers: Scene['numbers']): PieceKind[] {
   if (numbers === 'vertices') return ['face', 'vertex'];
   return ['face'];
 }
+
+/**
+ * The factor for points' sizes in a capture. three multiplies a points material's size by the renderer's pixel ratio
+ * (right for the pane, whose canvas has ratio × its CSS pixels), but a capture's target is exactly SNAPSHOT pixels:
+ * without this, a 7-pixel vertex is 14 pixels on a Retina display and the snapshot differs from machine to machine.
+ */
+export function capturePointScale(pixelRatio: number): number {
+  return pixelRatio > 0 ? 1 / pixelRatio : 1;
+}

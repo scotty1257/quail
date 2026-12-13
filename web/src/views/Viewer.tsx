@@ -301,7 +301,8 @@ export function Viewer({ source }: { source: ViewerSource }): ReactNode {
       // The drag is over: its camera goes now, so a snapshot asked next shows it.
       flushCamera();
       if (sync.current.dragEnd()) takeEngineCamera();
-      if (!clicked || e.button === 2) return;
+      // While the part cannot be picked (loading, another mesh, a lost context) a click would clear the selection.
+      if (!clicked || e.button === 2 || !renderer.current?.ready) return;
       const piece = renderer.current?.pieceAt(e.offsetX, e.offsetY, kindRef.current);
       const now = scene.current?.selection ?? [];
       source.sendSelection(nextSelection(now, piece, was.shift));
@@ -393,6 +394,7 @@ export function Viewer({ source }: { source: ViewerSource }): ReactNode {
               label="Clip axis"
               size="sm"
               value={shownClip.axis}
+              isDisabled={disabled}
               onChange={(axis) => changeClip({ axis: axis as Clip['axis'] })}
             >
               <SegmentedControlItem value="x" label="X" />
@@ -407,11 +409,18 @@ export function Viewer({ source }: { source: ViewerSource }): ReactNode {
                 max={1}
                 step={0.01}
                 value={shownClip.position}
+                isDisabled={disabled}
                 valueDisplay="none"
                 onChange={(position: number) => changeClip({ position })}
               />
             </div>
-            <Button variant="ghost" size="sm" label="Flip" onClick={() => changeClip({ flip: !shownClip.flip })} />
+            <Button
+              variant="ghost"
+              size="sm"
+              label="Flip"
+              onClick={() => changeClip({ flip: !shownClip.flip })}
+              isDisabled={disabled}
+            />
           </>
         )}
       </div>

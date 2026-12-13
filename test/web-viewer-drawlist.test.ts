@@ -7,7 +7,14 @@ import { readModel } from '../src/model3d/read';
 import { newScene, type Scene } from '../src/model3d/scene';
 import { dot } from '../src/model3d/vec';
 import { decodePart, encodePart, type WirePart } from '../src/model3d/wire';
-import { drawList, faceOutline, idKinds, labelsOnScreen, meshBuffers } from '../web/src/viewer/drawlist';
+import {
+  capturePointScale,
+  drawList,
+  faceOutline,
+  idKinds,
+  labelsOnScreen,
+  meshBuffers,
+} from '../web/src/viewer/drawlist';
 
 const fixture = (name: string) => join(__dirname, 'fixtures', 'model3d', name);
 const FILE = { path: '/parts/plate-hole.stl', size: 1, mtimeMs: 1 };
@@ -128,5 +135,12 @@ describe('what the id pass draws', () => {
     expect(idKinds('faces')).toEqual(['face']);
     expect(idKinds('edges')).toEqual(['face', 'edge']);
     expect(idKinds('vertices')).toEqual(['face', 'vertex']);
+  });
+});
+
+describe('points in a capture', () => {
+  it('undo the display pixel ratio three applies, so a vertex is the same size in every snapshot', () => {
+    for (const ratio of [1, 2, 3]) expect(7 * capturePointScale(ratio) * ratio).toBeCloseTo(7, 9);
+    expect(capturePointScale(0)).toBe(1);
   });
 });

@@ -38,6 +38,7 @@ import { SNAPSHOT } from '../../../src/model3d/pick';
 import type { Scene } from '../../../src/model3d/scene';
 import type { WirePart } from '../../../src/model3d/wire';
 import {
+  capturePointScale,
   type DrawList,
   drawList,
   faceIndex,
@@ -78,6 +79,8 @@ const EDGE_COLOR = '#3a3f47';
 const PICK_RADIUS = 8;
 /** Edges and vertices in the id pass: vertices as squares this many pixels wide so a snapshot can count them. */
 const VERTEX_ID_SIZE = 7;
+/** Selected vertices, drawn as accent squares this many pixels wide. */
+const SELECTED_POINT_SIZE = 8;
 /** The share of the accent mixed into a selected face, so a selection shows even where its outline is hidden. */
 const SELECTED_TINT = 0.35;
 /** The light's share of π, the intensity at which three's Lambert surface shows its full colour. */
@@ -255,6 +258,23 @@ export class PartRenderer {
    * `hiddenFlags`; it is empty until then.
    */
   capture(numbers: Scene['numbers'], scale = 1): Capture {
+    this.scalePoints(capturePointScale(this.renderer.getPixelRatio()));
+    try {
+      return this.drawCapture(numbers, scale);
+    } finally {
+      this.scalePoints(1);
+    }
+  }
+
+  /** Points' sizes times `factor`: three multiplies them by the pixel ratio, which a capture must not inherit. */
+  private scalePoints(factor: number): void {
+    const o = this.objects;
+    if (!o) return;
+    (o.idVertices.material as PointsMaterial).size = VERTEX_ID_SIZE * factor;
+    (o.highlightPoints.material as PointsMaterial).size = SELECTED_POINT_SIZE * factor;
+  }
+
+  private drawCapture(numbers: Scene['numbers'], scale: number): Capture {
     const o = this.objects;
     const scene = this.scene;
     if (!o || !scene || this.lost) throw new Error('no part is drawn yet');
@@ -373,14 +393,6 @@ export class PartRenderer {
   private applyClip(list: DrawList): void {
     const o = this.objects as PartObjects;
     const clip = list.clip;
-    // Uncut, only faces turned to the eye are drawn in the id pass: a back face's depth can tie a front face's along
-    // the part's silhouette and win a line of pixels, naming a piece no one can see. Cut, the inside shows, so both.
-    const side = clip ? DoubleSide : FrontSide;
-    const idMaterial = o.idFaces.material as MeshBasicMaterial;
-    if (idMaterial.side !== side) {
-      idMaterial.side = side;
-      idMaterial.needsUpdate = true;
-    }
     this.clipPlanes.length = 0;
     if (clip) this.clipPlanes.push(this.clipPlane.set(new Vector3(...clip.normal), clip.constant));
     for (const { group, cap } of o.caps) {
@@ -575,8 +587,11 @@ function buildObjects(part: WirePart, clipPlanes: Plane[]): Omit<PartObjects, 'm
     material(
       new MeshBasicMaterial({
         vertexColors: true,
-        // applyClip sets it per scene: the front only, or both sides under a cut.
-        side: FrontSide,
+        // Both sides, as the engine's visibility test counts them: STL winding is often inconsistent and nothing
+        // reorients it, so front-only would cull a face wound inwards (or a whole part exported inside out) and name
+        // far faces at near faces' pixels. The one-pixel tie a back face can win along the silhouette is a sliver,
+        // which pieceAnchors leaves out of the numbers and of `visible`.
+        side: DoubleSide,
         polygonOffset: true,
         polygonOffsetFactor: 1,
         polygonOffsetUnits: 1,
@@ -629,7 +644,7 @@ function buildObjects(part: WirePart, clipPlanes: Plane[]): Omit<PartObjects, 'm
   );
   const highlightPoints = new Points(
     new BufferGeometry(),
-    material(new PointsMaterial({ size: 8, sizeAttenuation: false, clippingPlanes: clipPlanes })),
+    material(new PointsMaterial({ size: SELECTED_POINT_SIZE, sizeAttenuation: false, clippingPlanes: clipPlanes })),
   );
 
   const caps = [0, 1].map((n) => capFor(part, surface, n === 1, clipPlanes, material, geometries));
