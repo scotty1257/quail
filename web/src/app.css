@@ -87,15 +87,15 @@
 }
 
 /*
- * Recent's label, its date labels and its titles start where the pages' labels do: after a row's 8px padding, its
- * 16px icon and the 8px gap, which is also the indent Astryx gives a nested row. So the pages' text and Recent read
- * as one column, with the icons out in the margin. A date label is the title of one of Astryx's sections, whose header
- * is the section's first child; StyleX gives it no class of its own.
+ * Recent's label, its date labels and its titles start where the pages' icons do, after a row's own 8px padding, as
+ * the lists in the app the owner modelled this on do: a title gets the icon's width back before its ellipsis. A date
+ * label is the title of one of Astryx's sections, whose header is the section's first child; StyleX gives it no class
+ * of its own.
  */
 .shell-recent-label,
 .shell-recent-group > :first-child,
 .shell-recent-title {
-  padding-inline-start: calc(var(--spacing-2) + var(--spacing-6));
+  padding-inline-start: var(--spacing-2);
 }
 
 /*

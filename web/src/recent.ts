@@ -53,9 +53,9 @@ export async function loadRecent(request: Connection['request']): Promise<SavedC
 }
 
 /** The date groups Recent lists its conversations under, newest first. */
-export const RECENT_GROUPS = ['Today', 'Last 7 days', 'Older'] as const;
+const RECENT_GROUPS = ['Today', 'Last 7 days', 'Older'] as const;
 
-export type RecentGroupLabel = (typeof RECENT_GROUPS)[number];
+type RecentGroupLabel = (typeof RECENT_GROUPS)[number];
 
 /**
  * Recent's conversations under their date groups, by when each was last saved, in local days: today, the seven days

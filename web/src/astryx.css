@@ -44,8 +44,8 @@
 
 /*
  * The selected page in the sidebar: a neutral step up from the sidebar, with its text and icon in the primary colour,
- * so purple stays for actions and links. A hovered row gets the lighter --color-overlay-hover, painted over this
- * fill, so a hovered row and the selected one stay apart in both themes.
+ * so purple stays for actions and links. This unlayered rule beats Astryx's layered hover, so the selected row keeps
+ * this fill under the pointer, and other rows hover with the lighter --color-overlay-hover: the two stay apart.
  */
 .astryx-side-nav-item[data-selected] {
   background-color: var(--color-overlay-pressed);

@@ -1,7 +1,7 @@
 import { SideNavRenderContext } from '@astryxdesign/core/SideNav';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { loadSidebar } from '../web/src/sidebar';
 import { viewportHeight } from '../web/src/viewport';
 import { Shell, ShellHeading } from '../web/src/views/Shell';
@@ -34,6 +34,8 @@ const recentList = (html: string) => {
 };
 
 const DAY = 86_400_000;
+/** Noon on a fixed day: Recent groups by the clock, so a run that crossed midnight would move a row between groups. */
+const NOW = new Date(2026, 11, 12, 12).getTime();
 
 const links = (html: string) =>
   [...html.matchAll(/<a [^>]*?href="([^"]*)"[^>]*>/g)].map((m) => ({
@@ -42,7 +44,15 @@ const links = (html: string) =>
     tag: m[0],
   }));
 
-afterEach(() => loadSidebar(undefined));
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(NOW);
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  loadSidebar(undefined);
+});
 
 describe('the app shell', () => {
   it("has exactly one main landmark, the shell's own", () => {
@@ -151,9 +161,9 @@ describe('the app shell', () => {
       current: 'conversation' as const,
       currentId: 'b',
       recent: [
-        { id: 'a', title: 'Alpha', updated: Date.now() },
-        { id: 'b', title: 'Beta', updated: Date.now() - 3 * DAY },
-        { id: 'c', title: 'Gamma', updated: Date.now() - 30 * DAY },
+        { id: 'a', title: 'Alpha', updated: NOW },
+        { id: 'b', title: 'Beta', updated: NOW - 3 * DAY },
+        { id: 'c', title: 'Gamma', updated: NOW - 30 * DAY },
       ],
     };
 
@@ -192,7 +202,7 @@ describe('the app shell', () => {
     });
 
     it('leaves out a date group with no conversations', () => {
-      const list = recentList(render({ current: 'home', recent: [{ id: 'a', title: 'Alpha', updated: Date.now() }] }));
+      const list = recentList(render({ current: 'home', recent: [{ id: 'a', title: 'Alpha', updated: NOW }] }));
       expect(list).toContain('>Today<');
       expect(list).not.toContain('Last 7 days');
       expect(list).not.toContain('Older');
@@ -224,8 +234,8 @@ describe('the app shell', () => {
       current: 'conversation' as const,
       currentId: 'b',
       recent: [
-        { id: 'a', title: 'Alpha', updated: Date.now() },
-        { id: 'b', title: 'Beta', updated: Date.now() },
+        { id: 'a', title: 'Alpha', updated: NOW },
+        { id: 'b', title: 'Beta', updated: NOW },
       ],
     };
     /** The rail's Recent button, which opens the list beside it. */
@@ -256,7 +266,7 @@ describe('the app shell', () => {
   });
 
   it('marks Recent so the stylesheet can set it apart from the pages, in the sidebar and the rail', () => {
-    const recent = [{ id: 'a', title: 'Alpha', updated: Date.now() }];
+    const recent = [{ id: 'a', title: 'Alpha', updated: NOW }];
     expect(render({ current: 'home', recent })).toMatch(/<div class="shell-recent"/);
     stored({ 'quail.sidebar.collapsed': 'true' });
     const rail = render({ current: 'home', recent }).match(/<button[^>]*aria-label="Recent"[^>]*>/)?.[0];

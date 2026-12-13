@@ -291,9 +291,9 @@ describe('the browser stylesheet', () => {
       .map((m) => m[2])
       .join('');
 
-  it("sets Recent's label, date labels and titles on the pages' text line: row padding, an icon and its gap", () => {
-    // A page row pads 8px (--spacing-2), then a 16px icon and an 8px gap: Astryx's own indent for a nested row.
-    const indent = /padding-inline-start:\s*calc\(var\(--spacing-2\) \+ var\(--spacing-6\)\)/;
+  it("sets Recent's label, date labels and titles on the pages' icon line: a page row's own padding", () => {
+    // A page row pads 8px (--spacing-2) before its icon; Recent's text starts there, as the reference app's lists do.
+    const indent = /padding-inline-start:\s*var\(--spacing-2\)\s*;/;
     for (const selector of ['.shell-recent-label', '.shell-recent-group > :first-child', '.shell-recent-title']) {
       expect(declarations(selector), selector).toMatch(indent);
     }
