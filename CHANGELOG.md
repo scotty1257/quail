@@ -53,6 +53,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - `quail pull`, `/model`, `quail models` and `quail doctor` show a model's size and no longer judge whether it fits in memory: no "too big", "tight fit" or "fits" labels, no refusal or second enter for a big quant, and `quail pull --force` is gone. With no quant named, `quail pull` takes Q4_K_M, or lists the quants and their sizes when the repo has none.
 
 ### Fixed
+- **Memory saves far less.** quail now remembers only lasting things you say about yourself (who you are, a standing preference, a relationship, a routine, a goal, a long-running project) or what you ask it to remember. Questions, things it looked up, the task at hand and its own replies are no longer saved, and in code, work and ask mode only an explicit "remember that…" is. A reworded fact updates the memory it repeats instead of adding another, and the notice says "Updated" when it did. Memories already saved are not touched: `/memory` lists them and `quail memory rm <id>` forgets one.
 - After `/model <name>` or `/heavy`, every client's status line shows the new model at once, and switching by name now says when a hosted model sends your messages to its provider.
 - Continuing in a folder whose latest conversation is already open, in quail web or the desktop app, now joins that
   conversation instead of starting a second copy that could overwrite its save. A folder outside the ones quail web
