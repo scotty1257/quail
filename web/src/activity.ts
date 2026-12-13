@@ -1,4 +1,5 @@
 import type { Block } from '../../src/interaction/blocks';
+import type { MapDisplay } from '../../src/interaction/map';
 import { INTERRUPTED_NOTE } from '../../src/interaction/strip';
 
 /**
@@ -224,4 +225,39 @@ export function activitySummary(steps: Step[]): { text: string; failed?: string;
     ...(failed ? { failed } : {}),
     ...(unrun ? { unrun } : {}),
   };
+}
+
+/** A map a turn shows: the tool row it came from, whose id keys the drawing, and the map. */
+export interface TurnMap {
+  id: string;
+  map: MapDisplay;
+}
+
+/** Every place a map marks: its points and where it measured from. */
+const placesOf = (map: MapDisplay) => [...map.points, ...(map.origin ? [map.origin] : [])];
+
+/** Two places within about a metre of each other are one place. */
+const samePlace = (a: { lat: number; lon: number }, b: { lat: number; lon: number }) =>
+  Math.abs(a.lat - b.lat) < 1e-5 && Math.abs(a.lon - b.lon) < 1e-5;
+
+/**
+ * The maps a folded turn shows under its activity line, in the order the tools returned them. A map is never hidden
+ * in the fold: the line is closed, and a map is part of the answer. Each place or route result is a map of its own,
+ * stacked, because their numbers follow each tool's own list and two searches can be a continent apart. The one
+ * thing left out is a map with no route whose every place is on another map of the same turn: "where am I" beside
+ * "cafés near me" would be the same drawing twice, once with less on it. Of two maps with the same places the one
+ * with the route is kept, else the later.
+ */
+export function turnMaps(steps: Step[]): TurnMap[] {
+  const found = steps.flatMap((step) =>
+    step.kind === 'tool' && step.state === 'done' && step.map ? [{ id: step.id, map: step.map }] : [],
+  );
+  /** Whether every place of `inner` is on `outer`. */
+  const covers = (outer: MapDisplay, inner: MapDisplay) =>
+    placesOf(inner).every((p) => placesOf(outer).some((q) => samePlace(p, q)));
+  return found.filter(({ map }, i) => {
+    if (map.route) return true;
+    const more = (other: MapDisplay, j: number) => j > i || other.route !== undefined || !covers(map, other);
+    return !found.some((other, j) => j !== i && covers(other.map, map) && more(other.map, j));
+  });
 }

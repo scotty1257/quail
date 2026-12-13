@@ -1,16 +1,25 @@
 import { ChatMessage, ChatMessageBubble, ChatSystemMessage } from '@astryxdesign/core/Chat';
 import { Collapsible } from '@astryxdesign/core/Collapsible';
 import { StatusDot } from '@astryxdesign/core/StatusDot';
-import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { Fragment, type ReactNode, useEffect, useRef, useState } from 'react';
 import { FRAME_MS } from '../../../src/art/motion';
 import type { Block } from '../../../src/interaction/blocks';
-import { type Activity, activityPhase, activitySummary, asideIds, currentStep, foldActivity } from '../activity';
+import {
+  type Activity,
+  activityPhase,
+  activitySummary,
+  asideIds,
+  currentStep,
+  foldActivity,
+  turnMaps,
+} from '../activity';
 import { Markdown } from '../markdown';
 import { FlowSpinner } from '../pixel/FlowSpinner';
 import { useFrame } from '../pixel/frame';
 import { Shimmer } from '../pixel/Shimmer';
 import { Twinkle } from '../pixel/Twinkle';
 import { type Answer, ApprovalCard } from './ApprovalCard';
+import { MapView } from './MapView';
 import { type MessageAction, MessageActions } from './MessageActions';
 
 type ToolBlock = Extract<Block, { kind: 'tool' }>;
@@ -117,19 +126,42 @@ export function Transcript({
   );
 }
 
-/** The list items for a run of rows: each tool group, each activity line and each other block. */
-function Rows({ rows, drawing }: { rows: (Block | Activity)[]; drawing: Drawing }): ReactNode {
+/**
+ * The list items for a run of rows: each tool group, each activity line and each other block.
+ *
+ * A tool result that found places or a route has a map (see MapView). Where every step is a row, the map is drawn
+ * under its tool row. Where a turn's steps fold into an activity line, the map is a row of its own after the line
+ * and so directly above the answer: the line is closed, and a map hidden in it would never be seen. `maps` is false
+ * for the steps inside an opened line, so those maps are not drawn a second time. Either way turnMaps chooses: a
+ * map whose places are all on another map beside it is drawn once, on the one that has more.
+ */
+function Rows({
+  rows,
+  drawing,
+  maps = true,
+}: {
+  rows: (Block | Activity)[];
+  drawing: Drawing;
+  maps?: boolean;
+}): ReactNode {
   return groupRows(rows).map((g) => {
     if (Array.isArray(g)) {
+      const shown = new Map(maps ? turnMaps(g).map(({ id, map }) => [id, map]) : []);
       return (
         <li key={g[0].id} className="tools">
-          {g.map((b) => (
-            <ToolLine key={b.id} block={b} output={b.id === drawing.lastToolId ? drawing.lastOutput : undefined} />
-          ))}
+          {g.map((b) => {
+            const map = shown.get(b.id);
+            return (
+              <Fragment key={b.id}>
+                <ToolLine block={b} output={b.id === drawing.lastToolId ? drawing.lastOutput : undefined} />
+                {map && <MapView map={map} locale={drawing.row.locale} />}
+              </Fragment>
+            );
+          })}
         </li>
       );
     }
-    return (
+    const row = (
       <li
         key={g.id}
         className={`row row-${g.kind}`}
@@ -149,6 +181,17 @@ function Rows({ rows, drawing }: { rows: (Block | Activity)[]; drawing: Drawing 
           />
         )}
       </li>
+    );
+    if (g.kind !== 'activity') return row;
+    return (
+      <Fragment key={g.id}>
+        {row}
+        {turnMaps(g.steps).map(({ id, map }) => (
+          <li key={`map-${id}`} className="row-map" data-kind="map">
+            <MapView map={map} locale={drawing.row.locale} />
+          </li>
+        ))}
+      </Fragment>
     );
   });
 }
@@ -232,7 +275,7 @@ function ActivityLine({ activity, drawing }: { activity: Activity; drawing: Draw
         <p className="thinking-text">{only.text}</p>
       ) : (
         <ol className="activity-steps">
-          <Rows rows={activity.steps} drawing={drawing} />
+          <Rows rows={activity.steps} drawing={drawing} maps={false} />
         </ol>
       )}
     </Collapsible>

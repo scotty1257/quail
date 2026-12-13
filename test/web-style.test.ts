@@ -737,6 +737,85 @@ describe('the browser stylesheet', () => {
     });
   });
 
+  describe('the map of a place or route result', () => {
+    it('never widens the page: the drawing fills its row and keeps a shape a phone can show', () => {
+      expect(declared('.map', 'min-width')).toBe('0');
+      expect(declared('.map', 'margin')).toBe('0');
+      expect(declared('.map-frame', 'position')).toBe('relative');
+      expect(declared('.map-frame', 'overflow')).toBe('hidden');
+      expect(declared('.map-frame', 'aspect-ratio')).toBe('16 / 9');
+      expect(declared('.map-frame', 'min-block-size')).toBeDefined();
+      expect(declared('.map-frame', 'max-block-size')).toBeDefined();
+      expect(declared('.map-view', 'display')).toBe('block');
+      expect(declared('.map-view', 'width')).toBe('100%');
+      expect(declared('.map-view', 'height')).toBe('100%');
+    });
+
+    it('leaves one finger to scroll the page, and shows that a mouse can drag the drawing', () => {
+      // Two fingers move and pinch the map (MapView listens for them); one finger is the page's.
+      expect(declared('.map-view', 'touch-action')).toBe('pan-x pan-y');
+      expect(declared('.map-view', 'cursor')).toBe('grab');
+      expect(declared('.map-view[data-dragging]', 'cursor')).toBe('grabbing');
+      expect(declared('.map-view', 'user-select')).toBe('none');
+    });
+
+    it('draws in tokens, so it follows light and dark: quiet ground and grid, the route and the markers over them', () => {
+      expect(declared('.map-ground', 'fill')).toBe('var(--color-background-muted)');
+      expect(declared('.map-grid-line', 'stroke')).toBe('var(--color-border)');
+      expect(declared('.map-grid-label', 'fill')).toBe('var(--color-text-secondary)');
+      expect(declared('.map-route', 'stroke')).toBe('var(--tw-1)');
+      expect(declared('.map-route', 'fill')).toBe('none');
+      expect(declared('.map-route-casing', 'stroke')).toBe('var(--color-background-surface)');
+      expect(declared('.map-marker-disc', 'fill')).toBe('var(--color-text-primary)');
+      expect(declared('.map-marker-number', 'fill')).toBe('var(--color-background-surface)');
+      expect(declared('.map-origin-disc', 'fill')).toBe('var(--tw-0)');
+      expect(declared('.map-label', 'fill')).toBe('var(--color-text-primary)');
+      // A name is legible over a grid line or the route: it is outlined in the ground's colour.
+      expect(declared('.map-label', 'paint-order')).toBe('stroke');
+      expect(declared('.map-label', 'stroke')).toBe('var(--color-background-muted)');
+    });
+
+    it('shows which marker has the keyboard, and lights a marker with its legend row', () => {
+      expect(CSS).toMatch(/\.map-view:focus-visible\s*\{[^}]*outline:\s*var\(--focus-outline-width\)/);
+      // A browser outlines any focused SVG element, also one a mouse clicked, in a square box of its own blue.
+      expect(declared('.map-view:focus', 'outline')).toBe('none');
+      expect(declared('.map-marker:focus', 'outline')).toBe('none');
+      expect(CSS.indexOf('.map-view:focus-visible')).toBeGreaterThan(CSS.indexOf('.map-view:focus,'));
+      expect(declared('.map-marker:focus-visible .map-marker-ring', 'stroke')).toBe('var(--focus-outline-color)');
+      expect(declared('.map-marker[data-active] .map-marker-disc', 'fill')).toBe('var(--tw-2)');
+      expect(declared('.map-marker-lit .map-marker-disc', 'fill')).toBe('var(--tw-2)');
+      expect(declared('.map-legend-row[data-active]', 'background-color')).toBe('var(--color-overlay-hover)');
+      expect(declared('.map-legend-row[data-active] .map-legend-mark', 'background-color')).toBe('var(--tw-2)');
+    });
+
+    it('sets the legend as a list of rows that cut a long name, with the distance at the end', () => {
+      expect(declared('.map-legend', 'list-style')).toBe('none');
+      expect(declared('.map-legend', 'display')).toBe('grid');
+      // Columns where there is room, and two rows share the width a third would have left empty.
+      expect(declared('.map-legend', 'grid-template-columns')).toMatch(/^repeat\(auto-fit, minmax\(min\(100%, /);
+      expect(declared('.map-legend-row', 'min-width')).toBe('0');
+      expect(declared('.map-legend-row .page-link', 'overflow')).toBe('hidden');
+      expect(declared('.map-legend-row .page-link', 'text-overflow')).toBe('ellipsis');
+      expect(declared('.map-legend-row .page-link', 'white-space')).toBe('nowrap');
+      expect(declared('.map-legend-detail', 'flex')).toBe('none');
+      expect(declared('.map-legend-detail', 'margin-inline-start')).toBe('auto');
+      expect(declared('.map-legend-mark', 'border-radius')).toBe('50%');
+      expect(declared('.map-legend-mark', 'flex')).toBe('none');
+    });
+
+    it('says tiles are off in the quiet grey of a note, beside the link that opens Maps', () => {
+      expect(declared('.map-foot', 'flex-wrap')).toBe('wrap');
+      expect(declared('.map-note', 'color')).toBe('var(--color-text-secondary)');
+      expect(declared('.map-caption', 'color')).toBe('var(--color-text-secondary)');
+    });
+
+    it('moves nothing: there is no transition or animation to turn off for reduced motion', () => {
+      const rules = [...CSS.matchAll(/([^{}]+)\{([^}]*)\}/g)].filter((m) => /\.map(-|\b)/.test(m[1]));
+      expect(rules.length).toBeGreaterThan(20);
+      for (const [, selector, body] of rules) expect(body, selector).not.toMatch(/transition|animation/);
+    });
+  });
+
   it('leaves room above the first message, clear of the Share button and the egg in the corner', () => {
     expect(declared('.transcript', 'padding')).toBe('var(--spacing-4) 0 0');
     // The corner is a row of its own above the conversation, so the room is all that parts them.

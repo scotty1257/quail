@@ -2346,6 +2346,297 @@ li:hover > .message-meta > .message-actions {
   text-align: start;
 }
 
+/*
+ * The map of a place or route result (MapView): a drawing in a frame, then its legend and a line of notes. It is
+ * drawn in tokens only, so light and dark follow the theme, and nothing in it moves by itself: there is no
+ * transition or animation, so reduced motion has nothing to turn off.
+ *
+ * The frame keeps a 16:9 shape between a least height (a phone's column would make it a strip) and a most (the
+ * reading column would make it taller than a laptop's window has room for under an answer).
+ */
+.map {
+  /* A hairline, from the spacing scale as every length in the conversation is. */
+  --map-hairline: calc(var(--spacing-0-5) / 2);
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-2);
+  min-width: 0;
+  margin: 0;
+}
+
+/* Under a tool row (code and work) the map stands a little clear of the rows above and below it. */
+.tools > .map {
+  margin-block: var(--spacing-2);
+}
+
+.row-map {
+  min-width: 0;
+}
+
+.map-frame {
+  position: relative;
+  overflow: hidden;
+  aspect-ratio: 16 / 9;
+  min-block-size: calc(var(--spacing-8) * 7);
+  max-block-size: calc(var(--spacing-8) * 12);
+  border: var(--map-hairline) solid var(--color-border);
+  border-radius: var(--radius-container);
+}
+
+/*
+ * One finger on the drawing scrolls the page, as it does anywhere else in a conversation; two fingers move and
+ * pinch the map (MapView listens for them). A mouse drags it, and the cursor says so.
+ */
+.map-view {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: grab;
+  touch-action: pan-x pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.map-view[data-dragging] {
+  cursor: grabbing;
+}
+
+/*
+ * A browser outlines any focused SVG element, also one a mouse clicked, in a square box of its own blue. The drawing
+ * and its markers show the keyboard's focus themselves, in the focus colour, and a click shows none.
+ */
+.map-view:focus,
+.map-marker:focus {
+  outline: none;
+}
+
+.map-view:focus-visible {
+  outline: var(--focus-outline-width) var(--focus-outline-style) var(--focus-outline-color);
+  outline-offset: calc(var(--focus-outline-width) * -1);
+  border-radius: var(--radius-container);
+}
+
+/* The layers a pointer passes through: only the drawing itself (to drag) and the markers (to pick) take it. */
+.map-grid,
+.map-tiles,
+.map-route-layer,
+.map-labels,
+.map-furniture,
+.map-origin {
+  pointer-events: none;
+}
+
+.map-ground {
+  fill: var(--color-background-muted);
+}
+
+.map-grid-line {
+  stroke: var(--color-border);
+  stroke-width: 1;
+}
+
+.map-grid-label,
+.map-scale-label,
+.map-north-label {
+  fill: var(--color-text-secondary);
+  font-size: var(--font-size-xs);
+}
+
+/* The route: a line in the twilight's blue, cased in the surface colour so it reads over the grid. */
+.map-route,
+.map-route-casing {
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.map-route-casing {
+  stroke: var(--color-background-surface);
+  stroke-width: 7;
+}
+
+.map-route {
+  stroke: var(--tw-1);
+  stroke-width: 4;
+}
+
+/* Where the owner is (or the place a search measured from): a dot in the twilight's sky blue with a soft ring. */
+.map-origin-halo {
+  fill: var(--tw-0);
+  fill-opacity: 0.2;
+}
+
+.map-origin-disc {
+  fill: var(--tw-0);
+  stroke: var(--color-background-surface);
+  stroke-width: 2;
+}
+
+/* A numbered marker: the text colour with the surface colour's number, so it is the strongest thing on the map. */
+.map-markers {
+  cursor: pointer;
+}
+
+.map-marker-ring {
+  fill: none;
+  stroke: var(--color-background-surface);
+  stroke-width: 2;
+}
+
+.map-marker-disc {
+  fill: var(--color-text-primary);
+  stroke: var(--color-background-surface);
+  stroke-width: 2;
+}
+
+.map-marker-number {
+  fill: var(--color-background-surface);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-semibold);
+}
+
+/* The marker with the keyboard wears the focus colour as its ring. */
+.map-marker:focus-visible .map-marker-ring {
+  stroke: var(--focus-outline-color);
+  stroke-width: 3;
+}
+
+/*
+ * A marker and its legend row light together, whichever of the two is pointed at, focused or picked. The lit marker
+ * is drawn once more over the others (map-marker-lit), so one under a neighbour can be seen when its row is pointed at.
+ */
+.map-marker-lit .map-marker-disc,
+.map-marker[data-active] .map-marker-disc {
+  fill: var(--tw-2);
+}
+
+/* A name is outlined in the ground's colour, so it stays legible where a grid line or the route passes under it. */
+.map-label {
+  fill: var(--color-text-primary);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+  paint-order: stroke;
+  stroke: var(--color-background-muted);
+  stroke-width: 3;
+  stroke-linejoin: round;
+}
+
+.map-label-back {
+  fill: var(--color-background-surface);
+  stroke: var(--color-border);
+  stroke-width: 1;
+}
+
+.map-scale-bar {
+  fill: none;
+  stroke: var(--color-text-secondary);
+  stroke-width: 1.5;
+}
+
+.map-north-arrow {
+  fill: var(--color-text-secondary);
+}
+
+.map-north-label {
+  font-weight: var(--font-weight-semibold);
+}
+
+/* Zoom in, zoom out and reset, in the frame's top corner on the surface colour so they read over the drawing. */
+.map-controls {
+  position: absolute;
+  inset-block-start: var(--spacing-2);
+  inset-inline-end: var(--spacing-2);
+  display: flex;
+  gap: var(--spacing-0-5);
+  padding: var(--spacing-0-5);
+  border: var(--map-hairline) solid var(--color-border);
+  border-radius: var(--radius-element);
+  background-color: var(--color-background-surface);
+}
+
+.map-caption {
+  margin: 0;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+}
+
+/* The legend: every place as a row, in columns where the page has room for them and one on a phone. */
+.map-legend {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, calc(var(--spacing-8) * 8)), 1fr));
+  gap: var(--spacing-0-5) var(--spacing-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--font-size-sm);
+}
+
+.map-legend-row {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
+  min-width: 0;
+  min-block-size: var(--size-element-sm);
+  padding-inline: var(--spacing-1);
+  border-radius: var(--radius-inner);
+}
+
+.map-legend-row[data-active] {
+  background-color: var(--color-overlay-hover);
+}
+
+.map-legend-mark {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--spacing-5);
+  height: var(--spacing-5);
+  border-radius: 50%;
+  background-color: var(--color-text-primary);
+  color: var(--color-background-surface);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-semibold);
+}
+
+.map-legend-row[data-active] .map-legend-mark {
+  background-color: var(--tw-2);
+}
+
+/* The owner's row has the map's blue dot where the others have a number, centred in the same column. */
+.map-legend-mark[data-origin] {
+  width: var(--spacing-3);
+  height: var(--spacing-3);
+  margin-inline: var(--spacing-1);
+  background-color: var(--tw-0);
+}
+
+.map-legend-row .page-link {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.map-legend-detail {
+  flex: none;
+  margin-inline-start: auto;
+  color: var(--color-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.map-foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-1) var(--spacing-3);
+  margin: 0;
+  font-size: var(--font-size-sm);
+}
+
+.map-note {
+  color: var(--color-text-secondary);
+}
+
 /* == Composer == */
 
 .composer {
