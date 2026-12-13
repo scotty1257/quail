@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { MapDisplay } from '../src/interaction/map';
 import { fittedView, type Size, toScreen, type View } from '../web/src/map';
-import { canReset, DRAG_SLOP, type Gestures, type Input, PAN_STEP, START, step } from '../web/src/mapgesture';
+import { canReset, claim, DRAG_SLOP, type Gestures, type Input, PAN_STEP, START, step } from '../web/src/mapgesture';
 
 const SIZE: Size = { width: 640, height: 360 };
 const CAFES: MapDisplay = {
@@ -101,6 +101,33 @@ describe('two fingers', () => {
     const one = drive([{ kind: 'fingers' }, { kind: 'fingers-move' }]);
     expect(one.outcomes.map((o) => o.handled)).toEqual([false, false]);
     expect(one.state.moved).toBeUndefined();
+  });
+});
+
+describe('claiming a native event for the map', () => {
+  /** A stand-in for a touch or wheel event: whether the browser will still let it be cancelled, and whether it was. */
+  const event = (cancelable: boolean) => {
+    const e = { cancelable, prevented: 0, preventDefault: () => e.prevented++ };
+    return e;
+  };
+
+  it('cancels an event the map handled, so the page does not also scroll or zoom', () => {
+    const pinch = drive([{ kind: 'fingers', pinch: { centre: { x: 320, y: 180 }, distance: 80 } }]).outcomes[0];
+    const e = event(true);
+    claim(e, pinch);
+    expect(e.prevented).toBe(1);
+  });
+
+  it('leaves alone an event the browser has already begun to scroll with, and one the map did not handle', () => {
+    const pinch = drive([{ kind: 'fingers', pinch: { centre: { x: 320, y: 180 }, distance: 80 } }]).outcomes[0];
+    // A touchmove the browser is already scrolling with cannot be cancelled; asking only puts a warning in the console.
+    const scrolling = event(false);
+    claim(scrolling, pinch);
+    expect(scrolling.prevented).toBe(0);
+    const oneFinger = drive([{ kind: 'fingers' }]).outcomes[0];
+    const e = event(true);
+    claim(e, oneFinger);
+    expect(e.prevented).toBe(0);
   });
 });
 

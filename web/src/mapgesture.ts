@@ -62,6 +62,15 @@ export interface Outcome {
 
 export const START: Gestures = { dragged: false };
 
+/**
+ * Stops the page acting on a native wheel or touch event the map handled. A browser refuses preventDefault on an
+ * event it has already begun to scroll with (`cancelable` is then false) and says so in the console, so that one is
+ * left alone.
+ */
+export function claim(event: { cancelable: boolean; preventDefault(): void }, out: Outcome): void {
+  if (out.handled && event.cancelable) event.preventDefault();
+}
+
 /** Whether the owner can go back to the fitted view: only once they have moved it. */
 export const canReset = (state: Gestures) => state.moved !== undefined;
 

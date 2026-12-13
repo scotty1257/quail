@@ -45,7 +45,7 @@ import {
   toScreen,
   usesMiles,
 } from '../map';
-import { canReset, type Gestures, type Input, type Outcome, START, step } from '../mapgesture';
+import { canReset, claim, type Gestures, type Input, type Outcome, START, step } from '../mapgesture';
 
 /** The one line that says why the drawing has no streets under it. */
 export const POSITIONS_ONLY = 'Positions only. No street map yet.';
@@ -125,10 +125,6 @@ function useNativeGestures(drawing: RefObject<SVGSVGElement | null>, send: (inpu
       const a = onDrawing(touches[0].clientX, touches[0].clientY);
       const b = onDrawing(touches[1].clientX, touches[1].clientY);
       return { centre: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, distance: Math.hypot(a.x - b.x, a.y - b.y) };
-    };
-    // A browser refuses preventDefault on an event it has already begun to scroll with, and says so in the console.
-    const claim = (event: Event, out: Outcome) => {
-      if (out.handled && event.cancelable) event.preventDefault();
     };
     const onWheel = (event: WheelEvent) =>
       claim(
