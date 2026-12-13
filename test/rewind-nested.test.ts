@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { Checkpoints, rewindReport, type Untouched } from '../src/checkpoints';
 import { tempDir } from './helpers';
 
@@ -94,7 +94,8 @@ describe('a rewind in a project with a nested repository (#191)', () => {
       });
       await cps.settle();
       const done = await cps.restore(first, { keep });
-      expect(done.untouched.nested).toEqual(['app', 'lib']);
+      // app/ is clean and where the checkpoint left it, so only the new repository is named.
+      expect(done.untouched.nested).toEqual(['lib']);
       expect(done.changed).not.toContain('A\tlib');
       expect(read(cwd, 'a.txt')).toBe('one');
       expect(read(cwd, 'lib', 'src', 'f.txt')).toBe('v1');
@@ -110,6 +111,46 @@ describe('a rewind in a project with a nested repository (#191)', () => {
     const done = await cps.restore(first);
     expect(done.untouched).toEqual({ ...NONE, lost: ['app'] });
     expect(done.changed).toEqual([]);
+  });
+
+  // A submodule nobody touched would otherwise get the line on every rewind and retry, "no file changes" included.
+  it('does not name a repository with nothing uncommitted in it, whose commit did not move', async () => {
+    const { cwd, cps, first } = await project('rw-clean');
+    await toolCall(cps, () => writeFileSync(join(cwd, 'a.txt'), 'two'));
+    await cps.settle();
+    expect((await cps.planRestore(first)).untouched).toEqual(NONE);
+    expect(await cps.restore(first)).toEqual({ changed: ['M\ta.txt'], untouched: NONE });
+    const again = await cps.snapshot('t2', 1);
+    await cps.settle();
+    expect(await cps.restore(again!)).toEqual({ changed: [], untouched: NONE });
+  });
+
+  it('names one with an untracked file in it', async () => {
+    const { cwd, cps, first } = await project('rw-untracked');
+    await toolCall(cps, () => writeFileSync(join(cwd, 'app', 'new.txt'), 'new'));
+    await cps.settle();
+    expect((await cps.restore(first)).untouched).toEqual({ ...NONE, nested: ['app'] });
+  });
+
+  // Fail towards telling: a repository quail could not ask is named.
+  it('names one whose state git could not report', async () => {
+    const { cps, first } = await project('rw-unasked');
+    await cps.settle();
+    vi.spyOn(cps as unknown as { repoStatus: () => Promise<string> }, 'repoStatus').mockRejectedValue(
+      new Error('git status timed out'),
+    );
+    expect((await cps.restore(first)).untouched).toEqual({ ...NONE, nested: ['app'] });
+  });
+
+  it('asks at most eight repositories, and names the rest unasked', async () => {
+    const cwd = tempDir('rw-many');
+    writeFileSync(join(cwd, 'a.txt'), 'one');
+    const names = Array.from({ length: 10 }, (_, i) => `r${i}`);
+    for (const name of names) nestedRepo(cwd, name);
+    const cps = new Checkpoints(cwd);
+    const first = await cps.snapshot('t', 0);
+    await cps.settle();
+    expect((await cps.restore(first!)).untouched).toEqual({ ...NONE, nested: ['r8', 'r9'] });
   });
 
   it('a project without one reports nothing left alone', async () => {

@@ -90,6 +90,9 @@ const SIZE_LIMIT = '50 MB';
  */
 const HELD_RECORDS = 30;
 
+/** How many nested repositories a rewind asks for uncommitted work before naming the rest unasked (one git each). */
+const MAX_REPOS_ASKED = 8;
+
 /** A path as a gitignore line that matches only itself: anchored, with wildcard and comment characters escaped. */
 function literalPattern(path: string): string {
   return `/${path.replace(/[\\*?[\]!#]/g, '\\$&').replace(/ $/, '\\ ')}`;
@@ -775,8 +778,10 @@ export class Checkpoints {
 
   /**
    * What a rewind to `cp` leaves alone, given the changes that lead there (see Untouched). The nested repositories
-   * are the ones the changes name and the ones the last snapshot found: a repository whose own commit did not move
-   * shows in no diff, however many of its files changed.
+   * are the ones the changes name (their commit moved, or they are new) and, of the others the index holds, the ones
+   * with uncommitted work: a repository whose own commit did not move shows in no diff, however many of its files
+   * changed. One that is clean and where the checkpoint left it has nothing a rewind could have restored, and is
+   * not named: a submodule nobody touched would get the line on every rewind and retry.
    *
    * Then the files a rewind would delete as "made since": each path staged now that the checkpoint lacks. That is
    * only right for a file that did not exist when the checkpoint was taken, and a file can be on disk and in no
@@ -791,13 +796,14 @@ export class Checkpoints {
    * since replaced with a new file (as `sed -i` does) before becoming stageable. It reads as made since.
    */
   private async untouchedBy(cp: Checkpoint, changes: Change[]): Promise<Untouched> {
-    const nested = new Set(this.nested);
+    const nested = new Set<string>();
     const former: string[] = [];
     const lost: string[] = [];
     for (const c of changes) {
       if (c.now === GITLINK_MODE) nested.add(c.path);
       else if (c.was === GITLINK_MODE) (existsSync(join(this.cwd, c.path)) ? former : lost).push(c.path);
     }
+    for (const repo of await this.reposWithWork(this.nested.filter((repo) => !nested.has(repo)))) nested.add(repo);
     const untouched: Untouched = {
       nested: [...nested].sort(),
       former: former.sort(),
@@ -831,6 +837,37 @@ export class Checkpoints {
     }
     untouched.leftOut = [...leftOut].sort();
     return untouched;
+  }
+
+  /**
+   * Of these nested repositories, the ones a rewind should name as left alone: those where `git status` prints
+   * anything, those it could not answer for, and every one past MAX_REPOS_ASKED, unasked. Failing towards telling.
+   */
+  private async reposWithWork(repos: string[]): Promise<string[]> {
+    const asked = repos.slice(0, MAX_REPOS_ASKED);
+    const dirty = await Promise.all(
+      asked.map((repo) =>
+        this.repoStatus(repo).then(
+          (status) => status !== '',
+          () => true,
+        ),
+      ),
+    );
+    return [...asked.filter((_, i) => dirty[i]), ...repos.slice(MAX_REPOS_ASKED)];
+  }
+
+  /**
+   * `git status --porcelain` in a nested repository. Read-only: no index refresh is written back, and no fsmonitor
+   * program is started. `git add -A` on the shadow repository already asks each nested repository the same.
+   */
+  private async repoStatus(repo: string): Promise<string> {
+    const args = ['--no-optional-locks', '-c', 'core.fsmonitor=false', '-C', join(this.cwd, repo)];
+    const { stdout } = await run('git', [...args, 'status', '--porcelain'], {
+      timeout: 5000,
+      maxBuffer: 1_000_000,
+      env: shadowGitEnv(),
+    });
+    return stdout;
   }
 
   /** The patch from a checkpoint to the current work tree (new files included). */
