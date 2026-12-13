@@ -110,7 +110,7 @@ describe('tool rows, plan steps and thinking', () => {
     // Running is the terminal's braille spinner flowing through the twilight, still named for a screen reader.
     expect(running).toMatch(
       new RegExp(
-        `<span class="tool-status"><span role="progressbar" aria-label="Running" class="flow-spinner tw-\\d">${SPINNER[0]}</span></span>`,
+        `<span class="tool-status"><span role="progressbar" aria-label="Running" class="flow-spinner tw-\\d"><span aria-hidden="true">${SPINNER[0]}</span></span></span>`,
       ),
     );
     expect(running).not.toContain('astryx-spinner');

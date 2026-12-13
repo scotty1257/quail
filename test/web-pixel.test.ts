@@ -133,7 +133,8 @@ describe('the pixel components', () => {
       `<span aria-hidden="true" class="flow-spinner ${band}">${SPINNER[7]}</span>`,
     );
     expect(html(createElement(FlowSpinner, { frame: 7, label: 'Running' }))).toBe(
-      `<span role="progressbar" aria-label="Running" class="flow-spinner ${band}">${SPINNER[7]}</span>`,
+      // Named, its glyph is hidden inside, as Astryx's Spinner hides its drawing: the name alone is announced.
+      `<span role="progressbar" aria-label="Running" class="flow-spinner ${band}"><span aria-hidden="true">${SPINNER[7]}</span></span>`,
     );
     expect(html(createElement(FlowSpinner, { frame: SPINNER.length }))).toContain(`>${SPINNER[0]}<`);
   });

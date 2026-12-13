@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useLayoutEffect, useRef } from 'react';
 import { EGG_FRAMES, EGG_H, EGG_W, eggAngle, eggPixels } from '../../../src/art/egg';
 import { EGG_TICK_MS } from '../../../src/art/motion';
 import { useTheme } from '../theme';
@@ -40,7 +40,8 @@ export function Egg({ className }: { className: string }) {
   const theme = useTheme();
   const frame = useFrame(EGG_TICK_MS);
   const canvas = useRef<HTMLCanvasElement>(null);
-  useEffect(() => {
+  // Drawn before paint, so a newly shown egg never flashes as an empty box for a frame.
+  useLayoutEffect(() => {
     canvas.current?.getContext('2d')?.putImageData(imageFor(frame, theme), 0, 0);
   }, [frame, theme]);
   // biome-ignore lint/a11y/noAriaHiddenOnFocusable: a plain canvas with no fallback content takes no focus; it is decoration.
