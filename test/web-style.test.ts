@@ -81,6 +81,19 @@ describe('the browser stylesheet', () => {
     expect(accentToken('color-accent-muted')).toEqual({ light: '#7c3aed24', dark: '#b794f633' });
   });
 
+  it('squares the corners off: every rounded radius is smaller than the neutral theme, and none passes 12px', () => {
+    const block = ASTRYX.match(/\[data-astryx-theme\]\s*\{([^}]*)\}/)?.[1] ?? '';
+    const px = (value: string) => Number.parseFloat(value) * (value.trim().endsWith('rem') ? 16 : 1);
+    for (const name of ['radius-inner', 'radius-element', 'radius-container', 'radius-page', 'radius-chat']) {
+      const ours = block.match(new RegExp(`--${name}:\\s*([^;]+);`))?.[1];
+      expect(ours, `--${name} is set on [data-astryx-theme]`).toBeDefined();
+      expect(px(ours ?? ''), `--${name}`).toBeLessThan(px(neutralTheme.tokens[`--${name}`]));
+      expect(px(ours ?? ''), `--${name}`).toBeLessThanOrEqual(12);
+    }
+    // Pills (switches, the round send button, avatars) keep their shape.
+    expect(block).not.toMatch(/--radius-full:/);
+  });
+
   it.each(THEMES)('reads accent text at 4.5:1 in the %s theme', (theme) => {
     const body = neutral('color-background-body')[theme];
     const surface = neutral('color-background-surface')[theme];
