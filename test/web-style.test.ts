@@ -377,15 +377,21 @@ describe('the browser stylesheet', () => {
     expect(bare).toEqual([]);
   });
 
-  it('turns an on switch grey, with a thumb that contrasts with its track in both themes', () => {
+  it('turns an on switch a soft dark grey, not black: 3:1 against the page and under its thumb in both themes', () => {
     const rule = CSS.match(/\.astryx-switch\[data-checked\]\s*\{([^}]*)\}/)?.[1] ?? '';
-    expect(rule).toMatch(/background-color:\s*var\(--color-text-primary\)/);
-    // Astryx draws the on thumb with --color-background-surface; it has to stand out from the track.
+    expect(rule).toMatch(/background-color:\s*var\(--quail-switch-on\)/);
     for (const theme of THEMES) {
-      expect(
-        contrast(neutral('color-text-primary')[theme], neutral('color-background-surface')[theme]),
-        theme,
-      ).toBeGreaterThanOrEqual(3);
+      const on = accentToken('quail-switch-on')[theme];
+      const surface = neutral('color-background-surface')[theme];
+      // Astryx draws the on thumb with --color-background-surface, which is also what the main area is painted.
+      expect(contrast(on, surface), `${theme}: thumb and page`).toBeGreaterThanOrEqual(3);
+      expect(contrast(on, neutral('color-background-body')[theme]), `${theme}: body`).toBeGreaterThanOrEqual(3);
+      // On reads apart from the off track, which Astryx paints --color-background-gray.
+      expect(contrast(on, neutral('color-background-gray')[theme]), `${theme}: off track`).toBeGreaterThanOrEqual(3);
+      // Softer than the primary text colour (black, or white in the dark theme) it was painted with.
+      expect(contrast(on, surface), `${theme}: softer`).toBeLessThan(
+        contrast(neutral('color-text-primary')[theme], surface) * 0.6,
+      );
     }
   });
 
@@ -670,5 +676,79 @@ describe('the twilight gradient', () => {
     expect(declared('.thinking-title', '--quail-shimmer-bright')).toBe('var(--color-text-primary)');
     expect(declared('.tool-running .tool-name', '--quail-shimmer-bright')).toBe('var(--tw-8)');
     expect(declared('.thinking-title .twinkle', 'color')).toBe('var(--tw-4)');
+  });
+});
+
+describe('the settings page', () => {
+  it("draws a field's border a step lighter than Astryx does, still 3:1 against the page in both themes", () => {
+    // Astryx borders every text field, number field and dropdown with this token; the page re-points it for itself.
+    expect(ASTRYX_CORE).toContain('var(--color-border-control)');
+    expect(declared('.settings', '--color-border-control')).toBe('var(--quail-border-control)');
+    for (const theme of THEMES) {
+      const ours = accentToken('quail-border-control')[theme];
+      const surface = neutral('color-background-surface')[theme];
+      expect(contrast(ours, surface), theme).toBeGreaterThanOrEqual(3);
+      expect(contrast(ours, surface), theme).toBeLessThan(contrast(neutral('color-border-control')[theme], surface));
+    }
+  });
+
+  it('sizes a dropdown to what it holds, from a least width up to the row, never the whole row by default', () => {
+    expect(declared('.field-select', 'width')).toBe('fit-content');
+    expect(lengthPx(declared('.field-select', 'min-width'))).toBeGreaterThanOrEqual(128);
+    expect(lengthPx(declared('.field-select', 'min-width'))).toBeLessThanOrEqual(192);
+    expect(declared('.field-select', 'max-width')).toBe('100%');
+    // A number field holds a few digits: it is the dropdown's least width, so the two line up.
+    expect(declared('.field-number', 'width')).toBe(declared('.field-select', 'min-width'));
+    expect(declared('.field-number', 'max-width')).toBe('100%');
+  });
+
+  it('lays a wide window out as the section list beside a form of one reading width', () => {
+    expect(declared('.settings-wide', 'display')).toBe('grid');
+    expect(declared('.settings-wide', 'grid-template-columns')).toMatch(/minmax\(0, var\(--quail-page-width\)\)$/);
+    expect(declared('.settings-wide', 'align-items')).toBe('start');
+    // The search box and the list stay in view while the form scrolls, and scroll themselves in a short window.
+    expect(declared('.settings-tools', 'position')).toBe('sticky');
+    expect(declared('.settings-wide .settings-tools', 'overflow-y')).toBe('auto');
+    expect(declared('.settings-wide .settings-tools', 'max-block-size')).toContain('var(--viewport-height, 100dvh)');
+  });
+
+  it('keeps the search box and the section selector at the top of a narrow window, over the page colour', () => {
+    expect(declared('.settings-narrow .settings-tools', 'inset-block-start')).toBe('0');
+    expect(declared('.settings-narrow .settings-tools', 'background-color')).toBe('var(--color-background-surface)');
+    // The main area pads its top, and the bar sticks below that padding: a shadow in the page colour covers the
+    // strip, where the form would otherwise show as it scrolls past.
+    expect(declared('.settings-narrow .settings-tools', 'box-shadow')).toBe(
+      '0 calc(var(--spacing-4) * -1) 0 var(--color-background-surface)',
+    );
+    // The selector keeps one width, so the search box does not change size as the section in view changes.
+    expect(lengthPx(declared('.settings-narrow .settings-tools > :nth-child(2)', 'width'))).toBe(160);
+    // A section jumped to stops below the bar, not under it.
+    expect(
+      lengthPx(declared('.settings-narrow .settings-section', 'scroll-margin-block-start')),
+    ).toBeGreaterThanOrEqual(56);
+  });
+
+  it('takes a hidden section, folded contents and a filtered row out of the layout, whatever display they set', () => {
+    for (const selector of ['.settings-section[hidden]', '.settings-body[hidden]', '.field-block[hidden]']) {
+      expect(declared(selector, 'display'), selector).toBe('none');
+    }
+    expect(declared('.field-block', 'display')).toBe('flex');
+  });
+
+  it('marks the section in view as the shell marks its page, and rings a focused section button', () => {
+    expect(declared('.settings-nav-item[aria-current]', 'background-color')).toBe('var(--color-overlay-pressed)');
+    expect(declared('.settings-nav-item[aria-current]', 'color')).toBe('var(--color-text-primary)');
+    for (const selector of ['.settings-nav-item:focus-visible', '.settings-fold:focus-visible']) {
+      expect(declared(selector, 'outline'), selector).toContain('var(--focus-outline-width)');
+    }
+  });
+});
+
+describe("the model picker's spacing", () => {
+  it('parts the search box, the filter row and the list by 16px, and the search box from the title above it', () => {
+    expect(lengthPx(declared('.model-picker', 'gap'))).toBe(16);
+    expect(lengthPx(declared('.model-picker', 'padding-block-start'))).toBeGreaterThanOrEqual(8);
+    // The chips keep their own, closer spacing: they are one row.
+    expect(lengthPx(declared('.model-filters', 'gap'))).toBe(8);
   });
 });

@@ -1,49 +1,323 @@
 import { Badge } from '@astryxdesign/core/Badge';
 import { Button } from '@astryxdesign/core/Button';
 import { Heading } from '@astryxdesign/core/Heading';
+import { useMediaQuery } from '@astryxdesign/core/hooks';
 import { List, ListItem } from '@astryxdesign/core/List';
 import { NumberInput } from '@astryxdesign/core/NumberInput';
 import { Selector } from '@astryxdesign/core/Selector';
 import { Switch } from '@astryxdesign/core/Switch';
 import { Text } from '@astryxdesign/core/Text';
 import { TextInput } from '@astryxdesign/core/TextInput';
-import { type ReactNode, useRef, useState } from 'react';
+import { ChevronDown, ChevronRight, Search } from 'lucide-react';
+import { type ReactNode, type RefObject, useCallback, useEffect, useRef, useState } from 'react';
 import type { DesktopBridge, EngineInfo } from '../desktop';
 import { forgetModels } from '../modelpicker';
+import {
+  currentSection,
+  fieldSections,
+  NO_MATCH_TEXT,
+  type PickedSection,
+  type Searchable,
+  type SettingsSection,
+  searchWords,
+  sectionId,
+  sectionInView,
+  sectionLinks,
+  sectionOpen,
+  sectionOptions,
+  sectionPart,
+  sectionsToShow,
+} from '../settingspage';
 import type { FieldWithValue } from '../shapes';
+import { disclosure, useCollapsible } from '../sidebar';
 import { setTheme, type ThemeChoice, useThemeChoice } from '../theme';
-import { ErrorLine, LoadError, Loading, Page, type Request, shortDate, useLoad, usePending } from './page';
+import { ErrorLine, LoadError, type Loaded, Loading, Page, type Request, shortDate, useLoad, usePending } from './page';
 
 export type { FieldWithValue } from '../shapes';
 
 type Value = string | number | boolean;
 
+/** How the page is laid out: `wide` has the section sidebar beside the form, `narrow` a section selector above it. */
+export type SettingsLayout = 'wide' | 'narrow';
+
+/**
+ * The window width from which the sidebar fits beside a form of a readable width, next to the app's own sidebar.
+ * Below it (a phone, a narrow window) the sections are a selector above the form.
+ */
+const WIDE_QUERY = '(min-width: 60rem)';
+
+/** The layout for this window; a static render, which has no window, gets the narrow one. */
+function useSettingsLayout(): SettingsLayout {
+  return useMediaQuery(WIDE_QUERY) ? 'wide' : 'narrow';
+}
+
+/**
+ * One section as the page draws it: its name, what a search reads of its settings, and its contents. `body` is told
+ * which settings the search leaves, so it can hide the others without unmounting them: a field keeps what was typed
+ * and its "Saved." line while a search or a fold has it out of sight.
+ */
+export interface PageSection extends SettingsSection {
+  body: (matches: (item: Searchable) => boolean) => ReactNode;
+}
+
+/** The config fields as page sections, one per section name, each field with its control. */
+function fieldPageSections(
+  fields: FieldWithValue[],
+  onSet: (key: string, value: Value) => Promise<string | undefined>,
+): PageSection[] {
+  return fieldSections(fields).map((section) => ({
+    ...section,
+    body: (matches) => section.items.map((f) => <Field key={f.key} field={f} onSet={onSet} isHidden={!matches(f)} />),
+  }));
+}
+
 /**
  * The settings, generated from config.fields with the labels and help /settings shows, grouped by section. A
  * machine-only key (auto-approval, the sandbox, what the server runs) is shown read-only: it is changed in config.toml
- * on the machine, never from a browser. `onSet` resolves to an error sentence, or undefined when saved.
+ * on the machine, never from a browser. `onSet` resolves to an error sentence, or undefined when saved. `before` and
+ * `after` are the page's sections that are not config fields; `startQuery` is what the search box starts with.
  */
 export function SettingsView({
   fields,
   onSet,
+  layout,
+  startQuery = '',
+  before = [],
+  after = [],
+  notice,
 }: {
   fields: FieldWithValue[];
   onSet: (key: string, value: Value) => Promise<string | undefined>;
+  layout?: SettingsLayout;
+  startQuery?: string;
+  before?: PageSection[];
+  after?: PageSection[];
+  /** A line above the sections: the settings are loading, or could not be read. */
+  notice?: ReactNode;
 }): ReactNode {
-  const sections = [...new Set(fields.map((f) => f.section))];
+  const [query, setQuery] = useState(startQuery);
+  const measured = useSettingsLayout();
   return (
-    <>
-      {sections.map((section) => (
-        <div key={section} className="page-section">
-          <Heading level={2}>{section}</Heading>
-          {fields
-            .filter((f) => f.section === section)
-            .map((f) => (
-              <Field key={f.key} field={f} onSet={onSet} />
-            ))}
-        </div>
-      ))}
-    </>
+    <SettingsSections
+      sections={[...before, ...fieldPageSections(fields, onSet), ...after]}
+      query={query}
+      onQuery={setQuery}
+      layout={layout ?? measured}
+      notice={notice}
+    />
+  );
+}
+
+/** The nearest element above `el` that scrolls: the shell's main area. */
+function scrollParent(el: HTMLElement | null): HTMLElement | undefined {
+  for (let node = el?.parentElement; node; node = node.parentElement) {
+    if (/auto|scroll/.test(getComputedStyle(node).overflowY)) return node;
+  }
+  return undefined;
+}
+
+/**
+ * Follows the page as it scrolls. Returns the id of the section the reader is in (the first one before the page has
+ * been measured, as in a static render) and a way to jump to a section: it scrolls there at once, marks it, and moves
+ * focus to its heading so the keyboard carries on from there.
+ */
+function useSectionInView(
+  ids: string[],
+  root: RefObject<HTMLElement | null>,
+): [string | undefined, (id: string) => void] {
+  const [current, setCurrent] = useState<string>();
+  const picked = useRef<PickedSection | undefined>(undefined);
+  const idList = ids.join(' ');
+
+  const measure = useCallback(() => {
+    const scroller = scrollParent(root.current);
+    if (!scroller) return;
+    const shown = idList.split(' ').filter(Boolean);
+    const tops = shown.flatMap((id) => {
+      const section = document.getElementById(id);
+      return section ? [{ id, top: section.getBoundingClientRect().top }] : [];
+    });
+    // The reading line is a quarter of the way down: a heading that has come that far up is the section being read.
+    const line = scroller.getBoundingClientRect().top + scroller.clientHeight / 4;
+    const inView = sectionInView(tops, line);
+    setCurrent(currentSection({ ids: shown, inView, picked: picked.current, scrollTop: scroller.scrollTop }));
+  }, [idList, root]);
+
+  useEffect(() => {
+    const scroller = scrollParent(root.current);
+    measure();
+    scroller?.addEventListener('scroll', measure, { passive: true });
+    window.addEventListener('resize', measure);
+    return () => {
+      scroller?.removeEventListener('scroll', measure);
+      window.removeEventListener('resize', measure);
+    };
+  }, [measure, root]);
+
+  const goTo = useCallback(
+    (id: string) => {
+      const section = document.getElementById(id);
+      const scroller = scrollParent(root.current);
+      if (!section || !scroller) return;
+      // At once, not smoothly: where the page stops is read on the next line, and it must have stopped by then.
+      section.scrollIntoView({ block: 'start', behavior: 'instant' });
+      picked.current = { id, scrollTop: scroller.scrollTop };
+      setCurrent(id);
+      section.querySelector<HTMLElement>('.settings-fold')?.focus({ preventScroll: true });
+    },
+    [root],
+  );
+
+  return [current !== undefined && ids.includes(current) ? current : ids[0], goTo];
+}
+
+/** The sidebar of a wide window: a button per section that jumps to it, the section in view marked. */
+function SectionNav({
+  links,
+  current,
+  onGo,
+}: {
+  links: { id: string; title: string }[];
+  current?: string;
+  onGo: (id: string) => void;
+}) {
+  return (
+    <nav className="settings-nav" aria-label="Settings sections">
+      <ul>
+        {links.map((link) => (
+          <li key={link.id}>
+            <button
+              type="button"
+              className="settings-nav-item"
+              aria-current={link.id === current ? 'location' : undefined}
+              onClick={() => onGo(link.id)}
+            >
+              {link.title}
+            </button>
+          </li>
+        ))}
+      </ul>
+    </nav>
+  );
+}
+
+/**
+ * One section: a heading that is the button folding it, then its contents. The fold is remembered in this browser.
+ * While a search is active the section is open whatever was remembered, so a match is never out of sight, and
+ * folding it then lasts for that search alone. A section the search leaves out is hidden whole.
+ */
+function Section({
+  title,
+  query,
+  isHidden,
+  children,
+}: {
+  title: string;
+  query: string;
+  isHidden: boolean;
+  children: ReactNode;
+}) {
+  const id = sectionId(title);
+  const bodyId = `${id}-body`;
+  const remembered = useCollapsible(sectionPart(title));
+  // The search this section was folded during; another search, or none, opens it again.
+  const [foldedAt, setFoldedAt] = useState<string>();
+  const searching = searchWords(query).length > 0;
+  const isOpen = sectionOpen({
+    collapsed: remembered.isCollapsed,
+    searching,
+    foldedInSearch: foldedAt === query,
+  });
+  const fold = searching
+    ? { isCollapsed: !isOpen, onCollapsedChange: (collapsed: boolean) => setFoldedAt(collapsed ? query : undefined) }
+    : remembered;
+  const Chevron = isOpen ? ChevronDown : ChevronRight;
+  return (
+    <section id={id} className="settings-section" hidden={isHidden}>
+      <Heading level={2}>
+        <button type="button" className="settings-fold" {...disclosure(fold, bodyId)}>
+          {title}
+          <Chevron className="settings-chevron" aria-hidden />
+        </button>
+      </Heading>
+      <div id={bodyId} className="settings-body" hidden={!isOpen}>
+        {children}
+      </div>
+    </section>
+  );
+}
+
+/**
+ * The settings page's body: the search box and the section list (a sidebar that stays in view on a wide window, a
+ * selector on a narrow one), then every section. The search hides what it does not match and says so when that is
+ * everything.
+ */
+export function SettingsSections({
+  sections,
+  query,
+  onQuery,
+  layout,
+  notice,
+}: {
+  sections: PageSection[];
+  query: string;
+  onQuery: (query: string) => void;
+  layout: SettingsLayout;
+  notice?: ReactNode;
+}): ReactNode {
+  const root = useRef<HTMLDivElement>(null);
+  const shown = sectionsToShow<Searchable>(sections, query);
+  const links = sectionLinks(shown);
+  const [current, goTo] = useSectionInView(
+    links.map((l) => l.id),
+    root,
+  );
+  return (
+    <div ref={root} className={`settings settings-${layout}`}>
+      <div className="settings-tools">
+        <TextInput
+          type="search"
+          label="Search settings"
+          isLabelHidden
+          placeholder="Search settings"
+          startIcon={Search}
+          hasClear
+          value={query}
+          onChange={onQuery}
+        />
+        {links.length > 0 &&
+          (layout === 'wide' ? (
+            <SectionNav links={links} current={current} onGo={goTo} />
+          ) : (
+            <Selector
+              label="Section"
+              isLabelHidden
+              options={sectionOptions(shown)}
+              value={current ?? links[0].id}
+              onChange={(id) => {
+                if (id !== null) goTo(id);
+              }}
+            />
+          ))}
+      </div>
+      <div className="settings-form">
+        {notice}
+        {sections.map((section) => {
+          const match = shown.find((s) => s.title === section.title);
+          return (
+            <Section key={section.title} title={section.title} query={query} isHidden={!match}>
+              {section.body((item) => match?.items.includes(item) ?? false)}
+            </Section>
+          );
+        })}
+        {shown.length === 0 && (
+          <div className="settings-empty" role="status">
+            <Text type="supporting">{NO_MATCH_TEXT}</Text>
+            <Button variant="ghost" size="sm" label="Clear search" onClick={() => onQuery('')} />
+          </div>
+        )}
+      </div>
+    </div>
   );
 }
 
@@ -94,6 +368,7 @@ function FieldControl({ field, change }: { field: FieldWithValue; change: (next:
       <Switch
         label={field.label}
         description={field.help}
+        size="sm"
         value={flag}
         isDisabled={disabled}
         onChange={(checked) => {
@@ -109,6 +384,7 @@ function FieldControl({ field, change }: { field: FieldWithValue; change: (next:
         label={field.label}
         description={field.help}
         options={(field.choices ?? []).map((c) => ({ value: c, label: c }))}
+        controlClassName="field-select"
         value={choice}
         isDisabled={disabled}
         onChange={(value) => {
@@ -127,6 +403,7 @@ function FieldControl({ field, change }: { field: FieldWithValue; change: (next:
         value={number}
         min={field.min}
         max={field.max}
+        controlClassName="field-number"
         isDisabled={disabled}
         entryErrorBehavior="blur-or-enter"
         status={entryError ? { type: 'error', message: entryError } : undefined}
@@ -156,12 +433,15 @@ function FieldControl({ field, change }: { field: FieldWithValue; change: (next:
   );
 }
 
+/** A setting's row. `isHidden` takes it out of sight (a search that does not match it) with its state kept. */
 function Field({
   field,
   onSet,
+  isHidden = false,
 }: {
   field: FieldWithValue;
   onSet: (k: string, v: Value) => Promise<string | undefined>;
+  isHidden?: boolean;
 }) {
   const [result, setResult] = useState<string>();
   const [saved, setSaved] = useState<Value | undefined>((field.value ?? undefined) as Value | undefined);
@@ -173,7 +453,7 @@ function Field({
     setResult(error ?? (field.applies === 'restart' ? 'Saved. It applies when Quail restarts.' : 'Saved.'));
   };
   return (
-    <div className="field-row field-block">
+    <div className="field-row field-block" hidden={isHidden}>
       <FieldControl field={field} change={(next) => void change(next)} />
       {!field.editable && <Badge variant="neutral" label="Set in config.toml on the machine" />}
       {result && (
@@ -198,13 +478,21 @@ export function chooseTheme(value: string | null): void {
   if (theme) setTheme(theme.value);
 }
 
+/** What a search reads of the Theme selector. It has no config key: the choice is kept in this browser. */
+export const THEME_SETTING: Searchable = {
+  label: 'Theme',
+  key: '',
+  help: "System follows this device's light or dark setting. Kept in this browser; the terminal has its own setting, ui.background.",
+};
+
 /** The Theme selector, showing the choice `theme`; a choice is stored in this browser. */
 export function ThemeSelector({ theme }: { theme: ThemeChoice }): ReactNode {
   return (
     <Selector
-      label="Theme"
-      description="System follows this device's light or dark setting. Kept in this browser; the terminal has its own setting, ui.background."
+      label={THEME_SETTING.label}
+      description={THEME_SETTING.help}
       options={THEME_OPTIONS}
+      controlClassName="field-select"
       value={theme}
       onChange={chooseTheme}
     />
@@ -249,40 +537,50 @@ function RevokeRow({ label, action, onRevoke }: { label: ReactNode; action: stri
   );
 }
 
-/** The passkeys and signed-in devices of a quail web server, with revoke. Not shown in the app, which has neither. */
-function DeviceSections({ onError }: { onError: (message: string) => void }): ReactNode {
-  const devices = useLoad(async () => (await auth('/auth/devices')) as unknown as Devices, []);
+/**
+ * The passkeys and signed-in devices of a quail web server, each with revoke, as the page's last two sections. Not
+ * shown in the app, which has neither. `devices` is one read that both sections show.
+ */
+function deviceSections(devices: Loaded<Devices | undefined>, onError: (message: string) => void): PageSection[] {
   const revoke = (body: object) =>
     auth('/auth/revoke', body)
       .then(devices.reload)
       .catch((e: Error) => onError(e.message));
-  return (
-    <>
-      <div className="page-section">
-        <Heading level={2}>Passkeys</Heading>
-        <LoadError what="passkeys and devices" error={devices.error} onRetry={devices.reload} />
-        {!devices.data && !devices.error && <Loading text="Loading passkeys and devices…" />}
-        {devices.data && (
-          <List hasDividers>
-            {devices.data.passkeys.map((p) => (
-              <RevokeRow
-                key={p.id}
-                label={
-                  <>
-                    {p.device} <Text type="supporting">added {shortDate(p.created)}</Text>
-                  </>
-                }
-                action="Remove"
-                onRevoke={() => revoke({ passkey: p.id })}
-              />
-            ))}
-          </List>
-        )}
-        <Text type="supporting">To add a device, run quail web enroll on the server and open the link it prints.</Text>
-      </div>
-      <div className="page-section">
-        <Heading level={2}>Signed-in devices</Heading>
-        {devices.data && (
+  return [
+    {
+      title: 'Passkeys',
+      items: [],
+      body: () => (
+        <>
+          <LoadError what="passkeys and devices" error={devices.error} onRetry={devices.reload} />
+          {!devices.data && !devices.error && <Loading text="Loading passkeys and devices…" />}
+          {devices.data && (
+            <List hasDividers>
+              {devices.data.passkeys.map((p) => (
+                <RevokeRow
+                  key={p.id}
+                  label={
+                    <>
+                      {p.device} <Text type="supporting">added {shortDate(p.created)}</Text>
+                    </>
+                  }
+                  action="Remove"
+                  onRevoke={() => revoke({ passkey: p.id })}
+                />
+              ))}
+            </List>
+          )}
+          <Text type="supporting">
+            To add a device, run quail web enroll on the server and open the link it prints.
+          </Text>
+        </>
+      ),
+    },
+    {
+      title: 'Signed-in devices',
+      items: [],
+      body: () =>
+        devices.data && (
           <List hasDividers>
             {devices.data.devices.map((d) => (
               <RevokeRow
@@ -297,10 +595,9 @@ function DeviceSections({ onError }: { onError: (message: string) => void }): Re
               />
             ))}
           </List>
-        )}
-      </div>
-    </>
-  );
+        ),
+    },
+  ];
 }
 
 /**
@@ -319,14 +616,13 @@ export function engineStopText(info: Pick<EngineInfo, 'failure' | 'lastExit'>): 
 }
 
 /**
- * What the app says about its engine: the app's version, where config.toml is with a way into it, and the engine's
- * last output whenever it stopped unexpectedly.
+ * What the app says about its engine, under the Engine heading: the app's version, where config.toml is with a way
+ * into it, and the engine's last output whenever it stopped unexpectedly.
  */
 export function EngineSection({ info, onOpenConfig }: { info?: EngineInfo; onOpenConfig: () => void }): ReactNode {
   const stopped = info && engineStopText(info);
   return (
-    <div className="page-section">
-      <Heading level={2}>Engine</Heading>
+    <>
       {info && <Text type="supporting">Quail {info.appVersion}</Text>}
       <div className="field-row field-block">
         <Button variant="secondary" label="Open config.toml" onClick={onOpenConfig} />
@@ -340,22 +636,33 @@ export function EngineSection({ info, onOpenConfig }: { info?: EngineInfo; onOpe
           </pre>
         </>
       )}
-    </div>
+    </>
   );
 }
 
-/** The settings page: the config fields, then the passkeys and signed-in devices with revoke (the app shows its engine). */
+/**
+ * The settings page: Appearance, the config fields, then the passkeys and signed-in devices with revoke (the app
+ * shows its engine instead), with a search box and a list of the sections. `startQuery` is what the search box
+ * starts with.
+ */
 export function SettingsPage({
   request,
   desktop,
+  startQuery,
 }: {
   request: Request;
   desktop?: Pick<DesktopBridge, 'openSettingsFile' | 'engineInfo'>;
+  startQuery?: string;
 }): ReactNode {
   const [error, setError] = useState<string>();
   const theme = useThemeChoice();
   const fields = useLoad(async () => (await request('config.fields', {})).fields as FieldWithValue[], []);
   const engine = useLoad(async () => (desktop ? await desktop.engineInfo() : undefined), []);
+  // The app has no passkeys or signed-in devices, so it asks /auth for nothing.
+  const devices = useLoad(
+    async () => (desktop ? undefined : ((await auth('/auth/devices')) as unknown as Devices)),
+    [],
+  );
   const onSet = (key: string, value: string | number | boolean) =>
     request('config.set', { key, value }).then(
       // A setting can change a mode's model or which providers answer, so the remembered model list is read again.
@@ -365,27 +672,41 @@ export function SettingsPage({
       },
       (e: Error) => e.message,
     );
-  return (
-    <Page title="Settings">
-      <ErrorLine text={error} onDismiss={() => setError(undefined)} />
-      <div className="page-section">
-        <Heading level={2}>Appearance</Heading>
-        <div className="field-row field-block">
-          <ThemeSelector theme={theme} />
-        </div>
+  const appearance: PageSection = {
+    title: 'Appearance',
+    items: [THEME_SETTING],
+    body: () => (
+      <div className="field-row field-block">
+        <ThemeSelector theme={theme} />
       </div>
-      <LoadError what="settings" error={fields.error} onRetry={fields.reload} />
-      {fields.data ? (
-        <SettingsView fields={fields.data} onSet={onSet} />
-      ) : (
-        !fields.error && <Loading text="Loading settings…" />
-      )}
-      {desktop && <LoadError what="engine details" error={engine.error} onRetry={engine.reload} />}
-      {desktop ? (
+    ),
+  };
+  const engineSection: PageSection | undefined = desktop && {
+    title: 'Engine',
+    items: [],
+    body: () => (
+      <>
+        <LoadError what="engine details" error={engine.error} onRetry={engine.reload} />
         <EngineSection info={engine.data} onOpenConfig={desktop.openSettingsFile} />
-      ) : (
-        <DeviceSections onError={setError} />
-      )}
+      </>
+    ),
+  };
+  return (
+    <Page title="Settings" width="wide">
+      <ErrorLine text={error} onDismiss={() => setError(undefined)} />
+      <SettingsView
+        fields={fields.data ?? []}
+        onSet={onSet}
+        startQuery={startQuery}
+        before={[appearance]}
+        after={engineSection ? [engineSection] : deviceSections(devices, setError)}
+        notice={
+          <>
+            <LoadError what="settings" error={fields.error} onRetry={fields.reload} />
+            {!fields.data && !fields.error && <Loading text="Loading settings…" />}
+          </>
+        }
+      />
     </Page>
   );
 }

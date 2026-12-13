@@ -610,11 +610,191 @@ button.row-title:disabled {
 
 /*
  * An on switch is grey, not purple: Astryx paints the on track with the accent. This rule is unlayered, so it beats
- * Astryx's layered one. text-primary is black (light) or white (dark) and the thumb is the surface colour, white or
- * dark grey, so the thumb stands out from the track in both themes.
+ * Astryx's layered one. --quail-switch-on is a charcoal (light) or a pale grey (dark), softer than the text colour,
+ * and the thumb is the surface colour, white or dark grey, so the thumb stands out from the track in both themes.
  */
 .astryx-switch[data-checked] {
-  background-color: var(--color-text-primary);
+  background-color: var(--quail-switch-on);
+}
+
+/* -- The settings page: the search box and the section list, beside the form (wide) or above it (narrow). -- */
+
+/* Astryx borders every field with --color-border-control; on this page it is a step lighter (astryx.css). */
+.settings {
+  --color-border-control: var(--quail-border-control);
+  min-width: 0;
+}
+
+/* A wide window: the section list in a narrow column, then the form at one reading width. */
+.settings-wide {
+  display: grid;
+  grid-template-columns: calc(var(--spacing-8) * 6) minmax(0, var(--quail-page-width));
+  gap: var(--spacing-8);
+  align-items: start;
+}
+
+/* The search box and the section list stay in view while the form scrolls under or beside them. */
+.settings-tools {
+  position: sticky;
+  display: flex;
+  gap: var(--spacing-3);
+}
+
+/* Beside the form they are a column, which scrolls itself when the window is too short for every section. */
+.settings-wide .settings-tools {
+  inset-block-start: 0;
+  flex-direction: column;
+  max-block-size: calc(var(--viewport-height, 100dvh) - var(--spacing-8));
+  overflow-y: auto;
+}
+
+/*
+ * Above the form they are one row, the search box taking the room, on the page's colour so the form passes under.
+ * The main area pads its top and the row sticks below that padding, so a shadow in the same colour covers the strip.
+ */
+.settings-narrow .settings-tools {
+  inset-block-start: 0;
+  z-index: 1;
+  align-items: center;
+  margin-block-end: var(--spacing-2);
+  padding-block: var(--spacing-2);
+  background-color: var(--color-background-surface);
+  box-shadow: 0 calc(var(--spacing-4) * -1) 0 var(--color-background-surface);
+}
+
+.settings-narrow .settings-tools > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+
+/* The section selector keeps one width, so the search box does not change size as the section in view changes. */
+.settings-narrow .settings-tools > :nth-child(2) {
+  flex: none;
+  width: calc(var(--spacing-8) * 5);
+}
+
+.settings-nav ul {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-0-5);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* A section's row in the list: quiet until it is hovered or is the section in view. */
+.settings-nav-item {
+  display: block;
+  width: 100%;
+  padding: var(--spacing-1) var(--spacing-2);
+  border-radius: var(--radius-element);
+  color: var(--color-text-secondary);
+  text-align: start;
+  cursor: pointer;
+}
+
+.settings-nav-item:hover {
+  background-color: var(--color-overlay-hover);
+  color: var(--color-text-primary);
+}
+
+/* The section in view takes the fill of the shell's selected page. */
+.settings-nav-item[aria-current] {
+  background-color: var(--color-overlay-pressed);
+  color: var(--color-text-primary);
+}
+
+.settings-form {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  max-width: var(--quail-page-width);
+}
+
+/* Sections are parted by a hairline, so a run of folded ones reads as a list of headings. The space is under each
+   section, so the first heading starts level with the search box. A section jumped to stops at the top of the
+   scrolling area, and below the bar on a narrow window. */
+.settings-section {
+  margin-block-end: var(--spacing-4);
+  padding-block-end: var(--spacing-4);
+  border-block-end: 1px solid var(--color-border);
+  /* The main area's own top padding, so the heading lands level with the search box beside it. */
+  scroll-margin-block-start: var(--spacing-4);
+}
+
+/* That padding, the bar's height and a little air under it. */
+.settings-narrow .settings-section {
+  scroll-margin-block-start: calc(var(--spacing-6) * 3);
+}
+
+/* The last section showing (a search hides the others) ends the form, so it has no line under it. */
+.settings-section:not(:has(~ .settings-section:not([hidden]))) {
+  margin-block-end: 0;
+  border-block-end: none;
+}
+
+/* A section's heading is the button that folds it: the heading's own type, with a chevron after the name. */
+.settings-fold {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
+  width: 100%;
+  border-radius: var(--radius-element);
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.settings-chevron {
+  flex-shrink: 0;
+  width: var(--spacing-4);
+  height: var(--spacing-4);
+  color: var(--color-text-secondary);
+}
+
+/* Astryx's reset leaves a button bare, so its focus ring is added here. */
+.settings-nav-item:focus-visible,
+.settings-fold:focus-visible {
+  outline: var(--focus-outline-width) var(--focus-outline-style) var(--focus-outline-color);
+  outline-offset: var(--focus-outline-offset);
+}
+
+.settings-body {
+  padding-block-start: var(--spacing-4);
+}
+
+.settings-body > .field-block:last-child {
+  margin-block-end: 0;
+}
+
+/* The rows and sections set their own display, which would otherwise show what the hidden attribute hides. */
+.settings-section[hidden],
+.settings-body[hidden],
+.field-block[hidden] {
+  display: none;
+}
+
+/* The line a search with no match leaves, level with the search box beside it. */
+.settings-empty {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-2);
+}
+
+/* A setting's dropdown is as wide as the choice it shows, from a least width so short ones line up, to the row. */
+.field-select {
+  width: fit-content;
+  min-width: calc(var(--spacing-8) * 5);
+  max-width: 100%;
+}
+
+/* A number field holds a few digits, so it takes the dropdown's least width instead of the row. */
+.field-number {
+  width: calc(var(--spacing-8) * 5);
+  max-width: 100%;
 }
 
 /* The memory profile: each part's name over its text. */
@@ -1444,11 +1624,13 @@ button.row-title:disabled {
   margin-inline-start: calc(var(--spacing-4) * -1);
 }
 
+/* The search box, the filter row and the list each stand clear of the next, and the search box of the title. */
 .model-picker {
   display: flex;
   flex-direction: column;
-  gap: var(--spacing-2);
+  gap: var(--spacing-4);
   min-width: 0;
+  padding-block-start: var(--spacing-3);
 }
 
 .model-filters,

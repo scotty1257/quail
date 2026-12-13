@@ -207,9 +207,11 @@ function ModelRows({
 }
 
 /**
- * The model picker as a dialog, the same on home and from a conversation's status line. Escape or a click outside
- * closes it, and focus goes back to the button that opened it. Its contents mount when it opens, so each opening
- * starts with no filter and the highlight on the current model.
+ * The model picker as a dialog, the same on home and from a conversation's status line. Escape closes it, and so
+ * does a click or tap on the page behind it: `purpose="info"` is the Astryx dialog that takes a press on its
+ * backdrop as a dismissal (a press that starts inside and is dragged out does not count). Focus then goes back to
+ * the button that opened it. Its contents mount when it opens, so each opening starts with no filter and the
+ * highlight on the current model.
  */
 export function ModelPicker({
   open,
@@ -226,7 +228,7 @@ export function ModelPicker({
     if (!isOpen) onClose();
   };
   return (
-    <Dialog isOpen={open} onOpenChange={onOpenChange} width={560}>
+    <Dialog isOpen={open} onOpenChange={onOpenChange} purpose="info" width={560}>
       <DialogHeader title={<span className="model-title">Model</span>} onOpenChange={onOpenChange} />
       {open && <ModelPickerPanel {...panel} />}
     </Dialog>
