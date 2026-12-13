@@ -13,7 +13,7 @@ import { cloneParams, ProjectItem, ProjectsPage } from '../web/src/views/Project
 import { PromptDialog } from '../web/src/views/PromptDialog';
 import { ErrorLine, guardPending, LoadError, Loading, Page, saveAndClose } from '../web/src/views/page';
 import { findSessions, SessionItem, SessionList, SessionsPage, sessionActions } from '../web/src/views/Sessions';
-import { SettingsPage, SettingsView } from '../web/src/views/Settings';
+import { numberEntryMessage, SettingsPage, SettingsView, valueToSave } from '../web/src/views/Settings';
 import { Enroll, SignIn } from '../web/src/views/SignIn';
 import { creationOptions, credentialJSON, fromB64url, toB64url } from '../web/src/webauthn';
 
@@ -443,6 +443,42 @@ describe('the settings page', () => {
     const out = html(createElement(SettingsPage, { request: never }));
     expect(badNesting(out)).toEqual([]);
     expect(unlabelledFields(out)).toEqual([]);
+  });
+});
+
+describe('what a settings field saves', () => {
+  const base = { section: 'Agent', label: 'L', help: 'h', applies: 'now' as const, editable: true };
+  const num = { ...base, key: 'maxSteps', kind: 'number' as const, min: 1, max: 1000, value: 40 };
+
+  it('text saves the new text, and nothing when it is unchanged', () => {
+    const text = { ...base, key: 'name', kind: 'text' as const, value: 'a' };
+    expect(valueToSave(text, 'b', 'a')).toBe('b');
+    expect(valueToSave(text, 'a', 'a')).toBeUndefined();
+    expect(valueToSave({ ...text, value: undefined }, '', undefined)).toBeUndefined();
+  });
+
+  it('a number saves as a number, clamped to the field bounds', () => {
+    expect(valueToSave(num, 31, 40)).toBe(31);
+    expect(valueToSave(num, 99999, 40)).toBe(1000);
+    expect(valueToSave(num, -5, 40)).toBe(1);
+    expect(valueToSave(num, 40, 40)).toBeUndefined();
+    expect(valueToSave(num, Number.NaN, 40)).toBeUndefined();
+    expect(valueToSave(num, '12', 40)).toBeUndefined();
+    expect(valueToSave(num, null, 40)).toBeUndefined();
+  });
+
+  it('a switch saves its boolean and a selector its string', () => {
+    const bool = { ...base, key: 'flag', kind: 'bool' as const, value: false };
+    expect(valueToSave(bool, true, false)).toBe(true);
+    expect(valueToSave(bool, false, true)).toBe(false);
+    const choice = { ...base, key: 'mode', kind: 'choice' as const, choices: ['a', 'b'], value: 'a' };
+    expect(valueToSave(choice, 'b', 'a')).toBe('b');
+    expect(valueToSave(choice, null, 'a')).toBeUndefined();
+  });
+
+  it('text that is not a number is reported, not left silently unsaved', () => {
+    expect(numberEntryMessage({ kind: 'unreadable' })).toBe('Enter a number.');
+    expect(numberEntryMessage(null)).toBeUndefined();
   });
 });
 

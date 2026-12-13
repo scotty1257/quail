@@ -45,13 +45,37 @@ export function SettingsView({
   );
 }
 
-/** The one-line control for a field's kind, wired to save. A machine-only field is disabled, so it only shows. */
-function FieldControl({ field, save }: { field: FieldWithValue; save: (value: Value) => void }) {
+/**
+ * What to send to config.set when a field changes, or undefined for nothing: the same key and value the page sent
+ * before it used Astryx fields. Text saves only when it differs from the last saved value; a number is clamped to the
+ * field's own min and max (the bounds the server checks) and never NaN; a switch sends its boolean; a choice its string.
+ */
+export function valueToSave(field: FieldWithValue, next: Value | null, saved: Value | undefined): Value | undefined {
+  if (next === null) return undefined;
+  if (field.kind === 'bool') return typeof next === 'boolean' ? next : undefined;
+  if (field.kind === 'choice') return typeof next === 'string' ? next : undefined;
+  if (field.kind === 'number') {
+    if (typeof next !== 'number' || !Number.isFinite(next)) return undefined;
+    const clamped = Math.min(field.max ?? next, Math.max(field.min ?? next, next));
+    return clamped === saved ? undefined : clamped;
+  }
+  if (typeof next !== 'string') return undefined;
+  return next === String(saved ?? '') ? undefined : next;
+}
+
+/** The sentence under a number field whose text could not be read as a number; undefined when it was fine. */
+export function numberEntryMessage(error: { kind: string } | null): string | undefined {
+  return error?.kind === 'unreadable' ? 'Enter a number.' : undefined;
+}
+
+/** The one-line control for a field's kind; every change goes to `change`. A machine-only field is disabled. */
+function FieldControl({ field, change }: { field: FieldWithValue; change: (next: Value | null) => void }) {
   const disabled = !field.editable;
   const [text, setText] = useState(field.value === undefined || field.value === null ? '' : String(field.value));
   const [flag, setFlag] = useState(field.value === true);
   const [choice, setChoice] = useState(String(field.value ?? ''));
   const [number, setNumber] = useState(typeof field.value === 'number' ? field.value : null);
+  const [entryError, setEntryError] = useState<string>();
   if (field.kind === 'bool') {
     return (
       <Switch
@@ -61,7 +85,7 @@ function FieldControl({ field, save }: { field: FieldWithValue; save: (value: Va
         isDisabled={disabled}
         onChange={(checked) => {
           setFlag(checked);
-          save(checked);
+          change(checked);
         }}
       />
     );
@@ -77,7 +101,7 @@ function FieldControl({ field, save }: { field: FieldWithValue; save: (value: Va
         onChange={(value) => {
           if (value === null) return;
           setChoice(value);
-          save(value);
+          change(value);
         }}
       />
     );
@@ -91,9 +115,12 @@ function FieldControl({ field, save }: { field: FieldWithValue; save: (value: Va
         min={field.min}
         max={field.max}
         isDisabled={disabled}
+        entryErrorBehavior="blur-or-enter"
+        status={entryError ? { type: 'error', message: entryError } : undefined}
+        onEntryErrorChange={(error) => setEntryError(numberEntryMessage(error))}
         onChange={(value) => {
           setNumber(value);
-          if (value !== field.value) save(value);
+          change(value);
         }}
       />
     );
@@ -105,9 +132,7 @@ function FieldControl({ field, save }: { field: FieldWithValue; save: (value: Va
       value={text}
       isDisabled={disabled}
       onChange={setText}
-      onBlur={() => {
-        if (text !== String(field.value ?? '')) save(text);
-      }}
+      onBlur={() => change(text)}
     />
   );
 }
@@ -120,13 +145,17 @@ function Field({
   onSet: (k: string, v: Value) => Promise<string | undefined>;
 }) {
   const [result, setResult] = useState<string>();
-  const save = async (value: Value) => {
+  const [saved, setSaved] = useState<Value | undefined>((field.value ?? undefined) as Value | undefined);
+  const change = async (next: Value | null) => {
+    const value = valueToSave(field, next, saved);
+    if (value === undefined) return;
     const error = await onSet(field.key, value);
+    if (!error) setSaved(value);
     setResult(error ?? (field.applies === 'restart' ? 'Saved. It applies when quail restarts.' : 'Saved.'));
   };
   return (
     <div className="field-row field-block">
-      <FieldControl field={field} save={(value) => void save(value)} />
+      <FieldControl field={field} change={(next) => void change(next)} />
       {!field.editable && <Badge variant="neutral" label="Set in config.toml on the machine" />}
       {result && (
         <Text type="supporting" role="status">
