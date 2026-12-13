@@ -246,14 +246,14 @@ Each memory has a kind (identity, preference, relationship, routine, goal, proje
 cloned onto the server), memory, settings and health. You sign in with a passkey; `quail web enroll`, run on the
 server, prints a one-time link that adds a device. Try it on the Mac with `quail web --origin http://localhost:4318`;
 anywhere else the address must be https. Set `web.origin` and `web.port` under `[web]`, or pass `--origin` and
-`--port`. docs/web/browser-contract.md lists what the browser does and what stays in the terminal. To choose the model, use the Model picker: it is first in the home page's composer, and in a conversation it opens from the model's name under the composer. It lists every model quail can reach, each with its lab, local or remote, and price, and narrows by typing, by Local or Remote, by lab, and by cost (Free, input under $1/M, input under $5/M). Typing `/model` still gives a plain list, and `/model save` keeps the choice for that mode.
+`--port`. docs/web/browser-contract.md lists what the browser does and what stays in the terminal. To choose the model, use the Model picker: it is first in the home page's composer, and in a conversation it opens from the model's name under the composer. It lists every model quail can reach, each with its lab, local or remote, and price, and narrows by typing, by Local or Remote, by lab, and by cost (Free, input under $1/M, input under $5/M). Escape or a click outside closes it. Typing `/model` still gives a plain list, which closes the same way, and `/model save` keeps the choice for that mode.
 
 The page is built on Meta's Astryx design system: neutral greys with quail's purple and the terminal's pixel quail.
 The home page is a start screen: pick Chat, Code, Work or Ask in the composer (Code and Work also offer a project), type your first message and
 press Enter; the + at the left of the box attaches an image. The sidebar has an icon for each page and collapses to a
 rail of icons (the button at its foot). At its foot, the account row signs you out and the gear opens Settings and
 Health. Recent lists your latest conversations by day; click its label to fold it. The browser remembers both. On a phone, open the
-menu. It follows your device's light or dark setting by default and changes with it; choose Light or Dark under Settings, Appearance, Theme to fix it. The typefaces (Instrument Sans, Newsreader and JetBrains Mono) ship with quail, so nothing is fetched from another site. The choice is kept in that browser and does not change the terminal's `ui.background`.
+menu. It follows your device's light or dark setting by default and changes with it; choose Light or Dark under Settings, Appearance, Theme to fix it. The typefaces (Instrument Sans, Newsreader and JetBrains Mono) ship with quail, so nothing is fetched from another site. The choice is kept in that browser and does not change the terminal's `ui.background`. Settings lists its sections beside the form (a selector above it on a phone), has a search box that finds a setting by name, config key or description, and lets you fold a section from its heading; folds are kept in that browser.
 
 To run it on Fly.io with a remote model, follow docs/web/deploy.md: the image keeps everything on one volume, and in
 the cloud `quail doctor` checks the volume, the address and the passkeys.
