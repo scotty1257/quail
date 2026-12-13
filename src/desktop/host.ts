@@ -90,10 +90,7 @@ interface Live {
   prompts: Map<string, { offered: Set<string>; resolve: (value: string | undefined) => void }>;
   /** Prompts asked so far; the next is `p${prompts + 1}`. */
   promptCount: number;
-  /**
-   * The model and context figures the clients have: from the open reply or the last status.changed frame, brought
-   * up to date before a command runs, since a turn's request events carry the count without a status frame.
-   */
+  /** The model and context figures the clients have: from the open reply or the last status.changed frame. */
   told: ToldStatus;
 }
 
@@ -134,9 +131,14 @@ const sameStatus = (a: ToldStatus, b: ToldStatus): boolean =>
   a.contextLimit === b.contextLimit &&
   a.contextCompactAt === b.contextCompactAt;
 
-/** Whether two statuses name one model with one window: all that can change under a turn's own requests. */
-const sameWindow = (a: ToldStatus, b: ToldStatus): boolean =>
-  a.model === b.model && a.contextLimit === b.contextLimit && a.contextCompactAt === b.contextCompactAt;
+/**
+ * The events of a turn after which the context figures may differ from what the clients were told. A `request` is
+ * sent after anything the engine dropped to make room for it; an `assistant` event follows the server's count of
+ * the prompt and the reply; `compacted` follows a summary; `escalated` moves the turn to a model with another
+ * window. A `request` event's own `promptTokens` is an estimate made before the server counted anything, and is
+ * never the count: on the development Mac it runs about 1.2 times the measured one.
+ */
+const MAY_CHANGE_CONTEXT: ReadonlySet<AgentEvent['type']> = new Set(['request', 'assistant', 'compacted', 'escalated']);
 
 /** What the owner sent: the text, and any images (base64) that go with it. */
 interface Input {
@@ -454,8 +456,6 @@ export class SessionHost {
     // /resume swaps the conversation for another; a client opens an earlier one itself (session.open with resume).
     if (cmd === '/resume' || cmd === '/sessions')
       return failure('unavailable', 'Open an earlier conversation from the Sessions page.');
-    // Up to here the clients have followed the count through the turns' own request events.
-    live.told = toldStatus(live.session);
     const outcome = await runCommand(this.commandHost(live), line);
     this.contextChanged(live);
     if (outcome === 'ran') return ok({ ran: true });
@@ -596,19 +596,18 @@ export class SessionHost {
   }
 
   /**
-   * A command may have changed how full the context is without a request to say so (/compact, /clear, /rewind):
-   * tell the clients, unless the command's own status frame already did (/model).
+   * Tell the clients how full the context is now, when that differs from what they were last told (a status frame
+   * a command sent itself, as /model does, already told them).
+   *
+   * Every path that changes the conversation, its model or its window must end here. A client draws its meter from
+   * these frames and the open, snapshot and attach replies alone, so a change that skips this leaves the meter on
+   * the old count until something else sends a status frame. Today those paths are a turn (after each of
+   * `MAY_CHANGE_CONTEXT` and at its end) and a slash command (`invoke`: /compact, /clear, /rewind, /retry). A new
+   * request that cuts or rewrites messages outside a turn (editing or deleting one, say) calls this before it
+   * replies.
    */
   private contextChanged(live: Live): void {
     if (!sameStatus(toldStatus(live.session), live.told)) this.statusChanged(live);
-  }
-
-  /**
-   * A turn can move to another model, with another window, and back (a hand-over to the heavy model): tell the
-   * clients when it has. The count is left to the turn's own request events.
-   */
-  private windowChanged(live: Live): void {
-    if (!sameWindow(toldStatus(live.session), live.told)) this.statusChanged(live);
   }
 
   /** Send the saved conversation as event frames to every client, as an open with resume does. */
@@ -742,7 +741,7 @@ export class SessionHost {
       for await (const event of events) {
         if (event.type === 'assistant' && event.message.content.trim()) answer = event.message.content;
         this.emitEvent(live, turnId, projectEvent(event));
-        if (event.type === 'escalated') this.windowChanged(live);
+        if (MAY_CHANGE_CONTEXT.has(event.type)) this.contextChanged(live);
       }
       outcome = turn.controller.signal.aborted ? 'interrupted' : 'done';
     } catch (e) {
@@ -751,7 +750,9 @@ export class SessionHost {
     }
     if (live.turn === turn) live.turn = undefined;
     this.emitController(live, turnId, { kind: 'turn.ended', turnId, outcome });
-    this.windowChanged(live);
+    // The hand-over gives the first model back when the turn ends, and a turn that stopped early may have dropped
+    // output without another request to follow.
+    this.contextChanged(live);
     if (outcome === 'done' && answer && live.session.config.voice.speak) {
       try {
         this.speak?.(answer);

@@ -921,10 +921,10 @@ describe('session host', () => {
 });
 
 describe('how full the context is', () => {
-  /** A host whose `big` model has a quarter of the default window. */
-  const hostWith = (context: Config['context']): SessionHost =>
+  /** A host with these `[context]` windows, and whatever else of the config a test sets. */
+  const hostWith = (context: Config['context'], extra: Partial<Config> = {}): SessionHost =>
     new SessionHost({
-      config: { ...testConfig(), context },
+      config: { ...testConfig(), context, ...extra },
       send: (f) => frames.push(f),
       offeredModels: async () => ({ ids: OFFERED }),
     });
@@ -945,6 +945,40 @@ describe('how full the context is', () => {
     if (!reply.ok) throw new Error(reply.error.message);
     return reply.result;
   }
+
+  const eventFrames = () => frames.filter((f): f is EventFrame => f.kind === 'event');
+  const turnsEnded = (count: number) =>
+    waitFor(() => (controllers('turn.ended').length >= count ? true : undefined), `turn ${count} to end`);
+
+  /**
+   * Each step the model answered: the tokens the server counted for it (the prompt and the reply; the fake model
+   * does not think) and the context count in the frame sent straight after the `assistant` event, if that frame is
+   * a status frame.
+   */
+  function steps(): { measured: number; told: number | undefined }[] {
+    const sent = eventFrames();
+    return sent.flatMap((f, i) => {
+      if (f.event?.type !== 'assistant') return [];
+      const next = sent[i + 1]?.controller;
+      return [
+        {
+          measured: f.event.stats.promptTokens + f.event.stats.evalTokens,
+          told: next?.kind === 'status.changed' ? next.contextUsed : undefined,
+        },
+      ];
+    });
+  }
+
+  /** The frames that say something about the context, in the order they were sent. */
+  const contextLine = () =>
+    eventFrames().flatMap((f) => {
+      if (f.controller?.kind === 'status.changed')
+        return [`status ${f.controller.model} ${f.controller.contextUsed}/${f.controller.contextLimit}`];
+      const kind = f.event?.type ?? f.controller?.kind ?? '';
+      return ['request', 'assistant', 'escalated', 'compacted', 'turn.started', 'turn.ended'].includes(kind)
+        ? [kind]
+        : [];
+    });
 
   it("session.open says the model's window and where compaction starts, with nothing used yet", async () => {
     host = hostWith(WINDOWS);
@@ -1011,36 +1045,77 @@ describe('how full the context is', () => {
     await waitForController('turn.ended');
     const snap = await snapshot(sessionId);
     expect(snap).toMatchObject({ contextLimit: WINDOWS.default, contextCompactAt: COMPACT_AT.default });
-    expect(snap.contextUsed).toBeGreaterThan(0);
-    expect(Number.isInteger(snap.contextUsed)).toBe(true);
-    // The turn itself adds no status frame: its requests carry the count as it grows.
-    expect(controllers('status.changed')).toEqual([]);
+    // The same number the turn's status frame carried: what the server counted for the prompt and the reply.
+    const [step] = steps();
+    expect(step.measured).toBeGreaterThan(0);
+    expect(snap.contextUsed).toBe(step.measured);
+    expect(controllers('status.changed').map((c) => c.contextUsed)).toEqual([step.measured]);
   });
 
-  it('tells the client the smaller count after /compact, and nothing after a command that leaves it alone', async () => {
+  it('tells the client the measured count after every step of a tool turn, never the estimate a request went out with', async () => {
     host = hostWith(WINDOWS);
-    const { sessionId } = await openSession(projectDir(), { mode: 'chat' });
-    fake.script = [{ content: 'A covey is a small flock.' }];
-    await submit(sessionId, 'What is a covey?');
+    const cwd = codeProject();
+    writeFileSync(join(cwd, 'a.txt'), 'lorem ipsum dolor sit amet\n'.repeat(200));
+    const { sessionId } = await openSession(cwd, { mode: 'code' });
+    const read = call('read_file', { path: 'a.txt' });
+    fake.script = [read, read, read, read, { content: 'All read. '.repeat(100) }];
+    await submit(sessionId, 'read a.txt four times');
     await waitForController('turn.ended');
+
+    const answered = steps();
+    expect(answered).toHaveLength(5);
+    // Straight after each reply, in a status frame: the count the terminal's status line is drawn from.
+    for (const step of answered) expect(step.told).toBe(step.measured);
+    // Those are the only status frames of the turn, so nothing a `request` event estimated was sent as the count.
+    expect(controllers('status.changed').map((c) => c.contextUsed)).toEqual(answered.map((step) => step.measured));
+    const estimates = eventFrames().flatMap((f) => (f.event?.type === 'request' ? [f.event.promptTokens] : []));
+    expect(estimates).toHaveLength(5);
+    for (const told of controllers('status.changed')) expect(estimates).not.toContain(told.contextUsed);
+    expect((await snapshot(sessionId)).contextUsed).toBe(answered.at(-1)?.measured);
+  });
+
+  /** Answers the engine's summary request with pinned facts, as a model does; every other request takes the script. */
+  function answerCompaction() {
+    fake.responder = (r) =>
+      r.messages.at(-1)?.content.startsWith('[compaction]')
+        ? {
+            content: JSON.stringify({
+              task: 'look at big.txt',
+              constraints: [],
+              decisions: [],
+              files: [],
+              progress: 'read',
+            }),
+          }
+        : undefined;
+  }
+
+  it('tells the client the smaller count after /compact, and nothing after a command that leaves it alone', async () => {
+    // A real summary on the fake model: a small window, so two short turns are worth compacting.
+    host = hostWith({ default: 6000 }, { watchdog: { ...DEFAULTS.watchdog, requestSec: 0, maxTokens: 1000 } });
+    const cwd = projectDir();
+    writeFileSync(join(cwd, 'big.txt'), 'lorem ipsum dolor sit amet '.repeat(120));
+    const { sessionId } = await openSession(cwd, { mode: 'code' });
+    fake.script = [call('read_file', { path: 'big.txt' }), { content: 'It is filler.' }];
+    await submit(sessionId, 'look at big.txt');
+    await turnsEnded(1);
+    fake.script = [{ content: 'Yes.' }];
+    await submit(sessionId, 'sure?');
+    await turnsEnded(2);
     const before = (await snapshot(sessionId)).contextUsed as number;
+    const told = controllers('status.changed').length;
 
     await invoke(sessionId, '/help');
-    expect(controllers('status.changed')).toEqual([]);
+    expect(controllers('status.changed')).toHaveLength(told);
 
-    vi.spyOn(Session.prototype, 'compact').mockImplementation(async function (this: Session) {
-      this.lastPromptTokens = 7;
-      return 'compacted';
-    });
-    try {
-      expect(await invoke(sessionId, '/compact')).toMatchObject({ ok: true });
-    } finally {
-      vi.restoreAllMocks();
-    }
+    answerCompaction();
+    expect(await invoke(sessionId, '/compact')).toMatchObject({ ok: true });
     const changes = controllers('status.changed');
-    expect(changes).toHaveLength(1);
-    expect(changes[0]).toMatchObject({ model: 'small', contextUsed: 7, contextLimit: WINDOWS.default });
-    expect(before).toBeGreaterThan(7);
+    expect(changes).toHaveLength(told + 1);
+    const after = (await snapshot(sessionId)).contextUsed as number;
+    expect(changes.at(-1)).toMatchObject({ model: 'small', contextUsed: after, contextLimit: 6000 });
+    expect(after).toBeGreaterThan(0);
+    expect(after).toBeLessThan(before);
   });
 
   it('says nothing is used once /clear has emptied the conversation', async () => {
@@ -1054,27 +1129,108 @@ describe('how full the context is', () => {
   });
 
   it('follows a turn handed to the heavy model, and back when the turn ends', async () => {
-    host = hostWith(WINDOWS);
-    vi.spyOn(Session.prototype, 'run').mockImplementation(async function* (this: Session) {
-      const from = this.model;
-      this.model = 'big';
-      yield { type: 'escalated', from, to: 'big', reason: 'two failed edits' } as AgentEvent;
-      yield { type: 'request', promptTokens: 900, newTokens: 100 } as AgentEvent;
-      this.model = from;
+    // The real hand-over: two tool calls fail on the first model, so the turn moves to the heavy one for its last step.
+    host = hostWith(WINDOWS, { escalateAfter: 2, models: { ...testConfig().models, heavy: 'big' } });
+    const { sessionId } = await openSession(projectDir(), { mode: 'code' });
+    fake.script = [
+      call('read_file', { path: 'missing1.txt' }),
+      call('read_file', { path: 'missing2.txt' }),
+      { content: 'Neither file exists.' },
+    ];
+    await submit(sessionId, 'look around');
+    await waitForController('turn.ended');
+    // The fake server counts in the order it was asked: the last step is the heavy model's.
+    expect(fake.requests.map((r) => r.model)).toEqual(['small', 'small', 'big']);
+
+    const [first, second, third] = steps().map((step) => step.measured);
+    // The heavy model's window arrives before the request that goes to it, with the count the conversation had
+    // then; the count the heavy model measured after its reply; and the first model's window once the turn is over.
+    expect(contextLine()).toEqual([
+      'turn.started',
+      'request',
+      'assistant',
+      `status small ${first}/${WINDOWS.default}`,
+      'request',
+      'assistant',
+      `status small ${second}/${WINDOWS.default}`,
+      'escalated',
+      `status big ${second}/${WINDOWS.big}`,
+      'request',
+      'assistant',
+      `status big ${third}/${WINDOWS.big}`,
+      'turn.ended',
+      `status small ${third}/${WINDOWS.default}`,
+    ]);
+    const onBig = controllers('status.changed').filter((c) => c.model === 'big');
+    for (const c of onBig) expect(c.contextCompactAt).toBe(COMPACT_AT.big);
+    expect(await snapshot(sessionId)).toMatchObject({
+      model: 'small',
+      contextUsed: third,
+      contextLimit: WINDOWS.default,
+      contextCompactAt: COMPACT_AT.default,
     });
-    try {
-      const { sessionId } = await openSession(projectDir(), { mode: 'chat' });
-      await submit(sessionId, 'fix it');
-      await waitForController('turn.ended');
-    } finally {
-      vi.restoreAllMocks();
-    }
-    const kinds = frames.flatMap((f) => (f.kind === 'event' ? [f.event?.type ?? f.controller?.kind] : []));
-    // The heavy model's window arrives before the request that goes to it; the first model's after the turn's end.
-    expect(kinds).toEqual(['turn.started', 'escalated', 'status.changed', 'request', 'turn.ended', 'status.changed']);
-    const changes = controllers('status.changed');
-    expect(changes[0]).toMatchObject({ model: 'big', contextLimit: WINDOWS.big, contextCompactAt: COMPACT_AT.big });
-    expect(changes[1]).toMatchObject({ model: 'small', contextLimit: WINDOWS.default });
+  });
+
+  it('/retry cuts the count to nothing, then says what the second attempt measured', async () => {
+    host = hostWith(WINDOWS);
+    const { sessionId } = await openSession(projectDir(), { mode: 'chat' });
+    fake.script = [{ content: 'A covey is a small flock. '.repeat(40) }, { content: 'A small flock.' }];
+    await submit(sessionId, 'What is a covey?');
+    await turnsEnded(1);
+    const [firstTry] = steps();
+    expect(await invoke(sessionId, '/retry')).toMatchObject({ ok: true });
+    await turnsEnded(2);
+    const [, secondTry] = steps();
+    // As the terminal's status line: 0% once the reply is cut away, until the next reply is measured.
+    expect(controllers('status.changed').map((c) => c.contextUsed)).toEqual([firstTry.measured, 0, secondTry.measured]);
+    expect((await snapshot(sessionId)).contextUsed).toBe(secondTry.measured);
+  });
+
+  it('/rewind cuts the count to nothing when it trims the conversation', async () => {
+    host = hostWith(WINDOWS, { checkpoints: true });
+    const cwd = codeProject();
+    const { sessionId } = await openSession(cwd, { mode: 'code' });
+    fake.script = [{ content: 'It says v1.' }];
+    await submit(sessionId, 'What does a.txt say?');
+    await turnsEnded(1);
+    const [step] = steps();
+    expect((await snapshot(sessionId)).contextUsed).toBe(step.measured);
+
+    const rewind = request('command.invoke', { sessionId, line: '/rewind' });
+    const done = host.handle(rewind);
+    const asked = await waitFor(() => controllers('prompt.requested')[0], 'the list of checkpoints');
+    await host.handle(request('prompt.answer', { sessionId, promptId: asked.promptId, value: asked.items[0].value }));
+    await done;
+    expect(replyFor(rewind.requestId)).toMatchObject({ ok: true });
+    expect(controllers('status.changed').map((c) => c.contextUsed)).toEqual([step.measured, 0]);
+    expect((await snapshot(sessionId)).contextUsed).toBe(0);
+  });
+
+  it('a resumed conversation says nothing is used until its first reply is measured, as the terminal does', async () => {
+    host = hostWith(WINDOWS);
+    const cwd = projectDir();
+    const { sessionId } = await openSession(cwd, { mode: 'chat' });
+    fake.script = [{ content: 'A covey is a small flock. '.repeat(40) }, { content: 'About a dozen.' }];
+    await submit(sessionId, 'What is a covey?');
+    await turnsEnded(1);
+    const [before] = steps();
+    await host.handle(request('session.close', { sessionId }));
+
+    frames = [];
+    host = hostWith(WINDOWS);
+    // The engine measures a conversation when the server answers; a saved one has no measurement until then.
+    expect(await openSession(cwd, { resume: sessionId })).toMatchObject({
+      contextUsed: 0,
+      contextLimit: WINDOWS.default,
+      contextCompactAt: COMPACT_AT.default,
+    });
+    await submit(sessionId, 'How many birds?');
+    // The replayed conversation carries the first turn's end; this is the second.
+    await turnsEnded(2);
+    const [after] = steps();
+    // The first reply's count holds the whole saved conversation, not only the new turn.
+    expect(after.told).toBe(after.measured);
+    expect(after.measured).toBeGreaterThan(before.measured);
   });
 
   it('every frame it sends about the context decodes', async () => {

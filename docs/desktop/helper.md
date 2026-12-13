@@ -85,9 +85,13 @@ The helper never opens a listening socket. It talks only over its stdin and stdo
   (the owner's message and quail's reply each keep one), and none for a message saved before times were kept. A client
   shows it beside the message and makes none up.
 - `status.changed`, and the replies to `session.open`, `session.snapshot` and `session.attach`, carry how full the
-  context is: `contextUsed` (the tokens the conversation holds as the engine counts them, 0 before the first request),
-  `contextLimit` (the window the engine budgets for the session's model, from `[context]`) and `contextCompactAt` (the
-  count past which it compacts before the next request). During a turn the count follows each `request` event's
-  `promptTokens`; a `status.changed` follows a change no request reports: another model (`/model`, `/heavy`, a turn
-  handed to the heavy model and back), `/compact`, `/clear`. A window that is not a whole number above zero is left
-  out with the compaction point, and a client then shows the count alone.
+  context is: `contextUsed` (the tokens the conversation holds as the engine counts them: what the server measured
+  for the last prompt and its reply, the number the terminal's status line is drawn from; 0 until the first reply of
+  a new or resumed conversation is measured, and after `/clear`, `/retry` and a `/rewind` that trims the
+  conversation), `contextLimit` (the window the engine budgets for the session's model, from `[context]`) and
+  `contextCompactAt` (the count past which it summarises before the next request). These are a client's only source
+  for its meter: a `status.changed` follows every change, so during a turn one comes after each `assistant` event
+  and each `compacted` event, when a turn moves to the heavy model and back, and after a command that changes the
+  conversation or its model. A `request` event's `promptTokens` is an estimate made before the server has counted
+  anything (about 1.2 times the measured count on the development Mac) and is not the count. A window that is not a
+  whole number above zero is left out with the compaction point, and a client then shows the count alone.

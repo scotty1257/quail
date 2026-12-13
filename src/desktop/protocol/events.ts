@@ -144,9 +144,10 @@ export const controllerSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('queue.updated'), items: z.array(z.string()) }),
   /**
    * The last three (1.3) are how full the context is, for a client's meter. `contextUsed` is the tokens the
-   * conversation holds as the engine counts them (0 before the first request and after /clear). `contextLimit` is the
-   * window the engine budgets for the session's model, and `contextCompactAt` the count past which it compacts before
-   * the next request. A limit the engine cannot state is left out, and a client then shows the count alone.
+   * conversation holds as the engine counts them: the server's measure of the last prompt and its reply, 0 until a
+   * first reply is measured and after /clear. `contextLimit` is the window the engine budgets for the session's
+   * model, and `contextCompactAt` the count past which it summarises before the next request. A limit the engine
+   * cannot state is left out, and a client then shows the count alone.
    */
   z.strictObject({
     kind: z.literal('status.changed'),
