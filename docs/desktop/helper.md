@@ -152,4 +152,5 @@ The helper never opens a listening socket. It talks only over its stdin and stdo
   its summary) starts, `true`, and when it ends or is stopped, `false`. A turn says the same with `turn.started` and
   `turn.ended`; a frame without `busy` says nothing about it. A client attaching while such a command runs gets
   `busy: true` in the reply, and the frames that follow end with a `status.changed` that says so after the last
-  turn's `turn.ended`. `turn.interrupt` stops the command as it stops a turn.
+  turn's `turn.ended`. `turn.interrupt` stops the command as it stops a turn, and as after a stopped turn a message
+  waiting with `queue: true` does not start on its own.

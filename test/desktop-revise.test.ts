@@ -454,6 +454,22 @@ describe('session.revise when something else is going on', () => {
     await waitFor(() => a.texts().includes('four'), 'the next turn');
   });
 
+  it('Stop on a /compact keeps a queued message waiting, as Stop on a turn does', async () => {
+    const { a, sessionId } = await threeTurns();
+    fake.responder = (r) => (isCompaction(r) ? { hang: true } : undefined);
+    const compacting = a.call('command.invoke', { sessionId, line: '/compact' });
+    await waitFor(() => fake.requests.some(isCompaction), 'the summary request');
+    expect(await a.result('turn.submit', { sessionId, text: 'fourth, queued', queue: true })).toEqual({ queued: true });
+    const asked = fake.requests.length;
+    await a.result('turn.interrupt', { sessionId });
+    expect((await compacting).ok).toBe(true);
+    await new Promise((r) => setTimeout(r, 60));
+    expect(fake.requests).toHaveLength(asked);
+    expect(a.events().filter((f) => f.controller?.kind === 'turn.started')).toHaveLength(3);
+    const queues = a.events().flatMap((f) => (f.controller?.kind === 'queue.updated' ? [f.controller.items] : []));
+    expect(queues.at(-1)).toEqual(['fourth, queued']);
+  });
+
   it('two clients revising at once: one goes ahead, the other is told the conversation changed', async () => {
     const { a, sessionId } = await threeTurns();
     const b = client();

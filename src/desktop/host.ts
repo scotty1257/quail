@@ -616,7 +616,8 @@ export class SessionHost {
         } finally {
           live.working.delete(stop);
           this.statusChanged(live, { busy: held(live) });
-          this.runQueued(live);
+          // As after a turn: what was queued runs next, unless the owner stopped the command (Stop keeps the queue).
+          if (!stop.signal.aborted) this.runQueued(live);
         }
       },
       leave: async () => effect({ effect: 'open', surface: 'home' }),
