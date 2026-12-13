@@ -11,7 +11,7 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { MARKDOWN_TYPE } from './desktop-package.mjs';
+import { APP_BUNDLE_ID, MARKDOWN_TYPE } from './desktop-package.mjs';
 
 const LSREGISTER =
   '/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister';
@@ -39,6 +39,38 @@ export function defaultAppProgram(app) {
   ].join('\n');
 }
 
+/**
+ * The app bundles Launch Services knows, from `lsregister -dump`. Old builds in worktrees share Quail's bundle id, and
+ * Launch Services may hand a .md file to any of them, so the copies other than the one being made default are
+ * unregistered first (their files stay).
+ */
+export function registeredApps(dump) {
+  const paths = new Set();
+  for (const match of dump.matchAll(/^\s*path:\s+(\/.+?\.app)(?:\s+\(0x[0-9a-f]+\))?\s*$/gm)) paths.add(match[1]);
+  return [...paths];
+}
+
+function bundleId(app) {
+  try {
+    return execFileSync('plutil', ['-extract', 'CFBundleIdentifier', 'raw', join(app, 'Contents', 'Info.plist')], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim();
+  } catch {
+    return undefined;
+  }
+}
+
+/** Unregisters every other app with Quail's bundle id, so Launch Services opens Markdown with this build. */
+function unregisterOtherCopies(app) {
+  const dump = execFileSync(LSREGISTER, ['-dump'], { encoding: 'utf8', maxBuffer: 512 * 1024 * 1024 });
+  for (const other of registeredApps(dump)) {
+    if (other === app || bundleId(other) !== APP_BUNDLE_ID) continue;
+    execFileSync(LSREGISTER, ['-u', other]);
+    console.log(`Unregistered an older copy: ${other}`);
+  }
+}
+
 function main() {
   const repo = fileURLToPath(new URL('..', import.meta.url)).replace(/\/$/, '');
   const app = join(repo, 'dist', 'Quail-darwin-arm64', 'Quail.app');
@@ -46,6 +78,7 @@ function main() {
     console.error(`There is no ${app}. Build it with npm run desktop:app, then run this again.`);
     process.exit(1);
   }
+  unregisterOtherCopies(app);
   execFileSync(LSREGISTER, ['-f', app]);
   const dir = mkdtempSync(join(tmpdir(), 'quail-default-'));
   try {

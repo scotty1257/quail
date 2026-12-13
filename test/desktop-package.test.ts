@@ -8,7 +8,7 @@ import { type Engine, type MainPortLike, type ParentChannel, startEngine } from 
 import type { MainToEngine } from '../electron/messages';
 import { SMOKE_PROMPT, type SmokePort, smokeLine, smokePortFrom, smokeTurn } from '../electron/smoke';
 // @ts-expect-error: a plain .mjs build script with no type declarations.
-import { defaultAppProgram } from '../scripts/desktop-default-markdown.mjs';
+import { defaultAppProgram, registeredApps } from '../scripts/desktop-default-markdown.mjs';
 // @ts-expect-error: a plain .mjs build script with no type declarations.
 import { appPackageJson, LOCAL_IDENTITY, packagerOptions, signingIdentity } from '../scripts/desktop-package.mjs';
 // @ts-expect-error: a plain .mjs build script with no type declarations.
@@ -200,6 +200,19 @@ describe('defaultAppProgram', () => {
     expect(program).toContain('URL(fileURLWithPath: "/Users/me/a \\"b\\"/Quail.app")');
     expect(program).toContain('UTType("net.daringfireball.markdown")');
     expect(program).toContain('setDefaultApplication(at: app, toOpen: type)');
+  });
+});
+
+describe('registeredApps', () => {
+  it('lists each app path in lsregister -dump once, with spaces kept', () => {
+    const dump = [
+      'path:                       /Users/me/a/Quail.app (0x1a2b)',
+      'path:                       /Users/me/My Apps/Quail.app',
+      'path:                       /Users/me/a/Quail.app (0x9)',
+      'path:                       /Users/me/a/Quail.app/Contents/Frameworks/Helper.framework (0x3)',
+      'name:                       Quail',
+    ].join('\n');
+    expect(registeredApps(dump)).toEqual(['/Users/me/a/Quail.app', '/Users/me/My Apps/Quail.app']);
   });
 });
 
