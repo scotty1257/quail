@@ -734,12 +734,13 @@ Feedback from the compiler and tests improves a small model more than anything e
 
 - **After every edit**, the file's language server checks it. Errors come back with the edit result, so the model fixes them on its next step. For C#, a resident server such as `csharp-ls` gives Roslyn diagnostics in well under a second, with no msbuild run.
 - **Before a turn that changed files can finish**, quail runs the project's build. It detects the build command: `tsc --noEmit`, `cargo check`, `go build`/`go vet`, `dotnet build`, `pyright`/`mypy` or `cmake --build`. If the build fails, the condensed errors go back to the model, for up to `maxRounds` tries. Set `checks.auto = "test"` to run the tests as well: the `package.json` test script, `cargo test`, `go test`, `dotnet test`, `pytest`, or `python3 -m unittest` for Python projects with `test_*.py` files. Your own `checks.verify` command always takes priority.
-- **Three optional checks**, all off by default and set in `config.toml`:
+- **Four optional checks**, all off by default and set in `config.toml`:
   - `checks.finishGate = true`: a code-mode turn that changed files is sent back once before it finishes. The model checks each requirement against the code, tries any new behaviour with a short inline command, checks the edge cases the task names, and follows the project's own logger, errors and helpers. It runs after `verify` passes, and `verify` runs again on any fix it leads to.
+  - `checks.tryIt = true`: a code-mode turn that changed UI files (`.tsx`, `.jsx`, `.html`, `.css` and other style files, `.vue`, `.svelte`, `.astro`, `.swift`, `.xib`, `.storyboard`, `.xaml`, `.razor` and the like; test files don't count) is sent back once, after `verify` and the finish gate. The model starts what it built with `run_command background=true` and uses it like a user would: web pages through your MCP browser tools (Playwright, say), Mac apps through `screen`, and with neither, what it can check from the command line. Then it fixes what it finds, stops the background job and says what it tried and what it saw. Only your own `config.toml` can turn it on, not a project's `.quail/settings.toml`. A UI file a subagent or a shell command changed doesn't count.
   - `checks.continueOnAnnounce = true`: a reply that ends by saying what it will do next ("Let me check the logger.") without making a tool call is sent back to take that step or finish, at most twice a turn.
   - `checks.stuckNudge = true`: when a command fails again after the model edited the same file before both failures, that result asks the model to find what failed, re-read the file and say in one line what is wrong before editing again, once a turn. Built for small models that loop edit → fail → edit.
 
-  Both work in auto mode with no extra prompts, and the transcript shows a "Finish check" or "Continue" line when they fire.
+  They all work in auto mode with no extra prompts, and the transcript shows a "Finish check", "Continue" or "Try it" line when they fire.
 - **Detected commands run code from the project**, so they ask once, the same as `run_command`. In auto mode they run inside the sandbox.
 
 ### Code intelligence

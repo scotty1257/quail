@@ -5,6 +5,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 ## [Unreleased]
 
 ### Added
+- `checks.tryIt = true` (off by default): when a turn changes UI files such as pages, components, styles or app views, quail sends the model back once to start what it built and use it, with the browser or screen tools it has, before it finishes.
 - quail remembers what it learns about you as you talk, without asking, and says so in one line (`/memory undo` takes it back). Set `memory.capture` to `ask` to review at the end of a chat instead, or `off`.
 - Every memory knows what kind of fact it is (who you are, a preference, a person, a routine, a goal, a project) and who it mentions. `/memory` lists them by kind; `/memory edit`, `/memory forget`, `/memory history` and `/memory undo` correct them, and `quail memory export` writes the whole history.
 - quail recalls earlier conversations by what they were about, and a short profile of you rides with every conversation (`/memory profile`).
