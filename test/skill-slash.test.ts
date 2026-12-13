@@ -59,6 +59,7 @@ function fakeHost(over: Partial<SlashHost> = {}): SlashHost {
     clearScreen: vi.fn(),
     replay: vi.fn(),
     setPicker: vi.fn(),
+    setEditing: vi.fn(),
     openModelBrowser: vi.fn(),
     setConflict: vi.fn(),
     setConnect: vi.fn(),

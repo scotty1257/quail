@@ -79,6 +79,9 @@ export function usePromptKeys(o: {
   dictating?: boolean;
   /** ctrl+r history search is open in the input box: esc closes it, not the turn. */
   searching?: boolean;
+  /** /edit has the prompt box (and its suggestion list is closed): esc and ctrl+c leave the message as it was. */
+  editing?: boolean;
+  cancelEdit?: () => void;
   history: RefObject<string[]>;
   enqueue: (f: Followup) => void;
   scroll: { at: number; toBottom: () => void; move: (m: ScrollMove) => void; page: () => number };
@@ -133,6 +136,8 @@ export function usePromptKeys(o: {
         if (m) return o.scroll.move(m);
         if (key.return && o.scroll.at > 0) o.scroll.toBottom();
       }
+      if (o.editing && !o.dictating && !o.searching && (key.escape || (key.ctrl && input === 'c')))
+        return o.cancelEdit?.();
       if (key.escape) {
         const act = escapeAction({
           busy: o.busy,

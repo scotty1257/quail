@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { join, relative, resolve } from 'node:path';
 import type { Message, Tool, ToolCall } from 'ollama';
-import { isHarnessMessage, stripContext } from '../attachments';
+import { isHarnessMessage } from '../attachments';
 import type { Checkpoints } from '../checkpoints';
 import { autoVerify } from '../checks';
 import { todayString } from '../clock';
@@ -28,7 +28,7 @@ import { localSampling } from '../localmodels';
 import { stopLspIn } from '../lsp';
 import { canSandbox, pathRunsFromWritable } from '../sandbox';
 import { loadSettings, type Rules, readBlocked, runHooks, type Settings, saveRule, suggestRule } from '../settings';
-import { saveSession } from '../store/db';
+import { deleteSessions, saveSession } from '../store/db';
 import { SessionPerf, type StepType, setTelemetry } from '../telemetry';
 import { estimateTokens } from '../tokens';
 import { toolSurface } from '../tools/meta';
@@ -90,6 +90,7 @@ import {
 } from './request';
 import { matchesRerunPrefix, RERUN_DECLINED, RERUN_NOTE, rerunPrefix } from './rerun';
 import { restartableServer } from './restart';
+import { ownerTurnCount, titleFrom, touchedPlan } from './revise';
 import { projectPath, stuckNote } from './stuck';
 import { runSubagent } from './subagent';
 import { observeThinkToggle, routeThinking, storedToggleUnsafe } from './think';
@@ -160,6 +161,11 @@ export class Session {
   messages: Message[];
   /** Messages compaction has removed from the front of this conversation (see position). */
   private compactedAway = 0;
+  /**
+   * How many of the owner's messages compaction has summarised away. Message numbers (/edit, /delete, the page's
+   * buttons) count from the conversation's first message, so they stay the same across a compaction.
+   */
+  compactedTurns = 0;
   summary = '';
   title: string | null;
   lastPromptTokens = 0;
@@ -364,13 +370,13 @@ export class Session {
 
   save() {
     if (!this.messages.length || this.ephemeral) return;
-    if (!this.title) {
-      // What you typed, without the context quail added to it.
-      const firstUser = stripContext(
-        this.messages.find((m) => m.role === 'user' && !isHarnessMessage(m.content))?.content ?? '',
-      );
-      this.title = firstUser.replace(/\s+/g, ' ').trim().slice(0, 70) || null;
-    }
+    // What you typed, without the context quail added to it.
+    if (!this.title) this.title = titleFrom(this.messages);
+    this.store();
+  }
+
+  /** Write the conversation to the database as it is now. Best-effort: persistence never breaks the conversation. */
+  private store() {
     try {
       saveSession(
         { id: this.id, mode: this.mode, model: this.model, title: this.title, cwd: this.cwd },
@@ -378,9 +384,7 @@ export class Session {
         this.egress.taint ?? '',
         { pinned: this.pinned, summary: this.summary, checkpoints: this.checkpoints?.list },
       );
-    } catch {
-      // Persistence is best-effort; never break the conversation over it.
-    }
+    } catch {}
   }
 
   /**
@@ -399,6 +403,7 @@ export class Session {
     this.lastReminder = '';
     this.messages = [];
     this.compactedAway = 0;
+    this.compactedTurns = 0;
     this.recorder.markRewritten();
     this.perf = new SessionPerf();
     this.turns = 0;
@@ -489,6 +494,7 @@ export class Session {
     if (cut <= 0) return 0;
     const turns = this.messages.slice(0, cut).filter((m) => m.role === 'user' && !isHarnessMessage(m.content)).length;
     const tail = this.messages.slice(cut);
+    this.compactedTurns += ownerTurnCount(this.messages.slice(0, cut));
     this.messages = this.summary ? keptTurns(tail, this.summary, tokensOf) : tail;
     this.compactedAway += cut;
     this.recorder.markRewritten();
@@ -549,6 +555,7 @@ export class Session {
     );
     this.summary = renderPinned(this.pinned);
     const trimmed = keptTurns(this.messages.slice(cut), this.summary, tokensOf);
+    this.compactedTurns += ownerTurnCount(this.messages.slice(0, cut));
     this.messages = trimmed;
     this.compactedAway += cut;
     // Still over the target (one huge turn)? Keep only the newest tool result in full.
@@ -587,6 +594,41 @@ export class Session {
   truncate(count: number) {
     this.messages = this.messages.slice(0, count);
     this.recorder.markRewritten();
+  }
+
+  /**
+   * Cut the conversation back to its first `count` messages (/retry, /edit, /delete, /rewind) and bring everything
+   * that points into it into line, so the next request and the saved copy describe the same conversation:
+   *
+   * - The request stays a prefix of the old one: nothing before the cut is touched.
+   * - A title taken from a dropped first message is taken again from what is left; a title from /rename is kept.
+   * - Checkpoints of dropped turns are kept, so /rewind can still put their files back, but they now point at the
+   *   cut: left pointing past it, a later /rewind would truncate a regrown conversation in the middle of a turn.
+   * - The plan goes when a dropped turn wrote or ticked it: its steps describe work the model can no longer see.
+   * - The context meter is estimated from what is left, so compaction decides from the shorter conversation.
+   * - The saved copy is rewritten. With nothing left the saved conversation is removed, as a new one is not saved
+   *   before its first message; one that still has a compaction summary is kept, empty, with the summary.
+   *
+   * What the conversation has read (the egress taint) is kept: a dropped turn may have shaped what is left. The
+   * files dropped turns changed are not touched; the caller says so.
+   */
+  cutTo(count: number) {
+    const derivedTitle = this.title !== null && this.title === titleFrom(this.messages);
+    const dropped = this.messages.slice(count);
+    this.truncate(count);
+    // The message that carried the reminder may be gone, so the next request writes it again.
+    this.lastReminder = '';
+    if (touchedPlan(dropped)) this.plan = [];
+    if (derivedTitle) this.title = titleFrom(this.messages);
+    const end = this.position();
+    for (const cp of this.checkpoints?.list ?? []) cp.messageCount = Math.min(cp.messageCount, end);
+    // Before the first request the prefix isn't frozen, and building it here would freeze a repo map too early.
+    this.lastPromptTokens = this.prefix && this.messages.length ? this.promptEstimate(this.model) : 0;
+    if (this.ephemeral) return;
+    if (this.messages.length || this.summary) return this.store();
+    try {
+      deleteSessions([this.id]);
+    } catch {}
   }
 
   private needsApproval(
@@ -799,6 +841,8 @@ export class Session {
 
     // `at` is for the transcript a client draws (StoredMessage); buildRequest never sends it.
     const userMsg: StoredMessage = { role: 'user', content: extra ? `${extra}\n\n${input}` : input, at: Date.now() };
+    // After a cut took every message of a compacted conversation, the new first message carries the summary.
+    if (this.summary && !this.messages.length) userMsg.content = withSummary(this.summary, userMsg.content);
     if (opts.images?.length) userMsg.images = opts.images;
     this.messages.push(userMsg);
     // On disk before the first model call: a turn that is killed (kill -9, a crash) keeps what the user typed.

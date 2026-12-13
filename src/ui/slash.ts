@@ -15,7 +15,14 @@ import { browserDeps, ModelBrowser } from './modelbrowser';
 import { listEntries } from './modelpicker';
 import type { SlashCommand, SlashContext, SlashHost } from './slash/context';
 
-export { onOff, type Picker, type SlashCommand, type SlashContext, type SlashHost } from './slash/context';
+export {
+  type EditPrompt,
+  onOff,
+  type Picker,
+  type SlashCommand,
+  type SlashContext,
+  type SlashHost,
+} from './slash/context';
 
 /**
  * The Ink app as a CommandHost, for one command run. A pick or a confirm opens the App's picker or conflict dialog
@@ -64,6 +71,17 @@ export function commandHostFor(
           options: p.choices as ConflictOption[],
           onChoose: (c: ConflictChoice) => {
             resolve(c);
+            return afterChoice();
+          },
+        });
+      }),
+    compose: (p) =>
+      new Promise((resolve) => {
+        settle();
+        h.setEditing({
+          ...p,
+          onDone: (text) => {
+            resolve(text);
             return afterChoice();
           },
         });

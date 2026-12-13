@@ -151,6 +151,8 @@ const WEB: Record<string, WebMapping> = {
   'slash:/exit': native('/exit leaves the conversation for the home page', T.commands),
   'slash:/say': notInBrowser('Reads answers aloud with macOS say, on the machine quail runs on.'),
   'slash:/connect': notInBrowser(PROVIDER_KEY),
+  // Temporary: /edit hands the terminal's prompt box over, and the page gets its own way with issue #172's web item.
+  'slash:/edit': notInBrowser("issue #172's web item"),
   'cli:bench': notInBrowser(BENCH),
   'cli:eval': notInBrowser(BENCH),
   'cli:pull': notInBrowser(LOCAL_SERVER),

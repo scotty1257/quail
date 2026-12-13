@@ -83,6 +83,7 @@ export function switchMode(current: Session, mode: 'chat' | 'code' | 'work'): Se
   next.planMode = mode === 'code' && current.planMode;
   next.worktree = current.worktree;
   next.summary = current.summary;
+  next.compactedTurns = current.compactedTurns; // the same conversation, so its messages keep their numbers
   next.pinned = current.pinned;
   next.egress = current.egress; // the same conversation, so the same taint
   next.allowed = current.allowed; // shared, as with subagents: an "always" answered later counts in both

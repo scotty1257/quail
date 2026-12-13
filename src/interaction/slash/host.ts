@@ -66,6 +66,11 @@ export interface CommandHost {
    * after /clear). Resolves once it is drawn, so a notice after it lands below the replayed conversation.
    */
   resetTranscript(how?: 'replay' | 'blank'): Promise<void>;
+  /**
+   * Put text in the prompt box for the owner to change (/edit). Resolves to what they sent with Enter, or undefined
+   * when they pressed Esc. Only a front end that can hand its prompt box over has it; without it /edit says so.
+   */
+  compose?(p: { title: string; text: string }): Promise<string | undefined>;
   /** Something the status line shows changed (mode, grounding). */
   refresh(): void;
   /** Send text as the owner's message, through the normal path (so @mentions are attached). */

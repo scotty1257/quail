@@ -183,8 +183,10 @@ Classifications:
 | slash:/connect | slash | connect a hosted provider: /connect openrouter or /connect nvidia (paste your API key) |  |
 | slash:/context | slash | where the context goes: prompt, tools, messages, results |  |
 | slash:/copy | slash | copy the last answer (/copy code · /copy <n> · /copy list · /copy html) |  |
+| slash:/delete | slash | delete a message you sent, its answer and everything after it: /delete [n] |  |
 | slash:/diff | slash | what changed this session (/diff turn: last turn · /diff git: vs. HEAD) |  |
 | slash:/doctor | slash | check Ollama, models, config, git, sandbox and terminal |  |
+| slash:/edit | slash | put a message you sent back in the prompt to change and send again: /edit [n] |  |
 | slash:/exit | slash | quit |  |
 | slash:/export | slash | save this conversation as Markdown, or as a web page to send: /export html [path] |  |
 | slash:/heavy | slash | toggle the heavy model for hard problems |  |
@@ -362,6 +364,7 @@ talks to, and every `not-in-browser` id is explained in docs/web/browser-contrac
 | slash:/config | slash | Type it in the composer; the hub runs it and shows its output |
 | slash:/context | slash | Type it in the composer; the hub runs it and shows its output |
 | slash:/copy | slash | Type it in the composer; the hub runs it and shows its output |
+| slash:/delete | slash | Type it in the composer; the hub runs it and shows its output |
 | slash:/diff | slash | Type it in the composer; the hub runs it and shows its output |
 | slash:/doctor | slash | Health page, and /doctor in the composer |
 | slash:/exit | slash | /exit leaves the conversation for the home page |
@@ -503,6 +506,7 @@ talks to, and every `not-in-browser` id is explained in docs/web/browser-contrac
 | flag:--vision | flag | Runs or tunes the local llama-server on the Mac; the cloud engine uses a remote model. |
 | flag:--worktree | flag | Each project on the server is its own clone, so there is no checkout of yours to keep apart from. |
 | slash:/connect | slash | Model keys on the cloud engine are server secrets, set by whoever runs it, never from a page. |
+| slash:/edit | slash | issue #172's web item |
 | slash:/say | slash | Reads answers aloud with macOS say, on the machine quail runs on. |
 | tool:chat:reminders | tool | A macOS tool; the cloud engine runs on Linux. |
 | tool:chat:screen | tool | A macOS tool; the cloud engine runs on Linux. |

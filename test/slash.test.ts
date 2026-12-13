@@ -30,6 +30,7 @@ function fakeHost(over: Partial<SlashHost> = {}, session: Partial<Session> = {})
     clearScreen: vi.fn(),
     replay: vi.fn(),
     setPicker: vi.fn(),
+    setEditing: vi.fn(),
     openModelBrowser: vi.fn(),
     setConflict: vi.fn(),
     setConnect: vi.fn(),
@@ -96,6 +97,8 @@ describe('the slash-command registry', () => {
     expect(waiting.sort()).toEqual(
       [
         '/retry',
+        '/edit',
+        '/delete',
         '/rewind',
         '/undo',
         '/clear',
@@ -499,21 +502,21 @@ describe('/rewind to a turn that a compaction summarised away', () => {
     const cp = { sha: 'abc123', label: 'first question', messageCount: 0, time: Date.now() };
     const untouched = { nested, former: [], lost: [], leftOut: [], older: [], tooBig: [] };
     const restore = vi.fn(async () => ({ changed: ['M\ta.txt'], untouched }));
-    const truncate = vi.fn();
+    const cutTo = vi.fn();
     const planRestore = vi.fn(async () => ({ conflicts: [], changed: [], untouched }));
     const checkpoints = { list: [cp], planRestore, restore };
     const indexAt = vi.fn(() => index);
-    const host = fakeHost({}, { checkpoints, indexAt, truncate, save: vi.fn(), messages: [] } as never);
-    return { host, cp, restore, truncate };
+    const host = fakeHost({}, { checkpoints, indexAt, cutTo, save: vi.fn(), messages: [] } as never);
+    return { host, cp, restore, cutTo };
   }
 
   it('restores the files but leaves the conversation as it is', async () => {
-    const { host, cp, restore, truncate } = rewindHost(undefined);
+    const { host, cp, restore, cutTo } = rewindHost(undefined);
     await runSlash('/rewind', host);
     await vi.mocked(host.setPicker).mock.calls[0][0]!.onSelect(cp.sha);
     await vi.waitFor(() => expect(host.notice).toHaveBeenCalled());
     expect(restore).toHaveBeenCalledOnce();
-    expect(truncate).not.toHaveBeenCalled();
+    expect(cutTo).not.toHaveBeenCalled();
     expect(vi.mocked(host.notice).mock.calls[0][0]).toContain(
       'the conversation from before that turn was already summarised, so it was left as it is',
     );
@@ -536,10 +539,10 @@ describe('/rewind to a turn that a compaction summarised away', () => {
   });
 
   it('trims the conversation to the turn’s position when the turn is still there', async () => {
-    const { host, cp, truncate } = rewindHost(1);
+    const { host, cp, cutTo } = rewindHost(1);
     await runSlash('/rewind', host);
     await vi.mocked(host.setPicker).mock.calls[0][0]!.onSelect(cp.sha);
     await vi.waitFor(() => expect(host.notice).toHaveBeenCalled());
-    expect(truncate).toHaveBeenCalledWith(1);
+    expect(cutTo).toHaveBeenCalledWith(1);
   });
 });

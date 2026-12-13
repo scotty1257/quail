@@ -177,6 +177,20 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = [
     args: 'none',
     destination: 'Conversation → Restore',
   }),
+  command('/edit', {
+    help: 'put a message you sent back in the prompt to change and send again: /edit [n]',
+    waitsForIdle: true,
+    category: 'restore',
+    args: 'words',
+    destination: 'Conversation → Restore',
+  }),
+  command('/delete', {
+    help: 'delete a message you sent, its answer and everything after it: /delete [n]',
+    waitsForIdle: true,
+    category: 'restore',
+    args: 'words',
+    destination: 'Conversation → Restore',
+  }),
   command('/rewind', {
     help: 'restore files + conversation to an earlier turn',
     waitsForIdle: true,

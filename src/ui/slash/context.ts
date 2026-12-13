@@ -9,6 +9,12 @@ import type { Phase, TurnOptions } from '../turn';
 /** A list to choose from, shown in place of the input until something is picked or esc cancels. */
 export type Picker = { title: string; items: SelectItem<string>[]; onSelect: (v: string) => void };
 
+/**
+ * A message back in the prompt box to change (/edit), in place of the usual prompt until Enter or esc. `onDone`
+ * gets what was sent, or undefined for esc.
+ */
+export type EditPrompt = { title: string; text: string; onDone: (text: string | undefined) => void };
+
 /** What a slash command can see and change: the session, the transcript, and the parts of the App it drives. */
 export interface SlashContext {
   /** The session as it is when the command runs. */
@@ -33,6 +39,8 @@ export interface SlashContext {
   clearScreen: () => void;
   replay: Transcript['replay'];
   setPicker: (p: Picker | null) => void;
+  /** Hand the prompt box to /edit, filled with the message to change. */
+  setEditing: (e: EditPrompt | null) => void;
   /** Open the /model picker: models, Find on Hugging Face, downloads. */
   openModelBrowser: (b: ModelBrowser) => void;
   /** Ask before overwriting changes made outside quail (/undo, /rewind); nothing is written until a choice. */

@@ -1,14 +1,14 @@
 import { isAbsolute, relative } from 'node:path';
 import { compactNotice } from '../../agent/compaction';
-import { isHarnessMessage, stripContext } from '../../attachments';
-import { type Checkpoint, type Checkpoints, RestoreError, rewindReport, untouchedLines } from '../../checkpoints';
+import { findTurn, planRevision, type Refusal, type Revision, type UserTurn, userTurns } from '../../agent/revise';
+import { type Checkpoint, type Checkpoints, RestoreError, rewindReport } from '../../checkpoints';
 import { isProjectMode } from '../../config';
 import { type Conflict, sameConflicts } from '../../fileside';
 import { runShell } from '../../settings';
 import { type UndoConflict, undoLast, undoOverwrite } from '../../tools/edit';
 import { ago, tildify } from '../../util/format';
-import { displayText } from '../../util/text';
 import { conflictPatch } from '../conflictpatch';
+import { cutConversation, reviseConversation } from '../revise';
 import type { CommandContext } from './host';
 
 export async function cmdCompact(ctx: CommandContext) {
@@ -108,48 +108,112 @@ export async function cmdDiff(ctx: CommandContext) {
 }
 
 export async function cmdRetry(ctx: CommandContext) {
+  refused(ctx, await reviseConversation(ctx.host, { action: 'retry' }));
+}
+
+/** `/edit [n]`: message n (default: the last) goes back to the prompt box; Enter sends it in place of the old one. */
+export async function cmdEdit(ctx: CommandContext) {
   const { host } = ctx;
+  const found = namedTurn(ctx, 'edit');
+  if (!found) return;
+  const n = found.turn.number;
+  if (!host.compose)
+    return host.notice(
+      '/edit puts a message back in the terminal’s prompt box, which this page does not have yet. Send the changed message as a new one.',
+      'info',
+    );
+  const stillSame = sameConversation(ctx, found.turn);
+  const text = await host.compose({ title: `Editing message ${n}`, text: found.turn.text });
+  // Esc: the conversation was never touched.
+  if (text === undefined) return host.notice(`Left message ${n} as it was`, 'info');
+  if (!stillSame()) return;
+  refused(ctx, await reviseConversation(host, { action: 'edit', turn: n, text }));
+}
+
+/** `/delete [n]`: after a yes, message n (default: the last) goes, with its answer and everything after it. */
+export async function cmdDelete(ctx: CommandContext) {
+  const { host } = ctx;
+  const found = namedTurn(ctx, 'delete');
+  if (!found) return;
+  const plan = planRevision(host.session(), { action: 'delete', turn: found.turn.number });
+  if (!plan.ok) return refused(ctx, plan);
+  const stillSame = sameConversation(ctx, found.turn);
+  const answer = await host.pick({
+    title: deleteQuestion(plan),
+    items: [
+      { label: 'No — keep the conversation as it is', value: 'no' },
+      { label: 'Yes — delete', value: 'yes' },
+    ],
+  });
+  if (answer !== 'yes') return host.notice('Nothing was deleted', 'info');
+  if (!stillSame()) return;
+  refused(ctx, await reviseConversation(host, { action: 'delete', turn: found.turn.number }));
+}
+
+/** What /delete asks: the message by number and its first words, and how much goes with it. */
+function deleteQuestion(plan: Revision): string {
+  const what = `message ${plan.turn.number}, “${oneLine(plan.turn.text, 60)}”`;
+  if (!plan.later) return `Delete ${what}, and its answer?`;
+  const after = plan.later === 1 ? 'the message after it' : `the ${plan.later} messages after it`;
+  return `Delete ${what}, and ${after}, with their answers?`;
+}
+
+/** Say why a revision was refused; a revision that was made has said so itself. */
+function refused(ctx: CommandContext, outcome: { ok: true } | Refusal) {
+  if (!outcome.ok) ctx.host.notice(outcome.message, outcome.tone ?? 'warn');
+}
+
+/**
+ * The message `/edit [n]` or `/delete [n]` names. A number that names none, or an argument that is no number, gets
+ * the sentence and the last few messages with their numbers, and undefined comes back.
+ */
+function namedTurn(ctx: CommandContext, verb: 'edit' | 'delete') {
+  const { host, arg } = ctx;
   const s = host.session();
-  const notice = host.notice;
-  // The last message you typed (not a !shell run), and the turn it started.
-  const at = s.messages.findLastIndex(
-    (m) => m.role === 'user' && !m.content.startsWith('<user_shell') && !isHarnessMessage(m.content),
-  );
-  if (at < 0) return notice('Nothing to retry yet', 'info');
-  const last = s.messages[at];
-  const text = stripContext(last.content);
-  const images = (last as { images?: string[] }).images;
-  const cp = s.checkpoints?.list.findLast((c) => c.messageCount === s.position(at));
-  let changed: string[] = [];
-  let left: string[] = [];
-  if (cp) {
-    try {
-      // /retry has no dialog: changes made outside quail since are never overwritten here; /rewind asks about them.
-      const { conflicts } = await s.checkpoints!.planRestore(cp);
-      if (conflicts.length)
-        return notice(
-          `Didn't retry: ${plural(conflicts.length, 'file')} changed outside quail during or since the turn (${conflicts.slice(0, 5).map(displayText).join(', ')}${conflicts.length > 5 ? ', …' : ''}), and retrying would overwrite them. /rewind shows what would be lost and can keep them.`,
-          'warn',
-        );
-      const done = await s.checkpoints!.restore(cp);
-      changed = done.changed;
-      left = untouchedLines(done.untouched, '/retry');
-    } catch (e) {
-      return notice(`Retry failed: couldn't restore files — ${(e as Error).message}`, 'error');
-    }
-  }
-  s.truncate(at);
-  s.lastPromptTokens = 0;
-  s.save();
-  await host.resetTranscript();
-  notice(
-    `Retrying${changed.length ? ` — restored ${changed.length} file${changed.length === 1 ? '' : 's'} first` : ''}`,
-    'info',
-  );
-  // A nested repository's files were not restored: the retry starts from them as they are, and the owner should know.
-  if (left.length) notice(left.join(' '), 'warn');
-  // Through the normal path, so @file mentions are attached again; pasted images ride along as they were.
-  void host.submit(text, images?.length ? { images } : undefined);
+  const number = arg === '' ? undefined : /^\d+$/.test(arg) ? Number(arg) : Number.NaN;
+  const found = findTurn(s, number, verb);
+  if (found.ok) return found;
+  const sentence = Number.isNaN(number)
+    ? `“${arg}” is not a message number. Give the number of the message, as in ${ctx.cmd} 2.`
+    : found.message;
+  host.notice(sentence, found.tone ?? 'warn');
+  const turns = userTurns(s.messages, s.compactedTurns);
+  if (turns.length && found.reason !== 'nothing') host.say(numberedMessages(turns.slice(-LISTED_MESSAGES)));
+  return undefined;
+}
+
+/** How many of the newest messages a bad number lists. */
+const LISTED_MESSAGES = 5;
+
+/** The messages as a fenced list, each on one line under its number, so the text is shown as typed. */
+function numberedMessages(turns: UserTurn[]): string {
+  const width = String(turns.at(-1)?.number ?? 0).length;
+  const rows = turns.map((t) => `${String(t.number).padStart(width)}  ${oneLine(t.text, 80).replaceAll('`', "'")}`);
+  return ['```', ...rows, '```'].join('\n');
+}
+
+/** The first line of `text`, cut to `max` characters. */
+function oneLine(text: string, max: number): string {
+  const line = text.trim().split('\n')[0];
+  return line.length > max ? `${line.slice(0, max - 1)}…` : line;
+}
+
+/**
+ * A check, made before the owner is asked something, that the conversation is still the one they were asked about
+ * when they answer. If it isn't, a number could name another message, so the command says so and stops.
+ */
+function sameConversation(ctx: CommandContext, turn: UserTurn): () => boolean {
+  const s = ctx.host.session();
+  const count = s.messages.length;
+  const message = s.messages[turn.index];
+  return () => {
+    if (ctx.host.session() === s && s.messages.length === count && s.messages[turn.index] === message) return true;
+    ctx.host.notice(
+      `The conversation changed while quail was waiting, so nothing was changed. Run ${ctx.cmd} again.`,
+      'warn',
+    );
+    return false;
+  };
 }
 
 export async function cmdRewind(ctx: CommandContext) {
@@ -220,11 +284,9 @@ async function rewindTo(ctx: CommandContext, cps: Checkpoints, cp: Checkpoint, k
     const changed = done.changed.filter((c) => !kept.has(c.split('\t').at(-1) ?? ''));
     // A turn compaction summarised away has no index any more: the files go back, the conversation stays.
     const at = s.indexAt(cp.messageCount);
-    if (at !== undefined) {
-      s.truncate(at);
-      s.lastPromptTokens = 0;
-    }
-    s.save();
+    // The same cut /retry, /edit and /delete make; with nothing to cut, only the shorter checkpoint list is saved.
+    if (at !== undefined) cutConversation(s, at);
+    else s.save();
     await host.resetTranscript();
     const report = rewindReport(changed, done.untouched);
     const left = keep.length

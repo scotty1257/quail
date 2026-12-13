@@ -37,7 +37,7 @@ import { ModelPanel } from './modelpanel';
 import { ScrollHint, useViewport, ViewportFrame } from './scroll';
 import { SettingsPanel } from './settings';
 import { applyLive } from './settingspage';
-import { helpList, type Picker, runSlash, type SlashHost } from './slash';
+import { type EditPrompt, helpList, type Picker, runSlash, type SlashHost } from './slash';
 import { StatusBar, useStatusLine } from './statusbar';
 import { theme } from './theme';
 import { lastToolOutput, startupNotices, useTranscript } from './transcript';
@@ -94,6 +94,13 @@ export function App({
   const answerConflict = (c: ConflictPrompt, choice: ConflictChoice) => {
     setConflict(null);
     c.onChoose(choice);
+  };
+  // /edit: a sent message is back in the prompt box; Enter sends it in place of the old one, esc leaves it.
+  const [editing, setEditing] = useState<EditPrompt | null>(null);
+  /** Close the edit, then tell /edit what was sent (undefined for esc): the cut and the new turn come after. */
+  const finishEdit = (e: EditPrompt, text: string | undefined) => {
+    setEditing(null);
+    e.onDone(text);
   };
   // /connect <provider>: asking for an API key.
   const [connect, setConnect] = useState<{ provider: string } | null>(null);
@@ -260,6 +267,7 @@ export function App({
     clearScreen,
     replay,
     setPicker,
+    setEditing,
     openModelBrowser: (b) => {
       b.onClose = () => setBrowser(null);
       setBrowser(b);
@@ -389,6 +397,8 @@ export function App({
     },
     dictating,
     searching,
+    editing: !!editing && !suggesting,
+    cancelEdit: () => editing && finishEdit(editing, undefined),
     history,
     enqueue,
     scroll: { at: scroll, toBottom: () => setScroll(0), move, page },
@@ -500,16 +510,24 @@ export function App({
       {!oneShot && !review ? (
         <Box flexDirection="column">
           <Inset>
+            {editing ? (
+              <Text color={theme.faint}>
+                {editing.title} · enter sends it in place of the old one · esc leaves it as it was
+              </Text>
+            ) : null}
             <TextInput
+              // A new box per edit, so it opens holding the message; the usual prompt comes back empty after it.
+              key={editing ? `edit:${editing.title}` : 'prompt'}
+              initialValue={editing?.text}
               active={!approval && !picker && !browser && !conflict && !connect && !settings && phase !== 'remembering'}
-              onSubmit={submit}
+              onSubmit={editing ? (text) => finishEdit(editing, text) : submit}
               history={history.current}
               complete={completer}
               onSuggesting={setSuggesting}
-              escClears={!busy}
+              escClears={!busy && !editing}
               recall={busy ? recallQueued : undefined}
               pasteImage={pasteClipboardImage}
-              shellPrefix
+              shellPrefix={!editing}
               voice={session.config.voice}
               onDictating={setDictating}
               onSearching={setSearching}

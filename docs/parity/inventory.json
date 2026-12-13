@@ -2037,6 +2037,20 @@
     }
   },
   {
+    "id": "slash:/delete",
+    "kind": "slash",
+    "label": "delete a message you sent, its answer and everything after it: /delete [n]",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "native",
+      "destination": "Type it in the composer; the hub runs it and shows its output",
+      "test": "test/web-contract.test.ts"
+    }
+  },
+  {
     "id": "slash:/diff",
     "kind": "slash",
     "label": "what changed this session (/diff turn: last turn · /diff git: vs. HEAD)",
@@ -2062,6 +2076,19 @@
       "status": "native",
       "destination": "Health page, and /doctor in the composer",
       "test": "test/web-pages.test.ts"
+    }
+  },
+  {
+    "id": "slash:/edit",
+    "kind": "slash",
+    "label": "put a message you sent back in the prompt to change and send again: /edit [n]",
+    "classification": "not-yet-mapped",
+    "destination": "",
+    "scenario": "",
+    "test": "",
+    "web": {
+      "status": "not-in-browser",
+      "reason": "issue #172's web item"
     }
   },
   {

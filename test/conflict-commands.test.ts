@@ -32,6 +32,7 @@ function fakeHost(cwd: string, session: Partial<Session> = {}) {
     clearScreen: vi.fn(),
     replay: vi.fn(),
     setPicker: vi.fn(),
+    setEditing: vi.fn(),
     openModelBrowser: vi.fn(),
     setConflict: vi.fn(),
     setConnect: vi.fn(),
@@ -112,7 +113,7 @@ describe('/rewind with a conflict', () => {
     const host = fakeHost(cwd, {
       checkpoints: cps,
       messages: [{ role: 'user', content: 'x' }] as never,
-      truncate: vi.fn(),
+      cutTo: vi.fn(),
       save: vi.fn(),
     });
     await runSlash('/rewind', host);
@@ -128,7 +129,7 @@ describe('/rewind with a conflict', () => {
     await p.onChoose('cancel');
     expect(readFileSync(join(cwd, 'a.txt'), 'utf8')).toBe('mine\n');
     expect(readFileSync(join(cwd, 'b.txt'), 'utf8')).toBe('b1\n');
-    expect(host.s.truncate).not.toHaveBeenCalled();
+    expect(host.s.cutTo).not.toHaveBeenCalled();
     expect(cps.list.length).toBe(1);
   });
 
@@ -137,14 +138,14 @@ describe('/rewind with a conflict', () => {
     await promptOf(host).onChoose('skip');
     expect(readFileSync(join(cwd, 'a.txt'), 'utf8')).toBe('mine\n');
     expect(readFileSync(join(cwd, 'b.txt'), 'utf8')).toBe('b0\n');
-    expect(host.s.truncate).toHaveBeenCalledWith(1);
+    expect(host.s.cutTo).toHaveBeenCalledWith(1);
   });
 
   it('overwrite restores everything and trims the conversation', async () => {
     const { cwd, host } = await rewindHost();
     await promptOf(host).onChoose('overwrite');
     expect(readFileSync(join(cwd, 'a.txt'), 'utf8')).toBe('a0\n');
-    expect(host.s.truncate).toHaveBeenCalledWith(1);
+    expect(host.s.cutTo).toHaveBeenCalledWith(1);
   });
 
   it('refuses when the files changed again while the dialog was open', async () => {
@@ -152,7 +153,7 @@ describe('/rewind with a conflict', () => {
     writeFileSync(join(cwd, 'a.txt'), 'mine, edited more\n');
     await promptOf(host).onChoose('overwrite');
     expect(readFileSync(join(cwd, 'a.txt'), 'utf8')).toBe('mine, edited more\n');
-    expect(host.s.truncate).not.toHaveBeenCalled();
+    expect(host.s.cutTo).not.toHaveBeenCalled();
     expect(host.notice).toHaveBeenLastCalledWith(expect.stringMatching(/changed again/), 'warn');
   });
 
@@ -165,12 +166,12 @@ describe('/rewind with a conflict', () => {
         { role: 'assistant', content: 'hi' },
         { role: 'user', content: 'x' },
       ] as never,
-      truncate: vi.fn(),
+      cutTo: vi.fn(),
       save: vi.fn(),
     });
     await runSlash('/retry', retry);
     expect(readFileSync(join(cwd, 'a.txt'), 'utf8')).toBe('mine\n');
-    expect(retry.s.truncate).not.toHaveBeenCalled();
+    expect(retry.s.cutTo).not.toHaveBeenCalled();
     expect(retry.notice).toHaveBeenCalledWith(expect.stringMatching(/Didn't retry/), 'warn');
   });
 });

@@ -107,6 +107,17 @@ export async function afterCapture(c: Config): Promise<void> {
   if (profileIsStale()) await rebuildProfile(c);
 }
 
+/**
+ * Keep a session's cursor inside a conversation that was cut back to `count` messages (/retry, /edit, /delete,
+ * /rewind). Left past the cut, capture would skip whatever is said next until the conversation outgrew the old
+ * cursor. Best-effort, as capture is.
+ */
+export function trimCapture(sessionId: string, count: number): void {
+  try {
+    if (capturedUpto(sessionId) > count) setCapturedUpto(sessionId, count);
+  } catch {}
+}
+
 /** Cancel a session's scheduled capture: a new turn started. */
 export function cancelCapture(sessionId: string): void {
   const p = pending.get(sessionId);

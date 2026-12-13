@@ -1,0 +1,214 @@
+import type { Message } from 'ollama';
+import { isHarnessMessage, stripContext } from '../attachments';
+import { unwrapCall } from './request';
+import { WRITE_TOOLS } from './toolcall';
+
+/**
+ * Changing a conversation after the fact: running the last message again (/retry), sending an earlier message with new
+ * text (/edit), and deleting a message (/delete). All three are one cut: the conversation is truncated at a message the
+ * owner typed, and everything from there on goes. This module is the analysis, as pure functions; Session.cutTo
+ * applies a cut, and src/interaction/revise.ts runs the whole operation for every front end.
+ *
+ * Deleting takes the message and everything after it, never a turn out of the middle. A later turn can depend on
+ * bytes only the deleted one carried (an attached file, a git status, a reminder), its answers would cite things the
+ * model can no longer see, and the server would re-read the whole tail. A cut at a message keeps the request a prefix
+ * of the old one, and it is the same truncation /rewind makes.
+ */
+
+/** The summary block compaction puts in front of the first kept message. */
+const LEADING_SUMMARY = /^<conversation_summary>[\s\S]*?<\/conversation_summary>\n\n/;
+
+/**
+ * Whether the owner typed this message and sent it to the model. A message quail sent in the user's role (plan
+ * feedback, an automatic check) is not one, and neither is a `!` shell run: both belong to the turn they follow.
+ */
+export function isOwnerMessage(m: Message): boolean {
+  if (m.role !== 'user' || isHarnessMessage(m.content)) return false;
+  return !m.content.replace(LEADING_SUMMARY, '').startsWith('<user_shell');
+}
+
+/** How many messages the owner typed are in `messages`. */
+export function ownerTurnCount(messages: Message[]): number {
+  return messages.filter(isOwnerMessage).length;
+}
+
+/** One message the owner typed, as /edit, /delete and session.revise name it. */
+export interface UserTurn {
+  /** 1 for the conversation's first message. A message compaction summarised away keeps its number. */
+  number: number;
+  /** Where the message is in the conversation's messages. */
+  index: number;
+  /** What the owner typed, without the context quail put around it. */
+  text: string;
+  /** Images pasted with it, which a resend carries along. */
+  images?: Message['images'];
+}
+
+/**
+ * The owner's messages still in the conversation, oldest first. `compactedTurns` is how many compaction has already
+ * summarised away (Session.compactedTurns), so numbers stay the same before and after a compaction.
+ */
+export function userTurns(messages: Message[], compactedTurns = 0): UserTurn[] {
+  const turns: UserTurn[] = [];
+  messages.forEach((m, index) => {
+    if (!isOwnerMessage(m)) return;
+    const number = compactedTurns + turns.length + 1;
+    turns.push({ number, index, text: stripContext(m.content), ...(m.images?.length ? { images: m.images } : {}) });
+  });
+  return turns;
+}
+
+export type RevisionAction = 'retry' | 'edit' | 'delete';
+
+/** Why a revision was refused. Each front end maps the reason to its own error code or tone. */
+export type RefusalReason = 'busy' | 'nothing' | 'empty' | 'unknown' | 'compacted' | 'notLast' | 'shape' | 'files';
+
+export interface Refusal {
+  ok: false;
+  reason: RefusalReason;
+  /** A plain sentence that says what happened and what to do next. */
+  message: string;
+  /** How a front end shows it; a warning unless said otherwise. */
+  tone?: 'info' | 'warn' | 'error';
+}
+
+/** A revision that can go ahead: the message it cuts at and what goes with it. */
+export interface Revision {
+  ok: true;
+  action: RevisionAction;
+  turn: UserTurn;
+  /** The owner's messages after `turn`, which go with it. */
+  later: number;
+  /** The new text (edit), or the message's own text (retry). */
+  text: string;
+}
+
+/** What the analysis reads of a session. */
+export interface Revisable {
+  messages: Message[];
+  compactedTurns: number;
+}
+
+export const refusal = (reason: RefusalReason, message: string, tone?: Refusal['tone']): Refusal => ({
+  ok: false,
+  reason,
+  message,
+  ...(tone ? { tone } : {}),
+});
+
+/** What a revision gets while a turn is still running. */
+export const STILL_WORKING = 'quail is still working. Stop it with Esc, then try again.';
+
+/** `message 3` or `messages 3 to 5`. */
+const span = (first: number, last: number) => (first === last ? `message ${first}` : `messages ${first} to ${last}`);
+
+/**
+ * The message a number names (default: the last), with every message still in the conversation. Refuses, with a
+ * sentence, a conversation with no messages, a number that names none, and a message compaction summarised away.
+ */
+export function findTurn(
+  s: Revisable,
+  number?: number,
+  verb = 'change',
+): { ok: true; turn: UserTurn; turns: UserTurn[] } | Refusal {
+  const turns = userTurns(s.messages, s.compactedTurns);
+  const last = turns.at(-1);
+  if (!last) return refusal('nothing', `There is no message to ${verb} yet. Send one first.`, 'info');
+  const wanted = number ?? last.number;
+  const turn = turns.find((t) => t.number === wanted);
+  if (turn) return { ok: true, turn, turns };
+  if (Number.isInteger(wanted) && wanted >= 1 && wanted <= s.compactedTurns) {
+    return refusal(
+      'compacted',
+      `Message ${wanted} was summarised to save context, so it can't be changed any more. The oldest message still whole is ${turns[0].number}.`,
+    );
+  }
+  return refusal(
+    'unknown',
+    `There is no message ${wanted}. This conversation has ${span(turns[0].number, last.number)}.`,
+  );
+}
+
+/**
+ * Decide a revision without changing anything. `turn` is the message's number (default: the last); `text` is the
+ * new text for an edit. Refuses what findTurn refuses, and also an empty edit, a retry of anything but the last
+ * message, and a conversation whose shape it cannot read (a tool call whose result would land on the other side of
+ * the cut).
+ */
+export function planRevision(
+  s: Revisable,
+  ask: { action: RevisionAction; turn?: number; text?: string },
+): Revision | Refusal {
+  const found = findTurn(s, ask.turn, ask.action);
+  if (!found.ok) return ask.action === 'retry' && found.reason === 'nothing' ? NOTHING_TO_RETRY : found;
+  if (ask.action === 'edit' && !ask.text?.trim()) {
+    return refusal('empty', "An empty message can't be sent. Type the new text, then send it again.");
+  }
+  const { turn, turns } = found;
+  const last = turns[turns.length - 1];
+  if (ask.action === 'retry' && turn !== last) {
+    return refusal(
+      'notLast',
+      `Only the last message can be retried. Edit message ${turn.number} to run it again from there.`,
+    );
+  }
+  if (!cutIsClean(s.messages, turn.index)) {
+    return refusal(
+      'shape',
+      `quail could not tell where message ${turn.number}'s turn starts in this conversation, so nothing was changed. /rewind can still go back to an earlier turn.`,
+    );
+  }
+  return {
+    ok: true,
+    action: ask.action,
+    turn,
+    later: last.number - turn.number,
+    text: ask.action === 'edit' ? (ask.text ?? '').trim() : turn.text,
+  };
+}
+
+const NOTHING_TO_RETRY = refusal('nothing', 'Nothing to retry yet', 'info');
+
+/**
+ * Whether the conversation can be cut before `messages[index]` and still be one a server accepts: the cut is at a
+ * message the owner typed, and no tool call before it is left without its results. Anything else is refused: a
+ * call split from its result makes every later request malformed.
+ */
+export function cutIsClean(messages: Message[], index: number): boolean {
+  const at = messages[index];
+  if (!at || !isOwnerMessage(at)) return false;
+  let owed = 0;
+  for (const m of messages.slice(0, index)) {
+    if (m.role === 'tool') owed = Math.max(0, owed - 1);
+    else if (owed > 0) return false;
+    if (m.role === 'assistant') owed = m.tool_calls?.length ?? 0;
+  }
+  return owed === 0;
+}
+
+/** Whether any of these messages called a tool `names` holds; `call_tool(name, …)` counts as the tool it stands for. */
+function called(messages: Message[], names: Set<string>): boolean {
+  return messages.some(
+    (m) =>
+      m.role === 'assistant' &&
+      (m.tool_calls ?? []).some((c) => names.has(unwrapCall(c.function.name, c.function.arguments).name)),
+  );
+}
+
+/** Whether any of these messages called one of quail's file-writing tools: what a turn's edits look like in history. */
+export function calledWriteTool(messages: Message[]): boolean {
+  return called(messages, WRITE_TOOLS);
+}
+
+const PLAN_TOOLS = new Set(['plan', 'exit_plan']);
+
+/** Whether any of these messages wrote or ticked the plan (the plan tool, or a plan approved out of plan mode). */
+export function touchedPlan(messages: Message[]): boolean {
+  return called(messages, PLAN_TOOLS);
+}
+
+/** The title a conversation gets from its first message: what the owner typed, on one line, cut to 70 characters. */
+export function titleFrom(messages: Message[]): string | null {
+  const first = messages.find((m) => m.role === 'user' && !isHarnessMessage(m.content))?.content ?? '';
+  return stripContext(first).replace(/\s+/g, ' ').trim().slice(0, 70) || null;
+}
