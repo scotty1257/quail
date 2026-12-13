@@ -8,6 +8,7 @@ import { promisify } from 'node:util';
 import { type Conflict, type FileSide, MAX_DIFF_BYTES, readSide } from './fileside';
 import { dataDir } from './paths';
 import { ensurePrivateDir, writePrivateFile } from './privatefs';
+import { displayText } from './util/text';
 
 const run = promisify(execFile);
 
@@ -892,12 +893,13 @@ function overlaps(a: string, b: string): boolean {
 /**
  * The paths a `git add --ignore-errors` reported leaving out, from its stderr: "unable to index file" for a file it
  * can't read or a repository with no commit, "could not open directory" for a folder (a warning; the add still
- * succeeds). Folders keep git's trailing slash.
+ * succeeds). Folders keep git's trailing slash. A name may run over a line: git prints a line break in one as it is
+ * (other control characters come as `?`).
  */
 function skippedPaths(stderr: string): string[] {
   const named = [
-    ...stderr.matchAll(/^error: unable to index file '(.+)'$/gm),
-    ...stderr.matchAll(/^warning: could not open directory '(.+)': /gm),
+    ...stderr.matchAll(/^error: unable to index file '([\s\S]+?)'$/gm),
+    ...stderr.matchAll(/^warning: could not open directory '([\s\S]+?)': /gm),
   ];
   return named.map((m) => m[1]);
 }
@@ -905,8 +907,13 @@ function skippedPaths(stderr: string): string[] {
 /** How many paths a notice names before it counts the rest. */
 const LEFT_OUT_NAMED = 3;
 
-/** `a, b and c`, or the first few names and how many more: `a, b, c and 2 more`. */
-function nameList(paths: string[]): string {
+/**
+ * `a, b and c`, or the first few names and how many more: `a, b, c and 2 more`. Each name is made safe to print: a
+ * file or folder name can hold an escape sequence that retitles the terminal, or a line break that starts a line
+ * the reader takes for quail's own.
+ */
+function nameList(names: string[]): string {
+  const paths = names.map(displayText);
   const named = paths.length > LEFT_OUT_NAMED ? paths.slice(0, LEFT_OUT_NAMED) : paths.slice(0, -1);
   const last = paths.length > LEFT_OUT_NAMED ? `${paths.length - LEFT_OUT_NAMED} more` : paths.at(-1);
   return named.length ? `${named.join(', ')} and ${last}` : `${last}`;

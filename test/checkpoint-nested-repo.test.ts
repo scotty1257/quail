@@ -331,3 +331,50 @@ describe('checkpoints: the owner is told which folders are repositories of their
     );
   });
 });
+
+// A folder or file name is whatever its maker typed: an escape sequence in one would retitle the terminal, and a
+// line break would start a line that reads as quail's own.
+describe('checkpoints: names in notices are made safe to print', () => {
+  const NASTY = 'x\x1b]0;TITLE\x07y\nz';
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what must not get through
+  const UNSAFE = /[\x00-\x1f\x7f-\x9f]/;
+
+  it('strips escapes and line breaks from a name, in both notices', () => {
+    expect(nestedRepoNotice([NASTY])).toBe(
+      "Checkpoints don't cover xy z/: it is a git repository of its own, so /rewind can't restore files in it. Commit there before a risky change.",
+    );
+    expect(leftOutNotice([NASTY, 'b'])).toMatch(/^Checkpoints leave out xy z and b because/);
+    expect(nestedRepoNotice(['a\x9b31mred', 'tab\tbed'])).toMatch(/^Checkpoints don't cover ared\/ and tab bed\/:/);
+  });
+
+  it('a nested repository with such a name is announced on one clean line', async () => {
+    const cwd = tempDir('cp-nasty');
+    writeFileSync(join(cwd, 'a.txt'), 'one');
+    nestedRepo(cwd, NASTY);
+    const cps = new Checkpoints(cwd);
+    expect(await cps.snapshot('t', 0)).toBeDefined();
+    const notice = cps.takeWarning() ?? '';
+    expect(notice).toMatch(/^Checkpoints don't cover xy z\/: it is a git repository of its own/);
+    expect(notice).not.toMatch(UNSAFE);
+  });
+
+  it.skipIf(process.getuid?.() === 0)(
+    'an unreadable file with such a name is announced on one clean line',
+    async () => {
+      const cwd = tempDir('cp-nasty-file');
+      writeFileSync(join(cwd, 'a.txt'), 'one');
+      writeFileSync(join(cwd, NASTY), 'x');
+      chmodSync(join(cwd, NASTY), 0o000);
+      try {
+        const cps = new Checkpoints(cwd);
+        expect(await cps.snapshot('t', 0)).toBeDefined();
+        const notice = cps.takeWarning() ?? '';
+        expect(notice).toMatch(/^Checkpoints leave out /);
+        expect(notice).not.toMatch(UNSAFE);
+        expect(cps.canRestore([join(cwd, NASTY)])).toBe(false);
+      } finally {
+        chmodSync(join(cwd, NASTY), 0o644);
+      }
+    },
+  );
+});
