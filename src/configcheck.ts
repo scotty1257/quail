@@ -18,7 +18,7 @@ const ENUMS: Record<string, string[]> = {
   grounding: ['off', 'auto', 'always'],
   'memory.capture': ['auto', 'ask', 'off'],
   'thinking.policy': ['router', 'fixed'],
-  'web.provider': ['auto', 'ollama', 'brave', 'firecrawl', 'searxng', 'duckduckgo', 'none'],
+  'web.provider': ['auto', 'tinyfish', 'ollama', 'brave', 'firecrawl', 'searxng', 'duckduckgo', 'none'],
   'checks.auto': ['off', 'build', 'test'],
   'tools.surface': ['core', 'all'],
   'ui.notifyStyle': ['bell', 'system', 'both'],

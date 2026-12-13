@@ -1,17 +1,34 @@
 import { convert } from 'html-to-text';
 import { z } from 'zod';
 import type { Config } from '../config';
+import { storedKey } from '../credentials';
 import { USER_AGENT } from '../util/http';
 import { FetchRefused, guardedFetch, isPrivateHost, type Net, PRIVATE_TARGET } from './netguard';
 import { defineTool, type ToolResult, truncate } from './registry';
 
 const UA = USER_AGENT;
 
-export type SearchProvider = 'ollama' | 'brave' | 'firecrawl' | 'searxng' | 'duckduckgo';
+export type SearchProvider = 'tinyfish' | 'ollama' | 'brave' | 'firecrawl' | 'searxng' | 'duckduckgo';
 
+/**
+ * The TinyFish search key: TINYFISH_API_KEY, else the one `quail setup tinyfish` saved in credentials.json. Read on
+ * every call, so a key saved or removed while quail runs counts from the next search.
+ */
+export function tinyfishKey(): string | undefined {
+  return process.env.TINYFISH_API_KEY || storedKey('tinyfish');
+}
+
+/**
+ * The provider web search uses: the configured one when its key or server is set, or in `auto` the first that is
+ * (TinyFish, Ollama, Brave, Firecrawl, SearXNG), falling back to keyless DuckDuckGo. Undefined means search is off.
+ */
 export function searchProvider(c: Config): SearchProvider | undefined {
   const p = c.web.provider;
   if (p === 'none') return;
+  if (p === 'tinyfish' || p === 'auto') {
+    if (tinyfishKey()) return 'tinyfish';
+    if (p === 'tinyfish') return;
+  }
   if (p === 'ollama' || (p === 'auto' && process.env.OLLAMA_API_KEY))
     return process.env.OLLAMA_API_KEY ? 'ollama' : undefined;
   if (p === 'brave' || (p === 'auto' && process.env.BRAVE_API_KEY))
@@ -37,6 +54,7 @@ export async function search(c: Config, query: string, n: number, signal: AbortS
 async function searchProviderHits(c: Config, query: string, n: number, signal: AbortSignal): Promise<Hit[]> {
   const provider = searchProvider(c);
   const timeout = AbortSignal.any([signal, AbortSignal.timeout(20000)]);
+  if (provider === 'tinyfish') return (await tinyfishSearch(tinyfishKey() ?? '', query, timeout)).slice(0, n);
   if (provider === 'ollama') {
     const r = await fetch('https://ollama.com/api/web_search', {
       method: 'POST',
@@ -81,8 +99,40 @@ async function searchProviderHits(c: Config, query: string, n: number, signal: A
   }
   if (provider === 'duckduckgo') return duckduckgo(query, n, timeout);
   throw new Error(
-    'Web search is not configured. Set OLLAMA_API_KEY, BRAVE_API_KEY or FIRECRAWL_API_KEY, or web.searxngUrl in the quail config.',
+    'Web search is not configured. Set TINYFISH_API_KEY, OLLAMA_API_KEY, BRAVE_API_KEY or FIRECRAWL_API_KEY, or web.searxngUrl in the quail config.',
   );
+}
+
+/** What to do about a TinyFish error status, as a suffix for the error message. */
+function tinyfishHint(status: number): string {
+  if (status === 401) return ' (check TINYFISH_API_KEY, or run quail setup tinyfish)';
+  if (status === 402) return ' (out of credits)';
+  if (status === 429) return " (over the rate limit or today's free allowance, which resets at 00:00 UTC)";
+  return '';
+}
+
+/**
+ * One page of TinyFish results for `query` with this key. A failed request throws an Error carrying the HTTP `status`,
+ * so `quail setup tinyfish` can word a rejected key its own way.
+ */
+export async function tinyfishSearch(key: string, query: string, signal: AbortSignal): Promise<Hit[]> {
+  const r = await fetch(`https://api.search.tinyfish.ai/?query=${encodeURIComponent(query)}`, {
+    headers: { 'X-API-Key': key, Accept: 'application/json' },
+    signal,
+  });
+  if (!r.ok)
+    throw Object.assign(new Error(`TinyFish search: HTTP ${r.status}${tinyfishHint(r.status)}`), { status: r.status });
+  return tinyfishHits(await r.json());
+}
+
+type TinyFishResult = { title?: string; url?: string; snippet?: string };
+/** TinyFish answers `{ results: [{ position, site_name, title, url, snippet }] }`, ten a page with no count to ask for. */
+export function tinyfishHits(j: unknown): Hit[] {
+  const rows = (j as { results?: TinyFishResult[] } | null)?.results;
+  if (!Array.isArray(rows)) return [];
+  return rows
+    .filter((x) => typeof x?.url === 'string' && x.url)
+    .map((x) => ({ title: x.title || x.url!, url: x.url!, snippet: x.snippet ?? '' }));
 }
 
 type FirecrawlResult = { title?: string; url?: string; description?: string; markdown?: string };

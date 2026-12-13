@@ -67,7 +67,7 @@ export interface Config {
   /** City for weather in `quail today` (empty = skip weather). */
   location: string;
   web: {
-    provider: 'auto' | 'ollama' | 'brave' | 'firecrawl' | 'searxng' | 'duckduckgo' | 'none';
+    provider: 'auto' | 'tinyfish' | 'ollama' | 'brave' | 'firecrawl' | 'searxng' | 'duckduckgo' | 'none';
     searxngUrl: string;
     /** quail web: the address the browser uses, https://host (passkeys are bound to its host name). */
     origin: string;
@@ -533,7 +533,7 @@ export const CONFIG_TEMPLATE = `# quail configuration — every key is optional;
 # "gpt-oss:20b" = 32768        # an Ollama model with a smaller window
 
 [web]
-# provider = "auto"   # auto | ollama (OLLAMA_API_KEY) | brave (BRAVE_API_KEY) | firecrawl (FIRECRAWL_API_KEY) | searxng | duckduckgo (no key) | none
+# provider = "auto"   # auto | tinyfish (TINYFISH_API_KEY) | ollama (OLLAMA_API_KEY) | brave (BRAVE_API_KEY) | firecrawl (FIRECRAWL_API_KEY) | searxng | duckduckgo (no key) | none
 #                     # auto picks the first that is set up, falling back to duckduckgo
 # searxngUrl = "http://localhost:8080"
 # origin = "https://quail.example"   # quail web: the address you open it at; passkeys only work there

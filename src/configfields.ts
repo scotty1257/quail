@@ -215,7 +215,7 @@ export const CONFIG_FIELDS: ConfigField[] = [
     label: 'Search provider',
     help: 'Which service web search uses; none turns web search off.',
     kind: 'choice',
-    choices: ['auto', 'ollama', 'brave', 'firecrawl', 'searxng', 'duckduckgo', 'none'],
+    choices: ['auto', 'tinyfish', 'ollama', 'brave', 'firecrawl', 'searxng', 'duckduckgo', 'none'],
     applies: 'restart',
   },
   {

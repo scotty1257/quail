@@ -85,7 +85,7 @@ void answerNamesExact;
 const MODES: Mode[] = ['code', 'chat', 'ask'];
 
 /** Environment variables that add a web search provider: the caller unsets them so the tool lists are the defaults. */
-export const WEB_SEARCH_ENV = ['OLLAMA_API_KEY', 'BRAVE_API_KEY', 'FIRECRAWL_API_KEY'];
+export const WEB_SEARCH_ENV = ['TINYFISH_API_KEY', 'OLLAMA_API_KEY', 'BRAVE_API_KEY', 'FIRECRAWL_API_KEY'];
 
 const CLASSIFICATION_OVERRIDES: Record<string, Classification> = {
   'flag:--inline': 'terminal-only',

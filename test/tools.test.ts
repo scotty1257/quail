@@ -49,7 +49,8 @@ describe('duckduckgo', () => {
 
   it('is the fallback provider when nothing else is configured', () => {
     // Every search key the provider chain reads, so a key in the developer's shell can't leak in.
-    for (const key of ['OLLAMA_API_KEY', 'BRAVE_API_KEY', 'FIRECRAWL_API_KEY']) vi.stubEnv(key, undefined);
+    for (const key of ['TINYFISH_API_KEY', 'OLLAMA_API_KEY', 'BRAVE_API_KEY', 'FIRECRAWL_API_KEY'])
+      vi.stubEnv(key, undefined);
     try {
       expect(searchProvider(structuredClone(DEFAULTS))).toBe('duckduckgo');
       expect(

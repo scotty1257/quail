@@ -39,6 +39,7 @@ ${chalk.bold('Usage')}
   quail doctor                   check llama-server (or Ollama), models, config, keys, MCP, skills, voice, git, sandbox
   quail trust                    trust this project: settings.toml, shell in .quail/commands, its language servers
   quail setup search             set up web search for grounding
+  quail setup tinyfish           TinyFish web search: paste a key (checked, saved privately); --remove forgets it
   quail setup openrouter         connect OpenRouter: paste a key (checked, saved privately); --remove forgets it
   quail setup nvidia             connect NVIDIA NIM (build.nvidia.com, free quota); --remove forgets it
   quail shell-init [zsh|bash]    print the "?? <request>" shell widget (add to your rc file)
