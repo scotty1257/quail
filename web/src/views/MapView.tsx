@@ -340,6 +340,8 @@ export function MapView({
           viewBox={`0 0 ${size.width} ${size.height}`}
           // biome-ignore lint/a11y/noNoninteractiveTabindex: the drawing takes focus so the arrow keys can move it.
           tabIndex={0}
+          // Escape here hands the keyboard back; a waiting approval leaves it alone (web/src/approval.ts).
+          data-keeps-escape=""
           data-dragging={state.drag?.moving ? '' : undefined}
           onKeyDown={onKeyDown}
           onPointerDown={onPointerDown}

@@ -28,12 +28,6 @@ const BUTTON_VARIANT: Record<ButtonAnswer, 'primary' | 'secondary' | 'destructiv
   no: 'destructive',
 };
 
-/** Whether a key press belongs to a text field the owner is typing in, where Escape should not decline. */
-function typingIn(target: EventTarget | null): boolean {
-  const el = target as HTMLElement | null;
-  return !!el && (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT') && !!(el as HTMLInputElement).value;
-}
-
 /**
  * An approval the agent waits on: what it wants to do, why quail asks, and exactly the answers the engine offered,
  * declining on the left. Enter never allows; Cmd/Ctrl+Enter allows once and Escape declines, for the newest waiting
@@ -55,7 +49,7 @@ export function ApprovalCard({
   useEffect(() => {
     if (!autoFocus || !waiting) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && (open || typingIn(e.target))) return;
+      if (e.key === 'Escape' && open) return;
       const answer = approvalKey(e, block);
       if (!answer) return;
       e.preventDefault();

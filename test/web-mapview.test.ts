@@ -64,6 +64,8 @@ describe('the map of five cafés near the owner', () => {
     for (const i of [0, 1, 2, 3, 4]) expect(out).toContain(`class="map-marker" data-key="p${i}"`);
     // The drawing is the one tab stop: the legend's links name and open the same places.
     expect(count(out, 'tabindex="0"')).toBe(1);
+    // Its Escape hands the keyboard back, so a waiting approval leaves that Escape alone.
+    expect(out).toMatch(/<svg class="map-view"[^>]*data-keeps-escape=""/);
     expect(out).not.toContain('role="button"');
     expect(out).not.toContain('aria-pressed');
     expect(count(out, 'class="map-origin"')).toBe(1);
