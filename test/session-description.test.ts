@@ -302,15 +302,16 @@ describe('describeSessions', () => {
     expect(rows.find((r) => r.id === 's-first')).toMatchObject({ mode: 'chat', title: 'Parser', cwd: '/p/site' });
   });
 
-  it('lists a conversation whose saved messages are damaged, without a description', () => {
+  it('lists a conversation whose saved messages are damaged, and says so in place of a description', () => {
     save('s-bad', 'Damaged', ['hello']);
     save('s-bad-episode', 'Damaged too', ['hello']);
+    // An episode written before the damage does not describe it now: what matters about the row is that it is lost.
     episode('s-bad-episode', 'It was summarised before the damage.');
     store.getDb().prepare(`UPDATE sessions SET messages = '[{"role":"user","content":"cut of'`).run();
     const rows = store.describeSessions(store.listSessions(undefined, 10));
     expect(rows.map((r) => [r.id, r.description]).sort()).toEqual([
-      ['s-bad', undefined],
-      ['s-bad-episode', 'It was summarised before the damage.'],
+      ['s-bad', 'Its saved messages are damaged and cannot be read.'],
+      ['s-bad-episode', 'Its saved messages are damaged and cannot be read.'],
     ]);
   });
 
@@ -335,7 +336,7 @@ describe('describeSessions', () => {
     expect((contents[0] as string).length).toBeLessThanOrEqual(DESCRIPTION_READ_CHARS);
   });
 
-  it('does not describe a conversation by a message whose content is not text', () => {
+  it('does not describe a conversation that holds a message whose content is not text: it is damaged', () => {
     save('s-odd', 'Odd', ['hello']);
     store
       .getDb()
@@ -347,8 +348,9 @@ describe('describeSessions', () => {
           { role: 'user', content: 'What was actually typed here?' },
         ]),
       );
+    // Continuing it is refused, so the list does not describe it as if it could be carried on.
     expect(store.describeSessions(store.listSessions(undefined, 10))[0].description).toBe(
-      'What was actually typed here?',
+      'Its saved messages are damaged and cannot be read.',
     );
   });
 
@@ -440,6 +442,40 @@ describe('describeSessions', () => {
       sessionsCommand({} as never, { rest: ['search', 'lost', 'notes'] } as never);
       const rows = lines.map(stripVTControlCharacters).filter((l) => /^ {2}[a-d]{4}\d{4} /.test(l));
       expect(rows.map((l) => l.trim().slice(0, 8))).toEqual(['aaaa1111', 'bbbb2222']);
+    });
+
+    it('quail sessions list says under each damaged conversation that it is damaged', () => {
+      const lines: string[] = [];
+      vi.spyOn(console, 'log').mockImplementation((line = '') => void lines.push(String(line)));
+      sessionsCommand({} as never, { rest: ['list'] } as never);
+      const printed = lines.map(stripVTControlCharacters);
+      const under = (id: string) => printed[printed.findIndex((l) => l.includes(id)) + 1].trim();
+      expect(under('bbbb2222')).toBe('Its saved messages are damaged and cannot be read.');
+      expect(under('cccc3333')).toBe('Its saved messages are damaged and cannot be read.');
+      expect(under('aaaa1111')).toBe('flights to lisbon');
+    });
+
+    it('/resume and /sessions <words> say it on the damaged row of the picker', async () => {
+      const details = async (cmd: string, arg: string) => {
+        const pick = vi.fn(async () => undefined);
+        const host = {
+          session: () => ({ id: 'current', mode: 'chat' }),
+          notice: vi.fn(),
+          pick,
+        } as unknown as CommandHost;
+        await cmdResume({ host, cmd, args: arg, arg, rest: arg ? arg.split(' ') : [] });
+        const { items } = (pick.mock.calls[0] as unknown as [{ items: PickItem[] }])[0];
+        return Object.fromEntries(items.map((i) => [i.value, i.detail]));
+      };
+      expect(await details('/resume', '')).toEqual({
+        aaaa1111: 'flights to lisbon',
+        bbbb2222: 'Its saved messages are damaged and cannot be read.',
+        cccc3333: 'Its saved messages are damaged and cannot be read.',
+        dddd4444: 'trains to porto',
+      });
+      expect(await details('/sessions', 'lost notes')).toEqual({
+        bbbb2222: 'Its saved messages are damaged and cannot be read.',
+      });
     });
 
     it('/sessions <words> lists the conversations that match', async () => {

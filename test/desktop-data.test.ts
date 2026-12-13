@@ -196,7 +196,7 @@ describe('sessions', () => {
     expect(prefix.ok === false && prefix.error.code).toBe('notFound');
   });
 
-  it('lists conversations whose saved messages have the wrong shape, without a description', async () => {
+  it('lists conversations whose saved messages have the wrong shape, each marked as damaged', async () => {
     const shapes = [
       '',
       'null',
@@ -211,7 +211,15 @@ describe('sessions', () => {
     }
     const listed = (await result('sessions.list', {})).sessions as { id: string; description?: string }[];
     expect(listed.map((s) => s.id).sort()).toEqual(shapes.map((_, n) => `s-shape-${n}`));
-    expect(listed.filter((s) => s.description !== undefined)).toEqual([]);
+    expect(listed.map((s) => s.description)).toEqual(
+      shapes.map(() => 'Its saved messages are damaged and cannot be read.'),
+    );
+    // A search that finds one by its title marks it too, and a healthy conversation is described as before.
+    saveSession('s-fine', 'Fine', 'What is the capital of Peru?');
+    const found = (await result('sessions.list', { query: 'Shape 3' })).sessions as { description?: string }[];
+    expect(found.map((s) => s.description)).toEqual(['Its saved messages are damaged and cannot be read.']);
+    const fine = (await result('sessions.list', { query: 'Fine' })).sessions as { description?: string }[];
+    expect(fine.map((s) => s.description)).toEqual(['What is the capital of Peru?']);
   });
 
   it('deletes only whole ids, and never a conversation that is running', async () => {

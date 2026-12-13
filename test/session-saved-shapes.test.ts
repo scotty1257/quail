@@ -115,6 +115,9 @@ function expectLoads(s: Session, o: { roundTrip?: boolean } = {}): void {
   expect(byId?.messages).toEqual(stored);
   expect(store.loadSession(s.id.slice(0, 8))?.id).toBe(s.id);
   expect(store.latestSession(undefined, s.cwd)?.id).toBe(s.id);
+  // Nor is it marked as damaged where conversations are listed.
+  const [listed] = store.describeSessions(store.listSessions(undefined, 1000).filter((row) => row.id === s.id));
+  expect(listed.description).not.toBe(store.DAMAGED_DESCRIPTION);
   if (o.roundTrip === false || !byId) return;
   resumeSession(s, byId).save();
   expect(storedText(s.id)).toBe(before);

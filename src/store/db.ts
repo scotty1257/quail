@@ -542,21 +542,36 @@ export type DescribedSession = SessionRow & { description?: string };
 const DESCRIPTION_READS = 5;
 
 /**
+ * What a list says about a session whose saved messages cannot be read, in place of its description: the owner
+ * sees which row is damaged before choosing it, on the page, in `quail sessions list` and in the /resume picker.
+ */
+export const DAMAGED_DESCRIPTION = 'Its saved messages are damaged and cannot be read.';
+
+/**
  * The rows of a list, each with its one-sentence description (src/interaction/describe.ts). It costs no model call
- * and no scan: each row is found by its primary key, twice at most. A conversation with an episode is described from
- * that and its messages are never opened. One without has its first user message read, alone: SQLite parses the
- * stored JSON to find it (about 0.1 ms for a 200 KB conversation), but only that message's text is copied out.
+ * and no scan: each row is found by its primary key.
+ * A session whose saved messages cannot be read is marked with DAMAGED_DESCRIPTION, whatever else is known about
+ * it. That is decided by readMessages, the check loadSession makes, so a list marks exactly the sessions that
+ * opening refuses. It means every listed row's messages are read and parsed (measured: 2 ms for 200 conversations
+ * of 8 KB, 21 ms for 200 of 200 KB).
+ * Otherwise a conversation with an episode is described from that. One without has its first user message read,
+ * alone: SQLite parses the stored JSON to find it (about 0.1 ms for a 200 KB conversation), and only the start of
+ * that message is copied out.
  * So describe the page of rows a list shows, after its LIMIT, never a whole table: put in the listing query itself,
  * the read would run for every saved conversation before the sort (measured with 300 saved: 25 ms whatever the
  * limit, against 1 ms for a page of 20 described afterwards).
- * A conversation whose JSON is damaged is listed without a description.
  */
 export function describeSessions(rows: SessionRow[]): DescribedSession[] {
   if (!rows.length) return [];
   const handle = getDb();
+  const stored = handle.prepare('SELECT messages FROM sessions WHERE id = ?');
+  /** Whether the session is saved and loading it would be refused. One deleted since it was listed is not marked. */
+  const isDamaged = (id: string): boolean => {
+    const row = stored.get(id) as { messages: string } | undefined;
+    return row !== undefined && readMessages(row.messages) === undefined;
+  };
   const episode = handle.prepare('SELECT summary FROM episodes WHERE session_id = ?');
-  // Only the start of the message comes back, and only when it is text: a 20 MB paste is not copied out to be cut
-  // to a line, and a damaged message whose content is a list or null is not read as words.
+  // Only the start of the message comes back: a 20 MB paste is not cut to a line in JavaScript.
   const userMessage = handle.prepare(
     `SELECT CASE WHEN json_type(m.value, '$.content') = 'text'
               THEN substr(json_extract(m.value, '$.content'), 1, ${DESCRIPTION_READ_CHARS}) END AS content
@@ -572,12 +587,13 @@ export function describeSessions(rows: SessionRow[]): DescribedSession[] {
     }
   }
   return rows.map((row) => {
+    if (isDamaged(row.id)) return { ...row, description: DAMAGED_DESCRIPTION };
     let description: string | undefined;
     try {
       const summary = (episode.get(row.id) as { summary: string } | undefined)?.summary;
       description = describeConversation({ title: row.title, summary, userMessages: userMessages(row.id) });
     } catch {
-      // Malformed JSON in this row's messages: the row is still listed, and opening it reports the damage.
+      // The row changed under the list (saved damaged between the two reads): it is listed without a description.
     }
     return description ? { ...row, description } : row;
   });

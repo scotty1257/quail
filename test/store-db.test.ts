@@ -384,6 +384,27 @@ describe('loading a session whose saved messages are damaged', () => {
     // A title is only ever words: nothing that was not a message's text became one.
     for (const row of rows) expect(row.title === null || row.title === 'hello').toBe(true);
   });
+
+  it('marks every damaged session where sessions are listed, and no session that loads', () => {
+    store.getDb(tempDb());
+    expect(store.DAMAGED_DESCRIPTION).toBe('Its saved messages are damaged and cannot be read.');
+    for (const [n, [, messages]] of DAMAGED.entries()) save(`bad${n}-0000`, { messages });
+    save('good-hello', { title: 'A greeting', messages: '[{"role":"user","content":"What is the capital of Peru?"}]' });
+    save('good-empty', { messages: '[]' });
+    save('good-calls', {
+      messages:
+        '[{"role":"assistant","content":"","tool_calls":[{"function":{"name":"x"}}]},{"role":"tool","content":"y"}]',
+    });
+    const described = store.describeSessions(store.listSessions(undefined, 50));
+    const marked = described.filter((r) => r.description === store.DAMAGED_DESCRIPTION).map((r) => r.id);
+    expect(marked.sort()).toEqual(DAMAGED.map((_, n) => `bad${n}-0000`).sort());
+    // What a list marks is what loading refuses, and nothing else.
+    for (const row of described) {
+      const refused = thrownBy(() => store.loadSessionById(row.id)) instanceof store.DamagedSession;
+      expect(refused, row.id).toBe(row.description === store.DAMAGED_DESCRIPTION);
+    }
+    expect(described.find((r) => r.id === 'good-hello')?.description).toBe('What is the capital of Peru?');
+  });
 });
 
 describe('pinned facts and summary are saved with the session', () => {
