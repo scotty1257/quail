@@ -470,6 +470,40 @@ describe('session.revise when something else is going on', () => {
     expect(queues.at(-1)).toEqual(['fourth, queued']);
   });
 
+  // No turn runs, so "Stop the turn first" would point at nothing: the refusal names what is running.
+  it('a command typed while /compact runs is told that quail is summarising, not to stop a turn', async () => {
+    const { a, sessionId } = await threeTurns();
+    fake.responder = (r) => (isCompaction(r) ? { hang: true } : undefined);
+    const compacting = a.call('command.invoke', { sessionId, line: '/compact' });
+    await waitFor(() => fake.requests.some(isCompaction), 'the summary request');
+    const refusal = async (line: string) => {
+      const reply = await a.call('command.invoke', { sessionId, line });
+      return reply.ok ? undefined : reply.error;
+    };
+    expect(await refusal('/compact')).toEqual({
+      code: 'busy',
+      message: 'quail is already summarising this conversation. Wait for it to finish, or press Stop.',
+    });
+    expect(await refusal('/clear')).toEqual({
+      code: 'busy',
+      message: '/clear has to wait until quail has summarised this conversation. Wait for it to finish, or press Stop.',
+    });
+    await a.result('turn.interrupt', { sessionId });
+    expect((await compacting).ok).toBe(true);
+  });
+
+  it('a command typed while a turn runs is told to stop the turn first', async () => {
+    const { a, sessionId } = await threeTurns();
+    fake.script = [{ content: 'slow slow slow slow slow slow', delayMs: 40 }];
+    await a.result('turn.submit', { sessionId, text: 'fourth' });
+    const reply = await a.call('command.invoke', { sessionId, line: '/compact' });
+    expect(reply.ok ? undefined : reply.error).toEqual({
+      code: 'busy',
+      message: '/compact has to wait until quail is done. Stop the turn first.',
+    });
+    await waitFor(() => a.texts().includes('slow slow slow slow slow slow'), 'the turn to end');
+  });
+
   it('closing the conversation stops a /compact that is waiting for its summary', async () => {
     const { a, sessionId } = await threeTurns();
     const before = store.loadSession(sessionId)!.messages;

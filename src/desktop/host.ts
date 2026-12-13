@@ -96,10 +96,10 @@ interface Live {
   turn?: RunningTurn;
   /**
    * Commands that are changing the conversation right now (/compact while its summary is written): the controller
-   * Stop aborts, and a promise that settles when the command has ended. Like a running turn they hold the
-   * conversation: a message waits or is refused, and nothing else may cut or rewrite it.
+   * Stop aborts, what the command is doing, and a promise that settles when it has ended. Like a running turn they
+   * hold the conversation: a message waits or is refused, and nothing else may cut or rewrite it.
    */
-  working: Map<AbortController, Promise<void>>;
+  working: Map<AbortController, { phase: WorkingPhase; ended: Promise<void> }>;
   /** Messages sent with `queue: true` while a turn ran, oldest first; each runs when the turn before it ends. */
   queue: Input[];
   /** Prompts a slash command is waiting on (pick or confirm), by id, with the values they offered. */
@@ -478,7 +478,7 @@ export class SessionHost {
     const outcome = await runCommand(this.commandHost(live), line);
     this.contextChanged(live);
     if (outcome === 'ran') return ok({ ran: true });
-    if (outcome === 'busy') return busy(`${cmd} has to wait until quail is done. Stop the turn first.`);
+    if (outcome === 'busy') return busy(mustWait(live, cmd));
     const cwd = live.session.cwd;
     const custom = loadCommands(cwd).find((c) => c.name === cmd.toLowerCase());
     const skill = custom
@@ -601,15 +601,15 @@ export class SessionHost {
         effect({ effect: 'save', name, text, ...optional({ mime }) });
       },
       diff: (patch) => say(`\`\`\`diff\n${patch}\n\`\`\``),
-      working: async (_phase, run) => {
+      working: async (phase, run) => {
         const stop = new AbortController();
         let ended = () => {};
-        live.working.set(
-          stop,
-          new Promise<void>((resolve) => {
+        live.working.set(stop, {
+          phase,
+          ended: new Promise<void>((resolve) => {
             ended = resolve;
           }),
-        );
+        });
         // A page knows a turn is running from turn.started and turn.ended; a command says so in the status frame.
         this.statusChanged(live, { busy: true });
         try {
@@ -899,7 +899,7 @@ export class SessionHost {
     for (const [stop] of commands) stop.abort();
     this.broker.cancelAll(live.session.id);
     await running?.done;
-    await Promise.all(commands.map(([, ended]) => ended));
+    await Promise.all(commands.map(([, { ended }]) => ended));
     live.session.save();
   }
 
@@ -951,6 +951,27 @@ export class SessionHost {
     if (served.ok) this.send({ kind: 'reply', requestId, ok: true, result: served.result });
     else this.send({ kind: 'reply', requestId, ok: false, error: served.error });
   }
+}
+
+/** What a command that changes the conversation (CommandHost.working) can be doing. */
+type WorkingPhase = Parameters<CommandHost['working']>[0];
+
+/** Each phase in words: the command that starts it, and what quail is doing and will have done. */
+const PHASES: Record<WorkingPhase, { command: string; doing: string; done: string }> = {
+  compacting: { command: '/compact', doing: 'summarising this conversation', done: 'summarised this conversation' },
+};
+
+/**
+ * Why `cmd` was refused for running into a turn or a command that holds the conversation. With no turn running,
+ * "Stop the turn first" would point at nothing: name what is running instead.
+ */
+function mustWait(live: Live, cmd: string): string {
+  const running = [...live.working.values()][0];
+  if (live.turn || !running) return `${cmd} has to wait until quail is done. Stop the turn first.`;
+  const { command, doing, done } = PHASES[running.phase];
+  const wait = 'Wait for it to finish, or press Stop.';
+  if (cmd === command) return `quail is already ${doing}. ${wait}`;
+  return `${cmd} has to wait until quail has ${done}. ${wait}`;
 }
 
 /** Whether a turn or a command that changes the conversation is running: nothing else may start or cut it. */
