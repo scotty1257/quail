@@ -10,6 +10,7 @@ import type { Connection, EventFrame } from '../connection';
 import { setDraft } from '../draft';
 import { Markdown } from '../markdown';
 import type { Route } from '../router';
+import { sentImages } from '../sent';
 import { answerTarget, conversationTarget, type ShareRequest, savedFile } from '../share';
 import type { Conversations } from '../store';
 import { surfaceAction } from '../surface';
@@ -210,6 +211,7 @@ export function Conversation({
                 live={state.status.busy}
                 actionsFor={actionsFor}
                 onError={setError}
+                sentImages={sentImages(sessionId, blocks)}
               />
               {busyLine}
               {state.outputs.map((markdown, i) => (

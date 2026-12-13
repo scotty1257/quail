@@ -796,3 +796,29 @@ describe('the status bar', () => {
     );
   });
 });
+
+describe('the images sent with a message', () => {
+  const withImages = (sentImages: ReadonlyMap<string, string[]>) =>
+    renderToStaticMarkup(
+      createElement(Transcript, { blocks: [FIXTURES.user, FIXTURES.assistant], onAnswer: () => {}, sentImages }),
+    );
+
+  it('draws each one under the message as a button that opens it', () => {
+    const out = withImages(new Map([['a', ['iVBORw0KGgo=', '/9j/4AAQSkZJRg==']]]));
+    expect(out.match(/<button type="button" class="sent-image"/g)).toHaveLength(2);
+    expect(out).toContain('aria-label="Open image 1 of 2"');
+    expect(out).toContain('aria-label="Open image 2 of 2"');
+    expect(out).toContain('<img src="data:image/png;base64,iVBORw0KGgo=" alt=""/>');
+    expect(out).toContain('<img src="data:image/jpeg;base64,/9j/4AAQSkZJRg==" alt=""/>');
+    // In the owner's row, after the bubble with their words.
+    expect(out.indexOf('sent-image')).toBeGreaterThan(out.indexOf('Fix the parser'));
+    expect(out.indexOf('sent-image')).toBeLessThan(out.indexOf('all green'));
+  });
+
+  it('names a lone image without a count, and draws nothing for a message sent without one', () => {
+    expect(withImages(new Map([['a', ['iVBORw0KGgo=']]]))).toContain('aria-label="Open image"');
+    expect(withImages(new Map())).not.toContain('sent-image');
+    expect(withImages(new Map([['zz', ['iVBORw0KGgo=']]]))).not.toContain('sent-image');
+    expect(render([FIXTURES.user])).not.toContain('sent-image');
+  });
+});

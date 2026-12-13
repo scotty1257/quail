@@ -1,0 +1,1020 @@
+import { Button } from '@astryxdesign/core/Button';
+import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
+import { Spinner } from '@astryxdesign/core/Spinner';
+import { Text } from '@astryxdesign/core/Text';
+import { GripVertical } from 'lucide-react';
+import {
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
+  type PointerEvent as ReactPointerEvent,
+  type RefObject,
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
+import {
+  type Action,
+  addOp,
+  announce,
+  canRedo,
+  canUndo,
+  cropOf,
+  type Doc,
+  dragHandle,
+  EMPTY_DOC,
+  HANDLES,
+  type Handle,
+  HIGHLIGHT_INKS,
+  hitText,
+  inkSize,
+  isDirty,
+  moveText,
+  nudgeRect,
+  type Op,
+  type Point,
+  type Rect,
+  rectFrom,
+  rectKey,
+  redo,
+  render,
+  resetDoc,
+  type Size,
+  STROKE_WIDTHS,
+  TEXT_INKS,
+  TEXT_LINE,
+  TEXT_SIZES,
+  textFont,
+  undo,
+  visibleSize,
+} from '../annotate';
+import {
+  base64Bytes,
+  bytesBase64,
+  type Encoding,
+  editedName,
+  imageRoom,
+  type Picture,
+  pickExport,
+  scaledNotice,
+  TOO_LARGE_AFTER_EDIT,
+  workingSize,
+} from '../attachment';
+import {
+  actualSize,
+  fitView,
+  isFitted,
+  MAX_SCALE,
+  panBy,
+  pinch,
+  resizeView,
+  toImage,
+  toScreen,
+  type View,
+  ZOOM_STEP,
+  zoomAt,
+  zoomLabel,
+} from '../imageview';
+
+import { AnnotateTools, stageKey, type ToolId, ToolOptions, ZoomControls } from './ImageTools';
+
+/** The image as the viewer works on it: drawn once onto a canvas of the working size. */
+interface Base {
+  source: HTMLCanvasElement;
+  width: number;
+  height: number;
+  /** Said under the image when it had to be scaled down to work on. */
+  notice?: string;
+}
+
+/**
+ * Decodes an image's bytes and draws them onto a canvas of the working size. The bytes never leave the page: they
+ * are decoded from a Blob, and the one object URL this may make (for a type only an <img> can decode) is revoked as
+ * soon as the image has loaded. Decoding applies the photo's EXIF orientation, and the canvas carries no metadata.
+ */
+async function loadBase(picture: Picture): Promise<Base> {
+  const blob = new Blob([base64Bytes(picture.data)], { type: picture.mime === 'image/*' ? '' : picture.mime });
+  const decoded = await decodeBlob(blob);
+  try {
+    const natural = { width: decoded.width, height: decoded.height };
+    if (!natural.width || !natural.height) throw new Error('The image has no size.');
+    const size = workingSize(natural);
+    const source = document.createElement('canvas');
+    source.width = size.width;
+    source.height = size.height;
+    const ctx = source.getContext('2d');
+    if (!ctx) throw new Error('The browser gave no canvas to draw on.');
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(decoded.source, 0, 0, size.width, size.height);
+    return { source, width: size.width, height: size.height, notice: scaledNotice(natural, size) };
+  } finally {
+    decoded.release();
+  }
+}
+
+async function decodeBlob(blob: Blob): Promise<{ source: CanvasImageSource; release: () => void } & Size> {
+  try {
+    const bitmap = await createImageBitmap(blob);
+    return { source: bitmap, width: bitmap.width, height: bitmap.height, release: () => bitmap.close() };
+  } catch {
+    const url = URL.createObjectURL(blob);
+    try {
+      const img = new Image();
+      img.src = url;
+      await img.decode();
+      return { source: img, width: img.naturalWidth, height: img.naturalHeight, release: () => {} };
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }
+}
+
+function encode(canvas: HTMLCanvasElement, encoding: Encoding): Promise<Blob> {
+  return new Promise((resolve, reject) => {
+    canvas.toBlob(
+      (blob) => (blob ? resolve(blob) : reject(new Error('The browser could not save the image.'))),
+      encoding.mime,
+      encoding.quality,
+    );
+  });
+}
+
+/** A rectangle being placed: a crop waiting for Apply, or an area to black out placed from the keyboard. */
+interface Box {
+  kind: 'crop' | 'redact';
+  rect: Rect;
+}
+
+/** Text being typed, before it is a mark. `x` and `y` are the box's top left, in image pixels. */
+interface Draft {
+  x: number;
+  y: number;
+  text: string;
+}
+
+/** What one pointer, or two, is in the middle of. Kept in a ref: a drag must not wait for a render. */
+type Gesture =
+  | { kind: 'pan'; last: Point }
+  | { kind: 'pinch'; last: [Point, Point] }
+  | { kind: 'stroke'; op: Extract<Op, { kind: 'stroke' }> }
+  | { kind: 'redact'; from: Point; rect: Rect }
+  | { kind: 'crop'; from: Point; before: Box | undefined }
+  | { kind: 'place'; at: Point }
+  | { kind: 'moveText'; index: number; grip: Point; to: Point; moved: boolean };
+
+/** A drag of the rectangle being placed, or of the text being typed, by its own handle. */
+type OverlayDrag = { kind: 'box'; handle: Handle | 'move'; last: Point } | { kind: 'draft'; last: Point } | undefined;
+
+/** A press that moves less than this, in CSS pixels, is a press and not a drag. */
+const DRAG_SLOP = 4;
+/** The smallest side a crop is given, in CSS pixels at the current zoom: its handles must not sit on each other. */
+const LEAST_BOX = 16;
+/** The smallest font the box for typing is set in. Below 16px iOS Safari zooms the page when it takes focus. */
+const LEAST_INPUT_FONT = 16;
+
+const KEYS_VIEW =
+  'Plus and minus zoom, 0 switches between the fit and actual size, and the arrow keys move a zoomed image.';
+const KEYS_ANNOTATE = ' With Text, Black out or Crop chosen, Enter places it in the middle of the image.';
+
+/**
+ * Everything inside the viewer's dialog: the image on a canvas, zoom, and for an image still in the composer
+ * (`onSave` given) the annotation tools with Done and Cancel. The component only wires pointer and key events to the
+ * pure model (`annotate.ts`, `imageview.ts`) and draws what the model says: the canvas on screen and the image Done
+ * hands back are both `render` of the same list of marks.
+ */
+export function ViewerPanel({
+  image,
+  onClose,
+  onSave,
+  room = imageRoom([]),
+  closeRef,
+}: {
+  image: Picture;
+  onClose: () => void;
+  /** Takes the flattened image when the owner chooses Done. Without it the viewer only shows the image. */
+  onSave?: (edited: Picture) => void;
+  /** How many base64 characters the edited image may be: what one message's frame has left beside the others. */
+  room?: number;
+  /** Set to this panel's own close, which asks before dropping unsaved marks; the dialog's Escape and X call it. */
+  closeRef?: RefObject<(() => void) | undefined>;
+}): ReactNode {
+  const annotating = onSave !== undefined;
+  const [base, setBase] = useState<Base>();
+  const [failed, setFailed] = useState(false);
+  const [doc, setDoc] = useState<Doc>(EMPTY_DOC);
+  const [tool, setTool] = useState<ToolId>('move');
+  const [inks, setInks] = useState({ highlight: HIGHLIGHT_INKS[0].color, text: TEXT_INKS[0].color });
+  const [levels, setLevels] = useState({ highlight: 1, text: 0 });
+  const [stage, setStage] = useState<Size>({ width: 0, height: 0 });
+  const [view, setView] = useState<View>({ scale: 1, x: 0, y: 0 });
+  const [box, setBox] = useState<Box>();
+  const [draft, setDraft] = useState<Draft>();
+  const [said, setSaid] = useState('');
+  const [asking, setAsking] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string>();
+  /** Bumped to draw the canvas again for a change that is not in state: a stroke or a rectangle mid-drag. */
+  const [, setTick] = useState(0);
+
+  const stageRef = useRef<HTMLDivElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const boxRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const keepRef = useRef<HTMLButtonElement>(null);
+  const gesture = useRef<Gesture>(undefined);
+  const pointers = useRef(new Map<number, Point>());
+  const overlayDrag = useRef<OverlayDrag>(undefined);
+  const frame = useRef(0);
+  const family = useRef('sans-serif');
+  const stageNow = useRef(stage);
+  stageNow.current = stage;
+  /** The stage's size at the last layout, to tell whether the image was fitted before the window changed. */
+  const stageBefore = useRef(stage);
+  const docNow = useRef(doc);
+  docNow.current = doc;
+  const boxNow = useRef(box);
+  boxNow.current = box;
+  const toolNow = useRef(tool);
+  toolNow.current = tool;
+  const hintId = useId();
+
+  const crop = base ? cropOf(doc.ops, base) : { x: 0, y: 0, width: 0, height: 0 };
+  const content: Size = { width: crop.width, height: crop.height };
+  const textSize = base ? inkSize(TEXT_SIZES[levels.text], content) : 0;
+  const leastBox = Math.max(1, LEAST_BOX / view.scale);
+
+  // The image is decoded once, when the viewer opens on it.
+  useEffect(() => {
+    let live = true;
+    loadBase(image).then(
+      (loaded) => live && setBase(loaded),
+      () => live && setFailed(true),
+    );
+    return () => {
+      live = false;
+    };
+  }, [image]);
+
+  // The stage is measured as it is laid out and whenever the window changes; the font is the page's own.
+  useLayoutEffect(() => {
+    const el = stageRef.current;
+    if (!el) return;
+    family.current = getComputedStyle(el).fontFamily || 'sans-serif';
+    // The canvas only draws a face that has loaded; the first text must not fall back to another one.
+    void document.fonts?.load(textFont(16, family.current)).catch(() => {});
+    const measure = () => setStage({ width: el.clientWidth, height: el.clientHeight });
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  // A new image, and a crop or its undo, start from the image fitted whole.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the fit follows what shows, not every render's objects.
+  useLayoutEffect(() => {
+    if (base) setView(fitView(content, stageNow.current));
+  }, [base, content.width, content.height]);
+
+  // A resized window (or a phone's keyboard) keeps a fitted image fitted and a zoomed one where it was.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: this follows the stage's size alone.
+  useLayoutEffect(() => {
+    // Read now: React runs the function below later, after the line that records the new size.
+    const before = stageBefore.current;
+    stageBefore.current = stage;
+    if (base) setView((v) => resizeView(v, content, before, stage));
+  }, [stage.width, stage.height]);
+
+  /** The marks to draw now: the document, with whatever a drag or a rectangle being placed adds for the moment. */
+  function liveOps(): Op[] {
+    const g = gesture.current;
+    let ops = doc.ops;
+    if (g?.kind === 'stroke') ops = [...ops, g.op];
+    if (g?.kind === 'redact') ops = [...ops, { kind: 'redact', rect: g.rect }];
+    if (g?.kind === 'moveText' && g.moved) {
+      const op = ops[g.index];
+      if (op?.kind === 'text') ops = ops.with(g.index, { ...op, x: g.to.x, y: g.to.y });
+    }
+    if (box?.kind === 'redact') ops = [...ops, { kind: 'redact', rect: box.rect }];
+    return ops;
+  }
+
+  // Drawn after every render: the document, the pending rectangle and a drag's progress all arrive as one.
+  useLayoutEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas || !base) return;
+    if (canvas.width !== content.width) canvas.width = content.width;
+    if (canvas.height !== content.height) canvas.height = content.height;
+    const ctx = canvas.getContext('2d');
+    if (ctx) render(liveOps(), ctx, base.source, { font: family.current });
+  });
+
+  /** Asks for one redraw at the next frame, however many pointer moves arrive before it. */
+  function redraw() {
+    if (frame.current) return;
+    frame.current = requestAnimationFrame(() => {
+      frame.current = 0;
+      setTick((t) => t + 1);
+    });
+  }
+  useEffect(() => () => cancelAnimationFrame(frame.current), []);
+
+  function commit(next: Doc, action: Action) {
+    setDoc(next);
+    setSaid(announce(action));
+    setError(undefined);
+  }
+
+  /** Measures a line of text as the canvas will draw it, so the mark knows its own box. */
+  function measureText(text: string, size: number): { width: number; baseline: number } {
+    const ctx = canvasRef.current?.getContext('2d');
+    if (!ctx) return { width: text.length * size * 0.6, baseline: size };
+    ctx.save();
+    ctx.font = textFont(size, family.current);
+    const m = ctx.measureText(text);
+    ctx.restore();
+    const ascent = m.fontBoundingBoxAscent ?? m.actualBoundingBoxAscent ?? size * 0.8;
+    const descent = m.fontBoundingBoxDescent ?? m.actualBoundingBoxDescent ?? size * 0.2;
+    // Where CSS puts the baseline of a line this tall, so the mark lands where it was typed.
+    return { width: m.width, baseline: (size * TEXT_LINE - (ascent + descent)) / 2 + ascent };
+  }
+
+  /** The marks with the text being typed as a mark too, when it has words. */
+  function withDraft(current: Doc): Doc {
+    const text = draft?.text.trim();
+    if (!draft || !text) return current;
+    const m = measureText(text, textSize);
+    return addOp(current, {
+      kind: 'text',
+      x: draft.x,
+      y: draft.y,
+      text,
+      color: inks.text,
+      size: textSize,
+      width: m.width,
+      height: textSize * TEXT_LINE,
+      baseline: m.baseline,
+    });
+  }
+
+  function commitDraft() {
+    const next = withDraft(doc);
+    setDraft(undefined);
+    if (next !== doc) commit(next, 'text');
+  }
+
+  function startDraft(at?: Point) {
+    const height = textSize * TEXT_LINE;
+    // From the keyboard there is no press to place it at: it starts in the middle of what shows.
+    const origin = at ?? { x: crop.x + crop.width / 2 - textSize * 2, y: crop.y + crop.height / 2 };
+    setDraft({ x: origin.x, y: origin.y - height / 2, text: '' });
+  }
+  // The box for typing takes the keyboard as soon as it is there.
+  const drafting = draft !== undefined;
+  // In the layout pass, so it is still inside the press that placed it: a phone only then shows its keyboard.
+  useLayoutEffect(() => {
+    if (drafting) inputRef.current?.focus({ preventScroll: true });
+  }, [drafting]);
+
+  function centreBox(kind: Box['kind']): Rect {
+    // A crop starts a little inside what shows, so every handle can be seen; an area to black out starts small.
+    const inset = kind === 'crop' ? 0.1 : 0.375;
+    return {
+      x: crop.x + crop.width * inset,
+      y: crop.y + crop.height * inset,
+      width: crop.width * (1 - inset * 2),
+      height: crop.height * (1 - inset * 2),
+    };
+  }
+
+  function placeBox(kind: Box['kind']) {
+    setBox({ kind, rect: centreBox(kind) });
+  }
+  // A rectangle being placed takes the keyboard: the arrow keys are how it is adjusted.
+  const boxKind = box?.kind;
+  useEffect(() => {
+    if (boxKind) boxRef.current?.focus({ preventScroll: true });
+  }, [boxKind]);
+
+  function applyBox() {
+    if (!box) return;
+    setBox(undefined);
+    commit(addOp(doc, { kind: box.kind, rect: box.rect }), box.kind);
+    if (box.kind === 'crop') setTool('move');
+    canvasRef.current?.focus({ preventScroll: true });
+  }
+
+  function cancelBox() {
+    const wasCrop = box?.kind === 'crop';
+    setBox(undefined);
+    if (wasCrop) setTool('move');
+    canvasRef.current?.focus({ preventScroll: true });
+  }
+
+  // The toolbars are memoised and keep the callbacks below; this ref lets those reach the newest render's functions.
+  const handlers = useRef({ commitDraft, centreBox, applyBox, cancelBox });
+  handlers.current = { commitDraft, centreBox, applyBox, cancelBox };
+
+  const chooseTool = useCallback((next: ToolId) => {
+    // Text being typed is kept when another tool is chosen; a rectangle being placed belongs to its tool and goes.
+    handlers.current.commitDraft();
+    setTool(next);
+    setAsking(false);
+    setBox(next === 'crop' ? { kind: 'crop', rect: handlers.current.centreBox('crop') } : undefined);
+  }, []);
+
+  /** One step back or forward; a rectangle being placed belongs to the state it was started in, so it goes. */
+  const step = useCallback((how: 'undo' | 'redo') => {
+    const result = (how === 'undo' ? undo : redo)(docNow.current);
+    if (!result.action) return;
+    docNow.current = result.doc;
+    setDoc(result.doc);
+    setBox(undefined);
+    setSaid(announce(result.action, how));
+  }, []);
+  const undoStep = useCallback(() => step('undo'), [step]);
+  const redoStep = useCallback(() => step('redo'), [step]);
+  const resetAll = useCallback(() => {
+    setDraft(undefined);
+    setBox(undefined);
+    setDoc(resetDoc(docNow.current));
+    setSaid(announce('reset'));
+  }, []);
+
+  const setInk = useCallback((color: string) => setInks((now) => pickFor(toolNow.current, now, color)), []);
+  const setLevel = useCallback((level: number) => setLevels((now) => pickFor(toolNow.current, now, level)), []);
+  const applyCrop = useCallback(() => handlers.current.applyBox(), []);
+  const cancelCrop = useCallback(() => handlers.current.cancelBox(), []);
+
+  /** Closing with marks that were not saved asks once; without any it just closes. */
+  function requestClose() {
+    if (saving) return;
+    if (annotating && (isDirty(doc) || draft?.text.trim())) return setAsking(true);
+    onClose();
+  }
+  useEffect(() => {
+    if (!closeRef) return;
+    closeRef.current = requestClose;
+    return () => {
+      closeRef.current = undefined;
+    };
+  });
+  useEffect(() => {
+    if (asking) keepRef.current?.focus();
+  }, [asking]);
+
+  /** Done: the marks are drawn onto a fresh canvas of the visible size and that canvas, encoded, is the attachment. */
+  async function save(): Promise<void> {
+    if (!base || !onSave || saving) return;
+    const final = withDraft(doc);
+    if (!isDirty(final)) return onClose();
+    setDraft(undefined);
+    setDoc(final);
+    setSaving(true);
+    setError(undefined);
+    try {
+      const size = visibleSize(final.ops, base);
+      const out = document.createElement('canvas');
+      out.width = size.width;
+      out.height = size.height;
+      const ctx = out.getContext('2d');
+      if (!ctx) throw new Error('The browser gave no canvas to draw on.');
+      render(final.ops, ctx, base.source, { font: family.current });
+      const blobs = new Map<Encoding, Blob>();
+      const encoding = await pickExport(image.mime, room, async (attempt) => {
+        const blob = await encode(out, attempt);
+        blobs.set(attempt, blob);
+        return blob.size;
+      });
+      const blob = encoding && blobs.get(encoding);
+      if (!encoding || !blob) return setError(TOO_LARGE_AFTER_EDIT);
+      const data = bytesBase64(new Uint8Array(await blob.arrayBuffer()));
+      onSave({ name: editedName(image.name, encoding.mime), mime: encoding.mime, data });
+    } catch (e) {
+      setError(`The image could not be saved: ${(e as Error).message}`);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const stagePoint = (e: { clientX: number; clientY: number }): Point => {
+    const rect = stageRef.current?.getBoundingClientRect();
+    return { x: e.clientX - (rect?.left ?? 0), y: e.clientY - (rect?.top ?? 0) };
+  };
+  const imagePoint = (p: Point): Point => toImage(view, crop, p);
+
+  function onPointerDown(e: ReactPointerEvent<HTMLDivElement>) {
+    if (!base || saving) return;
+    // The left button draws; the middle one always moves the image. Touch and pen report button 0.
+    if (e.button !== 0 && e.button !== 1) return;
+    const p = stagePoint(e);
+    e.currentTarget.setPointerCapture(e.pointerId);
+    pointers.current.set(e.pointerId, p);
+    if (pointers.current.size === 2) {
+      // A second finger turns whatever the first began into a pinch; a half-drawn mark is dropped, not kept.
+      const [a, b] = [...pointers.current.values()];
+      const g = gesture.current;
+      if (g?.kind === 'crop') setBox(g.before);
+      gesture.current = { kind: 'pinch', last: [a, b] };
+      return redraw();
+    }
+    if (pointers.current.size > 2) return;
+    const at = imagePoint(p);
+    const active = annotating && e.button === 0 ? tool : 'move';
+    if (active !== 'text') canvasRef.current?.focus({ preventScroll: true });
+    switch (active) {
+      case 'move':
+        gesture.current = { kind: 'pan', last: p };
+        return;
+      case 'highlight': {
+        const width = inkSize(STROKE_WIDTHS[levels.highlight], content);
+        gesture.current = { kind: 'stroke', op: { kind: 'stroke', points: [at], color: inks.highlight, width } };
+        return redraw();
+      }
+      case 'redact':
+        setBox(undefined);
+        gesture.current = { kind: 'redact', from: at, rect: rectFrom(at, at, crop) };
+        return;
+      case 'crop':
+        gesture.current = { kind: 'crop', from: at, before: box };
+        return;
+      case 'text': {
+        // The press must not take the keyboard from the box being typed in before its words are kept.
+        e.preventDefault();
+        if (draft?.text.trim()) return commitDraft();
+        const index = hitText(doc.ops, at);
+        const op = doc.ops[index];
+        gesture.current =
+          op?.kind === 'text'
+            ? {
+                kind: 'moveText',
+                index,
+                grip: { x: at.x - op.x, y: at.y - op.y },
+                to: { x: op.x, y: op.y },
+                moved: false,
+              }
+            : { kind: 'place', at };
+        return;
+      }
+    }
+  }
+
+  function onPointerMove(e: ReactPointerEvent<HTMLDivElement>) {
+    const before = pointers.current.get(e.pointerId);
+    const g = gesture.current;
+    if (!before || !g) return;
+    const p = stagePoint(e);
+    pointers.current.set(e.pointerId, p);
+    switch (g.kind) {
+      case 'pinch': {
+        if (pointers.current.size < 2) return;
+        const [a, b] = [...pointers.current.values()];
+        const last = g.last;
+        g.last = [a, b];
+        return setView((v) => pinch(v, last, [a, b], content, stage));
+      }
+      case 'pan': {
+        const last = g.last;
+        g.last = p;
+        return setView((v) => panBy(v, p.x - last.x, p.y - last.y, content, stage));
+      }
+      case 'stroke': {
+        // A fast drag reports several positions per frame; taking them all keeps the line round.
+        const events = e.nativeEvent.getCoalescedEvents?.() ?? [];
+        for (const each of events.length ? events : [e.nativeEvent]) g.op.points.push(imagePoint(stagePoint(each)));
+        return redraw();
+      }
+      case 'redact':
+        g.rect = rectFrom(g.from, imagePoint(p), crop);
+        return redraw();
+      case 'crop':
+        return setBox({ kind: 'crop', rect: rectFrom(g.from, imagePoint(p), crop) });
+      case 'moveText': {
+        const at = imagePoint(p);
+        g.to = { x: at.x - g.grip.x, y: at.y - g.grip.y };
+        g.moved ||= movedFar(g, doc.ops, view.scale);
+        return redraw();
+      }
+      default:
+        return;
+    }
+  }
+
+  function onPointerUp(e: ReactPointerEvent<HTMLDivElement>) {
+    if (!pointers.current.delete(e.pointerId)) return;
+    const g = gesture.current;
+    if (!g) return;
+    if (g.kind === 'pinch') {
+      // The finger left on the glass does not start a mark: lifting one of two is the end of the pinch.
+      gesture.current = undefined;
+      return;
+    }
+    gesture.current = undefined;
+    // What tells a drag from a press, in image pixels. A crop must also stay large enough to take by its handles; an
+    // area to black out may be as thin as a line of small print in a photo shown whole on a phone.
+    const slop = DRAG_SLOP / view.scale;
+    switch (g.kind) {
+      case 'stroke':
+        return commit(addOp(doc, g.op), 'highlight');
+      case 'redact':
+        // A press without a drag blacks out nothing; the redraw takes the preview away.
+        if (g.rect.width < slop || g.rect.height < slop) return redraw();
+        return commit(addOp(doc, { kind: 'redact', rect: g.rect }), 'redact');
+      case 'crop': {
+        const made = boxNow.current;
+        if (!made || made.rect.width < leastBox || made.rect.height < leastBox) setBox(g.before);
+        return;
+      }
+      case 'place':
+        return startDraft(g.at);
+      case 'moveText':
+        if (g.moved) return commit(moveText(doc, g.index, g.to), 'move');
+        return redraw();
+      default:
+        return;
+    }
+  }
+
+  function onPointerCancel(e: ReactPointerEvent<HTMLDivElement>) {
+    pointers.current.delete(e.pointerId);
+    const g = gesture.current;
+    gesture.current = undefined;
+    if (g?.kind === 'crop') setBox(g.before);
+    redraw();
+  }
+
+  // The wheel zooms with Ctrl or ⌘ held (a trackpad pinch arrives that way) and otherwise moves a zoomed image. It is
+  // listened for natively: React's wheel listener is passive, and this one must stop the page from zooming too.
+  const wheel = useRef<(e: WheelEvent) => void>(() => {});
+  wheel.current = (e: WheelEvent) => {
+    if (!base) return;
+    e.preventDefault();
+    if (e.ctrlKey || e.metaKey) {
+      const at = stagePoint(e);
+      return setView((v) => zoomAt(v, Math.exp(-e.deltaY * 0.01), at, content, stage));
+    }
+    setView((v) => panBy(v, -e.deltaX, -e.deltaY, content, stage));
+  };
+  useEffect(() => {
+    const el = stageRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => wheel.current(e);
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, []);
+
+  const centre: Point = { x: stage.width / 2, y: stage.height / 2 };
+  const fitted = isFitted(view, content, stage);
+  const fits = fitView(content, stage).scale >= 1;
+  const zoomBy = (factor: number, at = centre) => setView((v) => zoomAt(v, factor, at, content, stage));
+  const toggleFit = () => setView((v) => (fitted ? actualSize(v, content, stage) : fitView(content, stage)));
+
+  function onKeyDown(e: ReactKeyboardEvent<HTMLDivElement>) {
+    if (e.defaultPrevented || !base) return;
+    // In the box for typing, every key is text; its own handler takes Enter and Escape.
+    if (e.target instanceof HTMLInputElement) return;
+    const action = stageKey(e, tool);
+    if (annotating && (action.type === 'undo' || action.type === 'redo')) {
+      e.preventDefault();
+      return action.type === 'undo' ? undoStep() : redoStep();
+    }
+    // The other keys belong to the image; on a toolbar the arrow keys move between its buttons.
+    if (e.target !== canvasRef.current) return;
+    switch (action.type) {
+      case 'zoom':
+        e.preventDefault();
+        return zoomBy(action.factor);
+      case 'toggleFit':
+        e.preventDefault();
+        return toggleFit();
+      case 'pan':
+        e.preventDefault();
+        return setView((v) => panBy(v, action.dx, action.dy, content, stage));
+      case 'place':
+        if (!annotating) return;
+        e.preventDefault();
+        if (tool === 'text') return startDraft();
+        return placeBox(tool === 'crop' ? 'crop' : 'redact');
+      default:
+        return;
+    }
+  }
+
+  function onBoxKey(e: ReactKeyboardEvent<HTMLDivElement>) {
+    if (!box) return;
+    const result = rectKey(e, box.rect, crop);
+    if (!result) return;
+    // Handled here: Escape must drop the rectangle, not close the viewer, and an arrow must not move the image.
+    e.preventDefault();
+    e.stopPropagation();
+    if ('rect' in result) return setBox({ kind: box.kind, rect: result.rect });
+    if ('done' in result) return applyBox();
+    cancelBox();
+  }
+
+  function onOverlayDown(e: ReactPointerEvent<HTMLElement>, drag: NonNullable<OverlayDrag>) {
+    if (e.button !== 0) return;
+    // The stage must not take this press as the start of a new mark.
+    e.stopPropagation();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    overlayDrag.current = drag;
+  }
+
+  function onOverlayMove(e: ReactPointerEvent<HTMLElement>) {
+    const drag = overlayDrag.current;
+    if (!drag || !e.currentTarget.hasPointerCapture(e.pointerId)) return;
+    const p = stagePoint(e);
+    const dx = (p.x - drag.last.x) / view.scale;
+    const dy = (p.y - drag.last.y) / view.scale;
+    drag.last = p;
+    if (drag.kind === 'draft') return setDraft((d) => d && { ...d, x: d.x + dx, y: d.y + dy });
+    const handle = drag.handle;
+    setBox(
+      (b) =>
+        b && {
+          kind: b.kind,
+          rect:
+            handle === 'move'
+              ? nudgeRect(b.rect, dx, dy, crop)
+              : dragHandle(b.rect, handle, imagePoint(p), crop, leastBox),
+        },
+    );
+  }
+
+  function onOverlayUp(e: ReactPointerEvent<HTMLElement>) {
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
+    overlayDrag.current = undefined;
+  }
+
+  function onDraftKey(e: ReactKeyboardEvent<HTMLElement>) {
+    if (e.nativeEvent.isComposing) return;
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      commitDraft();
+      return canvasRef.current?.focus({ preventScroll: true });
+    }
+    if (e.key === 'Escape') {
+      // Escape drops the text being typed, not the whole viewer.
+      e.preventDefault();
+      setDraft(undefined);
+      return canvasRef.current?.focus({ preventScroll: true });
+    }
+    // Alt with an arrow moves the text before it is kept; a bare arrow moves the caret, as in any text box.
+    const step = (e.shiftKey ? 10 : 1) * Math.max(1, Math.round(Math.max(crop.width, crop.height) / 100));
+    const by: Record<string, Point> = {
+      ArrowLeft: { x: -step, y: 0 },
+      ArrowRight: { x: step, y: 0 },
+      ArrowUp: { x: 0, y: -step },
+      ArrowDown: { x: 0, y: step },
+    };
+    const move = by[e.key];
+    if (!move || !(e.altKey || e.currentTarget instanceof HTMLButtonElement)) return;
+    e.preventDefault();
+    setDraft((d) => d && { ...d, x: d.x + move.x, y: d.y + move.y });
+  }
+
+  const cursor =
+    !annotating || tool === 'move' ? (fitted && fits ? 'default' : 'grab') : tool === 'text' ? 'text' : 'crosshair';
+  const shown = toScreen(view, crop, crop);
+  const boxAt = box && toScreen(view, crop, box.rect);
+  const draftAt = draft && toScreen(view, crop, draft);
+  // The box for typing is set at 16px or more and scaled to the size the text will be, so iOS does not zoom the page.
+  const drawnFont = textSize * view.scale;
+  const inputFont = Math.max(LEAST_INPUT_FONT, drawnFont);
+  const inputScale = drawnFont / inputFont;
+  const draftWidth = draft ? Math.max(measureText(draft.text || 'Text', textSize).width, textSize) * view.scale : 0;
+
+  return (
+    // biome-ignore lint/a11y/noStaticElementInteractions: keys pressed anywhere in the viewer reach undo and redo here.
+    <div className="viewer" data-tool={annotating ? tool : 'move'} onKeyDown={onKeyDown}>
+      {annotating && (
+        <AnnotateTools
+          tool={tool}
+          onTool={chooseTool}
+          canUndo={canUndo(doc)}
+          canRedo={canRedo(doc)}
+          canReset={isDirty(doc)}
+          onUndo={undoStep}
+          onRedo={redoStep}
+          onReset={resetAll}
+        />
+      )}
+      {annotating && (
+        <ToolOptions
+          tool={tool}
+          ink={tool === 'text' ? inks.text : inks.highlight}
+          level={tool === 'text' ? levels.text : levels.highlight}
+          onInk={setInk}
+          onLevel={setLevel}
+          cropping={box?.kind === 'crop'}
+          onApplyCrop={applyCrop}
+          onCancelCrop={cancelCrop}
+        />
+      )}
+      {/* biome-ignore lint/a11y/noStaticElementInteractions: the stage takes the pointer for the canvas in it, which is what has the keyboard and the name. */}
+      <div
+        ref={stageRef}
+        className="viewer-stage"
+        data-cursor={cursor}
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp}
+        onPointerCancel={onPointerCancel}
+        onDoubleClick={(e) => {
+          if (annotating && tool !== 'move') return;
+          const at = stagePoint(e);
+          setView((v) => (fitted ? zoomAt(v, 1 / v.scale, at, content, stage) : fitView(content, stage)));
+        }}
+      >
+        <canvas
+          ref={canvasRef}
+          className="viewer-canvas"
+          role="img"
+          aria-label={image.name}
+          aria-describedby={hintId}
+          // Focusable: the image takes the keys that zoom, move and mark it.
+          tabIndex={0}
+          hidden={!base}
+          style={{
+            width: `${content.width * view.scale}px`,
+            height: `${content.height * view.scale}px`,
+            transform: `translate(${shown.x}px, ${shown.y}px)`,
+          }}
+        />
+        {box && boxAt && (
+          // biome-ignore lint/a11y/useSemanticElements: a fieldset cannot be placed and sized over the image.
+          <div
+            ref={boxRef}
+            className="viewer-box"
+            data-kind={box.kind}
+            role="group"
+            // biome-ignore lint/a11y/noNoninteractiveTabindex: the rectangle takes the arrow keys that place it.
+            tabIndex={0}
+            aria-label={`${box.kind === 'crop' ? 'Crop area' : 'Area to black out'}, ${Math.round(box.rect.width)} by ${Math.round(box.rect.height)} pixels. Arrow keys move it, Shift and an arrow key resize it, Enter ${box.kind === 'crop' ? 'crops' : 'blacks it out'}, Escape cancels.`}
+            style={{
+              width: `${box.rect.width * view.scale}px`,
+              height: `${box.rect.height * view.scale}px`,
+              transform: `translate(${boxAt.x}px, ${boxAt.y}px)`,
+            }}
+            onKeyDown={onBoxKey}
+            onPointerDown={(e) => onOverlayDown(e, { kind: 'box', handle: 'move', last: stagePoint(e) })}
+            onPointerMove={onOverlayMove}
+            onPointerUp={onOverlayUp}
+            onPointerCancel={onOverlayUp}
+          >
+            {box.kind === 'crop' &&
+              HANDLES.map((handle) => (
+                <span
+                  key={handle}
+                  className="viewer-handle"
+                  data-handle={handle}
+                  onPointerDown={(e) => onOverlayDown(e, { kind: 'box', handle, last: stagePoint(e) })}
+                  onPointerMove={onOverlayMove}
+                  onPointerUp={onOverlayUp}
+                  onPointerCancel={onOverlayUp}
+                />
+              ))}
+          </div>
+        )}
+        {draft && draftAt && (
+          <div className="viewer-draft" style={{ transform: `translate(${draftAt.x}px, ${draftAt.y}px)` }}>
+            <button
+              type="button"
+              className="viewer-grip"
+              aria-label="Move the text. Drag it, or use the arrow keys."
+              onKeyDown={onDraftKey}
+              onPointerDown={(e) => onOverlayDown(e, { kind: 'draft', last: stagePoint(e) })}
+              onPointerMove={onOverlayMove}
+              onPointerUp={onOverlayUp}
+              onPointerCancel={onOverlayUp}
+            >
+              <GripVertical aria-hidden="true" />
+            </button>
+            <input
+              ref={inputRef}
+              className="viewer-draft-input"
+              aria-label="Text to add. Enter keeps it, Escape drops it, Alt and an arrow key move it."
+              value={draft.text}
+              placeholder="Text"
+              autoComplete="off"
+              spellCheck={false}
+              onChange={(e) => setDraft((d) => d && { ...d, text: e.target.value })}
+              onKeyDown={onDraftKey}
+              onPointerDown={(e) => e.stopPropagation()}
+              style={{
+                font: textFont(inputFont, family.current),
+                lineHeight: TEXT_LINE,
+                color: inks.text,
+                caretColor: inks.text,
+                width: `${draftWidth / inputScale + inputFont}px`,
+                height: `${inputFont * TEXT_LINE}px`,
+                transform: `scale(${inputScale})`,
+              }}
+            />
+          </div>
+        )}
+        {!base && !failed && <Spinner shade="subtle" label="Opening the image…" aria-label="Opening the image…" />}
+        {failed && (
+          <Text as="p" type="supporting" className="viewer-failed">
+            This image cannot be shown here. It is still attached, and is sent as it is.
+          </Text>
+        )}
+      </div>
+      {base?.notice && (
+        <Text as="p" type="supporting" className="viewer-note">
+          {base.notice}
+        </Text>
+      )}
+      {error && (
+        <p className="viewer-error" role="alert">
+          {error}
+        </p>
+      )}
+      <div className="viewer-foot">
+        <ZoomControls
+          label={zoomLabel(view)}
+          fitted={fitted}
+          canZoomIn={view.scale < MAX_SCALE}
+          canZoomOut={!fitted}
+          canToggle={!fits}
+          onZoomIn={() => zoomBy(ZOOM_STEP)}
+          onZoomOut={() => zoomBy(1 / ZOOM_STEP)}
+          onToggle={toggleFit}
+        />
+        {annotating &&
+          (asking ? (
+            // biome-ignore lint/a11y/useSemanticElements: a fieldset draws a frame; this is a question and its two answers.
+            <div className="viewer-actions" role="group" aria-label="Discard your marks?">
+              <Text type="supporting">Discard your marks?</Text>
+              <Button ref={keepRef} variant="ghost" label="Keep editing" onClick={() => setAsking(false)} />
+              <Button variant="destructive" label="Discard" onClick={onClose} />
+            </div>
+          ) : (
+            <div className="viewer-actions">
+              <Button variant="ghost" label="Cancel" isDisabled={saving} onClick={requestClose} />
+              <Button variant="primary" label="Done" isLoading={saving} onClick={() => void save()} />
+            </div>
+          ))}
+      </div>
+      <p className="sr-only" role="status" aria-live="polite">
+        {said}
+      </p>
+      <p id={hintId} className="sr-only">
+        {annotating ? KEYS_VIEW + KEYS_ANNOTATE : KEYS_VIEW}
+      </p>
+    </div>
+  );
+}
+
+/** A colour or a size chosen for the tool in hand; the other tools keep theirs. */
+function pickFor<T>(tool: ToolId, now: { highlight: T; text: T }, value: T): { highlight: T; text: T } {
+  return tool === 'text' ? { ...now, text: value } : { ...now, highlight: value };
+}
+
+/** Whether a picked-up text has been dragged far enough to count as moved, not pressed. */
+function movedFar(g: { index: number; to: Point }, ops: Op[], scale: number): boolean {
+  const op = ops[g.index];
+  if (op?.kind !== 'text') return false;
+  return Math.hypot(g.to.x - op.x, g.to.y - op.y) * scale > DRAG_SLOP;
+}
+
+/**
+ * The image viewer: a dialog with the image fitted to it, that zooms and pans. A press outside it, Escape and the X
+ * close it, and focus goes back to what opened it. With `onSave` (an image still in the composer) it can mark the
+ * image up, and Done hands back the flattened result. It is closed while `image` is undefined; its contents mount
+ * when it opens, so each opening starts fitted, with no marks.
+ */
+export function ImageViewer({
+  image,
+  onClose,
+  onSave,
+  room,
+}: {
+  image: Picture | undefined;
+  onClose: () => void;
+  onSave?: (edited: Picture) => void;
+  room?: number;
+}): ReactNode {
+  const closeRef = useRef<(() => void) | undefined>(undefined);
+  const onOpenChange = (isOpen: boolean) => {
+    if (!isOpen) (closeRef.current ?? onClose)();
+  };
+  return (
+    <Dialog
+      isOpen={image !== undefined}
+      onOpenChange={onOpenChange}
+      purpose="info"
+      width={VIEWER_WIDTH}
+      maxHeight={VIEWER_MAX_HEIGHT}
+    >
+      <DialogHeader title={<span className="viewer-title">{image?.name}</span>} onOpenChange={onOpenChange} />
+      {image && <ViewerPanel image={image} onClose={onClose} onSave={onSave} room={room} closeRef={closeRef} />}
+    </Dialog>
+  );
+}
+
+/** As wide as a large image needs; Astryx keeps the dialog inside a narrow window with its own gutters. */
+const VIEWER_WIDTH = 1200;
+/** Nearly the whole window: the image is what the dialog is for. */
+const VIEWER_MAX_HEIGHT = 'calc(100dvh - var(--spacing-8))';

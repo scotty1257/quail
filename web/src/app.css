@@ -2720,26 +2720,6 @@ li:hover > .message-meta > .message-actions {
   overflow-wrap: anywhere;
 }
 
-.attachments {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--spacing-2);
-  padding: var(--spacing-2);
-}
-
-.attachment {
-  padding: 0;
-  border: none;
-  background: transparent;
-  cursor: pointer;
-}
-
-.attachment img {
-  display: block;
-  max-height: calc(var(--spacing-8) * 2);
-  border-radius: var(--radius-container);
-}
-
 /* The status line under the box: mode, model, auto and plan in a wrapping row. */
 .status {
   display: flex;
@@ -2826,6 +2806,457 @@ li:hover > .message-meta > .message-actions {
 .model-cursor {
   background-color: var(--color-overlay-pressed);
   box-shadow: inset 0 0 0 1px var(--color-border-emphasized);
+}
+
+/* -- The image viewer: the thumbnails that open it (attached in the composer, or under a sent message), and the
+   dialog with its canvas, tools and zoom. Its colours for marks are the inks' own and live in annotate.ts. -- */
+
+/* The composer's drawer: a wrapping row of thumbnails, with room above for the remove buttons on their corners. */
+.attachment-drawer {
+  padding: var(--spacing-3) var(--spacing-3) var(--spacing-1);
+}
+
+.attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.attachment {
+  position: relative;
+}
+
+/* A thumbnail is a button that opens the image, so the pointer says it zooms. */
+.attachment-open,
+.sent-image {
+  display: block;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-container);
+  background: transparent;
+  cursor: zoom-in;
+}
+
+.attachment-open img,
+.sent-image img {
+  display: block;
+  max-inline-size: 100%;
+  border-radius: var(--radius-container);
+  /* A hairline, so a white screenshot has an edge on a white composer. */
+  box-shadow: 0 0 0 1px var(--color-border);
+  transition: opacity var(--duration-fast);
+}
+
+.attachment-open img {
+  max-block-size: calc(var(--spacing-8) * 2);
+}
+
+/* Under a message an image is a preview, not the picture at full size: the viewer is a press away. The width is a
+   length, not a share of the row: a percentage here leaves the button wider than its picture, which shows as an
+   uneven gap between two previews. It is narrower than the column on a phone. */
+.sent-image img {
+  max-inline-size: calc(var(--spacing-8) * 9);
+  max-block-size: calc(var(--spacing-8) * 5);
+}
+
+.attachment-open:hover img,
+.sent-image:hover img {
+  opacity: 0.85;
+}
+
+/* The remove button rides the thumbnail's corner: a 24px circle in the surface colour, so the mark reads over any
+   picture, with a hairline so the circle reads over a picture of the surface colour. */
+.attachment-remove {
+  position: absolute;
+  inset-block-start: calc(var(--spacing-2) * -1);
+  inset-inline-end: calc(var(--spacing-2) * -1);
+  display: grid;
+  place-items: center;
+  inline-size: var(--spacing-6);
+  block-size: var(--spacing-6);
+  padding: 0;
+  border: 1px solid var(--color-border-emphasized);
+  border-radius: var(--radius-full);
+  background-color: var(--color-background-surface);
+  color: var(--color-text-primary);
+  cursor: pointer;
+  transition: background-color var(--duration-fast);
+}
+
+.attachment-remove:hover {
+  background-color: var(--color-background-gray);
+}
+
+.attachment-remove svg {
+  inline-size: var(--spacing-3);
+  block-size: var(--spacing-3);
+}
+
+/* The press area, which a finger gets more of (below). */
+.attachment-remove::after {
+  position: absolute;
+  inset: 0;
+  content: "";
+}
+
+/* The images sent with a message, under its bubble at the owner's side of the column. */
+.sent-images {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--spacing-2);
+  margin-block-start: var(--spacing-2);
+}
+
+/* A long file name cuts with an ellipsis instead of pushing the close button out of the dialog. The header insets
+   its title a step further than the dialog's own padding; the margin takes that back, so the name starts on the
+   image's left edge. */
+.viewer-title {
+  display: block;
+  margin-inline-start: calc(var(--spacing-4) * -1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The dialog's body: the tools, their options, the image, and the foot. Only the image's stage gives way. */
+.viewer {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: var(--spacing-2);
+  min-block-size: 0;
+}
+
+/* Astryx's Toolbar is a padded section that bleeds past its container's edge, for a bar across a page. Here the two
+   bars are rows inside the dialog's own padding, so both the bleed and the padding come off. */
+.viewer-tools,
+.viewer-choices {
+  flex: none;
+  margin: 0;
+}
+
+.viewer-tools > .astryx-section,
+.viewer-choices > .astryx-section {
+  padding: 0;
+}
+
+/* The chosen tool's choices and the line that says how it is used. The row keeps one height, so choosing a tool
+   does not move the image; in a narrow window the line wraps under the choices. */
+.viewer-options {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-1) var(--spacing-3);
+  min-block-size: var(--size-element-md);
+}
+
+.viewer-hint {
+  flex: 1 1 calc(var(--spacing-8) * 6);
+  min-inline-size: 0;
+  margin: 0;
+}
+
+/* Parts the colours from the sizes. */
+.viewer-divider {
+  align-self: center;
+  inline-size: 1px;
+  block-size: var(--spacing-5);
+  margin-inline: var(--spacing-1);
+  background-color: var(--color-border-emphasized);
+}
+
+/* A colour's dot, with a hairline so white shows on a light toolbar and black on a dark one. */
+.viewer-swatch,
+.viewer-weight {
+  display: block;
+  inline-size: var(--spacing-5);
+  block-size: var(--spacing-5);
+}
+
+.viewer-swatch circle {
+  stroke: var(--color-border-control);
+  stroke-width: 1;
+}
+
+/* The two text sizes, as a small and a large letter. */
+.viewer-letter {
+  font-size: var(--font-size-lg);
+  font-weight: var(--font-weight-semibold);
+  line-height: 1;
+}
+
+.viewer-letter-small {
+  font-size: var(--font-size-sm);
+}
+
+/* The stage: the image's window. It asks for the whole height and shrinks to what the dialog has, clips a zoomed
+   image, and is the body colour so the image's own edge shows in both themes. The spinner and a failure centre. */
+.viewer-stage {
+  position: relative;
+  display: grid;
+  flex: 1 1 100dvh;
+  place-items: center;
+  min-block-size: calc(var(--spacing-8) * 5);
+  overflow: hidden;
+  border-radius: var(--radius-element);
+  background-color: var(--color-background-body);
+  user-select: none;
+}
+
+.viewer-stage[data-cursor="grab"] {
+  cursor: grab;
+}
+
+.viewer-stage[data-cursor="crosshair"] {
+  cursor: crosshair;
+}
+
+.viewer-stage[data-cursor="text"] {
+  cursor: text;
+}
+
+/* The canvas, the rectangle being placed and the text being typed are each put where the image is by the script,
+   measured from the stage's corner. Only they stop the browser's own touch gestures: a finger on them draws, drags
+   or pinches the image, and everywhere else the page scrolls and zooms as it always does. */
+.viewer-canvas,
+.viewer-box,
+.viewer-draft {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: 0 0;
+}
+
+.viewer-canvas {
+  display: block;
+  touch-action: none;
+}
+
+.viewer-canvas[hidden] {
+  display: none;
+}
+
+/* A rectangle being placed. White with a dark edge shows on any picture; an area to black out is already drawn
+   black on the canvas under it, so its line is dashed to say it is not kept yet. */
+.viewer-box {
+  box-sizing: border-box;
+  border: 1px dashed var(--color-on-dark);
+  cursor: move;
+  touch-action: none;
+}
+
+/* A crop dims everything it will remove. The shadow is far larger than any stage, which clips it. */
+.viewer-box[data-kind="crop"] {
+  border-style: solid;
+  box-shadow: 0 0 0 calc(var(--spacing-8) * 300) var(--color-overlay);
+}
+
+.viewer-handle {
+  position: absolute;
+  box-sizing: border-box;
+  inline-size: var(--spacing-3);
+  block-size: var(--spacing-3);
+  margin: calc(var(--spacing-3) / -2);
+  border: 1px solid var(--color-on-light);
+  border-radius: var(--radius-full);
+  background-color: var(--color-on-dark);
+  touch-action: none;
+}
+
+/* A handle's press area is larger than its dot, and larger again for a finger (below). */
+.viewer-handle::after {
+  position: absolute;
+  inset: calc(var(--spacing-1) * -1);
+  content: "";
+}
+
+.viewer-handle[data-handle="nw"] {
+  top: 0;
+  left: 0;
+  cursor: nwse-resize;
+}
+
+.viewer-handle[data-handle="n"] {
+  top: 0;
+  left: 50%;
+  cursor: ns-resize;
+}
+
+.viewer-handle[data-handle="ne"] {
+  top: 0;
+  left: 100%;
+  cursor: nesw-resize;
+}
+
+.viewer-handle[data-handle="e"] {
+  top: 50%;
+  left: 100%;
+  cursor: ew-resize;
+}
+
+.viewer-handle[data-handle="se"] {
+  top: 100%;
+  left: 100%;
+  cursor: nwse-resize;
+}
+
+.viewer-handle[data-handle="s"] {
+  top: 100%;
+  left: 50%;
+  cursor: ns-resize;
+}
+
+.viewer-handle[data-handle="sw"] {
+  top: 100%;
+  left: 0;
+  cursor: nesw-resize;
+}
+
+.viewer-handle[data-handle="w"] {
+  top: 50%;
+  left: 0;
+  cursor: ew-resize;
+}
+
+/* Text being typed: a bare box in the mark's own font, colour and size, with a dashed line round it, and a grip
+   before it to drag it by. */
+.viewer-draft-input {
+  display: block;
+  box-sizing: content-box;
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  outline: 1px dashed var(--color-accent);
+  outline-offset: var(--spacing-0-5);
+  transform-origin: 0 0;
+}
+
+.viewer-draft-input::placeholder {
+  color: inherit;
+  opacity: 0.5;
+}
+
+.viewer-grip {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-end: 100%;
+  display: grid;
+  place-items: center;
+  inline-size: var(--spacing-6);
+  block-size: var(--spacing-6);
+  margin-inline-end: var(--spacing-2);
+  padding: 0;
+  border: 1px solid var(--color-border-emphasized);
+  border-radius: var(--radius-inner);
+  background-color: var(--color-background-surface);
+  color: var(--color-text-secondary);
+  cursor: move;
+  touch-action: none;
+}
+
+.viewer-grip svg {
+  inline-size: var(--spacing-4);
+  block-size: var(--spacing-4);
+}
+
+.viewer-failed {
+  max-inline-size: calc(var(--spacing-8) * 12);
+  margin: 0;
+  padding: var(--spacing-4);
+  text-align: center;
+}
+
+.viewer-note,
+.viewer-error {
+  flex: none;
+  margin: 0;
+}
+
+.viewer-error {
+  color: var(--color-text-error);
+}
+
+/* The foot: zoom at the start, Cancel and Done at the end; in a narrow window the two wrap onto two rows. */
+.viewer-foot {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-2);
+}
+
+.viewer-zoom {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-1);
+}
+
+/* Figures of one width, in a box that holds "800%", so the buttons beside it do not shift as the zoom changes. */
+.viewer-zoom-label {
+  min-inline-size: calc(var(--spacing-8) + var(--spacing-3));
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.viewer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--spacing-2);
+  margin-inline-start: auto;
+}
+
+/* Astryx's reset leaves a button bare, so the focus ring is added here. */
+.attachment-open:focus-visible,
+.attachment-remove:focus-visible,
+.sent-image:focus-visible,
+.viewer-box:focus-visible,
+.viewer-grip:focus-visible {
+  outline: var(--focus-outline-width) var(--focus-outline-style) var(--focus-outline-color);
+  outline-offset: var(--focus-outline-offset);
+}
+
+.attachment-remove:focus-visible {
+  outline-offset: 1px;
+}
+
+/* A zoomed image runs past the stage, which would clip a ring outside it. */
+.viewer-canvas:focus-visible {
+  outline: var(--focus-outline-width) var(--focus-outline-style) var(--focus-outline-color);
+  outline-offset: calc(var(--focus-outline-width) * -1);
+}
+
+/* A finger needs more than a 24px circle or a 12px dot: the press areas grow, the marks stay the size they are. */
+@media (pointer: coarse) {
+  .attachment-remove::after {
+    inset: calc(var(--spacing-2) * -1);
+  }
+
+  .viewer-handle::after {
+    inset: calc(var(--spacing-4) * -1);
+  }
+
+  .viewer-grip {
+    inline-size: var(--spacing-8);
+    block-size: var(--spacing-8);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .attachment-open img,
+  .sent-image img,
+  .attachment-remove {
+    transition: none;
+  }
 }
 
 /* == Sign in == */

@@ -21,6 +21,7 @@ import { Twinkle } from '../pixel/Twinkle';
 import { type Answer, ApprovalCard } from './ApprovalCard';
 import { MapView } from './MapView';
 import { type MessageAction, MessageActions } from './MessageActions';
+import { SentImages } from './SentImages';
 
 type ToolBlock = Extract<Block, { kind: 'tool' }>;
 
@@ -78,6 +79,8 @@ interface Drawing {
   marked?: string;
   /** The replies that are asides before a tool call: they get Copy and nothing else under them. */
   asides: ReadonlySet<string>;
+  /** The images this page sent with a message, by the message's id; each is drawn as a button that opens it. */
+  sentImages?: ReadonlyMap<string, string[]>;
   row: MessageRow;
 }
 
@@ -88,6 +91,7 @@ export function Transcript({
   fold = false,
   live = false,
   marked: startsMarked,
+  sentImages,
   actionsFor,
   now,
   locale,
@@ -105,6 +109,7 @@ export function Transcript({
   live?: boolean;
   /** The message that starts out marked; a click sets it from then on (the tests pass one). */
   marked?: string;
+  sentImages?: Drawing['sentImages'];
 } & MessageRow): ReactNode {
   const list = useRef<HTMLOListElement>(null);
   const [marked, setMarked] = useState(startsMarked);
@@ -117,6 +122,7 @@ export function Transcript({
     live,
     marked,
     asides: asideIds(blocks, live),
+    sentImages,
     row: { actionsFor, now, locale, onError },
   };
   return (
@@ -178,6 +184,7 @@ function Rows({
             focused={g.id === drawing.waiting}
             row={drawing.row}
             aside={drawing.asides.has(g.id)}
+            sent={drawing.sentImages?.get(g.id)}
           />
         )}
       </li>
@@ -389,6 +396,7 @@ function BlockView({
   focused,
   row,
   aside,
+  sent,
 }: {
   block: Block;
   onAnswer: (id: string, a: Answer) => void;
@@ -396,6 +404,8 @@ function BlockView({
   row: MessageRow;
   /** The block is an aside before a tool call (see asideIds). */
   aside: boolean;
+  /** The images sent with this message, when this page sent it. */
+  sent?: string[];
 }): ReactNode {
   switch (block.kind) {
     case 'user':
@@ -404,6 +414,7 @@ function BlockView({
           <ChatMessage sender="user">
             <ChatMessageBubble className="user-bubble">{block.text}</ChatMessageBubble>
           </ChatMessage>
+          <SentImages images={sent} />
           <MessageRowView block={block} row={row} aside={aside} />
         </>
       );

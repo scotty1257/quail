@@ -1188,3 +1188,151 @@ describe("the model picker's height", () => {
     expect(declared('.model-rows', 'overflow-y')).toBe('auto');
   });
 });
+
+describe('the image viewer and the attached images', () => {
+  const raw = readFileSync(join(ROOT, 'web', 'src', 'app.css'), 'utf8');
+  const start = raw.indexOf('/* -- The image viewer');
+  const block = stripComments(raw.slice(start, raw.indexOf('/* == Sign in == */')));
+  /** Every declaration block in the viewer's part of the stylesheet whose selector list names `selector`. */
+  const rule = (selector: string) =>
+    [...block.matchAll(/([^{}]+)\{([^}]*)\}/g)]
+      .filter((m) => m[1].split(',').some((s) => s.trim() === selector))
+      .map((m) => m[2])
+      .join('');
+  const selectorsWith = (css: string, declaration: RegExp) =>
+    [...css.matchAll(/([^{}]+)\{([^}]*)\}/g)]
+      .filter((m) => declaration.test(m[2]))
+      .flatMap((m) => m[1].split(',').map((s) => s.trim()))
+      .sort();
+
+  it('has a commented block of its own inside the Composer section, after the thumbnails it restyles', () => {
+    expect(start).toBeGreaterThan(raw.indexOf('/* == Composer == */'));
+    expect(start).toBeLessThan(raw.indexOf('/* == Sign in == */'));
+    expect(rule('.attachment-open')).not.toBe('');
+    expect(rule('.viewer-stage')).not.toBe('');
+  });
+
+  it('lines the file name, both toolbars and the image up on one left edge', () => {
+    // Astryx's Toolbar is a padded section that bleeds past its container; its header insets the title a step.
+    const bars = [...block.matchAll(/([^{}]+)\{([^}]*)\}/g)].find((m) =>
+      m[1].includes('.viewer-tools > .astryx-section'),
+    );
+    expect(bars?.[1]).toContain('.viewer-choices > .astryx-section');
+    expect(bars?.[2]).toMatch(/padding:\s*0\s*;/);
+    expect(rule('.viewer-tools')).toMatch(/margin:\s*0\s*;/);
+    expect(rule('.viewer-choices')).toMatch(/margin:\s*0\s*;/);
+    expect(rule('.viewer-title')).toMatch(/margin-inline-start:\s*calc\(var\(--spacing-4\) \* -1\)/);
+  });
+
+  it('caps a sent image by lengths, so its button is never wider than the picture', () => {
+    const sent = [...block.matchAll(/([^{}]+)\{([^}]*)\}/g)]
+      .filter((m) => m[1].trim() === '.sent-image img')
+      .map((m) => m[2])
+      .join('');
+    expect(sent).toMatch(/max-inline-size:\s*calc\(var\(--spacing-8\) \* \d+\)/);
+    expect(sent).toMatch(/max-block-size:\s*calc\(var\(--spacing-8\) \* \d+\)/);
+    expect(sent).not.toContain('%');
+  });
+
+  it("stops the browser's own touch gestures on the canvas and what is dragged over it, and nowhere else", () => {
+    expect(selectorsWith(CSS, /touch-action:\s*none/)).toEqual([
+      '.viewer-box',
+      '.viewer-canvas',
+      '.viewer-grip',
+      '.viewer-handle',
+    ]);
+    // The page, the dialog and the stage around the canvas keep the browser's scrolling and zooming.
+    for (const selector of ['.viewer', '.viewer-stage', '.attachments', '.sent-images']) {
+      expect(rule(selector), selector).not.toContain('touch-action');
+    }
+  });
+
+  it('keeps the stage from collapsing, clips a zoomed image to it, and lets it take the room the dialog has', () => {
+    const stage = rule('.viewer-stage');
+    expect(stage).toMatch(/overflow:\s*hidden/);
+    expect(stage).toMatch(/position:\s*relative/);
+    expect(stage).toMatch(/flex:\s*1 1 100dvh/);
+    expect(stage).toMatch(/min-block-size:\s*calc\(var\(--spacing-8\) \* \d+\)/);
+    expect(rule('.viewer')).toMatch(/min-block-size:\s*0/);
+    // The canvas is placed by the script, from the stage's own corner.
+    expect(rule('.viewer-canvas')).toMatch(/position:\s*absolute/);
+    expect(rule('.viewer-canvas')).toMatch(/transform-origin:\s*0 0/);
+  });
+
+  it('lets the option row and the foot wrap in a narrow window, so every control stays reachable', () => {
+    expect(rule('.viewer-options')).toMatch(/flex-wrap:\s*wrap/);
+    expect(rule('.viewer-foot')).toMatch(/flex-wrap:\s*wrap/);
+    expect(rule('.viewer-actions')).toMatch(/margin-inline-start:\s*auto/);
+    // The row of options keeps its height when a tool has none, so choosing a tool does not move the image.
+    expect(rule('.viewer-options')).toMatch(/min-block-size:\s*var\(--size-element-md\)/);
+  });
+
+  it('rings each of its own controls on keyboard focus, with the theme ring', () => {
+    const ring = 'outline: var(--focus-outline-width) var(--focus-outline-style) var(--focus-outline-color)';
+    for (const selector of [
+      '.attachment-open',
+      '.attachment-remove',
+      '.sent-image',
+      '.viewer-canvas',
+      '.viewer-box',
+      '.viewer-grip',
+    ]) {
+      expect(rule(`${selector}:focus-visible`), selector).toContain(ring);
+    }
+    // The canvas fills the stage's clip when zoomed, so its ring is drawn inside it.
+    expect(rule('.viewer-canvas:focus-visible')).toMatch(
+      /outline-offset:\s*calc\(var\(--focus-outline-width\) \* -1\)/,
+    );
+  });
+
+  it('makes the remove button a 24px target, larger for a finger, at the corner of its thumbnail', () => {
+    const remove = rule('.attachment-remove');
+    expect(remove).toMatch(/position:\s*absolute/);
+    expect(remove).toMatch(/inline-size:\s*var\(--spacing-6\)/);
+    expect(remove).toMatch(/block-size:\s*var\(--spacing-6\)/);
+    const core = readFileSync(join(ROOT, 'node_modules/@astryxdesign/core/dist/astryx.css'), 'utf8');
+    expect(core).toMatch(/--spacing-6:\s*1\.5rem/);
+    expect(rule('.attachment')).toMatch(/position:\s*relative/);
+    const coarse = block.match(/@media \(pointer: coarse\)\s*\{([\s\S]*?)\n\}/)?.[1] ?? '';
+    expect(coarse).toMatch(/\.attachment-remove::after\s*\{[^}]*inset:\s*calc\(var\(--spacing-2\) \* -1\)/);
+  });
+
+  it('reads the remove mark at 4.5:1 on its own fill in both themes, over any picture', () => {
+    const remove = rule('.attachment-remove');
+    expect(remove).toMatch(/background-color:\s*var\(--color-background-surface\)/);
+    expect(remove).toMatch(/color:\s*var\(--color-text-primary\)/);
+    for (const theme of THEMES) {
+      expect(
+        contrast(neutral('color-text-primary')[theme], neutral('color-background-surface')[theme]),
+        theme,
+      ).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
+  it('turns every transition of its own off when the device asks for less motion', () => {
+    const media = /@media \(prefers-reduced-motion: reduce\)\s*\{([\s\S]*?)\n\}/;
+    const reduced = block.match(media)?.[1] ?? '';
+    const moving = selectorsWith(block.replace(media, ''), /(?:^|[\s;])transition:\s*(?!\s|none)/);
+    expect(moving.length).toBeGreaterThan(0);
+    const stilled = selectorsWith(reduced, /transition:\s*none/);
+    for (const selector of moving) expect(stilled, selector).toContain(selector);
+    expect(block).not.toMatch(/animation:/);
+  });
+
+  it('shows by the pointer what a press on the image will do', () => {
+    expect(rule('.viewer-stage[data-cursor="grab"]')).toMatch(/cursor:\s*grab/);
+    expect(rule('.viewer-stage[data-cursor="crosshair"]')).toMatch(/cursor:\s*crosshair/);
+    expect(rule('.viewer-stage[data-cursor="text"]')).toMatch(/cursor:\s*text/);
+  });
+
+  it('dims what a crop will remove, and outlines the area with handles a finger can take', () => {
+    expect(rule('.viewer-box[data-kind="crop"]')).toMatch(/box-shadow:\s*0 0 0 calc\([^;]+\) var\(--color-overlay\)/);
+    const handle = rule('.viewer-handle');
+    expect(handle).toMatch(/inline-size:\s*var\(--spacing-3\)/);
+    const coarse = block.match(/@media \(pointer: coarse\)\s*\{([\s\S]*?)\n\}/)?.[1] ?? '';
+    expect(coarse).toMatch(/\.viewer-handle::after\s*\{[^}]*inset:\s*calc\(var\(--spacing-[34]\) \* -1\)/);
+    for (const at of ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w']) {
+      expect(block, at).toContain(`.viewer-handle[data-handle="${at}"]`);
+    }
+  });
+});

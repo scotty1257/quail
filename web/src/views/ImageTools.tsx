@@ -1,0 +1,375 @@
+/**
+ * The image viewer's controls: the annotate toolbar, the chosen tool's options, the zoom controls, and what a key
+ * pressed on the image asks for. None of it keeps state or touches the canvas, so the tests render it as markup;
+ * ImageViewer.tsx holds the image, the marks and the pointer.
+ */
+import { Button } from '@astryxdesign/core/Button';
+import { Icon } from '@astryxdesign/core/Icon';
+import { IconButton } from '@astryxdesign/core/IconButton';
+import { Text } from '@astryxdesign/core/Text';
+import { ToggleButton } from '@astryxdesign/core/ToggleButton';
+import { Toolbar } from '@astryxdesign/core/Toolbar';
+import {
+  Crop,
+  Hand,
+  Highlighter,
+  type LucideProps,
+  Redo2,
+  RotateCcw,
+  Square,
+  Type,
+  Undo2,
+  ZoomIn,
+  ZoomOut,
+} from 'lucide-react';
+import { type ComponentType, memo, type ReactNode, type SVGProps } from 'react';
+import {
+  HIGHLIGHT_INKS,
+  type Ink,
+  REDACT_COLOR,
+  type SizeChoice,
+  STROKE_WIDTHS,
+  TEXT_INKS,
+  TEXT_SIZES,
+} from '../annotate';
+import { ZOOM_STEP } from '../imageview';
+
+/** What the pointer does on the image: move it, or make one kind of mark. */
+export type ToolId = 'move' | 'highlight' | 'text' | 'redact' | 'crop';
+
+/** Lucide's square, filled with the black the tool draws: in the dark theme it stays black, inside a light outline. */
+const BlackSquare: ComponentType<SVGProps<SVGSVGElement>> = (props) => (
+  <Square {...(props as LucideProps)} fill={REDACT_COLOR} />
+);
+
+/** The tools, in toolbar order, each with the line that says how to use it. */
+export const TOOLS: { id: ToolId; name: string; icon: ComponentType<SVGProps<SVGSVGElement>>; hint: string }[] = [
+  {
+    id: 'move',
+    name: 'Move',
+    icon: Hand as ComponentType<SVGProps<SVGSVGElement>>,
+    hint: 'Drag to move the image when it is zoomed in. Pinch, or hold Ctrl or ⌘ and scroll, to zoom.',
+  },
+  {
+    id: 'highlight',
+    name: 'Highlight',
+    icon: Highlighter as ComponentType<SVGProps<SVGSVGElement>>,
+    hint: 'Drag over the image to highlight.',
+  },
+  {
+    id: 'text',
+    name: 'Text',
+    icon: Type as ComponentType<SVGProps<SVGSVGElement>>,
+    hint: 'Press where the text goes, type, then press Enter.',
+  },
+  {
+    id: 'redact',
+    name: 'Black out',
+    icon: BlackSquare,
+    hint: 'Drag over what to hide. The saved image keeps nothing of what was under it.',
+  },
+  {
+    id: 'crop',
+    name: 'Crop',
+    icon: Crop as ComponentType<SVGProps<SVGSVGElement>>,
+    hint: 'Drag the area to keep, then choose Apply.',
+  },
+];
+
+/**
+ * The annotation toolbar: the five tools as toggles (the chosen one pressed), then Undo, Redo and Reset. Astryx's
+ * Toolbar makes it one tab stop that the arrow keys move through.
+ */
+export const AnnotateTools = memo(function AnnotateTools({
+  tool,
+  onTool,
+  canUndo: undoable,
+  canRedo: redoable,
+  canReset,
+  onUndo,
+  onRedo,
+  onReset,
+}: {
+  tool: ToolId;
+  onTool: (tool: ToolId) => void;
+  canUndo: boolean;
+  canRedo: boolean;
+  canReset: boolean;
+  onUndo: () => void;
+  onRedo: () => void;
+  onReset: () => void;
+}): ReactNode {
+  return (
+    <Toolbar
+      className="viewer-tools"
+      label="Annotate"
+      startContent={TOOLS.map((t) => (
+        <ToggleButton
+          key={t.id}
+          label={t.name}
+          isIconOnly
+          isPressed={tool === t.id}
+          onPressedChange={() => onTool(t.id)}
+          icon={<Icon icon={t.icon} />}
+        />
+      ))}
+      endContent={
+        <>
+          <IconButton
+            variant="ghost"
+            label="Undo"
+            icon={<Icon icon={Undo2} />}
+            isDisabled={!undoable}
+            onClick={onUndo}
+          />
+          <IconButton
+            variant="ghost"
+            label="Redo"
+            icon={<Icon icon={Redo2} />}
+            isDisabled={!redoable}
+            onClick={onRedo}
+          />
+          <IconButton
+            variant="ghost"
+            label="Reset"
+            tooltip="Remove every mark"
+            icon={<Icon icon={RotateCcw} />}
+            isDisabled={!canReset}
+            onClick={onReset}
+          />
+        </>
+      }
+    />
+  );
+});
+
+/**
+ * A colour as a dot. Drawn as SVG with a fill attribute: the colours are the inks' own, not theme tokens, and the
+ * page's policy has no room for a style attribute in markup.
+ */
+function Swatch({ color }: { color: string }): ReactNode {
+  return (
+    <svg className="viewer-swatch" viewBox="0 0 16 16" aria-hidden="true">
+      <circle cx="8" cy="8" r="7" fill={color} />
+    </svg>
+  );
+}
+
+/** A size choice as a bar of that weight, so the three widths read at a glance without their names. */
+function Weight({ level, of }: { level: number; of: number }): ReactNode {
+  const height = 2 + (level * 8) / Math.max(1, of - 1);
+  return (
+    <svg className="viewer-weight" viewBox="0 0 16 16" aria-hidden="true">
+      <rect x="2" y={8 - height / 2} width="12" height={height} rx={Math.min(2, height / 2)} fill="currentColor" />
+    </svg>
+  );
+}
+
+function Choices({
+  inks,
+  ink,
+  onInk,
+  sizes,
+  level,
+  onLevel,
+  sizeIcon,
+}: {
+  inks: Ink[];
+  ink: string;
+  onInk: (color: string) => void;
+  sizes: SizeChoice[];
+  level: number;
+  onLevel: (level: number) => void;
+  sizeIcon: (index: number) => ReactNode;
+}): ReactNode {
+  return (
+    <>
+      {inks.map((choice) => (
+        <ToggleButton
+          key={choice.color}
+          label={choice.name}
+          isIconOnly
+          isPressed={ink === choice.color}
+          onPressedChange={() => onInk(choice.color)}
+          icon={<Swatch color={choice.color} />}
+        />
+      ))}
+      <span className="viewer-divider" aria-hidden="true" />
+      {sizes.map((choice, i) => (
+        <ToggleButton
+          key={choice.name}
+          label={choice.name}
+          isIconOnly
+          isPressed={level === i}
+          onPressedChange={() => onLevel(i)}
+          icon={sizeIcon(i)}
+        />
+      ))}
+    </>
+  );
+}
+
+/**
+ * The row under the tools: the chosen tool's choices (colours and sizes, or a crop's Apply and Cancel) as a second
+ * toolbar, and the line that says how the tool is used. The row is always there, so choosing a tool never moves the
+ * image.
+ */
+export const ToolOptions = memo(function ToolOptions({
+  tool,
+  ink,
+  level,
+  onInk,
+  onLevel,
+  cropping,
+  onApplyCrop,
+  onCancelCrop,
+}: {
+  tool: ToolId;
+  /** The chosen tool's colour. */
+  ink: string;
+  /** The chosen tool's size, as an index into its sizes. */
+  level: number;
+  onInk: (color: string) => void;
+  onLevel: (level: number) => void;
+  /** An area is chosen and waits for Apply. */
+  cropping: boolean;
+  onApplyCrop: () => void;
+  onCancelCrop: () => void;
+}): ReactNode {
+  const spec = TOOLS.find((t) => t.id === tool) ?? TOOLS[0];
+  const choices =
+    tool === 'highlight' ? (
+      <Choices
+        inks={HIGHLIGHT_INKS}
+        ink={ink}
+        onInk={onInk}
+        sizes={STROKE_WIDTHS}
+        level={level}
+        onLevel={onLevel}
+        sizeIcon={(i) => <Weight level={i} of={STROKE_WIDTHS.length} />}
+      />
+    ) : tool === 'text' ? (
+      <Choices
+        inks={TEXT_INKS}
+        ink={ink}
+        onInk={onInk}
+        sizes={TEXT_SIZES}
+        level={level}
+        onLevel={onLevel}
+        sizeIcon={(i) => <span className={i === 0 ? 'viewer-letter viewer-letter-small' : 'viewer-letter'}>A</span>}
+      />
+    ) : tool === 'crop' && cropping ? (
+      <>
+        <Button variant="secondary" label="Apply" onClick={onApplyCrop} />
+        <Button variant="ghost" label="Cancel crop" onClick={onCancelCrop} />
+      </>
+    ) : undefined;
+  return (
+    <div className="viewer-options">
+      {choices && (
+        <Toolbar className="viewer-choices" label={`${spec.name} options`} size="sm" startContent={choices} />
+      )}
+      <Text as="p" type="supporting" className="viewer-hint">
+        {spec.hint}
+      </Text>
+    </div>
+  );
+});
+
+/** Zoom out, the zoom as a percentage, zoom in, and one button that switches between the fit and actual size. */
+export function ZoomControls({
+  label,
+  fitted,
+  canZoomIn,
+  canZoomOut,
+  canToggle,
+  onZoomIn,
+  onZoomOut,
+  onToggle,
+}: {
+  label: string;
+  fitted: boolean;
+  canZoomIn: boolean;
+  canZoomOut: boolean;
+  /** False for an image that fits at its own size: the fit and actual size are the same view. */
+  canToggle: boolean;
+  onZoomIn: () => void;
+  onZoomOut: () => void;
+  onToggle: () => void;
+}): ReactNode {
+  return (
+    // biome-ignore lint/a11y/useSemanticElements: a fieldset draws a frame and a legend; this is one row of buttons.
+    <div className="viewer-zoom" role="group" aria-label="Zoom">
+      <IconButton
+        variant="ghost"
+        size="sm"
+        label="Zoom out"
+        icon={<Icon icon={ZoomOut} />}
+        isDisabled={!canZoomOut}
+        onClick={onZoomOut}
+      />
+      <span className="viewer-zoom-label">{label}</span>
+      <IconButton
+        variant="ghost"
+        size="sm"
+        label="Zoom in"
+        icon={<Icon icon={ZoomIn} />}
+        isDisabled={!canZoomIn}
+        onClick={onZoomIn}
+      />
+      <Button
+        variant="ghost"
+        size="sm"
+        label={fitted ? 'Show at actual size' : 'Fit to window'}
+        isDisabled={!canToggle}
+        onClick={onToggle}
+      >
+        {fitted ? 'Actual size' : 'Fit'}
+      </Button>
+    </div>
+  );
+}
+
+/** What a key pressed on the image asks for. */
+export type StageAction =
+  | { type: 'none' }
+  | { type: 'undo' }
+  | { type: 'redo' }
+  | { type: 'zoom'; factor: number }
+  | { type: 'toggleFit' }
+  | { type: 'pan'; dx: number; dy: number }
+  | { type: 'place' };
+
+/** How far an arrow key moves a zoomed image, in CSS pixels; Shift moves it further. */
+const PAN_STEP = 40;
+const PAN_FAR = 200;
+
+/**
+ * What a key does in the viewer. ⌘Z and ⇧⌘Z (Ctrl on other keyboards, and Ctrl+Y) undo and redo; plus and minus
+ * zoom, 0 switches between the fit and actual size; the arrow keys move a zoomed image, showing what lies that way;
+ * Enter starts the chosen tool's mark in the middle of the image, for the tools that place one (text, a rectangle to
+ * black out, a crop). Pure, so the tests call it without a browser.
+ */
+export function stageKey(
+  e: { key: string; shiftKey: boolean; altKey: boolean; metaKey: boolean; ctrlKey: boolean },
+  tool: ToolId,
+): StageAction {
+  const key = e.key.toLowerCase();
+  if (e.metaKey || e.ctrlKey) {
+    if (key === 'z') return { type: e.shiftKey ? 'redo' : 'undo' };
+    if (key === 'y') return { type: 'redo' };
+    return { type: 'none' };
+  }
+  if (e.altKey) return { type: 'none' };
+  if (key === '+' || key === '=') return { type: 'zoom', factor: ZOOM_STEP };
+  if (key === '-' || key === '_') return { type: 'zoom', factor: 1 / ZOOM_STEP };
+  if (key === '0') return { type: 'toggleFit' };
+  const step = e.shiftKey ? PAN_FAR : PAN_STEP;
+  // An arrow shows what lies that way, so the image moves the other way.
+  if (e.key === 'ArrowLeft') return { type: 'pan', dx: step, dy: 0 };
+  if (e.key === 'ArrowRight') return { type: 'pan', dx: -step, dy: 0 };
+  if (e.key === 'ArrowUp') return { type: 'pan', dx: 0, dy: step };
+  if (e.key === 'ArrowDown') return { type: 'pan', dx: 0, dy: -step };
+  if (e.key === 'Enter' && (tool === 'text' || tool === 'redact' || tool === 'crop')) return { type: 'place' };
+  return { type: 'none' };
+}
