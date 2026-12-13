@@ -112,7 +112,7 @@ To attach an image, drag it into the terminal, paste its path, or copy the image
 Code mode can read, search, edit and write files and run commands. Reading is always allowed. Edits and commands show a diff or the command first and wait for your OK. You can approve each one, approve that tool for the rest of the session, edit a command before it runs (`e`), or decline and tell quail what to do instead. A long diff scrolls inside the dialog (`PgUp`/`PgDn`).
 
 **Auto mode** (`shift+tab`, `/auto` or `--auto`) approves edits and commands automatically. Some things still ask first, even in auto mode:
-- `rm -rf` and `rm -f`, unless every path is a plain name inside the project that `/rewind` can bring back (or a build folder such as `node_modules` or `dist`). Gitignored files, databases and logs, files made or changed since the turn started (quail's own included), files in a folder that is or was a git repository of its own, globs, and any delete with `checkpoints = false` still ask.
+- `rm -rf` and `rm -f`, unless every path is a plain name inside the project that `/rewind` can bring back (or a build folder such as `node_modules` or `dist`). Gitignored files, databases and logs, files made or changed since the turn started (quail's own included; a file only touched, chmodded or saved with the same contents counts as unchanged), files in a folder that is or was a git repository of its own, globs, and any delete with `checkpoints = false` still ask.
 - `sudo`
 - `git push`, `git reset --hard`, and other destructive git commands
 - piping `curl` into a shell
