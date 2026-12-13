@@ -227,7 +227,7 @@ export function ViewerPanel({
   /** The last area dragged to black out was too small to tell from a press: the hint line says so until the next. */
   const [tooSmall, setTooSmall] = useState(false);
   /** Bumped to draw the canvas again for a change that is not in state: a stroke or a rectangle mid-drag. */
-  const [, setTick] = useState(0);
+  const [tick, setTick] = useState(0);
 
   const stageRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -274,7 +274,11 @@ export function ViewerPanel({
     if (!el) return;
     family.current = getComputedStyle(el).fontFamily || 'sans-serif';
     // The canvas only draws a face that has loaded; the first text must not fall back to another one.
-    void document.fonts?.load(textFont(16, family.current)).catch(() => {});
+    // Once it has, the canvas is drawn again in it.
+    void document.fonts
+      ?.load(textFont(16, family.current))
+      .then(() => setTick((t) => t + 1))
+      .catch(() => {});
     const measure = () => setStage({ width: el.clientWidth, height: el.clientHeight });
     measure();
     const observer = new ResizeObserver(measure);
@@ -309,7 +313,9 @@ export function ViewerPanel({
     };
   }
 
-  // Drawn after every render: the document, the pending rectangle and a drag's progress all arrive as one.
+  // Drawn when what shows changes: the document, the pending rectangle, a drag's progress (each move bumps `tick`), a
+  // label opened to be typed again. Moving or zooming the image only moves the canvas, so it is not drawn again.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: these are what the drawing reads; the view is not one.
   useLayoutEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas || !base) return;
@@ -322,7 +328,7 @@ export function ViewerPanel({
         font: family.current,
         block: redactionBlock(image.mime),
       });
-  });
+  }, [base, doc.ops, box, tick, draft?.index, content.width, content.height, image.mime]);
 
   /** Asks for one redraw at the next frame, however many pointer moves arrive before it. */
   function redraw() {
