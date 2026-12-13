@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { Checkpoints, rewindReport, type Untouched } from '../src/checkpoints';
@@ -317,6 +317,89 @@ describe('a folder that stops being a git repository joins the checkpoints (#192
     expect(done.changed).toEqual(['A\tapp/src/f.txt']);
     expect(done.untouched).toEqual(NONE);
     expect(read(cwd, 'app', 'src', 'f.txt')).toBe('MISSING');
+  });
+});
+
+describe('a folder that was a repository at the checkpoint, further cases', () => {
+  it('keeps a plain file that stands where the repository was', async () => {
+    const { cwd, cps, first } = await project('rw-file');
+    await toolCall(cps, () => {
+      rmSync(join(cwd, 'app'), { recursive: true, force: true });
+      writeFileSync(join(cwd, 'app'), 'now a file');
+      writeFileSync(join(cwd, 'a.txt'), 'two');
+    });
+    await cps.settle();
+    const done = await cps.restore(first);
+    expect(done.changed).toEqual(['M\ta.txt']);
+    expect(done.untouched).toEqual({ ...NONE, former: ['app'] });
+    expect(read(cwd, 'app')).toBe('now a file');
+    expect(read(cwd, 'a.txt')).toBe('one');
+  });
+
+  // The staging that takes the folder's files in can itself leave some out: they join what the snapshot left out.
+  it.skipIf(process.getuid?.() === 0)('names a file it could not read in the folder as left out', async () => {
+    const { cwd, cps } = await project('rw-drop-locked');
+    cps.takeWarning();
+    writeFileSync(join(cwd, 'top.txt'), 'x');
+    chmodSync(join(cwd, 'top.txt'), 0o000);
+    writeFileSync(join(cwd, 'app', 'locked.txt'), 'x');
+    chmodSync(join(cwd, 'app', 'locked.txt'), 0o000);
+    rmSync(join(cwd, 'app', '.git'), { recursive: true, force: true });
+    await cps.settle();
+    try {
+      const second = await cps.snapshot('t2', 1);
+      expect(second!.leftOut).toEqual(['app/locked.txt', 'top.txt']);
+      expect(cps.takeWarning()).toMatch(/^Checkpoints leave out app\/locked\.txt and top\.txt because/);
+      expect(cps.canRestore([join(cwd, 'app')])).toBe(false);
+      expect(cps.canRestore([join(cwd, 'app', 'src')])).toBe(true);
+    } finally {
+      chmodSync(join(cwd, 'top.txt'), 0o644);
+      chmodSync(join(cwd, 'app', 'locked.txt'), 0o644);
+    }
+  });
+});
+
+describe('when git cannot be read', () => {
+  type Git = (args: string[], ...rest: unknown[]) => Promise<{ stdout: string; stderr: string }>;
+  /** Make the shadow git answer `fail(args)` for some commands and run the rest. */
+  function breakGit(
+    cps: Checkpoints,
+    fail: (args: string[]) => Promise<{ stdout: string; stderr: string }> | undefined,
+  ) {
+    const real = (cps as unknown as { git: Git }).git.bind(cps);
+    vi.spyOn(cps as unknown as { git: Git }, 'git').mockImplementation(
+      (args, ...rest) => fail(args) ?? real(args, ...rest),
+    );
+  }
+
+  // The list of nested repositories feeds a notice and two guards. Failing to read it must not cost the snapshot,
+  // and must not let a guard answer as if there were none.
+  it('a snapshot survives a failure to list the nested repositories, and canRestore answers no until it can', async () => {
+    const { cwd, cps } = await project('rw-nolist');
+    expect(cps.canRestore([join(cwd, 'a.txt')])).toBe(true);
+    expect(cps.takeWarning()).toMatch(/^Checkpoints don't cover app\//);
+    await cps.settle();
+    breakGit(cps, (args) => (args.includes('--stage') ? Promise.reject(new Error('index unreadable')) : undefined));
+    expect(await cps.snapshot('t2', 1)).toBeDefined();
+    expect(cps.takeWarning()).toBeUndefined();
+    expect(cps.canRestore([join(cwd, 'a.txt')])).toBe(false);
+    vi.restoreAllMocks();
+    await cps.settle();
+    expect(await cps.snapshot('t3', 2)).toBeDefined();
+    expect(cps.canRestore([join(cwd, 'a.txt')])).toBe(true);
+  });
+
+  it('a rewind stops before touching anything when the list of changes is not what git prints', async () => {
+    const { cwd, cps, first } = await project('rw-garbled');
+    await toolCall(cps, () => writeFileSync(join(cwd, 'a.txt'), 'two'));
+    await cps.settle();
+    breakGit(cps, (args) =>
+      args.includes('--raw') ? Promise.resolve({ stdout: 'M\0a.txt\0', stderr: '' }) : undefined,
+    );
+    await expect(cps.planRestore(first)).rejects.toThrow(/could not read git's list of changes/);
+    await expect(cps.restore(first)).rejects.toThrow(/could not read git's list of changes/);
+    expect(read(cwd, 'a.txt')).toBe('two');
+    expect(cps.list).toHaveLength(1);
   });
 });
 
