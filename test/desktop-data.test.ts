@@ -217,7 +217,7 @@ describe('models.list', () => {
       },
     ]);
     // The model each mode opens on, for a picker's default.
-    expect(defaults).toEqual({ code: 'small', chat: 'small', ask: 'small' });
+    expect(defaults).toEqual({ code: 'small', work: 'small', chat: 'small', ask: 'small' });
   });
 
   it('says the list is incomplete when a catalogue could not be read, and leaves the mark out otherwise', async () => {

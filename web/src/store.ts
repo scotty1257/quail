@@ -9,7 +9,7 @@ export type PromptRequest = Extract<Controller, { kind: 'prompt.requested' }>;
 
 /** The status line: what the terminal shows under the input. */
 export interface StatusLine {
-  mode: 'code' | 'chat' | 'ask';
+  mode: 'code' | 'work' | 'chat' | 'ask';
   model: string;
   auto: boolean;
   planMode: boolean;

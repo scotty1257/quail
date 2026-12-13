@@ -1,7 +1,7 @@
 /** Home's pickers: which ones a mode shows, and what choosing a mode does to the project already chosen. */
 
 /** A conversation's kind, as the Mode picker offers it. */
-export type Mode = 'chat' | 'code' | 'ask';
+export type Mode = 'chat' | 'code' | 'work' | 'ask';
 
 /** Whether a mode works in a project. Code does; a chat and a question open in the server's first folder. */
 export function showsProject(mode: Mode): boolean {

@@ -9,7 +9,7 @@ import type { RecentFolder } from '../web/src/desktop';
 /** How many folders the list keeps. */
 export const MAX_RECENT = 20;
 
-const MODES = new Set<RecentFolder['mode']>(['code', 'chat', 'ask']);
+const MODES = new Set<RecentFolder['mode']>(['code', 'work', 'chat', 'ask']);
 
 /** The saved list, newest first: malformed entries and repeats of a folder are dropped, and it keeps MAX_RECENT. */
 export function recentFrom(saved: unknown): RecentFolder[] {

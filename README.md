@@ -41,6 +41,7 @@ quail starts `llama-server` itself when it isn't running (see [Local server](#lo
 |---|---|
 | `quail` | Coding agent inside a git repo; personal assistant (memory, notes, todos, web) anywhere else |
 | `quail code` / `quail chat` | Pick the coding agent or the personal assistant outright |
+| `quail work [prompt]` | Documents and research in the current folder: notes, drafts, reports. quail reads, edits and creates files, runs commands (pandoc, git, a script) and reads the web. Edits and commands ask first, as in code mode; shift+tab turns auto mode on. It has no repo map, test checks or plan mode. `quail work -c` continues the newest work conversation here |
 | `quail ask "…"` | One-shot answer. Pipe input in: `git diff \| quail ask "review this"` |
 | `quail today` | Morning briefing: calendar, Apple Reminders, todos, weather |
 | `quail cmd "…"` | Suggest a shell command. Better: the `??` widget (below) |
@@ -61,11 +62,11 @@ quail starts `llama-server` itself when it isn't running (see [Local server](#lo
 | `quail doctor` | Check the local server (or Ollama), your models, the config, MCP servers, git, the sandbox, the terminal and disk use |
 | `quail sessions [list\|search\|rm\|prune]` | List, find, delete or prune saved sessions |
 
-**In the app:** `/help`, `/code`, `/chat`, `/model`, `/heavy [on|off]`, `/think [on|off]`, `/auto [on|off]`, `/plan [on|off]`, `/agents`, `/jobs`, `/permissions`, `/trust`, `/web`, `/retry`, `/rewind`, `/undo`, `/diff [turn|git]`, `/clear`, `/compact`, `/context`, `/perf`, `/resume`, `/sessions <search>`, `/rename <title>`, `/copy [code|<n>|list|html]`, `/export [html] [path]`, `/memory`, `/todos`, `/say`, `/mcp`, `/doctor`, `/config`, `/settings`, plus your own commands.
+**In the app:** `/help`, `/code`, `/work`, `/chat`, `/model`, `/heavy [on|off]`, `/think [on|off]`, `/auto [on|off]`, `/plan [on|off]`, `/agents`, `/jobs`, `/permissions`, `/trust`, `/web`, `/retry`, `/rewind`, `/undo`, `/diff [turn|git]`, `/clear`, `/compact`, `/context`, `/perf`, `/resume`, `/sessions <search>`, `/rename <title>`, `/copy [code|<n>|list|html]`, `/export [html] [path]`, `/memory`, `/todos`, `/say`, `/mcp`, `/doctor`, `/config`, `/settings`, plus your own commands.
 
 `/export [path]` saves the conversation as Markdown; `/export html [path]` saves it as one self-contained web page you can send to someone (no scripts, nothing loaded from the network; tool calls are one line each, tool output and thinking are left out). `/copy html` copies the last answer as such a page. In quail web and the desktop app, every answer has a Share menu under it and the conversation has one in the chat area's top corner (Copy as Markdown, Download Markdown, Download HTML, and Share… where the system can take a file); the desktop app's File menu has Export as Markdown… and Export as HTML…. Sharing a whole conversation waits for a running answer to finish, and a conversation whose page passes 1 MB can't be sent to the page whole: share one answer, or use `/export html <path>` in the terminal.
 
-- `/code` and `/chat` move the conversation you're in to the other mode. Code mode reads, edits and runs things in this folder (asking before risky actions); chat mode is the personal assistant and has no file-editing tools. Messages, title, `--allow`/`--deny` rules, tools you answered "always" to, checkpoints, auto and think carry over; the model switches to that mode's default from `[models]` unless you picked one with `/model`, `/heavy` or `-m`. The status bar shows which mode you're in.
+- `/code`, `/work` and `/chat` move the conversation you're in to that mode (work mode is for documents and research in this folder; switching says when it turns plan mode off). Code mode reads, edits and runs things in this folder (asking before risky actions); chat mode is the personal assistant and has no file-editing tools. Messages, title, `--allow`/`--deny` rules, tools you answered "always" to, checkpoints, auto and think carry over; the model switches to that mode's default from `[models]` unless you picked one with `/model`, `/heavy` or `-m`. The status bar shows which mode you're in.
 - Type `/` to list every command; ↑/↓ scroll the list, and typing filters it by name or description (`/key` finds `/connect`).
 - `/retry` undoes the last turn (files included) and sends your message again.
 - `/diff` shows what changed this session, `/diff turn` since the last turn began, `/diff git` against `HEAD`.
@@ -566,6 +567,7 @@ userName = "Scott"
 [models]
 chat  = "local/ornith-35b-gguf"
 code  = "local/ornith-35b-gguf"
+# work = "local/ornith-35b-gguf"   # the model for `quail work`; left out, it follows code
 [think]
 code = true
 [context]

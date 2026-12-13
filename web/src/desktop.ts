@@ -10,7 +10,7 @@ import type { Route } from './router';
 /** A folder opened in the app, with the mode it was opened in: Home and Projects offer these, newest first. */
 export interface RecentFolder {
   path: string;
-  mode: 'code' | 'chat' | 'ask';
+  mode: 'code' | 'work' | 'chat' | 'ask';
   openedAt: number;
 }
 
