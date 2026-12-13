@@ -1,4 +1,7 @@
-import { expandMentions, extractImages, stripContext } from '../attachments';
+import type { Session } from '../agent/session';
+import { expandMentions, extractImages, noVisionNotice, stripContext } from '../attachments';
+import { modelCapabilities } from '../llm/client';
+import { hasLocalProjector } from '../localmodels';
 import type { Rules } from '../settings';
 
 /** A typed message ready to send: what the model gets, what the transcript shows, and any pasted images. */
@@ -27,6 +30,25 @@ export function prepareMessage(value: string, typed: string | undefined, cwd: st
   const chips = attachmentChips(mentions.files, att.names);
   const display = shown !== undefined ? (chips ? `${typed ?? shown}  ${chips}` : shown) : undefined;
   return { text: att.text, display, images: att.images.length ? att.images : undefined };
+}
+
+/**
+ * A message as the session's model can take it: prepareMessage, plus the images the message already carried
+ * (`kept`: a retried or edited message keeps what was pasted with it), refused with a sentence when it has an image
+ * and the model can't see. Every send goes through here, so a typed message, a retry and an edit are checked alike.
+ */
+export async function readyMessage(
+  s: Session,
+  value: string,
+  typed?: string,
+  kept: string[] = [],
+): Promise<PreparedMessage | { refused: string }> {
+  const { text, display, images: mentioned } = prepareMessage(value, typed, s.cwd, s.settings.rules);
+  const images = [...kept, ...(mentioned ?? [])];
+  if (!images.length) return { text, display };
+  const caps = await modelCapabilities(s.config.host, s.model);
+  if (!caps.includes('vision')) return { refused: noVisionNotice(s.model, hasLocalProjector(s.config, s.model)) };
+  return { text, display, images };
 }
 
 /** The path list for input with no `@` in it: one array, so it never resets the completer's ranking memo. */

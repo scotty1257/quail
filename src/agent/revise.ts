@@ -1,7 +1,7 @@
 import type { Message } from 'ollama';
-import { isHarnessMessage, stripContext } from '../attachments';
+import { isHarnessMessage, LEADING_SUMMARY, stripContext } from '../attachments';
 import { unwrapCall } from './request';
-import { WRITE_TOOLS } from './toolcall';
+import { WRITE_TOOLS, wasDeclined } from './toolcall';
 
 /**
  * Changing a conversation after the fact: running the last message again (/retry), sending an earlier message with new
@@ -14,9 +14,6 @@ import { WRITE_TOOLS } from './toolcall';
  * model can no longer see, and the server would re-read the whole tail. A cut at a message keeps the request a prefix
  * of the old one, and it is the same truncation /rewind makes.
  */
-
-/** The summary block compaction puts in front of the first kept message. */
-const LEADING_SUMMARY = /^<conversation_summary>[\s\S]*?<\/conversation_summary>\n\n/;
 
 /**
  * Whether the owner typed this message and sent it to the model. A message quail sent in the user's role (plan
@@ -61,7 +58,19 @@ export function userTurns(messages: Message[], compactedTurns = 0): UserTurn[] {
 export type RevisionAction = 'retry' | 'edit' | 'delete';
 
 /** Why a revision was refused. Each front end maps the reason to its own error code or tone. */
-export type RefusalReason = 'busy' | 'nothing' | 'empty' | 'unknown' | 'compacted' | 'notLast' | 'shape' | 'files';
+export type RefusalReason =
+  | 'busy'
+  | 'nothing'
+  | 'empty'
+  | 'unknown'
+  | 'compacted'
+  | 'notLast'
+  | 'shape'
+  | 'files'
+  /** The front end would not send the message (a model that can't see its image, a hook that blocks it). */
+  | 'send'
+  /** The conversation was changed by someone else while the revision was being prepared. */
+  | 'changed';
 
 export interface Refusal {
   ok: false;
@@ -167,7 +176,7 @@ export function planRevision(
   };
 }
 
-const NOTHING_TO_RETRY = refusal('nothing', 'Nothing to retry yet', 'info');
+const NOTHING_TO_RETRY = refusal('nothing', 'Nothing to retry yet.', 'info');
 
 /**
  * Whether the conversation can be cut before `messages[index]` and still be one a server accepts: the cut is at a
@@ -195,9 +204,21 @@ function called(messages: Message[], names: Set<string>): boolean {
   );
 }
 
-/** Whether any of these messages called one of quail's file-writing tools: what a turn's edits look like in history. */
+/**
+ * Whether any of these messages called one of quail's file-writing tools and the call ran: what a turn's edits look
+ * like in history. A call the owner declined wrote nothing and is not counted. Each call of a step is paired with
+ * the result that follows in the same place; a call with no result (a conversation cut off mid-step) is counted,
+ * since a sentence too many about files is better than a changed file nobody mentioned.
+ */
 export function calledWriteTool(messages: Message[]): boolean {
-  return called(messages, WRITE_TOOLS);
+  return messages.some((m, at) => {
+    if (m.role !== 'assistant') return false;
+    return (m.tool_calls ?? []).some((call, k) => {
+      if (!WRITE_TOOLS.has(unwrapCall(call.function.name, call.function.arguments).name)) return false;
+      const result = messages[at + 1 + k];
+      return result?.role !== 'tool' || !wasDeclined(result.content);
+    });
+  });
 }
 
 const PLAN_TOOLS = new Set(['plan', 'exit_plan']);

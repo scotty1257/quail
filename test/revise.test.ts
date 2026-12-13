@@ -1,12 +1,16 @@
+import { execFileSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Message } from 'ollama';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { cutIsClean, planRevision, userTurns } from '../src/agent/revise';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { calledWriteTool, cutIsClean, planRevision, userTurns } from '../src/agent/revise';
 import type { AgentEvent, Session } from '../src/agent/session';
+import { shellContext } from '../src/attachments';
 import type { Fixture } from '../src/bench/fixture';
 import { type Config, DEFAULTS } from '../src/config';
+import { reviseConversation } from '../src/interaction/revise';
+import type { CommandHost } from '../src/interaction/slash/host';
 import * as store from '../src/store/db';
 import { FakeOllama } from './fake-ollama';
 
@@ -109,7 +113,7 @@ describe('planning a revision', () => {
 
   it('says there is nothing yet in an empty conversation', () => {
     const empty = { messages: [], compactedTurns: 0 };
-    expect(planRevision(empty, { action: 'retry' })).toMatchObject({ ok: false, message: 'Nothing to retry yet' });
+    expect(planRevision(empty, { action: 'retry' })).toMatchObject({ ok: false, message: 'Nothing to retry yet.' });
     expect(planRevision(empty, { action: 'edit', text: 'x' })).toMatchObject({
       ok: false,
       reason: 'nothing',
@@ -142,6 +146,44 @@ describe('planning a revision', () => {
     expect(cutIsClean(THREE, 6)).toBe(false);
     expect(cutIsClean(THREE, 3)).toBe(false);
     expect(cutIsClean(THREE, 2)).toBe(true);
+  });
+});
+
+describe('whether a stretch of conversation wrote files', () => {
+  const declined = (name: string) => result(name, `The user declined this ${name} call. Do not retry it unchanged.`);
+
+  it('counts a write call that ran, whatever it said', () => {
+    expect(calledWriteTool([user('go'), called('edit_file'), result('edit_file'), said('done')])).toBe(true);
+    expect(calledWriteTool([user('go'), called('write_file'), result('write_file', 'error: disk full')])).toBe(true);
+    expect(calledWriteTool([user('go'), called('read_file'), result('read_file')])).toBe(false);
+  });
+
+  it('does not count one the owner declined', () => {
+    expect(calledWriteTool([user('go'), called('edit_file'), declined('edit_file'), said('ok')])).toBe(false);
+    expect(
+      calledWriteTool([
+        user('go'),
+        called('edit_file'),
+        declined('edit_file'),
+        called('write_file'),
+        result('write_file'),
+      ]),
+    ).toBe(true);
+  });
+
+  it('pairs each call of a step with its own result', () => {
+    const two: Message = {
+      role: 'assistant',
+      content: '',
+      tool_calls: [
+        { function: { name: 'edit_file', arguments: {} } },
+        { function: { name: 'write_file', arguments: {} } },
+      ],
+    };
+    expect(calledWriteTool([two, declined('edit_file'), declined('write_file')])).toBe(false);
+    expect(calledWriteTool([two, declined('edit_file'), result('write_file')])).toBe(true);
+    // A call with no result yet is counted: better a sentence too many than a changed file nobody mentioned.
+    expect(calledWriteTool([two, declined('edit_file')])).toBe(true);
   });
 });
 
@@ -282,6 +324,18 @@ describe('cutting a session', () => {
     expect(store.loadSession(s.id)!.title).toBe('start over');
   });
 
+  it('keeps the saved row when the first message is about to be sent again (/retry, /edit)', async () => {
+    const s = await threeTurns();
+    const before = store.listSessions().find((r) => r.id === s.id)!;
+    s.cutTo(0, { resending: true });
+    expect(store.loadSession(s.id)!.messages).toEqual([]);
+    fake.script = [{ content: 'fresh' }];
+    await go(s, 'first question, reworded');
+    const after = store.listSessions().find((r) => r.id === s.id)!;
+    expect(after.created).toBe(before.created);
+    expect(after.title).toBe('first question, reworded');
+  });
+
   it('takes the title again when it came from a dropped first message, and keeps one from /rename', async () => {
     const s = await threeTurns();
     expect(s.title).toBe('first question');
@@ -350,6 +404,61 @@ describe('cutting a session', () => {
     expect(store.loadCheckpoints(s.id).map((c) => c.messageCount)).toEqual([0, 2, 2, 2]);
   });
 
+  it('settles the checkpoint when the turn ends, so the turn’s own writes are never taken for someone else’s', async () => {
+    const s = await session({ checkpoints: true });
+    const write = { tool_calls: [{ function: { name: 'write_file', arguments: { path: 'made.txt', content: 'x' } } }] };
+    fake.script = [write, { content: 'made it' }];
+    await go(s, 'make a file');
+    const cps = s.checkpoints!;
+    await cps.idle();
+    // No front end called settle(): the turn did, however it was run.
+    const plan = await cps.planRestore(cps.list.at(-1)!);
+    expect(plan.conflicts).toEqual([]);
+    expect(plan.changed.map((line) => line.split('\t').at(-1))).toEqual(['made.txt']);
+  });
+
+  it('sends the git status again when the message that carried the current one was dropped', async () => {
+    const s = await session();
+    execFileSync('git', ['init', '-q'], { cwd: s.cwd });
+    fake.script = [{ content: 'one' }, { content: 'two' }, { content: 'again' }];
+    await go(s, 'first question');
+    writeFileSync(join(s.cwd, 'b.txt'), 'new file'); // the status changes between the turns
+    await go(s, 'second question');
+    expect(s.messages[2].content).toMatch(/<git_status>[\s\S]*b\.txt/);
+    s.cutTo(2);
+    await go(s, 'second question, again');
+    expect(fake.requests.at(-1)!.messages.at(-1)!.content).toMatch(/<git_status>[\s\S]*b\.txt/);
+  });
+
+  it.each(['retry', 'edit', 'delete'] as const)(
+    'sends the git status again once %s has dropped the message that carried it',
+    async (action) => {
+      const s = await session();
+      execFileSync('git', ['init', '-q'], { cwd: s.cwd });
+      fake.script = [{ content: 'one' }, { content: 'two' }, { content: 'again' }];
+      await go(s, 'first question');
+      writeFileSync(join(s.cwd, 'b.txt'), 'new file'); // the status changes between the turns
+      await go(s, 'second question');
+      expect(s.messages[2].content).toMatch(/<git_status>[\s\S]*b\.txt/);
+      // The front end's part: no turn running, and the message a retry or an edit sends is run as the next turn.
+      let resent = 'what now?';
+      const host = {
+        session: () => s,
+        busy: () => false,
+        notice: () => {},
+        resetTranscript: async () => {},
+        submit: async (text: string) => {
+          resent = text;
+        },
+      } as unknown as CommandHost;
+      const outcome = await reviseConversation(host, { action, turn: 2, text: 'second question, reworded' });
+      expect(outcome.ok).toBe(true);
+      expect(s.messages).toHaveLength(2);
+      await go(s, resent);
+      expect(fake.requests.at(-1)!.messages.at(-1)!.content).toMatch(/<git_status>[\s\S]*b\.txt/);
+    },
+  );
+
   it('writes the reminder again when the message that carried it was dropped', async () => {
     const s = await session();
     s.planMode = true;
@@ -359,6 +468,37 @@ describe('cutting a session', () => {
     s.cutTo(0);
     await go(s, 'what is in a.txt?');
     expect(fake.requests[1].messages.at(-1)!.content).toMatch(/what is in a\.txt\?\n\n<reminder>\nPLAN MODE/);
+  });
+
+  describe('a /compact that the conversation changes under', () => {
+    const isCompaction = (r: { messages: { content: string }[] }) =>
+      r.messages.at(-1)!.content.startsWith('[compaction]');
+    const facts = JSON.stringify({ task: 'three questions', constraints: [], decisions: [], files: [], progress: '' });
+
+    it('gives up without a summary when messages were cut while the summary was being written', async () => {
+      const s = await threeTurns();
+      fake.responder = (r) => (isCompaction(r) ? { content: facts, delayMs: 100 } : undefined);
+      const compacting = s.compact();
+      await vi.waitFor(() => expect(fake.requests.some(isCompaction)).toBe(true));
+      s.cutTo(0);
+      expect(await compacting).toBe('changed');
+      expect(s.summary).toBe('');
+      expect(s.pinned.task).toBe('');
+      expect(s.messages).toEqual([]);
+      expect(s.compactedTurns).toBe(0);
+    });
+
+    it('gives up when a message was added meanwhile', async () => {
+      const s = await threeTurns();
+      const count = s.messages.length;
+      fake.responder = (r) => (isCompaction(r) ? { content: facts, delayMs: 100 } : undefined);
+      const compacting = s.compact();
+      await vi.waitFor(() => expect(fake.requests.some(isCompaction)).toBe(true));
+      s.messages.push({ role: 'user', content: 'one more' });
+      expect(await compacting).toBe('changed');
+      expect(s.summary).toBe('');
+      expect(s.messages).toHaveLength(count + 1);
+    });
   });
 
   describe('after a compaction', () => {
@@ -414,6 +554,45 @@ describe('cutting a session', () => {
       await go(s, plan.text);
       expect(s.messages[0].content).toMatch(/^<conversation_summary>\nTask: read a\.txt[\s\S]*look at it again$/);
       expect(userTurns(s.messages, s.compactedTurns).map((t) => [t.number, t.text])).toEqual([[2, 'look at it again']]);
+    });
+
+    it('keeps the summary when a ! shell run comes first after the cut: the run carries it, once', async () => {
+      const s = await compacted();
+      s.cutTo(0);
+      // What the terminal's `!` does.
+      s.addShellRun(shellContext('ls', 'a.txt', 0), '(Noted the output of `ls`.)');
+      expect(s.messages[0].content).toMatch(/^<conversation_summary>\nTask: read a\.txt[\s\S]*<user_shell/);
+      fake.responder = undefined;
+      fake.script = [{ content: 'again' }];
+      await go(s, 'what was the task?');
+      const carriers = s.messages.filter((m) => m.content.includes('<conversation_summary>'));
+      expect(carriers).toHaveLength(1);
+      expect(fake.requests.at(-1)!.messages[1].content).toContain('Task: read a.txt');
+      expect(userTurns(s.messages, s.compactedTurns).map((t) => [t.number, t.text])).toEqual([
+        [2, 'what was the task?'],
+      ]);
+    });
+
+    it('a resumed conversation that was emptied still carries its summary', async () => {
+      const s = await compacted();
+      s.cutTo(0);
+      const saved = store.loadSession(s.id)!;
+      const { createSession } = await import('../src/modes');
+      const resumed = createSession({
+        config: s.config,
+        mode: 'code',
+        cwd: s.cwd,
+        model: 'small',
+        id: saved.id,
+        messages: saved.messages,
+        summary: saved.summary,
+        pinned: saved.pinned,
+      });
+      resumed.think = false;
+      fake.responder = undefined;
+      fake.script = [{ content: 'again' }];
+      await go(resumed, 'what was the task?');
+      expect(resumed.messages[0].content).toMatch(/^<conversation_summary>\nTask: read a\.txt/);
     });
   });
 });

@@ -13,7 +13,7 @@ export function stripContext(content: string): string {
   for (let prev = ''; prev !== out; ) {
     prev = out;
     out = out
-      .replace(/^<conversation_summary>[\s\S]*?<\/conversation_summary>\n\n/, '')
+      .replace(LEADING_SUMMARY, '')
       .replace(/^<context>[\s\S]*?<\/context>\n\n/, '')
       .replace(/^<web_results[\s\S]*?<\/web_results>\n[^\n]*\n\n/, '')
       .replace(/^<git_status>[\s\S]*?<\/git_status>\n\n/, '')
@@ -23,8 +23,12 @@ export function stripContext(content: string): string {
   return out;
 }
 
-/** The summary block compaction puts in front of the first kept message (see `withSummary` in src/agent/compaction.ts). */
-const LEADING_SUMMARY = /^<conversation_summary>[\s\S]*?<\/conversation_summary>\n\n/;
+/**
+ * The summary block compaction puts in front of the first kept message (see `withSummary` in src/agent/compaction.ts).
+ * The one definition: compaction replaces it, the harness-message and owner-message tests skip it, and a session
+ * looks for it to know whether any message still carries the summary.
+ */
+export const LEADING_SUMMARY = /^<conversation_summary>[\s\S]*?<\/conversation_summary>\n\n/;
 
 /**
  * Messages quail sends in the user's role to steer the model — plan approval or feedback, a failed automatic check,

@@ -67,6 +67,31 @@ afterEach(() => {
 });
 
 describe('captureFromSession', () => {
+  it('does not put its cursor back past a cut made while it was reading', async () => {
+    const s = chat('cut-under', 'I am a nurse in Leeds.', 'I moved to York.', 'And I like tea.');
+    let release = () => {};
+    const reading = new Promise<void>((r) => {
+      release = r;
+    });
+    client.complete.mockImplementation(async () => {
+      await reading;
+      return JSON.stringify({ facts: [] });
+    });
+    const capturing = capture.captureFromSession(config(), s);
+    await vi.waitFor(() => expect(client.complete).toHaveBeenCalled());
+    // /delete 2 lands while the fast model reads the six messages: two are left.
+    s.messages.splice(2);
+    capture.trimCapture(s.id, 2);
+    release();
+    await capturing;
+    expect(journal.capturedUpto(s.id)).toBe(2);
+    // A cut that drops nothing the capture read changes nothing.
+    const whole = chat('not-cut', 'I am a nurse in Leeds.');
+    replies({ facts: [] });
+    await capture.captureFromSession(config(), whole);
+    expect(journal.capturedUpto(whole.id)).toBe(2);
+  });
+
   it('captures new facts once', async () => {
     replies({ facts: ['Lives in Leeds.', 'Is a nurse.'] });
     const s = chat('s1', 'I am a nurse in Leeds.');

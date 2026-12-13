@@ -13,7 +13,13 @@ export type Picker = { title: string; items: SelectItem<string>[]; onSelect: (v:
  * A message back in the prompt box to change (/edit), in place of the usual prompt until Enter or esc. `onDone`
  * gets what was sent, or undefined for esc.
  */
-export type EditPrompt = { title: string; text: string; onDone: (text: string | undefined) => void };
+export type EditPrompt = {
+  /** Changes each time the box is opened or put back, so it is drawn fresh, holding `text`. */
+  id: number;
+  title: string;
+  text: string;
+  onDone: (text: string | undefined) => void;
+};
 
 /** What a slash command can see and change: the session, the transcript, and the parts of the App it drives. */
 export interface SlashContext {
@@ -41,6 +47,12 @@ export interface SlashContext {
   setPicker: (p: Picker | null) => void;
   /** Hand the prompt box to /edit, filled with the message to change. */
   setEditing: (e: EditPrompt | null) => void;
+  /**
+   * Get a message ready as a typed one is (attach what it mentions, check the model can see its images, run the
+   * UserPromptSubmit hooks) without sending it: /retry and /edit ask before they cut the conversation. `images` are
+   * the ones the message already carried.
+   */
+  prepareSend: (text: string, images?: string[]) => Promise<{ send: () => void } | { refused: string }>;
   /** Open the /model picker: models, Find on Hugging Face, downloads. */
   openModelBrowser: (b: ModelBrowser) => void;
   /** Ask before overwriting changes made outside quail (/undo, /rewind); nothing is written until a choice. */

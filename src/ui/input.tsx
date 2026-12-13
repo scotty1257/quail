@@ -105,7 +105,9 @@ export function TextInput({
   const [value, setValueRaw] = useState(initialValue);
   const [cursor, setCursor] = useState(initialValue.length);
   const [sel, setSel] = useState(0);
-  const [dismissed, setDismissed] = useState(false);
+  // A box that opens holding text (an edit) keeps its suggestion list shut until the text changes: Enter and esc
+  // then mean what the box's hint says, even when the text ends in an @file or a /command.
+  const [dismissed, setDismissed] = useState(initialValue !== '');
   const histIdx = useRef<number>(-1);
   // First esc arms clearing; a second within 800 ms clears (and ↑ brings it back).
   const [escArmed, setEscArmed] = useState(false);

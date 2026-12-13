@@ -33,6 +33,7 @@ function fakeHost(cwd: string, session: Partial<Session> = {}) {
     replay: vi.fn(),
     setPicker: vi.fn(),
     setEditing: vi.fn(),
+    prepareSend: vi.fn(async () => ({ send: vi.fn() })),
     openModelBrowser: vi.fn(),
     setConflict: vi.fn(),
     setConnect: vi.fn(),
@@ -138,14 +139,14 @@ describe('/rewind with a conflict', () => {
     await promptOf(host).onChoose('skip');
     expect(readFileSync(join(cwd, 'a.txt'), 'utf8')).toBe('mine\n');
     expect(readFileSync(join(cwd, 'b.txt'), 'utf8')).toBe('b0\n');
-    expect(host.s.cutTo).toHaveBeenCalledWith(1);
+    expect(host.s.cutTo).toHaveBeenCalledWith(1, {});
   });
 
   it('overwrite restores everything and trims the conversation', async () => {
     const { cwd, host } = await rewindHost();
     await promptOf(host).onChoose('overwrite');
     expect(readFileSync(join(cwd, 'a.txt'), 'utf8')).toBe('a0\n');
-    expect(host.s.cutTo).toHaveBeenCalledWith(1);
+    expect(host.s.cutTo).toHaveBeenCalledWith(1, {});
   });
 
   it('refuses when the files changed again while the dialog was open', async () => {

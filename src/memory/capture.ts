@@ -50,6 +50,25 @@ export async function captureFromSession(c: Config, s: CaptureSource): Promise<C
     setCapturedUpto(s.id, total);
     return [];
   }
+  const reading: Reading = { upto: total };
+  inFlight.set(s.id, reading);
+  try {
+    const saved = await captureFresh(c, s, fresh);
+    // A cut made meanwhile (trimCapture) lowered `upto`: what comes after the cut is new and still to be read.
+    setCapturedUpto(s.id, reading.upto);
+    return saved;
+  } finally {
+    inFlight.delete(s.id);
+  }
+}
+
+/** A capture that is reading: where its cursor will land, which a cut made meanwhile can only lower. */
+interface Reading {
+  upto: number;
+}
+const inFlight = new Map<string, Reading>();
+
+async function captureFresh(c: Config, s: CaptureSource, fresh: Message[]): Promise<Captured[]> {
   // What the conversation is about, replaced as it grows (src/memory/episodes.ts); a failure costs only the episode.
   await summariseEpisode(c, s).catch(() => undefined);
   const facts = await suggestMemories(c, fresh, { mode: s.mode, limit: CAPTURE_FACTS });
@@ -64,7 +83,6 @@ export async function captureFromSession(c: Config, s: CaptureSource): Promise<C
     if (earlier >= 0) saved.splice(earlier, 1);
     saved.push(replaces ? { ...record, replaces } : record);
   }
-  setCapturedUpto(s.id, total);
   return saved;
 }
 
@@ -113,6 +131,9 @@ export async function afterCapture(c: Config): Promise<void> {
  * cursor. Best-effort, as capture is.
  */
 export function trimCapture(sessionId: string, count: number): void {
+  // A capture that is reading now writes its cursor when it is done: it must not write the old one back.
+  const reading = inFlight.get(sessionId);
+  if (reading) reading.upto = Math.min(reading.upto, count);
   try {
     if (capturedUpto(sessionId) > count) setCapturedUpto(sessionId, count);
   } catch {}

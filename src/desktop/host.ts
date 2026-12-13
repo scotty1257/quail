@@ -899,6 +899,8 @@ export class SessionHost {
  */
 const REFUSAL_CODES: Record<RefusalReason, ErrorCode> = {
   busy: 'busy',
+  changed: 'stale',
+  send: 'unavailable',
   nothing: 'notFound',
   unknown: 'notFound',
   empty: 'invalid',

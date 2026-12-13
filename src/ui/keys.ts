@@ -99,16 +99,20 @@ export function usePromptKeys(o: {
 }) {
   const [exitArmed, setExitArmed] = useState(false);
 
+  /** Put a sent line in the up-arrow history (and the history file), unless it repeats the line before it. */
+  const remember = (v: string) => {
+    if (o.history.current.at(-1) === v) return;
+    o.history.current.push(v);
+    if (!o.oneShot) appendHistory(v);
+  };
+
   const submit = (value: string, typed?: string) => {
     setExitArmed(false);
     o.scroll.toBottom();
     const route = routeInput(value);
     if (route.kind === 'empty') return;
     const v = value.trim();
-    if (o.history.current.at(-1) !== v) {
-      o.history.current.push(v);
-      if (!o.oneShot) appendHistory(v);
-    }
+    remember(v);
     if (route.kind === 'shell') {
       if (!o.busy) return guarded(() => o.runBang(route.cmd), o.failed);
       // A shell command typed while busy waits its turn and still runs in the shell.
@@ -167,5 +171,5 @@ export function usePromptKeys(o: {
     { isActive: !o.oneShot || !!process.stdin.isTTY },
   );
 
-  return { submit, exitArmed };
+  return { submit, remember, exitArmed };
 }

@@ -228,7 +228,7 @@ describe('session.revise', () => {
       [3, 'third'],
     ]);
     expect(a.texts()).not.toContain('three');
-    expect(a.texts()).toContain('Retrying');
+    expect(a.texts()).toContain('Retrying.');
   });
 
   it('refuses with a sentence, and changes nothing', async () => {

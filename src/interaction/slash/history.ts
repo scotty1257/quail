@@ -123,11 +123,20 @@ export async function cmdEdit(ctx: CommandContext) {
       'info',
     );
   const stillSame = sameConversation(ctx, found.turn);
-  const text = await host.compose({ title: `Editing message ${n}`, text: found.turn.text });
-  // Esc: the conversation was never touched.
-  if (text === undefined) return host.notice(`Left message ${n} as it was`, 'info');
-  if (!stillSame()) return;
-  refused(ctx, await reviseConversation(host, { action: 'edit', turn: n, text }));
+  const kept = found.turn.images?.length ?? 0;
+  const title = `Editing message ${n}${kept ? ` (its image${kept === 1 ? ' stays' : 's stay'} attached)` : ''}`;
+  let text = found.turn.text;
+  for (;;) {
+    const typed = await host.compose({ title, text });
+    // Esc: the conversation was never touched.
+    if (typed === undefined) return host.notice(`Left message ${n} as it was.`, 'info');
+    if (!stillSame()) return;
+    const outcome = await reviseConversation(host, { action: 'edit', turn: n, text: typed });
+    refused(ctx, outcome);
+    // A message that would not be sent goes back in the box as typed, to change or to give up on with esc.
+    if (outcome.ok || (outcome.reason !== 'send' && outcome.reason !== 'empty')) return;
+    text = typed;
+  }
 }
 
 /** `/delete [n]`: after a yes, message n (default: the last) goes, with its answer and everything after it. */
@@ -145,7 +154,7 @@ export async function cmdDelete(ctx: CommandContext) {
       { label: 'Yes — delete', value: 'yes' },
     ],
   });
-  if (answer !== 'yes') return host.notice('Nothing was deleted', 'info');
+  if (answer !== 'yes') return host.notice('Nothing was deleted.', 'info');
   if (!stillSame()) return;
   refused(ctx, await reviseConversation(host, { action: 'delete', turn: found.turn.number }));
 }

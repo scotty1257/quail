@@ -1,5 +1,5 @@
 import type { Message } from 'ollama';
-import { isHarnessMessage } from '../attachments';
+import { isHarnessMessage, LEADING_SUMMARY } from '../attachments';
 import type { Config } from '../config';
 import { estimateTokens } from '../tokens';
 import type { ReasoningReplay } from './request';
@@ -131,12 +131,21 @@ export function renderPinned(p: PinnedFacts): string {
  * How a compaction ended: the history was summarized, there was too little history to summarize, or the summary
  * request stalled or was cut off (the conversation is left as it was).
  */
-export type CompactOutcome = 'compacted' | 'nothing' | 'unfinished';
+/**
+ * How a compaction ended. `changed`: the conversation was cut or added to while the summary was being written (a
+ * client's retry, edit or delete), so the summary describes messages that may be gone and nothing was changed.
+ */
+export type CompactOutcome = 'compacted' | 'nothing' | 'unfinished' | 'changed';
 
 /** What a manual /compact tells the user for each outcome. */
 export function compactNotice(outcome: CompactOutcome): { text: string; tone: 'ok' | 'info' | 'warn' } {
   if (outcome === 'compacted') return { text: 'Conversation summarized', tone: 'ok' };
   if (outcome === 'nothing') return { text: 'Nothing to compact yet', tone: 'info' };
+  if (outcome === 'changed')
+    return {
+      text: 'The conversation changed while it was being summarised, so it was left as it is. Run /compact again.',
+      tone: 'warn',
+    };
   return {
     text: "The summary didn't finish (the model stalled or stopped early), so the conversation is unchanged. Try /compact again.",
     tone: 'warn',
@@ -238,8 +247,6 @@ export function keepFrom(messages: Message[], allowance: number, tokensOf: (m: M
   return cut;
 }
 
-const SUMMARY_RE = /^<conversation_summary>[\s\S]*?<\/conversation_summary>\n\n/;
-
 /** A summary of earlier turns, carried at the start of the first kept user message. */
 export function withSummary(summary: string, content: string): string {
   return `<conversation_summary>\n${summary}\n</conversation_summary>\n\n${content}`;
@@ -256,6 +263,6 @@ export function keptTurns(tail: Message[], summary: string, tokensOf: (m: Messag
       ? { ...m, content: removedNote(m, 'during compaction') }
       : m,
   );
-  trimmed[0] = { ...trimmed[0], content: withSummary(summary, trimmed[0].content.replace(SUMMARY_RE, '')) };
+  trimmed[0] = { ...trimmed[0], content: withSummary(summary, trimmed[0].content.replace(LEADING_SUMMARY, '')) };
   return trimmed;
 }

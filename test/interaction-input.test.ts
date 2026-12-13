@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { expandPastes, pasteChip, routeInput } from '../src/interaction/input';
+import { editRefusal, expandPastes, pasteChip, routeInput } from '../src/interaction/input';
 
 describe('routeInput', () => {
   it.each([
@@ -20,6 +20,19 @@ describe('routeInput', () => {
     ['what is 2+2', { kind: 'message' }],
   ])('routes %j', (input, route) => {
     expect(routeInput(input)).toEqual(route);
+  });
+});
+
+describe('editRefusal', () => {
+  it.each(['write the file instead', '/usr/bin/env node', '// a comment', 'look at @notes.md'])(
+    'lets %j replace a message',
+    (text) => expect(editRefusal(text)).toBeUndefined(),
+  );
+
+  it.each(['/model qwen', '  /help', '!ls', ''])('refuses %j with a sentence that says what to do', (text) => {
+    expect(editRefusal(text)).toBe(
+      'An edited message is sent to the model as text, so it can’t start with / or !. Change it, or press esc to leave the message as it was.',
+    );
   });
 });
 

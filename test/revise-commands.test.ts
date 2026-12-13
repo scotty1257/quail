@@ -96,7 +96,7 @@ describe('revising a conversation', () => {
     // The shell run before the message stays: the cut is at the message itself.
     expect(s.messages.at(-1)!.content).toMatch(/^<user_shell/);
     expect(host.resetTranscript).toHaveBeenCalledTimes(1);
-    expect(host.notice).toHaveBeenCalledWith('Retrying', 'info');
+    expect(host.notice).toHaveBeenCalledWith('Retrying.', 'info');
     expect(host.submit).toHaveBeenCalledWith('third question', undefined);
   });
 
@@ -171,6 +171,132 @@ describe('revising a conversation', () => {
     expect(s.messages).toEqual([]);
     expect(store.loadSession(s.id)).toBeUndefined();
     expect(vi.mocked(host.notice).mock.calls[0][0]).toMatch(/^Deleted message 1 and the 2 messages after it\./);
+  });
+
+  describe('a message that would not be sent', () => {
+    const refused = { refused: 'small can’t see images. Pick a model that can with /model.' };
+
+    it('is refused before the cut: an edit leaves the conversation and its saved copy untouched', async () => {
+      const s = session();
+      const saved = JSON.stringify(store.loadSession(s.id));
+      const prepare = vi.fn(async () => refused);
+      const host = commandHost(s, { prepare });
+      const out = await reviseConversation(host, { action: 'edit', turn: 1, text: 'first question shot.png' });
+      expect(out).toEqual({ ok: false, reason: 'send', message: refused.refused });
+      expect(prepare).toHaveBeenCalledWith('first question shot.png', undefined);
+      expect(s.messages).toHaveLength(11);
+      expect(JSON.stringify(store.loadSession(s.id))).toBe(saved);
+      expect(host.resetTranscript).not.toHaveBeenCalled();
+      expect(host.notice).not.toHaveBeenCalled();
+      expect(host.submit).not.toHaveBeenCalled();
+    });
+
+    it('is refused before a retry puts any file back', async () => {
+      const s = session([{ role: 'user', content: 'what is this?', images: ['aGk='] }, said('a picture')]);
+      const prepare = vi.fn(async () => refused);
+      const host = commandHost(s, { prepare });
+      expect(await reviseConversation(host, { action: 'retry' })).toMatchObject({ ok: false, reason: 'send' });
+      expect(prepare).toHaveBeenCalledWith('what is this?', { images: ['aGk='] });
+      expect(s.messages).toHaveLength(2);
+    });
+
+    it('once prepared, it is sent through what prepare handed back, after the cut and the notice', async () => {
+      const s = session();
+      const send = vi.fn();
+      const host = commandHost(s, { prepare: vi.fn(async () => ({ send })) });
+      const out = await reviseConversation(host, { action: 'edit', turn: 3, text: 'third, reworded' });
+      expect(out).toMatchObject({ ok: true, action: 'edit', turn: 3 });
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(host.submit).not.toHaveBeenCalled();
+      const order = [host.resetTranscript, host.notice, send].map((f) => vi.mocked(f).mock.invocationCallOrder[0]);
+      expect(order).toEqual([...order].sort((a, b) => a - b));
+    });
+
+    it('a delete sends nothing, so it prepares nothing', async () => {
+      const s = session();
+      const prepare = vi.fn(async () => refused);
+      const host = commandHost(s, { prepare });
+      expect(await reviseConversation(host, { action: 'delete', turn: 3 })).toMatchObject({ ok: true });
+      expect(prepare).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('a conversation that changes while quail gets ready', () => {
+    const CHANGED = 'The conversation changed while quail was getting ready, so nothing was changed. Try again.';
+
+    it('is left alone when another revision got there first', async () => {
+      const s = session();
+      const host = commandHost(s);
+      // Both are planned against three messages; the first to finish cuts, and the second no longer fits.
+      const [first, second] = await Promise.all([
+        reviseConversation(host, { action: 'delete', turn: 2 }),
+        reviseConversation(host, { action: 'edit', turn: 3, text: 'third, changed' }),
+      ]);
+      expect(first).toMatchObject({ ok: true, action: 'delete', turn: 2 });
+      expect(second).toEqual({ ok: false, reason: 'changed', message: CHANGED });
+      expect(texts(s)).toEqual(['first question']);
+      expect(host.submit).not.toHaveBeenCalled();
+    });
+
+    it('is left alone when the session was swapped meanwhile (/code)', async () => {
+      const s = session();
+      const other = session();
+      let current = s;
+      const host = commandHost(s, {
+        session: () => current,
+        prepare: vi.fn(async () => {
+          current = other;
+          return { send: vi.fn() };
+        }),
+      });
+      expect(await reviseConversation(host, { action: 'edit', turn: 2, text: 'x' })).toMatchObject({
+        ok: false,
+        reason: 'changed',
+      });
+      expect(s.messages).toHaveLength(11);
+      expect(other.messages).toHaveLength(11);
+    });
+
+    it('is left alone when a message was added meanwhile', async () => {
+      const s = session();
+      const host = commandHost(s, {
+        prepare: vi.fn(async () => {
+          s.messages.push(user('one more'));
+          return { send: vi.fn() };
+        }),
+      });
+      expect(await reviseConversation(host, { action: 'retry' })).toMatchObject({ ok: false, reason: 'changed' });
+      expect(s.messages).toHaveLength(12);
+    });
+  });
+
+  it('keeps the saved conversation when its first message is edited or retried, and removes it on delete', async () => {
+    const s = session();
+    const created = store.listSessions().find((r) => r.id === s.id)!.created;
+    await reviseConversation(commandHost(s), { action: 'edit', turn: 1, text: 'a new first question' });
+    const row = store.listSessions().find((r) => r.id === s.id);
+    expect(row?.created).toBe(created);
+    expect(store.loadSession(s.id)!.messages).toEqual([]);
+    const again = session([user('only question'), said('only answer')]);
+    await reviseConversation(commandHost(again), { action: 'retry' });
+    expect(store.loadSession(again.id)).toBeDefined();
+    const gone = session([user('only question'), said('only answer')]);
+    await reviseConversation(commandHost(gone), { action: 'delete' });
+    expect(store.loadSession(gone.id)).toBeUndefined();
+  });
+
+  it('says nothing about files when the only edit in a deleted turn was declined', async () => {
+    const s = session([
+      user('one'),
+      said('1'),
+      user('edit it'),
+      called('edit_file', { path: 'a.txt', old_string: 'a', new_string: 'b' }),
+      result('edit_file', 'The user declined this edit_file call. Do not retry it unchanged.'),
+      said('ok, I left it'),
+    ]);
+    const host = commandHost(s);
+    await reviseConversation(host, { action: 'delete', turn: 2 });
+    expect(host.notice).toHaveBeenCalledWith('Deleted message 2.', 'ok');
   });
 
   it('refuses while a turn runs, and changes nothing', async () => {
@@ -277,7 +403,7 @@ describe('revising a conversation', () => {
       const host = commandHost(s);
       await reviseConversation(host, { action: 'retry' });
       expect(readFileSync(join(s.cwd, 'a.txt'), 'utf8')).toBe('a0\n');
-      expect(host.notice).toHaveBeenCalledWith('Retrying — restored 1 file first', 'info');
+      expect(host.notice).toHaveBeenCalledWith('Retrying — restored 1 file first.', 'info');
       expect(host.submit).toHaveBeenCalledWith('two', undefined);
     });
 
@@ -288,6 +414,34 @@ describe('revising a conversation', () => {
       expect(await reviseConversation(host, { action: 'retry' })).toMatchObject({ ok: false, reason: 'files' });
       expect(s.messages).toHaveLength(6);
       expect(readFileSync(join(s.cwd, 'a.txt'), 'utf8')).toBe('mine\n');
+    });
+
+    it('a retry names the nested repository it left as it is, in the words /rewind uses', async () => {
+      const { s, cps } = await edited();
+      const untouched = { nested: ['vendor/lib'], former: [], lost: [], leftOut: [], older: [], tooBig: [] };
+      const restore = cps.restore.bind(cps);
+      vi.spyOn(cps, 'restore').mockImplementation(async (cp) => ({ ...(await restore(cp)), untouched }));
+      const host = commandHost(s);
+      await reviseConversation(host, { action: 'retry' });
+      expect(vi.mocked(host.notice).mock.calls.slice(-2)).toEqual([
+        ['Retrying — restored 1 file first.', 'info'],
+        ['/retry left `vendor/lib/` as it is: it is a git repository of its own.', 'warn'],
+      ]);
+      expect(host.submit).toHaveBeenCalledWith('two', undefined);
+    });
+
+    it('a retry whose files could not be put back says so in a sentence and leaves the conversation alone', async () => {
+      const { s, cps } = await edited();
+      vi.spyOn(cps, 'restore').mockRejectedValue(new Error('git checkout failed'));
+      const host = commandHost(s);
+      expect(await reviseConversation(host, { action: 'retry' })).toEqual({
+        ok: false,
+        reason: 'files',
+        message: "Didn't retry: the files could not be put back (git checkout failed).",
+        tone: 'error',
+      });
+      expect(s.messages).toHaveLength(6);
+      expect(host.submit).not.toHaveBeenCalled();
     });
 
     it('says nothing about files when a deleted turn left them as they were', async () => {
@@ -337,7 +491,7 @@ describe('/retry, /edit and /delete in any front end', () => {
       ],
     });
     expect(s.messages).toHaveLength(11);
-    expect(host.notice).toHaveBeenCalledWith('Nothing was deleted', 'info');
+    expect(host.notice).toHaveBeenCalledWith('Nothing was deleted.', 'info');
     // Esc is a no too.
     await runCommand(commandHost(s), '/delete');
     expect(s.messages).toHaveLength(11);
@@ -413,7 +567,7 @@ describe('/retry, /edit and /delete in any front end', () => {
     expect(s.messages).toHaveLength(11);
     expect(host.resetTranscript).not.toHaveBeenCalled();
     expect(host.submit).not.toHaveBeenCalled();
-    expect(host.notice).toHaveBeenCalledWith('Left message 3 as it was', 'info');
+    expect(host.notice).toHaveBeenCalledWith('Left message 3 as it was.', 'info');
   });
 
   it('/edit says where it works in a front end with no prompt box to hand the message to', async () => {
@@ -431,7 +585,9 @@ describe('/retry, /edit and /delete in any front end', () => {
 describe('/edit and /delete in the terminal', () => {
   /** The Ink app's side of a slash command, every action a spy. */
   function terminal(s: Session, over: Partial<SlashHost> = {}) {
-    const host: SlashHost = {
+    const send = vi.fn();
+    const host: SlashHost & { send: typeof send } = {
+      send,
       s,
       busy: false,
       commands: helpList([]),
@@ -444,6 +600,7 @@ describe('/edit and /delete in the terminal', () => {
       replay: vi.fn(),
       setPicker: vi.fn(),
       setEditing: vi.fn(),
+      prepareSend: vi.fn(async (text: string) => ({ send: () => send(text) })),
       openModelBrowser: vi.fn(),
       setConflict: vi.fn(),
       setConnect: vi.fn(),
@@ -476,8 +633,40 @@ describe('/edit and /delete in the terminal', () => {
     expect(s.messages).toHaveLength(11);
     await editingOf(host).onDone('write the file instead');
     expect(texts(s)).toEqual(['first question']);
-    expect(host.submitMessage).toHaveBeenCalledWith('write the file instead');
+    expect(host.prepareSend).toHaveBeenCalledWith('write the file instead', undefined);
+    expect(host.send).toHaveBeenCalledWith('write the file instead');
     expect(host.reset).toHaveBeenCalledTimes(1);
+  });
+
+  it('a message the terminal would not send goes back in the box as typed, and nothing is cut', async () => {
+    const s = session();
+    const prepareSend = vi
+      .fn<SlashHost['prepareSend']>()
+      .mockResolvedValueOnce({ refused: 'small can’t see images.' })
+      .mockResolvedValue({ send: vi.fn() });
+    const host = terminal(s, { prepareSend });
+    await runSlash('/edit 2', host);
+    const first = editingOf(host);
+    await first.onDone('edit the file shot.png');
+    expect(host.notice).toHaveBeenCalledWith('small can’t see images.', 'warn');
+    expect(s.messages).toHaveLength(11);
+    expect(host.reset).not.toHaveBeenCalled();
+    // The box is open again, a new drawing of it, holding what was typed.
+    const second = editingOf(host);
+    expect(second).toMatchObject({ title: 'Editing message 2', text: 'edit the file shot.png' });
+    expect(second.id).not.toBe(first.id);
+    await second.onDone('edit the file, no picture');
+    expect(texts(s)).toEqual(['first question']);
+    expect(prepareSend).toHaveBeenLastCalledWith('edit the file, no picture', undefined);
+  });
+
+  it('says in the box that a message keeps the image it was sent with', async () => {
+    const s = session([{ role: 'user', content: 'what is this?', images: ['aGk='] }, said('a picture')]);
+    const host = terminal(s);
+    await runSlash('/edit', host);
+    expect(editingOf(host).title).toBe('Editing message 1 (its image stays attached)');
+    await editingOf(host).onDone('what is this, really?');
+    expect(host.prepareSend).toHaveBeenCalledWith('what is this, really?', ['aGk=']);
   });
 
   it('Esc in the prompt box leaves the conversation alone', async () => {
@@ -487,8 +676,8 @@ describe('/edit and /delete in the terminal', () => {
     await editingOf(host).onDone(undefined);
     expect(s.messages).toHaveLength(11);
     expect(host.reset).not.toHaveBeenCalled();
-    expect(host.submitMessage).not.toHaveBeenCalled();
-    expect(host.notice).toHaveBeenCalledWith('Left message 3 as it was', 'info');
+    expect(host.prepareSend).not.toHaveBeenCalled();
+    expect(host.notice).toHaveBeenCalledWith('Left message 3 as it was.', 'info');
   });
 
   it('/delete asks yes or no in the picker, and Yes cuts and redraws', async () => {

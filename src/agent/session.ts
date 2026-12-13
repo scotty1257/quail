@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { join, relative, resolve } from 'node:path';
 import type { Message, Tool, ToolCall } from 'ollama';
-import { isHarnessMessage } from '../attachments';
+import { isHarnessMessage, LEADING_SUMMARY } from '../attachments';
 import type { Checkpoints } from '../checkpoints';
 import { autoVerify } from '../checks';
 import { todayString } from '../clock';
@@ -94,7 +94,7 @@ import { ownerTurnCount, titleFrom, touchedPlan } from './revise';
 import { projectPath, stuckNote } from './stuck';
 import { runSubagent } from './subagent';
 import { observeThinkToggle, routeThinking, storedToggleUnsafe } from './think';
-import { admitCall, approvedPathFor, CallAnswer, runWithProgress, WRITE_TOOLS } from './toolcall';
+import { admitCall, approvedPathFor, CallAnswer, declinedResult, runWithProgress, WRITE_TOOLS } from './toolcall';
 import { abortableDelay, type StepFailure, stepFailure } from './turn';
 import { TurnState } from './turnstate';
 import { type Trip, Watchdog } from './watchdog';
@@ -141,7 +141,20 @@ interface TurnOptions {
    * sandbox blocked; headless runs and the server return the sandbox hint instead (fail closed).
    */
   interactive?: boolean;
+  /**
+   * What the UserPromptSubmit hooks said about this message when they were run ahead of the turn (Session.promptHook),
+   * so they run once. /retry and /edit ask first: they cut the conversation before the message is sent again.
+   */
+  hooked?: PromptHook;
 }
+
+/** The UserPromptSubmit hooks' verdict on a message; `outcome` is undefined when no such hook is set. */
+export interface PromptHook {
+  outcome: Awaited<ReturnType<typeof runHooks>> | undefined;
+}
+
+/** The notice a blocked message gets, in the transcript and as a refused /retry or /edit. */
+export const blockedByHook = (why: string) => `A UserPromptSubmit hook blocked this message: ${why}`;
 
 export class Session {
   /** Models seen re-reading the prompt on a think toggle this session: the router leaves them alone. */
@@ -539,12 +552,19 @@ export class Session {
         1500,
     );
     const cut = keepFrom(this.messages, allowance, tokensOf);
+    const asked = { count: this.messages.length, first: this.messages[0], last: this.messages.at(-1) };
     const raw = await this.continuation(compactionPrompt(this.pinned), {
       step: 'compaction',
       format: PINNED_SCHEMA,
       maxTokens: 2048,
       signal,
     });
+    // A front end may have cut or added to the conversation while the summary was out (/compact from one client, a
+    // delete from another). The summary then describes messages that are gone and `cut` points at the wrong place,
+    // so nothing is kept from it: no summary, no pinned facts.
+    const same =
+      this.messages.length === asked.count && this.messages[0] === asked.first && this.messages.at(-1) === asked.last;
+    if (!same) return 'changed';
     // The server stalled or cut the reply off; the cooldown above keeps it from retrying every step.
     if (raw === undefined) return 'unfinished';
     const facts = parsePinned(raw);
@@ -607,17 +627,21 @@ export class Session {
    * - The plan goes when a dropped turn wrote or ticked it: its steps describe work the model can no longer see.
    * - The context meter is estimated from what is left, so compaction decides from the shorter conversation.
    * - The saved copy is rewritten. With nothing left the saved conversation is removed, as a new one is not saved
-   *   before its first message; one that still has a compaction summary is kept, empty, with the summary.
+   *   before its first message; one that still has a compaction summary is kept, empty, with the summary, and so
+   *   is one whose first message is about to be sent again (`resending`: /retry, /edit), which keeps its row, id
+   *   and creation time.
    *
    * What the conversation has read (the egress taint) is kept: a dropped turn may have shaped what is left. The
    * files dropped turns changed are not touched; the caller says so.
    */
-  cutTo(count: number) {
+  cutTo(count: number, o: { resending?: boolean } = {}) {
     const derivedTitle = this.title !== null && this.title === titleFrom(this.messages);
     const dropped = this.messages.slice(count);
     this.truncate(count);
-    // The message that carried the reminder may be gone, so the next request writes it again.
+    // The message that carried the reminder or the current git status may be gone, so the next message carries
+    // them again. They are the only "already sent" memos: the time, memories and API notes are built per message.
     this.lastReminder = '';
+    this.lastGitStatus = undefined;
     if (touchedPlan(dropped)) this.plan = [];
     if (derivedTitle) this.title = titleFrom(this.messages);
     const end = this.position();
@@ -625,10 +649,31 @@ export class Session {
     // Before the first request the prefix isn't frozen, and building it here would freeze a repo map too early.
     this.lastPromptTokens = this.prefix && this.messages.length ? this.promptEstimate(this.model) : 0;
     if (this.ephemeral) return;
-    if (this.messages.length || this.summary) return this.store();
+    if (this.messages.length || this.summary || o.resending) return this.store();
     try {
       deleteSessions([this.id]);
     } catch {}
+  }
+
+  /**
+   * `content` for a message about to be stored, with the compaction summary in front when no message carries it any
+   * more: a cut took the message that did (/delete, /edit or /rewind back to the first kept turn), or the
+   * conversation was saved empty and resumed. Whatever is stored next carries it, a `!` shell run included, so the
+   * summary is on the first message again and there is never more than one.
+   */
+  private carryingSummary(content: string): string {
+    if (!this.summary || this.messages.some((m) => LEADING_SUMMARY.test(m.content))) return content;
+    return withSummary(this.summary, content);
+  }
+
+  /**
+   * Add a `!` shell run to the conversation: its output in the user's role (`context`, from shellContext) and the
+   * short acknowledgement that keeps the roles alternating. Not a turn: no model call, and never a numbered message.
+   */
+  addShellRun(context: string, acknowledgement: string) {
+    this.messages.push({ role: 'user', content: this.carryingSummary(context) });
+    this.messages.push({ role: 'assistant', content: acknowledgement });
+    this.save();
   }
 
   private needsApproval(
@@ -805,8 +850,21 @@ export class Session {
     return { outcome: 'approved' };
   }
 
-  /** Run one user turn: model → tools → model … until the model answers without tool calls. */
+  /**
+   * Run one user turn: model → tools → model … until the model answers without tool calls. However the turn ends
+   * (answered, failed, interrupted, blocked by a hook), the checkpoint taken before it is settled: what the turn's
+   * tool calls changed is noted as quail's, so a later /rewind or /retry can tell it from changes made outside
+   * quail. It is done here, not by each front end, so the terminal, the hub and headless runs cannot differ.
+   */
   async *run(input: string, opts: TurnOptions & { images?: string[] }): AsyncGenerator<AgentEvent> {
+    try {
+      yield* this.turnEvents(input, opts);
+    } finally {
+      void this.checkpoints?.settle();
+    }
+  }
+
+  private async *turnEvents(input: string, opts: TurnOptions & { images?: string[] }): AsyncGenerator<AgentEvent> {
     // A finished plan belongs to the previous task.
     if (this.plan.length && this.plan.every((p) => p.status === 'done')) this.plan = [];
     const startModel = this.model;
@@ -828,11 +886,11 @@ export class Session {
       }
     }
 
-    const h = this.ephemeral ? undefined : await this.runHook('UserPromptSubmit', opts.signal, { prompt: input });
+    const h = (opts.hooked ?? (await this.promptHook(input, opts.signal))).outcome;
     if (h) {
       for (const w of h.warnings) yield { type: 'notice', text: w };
       if (h.block) {
-        yield { type: 'notice', text: `A UserPromptSubmit hook blocked this message: ${h.block}` };
+        yield { type: 'notice', text: blockedByHook(h.block) };
         return;
       }
       if (h.context.length)
@@ -841,8 +899,7 @@ export class Session {
 
     // `at` is for the transcript a client draws (StoredMessage); buildRequest never sends it.
     const userMsg: StoredMessage = { role: 'user', content: extra ? `${extra}\n\n${input}` : input, at: Date.now() };
-    // After a cut took every message of a compacted conversation, the new first message carries the summary.
-    if (this.summary && !this.messages.length) userMsg.content = withSummary(this.summary, userMsg.content);
+    userMsg.content = this.carryingSummary(userMsg.content);
     if (opts.images?.length) userMsg.images = opts.images;
     this.messages.push(userMsg);
     // On disk before the first model call: a turn that is killed (kill -9, a crash) keeps what the user typed.
@@ -1578,16 +1635,10 @@ export class Session {
     if (need.ask) {
       const asked = await this.askToRun(tool, args, risk, need, answer.label, opts);
       if ('declined' in asked) {
-        const fb =
-          typeof asked.declined === 'object' && 'feedback' in asked.declined
-            ? ` The user said: ${asked.declined.feedback}`
-            : '';
+        const feedback =
+          typeof asked.declined === 'object' && 'feedback' in asked.declined ? asked.declined.feedback : undefined;
         state.stepFailed = true;
-        yield answer.refuse(
-          `The user declined this ${name} call.${fb} Do not retry it unchanged.`,
-          'declined',
-          'declined',
-        );
+        yield answer.refuse(declinedResult(name, feedback), 'declined', 'declined');
         if (asked.declined === 'no') return 'stop'; // hand control back to the user
         return;
       }
@@ -1846,6 +1897,16 @@ export class Session {
       sandbox: this.sandboxesProjectCommands(),
       offline: this.policy.offline(),
     });
+  }
+
+  /**
+   * Run the UserPromptSubmit hooks for a message. A turn does this itself; a front end calls it ahead of a turn
+   * when it must know the message will be accepted before it does something it cannot take back (/retry and /edit
+   * cut the conversation first), and passes the answer to run() as `hooked`.
+   */
+  async promptHook(input: string, signal: AbortSignal = new AbortController().signal): Promise<PromptHook> {
+    if (this.ephemeral) return { outcome: undefined };
+    return { outcome: await this.runHook('UserPromptSubmit', signal, { prompt: input }) };
   }
 
   /**

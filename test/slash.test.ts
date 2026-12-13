@@ -31,6 +31,7 @@ function fakeHost(over: Partial<SlashHost> = {}, session: Partial<Session> = {})
     replay: vi.fn(),
     setPicker: vi.fn(),
     setEditing: vi.fn(),
+    prepareSend: vi.fn(async () => ({ send: vi.fn() })),
     openModelBrowser: vi.fn(),
     setConflict: vi.fn(),
     setConnect: vi.fn(),
@@ -543,6 +544,6 @@ describe('/rewind to a turn that a compaction summarised away', () => {
     await runSlash('/rewind', host);
     await vi.mocked(host.setPicker).mock.calls[0][0]!.onSelect(cp.sha);
     await vi.waitFor(() => expect(host.notice).toHaveBeenCalled());
-    expect(cutTo).toHaveBeenCalledWith(1);
+    expect(cutTo).toHaveBeenCalledWith(1, {});
   });
 });

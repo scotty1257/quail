@@ -1,13 +1,11 @@
 import { Box, Static, Text, useApp, useWindowSize } from 'ink';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { Session } from '../agent/session';
+import { blockedByHook, type Session } from '../agent/session';
 import { FRAME_MS } from '../art/motion';
-import { noVisionNotice } from '../attachments';
 import { type CustomCommand, loadCommands } from '../commands';
 import { isProjectMode } from '../config';
+import { editRefusal, routeInput } from '../interaction/input';
 import { createPathCache } from '../interaction/mentionpaths';
-import { modelCapabilities } from '../llm/client';
-import { hasLocalProjector } from '../localmodels';
 import { mcpClients, mcpPromptCommands, mcpSkipped } from '../mcp';
 import { saveMemory, suggestMemories } from '../memory';
 import { captureScheduled, flushCapture } from '../memory/capture';
@@ -31,7 +29,7 @@ import { TextInput } from './input';
 import { isLiveItem, useItemRenderer } from './items';
 import { guarded, nextMode, usePromptKeys } from './keys';
 import { exitSteps } from './lifecycle';
-import { mentionCandidates, prepareMessage } from './mentions';
+import { mentionCandidates, readyMessage } from './mentions';
 import type { ModelBrowser } from './modelbrowser';
 import { ModelPanel } from './modelpanel';
 import { ScrollHint, useViewport, ViewportFrame } from './scroll';
@@ -97,10 +95,24 @@ export function App({
   };
   // /edit: a sent message is back in the prompt box; Enter sends it in place of the old one, esc leaves it.
   const [editing, setEditing] = useState<EditPrompt | null>(null);
-  /** Close the edit, then tell /edit what was sent (undefined for esc): the cut and the new turn come after. */
+  // Times the open box was put back holding refused text; with the edit's id it names one drawing of the box.
+  const [editRedraws, setEditRedraws] = useState(0);
+  /** Close the edit, then tell /edit what was sent (undefined for esc): the checks, the cut and the turn follow. */
   const finishEdit = (e: EditPrompt, text: string | undefined) => {
     setEditing(null);
     e.onDone(text);
+  };
+  /** Enter in the edit box. A line the prompt would run as a command stays in the box, with a sentence. */
+  const sendEdit = (e: EditPrompt, text: string) => {
+    const refused = editRefusal(text);
+    if (refused) {
+      notice(refused, 'warn');
+      // The box cleared itself on Enter: draw it again holding what was typed.
+      setEditRedraws((n) => n + 1);
+      return setEditing({ ...e, text });
+    }
+    remember(text.trim());
+    finishEdit(e, text);
   };
   // /connect <provider>: asking for an API key.
   const [connect, setConnect] = useState<{ provider: string } | null>(null);
@@ -156,6 +168,12 @@ export function App({
   const [, force] = useState(0);
   const rerender = () => force((x) => x + 1);
   const history = useRef<string[]>(oneShot ? [] : loadHistory());
+  // What ↑ offers in /edit's box: the messages in the history, without the commands and shell lines.
+  const editId = editing?.id;
+  const messageHistory = useMemo(
+    () => (editId === undefined ? [] : history.current.filter((line) => routeInput(line).kind === 'message')),
+    [editId],
+  );
   // Follow-ups typed while busy; ↑ in an empty input takes the newest back to edit.
   const queue = useRef(new FollowupQueue());
   const [queued, setQueued] = useState<string[]>([]);
@@ -268,6 +286,7 @@ export function App({
     replay,
     setPicker,
     setEditing,
+    prepareSend,
     openModelBrowser: (b) => {
       b.onClose = () => setBrowser(null);
       setBrowser(b);
@@ -325,17 +344,25 @@ export function App({
   }
 
   async function submitMessage(v: string, typed?: string) {
-    const s = sessionRef.current;
-    const { text, display, images } = prepareMessage(v, typed, s.cwd, s.settings.rules);
-    if (images) {
-      const caps = await modelCapabilities(s.config.host, s.model);
-      if (!caps.includes('vision')) {
-        notice(noVisionNotice(s.model, hasLocalProjector(s.config, s.model)), 'warn');
-        return;
-      }
-    }
+    const ready = await readyMessage(sessionRef.current, v, typed);
+    if ('refused' in ready) return notice(ready.refused, 'warn');
+    const { text, display, images } = ready;
     if (busy) enqueue({ text, display, typed: typed ?? v, images });
     else void runTurn(text, { display, images });
+  }
+
+  /**
+   * A message of /retry or /edit, checked as submitMessage checks one and by the UserPromptSubmit hooks, before
+   * the conversation is cut: a message that would not be sent is refused while nothing has changed.
+   */
+  async function prepareSend(v: string, kept?: string[]) {
+    const s = sessionRef.current;
+    const ready = await readyMessage(s, v, undefined, kept);
+    if ('refused' in ready) return ready;
+    const hooked = await s.promptHook(ready.text);
+    if (hooked.outcome?.block) return { refused: blockedByHook(hooked.outcome.block) };
+    const { text, display, images } = ready;
+    return { send: () => void runTurn(text, { display, images, hooked }) };
   }
 
   function toggleExpanded() {
@@ -377,7 +404,7 @@ export function App({
   });
 
   // ── submit and global keys ────────────────────────────────────────────────
-  const { submit, exitArmed } = usePromptKeys({
+  const { submit, remember, exitArmed } = usePromptKeys({
     oneShot,
     fullscreen,
     busy,
@@ -517,11 +544,12 @@ export function App({
             ) : null}
             <TextInput
               // A new box per edit, so it opens holding the message; the usual prompt comes back empty after it.
-              key={editing ? `edit:${editing.title}` : 'prompt'}
+              key={editing ? `edit:${editing.id}:${editRedraws}` : 'prompt'}
               initialValue={editing?.text}
               active={!approval && !picker && !browser && !conflict && !connect && !settings && phase !== 'remembering'}
-              onSubmit={editing ? (text) => finishEdit(editing, text) : submit}
-              history={history.current}
+              onSubmit={editing ? (text) => sendEdit(editing, text) : submit}
+              // ↑ in the edit box offers messages only: a command from history is not something to send as one.
+              history={editing ? messageHistory : history.current}
               complete={completer}
               onSuggesting={setSuggesting}
               escClears={!busy && !editing}

@@ -60,6 +60,7 @@ function fakeHost(over: Partial<SlashHost> = {}): SlashHost {
     replay: vi.fn(),
     setPicker: vi.fn(),
     setEditing: vi.fn(),
+    prepareSend: vi.fn(async () => ({ send: vi.fn() })),
     openModelBrowser: vi.fn(),
     setConflict: vi.fn(),
     setConnect: vi.fn(),

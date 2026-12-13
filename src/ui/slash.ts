@@ -24,6 +24,9 @@ export {
   type SlashHost,
 } from './slash/context';
 
+/** How many times an edit box has been opened; each opening gets its own number (EditPrompt.id). */
+let editBoxes = 0;
+
 /**
  * The Ink app as a CommandHost, for one command run. A pick or a confirm opens the App's picker or conflict dialog
  * and resolves with the choice; the dialog's callback then waits until the command next asks something or ends
@@ -75,10 +78,12 @@ export function commandHostFor(
           },
         });
       }),
+    prepare: (text, o) => h.prepareSend(text, o?.images),
     compose: (p) =>
       new Promise((resolve) => {
         settle();
         h.setEditing({
+          id: ++editBoxes,
           ...p,
           onDone: (text) => {
             resolve(text);
