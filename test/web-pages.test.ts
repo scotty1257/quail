@@ -328,7 +328,8 @@ describe('a fact row', () => {
   it('shows the history and an error in their own row, with valid nesting', () => {
     const events = [{ uid: 'e1', op: 'edit', at: 1, origin: 'laptop', record: { text: 'Lives in Leeds' } }];
     const out = row({ history: events, error: 'No connection' });
-    expect(out).toContain('<ol class="history"');
+    expect(out).toContain('<ol class="history" aria-label="History"');
+    expect(out).not.toMatch(/<h3[^>]*>History</);
     expect(out).toContain('Edited');
     expect(out).toContain('No connection');
     expect(out.indexOf('fact-more')).toBeGreaterThan(out.indexOf('Saved automatically'));

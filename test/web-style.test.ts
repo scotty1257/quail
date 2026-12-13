@@ -122,4 +122,9 @@ describe('the browser stylesheet', () => {
     }
     expect(CSS).toMatch(/\.inline-form > :where\(div, label\)\s*\{[^}]*flex: 1 1/);
   });
+
+  it("insets a row's expansion by the inline padding Astryx list rows use, so it lines up under the text", () => {
+    const rule = CSS.match(/\.fact-more\s*\{([^}]*)\}/)?.[1] ?? '';
+    expect(rule).toContain('padding-inline: var(--spacing-2)');
+  });
 });

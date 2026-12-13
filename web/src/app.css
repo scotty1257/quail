@@ -114,6 +114,8 @@
 .fact-more {
   list-style: none;
   padding-block: var(--spacing-2);
+  /* The inset Astryx's own list rows use, so the form and history line up under the fact's text. */
+  padding-inline: var(--spacing-2);
 }
 
 .inline-form,

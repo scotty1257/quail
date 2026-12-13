@@ -207,8 +207,7 @@ export function Fact({
           )}
           {history && (
             <Section variant="muted">
-              <Heading level={3}>History</Heading>
-              <ol className="history">
+              <ol className="history" aria-label="History">
                 {history.map((e) => (
                   <li key={e.uid}>
                     {OP_TEXT[e.op] ?? e.op} {shortDate(e.at)} on {e.origin}: {e.record.text}
