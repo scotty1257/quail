@@ -23,6 +23,7 @@ import {
   startFolder,
 } from '../web/src/views/Home';
 import { Fact, MemoryPage, MemoryView, memoryActions } from '../web/src/views/Memory';
+import { NothingYet } from '../web/src/views/Nest';
 import {
   cloneParams,
   LocalProjectsPage,
@@ -142,7 +143,7 @@ describe('labels, loading and empty states', () => {
         cloneOpen: true,
         onToggleClone: () => {},
         cloning: false,
-        onClone: async () => true,
+        onClone: async () => {},
         onOpen: async () => {},
         onRemove: async () => {},
       }),
@@ -196,21 +197,24 @@ describe('labels, loading and empty states', () => {
     for (const page of pages) {
       const out = html(page);
       expect(out).toMatch(/<h1[^>]*>Quail<\/h1>/);
-      expect(out.match(/class="pixel-sprite /g)).toHaveLength(1);
+      // The large quail, as on the start screens, not the sidebar's small sprite scaled up.
+      expect(out).not.toContain('pixel-sprite');
+      expect(out.match(/class="pixel-art pixel-quail /g)).toHaveLength(1);
       expect(out.match(/class="pixel-egg /g)).toHaveLength(1);
       expect(out).toMatch(
-        /<div class="bird-and-egg"><svg class="pixel-sprite bird-lg"[^>]*>[\s\S]*?<\/svg><canvas class="pixel-egg egg-lg"/,
+        /<div class="bird-and-egg"><svg class="pixel-art pixel-quail quail-lg"[^>]*>[\s\S]*?<\/svg><canvas class="pixel-egg egg-md"/,
       );
       expect(out.indexOf('pixel-egg')).toBeLessThan(out.search(/<h1/));
       expect(badNesting(out)).toEqual([]);
     }
   });
 
-  it('the approve view shows the 6x bird alone, with no egg', () => {
+  it('the approve view shows the large quail alone, with no egg', () => {
     const out = html(
       createElement(ApproveView, { link: { device: 'studio mac', check: 'A1B2C3' }, onApprove: () => {} }),
     );
-    expect(out.match(/class="pixel-sprite bird-lg"/g)).toHaveLength(1);
+    expect(out.match(/class="pixel-art pixel-quail quail-lg"/g)).toHaveLength(1);
+    expect(out).not.toContain('pixel-sprite');
     expect(out).not.toContain('pixel-egg');
   });
 
@@ -304,20 +308,6 @@ describe('the home page', () => {
     } finally {
       vi.useRealTimers();
     }
-  });
-
-  it('chooses the greeting once when home opens, and remembers it only after showing it', () => {
-    const source = readFileSync(join(__dirname, '..', 'web', 'src', 'views', 'Home.tsx'), 'utf8');
-    // Held in state from a lazy initialiser: a re-render (typing, a picker, the clock) cannot pick another line.
-    expect(source).toMatch(/const \[opening\] = useState\(openingGreeting\);/);
-    expect(source.match(/greeting\(new Date\(\)/g)).toHaveLength(1);
-    // Written in an effect, never while rendering, so rendering twice (StrictMode) does not skip a line.
-    expect(source).toMatch(
-      /useEffect\(\(\) => writeLastGreeting\(opening\.index, browserStorage\(\)\), \[opening\.index\]\);/,
-    );
-    // In Node there is no page: nothing is read from storage and the line is still a greeting.
-    const out = html(createElement(HomePage, { request: never, onStart: async () => {} }));
-    expect(GREETINGS.some((g) => out.includes(g.text.replace(/'/g, '&#x27;')))).toBe(true);
   });
 
   /** The quiet pickers in the composer's footer. */
@@ -1044,8 +1034,9 @@ describe('the sessions page', () => {
     expect(pageState([])).toBe('empty');
     expect(pageState([saved('a', 12)])).toBe('list');
     const empty = html(createElement(SessionsEmpty));
-    expect(empty).toMatch(/class="session-empty"/);
-    expect(empty).toContain('No conversations yet. Start one from New.');
+    // The empty nest over the sentence, as every page with nothing yet shows it.
+    expect(empty).toBe(html(createElement(NothingYet, { text: 'No conversations yet. Start one from New.' })));
+    expect(empty).toMatch(/^<div class="empty-state"><svg class="pixel-art pixel-nest nest-sm"/);
     // The list's own empty case is the same component, not a second wording.
     expect(html(createElement(SessionList, listProps([])))).toBe(empty);
   });

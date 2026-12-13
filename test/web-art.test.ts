@@ -199,10 +199,12 @@ describe('the art in the stylesheet', () => {
     expect(declared('.nest-front', 'inset-block-end')).toBe('0');
   });
 
-  it("scales the Projects page's nest with the page in whole pixels, between 4px and 8px an art pixel", () => {
+  it("scales the Projects page's nest with the window in whole pixels, between 3px and 8px an art pixel", () => {
     expect(declared('.nest-action', 'container-type')).toBe('inline-size');
-    expect(declared('.nest-button', '--quail-pixel')).toBe(
-      'clamp(var(--spacing-1), round(down, calc(100cqi / 90), 1px), var(--spacing-2))',
+    // By the page's width and by the window's height, whichever is tighter: a wide, short window (1100 by 732) must
+    // not give the nest half its height. The height is the shell's own, which follows a phone's keyboard.
+    expect(declared('.nest-button', '--quail-pixel')?.replace(/\s+/g, ' ')).toBe(
+      'clamp( calc(var(--spacing-0-5) * 1.5), round(down, min(calc(100cqi / 88), calc(var(--viewport-height, 100dvh) / 120)), 1px), var(--spacing-2) )',
     );
   });
 });

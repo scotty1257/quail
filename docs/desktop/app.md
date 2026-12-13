@@ -66,13 +66,13 @@ network port.
 
 **Any folder.** File ▸ Open Folder… (⌘O), File ▸ Open Recent, a folder dropped on the Dock icon and Quail in Finder's
 Open With all start a conversation in that folder. A folder dropped on a window (anywhere but the message box, which
-takes images) starts one there, in that window. Each of these, and Projects ▸ Open a folder (the egg in the nest),
-opens a folder in the mode it was last opened in, and a folder new to the app in code mode. To start a new folder in work mode, pick Work on Home
-and choose the folder there: Home's Mode picker offers Chat, Code, Work and Ask, and for Code and Work its folder
-picker lists recent folders and Choose folder…; a conversation with no folder starts in your home folder. Projects
-lists the folders you opened, each with the mode it opens in, Open, Continue (its latest conversation, as `quail -c`
-does), Reveal in Finder and Forget. Conversations run inside your home folder only: a folder on another volume (or in
-`/tmp`) is refused, and the window shows the refusal, which names the folder quail may use.
+takes images) starts one there, in that window. Each of these, and Projects ▸ Open a folder (the egg in the nest), opens
+a folder in the mode it was last opened in, and a folder new to the app in code mode. To start a new folder in work
+mode, pick Work on Home and choose the folder there: Home's Mode picker offers Chat, Code, Work and Ask, and for Code
+and Work its folder picker lists recent folders and Choose folder…; a conversation with no folder starts in your home
+folder. Projects lists the folders you opened, each with the mode it opens in, Open, Continue (its latest conversation,
+as `quail -c` does), Reveal in Finder and Forget. Conversations run inside your home folder only: a folder on another
+volume (or in `/tmp`) is refused, and the window shows the refusal, which names the folder quail may use.
 
 **Everything the terminal has on this Mac.** The local model and `/model`, the MCP servers in config.toml, screen
 control, Reminders and the sandbox all work in the app, through the same engine. One part of `/model` is the

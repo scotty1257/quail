@@ -67,7 +67,7 @@ export const NEST = NEST_BACK.map((row, y) =>
 /**
  * Where an egg (src/art/egg.ts, 14 by 16) sits in the nest, in art pixels from the nest's top left corner: centred
  * over the hollow, and standing `up` rows above the grid, so the near wall covers its lowest rows. The stylesheet
- * places the egg with these numbers, and test/web-nest.test.ts holds the two together.
+ * places the egg with these numbers, and test/web-art.test.ts holds the two together.
  */
 export const NEST_EGG = { x: 17, up: 5 };
 

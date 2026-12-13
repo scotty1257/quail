@@ -196,7 +196,7 @@ describe('the app shell', () => {
       expect(label).not.toContain('aria-current');
     });
 
-    it('lists the conversations under date labels, each title flush and without an icon', () => {
+    it('lists the conversations under date labels, each led by one small icon that is not part of its name', () => {
       const list = recentList(render(conversation)) ?? '';
       // Each date group is one of Astryx's sections, named by its label, which is plain text, not a link.
       const groups = [...list.matchAll(/role="group" aria-labelledby="([^"]+)"/g)].map((m) => m[1]);
@@ -206,9 +206,14 @@ describe('the app shell', () => {
       const titles = navItems(list);
       expect(titles.map((t) => t.href)).toEqual(['/c/a', '/c/b', '/c/c']);
       for (const title of titles) {
-        expect(title.inner).not.toContain('<svg');
+        // One speech bubble, hidden from readers, before the title: the row is still named by its title alone.
+        expect(title.inner.match(/<svg\b/g)).toHaveLength(1);
+        expect(title.inner).toMatch(/<svg[^>]*\blucide-message-square\b[^>]*aria-hidden="true"/);
+        expect(title.inner.indexOf('<svg')).toBeLessThan(title.inner.search(/>[^<]+</));
+        expect(title.tag).not.toContain('aria-label');
         expect(title.tag).toMatch(/class="astryx-side-nav-item[^"]*\bshell-recent-title\b/);
       }
+      expect(titles.map((t) => t.inner.replace(/<[^>]*>/g, ''))).toEqual(conversation.recent.map((c) => c.title));
       expect(
         links(list)
           .filter((l) => l.current)
@@ -236,7 +241,12 @@ describe('the app shell', () => {
       expect(recentList(html)).toMatch(/^<div id="[^"]+"[^>]*hidden=""[^>]*><\/div>/);
       const conversations = links(html).filter((l) => l.href.startsWith('/c/'));
       expect(conversations.map((l) => [l.href, l.current])).toEqual([['/c/b', true]]);
-      expect(navItems(html).find((i) => i.href === '/c/b')?.inner).not.toContain('<svg');
+      // It keeps its speech bubble, as every conversation's row has.
+      expect(
+        navItems(html)
+          .find((i) => i.href === '/c/b')
+          ?.inner.match(/<svg\b/g),
+      ).toHaveLength(1);
     });
 
     it('when folded on another page, shows no conversation at all', () => {

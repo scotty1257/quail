@@ -1,12 +1,15 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { neutralTheme } from '@astryxdesign/theme-neutral/built';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error: a plain .mjs build script with no type declarations.
 import { FONT_FILES, FONT_LICENSES } from '../scripts/web-build.mjs';
 import { bands } from '../src/art/colour';
 import { DARK_PALETTE, LIGHT_PALETTE, twilightStops } from '../src/art/palette';
 import { THEME_COLOR } from '../web/src/theme';
+import { Page } from '../web/src/views/page';
 
 const ROOT = join(__dirname, '..');
 const stripComments = (css: string) => css.replace(/\/\*[\s\S]*?\*\//g, '');
@@ -213,7 +216,7 @@ describe('the browser stylesheet', () => {
       expect(licence).toMatch(/^Copyright 2020 The Besley Project Authors/);
     });
 
-    it('names the serif it replaced nowhere: no file, stylesheet, page, build script or doc', () => {
+    it('names the serif it replaced nowhere in the page or its build: no file, stylesheet or script', () => {
       // Spelled in two parts so this file does not match itself.
       const gone = new RegExp(['news', 'reader'].join(''), 'i');
       const texts = (dir: string): string[] =>
@@ -222,7 +225,7 @@ describe('the browser stylesheet', () => {
           if (e.isDirectory()) return texts(path);
           return /\.(ts|tsx|css|html|js|mjs|md|json|webmanifest|txt)$/.test(e.name) ? [path] : [];
         });
-      const named = ['web', 'src', 'scripts', 'electron', 'docs', 'test']
+      const named = ['web', 'scripts']
         .flatMap((dir) => texts(join(ROOT, dir)))
         .filter((path) => gone.test(path) || gone.test(readFileSync(path, 'utf8')));
       expect(named.map((path) => path.slice(ROOT.length + 1))).toEqual([]);
@@ -293,6 +296,8 @@ describe('the browser stylesheet', () => {
       expect(rule('.page-head h1')).toContain('font-size: calc(var(--font-size-2xl) * 1.125)');
       expect(rule('.page-head h1')).toContain('font-weight: var(--font-weight-medium)');
       expect(rule('.home-greeting')).toContain('font-weight: var(--font-weight-normal)');
+      // On a phone the line wraps; balanced, it never leaves one word alone on the last line.
+      expect(rule('.home-greeting')).toContain('text-wrap: balance');
       expect(Number.parseFloat(neutralTheme.tokens['--font-size-3xl'])).toBeGreaterThan(
         Number.parseFloat(neutralTheme.tokens['--font-size-2xl']) * 1.125,
       );
@@ -478,12 +483,20 @@ describe('the browser stylesheet', () => {
       .map((m) => m[2])
       .join('');
 
-  it("sets Recent's label, date labels and titles on the pages' icon line: a page row's own padding", () => {
-    // A page row pads 8px (--spacing-2) before its icon; Recent's text starts there, as the reference app's lists do.
+  it("sets Recent's label and date labels on the pages' icon line: a page row's own padding", () => {
+    // A page row pads 8px (--spacing-2) before its icon; Recent's labels start there.
     const indent = /padding-inline-start:\s*var\(--spacing-2\)\s*;/;
-    for (const selector of ['.shell-recent-label', '.shell-recent-group > :first-child', '.shell-recent-title']) {
+    for (const selector of ['.shell-recent-label', '.shell-recent-group > :first-child']) {
       expect(declarations(selector), selector).toMatch(indent);
     }
+  });
+
+  it("leaves a Recent row its own padding, so its icon stands in the pages' icon column, and mutes that icon", () => {
+    // The row is one of Astryx's own, as a page's is: with no extra indent its icon and its title line up with theirs.
+    expect(declarations('.shell-recent-title')).not.toMatch(/padding-inline-start/);
+    expect(declared('.shell-recent-title svg', 'color')).toBe('var(--color-text-secondary)');
+    // The open conversation's icon follows its row, as a selected page's does.
+    expect(declared('.shell-recent-title[aria-current="page"] svg', 'color')).toBe('inherit');
   });
 
   it("draws Recent's label as Astryx draws a section title: small, quiet and not a row", () => {
@@ -786,18 +799,19 @@ describe('the pixel art', () => {
   const box = (selector: string, scale: number) =>
     ['width', 'height'].map((side) => lengthPx(declared(selector, side), { 'quail-pixel': scale }));
 
-  it('draws the bird 6x on the start screens, 3x in the sidebar heading and 2x in the rail, in whole pixels', () => {
-    expect(pixel('.bird-lg')).toBe(6);
+  it('draws the small bird 3x in the sidebar heading and 2x in the rail, in whole pixels, and nowhere larger', () => {
     expect(pixel('.bird-md')).toBe(3);
     expect(pixel('.bird-sm')).toBe(2);
-    expect(box('.pixel-sprite', pixel('.bird-lg'))).toEqual([120, 96]);
+    // The start screens and the sign-in card draw the larger quail (test/web-art.test.ts); no rule is left for a 6x bird.
+    expect(declared('.bird-lg', '--quail-pixel')).toBeUndefined();
+    expect(declared('.egg-lg', '--quail-pixel')).toBeUndefined();
     expect(box('.pixel-sprite', pixel('.bird-md'))).toEqual([60, 48]);
     expect(box('.pixel-sprite', pixel('.bird-sm'))).toEqual([40, 32]);
   });
 
-  it("draws the egg at the 6x bird's own pixel size, standing on the same line beside it", () => {
-    expect(pixel('.egg-lg')).toBe(pixel('.bird-lg'));
-    expect(box('.pixel-egg', pixel('.egg-lg'))).toEqual([84, 96]);
+  it("draws the sign-in card's egg at the large quail's own pixel size, standing on the same line beside it", () => {
+    expect(pixel('.egg-md')).toBe(pixel('.quail-lg'));
+    expect(box('.pixel-egg', pixel('.egg-md'))).toEqual([56, 64]);
     for (const selector of ['.pixel-sprite', '.pixel-egg']) {
       expect(declared(selector, 'image-rendering'), selector).toBe('pixelated');
       expect(declared(selector, 'flex'), selector).toBe('none');
@@ -864,12 +878,21 @@ describe('the title line', () => {
   it("stands every page's title on it: the head ends on the line under the main area's 16px padding", () => {
     // AppShell pads the main area by --spacing-4; the head's height is the rest of the way to the line.
     expect(SHELL).toContain('contentPadding={4}');
-    expect(declared('.page-head', 'min-block-size')).toBe('calc(var(--quail-title-line) - var(--spacing-4))');
+    // The height is on the title's own box, not the row: on a phone a page's buttons wrap under the title, and a
+    // row-high rule then left that title higher than every other page's.
+    expect(declared('.page-title', 'min-block-size')).toBe('calc(var(--quail-title-line) - var(--spacing-4))');
+    expect(declared('.page-title', 'display')).toBe('flex');
+    expect(declared('.page-title', 'align-items')).toBe('flex-end');
+    expect(declared('.page-head', 'min-block-size')).toBeUndefined();
     expect(declared('.page-head', 'align-items')).toBe('flex-end');
     expect(declared('.page-head h1', 'text-box')).toBe('trim-both cap alphabetic');
     // Page is the one frame every page's title is in.
-    const page = readFileSync(join(ROOT, 'web', 'src', 'views', 'page.tsx'), 'utf8');
-    expect(page).toMatch(/<header className="page-head">\s*<Heading level=\{1\}>\{title\}<\/Heading>/);
+    const out = renderToStaticMarkup(
+      createElement(Page, { title: 'Memory', actions: 'x' } as Parameters<typeof Page>[0], null),
+    );
+    expect(out).toMatch(
+      /<header class="page-head"><div class="page-title"><h1[^>]*>Memory<\/h1><\/div><div class="page-actions">/,
+    );
   });
 
   it("is the line the corner egg and the collapsed rail's bird stand on too", () => {

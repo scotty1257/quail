@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { MemoryView } from '../web/src/views/Memory';
 import { NestAction, NothingYet } from '../web/src/views/Nest';
-import { LocalProjectsView, ProjectsPage, ProjectsView } from '../web/src/views/Projects';
+import { cloneProject, LocalProjectsView, ProjectsPage, ProjectsView } from '../web/src/views/Projects';
 
 const html = (el: Parameters<typeof renderToStaticMarkup>[0]) => renderToStaticMarkup(el);
 const CSS = readFileSync(join(__dirname, '..', 'web', 'src', 'app.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
@@ -73,6 +73,12 @@ describe('the egg in the nest', () => {
     expect(declared('.nest-action', 'justify-content')).toBe('center');
     expect(Number(declared('.nest-button .pixel-nest', 'opacity'))).toBeGreaterThan(0.3);
     expect(Number(declared('.nest-button .pixel-nest', 'opacity'))).toBeLessThan(0.8);
+    // Solid under the pointer or the keyboard's focus only: an open form does not hold it lit.
+    const lit = [...CSS.matchAll(/([^{}]+)\{[^{}]*opacity:\s*1\s*;[^{}]*\}/g)]
+      .flatMap((m) => m[1].split(','))
+      .map((s) => s.trim())
+      .filter((s) => s.includes('.pixel-nest'));
+    expect(lit.sort()).toEqual(['.nest-button:focus-visible .pixel-nest', '.nest-button:hover .pixel-nest']);
     expect(declared('.nest-egg', 'opacity')).toBeUndefined();
     // The label is under the drawing: no words lie over the nest.
     expect(declared('.nest-button', 'flex-direction')).toBe('column');
@@ -82,6 +88,20 @@ describe('the egg in the nest', () => {
     expect(declared('.nest-label', 'position')).toBeUndefined();
     // The near wall hides the egg's foot; cut the same rows off, or a see-through wall would show them.
     expect(declared('.nest-egg', 'clip-path')).toBe('inset(0 0 calc(var(--quail-pixel) * 2) 0)');
+    // The egg stays seated: lifted, it showed the flat edge where its foot is cut.
+    expect(CSS).not.toMatch(/\.nest-egg\s*\{[^}]*translate/);
+    // The words answer the pointer as a primary button does: Astryx's own hover and pressed overlays. Hovering is
+    // only for a device that can: a tap on a touch screen would leave the nest and the words lit.
+    const hovering = CSS.match(/@media \(hover: hover\) \{([\s\S]*?)\n\}/)?.[1] ?? '';
+    expect(hovering).toContain('.nest-button:hover .pixel-nest');
+    expect(hovering).toContain('.nest-button:hover .nest-label');
+    expect(CSS.replace(hovering, '')).not.toContain('.nest-button:hover');
+    expect(declared('.nest-button:hover .nest-label', 'background-image')).toBe(
+      'linear-gradient(var(--color-overlay-hover), var(--color-overlay-hover))',
+    );
+    expect(declared('.nest-button:active .nest-label', 'background-image')).toBe(
+      'linear-gradient(var(--color-overlay-pressed), var(--color-overlay-pressed))',
+    );
     expect(CSS).toMatch(/\.nest-button:focus-visible\s*\{[^}]*outline:\s*var\(--focus-outline-width\)/);
   });
 });
@@ -117,7 +137,7 @@ describe('the Projects page', () => {
           cloneOpen,
           onToggleClone: () => {},
           cloning: false,
-          onClone: async () => true,
+          onClone: async () => {},
           onOpen: noop,
           onRemove: noop,
         }),
@@ -140,6 +160,54 @@ describe('the Projects page', () => {
     expect(open.indexOf('<form')).toBeLessThan(open.indexOf('>site<'));
   });
 
+  it('while a clone runs the egg says so and holds the form open, typed address and all', () => {
+    let toggled = 0;
+    const props = {
+      projects,
+      cloneOpen: true,
+      onToggleClone: () => void toggled++,
+      cloning: true,
+      onClone: async () => {},
+      onOpen: noop,
+      onRemove: noop,
+    };
+    const out = html(createElement(ProjectsView, props));
+    expect(nestButton(out)?.[2]).toContain('<span class="nest-label">Cloning…</span>');
+    expect(out).toContain('<form id="clone-form"');
+    const [action] = withProp(ProjectsView(props), 'onPress');
+    (action.props.onPress as () => void)();
+    expect(toggled).toBe(0);
+  });
+
+  it('a clone that works shuts the form, hands the focus back to the egg and reloads; one that fails does neither', async () => {
+    const steps = (clone: () => Promise<unknown>) => {
+      const did: string[] = [];
+      return {
+        did,
+        steps: {
+          clone: () => {
+            did.push('clone');
+            return clone();
+          },
+          setCloning: (on: boolean) => void did.push(on ? 'busy' : 'idle'),
+          shut: () => void did.push('shut'),
+          focusEgg: () => void did.push('focus the egg'),
+          reload: () => void did.push('reload'),
+          fail: (e: Error) => void did.push(`fail: ${e.message}`),
+        },
+      };
+    };
+    const worked = steps(async () => ({}));
+    await cloneProject(worked.steps);
+    // The form is gone before the focus moves, so the focus never falls to the page's body.
+    expect(worked.did).toEqual(['busy', 'clone', 'shut', 'focus the egg', 'reload', 'idle']);
+    const failed = steps(async () => {
+      throw new Error('no such repository');
+    });
+    await cloneProject(failed.steps);
+    expect(failed.did).toEqual(['busy', 'clone', 'fail: no such repository', 'idle']);
+  });
+
   it("pressing the browser's egg toggles the form", () => {
     let toggled = 0;
     const view = ProjectsView({
@@ -147,7 +215,7 @@ describe('the Projects page', () => {
       cloneOpen: false,
       onToggleClone: () => void toggled++,
       cloning: false,
-      onClone: async () => true,
+      onClone: async () => {},
       onOpen: noop,
       onRemove: noop,
     });
@@ -167,7 +235,7 @@ describe('the Projects page', () => {
         cloneOpen: false,
         onToggleClone: () => {},
         cloning: false,
-        onClone: async () => true,
+        onClone: async () => {},
         onOpen: noop,
         onRemove: noop,
       }),
@@ -199,6 +267,8 @@ describe('an empty page', () => {
     expect(out).not.toContain('<canvas');
     expect(declared('.nest-sm', '--quail-pixel')).toBe('calc(var(--spacing-0-5) * 1.5)');
     expect(declared('.empty-state', 'align-items')).toBe('center');
+    // Centred on the column the page's fields use, not on the whole of a wide page.
+    expect(declared('.empty-state', 'max-width')).toBe('var(--quail-page-width)');
     expect(declared('.empty-state-text', 'color')).toBe('var(--color-text-secondary)');
   });
 

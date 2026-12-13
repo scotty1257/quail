@@ -11,58 +11,78 @@ export function dayPart(hour: number): DayPart {
   return 'late';
 }
 
-/** A line home can open with; `when` keeps it to one part of the day. */
+/** A line home can open with. `when` keeps it to one part of the day, and `before` to the hours before that one. */
 export interface Greeting {
   text: string;
   when?: DayPart;
+  before?: number;
 }
 
 /**
  * The lines home greets the owner with, in quail's voice: plain, warm, sentence case, no exclamation marks, and a
- * few that remember it is a bird. Each is short enough for one line of the display serif on a wide window. The order
- * is kept (a line's index is what this browser remembers), so add new lines at the end.
+ * few that remember it is a bird. Each is short enough for one line of the display serif on a wide window, each is a
+ * different thought, and no closing question ends more than two of them. The apostrophes are typographic: the serif
+ * has them. The order is kept (a line's index is what this browser remembers), so add new lines at the end.
  */
 export const GREETINGS: readonly Greeting[] = [
   { text: 'What are we working on?' },
   { text: 'Where shall we start?' },
-  { text: "What's on your mind?" },
+  { text: 'What’s on your mind?' },
   { text: 'Ready when you are.' },
   { text: 'What needs doing?' },
-  { text: "Pick a thread and we'll pull it." },
-  { text: "Back again. What's first?" },
-  { text: "One thing at a time. What's first?" },
+  { text: 'Pick a thread and we’ll pull it.' },
+  { text: 'Hello again. What’s first?' },
+  { text: 'One thing at a time. Where to begin?' },
   { text: 'What are you curious about?' },
-  { text: "The nest is tidy. What's next?" },
-  { text: 'Quiet in the covey. What shall we start?' },
-  { text: 'Small steps cover ground. Where to?' },
+  { text: 'A clean page. What’s next?' },
+  { text: 'Bring me the hard part.' },
+  { text: 'Start anywhere. We’ll tidy up after.' },
   { text: 'Good morning. What are we working on?', when: 'morning' },
-  { text: "Morning. What's first today?", when: 'morning' },
-  { text: 'Up with the birds. Where shall we start?', when: 'morning' },
-  { text: "A fresh morning. What's the plan?", when: 'morning' },
-  { text: "Good afternoon. What's next?", when: 'afternoon' },
+  { text: 'Morning. What’s first today?', when: 'morning' },
+  { text: 'Up with the birds. Where shall we start?', when: 'morning', before: 9 },
+  { text: 'New day. What’s the plan?', when: 'morning' },
+  { text: 'Good afternoon. What’s next?', when: 'afternoon' },
   { text: 'Afternoon. What needs finishing?', when: 'afternoon' },
-  { text: "Halfway through the day. What's left?", when: 'afternoon' },
+  { text: 'Afternoon already. What’s left?', when: 'afternoon' },
   { text: 'The afternoon is yours. What shall we do?', when: 'afternoon' },
-  { text: 'Good evening. What are we working on?', when: 'evening' },
-  { text: 'Evening. One more thing before you stop?', when: 'evening' },
-  { text: "The day is winding down. What's left?", when: 'evening' },
-  { text: 'Home to roost. Anything to wrap up?', when: 'evening' },
-  { text: "Working late? Let's get into it.", when: 'late' },
-  { text: "Still up. What can't wait?", when: 'late' },
-  { text: 'A quiet hour. What are we working on?', when: 'late' },
+  { text: 'Good evening. What’s on the list?', when: 'evening' },
+  { text: 'Evening. What are we picking up?', when: 'evening' },
+  { text: 'The day is winding down. What’s left?', when: 'evening' },
+  { text: 'Home to roost. What needs wrapping up?', when: 'evening' },
+  { text: 'Working late? Let’s get into it.', when: 'late' },
+  { text: 'Still up. What can’t wait?', when: 'late' },
+  { text: 'A quiet hour. What shall we think through?', when: 'late' },
   { text: 'Owl hours. What do you need?', when: 'late' },
 ];
 
+/** Whether a line can be said at an hour (0 to 23): any line for any hour, a keyed one only in its part of the day. */
+export function fitsHour(line: Greeting, hour: number): boolean {
+  if (line.when && line.when !== dayPart(hour)) return false;
+  return line.before === undefined || hour < line.before;
+}
+
 /**
- * The line home opens with at `now`: one written for that part of the day or for any hour, and never the one at
- * index `last` (the line this browser showed last time). Pure: the moment is the seed, so the same moment gives the
- * same line, and a test can ask for any hour.
+ * The line home opens with at `now`: one written for that hour or for any hour, and never the one at index `last`
+ * (the line this browser showed last time). Pure: the moment is the seed, so the same moment gives the same line, and
+ * a test can ask for any hour.
  */
 export function greeting(now: Date, last?: number): { index: number; text: string } {
-  const part = dayPart(now.getHours());
-  const fits = GREETINGS.flatMap((g, i) => (!g.when || g.when === part ? [i] : []));
+  const hour = now.getHours();
+  const fits = GREETINGS.flatMap((g, i) => (fitsHour(g, hour) ? [i] : []));
   const index = pickOther(fits, now.getTime(), last);
   return { index, text: GREETINGS[index].text };
+}
+
+/**
+ * The line home should show when it is looked at again at `now`, having shown `shown`. Home can stay open for days:
+ * a line keyed to a part of the day ("Owl hours", left open overnight) is picked again once it no longer fits the
+ * hour. A line for any hour stays, and so does a keyed one that still fits, so nothing changes under the reader
+ * without a reason; then `shown` itself is returned, and nothing redraws.
+ */
+export function refreshedGreeting(shown: { index: number; text: string }, now: Date): { index: number; text: string } {
+  const line = GREETINGS[shown.index];
+  if (!line?.when || fitsHour(line, now.getHours())) return shown;
+  return greeting(now, shown.index);
 }
 
 /** The localStorage key for the index of the greeting this browser showed last. */

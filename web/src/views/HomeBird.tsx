@@ -2,9 +2,14 @@ import { type ReactNode, useEffect, useReducer, useRef } from 'react';
 import { chirp } from '../chirp';
 import { Quail } from '../pixel/Art';
 
-/** What home's bird is doing: the line in its bubble (none while quiet), the last line it said, and its hop count. */
+/** What the start screens' bird is doing. */
 export interface BirdState {
-  text?: string;
+  /** The line in its bubble. It is kept once the bubble shuts, so the bubble fades out with its words in it. */
+  line?: string;
+  /** Whether the bubble is showing. */
+  speaking: boolean;
+  /** The line a screen reader is told: only one that was asked for by pressing the bird. */
+  aloud?: string;
   /** The index of the last chirp, kept while quiet so the next one is another line. */
   last?: number;
   /** How many times it has been greeted: each greeting is one hop. */
@@ -12,34 +17,44 @@ export interface BirdState {
 }
 
 /** The bird before anyone has said hello. */
-export const QUIET_BIRD: BirdState = { hops: 0 };
-
-/** What happens to the bird: it is greeted (the seed picks its line), or left alone. */
-export type BirdEvent = { type: 'greet'; seed: number } | { type: 'dismiss' };
+export const QUIET_BIRD: BirdState = { speaking: false, hops: 0 };
 
 /**
- * The bird after an event. A greeting gives it a new line, never the one it said last, and one more hop; a dismissal
- * empties the bubble and keeps what it last said. Dismissing a quiet bird returns the same state, so nothing redraws.
+ * What happens to the bird: it is greeted (the seed picks its line; `pressed` when it was clicked, tapped or given
+ * Enter or Space, not just pointed at or tabbed onto), or left alone.
+ */
+export type BirdEvent = { type: 'greet'; seed: number; pressed?: boolean } | { type: 'dismiss' };
+
+/**
+ * The bird after an event. A greeting gives it a new line, never the one it said last, and one more hop; only a
+ * pressed one is said aloud, so tabbing past the bird does not make a screen reader read a chirp. A dismissal shuts
+ * the bubble and empties what is said aloud, but keeps the line. Dismissing a quiet bird returns the same state, so
+ * nothing redraws.
  */
 export function birdNext(state: BirdState, event: BirdEvent): BirdState {
-  if (event.type === 'dismiss') return state.text === undefined ? state : { last: state.last, hops: state.hops };
+  if (event.type === 'dismiss') {
+    return state.speaking ? { line: state.line, speaking: false, last: state.last, hops: state.hops } : state;
+  }
   const line = chirp(event.seed, state.last);
-  return { text: line.text, last: line.index, hops: state.hops + 1 };
+  const aloud = event.pressed ? { aloud: line.text } : {};
+  return { line: line.text, speaking: true, ...aloud, last: line.index, hops: state.hops + 1 };
 }
 
 /**
  * The quail of the two start screens (home, and a conversation with nothing in it yet), as a button: pointing at it,
  * reaching it with the keyboard or tapping it makes it hop and say a line in a speech bubble; pressing it again gets
  * another line. The bubble goes when the pointer leaves, the focus moves on, Escape is pressed or something else on
- * the page is touched. The bubble is a polite live region that is always in the page, so a screen reader hears each
- * line as it arrives. Under reduced motion the bird stands still.
+ * the page is touched. The bubble is for the eye and hidden from screen readers; beside it is a polite live region,
+ * always in the page, that is given the line only when the bird was pressed. Under reduced motion the bird stands
+ * still.
  */
 export function HomeBird(): ReactNode {
   const [bird, send] = useReducer(birdNext, QUIET_BIRD);
   const root = useRef<HTMLDivElement>(null);
-  const greet = () => send({ type: 'greet', seed: Date.now() });
+  const pass = () => send({ type: 'greet', seed: Date.now() });
+  const press = () => send({ type: 'greet', seed: Date.now(), pressed: true });
   const dismiss = () => send({ type: 'dismiss' });
-  const speaking = bird.text !== undefined;
+  const { speaking } = bird;
 
   // A touch screen has no pointer to leave with, and Safari does not focus a tapped button, so no blur follows:
   // touching anything else on the page is what dismisses the bubble there.
@@ -59,12 +74,12 @@ export function HomeBird(): ReactNode {
         className="home-bird-button"
         aria-label="Say hello to the quail"
         // A touch also enters and leaves; its tap is the click, so only a mouse or pen greets by pointing.
-        onPointerEnter={(e) => e.pointerType !== 'touch' && !speaking && greet()}
+        onPointerEnter={(e) => e.pointerType !== 'touch' && !speaking && pass()}
         onPointerLeave={(e) => e.pointerType !== 'touch' && dismiss()}
         // A click focuses the button too; only focus from the keyboard greets, or one click would chirp twice.
-        onFocus={(e) => e.currentTarget.matches(':focus-visible') && !speaking && greet()}
+        onFocus={(e) => e.currentTarget.matches(':focus-visible') && !speaking && pass()}
         onBlur={dismiss}
-        onClick={greet}
+        onClick={press}
         onKeyDown={(e) => e.key === 'Escape' && dismiss()}
       >
         {/* A new key for each greeting restarts the hop. */}
@@ -72,9 +87,12 @@ export function HomeBird(): ReactNode {
           <Quail className="quail-lg" />
         </span>
       </button>
-      <p className={speaking ? 'chirp chirp-shown' : 'chirp'} role="status">
-        {bird.text}
+      <p className={speaking ? 'chirp chirp-shown' : 'chirp'} aria-hidden="true">
+        {bird.line}
       </p>
+      <span className="sr-only" role="status">
+        {bird.aloud}
+      </span>
     </div>
   );
 }

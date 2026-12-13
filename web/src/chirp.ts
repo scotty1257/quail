@@ -9,16 +9,15 @@ export const CHIRPS: readonly string[] = [
   'Peep.',
   'Chi-ca-go.',
   'Pip pip.',
-  'Hello, you.',
+  'Hello.',
   'Mind the plume.',
   'Seeds, please.',
   'Dust bath later?',
   'Keeping the egg warm.',
   'Scratch, peck, repeat.',
   'Just fluffing up.',
-  'I was nearly asleep.',
   'Quail, not partridge.',
-  "Covey's all here.",
+  'Covey’s all here.',
 ];
 
 /** The bird's next chirp for a seed (the moment it was asked), never the one at index `last`. Pure. */

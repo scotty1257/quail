@@ -43,6 +43,7 @@ import {
   toggleSelected,
   totalConversations,
 } from '../sessions';
+import { NothingYet } from './Nest';
 import {
   ErrorLine,
   folderName,
@@ -393,14 +394,10 @@ export function SessionList({
 
 /**
  * The page when nothing is saved: the one empty state, with no search box or filters over it. It is a component of
- * its own so that what an empty page shows (a line today) is drawn in one place.
+ * its own so that what an empty page shows (the empty nest over a line) is drawn in one place.
  */
 export function SessionsEmpty(): ReactNode {
-  return (
-    <div className="session-empty">
-      <Text type="supporting">No conversations yet. Start one from New.</Text>
-    </div>
-  );
+  return <NothingYet text="No conversations yet. Start one from New." />;
 }
 
 /** The line in place of the list when a search or a filter found nothing. The way back is Clear filters, just above. */

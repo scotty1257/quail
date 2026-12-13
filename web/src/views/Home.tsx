@@ -2,13 +2,12 @@ import { Button } from '@astryxdesign/core/Button';
 import { Icon } from '@astryxdesign/core/Icon';
 import { Selector } from '@astryxdesign/core/Selector';
 import { Text } from '@astryxdesign/core/Text';
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useMemo, useRef, useState } from 'react';
 import type { DesktopBridge, RecentFolder } from '../desktop';
 import { type Draft, setDraft } from '../draft';
-import { greeting, readLastGreeting, writeLastGreeting } from '../greeting';
 import { chosenModel, modelLabel, modelToOpen, pickFor } from '../modelpicker';
 import { MODES, type Mode, pickMode, projectFor, showsProject } from '../pickers';
-import { browserStorage } from '../theme';
+import { useGreeting } from '../useGreeting';
 import { ChatCorner } from './Bird';
 import { Suggestions } from './Brand';
 import { Composer } from './Composer';
@@ -98,15 +97,6 @@ export async function startConversation(steps: StartSteps, o: StartOptions, hand
   steps.show(sessionId);
 }
 
-/**
- * The greeting for this visit: one for the hour, and not the one this browser showed last. Outside a page (a test,
- * a server render) nothing is remembered, and touching localStorage in Node would only raise a warning.
- */
-function openingGreeting(): { index: number; text: string } {
-  const last = typeof document === 'undefined' ? undefined : readLastGreeting(browserStorage());
-  return greeting(new Date(), last);
-}
-
 /** The project picker's value for its last entry, which opens the native folder dialog instead of choosing a folder. */
 export const CHOOSE_FOLDER = '\0choose-folder';
 
@@ -126,8 +116,8 @@ export function folderChoices(recent: Pick<RecentFolder, 'path'>[]) {
 /**
  * Where a visit starts, like a chat app's start screen: the bird and a greeting over the composer, in a column
  * centred in the main area with its contents on the column's left edge, and the spinning egg in the area's top right
- * corner. The greeting is another line each visit and stays the same while the page is open; the bird chirps when
- * it is pointed at (HomeBird). The first line sent opens a conversation (on the model and in the mode picked in the
+ * corner. The greeting is another line each visit and holds while the page is open (useGreeting); the bird chirps
+ * when it is pointed at (HomeBird). The first line sent opens a conversation (on the model and in the mode picked in the
  * composer's footer, and for Code and Work in the project) and goes to it as its first turn. A suggested prompt only
  * fills the composer, and the prompts follow the Mode picker; today's briefing opens a chat of its own.
  */
@@ -145,10 +135,7 @@ export function HomePage({
   startMode?: Mode;
 }): ReactNode {
   const [mode, setMode] = useState<Mode>(startMode);
-  // Chosen once when home opens: a re-render (typing, a picker, the clock passing noon) never swaps the line.
-  const [opening] = useState(openingGreeting);
-  // Remembered after it is shown, not while rendering, so the next visit opens with another line.
-  useEffect(() => writeLastGreeting(opening.index, browserStorage()), [opening.index]);
+  const opening = useGreeting();
   const [project, setProject] = useState('');
   // The model: the mode's default, which follows the Mode picker, until the owner picks one for this start.
   const [pickedModel, setPickedModel] = useState<string>();
@@ -261,7 +248,7 @@ export function HomePage({
         <h1 className="sr-only">New conversation</h1>
         <HomeBird />
         <Text as="p" type="display-3" className="home-greeting">
-          {opening.text}
+          {opening}
         </Text>
         <div className="home-compose">
           <ErrorLine text={error} onDismiss={() => setError(undefined)} />

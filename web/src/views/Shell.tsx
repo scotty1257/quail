@@ -22,6 +22,7 @@ import {
   Laptop,
   LogOut,
   type LucideIcon,
+  MessageSquare,
   MessagesSquare,
   Settings,
   SquarePen,
@@ -75,11 +76,16 @@ export function ShellHeading({ title }: { title?: string }): ReactNode {
   );
 }
 
-/** One conversation's row under Recent: its title alone, on the pages' text line, one line long. */
+/**
+ * One conversation's row under Recent: a small speech bubble in the pages' icon column, then its title on the pages'
+ * text line, one line long. The icon is decoration (Astryx hides it from screen readers), so the row is named by its
+ * title alone; without one the titles read as loose text under the pages' icons.
+ */
 function RecentRow({ item, currentId }: { item: RecentItem; currentId?: string }): ReactNode {
   return (
     <SideNavItem
       label={item.title}
+      icon={MessageSquare}
       href={routePath({ page: 'conversation', id: item.id })}
       isSelected={item.id === currentId}
       className="shell-recent-title"

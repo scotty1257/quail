@@ -3,7 +3,7 @@ import { Button } from '@astryxdesign/core/Button';
 import { List, ListItem } from '@astryxdesign/core/List';
 import { Text } from '@astryxdesign/core/Text';
 import { TextInput } from '@astryxdesign/core/TextInput';
-import { type ReactNode, useState } from 'react';
+import { type ReactNode, type Ref, useRef, useState } from 'react';
 import type { DesktopBridge, RecentFolder } from '../desktop';
 import { folderName } from './Home';
 import { NestAction } from './Nest';
@@ -106,15 +106,15 @@ const CLONE_FORM_ID = 'clone-form';
 
 /**
  * The clone form: a repository's address and, if wanted, a folder name. It opens with the address field focused,
- * since pressing the egg was a request to type one, and empties itself once a clone has succeeded.
+ * since pressing the egg was a request to type one. What was typed stays while a clone runs and after one fails; a
+ * clone that works shuts the form.
  */
 function CloneForm({
   cloning,
   onClone,
 }: {
   cloning: boolean;
-  /** Clones, and resolves to whether it worked. */
-  onClone: (url: string, name: string) => Promise<boolean>;
+  onClone: (url: string, name: string) => Promise<void>;
 }): ReactNode {
   const [url, setUrl] = useState('');
   const [name, setName] = useState('');
@@ -124,12 +124,7 @@ function CloneForm({
       className="inline-form nest-form"
       onSubmit={(e) => {
         e.preventDefault();
-        if (cloning) return;
-        void onClone(url, name).then((cloned) => {
-          if (!cloned) return;
-          setUrl('');
-          setName('');
-        });
+        if (!cloning) void onClone(url, name);
       }}
     >
       <TextInput
@@ -150,9 +145,42 @@ function CloneForm({
   );
 }
 
+/** What a clone does to the page, one step at a time, so the order can be tested without a browser. */
+export interface CloneSteps {
+  clone: () => Promise<unknown>;
+  setCloning: (cloning: boolean) => void;
+  /** Shuts the clone form. */
+  shut: () => void;
+  /** Puts the keyboard's focus on the egg. */
+  focusEgg: () => void;
+  reload: () => void;
+  fail: (e: Error) => void;
+}
+
+/**
+ * Clones a repository. When it works the form shuts, and the focus goes back to the egg that opened it: the field or
+ * button that had the focus is gone with the form, and a focus left on nothing starts the next Tab from the top of
+ * the page. Then the list reloads, where the new row is the answer. When it fails the form stays as it was, with the
+ * reason over the list.
+ */
+export async function cloneProject(steps: CloneSteps): Promise<void> {
+  steps.setCloning(true);
+  try {
+    await steps.clone();
+    steps.shut();
+    steps.focusEgg();
+    steps.reload();
+  } catch (e) {
+    steps.fail(e as Error);
+  } finally {
+    steps.setCloning(false);
+  }
+}
+
 /**
  * The browser's Projects page once it knows what to show: the egg in the nest, which opens and shuts the clone form
  * under it, then the page's own messages (`children`), then the clones. `projects` is undefined while they load.
+ * While a clone runs the egg says so and does not shut the form, so the address typed stays in view until it ends.
  */
 export function ProjectsView({
   projects,
@@ -162,20 +190,28 @@ export function ProjectsView({
   onClone,
   onOpen,
   onRemove,
+  eggRef,
   children,
 }: {
   projects?: ProjectRow[];
   cloneOpen: boolean;
   onToggleClone: () => void;
   cloning: boolean;
-  onClone: (url: string, name: string) => Promise<boolean>;
+  onClone: (url: string, name: string) => Promise<void>;
   onOpen: (project: ProjectRow, mode: ProjectMode) => Promise<void>;
   onRemove: (project: ProjectRow) => Promise<void>;
+  eggRef?: Ref<HTMLButtonElement>;
   children?: ReactNode;
 }): ReactNode {
   return (
     <>
-      <NestAction label="Clone a repository" onPress={onToggleClone} controls={CLONE_FORM_ID} expanded={cloneOpen} />
+      <NestAction
+        label={cloning ? 'Cloning…' : 'Clone a repository'}
+        onPress={() => !cloning && onToggleClone()}
+        controls={CLONE_FORM_ID}
+        expanded={cloneOpen}
+        buttonRef={eggRef}
+      />
       {cloneOpen && <CloneForm cloning={cloning} onClone={onClone} />}
       {children}
       {projects?.length === 0 && <p className="nest-hint">No projects yet. Clone a repository to work on it.</p>}
@@ -190,7 +226,7 @@ export function ProjectsView({
 
 /**
  * The repositories cloned on the server: clone by URL (the egg in the nest opens the form), open one in code or work
- * mode, remove (which asks first). A clone that worked shuts the form, since the new row is the answer.
+ * mode, remove (which asks first).
  */
 export function ProjectsPage({
   request,
@@ -202,24 +238,18 @@ export function ProjectsPage({
   const [cloneOpen, setCloneOpen] = useState(false);
   const [cloning, setCloning] = useState(false);
   const [error, setError] = useState<string>();
+  const egg = useRef<HTMLButtonElement>(null);
   const projects = useLoad(async () => (await request('projects.list', {})).projects as ProjectRow[], []);
   const fail = (e: Error) => setError(e.message);
-  const clone = (url: string, name: string) => {
-    setCloning(true);
-    return request('projects.clone', cloneParams(url, name))
-      .then(
-        () => {
-          setCloneOpen(false);
-          projects.reload();
-          return true;
-        },
-        (e: Error) => {
-          fail(e);
-          return false;
-        },
-      )
-      .finally(() => setCloning(false));
-  };
+  const clone = (url: string, name: string) =>
+    cloneProject({
+      clone: () => request('projects.clone', cloneParams(url, name)),
+      setCloning,
+      shut: () => setCloneOpen(false),
+      focusEgg: () => egg.current?.focus(),
+      reload: projects.reload,
+      fail,
+    });
   return (
     <Page title="Projects" width="wide">
       <ProjectsView
@@ -230,6 +260,7 @@ export function ProjectsPage({
         onClone={clone}
         onOpen={(p, mode) => onOpen(p.path, mode).catch(fail)}
         onRemove={(p) => request('projects.remove', { name: p.name }).then(projects.reload, fail)}
+        eggRef={egg}
       >
         <ErrorLine text={error} onDismiss={() => setError(undefined)} />
         <LoadError what="projects" error={projects.error} onRetry={projects.reload} />

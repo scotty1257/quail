@@ -1,25 +1,29 @@
-import type { ReactNode } from 'react';
+import type { ReactNode, Ref } from 'react';
 import { EmptyNest, NestWithEgg } from '../pixel/Art';
 
 /**
  * A page's main action as the egg in the nest: one button, centred, holding the drawing and the words that say what
  * pressing it does. The words are its name, so what a screen reader says is what the page shows. `controls` is the
- * id of a form the button opens and shuts; with it the button says whether the form is open.
+ * id of a form the button opens and shuts; with it the button says whether the form is open. `buttonRef` reaches the
+ * button, for a page that hands the focus back to it.
  */
 export function NestAction({
   label,
   onPress,
   controls,
   expanded = false,
+  buttonRef,
 }: {
   label: string;
   onPress: () => void;
   controls?: string;
   expanded?: boolean;
+  buttonRef?: Ref<HTMLButtonElement>;
 }): ReactNode {
   return (
     <div className="nest-action">
       <button
+        ref={buttonRef}
         type="button"
         className="nest-button"
         onClick={onPress}

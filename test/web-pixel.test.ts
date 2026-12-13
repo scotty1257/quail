@@ -71,9 +71,9 @@ describe('the pixel components', () => {
   });
 
   it('Egg is a 14 by 16 canvas hidden from screen readers, sized by the class it is given', () => {
-    const out = html(createElement(Egg, { className: 'egg-lg' }));
+    const out = html(createElement(Egg, { className: 'egg-md' }));
     expect(out).toBe(
-      `<canvas class="pixel-egg egg-lg" width="${EGG_W}" height="${EGG_H}" aria-hidden="true"></canvas>`,
+      `<canvas class="pixel-egg egg-md" width="${EGG_W}" height="${EGG_H}" aria-hidden="true"></canvas>`,
     );
   });
 

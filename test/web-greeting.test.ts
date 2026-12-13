@@ -1,16 +1,27 @@
 import { describe, expect, it } from 'vitest';
 import { CHIRPS, chirp } from '../web/src/chirp';
-import { dayPart, GREETING_KEY, GREETINGS, greeting, readLastGreeting, writeLastGreeting } from '../web/src/greeting';
+import {
+  dayPart,
+  fitsHour,
+  GREETING_KEY,
+  GREETINGS,
+  greeting,
+  readLastGreeting,
+  refreshedGreeting,
+  writeLastGreeting,
+} from '../web/src/greeting';
 import { pickOther } from '../web/src/pick';
 
 /** A local time on one day, so the hour is the same in any time zone. */
 const at = (hour: number, minute = 0, ms = 0) => new Date(2026, 11, 13, hour, minute, 0, ms);
 
-/** What quail's voice rules out in a line: shouting, emoji and Title Case. */
+/** What quail's voice rules out in a line: shouting, emoji, a typewriter's apostrophe and Title Case. */
 function voiceFaults(text: string): string[] {
   const faults: string[] = [];
   if (text.includes('!')) faults.push('exclamation mark');
-  if (/[^\x20-\x7e]/.test(text)) faults.push('not plain ASCII (emoji or a curly quote)');
+  if (/\p{Extended_Pictographic}/u.test(text)) faults.push('emoji');
+  // The serif has a real apostrophe, so the lines use it.
+  if (/['"]/.test(text)) faults.push('a straight quote where a typographic one belongs');
   if (!/^[A-Z]/.test(text)) faults.push('does not start with a capital');
   if (!/[.?]$/.test(text)) faults.push('does not end with a full stop or question mark');
   // Sentence case: a capital only starts a sentence, or is the word "I".
@@ -56,6 +67,24 @@ describe('the home greeting', () => {
     }
   });
 
+  it('does not lean on one question: no closing sentence ends more than two lines', () => {
+    const endings = new Map<string, number>();
+    for (const { text } of GREETINGS) {
+      const ending = text.split(/(?<=[.?]) /).at(-1) ?? text;
+      endings.set(ending, (endings.get(ending) ?? 0) + 1);
+    }
+    expect([...endings].filter(([, count]) => count > 2)).toEqual([]);
+    expect(GREETINGS.length).toBeGreaterThanOrEqual(28);
+  });
+
+  it('keeps an early line to the early morning', () => {
+    const early = GREETINGS.find((g) => g.text.startsWith('Up with the birds'));
+    expect(early).toMatchObject({ when: 'morning', before: 9 });
+    for (let hour = 0; hour < 24; hour++)
+      expect(fitsHour(early as never, hour), `${hour}h`).toBe(hour >= 5 && hour < 9);
+    for (let ms = 0; ms < 400; ms++) expect(greeting(at(10, 0, ms)).text).not.toMatch(/^Up with the birds/);
+  });
+
   it('keys some lines to each part of the day and leaves others for any hour', () => {
     for (const part of ['morning', 'afternoon', 'evening', 'late'] as const) {
       expect(GREETINGS.filter((g) => g.when === part).length, part).toBeGreaterThanOrEqual(3);
@@ -75,7 +104,9 @@ describe('the home greeting', () => {
 
   it('only says a line that fits the hour, and says every line that does', () => {
     for (let hour = 0; hour < 24; hour++) {
-      const fits = GREETINGS.map((g, i) => ({ ...g, i })).filter((g) => !g.when || g.when === dayPart(hour));
+      const fits = GREETINGS.map((g, i) => ({ ...g, i })).filter(
+        (g) => (!g.when || g.when === dayPart(hour)) && (g.before === undefined || hour < g.before),
+      );
       const said = new Set<number>();
       for (let ms = 0; ms < 600; ms++) {
         const line = greeting(at(hour, ms % 60, ms));
@@ -110,6 +141,31 @@ describe('the home greeting', () => {
       last = line.index;
     }
     expect(new Set(run).size).toBeGreaterThanOrEqual(10);
+  });
+
+  it('picks again when home is come back to in another part of the day, and only then', () => {
+    const indexOf = (text: string) => GREETINGS.findIndex((g) => g.text === text);
+    const owl = { index: indexOf('Owl hours. What do you need?'), text: 'Owl hours. What do you need?' };
+    expect(owl.index).toBeGreaterThan(-1);
+    // Left open at 23:00 and looked at again at 08:00: a late-night line no longer fits.
+    const morning = refreshedGreeting(owl, at(8));
+    expect(morning.index).not.toBe(owl.index);
+    expect([undefined, 'morning']).toContain(GREETINGS[morning.index].when);
+    // Still night: the same line, and the same object, so nothing redraws.
+    expect(refreshedGreeting(owl, at(23, 30))).toBe(owl);
+    expect(refreshedGreeting(owl, at(2))).toBe(owl);
+    // A line for any hour never changes under the reader.
+    const any = { index: 1, text: GREETINGS[1].text };
+    expect(GREETINGS[1].when).toBeUndefined();
+    for (let hour = 0; hour < 24; hour++) expect(refreshedGreeting(any, at(hour))).toBe(any);
+    // The early line gives way once the early morning is over, though it is still morning.
+    const early = GREETINGS.findIndex((g) => g.before !== undefined);
+    const birds = { index: early, text: GREETINGS[early].text };
+    expect(refreshedGreeting(birds, at(7))).toBe(birds);
+    expect(refreshedGreeting(birds, at(10)).index).not.toBe(early);
+    // An index from an older pool is left alone rather than guessed at.
+    const stale = { index: 999, text: 'gone' };
+    expect(refreshedGreeting(stale, at(8))).toBe(stale);
   });
 
   it('is pure: the same moment and last line give the same greeting', () => {

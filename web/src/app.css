@@ -139,13 +139,16 @@
 /* == Frame == */
 
 /* One reading width: a form page, and the field rows on a wide page, stop here. */
+:root {
+  --quail-page-width: calc(var(--spacing-8) * 24);
+}
+
 /*
  * The title line: how far under the top of the window the sidebar's name and a page's title both stand, so the two
  * read as one line of type across the sidebar's edge. It is 48px: the main area's 16px padding and the 32px corner
  * egg, which therefore stands on the same line, as does the bird in the collapsed rail.
  */
 :root {
-  --quail-page-width: calc(var(--spacing-8) * 24);
   --quail-title-line: var(--spacing-12);
 }
 
@@ -159,9 +162,8 @@
 }
 
 /*
- * The art's sizes, always a whole multiple of its grid: 2x (an art pixel is --spacing-0-5, 2px) in the collapsed rail,
- * the phone bar and the chat area's corner, 3x in the sidebar heading, and 6x on the start screens, where the sign-in
- * card's egg matches the bird.
+ * The art's sizes, always a whole multiple of its grid: the small bird is 2x (an art pixel is --spacing-0-5, 2px) in
+ * the collapsed rail and the phone bar, as is the chat area's corner egg, and 3x in the sidebar heading.
  */
 .bird-sm,
 .egg-sm {
@@ -172,16 +174,13 @@
   --quail-pixel: calc(var(--spacing-0-5) * 1.5);
 }
 
-.bird-lg,
-.egg-lg {
-  --quail-pixel: calc(var(--spacing-0-5) * 3);
-}
-
 /*
- * The start screens' quail is drawn at 4px an art pixel, 160 by 128: its grid is twice as fine as the bird's, so it
- * is larger and sharper at once. The class on its box gives the speech bubble the same pixel to be placed by.
+ * The large quail of the start screens and the sign-in card is drawn at 4px an art pixel, 160 by 128: its grid is
+ * twice as fine as the small bird's, so it is larger and sharper at once. The sign-in card's egg stands beside it at
+ * the same pixel, and the class on the bird's box gives the speech bubble that pixel to be placed by.
  */
 .quail-lg,
+.egg-md,
 .home-bird {
   --quail-pixel: calc(var(--spacing-0-5) * 2);
 }
@@ -192,13 +191,13 @@
 }
 
 /*
- * The 6x bird with the egg beside it, both standing on one line as on the terminal's header card. The bird's art ends
- * in two empty columns and the egg's begins with one, so they need only a small gap.
+ * The large quail with the egg beside it, both standing on one line as on the terminal's header card. The quail's
+ * art ends in three empty columns and the egg's begins with one, so they need only a small gap.
  */
 .bird-and-egg {
   display: flex;
   align-items: flex-end;
-  gap: var(--spacing-3);
+  gap: var(--spacing-1);
 }
 
 /*
@@ -302,15 +301,26 @@ button.shell-recent {
 }
 
 /*
- * Recent's label, its date labels and its titles start where the pages' icons do, after a row's own 8px padding, as
- * the lists in the app the owner modelled this on do: a title gets the icon's width back before its ellipsis. A date
- * label is the title of one of Astryx's sections, whose header is the section's first child; StyleX gives it no class
- * of its own.
+ * Recent's label and its date labels start where the pages' icons do, after a row's own 8px padding. A date label is
+ * the title of one of Astryx's sections, whose header is the section's first child; StyleX gives it no class of its
+ * own.
  */
 .shell-recent-label,
-.shell-recent-group > :first-child,
-.shell-recent-title {
+.shell-recent-group > :first-child {
   padding-inline-start: var(--spacing-2);
+}
+
+/*
+ * A conversation's row is one of Astryx's own, like a page's, so its speech bubble stands in the pages' icon column
+ * and its title on their text line; without the icon the titles read as loose text under the pages. The bubble is
+ * quieter than a page's icon, since eight of them repeat, and the open conversation's follows its row.
+ */
+.shell-recent-title svg {
+  color: var(--color-text-secondary);
+}
+
+.shell-recent-title[aria-current="page"] svg {
+  color: inherit;
 }
 
 /*
@@ -562,8 +572,10 @@ button.shell-account:focus-visible {
 }
 
 /*
- * A page's head ends on the title line (the main area pads 16px above it), with the title and any buttons standing
- * on its bottom edge. The title's box is trimmed to its capitals and its baseline, so that edge is the baseline.
+ * A page's head: the title, and any buttons beside it, standing on the row's bottom edge. The title's box ends on the
+ * title line (the main area pads 16px above it) and the title's own text box is trimmed to its capitals and its
+ * baseline, so that edge is the baseline. The height is on the title's box and not on the row: on a phone a page's
+ * buttons wrap under the title, and a row-high rule then left that page's title higher than every other's.
  */
 .page-head {
   display: flex;
@@ -573,9 +585,19 @@ button.shell-account:focus-visible {
   gap: var(--spacing-3);
   /* Buttons that wrap under the title on a phone clear its descenders, which the trimmed box no longer holds. */
   row-gap: var(--spacing-5);
-  min-block-size: calc(var(--quail-title-line) - var(--spacing-4));
   /* What follows starts a row's gap under the baseline, where it used to start under the title's whole line box. */
   margin-block-end: var(--spacing-2);
+}
+
+.page-title {
+  display: flex;
+  align-items: flex-end;
+  min-block-size: calc(var(--quail-title-line) - var(--spacing-4));
+}
+
+/* A long title wraps inside its box instead of widening the row. */
+.page-title > * {
+  min-width: 0;
 }
 
 .page-head > :first-child {
@@ -647,9 +669,11 @@ button.shell-account:focus-visible {
 }
 
 /*
- * The egg in the nest: a page's main action, centred over its list. The drawing scales with the page in whole art
- * pixels, from 4px on a phone to 8px in a wide window (the nest is 48 wide, and 100cqi / 90 leaves it about half the
- * page). The nest is see-through, a backdrop; the egg and the words under it are not.
+ * The egg in the nest: a page's main action, centred over its list. The drawing scales with the window in whole art
+ * pixels, from 3px to 8px: by the page's width (the nest is 48 wide, and 100cqi / 88 leaves it a little over half the
+ * page: 4px on a 390px phone) and by the window's height (25 rows of art at a 120th of it are about a fifth),
+ * whichever is tighter, so a wide, short window does not give the nest half its height. The height is the shell's
+ * own, which follows a phone's keyboard. The nest is see-through, a backdrop; the egg and the words under it are not.
  */
 .nest-action {
   display: flex;
@@ -659,7 +683,11 @@ button.shell-account:focus-visible {
 }
 
 .nest-button {
-  --quail-pixel: clamp(var(--spacing-1), round(down, calc(100cqi / 90), 1px), var(--spacing-2));
+  --quail-pixel: clamp(
+    calc(var(--spacing-0-5) * 1.5),
+    round(down, min(calc(100cqi / 88), calc(var(--viewport-height, 100dvh) / 120)), 1px),
+    var(--spacing-2)
+  );
 
   display: flex;
   flex-direction: column;
@@ -675,37 +703,42 @@ button.shell-account:focus-visible {
   outline-offset: var(--focus-outline-offset);
 }
 
+/* Solid under the pointer or the keyboard's focus, and only then: an open clone form does not hold it lit. */
 .nest-button .pixel-nest {
   opacity: 0.6;
   transition: opacity var(--duration-fast);
 }
 
-.nest-button:hover .pixel-nest,
-.nest-button:focus-visible .pixel-nest,
-.nest-button[aria-expanded="true"] .pixel-nest {
+.nest-button:focus-visible .pixel-nest {
   opacity: 1;
 }
 
-/* The egg lifts one art pixel under the pointer: it is the thing to press. */
-.nest-button .nest-egg {
-  transition: translate var(--duration-fast);
+/* Only where there is a pointer to hover with: on a touch screen a tap would leave the nest and the words lit. */
+@media (hover: hover) {
+  .nest-button:hover .pixel-nest {
+    opacity: 1;
+  }
+
+  .nest-button:hover .nest-label {
+    background-image: linear-gradient(var(--color-overlay-hover), var(--color-overlay-hover));
+  }
 }
 
-.nest-button:hover .nest-egg {
-  translate: 0 calc(var(--quail-pixel) * -1);
-}
-
-.nest-button:active .nest-egg {
-  translate: 0 0;
-}
-
-/* The words are drawn as Astryx draws a primary button, so the egg reads as a button and not as a picture. */
+/*
+ * The words are drawn as Astryx draws a primary button, so the egg reads as a button and not as a picture, and they
+ * answer the pointer as one does: Astryx's hover and pressed overlays laid over the accent.
+ */
 .nest-label {
   padding: var(--spacing-1-5) var(--spacing-4);
   border-radius: var(--radius-element);
   background-color: var(--color-accent);
   color: var(--color-on-accent);
   font-weight: var(--font-weight-medium);
+  transition: background-image var(--duration-fast);
+}
+
+.nest-button:active .nest-label {
+  background-image: linear-gradient(var(--color-overlay-pressed), var(--color-overlay-pressed));
 }
 
 /* The clone form opens under the egg, centred like it. */
@@ -720,12 +753,16 @@ button.shell-account:focus-visible {
   text-align: center;
 }
 
-/* An empty page: a small empty nest over the sentence that says what to do, centred, with room around it. */
+/*
+ * An empty page: a small empty nest over the sentence that says what to do, with room around it. It is centred on
+ * the reading width, the column a page's fields use, not on the whole of a wide page.
+ */
 .empty-state {
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: var(--spacing-3);
+  max-width: var(--quail-page-width);
   padding-block: var(--spacing-8);
   text-align: center;
 }
@@ -737,12 +774,8 @@ button.shell-account:focus-visible {
 
 @media (prefers-reduced-motion: reduce) {
   .nest-button .pixel-nest,
-  .nest-button .nest-egg {
+  .nest-label {
     transition: none;
-  }
-
-  .nest-button:hover .nest-egg {
-    translate: 0 0;
   }
 }
 
@@ -1102,14 +1135,6 @@ button.row-title:disabled {
   box-shadow: inset 0 0 0 1px var(--color-border);
 }
 
-/* The page when nothing is saved: the one empty state, alone under the heading. */
-.session-empty {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: var(--spacing-3);
-}
-
 /* Select all, the count and Delete selected stay in reach while a long list scrolls under them. */
 .session-select {
   position: sticky;
@@ -1428,6 +1453,8 @@ button.row-title:disabled {
   min-width: 0;
   min-block-size: 100%;
   margin-inline: auto;
+  /* The speech bubble measures the room beside the bird from the column's width. */
+  container-type: inline-size;
 }
 
 /*
@@ -1438,6 +1465,8 @@ button.row-title:disabled {
   margin: 0;
   font-weight: var(--font-weight-normal);
   overflow-wrap: anywhere;
+  /* Where it wraps (a phone), the lines are evened out, so the last is never one word alone. */
+  text-wrap: balance;
 }
 
 /*
@@ -1491,16 +1520,16 @@ button.row-title:disabled {
 
 /*
  * The speech bubble: beside the bird's head, level with its bill, with a tail pointing back at it. It is always in
- * the page (it is the live region the line is announced from) and shows only while it has words. It takes no room,
- * and clicks pass through it. It is wide enough for the longest line (192px), which still fits beside the bird on a
- * phone.
+ * the page and shows only while the bird is speaking; it keeps its last line as it fades, so it never shows as an
+ * empty pill. It takes no room, and clicks pass through it. It is wide enough for the longest line (192px), and never
+ * wider than the room beside the bird, so on a narrow phone the line wraps instead of running off the screen.
  */
 .chirp {
   position: absolute;
   inset-block-start: calc(var(--quail-pixel) * 7);
   inset-inline-start: calc(100% + var(--spacing-1));
   inline-size: max-content;
-  max-inline-size: calc(var(--spacing-8) * 6);
+  max-inline-size: min(calc(var(--spacing-8) * 6), calc(100cqi - var(--quail-pixel) * 40 - var(--spacing-1)));
   margin: 0;
   padding: var(--spacing-1-5) var(--spacing-3);
   border: 1px solid var(--color-border);
@@ -1510,6 +1539,7 @@ button.row-title:disabled {
   color: var(--color-text-primary);
   opacity: 0;
   pointer-events: none;
+  text-wrap: balance;
   transition: opacity var(--duration-fast);
 }
 
@@ -1528,7 +1558,6 @@ button.row-title:disabled {
 .empty-conversation .chirp {
   max-inline-size: min(calc(var(--spacing-8) * 6), calc(50cqi - var(--quail-pixel) * 20 - var(--spacing-1)));
   text-align: start;
-  text-wrap: balance;
 }
 
 /*
