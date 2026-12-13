@@ -469,22 +469,25 @@ button.shell-account:focus-visible {
 }
 
 /*
- * A page's title is set in the display serif, like the home greeting: the two places a page introduces itself. The
- * serif reads lighter than the sans at one weight, so it takes medium, and large type tracks tighter. Section
- * headings and a reply's own headings stay in the interface face.
+ * A page's title is set in the display serif, Besley, like the home greeting: the two places a page introduces
+ * itself. Large type tracks tighter. Section headings and a reply's own headings stay in the interface face.
  */
 .page-head h1,
 .sign-in h1,
 .home-greeting {
   font-family: var(--font-family-display);
-  font-weight: var(--font-weight-medium);
   letter-spacing: var(--quail-tracking-display);
 }
 
-/* A serif looks smaller than a sans of the same size, so a title steps up to stay above its section headings. */
+/*
+ * Besley is a wide slab with tall capitals (three quarters of its size), so a title is set between Astryx's two
+ * largest heading sizes, at 27px: its capitals then stand as tall as the 30px serif it replaced, above the section
+ * headings under it. At that size it takes medium, to hold its own beside the semibold name in the sidebar.
+ */
 .page-head h1,
 .sign-in h1 {
-  font-size: var(--font-size-3xl);
+  font-size: calc(var(--font-size-2xl) * 1.125);
+  font-weight: var(--font-weight-medium);
   line-height: var(--quail-heading-leading);
 }
 
@@ -1208,9 +1211,13 @@ button.row-title:disabled {
   margin-inline: auto;
 }
 
-/* The greeting: large type in the primary colour, under the bird. */
+/*
+ * The greeting: large type in the primary colour, under the bird. It is a sentence, not a label, so it takes Besley's
+ * regular weight at the full display size; medium read as shouting at this width.
+ */
 .home-greeting {
   margin: 0;
+  font-weight: var(--font-weight-normal);
   overflow-wrap: anywhere;
 }
 

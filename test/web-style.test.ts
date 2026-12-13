@@ -177,7 +177,8 @@ describe('the browser stylesheet', () => {
       const styles = (family: string) =>
         [...new Set(faces.filter((f) => f.family === family).map((f) => f.style))].sort();
       expect(styles('Instrument Sans')).toEqual(['italic', 'normal']);
-      expect(styles('Newsreader')).toEqual(['italic', 'normal']);
+      // The serif is never set in italic (a greeting and titles), so only its roman file ships.
+      expect(styles('Besley')).toEqual(['normal']);
       expect(styles('JetBrains Mono')).toEqual(['normal']);
     });
 
@@ -188,7 +189,7 @@ describe('the browser stylesheet', () => {
         expect(bytes.length, file).toBeGreaterThan(8000);
       }
       expect(readdirSync(join(ROOT, 'web', 'fonts')).sort()).toEqual([...FONT_FILES, ...FONT_LICENSES].sort());
-      for (const family of ['instrument-sans', 'newsreader', 'jetbrains-mono']) {
+      for (const family of ['instrument-sans', 'besley', 'jetbrains-mono']) {
         const licence = join(ROOT, 'web', 'fonts', `OFL-${family}.txt`);
         expect(existsSync(licence), licence).toBe(true);
         expect(readFileSync(licence, 'utf8')).toContain('SIL OPEN FONT LICENSE Version 1.1');
@@ -200,7 +201,32 @@ describe('the browser stylesheet', () => {
       expect(token('font-family-body')).toMatch(/^"Instrument Sans", -apple-system, .*sans-serif$/);
       expect(token('font-family-heading')).toBe('var(--font-family-body)');
       expect(token('font-family-code')).toMatch(/^"JetBrains Mono", ui-monospace, .*monospace$/);
-      expect(token('font-family-display')).toMatch(/^"Newsreader", .*Georgia, serif$/);
+      expect(token('font-family-display')).toMatch(/^"Besley", .*Georgia, serif$/);
+    });
+
+    it("declares the serif over the whole of its weight axis, and carries the Besley project's own licence", () => {
+      const besley = /@font-face\s*\{([^}]*"Besley"[^}]*)\}/.exec(FONTS)?.[1] ?? '';
+      // Besley's variable file runs from Regular to Black.
+      expect(besley).toMatch(/font-weight:\s*400 900;/);
+      expect(besley).toContain('url("/fonts/besley-latin-wght-normal.woff2")');
+      const licence = readFileSync(join(ROOT, 'web', 'fonts', 'OFL-besley.txt'), 'utf8');
+      expect(licence).toMatch(/^Copyright 2020 The Besley Project Authors/);
+    });
+
+    it('names the serif it replaced nowhere: no file, stylesheet, page, build script or doc', () => {
+      // Spelled in two parts so this file does not match itself.
+      const gone = new RegExp(['news', 'reader'].join(''), 'i');
+      const texts = (dir: string): string[] =>
+        readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
+          const path = join(dir, e.name);
+          if (e.isDirectory()) return texts(path);
+          return /\.(ts|tsx|css|html|js|mjs|md|json|webmanifest|txt)$/.test(e.name) ? [path] : [];
+        });
+      const named = ['web', 'src', 'scripts', 'electron', 'docs', 'test']
+        .flatMap((dir) => texts(join(ROOT, dir)))
+        .filter((path) => gone.test(path) || gone.test(readFileSync(path, 'utf8')));
+      expect(named.map((path) => path.slice(ROOT.length + 1))).toEqual([]);
+      expect(readdirSync(join(ROOT, 'web', 'fonts')).filter((f) => gone.test(f))).toEqual([]);
     });
 
     it("preloads the body face and the greeting's serif from their stable paths, as fonts the stylesheet can reuse", () => {
@@ -208,7 +234,7 @@ describe('the browser stylesheet', () => {
       // The greeting is the first thing on the home page, so its face is fetched with the body's.
       expect(links.map((l) => /href="([^"]+)"/.exec(l)?.[1])).toEqual([
         '/fonts/instrument-sans-latin-wght-normal.woff2',
-        '/fonts/newsreader-latin-wght-normal.woff2',
+        '/fonts/besley-latin-wght-normal.woff2',
       ]);
       for (const link of links) {
         expect(link).toContain('as="font"');
@@ -262,10 +288,13 @@ describe('the browser stylesheet', () => {
       expect(users.sort()).toEqual(['.home-greeting', '.page-head h1', '.sign-in h1']);
       expect(rule('.home-greeting')).toContain('letter-spacing: var(--quail-tracking-display)');
       expect(rule('.md h1')).toContain('font-family: var(--font-family-heading)');
-      // The serif is set a step larger than Astryx's first heading, so a title outranks the sans headings under it.
-      expect(rule('.page-head h1')).toContain('font-size: var(--font-size-3xl)');
+      // Besley's capitals are tall, so a title sits between Astryx's two largest heading sizes and still outranks
+      // the sans headings under it; it is medium, and the greeting, a sentence, regular.
+      expect(rule('.page-head h1')).toContain('font-size: calc(var(--font-size-2xl) * 1.125)');
+      expect(rule('.page-head h1')).toContain('font-weight: var(--font-weight-medium)');
+      expect(rule('.home-greeting')).toContain('font-weight: var(--font-weight-normal)');
       expect(Number.parseFloat(neutralTheme.tokens['--font-size-3xl'])).toBeGreaterThan(
-        Number.parseFloat(neutralTheme.tokens['--font-size-2xl']),
+        Number.parseFloat(neutralTheme.tokens['--font-size-2xl']) * 1.125,
       );
     });
 

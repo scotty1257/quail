@@ -48,22 +48,23 @@ async function layerRulesCss() {
 
 /**
  * The vendored font files in web/fonts, by name: the only files copied to the client's fonts/ folder. Each is a
- * variable woff2 from the Fontsource CDN (the family's latin or latin-ext subset), committed with its family's Open
- * Font License, so the build needs no font package and the page fetches nothing from another origin.
+ * variable woff2 (the family's latin or latin-ext subset), committed with its family's Open Font License, so the
+ * build needs no font package and the page fetches nothing from another origin. Instrument Sans and JetBrains Mono
+ * are from the Fontsource CDN; Besley is the latin subset Google Fonts serves of ofl/besley in google/fonts
+ * (version 2.001), with the OFL.txt from that folder.
  */
 export const FONT_FILES = [
   'instrument-sans-latin-wght-normal.woff2',
   'instrument-sans-latin-wght-italic.woff2',
   'instrument-sans-latin-ext-wght-normal.woff2',
   'instrument-sans-latin-ext-wght-italic.woff2',
-  'newsreader-latin-wght-normal.woff2',
-  'newsreader-latin-wght-italic.woff2',
+  'besley-latin-wght-normal.woff2',
   'jetbrains-mono-latin-wght-normal.woff2',
   'jetbrains-mono-latin-ext-wght-normal.woff2',
 ];
 
 /** The licence texts that travel with the fonts wherever they are copied, as the Open Font License asks. */
-export const FONT_LICENSES = ['OFL-instrument-sans.txt', 'OFL-newsreader.txt', 'OFL-jetbrains-mono.txt'];
+export const FONT_LICENSES = ['OFL-instrument-sans.txt', 'OFL-besley.txt', 'OFL-jetbrains-mono.txt'];
 
 /** Copies one vendored font, stopping the build if the file is not a woff2 (a truncated or replaced download). */
 function copyFont(file, outdir) {

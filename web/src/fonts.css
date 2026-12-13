@@ -1,13 +1,14 @@
 /*
  * quail's three typefaces, as variable woff2 files kept in web/fonts (each family's Open Font License is beside
  * them) and served by quail itself at /fonts/, so no request leaves the origin and the page's policy needs no font
- * host. Instrument Sans is the interface and body face, Newsreader the display serif (the home greeting and page
- * titles only) and JetBrains Mono the code face. astryx.css names them in the --font-family-* tokens.
+ * host. Instrument Sans is the interface and body face, Besley the display serif (the home greeting and page
+ * titles only, never in italic, so only its roman file ships) and JetBrains Mono the code face. astryx.css names
+ * them in the --font-family-* tokens.
  *
  * font-display: swap draws text at once in the system fallback and swaps the face in when it arrives; from the same
  * machine or origin that is within a frame or two. The latin files carry English; the small latin-ext files load
  * only when a page shows a character in their range. The URLs are absolute and stable (scripts/web-build.mjs copies
- * the files rather than hashing them), so index.html can preload the body face.
+ * the files rather than hashing them), so index.html can preload the body face and the serif.
  */
 
 @font-face {
@@ -55,22 +56,11 @@
 }
 
 @font-face {
-  font-family: "Newsreader";
+  font-family: "Besley";
   font-style: normal;
-  font-weight: 200 800;
+  font-weight: 400 900;
   font-display: swap;
-  src: url("/fonts/newsreader-latin-wght-normal.woff2") format("woff2");
-  unicode-range:
-    U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
-    U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
-}
-
-@font-face {
-  font-family: "Newsreader";
-  font-style: italic;
-  font-weight: 200 800;
-  font-display: swap;
-  src: url("/fonts/newsreader-latin-wght-italic.woff2") format("woff2");
+  src: url("/fonts/besley-latin-wght-normal.woff2") format("woff2");
   unicode-range:
     U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
     U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
