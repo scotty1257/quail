@@ -64,6 +64,18 @@ struct FixtureTests {
         }
     }
 
+    @Test func aCompactionSaysHowFullTheContextWasAsAShare() {
+        func compacted(_ before: String) -> String {
+            #"{"kind":"event","sessionId":"s1","seq":3,"event":{"type":"compacted","before":\#(before)}}"#
+        }
+        for before in ["0", "0.5", "0.867", "1", "1.04"] {
+            #expect(decodes(compacted(before)), "\(before) should decode")
+        }
+        for before in ["-0.1", #""0.867""#, "null"] {
+            #expect(failureCode(compacted(before)) == .invalid, "\(before) should be refused")
+        }
+    }
+
     @Test func aRequestIsCheckedAgainstTheParamsOfItsMethod() {
         let line = #"{"kind":"request","requestId":"r1","method":"session.close","params":{"sessionId":"s1","text":"hi"}}"#
         #expect(failureCode(line) == .invalid)

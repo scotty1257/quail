@@ -76,7 +76,12 @@ const agentEventSchemas = {
     risk: riskSchema.optional(),
   }),
   compacting: z.strictObject({ type: z.literal('compacting') }),
-  compacted: z.strictObject({ type: z.literal('compacted'), before: count }),
+  /**
+   * `before` is how full the usable context was when the summary started, as a share: `Session.contextUsage`, so
+   * 0.867 is 87% and a context that overflowed is above 1. It was declared a whole count, which refused every real
+   * one: the stdio transport dropped the frame and a client never heard the compaction finish.
+   */
+  compacted: z.strictObject({ type: z.literal('compacted'), before: z.number().nonnegative() }),
   escalated: z.strictObject({
     type: z.literal('escalated'),
     from: z.string(),

@@ -1,6 +1,6 @@
 {"seq":1,"controller":{"kind":"turn.started","turnId":"t1","input":"Keep going."}}
 {"seq":2,"event":{"type":"compacting"}}
-{"seq":3,"event":{"type":"compacted","before":42}}
+{"seq":3,"event":{"type":"compacted","before":0.867}}
 {"seq":4,"event":{"type":"request","promptTokens":900,"newTokens":900}}
 {"seq":5,"event":{"type":"text","text":"Picking up where we left off: "}}
 {"seq":6,"event":{"type":"text","text":"the parser is ready."}}

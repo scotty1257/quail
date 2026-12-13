@@ -45,7 +45,7 @@ const FIXTURES: Record<Block['kind'], Block> = {
     ],
   },
   notice: { id: 'f', kind: 'notice', turnId: t, text: 'Remembered 2 things about you.', ends: false },
-  compaction: { id: 'g', kind: 'compaction', turnId: t, state: 'done', before: 41000 },
+  compaction: { id: 'g', kind: 'compaction', turnId: t, state: 'done', before: 0.867 },
   escalation: { id: 'h', kind: 'escalation', turnId: t, from: 'small', to: 'big', reason: 'two failed edits' },
   approval: {
     id: 'i',
@@ -74,7 +74,7 @@ describe('the transcript', () => {
       tool: 'src/parser.ts',
       plan: 'Write the test',
       notice: 'Remembered 2 things',
-      compaction: '41',
+      compaction: '87% full',
       escalation: 'two failed edits',
       approval: 'npm test',
     };
@@ -659,6 +659,20 @@ describe('tool rows, plan steps and thinking', () => {
     expect(out).toContain('data-sender="user"');
     expect(out).toMatch(/class="astryx-chat-message-bubble[^"]*user-bubble"/);
     expect(render([FIXTURES.assistant])).toContain('data-sender="assistant"');
+  });
+
+  it('says how full the context was before a compaction as a share, as the terminal does', () => {
+    const line = (block: object) => render([{ ...FIXTURES.compaction, ...block } as Block]);
+    expect(line({ before: 0.867 })).toContain('Summarised the earlier conversation. The context was 87% full.');
+    expect(line({ before: 1.04 })).toContain('The context was 104% full.');
+    // Never as a count of tokens, which is what a share printed as it comes would look like.
+    expect(line({ before: 0.867 })).not.toContain('tokens');
+    expect(line({ before: 0.867 })).not.toContain('0.867');
+    expect(line({ before: undefined })).toContain('Summarised the earlier conversation.');
+    expect(line({ before: undefined })).not.toContain('full');
+    expect(line({ state: 'running', before: undefined })).toContain(
+      'Making room: summarising the earlier conversation…',
+    );
   });
 
   it('sets no inline style of quail’s own', () => {

@@ -7,13 +7,15 @@ import { describe, expect, it } from 'vitest';
 import type { AgentEvent } from '../src/agent/events';
 
 /**
- * Replay fixtures: eight recorded agent event streams under test/fixtures/desktop/v1/streams. The TypeScript reducer,
+ * Replay fixtures: recorded agent event streams under test/fixtures/desktop/v1/streams. The TypeScript reducer,
  * the protocol schemas and the Swift decoder all replay these same bytes, so they must agree on one wire format.
  *
  * - text-commit: a request, streamed text, and an assistant message equal to the deltas; the turn ends done.
  * - tool-read: a read_file call (safe risk) with its result, a second request, then the answer.
  * - edit-approval: an edit_file call (write risk) that waits for approval.requested and approval.answered.
- * - compaction: the context is compacted (compacting, compacted before 42), then a normal reply.
+ * - compaction: the context is compacted (compacting, then compacted with how full it was, 0.867 of the usable
+ *   context), then a normal reply.
+ * - compaction-unfinished: the same turn when the summary does not finish: compacting, no compacted, then the reply.
  * - escalation: the turn moves from the small model to a heavier one mid-turn (escalated), then replies.
  * - watchdog-discard: text, a discard notice (the watchdog retried), then fresh text; only the fresh text is the answer.
  * - plan: plan mode on (mode), a three-step plan with pending, in_progress and done steps, then text.
@@ -23,7 +25,7 @@ import type { AgentEvent } from '../src/agent/events';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const streamsDir = join(root, 'test', 'fixtures', 'desktop', 'v1', 'streams');
 const script = join(root, 'scripts', 'replay-fixture.mjs');
-const FIXTURE_COUNT = 9;
+const FIXTURE_COUNT = 10;
 
 type Loose = Record<string, unknown>;
 interface Frame {
@@ -110,7 +112,7 @@ function finalAssistantContent(frames: Frame[]): unknown {
 }
 
 describe('replay fixtures', () => {
-  it('has exactly nine stream fixtures', () => {
+  it('has exactly ten stream fixtures', () => {
     expect(fixtureFiles()).toHaveLength(FIXTURE_COUNT);
   });
 

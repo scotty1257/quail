@@ -7,7 +7,7 @@
       "turnId": "t1"
     },
     {
-      "before": 42,
+      "before": 0.867,
       "id": "t1:2",
       "kind": "compaction",
       "state": "done",

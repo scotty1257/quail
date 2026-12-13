@@ -409,13 +409,7 @@ function BlockView({
     case 'notice':
       return <ChatSystemMessage>{block.text}</ChatSystemMessage>;
     case 'compaction':
-      return (
-        <ChatSystemMessage>
-          {block.state === 'running'
-            ? 'Making room: summarising the earlier conversation…'
-            : `Summarised the earlier conversation${block.before ? ` (${block.before.toLocaleString('en')} tokens)` : ''}.`}
-        </ChatSystemMessage>
-      );
+      return <ChatSystemMessage>{compactionLine(block.state, block.before)}</ChatSystemMessage>;
     case 'escalation':
       return (
         <ChatSystemMessage>
@@ -432,6 +426,18 @@ function BlockView({
 /** Longest label and detail a row shows whole on a desktop; past these the line is cut and the panel has the rest. */
 export const LABEL_FITS = 48;
 export const DETAIL_FITS = 40;
+
+/**
+ * The line for a compaction. `before` is the share of the usable context that was in use when the summary started
+ * (0.867, or above 1 for a context that overflowed), so it is said as the terminal says it: a percentage, never a
+ * count of tokens. A finished compaction with no share says only that it happened.
+ */
+function compactionLine(state: 'running' | 'done', before: number | undefined): string {
+  if (state === 'running') return 'Making room: summarising the earlier conversation…';
+  const share = before !== undefined && Number.isFinite(before) && before > 0 ? Math.round(before * 100) : undefined;
+  const was = share === undefined ? '' : ` The context was ${share}% full.`;
+  return `Summarised the earlier conversation.${was}`;
+}
 
 const isMine = (block: { name: string; label: string }, output: LastOutput | undefined): output is LastOutput =>
   output !== undefined && output.name === block.name && output.label === block.label;

@@ -35,6 +35,7 @@ export type Block =
     }
   | { id: string; kind: 'plan'; turnId: string; steps: PlanStep[] }
   | { id: string; kind: 'notice'; turnId: string; text: string; ends: boolean }
+  /** `before` is the share of the usable context in use when the summary started (0.867 is 87%), not a count. */
   | { id: string; kind: 'compaction'; turnId: string; state: 'running' | 'done'; before?: number }
   | { id: string; kind: 'escalation'; turnId: string; from: string; to: string; reason: string }
   | {

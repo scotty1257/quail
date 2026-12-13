@@ -55,10 +55,18 @@ private func userFrame(seq: Int, input: String) -> (seq: Int, body: EventBody) {
     (seq, .controller(kind: "turn.started", fields: ["kind": .string("turn.started"), "turnId": .string("t1"), "input": .string(input)]))
 }
 
+private func compacting(seq: Int) -> (seq: Int, body: EventBody) {
+    (seq, .event(type: "compacting", fields: ["type": .string("compacting")]))
+}
+
+private func compacted(seq: Int, before: Double) -> (seq: Int, body: EventBody) {
+    (seq, .event(type: "compacted", fields: ["type": .string("compacted"), "before": .number(before)]))
+}
+
 struct GoldenTranscriptTests {
     @Test func everyStreamFoldsToItsGoldenTranscript() throws {
         let names = try streamNames()
-        #expect(names.count == 9)
+        #expect(names.count == 10)
         for name in names {
             let actual = try replayStream(name).json()
             let golden = try #require(JSONValue.parse(try fixtureText("transcripts/\(name).json")))
@@ -82,6 +90,44 @@ struct ReducerRuleTests {
         let gapped = replay(stream.filter { $0.seq != 3 })
         #expect(gapped.gapDetected == true)
         #expect(gapped.lastSeq == stream.last?.seq)
+    }
+
+    @Test func aCompactionKeepsTheShareTheEngineSent() {
+        let state = replay([userFrame(seq: 1, input: "Keep going."), compacting(seq: 2), compacted(seq: 3, before: 0.867)])
+        #expect(state.blocks.last?.kind == .compaction(state: .done, before: 0.867))
+    }
+
+    @Test func aCompactionStillRunningAtTheNextRequestIsDropped() {
+        let running = replay([userFrame(seq: 1, input: "Keep going."), compacting(seq: 2)])
+        #expect(running.blocks.last?.kind == .compaction(state: .running, before: nil))
+        let moved = reduce(running, seq: 3, body: .event(type: "request", fields: [
+            "type": .string("request"), "promptTokens": .number(900), "newTokens": .number(900),
+        ]))
+        #expect(moved.blocks.map(\.kind) == [.user(text: "Keep going.")])
+    }
+
+    @Test func aCompactionStillRunningWhenTheTurnEndsIsDropped() {
+        let state = replay([
+            userFrame(seq: 1, input: "Keep going."), compacting(seq: 2),
+            (3, .controller(kind: "turn.ended", fields: [
+                "kind": .string("turn.ended"), "turnId": .string("t1"), "outcome": .string("interrupted"),
+            ])),
+        ])
+        #expect(state.blocks.map(\.kind) == [.user(text: "Keep going.")])
+        #expect(state.outcome == .interrupted)
+    }
+
+    @Test func aFinishedCompactionStaysThroughTheNextRequestAndTheEndOfTheTurn() {
+        let state = replay([
+            userFrame(seq: 1, input: "Keep going."), compacting(seq: 2), compacted(seq: 3, before: 0.867),
+            (4, .event(type: "request", fields: [
+                "type": .string("request"), "promptTokens": .number(900), "newTokens": .number(900),
+            ])),
+            (5, .controller(kind: "turn.ended", fields: [
+                "kind": .string("turn.ended"), "turnId": .string("t1"), "outcome": .string("done"),
+            ])),
+        ])
+        #expect(state.blocks.last?.kind == .compaction(state: .done, before: 0.867))
     }
 
     @Test func aContextBlockIsHiddenFromTheUserTextAndCounted() {

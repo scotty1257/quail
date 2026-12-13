@@ -78,7 +78,7 @@ function applyController(
     case 'turn.started':
       return startTurn(state, frame, line);
     case 'turn.ended':
-      return { ...state, outcome: line.outcome, blocks: state.blocks.map(stopStreaming) };
+      return { ...state, outcome: line.outcome, blocks: withoutRunningCompaction(state.blocks).map(stopStreaming) };
     case 'approval.requested':
       return append(state, {
         id: idFor(turnOf(state), seq),
@@ -138,6 +138,7 @@ function applyEvent(state: TranscriptState, frame: { seq: number; at?: number; e
   const id = idFor(turn, frame.seq);
   switch (event?.type) {
     case 'request':
+      return withBlocks(state, withoutRunningCompaction(state.blocks));
     case 'checkpoint':
       return state;
     case 'mode':
@@ -303,8 +304,21 @@ function setPlan(state: TranscriptState, id: string, steps: Extract<Block, { kin
   return append(state, { id, kind: 'plan', turnId: turn, steps });
 }
 
+const isRunningCompaction = (b: Block): boolean => b.kind === 'compaction' && b.state === 'running';
+
+/**
+ * The blocks without a compaction that is still running. The engine sends `compacted` as soon as a summary is done,
+ * before its next request, so one that is still running at a request or at the end of the turn did not finish (the
+ * model stalled or was cut off, or the turn was stopped) and nothing was summarised. Its row goes, as the terminal's
+ * "Summarizing" phase does, so it does not stay "under way" for the rest of the conversation. The same array comes
+ * back when there is none.
+ */
+function withoutRunningCompaction(blocks: Block[]): Block[] {
+  return blocks.some(isRunningCompaction) ? blocks.filter((b) => !isRunningCompaction(b)) : blocks;
+}
+
 function finishCompaction(state: TranscriptState, before: number): TranscriptState {
-  const at = findLastIndex(state.blocks, (b) => b.kind === 'compaction' && b.state === 'running');
+  const at = findLastIndex(state.blocks, isRunningCompaction);
   const compaction = state.blocks[at];
   if (compaction?.kind !== 'compaction') return state;
   return withBlocks(state, state.blocks.with(at, { ...compaction, state: 'done', before }));

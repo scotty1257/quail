@@ -226,9 +226,7 @@ struct BlockRow: View {
             EventLine(text: text, systemImage: "info.circle")
         case .compaction(let state, let before):
             EventLine(
-                text: state == .running
-                    ? "Compacting the conversation…"
-                    : "Compacted the conversation\(before.map { " (\($0) messages)" } ?? "")",
+                text: CompactionText.line(state: state, before: before),
                 systemImage: "arrow.down.right.and.arrow.up.left")
         case .escalation(let from, let to, let reason):
             EventLine(text: "Moved from \(from) to \(to): \(reason)", systemImage: "arrow.up.circle")
@@ -426,6 +424,17 @@ private struct PlanCard: View {
         case .inProgress: .accentColor
         case .pending: .secondary
         }
+    }
+}
+
+/// The line for a compaction. `before` is the share of the usable context in use when the summary started (0.867, or
+/// above 1 for a context that overflowed), so it is said as a percentage, as the terminal says it; it was once printed
+/// as a count of messages.
+enum CompactionText {
+    static func line(state: CompactionState, before: Double?) -> String {
+        guard state == .done else { return "Compacting the conversation…" }
+        guard let before, before.isFinite, before > 0 else { return "Compacted the conversation" }
+        return "Compacted the conversation: the context was \(Int((before * 100).rounded()))% full"
     }
 }
 

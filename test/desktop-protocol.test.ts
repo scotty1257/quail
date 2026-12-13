@@ -95,6 +95,21 @@ describe('stream fixtures ride the protocol', () => {
   });
 });
 
+describe('how full the context was before a compaction', () => {
+  const compacted = (before: unknown) =>
+    JSON.stringify({ kind: 'event', sessionId: 's1', seq: 3, event: { type: 'compacted', before } });
+
+  it('is a share of the usable context, as the engine sends it: a fraction, and above one when it overflowed', () => {
+    for (const before of [0, 0.5, 0.867, 1, 1.04]) expect(decodeFrame(compacted(before)).ok, String(before)).toBe(true);
+  });
+
+  it('is refused when it is not a number from zero up', () => {
+    for (const before of [-0.1, '0.867', null, undefined]) {
+      expect(decodeFrame(compacted(before)).ok, String(before)).toBe(false);
+    }
+  });
+});
+
 describe('request params are checked against their method', () => {
   it('rejects a valid method name with another method’s params', () => {
     const line = JSON.stringify({

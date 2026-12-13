@@ -41,6 +41,7 @@ export type AgentEvent =
   | { type: 'tool_start'; id: string; name: string; label: string; risk?: Risk }
   | { type: 'tool_end'; id: string; name: string; label: string; result: ToolResult; ms: number; risk?: Risk }
   | { type: 'compacting' }
+  /** `before` is `contextUsage` when the summary started: a share of the usable context (0.867 is 87%), not a count. */
   | { type: 'compacted'; before: number }
   | { type: 'escalated'; from: string; to: string; reason: string }
   | { type: 'checkpoint' }

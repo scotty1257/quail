@@ -37,7 +37,8 @@ let agentEventFields: [String: [Field]] = [
         req("result", toolResult), req("ms", .number), opt("risk", .oneOf(risks)),
     ],
     "compacting": [req("type", .literal("compacting"))],
-    "compacted": [req("type", .literal("compacted")), req("before", .count)],
+    // `before` is how full the usable context was, as a share (0.867 is 87%; above 1 when it overflowed).
+    "compacted": [req("type", .literal("compacted")), req("before", .share)],
     "escalated": [
         req("type", .literal("escalated")), req("from", .string), req("to", .string), req("reason", .string),
     ],

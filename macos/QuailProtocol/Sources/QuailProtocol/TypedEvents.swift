@@ -49,7 +49,8 @@ public enum AgentEventModel: Equatable, Sendable {
     case toolProgress(id: String, text: String)
     case compacting
     case checkpoint
-    case compacted(before: Int)
+    /// `before` is the share of the usable context in use when the summary started (0.867 is 87%), not a count.
+    case compacted(before: Double)
     case escalated(from: String, to: String, reason: String)
     case plan(steps: [PlanStepModel])
     case mode(planMode: Bool, auto: Bool)
@@ -151,7 +152,7 @@ private func agentModel(type: String, fields f: [String: JSONValue]) -> AgentEve
     case "compacting":
         return .compacting
     case "compacted":
-        return f.int("before").map { AgentEventModel.compacted(before: $0) }
+        return f.num("before").map { AgentEventModel.compacted(before: $0) }
     case "escalated":
         return escalatedModel(f)
     case "checkpoint":

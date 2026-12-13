@@ -72,7 +72,12 @@ const EXPECTED: Record<string, Array<[string, string | number]>> = {
   ],
   compaction: [
     ['user', 'Keep going.'],
-    ['compaction', 'done:42'],
+    ['compaction', 'done:0.867'],
+    ['assistant', 'Picking up where we left off: the parser is ready.'],
+  ],
+  // The summary did not finish, so nothing was summarised and no row says it was.
+  'compaction-unfinished': [
+    ['user', 'Keep going.'],
     ['assistant', 'Picking up where we left off: the parser is ready.'],
   ],
   escalation: [
@@ -152,6 +157,53 @@ describe('transcript reducer over the desktop stream fixtures', () => {
 
   it('a fixture that finishes records the outcome done', () => {
     expect(replay(load('text-commit')).outcome).toBe('done');
+  });
+});
+
+describe('a compaction the engine never reported finished', () => {
+  const started: Frame[] = [
+    { seq: 1, controller: { kind: 'turn.started', turnId: 't1', input: 'Keep going.' } },
+    { seq: 2, event: { type: 'compacting' } },
+  ];
+  const kinds = (state: TranscriptState) => summarise(state).map(([kind, key]) => `${kind} ${key}`);
+
+  it('shows the summary under way until the engine moves on', () => {
+    expect(kinds(replay(started))).toEqual(['user Keep going.', 'compaction running:']);
+  });
+
+  it('keeps how full the context was when the engine says it compacted: a share, not a count', () => {
+    const state = replay([...started, { seq: 3, event: { type: 'compacted', before: 0.867 } }]);
+    expect(state.blocks[1]).toMatchObject({ kind: 'compaction', state: 'done', before: 0.867 });
+  });
+
+  it('drops the row at the next request: a summary that did not finish summarised nothing', () => {
+    const state = replay([...started, { seq: 3, event: { type: 'request', promptTokens: 900, newTokens: 900 } }]);
+    expect(kinds(state)).toEqual(['user Keep going.']);
+  });
+
+  it('drops the row when the turn ends first, as when it is stopped during the summary', () => {
+    const state = replay([
+      ...started,
+      { seq: 3, controller: { kind: 'turn.ended', turnId: 't1', outcome: 'interrupted' } },
+    ]);
+    expect(kinds(state)).toEqual(['user Keep going.']);
+    expect(state.outcome).toBe('interrupted');
+  });
+
+  it('leaves a finished compaction where it is, at the next request and at the end of the turn', () => {
+    const state = replay([
+      ...started,
+      { seq: 3, event: { type: 'compacted', before: 0.867 } },
+      { seq: 4, event: { type: 'request', promptTokens: 900, newTokens: 900 } },
+      { seq: 5, controller: { kind: 'turn.ended', turnId: 't1', outcome: 'done' } },
+    ]);
+    expect(kinds(state)).toEqual(['user Keep going.', 'compaction done:0.867']);
+  });
+
+  it('gives back the same blocks at a request when no compaction is under way', () => {
+    const before = replay([started[0] as Frame]);
+    const after = reduce(before, { seq: 2, event: { type: 'request', promptTokens: 900, newTokens: 900 } });
+    expect(after.blocks).toBe(before.blocks);
   });
 });
 

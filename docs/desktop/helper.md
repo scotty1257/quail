@@ -95,3 +95,7 @@ The helper never opens a listening socket. It talks only over its stdin and stdo
   conversation or its model. A `request` event's `promptTokens` is an estimate made before the server has counted
   anything (about 1.2 times the measured count on the development Mac) and is not the count. A window that is not a
   whole number above zero is left out with the compaction point, and a client then shows the count alone.
+- A `compacted` event's `before` is how full the usable context was when the summary started, as a share: 0.867 is
+  87%, and a context that overflowed is above 1. A client prints it as a percentage. (It was declared a whole count,
+  which no real value met, so the stdio transport refused the frame.) A `compacting` with no `compacted` before the
+  next `request` or the end of the turn is a summary that did not finish: nothing was summarised.

@@ -29,6 +29,8 @@ indirect enum Rule: Sendable {
     case count
     case sequence
     case number
+    /// A number from zero up, fraction or not, as zod's `z.number().nonnegative()`: a share such as 0.867.
+    case share
     case literal(String)
     case oneOf([String])
     case absolutePath
@@ -67,6 +69,8 @@ func satisfies(_ value: JSONValue, _ rule: Rule) -> Bool {
         return (wholeNumber(value) ?? 0) >= 1
     case .number:
         return value.numberValue != nil
+    case .share:
+        return (value.numberValue ?? -1) >= 0
     case .literal(let expected):
         return value.stringValue == expected
     case .oneOf(let allowed):

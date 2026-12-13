@@ -45,7 +45,7 @@ private func applyController(_ state: TranscriptState, seq: Int, change: Control
     case .turnStarted(let turnId, let input):
         return startTurn(state, seq: seq, turnId: turnId, input: input)
     case .turnEnded(_, let outcome):
-        var next = withBlocks(state, state.blocks.map(stopStreaming))
+        var next = withBlocks(state, withoutRunningCompaction(state.blocks).map(stopStreaming))
         next.outcome = outcome
         return next
     case .approvalRequested(let request):
@@ -110,7 +110,9 @@ private func applyEvent(
     let turn = turnOf(state)
     let id = idFor(turn, seq)
     switch event {
-    case .request, .checkpoint:
+    case .request:
+        return withBlocks(state, withoutRunningCompaction(state.blocks))
+    case .checkpoint:
         return state
     case .mode(let planMode, let auto):
         var next = state
@@ -262,7 +264,14 @@ private func setPlan(_ state: TranscriptState, id: String, steps: [PlanStepModel
     return append(state, Block(id: id, turnId: turn, kind: .plan(steps: steps)))
 }
 
-private func finishCompaction(_ state: TranscriptState, before: Int) -> TranscriptState {
+/// The blocks without a compaction that is still running. The engine sends `compacted` as soon as a summary is done,
+/// before its next request, so one still running at a request or at the end of the turn did not finish and nothing
+/// was summarised: its row goes (src/interaction/reduce.ts, `withoutRunningCompaction`).
+private func withoutRunningCompaction(_ blocks: [Block]) -> [Block] {
+    blocks.filter { !isRunningCompaction($0) }
+}
+
+private func finishCompaction(_ state: TranscriptState, before: Double) -> TranscriptState {
     var blocks = state.blocks
     guard let at = blocks.lastIndex(where: { isRunningCompaction($0) }) else { return state }
     blocks[at] = blocks[at].updated(.compaction(state: .done, before: before))

@@ -1,11 +1,13 @@
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { PassThrough } from 'node:stream';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type AgentEvent, type ApprovalRequest, Session } from '../src/agent/session';
 import { type Config, DEFAULTS } from '../src/config';
 import { projectEvent, SessionHost } from '../src/desktop/host';
 import { decodeFrame, type Frame } from '../src/desktop/protocol/frames';
+import { FrameTransport } from '../src/desktop/transport';
 import type { Frame as ReplayFrame } from '../src/interaction/blocks';
 import { COMMAND_DESCRIPTORS } from '../src/interaction/commands';
 import { offeredModels } from '../src/interaction/modellist';
@@ -1116,6 +1118,80 @@ describe('how full the context is', () => {
     expect(changes.at(-1)).toMatchObject({ model: 'small', contextUsed: after, contextLimit: 6000 });
     expect(after).toBeGreaterThan(0);
     expect(after).toBeLessThan(before);
+  });
+
+  it('a compaction during a turn reaches a stdio client whole: every frame decodes, and the count follows', async () => {
+    // A real summary in the middle of a turn, on the fake model: a small window that one read fills past the trigger.
+    const config: Config = {
+      ...testConfig(),
+      context: { default: 6000 },
+      watchdog: { ...DEFAULTS.watchdog, requestSec: 0, maxTokens: 1000 },
+      compaction: { trigger: 0.5, target: 0.3, cooldownSteps: 3 },
+    };
+    // What `quail desktop-helper` does with a frame: the transport checks it against the protocol before writing.
+    const wire = new PassThrough();
+    const written: string[] = [];
+    wire.on('data', (chunk) => written.push(String(chunk)));
+    const refused: string[] = [];
+    const transport = new FrameTransport({
+      input: new PassThrough(),
+      output: wire,
+      onFrame: () => {},
+      onError: (e) => refused.push(`${e.code}: ${e.message}`),
+      onClose: () => {},
+    });
+    host = new SessionHost({
+      config,
+      send: (f) => {
+        frames.push(f);
+        transport.send(f);
+      },
+      offeredModels: async () => ({ ids: OFFERED }),
+    });
+    const cwd = projectDir();
+    writeFileSync(join(cwd, 'big.txt'), 'lorem ipsum dolor sit amet '.repeat(300));
+    const { sessionId } = await openSession(cwd, { mode: 'code' });
+    answerCompaction();
+    const grep = (pattern: string) => call('grep', { pattern });
+    fake.script = [
+      call('read_file', { path: 'big.txt' }),
+      grep('lorem'),
+      grep('ipsum'),
+      grep('dolor'),
+      grep('amet'),
+      { content: 'done' },
+    ];
+    await submit(sessionId, 'look at big.txt');
+    await waitForController('turn.ended');
+
+    const sent = eventFrames();
+    const compacted = sent.flatMap((f) => (f.event?.type === 'compacted' ? [f.event] : []));
+    expect(sent.filter((f) => f.event?.type === 'compacting')).toHaveLength(compacted.length);
+    expect(compacted.length).toBeGreaterThan(0);
+    // How full the usable context was, as a share: past the trigger, and not a count of tokens.
+    for (const event of compacted) {
+      expect(event.before).toBeGreaterThan(config.compaction.trigger);
+      expect(event.before).toBeLessThan(3);
+    }
+    // Every frame is valid protocol, so the transport wrote each one: the client hears the compaction finish.
+    for (const f of frames) expect(decodeFrame(JSON.stringify(f)).ok, JSON.stringify(f).slice(0, 300)).toBe(true);
+    expect(refused).toEqual([]);
+    const lines = written.join('').split('\n').filter(Boolean);
+    expect(lines).toHaveLength(frames.length);
+    expect(lines.filter((l) => l.includes('"type":"compacted"'))).toHaveLength(compacted.length);
+    // The transcript a client folds from those frames says the summary is done, with the share it was given.
+    const transcript = replay(sent.map((f) => ({ ...f }) as ReplayFrame));
+    const rows = transcript.blocks.filter((b) => b.kind === 'compaction');
+    expect(rows.map((b) => [b.state, b.before])).toEqual(compacted.map((event) => ['done', event.before]));
+    // And the status frame straight after it carries the engine's new count for what the summary left. That count
+    // is an estimate until the next reply is measured, and it holds the tool output the last measure had not seen.
+    const at = sent.findIndex((f) => f.event?.type === 'compacted');
+    const before = [...sent.slice(0, at)].reverse().find((f) => f.controller?.kind === 'status.changed')?.controller;
+    const after = sent[at + 1]?.controller;
+    if (before?.kind !== 'status.changed' || after?.kind !== 'status.changed') throw new Error('no status frames');
+    expect(after.contextUsed).toBeGreaterThan(0);
+    expect(after.contextUsed).not.toBe(before.contextUsed);
+    expect((await snapshot(sessionId)).contextUsed).toBe(steps().at(-1)?.measured);
   });
 
   it('says nothing is used once /clear has emptied the conversation', async () => {
