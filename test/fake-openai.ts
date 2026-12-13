@@ -31,6 +31,13 @@ export class FakeOpenAI {
   /** Router: how long a load takes. */
   loadDelayMs = 20;
   /**
+   * Router: when set, a load ends by count and not by the clock: after this many model lists have shown the model
+   * as loading (0: before any list can). A test of what a poll sees must not depend on how fast the polls come.
+   */
+  loadPolls?: number;
+  /** Router: answer every load with the 500 the real router gives when it has no room for another model. */
+  refuseLoads = false;
+  /**
    * Router: how a load ends. 'failed': the model's server exits, as with a broken GGUF. 'unloaded': it goes back to
    * unloaded without failing, as when another client asks for a different model meanwhile.
    */
@@ -42,6 +49,8 @@ export class FakeOpenAI {
   singleModel?: string;
   private server?: Server;
   private lastPrompt = '';
+  /** Router: the loads that end by count (loadPolls), by model id: the lists still to show each one as loading. */
+  private countedLoads = new Map<string, { listsLeft: number; finish: () => void }>();
 
   constructor(readonly flavor: 'llama' | 'openai') {}
 
@@ -196,8 +205,8 @@ export class FakeOpenAI {
   private routerAnswer(url: URL, body: Record<string, unknown>, json: (status: number, j: unknown) => void) {
     const models = this.routerModels!;
     const error = (status: number, message: string) => json(status, { error: { code: status, message } });
-    if (url.pathname === '/v1/models' || url.pathname === '/models')
-      return json(200, {
+    if (url.pathname === '/v1/models' || url.pathname === '/models') {
+      const answered = json(200, {
         object: 'list',
         data: models.map((m) => ({
           id: m.id,
@@ -210,17 +219,29 @@ export class FakeOpenAI {
           architecture: { input_modalities: m.vision ? ['text', 'image'] : ['text'], output_modalities: ['text'] },
         })),
       });
+      // This list showed the loads in progress: those waiting on a count of lists (loadPolls) are one nearer done.
+      for (const [id, load] of this.countedLoads) {
+        if (--load.listsLeft > 0) continue;
+        this.countedLoads.delete(id);
+        load.finish();
+      }
+      return answered;
+    }
     if (url.pathname === '/models/load') {
       const m = models.find((x) => x.id === body.model);
       if (!m) return error(404, 'File Not Found');
       if (m.status === 'loaded') return error(400, 'model is already running');
+      if (this.refuseLoads) return error(500, 'model limit reached, try again later');
       this.loads.push(m.id);
       for (const other of models) if (other.status === 'loaded') other.status = 'unloaded';
       m.status = 'loading';
-      setTimeout(() => {
+      const finish = () => {
         m.status = this.loadOutcome === 'loaded' ? 'loaded' : 'unloaded';
         m.failed = this.loadOutcome === 'failed';
-      }, this.loadDelayMs);
+      };
+      if (this.loadPolls === undefined) setTimeout(finish, this.loadDelayMs);
+      else if (this.loadPolls > 0) this.countedLoads.set(m.id, { listsLeft: this.loadPolls, finish });
+      else finish();
       return json(200, { success: true });
     }
     if (url.pathname === '/props' && !url.searchParams.get('model'))
