@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { Checkpoints, rewindReport, type Untouched } from '../src/checkpoints';
@@ -119,6 +119,136 @@ describe('a rewind in a project with a nested repository (#191)', () => {
     const first = await cps.snapshot('t', 0);
     writeFileSync(join(cwd, 'a.txt'), 'two');
     expect(await cps.restore(first!)).toEqual({ changed: ['M\ta.txt'], untouched: NONE });
+  });
+});
+
+describe('a folder that stops being a git repository joins the checkpoints (#192)', () => {
+  const dropGit = (cwd: string) => rmSync(join(cwd, 'app', '.git'), { recursive: true, force: true });
+
+  it('holds its files from the next snapshot on', async () => {
+    const { cwd, cps } = await project('rw-stale');
+    const f = join(cwd, 'app', 'src', 'f.txt');
+    expect(cps.canRestore([f])).toBe(false);
+    dropGit(cwd);
+    await cps.settle();
+    const second = await cps.snapshot('t2', 1);
+    expect(cps.canRestore([f])).toBe(true);
+    // And they come back: this is the file the stale entry lost.
+    await toolCall(cps, () => rmSync(join(cwd, 'app'), { recursive: true, force: true }));
+    await cps.settle();
+    const done = await cps.restore(second!);
+    expect(done.changed).toEqual(['D\tapp/src/f.txt']);
+    expect(done.untouched).toEqual(NONE);
+    expect(read(f)).toBe('v1');
+  });
+
+  it('a rewind to a checkpoint from after that point restores its files like any others', async () => {
+    const { cwd, cps } = await project('rw-after');
+    dropGit(cwd);
+    await cps.settle();
+    const second = await cps.snapshot('t2', 1);
+    await toolCall(cps, () => {
+      writeFileSync(join(cwd, 'app', 'src', 'f.txt'), 'v2');
+      writeFileSync(join(cwd, 'app', 'src', 'g.txt'), 'made since');
+    });
+    await cps.settle();
+    expect((await cps.planRestore(second!)).conflicts).toEqual([]);
+    const done = await cps.restore(second!);
+    expect(done.changed.sort()).toEqual(['A\tapp/src/g.txt', 'M\tapp/src/f.txt']);
+    expect(done.untouched).toEqual(NONE);
+    expect(read(cwd, 'app', 'src', 'f.txt')).toBe('v1');
+    expect(read(cwd, 'app', 'src', 'g.txt')).toBe('MISSING');
+  });
+
+  it('a rewind to a checkpoint from before that point keeps its files, and says so', async () => {
+    // With nothing else to keep (git reset --hard) and with a file to keep (path by path): both must leave app/.
+    for (const keep of [[], ['a.txt']]) {
+      const { cwd, cps, first } = await project('rw-before');
+      dropGit(cwd);
+      await cps.settle();
+      await cps.snapshot('t2', 1);
+      await toolCall(cps, () => {
+        writeFileSync(join(cwd, 'a.txt'), 'two');
+        writeFileSync(join(cwd, 'app', 'src', 'f.txt'), 'v2');
+        writeFileSync(join(cwd, 'app', 'src', 'g.txt'), 'made since');
+      });
+      await cps.settle();
+      const plan = await cps.planRestore(first);
+      expect(plan.changed).toEqual(['M\ta.txt']);
+      expect(plan.conflicts).toEqual([]);
+      expect(plan.untouched).toEqual({ ...NONE, former: ['app'] });
+      // To that checkpoint every file in app/ was "made since": an ordinary rewind deletes them.
+      const done = await cps.restore(first, { keep });
+      expect(done.untouched).toEqual({ ...NONE, former: ['app'] });
+      expect(read(cwd, 'app', 'src', 'f.txt')).toBe('v2');
+      expect(read(cwd, 'app', 'src', 'g.txt')).toBe('made since');
+      expect(read(cwd, 'a.txt')).toBe(keep.length ? 'two' : 'one');
+    }
+  });
+
+  it('keeps the files when the repository is dropped and rewound within one turn', async () => {
+    const { cwd, cps, first } = await project('rw-same-turn');
+    await toolCall(cps, () => {
+      dropGit(cwd);
+      writeFileSync(join(cwd, 'app', 'src', 'f.txt'), 'v2');
+    });
+    await cps.settle();
+    const done = await cps.restore(first);
+    expect(done.untouched).toEqual({ ...NONE, former: ['app'] });
+    expect(done.changed).toEqual([]);
+    expect(read(cwd, 'app', 'src', 'f.txt')).toBe('v2');
+  });
+
+  // The stale entry is dropped at a snapshot or a rewind, not in the middle of a turn: there the change (one path
+  // turning into a folder of them) would break the turn's record, and a rewind would ask about quail's own edits.
+  it("still tells quail's edits from the owner's after the owner drops the repository mid-turn", async () => {
+    const { cwd, cps, first } = await project('rw-owner');
+    await toolCall(cps, () => writeFileSync(join(cwd, 'a.txt'), 'two'));
+    dropGit(cwd);
+    expect(cps.canRestore([join(cwd, 'app', 'src', 'f.txt')])).toBe(false);
+    await toolCall(cps, () => writeFileSync(join(cwd, 'b.txt'), 'made by quail'));
+    await cps.settle();
+    const plan = await cps.planRestore(first);
+    expect(plan.changed.sort()).toEqual(['A\tb.txt', 'M\ta.txt']);
+    expect(plan.conflicts).toEqual([]);
+    expect(plan.untouched).toEqual({ ...NONE, former: ['app'] });
+  });
+
+  it('holds a plain folder made where a repository was moved away from, and names the repository where it is now', async () => {
+    const { cwd, cps } = await project('rw-moved');
+    cps.takeWarning();
+    renameSync(join(cwd, 'app'), join(cwd, 'app2'));
+    mkdirSync(join(cwd, 'app'));
+    writeFileSync(join(cwd, 'app', 'new.txt'), 'new');
+    await cps.settle();
+    expect(await cps.snapshot('t2', 1)).toBeDefined();
+    expect(cps.canRestore([join(cwd, 'app')])).toBe(true);
+    expect(cps.canRestore([join(cwd, 'app2')])).toBe(false);
+    expect(cps.takeWarning()).toMatch(/^Checkpoints don't cover app2\/:/);
+  });
+
+  it('finds an entry left stale by an earlier session', async () => {
+    const { cwd } = await project('rw-resume');
+    dropGit(cwd);
+    const later = new Checkpoints(cwd);
+    expect(await later.snapshot('t', 0)).toBeDefined();
+    expect(later.canRestore([join(cwd, 'app', 'src', 'f.txt')])).toBe(true);
+    expect(later.takeWarning()).toBeUndefined();
+  });
+
+  it('a repository made and unmade between two snapshots is plain files to the next one', async () => {
+    const cwd = tempDir('rw-brief');
+    writeFileSync(join(cwd, 'a.txt'), 'one');
+    const cps = new Checkpoints(cwd);
+    const first = await cps.snapshot('t', 0);
+    await toolCall(cps, () => nestedRepo(cwd, 'app'));
+    await toolCall(cps, () => dropGit(cwd));
+    await cps.settle();
+    // The files were made since that checkpoint and are no repository now: the rewind removes them, as it says.
+    const done = await cps.restore(first!);
+    expect(done.changed).toEqual(['A\tapp/src/f.txt']);
+    expect(done.untouched).toEqual(NONE);
+    expect(read(cwd, 'app', 'src', 'f.txt')).toBe('MISSING');
   });
 });
 

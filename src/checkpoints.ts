@@ -317,14 +317,39 @@ export class Checkpoints {
   private async noteNestedRepos() {
     try {
       const { stdout } = await this.git(['ls-files', '--stage', '-z']);
-      // A gitlink whose folder no longer has a `.git` is left for #192.
-      this.nested = gitlinkPaths(stdout)
-        .filter((p) => existsSync(join(this.cwd, p, '.git')))
-        .sort();
+      this.nested = gitlinkPaths(stdout).sort();
+      // One the index took in an earlier session, or took and lost within a turn.
+      const skipped = await this.dropStaleGitlinks();
+      if (skipped.length) this.noteLeftOut([...this.leftOut, ...skipped]);
     } catch {
       return;
     }
     this.announce('nested', this.nested, nestedRepoNotice);
+  }
+
+  /**
+   * Take out of the index every gitlink in `nested` whose folder is no longer a git repository, and stage the
+   * folder's files in its place (#192). `git add -A` never does this by itself: once `.git` is removed, or the
+   * repository is moved away and a plain folder takes its place, the index keeps the gitlink, every later snapshot
+   * holds the folder as one commit id, and its files are in no checkpoint. Returns what the staging had to leave out.
+   *
+   * It runs where the index is read for gitlinks, at a snapshot and before a rewind, and not at the staging around
+   * each tool call: there the owner's change would be one path turning into a folder of them, which the turn's
+   * record can't take (see markUserChanges), and the rest of the turn would go unattributed. Until then the stale
+   * entry does no harm: canRestore answers no for the folder and a rewind leaves alone whatever is a gitlink.
+   */
+  private async dropStaleGitlinks(): Promise<string[]> {
+    const isRepo = (p: string) => existsSync(join(this.cwd, p, '.git'));
+    const stale = this.nested.filter((p) => !isRepo(p));
+    if (!stale.length) return [];
+    // update-index, not `rm --cached`: it touches the index alone and has no "staged content differs" refusal.
+    for (const chunk of chunks(stale)) await this.git(['update-index', '--force-remove', '--', ...chunk]);
+    this.nested = this.nested.filter(isRepo);
+    const skipped: string[] = [];
+    // A folder that is gone has nothing to stage, and git refuses a pathspec that matches nothing.
+    for (const chunk of chunks(stale.filter((p) => existsSync(join(this.cwd, p)))))
+      skipped.push(...(await this.add(['--literal-pathspecs', 'add', '-A', '--ignore-errors', '--', ...chunk])));
+    return skipped;
   }
 
   /**
@@ -559,8 +584,9 @@ export class Checkpoints {
 
   /**
    * Whether deleting these paths (files or folders in the project) could be undone: they don't exist, they are build
-   * output, or /rewind would put them back as they are now (see snapshotHolds). Auto mode lets `rm -rf` run unasked only when this is true, so it fails closed. It
-   * is synchronous because the shell's approval check is synchronous, and it asks git directly rather than queueing.
+   * output, or /rewind would put them back as they are now (see snapshotHolds). Auto mode lets `rm -rf` run unasked
+   * only when this is true, so it fails closed. It is synchronous because the shell's approval check is synchronous,
+   * and it asks git directly rather than queueing.
    */
   canRestore(paths: string[]): boolean {
     if (!this.eligible || paths.length === 0) return false;

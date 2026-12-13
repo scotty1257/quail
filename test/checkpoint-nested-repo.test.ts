@@ -58,9 +58,10 @@ describe('checkpoints: a git repository inside the project (#181)', () => {
 });
 
 // The shadow index keeps a nested repository's gitlink after its .git is gone, and `git add -A` never replaces it:
-// the folder looks like ordinary files on disk while no snapshot holds one of them.
+// the folder looks like ordinary files on disk while no snapshot holds one of them. The next snapshot replaces the
+// entry with the folder's files (#192).
 describe('checkpoints: a folder that used to be a git repository (#181)', () => {
-  it('answers false for paths in a nested repository whose .git was removed', async () => {
+  it('answers false for paths in a nested repository whose .git was removed, until a snapshot holds them', async () => {
     const cwd = tempDir('cp-former');
     writeFileSync(join(cwd, 'a.txt'), 'one');
     nestedRepo(cwd, 'app');
@@ -71,11 +72,11 @@ describe('checkpoints: a folder that used to be a git repository (#181)', () => 
     await cps.endTool(before);
     const inApp = [['app'], ['app', 'src'], ['app', 'src', 'f.txt']];
     for (const parts of inApp) expect(cps.canRestore([join(cwd, ...parts)])).toBe(false);
-    await cps.settle();
-    expect(await cps.snapshot('t2', 1)).toBeDefined();
-    for (const parts of inApp) expect(cps.canRestore([join(cwd, ...parts)])).toBe(false);
     expect(cps.canRestore([join(cwd, 'a.txt'), join(cwd, 'app', 'src')])).toBe(false);
     expect(cps.canRestore([join(cwd, 'a.txt')])).toBe(true);
+    await cps.settle();
+    expect(await cps.snapshot('t2', 1)).toBeDefined();
+    for (const parts of inApp) expect(cps.canRestore([join(cwd, ...parts)])).toBe(true);
   });
 
   it('answers false for a plain folder made where a nested repository was moved away from', async () => {
