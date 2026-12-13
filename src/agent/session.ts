@@ -1677,75 +1677,83 @@ export class Session {
     if (WRITE_TOOLS.has(name) && typeof args.path === 'string')
       await this.checkpoints?.adoptIgnored(resolve(this.cwd, args.path));
     const mark = changesFiles ? await this.checkpoints?.beginTool() : undefined;
-    yield answer.start();
-    const started = Date.now();
-    const ctx: ToolContext = {
-      ...this.ctx(opts.signal, approvedPathFor(name, args, this.cwd, need.ask)),
-      // Commands that ran without a human looking at them are sandboxed.
-      sandbox: risk === 'exec' && !need.ask && this.config.sandbox && !outside,
-      // After a taint, the sandbox also cuts the network off (the call's own read counts: `cat ../x > y`).
-      offline: this.policy.offline(taint),
-      spawnAgent: (agent, task, signal, progress) =>
-        this.runAgent(agent, task, signal, progress, opts.approve, opts.interactive),
-    };
-    let result = yield* runWithProgress(
-      (progress) => tool.run(args as never, { ...ctx, progress }),
-      answer.id,
-      opts.signal,
-    );
+    let started = 0;
+    let result: ToolResult;
+    let outcome: ReturnType<typeof answer.outcome>;
     let stopAfter = false;
-    if (result.sandboxBlocked && ctx.sandbox && !opts.signal.aborted) {
-      const r = yield* this.offerUnsandboxed(tool, args, risk, result, { ctx, taint, answerId: answer.id, opts });
-      result = r.result;
-      stopAfter = r.stop;
+    try {
+      yield answer.start();
+      started = Date.now();
+      const ctx: ToolContext = {
+        ...this.ctx(opts.signal, approvedPathFor(name, args, this.cwd, need.ask)),
+        // Commands that ran without a human looking at them are sandboxed.
+        sandbox: risk === 'exec' && !need.ask && this.config.sandbox && !outside,
+        // After a taint, the sandbox also cuts the network off (the call's own read counts: `cat ../x > y`).
+        offline: this.policy.offline(taint),
+        spawnAgent: (agent, task, signal, progress) =>
+          this.runAgent(agent, task, signal, progress, opts.approve, opts.interactive),
+      };
+      result = yield* runWithProgress(
+        (progress) => tool.run(args as never, { ...ctx, progress }),
+        answer.id,
+        opts.signal,
+      );
+      if (result.sandboxBlocked && ctx.sandbox && !opts.signal.aborted) {
+        const r = yield* this.offerUnsandboxed(tool, args, risk, result, { ctx, taint, answerId: answer.id, opts });
+        result = r.result;
+        stopAfter = r.stop;
+      }
+      this.egress.note(callTaint(name, args, this.policy.taintContext(tool)));
+      if (!result.isError) this.egress.note(outputTaint(name, result.output, this.cwd));
+      if (!result.isError) this.egress.wrote(name, args, this.cwd);
+      state.repeats.ran(
+        name,
+        admitted.args,
+        !result.isError && (risk === 'write' || risk === 'exec'),
+        tool.rereads?.(args) ?? false,
+      );
+      // Classified before checks, hooks and the output cap add to the text (the cap can cut run_command's exit line).
+      outcome = answer.outcome({ ok: !result.isError, output: result.output, summary: result.summary });
+      if (WRITE_TOOLS.has(name) && !result.isError) {
+        this.turn.edited = true;
+        state.edited = true;
+        // Project-relative, so a `tests` folder above the project doesn't make every file in it look like a test.
+        if (typeof args.path === 'string' && isUiPath(relative(this.cwd, resolve(this.cwd, args.path))))
+          state.uiEdited = true;
+        const fed = await editFeedback(result, {
+          config: this.config,
+          cwd: this.cwd,
+          mode: this.mode,
+          checks: this.settings.checks,
+          path: args.path,
+          signal: opts.signal,
+          ...this.policy.checkRun(this.settings.checks.afterEdit ?? '', this.sandboxesProjectCommands()),
+        });
+        if (fed.notice) yield { type: 'notice', text: fed.notice };
+        result = fed.result;
+      }
+      // A subagent's edits get the same automatic check as the parent's own.
+      if (result.edited) {
+        this.turn.edited = true;
+        state.edited = true;
+      }
+      const post =
+        !opts.signal.aborted &&
+        (await this.runHook('PostToolUse', opts.signal, {
+          tool: name,
+          args,
+          result: result.output,
+          isError: result.isError,
+        }));
+      if (post) {
+        for (const w of post.warnings) yield { type: 'notice', text: w };
+        if (post.block) result = { ...result, output: `${result.output}\n\n[hook feedback]\n${post.block}` };
+      }
+    } finally {
+      // An interrupt can end the call by throwing (a subagent's aborted request does): what it changed so far is
+      // still quail's, or /rewind would ask about the subagent's files as if someone else had changed them.
+      if (changesFiles) await this.checkpoints?.endTool(mark);
     }
-    this.egress.note(callTaint(name, args, this.policy.taintContext(tool)));
-    if (!result.isError) this.egress.note(outputTaint(name, result.output, this.cwd));
-    if (!result.isError) this.egress.wrote(name, args, this.cwd);
-    state.repeats.ran(
-      name,
-      admitted.args,
-      !result.isError && (risk === 'write' || risk === 'exec'),
-      tool.rereads?.(args) ?? false,
-    );
-    // Classified before checks, hooks and the output cap add to the text (the cap can cut run_command's exit line).
-    const outcome = answer.outcome({ ok: !result.isError, output: result.output, summary: result.summary });
-    if (WRITE_TOOLS.has(name) && !result.isError) {
-      this.turn.edited = true;
-      state.edited = true;
-      // Project-relative, so a `tests` folder above the project doesn't make every file in it look like a test.
-      if (typeof args.path === 'string' && isUiPath(relative(this.cwd, resolve(this.cwd, args.path))))
-        state.uiEdited = true;
-      const fed = await editFeedback(result, {
-        config: this.config,
-        cwd: this.cwd,
-        mode: this.mode,
-        checks: this.settings.checks,
-        path: args.path,
-        signal: opts.signal,
-        ...this.policy.checkRun(this.settings.checks.afterEdit ?? '', this.sandboxesProjectCommands()),
-      });
-      if (fed.notice) yield { type: 'notice', text: fed.notice };
-      result = fed.result;
-    }
-    // A subagent's edits get the same automatic check as the parent's own.
-    if (result.edited) {
-      this.turn.edited = true;
-      state.edited = true;
-    }
-    const post =
-      !opts.signal.aborted &&
-      (await this.runHook('PostToolUse', opts.signal, {
-        tool: name,
-        args,
-        result: result.output,
-        isError: result.isError,
-      }));
-    if (post) {
-      for (const w of post.warnings) yield { type: 'notice', text: w };
-      if (post.block) result = { ...result, output: `${result.output}\n\n[hook feedback]\n${post.block}` };
-    }
-    if (changesFiles) await this.checkpoints?.endTool(mark);
     // Every tool result has a token cap; the full output goes to a scratch file the model can read.
     const capped = capOutput(result.output, {
       tool: name,

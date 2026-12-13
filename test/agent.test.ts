@@ -330,6 +330,27 @@ describe('agent loop', () => {
     expect(plan.changed.length).toBe(2);
     expect(plan.conflicts).toEqual([]);
   });
+
+  it("counts a subagent's writes as quail's when the turn is stopped while the subagent still works", async () => {
+    const s = await session('code', { checkpoints: true });
+    s.auto = true;
+    fake.script = [
+      call('task', { task: 'write x.txt', agent: 'general' }),
+      call('write_file', { path: 'x.txt', content: 'x' }),
+      { hang: true }, // the subagent's next step never answers: the owner presses Esc
+    ];
+    const stop = new AbortController();
+    const running = collect(s.run('go', { signal: stop.signal, approve: async () => 'yes' }));
+    const deadline = Date.now() + 10_000;
+    while (fake.requests.length < 3 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
+    expect(existsSync(join(s.cwd, 'x.txt'))).toBe(true);
+    stop.abort();
+    await expect(running).rejects.toThrow('Interrupted'); // the subagent's aborted request travels up the task call
+    await s.checkpoints!.idle(); // the turn settled its checkpoint itself; a second settle would record the whole disk
+    const plan = await s.checkpoints!.planRestore(s.checkpoints!.list[0]);
+    expect(plan.changed.map((line) => line.split('\t').at(-1))).toEqual(['x.txt']);
+    expect(plan.conflicts).toEqual([]);
+  });
 });
 
 const yes = async () => 'yes' as const;
