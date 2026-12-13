@@ -502,6 +502,43 @@ describe('view3d', () => {
       ).not.toMatch(/cube\.stl|flag/);
     });
 
+    it('a deny rule on a saved part that can no longer be read keeps its name out of <context>', async () => {
+      mkdirSync(join(project, 'secret'));
+      copyFileSync(fixture('cube.stl'), join(project, 'secret', 'cube.stl'));
+      const s = await session();
+      await turn(s, { action: 'open', path: 'secret/cube.stl' });
+      s.save();
+      rmSync(join(project, 'secret', 'cube.stl'));
+      const store = await import('../src/store/db');
+      const ruled = await session('chat', { deny: ['read_file(secret/**)'] });
+      const next = resumeSession(ruled, store.loadSession(s.id)!);
+      await next.viewer3d!.settled();
+      expect(next.viewer3d!.path).toBeUndefined();
+      expect(next.viewer3d!.lastPath).toBe(join(project, 'secret', 'cube.stl'));
+      expect(next.viewerDenied()).toBe(true);
+      fake.script = [{ content: 'ok' }];
+      const events = await collect(next.run('what is open?', yes));
+      expect(userText(fake.requests.at(-1)!)).not.toMatch(/cube\.stl|3D/);
+      const notices = events.filter((e) => e.type === 'notice').map((e) => (e as { text: string }).text);
+      expect(notices.join('\n')).not.toMatch(/cube\.stl/);
+    });
+
+    it('/view3d on a part a deny rule covers says the rule keeps it from the model and the viewer', async () => {
+      mkdirSync(join(project, 'secret'));
+      copyFileSync(fixture('cube.stl'), join(project, 'secret', 'cube.stl'));
+      const s = await session('chat', { deny: ['read_file(secret/**)'] });
+      const said: string[] = [];
+      const host = { ...commandHost(() => s), say: (md: string) => said.push(md) };
+      expect(await runCommand(host, '/view3d secret/cube.stl')).toBe('ran');
+      expect(said.at(-1)).toMatch(/deny rule in your permissions/);
+      expect(said.at(-1)).toMatch(/secret\/cube\.stl/);
+      expect(said.at(-1)).toMatch(/from the model and the viewer/);
+      expect(said.at(-1)).not.toMatch(/6 faces/);
+      expect(await runCommand(host, '/view3d')).toBe('ran');
+      expect(said.at(-1)).toMatch(/deny rule in your permissions/);
+      expect(said.at(-1)).not.toMatch(/iso view/);
+    });
+
     it('without a rule on it, the same part is in <context>', async () => {
       const next = await resumedUnder({ deny: ['read_file(other/**)'] });
       expect(next.viewerDenied()).toBe(false);

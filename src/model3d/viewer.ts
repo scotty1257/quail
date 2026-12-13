@@ -49,6 +49,8 @@ export class Viewer3d {
   private pending?: string;
   /** A restore reported the saved scene gone (unreadable, or its file missing): the next save clears it. */
   private dropped = false;
+  /** The file of a saved scene whose restore failed; see lastPath. */
+  private droppedPath?: string;
 
   constructor(private readonly read: ReadPartFile) {}
 
@@ -69,6 +71,15 @@ export class Viewer3d {
   }
 
   /**
+   * The file a saved scene named when reopening it failed (no part is open then, so `path` is undefined). Only for
+   * judging rules on what that restore says about the file: `path`, ruleTarget and the egress guard don't use it.
+   * Cleared by the next open or restore.
+   */
+  get lastPath(): string | undefined {
+    return this.droppedPath;
+  }
+
+  /**
    * What a session should save: the scene; null once a restore dropped the saved one (so its notice is given once);
    * undefined when there is nothing to change (no part was ever open, or a restore is still running).
    */
@@ -86,6 +97,7 @@ export class Viewer3d {
     this.generation++;
     this.pending = undefined;
     this.dropped = false;
+    this.droppedPath = undefined;
     this.set({ part, scene: newScene({ path, size, mtimeMs }, part) });
     this.ownerPicked = undefined;
     return part;
@@ -99,6 +111,7 @@ export class Viewer3d {
   restore(saved: Scene, signal?: AbortSignal): Promise<string[]> {
     const generation = ++this.generation;
     this.pending = saved.file.path;
+    this.droppedPath = undefined;
     this.restoring = this.reopen(saved, generation, signal).then((notices) => {
       if (generation === this.generation) this.pending = undefined;
       this.notices.push(...notices);
@@ -140,9 +153,11 @@ export class Viewer3d {
       // Never a rejection: restore runs unawaited when a session is built, and its failure is a notice, not a crash.
       if (generation === this.generation) {
         this.dropped = true;
+        this.droppedPath = saved.file.path;
         this.set(undefined);
       }
-      const why = e instanceof ModelError ? e.message : `quail couldn't read ${name}: ${(e as Error).message}.`;
+      // Not the raw error: a file system error's message can carry the whole path, and this notice reaches the model.
+      const why = e instanceof ModelError ? e.message : `quail couldn't read ${name}.`;
       return [`The 3D part this conversation had open couldn't be opened again. ${why}`];
     }
     if (generation !== this.generation) return [];

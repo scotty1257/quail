@@ -618,13 +618,16 @@ export class Session {
   }
 
   /**
-   * Whether a deny rule covers the part the 3D viewer has open, judged exactly as a view3d call on it is (the tool's
-   * ruleTarget through needsApproval). Then nothing derived from the part may reach the model or a client: not the
-   * <context> lines, not the scene, not the mesh.
+   * Whether a deny rule covers the part the 3D viewer has open, or the file of a saved part it failed to reopen
+   * (Viewer3d.lastPath, whose notice names it), judged exactly as a view3d call on that file is (approvalFor through
+   * needsApproval). Then nothing derived from the part may reach the model or a client: not the <context> lines, not
+   * the scene, not the mesh.
    */
   viewerDenied(): boolean {
-    if (this.viewer3d?.path === undefined) return false;
-    return this.needsApproval(view3dTool, { action: 'info' }, 'safe').deny !== undefined;
+    const path = this.viewer3d?.path ?? this.viewer3d?.lastPath;
+    if (path === undefined) return false;
+    const judged: ToolDef = { ...view3dTool, ruleTarget: () => path };
+    return this.needsApproval(judged, { action: 'info' }, 'safe').deny !== undefined;
   }
 
   /** The context tools run with. `approved` is a path the user just approved this call to read (see readBlocked). */
