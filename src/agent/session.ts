@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { join, resolve } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 import type { Message, Tool, ToolCall } from 'ollama';
 import { isHarnessMessage, stripContext } from '../attachments';
 import type { Checkpoints } from '../checkpoints';
@@ -1576,7 +1576,9 @@ export class Session {
     if (WRITE_TOOLS.has(name) && !result.isError) {
       this.turn.edited = true;
       state.edited = true;
-      if (typeof args.path === 'string' && isUiPath(args.path)) state.uiEdited = true;
+      // Project-relative, so a `tests` folder above the project doesn't make every file in it look like a test.
+      if (typeof args.path === 'string' && isUiPath(relative(this.cwd, resolve(this.cwd, args.path))))
+        state.uiEdited = true;
       const fed = await editFeedback(result, {
         config: this.config,
         cwd: this.cwd,

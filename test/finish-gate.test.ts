@@ -1,4 +1,4 @@
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -281,6 +281,19 @@ describe('try it (checks.tryIt)', () => {
     expect(fake.requests[2].messages.at(-1)!.content).toContain('screen');
     expect(notices(evs)).toContain('Try it: asked the model to run what it built and use it');
     expect(s.messages.at(-1)!.content).toBe('opened it, the heading shows. done');
+  });
+
+  it('counts an absolute path to a UI file in a project that sits under a tests folder', async () => {
+    const cwd = join(mkdtempSync(join(tmpdir(), 'quail-')), 'tests', 'app');
+    mkdirSync(join(cwd, 'src'), { recursive: true });
+    const s = await session('code', { tryIt: true }, cwd);
+    fake.script = [
+      call('write_file', { path: join(cwd, 'src', 'App.tsx'), content: 'x' }),
+      { content: 'done' },
+      { content: 'tried it, done' },
+    ];
+    await run(s, 'build the app');
+    expect(harness(s, '[try it]')).toHaveLength(1);
   });
 
   it('is off by default', async () => {

@@ -32,7 +32,10 @@ export class TurnState {
   edited = false;
   /** The finish gate (checks.finishGate) already sent the model back this turn; it fires once. */
   finishChecked = false;
-  /** A file-changing tool succeeded on a UI file (isUiPath) this turn: checks.tryIt applies. */
+  /**
+   * quail's own file tools changed a UI file (isUiPath) this turn: checks.tryIt applies. A subagent's edits don't
+   * count, because quail doesn't know which paths they touched.
+   */
   uiEdited = false;
   /** The try-it nudge (checks.tryIt) already sent the model back this turn; it fires once. */
   triedIt = false;

@@ -68,7 +68,8 @@ const TEST_PATH = /(^|[\\/])(__tests__|tests?)[\\/]|\.(test|spec)\.[^\\/.]+$/i;
 
 /**
  * Whether an edited path is part of a UI the user could run and look at (checks.tryIt). Judged by extension alone, so
- * a `.ts` file behind a page doesn't count; test files never do, even `App.test.tsx`.
+ * a `.ts` file behind a page doesn't count; test files never do, even `App.test.tsx`. Pass a path relative to the
+ * project: in an absolute one, a `tests` folder above the project would make every file look like a test.
  */
 export function isUiPath(path: string): boolean {
   return UI_EXTENSIONS.test(path) && !TEST_PATH.test(path);
@@ -92,7 +93,8 @@ export function browserTools(names: Iterable<string>): string[] {
 }
 
 /**
- * The try-it message (checks.tryIt), sent once a turn after a code-mode turn that edited UI files passes its checks.
+ * The try-it message (checks.tryIt), sent once a turn when a code-mode turn that edited UI files is about to
+ * finish, after verify (and the finish gate) let it finish.
  * Small models stop once the build and tests pass and never open what they built, so the steps name the tools this
  * turn actually has: browser tools from MCP, the screen tool for Mac apps, else the command line.
  */

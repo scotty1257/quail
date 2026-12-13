@@ -44,6 +44,11 @@ describe('isUiPath', () => {
       expect(isUiPath(p), p).toBe(false);
   });
 
+  it('expects a project-relative path: a tests folder above the project would read as a test folder', () => {
+    expect(isUiPath('src/App.tsx')).toBe(true);
+    expect(isUiPath('/tmp/tests/app/src/App.tsx')).toBe(false);
+  });
+
   it('does not mistake a folder whose name merely contains "test" for a test folder', () => {
     expect(isUiPath('src/contest/Entry.tsx')).toBe(true);
     expect(isUiPath('latest/index.html')).toBe(true);
