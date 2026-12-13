@@ -29,7 +29,8 @@ export interface ShownSession extends SessionRow {
 
 /**
  * How many conversations the page loads, and so filters and selects among at once. Describing 200 rows costs the
- * engine about 10 ms (see describeSessions in src/store/db.ts); older ones are reached through the search.
+ * engine a few milliseconds for short conversations and tens for long ones (measured in describeSessions,
+ * src/store/db.ts); older ones are reached through the search.
  */
 export const SESSIONS_LIMIT = 200;
 
@@ -62,7 +63,7 @@ export interface SearchAnswer<T> {
 
 /** The engine's search as the search box drives it (see searchRunner). */
 export interface SearchRunner {
-  /** The box holds these words now. Called on every key, and again whenever the page is drawn. */
+  /** The box holds these words now. Called for every change to them; the words it already has change nothing. */
   ask(text: string): void;
   /** Ask at once for the words the box holds: a conversation was deleted or renamed, or the owner pressed Retry. */
   again(): void;
