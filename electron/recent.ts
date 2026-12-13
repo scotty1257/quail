@@ -14,10 +14,12 @@ const MODES = new Set<RecentFolder['mode']>(['code', 'chat', 'ask']);
 /** The saved list, newest first: malformed entries and repeats of a folder are dropped, and it keeps MAX_RECENT. */
 export function recentFrom(saved: unknown): RecentFolder[] {
   if (!Array.isArray(saved)) return [];
-  const folders = saved.flatMap((item) => {
+  const folders = saved.flatMap((item: unknown) => {
     const folder = asOpenedFolder(item);
+    if (!folder) return [];
+    // asOpenedFolder accepts only an object, so a null or a string in the file never gets this far.
     const openedAt = (item as { openedAt?: unknown }).openedAt;
-    return folder && typeof openedAt === 'number' && Number.isFinite(openedAt) ? [{ ...folder, openedAt }] : [];
+    return typeof openedAt === 'number' && Number.isFinite(openedAt) ? [{ ...folder, openedAt }] : [];
   });
   folders.sort((a, b) => b.openedAt - a.openedAt);
   const seen = new Set<string>();

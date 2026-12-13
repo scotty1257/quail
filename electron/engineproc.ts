@@ -106,20 +106,28 @@ export class EngineSupervisor<P> {
 
   constructor(private readonly o: SupervisorOptions<P>) {}
 
-  /** Starts the engine, unless one is running, a restart is pending or shutdown has begun. */
+  /**
+   * Starts the engine, unless one is running, a restart is pending, shutdown has begun or the supervisor gave up
+   * (which lasts until the app is reopened, as the failure text says).
+   */
   start(): void {
-    if (this.stopping || this.child || this.restartTimer) return;
+    if (this.stopping || this.failure || this.child || this.restartTimer) return;
     this.spawn();
   }
 
-  /** Hands a window's port to the engine now if it is ready, else when it is. After shutdown began, closes it. */
-  connect(port: P): void {
-    if (this.stopping) {
+  /**
+   * Hands a window's port to the engine now if it is ready, else when it is, and says true. When no engine will ever
+   * serve it (shutdown has begun, or the supervisor gave up) it closes the port and says false, so the caller can tell
+   * the window instead of leaving it waiting: the window can't see this end close.
+   */
+  connect(port: P): boolean {
+    if (this.stopping || this.failure) {
       this.o.closePort?.(port);
-      return;
+      return false;
     }
     if (this.child && this.ready) this.child.postMessage({ type: 'connect' }, [port]);
     else this.waiting.push(port);
+    return true;
   }
 
   /** The engine's recent output, and why the app stopped restarting it if it did. */

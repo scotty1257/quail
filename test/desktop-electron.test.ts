@@ -191,6 +191,8 @@ describe('recent folders', () => {
       { path: '/bad-mode', mode: 'shell', openedAt: 5 },
       { path: '/no-time', mode: 'chat' },
       'junk',
+      null,
+      42,
       { path: '/new', mode: 'chat', openedAt: 9 },
       { path: '/new', mode: 'code', openedAt: 3 },
     ];
@@ -306,7 +308,7 @@ describe('EngineSupervisor', () => {
 
   it('holds a window’s port until the engine is ready, then hands it over', () => {
     const s = supervise();
-    s.supervisor.connect('early');
+    expect(s.supervisor.connect('early')).toBe(true);
     s.supervisor.start();
     expect(s.last().posted).toEqual([]);
     s.last().ready();
@@ -437,8 +439,22 @@ describe('EngineSupervisor', () => {
     expect(s.children).toHaveLength(1);
     s.supervisor.start();
     expect(s.children).toHaveLength(1);
-    s.supervisor.connect('late');
+    expect(s.supervisor.connect('late')).toBe(false);
     expect(s.closedPorts).toContain('late');
+  });
+
+  it('after giving up, a port is closed, not queued, so the window can be told the engine stopped', () => {
+    const s = supervise();
+    s.supervisor.start();
+    for (let i = 0; i < 6; i++) {
+      s.last().exit(1);
+      vi.advanceTimersByTime(8_000);
+    }
+    expect(s.supervisor.info().failure).toMatch(/stopped 6 times in a minute/);
+    expect(s.supervisor.connect('after giving up')).toBe(false);
+    expect(s.closedPorts).toEqual(['after giving up']);
+    s.supervisor.start();
+    expect(s.children).toHaveLength(6);
   });
 
   it('treats an engine that cannot be forked as one that exited', () => {

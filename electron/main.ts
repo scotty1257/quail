@@ -339,12 +339,17 @@ function fromAppPage(event: IpcMainEvent | IpcMainInvokeEvent): boolean {
 
 /**
  * Gives a window a channel to the engine: one end to the engine (now, or when it is next ready), the other to the
- * window, whose preload hands it to the page.
+ * window, whose preload hands it to the page. When the engine has stopped for good the window is told its port closed
+ * instead, so the page can say why rather than wait; while quitting it gets nothing, since it is about to close.
  */
 function connectWindow(contents: WebContents): void {
   const { port1, port2 } = new MessageChannelMain();
-  engine.connect(port1);
-  contents.postMessage(IPC.port, null, [port2]);
+  if (engine.connect(port1)) {
+    contents.postMessage(IPC.port, null, [port2]);
+    return;
+  }
+  port2.close();
+  if (engine.info().failure) contents.send(IPC.portClosed);
 }
 
 /** The engine exited: every window's port is dead, so each page is told to ask for a new one. */
