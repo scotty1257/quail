@@ -60,7 +60,7 @@ quail starts `llama-server` itself when it isn't running (see [Local server](#lo
 | `quail settings` | Change settings with the arrow keys: models, approvals, interface, voice (the same page as `/settings`) |
 | `quail config [list\|get\|set]` | Create the config file and print its path; `list`, `get <key>` and `set <key> <value>` read and change settings from a script (`quail config set maxSteps 60`) |
 | `quail doctor` | Check the local server (or Ollama), your models, the config, MCP servers, git, the sandbox, the terminal and disk use |
-| `quail sessions [list\|search\|rm\|prune]` | List, find, delete or prune saved sessions |
+| `quail sessions [list\|search\|rm\|prune]` | List, find, delete or prune saved sessions; the list and the `/sessions` picker show one sentence about each, and typing in the picker matches it |
 
 **In the app:** `/help`, `/code`, `/work`, `/chat`, `/model`, `/heavy [on|off]`, `/think [on|off]`, `/auto [on|off]`, `/plan [on|off]`, `/agents`, `/jobs`, `/permissions`, `/trust`, `/web`, `/retry`, `/rewind`, `/undo`, `/diff [turn|git]`, `/clear`, `/compact`, `/context`, `/perf`, `/resume`, `/sessions <search>`, `/rename <title>`, `/copy [code|<n>|list|html]`, `/export [html] [path]`, `/memory`, `/todos`, `/say`, `/mcp`, `/doctor`, `/config`, `/settings`, plus your own commands.
 
@@ -252,7 +252,7 @@ The page is built on Meta's Astryx design system: neutral greys with quail's pur
 The home page is a start screen: pick Chat, Code, Work or Ask in the composer (Code and Work also offer a project), type your first message and
 press Enter; the + at the left of the box attaches an image. The sidebar has an icon for each page and collapses to a
 rail of icons (the button at its foot). At its foot, the account row signs you out and the gear opens Settings and
-Health. Recent lists your latest conversations by day; click its label to fold it. The browser remembers both. On a phone, open the
+Health. Recent lists your latest conversations by day; click its label to fold it. The Conversations page numbers every saved conversation under the day it was last active, with a sentence about each; a search box, mode chips and a project selector narrow the list; the three-dot menu on a row renames it, continues it or shows a quick look at it, the trash can deletes it, and ticking rows (or Select all) deletes several at once. A conversation that is open is not deleted. The browser remembers both. On a phone, open the
 menu. It follows your device's light or dark setting by default and changes with it; choose Light or Dark under Settings, Appearance, Theme to fix it. The typefaces (Instrument Sans, Newsreader and JetBrains Mono) ship with quail, so nothing is fetched from another site. The choice is kept in that browser and does not change the terminal's `ui.background`. Settings lists its sections beside the form (a selector above it on a phone), has a search box that finds a setting by name, config key or description, and lets you fold a section from its heading; folds are kept in that browser.
 
 To run it on Fly.io with a remote model, follow docs/web/deploy.md: the image keeps everything on one volume, and in
