@@ -94,6 +94,77 @@ describe('checkpoints: a repository removed while the session is open', () => {
   });
 });
 
+// The shadow index is staged again around every tool call, so it knows files no snapshot holds (#199). Restorable
+// means: what is on disk is what a rewind would put back.
+describe('checkpoints: a file made or changed since the turn started is not restorable (#199)', () => {
+  async function project() {
+    const cwd = mkdtempSync(join(tmpdir(), 'quail-cp-turn-'));
+    writeFileSync(join(cwd, 'a.txt'), 'v1');
+    writeFileSync(join(cwd, 'b.txt'), 'b1');
+    mkdirSync(join(cwd, 'src'));
+    writeFileSync(join(cwd, 'src', 'x.ts'), 'x');
+    mkdirSync(join(cwd, 'docs'));
+    writeFileSync(join(cwd, 'docs', 'old.md'), 'old');
+    const cps = new Checkpoints(cwd);
+    expect(await cps.snapshot('t', 0)).toBeDefined();
+    return { cwd, cps, can: (...parts: string[]) => cps.canRestore([join(cwd, ...parts)]) };
+  }
+  /** One tool call of quail's, which stages the work tree before and after it. */
+  async function toolCall(cps: Checkpoints, run: () => void = () => {}) {
+    const before = await cps.beginTool();
+    run();
+    await cps.endTool(before);
+  }
+
+  it('answers false for a file the owner made or edited while the turn runs, once a tool call has staged it', async () => {
+    const { cwd, cps, can } = await project();
+    writeFileSync(join(cwd, 'notes.txt'), 'my notes');
+    writeFileSync(join(cwd, 'a.txt'), 'v2');
+    writeFileSync(join(cwd, 'docs', 'new.md'), 'new');
+    await toolCall(cps);
+    expect(can('notes.txt')).toBe(false);
+    expect(can('a.txt')).toBe(false);
+    // A folder that holds one such file.
+    expect(can('docs')).toBe(false);
+    expect(cps.canRestore([join(cwd, 'b.txt'), join(cwd, 'a.txt')])).toBe(false);
+    // What the turn found and nobody touched is as restorable as before.
+    expect(can('b.txt')).toBe(true);
+    expect(can('src')).toBe(true);
+    expect(can('docs', 'old.md')).toBe(true);
+  });
+
+  it('answers false for an edit made after the last tool call, which nothing has staged', async () => {
+    const { cwd, cps, can } = await project();
+    await toolCall(cps);
+    writeFileSync(join(cwd, 'a.txt'), 'v2');
+    writeFileSync(join(cwd, 'b.txt'), 'b1, and more');
+    expect(can('a.txt')).toBe(false);
+    expect(can('b.txt')).toBe(false);
+    expect(can('src')).toBe(true);
+  });
+
+  // The fail-closed reading: quail's own files of this turn ask too. A rewind would not bring them back as they are.
+  it("answers false for a file quail's own tool call made or changed this turn", async () => {
+    const { cwd, cps, can } = await project();
+    await toolCall(cps, () => {
+      writeFileSync(join(cwd, 'scratch.py'), 'print(1)');
+      writeFileSync(join(cwd, 'b.txt'), 'b2');
+    });
+    expect(can('scratch.py')).toBe(false);
+    expect(can('b.txt')).toBe(false);
+    expect(can('a.txt')).toBe(true);
+  });
+
+  it('answers false once the turn is over: no snapshot of the files as they are now exists', async () => {
+    const { cps, can } = await project();
+    expect(can('b.txt')).toBe(true);
+    await cps.settle();
+    expect(can('b.txt')).toBe(false);
+    expect(await cps.snapshot('t2', 1)).toBeDefined();
+    expect(can('b.txt')).toBe(true);
+  });
+});
+
 describe('checkpoints: whether deleting a path can be undone', () => {
   it('answers false for a project file before any snapshot, since /rewind has nothing to restore', () => {
     const cwd = mkdtempSync(join(tmpdir(), 'quail-cp-restore-'));

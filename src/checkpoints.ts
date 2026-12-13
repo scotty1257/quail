@@ -540,7 +540,7 @@ export class Checkpoints {
 
   /**
    * Whether deleting these paths (files or folders in the project) could be undone: they don't exist, they are build
-   * output, or /rewind holds them. Auto mode lets `rm -rf` run unasked only when this is true, so it fails closed. It
+   * output, or /rewind would put them back as they are now (see snapshotHolds). Auto mode lets `rm -rf` run unasked only when this is true, so it fails closed. It
    * is synchronous because the shell's approval check is synchronous, and it asks git directly rather than queueing.
    */
   canRestore(paths: string[]): boolean {
@@ -556,38 +556,44 @@ export class Checkpoints {
   }
 
   /**
-   * True when every path is in /rewind's reach: some snapshot exists, git lists no untracked file under them (such a
-   * file is either ignored or was never staged, so no snapshot holds it), and none of them is in, or holds, a git
-   * repository of its own. A snapshot stores a nested repository as one gitlink entry, not as files, and git then
-   * lists nothing untracked inside it, which would read as "all held" (#181).
-   *
-   * The gitlinks are read from the shadow index as well as looked for on disk. The index keeps a gitlink after the
-   * folder's `.git` is removed or the repository is moved away, and `git add -A` never replaces it, so the folder is
-   * plain files on disk while no snapshot holds one of them. The disk check covers a repository not staged yet.
+   * True when a rewind would put every file under these paths back as it is now. That needs a turn running with a
+   * checkpoint of its own, and then three things, each read from git:
+   * - no untracked file under them: such a file is ignored or was never staged, so no snapshot holds it;
+   * - none of them in, or holding, a git repository of its own. A snapshot stores a nested repository as one gitlink
+   *   entry, not as files, and git lists nothing untracked inside it, which would read as "all held" (#181). The
+   *   gitlinks come from the shadow index as well as the disk: the index keeps one after the folder's `.git` is
+   *   removed or the repository moved away, and the disk check covers a repository not staged yet;
+   * - nothing under them made or changed since the turn's checkpoint (#199). The index is staged again around every
+   *   tool call, so it knows files the checkpoint never held (a note the owner saved mid-turn) and newer contents
+   *   than it holds; a rewind brings back the checkpoint's copy or nothing. This is the strict reading: quail's own
+   *   files of this turn count too, though the turn's record could tell them from the owner's.
    * What the last staging left out (see add) is in no snapshot either.
    */
   private snapshotHolds(relPaths: string[]): boolean {
-    if (!this.ready || this.failed || this.list.length === 0) return false;
+    const cp = this.list.at(-1);
+    if (!this.ready || this.failed || !cp || !this.turnTree) return false;
     if (relPaths.some((p) => this.inNestedRepo(p) || this.leftOut.some((skipped) => overlaps(p, skipped))))
       return false;
     try {
-      if (this.listFiles(['--others', '-z', '--', ...relPaths]) !== '') return false;
-      const gitlinks = gitlinkPaths(this.listFiles(['--stage', '-z']));
-      return !relPaths.some((p) => gitlinks.some((link) => overlaps(p, link)));
+      if (this.gitSync(['ls-files', '--others', '-z', '--', ...relPaths]) !== '') return false;
+      const gitlinks = gitlinkPaths(this.gitSync(['ls-files', '--stage', '-z']));
+      if (relPaths.some((p) => gitlinks.some((link) => overlaps(p, link)))) return false;
+      // Against the work tree, not the index: an edit made after the last tool call is not staged yet.
+      return this.gitSync(['diff-index', '--name-only', '-z', cp.sha, '--', ...relPaths]) === '';
     } catch {
       return false;
     }
   }
 
   /**
-   * `git ls-files` on the shadow repository. Synchronous, for the approval check. Anything git writes to stderr
-   * throws: a folder it could not open ("could not open directory") lists as holding nothing untracked, which would
-   * read as "all held" when in truth nobody looked.
+   * A read-only git command on the shadow repository, synchronous for the approval check. Anything git writes to
+   * stderr throws: a folder it could not open ("could not open directory") lists as holding nothing untracked, which
+   * would read as "all held" when in truth nobody looked.
    */
-  private listFiles(args: string[]): string {
+  private gitSync(args: string[]): string {
     const git = spawnSync(
       'git',
-      [...UNSIGNED, `--git-dir=${this.gitDir}`, `--work-tree=${this.cwd}`, '--literal-pathspecs', 'ls-files', ...args],
+      [...UNSIGNED, `--git-dir=${this.gitDir}`, `--work-tree=${this.cwd}`, '--literal-pathspecs', ...args],
       { cwd: this.cwd, timeout: 5000, encoding: 'utf8', maxBuffer: 50_000_000, env: shadowGitEnv() },
     );
     if (git.error) throw git.error;

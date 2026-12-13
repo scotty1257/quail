@@ -129,13 +129,13 @@ describe('checkpoints: files git cannot stage are skipped, not fatal (#183)', ()
     const cp = await cps.snapshot('t', 0);
     expect(cps.takeWarning()).toMatch(/^Checkpoints leave out app\/ and box\/new\/ because/);
     expect(cp).toBeDefined();
-    writeFileSync(join(cwd, 'a.txt'), 'two');
-    await cps.restore(cp!);
-    expect(readFileSync(join(cwd, 'a.txt'), 'utf8')).toBe('one');
     // What git skipped is in no snapshot, so deleting it is never called recoverable.
     expect(cps.canRestore([join(cwd, 'app')])).toBe(false);
     expect(cps.canRestore([join(cwd, 'box')])).toBe(false);
     expect(cps.canRestore([join(cwd, 'a.txt')])).toBe(true);
+    writeFileSync(join(cwd, 'a.txt'), 'two');
+    await cps.restore(cp!);
+    expect(readFileSync(join(cwd, 'a.txt'), 'utf8')).toBe('one');
   });
 
   // root reads any file, so nothing is unreadable to it
