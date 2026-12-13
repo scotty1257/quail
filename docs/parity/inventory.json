@@ -2346,7 +2346,7 @@
   {
     "id": "slash:/view3d",
     "kind": "slash",
-    "label": "open a 3D part (STEP, IGES, STL, OBJ, PLY) for quail to look at: /view3d <path>; alone, says what is open",
+    "label": "open a 3D part (STEP, IGES, STL, OBJ, PLY, 3MF, glTF) for quail to look at: /view3d <path>; alone, says what is open",
     "classification": "not-yet-mapped",
     "destination": "",
     "scenario": "",

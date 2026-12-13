@@ -2,17 +2,22 @@ import { readFile, stat } from 'node:fs/promises';
 import { basename, extname } from 'node:path';
 import { checkMesh, MAX_FILE_BYTES, type Mesh, ModelError, unreadable } from '../mesh';
 import { readCad } from './cad';
+import { readGltf } from './gltf';
 import { readObj } from './obj';
 import { readPly } from './ply';
 import { readStl } from './stl';
+import { readThreeMf } from './threemf';
 
 /** The file formats quail opens as parts. */
-export type ModelFormat = 'stl' | 'obj' | 'ply' | 'step' | 'iges' | 'brep';
+export type ModelFormat = 'stl' | 'obj' | 'ply' | '3mf' | 'gltf' | 'step' | 'iges' | 'brep';
 
 const FORMAT_OF_EXTENSION: Record<string, ModelFormat> = {
   stl: 'stl',
   obj: 'obj',
   ply: 'ply',
+  '3mf': '3mf',
+  glb: 'gltf',
+  gltf: 'gltf',
   step: 'step',
   stp: 'step',
   iges: 'iges',
@@ -37,8 +42,9 @@ export async function readModel(path: string, signal?: AbortSignal): Promise<Mes
   const format = formatOf(path);
   if (!format) {
     throw new ModelError(
-      `${name} isn't a 3D model quail reads. It reads STL, OBJ and PLY meshes and STEP, IGES and BREP CAD files ` +
-        '(.stl, .obj, .ply, .step or .stp, .iges or .igs, .brep or .brp). Export the part as one of those.',
+      `${name} isn't a 3D model quail reads. It reads STL, OBJ, PLY, 3MF and glTF meshes and STEP, IGES and BREP ` +
+        'CAD files (.stl, .obj, .ply, .3mf, .glb or .gltf, .step or .stp, .iges or .igs, .brep or .brp). ' +
+        'Export the part as one of those.',
     );
   }
   signal?.throwIfAborted();
@@ -66,7 +72,7 @@ export async function readModel(path: string, signal?: AbortSignal): Promise<Mes
   return mesh;
 }
 
-function parse(format: 'stl' | 'obj' | 'ply', bytes: Uint8Array, name: string): Mesh {
+function parse(format: 'stl' | 'obj' | 'ply' | '3mf' | 'gltf', bytes: Uint8Array, name: string): Mesh {
   switch (format) {
     case 'stl':
       return readStl(bytes, name);
@@ -74,5 +80,9 @@ function parse(format: 'stl' | 'obj' | 'ply', bytes: Uint8Array, name: string): 
       return readObj(bytes, name);
     case 'ply':
       return readPly(bytes, name);
+    case '3mf':
+      return readThreeMf(bytes, name);
+    case 'gltf':
+      return readGltf(bytes, name);
   }
 }

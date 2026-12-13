@@ -1,0 +1,128 @@
+import { checkTriangleCount, EXPORT_AGAIN, MAX_TRIANGLES, type Mesh, ModelError } from '../mesh';
+
+/**
+ * An affine map p ↦ L·p + t as twelve numbers, row by row: [L00 L01 L02 t0, L10 L11 L12 t1, L20 L21 L22 t2]. Both
+ * glTF (column-major 4×4) and 3MF (row-major 3×4 for row vectors) convert into this one layout.
+ */
+export type Affine = readonly number[];
+
+export const IDENTITY: Affine = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0];
+
+/** `outer` after `inner`: the map that applies `inner` first, as a child's placement inside its parent's. */
+export function compose(outer: Affine, inner: Affine): Affine {
+  const out: number[] = [];
+  for (let r = 0; r < 3; r++) {
+    for (let c = 0; c < 4; c++) {
+      let sum = c === 3 ? outer[4 * r + 3] : 0;
+      for (let k = 0; k < 3; k++) sum += outer[4 * r + k] * inner[4 * k + c];
+      out.push(sum);
+    }
+  }
+  return out;
+}
+
+/**
+ * The most placements of a mesh (a glTF primitive under a node, a 3MF object under a component or build item) one
+ * file may make. Each placement with triangles is bounded by MAX_TRIANGLES already; this bounds the empty ones, so
+ * a file that nests empty groups a million wide can't keep the reader busy without growing the part.
+ */
+export const MAX_PLACEMENTS = 1_000_000;
+
+/**
+ * The most vertices a part may gather: three per triangle at MAX_TRIANGLES. An indexed mesh can list vertices no
+ * triangle uses; without this a small index list placed many times over a huge vertex list would allocate without
+ * bound.
+ */
+export const MAX_VERTICES = 3 * MAX_TRIANGLES;
+
+/**
+ * Gathers meshes, each placed by an affine map, into one Mesh: the 3MF and glTF readers' shared output. It checks
+ * the limits before allocating, refuses a coordinate that is not finite after placing (NaN in the file, or a
+ * transform that overflows float32) and an index past its mesh's vertices, and reverses the winding under a mirroring
+ * map so triangles still face outward.
+ */
+export class MeshAssembly {
+  private readonly positions: Float32Array[] = [];
+  private readonly triangles: Uint32Array[] = [];
+  private vertexCount = 0;
+  private triangleCount = 0;
+  private placements = 0;
+
+  constructor(private readonly name: string) {}
+
+  /** Counts one placement, refusing past MAX_PLACEMENTS. Readers call it for every node or component they visit. */
+  place(): void {
+    if (++this.placements <= MAX_PLACEMENTS) return;
+    throw new ModelError(
+      `${this.name} places its meshes more than ${MAX_PLACEMENTS.toLocaleString('en-US')} times, more than quail ` +
+        'opens. Simplify the model and open it again.',
+    );
+  }
+
+  /** Refuses adding `vertexCount` vertices and `triangleCount` triangles past the limits; call it before reading them. */
+  check(vertexCount: number, triangleCount: number): void {
+    checkTriangleCount(this.triangleCount + triangleCount, this.name);
+    if (this.vertexCount + vertexCount <= MAX_VERTICES) return;
+    throw new ModelError(
+      `${this.name} has more than ${MAX_VERTICES.toLocaleString('en-US')} vertices, and quail opens parts of up ` +
+        'to that many. Simplify the mesh and open it again.',
+    );
+  }
+
+  /** Adds `points` (xyz) placed by `map`, and `corners` (three local vertex numbers a triangle). */
+  add(points: ArrayLike<number>, corners: ArrayLike<number>, map: Affine): void {
+    const vertexCount = Math.floor(points.length / 3);
+    const triangleCount = Math.floor(corners.length / 3);
+    this.check(vertexCount, triangleCount);
+    const placed = new Float32Array(vertexCount * 3);
+    for (let i = 0; i < vertexCount; i++) {
+      const [x, y, z] = [points[3 * i], points[3 * i + 1], points[3 * i + 2]];
+      for (let r = 0; r < 3; r++) {
+        const value = map[4 * r] * x + map[4 * r + 1] * y + map[4 * r + 2] * z + map[4 * r + 3];
+        placed[3 * i + r] = value;
+        if (!Number.isFinite(placed[3 * i + r])) {
+          throw new ModelError(`${this.name} has a vertex whose coordinates aren't finite numbers. ${EXPORT_AGAIN}`);
+        }
+      }
+    }
+    // Under a mirroring map each triangle's second and third corners swap, so it still faces outward.
+    const swap = determinant(map) < 0 ? [0, 1, -1] : [0, 0, 0];
+    const offset = this.vertexCount;
+    const indices = new Uint32Array(triangleCount * 3);
+    for (let i = 0; i < indices.length; i++) {
+      const corner = corners[i + swap[i % 3]];
+      if (!(corner >= 0 && corner < vertexCount)) {
+        throw new ModelError(
+          `${this.name} has a triangle that refers to vertex index ${corner}, but its mesh has only ${vertexCount} ` +
+            `vertices, numbered from 0. ${EXPORT_AGAIN}`,
+        );
+      }
+      indices[i] = offset + corner;
+    }
+    this.positions.push(placed);
+    this.triangles.push(indices);
+    this.vertexCount += vertexCount;
+    this.triangleCount += triangleCount;
+  }
+
+  /** The gathered mesh, in `units`. */
+  mesh(units: string): Mesh {
+    const positions = new Float32Array(this.vertexCount * 3);
+    const triangles = new Uint32Array(this.triangleCount * 3);
+    let p = 0;
+    for (const part of this.positions) {
+      positions.set(part, p);
+      p += part.length;
+    }
+    let t = 0;
+    for (const part of this.triangles) {
+      triangles.set(part, t);
+      t += part.length;
+    }
+    return { positions, triangles, units };
+  }
+}
+
+function determinant(m: Affine): number {
+  return m[0] * (m[5] * m[10] - m[6] * m[9]) - m[1] * (m[4] * m[10] - m[6] * m[8]) + m[2] * (m[4] * m[9] - m[5] * m[8]);
+}

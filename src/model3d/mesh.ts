@@ -10,10 +10,11 @@ export interface Mesh {
   /** Per triangle: the CAD kernel's face index (STEP, IGES, BREP only). When present it defines the faces. */
   cadFace?: Uint32Array;
   /**
-   * The unit the coordinates are in ('mm', 'in'…), for STEP and IGES only. It is the file's own unit when the file
-   * states one OpenCascade can give lengths in (mm, cm, m, in, ft), and then lengths are as the file has them; when
-   * the file states none, or another one (microns, say), OpenCascade converts lengths to millimetres and this says
-   * 'mm'. Unset for STL, OBJ, PLY and BREP, whose lengths are as the file has them in no stated unit.
+   * The unit the coordinates are in ('mm', 'in'…), for STEP, IGES, 3MF and glTF. For STEP and IGES it is the file's
+   * own unit when the file states one OpenCascade can give lengths in (mm, cm, m, in, ft), and then lengths are as the
+   * file has them; when the file states none, or another one (microns, say), OpenCascade converts lengths to
+   * millimetres and this says 'mm'. 3MF states its unit (millimetres unless it says otherwise, 'µm' to 'ft'); glTF is
+   * always 'm'. Unset for STL, OBJ, PLY and BREP, whose lengths are as the file has them in no stated unit.
    */
   units?: string;
 }

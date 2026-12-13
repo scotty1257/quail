@@ -275,7 +275,7 @@ export const COMMAND_DESCRIPTORS: readonly CommandDescriptor[] = [
     destination: 'Quail → Settings',
   }),
   command('/view3d', {
-    help: 'open a 3D part (STEP, IGES, STL, OBJ, PLY) for quail to look at: /view3d <path>; alone, says what is open',
+    help: 'open a 3D part (STEP, IGES, STL, OBJ, PLY, 3MF, glTF) for quail to look at: /view3d <path>; alone, says what is open',
     waitsForIdle: true,
     category: 'conversation',
     args: 'path',
