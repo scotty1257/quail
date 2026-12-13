@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { dataDir } from '../paths';
 import { ensurePrivateDir, writePrivateFile } from '../privatefs';
 import { charsPerToken, classify, estimateTokens } from '../tokens';
-import { normalizeText } from '../util/text';
+import { normalizeText, splitsPair } from '../util/text';
 
 /**
  * Every tool result gets a token cap. Over the cap, the model sees the head and the tail with a marker saying what
@@ -51,12 +51,11 @@ export function looksBinary(s: string): boolean {
   return sample.length > 0 && bad / sample.length > 0.1;
 }
 
-/** Don't split a surrogate pair (an emoji or other astral character) at a cut. */
+/** `at`, moved one step when a cut there would split a surrogate pair (an emoji or other astral character). */
 function safeCut(s: string, at: number, towardStart: boolean): number {
-  if (at <= 0 || at >= s.length) return Math.max(0, Math.min(at, s.length));
-  const code = s.charCodeAt(at);
-  if (code >= 0xdc00 && code <= 0xdfff) return towardStart ? at - 1 : at + 1;
-  return at;
+  const cut = Math.max(0, Math.min(at, s.length));
+  if (!splitsPair(s, cut)) return cut;
+  return towardStart ? cut - 1 : cut + 1;
 }
 
 /** Prefer cutting at a line break near `at` (within 20% of the budget), else at `at`. */

@@ -30,7 +30,7 @@ export function wellFormed(s: string): string {
 }
 
 /** Whether cutting `s` before index `at` would separate the two halves of a surrogate pair (an emoji, say). */
-function splitsPair(s: string, at: number): boolean {
+export function splitsPair(s: string, at: number): boolean {
   if (at <= 0 || at >= s.length) return false;
   const [before, after] = [s.charCodeAt(at - 1), s.charCodeAt(at)];
   return before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff;
