@@ -1,11 +1,11 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { Block } from '../src/interaction/blocks';
-import { type MapDisplay, mapsTarget, placeLink } from '../src/interaction/map';
+import { type MapDisplay, placeLink } from '../src/interaction/map';
 import { type Step, turnMaps } from '../web/src/activity';
-import { mapTitle } from '../web/src/map';
-import { MapView, TILES_OFF } from '../web/src/views/MapView';
+import { estimateWidth, furniture, mapTitle } from '../web/src/map';
+import { LEGEND_FIRST, MAP_KEYS, MapView, POSITIONS_ONLY } from '../web/src/views/MapView';
 import { Transcript } from '../web/src/views/Transcript';
 
 const YOU = { lat: 45.520247, lon: -122.674194, label: 'Portland, Oregon', you: true };
@@ -41,15 +41,31 @@ const draw = (map: MapDisplay, props: Record<string, unknown> = {}) =>
 const count = (haystack: string, needle: string) => haystack.split(needle).length - 1;
 const order = (out: string, names: string[]) => names.map((name) => out.indexOf(`class="${name}"`));
 
+/** Every name written on the drawing, with the box the estimate gives it (the page measures; a test cannot). */
+const labelsOf = (out: string) =>
+  [
+    ...out.matchAll(/<text class="map-label" x="([\d.-]+)" y="([\d.-]+)" text-anchor="(start|end|middle)">([^<]*)</g),
+  ].map(([, x, y, anchor, markup]) => {
+    const text = markup
+      .replaceAll('&lt;', '<')
+      .replaceAll('&gt;', '>')
+      .replaceAll('&#x27;', "'")
+      .replaceAll('&amp;', '&');
+    const width = estimateWidth(text) + 2;
+    const left = anchor === 'start' ? Number(x) : anchor === 'end' ? Number(x) - width : Number(x) - width / 2;
+    return { text, left, right: left + width, top: Number(y) - 10.5, bottom: Number(y) + 3.5 };
+  });
+
 describe('the map of five cafés near the owner', () => {
   const out = draw(CAFES);
 
-  it('draws a numbered marker for each place, focusable and named, and a dot for the owner', () => {
+  it('draws a numbered marker for each place and a dot for the owner, none of them a tab stop', () => {
     expect(count(out, 'class="map-marker"')).toBe(5);
-    for (const [i, name] of ['Stumptown Coffee', 'Case Study Coffee', 'Courier Coffee', 'Heart Coffee'].entries()) {
-      expect(out).toContain(`aria-label="${i + 1}: ${name}"`);
-    }
-    expect(count(out, 'role="button" tabindex="0"')).toBe(5);
+    for (const i of [0, 1, 2, 3, 4]) expect(out).toContain(`class="map-marker" data-key="p${i}"`);
+    // The drawing is the one tab stop: the legend's links name and open the same places.
+    expect(count(out, 'tabindex="0"')).toBe(1);
+    expect(out).not.toContain('role="button"');
+    expect(out).not.toContain('aria-pressed');
     expect(count(out, 'class="map-origin"')).toBe(1);
     expect(out).toContain('>You</text>');
   });
@@ -64,44 +80,48 @@ describe('the map of five cafés near the owner', () => {
     expect(count(list, 'aria-hidden="true"')).toBe(1);
     expect(list).not.toContain('aria-hidden="false"');
     expect(out).toContain('Distances are straight lines from you.');
+    // Six rows is short enough to show whole.
+    expect(out).not.toContain('Show all');
   });
 
-  it('opens each place, and the map as a whole, in Maps', () => {
+  it('opens each place in Maps from its name, with no second link for the first of them', () => {
     for (const point of CAFES.points) expect(out).toContain(`href="${placeLink(point).replaceAll('&', '&amp;')}"`);
-    expect(out).toContain(`href="${mapsTarget(CAFES).url.replaceAll('&', '&amp;')}"`);
-    expect(out).toMatch(/aria-label="Open Stumptown Coffee in Maps"[^>]*>Open in Maps<\/a>/);
-    expect(count(out, 'target="_blank" rel="noreferrer noopener"')).toBe(7);
+    expect(out).toMatch(/aria-label="Open Stumptown Coffee in Maps"[^>]*>Stumptown Coffee<\/a>/);
+    expect(out).not.toContain('>Open in Maps<');
+    expect(count(out, 'target="_blank" rel="noreferrer noopener"')).toBe(6);
   });
 
-  it('says plainly that tiles are off', () => {
-    expect(TILES_OFF).toBe('Map tiles are off, so this shows positions only.');
-    expect(out).toContain(`<span class="map-note">${TILES_OFF}</span>`);
+  it('says plainly that it shows positions only', () => {
+    expect(POSITIONS_ONLY).toBe('Positions only. No street map yet.');
+    expect(out).toContain(`<span class="map-note">${POSITIONS_ONLY}</span>`);
+    expect(out).not.toContain('tiles');
   });
 
-  it('layers the drawing: ground, grid, the place for tiles, route, markers, labels', () => {
-    const at = order(out, ['map-ground', 'map-grid', 'map-tiles', 'map-route-layer', 'map-markers', 'map-labels']);
+  it('layers the drawing: ground, grid, route, markers, labels, then the scale bar and north mark', () => {
+    const at = order(out, ['map-ground', 'map-grid', 'map-route-layer', 'map-markers', 'map-labels', 'map-furniture']);
     expect(at.every((i) => i >= 0)).toBe(true);
     expect([...at].sort((a, b) => a - b)).toEqual(at);
-    // The tile layer is empty: nothing is fetched until the owner chooses where tiles come from.
-    expect(out).toMatch(/<g class="map-tiles"[^>]*><\/g>/);
   });
 
-  it('rules a grid with a scale bar and a north mark, hidden from a screen reader with the rest of the drawing', () => {
+  it('rules a faint grid with no coordinates, a scale bar and a north mark, all hidden from a screen reader', () => {
     expect(count(out, 'class="map-grid-line"')).toBeGreaterThanOrEqual(4);
-    expect(out).toMatch(/class="map-grid-label"[^>]*>122\.\d+°W</);
+    expect(out).not.toContain('map-grid-label');
+    expect(out).not.toMatch(/°[NSEW]?</);
     expect(out).toMatch(/class="map-scale-label"[^>]*>\d+ m</);
     expect(out).toMatch(/class="map-north-label"[^>]*>N</);
-    for (const layer of ['map-grid', 'map-tiles', 'map-route-layer', 'map-labels', 'map-furniture']) {
+    for (const layer of ['map-grid', 'map-route-layer', 'map-markers', 'map-labels', 'map-furniture']) {
       expect(out).toMatch(new RegExp(`<g class="${layer}" aria-hidden="true"`));
     }
-    expect(out).not.toMatch(/<g class="map-markers"[^>]*aria-hidden/);
   });
 
-  it('names the drawing as a group a keyboard can move, and gives it buttons to zoom and reset', () => {
+  it('names the drawing as a group the keys move, describes the keys, and gives it buttons to zoom and reset', () => {
     expect(out).toMatch(/<figure class="map" aria-label="Map: 5 places near you"/);
-    expect(out).toMatch(
-      /<svg class="map-view" role="group" aria-label="Map drawing\. Arrow keys move it, plus and minus zoom, 0 resets\."/,
+    const described = out.match(
+      /<svg class="map-view" role="group" aria-label="Map drawing" aria-describedby="([^"]+)"/,
     );
+    expect(described).not.toBeNull();
+    expect(out).toContain(`<span id="${described?.[1]}" hidden="">${MAP_KEYS}</span>`);
+    expect(MAP_KEYS).toContain('Escape');
     expect(out).toMatch(/<svg[^>]*tabindex="0"/);
     for (const name of ['Zoom in', 'Zoom out', 'Reset view']) expect(out).toContain(`aria-label="${name}"`);
   });
@@ -121,33 +141,36 @@ describe('the map of five cafés near the owner', () => {
   it('lights a picked marker with its legend row, and draws it over its neighbours with its name on a plate', () => {
     expect(out).not.toContain('data-active');
     expect(out).not.toContain('class="map-marker-lit"');
-    expect(count(out, 'aria-pressed="false"')).toBe(5);
     const picked = draw(CAFES, { picked: 'p2' });
-    expect(picked).toMatch(
-      /class="map-marker" role="button" tabindex="0" aria-label="3: Courier Coffee" aria-pressed="true" data-active=""/,
-    );
+    expect(picked).toMatch(/class="map-marker" data-key="p2" data-active=""/);
     expect(picked).toMatch(/<li class="map-legend-row" data-active="">.*?Courier Coffee<\/a>/);
     expect(count(picked, 'data-active=""')).toBe(2);
-    // The copy drawn on top is decoration: the marker under it is the one with the name and the keys.
     const lit = picked.slice(picked.indexOf('class="map-marker-lit"'));
-    expect(lit).toMatch(/^class="map-marker-lit" aria-hidden="true" transform="translate\([\d. ]+\)">/);
+    expect(lit).toMatch(/^class="map-marker-lit" transform="translate\([\d. ]+\)">/);
     expect(picked.indexOf('class="map-marker-lit"')).toBeGreaterThan(picked.lastIndexOf('class="map-marker"'));
     expect(picked).toMatch(/<rect class="map-label-back"[^>]*><\/rect><text class="map-label"[^>]*>Courier Coffee</);
     expect(count(picked, '>Courier Coffee</text>')).toBe(1);
   });
 
-  it('writes no grid label under the zoom buttons or over the scale bar', () => {
-    const phone = draw(PLACE, { size: { width: 358, height: 224 } });
-    const labels = [...phone.matchAll(/class="map-grid-label" x="([\d.]+)" y="([\d.]+)"/g)].map((m) => [
-      Number(m[1]),
-      Number(m[2]),
-    ]);
-    expect(labels.length).toBeGreaterThan(0);
-    for (const [x, y] of labels) {
-      // A longitude along the top ends before the buttons start (they take the last 104px); a latitude down the
-      // side stays above the scale bar.
-      if (y === 12) expect(x + 56).toBeLessThanOrEqual(358 - 104);
-      else expect(y).toBeLessThan(224 - 40);
+  it('writes no name under the zoom buttons, the scale bar or the north mark, nor past the edge, on a phone', () => {
+    for (const size of [
+      { width: 358, height: 224 },
+      { width: 768, height: 384 },
+    ]) {
+      for (const map of [CAFES, ROUTE, PLACE]) {
+        const drawn = draw(map, { size });
+        const labels = labelsOf(drawn);
+        expect(labels.length).toBeGreaterThan(0);
+        for (const label of labels) {
+          expect(label.left, label.text).toBeGreaterThanOrEqual(0);
+          expect(label.right, label.text).toBeLessThanOrEqual(size.width);
+          for (const area of furniture(size)) {
+            const crosses =
+              label.left < area.right && area.left < label.right && label.top < area.bottom && area.top < label.bottom;
+            expect(crosses, `${label.text} at ${size.width}`).toBe(false);
+          }
+        }
+      }
     }
   });
 
@@ -171,6 +194,85 @@ describe('the map of five cafés near the owner', () => {
   });
 });
 
+describe('a map of many places', () => {
+  const FIFTY: MapDisplay = {
+    kind: 'map',
+    origin: YOU,
+    points: Array.from({ length: 50 }, (_, i) => ({
+      lat: 45.5 + (i % 7) * 0.004,
+      lon: -122.69 + Math.floor(i / 7) * 0.005,
+      label: `Café ${i + 1}`,
+    })),
+  };
+
+  it('draws every marker, and lists the first rows with a button that shows the rest', () => {
+    const out = draw(FIFTY);
+    expect(count(out, 'class="map-marker"')).toBe(50);
+    const list = out.slice(out.indexOf('<ul class="map-legend"'), out.indexOf('</ul>'));
+    expect(count(list, '<li')).toBe(LEGEND_FIRST);
+    const id = out.match(/<ul class="map-legend" id="([^"]+)"/)?.[1];
+    expect(id).toBeDefined();
+    expect(out).toMatch(new RegExp(`aria-expanded="false" aria-controls="${id}"[^>]*>.*?Show all 50 places`));
+    // Still one tab stop in the drawing however many places it has.
+    expect(count(out, 'tabindex="0"')).toBe(1);
+  });
+
+  it('lists every place once the list is open, and the button then shows fewer', () => {
+    const out = draw(FIFTY, { open: true });
+    const list = out.slice(out.indexOf('<ul class="map-legend"'), out.indexOf('</ul>'));
+    expect(count(list, '<li')).toBe(51);
+    expect(out).toMatch(/aria-expanded="true"[^>]*>.*?Show fewer places/);
+  });
+
+  it('shows a legend one row past the first ones whole, with no button for a single row', () => {
+    const seven = draw({ ...FIFTY, points: FIFTY.points.slice(0, LEGEND_FIRST) });
+    const list = seven.slice(seven.indexOf('<ul class="map-legend"'), seven.indexOf('</ul>'));
+    expect(count(list, '<li')).toBe(LEGEND_FIRST + 1);
+    expect(seven).not.toContain('aria-expanded');
+  });
+});
+
+describe('a map round the world', () => {
+  const WORLD: MapDisplay = {
+    kind: 'map',
+    points: [
+      { lat: 45.5152, lon: -122.6784, label: 'Portland' },
+      { lat: 35.6762, lon: 139.6503, label: 'Tokyo' },
+      { lat: 51.5074, lon: -0.1278, label: 'London' },
+      { lat: -33.8688, lon: 151.2093, label: 'Sydney' },
+      { lat: -18.1416, lon: 178.4419, label: 'Suva' },
+      { lat: -13.8333, lon: -171.7667, label: 'Apia' },
+      { lat: 89.9, lon: 0, label: 'North Pole' },
+    ],
+  };
+
+  it('keeps every marker on a phone and on a laptop, with no grid line drawn twice', () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      for (const size of [
+        { width: 358, height: 224 },
+        { width: 1280, height: 720 },
+      ]) {
+        const out = draw(WORLD, { size });
+        const markers = [...out.matchAll(/class="map-marker"[^>]*transform="translate\((-?[\d.]+) (-?[\d.]+)\)"/g)];
+        expect(markers).toHaveLength(7);
+        for (const [, x, y] of markers) {
+          expect(Number(x)).toBeGreaterThanOrEqual(0);
+          expect(Number(x)).toBeLessThanOrEqual(size.width);
+          expect(Number(y)).toBeGreaterThanOrEqual(0);
+          expect(Number(y)).toBeLessThanOrEqual(size.height);
+        }
+        expect(out).toMatch(/class="map-scale-label"[^>]*>\d+ k?m</);
+        // Zoomed all the way out on a wide drawing, every line still has its own key.
+        draw(WORLD, { size: { width: 1280, height: 720 } });
+      }
+      expect(errors.mock.calls.filter((call) => String(call[0]).includes('same key'))).toEqual([]);
+    } finally {
+      errors.mockRestore();
+    }
+  });
+});
+
 describe('the map of a route', () => {
   const out = draw(ROUTE);
 
@@ -185,9 +287,21 @@ describe('the map of a route', () => {
     expect(out).toContain(
       'href="https://maps.apple.com/?saddr=45.52025,-122.67419&amp;daddr=45.52306,-122.68133&amp;dirflg=d"',
     );
-    expect(out).toMatch(/aria-label="Open the route to Powell&#x27;s City of Books in Maps"/);
+    expect(out).toMatch(
+      /aria-label="Open the route to Powell&#x27;s City of Books in Maps"[^>]*>Open the route in Maps<\/a>/,
+    );
     expect(out).toContain('Distances are straight lines from Portland.');
     expect(out).toMatch(/<figure class="map" aria-label="Map: route from Portland to Powell&#x27;s City of Books"/);
+  });
+});
+
+describe('the map of a route with its own length and time', () => {
+  const out = draw({ ...ROUTE, distance: 2140, duration: 420 });
+
+  it('says how far and how long by road, and no straight-line distance beside it', () => {
+    expect(out).toContain('<p class="map-caption">2.1 km by car, about 7 min</p>');
+    expect(out).not.toContain('Distances are straight lines');
+    expect(out).not.toContain('map-legend-detail');
   });
 });
 

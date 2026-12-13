@@ -760,9 +760,17 @@ describe('the browser stylesheet', () => {
     });
 
     it('draws in tokens, so it follows light and dark: quiet ground and grid, the route and the markers over them', () => {
-      expect(declared('.map-ground', 'fill')).toBe('var(--color-background-muted)');
+      // The ground is land: the muted background with a little of the theme's green, light and dark alike.
+      expect(declared('.map', '--map-land')).toBe(
+        'color-mix(in oklab, var(--color-background-green) 24%, var(--color-background-muted))',
+      );
+      expect(declared('.map-ground', 'fill')).toBe('var(--map-land)');
+      // The grid is faint, and carries no coordinates to style.
       expect(declared('.map-grid-line', 'stroke')).toBe('var(--color-border)');
-      expect(declared('.map-grid-label', 'fill')).toBe('var(--color-text-secondary)');
+      expect(Number(declared('.map-grid-line', 'stroke-opacity'))).toBeLessThan(1);
+      expect(CSS).not.toContain('.map-grid-label');
+      expect(CSS).not.toContain('.map-tiles');
+      expect(declared('.map-scale-label', 'fill')).toBe('var(--color-text-secondary)');
       expect(declared('.map-route', 'stroke')).toBe('var(--tw-1)');
       expect(declared('.map-route', 'fill')).toBe('none');
       expect(declared('.map-route-casing', 'stroke')).toBe('var(--color-background-surface)');
@@ -772,16 +780,16 @@ describe('the browser stylesheet', () => {
       expect(declared('.map-label', 'fill')).toBe('var(--color-text-primary)');
       // A name is legible over a grid line or the route: it is outlined in the ground's colour.
       expect(declared('.map-label', 'paint-order')).toBe('stroke');
-      expect(declared('.map-label', 'stroke')).toBe('var(--color-background-muted)');
+      expect(declared('.map-label', 'stroke')).toBe('var(--map-land)');
     });
 
-    it('shows which marker has the keyboard, and lights a marker with its legend row', () => {
+    it('shows when the drawing has the keyboard, and lights a marker with its legend row', () => {
       expect(CSS).toMatch(/\.map-view:focus-visible\s*\{[^}]*outline:\s*var\(--focus-outline-width\)/);
       // A browser outlines any focused SVG element, also one a mouse clicked, in a square box of its own blue.
       expect(declared('.map-view:focus', 'outline')).toBe('none');
-      expect(declared('.map-marker:focus', 'outline')).toBe('none');
-      expect(CSS.indexOf('.map-view:focus-visible')).toBeGreaterThan(CSS.indexOf('.map-view:focus,'));
-      expect(declared('.map-marker:focus-visible .map-marker-ring', 'stroke')).toBe('var(--focus-outline-color)');
+      expect(CSS.indexOf('.map-view:focus-visible')).toBeGreaterThan(CSS.indexOf('.map-view:focus {'));
+      // Markers take no focus: the legend's links do, and light them.
+      expect(CSS).not.toContain('.map-marker:focus');
       expect(declared('.map-marker[data-active] .map-marker-disc', 'fill')).toBe('var(--tw-2)');
       expect(declared('.map-marker-lit .map-marker-disc', 'fill')).toBe('var(--tw-2)');
       expect(declared('.map-legend-row[data-active]', 'background-color')).toBe('var(--color-overlay-hover)');
@@ -803,7 +811,7 @@ describe('the browser stylesheet', () => {
       expect(declared('.map-legend-mark', 'flex')).toBe('none');
     });
 
-    it('says tiles are off in the quiet grey of a note, beside the link that opens Maps', () => {
+    it('says it shows positions only in the quiet grey of a note, beside the link that opens a route in Maps', () => {
       expect(declared('.map-foot', 'flex-wrap')).toBe('wrap');
       expect(declared('.map-note', 'color')).toBe('var(--color-text-secondary)');
       expect(declared('.map-caption', 'color')).toBe('var(--color-text-secondary)');

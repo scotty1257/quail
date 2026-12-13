@@ -2349,7 +2349,8 @@ li:hover > .message-meta > .message-actions {
 /*
  * The map of a place or route result (MapView): a drawing in a frame, then its legend and a line of notes. It is
  * drawn in tokens only, so light and dark follow the theme, and nothing in it moves by itself: there is no
- * transition or animation, so reduced motion has nothing to turn off.
+ * transition or animation, so reduced motion has nothing to turn off. The ground is a quiet land colour (the theme's
+ * muted background with a little of its green), so the frame reads as a map and not as a chart.
  *
  * The frame keeps a 16:9 shape between a least height (a phone's column would make it a strip) and a most (the
  * reading column would make it taller than a laptop's window has room for under an answer).
@@ -2357,6 +2358,7 @@ li:hover > .message-meta > .message-actions {
 .map {
   /* A hairline, from the spacing scale as every length in the conversation is. */
   --map-hairline: calc(var(--spacing-0-5) / 2);
+  --map-land: color-mix(in oklab, var(--color-background-green) 24%, var(--color-background-muted));
   display: flex;
   flex-direction: column;
   gap: var(--spacing-2);
@@ -2403,10 +2405,9 @@ li:hover > .message-meta > .message-actions {
 
 /*
  * A browser outlines any focused SVG element, also one a mouse clicked, in a square box of its own blue. The drawing
- * and its markers show the keyboard's focus themselves, in the focus colour, and a click shows none.
+ * shows the keyboard's focus itself, in the focus colour, and a click shows none.
  */
-.map-view:focus,
-.map-marker:focus {
+.map-view:focus {
   outline: none;
 }
 
@@ -2418,7 +2419,6 @@ li:hover > .message-meta > .message-actions {
 
 /* The layers a pointer passes through: only the drawing itself (to drag) and the markers (to pick) take it. */
 .map-grid,
-.map-tiles,
 .map-route-layer,
 .map-labels,
 .map-furniture,
@@ -2427,15 +2427,16 @@ li:hover > .message-meta > .message-actions {
 }
 
 .map-ground {
-  fill: var(--color-background-muted);
+  fill: var(--map-land);
 }
 
+/* The grid is barely there: it shows the drawing moving and scaling, and nothing more. */
 .map-grid-line {
   stroke: var(--color-border);
+  stroke-opacity: 0.6;
   stroke-width: 1;
 }
 
-.map-grid-label,
 .map-scale-label,
 .map-north-label {
   fill: var(--color-text-secondary);
@@ -2495,12 +2496,6 @@ li:hover > .message-meta > .message-actions {
   font-weight: var(--font-weight-semibold);
 }
 
-/* The marker with the keyboard wears the focus colour as its ring. */
-.map-marker:focus-visible .map-marker-ring {
-  stroke: var(--focus-outline-color);
-  stroke-width: 3;
-}
-
 /*
  * A marker and its legend row light together, whichever of the two is pointed at, focused or picked. The lit marker
  * is drawn once more over the others (map-marker-lit), so one under a neighbour can be seen when its row is pointed at.
@@ -2516,7 +2511,7 @@ li:hover > .message-meta > .message-actions {
   font-size: var(--font-size-sm);
   font-weight: var(--font-weight-medium);
   paint-order: stroke;
-  stroke: var(--color-background-muted);
+  stroke: var(--map-land);
   stroke-width: 3;
   stroke-linejoin: round;
 }
@@ -2623,6 +2618,11 @@ li:hover > .message-meta > .message-actions {
   margin-inline-start: auto;
   color: var(--color-text-secondary);
   font-variant-numeric: tabular-nums;
+}
+
+/* "Show all 50 places", under the first rows of a long legend. */
+.map-more {
+  display: flex;
 }
 
 .map-foot {

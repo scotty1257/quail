@@ -3,16 +3,20 @@ import { type MapDisplay, type MapPoint, placeLink, shortLabel } from '../../src
 /**
  * The geometry of the page's map, apart from the drawing so a test can call it: the Web Mercator projection every
  * web map uses, fitting a view to what is shown, panning and zooming, and the furniture that makes a drawing without
- * tiles still read as a map (a grid of meridians and parallels, a scale bar, labels that keep clear of each other).
+ * a street map still read as a map (a faint grid of meridians and parallels, a scale bar, labels that keep clear of
+ * each other and of the controls). Nothing here fetches anything.
  *
- * Map tiles are off: where they come from is not decided, and nothing here fetches anything. `tileAt` and `tilesIn`
- * are what a tile layer would need, in the standard z/x/y numbering, so that layer can be added behind the route and
- * the markers without changing the rest.
+ * Longitude wraps: a view's centre is kept within ±180°, and every place is drawn at the copy of itself nearest the
+ * centre, so places either side of the date line sit together.
  */
 
-/** A tile is 256 pixels square, and the world is one tile at zoom 0: the standard web map numbering. */
+/** The world is 256 pixels square at zoom 0, as in the standard web map numbering. */
 export const TILE_SIZE = 256;
-export const MIN_ZOOM = 1;
+/**
+ * The farthest out the view goes, fitted or zoomed. At -1 the whole world is 128 pixels square, so any set of places
+ * fits a phone's drawing (358 by 224) with its padding; at 1 a set round the world was cut off there.
+ */
+export const MIN_ZOOM = -1;
 /** Street level: the deepest zoom public tile servers render. */
 export const MAX_ZOOM = 19;
 /** The latitude where Web Mercator's square world ends. */
@@ -72,20 +76,26 @@ export function unproject(pixel: Pixel, zoom: number): LatLon {
   };
 }
 
-/** Where a place falls on a drawing of `size` showing `view`. */
+/** A longitude as its copy within 180° of `centre`, which may itself be past ±180: the one drawn beside it. */
+export const nearLon = (lon: number, centre: number) => centre + ((((lon - centre + 180) % 360) + 360) % 360) - 180;
+
+/**
+ * Where a place falls on a drawing of `size` showing `view`: at its copy nearest the view's centre, so a place just
+ * across the date line is drawn beside the view and not a world away.
+ */
 export function toScreen(place: LatLon, view: View, size: Size): Pixel {
-  const at = project(place, view.zoom);
+  const at = project({ lat: place.lat, lon: nearLon(place.lon, view.lon) }, view.zoom);
   const centre = project(view, view.zoom);
   return { x: at.x - centre.x + size.width / 2, y: at.y - centre.y + size.height / 2 };
 }
 
-/** The place under a point of the drawing. */
+/** The place under a point of the drawing. Its longitude is not wrapped: west of the date line it is below -180. */
 export function fromScreen(point: Pixel, view: View, size: Size): LatLon {
   const centre = project(view, view.zoom);
   return unproject({ x: centre.x + point.x - size.width / 2, y: centre.y + point.y - size.height / 2 }, view.zoom);
 }
 
-/** A box on the ground to fit the view to. */
+/** A box on the ground to fit the view to. `east` is never less than `west`: past 180 when it crosses the date line. */
 export interface Bounds {
   south: number;
   west: number;
@@ -93,7 +103,28 @@ export interface Bounds {
   east: number;
 }
 
-/** The box to fit: the one round every point, the origin and the route. */
+/**
+ * The narrowest span of longitude that holds them all: everything but the widest gap between two neighbours, the gap
+ * across the date line included. Suva, Apia and Nukuʻalofa are 10° apart across the date line, not 350° apart along
+ * the equator. A tie keeps the usual box, west to east without crossing.
+ */
+function lonSpan(lons: number[]): { west: number; east: number } {
+  const sorted = [...lons].sort((a, b) => a - b);
+  const last = sorted.length - 1;
+  let gapAfter = last;
+  let widest = sorted[0] + 360 - sorted[last];
+  for (let i = 0; i < last; i++) {
+    const gap = sorted[i + 1] - sorted[i];
+    if (gap > widest) {
+      widest = gap;
+      gapAfter = i;
+    }
+  }
+  if (gapAfter === last) return { west: sorted[0], east: sorted[last] };
+  return { west: sorted[gapAfter + 1], east: sorted[gapAfter] + 360 };
+}
+
+/** The box to fit: the one round every point, the origin and the route, the narrower way round the world. */
 export function extent(map: MapDisplay): Bounds {
   const places: LatLon[] = [
     ...map.points,
@@ -101,29 +132,64 @@ export function extent(map: MapDisplay): Bounds {
     ...(map.route ?? []).map(([lat, lon]) => ({ lat, lon })),
   ];
   const lats = places.map((p) => p.lat);
-  const lons = places.map((p) => p.lon);
-  return { south: Math.min(...lats), west: Math.min(...lons), north: Math.max(...lats), east: Math.max(...lons) };
+  return { south: Math.min(...lats), north: Math.max(...lats), ...lonSpan(places.map((p) => p.lon)) };
+}
+
+/** The room kept clear inside each edge of the drawing when a view is fitted, in pixels. */
+export interface Padding {
+  top: number;
+  right: number;
+  bottom: number;
+  left: number;
 }
 
 /**
- * The view that shows a box as large as it will go with `padding` pixels clear on every side, so a marker at the
- * edge of the box is whole and its label has room. One place alone is centred at PLACE_ZOOM. A drawing smaller than
- * twice the padding keeps half its size for the box.
+ * The view that shows a box as large as it will go with `padding` pixels clear inside each edge (one number for all
+ * four), so a marker at the edge of the box is whole and its label has room. One place alone is centred at
+ * PLACE_ZOOM. A drawing smaller than its padding keeps half its size for the box, centred. The view is one the drawing
+ * can show (clampView): a place at a pole is centred at the projection's edge, where the scale bar still has a length.
  */
-export function fitView(bounds: Bounds, size: Size, padding: number): View {
+export function fitView(bounds: Bounds, size: Size, padding: number | Padding): View {
+  const pad = typeof padding === 'number' ? { top: padding, right: padding, bottom: padding, left: padding } : padding;
   const topLeft = project({ lat: bounds.north, lon: bounds.west }, 0);
   const bottomRight = project({ lat: bounds.south, lon: bounds.east }, 0);
   const across = bottomRight.x - topLeft.x;
   const down = bottomRight.y - topLeft.y;
-  if (across <= 0 && down <= 0) return { lat: bounds.south, lon: bounds.west, zoom: PLACE_ZOOM };
-  const room = (length: number) => Math.max(length - 2 * padding, length / 2, 1);
-  const zoom = Math.min(
-    across > 0 ? Math.log2(room(size.width) / across) : Number.POSITIVE_INFINITY,
-    down > 0 ? Math.log2(room(size.height) / down) : Number.POSITIVE_INFINITY,
+  if (across <= 0 && down <= 0) return clampView({ lat: bounds.south, lon: bounds.west, zoom: PLACE_ZOOM });
+  const room = (length: number, before: number, after: number) => Math.max(length - before - after, length / 2, 1);
+  const width = room(size.width, pad.left, pad.right);
+  const height = room(size.height, pad.top, pad.bottom);
+  const zoom = clamp(
+    Math.min(
+      across > 0 ? Math.log2(width / across) : Number.POSITIVE_INFINITY,
+      down > 0 ? Math.log2(height / down) : Number.POSITIVE_INFINITY,
+    ),
+    MIN_ZOOM,
+    FIT_MAX_ZOOM,
   );
-  const centre = unproject({ x: (topLeft.x + bottomRight.x) / 2, y: (topLeft.y + bottomRight.y) / 2 }, 0);
-  return { ...centre, zoom: clamp(zoom, MIN_ZOOM, FIT_MAX_ZOOM) };
+  // The box's middle goes to the middle of the room left inside the padding, which is off the drawing's own middle
+  // when one side keeps more (the top, under the zoom buttons). A drawing too small for its padding is not shifted.
+  const shift = (length: number, kept: number, before: number, after: number) =>
+    kept === length - before - after ? (before - after) / 2 : 0;
+  const scale = 2 ** zoom;
+  const middle = {
+    x: ((topLeft.x + bottomRight.x) / 2) * scale - shift(size.width, width, pad.left, pad.right),
+    y: ((topLeft.y + bottomRight.y) / 2) * scale - shift(size.height, height, pad.top, pad.bottom),
+  };
+  return clampView({ ...unproject(middle, zoom), zoom });
 }
+
+/**
+ * The room kept clear round what is fitted: a marker and the start of its name, less on a narrow drawing, and at the
+ * top enough to keep a marker clear of the zoom buttons over that corner.
+ */
+export function paddingFor(size: Size): Padding {
+  const side = Math.round(Math.min(56, size.width * 0.12));
+  return { top: Math.max(side, CONTROLS.height + 16), right: side, bottom: side, left: side };
+}
+
+/** The view that shows the whole of a map on a drawing of `size`. */
+export const fittedView = (map: MapDisplay, size: Size): View => fitView(extent(map), size, paddingFor(size));
 
 /** A view the drawing can show: the zoom within its limits, the centre on the projected world, longitude wrapped. */
 export function clampView(view: View): View {
@@ -131,7 +197,8 @@ export function clampView(view: View): View {
   const lon = finite(view.lon, 0);
   return {
     lat: clamp(finite(view.lat, 0), -MAX_LATITUDE, MAX_LATITUDE),
-    lon: ((((lon + 180) % 360) + 360) % 360) - 180,
+    // Only a longitude past the edge is wrapped, so one in range keeps every digit it had.
+    lon: lon >= -180 && lon < 180 ? lon : ((((lon + 180) % 360) + 360) % 360) - 180,
     zoom: clamp(finite(view.zoom, MIN_ZOOM), MIN_ZOOM, MAX_ZOOM),
   };
 }
@@ -165,58 +232,6 @@ export function pinchView(view: View, from: Pinch, to: Pinch, size: Size): View 
   const ratio = from.distance > 0 && to.distance > 0 ? to.distance / from.distance : 1;
   const zoomed = zoomAbout(view, view.zoom + Math.log2(ratio), from.centre, size);
   return panBy(zoomed, to.centre.x - from.centre.x, to.centre.y - from.centre.y);
-}
-
-/** A tile by the numbering every tile server uses: zoom, column from the west, row from the north. */
-export interface Tile {
-  z: number;
-  x: number;
-  y: number;
-}
-
-/** The tile a place is in at a whole zoom. */
-export function tileAt(place: LatLon, z: number): Tile {
-  const count = 2 ** z;
-  const at = project(place, z);
-  const index = (v: number) => clamp(Math.floor(v / TILE_SIZE), 0, count - 1);
-  return { z, x: index(at.x), y: index(at.y) };
-}
-
-/** A tile and where its top-left corner and side fall on the drawing. */
-export interface PlacedTile extends Tile {
-  left: number;
-  top: number;
-  size: number;
-}
-
-/**
- * The tiles that cover a drawing, for a tile layer to draw behind the route. They are those of the nearest whole
- * zoom, scaled to the view's own; columns wrap round the date line and rows past the poles are left out. Nothing
- * calls this to fetch anything: tiles are off until the owner chooses where they come from.
- */
-export function tilesIn(view: View, size: Size): PlacedTile[] {
-  const z = clamp(Math.round(view.zoom), 0, MAX_ZOOM);
-  const scale = 2 ** (view.zoom - z);
-  const count = 2 ** z;
-  const centre = project(view, z);
-  const side = TILE_SIZE * scale;
-  const first = (c: number, length: number) => Math.floor((c - length / 2 / scale) / TILE_SIZE);
-  const last = (c: number, length: number) => Math.floor((c + length / 2 / scale - 1e-9) / TILE_SIZE);
-  const tiles: PlacedTile[] = [];
-  for (let row = first(centre.y, size.height); row <= last(centre.y, size.height); row++) {
-    if (row < 0 || row >= count) continue;
-    for (let column = first(centre.x, size.width); column <= last(centre.x, size.width); column++) {
-      tiles.push({
-        z,
-        x: ((column % count) + count) % count,
-        y: row,
-        left: (column * TILE_SIZE - centre.x) * scale + size.width / 2,
-        top: (row * TILE_SIZE - centre.y) * scale + size.height / 2,
-        size: side,
-      });
-    }
-  }
-  return tiles;
 }
 
 /** Great-circle distance in metres. */
@@ -263,9 +278,12 @@ function roundLength(value: number): number {
   return (lead >= 5 ? 5 : lead >= 2 ? 2 : 1) * power;
 }
 
-/** The ground a pixel covers at the view's centre, in metres. Mercator stretches with latitude, hence the cosine. */
+/**
+ * The ground a pixel covers at the view's centre, in metres. Mercator stretches with latitude, hence the cosine,
+ * taken at most at the projection's edge, so a view at a pole still has a scale.
+ */
 export function metresPerPixel(view: View): number {
-  return (EQUATOR * Math.cos(rad(view.lat))) / worldSize(view.zoom);
+  return (EQUATOR * Math.cos(rad(clamp(view.lat, -MAX_LATITUDE, MAX_LATITUDE)))) / worldSize(view.zoom);
 }
 
 /**
@@ -295,45 +313,36 @@ const GRID_STEPS = [
 /** Grid lines are at least this many pixels apart, so the drawing is ruled and not hatched. */
 const GRID_MIN_GAP = 90;
 
-/** A coordinate as a grid label: as many decimals as the step needs, and the hemisphere's letter. */
-function degreesLabel(value: number, step: number, positive: string, negative: string): string {
-  const decimals = step >= 1 ? 0 : Math.ceil(-Math.log10(step) - 1e-9);
-  const text = Math.abs(value).toFixed(decimals);
-  if (Number(text) === 0) return `${text}°`;
-  return `${text}°${value > 0 ? positive : negative}`;
-}
-
-/** One ruled line of the grid: where it crosses the drawing, and its coordinate. */
+/** One ruled line of the grid: where it crosses the drawing, and a key that names it once however the view moves. */
 export interface GridLine {
-  label: string;
+  /** The line's number of steps from 0°, unwrapped: no two lines of one grid share it. */
+  index: number;
+  at: number;
 }
 
 /**
- * The grid that stands in for map tiles: meridians and parallels at the finest round step that keeps them
- * GRID_MIN_GAP apart, each with its coordinate. It moves and rescales with the view as tiles would, which is what
- * makes a drawing of dots read as a map. Parallels stop where the projection does.
+ * The faint grid that stands in for a street map: meridians and parallels at the finest round step that keeps them
+ * GRID_MIN_GAP apart. It moves and rescales with the view as a map would, which is what makes a drawing of dots read
+ * as one. It carries no coordinates: a degree means nothing to someone looking for a café. Meridians are ruled once
+ * round the world, within 180° of the centre, so a view zoomed out past the world's width draws no line twice; and
+ * parallels stop where the projection does.
  */
-export function graticule(
-  view: View,
-  size: Size,
-): { step: number; meridians: (GridLine & { x: number })[]; parallels: (GridLine & { y: number })[] } {
+export function graticule(view: View, size: Size): { step: number; meridians: GridLine[]; parallels: GridLine[] } {
   const perDegree = worldSize(view.zoom) / 360;
   const step = GRID_STEPS.findLast((s) => s * perDegree >= GRID_MIN_GAP) ?? GRID_STEPS[0];
   const northWest = fromScreen({ x: 0, y: 0 }, view, size);
   const southEast = fromScreen({ x: size.width, y: size.height }, view, size);
-  const meridians: (GridLine & { x: number })[] = [];
-  for (let i = Math.ceil(northWest.lon / step); i <= Math.floor(southEast.lon / step); i++) {
-    const lon = i * step;
-    // Past the date line the same meridian has its usual name.
-    const named = ((((lon + 180) % 360) + 360) % 360) - 180;
-    meridians.push({ x: toScreen({ lat: view.lat, lon }, view, size).x, label: degreesLabel(named, step, 'E', 'W') });
+  const west = Math.max(northWest.lon, view.lon - 180);
+  const east = Math.min(southEast.lon, view.lon + 180);
+  const meridians: GridLine[] = [];
+  for (let i = Math.ceil(west / step); i * step < east; i++) {
+    meridians.push({ index: i, at: size.width / 2 + (i * step - view.lon) * perDegree });
   }
-  const parallels: (GridLine & { y: number })[] = [];
+  const parallels: GridLine[] = [];
   const top = Math.min(northWest.lat, 85);
   const bottom = Math.max(southEast.lat, -85);
   for (let i = Math.floor(top / step); i >= Math.ceil(bottom / step); i--) {
-    const lat = i * step;
-    parallels.push({ y: toScreen({ lat, lon: view.lon }, view, size).y, label: degreesLabel(lat, step, 'N', 'S') });
+    parallels.push({ index: i, at: toScreen({ lat: i * step, lon: view.lon }, view, size).y });
   }
   return { step, meridians, parallels };
 }
@@ -341,12 +350,20 @@ export function graticule(
 /** A coordinate of the drawing to a tenth of a pixel: as fine as the eye can tell, and short in the markup. */
 export const tenth = (v: number) => Math.round(v * 10) / 10;
 
-/** A route as an SVG path on the drawing: a move to its first vertex and a line to each of the rest. */
+/**
+ * A route as an SVG path on the drawing: a move to its first vertex and a line to each of the rest. Each vertex is
+ * taken at its copy nearest the one before, so a road across the date line is one line and not a stroke across the
+ * whole drawing; the first is nearest the view's centre.
+ */
 export function routePath(route: [number, number][], view: View, size: Size): string {
+  const centre = project(view, view.zoom);
+  let lon = view.lon;
   return route
-    .map(([lat, lon], i) => {
-      const at = toScreen({ lat, lon }, view, size);
-      return `${i === 0 ? 'M' : 'L'}${tenth(at.x)},${tenth(at.y)}`;
+    .map(([lat, raw], i) => {
+      lon = nearLon(raw, lon);
+      const at = project({ lat, lon }, view.zoom);
+      const [x, y] = [at.x - centre.x + size.width / 2, at.y - centre.y + size.height / 2];
+      return `${i === 0 ? 'M' : 'L'}${tenth(x)},${tenth(y)}`;
     })
     .join(' ');
 }
@@ -373,35 +390,87 @@ export interface PlacedLabel {
 /** The longest name written on the drawing; the legend has every name whole. */
 const LABEL_CHARS = 26;
 /**
- * A label's size is estimated, since nothing is measured before it is drawn. Measured in the page, the drawing's
- * small text runs from 5.5px a letter ("Barista") to 6.5px ("Stumptown Coffee Roast…"); this allows the widest.
+ * A label's width before the page has measured its text (and in a test): measured in the page, the drawing's small
+ * text runs from 5.5px a letter ("Barista") to 6.5px ("Stumptown Coffee Roast…"); this allows the widest.
  */
 const LABEL_GLYPH = 6.6;
 const LABEL_HEIGHT = 14;
 /** The room between a marker and its name, and how far past a marker's disc its ring is drawn. */
 const LABEL_GAP = 4;
 
-type Box = { left: number; right: number; top: number; bottom: number };
-const crosses = (a: Box, b: Box) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+/** How wide a piece of text is drawn, in pixels. */
+export type Measure = (text: string) => number;
+/** The estimate that stands in until the page has measured the text: generous, so a name never runs long. */
+export const estimateWidth: Measure = (text) => text.length * LABEL_GLYPH;
+
+/** A rectangle of the drawing, by its edges. */
+export interface Area {
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+}
+const crosses = (a: Area, b: Area) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+
+/** The edge the scale bar and the north mark keep from. */
+export const EDGE = 12;
+/** The longest the scale bar is drawn. */
+export const SCALE_ROOM = 96;
+/** The zoom and reset buttons in the top corner, with the room round them: three small buttons on a plate. */
+const CONTROLS = { width: 112, height: 48 };
+
+/**
+ * The parts of the drawing a name may not cover: the zoom buttons (top right), the scale bar and its length (bottom
+ * left) and the north mark (bottom right). A name under one of them would be cut off or hidden.
+ */
+export function furniture(size: Size): Area[] {
+  return [
+    { left: size.width - CONTROLS.width, right: size.width, top: 0, bottom: CONTROLS.height },
+    { left: 0, right: EDGE + SCALE_ROOM + 8, top: size.height - EDGE - 26, bottom: size.height },
+    { left: size.width - EDGE - 24, right: size.width, top: size.height - EDGE - 36, bottom: size.height },
+  ];
+}
+
+/**
+ * A way to measure text that asks a canvas once per name and remembers it. `context` is a 2D canvas context with its
+ * font set to the labels' own; without one (no canvas, or a test) the estimate stands in.
+ */
+export function cachedMeasure(context: { measureText(text: string): { width: number } } | undefined): Measure {
+  if (!context) return estimateWidth;
+  const known = new Map<string, number>();
+  return (text) => {
+    let width = known.get(text);
+    if (width === undefined) {
+      width = context.measureText(text).width;
+      known.set(text, width);
+    }
+    return width;
+  };
+}
 
 /**
  * A place for each marker's name, in the markers' order: to its right, else its left, below or above, wherever the
- * name crosses no marker, no name already placed and no edge of the drawing. A marker with no free side, or off the
- * drawing, gets `undefined`: its name is left out here and read in the legend, never drawn over another.
+ * name crosses no marker, no name already placed, nothing in `taken` (the controls, the scale bar, the north mark)
+ * and no edge of the drawing. A marker with no free side, or off the drawing, gets `undefined`: its name is left out
+ * here and read in the legend, never drawn over another. `measure` gives a name's width; it is estimated without one.
  */
-export function layoutLabels(marks: Mark[], size: Size): (PlacedLabel | undefined)[] {
+export function layoutLabels(
+  marks: Mark[],
+  size: Size,
+  { measure = estimateWidth, taken: kept = [] }: { measure?: Measure; taken?: Area[] } = {},
+): (PlacedLabel | undefined)[] {
   const reach = (m: Mark) => m.r + LABEL_GAP;
-  const discs: Box[] = marks.map((m) => ({
+  const discs: Area[] = marks.map((m) => ({
     left: m.x - reach(m),
     right: m.x + reach(m),
     top: m.y - reach(m),
     bottom: m.y + reach(m),
   }));
-  const taken: Box[] = [];
+  const taken: Area[] = [...kept];
   return marks.map((m) => {
     if (m.x < 0 || m.x > size.width || m.y < 0 || m.y > size.height || m.text === '') return undefined;
     const text = m.text.length > LABEL_CHARS ? `${m.text.slice(0, LABEL_CHARS).trimEnd()}…` : m.text;
-    const width = text.length * LABEL_GLYPH + 2;
+    const width = measure(text) + 2;
     const beside = m.y - LABEL_HEIGHT / 2;
     const sides: PlacedLabel[] = [
       { x: m.x + m.r + LABEL_GAP, y: beside, width, height: LABEL_HEIGHT, anchor: 'start', text },
@@ -417,7 +486,7 @@ export function layoutLabels(marks: Mark[], size: Size): (PlacedLabel | undefine
       },
     ];
     const free = sides.find((s) => {
-      const box: Box = { left: s.x, right: s.x + s.width, top: s.y, bottom: s.y + s.height };
+      const box: Area = { left: s.x, right: s.x + s.width, top: s.y, bottom: s.y + s.height };
       if (box.left < 0 || box.right > size.width || box.top < 0 || box.bottom > size.height) return false;
       return !discs.some((d) => crosses(box, d)) && !taken.some((t) => crosses(box, t));
     });
@@ -432,19 +501,9 @@ export function labelAnchor(label: PlacedLabel): number {
   return label.anchor === 'end' ? label.x + label.width : label.x + label.width / 2;
 }
 
-/**
- * The plate drawn behind the name of the marker that is lit, so it reads over its neighbours' names. `measured` is
- * the width the browser gave the text once it was drawn; before that (and in a test) the estimate stands in, which
- * allows for the widest letters and so is a little loose.
- */
-export function labelPlate(
-  label: PlacedLabel,
-  measured?: number,
-): { x: number; y: number; width: number; height: number } {
-  const width = measured ?? label.width;
-  const anchor = labelAnchor(label);
-  const left = label.anchor === 'start' ? anchor : label.anchor === 'end' ? anchor - width : anchor - width / 2;
-  return { x: tenth(left - 3), y: tenth(label.y - 1), width: tenth(width + 6), height: label.height + 2 };
+/** The plate drawn behind the name of the marker that is lit, so it reads over its neighbours' names. */
+export function labelPlate(label: PlacedLabel): { x: number; y: number; width: number; height: number } {
+  return { x: tenth(label.x - 2), y: tenth(label.y - 1), width: tenth(label.width + 4), height: label.height + 2 };
 }
 
 /** One row of the legend: its mark (a number, or the origin's), the whole name, and where "Open in Maps" goes. */
@@ -473,13 +532,35 @@ export function mapTitle(map: MapDisplay): string {
   return near ? `Map: ${places} near ${near}` : `Map: ${places}`;
 }
 
+/** A travel time as the route tool writes it: "21 min", "1 h 05 min". */
+export function formatDuration(seconds: number): string {
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) return `${Math.max(1, minutes)} min`;
+  return `${Math.floor(minutes / 60)} h ${String(minutes % 60).padStart(2, '0')} min`;
+}
+
+const BY: Record<string, string> = { car: 'by car', bike: 'by bike', foot: 'on foot' };
+
+/**
+ * A route's own length and time along the road, as the routing server gave them: "16 km by car, about 21 min".
+ * Undefined for a map with no route or no distance.
+ */
+export function tripText(map: MapDisplay, miles: boolean): string | undefined {
+  if (!map.route || map.distance === undefined) return undefined;
+  const how = map.travel ? ` ${BY[map.travel]}` : '';
+  const time = map.duration === undefined ? '' : `, about ${formatDuration(map.duration)}`;
+  return `${formatDistance(map.distance, miles)}${how}${time}`;
+}
+
 /**
  * The legend: every place of the map as a list, which is what a screen reader reads in place of the drawing.
  * Distances are straight lines from the origin when the tool gave one ("you" when it is where the owner is), else
- * from the first point; `from` names that reference, and is undefined when no row has a distance to show.
+ * from the first point; `from` names that reference, and is undefined when no row has a distance to show. A route
+ * with its road distance says that instead (`trip`), and its stops have no straight-line distance beside it.
  */
-export function legendRows(map: MapDisplay, miles: boolean): { from?: string; rows: LegendRow[] } {
-  const reference = map.origin ?? (map.points.length > 1 ? map.points[0] : undefined);
+export function legendRows(map: MapDisplay, miles: boolean): { from?: string; trip?: string; rows: LegendRow[] } {
+  const trip = tripText(map, miles);
+  const reference = trip ? undefined : (map.origin ?? (map.points.length > 1 ? map.points[0] : undefined));
   const rows: LegendRow[] = [];
   if (map.origin) {
     rows.push({
@@ -503,5 +584,5 @@ export function legendRows(map: MapDisplay, miles: boolean): { from?: string; ro
   });
   const measures = rows.some((row) => row.detail !== undefined);
   const from = map.origin?.you ? 'you' : reference ? shortLabel(nameOf(reference)) : undefined;
-  return { ...(measures && from ? { from } : {}), rows };
+  return { ...(measures && from ? { from } : {}), ...(trip ? { trip } : {}), rows };
 }

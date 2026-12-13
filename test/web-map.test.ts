@@ -2,14 +2,20 @@ import { describe, expect, it } from 'vitest';
 import type { MapDisplay } from '../src/interaction/map';
 import {
   bearing,
+  cachedMeasure,
   clampView,
   compass,
   distance,
+  EDGE,
+  estimateWidth,
   extent,
   FIT_MAX_ZOOM,
+  fittedView,
   fitView,
   formatDistance,
+  formatDuration,
   fromScreen,
+  furniture,
   graticule,
   labelPlate,
   layoutLabels,
@@ -22,10 +28,11 @@ import {
   pinchView,
   project,
   routePath,
+  SCALE_ROOM,
+  type Size,
   scaleBar,
-  tileAt,
-  tilesIn,
   toScreen,
+  tripText,
   unproject,
   usesMiles,
   type View,
@@ -34,6 +41,7 @@ import {
 
 const PORTLAND = { lat: 45.5202, lon: -122.6742 };
 const SIZE = { width: 640, height: 360 };
+const worldWidth = (zoom: number) => 256 * 2 ** zoom;
 
 describe('Web Mercator', () => {
   it('puts the equator at the middle of the world and the corner at the top left', () => {
@@ -57,16 +65,6 @@ describe('Web Mercator', () => {
   it('holds a latitude past what the projection can show at its edge, never at infinity', () => {
     expect(project({ lat: 90, lon: 0 }, 0).y).toBeCloseTo(0, 6);
     expect(project({ lat: -90, lon: 0 }, 0).y).toBeCloseTo(256, 6);
-  });
-
-  it('names the tile a place is in, for a tile layer to come', () => {
-    expect(tileAt(PORTLAND, 12)).toEqual({ z: 12, x: 652, y: 1465 });
-    expect(tileAt(PORTLAND, 15)).toEqual({ z: 15, x: 5217, y: 11720 });
-    expect(tileAt({ lat: 51.5074, lon: -0.1278 }, 10)).toEqual({ z: 10, x: 511, y: 340 });
-    expect(tileAt({ lat: -33.8568, lon: 151.2153 }, 14)).toEqual({ z: 14, x: 15073, y: 9831 });
-    expect(tileAt({ lat: 0, lon: 0 }, 0)).toEqual({ z: 0, x: 0, y: 0 });
-    // The far edges fall in the last tile, not one past it.
-    expect(tileAt({ lat: -90, lon: 180 }, 2)).toEqual({ z: 2, x: 3, y: 3 });
   });
 });
 
@@ -135,11 +133,122 @@ describe('fitting the view to what is shown', () => {
     expect(one).toEqual({ lat: 45.5223, lon: -122.6734, zoom: PLACE_ZOOM });
   });
 
-  it('does not zoom past the streets for places a few metres apart, nor out past the world', () => {
+  it('does not zoom past the streets for places a few metres apart', () => {
     const near = { south: 45.5, west: -122.6, north: 45.50001, east: -122.59999 };
     expect(fitView(near, SIZE, 48).zoom).toBe(FIT_MAX_ZOOM);
-    const world = { south: -80, west: -179, north: 80, east: 179 };
-    expect(fitView(world, SIZE, 48).zoom).toBe(MIN_ZOOM);
+  });
+
+  it('centres a place at a pole where the projection ends, so the scale bar still has a length', () => {
+    for (const lat of [90, -90, 89.9]) {
+      const view = fittedView({ kind: 'map', points: [{ lat, lon: 0, label: 'Pole' }] }, SIZE);
+      expect(Math.abs(view.lat)).toBeLessThanOrEqual(MAX_LATITUDE);
+      const bar = scaleBar(view, 96, false);
+      expect(bar.px).toBeGreaterThan(30);
+      expect(bar.px).toBeLessThanOrEqual(96);
+      expect(bar.label).toMatch(/^\d+ k?m$/);
+    }
+    // A view somehow at the pole itself measures as the projection's edge does, not as nothing.
+    expect(Number.isFinite(scaleBar({ lat: 90, lon: 0, zoom: 5 }, 96, true).px)).toBe(true);
+  });
+
+  it('takes the narrower way round the world, across the date line when that is shorter', () => {
+    const islands: MapDisplay = {
+      kind: 'map',
+      points: [
+        { lat: -18.1416, lon: 178.4419, label: 'Suva' },
+        { lat: -13.8333, lon: -171.7667, label: 'Apia' },
+        { lat: -21.1394, lon: -175.2049, label: 'Nukuʻalofa' },
+      ],
+    };
+    const box = extent(islands);
+    expect(box.west).toBe(178.4419);
+    expect(box.east).toBeCloseTo(188.2333, 4);
+    // Places that do not straddle the date line keep the usual box, with no longitude past 180.
+    expect(extent({ kind: 'map', points: [islands.points[1], islands.points[2]] })).toEqual({
+      south: -21.1394,
+      north: -13.8333,
+      west: -175.2049,
+      east: -171.7667,
+    });
+  });
+
+  it('wraps a place to its copy nearest the view, so one just across the date line is drawn beside it', () => {
+    const view: View = { lat: -18, lon: 179.5, zoom: 6 };
+    const apia = toScreen({ lat: -13.8333, lon: -171.7667 }, view, SIZE);
+    const suva = toScreen({ lat: -18.1416, lon: 178.4419 }, view, SIZE);
+    expect(apia.x).toBeGreaterThan(suva.x);
+    expect(apia.x - suva.x).toBeLessThan(worldWidth(6) / 20);
+    // A route across the date line is one short line, not a stroke across the world.
+    const d = routePath(
+      [
+        [-16.8, 179.9],
+        [-16.81, -179.95],
+        [-16.82, -179.8],
+      ],
+      view,
+      SIZE,
+    );
+    const xs = [...d.matchAll(/[ML](-?[\d.]+),/g)].map((m) => Number(m[1]));
+    expect(xs).toHaveLength(3);
+    expect(xs[1]).toBeGreaterThan(xs[0]);
+    expect(xs[2] - xs[0]).toBeLessThan(100);
+  });
+
+  const SETS: Record<string, MapDisplay> = {
+    'three capitals across the date line': {
+      kind: 'map',
+      points: [
+        { lat: -18.1416, lon: 178.4419, label: 'Suva' },
+        { lat: -13.8333, lon: -171.7667, label: 'Apia' },
+        { lat: -21.1394, lon: -175.2049, label: 'Nukuʻalofa' },
+      ],
+    },
+    'four cities round the world': {
+      kind: 'map',
+      points: [
+        { lat: 45.5152, lon: -122.6784, label: 'Portland' },
+        { lat: 35.6762, lon: 139.6503, label: 'Tokyo' },
+        { lat: 51.5074, lon: -0.1278, label: 'London' },
+        { lat: -33.8688, lon: 151.2093, label: 'Sydney' },
+      ],
+    },
+    'the whole world, poles included': {
+      kind: 'map',
+      points: [
+        { lat: 90, lon: 0, label: 'North Pole' },
+        { lat: -90, lon: 0, label: 'South Pole' },
+        { lat: 0, lon: -179.9, label: 'West' },
+        { lat: 0, lon: 60, label: 'Middle' },
+        { lat: 10, lon: -60, label: 'Between' },
+        { lat: 0, lon: 179.9, label: 'East' },
+      ],
+    },
+  };
+  // A phone's drawing (390 wide, less the column's margins, at its least height) and a laptop's at 1280.
+  const SIZES: Size[] = [
+    { width: 358, height: 224 },
+    { width: 768, height: 384 },
+    { width: 1280, height: 720 },
+  ];
+
+  it.each(Object.entries(SETS))('shows every marker of %s on a phone and on a laptop', (_name, map) => {
+    for (const size of SIZES) {
+      const view = fittedView(map, size);
+      expect(view.zoom).toBeGreaterThanOrEqual(MIN_ZOOM);
+      for (const place of map.points) {
+        const at = toScreen(place, view, size);
+        expect(at.x, `${place.label} at ${size.width}`).toBeGreaterThanOrEqual(12);
+        expect(at.x, `${place.label} at ${size.width}`).toBeLessThanOrEqual(size.width - 12);
+        expect(at.y, `${place.label} at ${size.width}`).toBeGreaterThanOrEqual(12);
+        expect(at.y, `${place.label} at ${size.width}`).toBeLessThanOrEqual(size.height - 12);
+        // Nor is a marker (a disc of 12 and its ring) under the zoom buttons in the top corner.
+        const [controls] = furniture(size);
+        const under = at.x + 15 > controls.left && at.y - 15 < controls.bottom;
+        expect(under, `${place.label} under the buttons at ${size.width}`).toBe(false);
+      }
+    }
+    // Places spread round the world need a view further out than zoom 1, where they used to be cut off.
+    expect(fittedView(SETS['four cities round the world'], SIZES[0]).zoom).toBeLessThan(1);
   });
 
   it('still fits when the drawing is smaller than twice the padding', () => {
@@ -193,7 +302,8 @@ describe('moving the view', () => {
     expect(still.lon).toBeCloseTo(view.lon, 9);
   });
 
-  it('clamps the zoom, the latitude and the longitude', () => {
+  it('clamps the zoom, the latitude and the longitude, and leaves a longitude in range exactly as it was', () => {
+    expect(clampView({ lat: 45.5223, lon: -122.6734, zoom: 15 }).lon).toBe(-122.6734);
     expect(clampView({ lat: 0, lon: 0, zoom: 40 }).zoom).toBe(MAX_ZOOM);
     expect(clampView({ lat: 0, lon: 0, zoom: -3 }).zoom).toBe(MIN_ZOOM);
     expect(clampView({ lat: 89, lon: 0, zoom: 3 }).lat).toBe(MAX_LATITUDE);
@@ -207,49 +317,6 @@ describe('moving the view', () => {
     });
     expect(zoomAbout(view, 99, { x: 0, y: 0 }, SIZE).zoom).toBe(MAX_ZOOM);
     expect(panBy({ lat: 84, lon: 0, zoom: 2 }, 0, 5000).lat).toBe(MAX_LATITUDE);
-  });
-});
-
-describe('the tiles a view would need (for a tile layer to come; nothing fetches them)', () => {
-  it('covers the drawing with whole tiles at the nearest whole zoom', () => {
-    const view: View = { ...PORTLAND, zoom: 12 };
-    const tiles = tilesIn(view, SIZE);
-    expect(tiles.every((t) => t.z === 12 && t.size === 256)).toBe(true);
-    // 640 by 360 needs at most 4 columns and 3 rows of 256.
-    expect(tiles.length).toBeGreaterThanOrEqual(6);
-    expect(tiles.length).toBeLessThanOrEqual(12);
-    expect(tiles).toContainEqual(expect.objectContaining({ z: 12, x: 652, y: 1465 }));
-    const home = tiles.find((t) => t.x === 652 && t.y === 1465);
-    const centre = project(PORTLAND, 12);
-    expect(home?.left).toBeCloseTo(652 * 256 - centre.x + 320, 6);
-    expect(home?.top).toBeCloseTo(1465 * 256 - centre.y + 180, 6);
-    // Together they cover every corner of the drawing.
-    for (const [x, y] of [
-      [0, 0],
-      [639, 0],
-      [0, 359],
-      [639, 359],
-    ]) {
-      expect(tiles.some((t) => x >= t.left && x < t.left + t.size && y >= t.top && y < t.top + t.size)).toBe(true);
-    }
-  });
-
-  it('scales the tiles of the nearest whole zoom when the zoom is between two', () => {
-    const tiles = tilesIn({ ...PORTLAND, zoom: 12.4 }, SIZE);
-    expect(tiles[0].z).toBe(12);
-    expect(tiles[0].size).toBeCloseTo(256 * 2 ** 0.4, 6);
-    expect(tilesIn({ ...PORTLAND, zoom: 12.6 }, SIZE)[0].z).toBe(13);
-  });
-
-  it('never names a tile outside the world, and wraps east to west', () => {
-    const tiles = tilesIn({ lat: 80, lon: 179, zoom: 2 }, SIZE);
-    for (const t of tiles) {
-      expect(t.y).toBeGreaterThanOrEqual(0);
-      expect(t.y).toBeLessThan(4);
-      expect(t.x).toBeGreaterThanOrEqual(0);
-      expect(t.x).toBeLessThan(4);
-    }
-    expect(new Set(tiles.map((t) => t.x)).size).toBeGreaterThan(1);
   });
 });
 
@@ -326,7 +393,7 @@ describe('the scale bar', () => {
   });
 });
 
-describe('the grid that stands in for tiles', () => {
+describe('the grid that stands in for a street map', () => {
   it('rules meridians and parallels at a round step, a comfortable distance apart', () => {
     const view: View = { ...PORTLAND, zoom: 14 };
     const grid = graticule(view, SIZE);
@@ -334,32 +401,55 @@ describe('the grid that stands in for tiles', () => {
     expect(grid.meridians.length).toBeGreaterThanOrEqual(3);
     expect(grid.meridians.length).toBeLessThanOrEqual(10);
     expect(grid.parallels.length).toBeGreaterThanOrEqual(2);
-    const gap = grid.meridians[1].x - grid.meridians[0].x;
+    const gap = grid.meridians[1].at - grid.meridians[0].at;
     expect(gap).toBeGreaterThanOrEqual(60);
     expect(gap).toBeLessThanOrEqual(200);
     for (const m of grid.meridians) {
-      expect(m.x).toBeGreaterThanOrEqual(0);
-      expect(m.x).toBeLessThanOrEqual(SIZE.width);
+      expect(m.at).toBeGreaterThanOrEqual(0);
+      expect(m.at).toBeLessThanOrEqual(SIZE.width);
     }
-    expect(grid.meridians.map((m) => m.label)).toContain('122.67°W');
-    expect(grid.parallels.map((p) => p.label)).toContain('45.52°N');
+    // -122.67° is 12267 steps of 0.01° west of 0°, and it is where it should be.
+    const line = grid.meridians.find((m) => m.index === -12267);
+    expect(line?.at).toBeCloseTo(toScreen({ lat: PORTLAND.lat, lon: -122.67 }, view, SIZE).x, 6);
     // North is up: a parallel further north is drawn higher.
     const [a, b] = grid.parallels;
-    expect(Number.parseFloat(a.label) > Number.parseFloat(b.label)).toBe(a.y < b.y);
+    expect(a.index).toBeGreaterThan(b.index);
+    expect(a.at).toBeLessThan(b.at);
   });
 
-  it('widens the step as the view zooms out, and labels whole degrees without decimals', () => {
-    const wide = graticule({ ...PORTLAND, zoom: 5 }, SIZE);
-    expect(wide.step).toBe(5);
-    expect(wide.meridians.map((m) => m.label)).toContain('120°W');
-    expect(graticule({ lat: 0, lon: 0, zoom: 5 }, SIZE).parallels.map((p) => p.label)).toContain('0°');
-    expect(graticule({ lat: -33.86, lon: 151.21, zoom: 14 }, SIZE).parallels[0].label).toMatch(/°S$/);
-    expect(graticule({ lat: -33.86, lon: 151.21, zoom: 14 }, SIZE).meridians[0].label).toMatch(/°E$/);
+  it('widens the step as the view zooms out', () => {
+    expect(graticule({ ...PORTLAND, zoom: 5 }, SIZE).step).toBe(5);
+    expect(graticule({ ...PORTLAND, zoom: 1 }, SIZE).step).toBe(90);
+  });
+
+  it('rules each line once, however far out the view is and wherever the date line falls', () => {
+    for (const view of [
+      { lat: 0, lon: 0, zoom: MIN_ZOOM },
+      { lat: 20, lon: 179, zoom: 0 },
+      { lat: -18, lon: -179.5, zoom: 1.3 },
+      { lat: -18, lon: 179.5, zoom: 6 },
+    ]) {
+      for (const size of [SIZE, { width: 1280, height: 720 }]) {
+        const grid = graticule(view, size);
+        const meridians = grid.meridians.map((m) => m.index);
+        const parallels = grid.parallels.map((p) => p.index);
+        expect(new Set(meridians).size).toBe(meridians.length);
+        expect(new Set(parallels).size).toBe(parallels.length);
+        // No two meridians are the same line round the world, and none is ruled more than 180° from the centre.
+        const lons = meridians.map((i) => i * grid.step);
+        expect(Math.max(...lons) - Math.min(...lons)).toBeLessThan(360);
+        for (const lon of lons) expect(Math.abs(lon - view.lon)).toBeLessThanOrEqual(180);
+      }
+    }
+    // Across the date line both sides are ruled.
+    const across = graticule({ lat: -18, lon: 179.5, zoom: 6 }, SIZE);
+    expect(across.meridians.some((m) => m.index * across.step > 180)).toBe(true);
+    expect(across.meridians.some((m) => m.index * across.step < 180)).toBe(true);
   });
 
   it('rules nothing past the edge of the projection', () => {
     const top = graticule({ lat: 84, lon: 0, zoom: 3 }, SIZE);
-    expect(top.parallels.every((p) => Math.abs(Number.parseFloat(p.label)) <= 85)).toBe(true);
+    expect(top.parallels.every((p) => Math.abs(p.index * top.step) <= 85)).toBe(true);
   });
 });
 
@@ -448,17 +538,112 @@ describe('labels beside the markers', () => {
 });
 
 describe('the plate behind a lit name', () => {
-  const label = { x: 116, y: 93, width: 120, height: 14, text: 'Courier Coffee' };
+  const label = { x: 116, y: 93, width: 82.5, height: 14, text: 'Courier Coffee' };
 
-  it('is the estimated box with a little room until the name has been measured', () => {
-    expect(labelPlate({ ...label, anchor: 'start' })).toEqual({ x: 113, y: 92, width: 126, height: 16 });
+  it("is the name's box with a little room, whichever side of its marker it is on", () => {
+    for (const anchor of ['start', 'end', 'middle'] as const) {
+      expect(labelPlate({ ...label, anchor })).toEqual({ x: 114, y: 92, width: 86.5, height: 16 });
+    }
+  });
+});
+
+describe('the room a name takes', () => {
+  it('is measured once per name, and estimated where nothing can measure it', () => {
+    const asked: string[] = [];
+    const measure = cachedMeasure({
+      measureText: (text) => {
+        asked.push(text);
+        return { width: text.length * 5 };
+      },
+    });
+    expect(measure('Barista')).toBe(35);
+    expect(measure('Barista')).toBe(35);
+    expect(asked).toEqual(['Barista']);
+    expect(cachedMeasure(undefined)).toBe(estimateWidth);
   });
 
-  it('hugs the measured name, from the end of it that sits at the marker', () => {
-    expect(labelPlate({ ...label, anchor: 'start' }, 82.5)).toEqual({ x: 113, y: 92, width: 88.5, height: 16 });
-    // A name to the left of its marker ends at the marker, so the plate grows leftward from there.
-    expect(labelPlate({ ...label, anchor: 'end' }, 82.5)).toEqual({ x: 150.5, y: 92, width: 88.5, height: 16 });
-    expect(labelPlate({ ...label, anchor: 'middle' }, 80)).toEqual({ x: 133, y: 92, width: 86, height: 16 });
+  it('is the width the page measured, so a narrow name takes no more room than it needs', () => {
+    const [label] = layoutLabels([{ x: 100, y: 100, r: 12, text: 'Barista' }], SIZE, { measure: () => 41 });
+    expect(label?.width).toBe(43);
+  });
+
+  it('keeps clear of the zoom buttons, the scale bar and the north mark', () => {
+    const phone = { width: 358, height: 224 };
+    const taken = furniture(phone);
+    const [controls, scale, north] = taken;
+    expect(controls.right).toBe(358);
+    expect(controls.top).toBe(0);
+    expect(scale.left).toBe(0);
+    expect(scale.right).toBeGreaterThanOrEqual(EDGE + SCALE_ROOM);
+    expect(scale.bottom).toBe(224);
+    expect(north.right).toBe(358);
+    expect(north.bottom).toBe(224);
+    // A marker beside the buttons writes its name on its other side, not into them; one by the scale bar, above it.
+    const [top, bottom] = layoutLabels(
+      [
+        { x: 225, y: 20, r: 12, text: 'Heart Coffee' },
+        { x: 90, y: 200, r: 12, text: 'Case Study Coffee' },
+      ],
+      phone,
+      { taken },
+    );
+    const box = (l: { x: number; y: number; width: number; height: number }) => ({
+      left: l.x,
+      right: l.x + l.width,
+      top: l.y,
+      bottom: l.y + l.height,
+    });
+    expect(top?.anchor).toBe('end');
+    expect(bottom?.y).toBeLessThan(200);
+    for (const label of [top, bottom]) {
+      expect(label).toBeDefined();
+      for (const area of taken) {
+        const b = box(label as NonNullable<typeof label>);
+        expect(b.left < area.right && area.left < b.right && b.top < area.bottom && area.top < b.bottom).toBe(false);
+      }
+    }
+  });
+});
+
+describe("a route's own length and time", () => {
+  const route: MapDisplay = {
+    kind: 'map',
+    points: [
+      { lat: 45.52, lon: -122.67, label: 'Portland' },
+      { lat: 45.59, lon: -122.59, label: 'Airport' },
+    ],
+    route: [
+      [45.52, -122.67],
+      [45.59, -122.59],
+    ],
+    travel: 'car',
+    distance: 16400,
+    duration: 1260,
+  };
+
+  it("is said as the route tool says it, in the reader's units", () => {
+    expect(tripText(route, false)).toBe('16 km by car, about 21 min');
+    expect(tripText({ ...route, distance: 2140, duration: 420, travel: 'foot' }, false)).toBe(
+      '2.1 km on foot, about 7 min',
+    );
+    expect(tripText({ ...route, travel: 'bike' }, true)).toBe('10 mi by bike, about 21 min');
+    expect(tripText({ ...route, travel: undefined, duration: undefined }, false)).toBe('16 km');
+    expect(formatDuration(3900)).toBe('1 h 05 min');
+    expect(formatDuration(10)).toBe('1 min');
+  });
+
+  it('is nothing for a map with no route or no distance', () => {
+    expect(tripText({ ...route, route: undefined }, false)).toBeUndefined();
+    expect(tripText({ ...route, distance: undefined }, false)).toBeUndefined();
+  });
+
+  it('stands in the legend for the straight-line distances, which a road does not follow', () => {
+    const legend = legendRows(route, false);
+    expect(legend.trip).toBe('16 km by car, about 21 min');
+    expect(legend.from).toBeUndefined();
+    expect(legend.rows.every((row) => row.detail === undefined)).toBe(true);
+    // Without its own distance a route is measured as before.
+    expect(legendRows({ ...route, distance: undefined }, false)).toMatchObject({ from: 'Portland' });
   });
 });
 

@@ -1,19 +1,27 @@
+import { Button } from '@astryxdesign/core/Button';
 import { Icon } from '@astryxdesign/core/Icon';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { Minus, Plus, RotateCcw } from 'lucide-react';
 import {
   type KeyboardEvent,
+  type MouseEvent,
   type PointerEvent,
   type ReactNode,
+  type RefObject,
   useEffect,
+  useId,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from 'react';
 import { type MapDisplay, mapsTarget, shortLabel } from '../../../src/interaction/map';
 import {
-  extent,
-  fitView,
+  cachedMeasure,
+  EDGE,
+  estimateWidth,
+  fittedView,
+  furniture,
   graticule,
   type LatLon,
   labelAnchor,
@@ -22,49 +30,42 @@ import {
   legendRows,
   MAX_ZOOM,
   type Mark,
+  type Measure,
   MIN_ZOOM,
   mapTitle,
   type Pinch,
   type Pixel,
-  panBy,
-  pinchView,
   routePath,
+  SCALE_ROOM,
   type Size,
   scaleBar,
   tenth,
   toScreen,
   usesMiles,
-  type View,
-  zoomAbout,
 } from '../map';
+import { canReset, type Gestures, type Input, type Outcome, START, step } from '../mapgesture';
 
 /** The one line that says why the drawing has no streets under it. */
-export const TILES_OFF = 'Map tiles are off, so this shows positions only.';
+export const POSITIONS_ONLY = 'Positions only. No street map yet.';
+/** What the drawing's keys do, read to a screen reader as its description. */
+export const MAP_KEYS = 'Arrow keys move the map, plus and minus zoom, 0 resets it, and Escape leaves it.';
+/**
+ * The legend rows shown before "Show all". A legend one row longer is shown whole: hiding a single row behind a button
+ * helps no one.
+ */
+export const LEGEND_FIRST = 6;
+const LEGEND_WHOLE = LEGEND_FIRST + 1;
 
 /** The drawing's size before the page has measured it, and in a test that renders it once. */
 const DEFAULT_SIZE: Size = { width: 640, height: 360 };
 const MARKER_RADIUS = 12;
 const ORIGIN_RADIUS = 7;
-/** How far one press of an arrow key moves the drawing, in pixels. */
-const PAN_STEP = 64;
-/** A drag starts after the pointer has moved this far, so a click on a marker is still a click. */
-const DRAG_SLOP = 4;
-/** The longest the scale bar is drawn. */
-const SCALE_ROOM = 96;
-/** The edge the scale bar and the north mark keep from. */
-const EDGE = 12;
-/** The room a grid label takes from its line ("122.685°W" in the smallest text), and what the zoom buttons take. */
-const GRID_LABEL_ROOM = 60;
-const CONTROLS_ROOM = 104;
-
-/** The room kept clear round what is fitted: a marker and the start of its name, less on a narrow drawing. */
-const paddingFor = (size: Size) => Math.round(Math.min(56, size.width * 0.12));
 
 const browserLocale = () => (typeof navigator === 'undefined' ? 'en' : navigator.language);
 
 /**
- * A part of the drawing that is only drawing: the grid, the route's line, the names beside the markers. A screen
- * reader skips it, since the legend under the map says the same in words.
+ * A part of the drawing that is only drawing: the grid, the route's line, the markers, the names beside them. A
+ * screen reader skips it, since the legend under the map says the same in words.
  */
 function Decoration({
   className,
@@ -84,62 +85,32 @@ function Decoration({
 }
 
 /**
- * The places or route of a tool result, drawn as a map: numbered markers, the line of a route, a grid with a scale
- * bar and a north mark, and under it a legend that lists every place with its distance and opens each in Apple Maps.
- *
- * Map tiles are off. Where they come from is the owner's decision (asking a tile server for the tiles round a place
- * tells it where you are looking), so this draws positions on a grid and fetches nothing: no image, no request. The
- * layers are ground, grid, an empty tile layer, route, markers, labels; tiles will go in that empty layer, over the
- * grid and under the route, with the rest unchanged.
- *
- * The drawing pans by dragging and by the arrow keys, and zooms with its buttons, the plus and minus keys, the wheel
- * with Ctrl or ⌘ held (a plain wheel scrolls the page, as it should over anything in a transcript) and two fingers
- * (one finger scrolls the page). Nothing animates, so there is nothing for reduced motion to turn off.
- *
- * For a screen reader the legend carries everything: the drawing's ground, grid, route and names are hidden from it,
- * and only the markers are exposed, as buttons named by their number and place. `locale` picks miles or kilometres
- * and `size` the drawing's first size; both are the browser's own when left out (the tests pass them).
+ * The map's state and the one way to change it: `send` hands an input to the pure `step` (web/src/mapgesture.ts) with
+ * the view as it is drawn now. The native listeners are attached once, so the newest state, view and size are kept in
+ * a ref they read, and updated at once so a burst of pointer moves in one frame each start from the last.
  */
-export function MapView({
-  map,
-  locale,
-  size: firstSize,
-  picked,
-}: {
-  map: MapDisplay;
-  locale?: string;
-  size?: Size;
-  /** The place that starts out picked, by its legend key; a click sets it from then on (the tests pass one). */
-  picked?: string;
-}): ReactNode {
-  const frame = useRef<HTMLDivElement>(null);
-  const drawing = useRef<SVGSVGElement>(null);
-  const [size, setSize] = useState<Size>(firstSize ?? DEFAULT_SIZE);
-  /** The view the owner moved to; undefined while the map is as it was fitted, so a resize refits it. */
-  const [moved, setMoved] = useState<View>();
-  const [dragging, setDragging] = useState(false);
-  /** The place pointed at or focused, and the one a click pinned: its marker and its legend row are lit together. */
-  const [pointed, setPointed] = useState<string>();
-  const [pinned, setPinned] = useState(picked);
+function useGestures(map: MapDisplay, size: Size, picked: string | undefined) {
+  const [state, setState] = useState<Gestures>({ ...START, pinned: picked });
+  const fitted = useMemo(() => fittedView(map, size), [map, size]);
+  // `send` alone changes the state and writes it here first, so this is never behind the render's own.
+  const latest = useRef({ state, fitted, size });
+  latest.current = { ...latest.current, fitted, size };
+  const send = (input: Input): Outcome => {
+    const now = latest.current;
+    const out = step(now.state, input, { view: now.state.moved ?? now.fitted, size: now.size });
+    if (out.state !== now.state) {
+      latest.current = { ...now, state: out.state };
+      setState(out.state);
+    }
+    return out;
+  };
+  return { state, view: state.moved ?? fitted, send };
+}
 
-  const view = moved ?? fitView(extent(map), size, paddingFor(size));
-  // The listeners below are attached once; they read the newest view and size from here.
-  const latest = useRef({ view, size });
-  latest.current = { view, size };
-
-  useLayoutEffect(() => {
-    const box = frame.current;
-    if (!box || typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(([entry]) => {
-      const next = { width: Math.round(entry.contentRect.width), height: Math.round(entry.contentRect.height) };
-      if (next.width < 1 || next.height < 1) return;
-      setSize((was) => (was.width === next.width && was.height === next.height ? was : next));
-    });
-    observer.observe(box);
-    return () => observer.disconnect();
-  }, []);
-
-  // The wheel and two fingers must be able to stop the page zooming, which React's own (passive) listeners cannot.
+/** Ctrl or ⌘ with the wheel, and two fingers, must stop the page zooming, which React's passive listeners cannot. */
+function useNativeGestures(drawing: RefObject<SVGSVGElement | null>, send: (input: Input) => Outcome) {
+  const sendRef = useRef(send);
+  sendRef.current = send;
   useEffect(() => {
     const svg = drawing.current;
     if (!svg) return;
@@ -147,31 +118,31 @@ export function MapView({
       const box = svg.getBoundingClientRect();
       return { x: clientX - box.left, y: clientY - box.top };
     };
-    const onWheel = (event: WheelEvent) => {
-      if (!event.ctrlKey && !event.metaKey) return;
-      event.preventDefault();
-      const { view: now, size: room } = latest.current;
-      const step = Math.max(-0.5, Math.min(0.5, -event.deltaY * 0.01));
-      setMoved(zoomAbout(now, now.zoom + step, onDrawing(event.clientX, event.clientY), room));
-    };
-    let pinch: { from: Pinch; view: View } | undefined;
-    const fingers = (touches: TouchList): Pinch => {
+    const fingers = (touches: TouchList): Pinch | undefined => {
+      if (touches.length !== 2) return undefined;
       const a = onDrawing(touches[0].clientX, touches[0].clientY);
       const b = onDrawing(touches[1].clientX, touches[1].clientY);
       return { centre: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, distance: Math.hypot(a.x - b.x, a.y - b.y) };
     };
-    const onTouchStart = (event: TouchEvent) => {
-      pinch = event.touches.length === 2 ? { from: fingers(event.touches), view: latest.current.view } : undefined;
-      if (pinch) event.preventDefault();
+    // A browser refuses preventDefault on an event it has already begun to scroll with, and says so in the console.
+    const claim = (event: Event, out: Outcome) => {
+      if (out.handled && event.cancelable) event.preventDefault();
     };
-    const onTouchMove = (event: TouchEvent) => {
-      if (!pinch || event.touches.length !== 2) return;
-      event.preventDefault();
-      setMoved(pinchView(pinch.view, pinch.from, fingers(event.touches), latest.current.size));
-    };
-    const onTouchEnd = () => {
-      pinch = undefined;
-    };
+    const onWheel = (event: WheelEvent) =>
+      claim(
+        event,
+        sendRef.current({
+          kind: 'wheel',
+          zoomKey: event.ctrlKey || event.metaKey,
+          deltaY: event.deltaY,
+          at: onDrawing(event.clientX, event.clientY),
+        }),
+      );
+    const onTouchStart = (event: TouchEvent) =>
+      claim(event, sendRef.current({ kind: 'fingers', pinch: fingers(event.touches) }));
+    const onTouchMove = (event: TouchEvent) =>
+      claim(event, sendRef.current({ kind: 'fingers-move', pinch: fingers(event.touches) }));
+    const onTouchEnd = () => sendRef.current({ kind: 'fingers-up' });
     svg.addEventListener('wheel', onWheel, { passive: false });
     svg.addEventListener('touchstart', onTouchStart, { passive: false });
     svg.addEventListener('touchmove', onTouchMove, { passive: false });
@@ -184,53 +155,141 @@ export function MapView({
       svg.removeEventListener('touchend', onTouchEnd);
       svg.removeEventListener('touchcancel', onTouchEnd);
     };
-  }, []);
+  }, [drawing]);
+}
 
-  /** A mouse or pen drag. Touch is left alone here: one finger scrolls the page, two are handled above. */
-  const drag = useRef<{ pointer: number; x: number; y: number; view: View; moved: boolean }>(undefined);
-  /** A drag just ended on this element, so the click that follows it is not a click on a marker. */
-  const dragged = useRef(false);
-  const onPointerDown = (event: PointerEvent<SVGSVGElement>) => {
-    if (event.pointerType === 'touch' || event.button !== 0) return;
-    drag.current = { pointer: event.pointerId, x: event.clientX, y: event.clientY, view, moved: false };
-    dragged.current = false;
-  };
-  const onPointerMove = (event: PointerEvent<SVGSVGElement>) => {
-    const held = drag.current;
-    if (!held || held.pointer !== event.pointerId) return;
-    const [dx, dy] = [event.clientX - held.x, event.clientY - held.y];
-    if (!held.moved && Math.hypot(dx, dy) < DRAG_SLOP) return;
-    if (!held.moved) {
-      held.moved = true;
-      event.currentTarget.setPointerCapture(event.pointerId);
-      setDragging(true);
-    }
-    setMoved(panBy(held.view, dx, dy));
-  };
-  const onPointerEnd = () => {
-    dragged.current = drag.current?.moved ?? false;
-    drag.current = undefined;
-    setDragging(false);
-  };
+/** The drawing's size, followed as the frame resizes; until then the size a test or the first render gave. */
+function useFrameSize(frame: RefObject<HTMLDivElement | null>, first: Size): Size {
+  const [size, setSize] = useState<Size>(first);
+  useLayoutEffect(() => {
+    const box = frame.current;
+    if (!box || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(([entry]) => {
+      const next = { width: Math.round(entry.contentRect.width), height: Math.round(entry.contentRect.height) };
+      if (next.width < 1 || next.height < 1) return;
+      setSize((was) => (was.width === next.width && was.height === next.height ? was : next));
+    });
+    observer.observe(box);
+    return () => observer.disconnect();
+  }, [frame]);
+  return size;
+}
 
-  const centre: Pixel = { x: size.width / 2, y: size.height / 2 };
-  const zoomBy = (levels: number) => setMoved(zoomAbout(view, Math.round(view.zoom + levels), centre, size));
-  const onKeyDown = (event: KeyboardEvent<SVGSVGElement>) => {
-    // With a modifier the key is the browser's (⌘+ zooms the page), not the map's.
-    if (event.ctrlKey || event.metaKey || event.altKey) return;
-    const pans: Record<string, [number, number]> = {
-      ArrowLeft: [PAN_STEP, 0],
-      ArrowRight: [-PAN_STEP, 0],
-      ArrowUp: [0, PAN_STEP],
-      ArrowDown: [0, -PAN_STEP],
+/**
+ * How wide the labels' text is drawn: a canvas measures each name in the labels' own font, read from an empty label
+ * (`probe`) once the page has styled it, and again when the web fonts have loaded. Until then, and in a test, the
+ * estimate stands in.
+ */
+function useMeasure(probe: RefObject<SVGTextElement | null>): Measure {
+  const [font, setFont] = useState<string>();
+  useLayoutEffect(() => {
+    const read = () => {
+      const text = probe.current;
+      if (!text || typeof getComputedStyle !== 'function') return;
+      const style = getComputedStyle(text);
+      setFont(`${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`);
     };
-    const pan = pans[event.key];
-    if (pan) setMoved(panBy(view, pan[0], pan[1]));
-    else if (event.key === '+' || event.key === '=') zoomBy(1);
-    else if (event.key === '-' || event.key === '_') zoomBy(-1);
-    else if (event.key === '0') setMoved(undefined);
-    else return;
+    read();
+    let live = true;
+    void document.fonts?.ready.then(() => {
+      if (live) {
+        setFont(undefined);
+        read();
+      }
+    });
+    return () => {
+      live = false;
+    };
+  }, [probe]);
+  return useMemo(() => {
+    if (!font || typeof document === 'undefined') return estimateWidth;
+    const context = document.createElement('canvas').getContext('2d') ?? undefined;
+    if (context) context.font = font;
+    return cachedMeasure(context);
+  }, [font]);
+}
+
+/** Which marker or legend row a DOM event came from, by the legend key the marker carries. */
+const markerOf = (event: { target: EventTarget }) =>
+  (event.target as Element).closest?.('[data-key]')?.getAttribute('data-key') ?? undefined;
+
+/**
+ * The places or route of a tool result, drawn as a map: numbered markers, the line of a route, a faint grid with a
+ * scale bar and a north mark on a quiet ground, and under it a legend that lists every place with its distance and
+ * opens each in Apple Maps.
+ *
+ * There is no street map under it. Where one would come from is the owner's decision (asking a tile server for the
+ * tiles round a place tells it where you are looking), so this draws positions only and fetches nothing. The layers
+ * are ground, grid, route, markers, labels, furniture; a street map would go between the ground and the grid.
+ *
+ * The drawing pans by dragging and the arrow keys, and zooms with its buttons, the plus and minus keys, the wheel with
+ * Ctrl or ⌘ held (a plain wheel scrolls the page, as it should over anything in a transcript) and two fingers (one
+ * finger scrolls the page). Escape hands the keyboard back. Nothing animates, so there is nothing for reduced motion
+ * to turn off. The drawing is one tab stop; the markers are not, since the legend's links name and open the same
+ * places, and focusing one lights its marker.
+ *
+ * `locale` picks miles or kilometres and `size` the drawing's first size; both are the browser's own when left out
+ * (the tests pass them).
+ */
+export function MapView({
+  map,
+  locale,
+  size: firstSize,
+  picked,
+  open: firstOpen = false,
+}: {
+  map: MapDisplay;
+  locale?: string;
+  size?: Size;
+  /** The place that starts out picked, by its legend key; a click sets it from then on (the tests pass one). */
+  picked?: string;
+  /** Whether a long legend starts out whole (the tests pass it). */
+  open?: boolean;
+}): ReactNode {
+  const frame = useRef<HTMLDivElement>(null);
+  const drawing = useRef<SVGSVGElement>(null);
+  const probe = useRef<SVGTextElement>(null);
+  const size = useFrameSize(frame, firstSize ?? DEFAULT_SIZE);
+  const { state, view, send } = useGestures(map, size, picked);
+  useNativeGestures(drawing, send);
+  const measure = useMeasure(probe);
+  /** The place pointed at or focused: its marker and its legend row are lit together, as the pinned one's are. */
+  const [pointed, setPointed] = useState<string>();
+  const [open, setOpen] = useState(firstOpen);
+  const keysId = useId();
+  const legendId = useId();
+
+  const onPointerDown = (event: PointerEvent<SVGSVGElement>) =>
+    send({
+      kind: 'down',
+      pointer: event.pointerId,
+      touch: event.pointerType === 'touch',
+      button: event.button,
+      x: event.clientX,
+      y: event.clientY,
+    });
+  const onPointerMove = (event: PointerEvent<SVGSVGElement>) => {
+    const was = state.drag?.moving;
+    const out = send({
+      kind: 'move',
+      pointer: event.pointerId,
+      x: event.clientX,
+      y: event.clientY,
+      buttons: event.buttons,
+    });
+    if (!was && out.state.drag?.moving) event.currentTarget.setPointerCapture(event.pointerId);
+  };
+  const onPointerUp = () => send({ kind: 'up' });
+  const onClick = (event: MouseEvent<SVGSVGElement>) => send({ kind: 'click', marker: markerOf(event) });
+  const onPointerOver = (event: PointerEvent<SVGSVGElement>) => {
+    const key = markerOf(event);
+    if (key !== pointed) setPointed(key);
+  };
+  const onKeyDown = (event: KeyboardEvent<SVGSVGElement>) => {
+    const out = send({ kind: 'key', key: event.key, modified: event.ctrlKey || event.metaKey || event.altKey });
+    if (!out.handled) return;
     event.preventDefault();
+    if (out.blur) event.currentTarget.blur();
   };
 
   const miles = usesMiles(locale ?? browserLocale());
@@ -245,89 +304,67 @@ export function MapView({
     ...markers.map((m) => ({ x: m.x, y: m.y, r: MARKER_RADIUS, text: shortLabel(m.point.label) })),
     ...(origin ? [{ x: origin.x, y: origin.y, r: ORIGIN_RADIUS, text: origin.text }] : []),
   ];
-  const labels = layoutLabels(marks, size);
-  const lit = pointed ?? pinned;
+  const taken = furniture(size);
+  const labels = layoutLabels(marks, size, { measure, taken });
+  const lit = pointed ?? state.pinned;
   const litIndex = markers.findIndex((m) => m.key === lit);
   // The lit marker's name is always written, over its neighbours' if it must be: it is the one being asked about.
-  const litLabel = litIndex < 0 ? undefined : (labels[litIndex] ?? layoutLabels([marks[litIndex]], size)[0]);
-  // The lit name's plate is drawn from the estimate first and then hugs the text as the browser measured it.
-  const litName = litLabel?.text;
-  const litText = useRef<SVGTextElement>(null);
-  const [measured, setMeasured] = useState<{ text: string; width: number }>();
-  useLayoutEffect(() => {
-    const text = litText.current;
-    if (litName === undefined || !text || typeof text.getComputedTextLength !== 'function') return;
-    const width = text.getComputedTextLength();
-    if (width > 0)
-      setMeasured((was) => (was?.text === litName && was.width === width ? was : { text: litName, width }));
-  }, [litName]);
-  const plate = measured && measured.text === litName ? measured.width : undefined;
+  const litLabel =
+    litIndex < 0 ? undefined : (labels[litIndex] ?? layoutLabels([marks[litIndex]], size, { measure, taken })[0]);
   const grid = graticule(view, size);
   const bar = scaleBar(view, SCALE_ROOM, miles);
   const target = mapsTarget(map);
-  const title = mapTitle(map);
-  const rowName = (key: string) => legend.rows.find((row) => row.key === key)?.name ?? '';
+  const whole = open || legend.rows.length <= LEGEND_WHOLE;
+  const rows = whole ? legend.rows : legend.rows.slice(0, LEGEND_FIRST);
   const point = (key: string | undefined) => () => setPointed(key);
 
   return (
-    <figure className="map" aria-label={title}>
+    <figure className="map" aria-label={mapTitle(map)}>
       <div className="map-frame" ref={frame}>
-        {/* biome-ignore lint/a11y/useSemanticElements: a fieldset cannot hold a drawing; the group names what the markers belong to. */}
+        {/* biome-ignore lint/a11y/useSemanticElements: a fieldset cannot hold a drawing; keys move the group. */}
         <svg
           className="map-view"
           role="group"
-          aria-label="Map drawing. Arrow keys move it, plus and minus zoom, 0 resets."
+          aria-label="Map drawing"
+          aria-describedby={keysId}
           ref={drawing}
           viewBox={`0 0 ${size.width} ${size.height}`}
           // biome-ignore lint/a11y/noNoninteractiveTabindex: the drawing takes focus so the arrow keys can move it.
           tabIndex={0}
-          data-dragging={dragging ? '' : undefined}
+          data-dragging={state.drag?.moving ? '' : undefined}
           onKeyDown={onKeyDown}
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
-          onPointerUp={onPointerEnd}
-          onPointerCancel={onPointerEnd}
+          onPointerUp={onPointerUp}
+          onPointerCancel={onPointerUp}
+          onPointerOver={onPointerOver}
+          onPointerLeave={point(undefined)}
+          onClick={onClick}
         >
           <rect className="map-ground" width={size.width} height={size.height} />
+          {/* A street map, once the owner chooses where it comes from, goes here: over the ground, under the grid. */}
           <Decoration className="map-grid">
             {grid.meridians.map((line) => (
               <line
-                key={`m${line.label}`}
+                key={`m${line.index}`}
                 className="map-grid-line"
-                x1={tenth(line.x)}
+                x1={tenth(line.at)}
                 y1={0}
-                x2={tenth(line.x)}
+                x2={tenth(line.at)}
                 y2={size.height}
               />
             ))}
             {grid.parallels.map((line) => (
               <line
-                key={`p${line.label}`}
+                key={`p${line.index}`}
                 className="map-grid-line"
                 x1={0}
-                y1={tenth(line.y)}
+                y1={tenth(line.at)}
                 x2={size.width}
-                y2={tenth(line.y)}
+                y2={tenth(line.at)}
               />
             ))}
-            {/* The labels keep clear of the zoom buttons (top right) and the scale bar (bottom left). */}
-            {grid.meridians
-              .filter((line) => line.x > 4 && line.x + GRID_LABEL_ROOM <= size.width - CONTROLS_ROOM)
-              .map((line) => (
-                <text key={`m${line.label}`} className="map-grid-label" x={tenth(line.x + 4)} y={12}>
-                  {line.label}
-                </text>
-              ))}
-            {grid.parallels
-              .filter((line) => line.y > 28 && line.y < size.height - 40)
-              .map((line) => (
-                <text key={`p${line.label}`} className="map-grid-label" x={4} y={tenth(line.y - 4)}>
-                  {line.label}
-                </text>
-              ))}
           </Decoration>
-          {/* Tiles go here when the owner has chosen where they come from (tilesIn has their places). Empty now. */}
-          <Decoration className="map-tiles" />
           <Decoration className="map-route-layer">
             {map.route && (
               <>
@@ -336,36 +373,20 @@ export function MapView({
               </>
             )}
           </Decoration>
-          <g className="map-markers">
+          <Decoration className="map-markers">
             {origin && (
-              <Decoration className="map-origin" transform={`translate(${tenth(origin.x)} ${tenth(origin.y)})`}>
+              <g className="map-origin" transform={`translate(${tenth(origin.x)} ${tenth(origin.y)})`}>
                 <circle className="map-origin-halo" r={ORIGIN_RADIUS * 2} />
                 <circle className="map-origin-disc" r={ORIGIN_RADIUS} />
-              </Decoration>
+              </g>
             )}
             {markers.map((m) => (
-              // biome-ignore lint/a11y/useSemanticElements: SVG has no button element; the role, the keys and the focus make it one.
               <g
                 key={m.key}
                 className="map-marker"
-                role="button"
-                tabIndex={0}
-                aria-label={`${m.number}: ${rowName(m.key)}`}
-                aria-pressed={pinned === m.key}
+                data-key={m.key}
                 data-active={lit === m.key ? '' : undefined}
                 transform={`translate(${tenth(m.x)} ${tenth(m.y)})`}
-                onClick={() => {
-                  if (!dragged.current) setPinned((was) => (was === m.key ? undefined : m.key));
-                }}
-                onKeyDown={(event) => {
-                  if (event.key !== 'Enter' && event.key !== ' ') return;
-                  event.preventDefault();
-                  setPinned((was) => (was === m.key ? undefined : m.key));
-                }}
-                onFocus={point(m.key)}
-                onBlur={point(undefined)}
-                onPointerEnter={point(m.key)}
-                onPointerLeave={point(undefined)}
               >
                 <circle className="map-marker-ring" r={MARKER_RADIUS + 3} />
                 <circle className="map-marker-disc" r={MARKER_RADIUS} />
@@ -374,12 +395,13 @@ export function MapView({
                 </text>
               </g>
             ))}
-          </g>
+          </Decoration>
           <Decoration className="map-labels">
+            <text className="map-label" ref={probe} />
             {labels.map((label, i) =>
               label && i !== litIndex ? (
                 <text
-                  key={i}
+                  key={markers[i]?.key ?? 'origin'}
                   className="map-label"
                   x={tenth(labelAnchor(label))}
                   y={tenth(label.y + label.height - 3.5)}
@@ -390,7 +412,7 @@ export function MapView({
               ) : null,
             )}
             {litIndex >= 0 && (
-              <Decoration
+              <g
                 className="map-marker-lit"
                 transform={`translate(${tenth(markers[litIndex].x)} ${tenth(markers[litIndex].y)})`}
               >
@@ -398,14 +420,13 @@ export function MapView({
                 <text className="map-marker-number" textAnchor="middle" dy="0.35em">
                   {markers[litIndex].number}
                 </text>
-              </Decoration>
+              </g>
             )}
             {litLabel && (
               <>
-                <rect className="map-label-back" {...labelPlate(litLabel, plate)} rx={3} />
+                <rect className="map-label-back" {...labelPlate(litLabel)} rx={3} />
                 <text
                   className="map-label"
-                  ref={litText}
                   x={tenth(labelAnchor(litLabel))}
                   y={tenth(litLabel.y + litLabel.height - 3.5)}
                   textAnchor={litLabel.anchor}
@@ -431,6 +452,9 @@ export function MapView({
             </g>
           </Decoration>
         </svg>
+        <span id={keysId} hidden>
+          {MAP_KEYS}
+        </span>
         <div className="map-controls">
           <IconButton
             size="sm"
@@ -439,7 +463,7 @@ export function MapView({
             tooltip="Zoom in"
             isDisabled={view.zoom >= MAX_ZOOM}
             icon={<Icon icon={Plus} />}
-            onClick={() => zoomBy(1)}
+            onClick={() => send({ kind: 'zoom', levels: 1 })}
           />
           <IconButton
             size="sm"
@@ -448,22 +472,23 @@ export function MapView({
             tooltip="Zoom out"
             isDisabled={view.zoom <= MIN_ZOOM}
             icon={<Icon icon={Minus} />}
-            onClick={() => zoomBy(-1)}
+            onClick={() => send({ kind: 'zoom', levels: -1 })}
           />
           <IconButton
             size="sm"
             variant="ghost"
             label="Reset view"
             tooltip="Reset view"
-            isDisabled={moved === undefined}
+            isDisabled={!canReset(state)}
             icon={<Icon icon={RotateCcw} />}
-            onClick={() => setMoved(undefined)}
+            onClick={() => send({ kind: 'reset' })}
           />
         </div>
       </div>
+      {legend.trip && <p className="map-caption">{legend.trip}</p>}
       {legend.from && <p className="map-caption">Distances are straight lines from {legend.from}.</p>}
-      <ul className="map-legend">
-        {legend.rows.map((row) => {
+      <ul className="map-legend" id={legendId}>
+        {rows.map((row) => {
           const numbered = row.key !== 'origin';
           return (
             <li
@@ -496,17 +521,31 @@ export function MapView({
           );
         })}
       </ul>
+      {legend.rows.length > LEGEND_WHOLE && (
+        <div className="map-more">
+          <Button
+            size="sm"
+            variant="ghost"
+            label={open ? 'Show fewer places' : `Show all ${map.points.length} places`}
+            aria-expanded={open}
+            aria-controls={legendId}
+            onClick={() => setOpen((was) => !was)}
+          />
+        </div>
+      )}
       <p className="map-foot">
-        <a
-          className="page-link"
-          href={target.url}
-          target="_blank"
-          rel="noreferrer noopener"
-          aria-label={`Open ${target.name} in Maps`}
-        >
-          Open in Maps
-        </a>
-        <span className="map-note">{TILES_OFF}</span>
+        {map.route && (
+          <a
+            className="page-link"
+            href={target.url}
+            target="_blank"
+            rel="noreferrer noopener"
+            aria-label={`Open ${target.name} in Maps`}
+          >
+            Open the route in Maps
+          </a>
+        )}
+        <span className="map-note">{POSITIONS_ONLY}</span>
       </p>
     </figure>
   );
