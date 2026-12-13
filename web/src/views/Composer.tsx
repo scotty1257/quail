@@ -79,6 +79,33 @@ export function takeFiles(input: { files: FileList | File[] | null; value: strin
 }
 
 /**
+ * What a thumbnail shows: the image, or, when the browser cannot draw it (a HEIC photo in Chrome), its file name in a
+ * small tile, so the image is still there to open and remove instead of collapsing to nothing. `onBroken` is called
+ * when the image fails to load.
+ */
+export function ThumbnailFace({
+  name,
+  src,
+  broken,
+  onBroken,
+}: {
+  name: string;
+  src: string;
+  broken: boolean;
+  onBroken: () => void;
+}): ReactNode {
+  if (broken) return <span className="attachment-name">{name}</span>;
+  return <img src={src} alt="" onError={onBroken} />;
+}
+
+/** A thumbnail that remembers which bytes failed to load, so an image replaced by an edit is tried again. */
+function Thumbnail({ image }: { image: Attachment }): ReactNode {
+  const src = dataUrl(image);
+  const [failed, setFailed] = useState<string>();
+  return <ThumbnailFace name={image.name} src={src} broken={failed === src} onBroken={() => setFailed(src)} />;
+}
+
+/**
  * The images attached to the message being written. Each is two buttons: the thumbnail opens the image in the viewer,
  * and a small one at its corner removes it. Delete or Backspace on a focused thumbnail removes it too.
  */
@@ -110,7 +137,7 @@ export function Attachments({
               onRemove(a.id);
             }}
           >
-            <img src={dataUrl(a)} alt="" />
+            <Thumbnail image={a} />
           </button>
           <button
             type="button"

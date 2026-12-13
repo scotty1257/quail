@@ -1,8 +1,9 @@
+import { readFileSync } from 'node:fs';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { attachmentFrom } from '../web/src/attachment';
-import { Attachments, Composer, takeFiles, thumbnailKey } from '../web/src/views/Composer';
+import { Attachments, Composer, ThumbnailFace, takeFiles, thumbnailKey } from '../web/src/views/Composer';
 
 const render = (props: Partial<Parameters<typeof Composer>[0]> = {}) =>
   renderToStaticMarkup(
@@ -123,6 +124,36 @@ describe('a key on a focused thumbnail', () => {
     expect(thumbnailKey('Backspace')).toBe('remove');
     expect(thumbnailKey('Enter')).toBeUndefined();
     expect(thumbnailKey(' ')).toBeUndefined();
+  });
+});
+
+describe('a thumbnail the browser cannot draw', () => {
+  // A HEIC photo from an iPhone attaches in Chrome, which cannot decode it: an <img> with no words of its own
+  // would collapse to nothing, leaving a remove button floating over an empty space.
+  const heic = { name: 'IMG_0412.HEIC', src: 'data:image/heic;base64,AAAAGGZ0eXBoZWlj' };
+
+  it('shows the file name in a small tile in its place, inside the button that opens the viewer', () => {
+    const html = renderToStaticMarkup(createElement(ThumbnailFace, { ...heic, broken: true, onBroken: () => {} }));
+    expect(html).toBe('<span class="attachment-name">IMG_0412.HEIC</span>');
+  });
+
+  it('is found out by the image failing to load', () => {
+    const onBroken = () => {};
+    const face = ThumbnailFace({ ...heic, broken: false, onBroken }) as {
+      type: string;
+      props: Record<string, unknown>;
+    };
+    expect(face.type).toBe('img');
+    expect(face.props.onError).toBe(onBroken);
+    expect(face.props.src).toBe(heic.src);
+  });
+
+  it('gives the tile the height of a thumbnail, so it reads and presses like one', () => {
+    const css = readFileSync('web/src/app.css', 'utf8');
+    const tile = css.match(/\.attachment-name\s*\{([^}]*)\}/)?.[1] ?? '';
+    expect(tile).toContain('block-size: calc(var(--spacing-8) * 2)');
+    expect(tile).toMatch(/inline-size:/);
+    expect(tile).toContain('overflow-wrap: anywhere');
   });
 });
 

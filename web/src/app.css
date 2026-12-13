@@ -2854,6 +2854,25 @@ li:hover > .message-meta > .message-actions {
   max-block-size: calc(var(--spacing-8) * 2);
 }
 
+/* A thumbnail the browser cannot draw (a HEIC photo in Chrome) shows the file's name in a tile of a thumbnail's
+   height, so it still reads and presses as one. A long name breaks anywhere and is cut at the tile's edge. */
+.attachment-name {
+  display: grid;
+  place-items: center;
+  inline-size: calc(var(--spacing-8) * 3);
+  block-size: calc(var(--spacing-8) * 2);
+  padding: var(--spacing-2);
+  overflow: hidden;
+  border-radius: var(--radius-container);
+  box-shadow: 0 0 0 1px var(--color-border);
+  background-color: var(--color-background-gray);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-xs);
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+  text-align: center;
+}
+
 /* Under a message an image is a preview, not the picture at full size: the viewer is a press away. The width is a
    length, not a share of the row: a percentage here leaves the button wider than its picture, which shows as an
    uneven gap between two previews. It is narrower than the column on a phone. */
