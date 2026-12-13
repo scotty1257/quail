@@ -18,7 +18,11 @@ beforeAll(async () => {
   host = fake.host;
 });
 afterAll(() => fake.close());
-beforeEach(() => fake.reset());
+// idle() first: a request an aborted turn left on its way must not take this test's first scripted reply (#123).
+beforeEach(async () => {
+  await fake.idle();
+  fake.reset();
+});
 
 async function session(mode: 'code' | 'chat', patch: Partial<Config> = {}) {
   const { createSession } = await import('../src/modes');
@@ -270,8 +274,12 @@ describe('agent loop', () => {
     const s = await session('chat');
     fake.script = [{ content: 'one two three four five six seven eight nine ten', delayMs: 40 }];
     const ac = new AbortController();
-    setTimeout(() => ac.abort(), 120);
-    await expect(collect(s.run('count', { signal: ac.signal, approve: async () => 'yes' }))).rejects.toThrow();
+    // Stopped by the reply's first word, not by a timer: on a slow run a timer went off before the reply had begun.
+    const untilFirstWord = async () => {
+      for await (const e of s.run('count', { signal: ac.signal, approve: async () => 'yes' }))
+        if (e.type === 'text') ac.abort();
+    };
+    await expect(untilFirstWord()).rejects.toThrow();
     const last = s.messages.at(-1)!;
     expect(last.role).toBe('assistant');
     expect(last.content).toMatch(/Interrupted/);
@@ -286,16 +294,8 @@ describe('agent loop', () => {
       { content: 'ok' },
     ];
     s.auto = true;
-    const evs = await collect(
-      s.run('change things', { signal: new AbortController().signal, approve: async () => 'yes' }),
-    );
-    // #123 failed once in CI with keep.txt still v1 and was never reproduced (32 runs under 4x CPU load, 50 in a row).
-    // If it comes back, the message says whether the edit ran, failed, or the turn ended first.
-    const ran = evs.flatMap((e) =>
-      e.type === 'tool_end' ? [`${e.name}: ${e.result.summary ?? e.result.output}`] : [],
-    );
-    const said = evs.flatMap((e) => (e.type === 'notice' ? [e.text] : []));
-    expect(readFileSync(join(s.cwd, 'keep.txt'), 'utf8'), JSON.stringify({ ran, said })).toBe('v2');
+    await collect(s.run('change things', { signal: new AbortController().signal, approve: async () => 'yes' }));
+    expect(readFileSync(join(s.cwd, 'keep.txt'), 'utf8')).toBe('v2');
     const cp = s.checkpoints!.list[0];
     const { changed } = await s.checkpoints!.restore(cp);
     expect(changed.length).toBe(2);
