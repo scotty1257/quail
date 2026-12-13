@@ -17,8 +17,8 @@ notarised or distributed. It is an Electron app; the SwiftUI app it replaces is 
 packages them with `@electron/packager` (`scripts/desktop-package.mjs`): Electron, `dist/desktop-main.mjs`,
 `dist/desktop-preload.cjs`, `dist/desktop-engine.mjs`, `dist/screen-helper.swift`, `dist/web` and quail's
 production dependencies (the same set `scripts/production-deps.mjs` finds for the Swift app's helper). Nothing else
-from the checkout goes in: no sources, tests, `macos/` or dev dependencies. It takes about ten seconds and makes an app
-of about 375 MB. Electron itself comes from the download cache in `~/Library/Caches/electron`; the first build
+from the checkout goes in: no sources, source maps, tests, `macos/` or dev dependencies. It takes about ten seconds and makes an app
+of about 360 MB. Electron itself comes from the download cache in `~/Library/Caches/electron`; the first build
 downloads it there if `npm run desktop` hasn't already.
 
 The build signs the app with the "Quail Local Signing" certificate when your keychain has it. Without it the build
@@ -64,10 +64,12 @@ Conversations, Projects, Memory, Settings and Health), and every window talks to
 network port.
 
 **Any folder.** File ▸ Open Folder… (⌘O), File ▸ Open Recent, a folder dropped on the Dock icon and Quail in Finder's
-Open With all start a conversation in that folder. Home's folder picker lists recent folders and Choose folder…; a
-chat with no folder starts in your home folder. Projects lists the folders you opened, each with Open, Continue (its
-latest conversation, as `quail -c` does), Reveal in Finder and Forget. Conversations run inside your home folder
-only: a folder on another volume is refused, and the refusal names the folder quail may use.
+Open With all start a conversation in that folder. A folder dropped on a window (anywhere but the message box, which
+takes images) starts one there, in that window. Home's folder picker lists recent folders and Choose folder…; a chat
+with no folder starts in your home folder. Projects lists the folders you opened, each with Open, Continue (its
+latest conversation, as `quail -c` does), Reveal in Finder and Forget; Open, Continue and Open Recent use the mode the
+folder was last opened in. Conversations run inside your home folder only: a folder on another volume (or in `/tmp`)
+is refused, and the window shows the refusal, which names the folder quail may use.
 
 **Everything the terminal has on this Mac.** The local model and `/model`, the MCP servers in config.toml, screen
 control, Reminders and the sandbox all work in the app, through the same engine. The engine gets your login shell's
@@ -77,7 +79,7 @@ and Health says the keys exported in `~/.zshrc` are missing.
 
 **Settings for the person at the Mac.** Settings can change the machine settings a browser can't: `local.*`,
 auto-approve, the sandbox and permissions. It shows where config.toml is, with **Open config.toml**, the app's
-version, and the engine's last output when the engine stopped. Passkeys and devices aren't in the app; memory sync
+version, and the engine's last output whenever the engine has stopped unexpectedly since Quail opened. Passkeys and devices aren't in the app; memory sync
 with quail.fly still works once `quail remote login` has been run.
 
 **Voice.** `/say` reads each answer aloud when its turn ends. To talk instead of typing, use macOS Dictation in the
@@ -97,20 +99,28 @@ new one.
   `notify = false` under `[ui]` turns off all but the engine's. Clicking one brings forward a window showing that
   conversation, or opens one.
 
-**Menus.** Quail ▸ Settings… (⌘,) opens Settings. File has New Conversation (⌘N), New Window (⇧⌘N), Open Folder… (⌘O)
+**Menus.** Quail ▸ Settings… (⌘,) opens Settings in the front window, keeping what you were typing there. File has New Conversation (⌘N), New Window (⇧⌘N), Open Folder… (⌘O)
 and Open Recent. The Conversation menu has Stop (⌘.), Allow Once (⌘Return), Decline and Reveal in Finder (⇧⌘R),
 each enabled when the conversation in front can use it.
 
 **Quitting.** ⌘Q asks first while a turn runs in any conversation, shown or not. Quitting saves every conversation and
-waits at most five seconds for the engine to close. The next launch reopens the windows that were open, on the pages
-they showed.
+stops what the engine started: background commands, MCP servers and language servers. A save that hangs gets five
+seconds before the engine exits anyway. The next launch reopens the windows that were open, on the pages they showed.
 
 **When the engine stops.** If the engine exits unexpectedly, the app restarts it and every window reconnects; a
-notification says so. If it stops six times in a minute (a config.toml it can't read, say), the app stops restarting
-it and Settings shows why. Fix the cause, then quit and reopen Quail.
+notification says so, and Settings shows when it stopped and its last output. If it stops six times in a minute (a
+config.toml it can't read, say), the app stops restarting it and Settings says why. Fix the cause, then quit and
+reopen Quail.
 
 **Its own permissions.** macOS asks for Screen Recording, Accessibility and Reminders in Quail's name, and lists Quail
 under System Settings ▸ Privacy & Security. The app asks for no camera, microphone or Bluetooth access.
+
+**Electron's runAsNode fuse stays on.** Electron can be built so its binary never runs as plain Node
+(`ELECTRON_RUN_AS_NODE=1`). Quail leaves that on, because it needs it twice: the app reads your login shell's
+environment by running its own binary as Node from that shell, and the engine runs quail's own TypeScript language
+server the same way. It means a program already running as you could run code as Quail, and so with Quail's Screen
+Recording and Accessibility grants. That gives such a program no reach it doesn't already have: it could as well edit
+config.toml or `~/.zshrc`, which Quail runs.
 
 **Where it keeps things.** Open windows and recent folders are in `~/Library/Application Support/Quail`
 (`windows.json`, `recent.json`). The engine's output is in `~/Library/Logs/Quail/engine.log`. Everything else (config,
@@ -129,5 +139,8 @@ certificate exists.
 3. **Local tools.** With llama-server not running, start a chat on the local model: the app starts llama-server, the
    answer comes, and its log is in quail's data folder (`~/.local/share/quail/llama-server.log`). An MCP server in
    config.toml that runs with `npx` lists its tools (`/mcp`).
-4. **The Dock takes folders.** Drop a folder on Quail's Dock icon, once with the app running and once with it quit: a
-   conversation starts in that folder each time.
+4. **The Dock and windows take folders.** Drop a folder on Quail's Dock icon, once with the app running and once with
+   it quit: a conversation starts in that folder each time. Drop one on an open window, away from the message box: a
+   conversation starts there in that window.
+5. **TypeScript diagnostics.** In a folder with no `node_modules`, ask the app to write a `.ts` file with a type error.
+   The edit's result lists the error, from quail's own TypeScript language server.

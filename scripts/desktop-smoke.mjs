@@ -76,15 +76,21 @@ async function startFakeModel(repo, dir) {
   return fake.start();
 }
 
-/** Runs the app's binary, echoing its output, and resolves with its exit code and whether it printed `smoke: ok`. */
-function runApp(binary, env) {
+/**
+ * Runs the app's binary, echoing its output, and resolves with its exit code and whether it printed `smoke: ok`. It
+ * resolves on the child's 'close', after its stdout has been read to the end: 'exit' can come first, and the last
+ * line, the one that says ok, would then be missed. Tests pass their own `spawn` and `echo`.
+ */
+export function runApp(binary, env, o = {}) {
+  const start = o.spawn ?? spawn;
+  const echo = o.echo ?? ((text) => process.stdout.write(text));
   return new Promise((resolve) => {
-    const child = spawn(binary, [], { env, stdio: ['ignore', 'pipe', 'inherit'] });
+    const child = start(binary, [], { env, stdio: ['ignore', 'pipe', 'inherit'] });
     let out = '';
     child.stdout.setEncoding('utf8');
     child.stdout.on('data', (chunk) => {
       out += chunk;
-      process.stdout.write(chunk);
+      echo(chunk);
     });
     const timer = setTimeout(() => {
       console.error(`The app was still running after ${RUN_LIMIT_MS / 1000} seconds, so the smoke run stopped it.`);
@@ -95,7 +101,7 @@ function runApp(binary, env) {
       console.error(`The app could not start: ${e.message}`);
       resolve({ code: 1, ok: false });
     });
-    child.on('exit', (code) => {
+    child.on('close', (code) => {
       clearTimeout(timer);
       resolve({ code: code ?? 1, ok: out.split('\n').some((line) => line.trim() === 'smoke: ok') });
     });

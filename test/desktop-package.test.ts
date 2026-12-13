@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { EventEmitter } from 'node:events';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -9,7 +10,7 @@ import { SMOKE_PROMPT, type SmokePort, smokeLine, smokePortFrom, smokeTurn } fro
 // @ts-expect-error: a plain .mjs build script with no type declarations.
 import { appPackageJson, LOCAL_IDENTITY, packagerOptions, signingIdentity } from '../scripts/desktop-package.mjs';
 // @ts-expect-error: a plain .mjs build script with no type declarations.
-import { smokeConfig, smokeEnv } from '../scripts/desktop-smoke.mjs';
+import { runApp, smokeConfig, smokeEnv } from '../scripts/desktop-smoke.mjs';
 import { loadConfig } from '../src/config';
 import type { FramePort } from '../src/desktop/channel';
 import { FakeOpenAI } from './fake-openai';
@@ -123,6 +124,7 @@ describe('packagerOptions', () => {
       '/dist/screen-helper.swift',
       '/dist/web',
       '/dist/web/index.html',
+      '/dist/web/app.js',
       '/node_modules',
       '/node_modules/zod',
       '/node_modules/zod/package.json',
@@ -149,6 +151,9 @@ describe('packagerOptions', () => {
       '/dist/app.js',
       '/dist/desktop-helper.js',
       '/dist/desktop-main.mjs.map',
+      // The web client's source map carries quail's sources, which the app never ships.
+      '/dist/web/app.js.map',
+      '/dist/web/assets/app.css.map',
       '/dist/Quail.app',
       '/dist/Quail-darwin-arm64',
       '/dist/helper',
@@ -397,6 +402,20 @@ describe('the smoke run against a real engine', () => {
     expect(await smokeTurn(window, { cwd: root, version: '1' })).toEqual({ ok: true });
     const asked = JSON.stringify(fake.requests.at(-1)?.messages);
     expect(asked).toContain(SMOKE_PROMPT);
+  });
+
+  it("reads the app's last line even when its output arrives after it exits", async () => {
+    // A child process's 'exit' can come before the last of its stdout is read; 'close' comes after.
+    const child = Object.assign(new EventEmitter(), {
+      stdout: Object.assign(new EventEmitter(), { setEncoding() {} }),
+    });
+    const echoed: string[] = [];
+    const run = runApp('/nowhere/Quail', {}, { spawn: () => child, echo: (text: string) => echoed.push(text) });
+    child.emit('exit', 0);
+    child.stdout.emit('data', 'smoke: ok\n');
+    child.emit('close', 0);
+    expect(await run).toEqual({ code: 0, ok: true });
+    expect(echoed).toEqual(['smoke: ok\n']);
   });
 
   it("the smoke script runs the app with a temp HOME and nothing from the developer's shell", () => {

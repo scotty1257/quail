@@ -118,7 +118,8 @@ export function appPackageJson(pkg) {
 /**
  * The packager's ignore filter. It is given each path under the repo as `/dist/web/index.html` (the repo itself as
  * '') and says true to leave it out. A path is kept when it is package.json, one of APP_FILES or a production
- * package (scripts/production-deps.mjs), inside one, or a folder on the way to one.
+ * package (scripts/production-deps.mjs), inside one, or a folder on the way to one. A source map never is, even inside
+ * dist/web: the web client's (about 8 MB) carries quail's sources.
  */
 function ignoredPath(repo) {
   const root = repo.replace(/\/$/, '');
@@ -127,7 +128,8 @@ function ignoredPath(repo) {
     ...APP_FILES.map((file) => `/${file}`),
     ...productionPackageDirs(root).map((dir) => `/${relative(root, dir)}`),
   ];
-  return (path) => path !== '' && !kept.some((k) => path === k || path.startsWith(`${k}/`) || k.startsWith(`${path}/`));
+  const inKept = (path) => kept.some((k) => path === k || path.startsWith(`${k}/`) || k.startsWith(`${path}/`));
+  return (path) => path !== '' && (path.endsWith('.map') || !inKept(path));
 }
 
 /**
