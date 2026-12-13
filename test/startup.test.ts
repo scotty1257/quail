@@ -52,17 +52,19 @@ describe('autoModeWarning', () => {
   const project = join(home, 'proj');
   mkdirSync(project);
   const s = (auto: boolean, cwd: string, sandbox = true) => ({ auto, cwd, config: { sandbox } });
+  // The platform is passed in: on Linux (the CI runner, the cloud engine) the answer is the container warning,
+  // which test/cloud-profile.test.ts covers.
 
   it('warns when auto mode is on in the home folder', () => {
     vi.stubEnv('HOME', home);
-    expect(autoModeWarning(s(true, home), true)).toMatch(/home folder/);
+    expect(autoModeWarning(s(true, home), true, 'darwin')).toMatch(/home folder/);
   });
   it('says nothing in a project folder, with auto mode off, or without the sandbox', () => {
     vi.stubEnv('HOME', home);
-    expect(autoModeWarning(s(true, project), true)).toBeUndefined();
-    expect(autoModeWarning(s(false, home), true)).toBeUndefined();
-    expect(autoModeWarning(s(true, home, false), true)).toBeUndefined();
-    expect(autoModeWarning(s(true, home), false)).toBeUndefined();
+    expect(autoModeWarning(s(true, project), true, 'darwin')).toBeUndefined();
+    expect(autoModeWarning(s(false, home), true, 'darwin')).toBeUndefined();
+    expect(autoModeWarning(s(true, home, false), true, 'darwin')).toBeUndefined();
+    expect(autoModeWarning(s(true, home), false, 'darwin')).toBeUndefined();
   });
 });
 
