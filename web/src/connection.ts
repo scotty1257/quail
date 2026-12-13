@@ -8,7 +8,11 @@ export type EventFrame = Extract<Frame, { kind: 'event' }>;
 export type MethodParams<M extends Method> = z.input<(typeof methodSchemas)[M]>;
 export type ConnectionState = 'connecting' | 'ready' | 'offline' | 'signedOut';
 
-/** The part of the browser's WebSocket the connection uses, so the tests can hand it a socket wired to a hub. */
+/**
+ * The part of the browser's WebSocket the connection uses, so the tests can hand it a socket wired to a hub. It only
+ * ever sends text: the engine counts a binary message from a client as an invalid frame. It receives text frames and,
+ * after a viewer.mesh reply, one ArrayBuffer.
+ */
 export interface WebSocketLike {
   send(data: string): void;
   close(): void;
@@ -73,6 +77,20 @@ export class Connection {
   >();
   /** Requests made before the socket was ready, sent once it is. */
   private readonly queued: string[] = [];
+  /**
+   * requestBinary calls whose reply came and whose binary message is next, oldest first. The engine sends the reply
+   * and its binary back to back on one ordered channel, so each binary message belongs to the oldest one waiting.
+   */
+  private readonly awaitingBinary: {
+    result: Record<string, unknown>;
+    resolve: (r: { result: Record<string, unknown>; bytes: ArrayBuffer }) => void;
+    reject: (e: Error) => void;
+  }[] = [];
+  /** Request ids whose ok reply is followed by a binary message (viewer.mesh). */
+  private readonly binaryReplies = new Map<
+    string,
+    { resolve: (r: { result: Record<string, unknown>; bytes: ArrayBuffer }) => void; reject: (e: Error) => void }
+  >();
   private readonly eventListeners = new Set<(frame: EventFrame) => void>();
   private readonly stateListeners = new Set<(state: ConnectionState) => void>();
   private readonly followers = new Map<string, Follower>();
@@ -104,6 +122,31 @@ export class Connection {
     const text = JSON.stringify({ kind: 'request', requestId, method, params });
     return new Promise((resolve, reject) => {
       this.pending.set(requestId, { resolve, reject });
+      if (this.state === 'ready') this.socket?.send(text);
+      else this.queued.push(text);
+    });
+  }
+
+  /**
+   * A request answered by a reply and then one binary message (viewer.mesh: the 3D part). Resolves with both once the
+   * bytes are in; an error reply rejects at once, as no binary follows it.
+   */
+  requestBinary<M extends Method>(
+    method: M,
+    params: MethodParams<M>,
+  ): Promise<{ result: Record<string, unknown>; bytes: ArrayBuffer }> {
+    return new Promise((resolve, reject) => {
+      this.nextId += 1;
+      const requestId = `r${this.nextId}`;
+      this.binaryReplies.set(requestId, { resolve, reject });
+      this.pending.set(requestId, {
+        resolve: () => {},
+        reject: (e) => {
+          this.binaryReplies.delete(requestId);
+          reject(e);
+        },
+      });
+      const text = JSON.stringify({ kind: 'request', requestId, method, params });
       if (this.state === 'ready') this.socket?.send(text);
       else this.queued.push(text);
     });
@@ -142,7 +185,8 @@ export class Connection {
         }),
       );
     };
-    socket.onmessage = (ev) => this.receive(String(ev.data));
+    socket.onmessage = (ev) =>
+      ev.data instanceof ArrayBuffer ? this.receiveBinary(ev.data) : this.receive(String(ev.data));
     socket.onerror = () => {};
     socket.onclose = () => {
       if (this.socket !== socket) return;
@@ -152,6 +196,16 @@ export class Connection {
       if (opened) return this.retry();
       void this.afterRefusal();
     };
+  }
+
+  /** A binary message: the bytes the oldest waiting requestBinary was promised. One nobody waits for is dropped. */
+  private receiveBinary(bytes: ArrayBuffer): void {
+    const waiting = this.awaitingBinary.shift();
+    if (!waiting) return;
+    const expected = waiting.result.bytes;
+    if (typeof expected === 'number' && expected !== bytes.byteLength)
+      waiting.reject(new RequestError('invalid', `The engine said ${expected} bytes and sent ${bytes.byteLength}.`));
+    else waiting.resolve({ result: waiting.result, bytes });
   }
 
   private receive(text: string): void {
@@ -170,7 +224,10 @@ export class Connection {
       const waiting = this.pending.get(frame.requestId);
       if (!waiting) return;
       this.pending.delete(frame.requestId);
-      if (frame.ok) waiting.resolve(frame.result);
+      const binary = this.binaryReplies.get(frame.requestId);
+      this.binaryReplies.delete(frame.requestId);
+      if (frame.ok && binary) this.awaitingBinary.push({ result: frame.result, ...binary });
+      else if (frame.ok) waiting.resolve(frame.result);
       else waiting.reject(new RequestError(frame.error.code, frame.error.message));
       return;
     }
@@ -198,8 +255,11 @@ export class Connection {
    * they started, so the page shows the error and the attach brings back what happened.
    */
   private lost(): void {
-    for (const [, waiting] of this.pending) waiting.reject(new RequestError('offline', 'The connection dropped.'));
+    const dropped = new RequestError('offline', 'The connection dropped.');
+    for (const [, waiting] of this.pending) waiting.reject(dropped);
+    for (const waiting of this.awaitingBinary.splice(0)) waiting.reject(dropped);
     this.pending.clear();
+    this.binaryReplies.clear();
     this.queued.length = 0;
     this.setState('offline');
   }
@@ -244,6 +304,11 @@ export async function readSignedIn(res: Response): Promise<boolean> {
   return body.signedIn === true;
 }
 
+/** The browser's WebSocket, taking binary messages as ArrayBuffers (not Blobs) so the part decodes at once. */
 function browserSocket(url: string): WebSocketLike {
-  return new (globalThis as unknown as { WebSocket: new (url: string) => WebSocketLike }).WebSocket(url);
+  const socket = new (
+    globalThis as unknown as { WebSocket: new (url: string) => WebSocketLike & { binaryType: string } }
+  ).WebSocket(url);
+  socket.binaryType = 'arraybuffer';
+  return socket;
 }

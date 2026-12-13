@@ -1,6 +1,7 @@
 import type { ControllerLine, Frame as ReplayFrame, TranscriptState } from '../../src/interaction/blocks';
 import { EMPTY_TRANSCRIPT } from '../../src/interaction/blocks';
 import { reduce } from '../../src/interaction/reduce';
+import type { Scene } from '../../src/model3d/scene';
 import type { Connection, EventFrame, MethodParams } from './connection';
 
 type Controller = NonNullable<EventFrame['controller']>;
@@ -43,6 +44,17 @@ export interface ConversationState {
   lastOutput?: { name: string; label: string; text: string };
   /** The last seq folded. */
   lastSeq: number;
+  /**
+   * The 3D viewer's scene and the id of the mesh it is drawn over, both null with no part open (or one a deny rule
+   * keeps from clients); undefined until the engine said. From viewer.scene, which is never replayed, and from the
+   * open and attach replies, which carry the current one.
+   */
+  viewer?: ViewerState;
+}
+
+export interface ViewerState {
+  scene: Scene | null;
+  meshId: string | null;
 }
 
 export function emptyConversation(status?: Partial<StatusLine>): ConversationState {
@@ -105,6 +117,8 @@ function applyController(s: ConversationState, c: Controller): ConversationState
       };
     case 'command.output':
       return { ...s, outputs: [...s.outputs, c.markdown] };
+    case 'viewer.scene':
+      return { ...s, viewer: { scene: c.scene, meshId: c.meshId } };
     default:
       return s;
   }
@@ -118,6 +132,20 @@ function notifyAfterFrom(notify: unknown): { notify?: boolean; notifyAfter?: num
     ...(typeof n?.on === 'boolean' ? { notify: n.on } : {}),
     ...(typeof n?.afterSeconds === 'number' && n.afterSeconds >= 0 ? { notifyAfter: n.afterSeconds } : {}),
   };
+}
+
+/**
+ * A reply's `viewer: { scene, meshId }`; undefined when missing or not that shape. The engine checked the scene against
+ * its schema before it sent it, as it does for viewer.scene events, so the page doesn't parse it again (and so bundles
+ * no zod, whose eval probe the page's policy would refuse).
+ */
+function viewerFrom(result: Record<string, unknown>): { viewer?: ViewerState } {
+  const v = result.viewer as { scene?: unknown; meshId?: unknown } | undefined;
+  if (!v || typeof v !== 'object') return {};
+  const sceneOk = v.scene === null || (typeof v.scene === 'object' && v.scene !== undefined);
+  const meshOk = v.meshId === null || typeof v.meshId === 'string';
+  if (!sceneOk || !meshOk) return {};
+  return { viewer: { scene: v.scene as Scene | null, meshId: v.meshId as string | null } };
 }
 
 function statusFrom(result: Record<string, unknown>): Partial<StatusLine> {
@@ -171,7 +199,7 @@ export class Conversations {
     const result = await this.connection.request('session.open', params);
     const sessionId = String(result.sessionId);
     const known = this.states.get(sessionId);
-    this.set(sessionId, known ?? emptyConversation(statusFrom(result)));
+    this.set(sessionId, known ?? { ...emptyConversation(statusFrom(result)), ...viewerFrom(result) });
     this.follow(sessionId);
     return sessionId;
   }
@@ -204,11 +232,11 @@ export class Conversations {
     const status = statusFrom(result);
     if (result.reset === true) {
       this.resetCounts.set(sessionId, this.resets(sessionId) + 1);
-      this.set(sessionId, emptyConversation(status));
+      this.set(sessionId, { ...emptyConversation(status), ...viewerFrom(result) });
       return;
     }
     const state = this.states.get(sessionId) ?? emptyConversation();
-    this.set(sessionId, { ...state, status: { ...state.status, ...status } });
+    this.set(sessionId, { ...state, status: { ...state.status, ...status }, ...viewerFrom(result) });
   }
 
   private set(sessionId: string, state: ConversationState): void {

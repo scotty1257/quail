@@ -41,6 +41,7 @@ export function portSocket(
     if (!arrived) return;
     // Keep listening: 'quail:port-closed' still has to reach this socket. Holding a port makes it ignore later ports.
     port = arrived;
+    // Text frames, and the one binary message (the 3D part after viewer.mesh), which arrives as an ArrayBuffer.
     port.onmessage = (m) => socket.onmessage?.({ data: m.data });
     port.start();
     socket.onopen?.();

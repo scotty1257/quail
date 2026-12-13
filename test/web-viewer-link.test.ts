@@ -1,0 +1,307 @@
+import { copyFileSync, mkdirSync, mkdtempSync, realpathSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { type Config, DEFAULTS } from '../src/config';
+import { SessionHub } from '../src/desktop/hub';
+import { CAPABILITIES, decodeFrame, MAX_FRAME_BYTES, PROTOCOL } from '../src/desktop/protocol';
+import type { Scene } from '../src/model3d/scene';
+import * as store from '../src/store/db';
+import { Connection, type EventFrame, type WebSocketLike } from '../web/src/connection';
+import { Conversations } from '../web/src/store';
+import { sessionViewerSource, type ViewerConnection } from '../web/src/viewer/link';
+import { FakeOllama } from './fake-ollama';
+
+const fake = new FakeOllama();
+let hub: SessionHub;
+let root = '';
+const fixture = (name: string) => join(__dirname, 'fixtures', 'model3d', name);
+
+beforeAll(async () => {
+  await fake.start();
+});
+afterAll(() => fake.close());
+
+function testConfig(): Config {
+  const models = Object.fromEntries(Object.keys(DEFAULTS.models).map((k) => [k, 'small'])) as Config['models'];
+  return {
+    ...structuredClone(DEFAULTS),
+    host: fake.host,
+    grounding: 'off',
+    checkpoints: false,
+    models,
+    memory: { capture: 'off', remote: '' },
+  };
+}
+
+beforeEach(() => {
+  const data = mkdtempSync(join(tmpdir(), 'quail-viewer-'));
+  vi.stubEnv('QUAIL_DATA_DIR', data);
+  vi.stubEnv('QUAIL_DB', join(data, 't.db'));
+  store.closeDb();
+  fake.reset();
+  root = realpathSync(mkdtempSync(join(tmpdir(), 'quail-viewer-root-')));
+  hub = new SessionHub({ config: testConfig(), roots: [root] });
+});
+afterEach(() => hub.closeAll());
+
+/**
+ * A socket wired into the hub as src/web/wschannel.ts wires a browser's: text frames both ways, and binary from the
+ * hub delivered as an ArrayBuffer, as a WebSocket with binaryType 'arraybuffer' (or Electron's port) hands it over.
+ */
+class BinarySocket implements WebSocketLike {
+  onopen: (() => void) | null = null;
+  onmessage: ((ev: { data: unknown }) => void) | null = null;
+  onclose: ((ev: { code: number }) => void) | null = null;
+  onerror: (() => void) | null = null;
+  readonly sent: string[] = [];
+  binaries = 0;
+  private conn = hub.attach({
+    send: (f) => this.deliver(JSON.stringify(f)),
+    sendBinary: (bytes) => {
+      this.binaries += 1;
+      this.deliver(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
+    },
+    maxBinaryBytes: 64 << 20,
+  });
+
+  constructor() {
+    setTimeout(() => this.onopen?.(), 0);
+  }
+
+  send(text: string): void {
+    this.sent.push(text);
+    const decoded = decodeFrame(text);
+    if (!decoded.ok) throw new Error(decoded.message);
+    const frame = decoded.frame;
+    if (frame.kind === 'hello')
+      this.deliver(
+        JSON.stringify({
+          kind: 'ready',
+          protocol: { major: PROTOCOL.major, minor: PROTOCOL.minor },
+          engine: { version: 'test' },
+          capabilities: [...CAPABILITIES],
+          limits: { maxFrameBytes: MAX_FRAME_BYTES },
+        }),
+      );
+    else if (frame.kind === 'request') void this.conn.handle(frame);
+  }
+
+  close(): void {
+    this.conn.detach();
+  }
+
+  private deliver(data: unknown): void {
+    setTimeout(() => this.onmessage?.({ data }), 0);
+  }
+}
+
+function connect() {
+  const sockets: BinarySocket[] = [];
+  const connection = new Connection({
+    url: 'wss://quail.example/ws',
+    socket: () => {
+      const s = new BinarySocket();
+      sockets.push(s);
+      return s;
+    },
+  });
+  connection.connect();
+  return { connection, sockets };
+}
+
+async function waitFor<T>(pick: () => T | undefined, what: string): Promise<T> {
+  const deadline = Date.now() + 10_000;
+  for (;;) {
+    const found = pick();
+    if (found !== undefined) return found;
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
+    await new Promise((r) => setTimeout(r, 5));
+  }
+}
+
+/** A project folder holding the fixtures, and a conversation open in it. */
+async function conversationWithParts(conversations: Conversations): Promise<string> {
+  const dir = join(root, `p${Math.random().toString(36).slice(2)}`);
+  mkdirSync(dir);
+  copyFileSync(fixture('cube.stl'), join(dir, 'cube.stl'));
+  copyFileSync(fixture('plate-hole.stl'), join(dir, 'plate-hole.stl'));
+  return conversations.open({ cwd: dir, mode: 'chat' });
+}
+
+describe('the scene and part through the connection', () => {
+  it('Conversations keeps the scene per session, from viewer.scene and from the attach reply', async () => {
+    const { connection } = connect();
+    const conversations = new Conversations(connection);
+    const sessionId = await conversationWithParts(conversations);
+    expect(conversations.get(sessionId)?.viewer).toBeUndefined();
+    await connection.request('command.invoke', { sessionId, line: '/view3d cube.stl' });
+    const shown = await waitFor(() => conversations.get(sessionId)?.viewer?.scene ?? undefined, 'the scene');
+    expect(shown.file.path.endsWith('cube.stl')).toBe(true);
+
+    // A second page attaching later takes the scene from the attach reply: viewer.scene is never replayed.
+    const later = new Conversations(connect().connection);
+    await later.attach(sessionId);
+    expect(later.get(sessionId)?.viewer?.scene?.file.path).toBe(shown.file.path);
+    expect(later.get(sessionId)?.viewer?.meshId).toBe(conversations.get(sessionId)?.viewer?.meshId);
+  });
+
+  it('requestBinary resolves with the reply and the binary message that follows it', async () => {
+    const { connection } = connect();
+    const conversations = new Conversations(connection);
+    const sessionId = await conversationWithParts(conversations);
+    await connection.request('command.invoke', { sessionId, line: '/view3d cube.stl' });
+    const { result, bytes } = await connection.requestBinary('viewer.mesh', { sessionId });
+    expect(bytes).toBeInstanceOf(ArrayBuffer);
+    expect(result.bytes).toBe(bytes.byteLength);
+  });
+
+  it('requestBinary rejects on an error reply and waits for no binary', async () => {
+    const { connection } = connect();
+    const conversations = new Conversations(connection);
+    const sessionId = await conversationWithParts(conversations);
+    await expect(connection.requestBinary('viewer.mesh', { sessionId })).rejects.toMatchObject({
+      code: 'notFound',
+    });
+  });
+
+  it('sessionViewerSource refetches the part only when meshId changes', async () => {
+    const { connection, sockets } = connect();
+    const conversations = new Conversations(connection);
+    const sessionId = await conversationWithParts(conversations);
+    const source = sessionViewerSource(connection, sessionId, conversations);
+    const seen: (Scene | undefined)[] = [];
+    source.onScene((scene) => seen.push(scene));
+    await connection.request('command.invoke', { sessionId, line: '/view3d cube.stl' });
+    await waitFor(() => seen.at(-1), 'the cube scene');
+
+    const cube = await source.fetchPart();
+    expect(cube.faces).toHaveLength(6);
+    expect(await source.fetchPart()).toBe(cube);
+    expect(sockets[0].binaries).toBe(1);
+
+    // The owner turns the view: a new scene, the same mesh.
+    const camera = { ...seen.at(-1)!.camera, azimuth: 80 };
+    source.sendCamera(camera);
+    await waitFor(() => (seen.at(-1)?.camera.azimuth === 80 ? 1 : undefined), 'the echo');
+    expect(await source.fetchPart()).toBe(cube);
+    expect(sockets[0].binaries).toBe(1);
+
+    await connection.request('command.invoke', { sessionId, line: '/view3d plate-hole.stl' });
+    await waitFor(() => (seen.at(-1)?.file.path.endsWith('plate-hole.stl') ? 1 : undefined), 'the plate scene');
+    const plate = await source.fetchPart();
+    expect(plate.meshId).not.toBe(cube.meshId);
+    expect(sockets[0].binaries).toBe(2);
+  });
+
+  it('never sends binary to the engine', async () => {
+    const { connection, sockets } = connect();
+    const conversations = new Conversations(connection);
+    const sessionId = await conversationWithParts(conversations);
+    const source = sessionViewerSource(connection, sessionId, conversations);
+    await connection.request('command.invoke', { sessionId, line: '/view3d cube.stl' });
+    await waitFor(() => conversations.get(sessionId)?.viewer?.scene ?? undefined, 'the scene');
+    await source.fetchPart();
+    source.sendSelection(['f1']);
+    await waitFor(() => (conversations.get(sessionId)?.viewer?.scene?.selection[0] === 'f1' ? 1 : undefined), 'select');
+    expect(sockets[0].sent.every((s) => typeof s === 'string')).toBe(true);
+  });
+});
+
+/** A connection that records requests and lets a test send it events. */
+function fakeConnection() {
+  const listeners = new Set<(f: EventFrame) => void>();
+  const requests: { method: string; params: Record<string, unknown> }[] = [];
+  let seq = 0;
+  const connection: ViewerConnection = {
+    request: (async (method: string, params: Record<string, unknown>) => {
+      requests.push({ method, params });
+      return {};
+    }) as ViewerConnection['request'],
+    requestBinary: (async () => {
+      throw new Error('no part here');
+    }) as ViewerConnection['requestBinary'],
+    onEvent: (fn) => {
+      listeners.add(fn);
+      return () => listeners.delete(fn);
+    },
+  };
+  const emit = (sessionId: string, controller: NonNullable<EventFrame['controller']>) => {
+    seq += 1;
+    const frame = { kind: 'event', sessionId, seq, controller } as EventFrame;
+    for (const fn of listeners) fn(frame);
+  };
+  return { connection, requests, emit };
+}
+
+describe('snapshot requests', () => {
+  const request = (snapshotId: string) =>
+    ({ kind: 'viewer.snapshot.requested', snapshotId, numbers: 'faces' }) as NonNullable<EventFrame['controller']>;
+
+  it('sessionViewerSource answers a snapshot request once and ignores one for another session', () => {
+    const { connection, requests, emit } = fakeConnection();
+    const source = sessionViewerSource(connection, 's1');
+    const asked: string[] = [];
+    source.onSnapshotRequest((id, numbers) => {
+      asked.push(`${id}:${numbers}`);
+      source.answerSnapshot({ snapshotId: id, png: 'AAAA', visible: [{ name: 'f1', share: 0.5 }], hiddenFlags: [] });
+      source.answerSnapshot({ snapshotId: id, png: 'AAAA', visible: [], hiddenFlags: [] });
+    });
+    emit('s2', request('other'));
+    emit('s1', request('a'));
+    emit('s1', request('a'));
+    expect(asked).toEqual(['a:faces']);
+    expect(requests).toEqual([
+      {
+        method: 'viewer.snapshot',
+        params: {
+          sessionId: 's1',
+          snapshotId: 'a',
+          png: 'AAAA',
+          visible: [{ name: 'f1', share: 0.5 }],
+          hiddenFlags: [],
+        },
+      },
+    ]);
+  });
+
+  it('sends an error answer with empty lists and no picture', () => {
+    const { connection, requests } = fakeConnection();
+    const source = sessionViewerSource(connection, 's1');
+    source.answerSnapshot({
+      snapshotId: 'b',
+      png: 'AAAA',
+      visible: [{ name: 'f1', share: 1 }],
+      hiddenFlags: [3],
+      error: 'too large',
+    });
+    expect(requests[0].params).toEqual({
+      sessionId: 's1',
+      snapshotId: 'b',
+      visible: [],
+      hiddenFlags: [],
+      error: 'too large',
+    });
+  });
+
+  it('stops passing requests on once the listener is removed', () => {
+    const { connection, emit } = fakeConnection();
+    const source = sessionViewerSource(connection, 's1');
+    const asked: string[] = [];
+    const off = source.onSnapshotRequest((id) => asked.push(id));
+    off();
+    emit('s1', request('c'));
+    expect(asked).toEqual([]);
+  });
+
+  it('sends the owner actions under its session', () => {
+    const { connection, requests } = fakeConnection();
+    const source = sessionViewerSource(connection, 's1');
+    source.sendSelection(['f1', 'e2']);
+    source.sendFlag({ target: 'f1', text: 'here' });
+    expect(requests).toEqual([
+      { method: 'viewer.select', params: { sessionId: 's1', selection: ['f1', 'e2'] } },
+      { method: 'viewer.flag', params: { sessionId: 's1', target: 'f1', text: 'here' } },
+    ]);
+  });
+});
