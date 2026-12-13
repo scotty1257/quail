@@ -189,11 +189,17 @@ button.row-title:disabled {
   display: flex;
   padding: var(--spacing-4);
   overflow: auto;
+  /* The page has no AppShell behind it, so it paints the theme's body colour itself. */
+  background-color: var(--color-background-body);
 }
 
-/* Inside the shell the main area already scrolls and has its own height. */
+/* Inside the shell the main area already scrolls, pads and paints: only fill its height so the card centres. */
 .sign-in-inline {
   position: static;
+  min-block-size: 100%;
+  padding: 0;
+  overflow: visible;
+  background-color: transparent;
 }
 
 .sign-in-card {

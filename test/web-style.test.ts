@@ -127,4 +127,10 @@ describe('the browser stylesheet', () => {
     const rule = CSS.match(/\.fact-more\s*\{([^}]*)\}/)?.[1] ?? '';
     expect(rule).toContain('padding-inline: var(--spacing-2)');
   });
+
+  it('the stand-alone sign-in page paints the theme body colour, not the browser canvas', () => {
+    const rule = CSS.match(/\.sign-in\s*\{([^}]*)\}/)?.[1] ?? '';
+    expect(rule).toMatch(/background-color:\s*var\(--color-background-body\)/);
+    expect(rule).toMatch(/inset:\s*0/);
+  });
 });

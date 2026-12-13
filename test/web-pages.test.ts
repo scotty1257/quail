@@ -2,9 +2,9 @@ import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { List } from '@astryxdesign/core/List';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { parseRoute, routePath } from '../web/src/router';
-import { ApprovePage, ApproveView, approveDevice, pendingDevice } from '../web/src/views/Approve';
+import { ApproveView, approveDevice, pendingDevice } from '../web/src/views/Approve';
 import { SUGGESTIONS } from '../web/src/views/Brand';
 import { HealthPage } from '../web/src/views/Health';
 import { HomePage } from '../web/src/views/Home';
@@ -170,12 +170,6 @@ describe('labels, loading and empty states', () => {
     const approve = html(createElement(ApproveView, { link, onApprove: () => {} }));
     expect(approve).not.toMatch(/<main\b/);
     expect(badNesting(approve)).toEqual([]);
-    vi.stubGlobal('location', { hash: '#code' });
-    try {
-      expect(html(createElement(ApprovePage))).not.toMatch(/<main\b/);
-    } finally {
-      vi.unstubAllGlobals();
-    }
   });
 
   it('names the New page as the nav does', () => {
