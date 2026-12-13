@@ -50,11 +50,14 @@ export function watchDismiss(o: {
         ['pointercancel', onCancel],
       ]
     : [];
-  for (const [type, listener] of pointer) o.target.addEventListener(type, listener, true);
+  // The option is spelled as an object: Node 22's EventTarget ignores a bare `true` in removeEventListener, so the
+  // listener stayed on under test there (CI), though every browser takes either spelling.
+  const capture = { capture: true };
+  for (const [type, listener] of pointer) o.target.addEventListener(type, listener, capture);
   // The key is read last, on its way up, after everything that may claim it.
   o.target.addEventListener('keydown', onKey);
   return () => {
-    for (const [type, listener] of pointer) o.target.removeEventListener(type, listener, true);
+    for (const [type, listener] of pointer) o.target.removeEventListener(type, listener, capture);
     o.target.removeEventListener('keydown', onKey);
   };
 }
