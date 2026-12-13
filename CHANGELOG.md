@@ -5,6 +5,7 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 ## [Unreleased]
 
 ### Added
+- `/edit [n]` changes a message you sent and sends it again; `/delete [n]` deletes a message, its answer and everything after it. Both put the turn's files back first, as `/retry` does.
 - quail web and the desktop app: places and routes the agent finds are drawn on a map, with numbered markers, the route's line and its road distance and time, and a legend that opens each place in Apple Maps. Pan and zoom by dragging, with two fingers or with the keys. It shows positions only, with no street map yet. In the terminal, place and route results get an "Open in Maps" link.
 - **quail web and the desktop app: a context meter beside the egg.** A pixel bar in the chat area's top corner fills from green through amber to red as the conversation fills the model's context, with the tokens used out of the window beside it ("45.9k / 131k"); it is the count the engine measured, the same number the terminal's status line uses. A notch marks where quail starts summarising. Hover, focus or tap it for the exact figures. The window is `[context]` for the conversation's model and follows `/model` and `/heavy`. The figure has left the status line under the message box.
 - **Work mode.** `quail work` (or `/work` in a conversation) works on documents and research in the current folder: it reads, edits and creates files, runs commands and reads the web, with the same approvals, auto mode, sandbox and `/rewind` as code mode, and none of code mode's repo map, test checks or plan tools. `[models] work` picks its model (it follows `[models] code` when unset); `[think] work` and `[temperature] work` tune it. `quail work …` is now a subcommand, so a chat prompt that starts with the word "work" needs `quail chat work …`. Switching modes with `/code`, `/work` or `/chat` now says when it turns plan mode off.
@@ -64,6 +65,15 @@ All notable changes to quail. The format follows [Keep a Changelog](https://keep
 - `quail pull`, `/model`, `quail models` and `quail doctor` show a model's size and no longer judge whether it fits in memory: no "too big", "tight fit" or "fits" labels, no refusal or second enter for a big quant, and `quail pull --force` is gone. With no quant named, `quail pull` takes Q4_K_M, or lists the quants and their sizes when the repo has none.
 
 ### Fixed
+- After reopening a summarised conversation, `/retry` and `/rewind` no longer put back an earlier turn's files or cut in the wrong place, and message numbers stay the same. A conversation an older quail summarised or trimmed refuses `/retry`'s file restore and `/rewind` with a sentence instead of guessing.
+- After a compaction, `/clear`, or a message a UserPromptSubmit hook blocked, code and work mode tell the model the git status again.
+- Stop in quail web and the desktop app ends the turn as stopped, not as an error, and a queued message stays waiting; stopping `/compact` keeps it waiting too.
+- `/retry` after a compaction and a mode switch retries the right turn.
+- quail web and the desktop app show quail working while `/compact` writes its summary, including on a page that opens or reconnects meanwhile; Stop ends a stalled summary and leaves the conversation as it was, and closing a conversation stops it.
+- The context meter shows 0 after `/retry`, `/edit` or `/delete` until the next reply is measured, and updates on every page as soon as a message is changed.
+- A `!` command that carries the compaction summary shows as its command in the transcript and title.
+- Stopping a turn while a subagent works no longer makes `/rewind` list the subagent's files as changed outside quail.
+- A `/compact` that was stopped or failed no longer delays the next automatic summary.
 - `/rewind`'s report can't be made to name a different file: escape sequences, line breaks and right-to-left overrides in a file name are removed before it is shown, and the left-out notice names only files git really skipped.
 - `/rewind` and `/retry` no longer delete a file that was on disk at the checkpoint but not in it (a repository with no commit whose `.git` quail removed, a file git could not read, an ignored file whose rule was removed): only files created after the checkpoint are deleted, and the report names what it kept and why.
 - Files over 50 MB stay out of checkpoints at every step of a turn, not only the first, and quail says which it left out.
