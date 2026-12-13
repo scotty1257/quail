@@ -55,9 +55,12 @@ function colour(node: Node, text: string, lang: string | undefined): () => void 
   };
 }
 
+/** The copy button's accessible name: it says "Copied" while the tick shows, so a screen reader hears the result. */
+export const copyLabel = (copied: boolean): string => (copied ? 'Copied' : 'Copy code');
+
 /**
  * A fenced code block: its language, a copy button and the code coloured through the Custom Highlight API. The
- * button says "Copy code" and shows a tick for a moment after it has written `text` to the clipboard.
+ * button says "Copy code", then "Copied" with a tick for a moment after it has written `text` to the clipboard.
  */
 export function CodeBlock({ text, lang }: { text: string; lang?: string }): ReactNode {
   const ref = useRef<HTMLElement>(null);
@@ -84,7 +87,7 @@ export function CodeBlock({ text, lang }: { text: string; lang?: string }): Reac
         <IconButton
           size="sm"
           variant="ghost"
-          label="Copy code"
+          label={copyLabel(copied)}
           icon={<Icon icon={copied ? 'check' : 'copy'} />}
           onClick={copy}
         />

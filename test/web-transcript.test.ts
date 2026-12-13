@@ -170,7 +170,11 @@ describe('tool rows, plan steps and thinking', () => {
     expect(out).toContain('<span class="sr-only">In progress: </span>b');
     expect(out).toContain('<span class="sr-only">To do: </span>c');
     expect(out).toMatch(/data-variant="success"[^>]*><\/span><\/span><span class="sr-only">Done: /);
-    expect(out).toMatch(/data-variant="accent"[^>]*><\/span><\/span><span class="sr-only">In progress: /);
+    expect(out).toMatch(/data-variant="neutral"[^>]*><\/span><\/span><span class="sr-only">In progress: /);
+    // The in-progress dot is neutral like the to-do one but pulses, so its markup differs from the to-do dot's.
+    const dot = (word: string) =>
+      out.match(new RegExp(`<span role="img"[^>]*></span></span><span class="sr-only">${word}`))?.[0];
+    expect(dot('In progress')).not.toBe(dot('To do'));
     expect(out).toMatch(/data-variant="neutral"[^>]*><\/span><\/span><span class="sr-only">To do: /);
   });
 
@@ -215,6 +219,13 @@ describe('tool rows, plan steps and thinking', () => {
 });
 
 describe('the transcript stylesheet', () => {
+  it('keeps purple out of the plan and marks the current step by text colour', () => {
+    const css = readFileSync(join(__dirname, '../web/src/app.css'), 'utf8');
+    const colours = [...css.matchAll(/\.plan \.step\s*\{([^}]*)}/g)].map((m) => m[1]).join('');
+    expect(colours).toMatch(/color:\s*var\(--color-text-secondary\)/);
+    expect(css.match(/\.plan \.step-in_progress\s*\{[^}]*}/)?.[0]).toMatch(/color:\s*var\(--color-text-primary\)/);
+  });
+
   const css = readFileSync(join(__dirname, '../web/src/app.css'), 'utf8');
   const rule = (selector: string) =>
     css.match(new RegExp(`${selector.replace(/[.>]/g, '\\$&')}\\s*[,{][^}]*}`))?.[0] ?? '';

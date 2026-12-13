@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { highlight } from '../web/src/highlight';
 import { Markdown, safeHref } from '../web/src/markdown';
-import { tokenRanges } from '../web/src/views/CodeBlock';
+import { copyLabel, tokenRanges } from '../web/src/views/CodeBlock';
 
 const html = (text: string) => renderToStaticMarkup(createElement(Markdown, { text }));
 
@@ -84,6 +84,11 @@ describe('renderMarkdown', () => {
     expect(out).toMatch(/<button[^>]*aria-label="Copy code"/);
     expect(out).toMatch(/<code[^>]*>const x = 1 &lt; 2;<\/code>/);
     expect(html('```\nplain\n```')).toContain('<span class="code-lang">text</span>');
+  });
+
+  it('names the copy button Copied while the tick shows', () => {
+    expect(copyLabel(false)).toBe('Copy code');
+    expect(copyLabel(true)).toBe('Copied');
   });
 
   it('finds the offsets of the tokens to colour', () => {

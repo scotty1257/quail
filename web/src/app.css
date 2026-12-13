@@ -257,8 +257,12 @@ button.row-title:disabled {
   gap: var(--spacing-2);
 }
 
-.plan .step-done {
+.plan .step {
   color: var(--color-text-secondary);
+}
+
+.plan .step-in_progress {
+  color: var(--color-text-primary);
 }
 
 /* Tool calls: a group is one column of rows. Every row, open or not, has a chevron-wide slot, then the status, the

@@ -64,7 +64,8 @@ export function Transcript({
 
 const STEP_WORDS = { done: 'Done', in_progress: 'In progress', pending: 'To do' } as const;
 
-const STEP_DOT = { done: 'success', in_progress: 'accent', pending: 'neutral' } as const;
+/** In progress is a pulsing neutral dot: purple stays out of the transcript, and the step's text colour marks it too. */
+const STEP_DOT = { done: 'success', in_progress: 'neutral', pending: 'neutral' } as const;
 
 function BlockView({
   block,
@@ -114,7 +115,11 @@ function BlockView({
           {block.steps.map((step, i) => (
             <li key={i} className={`step step-${step.status}`}>
               <span aria-hidden="true">
-                <StatusDot variant={STEP_DOT[step.status]} label={STEP_WORDS[step.status]} />
+                <StatusDot
+                  variant={STEP_DOT[step.status]}
+                  label={STEP_WORDS[step.status]}
+                  isPulsing={step.status === 'in_progress'}
+                />
               </span>
               <span className="sr-only">{STEP_WORDS[step.status]}: </span>
               {step.text}
