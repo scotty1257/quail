@@ -37,17 +37,16 @@ export function sessionToResume(id: string): store.LoadedSession {
 
 /**
  * The session `-c` carries on with: the newest saved in `cwd`, in `mode` when one was named, or undefined when
- * there is none. When that one's saved messages are damaged quail stops and names it, since the sentence alone
- * would not say which conversation `-c` found. It never carries on with an older conversation in its place: the
- * owner would be answered in a conversation they did not mean, with nothing to say so.
+ * there is none. When that one's saved messages are damaged quail stops with the store's message, which names the
+ * conversation `-c` found. It never carries on with an older conversation in its place: the owner would be answered
+ * in a conversation they did not mean, with nothing to say so.
  */
 export function sessionToContinue(mode: Mode | undefined, cwd: string): store.LoadedSession | undefined {
   try {
     return store.latestSession(mode, cwd);
   } catch (e) {
-    if (!(e instanceof store.DamagedSession)) throw e;
-    const which = `The newest ${mode ? `${mode} ` : ''}conversation in this folder is “${e.title ?? 'untitled'}” (${e.id.slice(0, 8)}).`;
-    fail(`${which} ${e.message}`);
+    if (e instanceof store.DamagedSession) fail(e.message);
+    throw e;
   }
 }
 

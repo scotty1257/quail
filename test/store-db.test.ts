@@ -299,11 +299,28 @@ describe('loading a session whose saved messages are damaged', () => {
     save('older000', { cwd: '/p' });
     save('newer111', { cwd: '/p', title: 'Lost notes', messages: '[{"role":"user","content":"cut of' });
     store.getDb().prepare(`UPDATE sessions SET updated = updated + 1000 WHERE id = 'newer111'`).run();
-    for (const mode of [undefined, 'chat']) {
+    // The caller asked for "the newest", not for this conversation, so the error says which one it found.
+    for (const [mode, which] of [
+      [undefined, 'The newest conversation in this folder is “Lost notes” (newer111).'],
+      ['chat', 'The newest chat conversation in this folder is “Lost notes” (newer111).'],
+    ] as const) {
       const thrown = thrownBy(() => store.latestSession(mode, '/p'));
       expect(thrown).toBeInstanceOf(store.DamagedSession);
-      expect(thrown).toMatchObject({ id: 'newer111', title: 'Lost notes' });
+      expect(thrown).toMatchObject({
+        id: 'newer111',
+        title: 'Lost notes',
+        message: `${which} ${store.damagedSessionText('newer111')}`,
+      });
     }
+    // One with no title is named as the lists name it.
+    store.getDb().prepare(`UPDATE sessions SET title = NULL WHERE id = 'newer111'`).run();
+    expect(thrownBy(() => store.latestSession(undefined, '/p'))).toMatchObject({
+      message: `The newest conversation in this folder is “untitled” (newer111). ${store.damagedSessionText('newer111')}`,
+    });
+    // A conversation asked for by its id is not introduced: the caller named it.
+    expect(thrownBy(() => store.loadSession('newer111'))).toMatchObject({
+      message: store.damagedSessionText('newer111'),
+    });
     // Another folder's newest session is not this one's business.
     save('other222', { cwd: '/q' });
     expect(store.latestSession(undefined, '/q')?.id).toBe('other222');

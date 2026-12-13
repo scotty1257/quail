@@ -578,11 +578,18 @@ describe('a saved conversation whose messages are damaged', () => {
     const older = save(cwd);
     const newest = save(cwd, DAMAGED[0][1]);
     const a = client();
-    for (const params of [
-      { cwd, continue: true },
-      { cwd, continue: true, mode: 'chat' },
-    ])
-      expect(await a.call('session.open', params)).toMatchObject(refusal(newest));
+    // Projects ▸ Continue shows this message and no ids, so it has to say which conversation it found.
+    const title = store.listSessions(undefined, 50).find((r) => r.id === newest)?.title;
+    for (const [params, which] of [
+      [{ cwd, continue: true }, 'The newest conversation in this folder is'],
+      [{ cwd, continue: true, mode: 'chat' }, 'The newest chat conversation in this folder is'],
+    ] as const) {
+      const reply = await a.call('session.open', params);
+      expect(reply.ok === false && reply.error).toEqual({
+        code: 'unavailable',
+        message: `${which} “${title}” (${newest.slice(0, 8)}). ${store.damagedSessionText(newest)}`,
+      });
+    }
     expect(hub.live()).toEqual([]);
     expect(newest).not.toBe(older);
   });

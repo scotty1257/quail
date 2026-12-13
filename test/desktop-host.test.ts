@@ -784,7 +784,7 @@ describe('session host', () => {
     store.getDb().prepare(`UPDATE sessions SET updated = updated + 9000 WHERE id = 'host-cut-0000'`).run();
     expect(await refused({ continue: true })).toEqual({
       code: 'unavailable',
-      message: store.damagedSessionText('host-cut-0000'),
+      message: `The newest conversation in this folder is “host-cut-0000” (host-cut). ${store.damagedSessionText('host-cut-0000')}`,
     });
     expect(host.info()).toBeUndefined();
     // The refusals left the helper free: the older conversation still opens when it is named.

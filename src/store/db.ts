@@ -298,8 +298,8 @@ export function damagedSessionText(id: string): string {
 }
 
 /**
- * Thrown by loadSession and latestSession for a saved session whose messages are not a list of messages. Its message
- * is damagedSessionText, ready to show; a caller tells it from any other failure with `instanceof`, never by its
+ * Thrown by loadSession, loadSessionById and latestSession for a saved session whose messages are not a list of
+ * messages. Its message is ready to show; a caller tells it from any other failure with `instanceof`, never by its
  * words. The session is left as it is: nothing is repaired, and it can still be listed, renamed and deleted.
  */
 export class DamagedSession extends Error {
@@ -307,10 +307,21 @@ export class DamagedSession extends Error {
     /** The whole id of the damaged session, which may be longer than the prefix it was asked for by. */
     readonly id: string,
     readonly title: string | null,
+    /** A sentence that says which session this is, for a caller that did not name it (see newestLead). */
+    which = '',
   ) {
-    super(damagedSessionText(id));
+    super(which ? `${which} ${damagedSessionText(id)}` : damagedSessionText(id));
     this.name = 'DamagedSession';
   }
+}
+
+/**
+ * Says which session "the newest in this folder" turned out to be, in front of damagedSessionText. `quail -c` and a
+ * page's Continue did not name a conversation, and a page shows no ids, so "that conversation" alone would leave the
+ * owner looking for the damaged one. The title is how the lists show it; the id is how `quail sessions list` does.
+ */
+function newestLead(row: SessionRow, mode: string | undefined): string {
+  return `The newest ${mode ? `${mode} ` : ''}conversation in this folder is “${row.title ?? 'untitled'}” (${row.id.slice(0, 8)}).`;
 }
 
 /** Whether a stored value is a message the rest of quail can use: an object with a role and text content. */
@@ -335,11 +346,14 @@ function readMessages(raw: string): Message[] | undefined {
   return Array.isArray(stored) && stored.every(isMessage) ? stored : undefined;
 }
 
-/** A stored row with its messages read, or DamagedSession thrown when they cannot be. */
-function loaded(row: StoredSession | undefined): LoadedSession | undefined {
+/**
+ * A stored row with its messages read, or DamagedSession thrown when they cannot be. `which` goes in front of the
+ * error's sentence, for a row the caller did not ask for by its id.
+ */
+function loaded(row: StoredSession | undefined, which?: (row: SessionRow) => string): LoadedSession | undefined {
   if (!row) return;
   const messages = readMessages(row.messages);
-  if (!messages) throw new DamagedSession(row.id, row.title);
+  if (!messages) throw new DamagedSession(row.id, row.title, which?.(row));
   return {
     ...row,
     messages,
@@ -544,7 +558,7 @@ export function describeSessions(rows: SessionRow[]): DescribedSession[] {
 /**
  * The newest session saved in `cwd`, in `mode`, or in any mode when it is undefined. Throws DamagedSession when that
  * session's saved messages cannot be read: an older session is never returned in its place, since the caller asked
- * to carry on with the newest.
+ * to carry on with the newest. The error's message then names the session first, since the caller did not.
  */
 export function latestSession(mode: string | undefined, cwd: string): LoadedSession | undefined {
   const row = (
@@ -554,7 +568,7 @@ export function latestSession(mode: string | undefined, cwd: string): LoadedSess
           .get(mode, cwd)
       : getDb().prepare(`SELECT * FROM sessions WHERE cwd = ? ORDER BY updated DESC LIMIT 1`).get(cwd)
   ) as StoredSession | undefined;
-  return loaded(row);
+  return loaded(row, (found) => newestLead(found, mode));
 }
 
 // ── memories ────────────────────────────────────────────────────────────────
