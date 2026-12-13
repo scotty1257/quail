@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addOp, EMPTY_DOC, JPEG_BLOCK, type Op, REDACT_COLOR, type Rect } from '../web/src/annotate';
+import { addOp, type Doc, EMPTY_DOC, JPEG_BLOCK, type Op, REDACT_COLOR, type Rect, undo } from '../web/src/annotate';
 import { type Encoding, EXPORT_ATTEMPTS, imageRoom, TOO_LARGE_AFTER_EDIT } from '../web/src/attachment';
 import {
   APPLY_CROP_FIRST,
@@ -8,9 +8,14 @@ import {
   DRAG_SLOP,
   drawShown,
   exportEdit,
+  finishDone,
   finishGesture,
+  type Held,
+  keepDrag,
   LEAST_BOX,
   type Pending,
+  pendingOf,
+  SAVE_FAILED,
   shownOps,
   WIDER_BLACK_OUTS,
 } from '../web/src/imageedit';
@@ -409,6 +414,163 @@ describe('Done: the image that replaces the attachment', () => {
         drawn.findLastIndex((c) => c[0] === 'stroke'),
       );
     }
+  });
+});
+
+describe('Done chosen in the middle of a drag', () => {
+  // Done from the keyboard, or a second finger, while the mouse still holds an area to black out over a secret.
+  const held = (): Held => ({ current: { kind: 'redact', from: { x: SECRET.x, y: SECRET.y }, rect: SECRET } });
+  const doc = addOp(EMPTY_DOC, stroke);
+  /** A screenshot too large to send as a PNG: it fits only as a JPEG, whose black-outs reach the 16-pixel lines. */
+  const ladder = (e: Encoding) => (e.mime === 'image/png' ? 2_000_000 : 200_000);
+  const done = (
+    over: Partial<Parameters<typeof finishDone>[0]> & { easel: Parameters<typeof finishDone>[0]['easel'] },
+  ) => {
+    const shown: Doc[] = [];
+    const run = finishDone({
+      doc,
+      held: held(),
+      box: undefined,
+      block: 1,
+      picture: PNG,
+      base: BASE,
+      room: imageRoom([]),
+      show: (d) => shown.push(d),
+      ...over,
+    });
+    return { run, shown };
+  };
+
+  it('shows what a drag is in the middle of, beside the rectangle being placed and a label typed again', () => {
+    const box: Box = { kind: 'redact', rect: SECRET };
+    expect(pendingOf(undefined, box)).toEqual({ box });
+    expect(pendingOf(held().current, undefined)).toEqual({ box: undefined, redact: SECRET });
+    const op = stroke as Extract<Op, { kind: 'stroke' }>;
+    expect(pendingOf({ kind: 'stroke', op }, undefined, 2)).toEqual({ box: undefined, stroke: op, hide: 2 });
+    const move = { kind: 'moveText' as const, index: 0, grip: { x: 0, y: 0 }, to: { x: 9, y: 9 }, moved: false };
+    expect(pendingOf(move, undefined)).toEqual({ box: undefined });
+    expect(pendingOf({ ...move, moved: true }, undefined)).toEqual({ box: undefined, move: { index: 0, to: move.to } });
+  });
+
+  it('keeps the black-out being dragged as a mark of its own, one step undo takes back, and ends the drag', () => {
+    const box: Box = { kind: 'redact', rect: { x: 1, y: 2, width: 30, height: 40 } };
+    const h = held();
+    const kept = keepDrag(doc, h, box);
+    expect(kept.doc.ops).toEqual([stroke, redact()]);
+    expect(kept.doc.past.length).toBe(doc.past.length + 1);
+    const back = undo(kept.doc);
+    expect(back.action).toBe('redact');
+    expect(back.doc.ops).toEqual(doc.ops);
+    // The pointer's release must not add it a second time.
+    expect(h.current).toBeUndefined();
+    // Only the rectangle still being placed is left for Done to draw beside the marks.
+    expect(kept.pending).toEqual({ box });
+    // What shows is unchanged: the same marks, now the document's.
+    expect(shownOps(kept.doc.ops, kept.pending)).toEqual(shownOps(doc.ops, pendingOf(held().current, box)));
+  });
+
+  it('keeps a highlight being drawn and a label being moved too, and leaves the marks alone for a move or a press', () => {
+    const op = { ...stroke, points: [{ x: 300, y: 300 }] } as Extract<Op, { kind: 'stroke' }>;
+    expect(keepDrag(EMPTY_DOC, { current: { kind: 'stroke', op } }, undefined).doc.ops).toEqual([op]);
+    const label: Op = {
+      kind: 'text',
+      x: 5,
+      y: 5,
+      text: 'a',
+      color: '#111',
+      size: 20,
+      width: 9,
+      height: 24,
+      baseline: 19,
+    };
+    const labelled = addOp(EMPTY_DOC, label);
+    const g = { kind: 'moveText' as const, index: 0, grip: { x: 0, y: 0 }, to: { x: 80, y: 90 }, moved: true };
+    expect(keepDrag(labelled, { current: g }, undefined).doc.ops).toEqual([{ ...label, x: 80, y: 90 }]);
+    expect(keepDrag(labelled, { current: { ...g, moved: false } }, undefined).doc).toBe(labelled);
+    const h: Held = { current: { kind: 'pan', last: { x: 0, y: 0 } } };
+    expect(keepDrag(doc, h, undefined).doc).toBe(doc);
+    expect(h.current).toBeUndefined();
+  });
+
+  it('keeps the dragged black-out through "widened" and sends it black from the next Done', async () => {
+    const first = studio(ladder);
+    const one = done({ easel: first.easel });
+    const next = await one.run;
+    expect(next).toEqual({ kind: 'stay', block: JPEG_BLOCK, said: { tone: 'notice', text: WIDER_BLACK_OUTS } });
+    // The screen keeps the mark, as one of the document's, and draws it on the JPEG's blocks.
+    const kept = one.shown.at(-1);
+    expect(kept?.ops).toEqual([stroke, redact()]);
+    const { ctx, calls } = recorder();
+    drawShown(ctx, kept?.ops ?? [], {}, BASE, { mime: PNG.mime, block: next.kind === 'stay' ? next.block : 1 });
+    expect(black(calls).map((f) => f.rect)).toEqual([[224, 208, 256, 48]]);
+    // The owner checks them and chooses Done again: the drag has ended, and the secret is black in what is sent.
+    const again = studio(ladder);
+    const saved = await finishDone({
+      doc: kept ?? EMPTY_DOC,
+      held: { current: undefined },
+      box: undefined,
+      block: next.kind === 'stay' ? next.block : 1,
+      picture: PNG,
+      base: BASE,
+      room: imageRoom([]),
+      easel: again.easel,
+      show: () => {},
+    });
+    expect(saved).toMatchObject({ kind: 'save', picture: { mime: 'image/jpeg', name: 'shot-edited.jpg' } });
+    expect(black(again.encoded.at(-1)?.drawn ?? []).map((f) => f.rect)).toEqual([[224, 208, 256, 48]]);
+  });
+
+  it('draws the export on the block the screen already shows, so a second Done saves and is not widened again', async () => {
+    const s = studio(ladder);
+    const next = await done({
+      held: { current: undefined },
+      doc: addOp(doc, redact()),
+      block: JPEG_BLOCK,
+      easel: s.easel,
+    }).run;
+    expect(next).toMatchObject({ kind: 'save', picture: { mime: 'image/jpeg' } });
+  });
+
+  it('keeps the dragged black-out on the screen when the image is refused as too large', async () => {
+    const s = studio(() => 9e6);
+    const h = held();
+    const one = done({ held: h, easel: s.easel });
+    expect(await one.run).toEqual({ kind: 'stay', block: 1, said: { tone: 'alert', text: TOO_LARGE_AFTER_EDIT } });
+    expect(one.shown.at(-1)?.ops).toEqual([stroke, redact()]);
+    expect(h.current).toBeUndefined();
+    // Every attempt drew the secret black.
+    for (const e of s.encoded) expect(black(e.drawn), String(e.encoding.mime)).toHaveLength(1);
+  });
+
+  it('keeps the dragged black-out on the screen when the browser cannot save the image', async () => {
+    const failing = (size: { width: number; height: number }) => ({
+      ...studio().easel(size),
+      encode: async () => {
+        throw new Error('toBlob gave nothing');
+      },
+    });
+    const one = done({ easel: failing });
+    expect(await one.run).toEqual({ kind: 'stay', block: 1, said: { tone: 'alert', text: SAVE_FAILED } });
+    expect(one.shown.at(-1)?.ops).toEqual([stroke, redact()]);
+  });
+
+  it('keeps a widened block when the next Done is refused or fails', async () => {
+    const s = studio(() => 9e6);
+    const next = await done({ held: { current: undefined }, block: JPEG_BLOCK, easel: s.easel }).run;
+    expect(next).toMatchObject({ kind: 'stay', block: JPEG_BLOCK });
+  });
+
+  it('closes with no marks, and hands back the saved image otherwise', async () => {
+    const none = await done({ doc: EMPTY_DOC, held: { current: undefined }, easel: studio().easel }).run;
+    expect(none).toEqual({ kind: 'close' });
+    const saved = await done({ easel: studio(() => 6).easel }).run;
+    expect(saved).toEqual({ kind: 'save', picture: { name: 'shot-edited.png', mime: 'image/png', data: 'BwcHBwcH' } });
+  });
+
+  it('refuses while a crop waits for Apply, and keeps the crop area', async () => {
+    const box: Box = { kind: 'crop', rect: { x: 0, y: 0, width: 640, height: 400 } };
+    const next = await done({ box, held: { current: undefined }, easel: studio().easel }).run;
+    expect(next).toEqual({ kind: 'stay', block: 1, said: { tone: 'alert', text: APPLY_CROP_FIRST } });
   });
 });
 

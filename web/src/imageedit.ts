@@ -5,7 +5,8 @@
  * **What is drawn is what is sent.** The export is rendered from exactly the marks the canvas shows, the pending ones
  * included: the canvas and Done both draw through `drawShown`, the same marks and the same pending state, so the
  * image that replaces the attachment is what was on the screen. A rectangle to black out that is still being placed
- * or dragged is painted black on the screen, so Done blacks it out too. A crop still being placed is applied by Done
+ * or dragged is painted black on the screen, so Done blacks it out too; a drag Done ends is kept as a mark first
+ * (keepDrag), so it stays on the screen whatever Done comes to. A crop still being placed is applied by Done
  * only when the preview already shows its result; this viewer's preview never does (it dims what the crop would cut,
  * over the whole image), so Done is refused with "Apply or cancel the crop first." until the owner settles it.
  */
@@ -113,6 +114,54 @@ export type Gesture =
   | { kind: 'crop'; from: Point; before: Box | undefined }
   | { kind: 'place'; at: Point }
   | { kind: 'moveText'; index: number; grip: Point; to: Point; moved: boolean };
+
+/** Where the viewer keeps the gesture in progress: its React ref, or a test's own object. */
+export interface Held {
+  current: Gesture | undefined;
+}
+
+/**
+ * What shows beside the document's marks for the moment: what a drag is in the middle of, the rectangle being placed,
+ * and the label at `hide` while it is being typed again.
+ */
+export function pendingOf(g: Gesture | undefined, box: Box | undefined, hide?: number): Pending {
+  return {
+    box,
+    ...(g?.kind === 'stroke' ? { stroke: g.op } : {}),
+    ...(g?.kind === 'redact' ? { redact: g.rect } : {}),
+    ...(g?.kind === 'moveText' && g.moved ? { move: { index: g.index, to: g.to } } : {}),
+    ...(hide === undefined ? {} : { hide }),
+  };
+}
+
+/**
+ * What Done keeps before it draws the export: the mark a drag is in the middle of (Done chosen from the keyboard, or
+ * by a second finger) becomes one of the document's, one step undo takes back, and the drag ends there, so the
+ * pointer's release does not add it a second time. Only the rectangle still being placed stays pending. Whatever Done
+ * comes to, the mark is then on the screen: when nothing is saved (a screenshot `widened`, an image refused, an
+ * encoder that failed) it is still shown, on the blocks the screen draws, and the next Done sends it black. Kept only
+ * in what Done was handed, it would vanish from the screen and the next Done would send the secret as it was.
+ */
+export function keepDrag(doc: Doc, held: Held, box: Box | undefined): { doc: Doc; pending: Pending } {
+  const g = held.current;
+  held.current = undefined;
+  return { doc: withGesture(doc, g), pending: { box } };
+}
+
+/** The document with what `g` shows on the screen made a mark; a drag that shows nothing leaves it as it is. */
+function withGesture(doc: Doc, g: Gesture | undefined): Doc {
+  switch (g?.kind) {
+    case 'stroke':
+      return addOp(doc, g.op);
+    case 'redact':
+      // However small: it shows black, so it is kept black.
+      return addOp(doc, { kind: 'redact', rect: g.rect });
+    case 'moveText':
+      return g.moved ? moveText(doc, g.index, g.to) : doc;
+    default:
+      return doc;
+  }
+}
 
 /** A press that moves less than this, in CSS pixels, is a press and not a drag. */
 export const DRAG_SLOP = 4;
@@ -272,4 +321,67 @@ export async function exportEdit(edit: {
   }
   const name = editedName(edit.picture.name, encoding.mime);
   return { kind: 'saved', picture: { name, mime: encoding.mime, data: bytesBase64(saved) } };
+}
+
+/** A line the viewer shows under the image: a refusal is an alert, the widened black-outs a notice. */
+export interface Said {
+  tone: 'alert' | 'notice';
+  text: string;
+}
+
+/** What the viewer does once Done has its answer. */
+export type DoneNext =
+  /** There were no marks: the attachment stays as it is. */
+  | { kind: 'close' }
+  | { kind: 'save'; picture: Picture }
+  /** Nothing was sent: the viewer stays open, draws black-outs on `block` from now on, and shows `said`. */
+  | { kind: 'stay'; block: number; said: Said };
+
+/**
+ * Done, from what the viewer holds to what it does next. The drag Done ended is kept first (keepDrag) and handed to
+ * `show` at once, so the screen keeps it while the export is drawn and after; the export is drawn on the block the
+ * screen already uses; and an answer that saves nothing keeps the viewer open, on the block the screen must use now.
+ */
+export async function finishDone(now: {
+  /** The marks, with any words being typed already one of them. */
+  doc: Doc;
+  held: Held;
+  box: Box | undefined;
+  /** The least block the screen draws black-outs on (Drawing's `block`). */
+  block: number;
+  picture: Picture;
+  base: Size;
+  room: number;
+  font?: string;
+  easel: (size: Size) => Easel;
+  /** Takes the document Done keeps, the drag it ended included, to draw on the screen. */
+  show: (doc: Doc) => void;
+}): Promise<DoneNext> {
+  const kept = keepDrag(now.doc, now.held, now.box);
+  now.show(kept.doc);
+  const stay = (said: Said, block = now.block): DoneNext => ({ kind: 'stay', block, said });
+  try {
+    const out = await exportEdit({
+      picture: now.picture,
+      ops: kept.doc.ops,
+      pending: kept.pending,
+      block: now.block,
+      base: now.base,
+      room: now.room,
+      font: now.font,
+      easel: now.easel,
+    });
+    switch (out.kind) {
+      case 'unchanged':
+        return { kind: 'close' };
+      case 'saved':
+        return { kind: 'save', picture: out.picture };
+      case 'widened':
+        return stay({ tone: 'notice', text: out.message }, out.block);
+      default:
+        return stay({ tone: 'alert', text: out.message });
+    }
+  } catch {
+    return stay({ tone: 'alert', text: SAVE_FAILED });
+  }
 }

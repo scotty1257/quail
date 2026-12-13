@@ -55,12 +55,12 @@ import {
   DRAG_SLOP,
   drawShown,
   type Easel,
-  exportEdit,
+  finishDone,
   finishGesture,
   type Gesture,
   LEAST_BOX,
-  type Pending,
-  SAVE_FAILED,
+  pendingOf,
+  type Said,
   TOO_SMALL_TO_BLACK_OUT,
 } from '../imageedit';
 import {
@@ -214,7 +214,8 @@ export function ViewerPanel({
   const [said, setSaid] = useState('');
   const [asking, setAsking] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string>();
+  /** What the last Done that saved nothing says: why, or what to check. */
+  const [message, setMessage] = useState<Said>();
   /** The last area dragged to black out was too small to tell from a press: the hint line says so until the next. */
   const [tooSmall, setTooSmall] = useState(false);
   /** The least block black-outs are drawn on: a JPEG's once Done found a screenshot too large to send as a PNG. */
@@ -296,18 +297,6 @@ export function ViewerPanel({
     if (base) setView((v) => resizeView(v, content, before, stage));
   }, [stage.width, stage.height]);
 
-  /** What shows beside the document's marks for the moment: a drag's progress, the rectangle being placed. */
-  function pending(): Pending {
-    const g = gesture.current;
-    return {
-      box,
-      ...(g?.kind === 'stroke' ? { stroke: g.op } : {}),
-      ...(g?.kind === 'redact' ? { redact: g.rect } : {}),
-      ...(g?.kind === 'moveText' && g.moved ? { move: { index: g.index, to: g.to } } : {}),
-      ...(draft?.index === undefined ? {} : { hide: draft.index }),
-    };
-  }
-
   // Drawn when what shows changes: the document, the pending rectangle, a drag's progress (each move bumps `tick`), a
   // label opened to be typed again. Moving or zooming the image only moves the canvas, so it is not drawn again.
   // biome-ignore lint/correctness/useExhaustiveDependencies: these are what the drawing reads; the view is not one.
@@ -318,7 +307,8 @@ export function ViewerPanel({
     if (canvas.height !== content.height) canvas.height = content.height;
     const ctx = canvas.getContext('2d');
     // Drawn as Done draws it, black-outs on the saved encoding's blocks, so the screen shows all they cover.
-    if (ctx) drawShown(ctx, doc.ops, pending(), base.source, { mime: image.mime, font: family.current, block });
+    const pending = pendingOf(gesture.current, box, draft?.index);
+    if (ctx) drawShown(ctx, doc.ops, pending, base.source, { mime: image.mime, font: family.current, block });
   }, [base, doc.ops, box, tick, draft?.index, content.width, content.height, image.mime, block]);
 
   /** Asks for one redraw at the next frame, however many pointer moves arrive before it. */
@@ -334,7 +324,7 @@ export function ViewerPanel({
   function commit(next: Doc, action: Action) {
     setDoc(next);
     setSaid(announce(action));
-    setError(undefined);
+    setMessage(undefined);
     setTooSmall(false);
   }
 
@@ -497,44 +487,39 @@ export function ViewerPanel({
   }
 
   /**
-   * Done: exportEdit renders what the canvas shows (the marks, words being typed, a rectangle to black out still being
-   * placed, and whatever a drag is in the middle of) onto a fresh canvas, and that canvas, encoded, takes the
-   * attachment's place. With no marks the attachment stays as it was; an image too large, or a crop not yet applied,
-   * is refused in words and the attachment is kept.
+   * Done: finishDone renders what the canvas shows (the marks, words being typed, a rectangle to black out still being
+   * placed, and whatever a drag is in the middle of, kept as a mark) onto a fresh canvas, and that canvas, encoded,
+   * takes the attachment's place. With no marks the attachment stays as it was; an image too large, or a crop not yet
+   * applied, is refused in words and the attachment is kept.
    */
   async function save(): Promise<void> {
     if (!base || !onSave || saving) return;
+    // The label being typed again is one of these marks now, so it is no longer hidden.
     const final = withDraft(doc);
-    // Read before the drag is let go. The label being typed again is one of `final`'s marks now, so it is not hidden.
-    const live: Pending = { ...pending(), hide: undefined };
-    // The drag ends here: Done took what it showed, and the pointer's release must not add it a second time.
-    gesture.current = undefined;
-    redraw();
     setDraft(undefined);
-    if (final !== doc) setDoc(final);
     setSaving(true);
-    setError(undefined);
+    setMessage(undefined);
     try {
-      const out = await exportEdit({
-        picture: image,
-        ops: final.ops,
-        pending: live,
+      const next = await finishDone({
+        doc: final,
+        held: gesture,
+        box,
         block,
+        picture: image,
         base: base.source,
         room,
         font: family.current,
         easel: canvasEasel,
+        show: (kept) => {
+          if (kept !== doc) setDoc(kept);
+          redraw();
+        },
       });
-      if (out.kind === 'unchanged') return onClose();
-      if (out.kind === 'refused') return setError(out.message);
-      if (out.kind === 'widened') {
-        // Nothing is sent yet: the screen draws the wider black-outs, and the owner looks before choosing Done again.
-        setBlock(out.block);
-        return setError(out.message);
-      }
-      onSave(out.picture);
-    } catch {
-      setError(SAVE_FAILED);
+      if (next.kind === 'close') return onClose();
+      if (next.kind === 'save') return onSave(next.picture);
+      // Nothing is sent yet: the screen draws the black-outs on the block Done needs, and the owner looks again.
+      setBlock(next.block);
+      setMessage(next.said);
     } finally {
       setSaving(false);
     }
@@ -975,9 +960,9 @@ export function ViewerPanel({
           {base.notice}
         </Text>
       )}
-      {error && (
+      {message && (
         <p className="viewer-error" role="alert">
-          {error}
+          {message.text}
         </p>
       )}
       <div className="viewer-foot">
