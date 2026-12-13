@@ -110,12 +110,14 @@ The helper never opens a listening socket. It talks only over its stdin and stdo
   `distance` (metres) and `duration` (seconds) are the route's own, each from 0 to 100,000,000. Unlike the rest of a
   tool result it is strict: a frame whose map has an unknown key or a value out of range is refused. The model never
   sees it. A line replayed from a saved conversation carries the map its result was saved with.
-- `turn.started` carries an optional `turn`: the message's number among the ones the owner typed, 1 for the first.
-  Messages quail sends itself (plan feedback, automatic checks) are never counted, and a `!` shell run starts a turn
-  without a number. The number does not change when older turns are summarised to save context, and a replayed
-  conversation carries the same numbers as the live turns did, so a client can keep the number with the message it
-  drew. It is counted from the first message the conversation still holds when it is opened, so read it from the
-  events and never work it out from a position on the screen.
+- `turn.ended` carries an optional `turn`: the number of the message that turn stored, among the ones the owner
+  typed, 1 for the first. It comes when the turn ends, live or replayed, because only then is the message known to be
+  in the conversation: a turn whose message a `UserPromptSubmit` hook blocked ends with no `turn`, and so does a `!`
+  shell run. Messages quail sends itself (plan feedback, automatic checks) are never counted. The number does not
+  change when older turns are summarised to save context, and a replayed conversation carries the same numbers as
+  the live turns did, so a client keeps the number with the message that started the turn (the shared reducer puts
+  it on the user block). It is counted from the first message the conversation still holds when it is opened, so
+  read it from the events and never work it out from a position on the screen.
 - `session.revise` takes a `sessionId`, an `action` and optionally a `turn` number and a `text`, and changes an idle
   conversation at that message:
 
@@ -132,7 +134,16 @@ The helper never opens a listening socket. It talks only over its stdin and stdo
   does, through a prompt). Only `retry` puts files back. `edit` and `delete` leave the files the dropped turns
   changed as they are, and the notice says so and names `/rewind`.
 
-  A refusal changes nothing and its `message` is a sentence to show as it is: `busy` while a turn runs, `invalid`
-  for an `edit` with no text, `notFound` for a number that names no message, `stale` for a `retry` of a message
-  that is no longer the last, and `unavailable` for a message that was summarised away, a conversation quail
-  cannot cut cleanly at that message, or a `retry` whose files changed outside quail.
+  A refusal changes nothing and its `message` is a sentence to show as it is:
+
+  | Code          | When                                                                                          |
+  | ------------- | --------------------------------------------------------------------------------------------- |
+  | `busy`        | a turn is running, or a command that changes the conversation (`/compact`) has not finished   |
+  | `invalid`     | an `edit` with no text                                                                        |
+  | `notFound`    | a number that names no message                                                                |
+  | `stale`       | a `retry` of a message that is no longer the last, or a conversation that someone else changed while this request was being prepared |
+  | `unavailable` | a message that was summarised away; a conversation quail cannot cut cleanly there; a message that would not be sent (a `UserPromptSubmit` hook blocks it); a `retry` whose files changed outside quail |
+
+  Whatever can refuse the new message is asked before anything is cut, so a refused `edit` or `retry` leaves the
+  conversation and its saved copy as they were. While a command that changes the conversation runs, `turn.submit`
+  is refused with `busy` too, or waits with `queue: true`, as during a turn.

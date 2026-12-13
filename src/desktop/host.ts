@@ -1,7 +1,14 @@
 import { statSync } from 'node:fs';
 import { compactionPoint } from '../agent/compaction';
 import { type RefusalReason, userTurns } from '../agent/revise';
-import type { AgentEvent, ApprovalAnswer, ApprovalRequest, Session } from '../agent/session';
+import {
+  type AgentEvent,
+  type ApprovalAnswer,
+  type ApprovalRequest,
+  blockedByHook,
+  type PromptHook,
+  type Session,
+} from '../agent/session';
 import { expandCommand, loadCommands, parseSlash } from '../commands';
 import { type Config, isMode, type Mode, routeModel } from '../config';
 import { acceptedAnswers } from '../interaction/approvals';
@@ -86,6 +93,11 @@ interface Live {
   /** Turns started so far; the next turn is `t${turns + 1}`. */
   turns: number;
   turn?: RunningTurn;
+  /**
+   * Commands that are changing the conversation right now (/compact while its summary is written). Like a running
+   * turn they hold the conversation: a message waits or is refused, and nothing else may cut or rewrite it.
+   */
+  working: number;
   /** Messages sent with `queue: true` while a turn ran, oldest first; each runs when the turn before it ends. */
   queue: Input[];
   /** Prompts a slash command is waiting on (pick or confirm), by id, with the values they offered. */
@@ -146,6 +158,8 @@ const MAY_CHANGE_CONTEXT: ReadonlySet<AgentEvent['type']> = new Set(['request', 
 interface Input {
   text: string;
   images?: string[];
+  /** The UserPromptSubmit hooks already ran for it (a retry or an edit asks before it cuts): the turn does not ask again. */
+  hooked?: PromptHook;
 }
 
 /** What the session hub reads about the conversation a host serves. */
@@ -319,6 +333,7 @@ export class SessionHost {
       session,
       seq: 0,
       turns: 0,
+      working: 0,
       queue: [],
       prompts: new Map(),
       promptCount: 0,
@@ -411,11 +426,12 @@ export class SessionHost {
   }
 
   private submit(live: Live, input: Input, queue = false): Served {
-    if (live.turn && queue) {
+    if (held(live) && queue) {
       live.queue.push(input);
       return ok({ queued: true }, () => this.queueChanged(live));
     }
     if (live.turn) return busy('A turn is already running. Wait for it to finish, or interrupt it.');
+    if (live.working) return busy('quail is busy with a command. Wait for it to finish, then send the message.');
     const turn = this.newTurn(live);
     // The reply goes out before the turn starts, so the app always sees the turn's id before its first event.
     return ok({ turnId: turn.turnId }, () => {
@@ -432,7 +448,7 @@ export class SessionHost {
 
   /** Start a turn now, from the queue or a command (/retry); a message while one runs joins the queue. */
   private startTurn(live: Live, input: Input): void {
-    if (live.turn) {
+    if (held(live)) {
       live.queue.push(input);
       this.queueChanged(live);
       return;
@@ -541,7 +557,7 @@ export class SessionHost {
       this.emitController(live, live.turn?.turnId, { kind: 'command.output', markdown });
     return {
       session: () => live.session,
-      busy: () => live.turn !== undefined,
+      busy: () => held(live),
       commands: () => COMMAND_DESCRIPTORS.map((d) => [d.name, d.help] as [string, string]),
       say,
       notice: (text) => this.emitEvent(live, live.turn?.turnId, { type: 'notice', text }),
@@ -559,6 +575,12 @@ export class SessionHost {
       },
       refresh: () => this.statusChanged(live),
       submit: async (text, o) => this.startTurn(live, { text, images: o?.images }),
+      prepare: async (text, o) => {
+        // What can refuse a message here: the project's UserPromptSubmit hooks. A page attaches files itself.
+        const hooked = await live.session.promptHook(text);
+        if (hooked.outcome?.block) return { refused: blockedByHook(hooked.outcome.block) };
+        return { send: () => this.startTurn(live, { text, images: o?.images, hooked }) };
+      },
       setAuto: (on) => {
         live.session.auto = on;
         if (on) live.session.planMode = false;
@@ -582,7 +604,15 @@ export class SessionHost {
         effect({ effect: 'save', name, text, ...optional({ mime }) });
       },
       diff: (patch) => say(`\`\`\`diff\n${patch}\n\`\`\``),
-      working: (_phase, run) => run(),
+      working: async (_phase, run) => {
+        live.working += 1;
+        try {
+          return await run();
+        } finally {
+          live.working -= 1;
+          this.runQueued(live);
+        }
+      },
       leave: async () => effect({ effect: 'open', surface: 'home' }),
     };
   }
@@ -754,12 +784,12 @@ export class SessionHost {
   }
 
   /** Runs one turn to its end and reports how it ended. Never rejects: a failure is a notice and an error outcome. */
-  private async runTurn(live: Live, turn: RunningTurn, { text, images }: Input): Promise<void> {
+  private async runTurn(live: Live, turn: RunningTurn, { text, images, hooked }: Input): Promise<void> {
     const { turnId } = turn;
-    cancelCapture(live.session.id);
-    // The number this message gets once the session stores it: one more than the owner's messages so far.
-    const number = live.session.compactedTurns + userTurns(live.session.messages).length + 1;
-    this.emitController(live, turnId, { kind: 'turn.started', turnId, input: text, turn: number });
+    const { session } = live;
+    cancelCapture(session.id);
+    const typedBefore = lastTyped(session);
+    this.emitController(live, turnId, { kind: 'turn.started', turnId, input: text });
     let outcome: 'done' | 'interrupted' | 'error' = 'done';
     let answer = ''; // this turn's last non-empty assistant message, as the terminal keeps it for /say
     try {
@@ -768,6 +798,7 @@ export class SessionHost {
         approve: (req) => this.approve(live, turn, req),
         interactive: true,
         ...(images?.length ? { images } : {}),
+        ...(hooked ? { hooked } : {}),
       });
       for await (const event of events) {
         if (event.type === 'assistant' && event.message.content.trim()) answer = event.message.content;
@@ -780,7 +811,11 @@ export class SessionHost {
       this.emitEvent(live, turnId, { type: 'notice', text: messageOf(e) });
     }
     if (live.turn === turn) live.turn = undefined;
-    this.emitController(live, turnId, { kind: 'turn.ended', turnId, outcome });
+    // The number of the message the turn stored, said only now that it is in the conversation: a message a hook
+    // blocked was never stored and gets none, so the next one is not numbered one too high on the page.
+    const typed = lastTyped(session);
+    const stored = typed > typedBefore ? { turn: typed } : {};
+    this.emitController(live, turnId, { kind: 'turn.ended', turnId, outcome, ...stored });
     // The hand-over gives the first model back when the turn ends, and a turn that stopped early may have dropped
     // output without another request to follow.
     this.contextChanged(live);
@@ -796,11 +831,16 @@ export class SessionHost {
       this.emitEvent(live, undefined, { type: 'notice', text: captureNotice(saved) }),
     );
     // The next queued message runs once this turn has ended, as in the terminal; an interrupt keeps the queue.
-    const next = outcome === 'interrupted' ? undefined : live.queue.shift();
-    if (next !== undefined && this.live === live) {
-      this.queueChanged(live);
-      this.startTurn(live, next);
-    }
+    if (outcome !== 'interrupted') this.runQueued(live);
+  }
+
+  /** Start the oldest waiting message, when nothing holds the conversation any more. */
+  private runQueued(live: Live): void {
+    if (held(live) || this.live !== live) return;
+    const next = live.queue.shift();
+    if (next === undefined) return;
+    this.queueChanged(live);
+    this.startTurn(live, next);
   }
 
   /**
@@ -892,10 +932,21 @@ export class SessionHost {
   }
 }
 
+/** Whether a turn or a command that changes the conversation is running: nothing else may start or cut it. */
+function held(live: Live): boolean {
+  return live.turn !== undefined || live.working > 0;
+}
+
+/** The number of the newest message the owner typed in the conversation, 0 when there is none. */
+function lastTyped(session: Session): number {
+  return session.compactedTurns + userTurns(session.messages).length;
+}
+
 /**
  * The protocol's code for each reason a revision is refused. A number that names no message is `notFound`; a retry
- * of a message that is no longer the last means the client's view is out of date (`stale`); a message that can no
- * longer be changed, or files that could not be put back, is `unavailable`.
+ * of a message that is no longer the last, or a conversation someone else changed meanwhile, means the client's view
+ * is out of date (`stale`); a message that can no longer be changed or would not be sent (a hook blocks it), or
+ * files that could not be put back, is `unavailable`.
  */
 const REFUSAL_CODES: Record<RefusalReason, ErrorCode> = {
   busy: 'busy',

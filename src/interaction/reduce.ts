@@ -79,7 +79,7 @@ function applyController(
     case 'turn.started':
       return startTurn(state, frame, line);
     case 'turn.ended':
-      return { ...state, outcome: line.outcome, blocks: withoutRunningCompaction(state.blocks).map(stopStreaming) };
+      return { ...state, outcome: line.outcome, blocks: endTurn(withoutRunningCompaction(state.blocks), line) };
     case 'approval.requested':
       return append(state, {
         id: idFor(turnOf(state), seq),
@@ -113,7 +113,7 @@ function applyController(
 function startTurn(
   state: TranscriptState,
   frame: { seq: number; at?: number },
-  line: { turnId: string; input: string; turn?: number },
+  line: { turnId: string; input: string },
 ): TranscriptState {
   const text = stripContext(line.input);
   const user: Block = {
@@ -122,7 +122,6 @@ function startTurn(
     turnId: line.turnId,
     text,
     ...saidAt(frame),
-    ...(line.turn === undefined ? {} : { turn: line.turn }),
   };
   return {
     ...state,
@@ -131,6 +130,17 @@ function startTurn(
     blocks: [...state.blocks, user],
     hiddenDropped: state.hiddenDropped + (text === line.input ? 0 : 1),
   };
+}
+
+/**
+ * A turn is over: nothing streams any more, and the message it started with gets its number, when the turn says one
+ * (the message is in the conversation now, so session.revise can name it).
+ */
+function endTurn(blocks: Block[], line: { turnId: string; turn?: number }): Block[] {
+  return blocks.map((b) => {
+    if (b.kind === 'user' && b.turnId === line.turnId && line.turn !== undefined) return { ...b, turn: line.turn };
+    return stopStreaming(b);
+  });
 }
 
 function answerApproval(state: TranscriptState, decisionId: string, answer: string): TranscriptState {

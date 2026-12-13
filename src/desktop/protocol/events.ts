@@ -170,13 +170,16 @@ export const controllerSchema = z.discriminatedUnion('kind', [
     kind: z.literal('turn.started'),
     turnId: z.string(),
     input: z.string(),
-    /** 1.3: the message's number among the ones the owner typed, 1 first; session.revise names a message by it. */
-    turn: z.number().int().positive().optional(),
   }),
   z.strictObject({
     kind: z.literal('turn.ended'),
     turnId: z.string(),
     outcome: z.enum(['done', 'interrupted', 'error']),
+    /**
+     * 1.3: the number of the message this turn stored, among the ones the owner typed (1 first); session.revise
+     * names a message by it. Absent when the turn stored none: a message a hook blocked, a `!` shell run.
+     */
+    turn: z.number().int().positive().optional(),
   }),
   z.strictObject({
     kind: z.literal('approval.requested'),

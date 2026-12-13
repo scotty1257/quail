@@ -18,7 +18,9 @@ export type Block =
       at?: number;
       /**
        * The message's number among the ones the owner typed, 1 first: what /edit, /delete and session.revise name.
-       * Absent for a `!` shell run and from an engine that does not number them.
+       * It arrives when the turn ends (turn.ended), once the message is known to be in the conversation. Absent
+       * while the turn runs, for a message that was never stored (a hook blocked it), for a `!` shell run and from
+       * an engine that does not number them.
        */
       turn?: number;
     }
@@ -74,8 +76,8 @@ export type Block =
 
 /** Controller lines: what the session decided, which agent events alone don't say. */
 export type ControllerLine =
-  | { kind: 'turn.started'; turnId: string; input: string; turn?: number }
-  | { kind: 'turn.ended'; turnId: string; outcome: 'done' | 'interrupted' | 'error' }
+  | { kind: 'turn.started'; turnId: string; input: string }
+  | { kind: 'turn.ended'; turnId: string; outcome: 'done' | 'interrupted' | 'error'; turn?: number }
   | {
       kind: 'approval.requested';
       decisionId: string;

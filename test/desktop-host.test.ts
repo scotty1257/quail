@@ -311,7 +311,7 @@ describe('session host', () => {
       (f) => f.kind === 'event' && f.event?.type === 'assistant' && f.event.message.content === 'Hello there.',
     );
     expect(assistant).toBe(true);
-    expect(ended).toEqual({ kind: 'turn.ended', turnId: 't1', outcome: 'done' });
+    expect(ended).toEqual({ kind: 'turn.ended', turnId: 't1', outcome: 'done', turn: 1 });
     for (const f of frames) expect(decodeFrame(JSON.stringify(f)).ok).toBe(true);
   });
 

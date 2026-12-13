@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Message } from 'ollama';
@@ -29,16 +29,24 @@ beforeAll(async () => {
 });
 afterAll(() => fake.close());
 
-function testConfig(): Config {
+function testConfig(patch: Partial<Config> = {}): Config {
   const models = Object.fromEntries(Object.keys(DEFAULTS.models).map((k) => [k, 'small'])) as Config['models'];
   return {
     ...structuredClone(DEFAULTS),
     host: fake.host,
     grounding: 'off',
     checkpoints: false,
+    checks: { ...DEFAULTS.checks, auto: 'off', lspDiagnostics: false },
     models,
     memory: { capture: 'off', remote: '' },
+    ...patch,
   };
+}
+
+/** Replace the hub with one whose conversations run on `patch`ed settings. */
+async function hubWith(patch: Partial<Config>) {
+  await hub.closeAll();
+  hub = new SessionHub({ config: testConfig(patch), roots: [root] });
 }
 
 beforeEach(() => {
@@ -120,10 +128,10 @@ const savedTexts = (sessionId: string) =>
     .map((m) => m.content.split('\n').at(-1));
 
 describe('turn numbers on the wire', () => {
-  it('each message the owner sends starts a turn that carries its number', async () => {
+  it('each turn says, when it ends, the number of the message it stored', async () => {
     const { a } = await threeTurns();
-    const started = a.events().flatMap((f) => (f.controller?.kind === 'turn.started' ? [f.controller] : []));
-    expect(started.map((c) => [c.turnId, c.turn])).toEqual([
+    const ended = a.events().flatMap((f) => (f.controller?.kind === 'turn.ended' ? [f.controller] : []));
+    expect(ended.map((c) => [c.turnId, c.turn])).toEqual([
       ['t1', 1],
       ['t2', 2],
       ['t3', 3],
@@ -145,18 +153,50 @@ describe('turn numbers on the wire', () => {
       { role: 'user', content: '<user_shell command="ls" exit="0">\na.txt\n</user_shell>' },
       { role: 'user', content: 'two' },
     ];
-    const starts = (before?: number) =>
+    const ends = (before?: number) =>
       replayFrames(messages, [], before).flatMap((f) =>
-        'controller' in f.body && f.body.controller.kind === 'turn.started'
-          ? [[f.body.controller.turn, f.body.controller.input.slice(0, 11)]]
+        'controller' in f.body && f.body.controller.kind === 'turn.ended'
+          ? [[f.body.controller.turnId, f.body.controller.turn]]
           : [],
       );
-    expect(starts()).toEqual([
-      [1, 'one'],
-      [undefined, '<user_shell'],
-      [2, 'two'],
+    expect(ends()).toEqual([
+      ['saved-1', 1],
+      ['saved-2', undefined],
+      ['saved-3', 2],
     ]);
-    expect(starts(4).map(([n]) => n)).toEqual([5, undefined, 6]);
+    expect(ends(4).map(([, n]) => n)).toEqual([5, undefined, 6]);
+    // The page puts each number on the message its turn started with.
+    const frames = replayFrames(messages, [], 4).map((f, k) => ({ seq: k + 1, ...f.body }) as ReplayFrame);
+    const users = replay(frames).blocks.filter((b): b is Extract<Block, { kind: 'user' }> => b.kind === 'user');
+    expect(users.map((b) => [b.turn, b.text])).toEqual([
+      [5, 'one'],
+      [undefined, '! ls'],
+      [6, 'two'],
+    ]);
+  });
+
+  it('numbers only what was stored: a message a hook blocked has no number, and the next one is not off by one', async () => {
+    await hubWith({
+      hooks: [{ event: 'UserPromptSubmit', command: 'if grep -q BLOCKME; then echo "not that one" >&2; exit 2; fi' }],
+    });
+    const a = client();
+    const sessionId = (await a.result('session.open', { cwd: projectDir(), mode: 'chat' })).sessionId as string;
+    fake.script = [{ content: 'one' }, { content: 'two' }];
+    for (const [k, text] of ['first', 'BLOCKME please', 'second'].entries()) {
+      await a.result('turn.submit', { sessionId, text });
+      await waitFor(() => a.ended() === k + 1, `turn ${k + 1} to end`);
+    }
+    expect(a.userBlocks()).toEqual([
+      [1, 'first'],
+      [undefined, 'BLOCKME please'],
+      [2, 'second'],
+    ]);
+    expect(a.texts()).toContain('A UserPromptSubmit hook blocked this message: not that one');
+    expect(savedTexts(sessionId)).toEqual(['first', 'second']);
+    // The number on the page names the same message to the engine.
+    await a.result('session.revise', { sessionId, action: 'delete', turn: 2 });
+    expect(savedTexts(sessionId)).toEqual(['first']);
+    for (const f of a.frames) expect(decodeFrame(JSON.stringify(f)).ok, JSON.stringify(f)).toBe(true);
   });
 });
 
@@ -337,5 +377,159 @@ describe('session.revise', () => {
     expect(reply.ok).toBe(false);
     if (!reply.ok) expect(reply.error.code).toBe('notFound');
     expect(savedTexts(sessionId)).toEqual(['first', 'second', 'third']);
+  });
+});
+
+describe('session.revise when something else is going on', () => {
+  const isCompaction = (r: { messages: { content: string }[] }) =>
+    r.messages.at(-1)!.content.startsWith('[compaction]');
+  const facts = JSON.stringify({ task: 'three questions', constraints: [], decisions: [], files: [], progress: '' });
+
+  it('a command that is changing the conversation holds it: a revision is refused and a message waits', async () => {
+    const { a, sessionId } = await threeTurns();
+    fake.responder = (r) => (isCompaction(r) ? { content: facts, delayMs: 150 } : undefined);
+    const compacting = a.call('command.invoke', { sessionId, line: '/compact' });
+    await waitFor(() => fake.requests.some(isCompaction), 'the summary request');
+    const revised = await a.call('session.revise', { sessionId, action: 'delete', turn: 1 });
+    expect(revised.ok).toBe(false);
+    if (!revised.ok) expect(revised.error.code).toBe('busy');
+    const sent = await a.call('turn.submit', { sessionId, text: 'fourth' });
+    expect(sent.ok).toBe(false);
+    if (!sent.ok) expect(sent.error.code).toBe('busy');
+    expect(await a.result('turn.submit', { sessionId, text: 'fourth, queued', queue: true })).toEqual({ queued: true });
+    expect((await compacting).ok).toBe(true);
+    expect(a.texts()).toContain('Conversation summarized');
+    // The queued message runs once the command is done, on the compacted conversation.
+    fake.responder = undefined;
+    fake.script = [{ content: 'four' }];
+    await waitFor(() => a.texts().includes('four'), 'the queued message to run');
+    const saved = store.loadSession(sessionId)!;
+    expect(saved.summary).toContain('three questions');
+    expect(saved.messages.at(-2)!.content).toContain('fourth, queued');
+  });
+
+  it('two clients revising at once: one goes ahead, the other is told the conversation changed', async () => {
+    const { a, sessionId } = await threeTurns();
+    const b = client();
+    await b.result('session.attach', { sessionId, afterSeq: a.events().at(-1)?.seq ?? 0 });
+    const [first, second] = await Promise.all([
+      a.call('session.revise', { sessionId, action: 'delete', turn: 2 }),
+      b.call('session.revise', { sessionId, action: 'edit', turn: 3, text: 'third, changed' }),
+    ]);
+    expect(first.ok && first.result).toEqual({ action: 'delete', turn: 2, later: 1 });
+    expect(second.ok).toBe(false);
+    if (!second.ok) {
+      expect(second.error).toEqual({
+        code: 'stale',
+        message: 'The conversation changed while quail was getting ready, so nothing was changed. Try again.',
+      });
+    }
+    expect(a.userBlocks()).toEqual([[1, 'first']]);
+    expect(b.texts()).toEqual(a.texts());
+    expect(savedTexts(sessionId)).toEqual(['first']);
+    expect(fake.requests).toHaveLength(3);
+  });
+
+  it('an edit a UserPromptSubmit hook blocks is refused before the cut, and the hook runs once for one that goes ahead', async () => {
+    const seen = join(root, 'prompts.log');
+    await hubWith({
+      hooks: [
+        {
+          event: 'UserPromptSubmit',
+          command: `tee -a ${JSON.stringify(seen)} | grep -q BLOCKME && { echo "not that one" >&2; exit 2; }; echo >> ${JSON.stringify(seen)}`,
+        },
+      ],
+    });
+    const { a, sessionId } = await threeTurns();
+    const reply = await a.call('session.revise', { sessionId, action: 'edit', turn: 1, text: 'BLOCKME instead' });
+    expect(reply.ok).toBe(false);
+    if (!reply.ok) {
+      expect(reply.error).toEqual({
+        code: 'unavailable',
+        message: 'A UserPromptSubmit hook blocked this message: not that one',
+      });
+    }
+    expect(a.userBlocks()).toHaveLength(3);
+    expect(savedTexts(sessionId)).toEqual(['first', 'second', 'third']);
+    expect(a.events().some((f) => f.controller?.kind === 'transcript.reset')).toBe(false);
+
+    const asked = () =>
+      readFileSync(seen, 'utf8')
+        .split('\n')
+        .filter((line) => line.includes('third, reworded'));
+    fake.script = [{ content: 'three, again' }];
+    await a.result('session.revise', { sessionId, action: 'edit', turn: 3, text: 'third, reworded' });
+    await waitFor(() => a.texts().includes('three, again'), 'the new answer');
+    expect(asked()).toHaveLength(1);
+    expect(savedTexts(sessionId)).toEqual(['first', 'second', 'third, reworded']);
+  });
+});
+
+describe('a turn that wrote files, in the hub', () => {
+  const write = (name: string) => ({
+    tool_calls: [{ function: { name: 'write_file', arguments: { path: `${name}.txt`, content: name } } }],
+  });
+
+  /** Code mode with checkpoints on and auto mode: two turns, each writing one file. */
+  async function twoWritingTurns() {
+    await hubWith({ checkpoints: true });
+    const cwd = projectDir();
+    writeFileSync(join(cwd, 'a.txt'), 'v1\n');
+    const a = client();
+    const sessionId = (await a.result('session.open', { cwd, mode: 'code' })).sessionId as string;
+    await a.result('session.setAuto', { sessionId, auto: true });
+    fake.script = [write('one'), { content: '1' }, write('two'), { content: '2' }];
+    for (const [k, text] of ['first', 'second'].entries()) {
+      await a.result('turn.submit', { sessionId, text });
+      await waitFor(() => a.ended() === k + 1, `turn ${k + 1} to end`);
+    }
+    expect(existsSync(join(cwd, 'two.txt'))).toBe(true);
+    return { a, sessionId, cwd };
+  }
+
+  it('retry puts the turn’s own file back and runs it again: quail’s writes are not taken for someone else’s', async () => {
+    const { a, sessionId, cwd } = await twoWritingTurns();
+    fake.script = [{ content: 'again' }];
+    expect(await a.result('session.revise', { sessionId, action: 'retry' })).toEqual({
+      action: 'retry',
+      turn: 2,
+      later: 0,
+    });
+    await waitFor(() => a.texts().includes('again'), 'the retried answer');
+    expect(a.texts()).toContain('Retrying — restored 1 file first.');
+    expect(existsSync(join(cwd, 'two.txt'))).toBe(false);
+    expect(existsSync(join(cwd, 'one.txt'))).toBe(true);
+  });
+
+  it('delete says the files are as the turn left them, and that /rewind puts them back', async () => {
+    const { a, sessionId, cwd } = await twoWritingTurns();
+    await a.result('session.revise', { sessionId, action: 'delete', turn: 2 });
+    expect(a.texts().at(-1)).toBe(
+      'Deleted message 2. The files that turn changed are as it left them. /rewind puts them back.',
+    );
+    expect(existsSync(join(cwd, 'two.txt'))).toBe(true);
+  });
+
+  it('/retry typed in the composer does the same as the terminal’s', async () => {
+    const { a, sessionId, cwd } = await twoWritingTurns();
+    fake.script = [{ content: 'again' }];
+    expect((await a.call('command.invoke', { sessionId, line: '/retry' })).ok).toBe(true);
+    await waitFor(() => a.texts().includes('again'), 'the retried answer');
+    expect(a.texts()).toContain('Retrying — restored 1 file first.');
+    expect(existsSync(join(cwd, 'two.txt'))).toBe(false);
+  });
+
+  it('/rewind typed in the composer goes back without asking about quail’s own files', async () => {
+    const { a, sessionId, cwd } = await twoWritingTurns();
+    const invoked = a.call('command.invoke', { sessionId, line: '/rewind' });
+    const prompts = () => a.events().flatMap((f) => (f.controller?.kind === 'prompt.requested' ? [f.controller] : []));
+    const asked = await waitFor(() => prompts()[0], 'the list of turns');
+    const second = asked.items.find((i) => i.label.includes('second'))!;
+    await a.result('prompt.answer', { sessionId, promptId: asked.promptId, value: second.value });
+    expect((await invoked).ok).toBe(true);
+    // One question (which turn), never a second about files changed outside quail.
+    expect(prompts()).toHaveLength(1);
+    expect(existsSync(join(cwd, 'two.txt'))).toBe(false);
+    expect(a.userBlocks()).toEqual([[1, 'first']]);
   });
 });

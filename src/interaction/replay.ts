@@ -79,26 +79,29 @@ const NOTICE_MAX = 160;
  * rides on the end. Tool-role messages are skipped: the calls already stand for them. The owner's message and
  * quail's text carry the time their message was saved with; a message saved without one gets none, never a guess.
  *
- * A message the owner typed carries its number (`turn`), counted on from `turnsBefore`, the messages compaction
- * already summarised away (Session.compactedTurns): the same numbers the live turns carried, so a client can name
- * a message to session.revise whether it saw the turn run or only its replay. A `!` shell run has no number.
+ * The turn of a message the owner typed ends with the message's number (`turn` on turn.ended, where a live turn
+ * says it too), counted on from `turnsBefore`, the messages compaction already summarised away
+ * (Session.compactedTurns). The numbers are the ones the live turns carried, so a client can name a message to
+ * session.revise whether it saw the turn run or only its replay. A `!` shell run has no number.
  */
 export function replayFrames(messages: Message[], tools: ToolDef[], turnsBefore = 0): ReplayBody[] {
   const out: ReplayBody[] = [];
   const byName = new Map(tools.map((t) => [t.name, t]));
   let turns = 0;
   let typed = turnsBefore;
+  /** The number of the message the turn being replayed started with; a `!` shell run has none. */
+  let number: number | undefined;
   let turnId: string | undefined;
   messages.forEach((m, index) => {
     if (m.role === 'user' && isHarnessMessage(m.content)) {
       out.push({ turnId, body: { event: { type: 'notice', text: firstLine(m.content, NOTICE_MAX) } } });
     } else if (m.role === 'user') {
-      if (turnId !== undefined) out.push(turnEnded(turnId));
+      if (turnId !== undefined) out.push(turnEnded(turnId, number));
+      number = undefined;
       turns += 1;
       turnId = `saved-${turns}`;
-      const turn = isOwnerMessage(m) ? { turn: ++typed } : {};
-      const controller: ControllerLine = { kind: 'turn.started', turnId, input: m.content, ...turn };
-      out.push({ turnId, ...timeOf(m), body: { controller } });
+      if (isOwnerMessage(m)) number = ++typed;
+      out.push({ turnId, ...timeOf(m), body: { controller: { kind: 'turn.started', turnId, input: m.content } } });
     } else if (m.role === 'assistant') {
       if (m.content.trim()) out.push({ turnId, ...timeOf(m), body: { event: { type: 'text', text: m.content } } });
       const maps = storedMaps(messages, index);
@@ -107,7 +110,7 @@ export function replayFrames(messages: Message[], tools: ToolDef[], turnsBefore 
       }
     }
   });
-  if (turnId !== undefined) out.push(turnEnded(turnId));
+  if (turnId !== undefined) out.push(turnEnded(turnId, number));
   return out;
 }
 
@@ -116,8 +119,9 @@ function timeOf(m: Message): { at?: number } {
   return at === undefined ? {} : { at };
 }
 
-function turnEnded(turnId: string): ReplayBody {
-  return { turnId, body: { controller: { kind: 'turn.ended', turnId, outcome: 'done' } } };
+function turnEnded(turnId: string, turn?: number): ReplayBody {
+  const numbered = turn === undefined ? {} : { turn };
+  return { turnId, body: { controller: { kind: 'turn.ended', turnId, outcome: 'done', ...numbered } } };
 }
 
 /** The first line of a harness message, cut to `max` characters with an ellipsis when it is longer. */
