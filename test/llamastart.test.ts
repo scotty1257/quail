@@ -1,6 +1,6 @@
 import type { ChildProcess, SpawnOptions } from 'node:child_process';
 import { EventEmitter } from 'node:events';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { homedir, tmpdir } from 'node:os';
@@ -14,8 +14,10 @@ import {
   llamaLogPath,
   llamaServerArgv,
   managedLocal,
+  mtpPresetIni,
 } from '../src/llamastart';
 import { localProvider } from '../src/llm/providers';
+import { gguf } from './gguf-builder';
 
 const servers: Server[] = [];
 afterEach(() => {
@@ -79,6 +81,20 @@ describe('the [local] llama-server command line', () => {
       '8090',
       ...['-c', '131072', '-np', '1', '-fa', 'on', '--jinja', '-ngl', '99'],
     ]);
+  });
+
+  it('passes a models preset before [local] args when given one', () => {
+    const argv = llamaServerArgv({ ...DEFAULTS.local, models: '/m', port: 8090 }, '/data/llama-models.ini');
+    expect(argv.slice(8, 10)).toEqual(['--models-preset', '/data/llama-models.ini']);
+    expect(argv.slice(10)).toEqual(DEFAULTS.local.args);
+  });
+
+  it('writes an MTP section per model id, leaving out ids that could break the INI', () => {
+    expect(mtpPresetIni(['qwen3.8-27b-q6_k', 'ornith-35b-gguf'])).toBe(
+      '[qwen3.8-27b-q6_k]\nspec-type = draft-mtp\n\n[ornith-35b-gguf]\nspec-type = draft-mtp\n',
+    );
+    expect(mtpPresetIni(['a]b', 'c=d', 'e;f', 'g#h', 'i\nj', 'k\rl', '[m'])).toBeUndefined();
+    expect(mtpPresetIni([])).toBeUndefined();
   });
 
   it('finds the binary on PATH', () => {
@@ -208,5 +224,44 @@ describe('starting llama-server', () => {
     await expect(
       ensureLlamaServer(local(port), { findBin: () => '/opt/bin/llama-server', spawn, pollMs: 20, timeoutMs: 200 }),
     ).rejects.toThrow(/didn't become ready within 0 s.*still be loading.*llama-server\.log/);
+  });
+
+  describe('with MTP models in the folder', () => {
+    /** [local] whose folder has an MTP model in a folder, a top-level MTP model, and one without MTP. */
+    function mtpLocal(port: number, args = DEFAULTS.local.args): LocalServer {
+      const l = { ...local(port), args };
+      const mtp = gguf([['qwen35.nextn_predict_layers', { u32: 1 }]]);
+      mkdirSync(join(l.models, 'qwen-mtp'));
+      writeFileSync(join(l.models, 'qwen-mtp', 'Qwen-Q6_K.gguf'), mtp);
+      writeFileSync(join(l.models, 'Ornith-Q4.gguf'), mtp);
+      writeFileSync(join(l.models, 'flint.gguf'), gguf([['general.architecture', { str: 'llama' }]]));
+      return l;
+    }
+    const start = async (l: LocalServer) => {
+      const { calls, spawn } = fakeSpawn(l.port, 0);
+      await ensureLlamaServer(l, { findBin: () => '/opt/bin/llama-server', spawn, pollMs: 20 });
+      return calls[0].args;
+    };
+
+    it('turns on draft-mtp for those models only, through a private preset in the data folder', async () => {
+      const args = await start(mtpLocal(await freePort()));
+      const path = args[args.indexOf('--models-preset') + 1];
+      expect(path.startsWith(process.env.QUAIL_DATA_DIR!)).toBe(true);
+      expect(readFileSync(path, 'utf8')).toBe(
+        '[Ornith-Q4]\nspec-type = draft-mtp\n\n[qwen-mtp]\nspec-type = draft-mtp\n',
+      );
+      expect(statSync(path).mode & 0o777).toBe(0o600);
+      expect(args).not.toContain('--spec-type');
+    });
+
+    it('leaves presets out when [local] args choose --spec-type themselves', async () => {
+      const args = await start(mtpLocal(await freePort(), [...DEFAULTS.local.args, '--spec-type', 'ngram-simple']));
+      expect(args).not.toContain('--models-preset');
+    });
+
+    it('passes no preset when no model has MTP layers', async () => {
+      const args = await start(local(await freePort()));
+      expect(args).not.toContain('--models-preset');
+    });
   });
 });

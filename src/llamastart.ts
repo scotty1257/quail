@@ -5,8 +5,9 @@ import { delimiter, dirname, isAbsolute, join } from 'node:path';
 import type { Config, LocalServer } from './config';
 import { isRouterList } from './llm/llamaserver';
 import { localBaseUrl } from './llm/providers';
+import { mtpModelIds } from './localmodels';
 import { configPath, dataDir } from './paths';
-import { ensurePrivateDir } from './privatefs';
+import { ensurePrivateDir, writePrivateFile } from './privatefs';
 
 /**
  * quail's own llama-server, the default backend (PLAN.md v0.8): the `[local]` table names the models folder, the port
@@ -123,10 +124,10 @@ export async function llamaHealth(port: number, timeoutMs = 2000): Promise<Llama
  * so asking for another unloads it first. The router passes the model arguments in `[local] args` (`-c`, `-np`,
  * `-fa`, `--jinja`, `-ngl`) on to the server it starts for each model, which it shows in `/v1/models` as
  * `--ctx-size 131072 --parallel 1 --flash-attn on --jinja --n-gpu-layers 99`; `--host` and `--port` stay its own (each
- * model's server gets a free port on 127.0.0.1). No `--mmproj` and no `--models-preset`: the router gives a model the
- * vision projector in its folder by itself (src/localmodels.ts).
+ * model's server gets a free port on 127.0.0.1). No `--mmproj`: the router gives a model the vision projector in its
+ * folder by itself (src/localmodels.ts). `preset` is the `--models-preset` file from writeMtpPreset, when there is one.
  */
-export function llamaServerArgv(local: LocalServer): string[] {
+export function llamaServerArgv(local: LocalServer, preset?: string): string[] {
   return [
     '--models-dir',
     modelsFolderPath(local),
@@ -136,8 +137,45 @@ export function llamaServerArgv(local: LocalServer): string[] {
     '127.0.0.1',
     '--port',
     String(local.port),
+    ...(preset ? ['--models-preset', preset] : []),
     ...local.args,
   ];
+}
+
+/**
+ * Characters that would end a section name or start a key, value or comment in the preset INI. A model id with one
+ * gets no section: it runs without MTP rather than risk the file saying something else.
+ */
+const INI_UNSAFE = /[[\]=;#\r\n]/;
+
+/**
+ * The `--models-preset` INI that turns on MTP drafting (`--spec-type draft-mtp`) for each of `ids`, or undefined when
+ * none can have it. The router adds a section's keys (long flag names without dashes) to the arguments of that
+ * model's server only. Per model, because a model without MTP layers fails to load with the flag ("context type MTP
+ * requested but model doesn't contain MTP layers"), so it can't go in `[local] args`. Measured on the 48 GB Mac:
+ * Qwen3.8-27B Q6_K went from 11 to 20–23 tok/s and Ornith-1.5-35B-A3B from 85 to 88–108, prefill unchanged; draft
+ * length 2 was slower and 4 no better, so llama.cpp's default of 3 stays.
+ */
+export function mtpPresetIni(ids: string[]): string | undefined {
+  const safe = ids.filter((id) => id && id === id.trim() && !INI_UNSAFE.test(id));
+  if (!safe.length) return undefined;
+  return safe.map((id) => `[${id}]\nspec-type = draft-mtp\n`).join('\n');
+}
+
+/** Whether `[local] args` pick a speculative decoding type themselves (`--spec-type x` or `--spec-type=x`). */
+const choosesSpecType = (args: string[]) => args.some((a) => /^--?spec-type(=|$)/.test(a));
+
+/**
+ * Write the MTP preset for the models in the folder into the data folder and return its path; undefined when no
+ * model has MTP layers or `[local] args` choose `--spec-type` (their choice wins over quail's).
+ */
+function writeMtpPreset(local: LocalServer): string | undefined {
+  if (choosesSpecType(local.args)) return undefined;
+  const ini = mtpPresetIni(mtpModelIds(modelsFolderPath(local)));
+  if (!ini) return undefined;
+  const path = join(dataDir(), 'llama-models.ini');
+  writePrivateFile(path, ini);
+  return path;
 }
 
 /** A start that failed; the message says what to do. */
@@ -210,7 +248,7 @@ function launch(local: LocalServer, o: LlamaStartOptions): Run {
   const logPath = llamaLogPath();
   ensurePrivateDir(dirname(logPath));
   const run: Run = { logFrom: existsSync(logPath) ? statSync(logPath).size : 0 };
-  const argv = llamaServerArgv(local);
+  const argv = llamaServerArgv(local, writeMtpPreset(local));
   const fd = openSync(logPath, 'a', 0o600);
   writeSync(fd, `\n--- quail started llama-server ${new Date().toISOString()}: ${bin} ${argv.join(' ')}\n`);
   o.log?.(`Starting llama-server for the models in ${local.models} on port ${local.port} (log: ${logPath})…`);
