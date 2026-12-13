@@ -103,8 +103,11 @@ function App() {
     () => (openId ? conversations.get(openId)?.status.title : undefined),
   );
   const [saved, setSaved] = useState<SavedConversation[]>([]);
+  // Counts the renames and deletes made on the Conversations page, which the rail's list must follow.
+  const [savedEdits, setSavedEdits] = useState(0);
+  const savedChanged = useCallback(() => setSavedEdits((n) => n + 1), []);
   const loads = useRef(0);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: a new page, conversation or title is the trigger
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new page, conversation, title or edit is the trigger
   useEffect(() => {
     if (state !== 'ready') return;
     const mine = ++loads.current;
@@ -113,7 +116,7 @@ function App() {
         if (mine === loads.current) setSaved(rows);
       })
       .catch(() => {});
-  }, [state, route.page, openId, liveTitle]);
+  }, [state, route.page, openId, liveTitle, savedEdits]);
 
   const go = useCallback((next: Route) => {
     history.pushState(null, '', routePath(next));
@@ -208,7 +211,7 @@ function App() {
       client={bridge ? 'desktop' : 'browser'}
       onSignOut={signOutAndLeave}
     >
-      <Body route={route} open={open} go={go} search={search} />
+      <Body route={route} open={open} go={go} search={search} savedChanged={savedChanged} />
     </Shell>
   );
 }
@@ -278,17 +281,27 @@ function Body({
   open,
   go,
   search,
+  savedChanged,
 }: {
   route: Route;
   open: (o: StartOptions, handover?: Handover) => Promise<void>;
   go: (route: Route) => void;
   search: (route: Route) => void;
+  /** The Conversations page renamed or deleted a saved conversation. */
+  savedChanged: () => void;
 }) {
   switch (route.page) {
     case 'conversation':
       return <Conversation connection={connection} conversations={conversations} sessionId={route.id} onGo={go} />;
     case 'sessions':
-      return <SessionsPage request={request} query={route.q ?? ''} onQuery={(q) => search({ page: 'sessions', q })} />;
+      return (
+        <SessionsPage
+          request={request}
+          query={route.q ?? ''}
+          onQuery={(q) => search({ page: 'sessions', q })}
+          onChanged={savedChanged}
+        />
+      );
     case 'projects':
       return bridge ? (
         <LocalProjectsPage desktop={bridge} onOpen={open} />

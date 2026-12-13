@@ -58,18 +58,28 @@ const RECENT_GROUPS = ['Today', 'Last 7 days', 'Older'] as const;
 type RecentGroupLabel = (typeof RECENT_GROUPS)[number];
 
 /**
+ * How many local calendar days ago `ms` was: 0 for today, 1 for yesterday. Days are counted on the calendar, so a
+ * clock change does not move a boundary by an hour, and a time ahead of this clock counts as today.
+ */
+export function calendarDaysAgo(ms: number, now: number): number {
+  // The calendar date read as a UTC day number: whole days apart whatever the zone's offset did in between.
+  const dayNumber = (time: number) => {
+    const d = new Date(time);
+    return Math.round(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 86_400_000);
+  };
+  return Math.max(0, dayNumber(now) - dayNumber(ms));
+}
+
+/**
  * Recent's conversations under their date groups, by when each was last saved, in local days: today, the seven days
- * before it, and older. Days are counted on the calendar, so a clock change does not move a boundary by an hour. One
- * not saved yet (just started) or saved ahead of this clock is today's. The rows keep their order, and a group with
- * none is left out.
+ * before it, and older. One not saved yet (just started) or saved ahead of this clock is today's. The rows keep their
+ * order, and a group with none is left out.
  */
 export function recentGroups(items: RecentItem[], now: number): { label: RecentGroupLabel; items: RecentItem[] }[] {
-  const day = new Date(now);
-  const today = new Date(day.getFullYear(), day.getMonth(), day.getDate()).getTime();
-  const weekAgo = new Date(day.getFullYear(), day.getMonth(), day.getDate() - 7).getTime();
   const groupOf = ({ updated }: RecentItem): RecentGroupLabel => {
-    if (updated === undefined || updated >= today) return 'Today';
-    return updated >= weekAgo ? 'Last 7 days' : 'Older';
+    const days = updated === undefined ? 0 : calendarDaysAgo(updated, now);
+    if (days === 0) return 'Today';
+    return days <= 7 ? 'Last 7 days' : 'Older';
   };
   return RECENT_GROUPS.map((label) => ({ label, items: items.filter((i) => groupOf(i) === label) })).filter(
     (g) => g.items.length > 0,

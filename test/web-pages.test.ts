@@ -7,6 +7,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { takeDraft } from '../web/src/draft';
 import { parseRoute, routePath, scrollKey } from '../web/src/router';
+import { dayGroups, findSessions, NO_FILTER, type SessionRow } from '../web/src/sessions';
 import { ApproveView, approveDevice, pendingDevice } from '../web/src/views/Approve';
 import { SUGGESTIONS } from '../web/src/views/Brand';
 import { HealthPage, HealthStats } from '../web/src/views/Health';
@@ -31,7 +32,15 @@ import {
 } from '../web/src/views/Projects';
 import { PromptDialog } from '../web/src/views/PromptDialog';
 import { ErrorLine, guardPending, LoadError, Loading, Page, saveAndClose } from '../web/src/views/page';
-import { findSessions, SessionItem, SessionList, SessionsPage, sessionActions } from '../web/src/views/Sessions';
+import {
+  SelectionBar,
+  SessionFilters,
+  SessionGlanceView,
+  SessionItem,
+  SessionList,
+  SessionsPage,
+  sessionActions,
+} from '../web/src/views/Sessions';
 import {
   EngineSection,
   entryErrorAfterKey,
@@ -206,12 +215,14 @@ describe('labels, loading and empty states', () => {
     expect(badNesting(approve)).toEqual([]);
   });
 
-  it('an empty list says what belongs there, and an empty search says what found nothing', () => {
-    expect(html(createElement(SessionList, { sessions: [], actions: {} as never, query: '' }))).toContain(
-      'No conversations yet. Start one from New.',
-    );
-    expect(html(createElement(SessionList, { sessions: [], actions: {} as never, query: ' tea ' }))).toContain(
-      'No conversations match “tea”.',
+  it('an empty list says what belongs there, and an empty search or filter says what found nothing', () => {
+    const empty = (over: Record<string, unknown>) =>
+      html(createElement(SessionList, { ...listProps([]), ...over } as never));
+    expect(empty({})).toContain('No conversations yet. Start one from New.');
+    expect(empty({ query: ' tea ' })).toContain('No conversations match “tea”.');
+    expect(empty({ filter: { modes: ['code'], project: '' } })).toContain('No conversations match these filters.');
+    expect(empty({ query: 'tea', filter: { modes: ['code'], project: '' } })).toContain(
+      'No conversations match “tea” with these filters.',
     );
   });
 
@@ -585,16 +596,57 @@ describe('a fact row', () => {
 });
 
 describe('rows on the Conversations and Projects pages', () => {
-  const session = { id: 's1', mode: 'code', model: 'm', title: 'Fix', cwd: '/p/site', created: 1, updated: 2 };
+  const session: SessionRow = {
+    id: 's1',
+    mode: 'code',
+    model: 'm',
+    title: 'Fix the parser',
+    cwd: '/p/site',
+    created: 1,
+    updated: new Date(2026, 11, 12, 9, 5).getTime(),
+    description: 'The last token was dropped at the end of the file.',
+  };
   const inList = (child: ReturnType<typeof createElement>) => html(createElement(List, null, child));
+  const item = (over: Record<string, unknown> = {}) =>
+    inList(
+      createElement(SessionItem, {
+        session,
+        number: 12,
+        selected: false,
+        actions: {} as never,
+        onSelect() {},
+        onDelete() {},
+        onInspect() {},
+        ...over,
+      }),
+    );
 
   it('nest validly in every state of a conversation row', () => {
-    for (const startMode of ['view', 'rename', 'confirm'] as const) {
-      const out = inList(createElement(SessionItem, { session, actions: {} as never, startMode }));
-      expect(badNesting(out)).toEqual([]);
-    }
-    const rename = inList(createElement(SessionItem, { session, actions: {} as never, startMode: 'rename' }));
-    expect(rename).toMatch(/<li class="fact-more"[^>]*><form/);
+    for (const over of [{}, { startRenaming: true }, { selected: true }, { session: { ...session, inMessages: true } }])
+      expect(badNesting(item(over))).toEqual([]);
+    expect(item({ startRenaming: true })).toMatch(/<li class="fact-more"[^>]*><form/);
+  });
+
+  it('show the number, the title as a link, the sentence about it, and where and when', () => {
+    const out = item();
+    expect(out).toMatch(/<span class="session-number"[^>]*>12<\/span>/);
+    expect(out).toContain('<a class="row-title" href="/c/s1">Fix the parser</a>');
+    expect(out).toContain('The last token was dropped at the end of the file.');
+    expect(out).toContain('code in site, 09:05');
+    expect(item({ session: { ...session, description: undefined } })).not.toContain('session-description');
+    expect(item({ session: { ...session, inMessages: true } })).toContain('Found in its messages.');
+  });
+
+  it('have a checkbox named for the conversation, a menu button and a delete button, each with its own name', () => {
+    const out = item();
+    expect(out).toMatch(/<input[^>]*type="checkbox"/);
+    expect(out).toContain('Select Fix the parser');
+    const more = /<button[^>]*aria-label="More for Fix the parser"[^>]*>/.exec(out)?.[0];
+    expect(more).toContain('aria-haspopup="menu"');
+    expect(out).toMatch(/<button[^>]*aria-label="Delete Fix the parser"/);
+    // The old row's text buttons are gone: Rename is in the menu and Delete is the trash can.
+    expect(out).not.toMatch(/>Rename<|>Delete</);
+    expect(item({ selected: true })).toMatch(/<input[^>]*type="checkbox"[^>]*checked=""/);
   });
 
   it('nest validly in both states of a project row', () => {
@@ -717,7 +769,33 @@ describe('what a settings field saves', () => {
   });
 });
 
+/** The props SessionList needs to draw `rows` with nothing selected and no filter. */
+function listProps(rows: SessionRow[], now = Date.now()) {
+  return {
+    groups: dayGroups(rows, now),
+    selected: new Set<string>(),
+    actions: {} as never,
+    query: '',
+    filter: NO_FILTER,
+    onSelect() {},
+    onDelete() {},
+    onInspect() {},
+  };
+}
+
 describe('the sessions page', () => {
+  const now = new Date(2026, 11, 12, 15, 0).getTime();
+  const saved = (id: string, day: number, over: Partial<SessionRow> = {}): SessionRow => ({
+    id,
+    mode: 'chat',
+    model: 'm',
+    title: `Title ${id}`,
+    cwd: '/p/site',
+    created: 1,
+    updated: new Date(2026, 11, day, 10, 0).getTime(),
+    ...over,
+  });
+
   it('sessions search sends the query and renders the hits', async () => {
     const sent: [string, unknown][] = [];
     const request = async (method: string, params: unknown) => {
@@ -729,11 +807,148 @@ describe('the sessions page', () => {
       };
     };
     const hits = await findSessions(request as never, '  parser ');
-    expect(sent).toEqual([['sessions.list', { query: 'parser', limit: 50 }]]);
-    const out = html(createElement(SessionList, { sessions: hits, actions: {} as never }));
+    expect(sent).toEqual([['sessions.list', { query: 'parser', limit: 200 }]]);
+    const out = html(createElement(SessionList, listProps(hits)));
     expect(out).toContain('href="/c/s1"');
     expect(out).toContain('Fix the parser');
     expect(out).toContain('site');
+  });
+
+  it('lists the conversations under a heading for each day, numbered through the list', () => {
+    const rows = [saved('a', 12), saved('b', 12), saved('c', 11), saved('d', 3)];
+    const out = html(createElement(SessionList, listProps(rows, now)));
+    const headings = [...out.matchAll(/<h2 class="session-day"[^>]*>([^<]+)<\/h2>/g)].map((m) => m[1]);
+    expect(headings).toEqual(['Today', 'Yesterday', 'Thursday 3 December']);
+    expect([...out.matchAll(/class="session-number"[^>]*>(\d+)</g)].map((m) => m[1])).toEqual(['1', '2', '3', '4']);
+    // Each day is its own list, named by its heading, in the order of the page.
+    expect(out.match(/<ul\b/g)).toHaveLength(3);
+    expect(out.indexOf('Title c')).toBeGreaterThan(out.indexOf('Yesterday'));
+    expect(out.indexOf('Title c')).toBeLessThan(out.indexOf('Thursday 3 December'));
+    const labelled = [...out.matchAll(/<ul[^>]*aria-labelledby="([^"]+)"/g)].map((m) => m[1]);
+    for (const id of labelled) expect(out).toContain(`id="${id}"`);
+    expect(labelled).toHaveLength(3);
+    expect(badNesting(out)).toEqual([]);
+  });
+
+  it('ticks the selected rows only', () => {
+    const rows = [saved('a', 12), saved('b', 12)];
+    const out = html(createElement(SessionList, { ...listProps(rows, now), selected: new Set(['b']) }));
+    const boxes = [...out.matchAll(/<input[^>]*type="checkbox"[^>]*>/g)].map((m) => m[0].includes('checked=""'));
+    expect(boxes).toEqual([false, true]);
+  });
+
+  it('filters with a labelled box, a chip per mode the list has, and the projects when there are two', () => {
+    const rows = [saved('a', 12, { mode: 'work' }), saved('b', 12, { mode: 'code', cwd: '/p/docs' })];
+    const out = html(
+      createElement(SessionFilters, {
+        rows,
+        query: 'tea',
+        filter: { modes: ['work'], project: '' },
+        onQuery() {},
+        onFilter() {},
+      }),
+    );
+    expect(out).toMatch(/<label[^>]*>.*Search conversations/s);
+    expect(out).toMatch(/<input[^>]*type="search"[^>]*value="tea"/);
+    const chips = [...out.matchAll(/<button[^>]*aria-pressed="(true|false)"[^>]*>(?:<[^>]+>)*([A-Z][a-z]+)/g)];
+    expect(chips.map((m) => [m[2], m[1]])).toEqual([
+      ['Code', 'false'],
+      ['Work', 'true'],
+    ]);
+    expect(out).toContain('Project');
+    expect(out).toContain('Clear filters');
+    expect(badNesting(out)).toEqual([]);
+    // One mode, one folder and nothing pressed: only the box.
+    const plain = html(
+      createElement(SessionFilters, {
+        rows: [saved('a', 12)],
+        query: '',
+        filter: NO_FILTER,
+        onQuery() {},
+        onFilter() {},
+      }),
+    );
+    expect(plain).not.toMatch(/aria-pressed|Project|Clear filters/);
+  });
+
+  it('the selection bar counts, offers Select all, and only deletes once something is selected', () => {
+    const bar = (over: Record<string, unknown>) =>
+      html(
+        createElement(SelectionBar, {
+          selected: 0,
+          shown: 40,
+          loaded: 40,
+          state: false,
+          onSelectAll() {},
+          onDelete() {},
+          ...over,
+        } as never),
+      );
+    const none = bar({});
+    expect(none).toContain('Select all');
+    expect(none).toContain('40 conversations');
+    // Astryx keeps a disabled button focusable and says so with aria-disabled.
+    expect(none).toMatch(/<button[^>]*aria-disabled="true"[^>]*>(?:<[^>]+>)*Delete selected/);
+    const some = bar({ selected: 3, state: 'indeterminate' });
+    expect(some).toContain('3 of 40 selected');
+    expect(some).toMatch(/<button(?![^>]*aria-disabled="true")[^>]*>(?:<[^>]+>)*Delete selected/);
+    // Red only once it would delete something: a disabled red button reads as an alarm on an untouched list.
+    const variant = (markup: string) => markup.match(/<button[^>]*session-delete[^>]*data-variant="(\w+)"/)?.[1];
+    expect(variant(none)).toBe('ghost');
+    expect(variant(some)).toBe('destructive');
+    expect(bar({ selected: 3, deleting: { done: 2, total: 8 } })).toContain('Deleting 3 of 8…');
+    expect(bar({ shown: 12 })).toContain('12 of 40 conversations');
+    expect(badNesting(none)).toEqual([]);
+  });
+
+  it('Quick inspect shows the sentence, the facts, and the first and last messages', () => {
+    const out = html(
+      createElement(SessionGlanceView, {
+        glance: {
+          session: saved('a', 11, {
+            mode: 'code',
+            model: 'local/ornith',
+            title: 'Fix the parser',
+            description: 'The last token was dropped.',
+          }),
+          messages: 14,
+          first: 'Why does the parser drop the last token?',
+          last: { role: 'assistant', text: 'Fixed: the loop runs to the end.' },
+        },
+        now,
+      }),
+    );
+    for (const text of [
+      'The last token was dropped.',
+      'Mode',
+      'code',
+      'Model',
+      'local/ornith',
+      'Project',
+      'site',
+      'Messages',
+      '14',
+      'Last active',
+      'Yesterday, 10:00',
+      'First message',
+      'Why does the parser drop the last token?',
+      'Last message, from quail',
+      'Fixed: the loop runs to the end.',
+    ])
+      expect(out, text).toContain(text);
+    expect(out).toMatch(/href="\/c\/a"[^>]*>(?:<[^>]+>)*Continue conversation/);
+    expect(badNesting(out)).toEqual([]);
+    // Read-only: nothing in it edits or deletes.
+    expect(out).not.toMatch(/<input|<textarea|Delete|Rename/);
+    const short = html(
+      createElement(SessionGlanceView, {
+        glance: { session: saved('b', 12), messages: 1, first: 'Hi', last: { role: 'user', text: 'Hi' } },
+        now,
+      }),
+    );
+    // One message is shown once.
+    expect(short).not.toContain('Last message');
+    expect(short).toContain('1');
   });
 });
 
@@ -865,8 +1080,7 @@ describe('a failed save keeps the form open', () => {
       (e) => errors.push(e),
     );
     await expect(actions.rename('s1', 'New title')).rejects.toThrow('The engine is busy.');
-    await expect(actions.remove('s1')).rejects.toThrow();
-    expect(errors).toEqual(['The engine is busy.', 'The engine is busy.']);
+    expect(errors).toEqual(['The engine is busy.']);
     expect(reloads).toBe(0);
     const ok = sessionActions(
       (async () => ({})) as never,
