@@ -1,6 +1,7 @@
 import { basename } from 'node:path';
 import type { HfModel, HfModelDetails, HfQuant } from '../hf';
 import { parseQuantName } from '../hf';
+import { factsHint, localChoice } from '../interaction/models';
 import type { LocalModel } from '../localmodels';
 import type { PullSource } from '../pull';
 import { gb } from '../util/bytes';
@@ -147,10 +148,14 @@ export function listEntries(local: LocalModel[], others: SelectItem<string>[], c
   ];
 }
 
-/** An installed model's row: `local/<id>` with its quant (from the file name), size, and loaded and vision marks. */
+/**
+ * An installed model's row: `local/<id>` with its lab, "local" and "free" (the facts the filter matches, as on every
+ * other row), then its quant (from the file name), size, and loaded and vision marks.
+ */
 export function localEntry(m: LocalModel, current: string, inFolder = true): ListEntry {
   const value = `local/${m.id}`;
   const hint = [
+    factsHint(localChoice(m)),
     inFolder ? undefined : 'not in the models folder',
     m.path ? parseQuantName(m.path) : undefined,
     m.size ? size(m.size) : undefined,

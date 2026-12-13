@@ -1,11 +1,12 @@
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type Config, DEFAULTS } from '../src/config';
 import { type DataContext, serveData } from '../src/desktop/data';
 import { type HubConnection, SessionHub } from '../src/desktop/hub';
 import { decodeFrame, type Frame } from '../src/desktop/protocol/frames';
+import { DEFAULT_PROVIDERS, localProvider, setProviders } from '../src/llm/providers';
 import { configPath } from '../src/paths';
 import * as store from '../src/store/db';
 import { addRecord, supersedeRecord } from '../src/store/memory';
@@ -168,13 +169,63 @@ describe('settings', () => {
 });
 
 describe('diagnostics', () => {
-  it('runs the doctor, reads stats and lists models', async () => {
+  it('runs the doctor and reads stats', async () => {
     ctx.doctor = async () => [{ name: 'Node', status: 'ok', detail: '22' } as never];
     const doctor = await result('doctor.run', {});
     expect(String(doctor.markdown)).toMatch(/Node/);
     expect(await result('stats.get', { days: 3 })).toEqual({ days: 3, models: [] });
-    const models = (await result('models.list', {})).models as { name: string }[];
-    expect(Array.isArray(models)).toBe(true);
+  });
+});
+
+describe('models.list', () => {
+  const CATALOGUE = {
+    data: [
+      { id: 'qwen/qwen3-coder', context_length: 262_000, pricing: { prompt: '0.0000002', completion: '0.0000006' } },
+    ],
+  };
+
+  beforeEach(() => {
+    // A key exported in the shell must not add a provider; nothing of the developer's llama-server is asked.
+    for (const key of ['OPENROUTER_API_KEY', 'NVIDIA_API_KEY', 'NOUS_API_KEY']) vi.stubEnv(key, '');
+    ctx.config.local = { ...ctx.config.local, port: 1, models: join(tmpdir(), 'quail-no-such-models'), start: false };
+    ctx.config.providers = { ...ctx.config.providers, local: localProvider(1) };
+    setProviders(ctx.config.providers);
+    ctx.catalogFetch = (async () => new Response(JSON.stringify(CATALOGUE), { status: 200 })) as typeof fetch;
+  });
+  afterEach(() => setProviders(DEFAULT_PROVIDERS));
+
+  it('answers with each model the engine can run, its lab, where it runs and what it costs', async () => {
+    vi.stubEnv('OPENROUTER_API_KEY', 'sk-test');
+    const { models, defaults } = await result('models.list', {});
+    expect(models).toEqual([
+      { id: 'small', label: 'small', lab: 'unknown', location: 'local', cost: 'free', detail: '0.0 GB' },
+      { id: 'big', label: 'big', lab: 'unknown', location: 'local', cost: 'free', detail: '0.0 GB' },
+      {
+        id: 'openrouter/nousresearch/hermes-4-405b',
+        label: 'openrouter/nousresearch/hermes-4-405b',
+        lab: 'nousresearch',
+        location: 'remote',
+        cost: 'unknown',
+      },
+      {
+        id: 'openrouter/qwen/qwen3-coder',
+        label: 'openrouter/qwen/qwen3-coder',
+        lab: 'qwen',
+        location: 'remote',
+        cost: { prompt: 0.2, completion: 0.6 },
+        detail: '262k ctx · chat only (no tools)',
+      },
+    ]);
+    // The model each mode opens on, for a picker's default.
+    expect(defaults).toEqual({ code: 'small', chat: 'small', ask: 'small' });
+  });
+
+  it('lists only hosted models when the engine has none of its own (the cloud engine)', async () => {
+    vi.stubEnv('OPENROUTER_API_KEY', 'sk-test');
+    ctx.config.host = 'http://127.0.0.1:1';
+    const models = (await result('models.list', {})).models as { location: string }[];
+    expect(models.length).toBeGreaterThan(0);
+    expect(models.every((m) => m.location === 'remote')).toBe(true);
   });
 });
 

@@ -54,8 +54,11 @@ function testConfig(): Config {
 }
 
 function newHost(): SessionHost {
-  return new SessionHost({ config: testConfig(), send: (f) => frames.push(f) });
+  return new SessionHost({ config: testConfig(), send: (f) => frames.push(f), offeredModels: async () => OFFERED });
 }
+
+/** What the engine's model list offers in these tests (the real one asks the machine and the hosted catalogues). */
+const OFFERED = ['small', 'big', 'openrouter/qwen/qwen3-coder'];
 
 function request<M extends RequestFrame['method']>(
   method: M,
@@ -99,7 +102,7 @@ const waitForApprovals = (count: number) =>
 
 async function openSession(
   cwd: string,
-  params: { mode?: 'code' | 'chat' | 'ask'; resume?: string; continue?: boolean } = {},
+  params: { mode?: 'code' | 'chat' | 'ask'; resume?: string; continue?: boolean; model?: string } = {},
 ) {
   const open = request('session.open', { cwd, ...params });
   await host.handle(open);
@@ -153,6 +156,61 @@ function codeProject(): string {
   writeFileSync(join(dir, 'a.txt'), 'v1\n');
   return dir;
 }
+
+describe('session.open with a model', () => {
+  it('opens the conversation on a model the engine offers', async () => {
+    expect((await openSession(projectDir(), { mode: 'chat', model: 'big' })).model).toBe('big');
+  });
+
+  it('opens on the model the mode starts on without asking the list', async () => {
+    host = new SessionHost({
+      config: testConfig(),
+      send: (f) => frames.push(f),
+      offeredModels: async () => {
+        throw new Error('the list is not needed for the default');
+      },
+    });
+    expect((await openSession(projectDir(), { mode: 'chat', model: 'small' })).model).toBe('small');
+  });
+
+  it('refuses a model the engine does not offer, and says so', async () => {
+    const open = request('session.open', { cwd: projectDir(), mode: 'chat', model: 'local/not-here' });
+    await host.handle(open);
+    const reply = replyFor(open.requestId);
+    expect(reply.ok === false && reply.error).toEqual({
+      code: 'invalid',
+      message: 'This engine does not offer the model local/not-here. Choose one from the model list.',
+    });
+    // Nothing was opened: the next open is not answered busy.
+    expect((await openSession(projectDir(), { mode: 'chat' })).model).toBe('small');
+  });
+
+  it('refuses when the model list cannot be read', async () => {
+    host = new SessionHost({
+      config: testConfig(),
+      send: (f) => frames.push(f),
+      offeredModels: async () => {
+        throw new Error('offline');
+      },
+    });
+    const open = request('session.open', { cwd: projectDir(), model: 'big' });
+    await host.handle(open);
+    expect(replyFor(open.requestId).ok).toBe(false);
+  });
+
+  it('checks against the shared model list unless told otherwise', async () => {
+    // A key exported in the shell must not add a provider; nothing of the developer's llama-server is asked.
+    for (const key of ['OPENROUTER_API_KEY', 'NVIDIA_API_KEY', 'NOUS_API_KEY']) vi.stubEnv(key, '');
+    const config = testConfig();
+    config.local = { ...config.local, port: 1, models: join(tmpdir(), 'quail-no-such-models'), start: false };
+    host = new SessionHost({ config, send: (f) => frames.push(f) });
+    const refused = request('session.open', { cwd: projectDir(), model: 'openrouter/qwen/qwen3-coder' });
+    await host.handle(refused);
+    expect(replyFor(refused.requestId).ok).toBe(false);
+    // The fake Ollama lists `big`.
+    expect((await openSession(projectDir(), { model: 'big' })).model).toBe('big');
+  });
+});
 
 describe('session host', () => {
   it('streams a text turn with the reply first, contiguous seq and frames the app can decode', async () => {

@@ -7,6 +7,7 @@ import { DEFAULTS } from '../src/config';
 import { DEFAULT_PROVIDERS, localProvider, setProviders } from '../src/llm/providers';
 import { commandsDir, configDir, configPath } from '../src/paths';
 import type { ModelBrowser } from '../src/ui/modelbrowser';
+import { pickerScreen } from '../src/ui/modelpicker';
 import { BUILTIN, findCommand, helpList, runSlash, SLASH_COMMANDS, type SlashHost } from '../src/ui/slash';
 
 import { FakeOpenAI } from './fake-openai';
@@ -376,7 +377,7 @@ describe('/model', () => {
     expect(labels.at(-1)).toBe('Find a model on Hugging Face…');
     // The current model isn't listed twice (once as the provider's).
     expect(labels.filter((l) => l === 'local/a')).toHaveLength(1);
-    expect(browser.state.entries[0].hint).toBe('Q4_K_M · 1 MB · loaded · (current)');
+    expect(browser.state.entries[0].hint).toBe('local · free · Q4_K_M · 1 MB · loaded · (current)');
     browser.onClose = vi.fn();
     browser.key({ input: '', down: true });
     browser.key({ input: '', enter: true });
@@ -386,6 +387,59 @@ describe('/model', () => {
     expect(host.notice).toHaveBeenCalledWith(expect.stringMatching(/^Model → local\/b/), 'ok');
     // quail's own llama-server is on this Mac, not a hosted provider.
     expect(host.notice).not.toHaveBeenCalledWith(expect.stringContaining('hosted'), 'ok');
+  });
+
+  it('shows lab, local or remote and price on every row, and the filter narrows on them', async () => {
+    for (const key of ['NVIDIA_API_KEY', 'NOUS_API_KEY', 'HF_TOKEN']) vi.stubEnv(key, '');
+    vi.stubEnv('OPENROUTER_API_KEY', 'sk-test');
+    // The catalogue comes from quail's day-old cache, so nothing is asked of the network.
+    const data = mkdtempSync(join(tmpdir(), 'quail-slash-data-'));
+    vi.stubEnv('QUAIL_DATA_DIR', data);
+    const priced = { contextLength: 200_000, tools: true, vision: false };
+    writeFileSync(
+      join(data, 'openrouter-models.json'),
+      JSON.stringify([
+        { id: 'anthropic/claude-sonnet-5', name: 'Claude', promptPrice: 3, completionPrice: 15, ...priced },
+        { id: 'qwen/qwen3-coder:free', name: 'Qwen', promptPrice: 0, completionPrice: 0, ...priced },
+      ]),
+    );
+    const folder = mkdtempSync(join(tmpdir(), 'quail-models-'));
+    mkdirSync(join(folder, 'a'));
+    writeFileSync(join(folder, 'a', 'Gemma-4-12B-Q4_K_M.gguf'), 'x');
+    const config = structuredClone(DEFAULTS);
+    config.host = 'http://127.0.0.1:1';
+    config.local = { ...config.local, port: 1, models: folder, start: false };
+    config.providers = { ...config.providers, local: localProvider(1) };
+    setProviders(config.providers);
+    const opened: ModelBrowser[] = [];
+    const host = fakeHost({ openModelBrowser: (b) => opened.push(b) }, {
+      mode: 'code',
+      model: 'openrouter/anthropic/claude-sonnet-5',
+      config,
+    } as never);
+    await runSlash('/model', host);
+    const browser = opened[0];
+    const hints = Object.fromEntries(browser.state.entries.map((e) => [e.label, e.hint]));
+    expect(hints['local/a']).toBe('google · local · free · Q4_K_M · 1 MB');
+    expect(hints['openrouter/anthropic/claude-sonnet-5']).toBe(
+      'anthropic · remote · $3.00/$15.00 per M · 200k ctx · (current)',
+    );
+    expect(hints['openrouter/qwen/qwen3-coder:free']).toBe('qwen · remote · free · 200k ctx');
+    const shown = (filter: string) => {
+      for (const input of filter) browser.key({ input });
+      const labels = pickerScreen(browser.state, { width: 200, visible: 20 }).lines.map((l) => l.text);
+      browser.key({ input: '', escape: true });
+      return labels.filter((l) => l.includes('/'));
+    };
+    expect(shown('remote')).toEqual([
+      'openrouter/nousresearch/hermes-4-405b',
+      'openrouter/anthropic/claude-sonnet-5',
+      'openrouter/qwen/qwen3-coder:free',
+    ]);
+    expect(shown('local')).toEqual(['local/a']);
+    expect(shown('free')).toEqual(['local/a', 'openrouter/qwen/qwen3-coder:free']);
+    expect(shown('anthropic')).toEqual(['openrouter/anthropic/claude-sonnet-5']);
+    expect(shown('google')).toEqual(['local/a']);
   });
 
   it('keeps the current local model in the list once, even when its folder is gone', async () => {
@@ -402,7 +456,7 @@ describe('/model', () => {
     } as never);
     await runSlash('/model', host);
     const rows = opened[0].state.entries.filter((e) => e.label === 'local/gone');
-    expect(rows.map((e) => e.hint)).toEqual(['not in the models folder · (current)']);
+    expect(rows.map((e) => e.hint)).toEqual(['local · free · not in the models folder · (current)']);
   });
 });
 

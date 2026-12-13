@@ -4,6 +4,7 @@ import { expandCommand, loadCommands, parseSlash } from '../commands';
 import { type Config, type Mode, routeModel } from '../config';
 import { acceptedAnswers } from '../interaction/approvals';
 import { COMMAND_DESCRIPTORS } from '../interaction/commands';
+import { listModelChoices } from '../interaction/modellist';
 import { replayFrames } from '../interaction/replay';
 import { type CommandHost, type PickItem, runCommand } from '../interaction/slash';
 import { mcpPromptCommands } from '../mcp';
@@ -44,6 +45,11 @@ export interface HostOptions {
    * none, so voice.speak does nothing there. It is never awaited: speech must not hold up the next turn.
    */
   speak?: (markdown: string) => void;
+  /**
+   * The ids of the models this engine offers, for checking the model a session.open names. Defaults to the shared
+   * list (src/interaction/modellist.ts); the tests pass their own.
+   */
+  offeredModels?: (config: Config) => Promise<string[]>;
 }
 
 type ErrorBody = { code: ErrorCode; message: string };
@@ -105,6 +111,7 @@ export class SessionHost {
   private readonly briefing: (config: Config) => Promise<string>;
   private readonly broker: DecisionBroker;
   private readonly speak?: (markdown: string) => void;
+  private readonly offeredModels: (config: Config) => Promise<string[]>;
   private live?: Live;
 
   constructor(o: HostOptions) {
@@ -112,6 +119,8 @@ export class SessionHost {
     this.send = o.send;
     this.briefing = o.briefing ?? briefingPrompt;
     this.speak = o.speak;
+    this.offeredModels =
+      o.offeredModels ?? (async (config) => (await listModelChoices(config)).models.map((m) => m.id));
     this.broker =
       o.broker ??
       new DecisionBroker({
@@ -192,7 +201,7 @@ export class SessionHost {
     }
   }
 
-  private open(params: Extract<RequestFrame, { method: 'session.open' }>['params']): Served {
+  private async open(params: Extract<RequestFrame, { method: 'session.open' }>['params']): Promise<Served> {
     if (this.live) return busy('A conversation is already open in this helper. Close it before opening another.');
     if (!isDirectory(params.cwd)) {
       return failure('notFound', `The folder ${params.cwd} does not exist. Choose an existing folder.`);
@@ -202,7 +211,14 @@ export class SessionHost {
       return failure('notFound', `No session matches ${params.resume}. Check the id and try again.`);
 
     const mode: Mode = params.today ? 'chat' : (params.mode ?? savedMode(resumed?.mode) ?? 'chat');
-    const model = routeModel(this.config, params.model ?? resumed?.model ?? this.config.models[mode]);
+    const modeDefault = routeModel(this.config, this.config.models[mode]);
+    if (params.model !== undefined && !(await this.offers(params.model, modeDefault))) {
+      return failure(
+        'invalid',
+        `This engine does not offer the model ${params.model}. Choose one from the model list.`,
+      );
+    }
+    const model = routeModel(this.config, params.model ?? resumed?.model ?? modeDefault);
     const session = createSession({
       config: this.config,
       mode,
@@ -243,6 +259,17 @@ export class SessionHost {
         this.sendEvent(live, item.body as { event: AgentEvent } | { controller: Controller }, item.turnId);
       }
     });
+  }
+
+  /**
+   * Whether a client may open a conversation on `model`: the mode's own default, or one the model list offers (by
+   * its name or the name a profile routes it to). A list that can't be read offers nothing, so the open is refused.
+   */
+  private async offers(model: string, modeDefault: string): Promise<boolean> {
+    const routed = routeModel(this.config, model);
+    if (routed === modeDefault) return true;
+    const offered = new Set(await this.offeredModels(this.config).catch(() => []));
+    return offered.has(model) || offered.has(routed);
   }
 
   /** Gathers today's data and runs the briefing as the conversation's first turn; a failure is a notice. */

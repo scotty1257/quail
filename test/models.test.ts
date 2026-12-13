@@ -1,0 +1,151 @@
+import { describe, expect, it } from 'vitest';
+import {
+  costLabel,
+  costOf,
+  filterModels,
+  labOf,
+  localChoice,
+  type ModelChoice,
+  modelHint,
+  modelLabs,
+} from '../src/interaction/models';
+
+const model = (id: string, over: Partial<ModelChoice> = {}): ModelChoice => ({
+  id,
+  label: id,
+  lab: labOf(id),
+  location: 'remote',
+  cost: 'unknown',
+  ...over,
+});
+
+const MODELS: ModelChoice[] = [
+  model('local/qwen3-coder-30b-gguf', { location: 'local', cost: 'free', detail: 'loaded' }),
+  model('local/ornith-35b-gguf', { location: 'local', cost: 'free' }),
+  model('openrouter/qwen/qwen3-coder:free', { cost: 'free', detail: '262k ctx' }),
+  model('openrouter/anthropic/claude-sonnet-5', { cost: { prompt: 3, completion: 15 }, detail: '200k ctx · vision' }),
+  model('openrouter/google/gemini-3-flash', { cost: { prompt: 0.3, completion: 2.5 } }),
+  model('nous/Hermes-4-405B'),
+];
+
+const ids = (models: ModelChoice[]) => models.map((m) => m.id);
+
+describe('labOf', () => {
+  it('reads the maker from the vendor prefix of a hosted id, lowercased', () => {
+    expect(labOf('openrouter/qwen/qwen3-coder')).toBe('qwen');
+    expect(labOf('openrouter/Anthropic/claude-sonnet-5')).toBe('anthropic');
+    expect(labOf('nvidia/meta/llama-4-70b-instruct')).toBe('meta');
+  });
+
+  it('reads the maker from the name when the id has no vendor prefix', () => {
+    expect(labOf('local/qwen3-coder-30b-gguf')).toBe('qwen');
+    expect(labOf('nous/Hermes-4-405B')).toBe('nousresearch');
+    expect(labOf('gemma4:12b')).toBe('google');
+    expect(labOf('local/model-a', 'Devstral-Small-Q4_K_M.gguf')).toBe('mistralai');
+  });
+
+  it('looks past a repackager to the name', () => {
+    expect(labOf('hf.co/unsloth/Qwen3-Coder-GGUF')).toBe('qwen');
+    expect(labOf('hf.co/bartowski/mystery-GGUF')).toBe('unknown');
+  });
+
+  it('says unknown when it cannot tell', () => {
+    expect(labOf('local/ornith-35b-gguf')).toBe('unknown');
+    expect(labOf('small')).toBe('unknown');
+    expect(labOf('')).toBe('unknown');
+  });
+});
+
+describe('cost', () => {
+  it('is free at zero for both prices, else the two prices per million', () => {
+    expect(costOf(0, 0)).toBe('free');
+    expect(costOf(0.2, 0.6)).toEqual({ prompt: 0.2, completion: 0.6 });
+    expect(costOf(Number.NaN, 1)).toBe('unknown');
+    // A catalogue's per-token price times a million leaves float dust; a price is whole millionths of a dollar.
+    expect(costOf(0.0000002 * 1e6, 0.0000006 * 1e6)).toEqual({ prompt: 0.2, completion: 0.6 });
+  });
+
+  it('reads as the picker shows it', () => {
+    expect(costLabel('free')).toBe('free');
+    expect(costLabel('unknown')).toBe('');
+    expect(costLabel({ prompt: 0.2, completion: 0.6 })).toBe('$0.20/$0.60 per M');
+    expect(costLabel({ prompt: 0.05, completion: 3 })).toBe('$0.050/$3.00 per M');
+  });
+});
+
+describe('localChoice', () => {
+  it('is local and free, with the lab from the folder or the file name', () => {
+    expect(localChoice({ id: 'a', path: '/m/a/Qwen3-Coder-Q4_K_M.gguf' })).toEqual({
+      id: 'local/a',
+      label: 'local/a',
+      lab: 'qwen',
+      location: 'local',
+      cost: 'free',
+    });
+    expect(localChoice({ id: 'gemma-4-12b' }).lab).toBe('google');
+  });
+});
+
+describe('modelHint', () => {
+  it('leads with lab, location and price, then the details and the current mark', () => {
+    expect(modelHint(MODELS[3])).toBe('anthropic · remote · $3.00/$15.00 per M · 200k ctx · vision');
+    expect(modelHint(MODELS[0], 'local/qwen3-coder-30b-gguf')).toBe('qwen · local · free · loaded · (current)');
+  });
+
+  it('leaves out a lab or a price it does not know', () => {
+    expect(modelHint(MODELS[1])).toBe('local · free');
+    expect(modelHint(MODELS[5])).toBe('nousresearch · remote');
+  });
+});
+
+describe('filterModels', () => {
+  it('returns everything for an empty filter', () => {
+    expect(filterModels(MODELS, {})).toEqual(MODELS);
+  });
+
+  it('narrows by location', () => {
+    expect(ids(filterModels(MODELS, { location: 'local' }))).toEqual([
+      'local/qwen3-coder-30b-gguf',
+      'local/ornith-35b-gguf',
+    ]);
+    expect(filterModels(MODELS, { location: 'remote' })).toHaveLength(4);
+  });
+
+  it('narrows by lab, whatever its case', () => {
+    expect(ids(filterModels(MODELS, { lab: 'Qwen' }))).toEqual([
+      'local/qwen3-coder-30b-gguf',
+      'openrouter/qwen/qwen3-coder:free',
+    ]);
+  });
+
+  it('narrows by the price of a million prompt tokens: free always passes, an unknown price never does', () => {
+    expect(ids(filterModels(MODELS, { maxCost: 0 }))).toEqual([
+      'local/qwen3-coder-30b-gguf',
+      'local/ornith-35b-gguf',
+      'openrouter/qwen/qwen3-coder:free',
+    ]);
+    expect(ids(filterModels(MODELS, { maxCost: 1 }))).toContain('openrouter/google/gemini-3-flash');
+    expect(ids(filterModels(MODELS, { maxCost: 1 }))).not.toContain('openrouter/anthropic/claude-sonnet-5');
+    expect(ids(filterModels(MODELS, { maxCost: 5 }))).toContain('openrouter/anthropic/claude-sonnet-5');
+    expect(ids(filterModels(MODELS, { maxCost: 5 }))).not.toContain('nous/Hermes-4-405B');
+  });
+
+  it('matches every word of the text against the id, the facts and the details', () => {
+    expect(ids(filterModels(MODELS, { text: 'remote free' }))).toEqual(['openrouter/qwen/qwen3-coder:free']);
+    expect(ids(filterModels(MODELS, { text: 'ANTHROPIC' }))).toEqual(['openrouter/anthropic/claude-sonnet-5']);
+    expect(ids(filterModels(MODELS, { text: 'vision' }))).toEqual(['openrouter/anthropic/claude-sonnet-5']);
+    expect(filterModels(MODELS, { text: '   ' })).toEqual(MODELS);
+  });
+
+  it('combines the filters', () => {
+    expect(ids(filterModels(MODELS, { location: 'remote', lab: 'qwen', maxCost: 0, text: 'coder' }))).toEqual([
+      'openrouter/qwen/qwen3-coder:free',
+    ]);
+  });
+});
+
+describe('modelLabs', () => {
+  it('lists each lab once, in order, with unknown last', () => {
+    expect(modelLabs(MODELS)).toEqual(['anthropic', 'google', 'nousresearch', 'qwen', 'unknown']);
+  });
+});

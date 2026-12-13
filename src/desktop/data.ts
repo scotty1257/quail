@@ -1,11 +1,11 @@
 import { realpathSync } from 'node:fs';
-import type { Config } from '../config';
+import { type Config, routeModel } from '../config';
 import type { TomlScalar } from '../configedit';
 import { CONFIG_FIELDS, type ConfigField, fieldValue, saveField } from '../configfields';
 import { doctorMarkdown, runDoctor } from '../doctor';
 import type { Check } from '../doctor/check';
 import { completePaths, createPathCache } from '../interaction/mentionpaths';
-import { listModels } from '../llm/client';
+import { listModelChoices } from '../interaction/modellist';
 import { saveMemory } from '../memory';
 import { entitiesWithCounts, recordsAbout } from '../memory/classify';
 import { runMemoryCommand } from '../memory/commands';
@@ -28,6 +28,7 @@ import { isInside } from '../tools/fs';
 import { cloneProject, listProjects, removeProject } from '../workspace';
 import type { ErrorCode } from './protocol/errors';
 import type { Frame } from './protocol/frames';
+import { modeSchema } from './protocol/intents';
 
 type RequestFrame = Extract<Frame, { kind: 'request' }>;
 
@@ -81,6 +82,8 @@ export interface DataContext {
    * may change the machine settings in OPERATOR_ONLY; absent means a browser client, which may not.
    */
   operator?: boolean;
+  /** Replaces fetch for the hosted model catalogues (the tests: the real ones are on the network). */
+  catalogFetch?: typeof fetch;
 }
 
 export type DataResult =
@@ -152,7 +155,7 @@ async function dispatch(ctx: DataContext, frame: DataRequest): Promise<DataResul
       return ok({ days, models: statsByModel(readTelemetry({ days })) });
     }
     case 'models.list':
-      return ok({ models: await listModels(ctx.config.host).catch(() => []) });
+      return modelsList(ctx);
     case 'projects.list':
       return ok({ projects: listProjects() });
     case 'projects.clone':
@@ -165,6 +168,18 @@ async function dispatch(ctx: DataContext, frame: DataRequest): Promise<DataResul
       return ok({ paths: completePaths(mentionPaths(cwd), frame.params.prefix) });
     }
   }
+}
+
+/**
+ * The models a conversation on this engine can run on, with the facts the pickers filter on (lab, local or remote,
+ * price), and the model each mode starts on unless session.open names another.
+ */
+async function modelsList(ctx: DataContext): Promise<DataResult> {
+  const { models } = await listModelChoices(ctx.config, { fetchImpl: ctx.catalogFetch });
+  const defaults = Object.fromEntries(
+    modeSchema.options.map((mode) => [mode, routeModel(ctx.config, ctx.config.models[mode])]),
+  );
+  return ok({ models, defaults });
 }
 
 function sessionsList(params: { mode?: string; query?: string; limit?: number }): DataResult {

@@ -115,14 +115,14 @@ describe('the /model list', () => {
       'Connect nvidia…',
       'Find a model on Hugging Face…',
     ]);
-    expect(entries[0].hint).toBe('Q4_K_M · 22 GB · loaded · vision · (current)');
-    expect(entries[1].hint).toBe('Q8_0 · 40 MB');
+    expect(entries[0].hint).toBe('local · free · Q4_K_M · 22 GB · loaded · vision · (current)');
+    expect(entries[1].hint).toBe('local · free · Q8_0 · 40 MB');
     expect(entries.at(-1)?.value).toBe(FIND_VALUE);
   });
 
   it('gives a big local model its size and says nothing about whether it fits', () => {
     const big: LocalModel = { id: 'huge', status: 'unloaded', path: '/m/huge/H-Q8_0.gguf', size: 600e9 };
-    expect(listEntries([big], [], '')[0].hint).toBe('Q8_0 · 600 GB');
+    expect(listEntries([big], [], '')[0].hint).toBe('local · free · Q8_0 · 600 GB');
   });
 
   it('filters as you type, always keeps Find, and starts the search from what was typed', () => {
@@ -132,6 +132,27 @@ describe('the /model list', () => {
     expect(text(state)).toContain('Find “qwen” on Hugging Face…');
     const { state: query } = press(state, DOWN, ENTER);
     expect(top(query)).toEqual({ name: 'query', draft: 'qwen' });
+  });
+
+  it('narrows on the facts in a row: local, remote, free or a lab name', () => {
+    const others = [
+      { label: 'openrouter/qwen/qwen3-coder', value: 'openrouter/qwen/qwen3-coder', hint: 'qwen · remote · free' },
+      {
+        label: 'openrouter/anthropic/claude-sonnet-5',
+        value: 'openrouter/anthropic/claude-sonnet-5',
+        hint: 'anthropic · remote · $3.00/$15.00 per M',
+      },
+    ];
+    const typed = (word: string) => text(press(initialState(listEntries(LOCAL, others, '')), ...word).state);
+    expect(typed('remote')).toContain('openrouter/qwen/qwen3-coder');
+    expect(typed('remote')).toContain('openrouter/anthropic/claude-sonnet-5');
+    expect(typed('remote')).not.toContain('local/tiny');
+    expect(typed('local')).toContain('local/tiny');
+    expect(typed('local')).not.toContain('openrouter/');
+    expect(typed('free')).toContain('local/ornith-35b-gguf');
+    expect(typed('free')).toContain('openrouter/qwen/qwen3-coder');
+    expect(typed('free')).not.toContain('claude-sonnet-5');
+    expect(typed('anthropic')).not.toContain('qwen3-coder');
   });
 
   it('switches at once to a loaded model, and loads an unloaded one first', () => {
@@ -404,7 +425,9 @@ describe('the current local model', () => {
   it('stays in the list when it is not in the folder', () => {
     const entries = listEntries(LOCAL, [], 'local/gone');
     expect(entries.map((e) => e.label)).toContain('local/gone');
-    expect(entries.find((e) => e.label === 'local/gone')?.hint).toBe('not in the models folder · (current)');
+    expect(entries.find((e) => e.label === 'local/gone')?.hint).toBe(
+      'local · free · not in the models folder · (current)',
+    );
     expect(listEntries(LOCAL, [], 'openrouter/x/y').map((e) => e.label)).not.toContain('openrouter/x/y');
   });
 });
